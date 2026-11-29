@@ -76,6 +76,62 @@
           "projectName": "shop",
           "service": "web"
         }
+      },
+      {
+        "name": "report",
+        "kind": "task",
+        "spec": {
+          "type": "container",
+          "script": "python report.py",
+          "baseImage": "python:3.13-alpine",
+          "blocks": [
+            {
+              "label": "deps",
+              "dockerfile": "RUN pip install requests"
+            }
+          ],
+          "env": {
+            "LANG": "C.UTF-8"
+          },
+          "volumes": [
+            {
+              "host": "/srv/reports",
+              "container": "/out",
+              "readOnly": true
+            }
+          ],
+          "ports": [
+            {
+              "host": 8080,
+              "container": 80,
+              "protocol": "tcp"
+            }
+          ]
+        }
+      },
+      {
+        "name": "ping",
+        "kind": "task",
+        "spec": {
+          "type": "http",
+          "method": "POST",
+          "url": "https://example.com/hook",
+          "headers": [
+            {
+              "key": "Authorization",
+              "value": "Bearer x"
+            }
+          ],
+          "body": {
+            "kind": "form",
+            "fields": [
+              {
+                "key": "a",
+                "value": "1"
+              }
+            ]
+          }
+        }
       }
     ],
     "services": [

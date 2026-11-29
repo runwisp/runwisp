@@ -386,15 +386,15 @@ const (
 
 var LogOnFullValues = []LogOnFull{LogOnFullDropNew, LogOnFullDropOld, LogOnFullKill}
 
+// Open; an unknown kind is refused as `invalid`. json sends `json` as application/json, form sends `fields` URL-encoded.
 type HTTPBodyKind string
 
 const (
-	HTTPBodyKindNone     HTTPBodyKind = "none"
-	HTTPBodyKindJson     HTTPBodyKind = "json"
-	HTTPBodyKindFormData HTTPBodyKind = "formData"
+	HTTPBodyKindJson HTTPBodyKind = "json"
+	HTTPBodyKindForm HTTPBodyKind = "form"
 )
 
-var HTTPBodyKindValues = []HTTPBodyKind{HTTPBodyKindNone, HTTPBodyKindJson, HTTPBodyKindFormData}
+var HTTPBodyKindValues = []HTTPBodyKind{HTTPBodyKindJson, HTTPBodyKindForm}
 
 type TaskSchedule struct {
 	Cron string `json:"cron"`
@@ -445,27 +445,30 @@ type ShellSpec struct {
 }
 
 type ContainerSpec struct {
-	Type      string            `json:"type"`
-	Script    string            `json:"script"`
-	BaseImage string            `json:"baseImage,omitzero"`
-	Blocks    []DockerfileBlock `json:"blocks,omitzero"`
-	Env       []KeyValue        `json:"env,omitzero"`
-	Volumes   []VolumeMount     `json:"volumes,omitzero"`
-	Ports     []PortMapping     `json:"ports,omitzero"`
+	Type      string `json:"type"`
+	Script    string `json:"script"`
+	BaseImage string `json:"baseImage,omitzero"`
+	// Built after baseImage, in order.
+	Blocks []DockerfileBlock `json:"blocks,omitzero"`
+	// Set in the container; the run's options.env and inputs override it.
+	Env     map[string]string `json:"env,omitzero"`
+	Volumes []VolumeMount     `json:"volumes,omitzero"`
+	Ports   []PortMapping     `json:"ports,omitzero"`
 	// Raw Dockerfile; overrides baseImage and blocks.
 	Dockerfile string `json:"dockerfile,omitzero"`
 }
 
 type DockerfileBlock struct {
-	Label      string `json:"label"`
+	// Written as a comment above the block.
+	Label string `json:"label"`
+	// Dockerfile instructions.
 	Dockerfile string `json:"dockerfile"`
-	Enabled    bool   `json:"enabled"`
 }
 
 type VolumeMount struct {
 	Host      string `json:"host"`
 	Container string `json:"container"`
-	Readonly  bool   `json:"readonly,omitzero"`
+	ReadOnly  bool   `json:"readOnly,omitzero"`
 }
 
 type PortMapping struct {
@@ -510,13 +513,16 @@ type HTTPSpec struct {
 	Method  string     `json:"method"`
 	URL     string     `json:"url"`
 	Headers []KeyValue `json:"headers,omitzero"`
-	Body    *HTTPBody  `json:"body,omitzero"`
+	// Absent = no body.
+	Body *HTTPBody `json:"body,omitzero"`
 }
 
 type HTTPBody struct {
-	Kind   HTTPBodyKind `json:"kind"`
-	Json   string       `json:"json,omitzero"`
-	Fields []KeyValue   `json:"fields,omitzero"`
+	Kind HTTPBodyKind `json:"kind"`
+	// kind json: the JSON text.
+	Json string `json:"json,omitzero"`
+	// kind form: the fields, in order.
+	Fields []KeyValue `json:"fields,omitzero"`
 }
 
 // Run the daemon's own task `taskName`. The dispatch's timeoutMs and

@@ -111,7 +111,7 @@ func (h *InboundHandler) parseAvailableDef(spec json.RawMessage) (model.Executio
 	if _, known := featureForExecType(head.Type); !known {
 		return nil, newError(protocol.ErrorCodeUnsupported, "execution type %q is not supported by this daemon", head.Type)
 	}
-	execDef, err := model.ParseExecutionDef(spec)
+	execDef, err := parseSpec(spec)
 	if err != nil {
 		return nil, newError(protocol.ErrorCodeInvalid, "invalid spec: %v", err)
 	}

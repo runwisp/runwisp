@@ -651,7 +651,8 @@ components:
     HTTPBodyKind:
       $id: HTTPBodyKind
       type: string
-      enum: [none, json, formData]
+      enum: [json, form]
+      description: "Open; an unknown kind is refused as `invalid`. json sends `json` as application/json, form sends `fields` URL-encoded."
 
     TaskSchedule:
       type: object
@@ -726,9 +727,11 @@ components:
         blocks:
           type: array
           items: { $ref: "#/components/schemas/DockerfileBlock" }
+          description: Built after baseImage, in order.
         env:
-          type: array
-          items: { $ref: "#/components/schemas/KeyValue" }
+          type: object
+          additionalProperties: { type: string }
+          description: Set in the container; the run's options.env and inputs override it.
         volumes:
           type: array
           items: { $ref: "#/components/schemas/VolumeMount" }
@@ -741,17 +744,16 @@ components:
     DockerfileBlock:
       type: object
       properties:
-        label: { type: string }
-        dockerfile: { type: string }
-        enabled: { type: boolean }
-      required: [label, dockerfile, enabled]
+        label: { type: string, description: Written as a comment above the block. }
+        dockerfile: { type: string, description: Dockerfile instructions. }
+      required: [label, dockerfile]
 
     VolumeMount:
       type: object
       properties:
         host: { type: string }
         container: { type: string }
-        readonly: { type: boolean }
+        readOnly: { type: boolean }
       required: [host, container]
 
     PortMapping:
@@ -805,17 +807,18 @@ components:
         headers:
           type: array
           items: { $ref: "#/components/schemas/KeyValue" }
-        body: { $ref: "#/components/schemas/HTTPBody" }
+        body: { $ref: "#/components/schemas/HTTPBody", description: Absent = no body. }
       required: [type, method, url]
 
     HTTPBody:
       type: object
       properties:
         kind: { $ref: "#/components/schemas/HTTPBodyKind" }
-        json: { type: string }
+        json: { type: string, description: "kind json: the JSON text." }
         fields:
           type: array
           items: { $ref: "#/components/schemas/KeyValue" }
+          description: "kind form: the fields, in order."
       required: [kind]
 
     ConfigSpec:

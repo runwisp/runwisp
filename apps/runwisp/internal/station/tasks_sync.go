@@ -41,7 +41,7 @@ func buildTaskDefinition(t *model.Task, daemonTZ string) (protocol.TaskDefinitio
 	if execDef == nil {
 		return protocol.TaskDefinition{}, false
 	}
-	spec, err := model.MarshalExecutionDef(execDef)
+	spec, err := marshalSpec(execDef)
 	if err != nil {
 		slog.Warn("Failed to marshal execution", "task", t.Name, "err", err)
 		return protocol.TaskDefinition{}, false
