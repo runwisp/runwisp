@@ -887,3 +887,13 @@ describe("RunWisp with a daemon", () => {
         release();
     });
 });
+
+describe("password hint", () => {
+    it("omits --data for the CLI's default data dir and keeps it otherwise", () => {
+        const make = (data: string) =>
+            new RunWisp({ enabled: false, data, binary: "/nonexistent/runwisp" });
+        const home = process.geteuid?.() === 0 ? "/var/lib/runwisp" : ".runwisp";
+        expect(make(home)["passwordCommand"]()).toMatch(/runwisp password$/);
+        expect(make("custom-dir")["passwordCommand"]()).toMatch(/password --data custom-dir$/);
+    });
+});
