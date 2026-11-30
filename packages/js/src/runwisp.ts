@@ -899,6 +899,9 @@ export class RunWisp {
             return `${npx} runwisp password --socket ${shellQuote(this.paths.socket)}`;
         const rel = relative(process.cwd(), data);
         const shown = rel === "" || rel.startsWith("..") || isAbsolute(rel) ? data : rel;
+        // The runwisp CLI's own default data dir needs no --data.
+        if (shown === (process.geteuid?.() === 0 ? "/var/lib/runwisp" : ".runwisp"))
+            return `${npx} runwisp password`;
         return `${npx} runwisp password --data ${shellQuote(shown)}`;
     }
 

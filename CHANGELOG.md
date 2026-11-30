@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Fold task groups in the web UI sidebar.** Click a group's name to fold it; the browser remembers it, and a folded group still shows how many of its tasks failed. The overview's task list can show one group at a time, and the pick stays in the address bar (`/?group=Backups`). ([#504](https://github.com/runwisp/runwisp/issues/504), thanks [@marckilgore-beep](https://github.com/marckilgore-beep))
 
+### Changed
+
+- The PHP and JavaScript SDKs print a plain `runwisp password` as the way to get the dashboard password when RunWisp finds the data directory on its own.
+
 ### Fixed
 
 - When you undo a run deletion, the restored run and its logs stay available even if cleanup was about to remove them.

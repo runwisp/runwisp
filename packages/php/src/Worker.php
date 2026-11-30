@@ -737,8 +737,25 @@ final class Worker
             return "$runwisp password --socket " . self::shellArg($this->settings->socket);
         }
         $shown = str_starts_with($data, "$cwd/") ? substr($data, strlen($cwd) + 1) : $data;
+        if (in_array($shown, self::cliDataDirs(), true)) {
+            return "$runwisp password";
+        }
 
         return "$runwisp password --data " . self::shellArg($shown);
+    }
+
+    /**
+     * The data dirs the runwisp CLI finds a daemon in without --data, run from
+     * the app's root: its own default, then appDataDirCandidates in
+     * apps/runwisp/cmd/runwisp/local_api.go.
+     *
+     * @return list<string>
+     */
+    private static function cliDataDirs(): array
+    {
+        $root = function_exists('posix_geteuid') && posix_geteuid() === 0;
+
+        return [$root ? '/var/lib/runwisp' : '.runwisp', 'storage/runwisp', 'var/runwisp', 'writable/runwisp'];
     }
 
     /** Quotes $value for a shell only when it needs it, so the common path reads as typed. */

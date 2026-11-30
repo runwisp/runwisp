@@ -5,7 +5,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // `vendor/bin/runwisp`: the runwisp CLI this package runs, so commands like
-// `vendor/bin/runwisp password --data storage/runwisp` reach the same binary.
+// `vendor/bin/runwisp password` reach the same binary.
 
 declare(strict_types=1);
 

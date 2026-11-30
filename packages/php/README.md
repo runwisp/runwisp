@@ -54,7 +54,7 @@ exit($runwisp->main());
 
 ```
 $ php runwisp.php
-RunWisp dashboard: http://127.0.0.1:9477, get the password with: vendor/bin/runwisp password --data .runwisp
+RunWisp dashboard: http://127.0.0.1:9477, get the password with: vendor/bin/runwisp password
 ```
 
 - Each run is a new PHP process, so runs happen at the same time and a stop
