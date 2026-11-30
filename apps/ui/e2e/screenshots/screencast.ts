@@ -28,6 +28,10 @@ interface ScreencastFrame {
     // Frame swap time in seconds (CDP metadata.timestamp); used to derive the
     // per-frame display duration for the ffmpeg concat demuxer.
     ts: number;
+    // Page URL + tab title when the frame arrived, for the browser-framed
+    // variant (scripts/frame-demo-video.ts draws them into the window chrome).
+    url: string;
+    title: string;
 }
 
 interface ScreencastFrameEvent {
@@ -39,12 +43,15 @@ interface ScreencastFrameEvent {
 /**
  * A DevTools screencast that streams painted PNG frames to disk. One per page.
  * `start()` after the scene you want to open on has painted; `stop()` writes an
- * ffmpeg concat list (frames.txt) alongside the PNGs.
+ * ffmpeg concat list (frames.txt) and per-frame metadata (frames.json) alongside
+ * the PNGs.
  */
 export class Screencast {
     private readonly frames: ScreencastFrame[] = [];
     private readonly pending: Promise<void>[] = [];
     private index = 0;
+    // page.title() is async; the frame handler reads the latest resolved value.
+    private title = "";
 
     private constructor(
         private readonly client: CDPSession,
@@ -58,6 +65,13 @@ export class Screencast {
 
         const client = await page.context().newCDPSession(page);
         const sc = new Screencast(client, dir);
+        const refreshTitle = (): void => {
+            void page
+                .title()
+                .then((t) => (sc.title = t))
+                .catch(() => {});
+        };
+        refreshTitle();
 
         client.on("Page.screencastFrame", (params: ScreencastFrameEvent) => {
             const idx = sc.index++;
@@ -68,7 +82,8 @@ export class Screencast {
                 typeof params.metadata.timestamp === "number"
                     ? params.metadata.timestamp
                     : idx / 24;
-            sc.frames.push({ file, ts });
+            sc.frames.push({ file, ts, url: page.url(), title: sc.title });
+            refreshTitle();
             sc.pending.push(writeFile(join(dir, file), Buffer.from(params.data, "base64")));
             // Ack immediately (persist happens async) to keep frames flowing at
             // the compositor's rate — a slow ack throttles the screencast.
@@ -105,6 +120,7 @@ export class Screencast {
             lines.push(`file '${join(this.dir, this.frames[this.frames.length - 1].file)}'`);
         }
         await writeFile(join(this.dir, "frames.txt"), lines.join("\n") + "\n");
+        await writeFile(join(this.dir, "frames.json"), JSON.stringify(this.frames));
     }
 
     /** Number of frames captured (for a sanity log). */

@@ -30,7 +30,7 @@ RunWisp replaces `crond` and `supervisord` when you want scheduled jobs and long
 Every run leaves evidence behind: its exit code, duration, timestamps, and stdout/stderr. You can inspect history, follow logs, and trigger or stop tasks from the web dashboard, terminal UI, or REST API. Task definitions stay on disk in TOML.
 
 <div align="center">
-<img alt="RunWisp web dashboard showing a task run, live logs, and failure details" src="apps/docs/src/assets/screenshots/runwisp-demo.webp" width="780">
+<img alt="RunWisp web dashboard showing a task run, live logs, and failure details" src="apps/docs/src/assets/screenshots/runwisp-demo-framed.webp" width="800">
 <p><em>Trigger a run, follow its output, and inspect failures from the built-in dashboard.</em></p>
 </div>
 
