@@ -193,20 +193,19 @@ func TestLogSearch_InvalidTerms(t *testing.T) {
 	h := newHarness(t, st, nil)
 	h.start(t)
 
-	empty := word("")
 	unknownAnchor := word("error")
 	unknownAnchor.End = "line"
-	for _, req := range []protocol.LogSearch{
-		{Terms: []protocol.LogSearchTerm{empty}},
-		{Terms: []protocol.LogSearchTerm{unknownAnchor}},
-		{Terms: []protocol.LogSearchTerm{word("error")}, Regex: "err"}, // both
-		{}, // neither
+	for req, code := range map[*protocol.LogSearch]protocol.ErrorCode{
+		{Terms: []protocol.LogSearchTerm{word("")}}:                    protocol.ErrorCodeInvalid,
+		{Terms: []protocol.LogSearchTerm{word("error")}, Regex: "err"}: protocol.ErrorCodeInvalid, // both
+		{}: protocol.ErrorCodeInvalid, // neither
+		{Terms: []protocol.LogSearchTerm{unknownAnchor}}: protocol.ErrorCodeUnsupported,
 	} {
 		req.MaxHits, req.TimeoutMs = 1, 1000
-		id := st.Command(t, "log:search", req)
+		id := st.Command(t, "log:search", *req)
 		res := st.Result(t, id, nil)
-		require.NotNil(t, res.Error, "%+v", req)
-		assert.Equal(t, protocol.ErrorCodeInvalid, res.Error.Code, "%+v", req)
+		require.NotNil(t, res.Error, "%+v", *req)
+		assert.Equal(t, code, res.Error.Code, "%+v", *req)
 	}
 }
 

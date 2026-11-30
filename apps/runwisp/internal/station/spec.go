@@ -1,8 +1,9 @@
 package station
 
 import (
+	"cmp"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"maps"
 	"slices"
 
@@ -38,6 +39,37 @@ func parseSpec(raw json.RawMessage) (model.ExecutionDef, error) {
 		return httpDef(s)
 	}
 	return model.ParseExecutionDef(raw)
+}
+
+// checkSpecEnums refuses an enum value this daemon doesn't know. Running with
+// the default instead would quietly do something other than the station asked
+// (an unknown envBase would inherit the daemon's whole env), and would keep a
+// newer value from ever being added safely.
+func checkSpecEnums(def model.ExecutionDef) error {
+	switch d := def.(type) {
+	case *model.ShellExecution:
+		return knownEnum("envBase", protocol.EnvBase(d.EnvBase), protocol.EnvBaseValues)
+	case *model.ComposeExecution:
+		return cmp.Or(knownEnum("mode", protocol.ComposeMode(d.Mode), protocol.ComposeModeValues),
+			knownEnum("pull", protocol.ComposePull(d.Pull), protocol.ComposePullValues))
+	case *model.ContainerExecution:
+		for _, p := range d.Ports {
+			if err := knownEnum("port protocol", protocol.PortProtocol(p.Protocol), protocol.PortProtocolValues); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// knownEnum refuses v unless it is empty (the default) or one of known. An
+// unknown value is unsupported, not invalid: it is most likely one added to
+// the protocol after this daemon was built.
+func knownEnum[T ~string](field string, v T, known []T) error {
+	if v == "" || slices.Contains(known, v) {
+		return nil
+	}
+	return newError(protocol.ErrorCodeUnsupported, "unknown %s %q", field, v)
 }
 
 // marshalSpec writes an execution def as a runwisp.v1 spec.
@@ -101,8 +133,10 @@ func httpDef(s protocol.HTTPSpec) (*model.HTTPExecution, error) {
 			d.Body = &model.HTTPBody{Kind: "json", JSON: b.Json}
 		case protocol.HTTPBodyKindForm:
 			d.Body = &model.HTTPBody{Kind: modelFormKind, Fields: keyValues(b.Fields)}
+		case "":
+			return nil, errors.New("http body kind is required")
 		default:
-			return nil, fmt.Errorf("unknown http body kind %q", b.Kind)
+			return nil, newError(protocol.ErrorCodeUnsupported, "unknown http body kind %q", b.Kind)
 		}
 	}
 	return d, nil

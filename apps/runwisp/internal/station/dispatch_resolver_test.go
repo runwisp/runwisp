@@ -476,7 +476,7 @@ func TestBuildDynamicStationTask_AppliesTaskConfig(t *testing.T) {
 		TaskID: "t",
 		Options: &protocol.RunOptions{
 			Env:            map[string]string{"KEY": "val"},
-			GracefulStopMs: 3000,
+			GracefulStopMs: new(3000),
 			LogMaxBytes:    2048,
 			LogOnFull:      protocol.LogOnFull(logOnFull),
 		},
@@ -644,4 +644,25 @@ func TestResolveDispatchTask_RejectsReservedInputKeys(t *testing.T) {
 		{Kind: model.ParamEnv, Key: "MY_PATH"},
 		{Kind: model.ParamEnv, Key: "path"},
 	}, upserted[0].Parameters)
+}
+
+// An enum value this daemon doesn't know is refused as unsupported, never run
+// as the default.
+func TestResolveDispatchTask_RejectsUnknownEnums(t *testing.T) {
+	on := executor.BackendStatus{Available: true}
+	h := newDispatchHandler(executor.Availability{Shell: on, Container: on, Compose: on}, nil)
+	for name, d := range map[string]protocol.ExecutionDispatch{
+		"envBase":   {Spec: json.RawMessage(`{"type":"shell","script":"true","envBase":"isolated"}`)},
+		"mode":      {Spec: json.RawMessage(`{"type":"compose","file":"c.yml","projectName":"p","mode":"up"}`)},
+		"pull":      {Spec: json.RawMessage(`{"type":"compose","file":"c.yml","projectName":"p","mode":"run","pull":"daily"}`)},
+		"port":      {Spec: json.RawMessage(`{"type":"container","script":"true","ports":[{"host":1,"container":1,"protocol":"quic"}]}`)},
+		"logOnFull": {Spec: shellScript(t, "true"), Options: &protocol.RunOptions{LogOnFull: "rotate"}},
+		"bodyKind":  {Spec: json.RawMessage(`{"type":"http","method":"POST","url":"http://x","body":{"kind":"xml"}}`)},
+	} {
+		d.TaskID = "probe"
+		_, _, err := h.resolveDispatchTask(d)
+		se, ok := errors.AsType[*StationError](err)
+		require.True(t, ok, "%s: %v", name, err)
+		assert.Equal(t, protocol.ErrorCodeUnsupported, se.Code, name)
+	}
 }

@@ -12,7 +12,6 @@
     },
     "settings": {
       "instances": 2,
-      "autostart": true,
       "restartDelayMs": 1000,
       "restartBackoff": "linear",
       "backoffResetAfterMs": 60000
@@ -22,6 +21,7 @@
         "PORT": "8080"
       },
       "gracefulStopMs": 5000
-    }
+    },
+    "state": "running"
   }
 }

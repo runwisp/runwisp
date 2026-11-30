@@ -95,7 +95,7 @@ type Welcome struct {
 	Heartbeat *Heartbeat `json:"heartbeat"`
 	// How often to send agent:stats; absent = never.
 	StatsIntervalMs int `json:"statsIntervalMs,omitzero"`
-	// Largest frame the station accepts; at least 64 KiB. The daemon batches log lines and search hits to fit, and drops any other frame over it.
+	// Largest frame the station accepts. The daemon batches log lines and search hits to fit, and drops any other frame over it.
 	MaxFrameBytes int           `json:"maxFrameBytes"`
 	TasksSync     TasksSyncMode `json:"tasksSync"`
 }
@@ -155,8 +155,8 @@ type ErrorInfo struct {
 }
 
 // Open. `invalid` malformed; `unauthorized`; `forbidden` refused by local
-// policy; `not_found`; `conflict`; `unsupported` unknown command or
-// missing required feature; `unavailable` backend missing; `busy` at
+// policy; `not_found`; `conflict`; `unsupported` unknown command, enum
+// value or missing required feature; `unavailable` backend missing; `busy` at
 // capacity; `internal`.
 type ErrorCode string
 
@@ -174,6 +174,7 @@ const (
 
 var ErrorCodeValues = []ErrorCode{ErrorCodeInvalid, ErrorCodeUnauthorized, ErrorCodeForbidden, ErrorCodeNotFound, ErrorCodeConflict, ErrorCodeUnsupported, ErrorCodeUnavailable, ErrorCodeBusy, ErrorCodeInternal}
 
+// Cumulative. Covers every execution:update with a seq up to and including `seq`.
 type Ack struct {
 	Seq int64 `json:"seq"`
 }
@@ -250,30 +251,37 @@ type TasksSyncResult struct {
 }
 
 type TaskDefinition struct {
-	Name          string         `json:"name"`
-	Kind          TaskKind       `json:"kind"`
-	Group         string         `json:"group,omitzero"`
-	Description   string         `json:"description,omitzero"`
-	Spec          ExecutionSpec  `json:"spec"`
-	TimeoutMs     int            `json:"timeoutMs,omitzero"`
-	Options       *RunOptions    `json:"options,omitzero"`
-	MaxConcurrent int            `json:"maxConcurrent,omitzero"`
-	OnOverlap     OverlapPolicy  `json:"onOverlap,omitzero"`
-	RestartPolicy RestartPolicy  `json:"restartPolicy,omitzero"`
-	MaxRetries    int            `json:"maxRetries,omitzero"`
-	RetryDelayMs  int            `json:"retryDelayMs,omitzero"`
-	RetryBackoff  Backoff        `json:"retryBackoff,omitzero"`
-	Schedules     []TaskSchedule `json:"schedules,omitzero"`
+	Name        string        `json:"name"`
+	Kind        TaskKind      `json:"kind"`
+	Group       string        `json:"group,omitzero"`
+	Description string        `json:"description,omitzero"`
+	Spec        ExecutionSpec `json:"spec"`
+	// 0 = no timeout.
+	TimeoutMs int         `json:"timeoutMs,omitzero"`
+	Options   *RunOptions `json:"options,omitzero"`
+	// Absent = no limit.
+	MaxConcurrent int           `json:"maxConcurrent,omitzero"`
+	OnOverlap     OverlapPolicy `json:"onOverlap,omitzero"`
+	RestartPolicy RestartPolicy `json:"restartPolicy,omitzero"`
+	MaxRetries    int           `json:"maxRetries,omitzero"`
+	// absent = the daemon default; 0 = retry at once.
+	RetryDelayMs *int           `json:"retryDelayMs,omitzero"`
+	RetryBackoff Backoff        `json:"retryBackoff,omitzero"`
+	Schedules    []TaskSchedule `json:"schedules,omitzero"`
 	// null = not set locally; 0 = explicitly no jitter.
-	JitterMs       *int                  `json:"jitterMs,omitzero"`
-	CatchUp        CatchUp               `json:"catchUp,omitzero"`
+	JitterMs *int    `json:"jitterMs,omitzero"`
+	CatchUp  CatchUp `json:"catchUp,omitzero"`
+	// Cap for catchUp all; 0 = the station's default.
 	MaxCatchUpRuns int                   `json:"maxCatchUpRuns,omitzero"`
 	Params         map[string]*TaskParam `json:"params,omitzero"`
-	Service        *ServiceSettings      `json:"service,omitzero"`
+	// A service's instances start when the daemon does. A cron task's shows as its schedules' `enabled`.
+	Autostart bool             `json:"autostart,omitzero"`
+	Service   *ServiceSettings `json:"service,omitzero"`
 	// Set on a task imported from a docker compose file: where it came from, for display.
 	Compose *ComposeRef `json:"compose,omitzero"`
 }
 
+// CLOSED. A cron or one-shot task, or a service.
 type TaskKind string
 
 const (
@@ -387,7 +395,7 @@ const (
 
 var LogOnFullValues = []LogOnFull{LogOnFullDropNew, LogOnFullDropOld, LogOnFullKill}
 
-// Open; an unknown kind is refused as `invalid`. json sends `json` as application/json, form sends `fields` URL-encoded.
+// Open; an unknown kind is refused as `unsupported`. json sends `json` as application/json, form sends `fields` URL-encoded.
 type HTTPBodyKind string
 
 const (
@@ -415,11 +423,12 @@ type TaskParam struct {
 }
 
 type ServiceSettings struct {
-	Instances           int     `json:"instances,omitzero"`
-	Autostart           bool    `json:"autostart,omitzero"`
-	RestartDelayMs      int     `json:"restartDelayMs,omitzero"`
-	RestartBackoff      Backoff `json:"restartBackoff,omitzero"`
-	BackoffResetAfterMs int     `json:"backoffResetAfterMs,omitzero"`
+	Instances int `json:"instances,omitzero"`
+	// Before each restart; 0 = restart at once.
+	RestartDelayMs *int    `json:"restartDelayMs,omitzero"`
+	RestartBackoff Backoff `json:"restartBackoff,omitzero"`
+	// Uptime after which an instance counts as healthy; 0 = at once.
+	BackoffResetAfterMs *int `json:"backoffResetAfterMs,omitzero"`
 }
 
 type ComposeRef struct {
@@ -534,13 +543,15 @@ type ConfigSpec struct {
 	TaskName string `json:"taskName"`
 }
 
-// Per-run knobs. An unset field means the daemon default (for a config spec, the task's own value).
+// Per-run knobs. An absent field means the daemon default (for a config spec, the task's own value).
 type RunOptions struct {
+	// Replaces the task's own env, not merged into it.
 	Env map[string]string `json:"env,omitzero"`
-	// SIGTERM to SIGKILL window.
-	GracefulStopMs int       `json:"gracefulStopMs,omitzero"`
-	LogMaxBytes    int64     `json:"logMaxBytes,omitzero"`
-	LogOnFull      LogOnFull `json:"logOnFull,omitzero"`
+	// SIGTERM to SIGKILL window; 0 = kill at once.
+	GracefulStopMs *int `json:"gracefulStopMs,omitzero"`
+	// 0 = the daemon default.
+	LogMaxBytes int64     `json:"logMaxBytes,omitzero"`
+	LogOnFull   LogOnFull `json:"logOnFull,omitzero"`
 	// Which ends count as failed (isFailure), as runwisp.toml's
 	// `failures`. Each entry is an EndReason other than succeeded, an
 	// exit code `N` or range `N-M` within 1-255, or `output:<RE2>` (an
@@ -759,7 +770,7 @@ type LogSearch struct {
 	Since int64 `json:"since,omitzero"`
 	// Unix ms; only runs that overlap [since, until]: started at or before until. Absent = no bound.
 	Until int64 `json:"until,omitzero"`
-	// Lines before and after each hit, 0-5.
+	// Lines before and after each hit.
 	Context int `json:"context,omitzero"`
 	// Stop after this many hits.
 	MaxHits int `json:"maxHits"`
@@ -783,7 +794,7 @@ type LogSearchTerm struct {
 
 // Where a term's edge may sit: `any` position, or a `word` boundary.
 // A search with an anchor the daemon doesn't know is refused as
-// `invalid`.
+// `unsupported`.
 type TermAnchor string
 
 const (
@@ -838,7 +849,7 @@ type UploadRequest struct {
 	Purpose     UploadPurpose `json:"purpose"`
 	// First chunk seq (log.chunk).
 	FromSeq int `json:"fromSeq,omitzero"`
-	// Targets wanted (log.chunk).
+	// Targets wanted (log.chunk); 0 = as many as the station gives at once.
 	Count int `json:"count,omitzero"`
 }
 
@@ -868,8 +879,8 @@ type UploadTarget struct {
 
 // Idempotent upsert of a service. Re-sent after reconnect. For a
 // service from the daemon's own config, each apply is the station's
-// whole set of overrides of its TOML definition: a field absent or zero
-// (and an absent spec) is the TOML's value, not the last apply's.
+// whole set of overrides of its TOML definition: an absent field (and
+// an absent spec) is the TOML's value, not the last apply's.
 type ServiceApply struct {
 	// The station's task, or the name of a service the daemon defines itself.
 	TaskID string `json:"taskId"`
@@ -877,7 +888,22 @@ type ServiceApply struct {
 	Spec     ExecutionSpec    `json:"spec,omitzero"`
 	Settings *ServiceSettings `json:"settings"`
 	Options  *RunOptions      `json:"options,omitzero"`
+	State    DesiredState     `json:"state"`
 }
+
+// Open; an unknown state is refused as `unsupported`. What the daemon makes
+// of the service once applied: `running` starts its instances (running
+// ones are left alone), `stopped` stops them. Holds until the next
+// apply or service:control, for a service from the daemon's own config
+// too; a daemon restart falls back to that service's autostart.
+type DesiredState string
+
+const (
+	DesiredStateRunning DesiredState = "running"
+	DesiredStateStopped DesiredState = "stopped"
+)
+
+var DesiredStateValues = []DesiredState{DesiredStateRunning, DesiredStateStopped}
 
 type ServiceControl struct {
 	TaskID string        `json:"taskId"`

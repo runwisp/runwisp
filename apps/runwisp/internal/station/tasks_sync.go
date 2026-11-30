@@ -62,7 +62,7 @@ func buildTaskDefinition(t *model.Task, daemonTZ string) (protocol.TaskDefinitio
 		OnOverlap:     protocol.OverlapPolicy(t.OnOverlap),
 		RestartPolicy: protocol.RestartPolicy(cmp.Or(t.Restart, model.RestartNever)),
 		MaxRetries:    max(t.RetryAttempts, 0),
-		RetryDelayMs:  durationToMillis(t.RetryDelayValue()),
+		RetryDelayMs:  durationPtrToMillis(t.RetryDelay),
 		RetryBackoff:  protocol.Backoff(t.RetryBackoff),
 		Params:        taskParams(t.Parameters),
 		Compose:       composeRef(t.Compose),
@@ -70,6 +70,7 @@ func buildTaskDefinition(t *model.Task, daemonTZ string) (protocol.TaskDefinitio
 	if t.Kind.IsService() {
 		// Services carry no cron, so they never emit a schedule.
 		def.Service = serviceSettings(t)
+		def.Autostart = t.Autostart
 	} else {
 		applyScheduleFields(&def, t, daemonTZ)
 	}
@@ -80,11 +81,11 @@ func buildTaskDefinition(t *model.Task, daemonTZ string) (protocol.TaskDefinitio
 func runOptions(t *model.Task) *protocol.RunOptions {
 	opts := protocol.RunOptions{
 		Env:            t.Env,
-		GracefulStopMs: durationToMillis(t.GracefulStopValue()),
+		GracefulStopMs: durationPtrToMillis(t.GracefulStop),
 		LogMaxBytes:    max(t.LogMaxSize, 0),
 		LogOnFull:      protocol.LogOnFull(t.LogOnFull),
 	}
-	if len(opts.Env) == 0 && opts.GracefulStopMs == 0 && opts.LogMaxBytes == 0 && opts.LogOnFull == "" {
+	if len(opts.Env) == 0 && opts.GracefulStopMs == nil && opts.LogMaxBytes == 0 && opts.LogOnFull == "" {
 		return nil
 	}
 	return &opts
@@ -157,7 +158,6 @@ func taskParams(params []model.TaskParam) map[string]*protocol.TaskParam {
 func serviceSettings(t *model.Task) *protocol.ServiceSettings {
 	return &protocol.ServiceSettings{
 		Instances:           max(t.Instances, 0),
-		Autostart:           t.Autostart,
 		RestartDelayMs:      durationPtrToMillis(t.RestartDelay),
 		RestartBackoff:      protocol.Backoff(t.RestartBackoff),
 		BackoffResetAfterMs: durationPtrToMillis(t.HealthyAfter),
@@ -191,10 +191,18 @@ func durationToMillis(d time.Duration) int {
 }
 
 // durationPtrToMillis is durationToMillis for the *time.Duration fields that
-// tell an explicit "0s" apart from unset. The wire can't, so both report 0.
-func durationPtrToMillis(d *time.Duration) int {
+// tell an explicit "0s" apart from unset; so does the wire, unset being nil.
+func durationPtrToMillis(d *time.Duration) *int {
 	if d == nil {
-		return 0
+		return nil
 	}
-	return durationToMillis(*d)
+	return new(durationToMillis(*d))
+}
+
+// millisToDuration reads a wire duration that may be unset.
+func millisToDuration(ms *int) *time.Duration {
+	if ms == nil {
+		return nil
+	}
+	return new(time.Duration(max(*ms, 0)) * time.Millisecond)
 }

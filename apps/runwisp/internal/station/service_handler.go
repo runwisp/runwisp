@@ -4,9 +4,9 @@
 package station
 
 import (
+	"cmp"
 	"encoding/json"
 	"strings"
-	"time"
 
 	"log/slog"
 
@@ -17,14 +17,13 @@ import (
 
 // HandleServiceApply installs or updates a service. Two shapes resolve here:
 //
-//   - A synced TOML service, addressed by its bare name: the present payload
-//     fields are merged onto the live definition (instances/restart/env/script)
-//     while every TOML-only field (working_dir, shell, umask, run_user,
-//     depends_on, secrets) is preserved, then re-upserted so the supervisor
-//     rescales in place. Its running/stopped state is owned by service:control,
-//     so an apply never starts it.
-//   - A station-declared service, addressed by a ULID: built from scratch and
-//     brought up to its instance count when autostart is set (unchanged).
+//   - A synced TOML service, addressed by its bare name: the payload is
+//     overlaid on its TOML definition (instances/restart/env/script) while
+//     every TOML-only field (working_dir, shell, umask, run_user, depends_on,
+//     secrets) is kept, then re-upserted so the supervisor rescales in place.
+//   - A station-declared service, addressed by a ULID: built from scratch.
+//
+// Either way the apply's state then starts or stops it.
 //
 // Unlike an execution dispatch, a service is a desired-state declaration: the
 // daemon's supervisor keeps `instances` copies alive, restarting them with the
@@ -34,19 +33,22 @@ func (h *InboundHandler) HandleServiceApply(svc protocol.ServiceApply) error {
 	if svc.Settings == nil {
 		svc.Settings = &protocol.ServiceSettings{}
 	}
+	if svc.State == "" {
+		return newError(protocol.ErrorCodeInvalid, "state is required")
+	}
+	if err := cmp.Or(knownEnum("state", svc.State, protocol.DesiredStateValues),
+		knownEnum("settings.restartBackoff", svc.Settings.RestartBackoff, protocol.BackoffValues)); err != nil {
+		return err
+	}
+	running := svc.State == protocol.DesiredStateRunning
 
 	name, existing, err := h.resolveServiceTarget(svc.TaskID)
 	if err != nil {
 		return err
 	}
 	if existing {
-		var applied *model.Task
 		found, mutateErr := h.taskManager.MutateTask(name, func(task *model.Task) error {
-			if err := h.mergeServiceApply(task, svc); err != nil {
-				return err
-			}
-			applied = task
-			return nil
+			return h.mergeServiceApply(task, svc)
 		})
 		if mutateErr != nil {
 			return mutateErr
@@ -57,27 +59,25 @@ func (h *InboundHandler) HandleServiceApply(svc protocol.ServiceApply) error {
 			// in between. Fail closed rather than silently no-op.
 			return newError(protocol.ErrorCodeNotFound, "service %q no longer exists", name)
 		}
-		slog.Info("service override applied", "task", name, "instances", applied.Instances)
-		return nil
-	}
-
-	task, err := h.buildServiceTask(svc)
-	if err != nil {
-		return err
-	}
-
-	h.taskManager.UpsertTask(task)
-
-	if svc.Settings.Autostart {
-		// Station-initiated: attribute the start to the station so the run is
-		// auditable as station-originated (supervisor-driven restarts from here
-		// on are TriggeredByService).
-		if startErr := h.taskManager.StartServiceInstances(task.Name, model.TriggeredByStation); startErr != nil {
-			return newError(protocol.ErrorCodeConflict, "%s", startErr.Error())
+	} else {
+		task, err := h.buildServiceTask(svc, running)
+		if err != nil {
+			return err
 		}
+		h.taskManager.UpsertTask(task)
+		name = task.Name
 	}
 
-	slog.Info("service applied", "task", task.Name, "instances", task.Instances, "autostart", svc.Settings.Autostart)
+	// Both are idempotent: a running service is left alone, a stopped one stays stopped.
+	if running {
+		err = h.taskManager.StartService(name)
+	} else {
+		err = h.taskManager.StopService(name)
+	}
+	if err != nil {
+		return newError(protocol.ErrorCodeConflict, "%s", err.Error())
+	}
+	slog.Info("service applied", "task", name, "existing", existing, "state", svc.State)
 	return nil
 }
 
@@ -159,7 +159,7 @@ func (h *InboundHandler) HandleServiceRemove(message protocol.ServiceRemove) err
 // The task name is derived the same way as an inline execution (sanitized
 // taskId) so control messages resolve to the same registered task; status
 // reports carry the taskId itself.
-func (h *InboundHandler) buildServiceTask(svc protocol.ServiceApply) (*model.Task, error) {
+func (h *InboundHandler) buildServiceTask(svc protocol.ServiceApply, running bool) (*model.Task, error) {
 	taskID := strings.TrimSpace(svc.TaskID)
 	if taskID == "" {
 		return nil, newError(protocol.ErrorCodeInvalid, "taskId is required")
@@ -197,7 +197,7 @@ func (h *InboundHandler) buildServiceTask(svc protocol.ServiceApply) (*model.Tas
 		ManualTrigger: true,
 		// The runtime creates the supervisor parked unless Autostart is set,
 		// and StartServiceInstances is a no-op on a parked service.
-		Autostart: settings.Autostart,
+		Autostart: running,
 	}
 	applyServiceSettings(task, settings)
 	if err := applyRunOptions(task, svc.Options); err != nil {
@@ -207,17 +207,15 @@ func (h *InboundHandler) buildServiceTask(svc protocol.ServiceApply) (*model.Tas
 }
 
 // applyServiceSettings overlays the restart knobs a service:apply carries;
-// zero means "keep the current value". The wire's backoffResetAfterMs is the
+// absent means "keep the current value". The wire's backoffResetAfterMs is the
 // daemon's HealthyAfter (which also clears the failed-start streak, a superset
 // of the station-side meaning).
 func applyServiceSettings(task *model.Task, settings *protocol.ServiceSettings) {
-	if settings.RestartDelayMs > 0 {
-		d := time.Duration(settings.RestartDelayMs) * time.Millisecond
-		task.RestartDelay = &d
+	if settings.RestartDelayMs != nil {
+		task.RestartDelay = millisToDuration(settings.RestartDelayMs)
 	}
-	if settings.BackoffResetAfterMs > 0 {
-		d := time.Duration(settings.BackoffResetAfterMs) * time.Millisecond
-		task.HealthyAfter = &d
+	if settings.BackoffResetAfterMs != nil {
+		task.HealthyAfter = millisToDuration(settings.BackoffResetAfterMs)
 	}
 	if settings.RestartBackoff != "" {
 		task.RestartBackoff = model.BackoffCurve(settings.RestartBackoff)

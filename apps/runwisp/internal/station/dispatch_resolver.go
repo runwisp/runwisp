@@ -5,6 +5,7 @@ package station
 
 import (
 	"encoding/json"
+	"errors"
 	"maps"
 	"slices"
 	"strings"
@@ -107,8 +108,14 @@ func (h *InboundHandler) parseAvailableDef(spec json.RawMessage) (model.Executio
 		return nil, newError(protocol.ErrorCodeUnsupported, "execution type %q is not supported by this daemon", head.Type)
 	}
 	execDef, err := parseSpec(spec)
+	if _, ok := errors.AsType[*StationError](err); ok {
+		return nil, err
+	}
 	if err != nil {
 		return nil, newError(protocol.ErrorCodeInvalid, "invalid spec: %v", err)
+	}
+	if err := checkSpecEnums(execDef); err != nil {
+		return nil, err
 	}
 	if status := h.liveAvailability().ForType(execDef.ExecType()); !status.Available {
 		code := protocol.ErrorCodeUnavailable
@@ -222,12 +229,14 @@ func applyRunOptions(task *model.Task, cfg *protocol.RunOptions) error {
 	if len(cfg.Env) > 0 {
 		task.Env = cfg.Env
 	}
-	if cfg.GracefulStopMs > 0 {
-		g := time.Duration(cfg.GracefulStopMs) * time.Millisecond
-		task.GracefulStop = &g
+	if cfg.GracefulStopMs != nil {
+		task.GracefulStop = millisToDuration(cfg.GracefulStopMs)
 	}
 	if cfg.LogMaxBytes > 0 {
 		task.LogMaxSize = cfg.LogMaxBytes
+	}
+	if err := knownEnum("options.logOnFull", cfg.LogOnFull, protocol.LogOnFullValues); err != nil {
+		return err
 	}
 	if cfg.LogOnFull != "" {
 		task.LogOnFull = string(cfg.LogOnFull)

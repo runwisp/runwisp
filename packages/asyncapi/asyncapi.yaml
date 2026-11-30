@@ -77,17 +77,20 @@ info:
     ## Delivery
 
     `execution:update` carries `seq`, increasing per daemon install and kept
-    across restarts. The daemon stores each update before sending it and
-    deletes it once the station's `ack` covers its seq. The station acks only
+    across restarts; the daemon sends updates in seq order. It stores each
+    update before sending it and deletes it once an `ack` covers its seq. The station acks only
     after applying the update durably. Applying an update is idempotent, so
     resends are harmless.
 
     ## Conventions
 
     Durations are integer milliseconds (`...Ms`), sizes integer bytes, times
-    integer Unix milliseconds (UTC, no time zone; 0 or absent = unset), ids
+    integer Unix milliseconds (UTC, no time zone; absent = unset), ids
     opaque strings up to 128 bytes. Log text is
     valid UTF-8 (invalid bytes become U+FFFD). Arrays are `[]`, never `null`.
+
+    An enum value the daemon doesn't know in a station's spec, options or
+    settings is refused as `unsupported`, never run as the default.
 
 defaultContentType: application/json
 
@@ -368,7 +371,8 @@ components:
           description: How often to send agent:stats; absent = never.
         maxFrameBytes:
           type: integer
-          description: Largest frame the station accepts; at least 64 KiB. The daemon batches log lines and search hits to fit, and drops any other frame over it.
+          minimum: 65536
+          description: Largest frame the station accepts. The daemon batches log lines and search hits to fit, and drops any other frame over it.
         tasksSync: { $ref: "#/components/schemas/TasksSyncMode" }
       required: [connectionId, features, heartbeat, maxFrameBytes, tasksSync]
 
@@ -437,8 +441,8 @@ components:
       type: string
       description: |
         Open. `invalid` malformed; `unauthorized`; `forbidden` refused by local
-        policy; `not_found`; `conflict`; `unsupported` unknown command or
-        missing required feature; `unavailable` backend missing; `busy` at
+        policy; `not_found`; `conflict`; `unsupported` unknown command, enum
+        value or missing required feature; `unavailable` backend missing; `busy` at
         capacity; `internal`.
       enum:
         - invalid
@@ -453,6 +457,7 @@ components:
 
     Ack:
       type: object
+      description: Cumulative. Covers every execution:update with a seq up to and including `seq`.
       properties:
         seq: { type: integer, format: int64 }
       required: [seq]
@@ -565,13 +570,13 @@ components:
         group: { type: string }
         description: { type: string }
         spec: { $ref: "#/components/schemas/ExecutionSpec" }
-        timeoutMs: { type: integer }
+        timeoutMs: { type: integer, minimum: 0, description: "0 = no timeout." }
         options: { $ref: "#/components/schemas/RunOptions" }
-        maxConcurrent: { type: integer }
+        maxConcurrent: { type: integer, minimum: 1, description: Absent = no limit. }
         onOverlap: { $ref: "#/components/schemas/OverlapPolicy" }
         restartPolicy: { $ref: "#/components/schemas/RestartPolicy" }
-        maxRetries: { type: integer }
-        retryDelayMs: { type: integer }
+        maxRetries: { type: integer, minimum: 0 }
+        retryDelayMs: { type: integer, minimum: 0, nullable: true, description: "absent = the daemon default; 0 = retry at once." }
         retryBackoff: { $ref: "#/components/schemas/Backoff" }
         schedules:
           type: array
@@ -581,10 +586,13 @@ components:
           nullable: true
           description: null = not set locally; 0 = explicitly no jitter.
         catchUp: { $ref: "#/components/schemas/CatchUp" }
-        maxCatchUpRuns: { type: integer }
+        maxCatchUpRuns: { type: integer, minimum: 0, description: "Cap for catchUp all; 0 = the station's default." }
         params:
           type: object
           additionalProperties: { $ref: "#/components/schemas/TaskParam" }
+        autostart:
+          type: boolean
+          description: A service's instances start when the daemon does. A cron task's shows as its schedules' `enabled`.
         service: { $ref: "#/components/schemas/ServiceSettings" }
         compose: { $ref: "#/components/schemas/ComposeRef", description: "Set on a task imported from a docker compose file: where it came from, for display." }
       required: [name, kind, spec]
@@ -592,6 +600,7 @@ components:
     TaskKind:
       $id: TaskKind
       type: string
+      description: CLOSED. A cron or one-shot task, or a service.
       enum: [task, service]
 
     OverlapPolicy:
@@ -653,7 +662,7 @@ components:
       $id: HTTPBodyKind
       type: string
       enum: [json, form]
-      description: "Open; an unknown kind is refused as `invalid`. json sends `json` as application/json, form sends `fields` URL-encoded."
+      description: "Open; an unknown kind is refused as `unsupported`. json sends `json` as application/json, form sends `fields` URL-encoded."
 
     TaskSchedule:
       type: object
@@ -680,10 +689,9 @@ components:
       type: object
       properties:
         instances: { type: integer, minimum: 1 }
-        autostart: { type: boolean }
-        restartDelayMs: { type: integer }
+        restartDelayMs: { type: integer, minimum: 0, nullable: true, description: "Before each restart; 0 = restart at once." }
         restartBackoff: { $ref: "#/components/schemas/Backoff" }
-        backoffResetAfterMs: { type: integer }
+        backoffResetAfterMs: { type: integer, minimum: 0, nullable: true, description: "Uptime after which an instance counts as healthy; 0 = at once." }
 
     ComposeRef:
       type: object
@@ -838,13 +846,14 @@ components:
     # =========================================================================
     RunOptions:
       type: object
-      description: Per-run knobs. An unset field means the daemon default (for a config spec, the task's own value).
+      description: Per-run knobs. An absent field means the daemon default (for a config spec, the task's own value).
       properties:
         env:
           type: object
           additionalProperties: { type: string }
-        gracefulStopMs: { type: integer, description: SIGTERM to SIGKILL window. }
-        logMaxBytes: { type: integer, format: int64 }
+          description: Replaces the task's own env, not merged into it.
+        gracefulStopMs: { type: integer, minimum: 0, nullable: true, description: "SIGTERM to SIGKILL window; 0 = kill at once." }
+        logMaxBytes: { type: integer, format: int64, minimum: 0, description: "0 = the daemon default." }
         logOnFull: { $ref: "#/components/schemas/LogOnFull" }
         failures:
           type: array
@@ -1085,7 +1094,7 @@ components:
             taskId in execution:update).
         since: { type: integer, format: int64, minimum: 1, description: "Unix ms; only runs that overlap [since, until]: still running, or ended at or after since. Absent = no bound." }
         until: { type: integer, format: int64, minimum: 1, description: "Unix ms; only runs that overlap [since, until]: started at or before until. Absent = no bound." }
-        context: { type: integer, description: "Lines before and after each hit, 0-5." }
+        context: { type: integer, minimum: 0, maximum: 5, description: Lines before and after each hit. }
         maxHits: { type: integer, minimum: 1, description: Stop after this many hits. }
         maxBytes: { type: integer, minimum: 1, description: "Stop after this many bytes of hit text (lines and context). Absent = no limit." }
         timeoutMs: { type: integer, minimum: 1, description: The daemon stops on its own after this long. }
@@ -1113,7 +1122,7 @@ components:
       description: |
         Where a term's edge may sit: `any` position, or a `word` boundary.
         A search with an anchor the daemon doesn't know is refused as
-        `invalid`.
+        `unsupported`.
 
     LogSearchHits:
       type: object
@@ -1169,8 +1178,8 @@ components:
       properties:
         executionId: { type: string }
         purpose: { $ref: "#/components/schemas/UploadPurpose" }
-        fromSeq: { type: integer, description: First chunk seq (log.chunk). }
-        count: { type: integer, description: Targets wanted (log.chunk). }
+        fromSeq: { type: integer, minimum: 0, description: First chunk seq (log.chunk). }
+        count: { type: integer, minimum: 0, description: "Targets wanted (log.chunk); 0 = as many as the station gives at once." }
       required: [executionId, purpose]
 
     UploadPurpose:
@@ -1209,8 +1218,8 @@ components:
       description: |
         Idempotent upsert of a service. Re-sent after reconnect. For a
         service from the daemon's own config, each apply is the station's
-        whole set of overrides of its TOML definition: a field absent or zero
-        (and an absent spec) is the TOML's value, not the last apply's.
+        whole set of overrides of its TOML definition: an absent field (and
+        an absent spec) is the TOML's value, not the last apply's.
       properties:
         taskId:
           type: string
@@ -1220,7 +1229,19 @@ components:
           description: Absent keeps the command of a service from the daemon's own config.
         settings: { $ref: "#/components/schemas/ServiceSettings" }
         options: { $ref: "#/components/schemas/RunOptions" }
-      required: [taskId, settings]
+        state: { $ref: "#/components/schemas/DesiredState" }
+      required: [taskId, settings, state]
+
+    DesiredState:
+      $id: DesiredState
+      type: string
+      description: |
+        Open; an unknown state is refused as `unsupported`. What the daemon makes
+        of the service once applied: `running` starts its instances (running
+        ones are left alone), `stopped` stops them. Holds until the next
+        apply or service:control, for a service from the daemon's own config
+        too; a daemon restart falls back to that service's autostart.
+      enum: [running, stopped]
 
     ServiceControl:
       type: object

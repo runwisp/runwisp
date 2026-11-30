@@ -64,9 +64,9 @@
           "type": "shell",
           "script": "node server.js"
         },
+        "autostart": true,
         "service": {
           "instances": 2,
-          "autostart": true,
           "restartDelayMs": 1000,
           "restartBackoff": "exponential",
           "backoffResetAfterMs": 60000

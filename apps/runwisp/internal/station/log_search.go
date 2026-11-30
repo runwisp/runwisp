@@ -181,6 +181,9 @@ func (s *session) newGrepScan(id string, req protocol.LogSearch) (*grepScan, err
 		return nil, newError(protocol.ErrorCodeInvalid, "maxHits and timeoutMs must be positive")
 	}
 	matcher, err := searchMatcher(req)
+	if _, ok := errors.AsType[*StationError](err); ok {
+		return nil, err
+	}
 	if err != nil {
 		return nil, newError(protocol.ErrorCodeInvalid, "%s", err.Error())
 	}
@@ -237,7 +240,10 @@ func wordAnchor(a protocol.TermAnchor) (bool, error) {
 	case protocol.TermAnchorWord:
 		return true, nil
 	}
-	return false, fmt.Errorf("unknown term anchor %q", a)
+	if a == "" {
+		return false, errors.New("term anchor is required")
+	}
+	return false, newError(protocol.ErrorCodeUnsupported, "unknown term anchor %q", a)
 }
 
 // lookupRun finds the run of a station execution. One the daemon accepted
