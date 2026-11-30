@@ -797,3 +797,33 @@ func TestHandleServiceControl_ResolvesBareNameAndStationID(t *testing.T) {
 		assert.Equal(t, []string{"station-svc-1"}, runner.startedServices)
 	})
 }
+
+// Each apply starts from the TOML definition, so an override the station
+// stops sending (reset) gives the TOML's command and env back.
+func TestHandleServiceApply_MergeResetsToTOML(t *testing.T) {
+	toml := &model.Task{
+		Name:          "heartbeat",
+		Kind:          model.KindService,
+		ManualTrigger: true,
+		Restart:       model.RestartAlways,
+		Instances:     1,
+		MaxConcurrent: 1,
+		Env:           map[string]string{"A": "1"},
+		ExecutionDef:  &model.ShellExecution{Script: "heartbeat.sh"},
+	}
+	live := *toml
+	h := newDispatchHandler(shellAvailable(), map[string]*model.Task{"heartbeat": &live})
+	h.localTasks = runtime.NewTaskRegistry(map[string]*model.Task{"heartbeat": toml})
+	runner := h.taskManager.(*fakeTaskRunner)
+
+	require.NoError(t, h.HandleServiceApply(protocol.ServiceApply{
+		TaskID: "heartbeat", Spec: shellScript(t, "override.sh"),
+		Settings: &protocol.ServiceSettings{Instances: 2},
+	}))
+	require.NoError(t, h.HandleServiceApply(protocol.ServiceApply{TaskID: "heartbeat"}))
+	require.Len(t, runner.upserted, 2)
+	got := runner.upserted[1]
+	assert.Same(t, toml.ExecutionDef, got.ExecutionDef)
+	assert.Equal(t, 1, got.Instances)
+	assert.Equal(t, map[string]string{"A": "1"}, got.Env)
+}

@@ -225,7 +225,7 @@ func applyServiceSettings(task *model.Task, settings *protocol.ServiceSettings) 
 }
 
 // specAbsent reports a spec the station left out or sent as null, which on
-// service:apply means "keep the daemon's own command".
+// service:apply means the TOML's own command.
 func specAbsent(spec json.RawMessage) bool {
 	return len(spec) == 0 || string(spec) == "null"
 }
@@ -263,12 +263,18 @@ func (h *InboundHandler) resolveServiceTarget(taskID string) (name string, exist
 	return sanitizeStationTaskName(taskID), false, nil
 }
 
-// mergeServiceApply overlays the fields a service:apply carries onto an
-// existing (synced TOML) service definition, leaving every field it does not
-// address untouched. The station reasserts the full effective state on each
-// apply, so absent/zero fields mean "keep the current value". spec is applied
-// only when present: null or absent keeps the TOML command.
+// mergeServiceApply overlays the fields a service:apply carries onto a synced
+// TOML service's definition, leaving every field it does not address
+// untouched: absent/zero fields and an absent spec keep the TOML's value.
+// Each apply is the station's whole set of overrides, so it starts from the
+// TOML definition: what the station leaves out (a reset override) goes back
+// to the TOML's value, not the last apply's.
 func (h *InboundHandler) mergeServiceApply(task *model.Task, svc protocol.ServiceApply) error {
+	if h.localTasks != nil {
+		if base, ok := h.localTasks.Get(task.Name); ok {
+			*task = *base
+		}
+	}
 	// manual_trigger = false locks a service to its TOML definition, the same
 	// gate HandleServiceControl applies; an apply would otherwise rescale or
 	// retune it.
