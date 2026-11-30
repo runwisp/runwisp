@@ -197,6 +197,7 @@ tasks:
     script: |
       set -e
       cd ../ui && playwright test --config playwright.demo-video.config.ts
+      bun scripts/frame-demo-video.ts
       bash scripts/encode-demo-video.sh
     deps:
       - '~:build'
