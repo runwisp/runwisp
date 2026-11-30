@@ -77,12 +77,12 @@ await mkdir(outDir, { recursive: true });
 const browser = await chromium.launch();
 const page = await browser.newPage();
 // Serve the PNGs to the page from disk; the page has no file:// access.
-await page.route("http://frames.local/**", async (route) => {
+await page.route("https://frames.local/**", async (route) => {
     const name = new URL(route.request().url()).pathname.slice(1);
     const path = name === "chrome.png" ? chromePath : join(framesDir, name);
     await route.fulfill({ body: await readFile(path), contentType: "image/png" });
 });
-await page.goto("http://frames.local/chrome.png");
+await page.goto("https://frames.local/chrome.png");
 
 for (const [i, f] of frames.entries()) {
     const dataUrl = await page.evaluate(
