@@ -595,9 +595,12 @@ func TestResolveDispatchTask_ConfigTaskOverlay(t *testing.T) {
 	require.ErrorAs(t, err, &ce)
 	assert.Equal(t, protocol.ErrorCodeInvalid, ce.Code)
 
+	// timeoutMs 0 is no timeout, even over the TOML's own.
+	toml.Timeout = new(time.Minute)
 	_, overlay, err = h.resolveDispatchTask(protocol.ExecutionDispatch{Spec: configScript(t, "mytask")})
 	require.NoError(t, err)
-	assert.Nil(t, overlay, "no overrides, no overlay")
+	assert.Zero(t, (&model.Run{Overlay: overlay}).TaskFor(toml).TimeoutValue())
+	assert.Equal(t, time.Minute, toml.TimeoutValue())
 }
 
 func (f *fakeTaskRunner) triggeredIDs() []string {

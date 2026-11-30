@@ -93,8 +93,8 @@ type Welcome struct {
 	// Optional features this station understands. Empty in v1.0.
 	Features  []string   `json:"features"`
 	Heartbeat *Heartbeat `json:"heartbeat"`
-	// How often to send agent:stats. 0 = don't.
-	StatsIntervalMs int `json:"statsIntervalMs"`
+	// How often to send agent:stats; absent = never.
+	StatsIntervalMs int `json:"statsIntervalMs,omitzero"`
 	// Largest frame the station accepts; at least 64 KiB. The daemon batches log lines and search hits to fit, and drops any other frame over it.
 	MaxFrameBytes int           `json:"maxFrameBytes"`
 	TasksSync     TasksSyncMode `json:"tasksSync"`
@@ -270,7 +270,8 @@ type TaskDefinition struct {
 	MaxCatchUpRuns int                   `json:"maxCatchUpRuns,omitzero"`
 	Params         map[string]*TaskParam `json:"params,omitzero"`
 	Service        *ServiceSettings      `json:"service,omitzero"`
-	Compose        *ComposeRef           `json:"compose,omitzero"`
+	// Set on a task imported from a docker compose file: where it came from, for display.
+	Compose *ComposeRef `json:"compose,omitzero"`
 }
 
 type TaskKind string
@@ -540,7 +541,12 @@ type RunOptions struct {
 	GracefulStopMs int       `json:"gracefulStopMs,omitzero"`
 	LogMaxBytes    int64     `json:"logMaxBytes,omitzero"`
 	LogOnFull      LogOnFull `json:"logOnFull,omitzero"`
-	// The task's `failures` policy in runwisp.toml syntax. Invalid = refused with `invalid`.
+	// Which ends count as failed (isFailure), as runwisp.toml's
+	// `failures`. Each entry is an EndReason other than succeeded, an
+	// exit code `N` or range `N-M` within 1-255, or `output:<RE2>` (an
+	// output line matching). Plain entries replace the default policy;
+	// entries all prefixed `+` (add) or `-` (drop) adjust it. Mixing
+	// the two, or an entry that doesn't parse, is refused with `invalid`.
 	Failures []string `json:"failures,omitzero"`
 }
 
@@ -553,8 +559,8 @@ type ExecutionDispatch struct {
 	TaskID string            `json:"taskId"`
 	Spec   ExecutionSpec     `json:"spec"`
 	Inputs map[string]string `json:"inputs,omitzero"`
-	// 0 = no timeout (config spec - the task's own).
-	TimeoutMs int         `json:"timeoutMs,omitzero"`
+	// 0 = no timeout. For a config spec it replaces the task's own.
+	TimeoutMs int         `json:"timeoutMs"`
 	Options   *RunOptions `json:"options,omitzero"`
 	LogUpload LogUpload   `json:"logUpload"`
 }
@@ -652,7 +658,7 @@ type LogArchive struct {
 	Key string `json:"key"`
 	// Gzipped size.
 	Bytes int64 `json:"bytes"`
-	// Log chunks uploaded (seq 0..chunks-1); null = unknown.
+	// Log chunks uploaded (seq 0..chunks-1); absent = unknown (an archive retried after a daemon restart).
 	Chunks *int `json:"chunks,omitzero"`
 }
 
@@ -666,7 +672,7 @@ type LogSubscribe struct {
 	// First absolute line; 0 = start; negative = the last -fromLine lines (a tail).
 	FromLine int64 `json:"fromLine"`
 	Follow   bool  `json:"follow"`
-	// 0 = no limit.
+	// Most lines to send; absent = no limit.
 	Limit int64 `json:"limit,omitzero"`
 }
 
@@ -704,7 +710,7 @@ type LogGap struct {
 type LogLine struct {
 	// Absolute line index.
 	N int64 `json:"n"`
-	// Unix ms; 0 = unknown.
+	// Unix ms; absent = unknown.
 	Ts     int64     `json:"ts,omitzero"`
 	Stream LogStream `json:"stream"`
 	// No trailing newline.
@@ -749,15 +755,15 @@ type LogSearch struct {
 	// daemon's own (the taskName of a config spec, or a service run's
 	// taskId in execution:update).
 	Tasks []string `json:"tasks,omitzero"`
-	// Unix ms; only runs that overlap [since, until]: still running, or ended at or after since. 0 = no bound.
+	// Unix ms; only runs that overlap [since, until]: still running, or ended at or after since. Absent = no bound.
 	Since int64 `json:"since,omitzero"`
-	// Unix ms; only runs that overlap [since, until]: started at or before until. 0 = no bound.
+	// Unix ms; only runs that overlap [since, until]: started at or before until. Absent = no bound.
 	Until int64 `json:"until,omitzero"`
 	// Lines before and after each hit, 0-5.
 	Context int `json:"context,omitzero"`
 	// Stop after this many hits.
 	MaxHits int `json:"maxHits"`
-	// Stop after this many bytes of hit text (lines and context). 0 = no limit.
+	// Stop after this many bytes of hit text (lines and context). Absent = no limit.
 	MaxBytes int `json:"maxBytes,omitzero"`
 	// The daemon stops on its own after this long.
 	TimeoutMs int `json:"timeoutMs"`
@@ -810,7 +816,7 @@ type LogSearchProgress struct {
 type LogSearchResult struct {
 	Progress *LogSearchProgress `json:"progress"`
 	Stopped  LogSearchStop      `json:"stopped"`
-	// With executionId, when the search stopped before the log's end, the line after the last hit sent. 0 = nothing left.
+	// With executionId, unless stopped is done, the line to resume the search from.
 	NextLine int64 `json:"nextLine,omitzero"`
 }
 
@@ -860,12 +866,14 @@ type UploadTarget struct {
 	Key     string            `json:"key"`
 }
 
-// Idempotent upsert of a service. Re-sent after reconnect. spec null
-// keeps the daemon's own command for a service from its config.
+// Idempotent upsert of a service. Re-sent after reconnect. For a
+// service from the daemon's own config, each apply is the station's
+// whole set of overrides of its TOML definition: a field absent or zero
+// (and an absent spec) is the TOML's value, not the last apply's.
 type ServiceApply struct {
 	// The station's task, or the name of a service the daemon defines itself.
 	TaskID string `json:"taskId"`
-	// null (or absent) keeps the daemon's own command.
+	// Absent keeps the command of a service from the daemon's own config.
 	Spec     ExecutionSpec    `json:"spec,omitzero"`
 	Settings *ServiceSettings `json:"settings"`
 	Options  *RunOptions      `json:"options,omitzero"`

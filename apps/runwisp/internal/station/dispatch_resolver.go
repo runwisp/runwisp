@@ -69,17 +69,15 @@ func (h *InboundHandler) resolveDispatchTask(dispatch protocol.ExecutionDispatch
 }
 
 // configOverlay applies the station's overrides of a TOML task to one run: the
-// run options (failures, env, graceful stop, log cap) and the timeout. The task's own definition is untouched, so the TOML's schedules and
-// local triggers keep running it as written. A station that predates
-// overrides echoes the TOML's own synced values back, which the overlay
-// re-applies unchanged; env goes through the same RUNWISP_ALLOW=station-dispatch gate
-// as a service's only when it differs from the TOML's, so that echo never
-// trips it. An invalid list rejects the dispatch here, before a run exists.
+// run options (failures, env, graceful stop, log cap) and the timeout, which
+// the dispatch always carries (0 = none). The task's own definition is
+// untouched, so the TOML's schedules and local triggers keep running it as
+// written. The station sends back what the sync told it unless it overrode a
+// value; env goes through the same RUNWISP_ALLOW=station-dispatch gate as a
+// service's only when it differs from the TOML's, so that echo never trips
+// it. An invalid list rejects the dispatch here, before a run exists.
 func (h *InboundHandler) configOverlay(task *model.Task, dispatch protocol.ExecutionDispatch) (func(*model.Task), error) {
-	cfg, timeoutMs := dispatch.Options, dispatch.TimeoutMs
-	if cfg == nil && timeoutMs <= 0 {
-		return nil, nil
-	}
+	cfg, timeout := dispatch.Options, time.Duration(max(dispatch.TimeoutMs, 0))*time.Millisecond
 	if cfg != nil && len(cfg.Env) > 0 && !maps.Equal(cfg.Env, task.Env) {
 		if err := h.checkEnvOverrideAllowed(task, cfg); err != nil {
 			return nil, err
@@ -91,10 +89,7 @@ func (h *InboundHandler) configOverlay(task *model.Task, dispatch protocol.Execu
 	}
 	return func(t *model.Task) {
 		_ = applyRunOptions(t, cfg) // validated on the probe above
-		if timeoutMs > 0 {
-			d := time.Duration(timeoutMs) * time.Millisecond
-			t.Timeout = &d
-		}
+		t.Timeout = new(timeout)
 	}, nil
 }
 

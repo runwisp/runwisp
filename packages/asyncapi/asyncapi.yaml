@@ -364,12 +364,13 @@ components:
         heartbeat: { $ref: "#/components/schemas/Heartbeat" }
         statsIntervalMs:
           type: integer
-          description: How often to send agent:stats. 0 = don't.
+          minimum: 1
+          description: How often to send agent:stats; absent = never.
         maxFrameBytes:
           type: integer
           description: Largest frame the station accepts; at least 64 KiB. The daemon batches log lines and search hits to fit, and drops any other frame over it.
         tasksSync: { $ref: "#/components/schemas/TasksSyncMode" }
-      required: [connectionId, features, heartbeat, statsIntervalMs, maxFrameBytes, tasksSync]
+      required: [connectionId, features, heartbeat, maxFrameBytes, tasksSync]
 
     TasksSyncMode:
       $id: TasksSyncMode
@@ -585,7 +586,7 @@ components:
           type: object
           additionalProperties: { $ref: "#/components/schemas/TaskParam" }
         service: { $ref: "#/components/schemas/ServiceSettings" }
-        compose: { $ref: "#/components/schemas/ComposeRef" }
+        compose: { $ref: "#/components/schemas/ComposeRef", description: "Set on a task imported from a docker compose file: where it came from, for display." }
       required: [name, kind, spec]
 
     TaskKind:
@@ -848,7 +849,13 @@ components:
         failures:
           type: array
           items: { type: string }
-          description: The task's `failures` policy in runwisp.toml syntax. Invalid = refused with `invalid`.
+          description: |
+            Which ends count as failed (isFailure), as runwisp.toml's
+            `failures`. Each entry is an EndReason other than succeeded, an
+            exit code `N` or range `N-M` within 1-255, or `output:<RE2>` (an
+            output line matching). Plain entries replace the default policy;
+            entries all prefixed `+` (add) or `-` (drop) adjust it. Mixing
+            the two, or an entry that doesn't parse, is refused with `invalid`.
 
     ExecutionDispatch:
       type: object
@@ -863,10 +870,10 @@ components:
         inputs:
           type: object
           additionalProperties: { type: string }
-        timeoutMs: { type: integer, description: 0 = no timeout (config spec - the task's own). }
+        timeoutMs: { type: integer, minimum: 0, description: "0 = no timeout. For a config spec it replaces the task's own." }
         options: { $ref: "#/components/schemas/RunOptions" }
         logUpload: { $ref: "#/components/schemas/LogUpload" }
-      required: [executionId, taskId, spec, logUpload]
+      required: [executionId, taskId, spec, timeoutMs, logUpload]
 
     LogUpload:
       $id: LogUpload
@@ -965,7 +972,7 @@ components:
         chunks:
           type: integer
           nullable: true
-          description: Log chunks uploaded (seq 0..chunks-1); null = unknown.
+          description: Log chunks uploaded (seq 0..chunks-1); absent = unknown (an archive retried after a daemon restart).
       required: [key, bytes]
 
     # =========================================================================
@@ -983,7 +990,7 @@ components:
         executionId: { type: string }
         fromLine: { type: integer, format: int64, description: "First absolute line; 0 = start; negative = the last -fromLine lines (a tail)." }
         follow: { type: boolean }
-        limit: { type: integer, format: int64, description: 0 = no limit. }
+        limit: { type: integer, format: int64, minimum: 1, description: Most lines to send; absent = no limit. }
       required: [executionId, fromLine, follow]
 
     LogSubscribeResult:
@@ -1024,7 +1031,7 @@ components:
       type: object
       properties:
         n: { type: integer, format: int64, description: Absolute line index. }
-        ts: { type: integer, format: int64, description: Unix ms; 0 = unknown. }
+        ts: { type: integer, format: int64, description: Unix ms; absent = unknown. }
         stream: { $ref: "#/components/schemas/LogStream" }
         text: { type: string, description: No trailing newline. }
         continued: { type: boolean, description: Continues an oversized split line. }
@@ -1076,11 +1083,11 @@ components:
             execution:dispatch or service:apply, or a task name of the
             daemon's own (the taskName of a config spec, or a service run's
             taskId in execution:update).
-        since: { type: integer, format: int64, description: "Unix ms; only runs that overlap [since, until]: still running, or ended at or after since. 0 = no bound." }
-        until: { type: integer, format: int64, description: "Unix ms; only runs that overlap [since, until]: started at or before until. 0 = no bound." }
+        since: { type: integer, format: int64, minimum: 1, description: "Unix ms; only runs that overlap [since, until]: still running, or ended at or after since. Absent = no bound." }
+        until: { type: integer, format: int64, minimum: 1, description: "Unix ms; only runs that overlap [since, until]: started at or before until. Absent = no bound." }
         context: { type: integer, description: "Lines before and after each hit, 0-5." }
         maxHits: { type: integer, minimum: 1, description: Stop after this many hits. }
-        maxBytes: { type: integer, description: "Stop after this many bytes of hit text (lines and context). 0 = no limit." }
+        maxBytes: { type: integer, minimum: 1, description: "Stop after this many bytes of hit text (lines and context). Absent = no limit." }
         timeoutMs: { type: integer, minimum: 1, description: The daemon stops on its own after this long. }
       required: [maxHits, timeoutMs]
 
@@ -1148,7 +1155,7 @@ components:
         nextLine:
           type: integer
           format: int64
-          description: With executionId, when the search stopped before the log's end, the line after the last hit sent. 0 = nothing left.
+          description: With executionId, unless stopped is done, the line to resume the search from.
       required: [progress, stopped]
 
     LogSearchStop:
@@ -1200,15 +1207,17 @@ components:
     ServiceApply:
       type: object
       description: |
-        Idempotent upsert of a service. Re-sent after reconnect. spec null
-        keeps the daemon's own command for a service from its config.
+        Idempotent upsert of a service. Re-sent after reconnect. For a
+        service from the daemon's own config, each apply is the station's
+        whole set of overrides of its TOML definition: a field absent or zero
+        (and an absent spec) is the TOML's value, not the last apply's.
       properties:
         taskId:
           type: string
           description: The station's task, or the name of a service the daemon defines itself.
         spec:
           $ref: "#/components/schemas/ExecutionSpec"
-          description: null (or absent) keeps the daemon's own command.
+          description: Absent keeps the command of a service from the daemon's own config.
         settings: { $ref: "#/components/schemas/ServiceSettings" }
         options: { $ref: "#/components/schemas/RunOptions" }
       required: [taskId, settings]
