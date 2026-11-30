@@ -70,6 +70,16 @@ final class WorkerTest extends TestCase
         );
     }
 
+    public function testThePasswordHintLeavesOutADataDirTheCliFindsItself(): void
+    {
+        $cwd = (string) getcwd();
+        $settings = new Settings('app', "$cwd/storage/runwisp", 9477, '127.0.0.1', null, true, 'runwisp', $cwd);
+        self::assertMatchesRegularExpression(
+            '~, get the password with: (vendor/bin/)?runwisp password$~',
+            self::announced($settings)[0],
+        );
+    }
+
     /** @return list<string> */
     private static function announced(Settings $settings): array
     {
