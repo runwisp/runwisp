@@ -29,8 +29,8 @@ const (
 	// realistic burst (pending-run replay on startup) while staying well below
 	// 1 MB of reserved channel ring memory.
 	persistenceChannelSize = 1024
-	errTaskNotFoundFmt     = "task not found: %s"
-	errTaskNotServiceFmt   = "task %s is not a service"
+	errTaskNotFoundFmt     = "%w: %s"
+	errTaskNotServiceFmt   = "%w: %s"
 	errTaskIsServiceFmt    = "task %s is a service, not a task"
 )
 
@@ -39,11 +39,18 @@ const (
 // short keeps boot gating responsive without busy-looping.
 const serviceHealthPollInterval = 250 * time.Millisecond
 
-// errShuttingDown is returned by TriggerRunWithOptions once Shutdown has begun.
+// ErrShuttingDown is returned by TriggerRunWithOptions once Shutdown has begun.
 // Refusing to start a run under the lock is what makes shutdown race-free: a
 // run that slips past Shutdown's single cancel pass would never have its
 // context cancelled, orphaning its process and hanging the drain forever.
-var errShuttingDown = errors.New("task manager is shutting down")
+var ErrShuttingDown = errors.New("task manager is shutting down")
+
+// ErrTaskNotFound and ErrTaskNotService reject an operation on a task name the
+// manager doesn't hold, or that isn't a service; the wrapped message names it.
+var (
+	ErrTaskNotFound   = errors.New("task not found")
+	ErrTaskNotService = errors.New("task is not a service")
+)
 
 // TriggerRunOptions customise run creation for non-local invocations.
 type TriggerRunOptions struct {
@@ -484,17 +491,17 @@ func (m *defaultTaskManager) TriggerRunWithOptions(taskName string, options Trig
 	}()
 	defer m.mu.Unlock()
 
-	// Refuse new runs once shutdown has begun (see errShuttingDown). Shutdown
+	// Refuse new runs once shutdown has begun (see ErrShuttingDown). Shutdown
 	// sets isShutdown before taking m.mu for its cancel pass, so checking it
 	// here under the lock is race-free: a trigger either commits before
 	// Shutdown's pass (and gets cancelled by it) or observes the flag and bails.
 	if m.isShutdown.Load() {
-		return nil, errShuttingDown
+		return nil, ErrShuttingDown
 	}
 
 	ts, exists := m.tasks[taskName]
 	if !exists {
-		return nil, fmt.Errorf(errTaskNotFoundFmt, taskName)
+		return nil, fmt.Errorf(errTaskNotFoundFmt, ErrTaskNotFound, taskName)
 	}
 
 	triggeredBy := options.TriggeredBy
@@ -630,7 +637,7 @@ func (m *defaultTaskManager) triggerJittered(taskName string, tick time.Time) (s
 		ScheduledAt: tick,
 	})
 	if err != nil {
-		if !errors.Is(err, errShuttingDown) {
+		if !errors.Is(err, ErrShuttingDown) {
 			slog.Error("Jittered run failed to start", "task", taskName, "err", err)
 		}
 		return "", false
@@ -674,7 +681,7 @@ func (m *defaultTaskManager) recordPhantomRun(taskName string, at time.Time, rea
 
 	ts, exists := m.tasks[taskName]
 	if !exists {
-		return fmt.Errorf(errTaskNotFoundFmt, taskName)
+		return fmt.Errorf(errTaskNotFoundFmt, ErrTaskNotFound, taskName)
 	}
 
 	run = &model.Run{

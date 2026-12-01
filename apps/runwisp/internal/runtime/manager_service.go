@@ -48,10 +48,10 @@ func (m *defaultTaskManager) StartServiceInstances(taskName string, triggeredBy 
 func (m *defaultTaskManager) serviceLocked(taskName string) (*taskState, error) {
 	ts, exists := m.tasks[taskName]
 	if !exists {
-		return nil, fmt.Errorf(errTaskNotFoundFmt, taskName)
+		return nil, fmt.Errorf(errTaskNotFoundFmt, ErrTaskNotFound, taskName)
 	}
 	if !ts.task.Kind.IsService() {
-		return nil, fmt.Errorf(errTaskNotServiceFmt, taskName)
+		return nil, fmt.Errorf(errTaskNotServiceFmt, ErrTaskNotService, taskName)
 	}
 	return ts, nil
 }
@@ -214,10 +214,10 @@ func (m *defaultTaskManager) serviceUnrecoverable(taskName string) (bool, error)
 	defer m.mu.RUnlock()
 	ts, ok := m.tasks[taskName]
 	if !ok {
-		return true, fmt.Errorf(errTaskNotFoundFmt, taskName)
+		return true, fmt.Errorf(errTaskNotFoundFmt, ErrTaskNotFound, taskName)
 	}
 	if ts.supervisor == nil {
-		return true, fmt.Errorf(errTaskNotServiceFmt, taskName)
+		return true, fmt.Errorf(errTaskNotServiceFmt, ErrTaskNotService, taskName)
 	}
 	if ts.supervisor.IsStopped() {
 		return true, fmt.Errorf("service %s is stopped", taskName)
@@ -258,6 +258,7 @@ func (m *defaultTaskManager) ServiceSnapshot(taskName string) (model.ServiceSnap
 			RestartCount: ts.supervisor.Attempts(i),
 			StartFails:   ts.supervisor.StartFails(i),
 			LastExitCode: ts.supervisor.LastExitCode(i),
+			LastSignal:   ts.supervisor.LastSignal(i),
 			RunID:        ts.supervisor.LastRun(i),
 		}
 		switch {

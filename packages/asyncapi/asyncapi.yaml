@@ -66,13 +66,28 @@ info:
 
     1. daemon -> `hello` (first frame, nothing else before it)
     2. station -> `welcome`, or `goodbye` and close
-    3. daemon resends every unacknowledged `execution:update`, sends
-       `service:status` for each service, and `tasks:sync` when
-       `welcome.tasksSync` is `full`.
+    3. daemon -> `agent:update`, if its features or identity changed since
+       hello.
+    4. daemon -> `tasks:sync`, when the station lacks its catalog
+       (`welcome.tasksSync` is `full`, or a reload changed the catalog since
+       hello). A result with a `retryable` error, or none within 30 s, is
+       retried in this session after 1 s, doubling to 30 s; any other error
+       leaves it to the next session's hello. Steps 5 and 6 wait until the
+       sync succeeded or failed for good, so the station knows the catalog,
+       runwisp.toml services included, before it hears of their runs.
+    5. daemon resends every unacknowledged `execution:update` in seq order,
+       then sends new ones as they are stored.
+    6. daemon -> `service:status` for each service, then on every change.
 
-    Either side may send `goodbye` and close at any time. Liveness: the daemon
-    sends `ping` every `welcome.heartbeat.intervalMs`; the station answers
-    `pong`. A side that hears nothing for `heartbeat.timeoutMs` closes.
+    Later, a reload that changes the catalog sends `tasks:sync` again,
+    retried the same way. Either side may send `goodbye` and close at any
+    time.
+
+    Liveness: the daemon sends `ping` every `welcome.heartbeat.intervalMs`;
+    the station answers `pong`. Every frame received counts as liveness, not
+    only ping and pong: a side that receives no frame at all for
+    `heartbeat.timeoutMs` closes. The station may send `pong` unprompted, for
+    example to keep the session alive while it holds off reading.
 
     ## Delivery
 
@@ -83,6 +98,11 @@ info:
     knows the update can never apply (malformed, or for an execution it has
     no record of), so one bad update never holds back the acks after it.
     Applying an update is idempotent, so resends are harmless.
+
+    Flow control: with `welcome.maxUnackedUpdates` set, the daemon keeps at
+    most that many `execution:update` frames sent and not yet covered by an
+    `ack`, and sends the next one only once an ack makes room. It limits no
+    other frame.
 
     Several installs may share one runner token, each with its own
     `installId`. Executions, their seqs, dispatch idempotency and
@@ -102,6 +122,59 @@ info:
 
     A nullable field is omitted rather than sent as `null`; a receiver
     treats `null` and absent the same.
+
+    ## Log objects
+
+    What the daemon uploads to `upload:request` targets, with the target's
+    headers, or with `Content-Encoding: gzip` and
+    `Content-Type: text/plain; charset=utf-8` when the target names none.
+    Both kinds are gzip (RFC 1952) of the run's stored log.
+
+    The stored log is UTF-8 text, one `\n`-terminated line per log line,
+    numbered from 0 across the whole run (log:lines `n`). Each line is the
+    text behind its stream's prefix:
+
+    - stdout: no prefix. A stdout line that happens to start with one of the
+      prefixes below reads back as that stream.
+    - stderr: `[ERR] `.
+    - system (lines the daemon writes itself): `[YYYY-MM-DD HH:MM:SS] [SYSTEM] `,
+      the time in the daemon's local zone; a reader also accepts the line
+      without the time part.
+
+    A line the daemon split at its maximum line size is stored as separate
+    lines. Only the very last line of a log can lack its `\n` (a daemon
+    killed mid-write).
+
+    `log.chunk` (logUpload `stream`): one gzip member holding the bytes the
+    log grew by since the previous chunk, at most 4 MiB, cut after the last
+    whole line (only a single line over 4 MiB is cut inside it). The last
+    chunk of a run, sent once it finished, holds whatever is left. Chunks are
+    numbered from 0 (UploadTarget `chunk`) and go up about every 5 s while
+    the run goes; joined in order they are the log from the line streaming
+    began at, which is 0 unless `logOnFull: drop_old` rotated the log before
+    the first chunk. A rotation after that doesn't break the order. A chunk
+    carries no line numbers and no block table.
+
+    `log.archive` (logUpload `archive` or `stream`), uploaded once the run
+    finished: the log as the daemon still holds it, as one gzip member
+    (browsers' DecompressionStream accepts no more). It starts at line
+    `LogArchive.firstLine`; lines before it were rotated away
+    (`logOnFull: drop_old`) and the daemon no longer has them. The header
+    has no FNAME, FCOMMENT, MTIME or FHCRC, OS 255; the trailer is the
+    CRC-32 and size mod 2^32 of the whole uncompressed log. The deflate
+    stream is cut into blocks at a line end once a block holds 4 MiB of
+    uncompressed text (4 MiB, then on to the end of that line). Each block
+    is deflated by a fresh compressor, and every block but the last ends
+    with a sync flush, so a block starts byte-aligned, refers to nothing
+    before it and inflates on its own. The block table rides in the FEXTRA
+    field (FLG.FEXTRA set) as subfield `RB` (SI1 `R`, SI2 `B`): byte 1 (the
+    table's version), then per block, in order, its compressed length and
+    its uncompressed length, each an unsigned LEB128 varint (Go's
+    `binary.AppendUvarint`). Compressed lengths count from the first deflate
+    byte, right after the header. To read block k, inflate from the sum of
+    the earlier blocks' compressed lengths and stop after its uncompressed
+    length. An archive whose table would overflow FEXTRA's 64 KiB has no RB
+    subfield and is read whole.
 
 defaultContentType: application/json
 
@@ -306,7 +379,16 @@ components:
       properties:
         installId:
           type: string
-          description: Stable id of this daemon install. Several installs may share one runner token.
+          description: |
+            This install's id. Several installs may share one runner token;
+            each has its own installId. It is random, generated once per data
+            directory and stored there, so it survives restarts and upgrades.
+            The daemon can't tell a copied data directory from the original,
+            so copies (a cloned VM image, a copied volume) must not share one.
+            When a second connection comes with an installId already
+            connected, the station keeps one of them and sends the other
+            goodbye `duplicate_install` with `retry: false`; that daemon stops
+            connecting until its station settings change or it restarts.
         agent: { $ref: "#/components/schemas/AgentInfo" }
         features:
           type: object
@@ -339,7 +421,7 @@ components:
         os: { type: string, description: "linux, darwin, windows, ..." }
         arch: { type: string, description: "amd64, arm64, ..." }
         host: { type: string, description: Hostname. }
-        name: { type: string, description: "`[daemon] name` display label; empty when unset." }
+        name: { type: string, description: "`[daemon] name` display label; absent when unset." }
       required: [version, os, arch, host]
 
     FeatureStatus:
@@ -372,9 +454,12 @@ components:
       properties:
         connectionId: { type: string }
         features:
-          type: array
-          items: { type: string }
-          description: Optional features this station understands. Empty in v1.0.
+          type: object
+          additionalProperties: { $ref: "#/components/schemas/FeatureStatus" }
+          description: |
+            Optional features this station understands, by name, with whether
+            each can be used now, as hello's. A name that's absent is not
+            understood. None in v1.0, so `{}`.
         heartbeat: { $ref: "#/components/schemas/Heartbeat" }
         statsIntervalMs:
           type: integer
@@ -383,7 +468,17 @@ components:
         maxFrameBytes:
           type: integer
           minimum: 65536
-          description: Largest frame the station accepts. The daemon batches log lines and search hits to fit, and drops any other frame over it.
+          description: |
+            Largest frame the station accepts. The daemon batches log lines
+            and search hits to fit, and drops any other frame over it. A
+            tasks:sync is one frame: the whole catalog, scripts included, must
+            fit, or the station never gets it.
+        maxUnackedUpdates:
+          type: integer
+          minimum: 1
+          description: |
+            Most execution:update frames the daemon keeps sent and not yet
+            acked; it waits for an ack before sending more. Absent = no limit.
         tasksSync: { $ref: "#/components/schemas/TasksSyncMode" }
       required: [connectionId, features, heartbeat, maxFrameBytes, tasksSync]
 
@@ -457,10 +552,22 @@ components:
       $id: ErrorCode
       type: string
       description: |
-        Open. `invalid` malformed; `unauthorized`; `forbidden` refused by local
-        policy; `not_found`; `conflict`; `unsupported` unknown command, enum
-        value or missing required feature; `unavailable` backend missing; `busy` at
-        capacity; `internal`.
+        Open; act on `retryable`, which is authoritative.
+        `invalid`: malformed, or a value that doesn't fit; the same command
+        fails again.
+        `unauthorized`.
+        `forbidden`: refused by the receiver's local policy (RUNWISP_ALLOW,
+        manual_trigger = false, a service from runwisp.toml).
+        `not_found`: names something the receiver doesn't have.
+        `conflict`: collides with something the receiver holds (a name a
+        runwisp.toml task already has; a service message naming a task that
+        isn't a service).
+        `unsupported`: an unknown command or enum value, a missing required
+        feature, or one this host can't provide (its feature isn't
+        `available`).
+        `unavailable`: transient, can't now; retry later. Always retryable.
+        `busy`: at capacity; retryable.
+        `internal`: the receiver failed.
       enum:
         - invalid
         - unauthorized
@@ -518,9 +625,9 @@ components:
           type: number
           nullable: true
           description: 1-minute load average, as the OS reports it (not a percent).
-        memTotalBytes: { type: integer, format: int64 }
-        memUsedBytes: { type: integer, format: int64, description: Total minus available. }
-        cpuCores: { type: integer }
+        memTotalBytes: { type: integer, format: int64, minimum: 1 }
+        memUsedBytes: { type: integer, format: int64, minimum: 1, description: Total minus available. }
+        cpuCores: { type: integer, minimum: 1 }
 
     DaemonStats:
       type: object
@@ -544,8 +651,10 @@ components:
       type: object
       description: |
         Replace the runner token. The daemon stores it durably before
-        answering; the station may revoke the old token after a result
-        without error.
+        answering. Several installs can share one runner token, so the
+        station must not revoke a token another install still uses: it
+        revokes the old token only once every install that used it has
+        answered its new one without error.
       properties:
         token: { type: string }
       required: [token]
@@ -587,7 +696,7 @@ components:
         group: { type: string }
         description: { type: string }
         spec: { $ref: "#/components/schemas/ExecutionSpec", description: "A task is one of the ExecutionSpec types. Units of other kinds are not synced." }
-        timeoutMs: { type: integer, minimum: 0, description: "0 = no timeout." }
+        timeoutMs: { type: integer, minimum: 1, description: Absent = no timeout. }
         options: { $ref: "#/components/schemas/RunOptions" }
         maxConcurrent: { type: integer, minimum: 1, description: Absent = no limit. }
         onOverlap: { $ref: "#/components/schemas/OverlapPolicy" }
@@ -608,7 +717,7 @@ components:
           nullable: true
           description: Absent = not set locally; 0 = explicitly no jitter.
         catchUp: { $ref: "#/components/schemas/CatchUp" }
-        maxCatchUpRuns: { type: integer, minimum: 0, description: "Cap for catchUp all; 0 = the station's default." }
+        maxCatchUpRuns: { type: integer, minimum: 1, description: "Cap for catchUp all; absent = the station's default." }
         params:
           type: array
           description: In declaration order. Arg params are positional in this order, and options are emitted in it.
@@ -623,7 +732,9 @@ components:
     TaskKind:
       $id: TaskKind
       type: string
-      description: CLOSED. A cron or one-shot task, or a service.
+      description: |
+        Open. `task` (a cron or one-shot task) or `service`. A station that
+        doesn't know a kind leaves the task out.
       enum: [task, service]
 
     OverlapPolicy:
@@ -704,9 +815,11 @@ components:
         key:
           type: string
           description: |
-            The input name, as `inputs` keys it. For an option or flag, the
-            literal token (`--force`, or `--level=` when a trailing `=` glues
-            the value on). For an env param, the variable name. For an arg, its label.
+            The param's identity, unique within the task: the `inputs` key and
+            how the daemon names it in runwisp.toml, its API and run history.
+            For an option or flag it is also the literal token passed
+            (`--force`, or `--level=` when a trailing `=` glues the value on);
+            for an env param, the variable name; for an arg, its label.
         kind: { $ref: "#/components/schemas/ParamKind" }
         type: { $ref: "#/components/schemas/ParamType" }
         required: { type: boolean }
@@ -721,7 +834,7 @@ components:
     ServiceSettings:
       type: object
       properties:
-        instances: { type: integer, minimum: 1 }
+        instances: { type: integer, minimum: 1, description: "Absent = 1; on service:apply for a service from the daemon's own config, its own." }
         restartDelayMs: { type: integer, minimum: 0, nullable: true, description: "Before each restart; 0 = restart at once." }
         restartBackoff: { $ref: "#/components/schemas/Backoff" }
         backoffResetAfterMs: { type: integer, minimum: 0, nullable: true, description: "Uptime after which an instance counts as healthy; 0 = at once." }
@@ -754,7 +867,7 @@ components:
       properties:
         type: { type: string, const: shell }
         script: { type: string }
-        shell: { type: string, description: "Absolute interpreter path; empty = /bin/sh." }
+        shell: { type: string, description: "Absolute interpreter path; absent = /bin/sh." }
         workingDir: { type: string }
         umask: { type: string, description: 3 or 4 octal digits. }
         envBase: { $ref: "#/components/schemas/EnvBase", description: Default inherit. }
@@ -886,7 +999,7 @@ components:
           additionalProperties: { type: string }
           description: Replaces the task's own env, not merged into it; `{}` clears it.
         gracefulStopMs: { type: integer, minimum: 0, nullable: true, description: "SIGTERM to SIGKILL window; 0 = kill at once." }
-        logMaxBytes: { type: integer, format: int64, minimum: 0, description: "0 = the daemon default." }
+        logMaxBytes: { type: integer, format: int64, minimum: 1 }
         logOnFull: { $ref: "#/components/schemas/LogOnFull" }
         failures:
           type: array
@@ -906,8 +1019,27 @@ components:
       type: object
       description: |
         Idempotent by executionId: a repeat succeeds again without a second
-        run. Rejections: not_found (no such config task), forbidden (local
-        policy), unavailable (backend missing), busy (retryable).
+        run. A result without error is the acceptance; a run that then ends
+        before it starts (on_overlap skip, a full queue) says so in its
+        finished update. An executionId a stop named first (see
+        ExecutionStop) is accepted and finished at once with reason
+        `stopped`. A refusal leaves no run behind:
+        - `invalid`: a required field is missing, or the spec, params,
+          inputs or options don't parse or don't fit (an input naming no
+          param or a reserved environment variable, params with a config
+          spec, a failures list that doesn't parse).
+        - `unsupported`: an unknown spec type or enum value, an unknown end
+          reason in failures, a `requires` feature the daemon lacks, or a
+          spec type whose backend this host lacks (no Docker; a config spec
+          with no runwisp.toml tasks), as its `exec.X` feature shows.
+        - `forbidden`: local policy: the spec type is off (RUNWISP_ALLOW),
+          the config spec names a service or a task with manual_trigger =
+          false, or changes its env without RUNWISP_ALLOW=station-dispatch.
+        - `not_found`: the config spec names no task of the daemon's config.
+        - `conflict`: an inline spec's taskId maps onto a runwisp.toml task's
+          name (`station-<taskId>`).
+        - `unavailable` (retryable): the daemon is shutting down.
+        - `internal`: anything unexpected.
       properties:
         executionId: { type: string }
         taskId: { type: string, description: The station's task this runs. }
@@ -948,7 +1080,15 @@ components:
       description: |
         Stops a running execution, or one accepted and still waiting to start;
         either finishes with reason stopped. Stopping a finished execution
-        succeeds; one the daemon never had is refused with not_found.
+        succeeds. One the daemon can't stop yet (its state is still settling)
+        is refused with `unavailable`, retryable.
+
+        A stop travels apart from its dispatch and can arrive first. A stop
+        for an executionId the daemon never had is refused with `not_found`,
+        and the daemon remembers the id for 10 minutes (the latest 1024 such
+        ids): a dispatch of it in that time is accepted and at once finished
+        with an execution:update of reason `stopped` and no startedAt,
+        exitCode or log. Nothing runs.
       properties:
         executionId: { type: string }
       required: [executionId]
@@ -988,23 +1128,33 @@ components:
         status:
           $ref: "#/components/schemas/ExecutionStatus"
           description: running or finished. A dispatch's result is its acceptance; accepted appears only in hello's inventory.
-        startedAt: { type: integer, format: int64, description: Unix ms. }
-        finishedAt: { type: integer, format: int64, description: Unix ms. }
+        startedAt: { type: integer, format: int64, minimum: 1, description: Unix ms. }
+        finishedAt: { type: integer, format: int64, minimum: 1, description: Unix ms. }
         reason:
           $ref: "#/components/schemas/EndReason"
           description: Set when finished.
         isFailure:
           type: boolean
           nullable: true
-          description: Set when finished. Whether the run counts as failed under its failures policy.
+          description: |
+            Set when finished. Whether the run failed, under its failures
+            policy; this alone decides it. `reason` only says how the run
+            ended: `failed` can come with isFailure false (an exit code the
+            policy doesn't count, or `failures = []`), `stopped` with
+            isFailure true (`stopped` in failures), and `failed` with exitCode
+            0 when an `output:` pattern matched. `succeeded` is never a
+            failure.
         exitCode:
           type: integer
           nullable: true
           description: Set when the process exited on its own. Absent for a run that never started or was killed by a signal.
         signal:
-          type: integer
-          nullable: true
-          description: Set when the process was killed by this signal number.
+          type: string
+          pattern: "^SIG[A-Z0-9+-]+$"
+          description: |
+            Set when the process was killed by a signal: its POSIX name as the
+            daemon's OS knows it (SIGKILL, SIGTERM), since numbers differ
+            between platforms. A signal with no name is sent as SIG<number>.
         usage: { $ref: "#/components/schemas/ExecutionUsage" }
         log: { $ref: "#/components/schemas/LogArchive" }
       required: [seq, executionId, status]
@@ -1012,7 +1162,9 @@ components:
     EndReason:
       $id: EndReason
       type: string
-      description: Open. Why a run finished; a receiver that doesn't know the value uses isFailure.
+      description: |
+        Open. How a run ended, not whether it failed (isFailure says that). A
+        receiver that doesn't know the value goes by isFailure.
       enum:
         - succeeded
         - failed
@@ -1042,7 +1194,14 @@ components:
         chunks:
           type: integer
           nullable: true
-          description: Log chunks uploaded (seq 0..chunks-1); absent = unknown (an archive retried after a daemon restart).
+          description: Log chunks uploaded (chunk 0..chunks-1); absent = unknown (an archive retried after a daemon restart).
+        firstLine:
+          type: integer
+          format: int64
+          minimum: 0
+          description: |
+            Absolute line index of the archive's first line; absent = 0. The
+            lines before it were rotated away (logOnFull drop_old).
       required: [key, bytes]
 
     # =========================================================================
@@ -1091,7 +1250,10 @@ components:
 
     LogGap:
       type: object
-      description: Lines [from, to) were dropped under backpressure; replay them if needed.
+      description: |
+        Lines [from, to) are gone from the daemon (rotated away under
+        logOnFull drop_old) and can't be fetched from it again. A station
+        that took the run's log chunks may still have them there.
       properties:
         from: { type: integer, format: int64 }
         to: { type: integer, format: int64 }
@@ -1101,7 +1263,7 @@ components:
       type: object
       properties:
         n: { type: integer, format: int64, description: Absolute line index. }
-        ts: { type: integer, format: int64, description: Unix ms; absent = unknown. }
+        ts: { type: integer, format: int64, minimum: 1, description: Unix ms; absent = unknown. }
         stream: { $ref: "#/components/schemas/LogStream" }
         text: { type: string, description: No trailing newline. }
         continued:
@@ -1248,8 +1410,8 @@ components:
       properties:
         executionId: { type: string }
         purpose: { $ref: "#/components/schemas/UploadPurpose" }
-        fromSeq: { type: integer, minimum: 0, description: First chunk seq (log.chunk). }
-        count: { type: integer, minimum: 0, description: "Targets wanted (log.chunk); 0 = as many as the station gives at once." }
+        fromChunk: { type: integer, minimum: 0, description: "First chunk (log.chunk); absent = 0." }
+        count: { type: integer, minimum: 1, description: "Targets wanted (log.chunk); absent = as many as the station gives at once." }
       required: [executionId, purpose]
 
     UploadPurpose:
@@ -1272,7 +1434,7 @@ components:
     UploadTarget:
       type: object
       properties:
-        seq: { type: integer }
+        chunk: { type: integer, minimum: 0, nullable: true, description: Set on a log.chunk target. The chunk it takes. }
         url: { type: string }
         method: { type: string }
         headers:
@@ -1376,10 +1538,33 @@ components:
         instance: { type: integer, description: 0-based slot. }
         state: { $ref: "#/components/schemas/ServiceInstanceState" }
         pid: { type: integer, nullable: true }
-        startedAt: { type: integer, format: int64, description: Unix ms. }
-        restartCount: { type: integer, description: "Exits since the last healthy run, operator actions included." }
-        startFails: { type: integer, description: Failed starts in a row since the last healthy run. }
-        lastExitCode: { type: integer, nullable: true }
+        startedAt: { type: integer, format: int64, minimum: 1, description: Unix ms. }
+        restartCount:
+          type: integer
+          description: |
+            Exits of this slot's runs, operator stops and restarts included,
+            counted afresh from the exit of a run that had become healthy (up
+            backoffResetAfterMs, or passed its health check): that exit counts
+            as 1. 0 before the first exit; a daemon restart resets it.
+        startFails:
+          type: integer
+          description: |
+            Runs in a row that ended failed, or exited 0, before becoming
+            healthy. A healthy run, or one ending any other way (stopped),
+            resets it; past the service's start retries the slot is fatal.
+        lastExitCode:
+          type: integer
+          nullable: true
+          description: |
+            Exit code of the slot's latest ended run, when its process exited
+            on its own. Absent when it was killed by a signal (see lastSignal),
+            never started, or no run ended since the daemon started.
+        lastSignal:
+          type: string
+          pattern: "^SIG[A-Z0-9+-]+$"
+          description: |
+            Set when the slot's latest ended run was killed by a signal: its
+            name as in ExecutionUpdate.signal. lastExitCode is then absent.
         executionId:
           type: string
           description: The slot's current or latest run, as in execution:update. Absent before its first run.

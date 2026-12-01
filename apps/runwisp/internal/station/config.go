@@ -28,6 +28,8 @@ type Config struct {
 	ConfiguredToken string
 	AgentVersion    string
 	Fingerprint     string
+	// InstallID is hello's installId, set by ApplyInstallID.
+	InstallID string
 	// AllowInsecure mirrors RUNWISP_STATION_ALLOW_INSECURE=true: besides an
 	// http:// station URL it lets log archives go to http:// and private-IP
 	// upload URLs. Plain http:// sends the runner token and every command

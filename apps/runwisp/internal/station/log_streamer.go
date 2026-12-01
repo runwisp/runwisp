@@ -42,8 +42,8 @@ type chunkStream struct {
 	stop        chan struct{}
 	done        chan struct{}
 
-	targets  []protocol.UploadTarget // for chunks seq, seq+1, ...
-	seq      int                     // next chunk to upload == chunks uploaded so far
+	targets  []protocol.UploadTarget // for chunks chunk, chunk+1, ...
+	chunk    int                     // next chunk to upload == chunks uploaded so far
 	failedAt time.Time               // last failed upload:request
 	capped   bool                    // the station handed out its last target, or refused one
 }
@@ -96,17 +96,17 @@ func (u *LogUploader) StopStream(ctx context.Context, executionID string) *int {
 	}
 	close(s.stop)
 	<-s.done
-	if s.seq > 0 {
+	if s.chunk > 0 {
 		u.flushChunks(ctx, s, true)
 	}
 	if s.file != nil {
 		_ = s.file.Close()
 	}
-	return new(s.seq)
+	return new(s.chunk)
 }
 
 // flushChunks uploads everything new in the log file, one chunk per target.
-// A failed upload leaves the offset alone so the next tick retries the seq.
+// A failed upload leaves the offset alone so the next tick retries the chunk.
 func (u *LogUploader) flushChunks(ctx context.Context, s *chunkStream, final bool) {
 	for {
 		data, rotated, err := s.next(final)
@@ -138,13 +138,14 @@ func (u *LogUploader) flushChunks(ctx context.Context, s *chunkStream, final boo
 			return
 		}
 		s.off += int64(len(data))
-		s.seq++
+		s.chunk++
 		s.targets = s.targets[1:]
 	}
 }
 
 // next reads the next chunk from the held log file. Unless final, it stops at
-// the last complete line so a chunk never splits one. rotated reports that the
+// the last complete line so a chunk never splits one; only a single line
+// longer than a whole chunk is cut. rotated reports that the
 // log path now names a different file (drop_old moved this one to .prev): the
 // held handle still reads the old segment to its end before switching.
 func (s *chunkStream) next(final bool) ([]byte, bool, error) {
@@ -175,8 +176,10 @@ func (s *chunkStream) next(final bool) ([]byte, bool, error) {
 		return nil, rotated, err
 	}
 	buf = buf[:n]
-	if !final && !rotated && n < logChunkMaxBytes {
-		buf = buf[:bytes.LastIndexByte(buf, '\n')+1]
+	if !final {
+		if end := bytes.LastIndexByte(buf, '\n') + 1; end > 0 || (!rotated && n < logChunkMaxBytes) {
+			buf = buf[:end]
+		}
 	}
 	return buf, rotated, nil
 }
@@ -186,7 +189,7 @@ func (s *chunkStream) next(final bool) ([]byte, bool, error) {
 // for this execution is reached: the stream uses what it got, then stops.
 func (u *LogUploader) nextTarget(ctx context.Context, s *chunkStream) (protocol.UploadTarget, bool) {
 	if len(s.targets) == 0 && !s.capped && time.Since(s.failedAt) >= logChunkRequestRetry {
-		res, err := u.request(ctx, protocol.UploadRequest{ExecutionID: s.executionID, Purpose: protocol.UploadPurposeLogChunk, FromSeq: s.seq, Count: logChunkBatch})
+		res, err := u.request(ctx, protocol.UploadRequest{ExecutionID: s.executionID, Purpose: protocol.UploadPurposeLogChunk, FromChunk: s.chunk, Count: logChunkBatch})
 		switch se, isStation := errors.AsType[*StationError](err); {
 		case err == nil:
 			s.targets = res.Uploads

@@ -31,7 +31,15 @@ type Empty struct {
 }
 
 type Hello struct {
-	// Stable id of this daemon install. Several installs may share one runner token.
+	// This install's id. Several installs may share one runner token;
+	// each has its own installId. It is random, generated once per data
+	// directory and stored there, so it survives restarts and upgrades.
+	// The daemon can't tell a copied data directory from the original,
+	// so copies (a cloned VM image, a copied volume) must not share one.
+	// When a second connection comes with an installId already
+	// connected, the station keeps one of them and sends the other
+	// goodbye `duplicate_install` with `retry: false`; that daemon stops
+	// connecting until its station settings change or it restarts.
 	InstallID string     `json:"installId"`
 	Agent     *AgentInfo `json:"agent"`
 	// Optional features this daemon understands, by name, with whether
@@ -60,7 +68,7 @@ type AgentInfo struct {
 	Arch string `json:"arch"`
 	// Hostname.
 	Host string `json:"host"`
-	// `[daemon] name` display label; empty when unset.
+	// `[daemon] name` display label; absent when unset.
 	Name string `json:"name,omitzero"`
 }
 
@@ -90,14 +98,22 @@ type InventoryEntry struct {
 
 type Welcome struct {
 	ConnectionID string `json:"connectionId"`
-	// Optional features this station understands. Empty in v1.0.
-	Features  []string   `json:"features"`
-	Heartbeat *Heartbeat `json:"heartbeat"`
+	// Optional features this station understands, by name, with whether
+	// each can be used now, as hello's. A name that's absent is not
+	// understood. None in v1.0, so `{}`.
+	Features  map[string]*FeatureStatus `json:"features"`
+	Heartbeat *Heartbeat                `json:"heartbeat"`
 	// How often to send agent:stats; absent = never.
 	StatsIntervalMs int `json:"statsIntervalMs,omitzero"`
-	// Largest frame the station accepts. The daemon batches log lines and search hits to fit, and drops any other frame over it.
-	MaxFrameBytes int           `json:"maxFrameBytes"`
-	TasksSync     TasksSyncMode `json:"tasksSync"`
+	// Largest frame the station accepts. The daemon batches log lines
+	// and search hits to fit, and drops any other frame over it. A
+	// tasks:sync is one frame: the whole catalog, scripts included, must
+	// fit, or the station never gets it.
+	MaxFrameBytes int `json:"maxFrameBytes"`
+	// Most execution:update frames the daemon keeps sent and not yet
+	// acked; it waits for an ack before sending more. Absent = no limit.
+	MaxUnackedUpdates int           `json:"maxUnackedUpdates,omitzero"`
+	TasksSync         TasksSyncMode `json:"tasksSync"`
 }
 
 // What the daemon sends of its task catalog after welcome: `none` (the
@@ -158,10 +174,22 @@ type ErrorInfo struct {
 	Retryable bool `json:"retryable"`
 }
 
-// Open. `invalid` malformed; `unauthorized`; `forbidden` refused by local
-// policy; `not_found`; `conflict`; `unsupported` unknown command, enum
-// value or missing required feature; `unavailable` backend missing; `busy` at
-// capacity; `internal`.
+// Open; act on `retryable`, which is authoritative.
+// `invalid`: malformed, or a value that doesn't fit; the same command
+// fails again.
+// `unauthorized`.
+// `forbidden`: refused by the receiver's local policy (RUNWISP_ALLOW,
+// manual_trigger = false, a service from runwisp.toml).
+// `not_found`: names something the receiver doesn't have.
+// `conflict`: collides with something the receiver holds (a name a
+// runwisp.toml task already has; a service message naming a task that
+// isn't a service).
+// `unsupported`: an unknown command or enum value, a missing required
+// feature, or one this host can't provide (its feature isn't
+// `available`).
+// `unavailable`: transient, can't now; retry later. Always retryable.
+// `busy`: at capacity; retryable.
+// `internal`: the receiver failed.
 type ErrorCode string
 
 const (
@@ -228,8 +256,10 @@ type AgentUpgrade struct {
 }
 
 // Replace the runner token. The daemon stores it durably before
-// answering; the station may revoke the old token after a result
-// without error.
+// answering. Several installs can share one runner token, so the
+// station must not revoke a token another install still uses: it
+// revokes the old token only once every install that used it has
+// answered its new one without error.
 type AgentCredentials struct {
 	Token string `json:"token"`
 }
@@ -261,7 +291,7 @@ type TaskDefinition struct {
 	Description string   `json:"description,omitzero"`
 	// A task is one of the ExecutionSpec types. Units of other kinds are not synced.
 	Spec ExecutionSpec `json:"spec"`
-	// 0 = no timeout.
+	// Absent = no timeout.
 	TimeoutMs int         `json:"timeoutMs,omitzero"`
 	Options   *RunOptions `json:"options,omitzero"`
 	// Absent = no limit.
@@ -278,7 +308,7 @@ type TaskDefinition struct {
 	// Absent = not set locally; 0 = explicitly no jitter.
 	JitterMs *int    `json:"jitterMs,omitzero"`
 	CatchUp  CatchUp `json:"catchUp,omitzero"`
-	// Cap for catchUp all; 0 = the station's default.
+	// Cap for catchUp all; absent = the station's default.
 	MaxCatchUpRuns int `json:"maxCatchUpRuns,omitzero"`
 	// In declaration order. Arg params are positional in this order, and options are emitted in it.
 	Params []TaskParam `json:"params,omitzero"`
@@ -289,7 +319,8 @@ type TaskDefinition struct {
 	Compose *ComposeRef `json:"compose,omitzero"`
 }
 
-// CLOSED. A cron or one-shot task, or a service.
+// Open. `task` (a cron or one-shot task) or `service`. A station that
+// doesn't know a kind leaves the task out.
 type TaskKind string
 
 const (
@@ -424,9 +455,11 @@ type TaskSchedule struct {
 }
 
 type TaskParam struct {
-	// The input name, as `inputs` keys it. For an option or flag, the
-	// literal token (`--force`, or `--level=` when a trailing `=` glues
-	// the value on). For an env param, the variable name. For an arg, its label.
+	// The param's identity, unique within the task: the `inputs` key and
+	// how the daemon names it in runwisp.toml, its API and run history.
+	// For an option or flag it is also the literal token passed
+	// (`--force`, or `--level=` when a trailing `=` glues the value on);
+	// for an env param, the variable name; for an arg, its label.
 	Key         string    `json:"key"`
 	Kind        ParamKind `json:"kind"`
 	Type        ParamType `json:"type"`
@@ -438,6 +471,7 @@ type TaskParam struct {
 }
 
 type ServiceSettings struct {
+	// Absent = 1; on service:apply for a service from the daemon's own config, its own.
 	Instances int `json:"instances,omitzero"`
 	// Before each restart; 0 = restart at once.
 	RestartDelayMs *int    `json:"restartDelayMs,omitzero"`
@@ -460,7 +494,7 @@ type ExecutionSpec = json.RawMessage
 type ShellSpec struct {
 	Type   string `json:"type"`
 	Script string `json:"script"`
-	// Absolute interpreter path; empty = /bin/sh.
+	// Absolute interpreter path; absent = /bin/sh.
 	Shell      string `json:"shell,omitzero"`
 	WorkingDir string `json:"workingDir,omitzero"`
 	// 3 or 4 octal digits.
@@ -563,10 +597,9 @@ type RunOptions struct {
 	// Replaces the task's own env, not merged into it; `{}` clears it.
 	Env map[string]string `json:"env,omitzero"`
 	// SIGTERM to SIGKILL window; 0 = kill at once.
-	GracefulStopMs *int `json:"gracefulStopMs,omitzero"`
-	// 0 = the daemon default.
-	LogMaxBytes int64     `json:"logMaxBytes,omitzero"`
-	LogOnFull   LogOnFull `json:"logOnFull,omitzero"`
+	GracefulStopMs *int      `json:"gracefulStopMs,omitzero"`
+	LogMaxBytes    int64     `json:"logMaxBytes,omitzero"`
+	LogOnFull      LogOnFull `json:"logOnFull,omitzero"`
 	// Which ends count as failed (isFailure), as runwisp.toml's
 	// `failures`. Each entry is an EndReason other than succeeded, an
 	// exit code `N` or range `N-M` within 1-255, or `output:<RE2>` (an
@@ -580,8 +613,27 @@ type RunOptions struct {
 }
 
 // Idempotent by executionId: a repeat succeeds again without a second
-// run. Rejections: not_found (no such config task), forbidden (local
-// policy), unavailable (backend missing), busy (retryable).
+// run. A result without error is the acceptance; a run that then ends
+// before it starts (on_overlap skip, a full queue) says so in its
+// finished update. An executionId a stop named first (see
+// ExecutionStop) is accepted and finished at once with reason
+// `stopped`. A refusal leaves no run behind:
+//   - `invalid`: a required field is missing, or the spec, params,
+//     inputs or options don't parse or don't fit (an input naming no
+//     param or a reserved environment variable, params with a config
+//     spec, a failures list that doesn't parse).
+//   - `unsupported`: an unknown spec type or enum value, an unknown end
+//     reason in failures, a `requires` feature the daemon lacks, or a
+//     spec type whose backend this host lacks (no Docker; a config spec
+//     with no runwisp.toml tasks), as its `exec.X` feature shows.
+//   - `forbidden`: local policy: the spec type is off (RUNWISP_ALLOW),
+//     the config spec names a service or a task with manual_trigger =
+//     false, or changes its env without RUNWISP_ALLOW=station-dispatch.
+//   - `not_found`: the config spec names no task of the daemon's config.
+//   - `conflict`: an inline spec's taskId maps onto a runwisp.toml task's
+//     name (`station-<taskId>`).
+//   - `unavailable` (retryable): the daemon is shutting down.
+//   - `internal`: anything unexpected.
 type ExecutionDispatch struct {
 	ExecutionID string `json:"executionId"`
 	// The station's task this runs.
@@ -619,7 +671,15 @@ var LogUploadValues = []LogUpload{LogUploadNone, LogUploadArchive, LogUploadStre
 
 // Stops a running execution, or one accepted and still waiting to start;
 // either finishes with reason stopped. Stopping a finished execution
-// succeeds; one the daemon never had is refused with not_found.
+// succeeds. One the daemon can't stop yet (its state is still settling)
+// is refused with `unavailable`, retryable.
+//
+// A stop travels apart from its dispatch and can arrive first. A stop
+// for an executionId the daemon never had is refused with `not_found`,
+// and the daemon remembers the id for 10 minutes (the latest 1024 such
+// ids): a dispatch of it in that time is accepted and at once finished
+// with an execution:update of reason `stopped` and no startedAt,
+// exitCode or log. Nothing runs.
 type ExecutionStop struct {
 	ExecutionID string `json:"executionId"`
 }
@@ -662,17 +722,26 @@ type ExecutionUpdate struct {
 	FinishedAt int64 `json:"finishedAt,omitzero"`
 	// Set when finished.
 	Reason EndReason `json:"reason,omitzero"`
-	// Set when finished. Whether the run counts as failed under its failures policy.
+	// Set when finished. Whether the run failed, under its failures
+	// policy; this alone decides it. `reason` only says how the run
+	// ended: `failed` can come with isFailure false (an exit code the
+	// policy doesn't count, or `failures = []`), `stopped` with
+	// isFailure true (`stopped` in failures), and `failed` with exitCode
+	// 0 when an `output:` pattern matched. `succeeded` is never a
+	// failure.
 	IsFailure *bool `json:"isFailure,omitzero"`
 	// Set when the process exited on its own. Absent for a run that never started or was killed by a signal.
 	ExitCode *int `json:"exitCode,omitzero"`
-	// Set when the process was killed by this signal number.
-	Signal *int            `json:"signal,omitzero"`
+	// Set when the process was killed by a signal: its POSIX name as the
+	// daemon's OS knows it (SIGKILL, SIGTERM), since numbers differ
+	// between platforms. A signal with no name is sent as SIG<number>.
+	Signal string          `json:"signal,omitzero"`
 	Usage  *ExecutionUsage `json:"usage,omitzero"`
 	Log    *LogArchive     `json:"log,omitzero"`
 }
 
-// Open. Why a run finished; a receiver that doesn't know the value uses isFailure.
+// Open. How a run ended, not whether it failed (isFailure says that). A
+// receiver that doesn't know the value goes by isFailure.
 type EndReason string
 
 const (
@@ -703,8 +772,11 @@ type LogArchive struct {
 	Key string `json:"key"`
 	// Gzipped size.
 	Bytes int64 `json:"bytes"`
-	// Log chunks uploaded (seq 0..chunks-1); absent = unknown (an archive retried after a daemon restart).
+	// Log chunks uploaded (chunk 0..chunks-1); absent = unknown (an archive retried after a daemon restart).
 	Chunks *int `json:"chunks,omitzero"`
+	// Absolute line index of the archive's first line; absent = 0. The
+	// lines before it were rotated away (logOnFull drop_old).
+	FirstLine int64 `json:"firstLine,omitzero"`
 }
 
 // Streams log:lines (replyTo = this command's id) from fromLine on, then,
@@ -746,7 +818,9 @@ type LogLines struct {
 	Gap   *LogGap   `json:"gap,omitzero"`
 }
 
-// Lines [from, to) were dropped under backpressure; replay them if needed.
+// Lines [from, to) are gone from the daemon (rotated away under
+// logOnFull drop_old) and can't be fetched from it again. A station
+// that took the run's log chunks may still have them there.
 type LogGap struct {
 	From int64 `json:"from"`
 	To   int64 `json:"to"`
@@ -886,9 +960,9 @@ var LogSearchStopValues = []LogSearchStop{LogSearchStopDone, LogSearchStopMaxHit
 type UploadRequest struct {
 	ExecutionID string        `json:"executionId"`
 	Purpose     UploadPurpose `json:"purpose"`
-	// First chunk seq (log.chunk).
-	FromSeq int `json:"fromSeq,omitzero"`
-	// Targets wanted (log.chunk); 0 = as many as the station gives at once.
+	// First chunk (log.chunk); absent = 0.
+	FromChunk int `json:"fromChunk,omitzero"`
+	// Targets wanted (log.chunk); absent = as many as the station gives at once.
 	Count int `json:"count,omitzero"`
 }
 
@@ -909,7 +983,8 @@ type UploadRequestResult struct {
 }
 
 type UploadTarget struct {
-	Seq    int    `json:"seq,omitzero"`
+	// Set on a log.chunk target. The chunk it takes.
+	Chunk  *int   `json:"chunk,omitzero"`
 	URL    string `json:"url"`
 	Method string `json:"method"`
 	// Send exactly these headers with the upload.
@@ -1018,11 +1093,22 @@ type ServiceInstance struct {
 	Pid      *int                 `json:"pid,omitzero"`
 	// Unix ms.
 	StartedAt int64 `json:"startedAt,omitzero"`
-	// Exits since the last healthy run, operator actions included.
+	// Exits of this slot's runs, operator stops and restarts included,
+	// counted afresh from the exit of a run that had become healthy (up
+	// backoffResetAfterMs, or passed its health check): that exit counts
+	// as 1. 0 before the first exit; a daemon restart resets it.
 	RestartCount int `json:"restartCount"`
-	// Failed starts in a row since the last healthy run.
-	StartFails   int  `json:"startFails"`
+	// Runs in a row that ended failed, or exited 0, before becoming
+	// healthy. A healthy run, or one ending any other way (stopped),
+	// resets it; past the service's start retries the slot is fatal.
+	StartFails int `json:"startFails"`
+	// Exit code of the slot's latest ended run, when its process exited
+	// on its own. Absent when it was killed by a signal (see lastSignal),
+	// never started, or no run ended since the daemon started.
 	LastExitCode *int `json:"lastExitCode,omitzero"`
+	// Set when the slot's latest ended run was killed by a signal: its
+	// name as in ExecutionUpdate.signal. lastExitCode is then absent.
+	LastSignal string `json:"lastSignal,omitzero"`
 	// The slot's current or latest run, as in execution:update. Absent before its first run.
 	ExecutionID string `json:"executionId,omitzero"`
 }

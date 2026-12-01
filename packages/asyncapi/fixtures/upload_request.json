@@ -4,7 +4,7 @@
   "data": {
     "executionId": "ex_01JC8Y5T",
     "purpose": "log.chunk",
-    "fromSeq": 3,
+    "fromChunk": 3,
     "count": 20
   }
 }

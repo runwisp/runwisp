@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -261,8 +262,8 @@ func answerUploads(st *stationtest.Station, u *uploadTarget, archive bool) {
 			res.Uploads = append(res.Uploads, protocol.UploadTarget{URL: u.srv.URL + "/logs/" + req.ExecutionID, Method: "PUT", Headers: map[string]string{"X-Sig": "abc"}, Key: "logs/" + req.ExecutionID + ".gz"})
 		case req.Purpose == protocol.UploadPurposeLogChunk:
 			for i := range 2 {
-				seq := req.FromSeq + i
-				res.Uploads = append(res.Uploads, protocol.UploadTarget{Seq: seq, URL: fmt.Sprintf("%s/chunks/%s/%d", u.srv.URL, req.ExecutionID, seq), Method: "PUT", Key: fmt.Sprintf("chunk-%d", seq)})
+				chunk := req.FromChunk + i
+				res.Uploads = append(res.Uploads, protocol.UploadTarget{Chunk: new(chunk), URL: fmt.Sprintf("%s/chunks/%s/%d", u.srv.URL, req.ExecutionID, chunk), Method: "PUT", Key: fmt.Sprintf("chunk-%d", chunk)})
 			}
 		}
 		return res, nil
@@ -368,17 +369,17 @@ func TestLogStream_ChunksUseRequestedTargetsUntilCapped(t *testing.T) {
 	s := &chunkStream{executionID: "e1", path: log.path}
 	h.client.uploader.flushChunks(t.Context(), s, false)
 	req := stationtest.Decode[protocol.UploadRequest](t, st, "upload:request", nil)
-	assert.Equal(t, protocol.UploadRequest{ExecutionID: "e1", Purpose: protocol.UploadPurposeLogChunk, FromSeq: 0, Count: logChunkBatch}, req)
-	assert.Equal(t, 1, s.seq)
+	assert.Equal(t, protocol.UploadRequest{ExecutionID: "e1", Purpose: protocol.UploadPurposeLogChunk, Count: logChunkBatch}, req)
+	assert.Equal(t, 1, s.chunk)
 	assert.True(t, s.capped)
 	require.Len(t, s.targets, 1, "the second target is kept for the next chunk")
 
 	log.write(t, 3, 4, nil)
 	h.client.uploader.flushChunks(t.Context(), s, false)
-	assert.Equal(t, 2, s.seq)
+	assert.Equal(t, 2, s.chunk)
 	log.write(t, 4, 5, nil)
 	h.client.uploader.flushChunks(t.Context(), s, false)
-	assert.Equal(t, 2, s.seq, "no targets left after the cap")
+	assert.Equal(t, 2, s.chunk, "no targets left after the cap")
 	assert.Equal(t, 1, st.Count("upload:request"))
 	target.mu.Lock()
 	assert.Equal(t, 2, target.puts)
@@ -458,4 +459,52 @@ func TestServiceRun_FollowsLogUpload(t *testing.T) {
 	stationtest.Decode[protocol.ExecutionUpdate](t, st, "execution:update", nil)
 	assert.True(t, h.client.uploader.isPending("r2"))
 	assert.False(t, h.client.uploader.wantsStream("r2"), "logUpload archive: no chunks while it runs")
+}
+
+// After a drop_old rotation the archive holds the current segment only, and
+// names the line it starts at.
+func TestUpload_ArchiveAfterRotationNamesItsFirstLine(t *testing.T) {
+	st := stationtest.New(t)
+	st.AutoAck = true
+	target := newUploadTarget(t)
+	answerUploads(st, target, true)
+	h := newHarness(t, st, nil)
+	log := newRunLog(t, h, "e1")
+	require.NoError(t, log.writer.Close())
+	w, err := executor.NewLogWriter(executor.LogWriterOpts{LogPath: log.path, LogDir: h.logDir, MaxSize: 512, Overflow: model.LogOverflowDropOld})
+	require.NoError(t, err)
+	for n := range 100 {
+		_, err := w.WriteLineEvent(fmt.Sprintf("line %d", n), logutil.StreamStdout)
+		require.NoError(t, err)
+	}
+	require.NoError(t, w.Close())
+	rotated := logutil.ReadLogMeta(log.path).RotatedLines
+	require.Positive(t, rotated)
+	first, _, _, err := logutil.ReadLineRange(log.path, rotated, 1)
+	require.NoError(t, err)
+	require.Len(t, first, 1)
+	require.NoError(t, h.client.uploader.RegisterDispatch(t.Context(), "e1", false))
+	h.start(t)
+
+	log.finish(h)
+	archived := stationtest.Decode(t, st, "execution:update", func(u protocol.ExecutionUpdate) bool { return u.Log != nil })
+	assert.Equal(t, rotated, archived.Log.FirstLine)
+	target.mu.Lock()
+	defer target.mu.Unlock()
+	head, _, _ := strings.Cut(target.body, "\n")
+	assert.True(t, strings.HasSuffix(head, first[0].Text), "the archive starts at line firstLine: %q", head)
+}
+
+// A chunk ends at a line end even when a whole chunk's worth is waiting.
+func TestLogStream_ChunkNeverSplitsALine(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "run.log")
+	line := strings.Repeat("x", 999) + "\n"
+	require.NoError(t, os.WriteFile(path, []byte(strings.Repeat(line, logChunkMaxBytes/len(line)+10)), 0o600))
+	s := &chunkStream{path: path}
+	t.Cleanup(func() { _ = s.file.Close() })
+
+	data, _, err := s.next(false)
+	require.NoError(t, err)
+	assert.Len(t, data, logChunkMaxBytes/len(line)*len(line))
+	assert.Equal(t, byte('\n'), data[len(data)-1])
 }

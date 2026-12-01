@@ -4,6 +4,7 @@
 package station
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -120,4 +121,19 @@ func TestConfig_WebSocketURL_Path(t *testing.T) {
 	cfg, err := LoadConfig("1.0.0", "tok", "https://app.runwisp.com", "fp")
 	require.NoError(t, err)
 	assert.Contains(t, cfg.WebSocketURL(), "/api/v1/runner/ws")
+}
+
+func TestApplyInstallID_GeneratedOncePerDataDir(t *testing.T) {
+	db := openDB(t, filepath.Join(t.TempDir(), "runwisp.db"))
+	first := Config{Enabled: true}
+	require.NoError(t, ApplyInstallID(t.Context(), db, &first))
+	assert.Len(t, first.InstallID, 26, "a ULID")
+
+	again := Config{Enabled: true}
+	require.NoError(t, ApplyInstallID(t.Context(), db, &again))
+	assert.Equal(t, first.InstallID, again.InstallID, "kept across restarts")
+
+	other := Config{Enabled: true}
+	require.NoError(t, ApplyInstallID(t.Context(), openDB(t, filepath.Join(t.TempDir(), "runwisp.db")), &other))
+	assert.NotEqual(t, first.InstallID, other.InstallID, "another data directory gets its own")
 }

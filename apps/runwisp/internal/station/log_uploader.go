@@ -155,6 +155,9 @@ func (u *LogUploader) Archive(ctx context.Context, run *model.Run, chunks *int) 
 		return nil
 	}
 	target := res.Uploads[0]
+	// The archive holds the current segment only: after a drop_old rotation
+	// it starts where the rotated-away lines end.
+	firstLine := logutil.ReadLogMeta(logFilePath).RotatedLines
 	size, err := logarchive.Archive(ctx, u.httpClient, logarchive.Target{URL: target.URL, Method: target.Method, Headers: target.Headers}, logFilePath, u.insecure)
 	if err != nil {
 		slog.Warn("log archive upload failed; retrying after the next reconnect", "executionId", executionID, "err", err)
@@ -167,7 +170,7 @@ func (u *LogUploader) Archive(ctx context.Context, run *model.Run, chunks *int) 
 	}
 	// The meta sidecar is meaningless once the log is gone.
 	_ = os.Remove(logutil.MetaPath(logFilePath))
-	return &protocol.LogArchive{Key: target.Key, Bytes: size, Chunks: chunks}
+	return &protocol.LogArchive{Key: target.Key, Bytes: size, Chunks: chunks, FirstLine: firstLine}
 }
 
 // RetryPending uploads the archives still pending for finished runs, after a

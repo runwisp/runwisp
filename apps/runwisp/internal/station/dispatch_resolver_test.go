@@ -202,7 +202,8 @@ func TestResolveDispatchTask_UnavailableBackend(t *testing.T) {
 	require.Error(t, err)
 	var ce *StationError
 	require.ErrorAs(t, err, &ce)
-	assert.Equal(t, protocol.ErrorCodeUnavailable, ce.Code)
+	assert.Equal(t, protocol.ErrorCodeUnsupported, ce.Code, "a missing backend is no transient unavailable")
+	assert.False(t, ce.Retryable)
 }
 
 func TestResolveDispatchTask_ConfigTaskFound(t *testing.T) {
@@ -421,7 +422,7 @@ func TestParseAvailableDef_ConfigAvailabilityIsLive(t *testing.T) {
 	_, err := h.parseAvailableDef(configScript(t, "backup"))
 	var se *StationError
 	require.ErrorAs(t, err, &se)
-	assert.Equal(t, protocol.ErrorCodeUnavailable, se.Code)
+	assert.Equal(t, protocol.ErrorCodeUnsupported, se.Code)
 
 	registry.Set(&model.Task{Name: "backup"})
 	_, err = h.parseAvailableDef(configScript(t, "backup"))

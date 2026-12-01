@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"maps"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -47,6 +48,8 @@ type sessionParams struct {
 	heartbeatTimeout  time.Duration
 	statsInterval     time.Duration
 	maxFrameBytes     int
+	// maxUnacked caps the execution updates sent and not yet acked; 0 = none.
+	maxUnacked int
 	// connectionID is the station's id for this session, logged so the two
 	// sides' logs can be matched.
 	connectionID string
@@ -58,6 +61,7 @@ func paramsFromWelcome(w protocol.Welcome) sessionParams {
 		heartbeatTimeout:  defaultHeartbeatTimeout,
 		statsInterval:     time.Duration(max(w.StatsIntervalMs, 0)) * time.Millisecond,
 		maxFrameBytes:     defaultMaxFrameBytes,
+		maxUnacked:        max(w.MaxUnackedUpdates, 0),
 		connectionID:      w.ConnectionID,
 	}
 	if hb := w.Heartbeat; hb != nil {
@@ -91,6 +95,13 @@ type session struct {
 	params       sessionParams
 	lastReceived atomic.Int64
 	nextID       atomic.Uint64
+	// acked is the highest seq the station acked; ackWake nudges an outbox
+	// loop waiting for room under params.maxUnacked.
+	acked   atomic.Int64
+	ackWake chan struct{}
+	// synced closes once the catalog sync after welcome is settled; the
+	// outbox and service loops wait for it (see afterWelcome).
+	synced chan struct{}
 
 	mu          sync.Mutex
 	pending     map[string]chan protocol.Envelope // outgoing commands by id
@@ -123,6 +134,8 @@ func newSession(parent context.Context, client *Client, conn *websocket.Conn, we
 		advertised:  advertisedAgent{agent: *hello.Agent, features: hello.Features},
 		dirty:       map[string]struct{}{},
 		servicesDue: make(chan struct{}, 1),
+		ackWake:     make(chan struct{}, 1),
+		synced:      make(chan struct{}),
 	}
 	s.lastReceived.Store(time.Now().UnixMilli())
 	return s
@@ -173,14 +186,28 @@ func (s *session) run(parent context.Context) error {
 }
 
 // afterWelcome does the post-welcome work that needs the loops running:
-// tasks:sync when the station doesn't know the catalog (or a reload changed
-// it since hello), agent:update if a reload changed features since hello,
-// then the archives still waiting for upload targets.
+// agent:update if a reload changed features since hello, tasks:sync when the
+// station doesn't know the catalog (or a reload changed it since hello),
+// then the archives still waiting for upload targets. Execution updates and
+// service statuses wait until the sync is settled, so the station knows a
+// TOML service before it hears of its runs.
 func (s *session) afterWelcome() {
 	defer crashguard.Guard()
 	s.sendAgentUpdateIfChanged()
-	s.client.syncTasks(s, false)
+	s.client.syncTasks(s)
+	close(s.synced)
 	s.client.uploader.RetryPending(s.ctx, s.client.tracker.Known, s.client.appendUpdate)
+}
+
+// waitSynced blocks until afterWelcome settled the catalog sync; false when
+// the session ended first.
+func (s *session) waitSynced() bool {
+	select {
+	case <-s.synced:
+		return true
+	case <-s.ctx.Done():
+		return false
+	}
 }
 
 // sayGoodbye tells the station the daemon is shutting down, so it marks the
@@ -259,9 +286,14 @@ func (s *session) timersLoop() error {
 }
 
 // outboxLoop streams the outbox in seq order: everything unacked right after
-// welcome, then each update as it is stored.
+// welcome, then each update as it is stored, keeping at most
+// params.maxUnacked of them unacked.
 func (s *session) outboxLoop() error {
+	if !s.waitSynced() {
+		return nil
+	}
 	var after int64
+	var unacked []int64 // seqs sent and not acked yet, oldest first
 	for {
 		updates, next, err := s.client.outbox.read(s.ctx, after)
 		if err != nil {
@@ -270,10 +302,9 @@ func (s *session) outboxLoop() error {
 			}
 			slog.Warn("failed to read execution updates to send", "err", err)
 		}
-		for _, u := range updates {
-			if err := s.send(typeExecUpdate, "", "", u); err != nil {
-				return nil
-			}
+		var ok bool
+		if unacked, ok = s.sendUpdates(updates, unacked); !ok {
+			return nil
 		}
 		if next > after {
 			after = next
@@ -288,11 +319,53 @@ func (s *session) outboxLoop() error {
 	}
 }
 
+// sendUpdates sends updates in order, each once params.maxUnacked leaves room
+// for it, and returns the seqs still unacked. false means the session ended.
+func (s *session) sendUpdates(updates []protocol.ExecutionUpdate, unacked []int64) ([]int64, bool) {
+	for _, u := range updates {
+		var ok bool
+		if unacked, ok = s.awaitAckRoom(unacked); !ok {
+			return nil, false
+		}
+		if err := s.send(typeExecUpdate, "", "", u); err != nil {
+			return nil, false
+		}
+		if s.params.maxUnacked > 0 {
+			unacked = append(unacked, u.Seq)
+		}
+	}
+	return unacked, true
+}
+
+// awaitAckRoom drops the acked seqs from unacked and waits while it still
+// holds params.maxUnacked of them. false means the session ended.
+func (s *session) awaitAckRoom(unacked []int64) ([]int64, bool) {
+	for {
+		acked := s.acked.Load()
+		if i := slices.IndexFunc(unacked, func(seq int64) bool { return seq > acked }); i >= 0 {
+			unacked = unacked[i:]
+		} else {
+			unacked = unacked[:0]
+		}
+		if s.params.maxUnacked == 0 || len(unacked) < s.params.maxUnacked {
+			return unacked, true
+		}
+		select {
+		case <-s.ctx.Done():
+			return nil, false
+		case <-s.ackWake:
+		}
+	}
+}
+
 // servicesLoop sends every service's status after welcome, then the latest
 // status of each service that changed. Snapshots coalesce, so a burst of
 // lifecycle events sends one frame per service. A service it reported that
 // no longer exists gets one last status with state removed.
 func (s *session) servicesLoop() error {
+	if !s.waitSynced() {
+		return nil
+	}
 	reported := map[string]serviceRef{}
 	s.rescanServices()
 	for {
@@ -394,6 +467,7 @@ func (s *session) handleFrame(payload []byte) (err error) {
 		return nil
 	}
 
+	// Any frame, an unsolicited pong included, is liveness (readLoop).
 	switch env.Type {
 	case typePong:
 		return nil
@@ -402,7 +476,7 @@ func (s *session) handleFrame(payload []byte) (err error) {
 		return nil
 	case typeAck:
 		if ack, err := decodeData[protocol.Ack](env); err == nil {
-			s.client.outbox.ack(ack.Seq)
+			s.onAck(ack.Seq)
 		}
 		return nil
 	case typeGoodbye:
@@ -423,6 +497,18 @@ func (s *session) handleFrame(payload []byte) (err error) {
 	}
 	s.runCommand(env)
 	return nil
+}
+
+// onAck drops the acked updates and wakes an outbox loop waiting for room.
+func (s *session) onAck(seq int64) {
+	s.client.outbox.ack(seq)
+	if seq > s.acked.Load() {
+		s.acked.Store(seq) // only the read loop writes it
+	}
+	select {
+	case s.ackWake <- struct{}{}:
+	default:
+	}
 }
 
 // cancelCommand acts on cancel: it ends the
@@ -511,7 +597,8 @@ func (s *session) queue(frame []byte, waitWritten bool) error {
 	// The station closes the socket on a frame over its limit, and the same
 	// frame would go out again after every reconnect: refuse it here instead.
 	if len(frame) > s.params.maxFrameBytes {
-		return newError(protocol.ErrorCodeInternal, "frame is %d bytes, over the station's limit of %d", len(frame), s.params.maxFrameBytes)
+		// Not retryable: the same frame would be refused the same way.
+		return &StationError{Code: protocol.ErrorCodeInternal, Message: fmt.Sprintf("frame is %d bytes, over the station's limit of %d", len(frame), s.params.maxFrameBytes)}
 	}
 	f := outFrame{data: frame}
 	if waitWritten {

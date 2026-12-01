@@ -61,7 +61,7 @@ func New(t testing.TB) *Station {
 	s := &Station{
 		Welcome: protocol.Welcome{
 			ConnectionID:  "conn-1",
-			Features:      []string{},
+			Features:      map[string]*protocol.FeatureStatus{},
 			Heartbeat:     &protocol.Heartbeat{IntervalMs: 15000, TimeoutMs: 45000},
 			MaxFrameBytes: 4 << 20,
 			TasksSync:     protocol.TasksSyncModeNone,

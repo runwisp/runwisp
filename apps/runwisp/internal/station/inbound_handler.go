@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/executor"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/generated/protocol"
@@ -32,6 +33,7 @@ type InboundHandler struct {
 	appendUpdate func(*protocol.ExecutionUpdate)
 	uploader     *LogUploader
 	tracker      *ExecutionTracker
+	now          func() time.Time
 	// serviceLogUpload is the logUpload of each service's latest apply, by its
 	// local task name (see serviceLogUploadFor).
 	svcLogMu         sync.Mutex
@@ -48,9 +50,14 @@ type InboundHandlerDeps struct {
 	AppendUpdate func(*protocol.ExecutionUpdate)
 	Uploader     *LogUploader
 	Tracker      *ExecutionTracker
+	// Now is the clock early stops are timed by; nil is time.Now.
+	Now func() time.Time
 }
 
 func NewInboundHandler(deps InboundHandlerDeps) *InboundHandler {
+	if deps.Now == nil {
+		deps.Now = time.Now
+	}
 	return &InboundHandler{
 		taskManager:  deps.TaskManager,
 		runRepo:      deps.RunRepo,
@@ -60,6 +67,7 @@ func NewInboundHandler(deps InboundHandlerDeps) *InboundHandler {
 		appendUpdate: deps.AppendUpdate,
 		uploader:     deps.Uploader,
 		tracker:      deps.Tracker,
+		now:          deps.Now,
 	}
 }
 
@@ -95,6 +103,13 @@ func (h *InboundHandler) HandleExecutionDispatch(ctx context.Context, d protocol
 	}
 	if err := knownEnum("logUpload", d.LogUpload, protocol.LogUploadValues); err != nil {
 		return err
+	}
+
+	// The stop overtook this dispatch: accept it and finish it at once.
+	if h.tracker.StoppedEarly(executionID, h.now()) {
+		slog.Info("dispatched execution was stopped before it arrived", "executionId", executionID)
+		h.appendUpdate(h.stoppedBeforeDispatch(executionID, d))
+		return nil
 	}
 
 	// Idempotent re-dispatch: the station re-sends a dispatch whose result it
@@ -139,14 +154,34 @@ func (h *InboundHandler) HandleExecutionDispatch(ctx context.Context, d protocol
 		}
 		h.tracker.Release(executionID)
 		h.uploader.forget(ctx, executionID)
-		if errors.Is(err, runtime.ErrInvalidParams) {
-			return newError(protocol.ErrorCodeInvalid, "%s", err.Error())
-		}
-		return newError(protocol.ErrorCodeConflict, "%s", err.Error())
+		return managerError(err)
 	}
 
 	slog.Info("execution dispatched", "executionId", executionID, "task", taskName)
 	return nil
+}
+
+// stoppedBeforeDispatch is the finished update of a dispatch whose stop came
+// first: nothing ran, so it has no start, exit code or log. isFailure follows
+// the run's failures policy (the TOML task's for a config spec, then the
+// dispatch's options) as for any stopped run.
+func (h *InboundHandler) stoppedBeforeDispatch(executionID string, d protocol.ExecutionDispatch) *protocol.ExecutionUpdate {
+	task := &model.Task{}
+	if def, err := parseSpec(d.Spec); err == nil {
+		if cfg, ok := def.(*model.ConfigExecution); ok {
+			if own, found := h.taskManager.GetTask(cfg.TaskName); found {
+				task = own
+			}
+		}
+	}
+	_ = applyRunOptions(task, d.Options) // a list that doesn't parse leaves the policy as it was
+	return &protocol.ExecutionUpdate{
+		ExecutionID: executionID,
+		Status:      protocol.ExecutionStatusFinished,
+		FinishedAt:  h.now().UnixMilli(),
+		Reason:      protocol.EndReasonStopped,
+		IsFailure:   new(task.IsFailureReason(model.ReasonStopped, -1, false)),
+	}
 }
 
 // isDuplicateDispatch reports whether the daemon already knows the execution.
@@ -173,7 +208,8 @@ func (h *InboundHandler) isDuplicateDispatch(ctx context.Context, executionID st
 }
 
 // HandleExecutionStop stops a running execution. Stopping one that already
-// finished succeeds: the station's wish already holds.
+// finished succeeds: the station's wish already holds. One the daemon never
+// had is not_found, and remembered: its dispatch may still be on the way.
 func (h *InboundHandler) HandleExecutionStop(ctx context.Context, stop protocol.ExecutionStop) error {
 	executionID, err := requireExecutionID(stop.ExecutionID)
 	if err != nil {
@@ -186,6 +222,7 @@ func (h *InboundHandler) HandleExecutionStop(ctx context.Context, stop protocol.
 	run, runErr := h.findRun(ctx, executionID)
 	if runErr != nil {
 		if errors.Is(runErr, storage.ErrNotFound) {
+			h.tracker.RememberStop(executionID, h.now())
 			return newError(protocol.ErrorCodeNotFound, "execution not found")
 		}
 		return &StationError{Code: protocol.ErrorCodeInternal, Message: "failed to inspect execution for stop", Retryable: true, Err: runErr}
@@ -193,7 +230,8 @@ func (h *InboundHandler) HandleExecutionStop(ctx context.Context, stop protocol.
 	if run.Status.IsTerminal() {
 		return nil
 	}
-	return newError(protocol.ErrorCodeConflict, "execution is not running yet")
+	// The stored run lags the run manager: transient, worth a retry.
+	return newError(protocol.ErrorCodeUnavailable, "execution is not running yet")
 }
 
 // findRun returns the run of a station execution, dispatched or a service

@@ -20,6 +20,14 @@
         "startFails": 2,
         "lastExitCode": 137,
         "executionId": "01JC8Y9B2B3C4D5E6F7G8H9J0K"
+      },
+      {
+        "instance": 2,
+        "state": "restarting",
+        "restartCount": 1,
+        "startFails": 1,
+        "lastSignal": "SIGKILL",
+        "executionId": "01JC8Y9C2B3C4D5E6F7G8H9J0K"
       }
     ]
   }

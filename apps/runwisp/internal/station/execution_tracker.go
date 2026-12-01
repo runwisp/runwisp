@@ -9,11 +9,15 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strconv"
 	"sync"
+	"syscall"
+	"time"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/generated/protocol"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/storage"
+	"golang.org/x/sys/unix"
 )
 
 // ExecutionTracker holds the station executions this daemon accepted and that
@@ -26,10 +30,50 @@ type ExecutionTracker struct {
 	// second run, because the run row is persisted asynchronously and carries
 	// no unique constraint.
 	live map[string]protocol.ExecutionStatus
+	// stopped holds the executions a stop named before the daemon had them,
+	// by when the stop came (see RememberStop).
+	stopped map[string]time.Time
 }
 
 func NewExecutionTracker() *ExecutionTracker {
-	return &ExecutionTracker{live: map[string]protocol.ExecutionStatus{}}
+	return &ExecutionTracker{live: map[string]protocol.ExecutionStatus{}, stopped: map[string]time.Time{}}
+}
+
+// A stop travels a different station queue than its dispatch and can arrive
+// first. The daemon remembers such a stop for earlyStopTTL, at most
+// maxEarlyStops of them, so the dispatch that follows doesn't run.
+const (
+	earlyStopTTL  = 10 * time.Minute
+	maxEarlyStops = 1024
+)
+
+// RememberStop records a stop for executionID, which the daemon doesn't have.
+// Past maxEarlyStops the oldest is forgotten.
+func (t *ExecutionTracker) RememberStop(executionID string, now time.Time) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	maps.DeleteFunc(t.stopped, func(_ string, at time.Time) bool { return now.Sub(at) >= earlyStopTTL })
+	if len(t.stopped) >= maxEarlyStops {
+		// ponytail: O(n) scan per insert past the cap; n is bounded at 1024.
+		oldest, oldestAt := "", now
+		for id, at := range t.stopped {
+			if !at.After(oldestAt) {
+				oldest, oldestAt = id, at
+			}
+		}
+		delete(t.stopped, oldest)
+	}
+	t.stopped[executionID] = now
+}
+
+// StoppedEarly reports whether a stop named executionID within earlyStopTTL
+// before its dispatch. The record stays, so a repeated dispatch is refused to
+// run the same way.
+func (t *ExecutionTracker) StoppedEarly(executionID string, now time.Time) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	at, ok := t.stopped[executionID]
+	return ok && now.Sub(at) < earlyStopTTL
 }
 
 // Reserve atomically claims executionID for a dispatch about to start. It
@@ -176,10 +220,19 @@ func executionUpdate(run *model.Run) *protocol.ExecutionUpdate {
 		update.ExitCode = new(run.ExitCode)
 	}
 	if run.Signal > 0 {
-		update.Signal = new(run.Signal)
+		update.Signal = signalName(run.Signal)
 	}
 	if run.PeakMemoryBytes != nil || run.CPUTimeMs != nil {
 		update.Usage = &protocol.ExecutionUsage{PeakMemoryBytes: run.PeakMemoryBytes, CpuTimeMs: run.CPUTimeMs}
 	}
 	return update
+}
+
+// signalName is the POSIX name this OS gives signal n (SIGKILL), since the
+// numbers differ between platforms; one without a name goes out as SIG<n>.
+func signalName(n int) string {
+	if name := unix.SignalName(syscall.Signal(n)); name != "" {
+		return name
+	}
+	return "SIG" + strconv.Itoa(n)
 }

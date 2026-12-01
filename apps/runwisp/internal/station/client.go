@@ -157,6 +157,7 @@ func NewClient(cfg Config, deps Dependencies) (*Client, error) {
 		AppendUpdate: client.appendUpdate,
 		Uploader:     client.uploader,
 		Tracker:      client.tracker,
+		Now:          deps.Now,
 	})
 	client.bridge = NewEventBridge(client)
 	slog.Info("station integration enabled", "baseURL", cfg.BaseURL.String(), "fingerprint", cfg.Fingerprint)
@@ -350,7 +351,7 @@ func (client *Client) probeAvailability(ctx context.Context) {
 func (client *Client) buildHello(ctx context.Context) protocol.Hello {
 	hash := client.taskCatalog().Hash
 	return protocol.Hello{
-		InstallID:  client.config.Fingerprint,
+		InstallID:  client.config.InstallID,
 		Agent:      client.agentInfo(),
 		Features:   client.features(),
 		TasksHash:  hash,
@@ -425,7 +426,7 @@ func (client *Client) watchReloads(ctx context.Context) (stop func()) {
 				if sess := client.current(); sess != nil {
 					sess.sendAgentUpdateIfChanged()
 					sess.rescanServices()
-					client.syncTasks(sess, false)
+					client.syncTasks(sess)
 				}
 			}
 		}
@@ -436,15 +437,39 @@ func (client *Client) watchReloads(ctx context.Context) (stop func()) {
 	}
 }
 
-// syncTasks sends tasks:sync when the catalog differs from the one the station
-// has (or always, with force). A failure is only logged: the next hello
-// carries the hash again and the station asks for the catalog then.
-func (client *Client) syncTasks(sess *session, force bool) {
+// syncTasks sends tasks:sync when the catalog differs from the one the
+// station has. A retryable failure (or no result in time) is retried with
+// backoff while the session lasts, each try with the catalog as it is then.
+// Any other failure is only logged: the next hello carries the hash again and
+// the station asks for the catalog then.
+func (client *Client) syncTasks(sess *session) {
+	retry := newTasksSyncBackoff()
+	for {
+		again, err := client.trySyncTasks(sess)
+		if !again {
+			if err != nil && sess.ctx.Err() == nil {
+				slog.Warn("task sync failed; the next reconnect retries", "error", err.Error())
+			}
+			return
+		}
+		delay := retry.Next()
+		slog.Warn("task sync failed; retrying", "error", err.Error(), "retryIn", delay.String())
+		select {
+		case <-sess.ctx.Done():
+			return
+		case <-time.After(delay):
+		}
+	}
+}
+
+// trySyncTasks sends the catalog once, unless the station has it. again
+// reports a failure worth retrying in this session.
+func (client *Client) trySyncTasks(sess *session) (again bool, err error) {
 	client.syncMu.Lock()
 	defer client.syncMu.Unlock()
 	catalog := client.taskCatalogLocked()
-	if !force && catalog.Hash == client.syncedHash {
-		return
+	if catalog.Hash == client.syncedHash {
+		return false, nil
 	}
 	ctx, cancel := context.WithTimeout(sess.ctx, tasksSyncTimeout)
 	defer cancel()
@@ -454,12 +479,11 @@ func (client *Client) syncTasks(sess *session, force bool) {
 		if summary, err = decodeResult[protocol.TasksSyncResult](env); err == nil {
 			client.syncedHash = catalog.Hash
 			slog.Info("task catalog synced", "added", summary.Added, "updated", summary.Updated, "removed", summary.Removed, "total", summary.Total)
-			return
+			return false, nil
 		}
 	}
-	if sess.ctx.Err() == nil {
-		slog.Warn("task sync failed; the next reconnect retries", "error", err.Error())
-	}
+	se, isStation := errors.AsType[*StationError](err)
+	return isStation && se.Retryable && sess.ctx.Err() == nil, err
 }
 
 // taskCatalog returns the tasks:sync payload.

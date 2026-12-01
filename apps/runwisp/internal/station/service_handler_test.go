@@ -6,6 +6,7 @@ package station
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -109,7 +110,7 @@ func TestHandleServiceApply_UnavailableBackendRejected(t *testing.T) {
 	require.Error(t, err)
 	var ce *StationError
 	require.ErrorAs(t, err, &ce)
-	assert.Equal(t, protocol.ErrorCodeUnavailable, ce.Code)
+	assert.Equal(t, protocol.ErrorCodeUnsupported, ce.Code)
 }
 
 // TestHandleServiceApply_HTTPRejectedWithoutDispatch confirms an HTTP-type
@@ -212,19 +213,23 @@ func TestHandleServiceControl_UnknownActionRejected(t *testing.T) {
 	assert.Equal(t, protocol.ErrorCodeUnsupported, ce.Code)
 }
 
-func TestHandleServiceControl_RunnerErrorIsConflict(t *testing.T) {
+func TestHandleServiceControl_RunnerErrorKeepsItsMeaning(t *testing.T) {
 	h := newDispatchHandler(shellAvailable(), nil)
 	runner := h.taskManager.(*fakeTaskRunner)
-	runner.serviceErr = errors.New("already running")
-
-	err := h.HandleServiceControl(protocol.ServiceControl{TaskID: "svc-1", Action: protocol.ServiceActionStart})
-	require.Error(t, err)
-	var ce *StationError
-	require.ErrorAs(t, err, &ce)
-	assert.Equal(t, protocol.ErrorCodeConflict, ce.Code)
+	for runnerErr, code := range map[error]protocol.ErrorCode{
+		fmt.Errorf("%w: svc", runtime.ErrTaskNotFound):   protocol.ErrorCodeNotFound,
+		fmt.Errorf("%w: svc", runtime.ErrTaskNotService): protocol.ErrorCodeConflict,
+		errors.New("already running"):                    protocol.ErrorCodeInternal,
+	} {
+		runner.serviceErr = runnerErr
+		err := h.HandleServiceControl(protocol.ServiceControl{TaskID: "svc-1", Action: protocol.ServiceActionStart})
+		var ce *StationError
+		require.ErrorAs(t, err, &ce)
+		assert.Equal(t, code, ce.Code, runnerErr.Error())
+	}
 }
 
-func TestHandleServiceApply_AutostartStartErrorIsConflict(t *testing.T) {
+func TestHandleServiceApply_AutostartStartErrorIsInternal(t *testing.T) {
 	h := newDispatchHandler(shellAvailable(), nil)
 	runner := h.taskManager.(*fakeTaskRunner)
 	runner.serviceErr = errors.New("port in use")
@@ -239,7 +244,7 @@ func TestHandleServiceApply_AutostartStartErrorIsConflict(t *testing.T) {
 	require.Error(t, err)
 	var ce *StationError
 	require.ErrorAs(t, err, &ce)
-	assert.Equal(t, protocol.ErrorCodeConflict, ce.Code)
+	assert.Equal(t, protocol.ErrorCodeInternal, ce.Code)
 }
 
 func TestHandleServiceApply_InvalidScriptRejected(t *testing.T) {
@@ -502,7 +507,7 @@ func TestHandleServiceApply_MergeUnavailableBackendRejected(t *testing.T) {
 	require.Error(t, err)
 	var ce *StationError
 	require.ErrorAs(t, err, &ce)
-	assert.Equal(t, protocol.ErrorCodeUnavailable, ce.Code)
+	assert.Equal(t, protocol.ErrorCodeUnsupported, ce.Code)
 }
 
 // Regression: a peer must not reshape the spawn environment of a TOML-defined
@@ -650,7 +655,7 @@ func TestHandleServiceApply_MergeEnvRefusedWithoutExecutionDefinition(t *testing
 	require.Error(t, err)
 	var ce *StationError
 	require.ErrorAs(t, err, &ce)
-	assert.Equal(t, protocol.ErrorCodeConflict, ce.Code)
+	assert.Equal(t, protocol.ErrorCodeUnsupported, ce.Code)
 	assert.Empty(t, runner.upserted)
 }
 

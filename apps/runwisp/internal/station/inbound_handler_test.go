@@ -64,8 +64,15 @@ func TestDispatch_TriggerErrors(t *testing.T) {
 	err := h.HandleExecutionDispatch(t.Context(), shellDispatch("e2"))
 	se, ok := errors.AsType[*StationError](err)
 	require.True(t, ok)
-	assert.Equal(t, protocol.ErrorCodeConflict, se.Code)
+	assert.Equal(t, protocol.ErrorCodeInternal, se.Code, "an unexpected refusal is never conflict by default")
 	assert.True(t, h.tracker.Reserve("e2"))
+
+	// Shutting down is transient: the station retries, elsewhere or later.
+	runner.trigErr = runtime.ErrShuttingDown
+	se, ok = errors.AsType[*StationError](h.HandleExecutionDispatch(t.Context(), shellDispatch("e4")))
+	require.True(t, ok)
+	assert.Equal(t, protocol.ErrorCodeUnavailable, se.Code)
+	assert.True(t, se.Retryable)
 
 	// Inputs that don't fit the task's params are the station's mistake.
 	runner.trigErr = fmt.Errorf("%w: unknown parameter %q", runtime.ErrInvalidParams, "x")
@@ -124,4 +131,53 @@ func TestStop(t *testing.T) {
 
 	_, err = requireExecutionID("  ")
 	require.Error(t, err)
+}
+
+func TestStop_BeforeDispatch(t *testing.T) {
+	h, runner, _, updates := newTestHandler(t)
+	now := time.UnixMilli(1_000_000)
+	h.now = func() time.Time { return now }
+	runner.trigRun = &model.Run{ID: "r1"}
+
+	se, ok := errors.AsType[*StationError](h.HandleExecutionStop(t.Context(), protocol.ExecutionStop{ExecutionID: "e1"}))
+	require.True(t, ok)
+	assert.Equal(t, protocol.ErrorCodeNotFound, se.Code, "a stop that overtook its dispatch is still not_found")
+
+	// The dispatch that follows is accepted and finished at once, and so is a repeat.
+	for range 2 {
+		require.NoError(t, h.HandleExecutionDispatch(t.Context(), shellDispatch("e1")))
+	}
+	assert.Empty(t, runner.triggeredIDs(), "nothing runs")
+	assert.False(t, h.uploader.isPending("e1"), "no log to upload")
+	require.Len(t, *updates, 2)
+	u := (*updates)[0]
+	assert.Equal(t, protocol.ExecutionStatusFinished, u.Status)
+	assert.Equal(t, protocol.EndReasonStopped, u.Reason)
+	assert.Equal(t, now.UnixMilli(), u.FinishedAt)
+	assert.Zero(t, u.StartedAt)
+	require.NotNil(t, u.IsFailure)
+	assert.False(t, *u.IsFailure, "stopped is no failure by default")
+
+	// stopped counts as failed when the dispatch's failures say so.
+	h.tracker.RememberStop("e2", now)
+	d := shellDispatch("e2")
+	d.Options = &protocol.RunOptions{Failures: []string{"+stopped"}}
+	require.NoError(t, h.HandleExecutionDispatch(t.Context(), d))
+	assert.True(t, *(*updates)[2].IsFailure)
+
+	// Past the TTL the stop is forgotten and the dispatch runs.
+	now = now.Add(earlyStopTTL)
+	require.NoError(t, h.HandleExecutionDispatch(t.Context(), shellDispatch("e1")))
+	assert.Equal(t, []string{"e1"}, runner.triggeredIDs())
+}
+
+func TestTracker_EarlyStopsAreBounded(t *testing.T) {
+	tr := NewExecutionTracker()
+	now := time.UnixMilli(0)
+	for i := range maxEarlyStops + 1 {
+		tr.RememberStop(fmt.Sprint(i), now.Add(time.Duration(i)*time.Millisecond))
+	}
+	assert.Len(t, tr.stopped, maxEarlyStops)
+	assert.False(t, tr.StoppedEarly("0", now), "the oldest goes first")
+	assert.True(t, tr.StoppedEarly("1", now))
 }

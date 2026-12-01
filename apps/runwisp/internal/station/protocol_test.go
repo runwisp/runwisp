@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"syscall"
 	"testing"
 	"time"
 
@@ -107,7 +108,7 @@ func TestExecutionUpdate_FinishedCarriesOutcome(t *testing.T) {
 	assert.Equal(t, protocol.EndReasonTimeout, u.Reason, "the reason goes out as the daemon's EndReason")
 	assert.Equal(t, new(true), u.IsFailure)
 	assert.Nil(t, u.ExitCode, "a run that never exited on its own has no exit code")
-	assert.Nil(t, u.Signal)
+	assert.Empty(t, u.Signal)
 	assert.Equal(t, ended.UnixMilli(), u.FinishedAt)
 
 	run.ExitCode = 3
@@ -117,7 +118,11 @@ func TestExecutionUpdate_FinishedCarriesOutcome(t *testing.T) {
 	run.ExitCode, run.Signal = -1, 15
 	u = executionUpdate(run)
 	assert.Nil(t, u.ExitCode)
-	assert.Equal(t, new(15), u.Signal)
+	assert.Equal(t, "SIGTERM", u.Signal, "the signal goes out by name, numbers differ between platforms")
+	run.Signal = 9
+	assert.Equal(t, "SIGKILL", executionUpdate(run).Signal)
+	run.Signal = 200
+	assert.Equal(t, "SIG200", executionUpdate(run).Signal, "a signal with no name goes out as SIG<n>")
 
 	run.Status, run.EndReason = model.PhaseRunning, nil
 	u = executionUpdate(run)
@@ -220,4 +225,15 @@ func TestFeatureState(t *testing.T) {
 	assert.Equal(t, protocol.FeatureStateAvailable, backendFeature(executor.BackendStatus{Available: true}).State)
 	assert.Equal(t, &protocol.FeatureStatus{State: protocol.FeatureStateDisabled, Reason: "off"}, backendFeature(executor.BackendStatus{Reason: "off", Policy: true}))
 	assert.Equal(t, protocol.FeatureStateUnavailable, backendFeature(executor.BackendStatus{Reason: "no docker"}).State)
+}
+
+func TestNewServiceStatus_SignalledInstance(t *testing.T) {
+	status := newServiceStatus(serviceRef{taskName: "web"}, model.ServiceSnapshot{State: model.ServiceDegraded, Instances: []model.ServiceInstanceStatus{
+		{Index: 0, State: model.ServiceInstanceRestarting, RestartCount: 1, LastSignal: int(syscall.SIGKILL)},
+		{Index: 1, State: model.ServiceInstanceRestarting, RestartCount: 2, LastExitCode: new(3)},
+	}})
+	assert.Equal(t, "SIGKILL", status.Instances[0].LastSignal)
+	assert.Nil(t, status.Instances[0].LastExitCode)
+	assert.Empty(t, status.Instances[1].LastSignal)
+	assert.Equal(t, 3, *status.Instances[1].LastExitCode)
 }

@@ -98,6 +98,9 @@ func newServiceStatus(ref serviceRef, snapshot model.ServiceSnapshot) protocol.S
 		if inst.Pid != 0 {
 			item.Pid = &inst.Pid
 		}
+		if inst.LastSignal > 0 {
+			item.LastSignal = signalName(inst.LastSignal)
+		}
 		instances = append(instances, item)
 	}
 	return protocol.ServiceStatus{

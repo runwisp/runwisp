@@ -170,6 +170,7 @@ func (m *defaultTaskManager) recordRunOutcome(task *model.Task, run *model.Run, 
 	// instance has exhausted its start-retry budget decides the audit row.
 	// OutputMatched goes first: retireRun classifies the exit with it.
 	run.OutputMatched = result.OutputMatched
+	run.Signal = result.Signal
 	nextRestartAttempt, serviceFatal, fatalAttempts := m.retireRun(task, run, runDuration, outcome.endReason, result.ExitCode)
 
 	if serviceFatal {
@@ -178,7 +179,6 @@ func (m *defaultTaskManager) recordRunOutcome(task *model.Task, run *model.Run, 
 	}
 	run.PeakMemoryBytes, run.CPUTimeMs = result.PeakMemoryBytes, result.CPUTimeMs
 	run.StdoutLines, run.StderrLines = result.StdoutLines, result.StderrLines
-	run.Signal = result.Signal
 	run.End(task, outcome.endReason, result.ExitCode, endTime)
 
 	m.persistence.PersistExisting(run)
@@ -225,7 +225,7 @@ func (m *defaultTaskManager) retireRun(task *model.Task, run *model.Run, runDura
 		startRetries := model.OrDefault(task.RestartAttempts, config.DefaultStartRetries)
 		nextRestartAttempt, serviceFatal = ts.supervisor.RecordExit(
 			run.InstanceIndex, runDuration, startRetries, failedStart)
-		ts.supervisor.SetLastExitCode(run.InstanceIndex, exitedCode(exitCode))
+		ts.supervisor.SetLastExit(run.InstanceIndex, exitedCode(exitCode), run.Signal)
 		ts.supervisor.SetLastRun(run.InstanceIndex, run.ID)
 		if serviceFatal {
 			fatalAttempts = ts.supervisor.StartFails(run.InstanceIndex)
@@ -431,7 +431,7 @@ func (m *defaultTaskManager) StopTask(taskName string) error {
 
 	ts, exists := m.tasks[taskName]
 	if !exists {
-		return fmt.Errorf(errTaskNotFoundFmt, taskName)
+		return fmt.Errorf(errTaskNotFoundFmt, ErrTaskNotFound, taskName)
 	}
 	if ts.task.Kind.IsService() {
 		return fmt.Errorf(errTaskIsServiceFmt, taskName)

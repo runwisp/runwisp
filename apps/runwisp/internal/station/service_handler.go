@@ -6,6 +6,7 @@ package station
 import (
 	"cmp"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"strings"
 
@@ -83,7 +84,7 @@ func (h *InboundHandler) HandleServiceApply(svc protocol.ServiceApply) error {
 		err = h.taskManager.StopService(name)
 	}
 	if err != nil {
-		return newError(protocol.ErrorCodeConflict, "%s", err.Error())
+		return managerError(err)
 	}
 	slog.Info("service applied", "task", name, "own", own, "state", svc.State)
 	return nil
@@ -122,7 +123,7 @@ func (h *InboundHandler) HandleServiceControl(message protocol.ServiceControl) e
 		return newError(protocol.ErrorCodeUnsupported, "unknown service action %q", message.Action)
 	}
 	if err != nil {
-		return newError(protocol.ErrorCodeConflict, "%s", err.Error())
+		return managerError(err)
 	}
 
 	slog.Info("service control applied", "task", taskName, "action", message.Action)
@@ -357,14 +358,7 @@ func (h *InboundHandler) checkEnvOverrideAllowed(task *model.Task, cfg *protocol
 	}
 	execDef := task.ResolvedExecutionDef()
 	if execDef == nil {
-		return newError(protocol.ErrorCodeConflict, "env override for %q not available: it has no resolvable execution definition", task.Name)
+		return newError(protocol.ErrorCodeUnsupported, "env override for %q not available: it has no resolvable execution definition", task.Name)
 	}
-	if status := h.liveAvailability().ForType(execDef.ExecType()); !status.Available {
-		code := protocol.ErrorCodeUnavailable
-		if status.Policy {
-			code = protocol.ErrorCodeForbidden
-		}
-		return newError(code, "env override for %q not available: %s", task.Name, status.Reason)
-	}
-	return nil
+	return h.checkAvailable(execDef.ExecType(), fmt.Sprintf("env override for %q", task.Name))
 }

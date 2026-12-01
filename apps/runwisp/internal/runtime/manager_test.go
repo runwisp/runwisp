@@ -415,7 +415,7 @@ func TestTriggerRefusedAfterShutdown(t *testing.T) {
 	jm.Shutdown()
 
 	_, err := jm.TriggerRunWithOptions("task1", TriggerRunOptions{TriggeredBy: model.TriggeredByAPI})
-	require.ErrorIs(t, err, errShuttingDown, "a trigger after shutdown must be refused, not started")
+	require.ErrorIs(t, err, ErrShuttingDown, "a trigger after shutdown must be refused, not started")
 }
 
 // TestShutdownDoesNotPromoteQueuedRun is the regression test for a graceful-

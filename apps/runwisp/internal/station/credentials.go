@@ -8,10 +8,15 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+
+	"github.com/oklog/ulid/v2"
 )
 
 // credentialsKey is the config entry holding the token the station rotated in.
 const credentialsKey = "station_credentials"
+
+// installIDKey is the config entry holding this data directory's install id.
+const installIDKey = "station_install_id"
 
 // CredentialStore persists small daemon settings (storage.SQLiteDatabase).
 type CredentialStore interface {
@@ -59,5 +64,28 @@ func ApplyRotatedToken(ctx context.Context, store CredentialStore, cfg *Config) 
 	if stored.Token != "" && stored.ConfiguredSHA256 == tokenFingerprint(cfg.ConfiguredToken) {
 		cfg.StationToken = stored.Token
 	}
+	return nil
+}
+
+// ApplyInstallID sets cfg.InstallID (hello's installId) to this data
+// directory's id, generating a random one and storing it on first use. The
+// fingerprint is no substitute: it is a word pair drawn from a few thousand,
+// the same for two data directories run from one directory on one machine.
+// Call it at boot, before NewClient.
+func ApplyInstallID(ctx context.Context, store CredentialStore, cfg *Config) error {
+	if !cfg.Enabled || store == nil {
+		return nil
+	}
+	id, ok, err := store.GetConfigValue(ctx, installIDKey)
+	if err != nil {
+		return err
+	}
+	if !ok || id == "" {
+		id = ulid.Make().String()
+		if err := store.SetConfigValue(ctx, installIDKey, id); err != nil {
+			return err
+		}
+	}
+	cfg.InstallID = id
 	return nil
 }

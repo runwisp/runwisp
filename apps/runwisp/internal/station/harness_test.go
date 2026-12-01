@@ -134,6 +134,7 @@ func newHarness(t *testing.T, st *stationtest.Station, db *storage.SQLiteDatabas
 		ConfiguredToken: "tok",
 		AgentVersion:    "1.2.3",
 		Fingerprint:     "fp-1",
+		InstallID:       "install-1",
 		AllowInsecure:   true, // uploads go to a loopback test server
 	}
 	client, err := NewClient(cfg, Dependencies{

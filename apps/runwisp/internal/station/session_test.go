@@ -31,7 +31,7 @@ func TestSession_HelloDescribesTheDaemon(t *testing.T) {
 	hello := stationtest.Decode[protocol.Hello](t, st, "hello", nil)
 	assert.Equal(t, []string{"Bearer tok"}, st.Tokens())
 	assert.Contains(t, st.Extensions(), "permessage-deflate")
-	assert.Equal(t, "fp-1", hello.InstallID)
+	assert.Equal(t, "install-1", hello.InstallID)
 	assert.Equal(t, "1.2.3", hello.Agent.Version)
 	assert.NotEmpty(t, hello.Agent.Os)
 	assert.Equal(t, []protocol.InventoryEntry{}, hello.Executions)

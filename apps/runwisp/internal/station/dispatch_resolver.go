@@ -6,6 +6,7 @@ package station
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -119,14 +120,26 @@ func (h *InboundHandler) parseAvailableDef(spec json.RawMessage) (model.Executio
 	if err := checkSpecEnums(execDef); err != nil {
 		return nil, err
 	}
-	if status := h.liveAvailability().ForType(execDef.ExecType()); !status.Available {
-		code := protocol.ErrorCodeUnavailable
-		if status.Policy {
-			code = protocol.ErrorCodeForbidden
-		}
-		return nil, newError(code, "execution type %q not available: %s", execDef.ExecType(), status.Reason)
+	if err := h.checkAvailable(execDef.ExecType(), fmt.Sprintf("execution type %q", execDef.ExecType())); err != nil {
+		return nil, err
 	}
 	return execDef, nil
+}
+
+// checkAvailable refuses an execution type this daemon can't run for the
+// station: forbidden when local policy (RUNWISP_ALLOW) keeps it off,
+// unsupported when the host lacks its backend (no Docker, no local tasks),
+// matching the feature's state in hello. what names it in the message.
+func (h *InboundHandler) checkAvailable(execType, what string) error {
+	status := h.liveAvailability().ForType(execType)
+	if status.Available {
+		return nil
+	}
+	code := protocol.ErrorCodeUnsupported
+	if status.Policy {
+		code = protocol.ErrorCodeForbidden
+	}
+	return newError(code, "%s not available: %s", what, status.Reason)
 }
 
 func buildDynamicStationTask(dispatch protocol.ExecutionDispatch, execDef model.ExecutionDef) (*model.Task, error) {
