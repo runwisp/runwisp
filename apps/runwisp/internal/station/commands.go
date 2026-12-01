@@ -59,7 +59,4 @@ var commands = map[string]command{
 	typeAgentUpgrade: handle(true, func(s *session, ctx context.Context, _ string, u protocol.AgentUpgrade) (any, error) {
 		return s.client.upgrade(ctx, u.Version)
 	}),
-	typeAgentCredentials: handle(false, func(s *session, ctx context.Context, _ string, c protocol.AgentCredentials) (any, error) {
-		return nil, s.client.rotateToken(ctx, c.Token)
-	}),
 }

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -218,9 +219,9 @@ func TestResolveDispatchTask_ConfigTaskFound(t *testing.T) {
 	assert.Equal(t, "mytask", name)
 }
 
-// TestResolveDispatchTask_ConfigTaskManualTriggerDisabled: manual_trigger=false means
-// the task is schedule-only everywhere, so the control plane cannot trigger it
-// either — mirroring the REST surface's ErrManualTriggerDisabled.
+// TestResolveDispatchTask_ConfigTaskManualTriggerDisabled: in station mode the
+// station runs a manual_trigger = false task's schedule through dispatch, so
+// the daemon accepts it; refusing a run started by hand is the station's job.
 func TestResolveDispatchTask_ConfigTaskManualTriggerDisabled(t *testing.T) {
 	avail := executor.Availability{
 		Config: executor.BackendStatus{Available: true},
@@ -228,12 +229,9 @@ func TestResolveDispatchTask_ConfigTaskManualTriggerDisabled(t *testing.T) {
 	tasks := map[string]*model.Task{"mytask": {Name: "mytask", ManualTrigger: false}}
 	h := newDispatchHandler(avail, tasks)
 
-	_, _, err := h.resolveDispatchTask(protocol.ExecutionDispatch{Spec: configScript(t, "mytask")})
-	require.Error(t, err)
-	var ce *StationError
-	require.ErrorAs(t, err, &ce)
-	assert.Equal(t, protocol.ErrorCodeForbidden, ce.Code)
-	assert.Contains(t, ce.Message, "manual_trigger")
+	name, _, err := h.resolveDispatchTask(protocol.ExecutionDispatch{Spec: configScript(t, "mytask")})
+	require.NoError(t, err)
+	assert.Equal(t, "mytask", name)
 }
 
 // TestResolveDispatchTask_ConfigTaskIsService: a [services.*] entry is never
@@ -369,7 +367,7 @@ func TestResolveDispatchTask_HTTPAllowedWithDispatch(t *testing.T) {
 	assert.NotEmpty(t, name)
 }
 
-// Regression: sanitizeStationTaskName only prefixes "station-", so a peer picks the
+// Regression: stationTaskName only prefixes "station-", so a peer picks the
 // rest of the name and can aim an inline dispatch at a locally-defined task
 // called station-*. Upserting over it would replace a disk-defined task's
 // execution — and the ephemeral reaper would then delete the task outright — so
@@ -572,25 +570,20 @@ func TestResolveDispatchTask_RejectsInvalidFailures(t *testing.T) {
 	assert.Empty(t, runner.upserted)
 }
 
-func TestSanitizeStationTaskName(t *testing.T) {
-	tests := []struct {
-		name     string
-		input    string
-		expected string
-	}{
-		{"empty string", "", ""},
-		{"plain name", "my-task", "station-my-task"},
-		// SanitizeTaskName preserves case; spaces → underscores.
-		{"spaces become underscores", "My Task", "station-My_Task"},
-		{"leading and trailing spaces trimmed", "  hello  ", "station-hello"},
-		// Trailing '!' is replaced by '_' then stripped by strings.Trim("-_").
-		{"special chars replaced", "task@2024!", "station-task_2024"},
-		{"already prefixed", "station-foo", "station-station-foo"},
+// A station task's local name is "station-" plus its id as is, so it maps
+// back; an id outside the grammar is refused, never rewritten.
+func TestStationTaskName(t *testing.T) {
+	for _, id := range []string{"my-task", "x_", "a_b", "01JSVC", strings.Repeat("a", 64)} {
+		name, err := stationTaskName(id)
+		require.NoError(t, err, id)
+		assert.Equal(t, "station-"+id, name)
+		require.NoError(t, model.ValidateTaskName(name))
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.expected, sanitizeStationTaskName(tt.input))
-		})
+	for _, id := range []string{"", "a.b", "My Task", " x", "task@2024", strings.Repeat("a", 65)} {
+		_, err := stationTaskName(id)
+		se, ok := errors.AsType[*StationError](err)
+		require.True(t, ok, "%q: %v", id, err)
+		assert.Equal(t, protocol.ErrorCodeInvalid, se.Code, id)
 	}
 }
 

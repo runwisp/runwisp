@@ -228,6 +228,8 @@ type uploadTarget struct {
 	headers http.Header
 	body    string
 	puts    int
+	// refuse answers this many puts with 403 before accepting again.
+	refuse int
 }
 
 func newUploadTarget(t *testing.T) *uploadTarget {
@@ -239,9 +241,14 @@ func newUploadTarget(t *testing.T) *uploadTarget {
 			body, _ = io.ReadAll(zr)
 		}
 		u.mu.Lock()
+		defer u.mu.Unlock()
+		if u.refuse > 0 {
+			u.refuse--
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
 		u.method, u.headers, u.body = r.Method, r.Header.Clone(), string(body)
 		u.puts++
-		u.mu.Unlock()
 		w.WriteHeader(http.StatusOK)
 	}))
 	t.Cleanup(u.srv.Close)
@@ -355,9 +362,9 @@ func TestUpload_DeclinedArchiveKeepsTheLog(t *testing.T) {
 	assert.Zero(t, target.puts)
 }
 
-// Fewer chunk targets than asked for means the station's cap is reached: the
-// stream uploads with what it got, then stops asking.
-func TestLogStream_ChunksUseRequestedTargetsUntilCapped(t *testing.T) {
+// A batch shorter than asked for is used up, then the stream asks again from
+// the next chunk.
+func TestLogStream_ShortBatchAsksAgain(t *testing.T) {
 	st := stationtest.New(t)
 	target := newUploadTarget(t)
 	answerUploads(st, target, false)
@@ -367,11 +374,11 @@ func TestLogStream_ChunksUseRequestedTargetsUntilCapped(t *testing.T) {
 	h.start(t)
 
 	s := &chunkStream{executionID: "e1", path: log.path}
+	defer closeStream(s)
 	h.client.uploader.flushChunks(t.Context(), s, false)
 	req := stationtest.Decode[protocol.UploadRequest](t, st, "upload:request", nil)
 	assert.Equal(t, protocol.UploadRequest{ExecutionID: "e1", Purpose: protocol.UploadPurposeLogChunk, Count: logChunkBatch}, req)
 	assert.Equal(t, 1, s.chunk)
-	assert.True(t, s.capped)
 	require.Len(t, s.targets, 1, "the second target is kept for the next chunk")
 
 	log.write(t, 3, 4, nil)
@@ -379,11 +386,84 @@ func TestLogStream_ChunksUseRequestedTargetsUntilCapped(t *testing.T) {
 	assert.Equal(t, 2, s.chunk)
 	log.write(t, 4, 5, nil)
 	h.client.uploader.flushChunks(t.Context(), s, false)
-	assert.Equal(t, 2, s.chunk, "no targets left after the cap")
+	assert.Equal(t, 3, s.chunk, "the short batch ran out, so the stream asked again")
+	assert.Equal(t, 2, st.Count("upload:request"))
+	assert.False(t, s.stopped)
+}
+
+// An empty batch stops the stream for good.
+func TestLogStream_EmptyBatchStops(t *testing.T) {
+	st := stationtest.New(t)
+	st.Answer = func(protocol.Envelope) (any, *protocol.ErrorInfo) {
+		return protocol.UploadRequestResult{Uploads: []protocol.UploadTarget{}}, nil
+	}
+	h := newHarness(t, st, nil)
+	log := newRunLog(t, h, "e1")
+	log.write(t, 0, 3, nil)
+	h.start(t)
+
+	s := &chunkStream{executionID: "e1", path: log.path, chunk: 7}
+	defer closeStream(s)
+	h.client.uploader.flushChunks(t.Context(), s, false)
+	assert.True(t, s.stopped)
+	h.client.uploader.flushChunks(t.Context(), s, false)
 	assert.Equal(t, 1, st.Count("upload:request"))
+}
+
+// A target that answers 403 (an expired link) makes the stream ask for fresh
+// targets from the same chunk; a fresh one refused too stops it.
+func TestLogStream_RefusedTargetIsRenewedOnce(t *testing.T) {
+	st := stationtest.New(t)
+	target := newUploadTarget(t)
+	answerUploads(st, target, false)
+	h := newHarness(t, st, nil)
+	log := newRunLog(t, h, "e1")
+	log.write(t, 0, 3, nil)
+	h.start(t)
+
+	s := &chunkStream{executionID: "e1", path: log.path}
+	defer closeStream(s)
 	target.mu.Lock()
-	assert.Equal(t, 2, target.puts)
+	target.refuse = 1
 	target.mu.Unlock()
+	h.client.uploader.flushChunks(t.Context(), s, false)
+	assert.Equal(t, 1, s.chunk, "the renewed target took chunk 0")
+	assert.Equal(t, 2, st.Count("upload:request"))
+
+	target.mu.Lock()
+	target.refuse = 2
+	target.mu.Unlock()
+	log.write(t, 3, 4, nil)
+	h.client.uploader.flushChunks(t.Context(), s, false)
+	assert.True(t, s.stopped)
+	assert.Equal(t, 1, s.chunk)
+	assert.Equal(t, 3, st.Count("upload:request"))
+}
+
+// A target for another chunk than the one being sent is never used.
+func TestLogStream_MismatchedTargetIsDropped(t *testing.T) {
+	st := stationtest.New(t)
+	target := newUploadTarget(t)
+	st.Answer = func(protocol.Envelope) (any, *protocol.ErrorInfo) {
+		return protocol.UploadRequestResult{Uploads: []protocol.UploadTarget{{Chunk: new(5), URL: target.srv.URL, Method: "PUT", Key: "c5"}}}, nil
+	}
+	h := newHarness(t, st, nil)
+	log := newRunLog(t, h, "e1")
+	log.write(t, 0, 3, nil)
+	h.start(t)
+
+	s := &chunkStream{executionID: "e1", path: log.path}
+	defer closeStream(s)
+	h.client.uploader.flushChunks(t.Context(), s, false)
+	assert.Zero(t, s.chunk)
+	assert.Empty(t, s.targets)
+	assert.False(t, s.stopped)
+	target.mu.Lock()
+	assert.Zero(t, target.puts)
+	target.mu.Unlock()
+}
+
+func closeStream(s *chunkStream) {
 	if s.file != nil {
 		_ = s.file.Close()
 	}
@@ -507,4 +587,29 @@ func TestLogStream_ChunkNeverSplitsALine(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, data, logChunkMaxBytes/len(line)*len(line))
 	assert.Equal(t, byte('\n'), data[len(data)-1])
+}
+
+// A line too long for a log:lines frame on its own is cut and marked
+// truncated rather than failing the subscription.
+func TestLogSubscription_CutsALineOverTheBudget(t *testing.T) {
+	sub := &logSubscription{budget: 1000}
+	require.True(t, sub.add(protocol.LogLine{N: 3, Text: strings.Repeat("<", 1000)}))
+	require.Len(t, sub.batch, 1)
+	line := sub.batch[0]
+	assert.True(t, line.Truncated)
+	raw, err := json.Marshal(line.Text)
+	require.NoError(t, err)
+	assert.LessOrEqual(t, len(raw)-2+lineFrameOverhead, sub.budget)
+	assert.Equal(t, int64(4), sub.next)
+}
+
+// jsonTextCut's size is never below what encoding/json writes.
+func TestJSONTextCut_BoundsTheEncoding(t *testing.T) {
+	for _, s := range []string{"plain", `a"b\c`, "<&>", "\x01\t\n", " é\xff", ""} {
+		cut, n := jsonTextCut(s, 1<<20)
+		assert.Equal(t, s, cut)
+		raw, err := json.Marshal(s)
+		require.NoError(t, err)
+		assert.GreaterOrEqual(t, n, len(raw)-2, "%q", s)
+	}
 }

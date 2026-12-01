@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"time"
+	"unicode/utf8"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/events"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/generated/protocol"
@@ -265,9 +266,15 @@ func (sub *logSubscription) addLive(le events.LogLineEvent) bool {
 const lineFrameOverhead = 96
 
 // add appends a line to the batch, sending the batch first when the line
-// would push it past the frame budget.
+// would push it past the frame budget. A line too long for the budget on its
+// own (one with colour codes on every cell can be) is cut and marked
+// truncated, so it never fails the subscription.
 func (sub *logSubscription) add(line protocol.LogLine) bool {
-	lineSize := len(line.Text) + lineFrameOverhead
+	text, size := jsonTextCut(line.Text, sub.budget-lineFrameOverhead)
+	if len(text) < len(line.Text) {
+		line.Text, line.Truncated = text, true
+	}
+	lineSize := size + lineFrameOverhead
 	if len(sub.batch) > 0 && sub.size+lineSize > sub.budget && !sub.flush() {
 		return false
 	}
@@ -319,4 +326,28 @@ func (sub *logSubscription) fail(err error) (protocol.LogSubscribeResult, error)
 		sub.flush()
 	}
 	return protocol.LogSubscribeResult{}, err
+}
+
+// jsonTextCut returns the longest prefix of s whose JSON encoding (as
+// encoding/json writes it, quotes excluded) is at most limit bytes, and an
+// upper bound on that encoding's size: HTML characters, control bytes,
+// U+2028, U+2029 and invalid UTF-8 take 6 bytes each.
+func jsonTextCut(s string, limit int) (string, int) {
+	n := 0
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		w := size
+		switch {
+		case r == utf8.RuneError && size == 1, r < 0x20, r == '<', r == '>', r == '&', r == '\u2028', r == '\u2029':
+			w = 6
+		case r == '"', r == '\\':
+			w = 2
+		}
+		if n+w > limit {
+			return s[:i], n
+		}
+		n += w
+		i += size
+	}
+	return s, n
 }

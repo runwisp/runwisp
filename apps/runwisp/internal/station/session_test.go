@@ -63,6 +63,26 @@ func TestSession_HelloReportsProbedContainerEngines(t *testing.T) {
 	assert.False(t, h.client.handler.liveAvailability().Container.Available)
 }
 
+// A container engine that comes up after the daemon is picked up within the
+// session and reported with agent:update.
+func TestSession_UnavailableEngineIsReprobed(t *testing.T) {
+	st := stationtest.New(t)
+	h := newHarness(t, st, nil)
+	var up atomic.Bool
+	h.client.reprobeEvery = 10 * time.Millisecond
+	h.client.deps.ProbeAvailability = func(context.Context) executor.Availability {
+		avail := executor.Availability{Shell: executor.BackendStatus{Available: true}, Compose: executor.BackendStatus{Policy: true}}
+		avail.Container = executor.BackendStatus{Available: up.Load(), Reason: "no Docker"}
+		return avail
+	}
+	h.start(t)
+	assert.Equal(t, protocol.FeatureStateUnavailable, h.client.features()["exec.container"].State)
+
+	up.Store(true)
+	update := stationtest.Decode[protocol.AgentUpdate](t, st, "agent:update", nil)
+	assert.Equal(t, protocol.FeatureStateAvailable, update.Features["exec.container"].State)
+}
+
 func TestSession_StationWithoutV1IsTooOld(t *testing.T) {
 	st := stationtest.New(t)
 	st.NoSubprotocol = true
@@ -120,7 +140,7 @@ func TestSession_DispatchIsIdempotent(t *testing.T) {
 	assert.Equal(t, []string{"e1"}, h.runner.triggeredIDs())
 
 	// A re-sent dispatch is accepted again without a second run.
-	id = st.Command(t, "execution:dispatch", protocol.ExecutionDispatch{ExecutionID: "e1", Spec: spec, LogUpload: protocol.LogUploadArchive})
+	id = st.Command(t, "execution:dispatch", protocol.ExecutionDispatch{ExecutionID: "e1", TaskID: "t1", Spec: spec, LogUpload: protocol.LogUploadArchive})
 	assert.True(t, st.Result(t, id, nil).Ok)
 	assert.Equal(t, []string{"e1"}, h.runner.triggeredIDs())
 }
@@ -175,7 +195,7 @@ func TestSession_ServiceStatusAfterWelcome(t *testing.T) {
 func TestSession_ServiceStatusRemoved(t *testing.T) {
 	st := stationtest.New(t)
 	h := newHarness(t, st, nil)
-	name := sanitizeStationTaskName("svc1")
+	name := "station-svc1"
 	h.runner.tasks[name] = &model.Task{Name: name, StationTaskID: "svc1", Kind: model.KindService, Run: "serve"}
 	h.runner.snapshot = model.ServiceSnapshot{TaskName: name, State: model.ServiceStopped, DesiredInstances: 1,
 		Instances: []model.ServiceInstanceStatus{{Index: 0, State: model.ServiceInstanceStopped}}}
@@ -346,41 +366,6 @@ func TestAgentUpgrade(t *testing.T) {
 	assert.Equal(t, "v1.3.0", <-installed)
 }
 
-func TestAgentCredentials_RotatedTokenIsDurableAndUsed(t *testing.T) {
-	st := stationtest.New(t)
-	h := newHarness(t, st, nil)
-	h.start(t)
-
-	id := st.Command(t, "agent:credentials", protocol.AgentCredentials{Token: "rt_new"})
-	require.True(t, st.Result(t, id, nil).Ok)
-
-	// Stored before the ok: a restart with the same configured token uses it.
-	cfg := Config{Enabled: true, StationToken: "tok", ConfiguredToken: "tok"}
-	require.NoError(t, ApplyRotatedToken(t.Context(), h.db, &cfg))
-	assert.Equal(t, "rt_new", cfg.StationToken)
-	// A newly configured token wins over the stored rotation.
-	cfg = Config{Enabled: true, StationToken: "rt_fresh", ConfiguredToken: "rt_fresh"}
-	require.NoError(t, ApplyRotatedToken(t.Context(), h.db, &cfg))
-	assert.Equal(t, "rt_fresh", cfg.StationToken)
-
-	// The next connection dials with the new token.
-	st.Drop()
-	require.Eventually(t, func() bool { return len(st.Tokens()) == 2 }, stationtest.WaitTimeout, 10*time.Millisecond)
-	assert.Equal(t, "Bearer rt_new", st.Tokens()[1])
-}
-
-func TestAgentCredentials_RefusedWithoutAStore(t *testing.T) {
-	st := stationtest.New(t)
-	h := newHarness(t, st, nil)
-	h.client.deps.Credentials = nil
-	h.start(t)
-
-	id := st.Command(t, "agent:credentials", protocol.AgentCredentials{Token: "rt_new"})
-	res := st.Result(t, id, nil)
-	require.NotNil(t, res.Error)
-	assert.Equal(t, protocol.ErrorCodeForbidden, res.Error.Code)
-}
-
 func TestMissingFeatures(t *testing.T) {
 	h := newHarness(t, stationtest.New(t), nil)
 	h.client.handler.availability = executor.Availability{Shell: executor.BackendStatus{Available: true}}
@@ -413,4 +398,20 @@ func TestSession_RefusesFrameOverStationLimit(t *testing.T) {
 	assert.Equal(t, "c1", env.ReplyTo)
 	require.NotNil(t, env.Error)
 	assert.Equal(t, protocol.ErrorCodeInternal, env.Error.Code)
+}
+
+// An update the station can't take is skipped, so it doesn't hold back the
+// ones after it.
+func TestSession_UnsendableUpdateIsSkipped(t *testing.T) {
+	s := &session{ctx: context.Background(), out: make(chan outFrame, 2), params: sessionParams{maxFrameBytes: 200}}
+	big := protocol.ExecutionUpdate{Seq: 1, ExecutionID: strings.Repeat("x", 300), Status: protocol.ExecutionStatusFinished}
+	small := protocol.ExecutionUpdate{Seq: 2, ExecutionID: "e2", Status: protocol.ExecutionStatusFinished}
+	_, ok := s.sendUpdates([]protocol.ExecutionUpdate{big, small}, nil)
+	require.True(t, ok, "the session goes on")
+	require.Len(t, s.out, 1)
+	var env protocol.Envelope
+	require.NoError(t, json.Unmarshal((<-s.out).data, &env))
+	var u protocol.ExecutionUpdate
+	require.NoError(t, json.Unmarshal(env.Data, &u))
+	assert.Equal(t, int64(2), u.Seq)
 }

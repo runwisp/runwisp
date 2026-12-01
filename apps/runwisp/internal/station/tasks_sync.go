@@ -65,34 +65,26 @@ func buildTaskDefinition(t *model.Task, daemonTZ string) (protocol.TaskDefinitio
 		Options:       runOptions(t),
 		MaxConcurrent: max(t.MaxConcurrent, 0),
 		OnOverlap:     protocol.OverlapPolicy(t.OnOverlap),
-		RestartPolicy: restartPolicy(t),
 		MaxRetries:    max(t.RetryAttempts, 0),
 		RetryDelayMs:  durationPtrToMillis(t.RetryDelay),
 		RetryBackoff:  protocol.Backoff(t.RetryBackoff),
 		Params:        taskParams(t.Parameters),
 		Compose:       composeRef(t.Compose),
 	}
+	// Absent is true; false is what CheckTrigger and ManuallyControllable refuse.
+	if !t.ManualTrigger {
+		def.ManualTrigger = new(false)
+	}
 	if t.Kind.IsService() {
-		// Services carry no cron, so they never emit a schedule.
+		// Services carry no cron, so they never emit a schedule. A task's
+		// retries are maxRetries alone, so only a service has a restart policy.
+		def.RestartPolicy = protocol.RestartPolicy(cmp.Or(t.Restart, model.RestartNever))
 		def.Service = serviceSettings(t)
 		def.Autostart = t.Autostart
 	} else {
 		applyScheduleFields(&def, t, daemonTZ)
 	}
 	return def, true
-}
-
-// restartPolicy is a service's supervision restart. A task is never restarted
-// by the daemon: the station retries its failed runs (maxRetries), so it is
-// on_failure when it retries and never otherwise.
-func restartPolicy(t *model.Task) protocol.RestartPolicy {
-	if !t.Kind.IsService() {
-		if t.RetryAttempts > 0 {
-			return protocol.RestartPolicyOnFailure
-		}
-		return protocol.RestartPolicyNever
-	}
-	return protocol.RestartPolicy(cmp.Or(t.Restart, model.RestartNever))
 }
 
 // runOptions reports the task's per-run knobs, nil when none is set.

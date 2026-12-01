@@ -180,6 +180,14 @@ func (s *session) newGrepScan(id string, req protocol.LogSearch) (*grepScan, err
 	if req.MaxHits <= 0 || req.TimeoutMs <= 0 {
 		return nil, newError(protocol.ErrorCodeInvalid, "maxHits and timeoutMs must be positive")
 	}
+	if req.FromLine < 0 {
+		return nil, newError(protocol.ErrorCodeInvalid, "fromLine must not be negative")
+	}
+	for _, id := range req.TaskIds {
+		if err := checkStationID("taskId", id); err != nil {
+			return nil, err
+		}
+	}
 	matcher, err := searchMatcher(req)
 	if _, ok := errors.AsType[*StationError](err); ok {
 		return nil, err
@@ -499,8 +507,8 @@ func grepQuery(req protocol.LogSearch, services []*model.Task) storage.GrepRunsQ
 
 // grepTaskNames maps log:search's tasks to the run task names they cover:
 // taskNames are the daemon's own, and a station task's inline dispatches and
-// services file their runs under sanitizeStationTaskName(id). nil means every
-// task.
+// services file their runs under stationTaskName(id). nil means every task.
+// newGrepScan has refused an invalid taskId.
 func grepTaskNames(taskIDs, taskNames []string) []string {
 	var names []string
 	for _, t := range taskNames {
@@ -509,7 +517,7 @@ func grepTaskNames(taskIDs, taskNames []string) []string {
 		}
 	}
 	for _, id := range taskIDs {
-		if t := sanitizeStationTaskName(id); t != "" {
+		if t, err := stationTaskName(id); err == nil {
 			names = append(names, t)
 		}
 	}

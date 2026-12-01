@@ -21,8 +21,7 @@
           {
             "n": 43,
             "stream": "stderr",
-            "text": "    at Orders.load(Orders.java:88)",
-            "continued": true
+            "text": "    at Orders.load(Orders.java:88)"
           }
         ]
       }

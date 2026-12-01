@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -35,18 +36,15 @@ func (h *InboundHandler) resolveDispatchTask(dispatch protocol.ExecutionDispatch
 		if !exists {
 			return "", nil, newError(protocol.ErrorCodeNotFound, "config task '%s' not found", cfg.TaskName)
 		}
-		// The control plane is an out-of-scheduler trigger like the REST surface,
-		// so it honors the same gates via the same rule (model.Task.CheckTrigger).
-		// [services.*] is never manually triggered (checked first — without it,
-		// naming a service here would reserve it an extra instance outside its
-		// restart policy, bypassing the RUNWISP_ALLOW=station-dispatch gate meant for that).
-		// manual_trigger=false makes a task cron/schedule-only everywhere, not
-		// just over HTTP.
-		switch task.CheckTrigger() {
-		case model.TriggerBlockedService:
+		// [services.*] is never dispatched: naming a service here would reserve
+		// it an extra instance outside its restart policy, bypassing the
+		// RUNWISP_ALLOW=station-dispatch gate meant for that.
+		// manual_trigger = false is not checked: in station mode the station
+		// runs every schedule, retry and chained run through this dispatch, and
+		// it is the one that refuses a run started by hand (it gets the flag
+		// in tasks:sync as manualTrigger).
+		if task.Kind.IsService() {
 			return "", nil, newError(protocol.ErrorCodeForbidden, "config task '%s' is a service and cannot be triggered by the station", cfg.TaskName)
-		case model.TriggerBlockedManualDisabled:
-			return "", nil, newError(protocol.ErrorCodeForbidden, "config task '%s' has manual_trigger disabled and cannot be triggered by the station", cfg.TaskName)
 		}
 		overlay, err := h.configOverlay(task, dispatch)
 		if err != nil {
@@ -59,7 +57,7 @@ func (h *InboundHandler) resolveDispatchTask(dispatch protocol.ExecutionDispatch
 	if err != nil {
 		return "", nil, err
 	}
-	// sanitizeStationTaskName only prefixes "station-"; the rest of the name is
+	// stationTaskName only prefixes "station-"; the rest of the name is
 	// peer-supplied, so an inline dispatch can land on a locally-defined task
 	// named station-*. Upserting over it would let the peer replace a disk-defined
 	// task's execution (and have the ephemeral reaper delete it afterwards),
@@ -143,9 +141,9 @@ func (h *InboundHandler) checkAvailable(execType, what string) error {
 }
 
 func buildDynamicStationTask(dispatch protocol.ExecutionDispatch, execDef model.ExecutionDef) (*model.Task, error) {
-	taskName := sanitizeStationTaskName(dispatch.TaskID)
-	if taskName == "" {
-		return nil, newError(protocol.ErrorCodeInvalid, "taskId is required")
+	taskName, err := stationTaskName(dispatch.TaskID)
+	if err != nil {
+		return nil, err
 	}
 
 	task := &model.Task{
@@ -337,10 +335,25 @@ func applyRunOptions(task *model.Task, cfg *protocol.RunOptions) error {
 // stationTaskPrefix starts the local name of every task the station declares.
 const stationTaskPrefix = "station-"
 
-func sanitizeStationTaskName(raw string) string {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return ""
+// stationIDPattern is the grammar of the station's executionId and taskId. It
+// is a subset of model.TaskNamePattern and short enough that
+// stationTaskPrefix+id stays within model.TaskNameMaxLength.
+var stationIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+// checkStationID refuses an id outside stationIDPattern as invalid; field
+// names it in the message.
+func checkStationID(field, id string) error {
+	if !stationIDPattern.MatchString(id) {
+		return newError(protocol.ErrorCodeInvalid, "%s %q must match %s", field, id, stationIDPattern)
 	}
-	return strings.Trim(stationTaskPrefix+model.SanitizeTaskName(raw), "-_")
+	return nil
+}
+
+// stationTaskName is the local name of the station task taskID. It is
+// "station-" plus the id as is, so serviceRefOf can take the prefix back off.
+func stationTaskName(taskID string) (string, error) {
+	if err := checkStationID("taskId", taskID); err != nil {
+		return "", err
+	}
+	return stationTaskPrefix + taskID, nil
 }

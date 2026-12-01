@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"strings"
 	"sync"
 	"time"
 
@@ -96,6 +95,9 @@ func (h *InboundHandler) liveAvailability() executor.Availability {
 func (h *InboundHandler) HandleExecutionDispatch(ctx context.Context, d protocol.ExecutionDispatch) error {
 	executionID, err := requireExecutionID(d.ExecutionID)
 	if err != nil {
+		return err
+	}
+	if err := checkStationID("taskId", d.TaskID); err != nil {
 		return err
 	}
 	if d.LogUpload == "" {
@@ -252,11 +254,7 @@ func (h *InboundHandler) isServiceRun(run *model.Run) bool {
 	return ok && task.Kind.IsService()
 }
 
-// requireExecutionID trims raw and rejects an empty id.
-func requireExecutionID(raw string) (string, error) {
-	id := strings.TrimSpace(raw)
-	if id == "" {
-		return "", newError(protocol.ErrorCodeInvalid, "executionId is required")
-	}
-	return id, nil
+// requireExecutionID rejects an id outside the station's id grammar.
+func requireExecutionID(id string) (string, error) {
+	return id, checkStationID("executionId", id)
 }

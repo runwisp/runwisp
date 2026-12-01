@@ -54,7 +54,6 @@ func startStationClient(
 		RunRepo:           svc.DB,
 		PendingUploadRepo: svc.DB,
 		Outbox:            svc.DB,
-		Credentials:       svc.DB,
 		EventBus:          svc.EventBus,
 		LocalTasks:        svc.Tasks,
 		LogDir:            flags.LogDir(),

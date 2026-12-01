@@ -37,9 +37,10 @@ type Hello struct {
 	// The daemon can't tell a copied data directory from the original,
 	// so copies (a cloned VM image, a copied volume) must not share one.
 	// When a second connection comes with an installId already
-	// connected, the station keeps one of them and sends the other
-	// goodbye `duplicate_install` with `retry: false`; that daemon stops
-	// connecting until its station settings change or it restarts.
+	// connected, the station keeps the newest connection and sends the
+	// older one goodbye `duplicate_install` with `retry: false`; that
+	// daemon stops connecting until its station settings change or it
+	// restarts.
 	InstallID string     `json:"installId"`
 	Agent     *AgentInfo `json:"agent"`
 	// Optional features this daemon understands, by name, with whether
@@ -109,6 +110,14 @@ type Welcome struct {
 	// and search hits to fit, and drops any other frame over it. A
 	// tasks:sync is one frame: the whole catalog, scripts included, must
 	// fit, or the station never gets it.
+	//
+	// A log:lines frame holds at most half of it. The daemon splits a
+	// log line at 65,536 terminal cells (the rest follows as
+	// `continued` segments), so a line of plain text encodes to at most
+	// about 384 KiB of JSON (6 bytes a cell when every character is
+	// escaped), which fits half the minimum frame. A line with colour
+	// codes on every cell can encode larger; the daemon cuts such a
+	// line to fit and sets `truncated` on it.
 	MaxFrameBytes int `json:"maxFrameBytes"`
 	// Most execution:update frames the daemon keeps sent and not yet
 	// acked; it waits for an ack before sending more. Absent = no limit.
@@ -141,7 +150,7 @@ type Goodbye struct {
 	// retryAfterMs, plus normal jitter.
 	Retry bool `json:"retry"`
 	// Wait at least this long before reconnecting (with retrySpread, at
-	// most this long).
+	// most this long). Absent or 0 = the daemon's own reconnect backoff.
 	RetryAfterMs int `json:"retryAfterMs,omitzero"`
 	// Set with retry true when a fleet must not reconnect at once: the
 	// daemon then waits a random time in [0, retryAfterMs] instead of
@@ -179,7 +188,7 @@ type ErrorInfo struct {
 // fails again.
 // `unauthorized`.
 // `forbidden`: refused by the receiver's local policy (RUNWISP_ALLOW,
-// manual_trigger = false, a service from runwisp.toml).
+// controlling a service with manual_trigger = false, dispatching a service).
 // `not_found`: names something the receiver doesn't have.
 // `conflict`: collides with something the receiver holds (a name a
 // runwisp.toml task already has; a service message naming a task that
@@ -255,15 +264,6 @@ type AgentUpgrade struct {
 	Version string `json:"version"`
 }
 
-// Replace the runner token. The daemon stores it durably before
-// answering. Several installs can share one runner token, so the
-// station must not revoke a token another install still uses: it
-// revokes the old token only once every install that used it has
-// answered its new one without error.
-type AgentCredentials struct {
-	Token string `json:"token"`
-}
-
 type TasksSync struct {
 	// Identifies tasks and services together.
 	Hash string `json:"hash"`
@@ -297,10 +297,17 @@ type TaskDefinition struct {
 	// Absent = no limit.
 	MaxConcurrent int           `json:"maxConcurrent,omitzero"`
 	OnOverlap     OverlapPolicy `json:"onOverlap,omitzero"`
-	// A service's instances restart per this. A task is on_failure when it retries, never otherwise.
+	// Services only; absent for a task. A service's instances restart per this.
 	RestartPolicy RestartPolicy `json:"restartPolicy,omitzero"`
 	// A task's failed runs (isFailure) are retried up to this many times; the station owns the retries.
 	MaxRetries int `json:"maxRetries,omitzero"`
+	// Absent = true. False (runwisp.toml's manual_trigger = false): no
+	// one may start it by hand. The station still dispatches a task's
+	// schedule, retries and chained runs, and refuses a run started by
+	// hand itself; the daemon refuses service:control and service:apply
+	// on such a service with `forbidden`, so it runs only on its restart
+	// policy.
+	ManualTrigger *bool `json:"manualTrigger,omitzero"`
 	// absent = the daemon default; 0 = retry at once.
 	RetryDelayMs *int           `json:"retryDelayMs,omitzero"`
 	RetryBackoff Backoff        `json:"retryBackoff,omitzero"`
@@ -618,8 +625,9 @@ type RunOptions struct {
 // finished update. An executionId a stop named first (see
 // ExecutionStop) is accepted and finished at once with reason
 // `stopped`. A refusal leaves no run behind:
-//   - `invalid`: a required field is missing, or the spec, params,
-//     inputs or options don't parse or don't fit (an input naming no
+//   - `invalid`: a required field is missing, an executionId or taskId
+//     isn't a StationId, or the spec, params, inputs or options don't
+//     parse or don't fit (an input naming no
 //     param or a reserved environment variable, params with a config
 //     spec, a failures list that doesn't parse).
 //   - `unsupported`: an unknown spec type or enum value, an unknown end
@@ -627,8 +635,8 @@ type RunOptions struct {
 //     spec type whose backend this host lacks (no Docker; a config spec
 //     with no runwisp.toml tasks), as its `exec.X` feature shows.
 //   - `forbidden`: local policy: the spec type is off (RUNWISP_ALLOW),
-//     the config spec names a service or a task with manual_trigger =
-//     false, or changes its env without RUNWISP_ALLOW=station-dispatch.
+//     the config spec names a service, or changes its env without
+//     RUNWISP_ALLOW=station-dispatch.
 //   - `not_found`: the config spec names no task of the daemon's config.
 //   - `conflict`: an inline spec's taskId maps onto a runwisp.toml task's
 //     name (`station-<taskId>`).
@@ -636,7 +644,7 @@ type RunOptions struct {
 //   - `internal`: anything unexpected.
 type ExecutionDispatch struct {
 	ExecutionID string `json:"executionId"`
-	// The station's task this runs.
+	// The station's task this runs. An inline spec runs as the daemon's task `station-<taskId>`.
 	TaskID string        `json:"taskId"`
 	Spec   ExecutionSpec `json:"spec"`
 	// Values of the run's params by key. For a config spec those are the
@@ -679,7 +687,8 @@ var LogUploadValues = []LogUpload{LogUploadNone, LogUploadArchive, LogUploadStre
 // and the daemon remembers the id for 10 minutes (the latest 1024 such
 // ids): a dispatch of it in that time is accepted and at once finished
 // with an execution:update of reason `stopped` and no startedAt,
-// exitCode or log. Nothing runs.
+// exitCode or log. Nothing runs. The daemon keeps these ids in memory
+// only: a daemon restart forgets them.
 type ExecutionStop struct {
 	ExecutionID string `json:"executionId"`
 }
@@ -784,6 +793,8 @@ type LogArchive struct {
 // (LogSubscribeResult): when limit lines were sent, when the run finished
 // and all lines were sent, without follow once it caught up, or after
 // `cancel`. A log the daemon can't read ends it with an `internal` error.
+// Once a run's log.archive is uploaded the daemon deletes its local
+// log, so a subscription to that run sends no lines and ends `done`.
 type LogSubscribe struct {
 	ExecutionID string `json:"executionId"`
 	// First absolute line; 0 = start; negative = the last -fromLine lines (a tail).
@@ -838,10 +849,12 @@ type LogLine struct {
 	// at its maximum line size. Set on live lines only: the stored log
 	// doesn't keep the split, so a log:search hit never carries it.
 	Continued bool `json:"continued,omitzero"`
-	// Set on a log:search hit whose text was cut off at 4 KiB.
+	// The text was cut off: a log:search hit's at 4 KiB, a log:lines
+	// line's to fit the frame (see welcome.maxFrameBytes).
 	Truncated bool `json:"truncated,omitzero"`
 }
 
+// CLOSED. stdout, stderr, or system (lines the daemon writes itself).
 type LogStream string
 
 const (
@@ -859,6 +872,8 @@ var LogStreamValues = []LogStream{LogStreamStdout, LogStreamStderr, LogStreamSys
 // LogSearchResult ends it once every run is scanned, a cap or timeoutMs
 // is reached, or after `cancel`. With executionId, an unknown execution
 // is refused with not_found and one not started yet with unavailable.
+// A run whose log.archive was uploaded has no local log left, so it
+// yields no hits (with executionId, the search ends `done`).
 type LogSearch struct {
 	// A line matches when it matches every term. Compiled by the station
 	// from the user's query. Exactly one of terms and regex is set; a
@@ -871,7 +886,7 @@ type LogSearch struct {
 	CaseSensitive bool `json:"caseSensitive,omitzero"`
 	// Search only this execution's log; taskIds, taskNames, since and until are ignored.
 	ExecutionID string `json:"executionId,omitzero"`
-	// With executionId, start at this absolute line, to resume where nextLine left off.
+	// With executionId, start at this absolute line (0 = the first), to resume where nextLine left off.
 	FromLine int64 `json:"fromLine,omitzero"`
 	// Station tasks to search, by the taskId of execution:dispatch or service:apply.
 	TaskIds []string `json:"taskIds,omitzero"`
@@ -957,6 +972,14 @@ const (
 
 var LogSearchStopValues = []LogSearchStop{LogSearchStopDone, LogSearchStopMaxHits, LogSearchStopMaxBytes, LogSearchStopTimeout, LogSearchStopCancelled}
 
+// For log.chunk the daemon asks for a batch of targets from the chunk
+// it is about to send, uses them in order, and asks again from the next
+// chunk once they run out. It stops streaming the run on an empty list
+// or a non-retryable error. A target the upload answers 401 or 403
+// (an expired or revoked link) makes the daemon drop the targets it
+// holds and ask again from the same chunk, once: a 401 or 403 from that
+// fresh target stops the stream too. Other failed uploads are retried
+// with the same target.
 type UploadRequest struct {
 	ExecutionID string        `json:"executionId"`
 	Purpose     UploadPurpose `json:"purpose"`
@@ -976,14 +999,16 @@ const (
 
 var UploadPurposeValues = []UploadPurpose{UploadPurposeLogArchive, UploadPurposeLogChunk}
 
-// Fewer targets than asked for means a cap was reached; stop chunking.
-// An empty list means no upload is allowed (the station refused it, or a cap is reached): the daemon stops uploading for that run and doesn't retry.
+// Fewer targets than asked for is fine: the daemon asks again when they
+// run out. An empty list means no upload is allowed (the station
+// refused it, or a cap is reached): the daemon stops uploading for that
+// run and doesn't retry.
 type UploadRequestResult struct {
 	Uploads []UploadTarget `json:"uploads"`
 }
 
 type UploadTarget struct {
-	// Set on a log.chunk target. The chunk it takes.
+	// Set on a log.chunk target: the chunk it takes. The daemon uses it only for that chunk and drops a target for any other.
 	Chunk  *int   `json:"chunk,omitzero"`
 	URL    string `json:"url"`
 	Method string `json:"method"`
@@ -1001,7 +1026,7 @@ type UploadTarget struct {
 // message; anything else is refused as `invalid`. A taskName the daemon
 // has no service of is `not_found`.
 type ServiceApply struct {
-	// A service the station declared
+	// A service the station declared, by its own task id. The daemon runs it as its task `station-<taskId>`.
 	TaskID string `json:"taskId,omitzero"`
 	// A service from the daemon's own config
 	TaskName string `json:"taskName,omitzero"`
@@ -1010,7 +1035,10 @@ type ServiceApply struct {
 	Settings *ServiceSettings `json:"settings"`
 	Options  *RunOptions      `json:"options,omitzero"`
 	State    DesiredState     `json:"state"`
-	// What the daemon uploads of each run of this service. Required on every apply.
+	// What the daemon uploads of each run of this service. Required on
+	// every apply. A service no service:apply has named (one only
+	// runwisp.toml defines) streams its runs, as `stream`; the station
+	// may refuse that upload:request, and then nothing is uploaded.
 	LogUpload LogUpload `json:"logUpload"`
 }
 
@@ -1031,7 +1059,7 @@ const (
 var DesiredStateValues = []DesiredState{DesiredStateRunning, DesiredStateStopped}
 
 type ServiceControl struct {
-	// A service the station declared
+	// A service the station declared, by its own task id. The daemon runs it as its task `station-<taskId>`.
 	TaskID string `json:"taskId,omitzero"`
 	// A service from the daemon's own config
 	TaskName string        `json:"taskName,omitzero"`
@@ -1053,7 +1081,7 @@ var ServiceActionValues = []ServiceAction{ServiceActionStart, ServiceActionStop,
 // hold succeeds. A taskName (a service from the daemon's own config) is
 // refused with `forbidden`.
 type ServiceRemove struct {
-	// A service the station declared
+	// A service the station declared, by its own task id. The daemon runs it as its task `station-<taskId>`.
 	TaskID string `json:"taskId,omitzero"`
 	// A service from the daemon's own config
 	TaskName string `json:"taskName,omitzero"`
@@ -1064,7 +1092,7 @@ type ServiceRemove struct {
 // gets one last status with state removed and no instances; the station
 // forgets it.
 type ServiceStatus struct {
-	// A service the station declared
+	// A service the station declared, by its own task id. The daemon runs it as its task `station-<taskId>`.
 	TaskID string `json:"taskId,omitzero"`
 	// A service from the daemon's own config
 	TaskName string       `json:"taskName,omitzero"`

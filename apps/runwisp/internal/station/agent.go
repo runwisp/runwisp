@@ -173,23 +173,3 @@ func (client *Client) upgrade(ctx context.Context, version string) (any, error) 
 	}
 	return followUp{then: restart}, nil
 }
-
-// rotateToken answers agent:credentials: the new token is stored durably
-// before the ok, and the next connection uses it.
-func (client *Client) rotateToken(ctx context.Context, token string) error {
-	token = strings.TrimSpace(token)
-	if token == "" {
-		return newError(protocol.ErrorCodeInvalid, "token is required")
-	}
-	if client.deps.Credentials == nil {
-		return newError(protocol.ErrorCodeForbidden, "this daemon can't store a new token")
-	}
-	if err := saveRotatedToken(ctx, client.deps.Credentials, client.config.ConfiguredToken, token); err != nil {
-		return &StationError{Code: protocol.ErrorCodeInternal, Message: "failed to store the new token", Retryable: true, Err: err}
-	}
-	client.mu.Lock()
-	client.token = token
-	client.mu.Unlock()
-	slog.Info("station rotated the runner token")
-	return nil
-}

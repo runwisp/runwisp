@@ -76,7 +76,7 @@ func TestHandleServiceApply_AutostartStartsInstancesOnRealManager(t *testing.T) 
 
 	gate.WaitStarted(t)
 	gate.WaitStarted(t)
-	snap, ok := manager.ServiceSnapshot(sanitizeStationTaskName("svc-auto"))
+	snap, ok := manager.ServiceSnapshot("station-svc-auto")
 	require.True(t, ok)
 	assert.Equal(t, model.ServiceRunning, snap.State)
 	assert.Equal(t, 2, snap.RunningInstances)
@@ -178,7 +178,7 @@ func TestHandleServiceControl_RoutesActions(t *testing.T) {
 		runner := h.taskManager.(*fakeTaskRunner)
 		err := h.HandleServiceControl(protocol.ServiceControl{TaskID: "svc-1", Action: tc.action})
 		require.NoError(t, err)
-		tc.assert(t, runner, sanitizeStationTaskName("svc-1"))
+		tc.assert(t, runner, "station-svc-1")
 	}
 }
 
@@ -262,8 +262,8 @@ func TestHandleServiceApply_InvalidScriptRejected(t *testing.T) {
 	assert.Equal(t, protocol.ErrorCodeInvalid, ce.Code)
 }
 
-// Covers buildServiceTask's naming and defaults: the task is named after the
-// sanitized taskId and keeps the taskId itself, a sub-one instance count is
+// Covers buildServiceTask's naming and defaults: the task is named
+// station-<taskId> and keeps the taskId itself, a sub-one instance count is
 // clamped to 1, and the optional logOnFull knob is overlaid onto the task.
 func TestHandleServiceApply_NameAndDefaults(t *testing.T) {
 	logOnFull := "kill"
@@ -272,7 +272,7 @@ func TestHandleServiceApply_NameAndDefaults(t *testing.T) {
 
 	err := h.HandleServiceApply(protocol.ServiceApply{
 		LogUpload: protocol.LogUploadNone,
-		TaskID:    " Fallback Svc ",
+		TaskID:    "Fallback_Svc",
 		Spec:      shellScript(t, "sleep 1"),
 		// clamped to 1
 		Options:  &protocol.RunOptions{LogOnFull: protocol.LogOnFull(logOnFull)},
@@ -283,9 +283,24 @@ func TestHandleServiceApply_NameAndDefaults(t *testing.T) {
 	require.Len(t, runner.upserted, 1)
 	task := runner.upserted[0]
 	assert.Equal(t, "station-Fallback_Svc", task.Name)
-	assert.Equal(t, "Fallback Svc", task.StationTaskID)
+	assert.Equal(t, "Fallback_Svc", task.StationTaskID)
 	assert.Equal(t, 1, task.Instances)
 	assert.Equal(t, "kill", task.LogOnFull)
+}
+
+// A taskId outside the id grammar is refused, never rewritten into a name.
+func TestHandleServiceApply_RejectsInvalidTaskID(t *testing.T) {
+	h := newDispatchHandler(shellAvailable(), nil)
+	err := h.HandleServiceApply(protocol.ServiceApply{
+		LogUpload: protocol.LogUploadNone,
+		TaskID:    "a.b",
+		Spec:      shellScript(t, "sleep 1"),
+		State:     protocol.DesiredStateStopped,
+	})
+	se, ok := errors.AsType[*StationError](err)
+	require.True(t, ok, "%v", err)
+	assert.Equal(t, protocol.ErrorCodeInvalid, se.Code)
+	assert.Empty(t, h.taskManager.(*fakeTaskRunner).upserted)
 }
 
 func TestHandleServiceApply_RejectsInvalidFailures(t *testing.T) {
@@ -773,7 +788,7 @@ func TestHandleServiceRemove_DropsAppliedService(t *testing.T) {
 		State:    protocol.DesiredStateStopped}))
 
 	require.NoError(t, h.HandleServiceRemove(protocol.ServiceRemove{TaskID: "01JSVC"}))
-	assert.Equal(t, []string{sanitizeStationTaskName("01JSVC")}, runner.removed)
+	assert.Equal(t, []string{"station-01JSVC"}, runner.removed)
 }
 
 // Regression: a TOML-defined [services.*] entry resolves through the same

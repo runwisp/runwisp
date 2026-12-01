@@ -128,21 +128,19 @@ func newHarness(t *testing.T, st *stationtest.Station, db *storage.SQLiteDatabas
 		logDir: t.TempDir(),
 	}
 	cfg := Config{
-		Enabled:         true,
-		BaseURL:         st.URL,
-		StationToken:    "tok",
-		ConfiguredToken: "tok",
-		AgentVersion:    "1.2.3",
-		Fingerprint:     "fp-1",
-		InstallID:       "install-1",
-		AllowInsecure:   true, // uploads go to a loopback test server
+		Enabled:       true,
+		BaseURL:       st.URL,
+		StationToken:  "tok",
+		AgentVersion:  "1.2.3",
+		Fingerprint:   "fp-1",
+		InstallID:     "install-1",
+		AllowInsecure: true, // uploads go to a loopback test server
 	}
 	client, err := NewClient(cfg, Dependencies{
 		TaskManager:       h.runner,
 		RunRepo:           h.runs,
 		PendingUploadRepo: db,
 		Outbox:            db,
-		Credentials:       db,
 		EventBus:          h.bus,
 		LogDir:            h.logDir,
 		Availability:      executor.Availability{Shell: executor.BackendStatus{Available: true}},

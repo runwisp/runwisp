@@ -40,6 +40,21 @@ func shellDispatch(id string) protocol.ExecutionDispatch {
 	return protocol.ExecutionDispatch{ExecutionID: id, TaskID: "t", Spec: []byte(`{"type":"shell","script":"true"}`), LogUpload: protocol.LogUploadArchive}
 }
 
+// An executionId or taskId outside the id grammar is refused before anything
+// runs, never rewritten.
+func TestDispatch_RefusesIdsOutsideTheGrammar(t *testing.T) {
+	h, runner, _, _ := newTestHandler(t)
+	badTask := shellDispatch("e1")
+	badTask.TaskID = "a.b"
+	for _, d := range []protocol.ExecutionDispatch{shellDispatch("e 1"), shellDispatch(""), badTask} {
+		err := h.HandleExecutionDispatch(t.Context(), d)
+		se, ok := errors.AsType[*StationError](err)
+		require.True(t, ok, "%v", err)
+		assert.Equal(t, protocol.ErrorCodeInvalid, se.Code)
+	}
+	assert.Empty(t, runner.triggeredIDs())
+}
+
 func TestDispatch_FinishedDuplicateStoresItsUpdateAgain(t *testing.T) {
 	h, runner, runs, updates := newTestHandler(t)
 	runs.put(finishedRun("e1", "station-t"))

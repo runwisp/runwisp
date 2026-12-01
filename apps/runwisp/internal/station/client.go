@@ -47,10 +47,7 @@ type Dependencies struct {
 	RunRepo           ExternalRunGetter
 	PendingUploadRepo storage.PendingLogUploadRepository
 	Outbox            storage.StationOutboxRepository
-	// Credentials persists a token the station rotates in (agent:credentials).
-	// nil refuses rotation.
-	Credentials CredentialStore
-	EventBus    EventSubscriber
+	EventBus          EventSubscriber
 	// LocalTasks is the daemon's TOML-defined task set, re-read on every
 	// sync so a `runwisp reload` is reflected.
 	LocalTasks   *runtime.TaskRegistry
@@ -98,11 +95,12 @@ type Client struct {
 	bridge   *EventBridge
 	// startedAt marks the daemon's start for agent:stats uptime.
 	startedAt time.Time
+	// reprobeEvery is availabilityReprobeInterval; tests shorten it.
+	reprobeEvery time.Duration
 
 	mu       sync.Mutex
 	session  *session // the session past welcome; nil while disconnected
-	token    string
-	everSeen bool // a session reached welcome at least once
+	everSeen bool     // a session reached welcome at least once
 
 	// syncMu serialises task syncs so a stale catalog never lands after a
 	// newer one. syncedHash is the catalog the station has, guarded by syncMu.
@@ -134,14 +132,14 @@ func NewClient(cfg Config, deps Dependencies) (*Client, error) {
 	}
 
 	client := &Client{
-		config:    cfg,
-		deps:      deps,
-		tracker:   NewExecutionTracker(),
-		outbox:    newOutbox(deps.Outbox),
-		startedAt: deps.Now(),
-		token:     cfg.StationToken,
-		reloadCh:  make(chan struct{}, 1),
-		grepSlots: make(chan struct{}, grepConcurrency),
+		config:       cfg,
+		deps:         deps,
+		tracker:      NewExecutionTracker(),
+		outbox:       newOutbox(deps.Outbox),
+		startedAt:    deps.Now(),
+		reprobeEvery: availabilityReprobeInterval,
+		reloadCh:     make(chan struct{}, 1),
+		grepSlots:    make(chan struct{}, grepConcurrency),
 	}
 	client.uploader = NewLogUploader(deps.PendingUploadRepo, deps.RunRepo, deps.LogDir, deps.Now, client.requestUploads)
 	client.uploader.TrustHost(logarchive.HostPort(cfg.BaseURL))
@@ -276,7 +274,7 @@ func (client *Client) connectOnce(ctx context.Context) (stable bool, err error) 
 
 func (client *Client) dial(ctx context.Context) (*websocket.Conn, error) {
 	headers := http.Header{}
-	headers.Set("Authorization", "Bearer "+client.currentToken())
+	headers.Set("Authorization", "Bearer "+client.config.StationToken)
 	dialCtx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
 	conn, _, err := websocket.Dial(dialCtx, client.config.WebSocketURL(), &websocket.DialOptions{
@@ -330,13 +328,16 @@ func handshake(ctx context.Context, conn *websocket.Conn, hello protocol.Hello) 
 	}
 }
 
-// availabilityProbeTimeout bounds the container engine checks before hello.
-const availabilityProbeTimeout = 2 * time.Second
+const (
+	// availabilityProbeTimeout bounds the container engine checks before hello.
+	availabilityProbeTimeout = 2 * time.Second
+	// availabilityReprobeInterval is how often a session re-checks an
+	// unavailable container engine (see session.probeLoop).
+	availabilityReprobeInterval = time.Minute
+)
 
 // probeAvailability re-checks the container engines, so hello reports
 // exec.container and exec.compose unavailable on a host without Docker.
-// ponytail: probed only on connect; an engine that starts or stops mid-session
-// shows at the next reconnect. Re-probe on a timer if that proves too stale.
 func (client *Client) probeAvailability(ctx context.Context) {
 	if client.deps.ProbeAvailability == nil {
 		return
@@ -383,12 +384,6 @@ func (client *Client) current() *session {
 	client.mu.Lock()
 	defer client.mu.Unlock()
 	return client.session
-}
-
-func (client *Client) currentToken() string {
-	client.mu.Lock()
-	defer client.mu.Unlock()
-	return client.token
 }
 
 // requestUploads asks the station for upload targets over the attached
@@ -557,8 +552,8 @@ type serviceRef struct{ taskID, taskName string }
 // serviceRefOf names the service registered as name. A station-declared
 // service isn't registered again until the station re-applies it after a
 // daemon restart, so an update for its run read back from before then has
-// only the "station-" name (sanitizeStationTaskName) to go by, and that
-// prefix is taken off. Station task ids pass the sanitizing unchanged.
+// only the "station-" name (stationTaskName) to go by, and that prefix is
+// taken off.
 func (client *Client) serviceRefOf(name string) serviceRef {
 	if task, ok := client.deps.TaskManager.GetTask(name); ok {
 		if task.StationTaskID != "" {

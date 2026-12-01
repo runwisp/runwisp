@@ -21,13 +21,11 @@ const (
 type Config struct {
 	Enabled bool
 	BaseURL *url.URL
-	// StationToken is the token the daemon dials with: ConfiguredToken, or the
-	// one the station rotated in (ApplyRotatedToken).
+	// StationToken is the token the daemon dials with, from the flag or
+	// RUNWISP_STATION_TOKEN.
 	StationToken string
-	// ConfiguredToken is the token from the flag or RUNWISP_STATION_TOKEN.
-	ConfiguredToken string
-	AgentVersion    string
-	Fingerprint     string
+	AgentVersion string
+	Fingerprint  string
 	// InstallID is hello's installId, set by ApplyInstallID.
 	InstallID string
 	// AllowInsecure mirrors RUNWISP_STATION_ALLOW_INSECURE=true: besides an
@@ -85,13 +83,12 @@ func LoadConfig(agentVersion, tokenOverride, urlOverride, fingerprint string) (C
 	}
 
 	return Config{
-		Enabled:         true,
-		BaseURL:         baseURL,
-		StationToken:    stationToken,
-		ConfiguredToken: stationToken,
-		AgentVersion:    agentVersion,
-		Fingerprint:     fingerprint,
-		AllowInsecure:   allowInsecure,
+		Enabled:       true,
+		BaseURL:       baseURL,
+		StationToken:  stationToken,
+		AgentVersion:  agentVersion,
+		Fingerprint:   fingerprint,
+		AllowInsecure: allowInsecure,
 	}, nil
 }
 

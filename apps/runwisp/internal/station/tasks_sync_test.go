@@ -12,20 +12,28 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// A task is on_failure when it retries and never otherwise: the station owns
-// its retries. A service keeps its own restart policy.
+func syncedDef(t *testing.T, task *model.Task) protocol.TaskDefinition {
+	t.Helper()
+	task.Run = "echo"
+	d, ok := buildTaskDefinition(task, "UTC")
+	require.True(t, ok)
+	return d
+}
+
+// A task's retries are maxRetries alone, so it has no restart policy; a
+// service keeps its own.
 func TestBuildTaskDefinition_RestartPolicy(t *testing.T) {
-	def := func(task *model.Task) protocol.TaskDefinition {
-		task.Run = "echo"
-		d, ok := buildTaskDefinition(task, "UTC")
-		require.True(t, ok)
-		return d
-	}
-	assert.Equal(t, protocol.RestartPolicyNever, def(&model.Task{Name: "t"}).RestartPolicy)
-	retrying := def(&model.Task{Name: "t", RetryAttempts: 2})
-	assert.Equal(t, protocol.RestartPolicyOnFailure, retrying.RestartPolicy)
+	retrying := syncedDef(t, &model.Task{Name: "t", RetryAttempts: 2, ManualTrigger: true})
+	assert.Empty(t, retrying.RestartPolicy)
 	assert.Equal(t, 2, retrying.MaxRetries)
-	assert.Equal(t, protocol.RestartPolicyAlways, def(&model.Task{Name: "s", Kind: model.KindService, Restart: model.RestartAlways}).RestartPolicy)
+	assert.Equal(t, protocol.RestartPolicyAlways, syncedDef(t, &model.Task{Name: "s", Kind: model.KindService, Restart: model.RestartAlways}).RestartPolicy)
+}
+
+// manualTrigger is sent only as false, for a task the station may not start.
+func TestBuildTaskDefinition_ManualTrigger(t *testing.T) {
+	assert.Nil(t, syncedDef(t, &model.Task{Name: "t", ManualTrigger: true}).ManualTrigger)
+	assert.Equal(t, new(false), syncedDef(t, &model.Task{Name: "t"}).ManualTrigger)
+	assert.Equal(t, new(false), syncedDef(t, &model.Task{Name: "s", Kind: model.KindService}).ManualTrigger)
 }
 
 // An SDK unit runs in an app on this host, not a spec the station knows, so it

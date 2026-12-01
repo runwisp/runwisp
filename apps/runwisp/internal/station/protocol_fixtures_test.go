@@ -12,8 +12,10 @@ import (
 	"testing"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/generated/protocol"
+	"github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.yaml.in/yaml/v3"
 )
 
 // fixturesDir holds one full envelope per message type, shared with the
@@ -38,7 +40,6 @@ var payloadTypes = map[string]func() any{
 	"agent:stats":        func() any { return &protocol.AgentStats{} },
 	"agent:restart":      func() any { return &protocol.Empty{} },
 	"agent:upgrade":      func() any { return &protocol.AgentUpgrade{} },
-	"agent:credentials":  func() any { return &protocol.AgentCredentials{} },
 	"tasks:sync":         func() any { return &protocol.TasksSync{} },
 	"execution:dispatch": func() any { return &protocol.ExecutionDispatch{} },
 	"execution:stop":     func() any { return &protocol.ExecutionStop{} },
@@ -107,5 +108,58 @@ func TestFixturesRoundTrip(t *testing.T) {
 			require.NoError(t, err)
 			assert.JSONEq(t, string(env.Data), string(data))
 		})
+	}
+}
+
+// TestFixturesMatchTheSchema validates each fixture's envelope and payload
+// against the spec's own JSON schema, which says more than the generated
+// types do (patterns, minimums, required fields, cross-field rules).
+func TestFixturesMatchTheSchema(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join(fixturesDir, "..", "asyncapi.yaml"))
+	require.NoError(t, err)
+	var spec map[string]any
+	require.NoError(t, yaml.Unmarshal(raw, &spec))
+	asJSON, err := json.Marshal(spec)
+	require.NoError(t, err)
+	doc, err := jsonschema.UnmarshalJSON(strings.NewReader(string(asJSON)))
+	require.NoError(t, err)
+	c := jsonschema.NewCompiler()
+	c.DefaultDraft(jsonschema.Draft7) // AsyncAPI 2.6 schemas are draft-07
+	require.NoError(t, c.AddResource("asyncapi.json", doc))
+	envelope, err := c.Compile("asyncapi.json#/components/schemas/Envelope")
+	require.NoError(t, err)
+
+	messages := spec["components"].(map[string]any)["messages"].(map[string]any)
+	for key, m := range messages {
+		name := m.(map[string]any)["name"].(string)
+		t.Run(name, func(t *testing.T) {
+			payload, err := c.Compile("asyncapi.json#/components/messages/" + key + "/payload")
+			require.NoError(t, err)
+			fixture, err := os.ReadFile(filepath.Join(fixturesDir, strings.ReplaceAll(name, ":", "_")+".json"))
+			require.NoError(t, err)
+			env, err := jsonschema.UnmarshalJSON(strings.NewReader(string(fixture)))
+			require.NoError(t, err)
+			require.NoError(t, envelope.Validate(env))
+			if data, ok := env.(map[string]any)["data"]; ok {
+				require.NoError(t, payload.Validate(data))
+			}
+		})
+	}
+}
+
+// A continued log line continues the line before it, so it has that line's
+// stream. The schema can't say that, so it is checked here.
+func TestLogLinesFixtureContinuesItsStream(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join(fixturesDir, "log_lines.json"))
+	require.NoError(t, err)
+	var env struct{ Data protocol.LogLines }
+	require.NoError(t, json.Unmarshal(raw, &env))
+	lines := env.Data.Lines
+	for i, l := range lines {
+		if l.Continued {
+			require.Positive(t, i, "a continued line needs the line before it")
+			assert.Equal(t, lines[i-1].N+1, l.N)
+			assert.Equal(t, lines[i-1].Stream, l.Stream, "line %d", l.N)
+		}
 	}
 }

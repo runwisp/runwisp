@@ -13,7 +13,13 @@
         "n": 101,
         "ts": 1762916400456,
         "stream": "stderr",
-        "text": "warning: slow query",
+        "text": "warning: slow query"
+      },
+      {
+        "n": 102,
+        "ts": 1762916400456,
+        "stream": "stderr",
+        "text": " on orders",
         "continued": true
       }
     ],

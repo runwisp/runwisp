@@ -66,7 +66,7 @@ func (h *InboundHandler) HandleServiceApply(svc protocol.ServiceApply) error {
 			return newError(protocol.ErrorCodeNotFound, "service %q no longer exists", name)
 		}
 	} else {
-		task, err := h.buildServiceTask(svc, running)
+		task, err := h.buildServiceTask(svc, name, running)
 		if err != nil {
 			return err
 		}
@@ -182,12 +182,10 @@ func (h *InboundHandler) serviceLogUploadFor(name string) protocol.LogUpload {
 	return protocol.LogUploadStream
 }
 
-// buildServiceTask maps a service:apply payload onto a supervisable model.Task.
-// The task name is derived the same way as an inline execution (sanitized
-// taskId) so control messages resolve to the same registered task; status
+// buildServiceTask maps a service:apply payload onto a supervisable model.Task
+// registered as taskName (resolveServiceTarget's name for its taskId); status
 // reports carry the taskId itself.
-func (h *InboundHandler) buildServiceTask(svc protocol.ServiceApply, running bool) (*model.Task, error) {
-	taskID := strings.TrimSpace(svc.TaskID)
+func (h *InboundHandler) buildServiceTask(svc protocol.ServiceApply, taskName string, running bool) (*model.Task, error) {
 	if specAbsent(svc.Spec) {
 		return nil, newError(protocol.ErrorCodeInvalid, "spec is required for a service this daemon doesn't define")
 	}
@@ -197,7 +195,6 @@ func (h *InboundHandler) buildServiceTask(svc protocol.ServiceApply, running boo
 	}
 	settings := svc.Settings
 
-	taskName := sanitizeStationTaskName(taskID)
 	if err := checkServiceInstances(taskName, settings.Instances); err != nil {
 		return nil, err
 	}
@@ -213,7 +210,7 @@ func (h *InboundHandler) buildServiceTask(svc protocol.ServiceApply, running boo
 		MaxConcurrent: instances,
 		// Declared by the control plane, not TOML: reported by this id, and
 		// only such a service may be torn down by service:remove.
-		StationTaskID: taskID,
+		StationTaskID: svc.TaskID,
 		// The protocol has no manual_trigger-equivalent field, so this must be
 		// explicit: the zero value is false, which would lock the station out of
 		// controlling the very service it just declared.
@@ -270,7 +267,7 @@ func checkServiceInstances(name string, instances int) error {
 // an ordinary task. Likewise a taskId whose station-<id> name a local task
 // already holds is refused rather than replaced.
 func (h *InboundHandler) resolveServiceTarget(taskID, taskName string) (name string, own bool, err error) {
-	taskID, taskName = strings.TrimSpace(taskID), strings.TrimSpace(taskName)
+	taskName = strings.TrimSpace(taskName)
 	if (taskID == "") == (taskName == "") {
 		return "", false, newError(protocol.ErrorCodeInvalid, "exactly one of taskId and taskName is required")
 	}
@@ -284,7 +281,9 @@ func (h *InboundHandler) resolveServiceTarget(taskID, taskName string) (name str
 		}
 		return taskName, true, nil
 	}
-	name = sanitizeStationTaskName(taskID)
+	if name, err = stationTaskName(taskID); err != nil {
+		return "", false, err
+	}
 	if t, ok := h.taskManager.GetTask(name); ok && t.StationTaskID == "" && !t.Ephemeral {
 		return "", false, newError(protocol.ErrorCodeConflict, "task %q is defined locally; a station service cannot take its name", name)
 	}

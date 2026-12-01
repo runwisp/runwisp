@@ -33,6 +33,9 @@ export function generateGo(document) {
     const imports = new Set();
     const decls = [];
     const refName = (ref) => ref.split("/").pop();
+    // A named plain string (StationId) is a string in Go: its pattern is
+    // checked by the receiver, not the type.
+    const isPlainString = (schema) => schema.type === "string" && !schema.enum;
 
     function emitEnum(name, schema) {
         const consts = schema.enum.map((value) => `${name}${pascal(value)}`);
@@ -50,6 +53,7 @@ export function generateGo(document) {
         if (schema.$ref) {
             const name = refName(schema.$ref);
             if (schemas[name].oneOf) return name;
+            if (isPlainString(schemas[name])) return "string";
             return schemas[name].enum ? name : `*${name}`;
         }
         if (schema.enum) {
@@ -100,6 +104,7 @@ export function generateGo(document) {
 
     for (const [name, schema] of Object.entries(schemas)) {
         if (schema.enum) emitEnum(name, schema);
+        else if (isPlainString(schema)) continue;
         else if (schema.oneOf) {
             // A union stays raw JSON: the receiver reads its discriminator and
             // decodes the variant (each variant is its own struct below).

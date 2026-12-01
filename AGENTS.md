@@ -125,7 +125,6 @@ The daemon can optionally connect outbound to a control-plane peer that speaks t
   2. **Trigger/stop commands** against tasks defined in `runwisp.toml`.
   3. **Ad-hoc task execution** — the peer may request an ephemeral task run, **only** when explicitly opted-in via `RUNWISP_ALLOW=station-dispatch` (or `station-defaults`). Default is off. Ad-hoc runs never modify the TOML task set — they are one-shot executions, logged like any other run.
   4. **Agent upgrade** — the peer may ask the daemon to install a named release from the daemon's own built-in release source (never a peer-supplied location) and restart, **only** when opted-in via `RUNWISP_ALLOW=station-upgrade` (or `station-defaults`; default off), the binary is one RunWisp replaces itself, and a service manager will restart it.
-  5. **Token rotation** — the peer may replace the runner token; the daemon stores it durably before acknowledging, and a different token configured by the operator always wins over a stored one.
 - **Backpressure.** If the peer is slow or disconnected, bound the buffer and drop — never block task execution or local event delivery.
 
 ## ⚙️ FUNCTION & STATE DESIGN

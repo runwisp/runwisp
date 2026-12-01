@@ -170,8 +170,8 @@ func TestLogSearch_MaxBytes(t *testing.T) {
 	assert.Equal(t, protocol.LogSearchStopMaxBytes, res.Stopped)
 }
 
-// Long lines are cut to 4 KiB, and a hit whose context would overflow the
-// frame loses context lines instead.
+// Long lines are cut to 4 KiB, so a hit and its context fit even the
+// smallest frame.
 func TestLogSearch_FramesStayUnderMaxFrameBytes(t *testing.T) {
 	st := stationtest.New(t)
 	st.Welcome.MaxFrameBytes = minMaxFrameBytes
@@ -186,8 +186,16 @@ func TestLogSearch_FramesStayUnderMaxFrameBytes(t *testing.T) {
 		assert.Len(t, hit.Line.Text, grepMaxLineBytes)
 		assert.True(t, hit.Line.Truncated)
 		assert.False(t, hit.Line.Continued, "a cut line is not a split one")
-		assert.Less(t, len(hit.Before)+len(hit.After), 3, "context trimmed to fit")
 	}
+}
+
+// A hit whose context would overflow the frame loses context lines instead.
+func TestLogSearch_HitOverTheBudgetLosesContext(t *testing.T) {
+	long := protocol.LogLine{Text: strings.Repeat("<", grepMaxLineBytes)} // each < encodes as 6 bytes
+	g := &grepScan{budget: 3 * 6 * grepMaxLineBytes}
+	h := &protocol.LogSearchHit{ExecutionID: "e1", Line: &long, Before: []protocol.LogLine{long, long}, After: []protocol.LogLine{long, long}}
+	assert.LessOrEqual(t, g.fit(h), g.budget)
+	assert.Less(t, len(h.Before)+len(h.After), 3, "context trimmed to fit")
 }
 
 func TestLogSearch_InvalidTerms(t *testing.T) {

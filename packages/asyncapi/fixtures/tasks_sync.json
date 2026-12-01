@@ -29,7 +29,6 @@
         },
         "maxConcurrent": 1,
         "onOverlap": "skip",
-        "restartPolicy": "never",
         "maxRetries": 2,
         "retryDelayMs": 60000,
         "retryBackoff": "exponential",
@@ -65,6 +64,7 @@
           "type": "shell",
           "script": "node server.js"
         },
+        "restartPolicy": "always",
         "autostart": true,
         "service": {
           "instances": 2,
@@ -132,7 +132,8 @@
               }
             ]
           }
-        }
+        },
+        "manualTrigger": false
       }
     ],
     "services": [

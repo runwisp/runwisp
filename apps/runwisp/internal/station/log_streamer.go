@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net/http"
 	"os"
 	"time"
 
@@ -45,7 +46,10 @@ type chunkStream struct {
 	targets  []protocol.UploadTarget // for chunks chunk, chunk+1, ...
 	chunk    int                     // next chunk to upload == chunks uploaded so far
 	failedAt time.Time               // last failed upload:request
-	capped   bool                    // the station handed out its last target, or refused one
+	stopped  bool                    // the station refused more targets, or a fresh one was refused too
+	// renewed is set when the targets were dropped after a 401/403 and asked
+	// for again; a second 401/403 before a chunk goes up stops the stream.
+	renewed bool
 }
 
 // StartStream begins shipping a running execution's log in chunks when its
@@ -131,16 +135,40 @@ func (u *LogUploader) flushChunks(ctx context.Context, s *chunkStream, final boo
 		_, err = logarchive.PutChunk(putCtx, u.httpClient, logarchive.Target{URL: target.URL, Method: target.Method, Headers: target.Headers}, data, u.insecure)
 		cancel()
 		if err != nil {
-			if _, perm := errors.AsType[*logarchive.PermanentError](err); perm {
-				s.capped, s.targets = true, nil
-			}
 			slog.Warn("log chunk upload failed", "executionId", s.executionID, "err", err)
-			return
+			if !s.renewAfter(err) {
+				return
+			}
+			continue
 		}
 		s.off += int64(len(data))
 		s.chunk++
 		s.targets = s.targets[1:]
+		s.renewed = false
 	}
+}
+
+// renewAfter handles a failed chunk upload; true means ask for fresh targets
+// from the same chunk now. Only a first 401/403 (the signed link expired or
+// was revoked) does: a second one in a row stops the stream, and any other
+// failure is retried with the same target next tick.
+func (s *chunkStream) renewAfter(err error) bool {
+	if !authRefused(err) {
+		return false
+	}
+	s.targets = nil
+	if s.renewed {
+		s.stopped = true
+		return false
+	}
+	s.renewed = true
+	return true
+}
+
+// authRefused reports an upload the target answered 401 or 403.
+func authRefused(err error) bool {
+	perm, ok := errors.AsType[*logarchive.PermanentError](err)
+	return ok && (perm.StatusCode == http.StatusUnauthorized || perm.StatusCode == http.StatusForbidden)
 }
 
 // next reads the next chunk from the held log file. Unless final, it stops at
@@ -185,17 +213,22 @@ func (s *chunkStream) next(final bool) ([]byte, bool, error) {
 }
 
 // nextTarget returns the target for the next chunk, asking the station for a
-// batch when none is left. Fewer targets than asked means the station's cap
-// for this execution is reached: the stream uses what it got, then stops.
+// batch when none is left. A short batch only means asking again once it runs
+// out; an empty one or a non-retryable error stops the stream. A target for
+// any chunk but the one being sent is dropped.
 func (u *LogUploader) nextTarget(ctx context.Context, s *chunkStream) (protocol.UploadTarget, bool) {
-	if len(s.targets) == 0 && !s.capped && time.Since(s.failedAt) >= logChunkRequestRetry {
+	s.dropMismatched()
+	if len(s.targets) == 0 && !s.stopped && time.Since(s.failedAt) >= logChunkRequestRetry {
 		res, err := u.request(ctx, protocol.UploadRequest{ExecutionID: s.executionID, Purpose: protocol.UploadPurposeLogChunk, FromChunk: s.chunk, Count: logChunkBatch})
 		switch se, isStation := errors.AsType[*StationError](err); {
 		case err == nil:
 			s.targets = res.Uploads
-			s.capped = len(res.Uploads) < logChunkBatch
+			s.stopped = len(res.Uploads) == 0
+			if s.dropMismatched(); len(s.targets) == 0 {
+				s.failedAt = time.Now()
+			}
 		case isStation && !se.Retryable:
-			s.capped = true
+			s.stopped = true
 		default:
 			s.failedAt = time.Now()
 		}
@@ -204,4 +237,11 @@ func (u *LogUploader) nextTarget(ctx context.Context, s *chunkStream) (protocol.
 		return protocol.UploadTarget{}, false
 	}
 	return s.targets[0], true
+}
+
+// dropMismatched drops leading targets that aren't for the chunk being sent.
+func (s *chunkStream) dropMismatched() {
+	for len(s.targets) > 0 && (s.targets[0].Chunk == nil || *s.targets[0].Chunk != s.chunk) {
+		s.targets = s.targets[1:]
+	}
 }

@@ -19,6 +19,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/crashguard"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/executor"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/generated/protocol"
 )
 
@@ -31,8 +32,10 @@ const (
 	defaultHeartbeatInterval = 15 * time.Second
 	defaultHeartbeatTimeout  = 45 * time.Second
 	defaultMaxFrameBytes     = 4 << 20
-	// minMaxFrameBytes keeps a log:lines batch able to carry a line.
-	minMaxFrameBytes = 64 << 10
+	// minMaxFrameBytes is welcome.maxFrameBytes' minimum. Half of it is a
+	// log:lines batch's budget, which holds a whole plain line (65537 cells
+	// of at most 6 JSON bytes each, see executor.MaxLineBufferSize).
+	minMaxFrameBytes = 1 << 20
 	// goodbyeTimeout bounds the goodbye the daemon sends on shutdown.
 	goodbyeTimeout = time.Second
 )
@@ -158,6 +161,7 @@ func (s *session) run(parent context.Context) error {
 	loop(s.timersLoop)
 	loop(s.outboxLoop)
 	loop(s.servicesLoop)
+	loop(s.probeLoop)
 
 	s.client.attach(s)
 	slog.Info("station session started", "connectionId", s.params.connectionID)
@@ -321,6 +325,9 @@ func (s *session) outboxLoop() error {
 
 // sendUpdates sends updates in order, each once params.maxUnacked leaves room
 // for it, and returns the seqs still unacked. false means the session ended.
+// An update that can't be sent (over the frame limit) is skipped, not retried:
+// it would block every later one, in this session and the next. It stays
+// stored until an ack of a later seq drops it.
 func (s *session) sendUpdates(updates []protocol.ExecutionUpdate, unacked []int64) ([]int64, bool) {
 	for _, u := range updates {
 		var ok bool
@@ -328,7 +335,11 @@ func (s *session) sendUpdates(updates []protocol.ExecutionUpdate, unacked []int6
 			return nil, false
 		}
 		if err := s.send(typeExecUpdate, "", "", u); err != nil {
-			return nil, false
+			if s.ctx.Err() != nil {
+				return nil, false
+			}
+			slog.Error("skipping an execution update the station can't take", "seq", u.Seq, "executionId", u.ExecutionID, "err", err)
+			continue
 		}
 		if s.params.maxUnacked > 0 {
 			unacked = append(unacked, u.Seq)
@@ -356,6 +367,38 @@ func (s *session) awaitAckRoom(unacked []int64) ([]int64, bool) {
 		case <-s.ackWake:
 		}
 	}
+}
+
+// probeLoop re-checks the container engines every
+// availabilityReprobeInterval while one is unavailable, so a Docker that
+// started after the daemon is picked up without a reconnect, and sends
+// agent:update when that changed a feature. An engine that goes away
+// mid-session shows at the next connect.
+func (s *session) probeLoop() error {
+	if s.client.deps.ProbeAvailability == nil {
+		return nil
+	}
+	tick := time.NewTicker(s.client.reprobeEvery)
+	defer tick.Stop()
+	for {
+		select {
+		case <-s.ctx.Done():
+			return nil
+		case <-tick.C:
+		}
+		avail := s.client.handler.liveAvailability()
+		if !engineDown(avail.Container) && !engineDown(avail.Compose) {
+			continue
+		}
+		s.client.probeAvailability(s.ctx)
+		s.sendAgentUpdateIfChanged()
+	}
+}
+
+// engineDown reports a backend this host can't provide right now, as
+// opposed to one available or turned off by the operator.
+func engineDown(b executor.BackendStatus) bool {
+	return !b.Available && !b.Policy
 }
 
 // servicesLoop sends every service's status after welcome, then the latest

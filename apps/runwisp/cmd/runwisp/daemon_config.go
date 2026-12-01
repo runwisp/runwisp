@@ -187,7 +187,7 @@ func resolvePassword() (password string, ephemeral bool, err error) {
 }
 
 // loadStationConfig loads the station settings with this data directory's
-// install id and the token the station last rotated in. Env vars were already
+// install id. Env vars were already
 // set by cmd_station.go, so LoadConfig gets empty overrides.
 func loadStationConfig(ctx context.Context, configRepo *storage.SQLiteDatabase, fp string) (station.Config, error) {
 	cfg, err := station.LoadConfig(version.Version, "", "", fp)
@@ -196,9 +196,6 @@ func loadStationConfig(ctx context.Context, configRepo *storage.SQLiteDatabase, 
 	}
 	if err := station.ApplyInstallID(ctx, configRepo, &cfg); err != nil {
 		return cfg, fmt.Errorf("station install id: %w", err)
-	}
-	if err := station.ApplyRotatedToken(ctx, configRepo, &cfg); err != nil {
-		slog.Warn("failed to read the token the station rotated in; using the configured token", "err", err)
 	}
 	return cfg, nil
 }
