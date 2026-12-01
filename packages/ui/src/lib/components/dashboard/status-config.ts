@@ -110,7 +110,7 @@ export const RUN_STATUS_CONFIG: Record<RunStatus, RunStatusConfig> = {
         ...NEUTRAL,
         icon: SkipForward,
         description:
-            'Skipped by the concurrency policy (on_overlap = "skip") because a previous run was still going.',
+            'Skipped: a previous run was still going (on_overlap = "skip"), or the app\'s own schedule said not to run, such as a Laravel when() or between().',
     },
     log_overflow: {
         ...DANGER,

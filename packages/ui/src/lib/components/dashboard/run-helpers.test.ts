@@ -28,6 +28,11 @@ import {
     runOutputLabel,
     instanceSuffix,
     runLogDownloadUrl,
+    skipReasonText,
+    skipStreakCadence,
+    skipRowTitle,
+    groupSkips,
+    skipGroupPace,
 } from "./run-helpers.js";
 
 describe("runLogDownloadUrl", () => {
@@ -462,5 +467,69 @@ describe("rangeIds", () => {
     it("returns null without a usable start or target", () => {
         expect(rangeIds(ids, null, null, "c")).toBeNull();
         expect(rangeIds(ids, "a", null, "zz")).toBeNull();
+    });
+});
+
+describe("skip streaks", () => {
+    const at = (min: number) => new Date(Date.UTC(2026, 2, 4, 9, min)).toISOString();
+    const skip = (id: string, min: number, overrides: Partial<Run> = {}): Run => ({
+        id,
+        taskName: "t",
+        createdAt: at(min),
+        startedAt: at(min),
+        status: "ended",
+        endReason: "skipped",
+        triggeredBy: "cron",
+        exitCode: 0,
+        instanceIndex: 0,
+        retryAttempt: 0,
+        isFailure: false,
+        skipReason: "outside between('10:00', '17:00')",
+        ...overrides,
+    });
+
+    it("words why a run skipped", () => {
+        expect(skipReasonText(skip("a", 0))).toBe("outside between('10:00', '17:00')");
+        expect(skipReasonText({ endReason: "skipped" })).toBe("the previous run was still running");
+        expect(skipReasonText({ endReason: "queue_full" })).toBe("the queue was full");
+        expect(skipReasonText({ endReason: "succeeded" })).toBeUndefined();
+        // An app's skip from an SDK that doesn't say why.
+        expect(skipReasonText({ endReason: "skipped", startedAt: at(0) })).toBeUndefined();
+    });
+
+    it("reads a streak's pace", () => {
+        expect(skipStreakCadence({ count: 58, firstAt: at(0), lastAt: at(57) })).toBe("every 1m");
+        expect(skipStreakCadence({ count: 1, firstAt: at(0), lastAt: at(0) })).toBeUndefined();
+    });
+
+    it("shows a streak row as its pace, with the span in the tooltip", () => {
+        const run = skip("a", 57, { skipStreak: { count: 58, firstAt: at(0), lastAt: at(57) } });
+        expect(runRowReadout(run, "skipped")).toBe("every 1m");
+        expect(skipRowTitle(run, (iso) => iso.slice(11, 16))).toBe(
+            "Skipped 58× from 09:00 to 09:57. Latest: outside between('10:00', '17:00')",
+        );
+        expect(skipRowTitle(skip("b", 0), (iso) => iso)).toBe("outside between('10:00', '17:00')");
+    });
+
+    it("folds steady skips with one reason into one line", () => {
+        const runs = [
+            skip("d", 3),
+            skip("a", 0),
+            skip("b", 1),
+            skip("c", 2),
+            skip("e", 30),
+            skip("f", 31, { skipReason: "when(false)" }),
+        ];
+        const groups = groupSkips(runs);
+        expect(groups.map((g) => g.runs.map((r) => r.id))).toEqual([
+            ["a", "b", "c", "d"],
+            ["e"],
+            ["f"],
+        ]);
+        const [steady, alone, other] = groups;
+        if (!steady || !alone) throw new Error("expected three groups");
+        expect(skipGroupPace(steady)).toBe("4× every 1m");
+        expect(skipGroupPace(alone)).toBe("");
+        expect(other?.reason).toBe("when(false)");
     });
 });

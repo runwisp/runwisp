@@ -82,6 +82,9 @@ type Querier interface {
 	MarkCrashedRuns(ctx context.Context, endedAt *time.Time) (int64, error)
 	MarkNotificationRead(ctx context.Context, arg MarkNotificationReadParams) (int64, error)
 	MarkNotificationUnread(ctx context.Context, id string) (int64, error)
+	// When the Nth newest real (not skipped) ended run was created: the oldest one
+	// keep_runs = N + 1 keeps.
+	NthNewestRealRunCreatedAt(ctx context.Context, arg NthNewestRealRunCreatedAtParams) (time.Time, error)
 	// Upsert: the registration row normally exists, but a failed registration
 	// write must not make a pause silently disappear. An already-paused task keeps
 	// its original paused_at.
@@ -121,12 +124,19 @@ type Querier interface {
 	// evicts the oldest runs first, rather than an arbitrary LIMIT slice.
 	SelectOldRunsByAge(ctx context.Context, arg SelectOldRunsByAgeParams) ([]Run, error)
 	// Count-based retention likewise ranges over ended runs only, so in-flight
-	// runs neither count against the cap nor get purged.
+	// runs neither count against the cap nor get purged. Skipped runs (see
+	// model.IsSkipBucket) and real runs are counted apart, so skips never push
+	// real history out.
 	SelectOldRunsByCount(ctx context.Context, arg SelectOldRunsByCountParams) ([]Run, error)
+	// Skipped runs older than the oldest kept real run.
+	SelectSkippedRunsBefore(ctx context.Context, arg SelectSkippedRunsBeforeParams) ([]Run, error)
 	SetConfigValue(ctx context.Context, arg SetConfigValueParams) error
 	SetTaskBootID(ctx context.Context, arg SetTaskBootIDParams) error
 	SoftDeleteRunsByFilter(ctx context.Context, arg SoftDeleteRunsByFilterParams) ([]SoftDeleteRunsByFilterRow, error)
 	SoftDeleteRunsByIDs(ctx context.Context, arg SoftDeleteRunsByIDsParams) ([]SoftDeleteRunsByIDsRow, error)
+	// How many runs of each listed streak match the filters, and when the first
+	// and last of them were created: what a collapsed list shows for a streak.
+	SummarizeSkipStreaks(ctx context.Context, arg SummarizeSkipStreaksParams) ([]SummarizeSkipStreaksRow, error)
 	UpdateNotificationCoalesced(ctx context.Context, arg UpdateNotificationCoalescedParams) error
 	UpdateRun(ctx context.Context, arg UpdateRunParams) (int64, error)
 	// SPDX-FileCopyrightText: PoppyCake, s.r.o.

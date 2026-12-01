@@ -80,7 +80,7 @@ func TestSoftDeleteHidesRunFromReads(t *testing.T) {
 	assert.Equal(t, r2.ID, runs[0].ID)
 
 	// Counts ignore soft-deleted rows.
-	countF, err := db.CountRunsFiltered(ctx, model.RunFilter{TaskName: "task1"})
+	countF, err := db.CountRunsFiltered(ctx, model.RunFilter{TaskName: "task1"}, false)
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), countF)
 }
@@ -156,6 +156,9 @@ func TestClaimExpiredSoftDeletesThenDeleteHardDeletesPastTTL(t *testing.T) {
 
 	old := newTerminalRun("task1")
 	fresh := newTerminalRun("task1")
+	// A coarse clock (macOS) can stamp both runs identically, and the
+	// CreatedBefore bound is inclusive, so keep fresh strictly newer.
+	fresh.CreatedAt = old.CreatedAt.Add(time.Second)
 	require.NoError(t, db.CreateRun(ctx, old))
 	require.NoError(t, db.CreateRun(ctx, fresh))
 

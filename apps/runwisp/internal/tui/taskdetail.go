@@ -314,6 +314,9 @@ func (d *TaskDetailDialog) retentionRows(row func(label, value string, color col
 	if task.KeepRuns != nil {
 		out = append(out, row("Keep runs", strconv.Itoa(*task.KeepRuns), uikit.ColorText))
 	}
+	if task.KeepSkips != nil {
+		out = append(out, row("Keep skips", strconv.Itoa(*task.KeepSkips), uikit.ColorText))
+	}
 	if task.KeepFor > 0 {
 		out = append(out, row("Keep for", retentionLabel(task.KeepFor), uikit.ColorText))
 	}

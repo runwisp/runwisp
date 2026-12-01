@@ -45,6 +45,9 @@ type Process struct {
 	// under on_overlap = "skip"). "" leaves the exit code to decide. A
 	// timeout, stop or policy kill outranks it.
 	EndReason func() model.EndReason
+	// SkipReason, when non-nil, is called when EndReason said skipped and
+	// may return why the app skipped the run. "" when it didn't say.
+	SkipReason func() string
 	// ForceKill, when non-nil, immediately SIGKILLs the running process (and
 	// its group, when applicable). Unlike the cmd.Cancel ladder this skips
 	// the per-task graceful_stop window — used by the daemon shutdown

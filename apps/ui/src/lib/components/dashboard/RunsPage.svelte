@@ -5,6 +5,7 @@
     import { untrack } from "svelte";
     import type { RunsListFilters } from "@runwisp/ui";
     import { RunsList, RunDetailPanel } from "@runwisp/ui";
+    import { runsApi } from "$lib/api";
     import { authStore, headerSearchStore, systemStore, taskStore } from "$lib/stores";
     import type { LiveRuns } from "$lib/utils/live-runs.svelte";
     import { createRunSelection } from "$lib/utils/run-selection.svelte";
@@ -95,6 +96,8 @@
             onBack={rail.phone ? rail.back : undefined}
             {getInstanceCount}
             getLiveUsage={(id) => systemStore.runUsage(id)}
+            fetchStreak={runsApi.getStreak}
+            onOpenRun={selection.open}
             motion={live.source.motion}
             notFound={selection.deepLinkMissing}
             loading={(live.loading && live.source.items.length === 0) || selection.deepLinkPending}

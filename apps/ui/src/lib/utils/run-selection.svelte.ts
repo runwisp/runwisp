@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import type { Run } from "@runwisp/common";
 import { createRunActions } from "./run-actions";
 import type { LiveRuns } from "./live-runs.svelte";
 
@@ -112,6 +113,11 @@ export function createRunSelection(opts: RunSelectionOptions) {
         },
         get selectedRun() {
             return selectedRun;
+        },
+        /** Selects a run that may not be in the list (one of a folded skip streak). */
+        open(run: Run): void {
+            source.reveal(run);
+            userSelectedRunId = run.id;
         },
     };
 }

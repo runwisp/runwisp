@@ -23,9 +23,9 @@ function reporter() {
     };
     const session: Reporter = {
         output: (_run, stream, line) => lines.push(`${stream}: ${line}`),
-        exit: (run, code, reason) => {
+        exit: (run, code, reason, why) => {
             reported.push(run);
-            if (reason) reasons.set(run, reason);
+            if (reason) reasons.set(run, why ? `${reason}: ${why}` : reason);
             void exited(run);
             exits.get(run)?.(code);
         },
@@ -80,7 +80,9 @@ describe("Runner", () => {
 
         runner.start(session, request("skipped"));
         expect(await exited("skipped")).toBe(1);
-        expect(reasons.get("skipped")).toBe("skipped");
+        expect(reasons.get("skipped")).toBe(
+            "skipped: the previous run is still running in the app after RunWisp stopped it",
+        );
         expect(lines).toContain(
             "stderr: runwisp: skipped: the previous run is still running in the app after RunWisp stopped it",
         );

@@ -28,12 +28,15 @@ type handlerRun struct {
 	// reason is the end reason the app reported with its exit: "" or
 	// skipped.
 	reason model.EndReason
+	// why is why the app skipped the run, when it said.
+	why string
 }
 
-func (r *handlerRun) finish(code int, reason model.EndReason) {
+func (r *handlerRun) finish(code int, reason model.EndReason, why string) {
 	r.once.Do(func() {
 		r.code = code
 		r.reason = reason
+		r.why = why
 		_ = r.stdout.Close()
 		_ = r.stderr.Close()
 		close(r.done)
@@ -95,11 +98,12 @@ func (h *Host) Start(ctx context.Context, task *model.Task, run *model.Run, def 
 			}
 			return r.code, nil
 		},
-		EndReason: func() model.EndReason { return r.reason },
+		EndReason:  func() model.EndReason { return r.reason },
+		SkipReason: func() string { return r.why },
 		ForceKill: func() {
 			// The shutdown coordinator must not wait out a slow app's write.
 			go s.kill(run.ID)
-			r.finish(-1, "")
+			r.finish(-1, "", "")
 		},
 	}, nil
 }
@@ -123,7 +127,7 @@ func (h *Host) stopOnCancel(ctx context.Context, s *session, id string, r *handl
 	case <-ctx.Done():
 	}
 	if err := s.send(message{Type: "stop", Run: id}); err != nil {
-		r.finish(-1, "")
+		r.finish(-1, "", "")
 		return
 	}
 	select {
@@ -131,6 +135,6 @@ func (h *Host) stopOnCancel(ctx context.Context, s *session, id string, r *handl
 	case <-h.after(task.GracefulStopValue()):
 		_, _ = io.WriteString(r.stderr, "runwisp: the run did not stop within graceful_stop\n")
 		s.kill(id)
-		r.finish(-1, "")
+		r.finish(-1, "", "")
 	}
 }

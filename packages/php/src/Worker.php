@@ -630,8 +630,8 @@ final class Worker
             $exit = ['type' => 'exit', 'run' => $id, 'code' => $process->getExitCode() ?? -1];
             $skip = $this->skipFile($id);
             if (is_file($skip)) {
-                // Run::skip() left it: the run chose not to run, which is no success.
-                $exit = ['type' => 'exit', 'run' => $id, 'code' => 0, 'reason' => 'skipped'];
+                // Run::skip() left it, holding why: the run chose not to run, which is no success.
+                $exit = ['type' => 'exit', 'run' => $id, 'code' => 0, 'reason' => 'skipped', 'why' => (string) @file_get_contents($skip)];
                 @unlink($skip);
             }
             $run['session']->send($exit);

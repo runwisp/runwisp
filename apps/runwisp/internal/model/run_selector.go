@@ -18,6 +18,7 @@ type RunFilter struct {
 	// value (the common case) is just a one-element set.
 	Status        string     `json:"status,omitempty"            doc:"Comma-separated run statuses (phase or end reason); a run matches any listed value"`
 	TaskName      string     `json:"taskName,omitempty"         doc:"Filter by task name"`
+	StreakID      string     `json:"streakId,omitempty"         doc:"Only the runs of this streak of consecutive skipped runs"`
 	Search        string     `json:"search,omitempty"            doc:"Search query against task_name / id"`
 	CreatedAfter  *time.Time `json:"createdAfter,omitempty"     doc:"Only runs created at or after this time"`
 	CreatedBefore *time.Time `json:"createdBefore,omitempty"    doc:"Only runs created at or before this time"`

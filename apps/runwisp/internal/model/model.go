@@ -166,8 +166,12 @@ type Task struct {
 	LogMaxSize int64  `toml:"-"                     json:"logMaxSize,omitempty" doc:"Per-run log size cap in bytes"`
 	LogOnFull  string `toml:"log_on_full,omitempty" json:"logOnFull,omitempty" enum:"drop_new,drop_old,kill" doc:"What to do when log output exceeds log_max_size"`
 
-	KeepRuns *int          `toml:"keep_runs,omitempty" json:"keepRuns,omitempty" doc:"Row-count retention cap; 0 keeps no completed runs, omitted inherits the [defaults] value (or no cap)"`
-	KeepFor  time.Duration `toml:"-"                   json:"keepFor,omitempty" doc:"Retention window in nanoseconds; 0 means no cap was configured"`
+	KeepRuns *int `toml:"keep_runs,omitempty" json:"keepRuns,omitempty" doc:"Row-count retention cap on runs that weren't skipped; 0 keeps none, omitted inherits the [defaults] value (or no cap)"`
+	// KeepSkips caps skipped runs (skipped, dst_skipped, queue_full that aren't
+	// failures) on their own. Nil keeps them while newer than the oldest kept
+	// real run, at most SkipsPerKeptRun × KeepRuns.
+	KeepSkips *int          `toml:"keep_skips,omitempty" json:"keepSkips,omitempty" doc:"Row-count retention cap on skipped runs; 0 keeps none, omitted inherits the [defaults] value (or follows keep_runs)"`
+	KeepFor   time.Duration `toml:"-"                    json:"keepFor,omitempty" doc:"Retention window in nanoseconds; 0 means no cap was configured"`
 
 	Env     map[string]string `toml:"env,omitempty"      json:"env,omitempty"      doc:"Environment variables overlaid on the task's process env. Values are visible to authenticated operators in the API/UI; env_file values merge in beneath the inline entries."`
 	EnvFile string            `toml:"env_file,omitempty" json:"envFile,omitempty" doc:"Path to a dotenv file whose KEY=VALUE pairs merge into env (inline entries win). Values are visible in the API/UI like inline env."`

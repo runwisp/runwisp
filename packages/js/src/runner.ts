@@ -61,9 +61,9 @@ export class Runner {
             return;
         }
         const abort = new AbortController();
-        void this.execute(session, request, abort, (code, reason) => {
+        void this.execute(session, request, abort, (code, reason, why) => {
             // A stopped run exits like a killed process, whatever the callback returned.
-            session.exit(request.run, abort.signal.aborted ? 143 : code, reason);
+            session.exit(request.run, abort.signal.aborted ? 143 : code, reason, why);
         });
     }
 
@@ -132,7 +132,7 @@ export class Runner {
         session: Reporter,
         request: RunRequest,
         abort: AbortController,
-        exit: (code: number, reason?: EndReason) => void,
+        exit: (code: number, reason?: EndReason, why?: string) => void,
     ): Promise<void> {
         const { task, run } = request;
         const say = (line: string) => {
@@ -144,10 +144,9 @@ export class Runner {
         const { onOverlap, maxConcurrent } = this.policy(task);
         if (executions.length >= maxConcurrent && onOverlap !== "kill") {
             if (onOverlap === "skip") {
-                say(
-                    "skipped: the previous run is still running in the app after RunWisp stopped it",
-                );
-                exit(1, "skipped");
+                const why = "the previous run is still running in the app after RunWisp stopped it";
+                say(`skipped: ${why}`);
+                exit(1, "skipped", why);
                 return;
             }
             say("waiting for the previous run, which ignored its stop signal, to finish");

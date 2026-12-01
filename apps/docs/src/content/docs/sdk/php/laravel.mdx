@@ -99,7 +99,9 @@ fresh app, and stopping it from the web UI stops the process.
 `when()`, `skip()`, `between()`, `evenInMaintenanceMode()` and the `before()`,
 `after()`, `onSuccess()` and `onFailure()` hooks work as with `schedule:run`.
 A run that a filter, maintenance mode or `withoutOverlapping()` skips ends as
-skipped, not succeeded, and its log says why. An artisan or shell command's
+skipped, not succeeded, and its log and the Web UI say why. A filter is named
+by what it is: `outside between('09:00', '17:00')`, `when(false)`, or for a
+closure, the file and line it's defined on. An artisan or shell command's
 output goes to the run's log instead of `/dev/null`, and its exit code is the
 run's.
 

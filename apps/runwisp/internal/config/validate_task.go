@@ -229,6 +229,9 @@ func validateTaskRetention(task *model.Task) error {
 	if err := validateKeepRuns(fmt.Sprintf("keep_runs for %s %s", unitKind(task), task.Name), task.KeepRuns); err != nil {
 		return err
 	}
+	if err := validateKeepRuns(fmt.Sprintf("keep_skips for %s %s", unitKind(task), task.Name), task.KeepSkips); err != nil {
+		return err
+	}
 	if err := validateKeepFor(fmt.Sprintf("keep_for for %s %s", unitKind(task), task.Name), task.KeepFor); err != nil {
 		return err
 	}

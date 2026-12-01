@@ -34,6 +34,7 @@ type scriptedBackend struct {
 	startErr  error
 	exitHint  func() string
 	endReason func() model.EndReason
+	why       string
 	notice    string
 }
 
@@ -59,9 +60,10 @@ func (b *scriptedBackend) Start(ctx context.Context, task *model.Task, _ *model.
 			}
 			return b.exitCode, nil
 		},
-		ExitHint:  b.exitHint,
-		EndReason: b.endReason,
-		Notice:    b.notice,
+		ExitHint:   b.exitHint,
+		EndReason:  b.endReason,
+		SkipReason: func() string { return b.why },
+		Notice:     b.notice,
 	}, nil
 }
 

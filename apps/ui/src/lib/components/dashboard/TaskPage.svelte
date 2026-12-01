@@ -17,7 +17,7 @@
         AlertDialog,
         TickingNow,
     } from "@runwisp/ui";
-    import { tasksApi } from "$lib/api";
+    import { runsApi, tasksApi } from "$lib/api";
     import TaskStrip from "$lib/components/task/TaskStrip.svelte";
     import TaskDetailsSheet from "$lib/components/task/TaskDetailsSheet.svelte";
     import { HeaderFold } from "$lib/utils/header-fold.svelte";
@@ -329,6 +329,8 @@
                 outputRedirect={task.outputRedirect}
                 getInstanceCount={() => instanceCount}
                 getLiveUsage={(id) => systemStore.runUsage(id)}
+                fetchStreak={runsApi.getStreak}
+                onOpenRun={selection.open}
                 motion={live.source.motion}
                 notFound={selection.deepLinkMissing}
                 loading={(live.loading && live.source.items.length === 0) ||

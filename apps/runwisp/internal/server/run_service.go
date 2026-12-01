@@ -150,7 +150,7 @@ func (s *runService) ListRuns(ctx context.Context, q storage.RunQuery) (*RunsRes
 		return nil, err
 	}
 
-	total, err := s.db.CountRunsFiltered(ctx, q.Filter)
+	total, err := s.db.CountRunsFiltered(ctx, q.Filter, q.CollapseSkips)
 	if err != nil {
 		return nil, err
 	}

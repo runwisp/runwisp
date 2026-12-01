@@ -50,7 +50,7 @@ type RunRepository interface {
 	// LastRuns returns, per task name, the newest run that started or failed
 	// (a missed run classed as a failure). Tasks without one are absent.
 	LastRuns(ctx context.Context, taskNames []string) (map[string]model.Run, error)
-	CountRunsFiltered(ctx context.Context, filter model.RunFilter) (int64, error)
+	CountRunsFiltered(ctx context.Context, filter model.RunFilter, collapseSkips bool) (int64, error)
 	QueryRuns(ctx context.Context, q RunQuery) ([]model.Run, error)
 	ListLogSearchRuns(ctx context.Context, task string, limit int, boundary LogSearchBoundary) ([]LogSearchRun, error)
 	SelectOldRuns(ctx context.Context, task *model.Task) ([]model.Run, error)
@@ -242,8 +242,12 @@ func (db *SQLiteDatabase) GetRunSummary(ctx context.Context) (*model.RunSummary,
 	}, nil
 }
 
-func (db *SQLiteDatabase) CountRunsFiltered(ctx context.Context, filter model.RunFilter) (int64, error) {
-	return db.q.CountRunsFiltered(ctx, buildRunFilterArgs(filter))
+// CountRunsFiltered counts the runs filter matches; with collapseSkips, a
+// streak of skipped runs counts once, as QueryRuns lists it.
+func (db *SQLiteDatabase) CountRunsFiltered(ctx context.Context, filter model.RunFilter, collapseSkips bool) (int64, error) {
+	args := buildRunFilterArgs(filter)
+	args.CollapseSkips = nullableBool(collapseSkips)
+	return db.q.CountRunsFiltered(ctx, args)
 }
 
 // QueryRuns dispatches to one of 12 sqlc-generated queries, picked by
@@ -255,6 +259,8 @@ func (db *SQLiteDatabase) QueryRuns(ctx context.Context, q RunQuery) ([]model.Ru
 	params := sqlcdb.QueryRunsCreatedAtAscParams{
 		StatusSet:         filter.StatusSet,
 		TaskNameFilter:    filter.TaskNameFilter,
+		StreakFilter:      filter.StreakFilter,
+		CollapseSkips:     nullableBool(q.CollapseSkips),
 		SearchFilter:      filter.SearchFilter,
 		SearchTerm:        filter.SearchTerm,
 		CreatedAfter:      filter.CreatedAfter,
@@ -267,7 +273,65 @@ func (db *SQLiteDatabase) QueryRuns(ctx context.Context, q RunQuery) ([]model.Ru
 		RowsLimit:         int64(q.Limit),
 		RowsOffset:        int64(q.Offset),
 	}
-	return dispatchQueryRuns(ctx, db.q, q.SortField, q.SortDirection, params)
+	runs, err := dispatchQueryRuns(ctx, db.q, q.SortField, q.SortDirection, params)
+	if err != nil || !q.CollapseSkips {
+		return runs, err
+	}
+	return runs, db.summarizeSkipStreaks(ctx, filter, runs)
+}
+
+// sqliteTimeLayout is how the driver (_time_format=sqlite) writes a time, so
+// a timestamp an aggregate returns as text parses back.
+const sqliteTimeLayout = "2006-01-02 15:04:05.999999999-07:00"
+
+// summarizeSkipStreaks sets SkipStreak on each listed run that stands for a
+// streak of more than one skipped run matching the filter.
+func (db *SQLiteDatabase) summarizeSkipStreaks(ctx context.Context, filter sqlcdb.CountRunsFilteredParams, runs []model.Run) error {
+	var ids []*string
+	for _, r := range runs {
+		if r.StreakID != nil {
+			ids = append(ids, r.StreakID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	rows, err := db.q.SummarizeSkipStreaks(ctx, sqlcdb.SummarizeSkipStreaksParams{
+		StreakIds:         ids,
+		StatusSet:         filter.StatusSet,
+		MatchFailure:      filter.MatchFailure,
+		CreatedAfter:      filter.CreatedAfter,
+		CreatedBefore:     filter.CreatedBefore,
+		TriggeredByFilter: filter.TriggeredByFilter,
+		ExitCodeMin:       filter.ExitCodeMin,
+		ExitCodeMax:       filter.ExitCodeMax,
+		RetriesOnly:       filter.RetriesOnly,
+		TaskNameFilter:    filter.TaskNameFilter,
+		StreakFilter:      filter.StreakFilter,
+		SearchFilter:      filter.SearchFilter,
+		SearchTerm:        filter.SearchTerm,
+	})
+	if err != nil {
+		return fmt.Errorf("summarize skip streaks: %w", err)
+	}
+	streaks := make(map[string]*model.SkipStreak, len(rows))
+	for _, row := range rows {
+		if row.StreakID == nil || row.RunCount < 2 {
+			continue
+		}
+		first, err1 := time.Parse(sqliteTimeLayout, row.FirstAt)
+		last, err2 := time.Parse(sqliteTimeLayout, row.LastAt)
+		if err := errors.Join(err1, err2); err != nil {
+			return fmt.Errorf("summarize skip streaks: %w", err)
+		}
+		streaks[*row.StreakID] = &model.SkipStreak{Count: row.RunCount, FirstAt: first.UTC(), LastAt: last.UTC()}
+	}
+	for i := range runs {
+		if runs[i].StreakID != nil {
+			runs[i].SkipStreak = streaks[*runs[i].StreakID]
+		}
+	}
+	return nil
 }
 
 // LogSearchBoundary is the newest key allowed in the next log-search window.
@@ -379,6 +443,7 @@ func (db *SQLiteDatabase) SoftDeleteRuns(ctx context.Context, sel model.RunSelec
 			StatusPhase:       model.PhaseEnded,
 			StatusSet:         args.StatusSet,
 			TaskNameFilter:    args.TaskNameFilter,
+			StreakFilter:      args.StreakFilter,
 			SearchFilter:      args.SearchFilter,
 			SearchTerm:        args.SearchTerm,
 			CreatedAfter:      args.CreatedAfter,
@@ -414,6 +479,7 @@ func (db *SQLiteDatabase) RestoreRuns(ctx context.Context, sel model.RunSelector
 		rows, err := db.q.RestoreRunsByFilter(ctx, sqlcdb.RestoreRunsByFilterParams{
 			StatusSet:         args.StatusSet,
 			TaskNameFilter:    args.TaskNameFilter,
+			StreakFilter:      args.StreakFilter,
 			SearchFilter:      args.SearchFilter,
 			SearchTerm:        args.SearchTerm,
 			CreatedAfter:      args.CreatedAfter,
@@ -446,6 +512,7 @@ func (db *SQLiteDatabase) ResolveSelectorIDs(ctx context.Context, sel model.RunS
 		rows, err := db.q.ResolveSelectorIDsByFilter(ctx, sqlcdb.ResolveSelectorIDsByFilterParams{
 			StatusSet:         args.StatusSet,
 			TaskNameFilter:    args.TaskNameFilter,
+			StreakFilter:      args.StreakFilter,
 			SearchFilter:      args.SearchFilter,
 			SearchTerm:        args.SearchTerm,
 			CreatedAfter:      args.CreatedAfter,
@@ -512,20 +579,74 @@ func (db *SQLiteDatabase) SelectOldRuns(ctx context.Context, task *model.Task) (
 		collectRunsByID(uniqueRuns, rows)
 	}
 
-	if len(uniqueRuns) < retentionBatchSize && task.KeepRuns != nil {
-		remaining := retentionBatchSize - len(uniqueRuns)
-		rows, err := db.q.SelectOldRunsByCount(ctx, sqlcdb.SelectOldRunsByCountParams{
-			TaskName: task.Name,
-			Limit:    int64(remaining),
-			Offset:   int64(*task.KeepRuns),
-		})
-		if err != nil {
-			return nil, fmt.Errorf("query retention runs for %s: %w", task.Name, err)
+	// keep_runs counts real runs; skipped runs (model.Run.IsSkip) are kept apart
+	// so they never push real history out.
+	if task.KeepRuns != nil {
+		if err := db.collectOldRunsByCount(ctx, uniqueRuns, task.Name, false, *task.KeepRuns); err != nil {
+			return nil, err
 		}
-		collectRunsByID(uniqueRuns, rows)
+	}
+	switch {
+	case task.KeepSkips != nil:
+		if err := db.collectOldRunsByCount(ctx, uniqueRuns, task.Name, true, *task.KeepSkips); err != nil {
+			return nil, err
+		}
+	case task.KeepRuns != nil:
+		// By default a skipped run lives no longer than the real runs around it,
+		// and a task that only skips keeps a bounded number.
+		if err := db.collectOldRunsByCount(ctx, uniqueRuns, task.Name, true, model.SkipsPerKeptRun**task.KeepRuns); err != nil {
+			return nil, err
+		}
+		if err := db.collectSkipsBeforeOldestKeptRun(ctx, uniqueRuns, task.Name, *task.KeepRuns); err != nil {
+			return nil, err
+		}
 	}
 
 	return slices.AppendSeq(make([]model.Run, 0, len(uniqueRuns)), maps.Values(uniqueRuns)), nil
+}
+
+// collectOldRunsByCount adds the task's ended runs of one kind (skipped or
+// real) beyond the keep newest, within what's left of the retention batch.
+func (db *SQLiteDatabase) collectOldRunsByCount(ctx context.Context, dst map[string]model.Run, task string, skipped bool, keep int) error {
+	remaining := retentionBatchSize - len(dst)
+	if remaining <= 0 {
+		return nil
+	}
+	rows, err := db.q.SelectOldRunsByCount(ctx, sqlcdb.SelectOldRunsByCountParams{
+		TaskName: task,
+		Skipped:  boolToInt64(skipped),
+		Lim:      int64(remaining),
+		Off:      int64(keep),
+	})
+	if err != nil {
+		return fmt.Errorf("query retention runs for %s: %w", task, err)
+	}
+	collectRunsByID(dst, rows)
+	return nil
+}
+
+// collectSkipsBeforeOldestKeptRun adds the task's skipped runs older than the
+// oldest real run keep_runs = keepRuns keeps. Until the task has that many
+// real runs, nothing is trimmed and neither are its skips.
+func (db *SQLiteDatabase) collectSkipsBeforeOldestKeptRun(ctx context.Context, dst map[string]model.Run, task string, keepRuns int) error {
+	remaining := retentionBatchSize - len(dst)
+	if remaining <= 0 || keepRuns <= 0 {
+		// keep_runs = 0 keeps no real run, and its 10 × 0 cap already took every skip.
+		return nil
+	}
+	oldest, err := db.q.NthNewestRealRunCreatedAt(ctx, sqlcdb.NthNewestRealRunCreatedAtParams{TaskName: task, Off: int64(keepRuns - 1)})
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("query oldest kept run for %s: %w", task, err)
+	}
+	rows, err := db.q.SelectSkippedRunsBefore(ctx, sqlcdb.SelectSkippedRunsBeforeParams{TaskName: task, Before: oldest, Lim: int64(remaining)})
+	if err != nil {
+		return fmt.Errorf("query skipped runs for %s: %w", task, err)
+	}
+	collectRunsByID(dst, rows)
+	return nil
 }
 
 func (db *SQLiteDatabase) GetRunningRuns(ctx context.Context) ([]model.Run, error) {

@@ -168,10 +168,9 @@ func (cleaner *RetentionCleaner) cleanOldRuns(ctx context.Context) {
 func (cleaner *RetentionCleaner) selectRetentionCandidates(ctx context.Context) []string {
 	var allIDs []string
 	cleaner.tasks.Range(func(_ string, task *model.Task) bool {
-		// KeepRuns: nil = no cap; 0 = keep no completed runs; >0 = cap.
-		// KeepFor:  0 = no cap; >0 = cap. Either a set KeepRuns or a positive
-		// KeepFor enables retention.
-		if task.KeepFor <= 0 && task.KeepRuns == nil {
+		// KeepRuns, KeepSkips: nil = no cap; 0 = keep none; >0 = cap.
+		// KeepFor: 0 = no cap; >0 = cap. Any of them enables retention.
+		if task.KeepFor <= 0 && task.KeepRuns == nil && task.KeepSkips == nil {
 			return true
 		}
 

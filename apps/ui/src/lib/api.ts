@@ -196,6 +196,9 @@ export const runsApi = {
         return { runs: runs.items ?? [], total: runs.total };
     },
 
+    // Every run of one skip streak (consecutive skips of a task), newest first.
+    getStreak: (streakId: string) => runsApi.getAll({ streakId, limit: 1000 }),
+
     // Fetch one run by its (globally unique) ULID, no task name needed. Lets
     // the cross-task /runs view restore a deep-linked run that isn't on the
     // currently loaded page.

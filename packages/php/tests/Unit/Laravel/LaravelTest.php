@@ -10,6 +10,7 @@ namespace RunWisp\Tests\Unit\Laravel;
 use Illuminate\Console\Command;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Application;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
 use Orchestra\Testbench\TestCase;
 use RunWisp\Laravel\RunWispServiceProvider;
@@ -201,7 +202,79 @@ final class LaravelTest extends TestCase
 
         self::assertSame(0, $this->runTask('filtered', $output));
         self::assertStringNotContainsString('ran', $output);
-        self::assertStringContainsString('runwisp: skipped: a when(), skip() or between() filter said no', $output);
+        self::assertStringContainsString("runwisp: skipped: when(false)\n", $output);
+    }
+
+    /** @return iterable<string, array{\Closure(\Illuminate\Console\Scheduling\Event): mixed, string}> */
+    public static function filters(): iterable
+    {
+        yield 'skip(true)' => [static fn ($e) => $e->skip(true), 'skip(true)'];
+        yield 'between()' => [static fn ($e) => $e->between('09:00', '17:00'), "outside between('09:00', '17:00')"];
+        yield 'unlessBetween()' => [static fn ($e) => $e->unlessBetween('22:00', '06:00'), "inside unlessBetween('22:00', '06:00')"];
+        yield 'invokable' => [static fn ($e) => $e->when(new Closed()), 'the when() callback ' . Closed::class . ' returned false'];
+    }
+
+    /** @param \Closure(\Illuminate\Console\Scheduling\Event): mixed $filter */
+    #[\PHPUnit\Framework\Attributes\DataProvider('filters')]
+    public function testASkipSaysWhichFilterSaidNo(\Closure $filter, string $why): void
+    {
+        Carbon::setTestNow('2026-12-01 23:30:00');
+        try {
+            $filter($this->schedule()->call(#[Task('filtered')] static fn () => null));
+            self::assertSame(0, $this->runTask('filtered', $output));
+            self::assertStringContainsString("runwisp: skipped: $why\n", $output);
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
+    public function testASkipPointsAtTheClosureThatSaidNo(): void
+    {
+        $this->laravel()->setBasePath(dirname(__DIR__, 3));
+        $this->schedule()->call(#[Task('filtered')] static fn () => null)->skip(static fn () => true);
+        $line = __LINE__ - 1;
+
+        self::assertSame(0, $this->runTask('filtered', $output));
+        self::assertStringContainsString("runwisp: skipped: the skip() at tests/Unit/Laravel/LaravelTest.php:$line returned true\n", $output);
+    }
+
+    public function testFiltersRunOnceInLaravelsOrderAndStopAtTheFirstNo(): void
+    {
+        $calls = [];
+        $this->schedule()->call(#[Task('filtered')] static fn () => null)
+            ->when(static function () use (&$calls): bool {
+                $calls[] = 'first';
+
+                return true;
+            })
+            ->when(static function () use (&$calls): bool {
+                $calls[] = 'second';
+
+                return false;
+            })
+            ->skip(static function () use (&$calls): bool {
+                $calls[] = 'reject';
+
+                return true;
+            });
+
+        self::assertSame(0, $this->runTask('filtered', $output));
+        self::assertSame(['first', 'second'], $calls);
+        self::assertMatchesRegularExpression('/runwisp: skipped: the when\(\) at .+:\d+ returned false/', $output);
+    }
+
+    public function testAnEventWhoseFiltersPassRuns(): void
+    {
+        Carbon::setTestNow('2026-12-01 10:00:00');
+        try {
+            $this->schedule()->call(#[Task('open')] static function (): void {
+                echo "ran\n";
+            })->between('09:00', '17:00')->when(true)->skip(false);
+            self::assertSame(0, $this->runTask('open', $output));
+            self::assertStringContainsString('ran', $output);
+        } finally {
+            Carbon::setTestNow();
+        }
     }
 
     public function testASkippedRunTellsTheWorker(): void
@@ -301,5 +374,13 @@ final class Reports
 {
     public function weekly(): void
     {
+    }
+}
+
+final class Closed
+{
+    public function __invoke(): bool
+    {
+        return false;
     }
 }

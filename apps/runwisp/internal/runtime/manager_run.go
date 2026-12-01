@@ -170,6 +170,9 @@ func (m *defaultTaskManager) recordRunOutcome(task *model.Task, run *model.Run, 
 	// instance has exhausted its start-retry budget decides the audit row.
 	// OutputMatched goes first: retireRun classifies the exit with it.
 	run.OutputMatched = result.OutputMatched
+	if result.SkipReason != "" {
+		run.SkipReason = &result.SkipReason
+	}
 	nextRestartAttempt, serviceFatal, fatalAttempts := m.retireRun(task, run, runDuration, outcome.endReason, result.ExitCode)
 
 	if serviceFatal {
@@ -228,10 +231,16 @@ func (m *defaultTaskManager) retireRun(task *model.Task, run *model.Run, runDura
 		ts.supervisor.SetLastRun(run.InstanceIndex, run.ID)
 		if serviceFatal {
 			fatalAttempts = ts.supervisor.StartFails(run.InstanceIndex)
+			endReason = model.ReasonStartFailed
 		} else {
 			markExitedIfDone(ts.supervisor, task, run, endReason, exitCode)
 		}
 	}
+	// The streak is settled here, under m.mu with the other runs of the task;
+	// run.End (outside the lock) leaves StreakID alone.
+	ended := *run
+	ended.End(task, endReason, exitCode, time.Time{})
+	run.StreakID = ts.endStreak(&ended)
 	if ts.cond != nil {
 		ts.cond.Signal()
 	}

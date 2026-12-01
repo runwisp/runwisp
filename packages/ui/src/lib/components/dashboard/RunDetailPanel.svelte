@@ -22,6 +22,7 @@
     import RunConsoleFrame from "./RunConsoleFrame.svelte";
     import RunFacts from "./RunFacts.svelte";
     import RunHeaderLine from "./RunHeaderLine.svelte";
+    import SkipStreak from "./SkipStreak.svelte";
     import { RUN_STATUS_CONFIG } from "./status-config.js";
     import { runDuration, runExitLabel, RUN_VERDICTS, instanceSuffix } from "./run-helpers.js";
 
@@ -50,6 +51,8 @@
         stopLabel,
         emptyTitle,
         emptyDescription,
+        fetchStreak,
+        onOpenRun,
     }: {
         run: Run | undefined;
         fetchLogs: (
@@ -118,6 +121,10 @@
         // Empty-state copy for when no run is selected, replacing the default.
         emptyTitle?: string;
         emptyDescription?: string;
+        // Lists a skipped run's streak (consecutive skips of its task) above its
+        // console, and opens one of them. Both are needed to show it.
+        fetchStreak?: (streakId: string) => Promise<{ runs: Run[]; total: number }>;
+        onOpenRun?: (run: Run) => void;
     } = $props();
 
     function easeInFresh(node: HTMLElement, runId: string) {
@@ -308,6 +315,10 @@
                     </div>
                 </div>
             </div>
+        {/if}
+
+        {#if run.streakId && fetchStreak && onOpenRun}
+            <SkipStreak {run} {fetchStreak} {onOpenRun} />
         {/if}
 
         <RunConsoleFrame

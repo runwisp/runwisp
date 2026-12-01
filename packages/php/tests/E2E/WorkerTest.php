@@ -77,6 +77,13 @@ final class WorkerTest extends TestCase
         self::assertSame('skipped', $run['endReason'] ?? null);
         self::assertSame("runwisp: skipped: nothing to do\n", self::$daemon->call('GET', "/api/runs/{$run['id']}/log/raw")['body']);
         self::assertSame([], glob(self::$data . '/run-*.skip'));
+        self::assertSame('nothing to do', $run['skipReason'] ?? null);
+
+        // The next skip joins the streak the first one started.
+        $next = self::$daemon->call('POST', '/api/tasks/skips/run?wait=true', 30.0)['body'];
+        self::assertIsArray($next);
+        self::assertSame($run['streakId'] ?? null, $next['streakId'] ?? null);
+        self::assertNotNull($next['streakId'] ?? null);
     }
 
     public function testShellTasksFromTheConfigRunInTheDaemon(): void
