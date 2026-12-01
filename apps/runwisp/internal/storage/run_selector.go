@@ -99,6 +99,7 @@ func buildRunFilterArgs(f model.RunFilter) sqlcdb.CountRunsFilteredParams {
 	args := sqlcdb.CountRunsFilteredParams{
 		StatusSet:         statusSetArg,
 		TaskNameFilter:    nullable(f.TaskName),
+		StreakFilter:      nullable(f.StreakID),
 		SearchFilter:      nullable(f.Search),
 		CreatedAfter:      nullableTime(f.CreatedAfter),
 		CreatedBefore:     nullableTime(f.CreatedBefore),

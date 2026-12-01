@@ -38,6 +38,8 @@ func runFromRow(s sqlcdb.Run) model.Run {
 		StderrLines:     s.StderrLines,
 		Pgid:            int(s.Pgid),
 		ProcessStart:    s.ProcessStart,
+		StreakID:        s.StreakID,
+		SkipReason:      s.SkipReason,
 	}
 }
 
@@ -86,6 +88,8 @@ func runToCreateParams(r *model.Run) sqlcdb.CreateRunParams {
 		CpuTimeMs:       r.CPUTimeMs,
 		StdoutLines:     r.StdoutLines,
 		StderrLines:     r.StderrLines,
+		StreakID:        r.StreakID,
+		SkipReason:      r.SkipReason,
 	}
 }
 
@@ -114,6 +118,8 @@ func runToUpdateParams(r *model.Run) sqlcdb.UpdateRunParams {
 		StderrLines:     r.StderrLines,
 		Pgid:            int64(r.Pgid),
 		ProcessStart:    r.ProcessStart,
+		StreakID:        r.StreakID,
+		SkipReason:      r.SkipReason,
 	}
 }
 

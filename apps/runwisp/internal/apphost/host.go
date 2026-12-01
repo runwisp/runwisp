@@ -78,8 +78,9 @@ const maxLine = 16 << 20
 // config_ok {result}, config_error {error, restart}, reload {reload} (send
 // your config as your code defines it now; see RequestConfig).
 // App to daemon: output {run, stream, line, partial} (partial: no newline
-// after line), exit {run, code, reason} (reason: "skipped" when the app
-// skipped the run itself, which then records exit code -1), config {doc,
+// after line), exit {run, code, reason, why} (reason: "skipped" when the app
+// skipped the run itself, which then records exit code -1; why: what made it
+// skip, kept as the run's skip reason), config {doc,
 // reload} (reload: the id of the reload it answers, if any), reload_error
 // {reload, error} (the app could not read its config), leave (the app is
 // shutting down for good, not restarting; see Host.leave).
@@ -101,6 +102,7 @@ type message struct {
 	Partial bool                `json:"partial,omitempty"`
 	Code    *int                `json:"code,omitempty"`
 	Reason  string              `json:"reason,omitempty"`
+	Why     string              `json:"why,omitempty"`
 	Doc     json.RawMessage     `json:"doc,omitempty"`
 	Result  *model.ReloadResult `json:"result,omitempty"`
 	Error   string              `json:"error,omitempty"`
@@ -842,10 +844,11 @@ func (s *session) handle(m message) {
 	case "exit":
 		if r := s.run(m.Run); r != nil && m.Code != nil {
 			var reason model.EndReason
+			why := ""
 			if m.Reason == string(model.ReasonSkipped) {
-				reason = model.ReasonSkipped
+				reason, why = model.ReasonSkipped, m.Why
 			}
-			r.finish(*m.Code, reason)
+			r.finish(*m.Code, reason, why)
 		}
 	default:
 		// Unknown types are ignored, so an app can be newer than the daemon.
@@ -910,6 +913,6 @@ func (s *session) disconnect() {
 	s.mu.Unlock()
 	for _, r := range runs {
 		_, _ = io.WriteString(r.stderr, "runwisp: the app running this task disconnected\n")
-		r.finish(-1, "")
+		r.finish(-1, "", "")
 	}
 }

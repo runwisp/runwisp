@@ -67,8 +67,9 @@ WHERE deleted_at IS NULL
   AND (?7 IS NULL OR exit_code <= ?7)
   AND (?8 IS NULL OR retry_attempt > 0)
   AND (?9 IS NULL OR task_name = ?9)
-  AND (?10 IS NULL OR (instr(lower(task_name), ?11) > 0 OR instr(lower(id), ?11) > 0))
-  AND (?12 IS NULL OR status = ?12)
+  AND (?10 IS NULL OR streak_id = ?10)
+  AND (?11 IS NULL OR (instr(lower(task_name), ?12) > 0 OR instr(lower(id), ?12) > 0))
+  AND (?13 IS NULL OR status = ?13)
   AND id NOT IN (/*SLICE:except_ids*/?)
 `
 
@@ -82,6 +83,7 @@ type ResolveSelectorIDsByFilterParams struct {
 	ExitCodeMax       interface{} `json:"exit_code_max"`
 	RetriesOnly       interface{} `json:"retries_only"`
 	TaskNameFilter    interface{} `json:"task_name_filter"`
+	StreakFilter      interface{} `json:"streak_filter"`
 	SearchFilter      interface{} `json:"search_filter"`
 	SearchTerm        string      `json:"search_term"`
 	BulkStatusFilter  interface{} `json:"bulk_status_filter"`
@@ -106,6 +108,7 @@ func (q *Queries) ResolveSelectorIDsByFilter(ctx context.Context, arg ResolveSel
 	queryParams = append(queryParams, arg.ExitCodeMax)
 	queryParams = append(queryParams, arg.RetriesOnly)
 	queryParams = append(queryParams, arg.TaskNameFilter)
+	queryParams = append(queryParams, arg.StreakFilter)
 	queryParams = append(queryParams, arg.SearchFilter)
 	queryParams = append(queryParams, arg.SearchTerm)
 	queryParams = append(queryParams, arg.BulkStatusFilter)
@@ -209,12 +212,14 @@ WHERE deleted_at IS NOT NULL AND purge_pending = 0
   AND (?7 IS NULL OR exit_code <= ?7)
   AND (?8 IS NULL OR retry_attempt > 0)
   AND (?9 IS NULL OR task_name = ?9)
-  AND (?10 IS NULL OR (instr(lower(task_name), ?11) > 0 OR instr(lower(id), ?11) > 0))
+  AND (?10 IS NULL OR streak_id = ?10)
+  AND (?11 IS NULL OR (instr(lower(task_name), ?12) > 0 OR instr(lower(id), ?12) > 0))
   AND id NOT IN (/*SLICE:except_ids*/?)
 RETURNING id, execution_id, task_name, status, end_reason, exit_code,
   started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id,
   instance_index, params_json, deleted_at, is_failure, peak_memory_bytes,
-  cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending
+  cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending,
+  streak_id, skip_reason
 `
 
 type RestoreRunsByFilterParams struct {
@@ -227,6 +232,7 @@ type RestoreRunsByFilterParams struct {
 	ExitCodeMax       interface{} `json:"exit_code_max"`
 	RetriesOnly       interface{} `json:"retries_only"`
 	TaskNameFilter    interface{} `json:"task_name_filter"`
+	StreakFilter      interface{} `json:"streak_filter"`
 	SearchFilter      interface{} `json:"search_filter"`
 	SearchTerm        string      `json:"search_term"`
 	ExceptIds         []string    `json:"except_ids"`
@@ -244,6 +250,7 @@ func (q *Queries) RestoreRunsByFilter(ctx context.Context, arg RestoreRunsByFilt
 	queryParams = append(queryParams, arg.ExitCodeMax)
 	queryParams = append(queryParams, arg.RetriesOnly)
 	queryParams = append(queryParams, arg.TaskNameFilter)
+	queryParams = append(queryParams, arg.StreakFilter)
 	queryParams = append(queryParams, arg.SearchFilter)
 	queryParams = append(queryParams, arg.SearchTerm)
 	if len(arg.ExceptIds) > 0 {
@@ -286,6 +293,8 @@ func (q *Queries) RestoreRunsByFilter(ctx context.Context, arg RestoreRunsByFilt
 			&i.Pgid,
 			&i.ProcessStart,
 			&i.PurgePending,
+			&i.StreakID,
+			&i.SkipReason,
 		); err != nil {
 			return nil, err
 		}
@@ -307,7 +316,8 @@ WHERE deleted_at IS NOT NULL AND purge_pending = 0
 RETURNING id, execution_id, task_name, status, end_reason, exit_code,
   started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id,
   instance_index, params_json, deleted_at, is_failure, peak_memory_bytes,
-  cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending
+  cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending,
+  streak_id, skip_reason
 `
 
 func (q *Queries) RestoreRunsByIDs(ctx context.Context, ids []string) ([]Run, error) {
@@ -353,6 +363,8 @@ func (q *Queries) RestoreRunsByIDs(ctx context.Context, ids []string) ([]Run, er
 			&i.Pgid,
 			&i.ProcessStart,
 			&i.PurgePending,
+			&i.StreakID,
+			&i.SkipReason,
 		); err != nil {
 			return nil, err
 		}
@@ -382,7 +394,8 @@ WHERE deleted_at IS NULL AND purge_pending = 0
   AND (?9 IS NULL OR exit_code <= ?9)
   AND (?10 IS NULL OR retry_attempt > 0)
   AND (?11 IS NULL OR task_name = ?11)
-  AND (?12 IS NULL OR (instr(lower(task_name), ?13) > 0 OR instr(lower(id), ?13) > 0))
+  AND (?12 IS NULL OR streak_id = ?12)
+  AND (?13 IS NULL OR (instr(lower(task_name), ?14) > 0 OR instr(lower(id), ?14) > 0))
   AND id NOT IN (/*SLICE:except_ids*/?)
 RETURNING id, task_name, created_at
 `
@@ -399,6 +412,7 @@ type SoftDeleteRunsByFilterParams struct {
 	ExitCodeMax       interface{}    `json:"exit_code_max"`
 	RetriesOnly       interface{}    `json:"retries_only"`
 	TaskNameFilter    interface{}    `json:"task_name_filter"`
+	StreakFilter      interface{}    `json:"streak_filter"`
 	SearchFilter      interface{}    `json:"search_filter"`
 	SearchTerm        string         `json:"search_term"`
 	ExceptIds         []string       `json:"except_ids"`
@@ -424,6 +438,7 @@ func (q *Queries) SoftDeleteRunsByFilter(ctx context.Context, arg SoftDeleteRuns
 	queryParams = append(queryParams, arg.ExitCodeMax)
 	queryParams = append(queryParams, arg.RetriesOnly)
 	queryParams = append(queryParams, arg.TaskNameFilter)
+	queryParams = append(queryParams, arg.StreakFilter)
 	queryParams = append(queryParams, arg.SearchFilter)
 	queryParams = append(queryParams, arg.SearchTerm)
 	if len(arg.ExceptIds) > 0 {

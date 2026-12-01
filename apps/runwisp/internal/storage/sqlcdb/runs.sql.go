@@ -26,7 +26,25 @@ SELECT COUNT(*) FROM runs WHERE deleted_at IS NULL
   AND (?7 IS NULL OR exit_code <= ?7)
   AND (?8 IS NULL OR retry_attempt > 0)
   AND (?9 IS NULL OR task_name = ?9)
-  AND (?10 IS NULL OR (instr(lower(task_name), ?11) > 0 OR instr(lower(id), ?11) > 0))
+  AND (?10 IS NULL OR streak_id = ?10)
+  AND (?11 IS NULL OR (instr(lower(task_name), ?12) > 0 OR instr(lower(id), ?12) > 0))
+  -- Collapsed lists show a skip streak once, as its newest run that matches the filters.
+  AND (?13 IS NULL OR streak_id IS NULL OR id = (
+    SELECT MAX(r2.id) FROM runs r2 WHERE r2.task_name = runs.task_name AND r2.streak_id = runs.streak_id
+      AND r2.deleted_at IS NULL
+    AND ((?1 IS NULL AND ?2 = 0)
+           OR instr(?1, '|' || r2.status || '|') > 0
+           OR (r2.end_reason IS NOT NULL AND instr(?1, '|' || r2.end_reason || '|') > 0)
+           OR (?2 = 1 AND r2.is_failure = 1))
+      AND (?3 IS NULL OR r2.created_at >= ?3)
+      AND (?4 IS NULL OR r2.created_at <= ?4)
+      AND (?5 IS NULL OR r2.triggered_by = ?5)
+      AND (?6 IS NULL OR r2.exit_code >= ?6)
+      AND (?7 IS NULL OR r2.exit_code <= ?7)
+      AND (?8 IS NULL OR r2.retry_attempt > 0)
+      AND (?9 IS NULL OR r2.task_name = ?9)
+      AND (?10 IS NULL OR r2.streak_id = ?10)
+      AND (?11 IS NULL OR (instr(lower(r2.task_name), ?12) > 0 OR instr(lower(r2.id), ?12) > 0))))
 `
 
 type CountRunsFilteredParams struct {
@@ -39,8 +57,10 @@ type CountRunsFilteredParams struct {
 	ExitCodeMax       interface{} `json:"exit_code_max"`
 	RetriesOnly       interface{} `json:"retries_only"`
 	TaskNameFilter    interface{} `json:"task_name_filter"`
+	StreakFilter      interface{} `json:"streak_filter"`
 	SearchFilter      interface{} `json:"search_filter"`
 	SearchTerm        string      `json:"search_term"`
+	CollapseSkips     interface{} `json:"collapse_skips"`
 }
 
 func (q *Queries) CountRunsFiltered(ctx context.Context, arg CountRunsFilteredParams) (int64, error) {
@@ -54,8 +74,10 @@ func (q *Queries) CountRunsFiltered(ctx context.Context, arg CountRunsFilteredPa
 		arg.ExitCodeMax,
 		arg.RetriesOnly,
 		arg.TaskNameFilter,
+		arg.StreakFilter,
 		arg.SearchFilter,
 		arg.SearchTerm,
+		arg.CollapseSkips,
 	)
 	var count int64
 	err := row.Scan(&count)
@@ -67,8 +89,8 @@ const createRun = `-- name: CreateRun :exec
 INSERT INTO runs (id, execution_id, task_name, status, end_reason,
   exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt,
   retry_of_run_id, instance_index, params_json, is_failure, peak_memory_bytes,
-  cpu_time_ms, stdout_lines, stderr_lines)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  cpu_time_ms, stdout_lines, stderr_lines, streak_id, skip_reason)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type CreateRunParams struct {
@@ -91,6 +113,8 @@ type CreateRunParams struct {
 	CpuTimeMs       *int64            `json:"cpu_time_ms"`
 	StdoutLines     *int64            `json:"stdout_lines"`
 	StderrLines     *int64            `json:"stderr_lines"`
+	StreakID        *string           `json:"streak_id"`
+	SkipReason      *string           `json:"skip_reason"`
 }
 
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
@@ -116,6 +140,8 @@ func (q *Queries) CreateRun(ctx context.Context, arg CreateRunParams) error {
 		arg.CpuTimeMs,
 		arg.StdoutLines,
 		arg.StderrLines,
+		arg.StreakID,
+		arg.SkipReason,
 	)
 	return err
 }
@@ -140,7 +166,7 @@ func (q *Queries) DeleteRunsByIDs(ctx context.Context, ids []string) error {
 }
 
 const getLastRun = `-- name: GetLastRun :one
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending FROM runs
+SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason FROM runs
 WHERE task_name = ? AND deleted_at IS NULL
   AND (started_at IS NOT NULL OR is_failure = 1)
 ORDER BY COALESCE(started_at, created_at) DESC, id DESC
@@ -177,12 +203,14 @@ func (q *Queries) GetLastRun(ctx context.Context, taskName string) (Run, error) 
 		&i.Pgid,
 		&i.ProcessStart,
 		&i.PurgePending,
+		&i.StreakID,
+		&i.SkipReason,
 	)
 	return i, err
 }
 
 const getPendingRuns = `-- name: GetPendingRuns :many
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending FROM runs WHERE status = 'pending' AND deleted_at IS NULL
+SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason FROM runs WHERE status = 'pending' AND deleted_at IS NULL
 ORDER BY created_at ASC
 `
 
@@ -219,6 +247,8 @@ func (q *Queries) GetPendingRuns(ctx context.Context) ([]Run, error) {
 			&i.Pgid,
 			&i.ProcessStart,
 			&i.PurgePending,
+			&i.StreakID,
+			&i.SkipReason,
 		); err != nil {
 			return nil, err
 		}
@@ -234,7 +264,7 @@ func (q *Queries) GetPendingRuns(ctx context.Context) ([]Run, error) {
 }
 
 const getRun = `-- name: GetRun :one
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending FROM runs WHERE id = ? AND deleted_at IS NULL LIMIT 1
+SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason FROM runs WHERE id = ? AND deleted_at IS NULL LIMIT 1
 `
 
 func (q *Queries) GetRun(ctx context.Context, id string) (Run, error) {
@@ -264,12 +294,14 @@ func (q *Queries) GetRun(ctx context.Context, id string) (Run, error) {
 		&i.Pgid,
 		&i.ProcessStart,
 		&i.PurgePending,
+		&i.StreakID,
+		&i.SkipReason,
 	)
 	return i, err
 }
 
 const getRunByExecutionID = `-- name: GetRunByExecutionID :one
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending FROM runs WHERE execution_id = ? AND deleted_at IS NULL LIMIT 1
+SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason FROM runs WHERE execution_id = ? AND deleted_at IS NULL LIMIT 1
 `
 
 func (q *Queries) GetRunByExecutionID(ctx context.Context, executionID *string) (Run, error) {
@@ -299,6 +331,8 @@ func (q *Queries) GetRunByExecutionID(ctx context.Context, executionID *string) 
 		&i.Pgid,
 		&i.ProcessStart,
 		&i.PurgePending,
+		&i.StreakID,
+		&i.SkipReason,
 	)
 	return i, err
 }
@@ -345,7 +379,7 @@ func (q *Queries) GetRunSummary(ctx context.Context) (GetRunSummaryRow, error) {
 }
 
 const getRunningRuns = `-- name: GetRunningRuns :many
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending FROM runs WHERE status = 'running' AND ended_at IS NULL AND deleted_at IS NULL
+SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason FROM runs WHERE status = 'running' AND ended_at IS NULL AND deleted_at IS NULL
 `
 
 func (q *Queries) GetRunningRuns(ctx context.Context) ([]Run, error) {
@@ -381,6 +415,8 @@ func (q *Queries) GetRunningRuns(ctx context.Context) ([]Run, error) {
 			&i.Pgid,
 			&i.ProcessStart,
 			&i.PurgePending,
+			&i.StreakID,
+			&i.SkipReason,
 		); err != nil {
 			return nil, err
 		}
@@ -496,7 +532,7 @@ func (q *Queries) PreviousRunIsFailure(ctx context.Context, arg PreviousRunIsFai
 }
 
 const queryRunsCreatedAtAsc = `-- name: QueryRunsCreatedAtAsc :many
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending FROM runs WHERE deleted_at IS NULL
+SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason FROM runs WHERE deleted_at IS NULL
   AND ((?1 IS NULL AND ?2 = 0)
        OR instr(?1, '|' || status || '|') > 0
        OR (end_reason IS NOT NULL AND instr(?1, '|' || end_reason || '|') > 0)
@@ -508,8 +544,26 @@ SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, e
   AND (?7 IS NULL OR exit_code <= ?7)
   AND (?8 IS NULL OR retry_attempt > 0)
   AND (?9 IS NULL OR task_name = ?9)
-  AND (?10 IS NULL OR (instr(lower(task_name), ?11) > 0 OR instr(lower(id), ?11) > 0))
-ORDER BY created_at ASC LIMIT ?13 OFFSET ?12
+  AND (?10 IS NULL OR streak_id = ?10)
+  AND (?11 IS NULL OR (instr(lower(task_name), ?12) > 0 OR instr(lower(id), ?12) > 0))
+  -- Collapsed lists show a skip streak once, as its newest run that matches the filters.
+  AND (?13 IS NULL OR streak_id IS NULL OR id = (
+    SELECT MAX(r2.id) FROM runs r2 WHERE r2.task_name = runs.task_name AND r2.streak_id = runs.streak_id
+      AND r2.deleted_at IS NULL
+    AND ((?1 IS NULL AND ?2 = 0)
+           OR instr(?1, '|' || r2.status || '|') > 0
+           OR (r2.end_reason IS NOT NULL AND instr(?1, '|' || r2.end_reason || '|') > 0)
+           OR (?2 = 1 AND r2.is_failure = 1))
+      AND (?3 IS NULL OR r2.created_at >= ?3)
+      AND (?4 IS NULL OR r2.created_at <= ?4)
+      AND (?5 IS NULL OR r2.triggered_by = ?5)
+      AND (?6 IS NULL OR r2.exit_code >= ?6)
+      AND (?7 IS NULL OR r2.exit_code <= ?7)
+      AND (?8 IS NULL OR r2.retry_attempt > 0)
+      AND (?9 IS NULL OR r2.task_name = ?9)
+      AND (?10 IS NULL OR r2.streak_id = ?10)
+      AND (?11 IS NULL OR (instr(lower(r2.task_name), ?12) > 0 OR instr(lower(r2.id), ?12) > 0))))
+ORDER BY created_at ASC LIMIT ?15 OFFSET ?14
 `
 
 type QueryRunsCreatedAtAscParams struct {
@@ -522,8 +576,10 @@ type QueryRunsCreatedAtAscParams struct {
 	ExitCodeMax       interface{} `json:"exit_code_max"`
 	RetriesOnly       interface{} `json:"retries_only"`
 	TaskNameFilter    interface{} `json:"task_name_filter"`
+	StreakFilter      interface{} `json:"streak_filter"`
 	SearchFilter      interface{} `json:"search_filter"`
 	SearchTerm        string      `json:"search_term"`
+	CollapseSkips     interface{} `json:"collapse_skips"`
 	RowsOffset        int64       `json:"rows_offset"`
 	RowsLimit         int64       `json:"rows_limit"`
 }
@@ -539,8 +595,10 @@ func (q *Queries) QueryRunsCreatedAtAsc(ctx context.Context, arg QueryRunsCreate
 		arg.ExitCodeMax,
 		arg.RetriesOnly,
 		arg.TaskNameFilter,
+		arg.StreakFilter,
 		arg.SearchFilter,
 		arg.SearchTerm,
+		arg.CollapseSkips,
 		arg.RowsOffset,
 		arg.RowsLimit,
 	)
@@ -575,6 +633,8 @@ func (q *Queries) QueryRunsCreatedAtAsc(ctx context.Context, arg QueryRunsCreate
 			&i.Pgid,
 			&i.ProcessStart,
 			&i.PurgePending,
+			&i.StreakID,
+			&i.SkipReason,
 		); err != nil {
 			return nil, err
 		}
@@ -590,7 +650,7 @@ func (q *Queries) QueryRunsCreatedAtAsc(ctx context.Context, arg QueryRunsCreate
 }
 
 const queryRunsCreatedAtDesc = `-- name: QueryRunsCreatedAtDesc :many
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending FROM runs WHERE deleted_at IS NULL
+SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason FROM runs WHERE deleted_at IS NULL
   AND ((?1 IS NULL AND ?2 = 0)
        OR instr(?1, '|' || status || '|') > 0
        OR (end_reason IS NOT NULL AND instr(?1, '|' || end_reason || '|') > 0)
@@ -602,8 +662,26 @@ SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, e
   AND (?7 IS NULL OR exit_code <= ?7)
   AND (?8 IS NULL OR retry_attempt > 0)
   AND (?9 IS NULL OR task_name = ?9)
-  AND (?10 IS NULL OR (instr(lower(task_name), ?11) > 0 OR instr(lower(id), ?11) > 0))
-ORDER BY created_at DESC LIMIT ?13 OFFSET ?12
+  AND (?10 IS NULL OR streak_id = ?10)
+  AND (?11 IS NULL OR (instr(lower(task_name), ?12) > 0 OR instr(lower(id), ?12) > 0))
+  -- Collapsed lists show a skip streak once, as its newest run that matches the filters.
+  AND (?13 IS NULL OR streak_id IS NULL OR id = (
+    SELECT MAX(r2.id) FROM runs r2 WHERE r2.task_name = runs.task_name AND r2.streak_id = runs.streak_id
+      AND r2.deleted_at IS NULL
+    AND ((?1 IS NULL AND ?2 = 0)
+           OR instr(?1, '|' || r2.status || '|') > 0
+           OR (r2.end_reason IS NOT NULL AND instr(?1, '|' || r2.end_reason || '|') > 0)
+           OR (?2 = 1 AND r2.is_failure = 1))
+      AND (?3 IS NULL OR r2.created_at >= ?3)
+      AND (?4 IS NULL OR r2.created_at <= ?4)
+      AND (?5 IS NULL OR r2.triggered_by = ?5)
+      AND (?6 IS NULL OR r2.exit_code >= ?6)
+      AND (?7 IS NULL OR r2.exit_code <= ?7)
+      AND (?8 IS NULL OR r2.retry_attempt > 0)
+      AND (?9 IS NULL OR r2.task_name = ?9)
+      AND (?10 IS NULL OR r2.streak_id = ?10)
+      AND (?11 IS NULL OR (instr(lower(r2.task_name), ?12) > 0 OR instr(lower(r2.id), ?12) > 0))))
+ORDER BY created_at DESC LIMIT ?15 OFFSET ?14
 `
 
 type QueryRunsCreatedAtDescParams struct {
@@ -616,8 +694,10 @@ type QueryRunsCreatedAtDescParams struct {
 	ExitCodeMax       interface{} `json:"exit_code_max"`
 	RetriesOnly       interface{} `json:"retries_only"`
 	TaskNameFilter    interface{} `json:"task_name_filter"`
+	StreakFilter      interface{} `json:"streak_filter"`
 	SearchFilter      interface{} `json:"search_filter"`
 	SearchTerm        string      `json:"search_term"`
+	CollapseSkips     interface{} `json:"collapse_skips"`
 	RowsOffset        int64       `json:"rows_offset"`
 	RowsLimit         int64       `json:"rows_limit"`
 }
@@ -633,8 +713,10 @@ func (q *Queries) QueryRunsCreatedAtDesc(ctx context.Context, arg QueryRunsCreat
 		arg.ExitCodeMax,
 		arg.RetriesOnly,
 		arg.TaskNameFilter,
+		arg.StreakFilter,
 		arg.SearchFilter,
 		arg.SearchTerm,
+		arg.CollapseSkips,
 		arg.RowsOffset,
 		arg.RowsLimit,
 	)
@@ -669,6 +751,8 @@ func (q *Queries) QueryRunsCreatedAtDesc(ctx context.Context, arg QueryRunsCreat
 			&i.Pgid,
 			&i.ProcessStart,
 			&i.PurgePending,
+			&i.StreakID,
+			&i.SkipReason,
 		); err != nil {
 			return nil, err
 		}
@@ -684,7 +768,7 @@ func (q *Queries) QueryRunsCreatedAtDesc(ctx context.Context, arg QueryRunsCreat
 }
 
 const queryRunsDurationAsc = `-- name: QueryRunsDurationAsc :many
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending FROM runs WHERE deleted_at IS NULL
+SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason FROM runs WHERE deleted_at IS NULL
   AND ((?1 IS NULL AND ?2 = 0)
        OR instr(?1, '|' || status || '|') > 0
        OR (end_reason IS NOT NULL AND instr(?1, '|' || end_reason || '|') > 0)
@@ -696,8 +780,26 @@ SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, e
   AND (?7 IS NULL OR exit_code <= ?7)
   AND (?8 IS NULL OR retry_attempt > 0)
   AND (?9 IS NULL OR task_name = ?9)
-  AND (?10 IS NULL OR (instr(lower(task_name), ?11) > 0 OR instr(lower(id), ?11) > 0))
-ORDER BY (COALESCE(julianday(ended_at) - julianday(started_at), 0)) ASC, id DESC LIMIT ?13 OFFSET ?12
+  AND (?10 IS NULL OR streak_id = ?10)
+  AND (?11 IS NULL OR (instr(lower(task_name), ?12) > 0 OR instr(lower(id), ?12) > 0))
+  -- Collapsed lists show a skip streak once, as its newest run that matches the filters.
+  AND (?13 IS NULL OR streak_id IS NULL OR id = (
+    SELECT MAX(r2.id) FROM runs r2 WHERE r2.task_name = runs.task_name AND r2.streak_id = runs.streak_id
+      AND r2.deleted_at IS NULL
+    AND ((?1 IS NULL AND ?2 = 0)
+           OR instr(?1, '|' || r2.status || '|') > 0
+           OR (r2.end_reason IS NOT NULL AND instr(?1, '|' || r2.end_reason || '|') > 0)
+           OR (?2 = 1 AND r2.is_failure = 1))
+      AND (?3 IS NULL OR r2.created_at >= ?3)
+      AND (?4 IS NULL OR r2.created_at <= ?4)
+      AND (?5 IS NULL OR r2.triggered_by = ?5)
+      AND (?6 IS NULL OR r2.exit_code >= ?6)
+      AND (?7 IS NULL OR r2.exit_code <= ?7)
+      AND (?8 IS NULL OR r2.retry_attempt > 0)
+      AND (?9 IS NULL OR r2.task_name = ?9)
+      AND (?10 IS NULL OR r2.streak_id = ?10)
+      AND (?11 IS NULL OR (instr(lower(r2.task_name), ?12) > 0 OR instr(lower(r2.id), ?12) > 0))))
+ORDER BY (COALESCE(julianday(ended_at) - julianday(started_at), 0)) ASC, id DESC LIMIT ?15 OFFSET ?14
 `
 
 type QueryRunsDurationAscParams struct {
@@ -710,8 +812,10 @@ type QueryRunsDurationAscParams struct {
 	ExitCodeMax       interface{} `json:"exit_code_max"`
 	RetriesOnly       interface{} `json:"retries_only"`
 	TaskNameFilter    interface{} `json:"task_name_filter"`
+	StreakFilter      interface{} `json:"streak_filter"`
 	SearchFilter      interface{} `json:"search_filter"`
 	SearchTerm        string      `json:"search_term"`
+	CollapseSkips     interface{} `json:"collapse_skips"`
 	RowsOffset        int64       `json:"rows_offset"`
 	RowsLimit         int64       `json:"rows_limit"`
 }
@@ -727,8 +831,10 @@ func (q *Queries) QueryRunsDurationAsc(ctx context.Context, arg QueryRunsDuratio
 		arg.ExitCodeMax,
 		arg.RetriesOnly,
 		arg.TaskNameFilter,
+		arg.StreakFilter,
 		arg.SearchFilter,
 		arg.SearchTerm,
+		arg.CollapseSkips,
 		arg.RowsOffset,
 		arg.RowsLimit,
 	)
@@ -763,6 +869,8 @@ func (q *Queries) QueryRunsDurationAsc(ctx context.Context, arg QueryRunsDuratio
 			&i.Pgid,
 			&i.ProcessStart,
 			&i.PurgePending,
+			&i.StreakID,
+			&i.SkipReason,
 		); err != nil {
 			return nil, err
 		}
@@ -778,7 +886,7 @@ func (q *Queries) QueryRunsDurationAsc(ctx context.Context, arg QueryRunsDuratio
 }
 
 const queryRunsDurationDesc = `-- name: QueryRunsDurationDesc :many
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending FROM runs WHERE deleted_at IS NULL
+SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason FROM runs WHERE deleted_at IS NULL
   AND ((?1 IS NULL AND ?2 = 0)
        OR instr(?1, '|' || status || '|') > 0
        OR (end_reason IS NOT NULL AND instr(?1, '|' || end_reason || '|') > 0)
@@ -790,8 +898,26 @@ SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, e
   AND (?7 IS NULL OR exit_code <= ?7)
   AND (?8 IS NULL OR retry_attempt > 0)
   AND (?9 IS NULL OR task_name = ?9)
-  AND (?10 IS NULL OR (instr(lower(task_name), ?11) > 0 OR instr(lower(id), ?11) > 0))
-ORDER BY (COALESCE(julianday(ended_at) - julianday(started_at), 0)) DESC, id DESC LIMIT ?13 OFFSET ?12
+  AND (?10 IS NULL OR streak_id = ?10)
+  AND (?11 IS NULL OR (instr(lower(task_name), ?12) > 0 OR instr(lower(id), ?12) > 0))
+  -- Collapsed lists show a skip streak once, as its newest run that matches the filters.
+  AND (?13 IS NULL OR streak_id IS NULL OR id = (
+    SELECT MAX(r2.id) FROM runs r2 WHERE r2.task_name = runs.task_name AND r2.streak_id = runs.streak_id
+      AND r2.deleted_at IS NULL
+    AND ((?1 IS NULL AND ?2 = 0)
+           OR instr(?1, '|' || r2.status || '|') > 0
+           OR (r2.end_reason IS NOT NULL AND instr(?1, '|' || r2.end_reason || '|') > 0)
+           OR (?2 = 1 AND r2.is_failure = 1))
+      AND (?3 IS NULL OR r2.created_at >= ?3)
+      AND (?4 IS NULL OR r2.created_at <= ?4)
+      AND (?5 IS NULL OR r2.triggered_by = ?5)
+      AND (?6 IS NULL OR r2.exit_code >= ?6)
+      AND (?7 IS NULL OR r2.exit_code <= ?7)
+      AND (?8 IS NULL OR r2.retry_attempt > 0)
+      AND (?9 IS NULL OR r2.task_name = ?9)
+      AND (?10 IS NULL OR r2.streak_id = ?10)
+      AND (?11 IS NULL OR (instr(lower(r2.task_name), ?12) > 0 OR instr(lower(r2.id), ?12) > 0))))
+ORDER BY (COALESCE(julianday(ended_at) - julianday(started_at), 0)) DESC, id DESC LIMIT ?15 OFFSET ?14
 `
 
 type QueryRunsDurationDescParams struct {
@@ -804,8 +930,10 @@ type QueryRunsDurationDescParams struct {
 	ExitCodeMax       interface{} `json:"exit_code_max"`
 	RetriesOnly       interface{} `json:"retries_only"`
 	TaskNameFilter    interface{} `json:"task_name_filter"`
+	StreakFilter      interface{} `json:"streak_filter"`
 	SearchFilter      interface{} `json:"search_filter"`
 	SearchTerm        string      `json:"search_term"`
+	CollapseSkips     interface{} `json:"collapse_skips"`
 	RowsOffset        int64       `json:"rows_offset"`
 	RowsLimit         int64       `json:"rows_limit"`
 }
@@ -821,8 +949,10 @@ func (q *Queries) QueryRunsDurationDesc(ctx context.Context, arg QueryRunsDurati
 		arg.ExitCodeMax,
 		arg.RetriesOnly,
 		arg.TaskNameFilter,
+		arg.StreakFilter,
 		arg.SearchFilter,
 		arg.SearchTerm,
+		arg.CollapseSkips,
 		arg.RowsOffset,
 		arg.RowsLimit,
 	)
@@ -857,6 +987,8 @@ func (q *Queries) QueryRunsDurationDesc(ctx context.Context, arg QueryRunsDurati
 			&i.Pgid,
 			&i.ProcessStart,
 			&i.PurgePending,
+			&i.StreakID,
+			&i.SkipReason,
 		); err != nil {
 			return nil, err
 		}
@@ -872,7 +1004,7 @@ func (q *Queries) QueryRunsDurationDesc(ctx context.Context, arg QueryRunsDurati
 }
 
 const queryRunsExitCodeAsc = `-- name: QueryRunsExitCodeAsc :many
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending FROM runs WHERE deleted_at IS NULL
+SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason FROM runs WHERE deleted_at IS NULL
   AND ((?1 IS NULL AND ?2 = 0)
        OR instr(?1, '|' || status || '|') > 0
        OR (end_reason IS NOT NULL AND instr(?1, '|' || end_reason || '|') > 0)
@@ -884,8 +1016,26 @@ SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, e
   AND (?7 IS NULL OR exit_code <= ?7)
   AND (?8 IS NULL OR retry_attempt > 0)
   AND (?9 IS NULL OR task_name = ?9)
-  AND (?10 IS NULL OR (instr(lower(task_name), ?11) > 0 OR instr(lower(id), ?11) > 0))
-ORDER BY exit_code ASC LIMIT ?13 OFFSET ?12
+  AND (?10 IS NULL OR streak_id = ?10)
+  AND (?11 IS NULL OR (instr(lower(task_name), ?12) > 0 OR instr(lower(id), ?12) > 0))
+  -- Collapsed lists show a skip streak once, as its newest run that matches the filters.
+  AND (?13 IS NULL OR streak_id IS NULL OR id = (
+    SELECT MAX(r2.id) FROM runs r2 WHERE r2.task_name = runs.task_name AND r2.streak_id = runs.streak_id
+      AND r2.deleted_at IS NULL
+    AND ((?1 IS NULL AND ?2 = 0)
+           OR instr(?1, '|' || r2.status || '|') > 0
+           OR (r2.end_reason IS NOT NULL AND instr(?1, '|' || r2.end_reason || '|') > 0)
+           OR (?2 = 1 AND r2.is_failure = 1))
+      AND (?3 IS NULL OR r2.created_at >= ?3)
+      AND (?4 IS NULL OR r2.created_at <= ?4)
+      AND (?5 IS NULL OR r2.triggered_by = ?5)
+      AND (?6 IS NULL OR r2.exit_code >= ?6)
+      AND (?7 IS NULL OR r2.exit_code <= ?7)
+      AND (?8 IS NULL OR r2.retry_attempt > 0)
+      AND (?9 IS NULL OR r2.task_name = ?9)
+      AND (?10 IS NULL OR r2.streak_id = ?10)
+      AND (?11 IS NULL OR (instr(lower(r2.task_name), ?12) > 0 OR instr(lower(r2.id), ?12) > 0))))
+ORDER BY exit_code ASC LIMIT ?15 OFFSET ?14
 `
 
 type QueryRunsExitCodeAscParams struct {
@@ -898,8 +1048,10 @@ type QueryRunsExitCodeAscParams struct {
 	ExitCodeMax       interface{} `json:"exit_code_max"`
 	RetriesOnly       interface{} `json:"retries_only"`
 	TaskNameFilter    interface{} `json:"task_name_filter"`
+	StreakFilter      interface{} `json:"streak_filter"`
 	SearchFilter      interface{} `json:"search_filter"`
 	SearchTerm        string      `json:"search_term"`
+	CollapseSkips     interface{} `json:"collapse_skips"`
 	RowsOffset        int64       `json:"rows_offset"`
 	RowsLimit         int64       `json:"rows_limit"`
 }
@@ -915,8 +1067,10 @@ func (q *Queries) QueryRunsExitCodeAsc(ctx context.Context, arg QueryRunsExitCod
 		arg.ExitCodeMax,
 		arg.RetriesOnly,
 		arg.TaskNameFilter,
+		arg.StreakFilter,
 		arg.SearchFilter,
 		arg.SearchTerm,
+		arg.CollapseSkips,
 		arg.RowsOffset,
 		arg.RowsLimit,
 	)
@@ -951,6 +1105,8 @@ func (q *Queries) QueryRunsExitCodeAsc(ctx context.Context, arg QueryRunsExitCod
 			&i.Pgid,
 			&i.ProcessStart,
 			&i.PurgePending,
+			&i.StreakID,
+			&i.SkipReason,
 		); err != nil {
 			return nil, err
 		}
@@ -966,7 +1122,7 @@ func (q *Queries) QueryRunsExitCodeAsc(ctx context.Context, arg QueryRunsExitCod
 }
 
 const queryRunsExitCodeDesc = `-- name: QueryRunsExitCodeDesc :many
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending FROM runs WHERE deleted_at IS NULL
+SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason FROM runs WHERE deleted_at IS NULL
   AND ((?1 IS NULL AND ?2 = 0)
        OR instr(?1, '|' || status || '|') > 0
        OR (end_reason IS NOT NULL AND instr(?1, '|' || end_reason || '|') > 0)
@@ -978,8 +1134,26 @@ SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, e
   AND (?7 IS NULL OR exit_code <= ?7)
   AND (?8 IS NULL OR retry_attempt > 0)
   AND (?9 IS NULL OR task_name = ?9)
-  AND (?10 IS NULL OR (instr(lower(task_name), ?11) > 0 OR instr(lower(id), ?11) > 0))
-ORDER BY exit_code DESC LIMIT ?13 OFFSET ?12
+  AND (?10 IS NULL OR streak_id = ?10)
+  AND (?11 IS NULL OR (instr(lower(task_name), ?12) > 0 OR instr(lower(id), ?12) > 0))
+  -- Collapsed lists show a skip streak once, as its newest run that matches the filters.
+  AND (?13 IS NULL OR streak_id IS NULL OR id = (
+    SELECT MAX(r2.id) FROM runs r2 WHERE r2.task_name = runs.task_name AND r2.streak_id = runs.streak_id
+      AND r2.deleted_at IS NULL
+    AND ((?1 IS NULL AND ?2 = 0)
+           OR instr(?1, '|' || r2.status || '|') > 0
+           OR (r2.end_reason IS NOT NULL AND instr(?1, '|' || r2.end_reason || '|') > 0)
+           OR (?2 = 1 AND r2.is_failure = 1))
+      AND (?3 IS NULL OR r2.created_at >= ?3)
+      AND (?4 IS NULL OR r2.created_at <= ?4)
+      AND (?5 IS NULL OR r2.triggered_by = ?5)
+      AND (?6 IS NULL OR r2.exit_code >= ?6)
+      AND (?7 IS NULL OR r2.exit_code <= ?7)
+      AND (?8 IS NULL OR r2.retry_attempt > 0)
+      AND (?9 IS NULL OR r2.task_name = ?9)
+      AND (?10 IS NULL OR r2.streak_id = ?10)
+      AND (?11 IS NULL OR (instr(lower(r2.task_name), ?12) > 0 OR instr(lower(r2.id), ?12) > 0))))
+ORDER BY exit_code DESC LIMIT ?15 OFFSET ?14
 `
 
 type QueryRunsExitCodeDescParams struct {
@@ -992,8 +1166,10 @@ type QueryRunsExitCodeDescParams struct {
 	ExitCodeMax       interface{} `json:"exit_code_max"`
 	RetriesOnly       interface{} `json:"retries_only"`
 	TaskNameFilter    interface{} `json:"task_name_filter"`
+	StreakFilter      interface{} `json:"streak_filter"`
 	SearchFilter      interface{} `json:"search_filter"`
 	SearchTerm        string      `json:"search_term"`
+	CollapseSkips     interface{} `json:"collapse_skips"`
 	RowsOffset        int64       `json:"rows_offset"`
 	RowsLimit         int64       `json:"rows_limit"`
 }
@@ -1009,8 +1185,10 @@ func (q *Queries) QueryRunsExitCodeDesc(ctx context.Context, arg QueryRunsExitCo
 		arg.ExitCodeMax,
 		arg.RetriesOnly,
 		arg.TaskNameFilter,
+		arg.StreakFilter,
 		arg.SearchFilter,
 		arg.SearchTerm,
+		arg.CollapseSkips,
 		arg.RowsOffset,
 		arg.RowsLimit,
 	)
@@ -1045,6 +1223,8 @@ func (q *Queries) QueryRunsExitCodeDesc(ctx context.Context, arg QueryRunsExitCo
 			&i.Pgid,
 			&i.ProcessStart,
 			&i.PurgePending,
+			&i.StreakID,
+			&i.SkipReason,
 		); err != nil {
 			return nil, err
 		}
@@ -1060,7 +1240,7 @@ func (q *Queries) QueryRunsExitCodeDesc(ctx context.Context, arg QueryRunsExitCo
 }
 
 const queryRunsStartAtAsc = `-- name: QueryRunsStartAtAsc :many
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending FROM runs WHERE deleted_at IS NULL
+SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason FROM runs WHERE deleted_at IS NULL
   AND ((?1 IS NULL AND ?2 = 0)
        OR instr(?1, '|' || status || '|') > 0
        OR (end_reason IS NOT NULL AND instr(?1, '|' || end_reason || '|') > 0)
@@ -1072,8 +1252,26 @@ SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, e
   AND (?7 IS NULL OR exit_code <= ?7)
   AND (?8 IS NULL OR retry_attempt > 0)
   AND (?9 IS NULL OR task_name = ?9)
-  AND (?10 IS NULL OR (instr(lower(task_name), ?11) > 0 OR instr(lower(id), ?11) > 0))
-ORDER BY COALESCE(started_at, created_at) ASC, created_at ASC LIMIT ?13 OFFSET ?12
+  AND (?10 IS NULL OR streak_id = ?10)
+  AND (?11 IS NULL OR (instr(lower(task_name), ?12) > 0 OR instr(lower(id), ?12) > 0))
+  -- Collapsed lists show a skip streak once, as its newest run that matches the filters.
+  AND (?13 IS NULL OR streak_id IS NULL OR id = (
+    SELECT MAX(r2.id) FROM runs r2 WHERE r2.task_name = runs.task_name AND r2.streak_id = runs.streak_id
+      AND r2.deleted_at IS NULL
+    AND ((?1 IS NULL AND ?2 = 0)
+           OR instr(?1, '|' || r2.status || '|') > 0
+           OR (r2.end_reason IS NOT NULL AND instr(?1, '|' || r2.end_reason || '|') > 0)
+           OR (?2 = 1 AND r2.is_failure = 1))
+      AND (?3 IS NULL OR r2.created_at >= ?3)
+      AND (?4 IS NULL OR r2.created_at <= ?4)
+      AND (?5 IS NULL OR r2.triggered_by = ?5)
+      AND (?6 IS NULL OR r2.exit_code >= ?6)
+      AND (?7 IS NULL OR r2.exit_code <= ?7)
+      AND (?8 IS NULL OR r2.retry_attempt > 0)
+      AND (?9 IS NULL OR r2.task_name = ?9)
+      AND (?10 IS NULL OR r2.streak_id = ?10)
+      AND (?11 IS NULL OR (instr(lower(r2.task_name), ?12) > 0 OR instr(lower(r2.id), ?12) > 0))))
+ORDER BY COALESCE(started_at, created_at) ASC, created_at ASC LIMIT ?15 OFFSET ?14
 `
 
 type QueryRunsStartAtAscParams struct {
@@ -1086,8 +1284,10 @@ type QueryRunsStartAtAscParams struct {
 	ExitCodeMax       interface{} `json:"exit_code_max"`
 	RetriesOnly       interface{} `json:"retries_only"`
 	TaskNameFilter    interface{} `json:"task_name_filter"`
+	StreakFilter      interface{} `json:"streak_filter"`
 	SearchFilter      interface{} `json:"search_filter"`
 	SearchTerm        string      `json:"search_term"`
+	CollapseSkips     interface{} `json:"collapse_skips"`
 	RowsOffset        int64       `json:"rows_offset"`
 	RowsLimit         int64       `json:"rows_limit"`
 }
@@ -1103,8 +1303,10 @@ func (q *Queries) QueryRunsStartAtAsc(ctx context.Context, arg QueryRunsStartAtA
 		arg.ExitCodeMax,
 		arg.RetriesOnly,
 		arg.TaskNameFilter,
+		arg.StreakFilter,
 		arg.SearchFilter,
 		arg.SearchTerm,
+		arg.CollapseSkips,
 		arg.RowsOffset,
 		arg.RowsLimit,
 	)
@@ -1139,6 +1341,8 @@ func (q *Queries) QueryRunsStartAtAsc(ctx context.Context, arg QueryRunsStartAtA
 			&i.Pgid,
 			&i.ProcessStart,
 			&i.PurgePending,
+			&i.StreakID,
+			&i.SkipReason,
 		); err != nil {
 			return nil, err
 		}
@@ -1154,7 +1358,7 @@ func (q *Queries) QueryRunsStartAtAsc(ctx context.Context, arg QueryRunsStartAtA
 }
 
 const queryRunsStartAtDesc = `-- name: QueryRunsStartAtDesc :many
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending FROM runs WHERE deleted_at IS NULL
+SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason FROM runs WHERE deleted_at IS NULL
   AND ((?1 IS NULL AND ?2 = 0)
        OR instr(?1, '|' || status || '|') > 0
        OR (end_reason IS NOT NULL AND instr(?1, '|' || end_reason || '|') > 0)
@@ -1166,8 +1370,26 @@ SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, e
   AND (?7 IS NULL OR exit_code <= ?7)
   AND (?8 IS NULL OR retry_attempt > 0)
   AND (?9 IS NULL OR task_name = ?9)
-  AND (?10 IS NULL OR (instr(lower(task_name), ?11) > 0 OR instr(lower(id), ?11) > 0))
-ORDER BY COALESCE(started_at, created_at) DESC, created_at DESC LIMIT ?13 OFFSET ?12
+  AND (?10 IS NULL OR streak_id = ?10)
+  AND (?11 IS NULL OR (instr(lower(task_name), ?12) > 0 OR instr(lower(id), ?12) > 0))
+  -- Collapsed lists show a skip streak once, as its newest run that matches the filters.
+  AND (?13 IS NULL OR streak_id IS NULL OR id = (
+    SELECT MAX(r2.id) FROM runs r2 WHERE r2.task_name = runs.task_name AND r2.streak_id = runs.streak_id
+      AND r2.deleted_at IS NULL
+    AND ((?1 IS NULL AND ?2 = 0)
+           OR instr(?1, '|' || r2.status || '|') > 0
+           OR (r2.end_reason IS NOT NULL AND instr(?1, '|' || r2.end_reason || '|') > 0)
+           OR (?2 = 1 AND r2.is_failure = 1))
+      AND (?3 IS NULL OR r2.created_at >= ?3)
+      AND (?4 IS NULL OR r2.created_at <= ?4)
+      AND (?5 IS NULL OR r2.triggered_by = ?5)
+      AND (?6 IS NULL OR r2.exit_code >= ?6)
+      AND (?7 IS NULL OR r2.exit_code <= ?7)
+      AND (?8 IS NULL OR r2.retry_attempt > 0)
+      AND (?9 IS NULL OR r2.task_name = ?9)
+      AND (?10 IS NULL OR r2.streak_id = ?10)
+      AND (?11 IS NULL OR (instr(lower(r2.task_name), ?12) > 0 OR instr(lower(r2.id), ?12) > 0))))
+ORDER BY COALESCE(started_at, created_at) DESC, created_at DESC LIMIT ?15 OFFSET ?14
 `
 
 type QueryRunsStartAtDescParams struct {
@@ -1180,8 +1402,10 @@ type QueryRunsStartAtDescParams struct {
 	ExitCodeMax       interface{} `json:"exit_code_max"`
 	RetriesOnly       interface{} `json:"retries_only"`
 	TaskNameFilter    interface{} `json:"task_name_filter"`
+	StreakFilter      interface{} `json:"streak_filter"`
 	SearchFilter      interface{} `json:"search_filter"`
 	SearchTerm        string      `json:"search_term"`
+	CollapseSkips     interface{} `json:"collapse_skips"`
 	RowsOffset        int64       `json:"rows_offset"`
 	RowsLimit         int64       `json:"rows_limit"`
 }
@@ -1197,8 +1421,10 @@ func (q *Queries) QueryRunsStartAtDesc(ctx context.Context, arg QueryRunsStartAt
 		arg.ExitCodeMax,
 		arg.RetriesOnly,
 		arg.TaskNameFilter,
+		arg.StreakFilter,
 		arg.SearchFilter,
 		arg.SearchTerm,
+		arg.CollapseSkips,
 		arg.RowsOffset,
 		arg.RowsLimit,
 	)
@@ -1233,6 +1459,8 @@ func (q *Queries) QueryRunsStartAtDesc(ctx context.Context, arg QueryRunsStartAt
 			&i.Pgid,
 			&i.ProcessStart,
 			&i.PurgePending,
+			&i.StreakID,
+			&i.SkipReason,
 		); err != nil {
 			return nil, err
 		}
@@ -1248,7 +1476,7 @@ func (q *Queries) QueryRunsStartAtDesc(ctx context.Context, arg QueryRunsStartAt
 }
 
 const queryRunsStatusAsc = `-- name: QueryRunsStatusAsc :many
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending FROM runs WHERE deleted_at IS NULL
+SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason FROM runs WHERE deleted_at IS NULL
   AND ((?1 IS NULL AND ?2 = 0)
        OR instr(?1, '|' || status || '|') > 0
        OR (end_reason IS NOT NULL AND instr(?1, '|' || end_reason || '|') > 0)
@@ -1260,8 +1488,26 @@ SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, e
   AND (?7 IS NULL OR exit_code <= ?7)
   AND (?8 IS NULL OR retry_attempt > 0)
   AND (?9 IS NULL OR task_name = ?9)
-  AND (?10 IS NULL OR (instr(lower(task_name), ?11) > 0 OR instr(lower(id), ?11) > 0))
-ORDER BY status ASC LIMIT ?13 OFFSET ?12
+  AND (?10 IS NULL OR streak_id = ?10)
+  AND (?11 IS NULL OR (instr(lower(task_name), ?12) > 0 OR instr(lower(id), ?12) > 0))
+  -- Collapsed lists show a skip streak once, as its newest run that matches the filters.
+  AND (?13 IS NULL OR streak_id IS NULL OR id = (
+    SELECT MAX(r2.id) FROM runs r2 WHERE r2.task_name = runs.task_name AND r2.streak_id = runs.streak_id
+      AND r2.deleted_at IS NULL
+    AND ((?1 IS NULL AND ?2 = 0)
+           OR instr(?1, '|' || r2.status || '|') > 0
+           OR (r2.end_reason IS NOT NULL AND instr(?1, '|' || r2.end_reason || '|') > 0)
+           OR (?2 = 1 AND r2.is_failure = 1))
+      AND (?3 IS NULL OR r2.created_at >= ?3)
+      AND (?4 IS NULL OR r2.created_at <= ?4)
+      AND (?5 IS NULL OR r2.triggered_by = ?5)
+      AND (?6 IS NULL OR r2.exit_code >= ?6)
+      AND (?7 IS NULL OR r2.exit_code <= ?7)
+      AND (?8 IS NULL OR r2.retry_attempt > 0)
+      AND (?9 IS NULL OR r2.task_name = ?9)
+      AND (?10 IS NULL OR r2.streak_id = ?10)
+      AND (?11 IS NULL OR (instr(lower(r2.task_name), ?12) > 0 OR instr(lower(r2.id), ?12) > 0))))
+ORDER BY status ASC LIMIT ?15 OFFSET ?14
 `
 
 type QueryRunsStatusAscParams struct {
@@ -1274,8 +1520,10 @@ type QueryRunsStatusAscParams struct {
 	ExitCodeMax       interface{} `json:"exit_code_max"`
 	RetriesOnly       interface{} `json:"retries_only"`
 	TaskNameFilter    interface{} `json:"task_name_filter"`
+	StreakFilter      interface{} `json:"streak_filter"`
 	SearchFilter      interface{} `json:"search_filter"`
 	SearchTerm        string      `json:"search_term"`
+	CollapseSkips     interface{} `json:"collapse_skips"`
 	RowsOffset        int64       `json:"rows_offset"`
 	RowsLimit         int64       `json:"rows_limit"`
 }
@@ -1291,8 +1539,10 @@ func (q *Queries) QueryRunsStatusAsc(ctx context.Context, arg QueryRunsStatusAsc
 		arg.ExitCodeMax,
 		arg.RetriesOnly,
 		arg.TaskNameFilter,
+		arg.StreakFilter,
 		arg.SearchFilter,
 		arg.SearchTerm,
+		arg.CollapseSkips,
 		arg.RowsOffset,
 		arg.RowsLimit,
 	)
@@ -1327,6 +1577,8 @@ func (q *Queries) QueryRunsStatusAsc(ctx context.Context, arg QueryRunsStatusAsc
 			&i.Pgid,
 			&i.ProcessStart,
 			&i.PurgePending,
+			&i.StreakID,
+			&i.SkipReason,
 		); err != nil {
 			return nil, err
 		}
@@ -1342,7 +1594,7 @@ func (q *Queries) QueryRunsStatusAsc(ctx context.Context, arg QueryRunsStatusAsc
 }
 
 const queryRunsStatusDesc = `-- name: QueryRunsStatusDesc :many
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending FROM runs WHERE deleted_at IS NULL
+SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason FROM runs WHERE deleted_at IS NULL
   AND ((?1 IS NULL AND ?2 = 0)
        OR instr(?1, '|' || status || '|') > 0
        OR (end_reason IS NOT NULL AND instr(?1, '|' || end_reason || '|') > 0)
@@ -1354,8 +1606,26 @@ SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, e
   AND (?7 IS NULL OR exit_code <= ?7)
   AND (?8 IS NULL OR retry_attempt > 0)
   AND (?9 IS NULL OR task_name = ?9)
-  AND (?10 IS NULL OR (instr(lower(task_name), ?11) > 0 OR instr(lower(id), ?11) > 0))
-ORDER BY status DESC LIMIT ?13 OFFSET ?12
+  AND (?10 IS NULL OR streak_id = ?10)
+  AND (?11 IS NULL OR (instr(lower(task_name), ?12) > 0 OR instr(lower(id), ?12) > 0))
+  -- Collapsed lists show a skip streak once, as its newest run that matches the filters.
+  AND (?13 IS NULL OR streak_id IS NULL OR id = (
+    SELECT MAX(r2.id) FROM runs r2 WHERE r2.task_name = runs.task_name AND r2.streak_id = runs.streak_id
+      AND r2.deleted_at IS NULL
+    AND ((?1 IS NULL AND ?2 = 0)
+           OR instr(?1, '|' || r2.status || '|') > 0
+           OR (r2.end_reason IS NOT NULL AND instr(?1, '|' || r2.end_reason || '|') > 0)
+           OR (?2 = 1 AND r2.is_failure = 1))
+      AND (?3 IS NULL OR r2.created_at >= ?3)
+      AND (?4 IS NULL OR r2.created_at <= ?4)
+      AND (?5 IS NULL OR r2.triggered_by = ?5)
+      AND (?6 IS NULL OR r2.exit_code >= ?6)
+      AND (?7 IS NULL OR r2.exit_code <= ?7)
+      AND (?8 IS NULL OR r2.retry_attempt > 0)
+      AND (?9 IS NULL OR r2.task_name = ?9)
+      AND (?10 IS NULL OR r2.streak_id = ?10)
+      AND (?11 IS NULL OR (instr(lower(r2.task_name), ?12) > 0 OR instr(lower(r2.id), ?12) > 0))))
+ORDER BY status DESC LIMIT ?15 OFFSET ?14
 `
 
 type QueryRunsStatusDescParams struct {
@@ -1368,8 +1638,10 @@ type QueryRunsStatusDescParams struct {
 	ExitCodeMax       interface{} `json:"exit_code_max"`
 	RetriesOnly       interface{} `json:"retries_only"`
 	TaskNameFilter    interface{} `json:"task_name_filter"`
+	StreakFilter      interface{} `json:"streak_filter"`
 	SearchFilter      interface{} `json:"search_filter"`
 	SearchTerm        string      `json:"search_term"`
+	CollapseSkips     interface{} `json:"collapse_skips"`
 	RowsOffset        int64       `json:"rows_offset"`
 	RowsLimit         int64       `json:"rows_limit"`
 }
@@ -1385,8 +1657,10 @@ func (q *Queries) QueryRunsStatusDesc(ctx context.Context, arg QueryRunsStatusDe
 		arg.ExitCodeMax,
 		arg.RetriesOnly,
 		arg.TaskNameFilter,
+		arg.StreakFilter,
 		arg.SearchFilter,
 		arg.SearchTerm,
+		arg.CollapseSkips,
 		arg.RowsOffset,
 		arg.RowsLimit,
 	)
@@ -1421,6 +1695,8 @@ func (q *Queries) QueryRunsStatusDesc(ctx context.Context, arg QueryRunsStatusDe
 			&i.Pgid,
 			&i.ProcessStart,
 			&i.PurgePending,
+			&i.StreakID,
+			&i.SkipReason,
 		); err != nil {
 			return nil, err
 		}
@@ -1436,7 +1712,7 @@ func (q *Queries) QueryRunsStatusDesc(ctx context.Context, arg QueryRunsStatusDe
 }
 
 const queryRunsTaskNameAsc = `-- name: QueryRunsTaskNameAsc :many
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending FROM runs WHERE deleted_at IS NULL
+SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason FROM runs WHERE deleted_at IS NULL
   AND ((?1 IS NULL AND ?2 = 0)
        OR instr(?1, '|' || status || '|') > 0
        OR (end_reason IS NOT NULL AND instr(?1, '|' || end_reason || '|') > 0)
@@ -1448,8 +1724,26 @@ SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, e
   AND (?7 IS NULL OR exit_code <= ?7)
   AND (?8 IS NULL OR retry_attempt > 0)
   AND (?9 IS NULL OR task_name = ?9)
-  AND (?10 IS NULL OR (instr(lower(task_name), ?11) > 0 OR instr(lower(id), ?11) > 0))
-ORDER BY task_name ASC LIMIT ?13 OFFSET ?12
+  AND (?10 IS NULL OR streak_id = ?10)
+  AND (?11 IS NULL OR (instr(lower(task_name), ?12) > 0 OR instr(lower(id), ?12) > 0))
+  -- Collapsed lists show a skip streak once, as its newest run that matches the filters.
+  AND (?13 IS NULL OR streak_id IS NULL OR id = (
+    SELECT MAX(r2.id) FROM runs r2 WHERE r2.task_name = runs.task_name AND r2.streak_id = runs.streak_id
+      AND r2.deleted_at IS NULL
+    AND ((?1 IS NULL AND ?2 = 0)
+           OR instr(?1, '|' || r2.status || '|') > 0
+           OR (r2.end_reason IS NOT NULL AND instr(?1, '|' || r2.end_reason || '|') > 0)
+           OR (?2 = 1 AND r2.is_failure = 1))
+      AND (?3 IS NULL OR r2.created_at >= ?3)
+      AND (?4 IS NULL OR r2.created_at <= ?4)
+      AND (?5 IS NULL OR r2.triggered_by = ?5)
+      AND (?6 IS NULL OR r2.exit_code >= ?6)
+      AND (?7 IS NULL OR r2.exit_code <= ?7)
+      AND (?8 IS NULL OR r2.retry_attempt > 0)
+      AND (?9 IS NULL OR r2.task_name = ?9)
+      AND (?10 IS NULL OR r2.streak_id = ?10)
+      AND (?11 IS NULL OR (instr(lower(r2.task_name), ?12) > 0 OR instr(lower(r2.id), ?12) > 0))))
+ORDER BY task_name ASC LIMIT ?15 OFFSET ?14
 `
 
 type QueryRunsTaskNameAscParams struct {
@@ -1462,8 +1756,10 @@ type QueryRunsTaskNameAscParams struct {
 	ExitCodeMax       interface{} `json:"exit_code_max"`
 	RetriesOnly       interface{} `json:"retries_only"`
 	TaskNameFilter    interface{} `json:"task_name_filter"`
+	StreakFilter      interface{} `json:"streak_filter"`
 	SearchFilter      interface{} `json:"search_filter"`
 	SearchTerm        string      `json:"search_term"`
+	CollapseSkips     interface{} `json:"collapse_skips"`
 	RowsOffset        int64       `json:"rows_offset"`
 	RowsLimit         int64       `json:"rows_limit"`
 }
@@ -1479,8 +1775,10 @@ func (q *Queries) QueryRunsTaskNameAsc(ctx context.Context, arg QueryRunsTaskNam
 		arg.ExitCodeMax,
 		arg.RetriesOnly,
 		arg.TaskNameFilter,
+		arg.StreakFilter,
 		arg.SearchFilter,
 		arg.SearchTerm,
+		arg.CollapseSkips,
 		arg.RowsOffset,
 		arg.RowsLimit,
 	)
@@ -1515,6 +1813,8 @@ func (q *Queries) QueryRunsTaskNameAsc(ctx context.Context, arg QueryRunsTaskNam
 			&i.Pgid,
 			&i.ProcessStart,
 			&i.PurgePending,
+			&i.StreakID,
+			&i.SkipReason,
 		); err != nil {
 			return nil, err
 		}
@@ -1530,7 +1830,7 @@ func (q *Queries) QueryRunsTaskNameAsc(ctx context.Context, arg QueryRunsTaskNam
 }
 
 const queryRunsTaskNameDesc = `-- name: QueryRunsTaskNameDesc :many
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending FROM runs WHERE deleted_at IS NULL
+SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason FROM runs WHERE deleted_at IS NULL
   AND ((?1 IS NULL AND ?2 = 0)
        OR instr(?1, '|' || status || '|') > 0
        OR (end_reason IS NOT NULL AND instr(?1, '|' || end_reason || '|') > 0)
@@ -1542,8 +1842,26 @@ SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, e
   AND (?7 IS NULL OR exit_code <= ?7)
   AND (?8 IS NULL OR retry_attempt > 0)
   AND (?9 IS NULL OR task_name = ?9)
-  AND (?10 IS NULL OR (instr(lower(task_name), ?11) > 0 OR instr(lower(id), ?11) > 0))
-ORDER BY task_name DESC LIMIT ?13 OFFSET ?12
+  AND (?10 IS NULL OR streak_id = ?10)
+  AND (?11 IS NULL OR (instr(lower(task_name), ?12) > 0 OR instr(lower(id), ?12) > 0))
+  -- Collapsed lists show a skip streak once, as its newest run that matches the filters.
+  AND (?13 IS NULL OR streak_id IS NULL OR id = (
+    SELECT MAX(r2.id) FROM runs r2 WHERE r2.task_name = runs.task_name AND r2.streak_id = runs.streak_id
+      AND r2.deleted_at IS NULL
+    AND ((?1 IS NULL AND ?2 = 0)
+           OR instr(?1, '|' || r2.status || '|') > 0
+           OR (r2.end_reason IS NOT NULL AND instr(?1, '|' || r2.end_reason || '|') > 0)
+           OR (?2 = 1 AND r2.is_failure = 1))
+      AND (?3 IS NULL OR r2.created_at >= ?3)
+      AND (?4 IS NULL OR r2.created_at <= ?4)
+      AND (?5 IS NULL OR r2.triggered_by = ?5)
+      AND (?6 IS NULL OR r2.exit_code >= ?6)
+      AND (?7 IS NULL OR r2.exit_code <= ?7)
+      AND (?8 IS NULL OR r2.retry_attempt > 0)
+      AND (?9 IS NULL OR r2.task_name = ?9)
+      AND (?10 IS NULL OR r2.streak_id = ?10)
+      AND (?11 IS NULL OR (instr(lower(r2.task_name), ?12) > 0 OR instr(lower(r2.id), ?12) > 0))))
+ORDER BY task_name DESC LIMIT ?15 OFFSET ?14
 `
 
 type QueryRunsTaskNameDescParams struct {
@@ -1556,8 +1874,10 @@ type QueryRunsTaskNameDescParams struct {
 	ExitCodeMax       interface{} `json:"exit_code_max"`
 	RetriesOnly       interface{} `json:"retries_only"`
 	TaskNameFilter    interface{} `json:"task_name_filter"`
+	StreakFilter      interface{} `json:"streak_filter"`
 	SearchFilter      interface{} `json:"search_filter"`
 	SearchTerm        string      `json:"search_term"`
+	CollapseSkips     interface{} `json:"collapse_skips"`
 	RowsOffset        int64       `json:"rows_offset"`
 	RowsLimit         int64       `json:"rows_limit"`
 }
@@ -1573,8 +1893,10 @@ func (q *Queries) QueryRunsTaskNameDesc(ctx context.Context, arg QueryRunsTaskNa
 		arg.ExitCodeMax,
 		arg.RetriesOnly,
 		arg.TaskNameFilter,
+		arg.StreakFilter,
 		arg.SearchFilter,
 		arg.SearchTerm,
+		arg.CollapseSkips,
 		arg.RowsOffset,
 		arg.RowsLimit,
 	)
@@ -1609,6 +1931,104 @@ func (q *Queries) QueryRunsTaskNameDesc(ctx context.Context, arg QueryRunsTaskNa
 			&i.Pgid,
 			&i.ProcessStart,
 			&i.PurgePending,
+			&i.StreakID,
+			&i.SkipReason,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const summarizeSkipStreaks = `-- name: SummarizeSkipStreaks :many
+SELECT streak_id, COUNT(*) AS run_count, CAST(MIN(created_at) AS TEXT) AS first_at, CAST(MAX(created_at) AS TEXT) AS last_at
+FROM runs WHERE deleted_at IS NULL
+  AND ((?1 IS NULL AND ?2 = 0)
+       OR instr(?1, '|' || status || '|') > 0
+       OR (end_reason IS NOT NULL AND instr(?1, '|' || end_reason || '|') > 0)
+       OR (?2 = 1 AND is_failure = 1))
+  AND (?3 IS NULL OR created_at >= ?3)
+  AND (?4 IS NULL OR created_at <= ?4)
+  AND (?5 IS NULL OR triggered_by = ?5)
+  AND (?6 IS NULL OR exit_code >= ?6)
+  AND (?7 IS NULL OR exit_code <= ?7)
+  AND (?8 IS NULL OR retry_attempt > 0)
+  AND (?9 IS NULL OR task_name = ?9)
+  AND (?10 IS NULL OR streak_id = ?10)
+  AND (?11 IS NULL OR (instr(lower(task_name), ?12) > 0 OR instr(lower(id), ?12) > 0))
+  -- Last: sqlc expands the slice into plain ?, which must follow the numbered params.
+  AND streak_id IN (/*SLICE:streak_ids*/?)
+GROUP BY streak_id
+`
+
+type SummarizeSkipStreaksParams struct {
+	StatusSet         interface{} `json:"status_set"`
+	MatchFailure      interface{} `json:"match_failure"`
+	CreatedAfter      interface{} `json:"created_after"`
+	CreatedBefore     interface{} `json:"created_before"`
+	TriggeredByFilter interface{} `json:"triggered_by_filter"`
+	ExitCodeMin       interface{} `json:"exit_code_min"`
+	ExitCodeMax       interface{} `json:"exit_code_max"`
+	RetriesOnly       interface{} `json:"retries_only"`
+	TaskNameFilter    interface{} `json:"task_name_filter"`
+	StreakFilter      interface{} `json:"streak_filter"`
+	SearchFilter      interface{} `json:"search_filter"`
+	SearchTerm        string      `json:"search_term"`
+	StreakIds         []*string   `json:"streak_ids"`
+}
+
+type SummarizeSkipStreaksRow struct {
+	StreakID *string `json:"streak_id"`
+	RunCount int64   `json:"run_count"`
+	FirstAt  string  `json:"first_at"`
+	LastAt   string  `json:"last_at"`
+}
+
+// How many runs of each listed streak match the filters, and when the first
+// and last of them were created: what a collapsed list shows for a streak.
+func (q *Queries) SummarizeSkipStreaks(ctx context.Context, arg SummarizeSkipStreaksParams) ([]SummarizeSkipStreaksRow, error) {
+	query := summarizeSkipStreaks
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.StatusSet)
+	queryParams = append(queryParams, arg.MatchFailure)
+	queryParams = append(queryParams, arg.CreatedAfter)
+	queryParams = append(queryParams, arg.CreatedBefore)
+	queryParams = append(queryParams, arg.TriggeredByFilter)
+	queryParams = append(queryParams, arg.ExitCodeMin)
+	queryParams = append(queryParams, arg.ExitCodeMax)
+	queryParams = append(queryParams, arg.RetriesOnly)
+	queryParams = append(queryParams, arg.TaskNameFilter)
+	queryParams = append(queryParams, arg.StreakFilter)
+	queryParams = append(queryParams, arg.SearchFilter)
+	queryParams = append(queryParams, arg.SearchTerm)
+	if len(arg.StreakIds) > 0 {
+		for _, v := range arg.StreakIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:streak_ids*/?", strings.Repeat(",?", len(arg.StreakIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:streak_ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SummarizeSkipStreaksRow{}
+	for rows.Next() {
+		var i SummarizeSkipStreaksRow
+		if err := rows.Scan(
+			&i.StreakID,
+			&i.RunCount,
+			&i.FirstAt,
+			&i.LastAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1628,7 +2048,8 @@ UPDATE runs SET execution_id = ?, task_name = ?, status = ?,
   end_reason = ?, exit_code = ?, started_at = ?, ended_at = ?, triggered_by = ?,
   created_at = ?, retry_attempt = ?, retry_of_run_id = ?, instance_index = ?,
   params_json = ?, is_failure = ?, peak_memory_bytes = ?, cpu_time_ms = ?,
-  stdout_lines = ?, stderr_lines = ?, pgid = ?, process_start = ?
+  stdout_lines = ?, stderr_lines = ?, pgid = ?, process_start = ?,
+  streak_id = ?, skip_reason = ?
 WHERE id = ?
 `
 
@@ -1653,6 +2074,8 @@ type UpdateRunParams struct {
 	StderrLines     *int64            `json:"stderr_lines"`
 	Pgid            int64             `json:"pgid"`
 	ProcessStart    string            `json:"process_start"`
+	StreakID        *string           `json:"streak_id"`
+	SkipReason      *string           `json:"skip_reason"`
 	ID              string            `json:"id"`
 }
 
@@ -1678,6 +2101,8 @@ func (q *Queries) UpdateRun(ctx context.Context, arg UpdateRunParams) (int64, er
 		arg.StderrLines,
 		arg.Pgid,
 		arg.ProcessStart,
+		arg.StreakID,
+		arg.SkipReason,
 		arg.ID,
 	)
 	if err != nil {

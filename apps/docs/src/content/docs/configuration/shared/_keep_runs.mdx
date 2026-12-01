@@ -4,6 +4,13 @@ Keep only the N most recent completed runs. Older runs and their logs are
 deleted by the hourly cleanup. `0` keeps no completed runs. With
 [`keep_for`](/configuration/tasks/#keep_for) also set, whichever deletes more wins.
 
+Since 1.12, skipped runs don't count toward this limit, so a task that skips
+often keeps its real history. A run counts as skipped when it ended as
+`skipped`, `queue_full` or `dst_skipped` and its
+[`failures`](/configuration/tasks/#failures) don't count that as a failure.
+Skipped runs are kept while they're newer than the oldest kept run, and never
+more than 10 × N of them. [`keep_skips`](/configuration/tasks/#keep_skips) replaces that rule.
+
 With neither this nor `keep_for` set, a task keeps every run, so an every-minute
 task grows until you set one. Set it for every task in
 [`[defaults]`](/configuration/defaults/), or cap all logs with

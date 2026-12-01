@@ -409,9 +409,10 @@ export function runExitLabel(run: RunExitFields): string {
 
 /** Right-hand mono readout of a run row: live / queued / exit N / duration. */
 export function runRowReadout(
-    run: RunExitFields & Pick<Run, "startedAt" | "endedAt">,
+    run: RunExitFields & Pick<Run, "startedAt" | "endedAt" | "skipStreak">,
     displayed: RunStatus,
 ): string {
+    if (run.skipStreak) return skipStreakCadence(run.skipStreak) ?? "—";
     if (run.status === "running") return "live";
     if (run.status === "pending") return "queued";
     if (displayed === "failed" || displayed === "crashed") return runExitLabel(run);
@@ -461,4 +462,110 @@ export function rangeIds(
         .find((i) => i !== -1);
     if (to === -1 || from === undefined) return null;
     return ids.slice(Math.min(from, to), Math.max(from, to) + 1);
+}
+
+type SkipStreak = NonNullable<Run["skipStreak"]>;
+
+/**
+ * Why a skipped run didn't run, in words: what the app said, else what the
+ * daemon's end reason means. Undefined when nobody said (an older SDK).
+ */
+export function skipReasonText(
+    run: Pick<Run, "skipReason" | "endReason" | "startedAt">,
+): string | undefined {
+    if (run.skipReason) return run.skipReason;
+    switch (run.endReason) {
+        case "queue_full":
+            return "the queue was full";
+        case "dst_skipped":
+            return "the clock went through this time twice (DST)";
+        case "skipped":
+            // An app's own skip ran in the app first; an overlap skip never started.
+            return run.startedAt ? undefined : "the previous run was still running";
+        default:
+            return undefined;
+    }
+}
+
+/** Rounds a gap to its largest whole unit, so a steady cadence reads "1m", not "59s". */
+function roundGap(ms: number): number {
+    for (const unit of [3_600_000, 60_000, 1000]) {
+        if (ms >= unit) return Math.round(ms / unit) * unit;
+    }
+    return Math.round(ms);
+}
+
+/** How often a streak's skips came, "every 1m"; undefined for fewer than two. */
+export function skipStreakCadence(
+    streak: Pick<SkipStreak, "count" | "firstAt" | "lastAt">,
+): string | undefined {
+    if (streak.count < 2) return undefined;
+    const gap = (Date.parse(streak.lastAt) - Date.parse(streak.firstAt)) / (streak.count - 1);
+    return gap > 0 ? "every " + formatDuration(roundGap(gap)) : undefined;
+}
+
+/** A stretch of a streak's skips that came at a steady pace for the same reason. */
+export interface SkipGroup {
+    /** Oldest first. */
+    runs: Run[];
+    reason: string | undefined;
+    /** The gap between its runs in ms ("every 1m"); undefined for a single run. */
+    every: number | undefined;
+}
+
+// A gap within a fifth (or a second) of the group's is the same pace.
+function steady(gap: number, every: number): boolean {
+    return Math.abs(gap - every) <= Math.max(every / 5, 1000);
+}
+
+/**
+ * Folds a streak's skipped runs into stretches of the same reason at a steady
+ * pace, oldest first: 58 skips a minute apart are one line, an odd one out
+ * stands alone.
+ */
+export function groupSkips(runs: readonly Run[]): SkipGroup[] {
+    const sorted = [...runs].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+    const groups: SkipGroup[] = [];
+    for (const run of sorted) {
+        const reason = skipReasonText(run);
+        const group = groups.at(-1);
+        const last = group?.runs.at(-1);
+        if (group && last && group.reason === reason) {
+            const gap = Date.parse(run.createdAt) - Date.parse(last.createdAt);
+            if (group.every === undefined || steady(gap, group.every)) {
+                group.every ??= gap;
+                group.runs.push(run);
+                continue;
+            }
+        }
+        groups.push({ runs: [run], reason, every: undefined });
+    }
+    return groups;
+}
+
+/** A skip group's pace for its line, "58× every 1m"; "" for a single run. */
+export function skipGroupPace(group: SkipGroup): string {
+    if (group.runs.length < 2 || group.every === undefined) return "";
+    return String(group.runs.length) + "× every " + formatDuration(roundGap(group.every));
+}
+
+/**
+ * A skipped row's tooltip: why it skipped and, for a streak, when it started.
+ * Undefined for a run that isn't a skip with something to say.
+ */
+export function skipRowTitle(
+    run: Pick<Run, "skipReason" | "endReason" | "startedAt" | "skipStreak">,
+    formatTime: (iso: string) => string,
+): string | undefined {
+    const reason = skipReasonText(run);
+    const streak = run.skipStreak;
+    if (!streak) return reason;
+    const span =
+        "Skipped " +
+        String(streak.count) +
+        "× from " +
+        formatTime(streak.firstAt) +
+        " to " +
+        formatTime(streak.lastAt);
+    return reason ? span + ". Latest: " + reason : span;
 }

@@ -63,6 +63,13 @@ cron = "0 0 1 1 *"
 timezone = "UTC"
 run = "echo nightly"
 
+# Blocks until stopped and skips any run that comes meanwhile, so runs-page.spec
+# can build a streak of skipped runs.
+[tasks.skip-task]
+description = "Skips while its first run is going"
+on_overlap = "skip"
+run = "tail -f /dev/null"
+
 # Service controls for task-controls.spec. Not autostarted, so it sits stopped
 # (and runs nothing) except while that spec starts it.
 [services.idle-service]

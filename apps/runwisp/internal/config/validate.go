@@ -29,6 +29,9 @@ func validateDefaults(d *Defaults) error {
 	if err := validateKeepRuns("defaults.keep_runs", d.KeepRuns); err != nil {
 		return err
 	}
+	if err := validateKeepRuns("defaults.keep_skips", d.KeepSkips); err != nil {
+		return err
+	}
 	if err := validateKeepFor("defaults.keep_for", d.KeepFor); err != nil {
 		return err
 	}

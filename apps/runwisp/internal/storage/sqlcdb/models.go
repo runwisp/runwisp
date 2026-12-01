@@ -60,6 +60,8 @@ type Run struct {
 	Pgid            int64             `json:"pgid"`
 	ProcessStart    string            `json:"process_start"`
 	PurgePending    int64             `json:"purge_pending"`
+	StreakID        *string           `json:"streak_id"`
+	SkipReason      *string           `json:"skip_reason"`
 }
 
 type StationOutbox struct {

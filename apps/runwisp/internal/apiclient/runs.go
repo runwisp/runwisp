@@ -23,6 +23,8 @@ type RunsParams struct {
 	TaskName      string
 	SortField     string
 	SortDirection string
+	StreakID      string
+	CollapseSkips bool
 }
 
 func (c *Client) ListTasks(ctx context.Context) ([]model.TaskResponse, error) {
@@ -52,6 +54,12 @@ func encodeRunsParams(params RunsParams) url.Values {
 	}
 	if params.SortDirection != "" {
 		q.Set("sortDirection", params.SortDirection)
+	}
+	if params.StreakID != "" {
+		q.Set("streakId", params.StreakID)
+	}
+	if params.CollapseSkips {
+		q.Set("collapseSkips", "true")
 	}
 	return q
 }

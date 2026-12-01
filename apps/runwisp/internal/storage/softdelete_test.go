@@ -80,7 +80,7 @@ func TestSoftDeleteHidesRunFromReads(t *testing.T) {
 	assert.Equal(t, r2.ID, runs[0].ID)
 
 	// Counts ignore soft-deleted rows.
-	countF, err := db.CountRunsFiltered(ctx, model.RunFilter{TaskName: "task1"})
+	countF, err := db.CountRunsFiltered(ctx, model.RunFilter{TaskName: "task1"}, false)
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), countF)
 }

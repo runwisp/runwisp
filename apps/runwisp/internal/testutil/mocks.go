@@ -61,8 +61,8 @@ func (m *MockRunRepository) GetRunByExecutionID(ctx context.Context, executionID
 	return args.Get(0).(*model.Run), args.Error(1)
 }
 
-func (m *MockRunRepository) CountRunsFiltered(ctx context.Context, filter model.RunFilter) (int64, error) {
-	args := m.Called(ctx, filter)
+func (m *MockRunRepository) CountRunsFiltered(ctx context.Context, filter model.RunFilter, collapseSkips bool) (int64, error) {
+	args := m.Called(ctx, filter, collapseSkips)
 	return args.Get(0).(int64), args.Error(1)
 }
 

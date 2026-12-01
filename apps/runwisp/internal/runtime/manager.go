@@ -550,6 +550,7 @@ func (m *defaultTaskManager) TriggerRunWithOptions(taskName string, options Trig
 		Overlay:       options.Overlay,
 	}
 
+	ts.noteCreated(run.ID)
 	m.persistence.PersistNew(run)
 	m.publishRun(events.EventRunCreated, run, "")
 
@@ -558,11 +559,13 @@ func (m *defaultTaskManager) TriggerRunWithOptions(taskName string, options Trig
 		switch action {
 		case actionRejected:
 			run.End(run.TaskFor(ts.task), model.ReasonSkipped, -1, m.clock())
+			run.StreakID = ts.endStreak(run)
 			m.persistence.PersistExisting(run)
 			publishTerminal = func() { m.publishTerminal(events.EventRunFailed, run, "") }
 			return run.Copy(), actionErr
 		case actionQueueFull:
 			run.End(run.TaskFor(ts.task), model.ReasonQueueFull, -1, m.clock())
+			run.StreakID = ts.endStreak(run)
 			m.persistence.PersistExisting(run)
 			publishTerminal = func() { m.publishTerminal(events.EventRunFailed, run, "") }
 			return run.Copy(), actionErr
@@ -684,9 +687,11 @@ func (m *defaultTaskManager) recordPhantomRun(taskName string, at time.Time, rea
 		TriggeredBy: triggeredBy,
 		CreatedAt:   at,
 	}
+	ts.noteCreated(run.ID)
 	m.persistence.PersistNew(run)
 	m.publishRun(events.EventRunCreated, run, "")
 	run.End(ts.task, reason, -1, at)
+	run.StreakID = ts.endStreak(run)
 	m.persistence.PersistExisting(run)
 	return nil
 }

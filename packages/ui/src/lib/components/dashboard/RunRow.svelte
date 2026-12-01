@@ -9,6 +9,7 @@
         formatTriggeredByLabel,
         runRetryLabel,
         runRowReadout,
+        skipRowTitle,
         runUsageAmounts,
         runUsageLabel,
         runDurationMs,
@@ -78,6 +79,11 @@
     const running = $derived(run.status === "running");
     const startedAt = $derived(run.startedAt ?? run.createdAt);
     const retry = $derived(runRetryLabel(run));
+    // A streak of skips shows as one row, "skipped 58×", with its pace as the readout.
+    const statusWord = $derived(
+        humanizeStatus(dstatus) + (run.skipStreak ? " " + String(run.skipStreak.count) + "×" : ""),
+    );
+    const skipTitle = $derived(skipRowTitle(run, formatFullDateTime));
     const amounts = $derived(usage ? runUsageAmounts(run) : undefined);
     const lines = $derived(output ? runOutputLines(run) : undefined);
     const barsTitle = $derived(
@@ -109,6 +115,7 @@
     );
     const readoutTitle = $derived(
         [
+            skipTitle,
             retry,
             durationLevel > 0 &&
                 durationUsual !== undefined &&
@@ -157,7 +164,7 @@
                     </span>
                     <span class="shrink-0 text-on-surface-faint">·</span>
                     <span class="shrink-0 font-mono text-[12px] font-semibold {config.color}">
-                        {humanizeStatus(dstatus)}
+                        {statusWord}
                     </span>
                 </span>
                 <span
@@ -205,7 +212,7 @@
                          keeps its colour. -->
                     <span class="text-on-surface-faint {tight}">·</span>
                     <span class="font-mono text-[12.5px] font-semibold {config.color} {tight}">
-                        {humanizeStatus(dstatus)}
+                        {statusWord}
                     </span>
                 {/if}
                 {#if suffix}

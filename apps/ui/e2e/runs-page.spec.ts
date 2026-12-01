@@ -18,6 +18,27 @@ test.describe("runs page", () => {
         return waitForRunEnded(page, task, run.id, token);
     }
 
+    test("consecutive skips show as one entry", async ({
+        authenticatedPage: page,
+        daemonState,
+    }) => {
+        const headers = { Authorization: `Bearer ${daemonState.token}` };
+        await triggerRunViaAPI(page, "skip-task", daemonState.token);
+        for (let i = 0; i < 3; i++) {
+            const res = await page.request.post("/api/tasks/skip-task/run", { headers });
+            expect(res.status(), "an overlapping run is skipped").toBe(409);
+        }
+        try {
+            await page.goto("/tasks/skip-task");
+            // One entry for the three skips. The task page's narrow list hides
+            // the status word (the row shows the cadence instead), so count it.
+            await expect(page.getByRole("main").getByText("skipped 3×")).toHaveCount(1);
+            await expect(page.getByRole("main").getByText(/^skipped$/i)).toHaveCount(0);
+        } finally {
+            await page.request.post("/api/tasks/skip-task/stop", { headers });
+        }
+    });
+
     test("status filter narrows the list to matching runs", async ({
         authenticatedPage: page,
         daemonState,

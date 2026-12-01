@@ -261,9 +261,16 @@ export class Session {
         );
     }
 
-    exit(run: string, code: number, reason?: EndReason): void {
+    /** Reports how run ended; why is what made the app skip it. */
+    exit(run: string, code: number, reason?: EndReason, why?: string): void {
         this.reportDropped(run);
-        this.send(reason ? { type: "exit", run, code, reason } : { type: "exit", run, code });
+        if (!reason) {
+            this.send({ type: "exit", run, code });
+            return;
+        }
+        this.send(
+            why ? { type: "exit", run, code, reason, why } : { type: "exit", run, code, reason },
+        );
     }
 
     /** Says in each run's log (or run's only) how many lines it lost. */

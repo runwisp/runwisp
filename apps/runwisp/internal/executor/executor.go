@@ -66,6 +66,9 @@ type ExecuteResult struct {
 	// run manager puts it on the terminal event, where notify reads the
 	// output tail from.
 	LogPath string
+	// SkipReason is why the app skipped the run (Process.SkipReason); empty
+	// unless the run ended skipped and the app said why.
+	SkipReason string
 }
 
 // EndReason maps the raw process outcome to a terminal reason. Exit 0 is the sole
@@ -311,6 +314,9 @@ func (r *RoutingExecutor) Execute(ctx context.Context, task *model.Task, run *mo
 	stopWatcher()
 
 	result = classifyExecuteResult(killer.ctx, killReason, exitCode, waitErr)
+	if result.KillReason == model.ReasonSkipped && proc.SkipReason != nil {
+		result.SkipReason = proc.SkipReason()
+	}
 	r.explainExit(writer, task, run, proc, result, r.clock().Sub(startedAt))
 	result.OutputMatched = matcher.pattern() != ""
 	stdout, stderr := writer.OutputLines()

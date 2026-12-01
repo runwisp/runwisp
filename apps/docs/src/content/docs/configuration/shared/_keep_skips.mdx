@@ -1,0 +1,12 @@
+**type**: `integer` **default**: none (see [`keep_runs`](/configuration/tasks/#keep_runs)) **min**: `0` **max**: `1000000` **since**: `1.12`
+
+Keep only the N most recent skipped runs, counted apart from
+[`keep_runs`](/configuration/tasks/#keep_runs). `0` keeps none. It works with or without `keep_runs`,
+and [`keep_for`](/configuration/tasks/#keep_for) still applies to skipped runs.
+
+```toml title="runwisp.toml"
+[tasks.sync-orders]
+# ...
+keep_runs  = 200
+keep_skips = 50
+```

@@ -531,6 +531,14 @@
           "retryOfRunId": {
             "type": "string"
           },
+          "skipReason": {
+            "description": "Why the app skipped the run, as the SDK reported it. Absent when the daemon skipped it.",
+            "type": "string"
+          },
+          "skipStreak": {
+            "$ref": "#/components/schemas/SkipStreak",
+            "description": "Set when a collapsed list shows this run for a streak of more than one skipped run."
+          },
           "startedAt": {
             "format": "date-time",
             "type": "string"
@@ -553,6 +561,10 @@
             "description": "Lines the run printed on stdout, including any the log dropped. Absent for runs that never executed.",
             "format": "int64",
             "type": "integer"
+          },
+          "streakId": {
+            "description": "On a skipped run: the ID of the first run in its streak of consecutive skipped runs. Absent on other runs.",
+            "type": "string"
           },
           "taskName": {
             "type": "string"
@@ -1449,6 +1461,14 @@
           "retryOfRunId": {
             "type": "string"
           },
+          "skipReason": {
+            "description": "Why the app skipped the run, as the SDK reported it. Absent when the daemon skipped it.",
+            "type": "string"
+          },
+          "skipStreak": {
+            "$ref": "#/components/schemas/SkipStreak",
+            "description": "Set when a collapsed list shows this run for a streak of more than one skipped run."
+          },
           "startedAt": {
             "format": "date-time",
             "type": "string"
@@ -1471,6 +1491,10 @@
             "description": "Lines the run printed on stdout, including any the log dropped. Absent for runs that never executed.",
             "format": "int64",
             "type": "integer"
+          },
+          "streakId": {
+            "description": "On a skipped run: the ID of the first run in its streak of consecutive skipped runs. Absent on other runs.",
+            "type": "string"
           },
           "taskName": {
             "type": "string"
@@ -1601,6 +1625,10 @@
           },
           "status": {
             "description": "Comma-separated run statuses (phase or end reason); a run matches any listed value",
+            "type": "string"
+          },
+          "streakId": {
+            "description": "Only the runs of this streak of consecutive skipped runs",
             "type": "string"
           },
           "taskName": {
@@ -1853,6 +1881,32 @@
         ],
         "type": "object"
       },
+      "SkipStreak": {
+        "additionalProperties": false,
+        "properties": {
+          "count": {
+            "description": "Skipped runs in the streak that match the list's filters.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "firstAt": {
+            "description": "When the first of them was created.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "lastAt": {
+            "description": "When the last of them was created.",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "count",
+          "firstAt",
+          "lastAt"
+        ],
+        "type": "object"
+      },
       "SystemSampleSSEEvent": {
         "additionalProperties": false,
         "properties": {
@@ -2060,7 +2114,12 @@
             "type": "integer"
           },
           "keepRuns": {
-            "description": "Row-count retention cap; 0 keeps no completed runs, omitted inherits the [defaults] value (or no cap)",
+            "description": "Row-count retention cap on runs that weren't skipped; 0 keeps none, omitted inherits the [defaults] value (or no cap)",
+            "format": "int64",
+            "type": "integer"
+          },
+          "keepSkips": {
+            "description": "Row-count retention cap on skipped runs; 0 keeps none, omitted inherits the [defaults] value (or follows keep_runs)",
             "format": "int64",
             "type": "integer"
           },
@@ -2425,7 +2484,12 @@
             "type": "integer"
           },
           "keepRuns": {
-            "description": "Row-count retention cap; 0 keeps no completed runs, omitted inherits the [defaults] value (or no cap)",
+            "description": "Row-count retention cap on runs that weren't skipped; 0 keeps none, omitted inherits the [defaults] value (or no cap)",
+            "format": "int64",
+            "type": "integer"
+          },
+          "keepSkips": {
+            "description": "Row-count retention cap on skipped runs; 0 keeps none, omitted inherits the [defaults] value (or follows keep_runs)",
             "format": "int64",
             "type": "integer"
           },
@@ -4559,6 +4623,17 @@
             }
           },
           {
+            "description": "Only the runs of this streak of consecutive skipped runs",
+            "explode": false,
+            "in": "query",
+            "name": "streakId",
+            "schema": {
+              "description": "Only the runs of this streak of consecutive skipped runs",
+              "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$",
+              "type": "string"
+            }
+          },
+          {
             "description": "Filter by what triggered the run",
             "explode": false,
             "in": "query",
@@ -4685,6 +4760,16 @@
             "schema": {
               "description": "Search query",
               "type": "string"
+            }
+          },
+          {
+            "description": "List each streak of consecutive skipped runs once, as its newest run with skipStreak set; total counts streaks once",
+            "explode": false,
+            "in": "query",
+            "name": "collapseSkips",
+            "schema": {
+              "description": "List each streak of consecutive skipped runs once, as its newest run with skipStreak set; total counts streaks once",
+              "type": "boolean"
             }
           }
         ],

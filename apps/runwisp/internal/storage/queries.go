@@ -13,7 +13,10 @@ import (
 // pagination, sort — into a single value. QueryRuns takes this struct so
 // its signature stays short as new query knobs land.
 type RunQuery struct {
-	Filter        model.RunFilter
+	Filter model.RunFilter
+	// CollapseSkips lists each streak of consecutive skipped runs once, as its
+	// newest run that matches Filter, with SkipStreak summarizing the rest.
+	CollapseSkips bool
 	Limit, Offset int
 	SortField     SortColumn
 	SortDirection SortDirection

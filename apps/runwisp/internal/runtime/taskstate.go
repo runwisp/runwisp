@@ -78,6 +78,44 @@ type taskState struct {
 	// error anywhere. Cleared by StopService/RestartServiceInstances too, since
 	// either makes the stop state operator-driven from then on.
 	bookkeepingStop bool
+
+	// Skip streak bookkeeping (see noteCreated, endStreak). tailID is the
+	// task's newest run and tailStreak the streak it ended in, once it ended
+	// skipped. joinID is a run created right after a skipped run, joinStreak
+	// that run's streak. Kept in memory only: a restart starts a new streak.
+	// Guarded by m.mu.
+	tailID, tailStreak, joinID, joinStreak string
+}
+
+// noteCreated records a new run of the task, so it can continue the skip
+// streak of the run before it. Caller holds m.mu.
+func (ts *taskState) noteCreated(runID string) {
+	if ts.tailStreak != "" {
+		ts.joinID, ts.joinStreak = runID, ts.tailStreak
+	}
+	ts.tailID, ts.tailStreak = runID, ""
+}
+
+// endStreak returns the streak id of a run that just ended: the streak of
+// the run created before it when both ended skipped, its own ID when it
+// starts a streak, nil when it isn't skipped. A run that ends before the one
+// created ahead of it starts a new streak. Caller holds m.mu.
+func (ts *taskState) endStreak(ended *model.Run) *string {
+	join := ""
+	if ts.joinID == ended.ID {
+		join, ts.joinID = ts.joinStreak, ""
+	}
+	if !ended.IsSkip() {
+		return nil
+	}
+	id := ended.ID
+	if join != "" {
+		id = join
+	}
+	if ts.tailID == ended.ID {
+		ts.tailStreak = id
+	}
+	return &id
 }
 
 // retryStopChan returns the channel that StopTask or RemoveTask will close to

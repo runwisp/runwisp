@@ -30,7 +30,7 @@ var spawnFields = map[string]bool{
 	"MaxConcurrent": false, "MaxQueued": false, "OnOverlap": false, "RestartDelay": false,
 	"RestartBackoff": false, "HealthyAfter": false, "RestartAttempts": false, "Priority": false,
 	"Autostart": false, "DependsOn": false, "RetryAttempts": false, "RetryDelay": false,
-	"RetryBackoff": false, "KeepRuns": false, "KeepFor": false, "EnvFile": false,
+	"RetryBackoff": false, "KeepRuns": false, "KeepSkips": false, "KeepFor": false, "EnvFile": false,
 	"SecretsFile": false, "HookTokens": false, "Compose": false, "Source": false,
 	"SourceFile": false, "HeldBy": false, "OutputRedirect": false, "FailureSpec": false, "Ephemeral": false,
 	"StationDeclared": false,
@@ -89,6 +89,7 @@ func TestSpawnDiffers(t *testing.T) {
 		"Restart":      func(t *Task) { t.Restart = RestartNever },
 		"RestartDelay": func(t *Task) { t.RestartDelay = &d },
 		"KeepRuns":     func(t *Task) { n := 3; t.KeepRuns = &n },
+		"KeepSkips":    func(t *Task) { n := 3; t.KeepSkips = &n },
 		"EnvFile":      func(t *Task) { t.EnvFile = ".env" },
 		"Source":       func(t *Task) { t.Source = SourceStaged },
 	} {

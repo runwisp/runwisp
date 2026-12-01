@@ -5,15 +5,16 @@
 INSERT INTO runs (id, execution_id, task_name, status, end_reason,
   exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt,
   retry_of_run_id, instance_index, params_json, is_failure, peak_memory_bytes,
-  cpu_time_ms, stdout_lines, stderr_lines)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+  cpu_time_ms, stdout_lines, stderr_lines, streak_id, skip_reason)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: UpdateRun :execrows
 UPDATE runs SET execution_id = ?, task_name = ?, status = ?,
   end_reason = ?, exit_code = ?, started_at = ?, ended_at = ?, triggered_by = ?,
   created_at = ?, retry_attempt = ?, retry_of_run_id = ?, instance_index = ?,
   params_json = ?, is_failure = ?, peak_memory_bytes = ?, cpu_time_ms = ?,
-  stdout_lines = ?, stderr_lines = ?, pgid = ?, process_start = ?
+  stdout_lines = ?, stderr_lines = ?, pgid = ?, process_start = ?,
+  streak_id = ?, skip_reason = ?
 WHERE id = ?;
 
 -- name: GetRun :one
@@ -54,7 +55,25 @@ SELECT COUNT(*) FROM runs WHERE deleted_at IS NULL
   AND (sqlc.arg(exit_code_max) IS NULL OR exit_code <= sqlc.arg(exit_code_max))
   AND (sqlc.arg(retries_only) IS NULL OR retry_attempt > 0)
   AND (sqlc.arg(task_name_filter) IS NULL OR task_name = sqlc.arg(task_name_filter))
-  AND (sqlc.arg(search_filter) IS NULL OR (instr(lower(task_name), sqlc.arg(search_term)) > 0 OR instr(lower(id), sqlc.arg(search_term)) > 0));
+  AND (sqlc.arg(streak_filter) IS NULL OR streak_id = sqlc.arg(streak_filter))
+  AND (sqlc.arg(search_filter) IS NULL OR (instr(lower(task_name), sqlc.arg(search_term)) > 0 OR instr(lower(id), sqlc.arg(search_term)) > 0))
+  -- Collapsed lists show a skip streak once, as its newest run that matches the filters.
+  AND (sqlc.arg(collapse_skips) IS NULL OR streak_id IS NULL OR id = (
+    SELECT MAX(r2.id) FROM runs r2 WHERE r2.task_name = runs.task_name AND r2.streak_id = runs.streak_id
+      AND r2.deleted_at IS NULL
+    AND ((sqlc.arg(status_set) IS NULL AND sqlc.arg(match_failure) = 0)
+           OR instr(sqlc.arg(status_set), '|' || r2.status || '|') > 0
+           OR (r2.end_reason IS NOT NULL AND instr(sqlc.arg(status_set), '|' || r2.end_reason || '|') > 0)
+           OR (sqlc.arg(match_failure) = 1 AND r2.is_failure = 1))
+      AND (sqlc.arg(created_after) IS NULL OR r2.created_at >= sqlc.arg(created_after))
+      AND (sqlc.arg(created_before) IS NULL OR r2.created_at <= sqlc.arg(created_before))
+      AND (sqlc.arg(triggered_by_filter) IS NULL OR r2.triggered_by = sqlc.arg(triggered_by_filter))
+      AND (sqlc.arg(exit_code_min) IS NULL OR r2.exit_code >= sqlc.arg(exit_code_min))
+      AND (sqlc.arg(exit_code_max) IS NULL OR r2.exit_code <= sqlc.arg(exit_code_max))
+      AND (sqlc.arg(retries_only) IS NULL OR r2.retry_attempt > 0)
+      AND (sqlc.arg(task_name_filter) IS NULL OR r2.task_name = sqlc.arg(task_name_filter))
+      AND (sqlc.arg(streak_filter) IS NULL OR r2.streak_id = sqlc.arg(streak_filter))
+      AND (sqlc.arg(search_filter) IS NULL OR (instr(lower(r2.task_name), sqlc.arg(search_term)) > 0 OR instr(lower(r2.id), sqlc.arg(search_term)) > 0))));
 
 -- name: QueryRunsCreatedAtDesc :many
 SELECT * FROM runs WHERE deleted_at IS NULL
@@ -69,7 +88,25 @@ SELECT * FROM runs WHERE deleted_at IS NULL
   AND (sqlc.arg(exit_code_max) IS NULL OR exit_code <= sqlc.arg(exit_code_max))
   AND (sqlc.arg(retries_only) IS NULL OR retry_attempt > 0)
   AND (sqlc.arg(task_name_filter) IS NULL OR task_name = sqlc.arg(task_name_filter))
+  AND (sqlc.arg(streak_filter) IS NULL OR streak_id = sqlc.arg(streak_filter))
   AND (sqlc.arg(search_filter) IS NULL OR (instr(lower(task_name), sqlc.arg(search_term)) > 0 OR instr(lower(id), sqlc.arg(search_term)) > 0))
+  -- Collapsed lists show a skip streak once, as its newest run that matches the filters.
+  AND (sqlc.arg(collapse_skips) IS NULL OR streak_id IS NULL OR id = (
+    SELECT MAX(r2.id) FROM runs r2 WHERE r2.task_name = runs.task_name AND r2.streak_id = runs.streak_id
+      AND r2.deleted_at IS NULL
+    AND ((sqlc.arg(status_set) IS NULL AND sqlc.arg(match_failure) = 0)
+           OR instr(sqlc.arg(status_set), '|' || r2.status || '|') > 0
+           OR (r2.end_reason IS NOT NULL AND instr(sqlc.arg(status_set), '|' || r2.end_reason || '|') > 0)
+           OR (sqlc.arg(match_failure) = 1 AND r2.is_failure = 1))
+      AND (sqlc.arg(created_after) IS NULL OR r2.created_at >= sqlc.arg(created_after))
+      AND (sqlc.arg(created_before) IS NULL OR r2.created_at <= sqlc.arg(created_before))
+      AND (sqlc.arg(triggered_by_filter) IS NULL OR r2.triggered_by = sqlc.arg(triggered_by_filter))
+      AND (sqlc.arg(exit_code_min) IS NULL OR r2.exit_code >= sqlc.arg(exit_code_min))
+      AND (sqlc.arg(exit_code_max) IS NULL OR r2.exit_code <= sqlc.arg(exit_code_max))
+      AND (sqlc.arg(retries_only) IS NULL OR r2.retry_attempt > 0)
+      AND (sqlc.arg(task_name_filter) IS NULL OR r2.task_name = sqlc.arg(task_name_filter))
+      AND (sqlc.arg(streak_filter) IS NULL OR r2.streak_id = sqlc.arg(streak_filter))
+      AND (sqlc.arg(search_filter) IS NULL OR (instr(lower(r2.task_name), sqlc.arg(search_term)) > 0 OR instr(lower(r2.id), sqlc.arg(search_term)) > 0))))
 ORDER BY created_at DESC LIMIT sqlc.arg(rows_limit) OFFSET sqlc.arg(rows_offset);
 
 -- name: QueryRunsCreatedAtAsc :many
@@ -85,7 +122,25 @@ SELECT * FROM runs WHERE deleted_at IS NULL
   AND (sqlc.arg(exit_code_max) IS NULL OR exit_code <= sqlc.arg(exit_code_max))
   AND (sqlc.arg(retries_only) IS NULL OR retry_attempt > 0)
   AND (sqlc.arg(task_name_filter) IS NULL OR task_name = sqlc.arg(task_name_filter))
+  AND (sqlc.arg(streak_filter) IS NULL OR streak_id = sqlc.arg(streak_filter))
   AND (sqlc.arg(search_filter) IS NULL OR (instr(lower(task_name), sqlc.arg(search_term)) > 0 OR instr(lower(id), sqlc.arg(search_term)) > 0))
+  -- Collapsed lists show a skip streak once, as its newest run that matches the filters.
+  AND (sqlc.arg(collapse_skips) IS NULL OR streak_id IS NULL OR id = (
+    SELECT MAX(r2.id) FROM runs r2 WHERE r2.task_name = runs.task_name AND r2.streak_id = runs.streak_id
+      AND r2.deleted_at IS NULL
+    AND ((sqlc.arg(status_set) IS NULL AND sqlc.arg(match_failure) = 0)
+           OR instr(sqlc.arg(status_set), '|' || r2.status || '|') > 0
+           OR (r2.end_reason IS NOT NULL AND instr(sqlc.arg(status_set), '|' || r2.end_reason || '|') > 0)
+           OR (sqlc.arg(match_failure) = 1 AND r2.is_failure = 1))
+      AND (sqlc.arg(created_after) IS NULL OR r2.created_at >= sqlc.arg(created_after))
+      AND (sqlc.arg(created_before) IS NULL OR r2.created_at <= sqlc.arg(created_before))
+      AND (sqlc.arg(triggered_by_filter) IS NULL OR r2.triggered_by = sqlc.arg(triggered_by_filter))
+      AND (sqlc.arg(exit_code_min) IS NULL OR r2.exit_code >= sqlc.arg(exit_code_min))
+      AND (sqlc.arg(exit_code_max) IS NULL OR r2.exit_code <= sqlc.arg(exit_code_max))
+      AND (sqlc.arg(retries_only) IS NULL OR r2.retry_attempt > 0)
+      AND (sqlc.arg(task_name_filter) IS NULL OR r2.task_name = sqlc.arg(task_name_filter))
+      AND (sqlc.arg(streak_filter) IS NULL OR r2.streak_id = sqlc.arg(streak_filter))
+      AND (sqlc.arg(search_filter) IS NULL OR (instr(lower(r2.task_name), sqlc.arg(search_term)) > 0 OR instr(lower(r2.id), sqlc.arg(search_term)) > 0))))
 ORDER BY created_at ASC LIMIT sqlc.arg(rows_limit) OFFSET sqlc.arg(rows_offset);
 
 -- name: QueryRunsStartAtDesc :many
@@ -101,7 +156,25 @@ SELECT * FROM runs WHERE deleted_at IS NULL
   AND (sqlc.arg(exit_code_max) IS NULL OR exit_code <= sqlc.arg(exit_code_max))
   AND (sqlc.arg(retries_only) IS NULL OR retry_attempt > 0)
   AND (sqlc.arg(task_name_filter) IS NULL OR task_name = sqlc.arg(task_name_filter))
+  AND (sqlc.arg(streak_filter) IS NULL OR streak_id = sqlc.arg(streak_filter))
   AND (sqlc.arg(search_filter) IS NULL OR (instr(lower(task_name), sqlc.arg(search_term)) > 0 OR instr(lower(id), sqlc.arg(search_term)) > 0))
+  -- Collapsed lists show a skip streak once, as its newest run that matches the filters.
+  AND (sqlc.arg(collapse_skips) IS NULL OR streak_id IS NULL OR id = (
+    SELECT MAX(r2.id) FROM runs r2 WHERE r2.task_name = runs.task_name AND r2.streak_id = runs.streak_id
+      AND r2.deleted_at IS NULL
+    AND ((sqlc.arg(status_set) IS NULL AND sqlc.arg(match_failure) = 0)
+           OR instr(sqlc.arg(status_set), '|' || r2.status || '|') > 0
+           OR (r2.end_reason IS NOT NULL AND instr(sqlc.arg(status_set), '|' || r2.end_reason || '|') > 0)
+           OR (sqlc.arg(match_failure) = 1 AND r2.is_failure = 1))
+      AND (sqlc.arg(created_after) IS NULL OR r2.created_at >= sqlc.arg(created_after))
+      AND (sqlc.arg(created_before) IS NULL OR r2.created_at <= sqlc.arg(created_before))
+      AND (sqlc.arg(triggered_by_filter) IS NULL OR r2.triggered_by = sqlc.arg(triggered_by_filter))
+      AND (sqlc.arg(exit_code_min) IS NULL OR r2.exit_code >= sqlc.arg(exit_code_min))
+      AND (sqlc.arg(exit_code_max) IS NULL OR r2.exit_code <= sqlc.arg(exit_code_max))
+      AND (sqlc.arg(retries_only) IS NULL OR r2.retry_attempt > 0)
+      AND (sqlc.arg(task_name_filter) IS NULL OR r2.task_name = sqlc.arg(task_name_filter))
+      AND (sqlc.arg(streak_filter) IS NULL OR r2.streak_id = sqlc.arg(streak_filter))
+      AND (sqlc.arg(search_filter) IS NULL OR (instr(lower(r2.task_name), sqlc.arg(search_term)) > 0 OR instr(lower(r2.id), sqlc.arg(search_term)) > 0))))
 ORDER BY COALESCE(started_at, created_at) DESC, created_at DESC LIMIT sqlc.arg(rows_limit) OFFSET sqlc.arg(rows_offset);
 
 -- name: QueryRunsStartAtAsc :many
@@ -117,7 +190,25 @@ SELECT * FROM runs WHERE deleted_at IS NULL
   AND (sqlc.arg(exit_code_max) IS NULL OR exit_code <= sqlc.arg(exit_code_max))
   AND (sqlc.arg(retries_only) IS NULL OR retry_attempt > 0)
   AND (sqlc.arg(task_name_filter) IS NULL OR task_name = sqlc.arg(task_name_filter))
+  AND (sqlc.arg(streak_filter) IS NULL OR streak_id = sqlc.arg(streak_filter))
   AND (sqlc.arg(search_filter) IS NULL OR (instr(lower(task_name), sqlc.arg(search_term)) > 0 OR instr(lower(id), sqlc.arg(search_term)) > 0))
+  -- Collapsed lists show a skip streak once, as its newest run that matches the filters.
+  AND (sqlc.arg(collapse_skips) IS NULL OR streak_id IS NULL OR id = (
+    SELECT MAX(r2.id) FROM runs r2 WHERE r2.task_name = runs.task_name AND r2.streak_id = runs.streak_id
+      AND r2.deleted_at IS NULL
+    AND ((sqlc.arg(status_set) IS NULL AND sqlc.arg(match_failure) = 0)
+           OR instr(sqlc.arg(status_set), '|' || r2.status || '|') > 0
+           OR (r2.end_reason IS NOT NULL AND instr(sqlc.arg(status_set), '|' || r2.end_reason || '|') > 0)
+           OR (sqlc.arg(match_failure) = 1 AND r2.is_failure = 1))
+      AND (sqlc.arg(created_after) IS NULL OR r2.created_at >= sqlc.arg(created_after))
+      AND (sqlc.arg(created_before) IS NULL OR r2.created_at <= sqlc.arg(created_before))
+      AND (sqlc.arg(triggered_by_filter) IS NULL OR r2.triggered_by = sqlc.arg(triggered_by_filter))
+      AND (sqlc.arg(exit_code_min) IS NULL OR r2.exit_code >= sqlc.arg(exit_code_min))
+      AND (sqlc.arg(exit_code_max) IS NULL OR r2.exit_code <= sqlc.arg(exit_code_max))
+      AND (sqlc.arg(retries_only) IS NULL OR r2.retry_attempt > 0)
+      AND (sqlc.arg(task_name_filter) IS NULL OR r2.task_name = sqlc.arg(task_name_filter))
+      AND (sqlc.arg(streak_filter) IS NULL OR r2.streak_id = sqlc.arg(streak_filter))
+      AND (sqlc.arg(search_filter) IS NULL OR (instr(lower(r2.task_name), sqlc.arg(search_term)) > 0 OR instr(lower(r2.id), sqlc.arg(search_term)) > 0))))
 ORDER BY COALESCE(started_at, created_at) ASC, created_at ASC LIMIT sqlc.arg(rows_limit) OFFSET sqlc.arg(rows_offset);
 
 -- name: QueryRunsTaskNameDesc :many
@@ -133,7 +224,25 @@ SELECT * FROM runs WHERE deleted_at IS NULL
   AND (sqlc.arg(exit_code_max) IS NULL OR exit_code <= sqlc.arg(exit_code_max))
   AND (sqlc.arg(retries_only) IS NULL OR retry_attempt > 0)
   AND (sqlc.arg(task_name_filter) IS NULL OR task_name = sqlc.arg(task_name_filter))
+  AND (sqlc.arg(streak_filter) IS NULL OR streak_id = sqlc.arg(streak_filter))
   AND (sqlc.arg(search_filter) IS NULL OR (instr(lower(task_name), sqlc.arg(search_term)) > 0 OR instr(lower(id), sqlc.arg(search_term)) > 0))
+  -- Collapsed lists show a skip streak once, as its newest run that matches the filters.
+  AND (sqlc.arg(collapse_skips) IS NULL OR streak_id IS NULL OR id = (
+    SELECT MAX(r2.id) FROM runs r2 WHERE r2.task_name = runs.task_name AND r2.streak_id = runs.streak_id
+      AND r2.deleted_at IS NULL
+    AND ((sqlc.arg(status_set) IS NULL AND sqlc.arg(match_failure) = 0)
+           OR instr(sqlc.arg(status_set), '|' || r2.status || '|') > 0
+           OR (r2.end_reason IS NOT NULL AND instr(sqlc.arg(status_set), '|' || r2.end_reason || '|') > 0)
+           OR (sqlc.arg(match_failure) = 1 AND r2.is_failure = 1))
+      AND (sqlc.arg(created_after) IS NULL OR r2.created_at >= sqlc.arg(created_after))
+      AND (sqlc.arg(created_before) IS NULL OR r2.created_at <= sqlc.arg(created_before))
+      AND (sqlc.arg(triggered_by_filter) IS NULL OR r2.triggered_by = sqlc.arg(triggered_by_filter))
+      AND (sqlc.arg(exit_code_min) IS NULL OR r2.exit_code >= sqlc.arg(exit_code_min))
+      AND (sqlc.arg(exit_code_max) IS NULL OR r2.exit_code <= sqlc.arg(exit_code_max))
+      AND (sqlc.arg(retries_only) IS NULL OR r2.retry_attempt > 0)
+      AND (sqlc.arg(task_name_filter) IS NULL OR r2.task_name = sqlc.arg(task_name_filter))
+      AND (sqlc.arg(streak_filter) IS NULL OR r2.streak_id = sqlc.arg(streak_filter))
+      AND (sqlc.arg(search_filter) IS NULL OR (instr(lower(r2.task_name), sqlc.arg(search_term)) > 0 OR instr(lower(r2.id), sqlc.arg(search_term)) > 0))))
 ORDER BY task_name DESC LIMIT sqlc.arg(rows_limit) OFFSET sqlc.arg(rows_offset);
 
 -- name: QueryRunsTaskNameAsc :many
@@ -149,7 +258,25 @@ SELECT * FROM runs WHERE deleted_at IS NULL
   AND (sqlc.arg(exit_code_max) IS NULL OR exit_code <= sqlc.arg(exit_code_max))
   AND (sqlc.arg(retries_only) IS NULL OR retry_attempt > 0)
   AND (sqlc.arg(task_name_filter) IS NULL OR task_name = sqlc.arg(task_name_filter))
+  AND (sqlc.arg(streak_filter) IS NULL OR streak_id = sqlc.arg(streak_filter))
   AND (sqlc.arg(search_filter) IS NULL OR (instr(lower(task_name), sqlc.arg(search_term)) > 0 OR instr(lower(id), sqlc.arg(search_term)) > 0))
+  -- Collapsed lists show a skip streak once, as its newest run that matches the filters.
+  AND (sqlc.arg(collapse_skips) IS NULL OR streak_id IS NULL OR id = (
+    SELECT MAX(r2.id) FROM runs r2 WHERE r2.task_name = runs.task_name AND r2.streak_id = runs.streak_id
+      AND r2.deleted_at IS NULL
+    AND ((sqlc.arg(status_set) IS NULL AND sqlc.arg(match_failure) = 0)
+           OR instr(sqlc.arg(status_set), '|' || r2.status || '|') > 0
+           OR (r2.end_reason IS NOT NULL AND instr(sqlc.arg(status_set), '|' || r2.end_reason || '|') > 0)
+           OR (sqlc.arg(match_failure) = 1 AND r2.is_failure = 1))
+      AND (sqlc.arg(created_after) IS NULL OR r2.created_at >= sqlc.arg(created_after))
+      AND (sqlc.arg(created_before) IS NULL OR r2.created_at <= sqlc.arg(created_before))
+      AND (sqlc.arg(triggered_by_filter) IS NULL OR r2.triggered_by = sqlc.arg(triggered_by_filter))
+      AND (sqlc.arg(exit_code_min) IS NULL OR r2.exit_code >= sqlc.arg(exit_code_min))
+      AND (sqlc.arg(exit_code_max) IS NULL OR r2.exit_code <= sqlc.arg(exit_code_max))
+      AND (sqlc.arg(retries_only) IS NULL OR r2.retry_attempt > 0)
+      AND (sqlc.arg(task_name_filter) IS NULL OR r2.task_name = sqlc.arg(task_name_filter))
+      AND (sqlc.arg(streak_filter) IS NULL OR r2.streak_id = sqlc.arg(streak_filter))
+      AND (sqlc.arg(search_filter) IS NULL OR (instr(lower(r2.task_name), sqlc.arg(search_term)) > 0 OR instr(lower(r2.id), sqlc.arg(search_term)) > 0))))
 ORDER BY task_name ASC LIMIT sqlc.arg(rows_limit) OFFSET sqlc.arg(rows_offset);
 
 -- name: QueryRunsStatusDesc :many
@@ -165,7 +292,25 @@ SELECT * FROM runs WHERE deleted_at IS NULL
   AND (sqlc.arg(exit_code_max) IS NULL OR exit_code <= sqlc.arg(exit_code_max))
   AND (sqlc.arg(retries_only) IS NULL OR retry_attempt > 0)
   AND (sqlc.arg(task_name_filter) IS NULL OR task_name = sqlc.arg(task_name_filter))
+  AND (sqlc.arg(streak_filter) IS NULL OR streak_id = sqlc.arg(streak_filter))
   AND (sqlc.arg(search_filter) IS NULL OR (instr(lower(task_name), sqlc.arg(search_term)) > 0 OR instr(lower(id), sqlc.arg(search_term)) > 0))
+  -- Collapsed lists show a skip streak once, as its newest run that matches the filters.
+  AND (sqlc.arg(collapse_skips) IS NULL OR streak_id IS NULL OR id = (
+    SELECT MAX(r2.id) FROM runs r2 WHERE r2.task_name = runs.task_name AND r2.streak_id = runs.streak_id
+      AND r2.deleted_at IS NULL
+    AND ((sqlc.arg(status_set) IS NULL AND sqlc.arg(match_failure) = 0)
+           OR instr(sqlc.arg(status_set), '|' || r2.status || '|') > 0
+           OR (r2.end_reason IS NOT NULL AND instr(sqlc.arg(status_set), '|' || r2.end_reason || '|') > 0)
+           OR (sqlc.arg(match_failure) = 1 AND r2.is_failure = 1))
+      AND (sqlc.arg(created_after) IS NULL OR r2.created_at >= sqlc.arg(created_after))
+      AND (sqlc.arg(created_before) IS NULL OR r2.created_at <= sqlc.arg(created_before))
+      AND (sqlc.arg(triggered_by_filter) IS NULL OR r2.triggered_by = sqlc.arg(triggered_by_filter))
+      AND (sqlc.arg(exit_code_min) IS NULL OR r2.exit_code >= sqlc.arg(exit_code_min))
+      AND (sqlc.arg(exit_code_max) IS NULL OR r2.exit_code <= sqlc.arg(exit_code_max))
+      AND (sqlc.arg(retries_only) IS NULL OR r2.retry_attempt > 0)
+      AND (sqlc.arg(task_name_filter) IS NULL OR r2.task_name = sqlc.arg(task_name_filter))
+      AND (sqlc.arg(streak_filter) IS NULL OR r2.streak_id = sqlc.arg(streak_filter))
+      AND (sqlc.arg(search_filter) IS NULL OR (instr(lower(r2.task_name), sqlc.arg(search_term)) > 0 OR instr(lower(r2.id), sqlc.arg(search_term)) > 0))))
 ORDER BY status DESC LIMIT sqlc.arg(rows_limit) OFFSET sqlc.arg(rows_offset);
 
 -- name: QueryRunsStatusAsc :many
@@ -181,7 +326,25 @@ SELECT * FROM runs WHERE deleted_at IS NULL
   AND (sqlc.arg(exit_code_max) IS NULL OR exit_code <= sqlc.arg(exit_code_max))
   AND (sqlc.arg(retries_only) IS NULL OR retry_attempt > 0)
   AND (sqlc.arg(task_name_filter) IS NULL OR task_name = sqlc.arg(task_name_filter))
+  AND (sqlc.arg(streak_filter) IS NULL OR streak_id = sqlc.arg(streak_filter))
   AND (sqlc.arg(search_filter) IS NULL OR (instr(lower(task_name), sqlc.arg(search_term)) > 0 OR instr(lower(id), sqlc.arg(search_term)) > 0))
+  -- Collapsed lists show a skip streak once, as its newest run that matches the filters.
+  AND (sqlc.arg(collapse_skips) IS NULL OR streak_id IS NULL OR id = (
+    SELECT MAX(r2.id) FROM runs r2 WHERE r2.task_name = runs.task_name AND r2.streak_id = runs.streak_id
+      AND r2.deleted_at IS NULL
+    AND ((sqlc.arg(status_set) IS NULL AND sqlc.arg(match_failure) = 0)
+           OR instr(sqlc.arg(status_set), '|' || r2.status || '|') > 0
+           OR (r2.end_reason IS NOT NULL AND instr(sqlc.arg(status_set), '|' || r2.end_reason || '|') > 0)
+           OR (sqlc.arg(match_failure) = 1 AND r2.is_failure = 1))
+      AND (sqlc.arg(created_after) IS NULL OR r2.created_at >= sqlc.arg(created_after))
+      AND (sqlc.arg(created_before) IS NULL OR r2.created_at <= sqlc.arg(created_before))
+      AND (sqlc.arg(triggered_by_filter) IS NULL OR r2.triggered_by = sqlc.arg(triggered_by_filter))
+      AND (sqlc.arg(exit_code_min) IS NULL OR r2.exit_code >= sqlc.arg(exit_code_min))
+      AND (sqlc.arg(exit_code_max) IS NULL OR r2.exit_code <= sqlc.arg(exit_code_max))
+      AND (sqlc.arg(retries_only) IS NULL OR r2.retry_attempt > 0)
+      AND (sqlc.arg(task_name_filter) IS NULL OR r2.task_name = sqlc.arg(task_name_filter))
+      AND (sqlc.arg(streak_filter) IS NULL OR r2.streak_id = sqlc.arg(streak_filter))
+      AND (sqlc.arg(search_filter) IS NULL OR (instr(lower(r2.task_name), sqlc.arg(search_term)) > 0 OR instr(lower(r2.id), sqlc.arg(search_term)) > 0))))
 ORDER BY status ASC LIMIT sqlc.arg(rows_limit) OFFSET sqlc.arg(rows_offset);
 
 -- name: QueryRunsExitCodeDesc :many
@@ -197,7 +360,25 @@ SELECT * FROM runs WHERE deleted_at IS NULL
   AND (sqlc.arg(exit_code_max) IS NULL OR exit_code <= sqlc.arg(exit_code_max))
   AND (sqlc.arg(retries_only) IS NULL OR retry_attempt > 0)
   AND (sqlc.arg(task_name_filter) IS NULL OR task_name = sqlc.arg(task_name_filter))
+  AND (sqlc.arg(streak_filter) IS NULL OR streak_id = sqlc.arg(streak_filter))
   AND (sqlc.arg(search_filter) IS NULL OR (instr(lower(task_name), sqlc.arg(search_term)) > 0 OR instr(lower(id), sqlc.arg(search_term)) > 0))
+  -- Collapsed lists show a skip streak once, as its newest run that matches the filters.
+  AND (sqlc.arg(collapse_skips) IS NULL OR streak_id IS NULL OR id = (
+    SELECT MAX(r2.id) FROM runs r2 WHERE r2.task_name = runs.task_name AND r2.streak_id = runs.streak_id
+      AND r2.deleted_at IS NULL
+    AND ((sqlc.arg(status_set) IS NULL AND sqlc.arg(match_failure) = 0)
+           OR instr(sqlc.arg(status_set), '|' || r2.status || '|') > 0
+           OR (r2.end_reason IS NOT NULL AND instr(sqlc.arg(status_set), '|' || r2.end_reason || '|') > 0)
+           OR (sqlc.arg(match_failure) = 1 AND r2.is_failure = 1))
+      AND (sqlc.arg(created_after) IS NULL OR r2.created_at >= sqlc.arg(created_after))
+      AND (sqlc.arg(created_before) IS NULL OR r2.created_at <= sqlc.arg(created_before))
+      AND (sqlc.arg(triggered_by_filter) IS NULL OR r2.triggered_by = sqlc.arg(triggered_by_filter))
+      AND (sqlc.arg(exit_code_min) IS NULL OR r2.exit_code >= sqlc.arg(exit_code_min))
+      AND (sqlc.arg(exit_code_max) IS NULL OR r2.exit_code <= sqlc.arg(exit_code_max))
+      AND (sqlc.arg(retries_only) IS NULL OR r2.retry_attempt > 0)
+      AND (sqlc.arg(task_name_filter) IS NULL OR r2.task_name = sqlc.arg(task_name_filter))
+      AND (sqlc.arg(streak_filter) IS NULL OR r2.streak_id = sqlc.arg(streak_filter))
+      AND (sqlc.arg(search_filter) IS NULL OR (instr(lower(r2.task_name), sqlc.arg(search_term)) > 0 OR instr(lower(r2.id), sqlc.arg(search_term)) > 0))))
 ORDER BY exit_code DESC LIMIT sqlc.arg(rows_limit) OFFSET sqlc.arg(rows_offset);
 
 -- name: QueryRunsExitCodeAsc :many
@@ -213,7 +394,25 @@ SELECT * FROM runs WHERE deleted_at IS NULL
   AND (sqlc.arg(exit_code_max) IS NULL OR exit_code <= sqlc.arg(exit_code_max))
   AND (sqlc.arg(retries_only) IS NULL OR retry_attempt > 0)
   AND (sqlc.arg(task_name_filter) IS NULL OR task_name = sqlc.arg(task_name_filter))
+  AND (sqlc.arg(streak_filter) IS NULL OR streak_id = sqlc.arg(streak_filter))
   AND (sqlc.arg(search_filter) IS NULL OR (instr(lower(task_name), sqlc.arg(search_term)) > 0 OR instr(lower(id), sqlc.arg(search_term)) > 0))
+  -- Collapsed lists show a skip streak once, as its newest run that matches the filters.
+  AND (sqlc.arg(collapse_skips) IS NULL OR streak_id IS NULL OR id = (
+    SELECT MAX(r2.id) FROM runs r2 WHERE r2.task_name = runs.task_name AND r2.streak_id = runs.streak_id
+      AND r2.deleted_at IS NULL
+    AND ((sqlc.arg(status_set) IS NULL AND sqlc.arg(match_failure) = 0)
+           OR instr(sqlc.arg(status_set), '|' || r2.status || '|') > 0
+           OR (r2.end_reason IS NOT NULL AND instr(sqlc.arg(status_set), '|' || r2.end_reason || '|') > 0)
+           OR (sqlc.arg(match_failure) = 1 AND r2.is_failure = 1))
+      AND (sqlc.arg(created_after) IS NULL OR r2.created_at >= sqlc.arg(created_after))
+      AND (sqlc.arg(created_before) IS NULL OR r2.created_at <= sqlc.arg(created_before))
+      AND (sqlc.arg(triggered_by_filter) IS NULL OR r2.triggered_by = sqlc.arg(triggered_by_filter))
+      AND (sqlc.arg(exit_code_min) IS NULL OR r2.exit_code >= sqlc.arg(exit_code_min))
+      AND (sqlc.arg(exit_code_max) IS NULL OR r2.exit_code <= sqlc.arg(exit_code_max))
+      AND (sqlc.arg(retries_only) IS NULL OR r2.retry_attempt > 0)
+      AND (sqlc.arg(task_name_filter) IS NULL OR r2.task_name = sqlc.arg(task_name_filter))
+      AND (sqlc.arg(streak_filter) IS NULL OR r2.streak_id = sqlc.arg(streak_filter))
+      AND (sqlc.arg(search_filter) IS NULL OR (instr(lower(r2.task_name), sqlc.arg(search_term)) > 0 OR instr(lower(r2.id), sqlc.arg(search_term)) > 0))))
 ORDER BY exit_code ASC LIMIT sqlc.arg(rows_limit) OFFSET sqlc.arg(rows_offset);
 
 -- name: QueryRunsDurationDesc :many
@@ -229,7 +428,25 @@ SELECT * FROM runs WHERE deleted_at IS NULL
   AND (sqlc.arg(exit_code_max) IS NULL OR exit_code <= sqlc.arg(exit_code_max))
   AND (sqlc.arg(retries_only) IS NULL OR retry_attempt > 0)
   AND (sqlc.arg(task_name_filter) IS NULL OR task_name = sqlc.arg(task_name_filter))
+  AND (sqlc.arg(streak_filter) IS NULL OR streak_id = sqlc.arg(streak_filter))
   AND (sqlc.arg(search_filter) IS NULL OR (instr(lower(task_name), sqlc.arg(search_term)) > 0 OR instr(lower(id), sqlc.arg(search_term)) > 0))
+  -- Collapsed lists show a skip streak once, as its newest run that matches the filters.
+  AND (sqlc.arg(collapse_skips) IS NULL OR streak_id IS NULL OR id = (
+    SELECT MAX(r2.id) FROM runs r2 WHERE r2.task_name = runs.task_name AND r2.streak_id = runs.streak_id
+      AND r2.deleted_at IS NULL
+    AND ((sqlc.arg(status_set) IS NULL AND sqlc.arg(match_failure) = 0)
+           OR instr(sqlc.arg(status_set), '|' || r2.status || '|') > 0
+           OR (r2.end_reason IS NOT NULL AND instr(sqlc.arg(status_set), '|' || r2.end_reason || '|') > 0)
+           OR (sqlc.arg(match_failure) = 1 AND r2.is_failure = 1))
+      AND (sqlc.arg(created_after) IS NULL OR r2.created_at >= sqlc.arg(created_after))
+      AND (sqlc.arg(created_before) IS NULL OR r2.created_at <= sqlc.arg(created_before))
+      AND (sqlc.arg(triggered_by_filter) IS NULL OR r2.triggered_by = sqlc.arg(triggered_by_filter))
+      AND (sqlc.arg(exit_code_min) IS NULL OR r2.exit_code >= sqlc.arg(exit_code_min))
+      AND (sqlc.arg(exit_code_max) IS NULL OR r2.exit_code <= sqlc.arg(exit_code_max))
+      AND (sqlc.arg(retries_only) IS NULL OR r2.retry_attempt > 0)
+      AND (sqlc.arg(task_name_filter) IS NULL OR r2.task_name = sqlc.arg(task_name_filter))
+      AND (sqlc.arg(streak_filter) IS NULL OR r2.streak_id = sqlc.arg(streak_filter))
+      AND (sqlc.arg(search_filter) IS NULL OR (instr(lower(r2.task_name), sqlc.arg(search_term)) > 0 OR instr(lower(r2.id), sqlc.arg(search_term)) > 0))))
 ORDER BY (COALESCE(julianday(ended_at) - julianday(started_at), 0)) DESC, id DESC LIMIT sqlc.arg(rows_limit) OFFSET sqlc.arg(rows_offset);
 
 -- name: QueryRunsDurationAsc :many
@@ -245,8 +462,48 @@ SELECT * FROM runs WHERE deleted_at IS NULL
   AND (sqlc.arg(exit_code_max) IS NULL OR exit_code <= sqlc.arg(exit_code_max))
   AND (sqlc.arg(retries_only) IS NULL OR retry_attempt > 0)
   AND (sqlc.arg(task_name_filter) IS NULL OR task_name = sqlc.arg(task_name_filter))
+  AND (sqlc.arg(streak_filter) IS NULL OR streak_id = sqlc.arg(streak_filter))
   AND (sqlc.arg(search_filter) IS NULL OR (instr(lower(task_name), sqlc.arg(search_term)) > 0 OR instr(lower(id), sqlc.arg(search_term)) > 0))
+  -- Collapsed lists show a skip streak once, as its newest run that matches the filters.
+  AND (sqlc.arg(collapse_skips) IS NULL OR streak_id IS NULL OR id = (
+    SELECT MAX(r2.id) FROM runs r2 WHERE r2.task_name = runs.task_name AND r2.streak_id = runs.streak_id
+      AND r2.deleted_at IS NULL
+    AND ((sqlc.arg(status_set) IS NULL AND sqlc.arg(match_failure) = 0)
+           OR instr(sqlc.arg(status_set), '|' || r2.status || '|') > 0
+           OR (r2.end_reason IS NOT NULL AND instr(sqlc.arg(status_set), '|' || r2.end_reason || '|') > 0)
+           OR (sqlc.arg(match_failure) = 1 AND r2.is_failure = 1))
+      AND (sqlc.arg(created_after) IS NULL OR r2.created_at >= sqlc.arg(created_after))
+      AND (sqlc.arg(created_before) IS NULL OR r2.created_at <= sqlc.arg(created_before))
+      AND (sqlc.arg(triggered_by_filter) IS NULL OR r2.triggered_by = sqlc.arg(triggered_by_filter))
+      AND (sqlc.arg(exit_code_min) IS NULL OR r2.exit_code >= sqlc.arg(exit_code_min))
+      AND (sqlc.arg(exit_code_max) IS NULL OR r2.exit_code <= sqlc.arg(exit_code_max))
+      AND (sqlc.arg(retries_only) IS NULL OR r2.retry_attempt > 0)
+      AND (sqlc.arg(task_name_filter) IS NULL OR r2.task_name = sqlc.arg(task_name_filter))
+      AND (sqlc.arg(streak_filter) IS NULL OR r2.streak_id = sqlc.arg(streak_filter))
+      AND (sqlc.arg(search_filter) IS NULL OR (instr(lower(r2.task_name), sqlc.arg(search_term)) > 0 OR instr(lower(r2.id), sqlc.arg(search_term)) > 0))))
 ORDER BY (COALESCE(julianday(ended_at) - julianday(started_at), 0)) ASC, id DESC LIMIT sqlc.arg(rows_limit) OFFSET sqlc.arg(rows_offset);
+
+-- name: SummarizeSkipStreaks :many
+-- How many runs of each listed streak match the filters, and when the first
+-- and last of them were created: what a collapsed list shows for a streak.
+SELECT streak_id, COUNT(*) AS run_count, CAST(MIN(created_at) AS TEXT) AS first_at, CAST(MAX(created_at) AS TEXT) AS last_at
+FROM runs WHERE deleted_at IS NULL
+  AND ((sqlc.arg(status_set) IS NULL AND sqlc.arg(match_failure) = 0)
+       OR instr(sqlc.arg(status_set), '|' || status || '|') > 0
+       OR (end_reason IS NOT NULL AND instr(sqlc.arg(status_set), '|' || end_reason || '|') > 0)
+       OR (sqlc.arg(match_failure) = 1 AND is_failure = 1))
+  AND (sqlc.arg(created_after) IS NULL OR created_at >= sqlc.arg(created_after))
+  AND (sqlc.arg(created_before) IS NULL OR created_at <= sqlc.arg(created_before))
+  AND (sqlc.arg(triggered_by_filter) IS NULL OR triggered_by = sqlc.arg(triggered_by_filter))
+  AND (sqlc.arg(exit_code_min) IS NULL OR exit_code >= sqlc.arg(exit_code_min))
+  AND (sqlc.arg(exit_code_max) IS NULL OR exit_code <= sqlc.arg(exit_code_max))
+  AND (sqlc.arg(retries_only) IS NULL OR retry_attempt > 0)
+  AND (sqlc.arg(task_name_filter) IS NULL OR task_name = sqlc.arg(task_name_filter))
+  AND (sqlc.arg(streak_filter) IS NULL OR streak_id = sqlc.arg(streak_filter))
+  AND (sqlc.arg(search_filter) IS NULL OR (instr(lower(task_name), sqlc.arg(search_term)) > 0 OR instr(lower(id), sqlc.arg(search_term)) > 0))
+  -- Last: sqlc expands the slice into plain ?, which must follow the numbered params.
+  AND streak_id IN (sqlc.slice('streak_ids'))
+GROUP BY streak_id;
 
 -- name: GetRunSummary :one
 -- 'missed' is counted on its own and deliberately excluded from 'failed':
