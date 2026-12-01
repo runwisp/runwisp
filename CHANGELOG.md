@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Fold task groups in the web UI sidebar.** Click a group's name to fold it; the browser remembers it, and a folded group still shows how many of its tasks failed. The overview's task list can show one group at a time, and the pick stays in the address bar (`/?group=Backups`). ([#504](https://github.com/runwisp/runwisp/issues/504), thanks [@marckilgore-beep](https://github.com/marckilgore-beep))
 - The web UI shows consecutive skipped runs of a task as one entry, "skipped 58×", with each skip's time and reason a click away.
 - New task key `keep_skips` sets how many skipped runs a task keeps.
+- `runwisp demo` includes `analytics-export`, an hour-long task on a 15-minute schedule, so skipped runs show up.
 - The Laravel adapter says which filter skipped a run, such as `outside between('09:00', '17:00')` or the file and line of a `when()` closure.
 
 ### Changed

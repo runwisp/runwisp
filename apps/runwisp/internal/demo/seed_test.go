@@ -7,6 +7,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -41,8 +42,8 @@ func loadConfigTOML(t *testing.T, toml string) *config.Config {
 }
 
 // syntheticConfig is a tiny stand-in for the real demo config: an always-green
-// cron task, an always-red cron task that allows a retry, a manual task, and a
-// two-instance service. It exercises every seeding mechanic (cron alignment,
+// cron task, an always-red cron task that allows a retry, a manual task, the
+// hour-long task whose history is faked, and a two-instance service. It exercises every seeding mechanic (cron alignment,
 // real outcomes, retry linkage, instance indexing) cheaply, over a short
 // lookback with only a few service runs. The service window stays generous:
 // on a loaded CI runner, shell spawn alone can take tens of ms, and a window
@@ -82,6 +83,11 @@ run = '''
 set -eu
 echo "tenant=${ORG_ID}"
 printf 'arg=%s\n' '''
+
+[tasks.analytics-export]
+cron = "*/15 * * * *"
+on_overlap = "skip"
+run = "sleep 3600; echo synced"
 
 [services.worker]
 instances = 2
@@ -254,9 +260,50 @@ func TestSeed(t *testing.T) {
 			if r.Status != model.PhaseEnded {
 				t.Fatalf("run %s status = %q, want ended", r.ID, r.Status)
 			}
-			if r.StartedAt == nil || !r.StartedAt.Before(now) {
-				t.Fatalf("run %s start %v not before now %v", r.ID, r.StartedAt, now)
+			if !r.CreatedAt.Before(now) {
+				t.Fatalf("run %s created %v not before now %v", r.ID, r.CreatedAt, now)
 			}
+		}
+	})
+
+	// The task sleeps an hour, so reaching this at all proves it wasn't replayed.
+	t.Run("a faked long task plays out its overlaps as skip streaks", func(t *testing.T) {
+		runs := queryAll(t, db, "analytics-export")
+		slices.SortFunc(runs, func(a, b model.Run) int { return a.CreatedAt.Compare(b.CreatedAt) })
+		var real, skips int
+		var busyUntil time.Time
+		var head string
+		for _, r := range runs {
+			if r.EndReason != nil && *r.EndReason == model.ReasonSkipped {
+				skips++
+				if !r.CreatedAt.Before(busyUntil) {
+					t.Fatalf("skip %s at %v outside a run (busy until %v)", r.ID, r.CreatedAt, busyUntil)
+				}
+				if head == "" {
+					head = r.ID
+				}
+				if r.StreakID == nil || *r.StreakID != head {
+					t.Fatalf("skip %s streak = %v, want %s", r.ID, r.StreakID, head)
+				}
+				continue
+			}
+			real++
+			head = ""
+			if r.StartedAt.Before(busyUntil) {
+				t.Fatalf("run %s starts before the previous one ended", r.ID)
+			}
+			d := r.EndedAt.Sub(*r.StartedAt)
+			if d < 40*time.Minute || d > 70*time.Minute || r.EndedAt.After(now) {
+				t.Fatalf("run %s lasted %v ending %v, want 40-70m before now", r.ID, d, r.EndedAt)
+			}
+			if r.EndReason == nil || *r.EndReason != model.ReasonSuccess {
+				t.Fatalf("run %s end reason = %v, want success", r.ID, r.EndReason)
+			}
+			assertFinalizedLog(t, logDir, r, 1)
+			busyUntil = *r.EndedAt
+		}
+		if real == 0 || skips == 0 {
+			t.Fatalf("got %d runs and %d skips, want both", real, skips)
 		}
 	})
 }
