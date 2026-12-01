@@ -573,7 +573,7 @@ func TestQueryRunsDurationTiesNewestFirst(t *testing.T) {
 }
 
 // TestQueryRunsFiltersAndPagination exercises the WHERE / LIMIT / OFFSET
-// branches of the dispatched queries that the all-variants test glosses
+// branches of the runs list query that the all-variants test glosses
 // over: status filter, task name filter, search filter, paging.
 func TestQueryRunsFiltersAndPagination(t *testing.T) {
 	ctx := t.Context()

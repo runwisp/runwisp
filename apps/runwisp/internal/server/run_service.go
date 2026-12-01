@@ -145,16 +145,10 @@ func mapNotFound(err error) error {
 }
 
 func (s *runService) ListRuns(ctx context.Context, q storage.RunQuery) (*RunsResponseBody, error) {
-	runs, err := s.db.QueryRuns(ctx, q)
+	runs, total, err := s.db.ListRuns(ctx, q)
 	if err != nil {
 		return nil, err
 	}
-
-	total, err := s.db.CountRunsFiltered(ctx, q.Filter, q.CollapseSkips)
-	if err != nil {
-		return nil, err
-	}
-
 	return &RunsResponseBody{Items: runs, Total: total}, nil
 }
 

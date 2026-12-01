@@ -48,9 +48,9 @@ const (
 )
 
 // allowedSortColumns is the set of SortColumn values ParseSortColumn accepts.
-// QueryRuns dispatches each (col, dir) pair to its dedicated sqlc query, so
-// no SQL fragment lives here — the map is the source of truth for "is this
-// a known column?".
+// The ORDER BY each (col, dir) pair renders lives in runListOrderBy
+// (run_list.go); this map is the source of truth for "is this a known
+// column?".
 var allowedSortColumns = map[SortColumn]struct{}{
 	SortColumnCreatedAt: {},
 	SortColumnStartedAt: {},

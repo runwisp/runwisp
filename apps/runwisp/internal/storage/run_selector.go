@@ -9,7 +9,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
-	"github.com/runwisp/runwisp/apps/runwisp/internal/storage/sqlcdb"
 )
 
 // nullable maps the empty-string "no filter" convention to a nil any value
@@ -77,9 +76,24 @@ func statusSet(csv string) (set any, sawFailure bool) {
 	return "|" + strings.Join(tokens, "|") + "|", sawFailure
 }
 
-// buildRunFilterArgs decomposes a RunFilter into the filter-gate parameters
-// shared by every selector-driven sqlc query (CountRunsFilteredParams carries
-// exactly that set). Each gate holds either nil (gate open, predicate skipped
+// runFilterArgs is the filter-gate parameter set shared by every
+// selector-driven sqlc query and by the runs list (runListWhere).
+type runFilterArgs struct {
+	StatusSet         any
+	TaskNameFilter    any
+	StreakFilter      any
+	SearchFilter      any
+	SearchTerm        string
+	CreatedAfter      any
+	CreatedBefore     any
+	TriggeredByFilter any
+	ExitCodeMin       any
+	ExitCodeMax       any
+	RetriesOnly       any
+	MatchFailure      int64
+}
+
+// buildRunFilterArgs decomposes a RunFilter into runFilterArgs. Each gate holds either nil (gate open, predicate skipped
 // via SQL IS NULL) or a concrete value the gate compares against.
 //
 // StatusSet is the pipe-delimited status haystack (|a|b|) the SQL
@@ -90,13 +104,13 @@ func statusSet(csv string) (set any, sawFailure bool) {
 // status set (Failed selected alone still filters). The search input is
 // truncated and lowercased into SearchTerm, a literal substring the SQL
 // matches case-insensitively, so `_` (valid in task names) matches itself.
-func buildRunFilterArgs(f model.RunFilter) sqlcdb.CountRunsFilteredParams {
+func buildRunFilterArgs(f model.RunFilter) runFilterArgs {
 	statusSetArg, sawFailure := statusSet(f.Status)
 	var matchFailure int64
 	if f.IsFailure || sawFailure {
 		matchFailure = 1
 	}
-	args := sqlcdb.CountRunsFilteredParams{
+	args := runFilterArgs{
 		StatusSet:         statusSetArg,
 		TaskNameFilter:    nullable(f.TaskName),
 		StreakFilter:      nullable(f.StreakID),

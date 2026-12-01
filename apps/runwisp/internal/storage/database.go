@@ -52,6 +52,7 @@ type RunRepository interface {
 	LastRuns(ctx context.Context, taskNames []string) (map[string]model.Run, error)
 	CountRunsFiltered(ctx context.Context, filter model.RunFilter, collapseSkips bool) (int64, error)
 	QueryRuns(ctx context.Context, q RunQuery) ([]model.Run, error)
+	ListRuns(ctx context.Context, q RunQuery) ([]model.Run, int64, error)
 	ListLogSearchRuns(ctx context.Context, task string, limit int, boundary LogSearchBoundary) ([]LogSearchRun, error)
 	SelectOldRuns(ctx context.Context, task *model.Task) ([]model.Run, error)
 	DeleteRunsByIDs(ctx context.Context, ids []string) error
@@ -240,98 +241,6 @@ func (db *SQLiteDatabase) GetRunSummary(ctx context.Context) (*model.RunSummary,
 		Missed:      row.Missed,
 		LastFailure: row.EndedAt,
 	}, nil
-}
-
-// CountRunsFiltered counts the runs filter matches; with collapseSkips, a
-// streak of skipped runs counts once, as QueryRuns lists it.
-func (db *SQLiteDatabase) CountRunsFiltered(ctx context.Context, filter model.RunFilter, collapseSkips bool) (int64, error) {
-	args := buildRunFilterArgs(filter)
-	args.CollapseSkips = nullableBool(collapseSkips)
-	return db.q.CountRunsFiltered(ctx, args)
-}
-
-// QueryRuns dispatches to one of 12 sqlc-generated queries, picked by
-// (q.SortField, q.SortDirection). Each underlying query is a constant SQL
-// string emitted by sqlc, so the call sites are static — no hand-built
-// SQL leaks into the daemon.
-func (db *SQLiteDatabase) QueryRuns(ctx context.Context, q RunQuery) ([]model.Run, error) {
-	filter := buildRunFilterArgs(q.Filter)
-	params := sqlcdb.QueryRunsCreatedAtAscParams{
-		StatusSet:         filter.StatusSet,
-		TaskNameFilter:    filter.TaskNameFilter,
-		StreakFilter:      filter.StreakFilter,
-		CollapseSkips:     nullableBool(q.CollapseSkips),
-		SearchFilter:      filter.SearchFilter,
-		SearchTerm:        filter.SearchTerm,
-		CreatedAfter:      filter.CreatedAfter,
-		CreatedBefore:     filter.CreatedBefore,
-		TriggeredByFilter: filter.TriggeredByFilter,
-		ExitCodeMin:       filter.ExitCodeMin,
-		ExitCodeMax:       filter.ExitCodeMax,
-		RetriesOnly:       filter.RetriesOnly,
-		MatchFailure:      filter.MatchFailure,
-		RowsLimit:         int64(q.Limit),
-		RowsOffset:        int64(q.Offset),
-	}
-	runs, err := dispatchQueryRuns(ctx, db.q, q.SortField, q.SortDirection, params)
-	if err != nil || !q.CollapseSkips {
-		return runs, err
-	}
-	return runs, db.summarizeSkipStreaks(ctx, filter, runs)
-}
-
-// sqliteTimeLayout is how the driver (_time_format=sqlite) writes a time, so
-// a timestamp an aggregate returns as text parses back.
-const sqliteTimeLayout = "2006-01-02 15:04:05.999999999-07:00"
-
-// summarizeSkipStreaks sets SkipStreak on each listed run that stands for a
-// streak of more than one skipped run matching the filter.
-func (db *SQLiteDatabase) summarizeSkipStreaks(ctx context.Context, filter sqlcdb.CountRunsFilteredParams, runs []model.Run) error {
-	var ids []*string
-	for _, r := range runs {
-		if r.StreakID != nil {
-			ids = append(ids, r.StreakID)
-		}
-	}
-	if len(ids) == 0 {
-		return nil
-	}
-	rows, err := db.q.SummarizeSkipStreaks(ctx, sqlcdb.SummarizeSkipStreaksParams{
-		StreakIds:         ids,
-		StatusSet:         filter.StatusSet,
-		MatchFailure:      filter.MatchFailure,
-		CreatedAfter:      filter.CreatedAfter,
-		CreatedBefore:     filter.CreatedBefore,
-		TriggeredByFilter: filter.TriggeredByFilter,
-		ExitCodeMin:       filter.ExitCodeMin,
-		ExitCodeMax:       filter.ExitCodeMax,
-		RetriesOnly:       filter.RetriesOnly,
-		TaskNameFilter:    filter.TaskNameFilter,
-		StreakFilter:      filter.StreakFilter,
-		SearchFilter:      filter.SearchFilter,
-		SearchTerm:        filter.SearchTerm,
-	})
-	if err != nil {
-		return fmt.Errorf("summarize skip streaks: %w", err)
-	}
-	streaks := make(map[string]*model.SkipStreak, len(rows))
-	for _, row := range rows {
-		if row.StreakID == nil || row.RunCount < 2 {
-			continue
-		}
-		first, err1 := time.Parse(sqliteTimeLayout, row.FirstAt)
-		last, err2 := time.Parse(sqliteTimeLayout, row.LastAt)
-		if err := errors.Join(err1, err2); err != nil {
-			return fmt.Errorf("summarize skip streaks: %w", err)
-		}
-		streaks[*row.StreakID] = &model.SkipStreak{Count: row.RunCount, FirstAt: first.UTC(), LastAt: last.UTC()}
-	}
-	for i := range runs {
-		if runs[i].StreakID != nil {
-			runs[i].SkipStreak = streaks[*runs[i].StreakID]
-		}
-	}
-	return nil
 }
 
 // LogSearchBoundary is the newest key allowed in the next log-search window.
@@ -755,11 +664,16 @@ func (db *SQLiteDatabase) Close() error {
 	return db.db.Close()
 }
 
-// ShrinkMemory releases heap held by SQLite's page cache back to the allocator
-// (PRAGMA shrink_memory). The runtime MemoryReclaimer calls this periodically
-// so idle RSS tracks the working set instead of the high-water mark. Cheap and
-// safe: it only drops clean cached pages, which are re-read on demand.
+// ShrinkMemory refreshes the query planner's statistics (PRAGMA optimize) and
+// then releases heap held by SQLite's page cache back to the allocator (PRAGMA
+// shrink_memory). The runtime MemoryReclaimer calls this periodically so idle
+// RSS tracks the working set instead of the high-water mark. Cheap and safe:
+// optimize only re-analyzes a table whose size changed a lot since the last
+// run (bounded by analysis_limit), and shrink only drops clean cached pages.
 func (db *SQLiteDatabase) ShrinkMemory(ctx context.Context) error {
+	if _, err := db.db.ExecContext(ctx, "PRAGMA optimize;"); err != nil {
+		return err
+	}
 	_, err := db.db.ExecContext(ctx, "PRAGMA shrink_memory;")
 	return err
 }
