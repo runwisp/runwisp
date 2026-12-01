@@ -6,10 +6,8 @@ package station
 import (
 	"encoding/json"
 	"errors"
-	"maps"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/config"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/generated/protocol"
@@ -27,7 +25,11 @@ func (h *InboundHandler) resolveDispatchTask(dispatch protocol.ExecutionDispatch
 	}
 
 	if cfg, ok := execDef.(*model.ConfigExecution); ok {
-		// Config type means "resolve from this daemon's local tasks".
+		// Config type means "resolve from this daemon's local tasks", whose
+		// params are the TOML's: a dispatch can't declare its own.
+		if len(dispatch.Params) > 0 {
+			return "", nil, newError(protocol.ErrorCodeInvalid, "a config execution takes its params from runwisp.toml; params must be empty")
+		}
 		task, exists := h.taskManager.GetTask(cfg.TaskName)
 		if !exists {
 			return "", nil, newError(protocol.ErrorCodeNotFound, "config task '%s' not found", cfg.TaskName)
@@ -78,11 +80,9 @@ func (h *InboundHandler) resolveDispatchTask(dispatch protocol.ExecutionDispatch
 // service's only when it differs from the TOML's, so that echo never trips
 // it. An invalid list rejects the dispatch here, before a run exists.
 func (h *InboundHandler) configOverlay(task *model.Task, dispatch protocol.ExecutionDispatch) (func(*model.Task), error) {
-	cfg, timeout := dispatch.Options, time.Duration(max(dispatch.TimeoutMs, 0))*time.Millisecond
-	if cfg != nil && len(cfg.Env) > 0 && !maps.Equal(cfg.Env, task.Env) {
-		if err := h.checkEnvOverrideAllowed(task, cfg); err != nil {
-			return nil, err
-		}
+	cfg, timeout := dispatch.Options, millisToDuration(dispatch.TimeoutMs)
+	if err := h.checkEnvOverrideAllowed(task, cfg); err != nil {
+		return nil, err
 	}
 	probe := *task
 	if err := applyRunOptions(&probe, cfg); err != nil {
@@ -90,7 +90,9 @@ func (h *InboundHandler) configOverlay(task *model.Task, dispatch protocol.Execu
 	}
 	return func(t *model.Task) {
 		_ = applyRunOptions(t, cfg) // validated on the probe above
-		t.Timeout = new(timeout)
+		if timeout != nil {         // absent keeps the task's own
+			t.Timeout = timeout
+		}
 	}, nil
 }
 
@@ -150,28 +152,98 @@ func buildDynamicStationTask(dispatch protocol.ExecutionDispatch, execDef model.
 		Ephemeral: true,
 	}
 
-	if dispatch.TimeoutMs > 0 {
-		timeout := time.Duration(dispatch.TimeoutMs) * time.Millisecond
-		task.Timeout = &timeout
+	if ms := dispatch.TimeoutMs; ms != nil && *ms > 0 {
+		task.Timeout = millisToDuration(ms)
 	}
 
 	if err := applyRunOptions(task, dispatch.Options); err != nil {
 		return nil, err
 	}
 
-	// An inline dispatch declares no TOML params, so every inputs key
-	// would otherwise fail ResolveParamValues as "unknown parameter". Declare
-	// each as an env-kind param on the fly so the supplied values land in the
-	// run's process environment under their own key. The key is peer-supplied
-	// and that layer wins over task.Env, so it is checked first.
-	for _, key := range slices.Sorted(maps.Keys(dispatch.Inputs)) {
-		if err := checkStationInputKey(key); err != nil {
+	params, err := dispatchParams(dispatch.Params)
+	if err != nil {
+		return nil, err
+	}
+	task.Parameters = params
+	return task, nil
+}
+
+// dispatchParams converts an inline dispatch's declared params, in declaration
+// order, into the run's task params. An env param's key lands in the run's
+// environment, so it is checked like any station input key. An unknown kind or
+// type is refused as unsupported; a missing or repeated key, or a missing kind
+// or type, as invalid.
+func dispatchParams(params []protocol.TaskParam) ([]model.TaskParam, error) {
+	if len(params) == 0 {
+		return nil, nil
+	}
+	out := make([]model.TaskParam, 0, len(params))
+	seen := make(map[string]struct{}, len(params))
+	for _, p := range params {
+		if p.Key == "" {
+			return nil, newError(protocol.ErrorCodeInvalid, "a param's key is required")
+		}
+		if _, dup := seen[p.Key]; dup {
+			return nil, newError(protocol.ErrorCodeInvalid, "param %q is declared twice", p.Key)
+		}
+		seen[p.Key] = struct{}{}
+		kind, err := paramKind(p.Kind)
+		if err != nil {
 			return nil, err
 		}
-		task.Parameters = append(task.Parameters, model.TaskParam{Kind: model.ParamEnv, Key: key})
+		if kind == model.ParamEnv {
+			if err := checkStationInputKey(p.Key); err != nil {
+				return nil, err
+			}
+		}
+		typ, err := paramType(p.Type)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, model.TaskParam{
+			Kind:        kind,
+			Key:         p.Key,
+			Type:        typ,
+			Default:     p.Default,
+			Required:    p.Required,
+			Choices:     p.Choices,
+			AllowCustom: p.AllowCustom,
+			Description: p.Description,
+		})
 	}
+	return out, nil
+}
 
-	return task, nil
+// paramKind maps a wire param kind to the model's. A missing kind is invalid;
+// one this daemon doesn't know is unsupported.
+func paramKind(k protocol.ParamKind) (model.ParamKind, error) {
+	switch k {
+	case protocol.ParamKindEnv:
+		return model.ParamEnv, nil
+	case protocol.ParamKindArg:
+		return model.ParamArg, nil
+	case protocol.ParamKindOption:
+		return model.ParamOption, nil
+	case protocol.ParamKindFlag:
+		return model.ParamFlag, nil
+	case "":
+		return "", newError(protocol.ErrorCodeInvalid, "a param's kind is required")
+	}
+	return "", newError(protocol.ErrorCodeUnsupported, "param kind %q is not supported by this daemon", k)
+}
+
+// paramType maps a wire param type to the model's, with the same missing and
+// unknown rules as paramKind.
+func paramType(t protocol.ParamType) (string, error) {
+	switch t {
+	case protocol.ParamTypeString:
+		return model.ParamTypeString, nil
+	case protocol.ParamTypeNumber:
+		return model.ParamTypeNumber, nil
+	case "":
+		return "", newError(protocol.ErrorCodeInvalid, "a param's type is required")
+	}
+	return "", newError(protocol.ErrorCodeUnsupported, "param type %q is not supported by this daemon", t)
 }
 
 // reservedInputEnvPrefixes and reservedInputEnvKeys name the environment
@@ -221,12 +293,16 @@ func applyRunOptions(task *model.Task, cfg *protocol.RunOptions) error {
 	}
 	if len(cfg.Failures) > 0 {
 		spec, err := model.ParseFailures(cfg.Failures)
+		if errors.Is(err, model.ErrUnknownEndReason) {
+			return newError(protocol.ErrorCodeUnsupported, "options.failures: %v", err)
+		}
 		if err != nil {
 			return newError(protocol.ErrorCodeInvalid, "invalid options.failures: %v", err)
 		}
 		task.Failures = spec.Resolve(model.DefaultFailures())
 	}
-	if len(cfg.Env) > 0 {
+	// An empty env, unlike an absent one, clears the task's own.
+	if cfg.Env != nil {
 		task.Env = cfg.Env
 	}
 	if cfg.GracefulStopMs != nil {

@@ -16,10 +16,10 @@
 #      except that an unknown COMMAND (an envelope with an `id`) is answered
 #      with a `result` carrying error code `unsupported`. A sender that depends
 #      on a new command checks the peer's features first.
-#   4. Enums are open unless marked CLOSED. Receivers tolerate unknown values
-#      of an open enum by falling back to the closed field next to it (e.g. an
-#      unknown execution `reason` falls back to `isFailure`). CLOSED enums
-#      never grow.
+#   4. Enums are open unless marked CLOSED. A receiver handles a value of an
+#      open enum it doesn't know as the enum's description says: by the field
+#      next to it (an unknown execution `reason` by `isFailure`), as a named
+#      fallback value, or by refusing the command. CLOSED enums never grow.
 #   5. The major version is the WebSocket subprotocol (`runwisp.v1`). There is
 #      no version number inside messages. A v2 would be offered next to v1.
 #   6. Regenerate Go/TS types from this file; never hand-edit the output.
@@ -78,9 +78,17 @@ info:
 
     `execution:update` carries `seq`, increasing per daemon install and kept
     across restarts; the daemon sends updates in seq order. It stores each
-    update before sending it and deletes it once an `ack` covers its seq. The station acks only
-    after applying the update durably. Applying an update is idempotent, so
-    resends are harmless.
+    update before sending it and deletes it once an `ack` covers its seq.
+    The station acks an update only after applying it durably, or once it
+    knows the update can never apply (malformed, or for an execution it has
+    no record of), so one bad update never holds back the acks after it.
+    Applying an update is idempotent, so resends are harmless.
+
+    Several installs may share one runner token, each with its own
+    `installId`. Executions, their seqs, dispatch idempotency and
+    station-declared services are per install: a dispatch re-sent to another
+    install is a second run. The installs of one runner are expected to share
+    one runwisp.toml; the station keeps one task catalog per runner.
 
     ## Conventions
 
@@ -91,6 +99,9 @@ info:
 
     An enum value the daemon doesn't know in a station's spec, options or
     settings is refused as `unsupported`, never run as the default.
+
+    A nullable field is omitted rather than sent as `null`; a receiver
+    treats `null` and absent the same.
 
 defaultContentType: application/json
 
@@ -293,7 +304,7 @@ components:
     Hello:
       type: object
       properties:
-        instanceId:
+        installId:
           type: string
           description: Stable id of this daemon install. Several installs may share one runner token.
         agent: { $ref: "#/components/schemas/AgentInfo" }
@@ -316,10 +327,10 @@ components:
             Every execution the daemon still owns: accepted and not yet
             running, running, or finished with an update not yet acked. An
             execution the station believes active on this install and absent
-            here was lost by the daemon. At most 4096 entries: past that,
-            every live one and the oldest finished ones; one left out still
-            gets its updates, which settle it.
-      required: [instanceId, agent, features, tasksHash, executions]
+            here was lost by the daemon. Every live one is listed; finished
+            ones only while the list stays within 4096 entries, oldest first.
+            One left out still gets its updates, which settle it.
+      required: [installId, agent, features, tasksHash, executions]
 
     AgentInfo:
       type: object
@@ -405,15 +416,19 @@ components:
             retryAfterMs, plus normal jitter.
         retryAfterMs:
           type: integer
+          description: Wait at least this long before reconnecting.
+        retrySpread:
+          type: boolean
           description: |
-            Wait at least this long before reconnecting. For `draining` the
-            daemon waits a random time in [0, retryAfterMs] so a fleet spreads out.
+            Set with retry true when a fleet must not reconnect at once: the
+            daemon then waits a random time in [0, retryAfterMs] instead of
+            retryAfterMs.
       required: [code, retry]
 
     GoodbyeCode:
       $id: GoodbyeCode
       type: string
-      description: Open. Act on `retry`/`retryAfterMs`, not on the code.
+      description: Open. Act on `retry`, `retryAfterMs` and `retrySpread`, not on the code.
       enum:
         - unauthorized
         - revoked
@@ -422,7 +437,7 @@ components:
         - unsupported_protocol
         - overloaded
         - draining
-        - duplicate_instance
+        - duplicate_install
         - shutdown
         - protocol_error
 
@@ -569,13 +584,18 @@ components:
         kind: { $ref: "#/components/schemas/TaskKind" }
         group: { type: string }
         description: { type: string }
-        spec: { $ref: "#/components/schemas/ExecutionSpec" }
+        spec: { $ref: "#/components/schemas/ExecutionSpec", description: "A task is one of the ExecutionSpec types. Units of other kinds are not synced." }
         timeoutMs: { type: integer, minimum: 0, description: "0 = no timeout." }
         options: { $ref: "#/components/schemas/RunOptions" }
         maxConcurrent: { type: integer, minimum: 1, description: Absent = no limit. }
         onOverlap: { $ref: "#/components/schemas/OverlapPolicy" }
-        restartPolicy: { $ref: "#/components/schemas/RestartPolicy" }
-        maxRetries: { type: integer, minimum: 0 }
+        restartPolicy:
+          $ref: "#/components/schemas/RestartPolicy"
+          description: A service's instances restart per this. A task is on_failure when it retries, never otherwise.
+        maxRetries:
+          type: integer
+          minimum: 0
+          description: A task's failed runs (isFailure) are retried up to this many times; the station owns the retries.
         retryDelayMs: { type: integer, minimum: 0, nullable: true, description: "absent = the daemon default; 0 = retry at once." }
         retryBackoff: { $ref: "#/components/schemas/Backoff" }
         schedules:
@@ -584,12 +604,13 @@ components:
         jitterMs:
           type: integer
           nullable: true
-          description: null = not set locally; 0 = explicitly no jitter.
+          description: Absent = not set locally; 0 = explicitly no jitter.
         catchUp: { $ref: "#/components/schemas/CatchUp" }
         maxCatchUpRuns: { type: integer, minimum: 0, description: "Cap for catchUp all; 0 = the station's default." }
         params:
-          type: object
-          additionalProperties: { $ref: "#/components/schemas/TaskParam" }
+          type: array
+          description: In declaration order. Arg params are positional in this order, and options are emitted in it.
+          items: { $ref: "#/components/schemas/TaskParam" }
         autostart:
           type: boolean
           description: A service's instances start when the daemon does. A cron task's shows as its schedules' `enabled`.
@@ -606,35 +627,38 @@ components:
     OverlapPolicy:
       $id: OverlapPolicy
       type: string
+      description: Open; a station that doesn't know a value treats it as skip.
       enum: [queue, skip, kill]
 
     Backoff:
       $id: Backoff
       type: string
+      description: Open; a station that doesn't know a value treats it as exponential.
       enum: [constant, linear, exponential]
 
     RestartPolicy:
       $id: RestartPolicy
       type: string
+      description: Open; a station that doesn't know a value treats it as never.
       enum: [never, on_failure, always]
 
     CatchUp:
       $id: CatchUp
       type: string
       enum: [skip, latest, all]
-      description: "Missed schedule ticks run: none, the latest one, or up to maxCatchUpRuns."
+      description: "Missed schedule ticks run: none, the latest one, or up to maxCatchUpRuns. Open; a station that doesn't know a value treats it as skip."
 
     ParamKind:
       $id: ParamKind
       type: string
       enum: [env, arg, option, flag]
-      description: How a param reaches the run. A flag is a boolean.
+      description: How a param reaches the run. A flag is a boolean. Open; a station that doesn't know a value takes the param as a plain value, as option.
 
     ParamType:
       $id: ParamType
       type: string
       enum: [string, number]
-      description: A value type; a param with choices is an enum of them.
+      description: A value type; a param with choices is an enum of them. Open; a station that doesn't know a value treats it as string.
 
     EnvBase:
       $id: EnvBase
@@ -656,7 +680,7 @@ components:
       $id: LogOnFull
       type: string
       enum: [drop_new, drop_old, kill]
-      description: What a run does when its log reaches logMaxBytes.
+      description: What a run does when its log reaches logMaxBytes. Open; a station shows a value it doesn't know as the daemon default.
 
     HTTPBodyKind:
       $id: HTTPBodyKind
@@ -675,6 +699,12 @@ components:
     TaskParam:
       type: object
       properties:
+        key:
+          type: string
+          description: |
+            The input name, as `inputs` keys it. For an option or flag, the
+            literal token (`--force`, or `--level=` when a trailing `=` glues
+            the value on). For an env param, the variable name. For an arg, its label.
         kind: { $ref: "#/components/schemas/ParamKind" }
         type: { $ref: "#/components/schemas/ParamType" }
         required: { type: boolean }
@@ -684,6 +714,7 @@ components:
           items: { type: string }
         allowCustom: { type: boolean }
         description: { type: string }
+      required: [key, kind, type]
 
     ServiceSettings:
       type: object
@@ -747,7 +778,7 @@ components:
         ports:
           type: array
           items: { $ref: "#/components/schemas/PortMapping" }
-        dockerfile: { type: string, description: Raw Dockerfile; overrides baseImage and blocks. }
+        dockerfile: { type: string, description: "Raw Dockerfile. Exactly one of dockerfile and baseImage is set, and blocks only with baseImage; anything else is refused as `invalid`." }
       required: [type, script]
 
     DockerfileBlock:
@@ -851,7 +882,7 @@ components:
         env:
           type: object
           additionalProperties: { type: string }
-          description: Replaces the task's own env, not merged into it.
+          description: Replaces the task's own env, not merged into it; `{}` clears it.
         gracefulStopMs: { type: integer, minimum: 0, nullable: true, description: "SIGTERM to SIGKILL window; 0 = kill at once." }
         logMaxBytes: { type: integer, format: int64, minimum: 0, description: "0 = the daemon default." }
         logOnFull: { $ref: "#/components/schemas/LogOnFull" }
@@ -865,6 +896,7 @@ components:
             output line matching). Plain entries replace the default policy;
             entries all prefixed `+` (add) or `-` (drop) adjust it. Mixing
             the two, or an entry that doesn't parse, is refused with `invalid`.
+            An EndReason the receiver doesn't know is refused with `unsupported`.
 
     ExecutionDispatch:
       type: object
@@ -879,16 +911,29 @@ components:
         inputs:
           type: object
           additionalProperties: { type: string }
-        timeoutMs: { type: integer, minimum: 0, description: "0 = no timeout. For a config spec it replaces the task's own." }
+          description: |
+            Values of the run's params by key. For a config spec those are the
+            TOML task's params; for any other spec they are the `params` sent
+            with the dispatch. An absent key takes the param's default; a
+            present one, even empty, is that value. A flag's value is `true`
+            or `false`, a number's a decimal. A key that names no param, or a
+            value that doesn't fit its param, is refused as `invalid`.
+        params:
+          type: array
+          description: |
+            For a spec other than config: the parameters the run declares, in
+            declaration order, which `inputs` keys. A config spec takes none.
+          items: { $ref: "#/components/schemas/TaskParam" }
+        timeoutMs: { type: integer, minimum: 0, nullable: true, description: "0 = no timeout. Absent = the task's own for a config spec, else no timeout." }
         options: { $ref: "#/components/schemas/RunOptions" }
         logUpload: { $ref: "#/components/schemas/LogUpload" }
-      required: [executionId, taskId, spec, timeoutMs, logUpload]
+      required: [executionId, taskId, spec, logUpload]
 
     LogUpload:
       $id: LogUpload
       type: string
       description: |
-        Open; an unknown value is treated as archive. What the daemon uploads
+        Open; an unknown value is refused as `unsupported`. What the daemon uploads
         of a run's log: none (it stays on the daemon, read through log:subscribe
         and log:search), archive (one log.archive upload when the run ends),
         stream (as archive, plus log.chunk uploads while it runs).
@@ -913,20 +958,25 @@ components:
     ExecutionUpdate:
       type: object
       description: |
-        A finished execution gets one update with status finished, and,
-        after its log archive is uploaded, a second finished update carrying
-        `log`. Both are sequenced and acked.
+        Each update is a full snapshot of the execution, not a patch: a field
+        it leaves out is unset. A finished execution gets one update with
+        status finished, and, after its log archive is uploaded, a second one
+        repeating it with `log` added. Both are sequenced and acked; the
+        station keeps the first one's outcome.
 
         A service instance's run is an execution the daemon starts itself: its
-        executionId is the daemon's run id, and every update of it carries
-        taskId and instance, so the station records the run from whichever
-        update it sees first.
+        executionId is the daemon's run id, and every update of it carries the
+        service (taskId or taskName, as in service:status) and instance, so
+        the station records the run from whichever update it sees first.
       properties:
         seq: { type: integer, format: int64 }
         executionId: { type: string }
         taskId:
           type: string
-          description: Set on a service instance's run. The service, as in service:status.taskId.
+          description: Set on a run of a service the station declared. Its service:apply taskId.
+        taskName:
+          type: string
+          description: Set on a run of a service from the daemon's own config. Its name.
         instance:
           type: integer
           nullable: true
@@ -943,7 +993,14 @@ components:
           type: boolean
           nullable: true
           description: Set when finished. Whether the run counts as failed under its failures policy.
-        exitCode: { type: integer, nullable: true }
+        exitCode:
+          type: integer
+          nullable: true
+          description: Set when the process exited on its own. Absent for a run that never started or was killed by a signal.
+        signal:
+          type: integer
+          nullable: true
+          description: Set when the process was killed by this signal number.
         usage: { $ref: "#/components/schemas/ExecutionUsage" }
         log: { $ref: "#/components/schemas/LogArchive" }
       required: [seq, executionId, status]
@@ -1043,7 +1100,8 @@ components:
         ts: { type: integer, format: int64, description: Unix ms; absent = unknown. }
         stream: { $ref: "#/components/schemas/LogStream" }
         text: { type: string, description: No trailing newline. }
-        continued: { type: boolean, description: Continues an oversized split line. }
+        continued: { type: boolean, description: This segment continues the previous line, which the daemon split at its maximum line size. }
+        truncated: { type: boolean, description: Set on a log:search hit whose text was cut off at 4 KiB. }
       required: [n, stream, text]
 
     LogStream:
@@ -1056,8 +1114,8 @@ components:
       description: |
         Searches the local logs of the daemon's station executions, dispatched
         or service instances' runs: with executionId that run alone, else
-        every run tasks, since and until select, newest first, one run at a
-        time. Hits stream as log:search:hits (replyTo = this command's id); a
+        every run taskIds, taskNames, since and until select, newest first,
+        one run at a time. Hits stream as log:search:hits (replyTo = this command's id); a
         LogSearchResult ends it once every run is scanned, a cap or timeoutMs
         is reached, or after `cancel`. With executionId, an unknown execution
         is refused with not_found and one not started yet with unavailable.
@@ -1079,19 +1137,22 @@ components:
             both lowercased, as Go's strings.ToLower does).
         executionId:
           type: string
-          description: Search only this execution's log; tasks, since and until are ignored.
+          description: Search only this execution's log; taskIds, taskNames, since and until are ignored.
         fromLine:
           type: integer
           format: int64
           description: With executionId, start at this absolute line, to resume where nextLine left off.
-        tasks:
+        taskIds:
+          type: array
+          items: { type: string }
+          description: Station tasks to search, by the taskId of execution:dispatch or service:apply.
+        taskNames:
           type: array
           items: { type: string }
           description: |
-            Tasks to search; empty = all. An entry is a taskId as sent in
-            execution:dispatch or service:apply, or a task name of the
-            daemon's own (the taskName of a config spec, or a service run's
-            taskId in execution:update).
+            Tasks of the daemon's own config to search, by name (a config
+            spec's taskName, a service's taskName). With taskIds empty too,
+            every task is searched.
         since: { type: integer, format: int64, minimum: 1, description: "Unix ms; only runs that overlap [since, until]: still running, or ended at or after since. Absent = no bound." }
         until: { type: integer, format: int64, minimum: 1, description: "Unix ms; only runs that overlap [since, until]: started at or before until. Absent = no bound." }
         context: { type: integer, minimum: 0, maximum: 5, description: Lines before and after each hit. }
@@ -1135,7 +1196,7 @@ components:
 
     LogSearchHit:
       type: object
-      description: A matching line and its context. Each line's text is cut to 4 KiB, with continued set.
+      description: A matching line and its context. Each line's text is cut to 4 KiB, with truncated set when it was.
       properties:
         executionId: { type: string }
         line: { $ref: "#/components/schemas/LogLine" }
@@ -1190,7 +1251,9 @@ components:
 
     UploadRequestResult:
       type: object
-      description: Fewer targets than asked for means a cap was reached; stop chunking.
+      description: |
+        Fewer targets than asked for means a cap was reached; stop chunking.
+        An empty list means no upload is allowed (the station refused it, or a cap is reached): the daemon stops uploading for that run and doesn't retry.
       properties:
         uploads:
           type: array
@@ -1220,17 +1283,23 @@ components:
         service from the daemon's own config, each apply is the station's
         whole set of overrides of its TOML definition: an absent field (and
         an absent spec) is the TOML's value, not the last apply's.
+
+        Exactly one of taskId and taskName is set, here and in every service
+        message; anything else is refused as `invalid`. A taskName the daemon
+        has no service of is `not_found`.
       properties:
-        taskId:
-          type: string
-          description: The station's task, or the name of a service the daemon defines itself.
+        taskId: { type: string, description: A service the station declared, by its own task id. }
+        taskName: { type: string, description: A service from the daemon's own config, by name. }
         spec:
           $ref: "#/components/schemas/ExecutionSpec"
           description: Absent keeps the command of a service from the daemon's own config.
         settings: { $ref: "#/components/schemas/ServiceSettings" }
         options: { $ref: "#/components/schemas/RunOptions" }
         state: { $ref: "#/components/schemas/DesiredState" }
-      required: [taskId, settings, state]
+        logUpload:
+          $ref: "#/components/schemas/LogUpload"
+          description: What the daemon uploads of each run of this service. Required on every apply.
+      required: [settings, state, logUpload]
 
     DesiredState:
       $id: DesiredState
@@ -1239,16 +1308,19 @@ components:
         Open; an unknown state is refused as `unsupported`. What the daemon makes
         of the service once applied: `running` starts its instances (running
         ones are left alone), `stopped` stops them. Holds until the next
-        apply or service:control, for a service from the daemon's own config
-        too; a daemon restart falls back to that service's autostart.
+        apply or service:control. A daemon restart forgets it: a service from
+        the daemon's own config falls back to its autostart, and a
+        station-declared one is gone until the station applies it again after
+        the next welcome.
       enum: [running, stopped]
 
     ServiceControl:
       type: object
       properties:
-        taskId: { type: string }
+        taskId: { type: string, description: A service the station declared, by its own task id. }
+        taskName: { type: string, description: A service from the daemon's own config, by name. }
         action: { $ref: "#/components/schemas/ServiceAction" }
-      required: [taskId, action]
+      required: [action]
 
     ServiceAction:
       $id: ServiceAction
@@ -1260,11 +1332,11 @@ components:
       type: object
       description: |
         Removes a service the station declared; a taskId the daemon doesn't
-        hold succeeds. A service from the daemon's own config is refused with
-        `forbidden`.
+        hold succeeds. A taskName (a service from the daemon's own config) is
+        refused with `forbidden`.
       properties:
-        taskId: { type: string }
-      required: [taskId]
+        taskId: { type: string, description: A service the station declared, by its own task id. }
+        taskName: { type: string, description: A service from the daemon's own config, by name. }
 
     ServiceStatus:
       type: object
@@ -1274,15 +1346,14 @@ components:
         gets one last status with state removed and no instances; the station
         forgets it.
       properties:
-        taskId:
-          type: string
-          description: The taskId of service:apply for a service the station declared, else the daemon's own task name.
+        taskId: { type: string, description: A service the station declared, by its own task id. }
+        taskName: { type: string, description: A service from the daemon's own config, by name. }
         state: { $ref: "#/components/schemas/ServiceState" }
         instances:
           type: array
           items: { $ref: "#/components/schemas/ServiceInstance" }
-          description: One per desired instance, by index.
-      required: [taskId, state, instances]
+          description: One per desired instance, by its slot.
+      required: [state, instances]
 
     ServiceState:
       $id: ServiceState
@@ -1293,7 +1364,7 @@ components:
     ServiceInstance:
       type: object
       properties:
-        index: { type: integer }
+        instance: { type: integer, description: 0-based slot. }
         state: { $ref: "#/components/schemas/ServiceInstanceState" }
         pid: { type: integer, nullable: true }
         startedAt: { type: integer, format: int64, description: Unix ms. }
@@ -1303,7 +1374,7 @@ components:
         executionId:
           type: string
           description: The slot's current or latest run, as in execution:update. Absent before its first run.
-      required: [index, state, restartCount, startFails]
+      required: [instance, state, restartCount, startFails]
 
     ServiceInstanceState:
       $id: ServiceInstanceState

@@ -6,6 +6,7 @@ package station
 import (
 	"cmp"
 	"encoding/json"
+	"maps"
 	"strings"
 
 	"log/slog"
@@ -36,17 +37,21 @@ func (h *InboundHandler) HandleServiceApply(svc protocol.ServiceApply) error {
 	if svc.State == "" {
 		return newError(protocol.ErrorCodeInvalid, "state is required")
 	}
+	if svc.LogUpload == "" {
+		return newError(protocol.ErrorCodeInvalid, "logUpload is required")
+	}
 	if err := cmp.Or(knownEnum("state", svc.State, protocol.DesiredStateValues),
+		knownEnum("logUpload", svc.LogUpload, protocol.LogUploadValues),
 		knownEnum("settings.restartBackoff", svc.Settings.RestartBackoff, protocol.BackoffValues)); err != nil {
 		return err
 	}
 	running := svc.State == protocol.DesiredStateRunning
 
-	name, existing, err := h.resolveServiceTarget(svc.TaskID)
+	name, own, err := h.resolveServiceTarget(svc.TaskID, svc.TaskName)
 	if err != nil {
 		return err
 	}
-	if existing {
+	if own {
 		found, mutateErr := h.taskManager.MutateTask(name, func(task *model.Task) error {
 			return h.mergeServiceApply(task, svc)
 		})
@@ -54,7 +59,7 @@ func (h *InboundHandler) HandleServiceApply(svc protocol.ServiceApply) error {
 			return mutateErr
 		}
 		if !found {
-			// resolveServiceTarget confirmed the task existed moments ago; a
+			// resolveServiceTarget confirmed the service existed moments ago; a
 			// concurrent reload or service:remove can still have dropped it
 			// in between. Fail closed rather than silently no-op.
 			return newError(protocol.ErrorCodeNotFound, "service %q no longer exists", name)
@@ -68,6 +73,9 @@ func (h *InboundHandler) HandleServiceApply(svc protocol.ServiceApply) error {
 		name = task.Name
 	}
 
+	// Set before the service starts, so its first run already follows it.
+	h.setServiceLogUpload(name, svc.LogUpload)
+
 	// Both are idempotent: a running service is left alone, a stopped one stays stopped.
 	if running {
 		err = h.taskManager.StartService(name)
@@ -77,7 +85,7 @@ func (h *InboundHandler) HandleServiceApply(svc protocol.ServiceApply) error {
 	if err != nil {
 		return newError(protocol.ErrorCodeConflict, "%s", err.Error())
 	}
-	slog.Info("service applied", "task", name, "existing", existing, "state", svc.State)
+	slog.Info("service applied", "task", name, "own", own, "state", svc.State)
 	return nil
 }
 
@@ -88,12 +96,9 @@ func (h *InboundHandler) HandleServiceApply(svc protocol.ServiceApply) error {
 // restart policy, changeable only by editing runwisp.toml and reloading, the
 // same gate resolveDispatchTask enforces for a manual_trigger = false task.
 func (h *InboundHandler) HandleServiceControl(message protocol.ServiceControl) error {
-	taskName, _, err := h.resolveServiceTarget(message.TaskID)
+	taskName, _, err := h.resolveServiceTarget(message.TaskID, message.TaskName)
 	if err != nil {
 		return err
-	}
-	if taskName == "" {
-		return newError(protocol.ErrorCodeInvalid, "taskId is required")
 	}
 	if message.Action == "" {
 		return newError(protocol.ErrorCodeInvalid, "action is required")
@@ -124,35 +129,56 @@ func (h *InboundHandler) HandleServiceControl(message protocol.ServiceControl) e
 	return nil
 }
 
-// HandleServiceRemove tears down a previously declared service: it cancels the
-// service's instances and drops its task from the runner. resolveServiceTarget
-// rejects a non-service name, so a remove can never delete an ordinary TOML
-// task, but a bare-name hit there matches ANY service, TOML-defined or
-// station-declared, since both live in the same registry under the same name.
-// Removal itself is gated separately below on StationTaskID: a TOML-defined
-// [services.*] entry is owned by disk (removing it here would desync the
-// running task set from runwisp.toml with no reload path back, since the
-// reconciler's diff baseline still has it). A taskId that matches nothing is a
-// no-op (the desired end state, service-gone, already holds).
+// HandleServiceRemove tears down a service the station declared: it cancels
+// the service's instances and drops its task from the runner. A service from
+// runwisp.toml is owned by disk (removing it here would desync the running
+// task set from runwisp.toml with no reload path back, since the reconciler's
+// diff baseline still has it). A taskId that matches nothing is a no-op (the
+// desired end state, service-gone, already holds).
 func (h *InboundHandler) HandleServiceRemove(message protocol.ServiceRemove) error {
-	// existing is only a bare-name hit; a station-declared service lives under
-	// its sanitized name, so look that up rather than trust it.
-	name, _, err := h.resolveServiceTarget(message.TaskID)
+	name, own, err := h.resolveServiceTarget(message.TaskID, message.TaskName)
 	if err != nil {
 		return err
 	}
-	task, ok := h.taskManager.GetTask(name)
-	if !ok {
-		// Removed concurrently between resolve and here; desired end state
-		// (service-gone) already holds.
-		return nil
-	}
-	if task.StationTaskID == "" {
+	if own {
 		return newError(protocol.ErrorCodeForbidden, "service %q is defined in runwisp.toml; the station cannot remove it", name)
 	}
+	if _, ok := h.taskManager.GetTask(name); !ok {
+		return nil
+	}
 	h.taskManager.RemoveTask(name)
+	h.forgetServiceLogUpload(name)
 	slog.Info("service removed", "task", name)
 	return nil
+}
+
+// setServiceLogUpload records what the station wants uploaded of each run of
+// the service called name.
+func (h *InboundHandler) setServiceLogUpload(name string, mode protocol.LogUpload) {
+	h.svcLogMu.Lock()
+	defer h.svcLogMu.Unlock()
+	if h.serviceLogUpload == nil {
+		h.serviceLogUpload = map[string]protocol.LogUpload{}
+	}
+	h.serviceLogUpload[name] = mode
+}
+
+func (h *InboundHandler) forgetServiceLogUpload(name string) {
+	h.svcLogMu.Lock()
+	defer h.svcLogMu.Unlock()
+	delete(h.serviceLogUpload, name)
+}
+
+// serviceLogUploadFor is the logUpload of the service called name, by its local
+// task name. A service no apply has named (one only runwisp.toml defines)
+// keeps the stream the daemon always made of its runs.
+func (h *InboundHandler) serviceLogUploadFor(name string) protocol.LogUpload {
+	h.svcLogMu.Lock()
+	defer h.svcLogMu.Unlock()
+	if mode, ok := h.serviceLogUpload[name]; ok {
+		return mode
+	}
+	return protocol.LogUploadStream
 }
 
 // buildServiceTask maps a service:apply payload onto a supervisable model.Task.
@@ -161,9 +187,6 @@ func (h *InboundHandler) HandleServiceRemove(message protocol.ServiceRemove) err
 // reports carry the taskId itself.
 func (h *InboundHandler) buildServiceTask(svc protocol.ServiceApply, running bool) (*model.Task, error) {
 	taskID := strings.TrimSpace(svc.TaskID)
-	if taskID == "" {
-		return nil, newError(protocol.ErrorCodeInvalid, "taskId is required")
-	}
 	if specAbsent(svc.Spec) {
 		return nil, newError(protocol.ErrorCodeInvalid, "spec is required for a service this daemon doesn't define")
 	}
@@ -187,9 +210,8 @@ func (h *InboundHandler) buildServiceTask(svc protocol.ServiceApply, running boo
 		Restart:       model.RestartAlways,
 		Instances:     instances,
 		MaxConcurrent: instances,
-		// Declared by the control plane, not TOML: only such a service may
-		// later be torn down by service:remove (see resolveServiceTarget /
-		// HandleServiceRemove).
+		// Declared by the control plane, not TOML: reported by this id, and
+		// only such a service may be torn down by service:remove.
 		StationTaskID: taskID,
 		// The protocol has no manual_trigger-equivalent field, so this must be
 		// explicit: the zero value is false, which would lock the station out of
@@ -237,28 +259,35 @@ func checkServiceInstances(name string, instances int) error {
 	return nil
 }
 
-// resolveServiceTarget maps a station-supplied taskId onto a registered
-// task name. A synced TOML service is addressed by its bare name, so a literal
-// registry hit against a *service* means "merge onto this existing definition"
-// (existing=true). A station-declared service carries a ULID with no literal
-// match; it falls back to the sanitized station-<id> form (existing=false) used
-// by buildServiceTask, so control/status/apply all resolve to the same name.
+// resolveServiceTarget maps a service message's target onto a registered task
+// name: taskName is a service from runwisp.toml (own=true), taskId one the
+// station declared, registered as station-<id> (buildServiceTask). Exactly one
+// is set.
 //
-// A bare-name hit on a *non-service* task (a cron/one-shot TOML task) is
-// rejected: station service handling must never merge onto — and so overwrite the
-// disk-defined run= of — a task that isn't a service. This upholds the "run=
-// comes from disk only" invariant against a control-plane peer aiming a
-// service:apply at an ordinary task's name.
-func (h *InboundHandler) resolveServiceTarget(taskID string) (name string, existing bool, err error) {
-	if n := strings.TrimSpace(taskID); n != "" {
-		if t, ok := h.taskManager.GetTask(n); ok {
-			if !t.Kind.IsService() {
-				return "", false, newError(protocol.ErrorCodeConflict, "task %q is not a service; a station service message cannot target it", n)
-			}
-			return n, true, nil
-		}
+// A taskName on anything but a TOML service is refused: station service
+// handling must never merge onto, and so overwrite the disk-defined run= of,
+// an ordinary task. Likewise a taskId whose station-<id> name a local task
+// already holds is refused rather than replaced.
+func (h *InboundHandler) resolveServiceTarget(taskID, taskName string) (name string, own bool, err error) {
+	taskID, taskName = strings.TrimSpace(taskID), strings.TrimSpace(taskName)
+	if (taskID == "") == (taskName == "") {
+		return "", false, newError(protocol.ErrorCodeInvalid, "exactly one of taskId and taskName is required")
 	}
-	return sanitizeStationTaskName(taskID), false, nil
+	if taskName != "" {
+		t, ok := h.taskManager.GetTask(taskName)
+		if !ok || t.StationTaskID != "" || t.Ephemeral {
+			return "", false, newError(protocol.ErrorCodeNotFound, "no service %q in this daemon's config", taskName)
+		}
+		if !t.Kind.IsService() {
+			return "", false, newError(protocol.ErrorCodeConflict, "task %q is not a service; a station service message cannot target it", taskName)
+		}
+		return taskName, true, nil
+	}
+	name = sanitizeStationTaskName(taskID)
+	if t, ok := h.taskManager.GetTask(name); ok && t.StationTaskID == "" && !t.Ephemeral {
+		return "", false, newError(protocol.ErrorCodeConflict, "task %q is defined locally; a station service cannot take its name", name)
+	}
+	return name, false, nil
 }
 
 // mergeServiceApply overlays the fields a service:apply carries onto a synced
@@ -320,7 +349,10 @@ func (h *InboundHandler) mergeServiceApply(task *model.Task, svc protocol.Servic
 // crash instead of a verdict. A service with no resolvable definition at all
 // can't be checked, so it is refused rather than waved through.
 func (h *InboundHandler) checkEnvOverrideAllowed(task *model.Task, cfg *protocol.RunOptions) error {
-	if cfg == nil || len(cfg.Env) == 0 {
+	// Only an env that differs from the task's own is an override, so the
+	// station echoing the TOML's env back never trips the gate. An empty env
+	// that clears a non-empty one is an override.
+	if cfg == nil || cfg.Env == nil || maps.Equal(cfg.Env, task.Env) {
 		return nil
 	}
 	execDef := task.ResolvedExecutionDef()

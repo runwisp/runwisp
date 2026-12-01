@@ -151,6 +151,7 @@ func applyInheritedFailures(task *model.Task, d Defaults) {
 		return
 	}
 	task.Failures = task.FailureSpec.Resolve(d.Failures)
+	task.FailureTokens = task.FailureSpec.Strings()
 	task.FailureSpec = nil
 }
 

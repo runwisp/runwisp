@@ -26,6 +26,10 @@ import (
 // an operator can't pause; the wrapped message names the reason.
 var ErrNotPausable = errors.New("schedule cannot be paused")
 
+// ErrInvalidParams rejects a trigger whose supplied parameter values don't fit
+// the task's declared params; the wrapped message names the offending one.
+var ErrInvalidParams = errors.New("invalid parameters")
+
 // ErrOverlapSkipped and ErrQueueFull reject a trigger because the task is busy:
 // on_overlap = "skip" with a run active, or on_overlap = "queue" at max_queued.
 // The rejected run is still recorded, as skipped or queue_full.

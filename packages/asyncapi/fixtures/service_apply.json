@@ -22,6 +22,7 @@
       },
       "gracefulStopMs": 5000
     },
-    "state": "running"
+    "state": "running",
+    "logUpload": "none"
   }
 }

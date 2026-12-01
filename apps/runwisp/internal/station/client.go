@@ -350,7 +350,7 @@ func (client *Client) probeAvailability(ctx context.Context) {
 func (client *Client) buildHello(ctx context.Context) protocol.Hello {
 	hash := client.taskCatalog().Hash
 	return protocol.Hello{
-		InstanceID: client.config.Fingerprint,
+		InstallID:  client.config.Fingerprint,
 		Agent:      client.agentInfo(),
 		Features:   client.features(),
 		TasksHash:  hash,
@@ -526,31 +526,34 @@ func (client *Client) snapshotForSync() (map[string]*model.Task, []string) {
 	return snapshot, services
 }
 
-// serviceTaskID is the taskId a service is known by on the wire: the
-// station's for one it declared, else the task's own name. A station-declared
+// serviceRef is how a service is named on the wire: exactly one of taskID (a
+// service the station declared) and taskName (one from runwisp.toml).
+type serviceRef struct{ taskID, taskName string }
+
+// serviceRefOf names the service registered as name. A station-declared
 // service isn't registered again until the station re-applies it after a
-// daemon restart, so an update for its run read back from before then names
-// it by the "station-" name no TOML task holds (sanitizeStationTaskName), and
-// that prefix is taken off. Station task ids pass the sanitizing unchanged.
-func (client *Client) serviceTaskID(name string) string {
-	task, ok := client.deps.TaskManager.GetTask(name)
-	if ok {
+// daemon restart, so an update for its run read back from before then has
+// only the "station-" name (sanitizeStationTaskName) to go by, and that
+// prefix is taken off. Station task ids pass the sanitizing unchanged.
+func (client *Client) serviceRefOf(name string) serviceRef {
+	if task, ok := client.deps.TaskManager.GetTask(name); ok {
 		if task.StationTaskID != "" {
-			return task.StationTaskID
+			return serviceRef{taskID: task.StationTaskID}
 		}
-		return name
+		return serviceRef{taskName: name}
 	}
 	if id, ok := strings.CutPrefix(name, stationTaskPrefix); ok {
-		return id
+		return serviceRef{taskID: id}
 	}
-	return name
+	return serviceRef{taskName: name}
 }
 
 // appendUpdate stores an execution update for delivery, naming a service
 // run's task the way the station knows it.
 func (client *Client) appendUpdate(update *protocol.ExecutionUpdate) {
-	if update != nil && update.TaskID != "" {
-		update.TaskID = client.serviceTaskID(update.TaskID)
+	if update != nil && update.TaskName != "" {
+		ref := client.serviceRefOf(update.TaskName)
+		update.TaskID, update.TaskName = ref.taskID, ref.taskName
 	}
 	client.outbox.append(update)
 }
@@ -563,14 +566,14 @@ func (g *goodbyeError) Error() string {
 }
 
 // delay is how long to wait before reconnecting: retryAfterMs plus jitter, or
-// for draining a random time in [0, retryAfterMs] so a fleet spreads out. 0
-// means the station named no wait; the normal backoff applies.
+// with retrySpread a random time in [0, retryAfterMs] so a fleet spreads out.
+// 0 means the station named no wait; the normal backoff applies.
 func (g *goodbyeError) delay() time.Duration {
 	after := time.Duration(g.RetryAfterMs) * time.Millisecond
 	if after <= 0 {
 		return 0
 	}
-	if g.Code == protocol.GoodbyeCodeDraining {
+	if g.RetrySpread {
 		return rand.N(after + 1)
 	}
 	return after + rand.N(time.Duration(float64(after)*reconnectJitterFraction)+1)

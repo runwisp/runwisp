@@ -155,7 +155,7 @@ func executionUpdate(run *model.Run) *protocol.ExecutionUpdate {
 	}
 	update := &protocol.ExecutionUpdate{ExecutionID: executionIDOf(run), StartedAt: unixMs(run.StartedAt)}
 	if run.ExecutionID == nil {
-		update.TaskID = run.TaskName
+		update.TaskName = run.TaskName
 		update.Instance = new(run.InstanceIndex)
 	}
 	switch {
@@ -170,7 +170,14 @@ func executionUpdate(run *model.Run) *protocol.ExecutionUpdate {
 	update.FinishedAt = unixMs(run.EndedAt)
 	update.Reason = protocol.EndReason(*run.EndReason)
 	update.IsFailure = new(run.IsFailure)
-	update.ExitCode = new(run.ExitCode)
+	// The exit code is only the process's own: a run that never started, or
+	// one a signal killed, has none, and the signal is sent instead.
+	if run.ExitCode >= 0 {
+		update.ExitCode = new(run.ExitCode)
+	}
+	if run.Signal > 0 {
+		update.Signal = new(run.Signal)
+	}
 	if run.PeakMemoryBytes != nil || run.CPUTimeMs != nil {
 		update.Usage = &protocol.ExecutionUsage{PeakMemoryBytes: run.PeakMemoryBytes, CpuTimeMs: run.CPUTimeMs}
 	}

@@ -106,8 +106,18 @@ func TestExecutionUpdate_FinishedCarriesOutcome(t *testing.T) {
 	assert.Equal(t, protocol.ExecutionStatusFinished, u.Status)
 	assert.Equal(t, protocol.EndReasonTimeout, u.Reason, "the reason goes out as the daemon's EndReason")
 	assert.Equal(t, new(true), u.IsFailure)
-	assert.Equal(t, new(-1), u.ExitCode)
+	assert.Nil(t, u.ExitCode, "a run that never exited on its own has no exit code")
+	assert.Nil(t, u.Signal)
 	assert.Equal(t, ended.UnixMilli(), u.FinishedAt)
+
+	run.ExitCode = 3
+	assert.Equal(t, new(3), executionUpdate(run).ExitCode)
+
+	// A process a signal killed has the signal and no exit code.
+	run.ExitCode, run.Signal = -1, 15
+	u = executionUpdate(run)
+	assert.Nil(t, u.ExitCode)
+	assert.Equal(t, new(15), u.Signal)
 
 	run.Status, run.EndReason = model.PhaseRunning, nil
 	u = executionUpdate(run)
@@ -115,7 +125,7 @@ func TestExecutionUpdate_FinishedCarriesOutcome(t *testing.T) {
 	assert.Nil(t, u.IsFailure)
 
 	u = executionUpdate(&model.Run{ID: "r1", TaskName: "web", InstanceIndex: 2, Status: model.PhaseRunning})
-	assert.Equal(t, &protocol.ExecutionUpdate{ExecutionID: "r1", TaskID: "web", Instance: new(2), Status: protocol.ExecutionStatusRunning}, u,
+	assert.Equal(t, &protocol.ExecutionUpdate{ExecutionID: "r1", TaskName: "web", Instance: new(2), Status: protocol.ExecutionStatusRunning}, u,
 		"a service instance's run goes by its run id, naming its task and instance")
 }
 
@@ -176,15 +186,15 @@ func TestEncodeFrame_MatchesMarshal(t *testing.T) {
 
 // The station knows a service it declared by its own taskId and a TOML one by
 // its name, in service:status, execution:update and tasks:sync alike.
-func TestServiceTaskID(t *testing.T) {
+func TestServiceRefOf(t *testing.T) {
 	declared := &model.Task{Name: "station-01JC8Y7W", Kind: model.KindService, StationTaskID: "01JC8Y7W"}
 	toml := &model.Task{Name: "station-web", Kind: model.KindService}
 	client := &Client{deps: Dependencies{TaskManager: &fakeTaskRunner{tasks: map[string]*model.Task{declared.Name: declared, toml.Name: toml}}}}
 
-	assert.Equal(t, "01JC8Y7W", client.serviceTaskID("station-01JC8Y7W"))
-	assert.Equal(t, "station-web", client.serviceTaskID("station-web"), "a TOML service keeps its name, prefix or not")
-	assert.Equal(t, "01JC8Y9A", client.serviceTaskID("station-01JC8Y9A"), "one not re-declared since a restart")
-	assert.Equal(t, "web", client.serviceTaskID("web"))
+	assert.Equal(t, serviceRef{taskID: "01JC8Y7W"}, client.serviceRefOf("station-01JC8Y7W"))
+	assert.Equal(t, serviceRef{taskName: "station-web"}, client.serviceRefOf("station-web"), "a TOML service keeps its name, prefix or not")
+	assert.Equal(t, serviceRef{taskID: "01JC8Y9A"}, client.serviceRefOf("station-01JC8Y9A"), "one not re-declared since a restart")
+	assert.Equal(t, serviceRef{taskName: "web"}, client.serviceRefOf("web"))
 
 	tasks, services := client.snapshotForSync()
 	assert.Equal(t, []string{"01JC8Y7W"}, services)

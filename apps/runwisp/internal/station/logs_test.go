@@ -419,7 +419,7 @@ func TestServiceRun_ReportedAsExecution(t *testing.T) {
 	publishRun(h.bus, events.EventRunStarted, &model.Run{ID: "r1", TaskName: "web", InstanceIndex: 1, Status: model.PhaseRunning, StartedAt: &started})
 
 	up := stationtest.Decode[protocol.ExecutionUpdate](t, st, "execution:update", nil)
-	assert.Equal(t, protocol.ExecutionUpdate{Seq: 1, ExecutionID: "r1", TaskID: "web", Instance: new(1), Status: protocol.ExecutionStatusRunning, StartedAt: started.UnixMilli()}, up)
+	assert.Equal(t, protocol.ExecutionUpdate{Seq: 1, ExecutionID: "r1", TaskName: "web", Instance: new(1), Status: protocol.ExecutionStatusRunning, StartedAt: started.UnixMilli()}, up)
 	assert.Equal(t, 1, st.Count("execution:update"), "the CLI run is not reported")
 	assert.True(t, h.client.tracker.Known("r1"))
 	assert.True(t, h.client.uploader.isPending("r1"), "its log is archived when it ends")
@@ -439,4 +439,23 @@ func TestLogSubscribe_ServiceRunByRunID(t *testing.T) {
 	res := st.Result(t, id, nil)
 	require.NotNil(t, res.Error, "a run no dispatch created is a service's or nobody's")
 	assert.Equal(t, protocol.ErrorCodeNotFound, res.Error.Code)
+}
+
+// A service's logUpload decides what its runs upload: none keeps the log here
+// and asks the station nothing; archive uploads it once the run ends.
+func TestServiceRun_FollowsLogUpload(t *testing.T) {
+	st, h := newServiceHarness(t)
+	h.start(t)
+	started := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
+
+	h.client.handler.setServiceLogUpload("web", protocol.LogUploadNone)
+	publishRun(h.bus, events.EventRunStarted, &model.Run{ID: "r1", TaskName: "web", Status: model.PhaseRunning, StartedAt: &started})
+	stationtest.Decode[protocol.ExecutionUpdate](t, st, "execution:update", nil)
+	assert.False(t, h.client.uploader.isPending("r1"), "logUpload none: nothing is archived")
+
+	h.client.handler.setServiceLogUpload("web", protocol.LogUploadArchive)
+	publishRun(h.bus, events.EventRunStarted, &model.Run{ID: "r2", TaskName: "web", Status: model.PhaseRunning, StartedAt: &started})
+	stationtest.Decode[protocol.ExecutionUpdate](t, st, "execution:update", nil)
+	assert.True(t, h.client.uploader.isPending("r2"))
+	assert.False(t, h.client.uploader.wantsStream("r2"), "logUpload archive: no chunks while it runs")
 }

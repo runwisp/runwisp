@@ -97,7 +97,8 @@ func TestLogSearch_FiltersRunsNewestFirstWithContext(t *testing.T) {
 
 	hits, res := grepResult(t, st, protocol.LogSearch{
 		Terms:     []protocol.LogSearchTerm{word("error")},
-		Tasks:     []string{"T1", "backup"},
+		TaskIds:   []string{"T1"},
+		TaskNames: []string{"backup"},
 		Since:     grepDay.UnixMilli(),
 		Until:     grepDay.Add(30 * time.Minute).UnixMilli(),
 		Context:   1,
@@ -138,7 +139,7 @@ func TestLogSearch_SearchesServiceRuns(t *testing.T) {
 	}
 
 	hits, res := grepResult(t, st, protocol.LogSearch{
-		Terms: []protocol.LogSearchTerm{word("error")}, Tasks: []string{"web", "api", "backup"}, MaxHits: 100, TimeoutMs: 5000,
+		Terms: []protocol.LogSearchTerm{word("error")}, TaskIds: []string{"api"}, TaskNames: []string{"web", "backup"}, MaxHits: 100, TimeoutMs: 5000,
 	})
 	assert.Equal(t, []string{"run-web-live:ERROR live instance", api.ID + ":ERROR api", old.ID + ":ERROR old instance"}, hitLines(hits))
 	assert.Equal(t, 3, res.Progress.RunsTotal)
@@ -183,7 +184,8 @@ func TestLogSearch_FramesStayUnderMaxFrameBytes(t *testing.T) {
 	require.Len(t, hits, 4)
 	for _, hit := range hits {
 		assert.Len(t, hit.Line.Text, grepMaxLineBytes)
-		assert.True(t, hit.Line.Continued)
+		assert.True(t, hit.Line.Truncated)
+		assert.False(t, hit.Line.Continued, "a cut line is not a split one")
 		assert.Less(t, len(hit.Before)+len(hit.After), 3, "context trimmed to fit")
 	}
 }
@@ -276,7 +278,8 @@ func TestGrepRing_KeepsTheLastLinesInOrder(t *testing.T) {
 	assert.Equal(t, []int64{3, 4, 5}, []int64{lines[0].N, lines[1].N, lines[2].N})
 	assert.Equal(t, "line 3", lines[0].Text)
 	assert.Equal(t, long[:grepMaxLineBytes], lines[1].Text, "cut as a hit line is")
-	assert.True(t, lines[1].Continued)
+	assert.True(t, lines[1].Truncated)
+	assert.False(t, lines[1].Continued)
 	assert.Equal(t, "line 5", lines[2].Text)
 
 	r.reset()

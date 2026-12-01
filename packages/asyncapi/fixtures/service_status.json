@@ -5,7 +5,7 @@
     "state": "degraded",
     "instances": [
       {
-        "index": 0,
+        "instance": 0,
         "state": "running",
         "pid": 4242,
         "startedAt": 1794477480000,
@@ -14,7 +14,7 @@
         "executionId": "01JC8Y9A2B3C4D5E6F7G8H9J0K"
       },
       {
-        "index": 1,
+        "instance": 1,
         "state": "restarting",
         "restartCount": 3,
         "startFails": 2,

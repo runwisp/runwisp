@@ -32,6 +32,10 @@ type InboundHandler struct {
 	appendUpdate func(*protocol.ExecutionUpdate)
 	uploader     *LogUploader
 	tracker      *ExecutionTracker
+	// serviceLogUpload is the logUpload of each service's latest apply, by its
+	// local task name (see serviceLogUploadFor).
+	svcLogMu         sync.Mutex
+	serviceLogUpload map[string]protocol.LogUpload
 }
 
 // InboundHandlerDeps bundles the collaborators an InboundHandler needs.
@@ -86,6 +90,12 @@ func (h *InboundHandler) HandleExecutionDispatch(ctx context.Context, d protocol
 	if err != nil {
 		return err
 	}
+	if d.LogUpload == "" {
+		return newError(protocol.ErrorCodeInvalid, "logUpload is required")
+	}
+	if err := knownEnum("logUpload", d.LogUpload, protocol.LogUploadValues); err != nil {
+		return err
+	}
 
 	// Idempotent re-dispatch: the station re-sends a dispatch whose result it
 	// never got. A known execution is accepted again without a second run.
@@ -110,9 +120,8 @@ func (h *InboundHandler) HandleExecutionDispatch(ctx context.Context, d protocol
 		return err
 	}
 
-	// TOML-defined tasks resolve inputs against their declared params;
-	// buildDynamicStationTask declares an env-kind param per key for inline
-	// executions, so both paths resolve the same way here.
+	// Both paths resolve inputs against the task's declared params: a TOML
+	// task's, or for an inline execution the dispatch's params.
 	run, err := h.taskManager.TriggerRunWithOptions(taskName, runtime.TriggerRunOptions{
 		TriggeredBy: model.TriggeredByStation,
 		ExecutionID: executionID,
@@ -130,6 +139,9 @@ func (h *InboundHandler) HandleExecutionDispatch(ctx context.Context, d protocol
 		}
 		h.tracker.Release(executionID)
 		h.uploader.forget(ctx, executionID)
+		if errors.Is(err, runtime.ErrInvalidParams) {
+			return newError(protocol.ErrorCodeInvalid, "%s", err.Error())
+		}
 		return newError(protocol.ErrorCodeConflict, "%s", err.Error())
 	}
 

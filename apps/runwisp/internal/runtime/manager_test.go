@@ -2034,3 +2034,17 @@ func TestTriggerRunOverlay(t *testing.T) {
 	assert.Equal(t, []int64{42, 42}, seen)
 	assert.Zero(t, task.LogMaxSize)
 }
+
+// A supplied value that doesn't fit the task's params rejects the trigger
+// with ErrInvalidParams, so callers can tell it from a busy or disabled task.
+func TestTriggerRejectsUnknownParam(t *testing.T) {
+	jm, _, _ := newTestManager(t)
+	jm.UpsertTask(testTask("task1", model.PolicySkip, 1))
+
+	run, err := jm.TriggerRunWithOptions("task1", TriggerRunOptions{
+		TriggeredBy: model.TriggeredByAPI,
+		Params:      map[string]*string{"nope": new("x")},
+	})
+	assert.Nil(t, run)
+	assert.ErrorIs(t, err, ErrInvalidParams)
+}

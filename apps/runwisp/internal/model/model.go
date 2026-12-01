@@ -262,6 +262,12 @@ type Task struct {
 	// has finished with (and on Tasks built outside the loader).
 	FailureSpec *FailureSpec `toml:"-" json:"-"`
 
+	// FailureTokens is the `failures` list the task's own TOML set, rendered
+	// by FailureSpec.Strings and kept after config load for tasks:sync (which
+	// sends it as options.failures). nil when the TOML set none, so an
+	// inherited [defaults] list is not sent.
+	FailureTokens []string `toml:"-" json:"-"`
+
 	// Ephemeral marks a task the daemon registered at runtime for a single
 	// station-dispatched inline execution (never from TOML, never in the task
 	// registry). The run manager reaps such a task — and its queue-drain

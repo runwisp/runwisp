@@ -34,12 +34,37 @@ func TestSpecRoundTrip(t *testing.T) {
 // A disabled block isn't built, so it isn't sent; a body kind this daemon
 // doesn't know is refused.
 func TestSpecConversion(t *testing.T) {
-	out, err := marshalSpec(&model.ContainerExecution{Script: "x", Blocks: []model.DockerfileBlock{
-		{Label: "on", Dockerfile: "RUN a", Enabled: true}, {Label: "off", Dockerfile: "RUN b"},
-	}})
+	blocks := []model.DockerfileBlock{{Label: "on", Dockerfile: "RUN a", Enabled: true}, {Label: "off", Dockerfile: "RUN b"}}
+	out, err := marshalSpec(&model.ContainerExecution{Script: "x", BaseImage: "alpine", Blocks: blocks})
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"type":"container","script":"x","blocks":[{"label":"on","dockerfile":"RUN a"}]}`, string(out))
+	assert.JSONEq(t, `{"type":"container","script":"x","baseImage":"alpine","blocks":[{"label":"on","dockerfile":"RUN a"}]}`, string(out))
+
+	// A raw Dockerfile replaces the image and blocks, so they aren't sent.
+	out, err = marshalSpec(&model.ContainerExecution{Script: "x", BaseImage: "alpine", Blocks: blocks, Dockerfile: "FROM b"})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"type":"container","script":"x","dockerfile":"FROM b"}`, string(out))
+
+	// A container spec has exactly one of a Dockerfile and a base image.
+	for _, bad := range []string{
+		`{"type":"container","script":"x"}`,
+		`{"type":"container","script":"x","baseImage":"a","dockerfile":"FROM b"}`,
+		`{"type":"container","script":"x","blocks":[{"label":"l","dockerfile":"RUN a"}],"dockerfile":"FROM b"}`,
+	} {
+		_, err = parseSpec(json.RawMessage(bad))
+		assert.Error(t, err, bad)
+	}
 
 	_, err = parseSpec(json.RawMessage(`{"type":"http","method":"GET","url":"https://x","body":{"kind":"xml"}}`))
 	assert.Error(t, err)
+}
+
+// A param's type is always sent: runwisp.toml leaves a string param's empty.
+// Params keep their declaration order, and each carries its key.
+func TestTaskParamsSendTypeInOrder(t *testing.T) {
+	got := taskParams([]model.TaskParam{{Kind: model.ParamEnv, Key: "B"}, {Kind: model.ParamArg, Key: "A", Type: model.ParamTypeNumber}})
+	assert.Equal(t, []protocol.TaskParam{
+		{Key: "B", Kind: protocol.ParamKindEnv, Type: protocol.ParamTypeString},
+		{Key: "A", Kind: protocol.ParamKindArg, Type: protocol.ParamTypeNumber},
+	}, got)
+	assert.Nil(t, taskParams(nil))
 }

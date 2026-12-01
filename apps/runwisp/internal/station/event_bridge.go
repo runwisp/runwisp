@@ -9,6 +9,7 @@ import (
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/crashguard"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/events"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/generated/protocol"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/logutil"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
@@ -79,11 +80,12 @@ func (b *EventBridge) handleRunEvent(ctx context.Context, event events.Event) {
 	}
 	if service {
 		// Recorded before the update, like a dispatch's (see
-		// HandleExecutionDispatch). A service runs for long, so its log always
-		// streams; the station refuses the chunks when its log storage mode
-		// doesn't want them.
-		if err := b.client.uploader.RegisterDispatch(ctx, executionID, true); err != nil {
-			slog.Warn("failed to record the service run's log for archival", "executionId", executionID, "err", err)
+		// HandleExecutionDispatch), and only when the service's logUpload wants
+		// an upload: the station would refuse one of none.
+		if mode := b.client.handler.serviceLogUploadFor(run.TaskName); mode != protocol.LogUploadNone {
+			if err := b.client.uploader.RegisterDispatch(ctx, executionID, mode == protocol.LogUploadStream); err != nil {
+				slog.Warn("failed to record the service run's log for archival", "executionId", executionID, "err", err)
+			}
 		}
 	}
 	b.client.appendUpdate(update)

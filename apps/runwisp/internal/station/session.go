@@ -293,7 +293,7 @@ func (s *session) outboxLoop() error {
 // lifecycle events sends one frame per service. A service it reported that
 // no longer exists gets one last status with state removed.
 func (s *session) servicesLoop() error {
-	reported := map[string]struct{}{}
+	reported := map[string]serviceRef{}
 	s.rescanServices()
 	for {
 		select {
@@ -315,7 +315,7 @@ func (s *session) servicesLoop() error {
 
 // dueServices takes the services to report on: the changed ones, and after a
 // rescan every service plus every one reported (some may be gone).
-func (s *session) dueServices(reported map[string]struct{}) map[string]struct{} {
+func (s *session) dueServices(reported map[string]serviceRef) map[string]struct{} {
 	s.mu.Lock()
 	names, rescan := s.dirty, s.rescan
 	s.dirty, s.rescan = map[string]struct{}{}, false
@@ -326,25 +326,29 @@ func (s *session) dueServices(reported map[string]struct{}) map[string]struct{} 
 				names[svc.Name] = struct{}{}
 			}
 		}
-		maps.Copy(names, reported)
+		for name := range reported {
+			names[name] = struct{}{}
+		}
 	}
 	return names
 }
 
 // serviceStatus is the status to send for service name, keeping reported
-// (the services the station has a status of) up to date. ok is false for a
-// service that's gone and was never reported: there's nothing to send.
-func (s *session) serviceStatus(name string, reported map[string]struct{}) (protocol.ServiceStatus, bool) {
-	taskID := s.client.serviceTaskID(name)
+// (the services the station has a status of, by how it was named) up to
+// date. ok is false for a service that's gone and was never reported:
+// there's nothing to send. A gone one is named as it was while it lived.
+func (s *session) serviceStatus(name string, reported map[string]serviceRef) (protocol.ServiceStatus, bool) {
 	if snapshot, ok := s.client.deps.TaskManager.ServiceSnapshot(name); ok {
-		reported[name] = struct{}{}
-		return newServiceStatus(taskID, snapshot), true
+		ref := s.client.serviceRefOf(name)
+		reported[name] = ref
+		return newServiceStatus(ref, snapshot), true
 	}
-	if _, was := reported[name]; !was {
+	ref, was := reported[name]
+	if !was {
 		return protocol.ServiceStatus{}, false
 	}
 	delete(reported, name)
-	return protocol.ServiceStatus{TaskID: taskID, State: protocol.ServiceStateRemoved, Instances: []protocol.ServiceInstance{}}, true
+	return protocol.ServiceStatus{TaskID: ref.taskID, TaskName: ref.taskName, State: protocol.ServiceStateRemoved, Instances: []protocol.ServiceInstance{}}, true
 }
 
 func (s *session) serviceChanged(name string) {

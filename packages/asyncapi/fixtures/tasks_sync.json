@@ -42,8 +42,9 @@
         ],
         "jitterMs": 30000,
         "catchUp": "latest",
-        "params": {
-          "TARGET": {
+        "params": [
+          {
+            "key": "TARGET",
             "kind": "env",
             "type": "string",
             "required": true,
@@ -55,7 +56,7 @@
             "allowCustom": true,
             "description": "What to dump"
           }
-        }
+        ]
       },
       {
         "name": "web",

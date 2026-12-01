@@ -150,7 +150,7 @@ func (u *LogUploader) Archive(ctx context.Context, run *model.Run, chunks *int) 
 		return nil
 	}
 	if len(res.Uploads) == 0 {
-		// The station doesn't want this archive (log storage off or full).
+		// No upload is allowed (the station's cap is reached): no retry.
 		u.forget(ctx, executionID)
 		return nil
 	}

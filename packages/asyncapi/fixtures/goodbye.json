@@ -4,6 +4,7 @@
     "code": "draining",
     "message": "station restarting",
     "retry": true,
-    "retryAfterMs": 30000
+    "retryAfterMs": 30000,
+    "retrySpread": true
   }
 }

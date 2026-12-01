@@ -178,6 +178,7 @@ func (m *defaultTaskManager) recordRunOutcome(task *model.Task, run *model.Run, 
 	}
 	run.PeakMemoryBytes, run.CPUTimeMs = result.PeakMemoryBytes, result.CPUTimeMs
 	run.StdoutLines, run.StderrLines = result.StdoutLines, result.StderrLines
+	run.Signal = result.Signal
 	run.End(task, outcome.endReason, result.ExitCode, endTime)
 
 	m.persistence.PersistExisting(run)
@@ -224,7 +225,7 @@ func (m *defaultTaskManager) retireRun(task *model.Task, run *model.Run, runDura
 		startRetries := model.OrDefault(task.RestartAttempts, config.DefaultStartRetries)
 		nextRestartAttempt, serviceFatal = ts.supervisor.RecordExit(
 			run.InstanceIndex, runDuration, startRetries, failedStart)
-		ts.supervisor.SetLastExitCode(run.InstanceIndex, exitCode)
+		ts.supervisor.SetLastExitCode(run.InstanceIndex, exitedCode(exitCode))
 		ts.supervisor.SetLastRun(run.InstanceIndex, run.ID)
 		if serviceFatal {
 			fatalAttempts = ts.supervisor.StartFails(run.InstanceIndex)
@@ -244,6 +245,15 @@ func (m *defaultTaskManager) retireRun(task *model.Task, run *model.Run, runDura
 // under m.mu in the same critical section that frees the slot, so a Start
 // reserving it right after never has its new run flagged exited, and before
 // the terminal event, so a client refreshing on it never sees "restarting".
+// exitedCode is a run's exit code as reported: nil when the process never exited
+// on its own (it never ran, or a signal killed it), where the run keeps -1.
+func exitedCode(code int) *int {
+	if code < 0 {
+		return nil
+	}
+	return &code
+}
+
 func markExitedIfDone(sup *services.Supervisor, task *model.Task, run *model.Run, endReason model.EndReason, exitCode int) {
 	ended := *run
 	ended.End(task, endReason, exitCode, time.Time{})

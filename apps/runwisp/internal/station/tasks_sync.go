@@ -41,6 +41,11 @@ func buildTaskDefinition(t *model.Task, daemonTZ string) (protocol.TaskDefinitio
 	if execDef == nil {
 		return protocol.TaskDefinition{}, false
 	}
+	// The spec set has no sdk type: an SDK unit runs in an app on this host,
+	// so it is not part of the station's catalog and is left out of the hash too.
+	if _, isSDK := execDef.(*model.SDKExecution); isSDK {
+		return protocol.TaskDefinition{}, false
+	}
 	spec, err := marshalSpec(execDef)
 	if err != nil {
 		slog.Warn("Failed to marshal execution", "task", t.Name, "err", err)
@@ -60,7 +65,7 @@ func buildTaskDefinition(t *model.Task, daemonTZ string) (protocol.TaskDefinitio
 		Options:       runOptions(t),
 		MaxConcurrent: max(t.MaxConcurrent, 0),
 		OnOverlap:     protocol.OverlapPolicy(t.OnOverlap),
-		RestartPolicy: protocol.RestartPolicy(cmp.Or(t.Restart, model.RestartNever)),
+		RestartPolicy: restartPolicy(t),
 		MaxRetries:    max(t.RetryAttempts, 0),
 		RetryDelayMs:  durationPtrToMillis(t.RetryDelay),
 		RetryBackoff:  protocol.Backoff(t.RetryBackoff),
@@ -77,6 +82,19 @@ func buildTaskDefinition(t *model.Task, daemonTZ string) (protocol.TaskDefinitio
 	return def, true
 }
 
+// restartPolicy is a service's supervision restart. A task is never restarted
+// by the daemon: the station retries its failed runs (maxRetries), so it is
+// on_failure when it retries and never otherwise.
+func restartPolicy(t *model.Task) protocol.RestartPolicy {
+	if !t.Kind.IsService() {
+		if t.RetryAttempts > 0 {
+			return protocol.RestartPolicyOnFailure
+		}
+		return protocol.RestartPolicyNever
+	}
+	return protocol.RestartPolicy(cmp.Or(t.Restart, model.RestartNever))
+}
+
 // runOptions reports the task's per-run knobs, nil when none is set.
 func runOptions(t *model.Task) *protocol.RunOptions {
 	opts := protocol.RunOptions{
@@ -84,8 +102,9 @@ func runOptions(t *model.Task) *protocol.RunOptions {
 		GracefulStopMs: durationPtrToMillis(t.GracefulStop),
 		LogMaxBytes:    max(t.LogMaxSize, 0),
 		LogOnFull:      protocol.LogOnFull(t.LogOnFull),
+		Failures:       t.FailureTokens,
 	}
-	if len(opts.Env) == 0 && opts.GracefulStopMs == nil && opts.LogMaxBytes == 0 && opts.LogOnFull == "" {
+	if len(opts.Env) == 0 && opts.GracefulStopMs == nil && opts.LogMaxBytes == 0 && opts.LogOnFull == "" && opts.Failures == nil {
 		return nil
 	}
 	return &opts
@@ -133,23 +152,24 @@ func catchUpPolicy(n int) protocol.CatchUp {
 	}
 }
 
-// taskParams converts declared params into the wire map keyed by
-// TaskParam.Key.
-func taskParams(params []model.TaskParam) map[string]*protocol.TaskParam {
+// taskParams converts declared params into the wire list, in declaration
+// order: arg params are positional in it.
+func taskParams(params []model.TaskParam) []protocol.TaskParam {
 	if len(params) == 0 {
 		return nil
 	}
-	out := make(map[string]*protocol.TaskParam, len(params))
+	out := make([]protocol.TaskParam, 0, len(params))
 	for _, p := range params {
-		out[p.Key] = &protocol.TaskParam{
+		out = append(out, protocol.TaskParam{
+			Key:         p.Key,
 			Kind:        protocol.ParamKind(p.Kind),
-			Type:        protocol.ParamType(p.Type),
+			Type:        protocol.ParamType(cmp.Or(p.Type, model.ParamTypeString)),
 			Required:    p.Required,
 			Default:     p.Default,
 			Choices:     p.Choices,
 			AllowCustom: p.AllowCustom,
 			Description: p.Description,
-		}
+		})
 	}
 	return out
 }

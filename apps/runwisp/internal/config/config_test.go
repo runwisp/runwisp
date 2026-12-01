@@ -664,6 +664,30 @@ func TestApplyDefaults(t *testing.T) {
 	assert.Equal(t, DefaultHealthyAfter, *cfg.Defaults.HealthyAfter)
 }
 
+// The task's own failures list is kept as tokens for the station; an inherited
+// one is not, so the station doesn't get a copy of [defaults].
+func TestFailureTokensKeepOwnList(t *testing.T) {
+	path := writeTOML(t, `
+[defaults]
+failures = ["failed"]
+
+[tasks.own]
+run = "echo hi"
+failures = ["+stopped", "+output:boom"]
+
+[tasks.inherited]
+run = "echo hi"
+`)
+	cfg, err := Load(path)
+	require.NoError(t, err)
+	byName := map[string]*model.Task{}
+	for i := range cfg.Tasks {
+		byName[cfg.Tasks[i].Name] = &cfg.Tasks[i]
+	}
+	assert.Equal(t, []string{"+stopped", "+output:boom"}, byName["own"].FailureTokens)
+	assert.Nil(t, byName["inherited"].FailureTokens)
+}
+
 func TestFailuresClassification(t *testing.T) {
 	t.Run("omitted → built-in default set treats missed as a failure", func(t *testing.T) {
 		path := writeTOML(t, `

@@ -513,7 +513,7 @@ func (m *defaultTaskManager) TriggerRunWithOptions(taskName string, options Trig
 	// result collapses to nil so zero-param runs stay byte-identical.
 	resolvedParams, err := model.ResolveParamValues(ts.task.Parameters, options.Params)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", ErrInvalidParams, err)
 	}
 	if len(resolvedParams) == 0 {
 		resolvedParams = nil

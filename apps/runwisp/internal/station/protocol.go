@@ -81,12 +81,12 @@ func decodeData[T any](env protocol.Envelope) (T, error) {
 }
 
 // newServiceStatus builds a service:status snapshot of the supervised service
-// the station knows as taskID.
-func newServiceStatus(taskID string, snapshot model.ServiceSnapshot) protocol.ServiceStatus {
+// ref names.
+func newServiceStatus(ref serviceRef, snapshot model.ServiceSnapshot) protocol.ServiceStatus {
 	instances := make([]protocol.ServiceInstance, 0, len(snapshot.Instances))
 	for _, inst := range snapshot.Instances {
 		item := protocol.ServiceInstance{
-			Index:        inst.Index,
+			Instance:     inst.Index,
 			State:        protocol.ServiceInstanceState(inst.State),
 			StartedAt:    unixMs(inst.StartedAt),
 			RestartCount: inst.RestartCount,
@@ -101,7 +101,8 @@ func newServiceStatus(taskID string, snapshot model.ServiceSnapshot) protocol.Se
 		instances = append(instances, item)
 	}
 	return protocol.ServiceStatus{
-		TaskID:    taskID,
+		TaskID:    ref.taskID,
+		TaskName:  ref.taskName,
 		State:     protocol.ServiceState(snapshot.State),
 		Instances: instances,
 	}

@@ -18,8 +18,10 @@
         "end": "word"
       }
     ],
-    "tasks": [
-      "01JC8Y0A7Q4M2N5P6R7S8T9V0W",
+    "taskIds": [
+      "01JC8Y0A7Q4M2N5P6R7S8T9V0W"
+    ],
+    "taskNames": [
       "backup"
     ],
     "since": 1762300800000,

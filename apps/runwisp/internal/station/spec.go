@@ -30,6 +30,9 @@ func parseSpec(raw json.RawMessage) (model.ExecutionDef, error) {
 		if err := json.Unmarshal(raw, &s); err != nil {
 			return nil, err
 		}
+		if (s.Dockerfile != "") == (s.BaseImage != "" || len(s.Blocks) > 0) {
+			return nil, errors.New("a container spec needs either dockerfile or baseImage (with its blocks), not both")
+		}
 		return containerDef(s), nil
 	case "http":
 		var s protocol.HTTPSpec
@@ -101,9 +104,12 @@ func containerDef(s protocol.ContainerSpec) *model.ContainerExecution {
 }
 
 func containerSpec(d *model.ContainerExecution) protocol.ContainerSpec {
-	s := protocol.ContainerSpec{Type: "container", Script: d.Script, BaseImage: d.BaseImage, Dockerfile: d.Dockerfile}
+	s := protocol.ContainerSpec{Type: "container", Script: d.Script, Dockerfile: d.Dockerfile}
+	if d.Dockerfile == "" { // a raw Dockerfile replaces the image and blocks
+		s.BaseImage = d.BaseImage
+	}
 	for _, b := range d.Blocks {
-		if b.Enabled {
+		if b.Enabled && d.Dockerfile == "" {
 			s.Blocks = append(s.Blocks, protocol.DockerfileBlock{Label: b.Label, Dockerfile: b.Dockerfile})
 		}
 	}

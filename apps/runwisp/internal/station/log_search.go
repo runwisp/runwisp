@@ -412,7 +412,9 @@ func (g *grepScan) stopReason(ctx context.Context) protocol.LogSearchStop {
 }
 
 // grepLine is a hit or context line, its text cut to grepMaxLineBytes on a
-// rune boundary.
+// rune boundary, with truncated set when it was. The log on disk keeps no mark
+// of a line the daemon split at its maximum line size, so a search hit can't
+// report continued: that flag is only set on a live line (log:lines).
 func grepLine(n int64, stream string, text []byte) protocol.LogLine {
 	line := protocol.LogLine{N: n, Stream: protocol.LogStream(stream)}
 	if len(text) > grepMaxLineBytes {
@@ -420,7 +422,7 @@ func grepLine(n int64, stream string, text []byte) protocol.LogLine {
 		for cut > 0 && !utf8.RuneStart(text[cut]) {
 			cut--
 		}
-		text, line.Continued = text[:cut], true
+		text, line.Truncated = text[:cut], true
 	}
 	line.Text = string(text)
 	return line
@@ -482,7 +484,7 @@ func hitTextBytes(h *protocol.LogSearchHit) int {
 // see EventBridge.handleRunEvent). until is inclusive to the millisecond, so
 // the exclusive bound is the millisecond after it.
 func grepQuery(req protocol.LogSearch, services []*model.Task) storage.GrepRunsQuery {
-	q := storage.GrepRunsQuery{TaskNames: grepTaskNames(req.Tasks)}
+	q := storage.GrepRunsQuery{TaskNames: grepTaskNames(req.TaskIds, req.TaskNames)}
 	for _, svc := range services {
 		q.ServiceTasks = append(q.ServiceTasks, svc.Name)
 	}
@@ -495,17 +497,20 @@ func grepQuery(req protocol.LogSearch, services []*model.Task) storage.GrepRunsQ
 	return q
 }
 
-// grepTaskNames maps log:search's tasks to the run task names they cover: an
-// entry is a task name of the daemon's own (a config dispatch's runs and a
-// service instance's carry it; the station knows a service run's task by it,
-// see executionUpdate), or a station task's TaskRef.id, whose inline
-// dispatches and services file their runs under sanitizeStationTaskName(id).
-// nil means every task.
-func grepTaskNames(tasks []string) []string {
+// grepTaskNames maps log:search's tasks to the run task names they cover:
+// taskNames are the daemon's own, and a station task's inline dispatches and
+// services file their runs under sanitizeStationTaskName(id). nil means every
+// task.
+func grepTaskNames(taskIDs, taskNames []string) []string {
 	var names []string
-	for _, t := range tasks {
+	for _, t := range taskNames {
 		if t = strings.TrimSpace(t); t != "" {
-			names = append(names, t, sanitizeStationTaskName(t))
+			names = append(names, t)
+		}
+	}
+	for _, id := range taskIDs {
+		if t := sanitizeStationTaskName(id); t != "" {
+			names = append(names, t)
 		}
 	}
 	return names

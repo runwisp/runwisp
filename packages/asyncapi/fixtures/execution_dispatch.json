@@ -16,6 +16,13 @@
     "inputs": {
       "TARGET": "schema"
     },
+    "params": [
+      {
+        "key": "TARGET",
+        "kind": "env",
+        "type": "string"
+      }
+    ],
     "timeoutMs": 3600000,
     "options": {
       "env": {

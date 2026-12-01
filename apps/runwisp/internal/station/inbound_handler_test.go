@@ -5,12 +5,14 @@ package station
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/executor"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/generated/protocol"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/runtime"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -35,7 +37,7 @@ func newTestHandler(t *testing.T) (*InboundHandler, *fakeTaskRunner, *memRuns, *
 }
 
 func shellDispatch(id string) protocol.ExecutionDispatch {
-	return protocol.ExecutionDispatch{ExecutionID: id, TaskID: "t", Spec: []byte(`{"type":"shell","script":"true"}`)}
+	return protocol.ExecutionDispatch{ExecutionID: id, TaskID: "t", Spec: []byte(`{"type":"shell","script":"true"}`), LogUpload: protocol.LogUploadArchive}
 }
 
 func TestDispatch_FinishedDuplicateStoresItsUpdateAgain(t *testing.T) {
@@ -64,14 +66,19 @@ func TestDispatch_TriggerErrors(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, protocol.ErrorCodeConflict, se.Code)
 	assert.True(t, h.tracker.Reserve("e2"))
+
+	// Inputs that don't fit the task's params are the station's mistake.
+	runner.trigErr = fmt.Errorf("%w: unknown parameter %q", runtime.ErrInvalidParams, "x")
+	se, ok = errors.AsType[*StationError](h.HandleExecutionDispatch(t.Context(), shellDispatch("e3")))
+	require.True(t, ok)
+	assert.Equal(t, protocol.ErrorCodeInvalid, se.Code)
 }
 
 func TestDispatch_LogUpload(t *testing.T) {
 	h, runner, _, _ := newTestHandler(t)
 	runner.trigRun = &model.Run{ID: "r1"}
 	for id, mode := range map[string]protocol.LogUpload{
-		"none": protocol.LogUploadNone, "archive": protocol.LogUploadArchive,
-		"stream": protocol.LogUploadStream, "unknown": "teleport",
+		"none": protocol.LogUploadNone, "archive": protocol.LogUploadArchive, "stream": protocol.LogUploadStream,
 	} {
 		d := shellDispatch(id)
 		d.LogUpload = mode
@@ -81,8 +88,17 @@ func TestDispatch_LogUpload(t *testing.T) {
 	assert.True(t, h.uploader.isPending("archive"))
 	assert.False(t, h.uploader.wantsStream("archive"))
 	assert.True(t, h.uploader.wantsStream("stream"))
-	assert.True(t, h.uploader.isPending("unknown"), "an unknown mode is archive")
-	assert.False(t, h.uploader.wantsStream("unknown"))
+
+	// An unknown mode is refused before a run exists, never run as archive.
+	for mode, code := range map[protocol.LogUpload]protocol.ErrorCode{"teleport": protocol.ErrorCodeUnsupported, "": protocol.ErrorCodeInvalid} {
+		d := shellDispatch("odd")
+		d.LogUpload = mode
+		se, ok := errors.AsType[*StationError](h.HandleExecutionDispatch(t.Context(), d))
+		require.True(t, ok, "%q", mode)
+		assert.Equal(t, code, se.Code, "%q", mode)
+	}
+	assert.False(t, h.uploader.isPending("odd"))
+	assert.NotContains(t, runner.triggeredIDs(), "odd")
 }
 
 func TestDispatch_UnknownExecTypeIsUnsupported(t *testing.T) {

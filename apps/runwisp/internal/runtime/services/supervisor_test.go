@@ -341,14 +341,17 @@ func TestLastExitCode(t *testing.T) {
 	s := newSupervisorForTest("svc", 2)
 	assert.Nil(t, s.LastExitCode(0), "nil until a run exits")
 
-	s.SetLastExitCode(0, 137)
-	s.SetLastExitCode(0, 1)
+	s.SetLastExitCode(0, new(137))
+	s.SetLastExitCode(0, new(1))
 	got := s.LastExitCode(0)
 	require.NotNil(t, got)
 	assert.Equal(t, 1, *got, "the latest exit wins")
 	*got = 99
 	assert.Equal(t, 1, *s.LastExitCode(0), "callers get a copy")
 	assert.Nil(t, s.LastExitCode(1), "slots are independent")
+
+	s.SetLastExitCode(0, nil)
+	assert.Nil(t, s.LastExitCode(0), "a run that never exited on its own leaves none")
 }
 
 // TestIsDown: the service is down only once nothing is live and every slot has

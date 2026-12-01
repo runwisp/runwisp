@@ -31,7 +31,7 @@ func TestSession_HelloDescribesTheDaemon(t *testing.T) {
 	hello := stationtest.Decode[protocol.Hello](t, st, "hello", nil)
 	assert.Equal(t, []string{"Bearer tok"}, st.Tokens())
 	assert.Contains(t, st.Extensions(), "permessage-deflate")
-	assert.Equal(t, "fp-1", hello.InstanceID)
+	assert.Equal(t, "fp-1", hello.InstallID)
 	assert.Equal(t, "1.2.3", hello.Agent.Version)
 	assert.NotEmpty(t, hello.Agent.Os)
 	assert.Equal(t, []protocol.InventoryEntry{}, hello.Executions)
@@ -97,7 +97,7 @@ func TestSession_RequiresMissingFeatureIsUnsupported(t *testing.T) {
 	h := newHarness(t, st, nil)
 	h.start(t)
 
-	dispatch := protocol.ExecutionDispatch{ExecutionID: "e1", Spec: []byte(`{"type":"container","script":"echo hi"}`)}
+	dispatch := protocol.ExecutionDispatch{ExecutionID: "e1", Spec: []byte(`{"type":"container","script":"echo hi","baseImage":"alpine"}`)}
 	for _, feature := range []string{"exec.container", "exec.teleport"} {
 		id := st.Command(t, "execution:dispatch", dispatch, feature)
 		res := st.Result(t, id, nil)
@@ -115,12 +115,12 @@ func TestSession_DispatchIsIdempotent(t *testing.T) {
 	h.start(t)
 
 	spec := []byte(`{"type":"shell","script":"echo hi"}`)
-	id := st.Command(t, "execution:dispatch", protocol.ExecutionDispatch{ExecutionID: "e1", TaskID: "t1", Spec: spec}, "exec.shell")
+	id := st.Command(t, "execution:dispatch", protocol.ExecutionDispatch{ExecutionID: "e1", TaskID: "t1", Spec: spec, LogUpload: protocol.LogUploadArchive}, "exec.shell")
 	assert.True(t, st.Result(t, id, nil).Ok)
 	assert.Equal(t, []string{"e1"}, h.runner.triggeredIDs())
 
 	// A re-sent dispatch is accepted again without a second run.
-	id = st.Command(t, "execution:dispatch", protocol.ExecutionDispatch{ExecutionID: "e1", Spec: spec})
+	id = st.Command(t, "execution:dispatch", protocol.ExecutionDispatch{ExecutionID: "e1", Spec: spec, LogUpload: protocol.LogUploadArchive})
 	assert.True(t, st.Result(t, id, nil).Ok)
 	assert.Equal(t, []string{"e1"}, h.runner.triggeredIDs())
 }
@@ -164,9 +164,10 @@ func TestSession_ServiceStatusAfterWelcome(t *testing.T) {
 	h.start(t)
 
 	status := stationtest.Decode[protocol.ServiceStatus](t, st, "service:status", nil)
-	assert.Equal(t, "web", status.TaskID)
+	assert.Equal(t, "web", status.TaskName)
+	assert.Empty(t, status.TaskID)
 	assert.Equal(t, protocol.ServiceStateRunning, status.State)
-	assert.Equal(t, []protocol.ServiceInstance{{Index: 0, State: protocol.ServiceInstanceStateRunning, ExecutionID: "r1"}}, status.Instances)
+	assert.Equal(t, []protocol.ServiceInstance{{Instance: 0, State: protocol.ServiceInstanceStateRunning, ExecutionID: "r1"}}, status.Instances)
 }
 
 // A service the station removes gets one last status, removed, so the
@@ -264,10 +265,13 @@ func TestGoodbye_NoRetryStopsTheIntegration(t *testing.T) {
 
 func TestGoodbye_Delay(t *testing.T) {
 	for range 50 {
-		d := (&goodbyeError{protocol.Goodbye{Code: protocol.GoodbyeCodeDraining, Retry: true, RetryAfterMs: 1000}}).delay()
-		assert.True(t, d >= 0 && d <= time.Second, "draining spreads reconnects over [0, retryAfterMs]: %s", d)
+		d := (&goodbyeError{protocol.Goodbye{Code: protocol.GoodbyeCodeDraining, Retry: true, RetrySpread: true, RetryAfterMs: 1000}}).delay()
+		assert.True(t, d >= 0 && d <= time.Second, "retrySpread spreads reconnects over [0, retryAfterMs]: %s", d)
 
-		d = (&goodbyeError{protocol.Goodbye{Code: protocol.GoodbyeCodeDuplicateInstance, Retry: true, RetryAfterMs: 1000}}).delay()
+		d = (&goodbyeError{protocol.Goodbye{Code: protocol.GoodbyeCodeDraining, Retry: true, RetryAfterMs: 1000}}).delay()
+		assert.True(t, d >= time.Second && d <= 1200*time.Millisecond, "without retrySpread, draining waits at least retryAfterMs: %s", d)
+
+		d = (&goodbyeError{protocol.Goodbye{Code: protocol.GoodbyeCodeDuplicateInstall, Retry: true, RetryAfterMs: 1000}}).delay()
 		assert.True(t, d >= time.Second && d <= 1200*time.Millisecond, "other codes wait at least retryAfterMs: %s", d)
 	}
 	assert.Zero(t, (&goodbyeError{protocol.Goodbye{Code: "brand_new_code", Retry: true}}).delay(), "no retryAfterMs: the normal backoff applies")

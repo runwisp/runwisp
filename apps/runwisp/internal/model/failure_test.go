@@ -113,3 +113,38 @@ func TestParseFailures_Rejects(t *testing.T) {
 		})
 	}
 }
+
+// Strings renders a spec back into tokens that ParseFailures reads to an equal
+// spec, for absolute and delta lists alike, and an empty list stays non-nil.
+func TestFailureSpecStrings_RoundTrip(t *testing.T) {
+	for name, tokens := range map[string][]string{
+		"absolute": {"timeout", "failed", "23", "30-35", "output:(?i)error"},
+		"delta":    {"+stopped", "+5-7", "-failed", "-output:boom", "+output:(?i)error"},
+		"empty":    {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			spec, err := ParseFailures(tokens)
+			require.NoError(t, err)
+			rendered := spec.Strings()
+			require.NotNil(t, rendered)
+
+			again, err := ParseFailures(rendered)
+			require.NoError(t, err)
+			assert.Equal(t, spec, again)
+		})
+	}
+	spec, err := ParseFailures([]string{"+stopped", "-failed"})
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"+stopped", "-failed"}, spec.Strings())
+}
+
+// An end reason this build doesn't know is ErrUnknownEndReason; a malformed
+// token is not.
+func TestParseFailures_UnknownEndReason(t *testing.T) {
+	_, err := ParseFailures([]string{"exploded"})
+	require.ErrorIs(t, err, ErrUnknownEndReason)
+
+	_, err = ParseFailures([]string{"output:(unclosed"})
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, ErrUnknownEndReason)
+}

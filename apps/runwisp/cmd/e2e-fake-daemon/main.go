@@ -89,7 +89,7 @@ func (d *fakeDaemon) readLoop(ctx context.Context) {
 func (d *fakeDaemon) handshake(ctx context.Context, instanceID string) error {
 	host, _ := os.Hostname()
 	hello := protocol.Hello{
-		InstanceID: instanceID,
+		InstallID:  instanceID,
 		Agent:      &protocol.AgentInfo{Version: "0.0.0-e2e", Os: runtime.GOOS, Arch: runtime.GOARCH, Host: host},
 		Features:   map[string]*protocol.FeatureStatus{"exec.shell": {State: protocol.FeatureStateAvailable}},
 		Executions: []protocol.InventoryEntry{},

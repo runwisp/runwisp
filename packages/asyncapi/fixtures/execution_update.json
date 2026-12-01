@@ -3,7 +3,7 @@
   "data": {
     "seq": 42,
     "executionId": "01JC8Y9A2B3C4D5E6F7G8H9J0K",
-    "taskId": "web",
+    "taskName": "web",
     "instance": 1,
     "status": "finished",
     "startedAt": 1794452400000,

@@ -1,7 +1,7 @@
 {
   "type": "hello",
   "data": {
-    "instanceId": "7f3c2a9e-1b4d-4e8a-9c21-5d6e7f8a9b0c",
+    "installId": "7f3c2a9e-1b4d-4e8a-9c21-5d6e7f8a9b0c",
     "agent": {
       "version": "1.12.0",
       "os": "linux",
