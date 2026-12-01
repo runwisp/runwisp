@@ -71,6 +71,11 @@ func (m *MockRunRepository) QueryRuns(ctx context.Context, q storage.RunQuery) (
 	return args.Get(0).([]model.Run), args.Error(1)
 }
 
+func (m *MockRunRepository) ListRuns(ctx context.Context, q storage.RunQuery) ([]model.Run, int64, error) {
+	args := m.Called(ctx, q)
+	return args.Get(0).([]model.Run), args.Get(1).(int64), args.Error(2)
+}
+
 func (m *MockRunRepository) SelectOldRuns(ctx context.Context, task *model.Task) ([]model.Run, error) {
 	args := m.Called(ctx, task)
 	return args.Get(0).([]model.Run), args.Error(1)

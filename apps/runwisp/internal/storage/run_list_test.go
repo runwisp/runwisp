@@ -1,0 +1,241 @@
+// SPDX-FileCopyrightText: PoppyCake, s.r.o.
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package storage
+
+import (
+	"fmt"
+	"math/rand/v2"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/oklog/ulid/v2"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
+)
+
+// seedVariedRuns writes n runs with mixed phases, end reasons, triggers, exit
+// codes, retries and timestamps, and soft-deletes some of them.
+func seedVariedRuns(t *testing.T, db *SQLiteDatabase, n int) {
+	t.Helper()
+	ctx := t.Context()
+	rng := rand.New(rand.NewPCG(1, 2)) // NOSONAR: deterministic test data
+	reasons := []model.EndReason{model.ReasonSuccess, model.ReasonSuccess, model.ReasonSuccess, model.ReasonFailed,
+		model.ReasonTimeout, model.ReasonCrashed, model.ReasonSkipped, model.ReasonMissed, model.ReasonStopped}
+	triggers := []model.TriggeredBy{model.TriggeredByCron, model.TriggeredByCron, model.TriggeredByUI, model.TriggeredByAPI, model.TriggeredByHook}
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	var deleted []string
+	for i := range n {
+		created := base.Add(time.Duration(i)*time.Minute + time.Duration(rng.IntN(50))*time.Second)
+		r := &model.Run{
+			ID:           ulid.MustNew(ulid.Timestamp(created), ulid.DefaultEntropy()).String(),
+			TaskName:     fmt.Sprintf("%s-%d", []string{"backup_db", "sync", "Report"}[rng.IntN(3)], rng.IntN(4)),
+			Status:       model.PhaseEnded,
+			TriggeredBy:  triggers[rng.IntN(len(triggers))],
+			CreatedAt:    created,
+			RetryAttempt: max(0, rng.IntN(6)-4),
+		}
+		switch rng.IntN(10) {
+		case 0:
+			r.Status = model.PhaseRunning
+		case 1:
+			r.Status = model.PhasePending
+		}
+		if r.Status != model.PhasePending {
+			start := created.Add(time.Duration(rng.IntN(3)) * time.Second)
+			r.StartedAt = &start
+		}
+		if r.Status == model.PhaseEnded {
+			reason := reasons[rng.IntN(len(reasons))]
+			r.EndReason = &reason
+			if reason == model.ReasonSkipped || reason == model.ReasonMissed {
+				r.StartedAt = nil
+			} else {
+				end := r.StartedAt.Add(time.Duration(rng.IntN(600)) * time.Second)
+				r.EndedAt = &end
+			}
+			r.IsFailure = reason == model.ReasonFailed || reason == model.ReasonTimeout || reason == model.ReasonCrashed ||
+				(reason == model.ReasonMissed && rng.IntN(2) == 0)
+			if reason != model.ReasonSuccess {
+				r.ExitCode = []int{1, 2, 124, 137, -1}[rng.IntN(5)]
+			}
+		}
+		require.NoError(t, db.CreateRun(ctx, r))
+		if r.Status == model.PhaseEnded && rng.IntN(15) == 0 {
+			deleted = append(deleted, r.ID)
+		}
+	}
+	_, err := db.SoftDeleteRuns(ctx, model.RunSelector{IDs: deleted}, base)
+	require.NoError(t, err)
+}
+
+func runListTestFilters() map[string]model.RunFilter {
+	after := time.Date(2026, 1, 1, 2, 0, 0, 0, time.UTC)
+	before := time.Date(2026, 1, 1, 5, 0, 0, 0, time.UTC)
+	one, onetwentyfour := 1, 124
+	return map[string]model.RunFilter{
+		"none":                  {},
+		"phase":                 {Status: "running"},
+		"phases":                {Status: "running,pending"},
+		"reason":                {Status: "succeeded"},
+		"phase+reasons":         {Status: "running, timeout,crashed"},
+		"failure token":         {Status: model.FailureStatusToken},
+		"failure token+reason":  {Status: model.FailureStatusToken + ",timeout,succeeded"},
+		"failure+phase+reason":  {Status: "pending,missed", IsFailure: true},
+		"unknown status":        {Status: "nope"},
+		"blank status":          {Status: " , "},
+		"task":                  {TaskName: "sync-1"},
+		"task+status":           {TaskName: "sync-1", Status: "running,failed", IsFailure: true},
+		"trigger":               {TriggeredBy: "ui"},
+		"exit range":            {ExitCodeMin: &one, ExitCodeMax: &onetwentyfour},
+		"retries":               {RetriesOnly: true},
+		"time range":            {CreatedAfter: &after, CreatedBefore: &before},
+		"search task":           {Search: "B_D"},
+		"search id":             {Search: "01k"},
+		"everything":            {Status: "ended,failed", IsFailure: true, TriggeredBy: "cron", ExitCodeMin: &one, CreatedAfter: &after, Search: "s"},
+		"time range+multi stat": {Status: "running,succeeded", CreatedAfter: &after, CreatedBefore: &before},
+	}
+}
+
+// TestRunListMatchesSelectorGate pins the runs list's rendered predicates to
+// the sqlc selector gate the bulk actions use: for every filter, both plans
+// (index walk or not) and every sort return exactly the runs the gate
+// resolves, each once, and the count agrees.
+func TestRunListMatchesSelectorGate(t *testing.T) {
+	ctx := t.Context()
+	db, err := New(":memory:")
+	require.NoError(t, err)
+	defer db.Close()
+	seedVariedRuns(t, db, 600)
+
+	for name, f := range runListTestFilters() {
+		t.Run(name, func(t *testing.T) {
+			refs, err := db.ResolveSelectorIDs(ctx, model.RunSelector{MatchAll: true, Filter: f}, "")
+			require.NoError(t, err)
+			want := []string{}
+			for _, r := range refs {
+				want = append(want, r.ID)
+			}
+			slices.Sort(want)
+
+			count, err := db.CountRunsFiltered(ctx, f, false)
+			require.NoError(t, err)
+			assert.Equal(t, int64(len(want)), count, "count")
+
+			for key := range runListOrderBy {
+				col, dir, _ := strings.Cut(key, "_")
+				for _, walk := range []bool{false, true} {
+					q := RunQuery{Filter: f, Limit: 1000, SortField: SortColumn(col), SortDirection: SortDirection(dir)}
+					runs, err := db.queryRuns(ctx, q, walk)
+					require.NoError(t, err)
+					got := make([]string, len(runs))
+					for i, r := range runs {
+						got[i] = r.ID
+					}
+					slices.Sort(got)
+					assert.Equal(t, want, got, "sort %s, walk %v", key, walk)
+				}
+			}
+		})
+	}
+}
+
+// TestListRunsTotal pins ListRuns' total to CountRunsFiltered and its page to
+// the requested window.
+func TestListRunsTotal(t *testing.T) {
+	ctx := t.Context()
+	db, err := New(":memory:")
+	require.NoError(t, err)
+	defer db.Close()
+	seedVariedRuns(t, db, 200)
+
+	for name, f := range runListTestFilters() {
+		want, err := db.CountRunsFiltered(ctx, f, false)
+		require.NoError(t, err)
+		runs, total, err := db.ListRuns(ctx, RunQuery{Filter: f, Limit: 7, Offset: 3})
+		require.NoError(t, err)
+		assert.Equal(t, want, total, name)
+		assert.Len(t, runs, int(min(7, max(0, want-3))), name)
+	}
+}
+
+// TestRunListPlansUseIndexes is the regression test for the runs list on a
+// large history: with no planner statistics (a daemon never runs ANALYZE),
+// every sort must read its page straight off an index rather than sort the
+// whole table, and a sparse filter must reach its rows through an index
+// rather than scan for them. Either mistake costs seconds at millions of
+// rows and nothing at test size, so the plan is what's asserted.
+func TestRunListPlansUseIndexes(t *testing.T) {
+	db, err := New(":memory:")
+	require.NoError(t, err)
+	defer db.Close()
+
+	plan := func(t *testing.T, query sqlPart) string {
+		t.Helper()
+		rows, err := db.db.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+query.sql, query.args...)
+		require.NoError(t, err)
+		defer rows.Close()
+		var lines []string
+		for rows.Next() {
+			var id, parent, notused int
+			var detail string
+			require.NoError(t, rows.Scan(&id, &parent, &notused, &detail))
+			lines = append(lines, detail)
+		}
+		require.NoError(t, rows.Err())
+		return strings.Join(lines, "\n")
+	}
+	page := func(t *testing.T, q RunQuery, walk bool) string {
+		t.Helper()
+		query, err := runListQuery(q, walk)
+		require.NoError(t, err)
+		return plan(t, query)
+	}
+
+	for key := range runListOrderBy {
+		col, dir, _ := strings.Cut(key, "_")
+		q := RunQuery{Limit: 50, SortField: SortColumn(col), SortDirection: SortDirection(dir)}
+		t.Run("sort "+key, func(t *testing.T) {
+			p := page(t, q, false)
+			// duration desc may sort ties within one duration, never the table.
+			assert.NotContains(t, p, "USE TEMP B-TREE FOR ORDER BY", p)
+			assert.NotRegexp(t, `SCAN runs$`, p)
+		})
+		t.Run("walk "+key, func(t *testing.T) {
+			q := q
+			q.Filter = model.RunFilter{Status: "succeeded,failed", TriggeredBy: "cron", RetriesOnly: true}
+			assert.NotContains(t, page(t, q, true), "USE TEMP B-TREE FOR ORDER BY")
+		})
+	}
+
+	sparse := map[string]model.RunFilter{
+		"phase":          {Status: "running"},
+		"reason":         {Status: "crashed"},
+		"failures":       {IsFailure: true},
+		"phase+reason":   {Status: "running,crashed"},
+		"phase+failures": {Status: "running", IsFailure: true},
+		"task":           {TaskName: "t"},
+		"trigger":        {TriggeredBy: "ui"},
+		"retries":        {RetriesOnly: true},
+		"exit code":      {ExitCodeMin: new(int)},
+	}
+	// A full table scan, or a walk of an index that only serves an order.
+	scansForRows := `(?m)^SCAN runs( USING (COVERING )?INDEX idx_runs_(created_at_desc|live_started|live_status|live_exit_code|live_duration|task_name|task_search))?$`
+	for name, f := range sparse {
+		t.Run("filter "+name, func(t *testing.T) {
+			p := page(t, RunQuery{Filter: f, Limit: 50}, false)
+			assert.NotRegexp(t, scansForRows, p)
+			c := plan(t, runListWhere(f, false, SortColumnDefault, false).count())
+			assert.NotRegexp(t, scansForRows, c)
+		})
+	}
+	t.Run("count all", func(t *testing.T) {
+		p := plan(t, sqlPart{sql: countAllLive})
+		assert.NotContains(t, p, "SCAN runs\n")
+		assert.Contains(t, p, "idx_runs_deleted_at")
+	})
+}

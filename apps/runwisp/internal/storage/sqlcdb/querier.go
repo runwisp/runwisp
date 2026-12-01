@@ -19,7 +19,6 @@ type Querier interface {
 	// deleted_at; a purge that claims first owns cleanup across retries.
 	ClaimExpiredSoftDeletes(ctx context.Context, deletedAt *time.Time) ([]ClaimExpiredSoftDeletesRow, error)
 	ClaimRetentionDeletes(ctx context.Context, ids []string) ([]ClaimRetentionDeletesRow, error)
-	CountRunsFiltered(ctx context.Context, arg CountRunsFilteredParams) (int64, error)
 	CountUnreadNotifications(ctx context.Context) (int64, error)
 	// SPDX-FileCopyrightText: PoppyCake, s.r.o.
 	// SPDX-License-Identifier: GPL-3.0-or-later
@@ -54,6 +53,8 @@ type Querier interface {
 	// set, so this metric can never drift from the rest of the failure readouts.
 	GetRunSummary(ctx context.Context) (GetRunSummaryRow, error)
 	GetRunningRuns(ctx context.Context) ([]Run, error)
+	// The rows of one runs-list page, whose ids QueryRuns selects (run_list.go).
+	GetRunsByIDs(ctx context.Context, ids []string) ([]Run, error)
 	// SPDX-FileCopyrightText: PoppyCake, s.r.o.
 	// SPDX-License-Identifier: GPL-3.0-or-later
 	GetTaskBootID(ctx context.Context, taskName string) (string, error)
@@ -94,18 +95,6 @@ type Querier interface {
 	PreviousRunIsFailure(ctx context.Context, arg PreviousRunIsFailureParams) (int64, error)
 	PruneNotificationsByAge(ctx context.Context, lastOccurredAt time.Time) (int64, error)
 	PruneNotificationsByCount(ctx context.Context, offset int64) (int64, error)
-	QueryRunsCreatedAtAsc(ctx context.Context, arg QueryRunsCreatedAtAscParams) ([]Run, error)
-	QueryRunsCreatedAtDesc(ctx context.Context, arg QueryRunsCreatedAtDescParams) ([]Run, error)
-	QueryRunsDurationAsc(ctx context.Context, arg QueryRunsDurationAscParams) ([]Run, error)
-	QueryRunsDurationDesc(ctx context.Context, arg QueryRunsDurationDescParams) ([]Run, error)
-	QueryRunsExitCodeAsc(ctx context.Context, arg QueryRunsExitCodeAscParams) ([]Run, error)
-	QueryRunsExitCodeDesc(ctx context.Context, arg QueryRunsExitCodeDescParams) ([]Run, error)
-	QueryRunsStartAtAsc(ctx context.Context, arg QueryRunsStartAtAscParams) ([]Run, error)
-	QueryRunsStartAtDesc(ctx context.Context, arg QueryRunsStartAtDescParams) ([]Run, error)
-	QueryRunsStatusAsc(ctx context.Context, arg QueryRunsStatusAscParams) ([]Run, error)
-	QueryRunsStatusDesc(ctx context.Context, arg QueryRunsStatusDescParams) ([]Run, error)
-	QueryRunsTaskNameAsc(ctx context.Context, arg QueryRunsTaskNameAscParams) ([]Run, error)
-	QueryRunsTaskNameDesc(ctx context.Context, arg QueryRunsTaskNameDescParams) ([]Run, error)
 	ResolveSelectorIDsByFilter(ctx context.Context, arg ResolveSelectorIDsByFilterParams) ([]ResolveSelectorIDsByFilterRow, error)
 	// Slice must come AFTER scalar args. sqlc emits `?N` for named scalars and
 	// positional `?` for slices; it appends scalar params to queryParams first,
