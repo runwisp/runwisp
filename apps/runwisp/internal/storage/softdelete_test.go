@@ -156,6 +156,9 @@ func TestClaimExpiredSoftDeletesThenDeleteHardDeletesPastTTL(t *testing.T) {
 
 	old := newTerminalRun("task1")
 	fresh := newTerminalRun("task1")
+	// A coarse clock (macOS) can stamp both runs identically, and the
+	// CreatedBefore bound is inclusive, so keep fresh strictly newer.
+	fresh.CreatedAt = old.CreatedAt.Add(time.Second)
 	require.NoError(t, db.CreateRun(ctx, old))
 	require.NoError(t, db.CreateRun(ctx, fresh))
 
