@@ -408,6 +408,14 @@ components:
         tasksHash:
           type: string
           description: Hash of the task catalog the daemon would send in tasks:sync.
+        services:
+          type: array
+          items: { $ref: "#/components/schemas/StationId" }
+          description: |
+            The taskId of every service the station declared (service:apply)
+            that this install holds. The station sends service:remove for one
+            it no longer has. Not part of the catalog: applying or removing a
+            declared service never triggers tasks:sync.
         executions:
           type: array
           items: { $ref: "#/components/schemas/InventoryEntry" }
@@ -418,7 +426,7 @@ components:
             here was lost by the daemon. Every live one is listed; finished
             ones only while the list stays within 4096 entries, oldest first.
             One left out still gets its updates, which settle it.
-      required: [installId, agent, features, tasksHash, executions]
+      required: [installId, agent, features, tasksHash, services, executions]
 
     AgentInfo:
       type: object
@@ -667,19 +675,12 @@ components:
     TasksSync:
       type: object
       properties:
-        hash: { type: string, description: Identifies tasks and services together. }
+        hash: { type: string, description: Identifies the catalog (hello's tasksHash). }
         tasks:
           type: array
           items: { $ref: "#/components/schemas/TaskDefinition" }
           description: The daemon's own tasks and services (runwisp.toml), by name.
-        services:
-          type: array
-          items: { $ref: "#/components/schemas/StationId" }
-          description: |
-            The taskId of every service the station declared (service:apply)
-            that this daemon still holds. One the station no longer has is
-            removed with service:remove.
-      required: [hash, tasks, services]
+      required: [hash, tasks]
 
     TasksSyncResult:
       type: object
@@ -1441,6 +1442,11 @@ components:
     UploadRequest:
       type: object
       description: |
+        The daemon asks for a run's uploads only after the station acked one
+        of that run's execution:updates. The station answers `not_found` for
+        a run it hasn't recorded. A retryable error (`busy`, `unavailable`)
+        makes the daemon ask again later, with backoff, without reconnecting.
+
         For log.chunk the daemon asks for a batch of targets from the chunk
         it is about to send, uses them in order, and asks again from the next
         chunk once they run out. It stops streaming the run on an empty list

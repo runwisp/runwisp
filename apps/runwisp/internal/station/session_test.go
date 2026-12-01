@@ -26,9 +26,11 @@ import (
 func TestSession_HelloDescribesTheDaemon(t *testing.T) {
 	st := stationtest.New(t)
 	h := newHarness(t, st, nil)
+	h.runner.tasks["station-svc1"] = &model.Task{Name: "station-svc1", StationTaskID: "svc1", Kind: model.KindService, Run: "serve"}
 	h.run(t)
 
 	hello := stationtest.Decode[protocol.Hello](t, st, "hello", nil)
+	assert.Equal(t, []string{"svc1"}, hello.Services)
 	assert.Equal(t, []string{"Bearer tok"}, st.Tokens())
 	assert.Contains(t, st.Extensions(), "permessage-deflate")
 	assert.Equal(t, "install-1", hello.InstallID)

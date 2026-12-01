@@ -51,6 +51,11 @@ type Hello struct {
 	Features map[string]*FeatureStatus `json:"features"`
 	// Hash of the task catalog the daemon would send in tasks:sync.
 	TasksHash string `json:"tasksHash"`
+	// The taskId of every service the station declared (service:apply)
+	// that this install holds. The station sends service:remove for one
+	// it no longer has. Not part of the catalog: applying or removing a
+	// declared service never triggers tasks:sync.
+	Services []string `json:"services"`
 	// Every execution the daemon still owns: accepted and not yet
 	// running, running, or finished with an update not yet acked. An
 	// execution the station believes active on this install and absent
@@ -265,14 +270,10 @@ type AgentUpgrade struct {
 }
 
 type TasksSync struct {
-	// Identifies tasks and services together.
+	// Identifies the catalog (hello's tasksHash).
 	Hash string `json:"hash"`
 	// The daemon's own tasks and services (runwisp.toml), by name.
 	Tasks []TaskDefinition `json:"tasks"`
-	// The taskId of every service the station declared (service:apply)
-	// that this daemon still holds. One the station no longer has is
-	// removed with service:remove.
-	Services []string `json:"services"`
 }
 
 // Fields of the `result` answering tasks:sync.
@@ -972,6 +973,11 @@ const (
 
 var LogSearchStopValues = []LogSearchStop{LogSearchStopDone, LogSearchStopMaxHits, LogSearchStopMaxBytes, LogSearchStopTimeout, LogSearchStopCancelled}
 
+// The daemon asks for a run's uploads only after the station acked one
+// of that run's execution:updates. The station answers `not_found` for
+// a run it hasn't recorded. A retryable error (`busy`, `unavailable`)
+// makes the daemon ask again later, with backoff, without reconnecting.
+//
 // For log.chunk the daemon asks for a batch of targets from the chunk
 // it is about to send, uses them in order, and asks again from the next
 // chunk once they run out. It stops streaming the run on an empty list

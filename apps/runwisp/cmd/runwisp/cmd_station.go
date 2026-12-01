@@ -7,11 +7,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"strings"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/apiclient"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/datadir"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/station"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/storage"
 	"github.com/spf13/cobra"
 )
 
@@ -36,6 +40,50 @@ The local scheduler is not started — task scheduling is managed by the Station
 		}
 		return runStationInteractive(cmd.Context(), flags)
 	},
+}
+
+var stationResetIDCmd = &cobra.Command{
+	Use:   "reset-id",
+	Short: "Give this data directory a new station install id",
+	Long: `Replaces the install id this data directory presents to the station with a
+fresh one. The station tells installs apart by this id, so two daemons whose
+data directory was copied from the same one keep disconnecting each other
+(goodbye duplicate_install). Run it on the copy, with its daemon stopped; the
+station sees the copy as a new install once it connects.`,
+	Args: cobra.NoArgs,
+	// Changes an existing data dir only, so it must not create one the way
+	// the root hook does.
+	PersistentPreRunE: func(cmd *cobra.Command, _ []string) error { return resolveFlags(cmd) },
+	RunE: func(cmd *cobra.Command, _ []string) error {
+		return resetStationInstallID(cmd.Context(), cmd.OutOrStdout(), flags.DataDir)
+	},
+}
+
+// resetStationInstallID stores a fresh install id in dataDir's database. It
+// holds the daemon lock while it does, so it refuses while a daemon runs on
+// dataDir (which read the old id at boot and would keep presenting it) and
+// keeps one from starting halfway.
+func resetStationInstallID(ctx context.Context, out io.Writer, dataDir string) error {
+	dbPath := datadir.DBPath(dataDir)
+	if _, err := os.Stat(dbPath); err != nil {
+		return &userFacingError{title: fmt.Sprintf("no RunWisp database at %s", dbPath), details: "Point --data (or RUNWISP_DATA) at the data directory whose id to reset."}
+	}
+	lock, err := datadir.AcquireDaemonLock(dataDir)
+	if err != nil {
+		return err
+	}
+	defer lock.Release()
+	db, err := storage.New(dbPath)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	id, err := station.ResetInstallID(ctx, db)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "New station install id: %s\nThe daemon presents it the next time it starts.\n", id)
+	return nil
 }
 
 // runStationInteractive boots station mode the same way the bare `runwisp`
@@ -73,6 +121,7 @@ func init() {
 	stationCmd.Flags().StringVar(&stationFlags.URL, "url", "", "station API URL (overrides RUNWISP_STATION_URL)")
 	stationCmd.Flags().StringVar(&stationFlags.EnvFile, "env-file", ".env", "path to .env file for station configuration")
 	stationCmd.Flags().BoolVar(&noTUI, "no-tui", false, "run in headless daemon mode (no interactive TUI)")
+	stationCmd.AddCommand(stationResetIDCmd)
 }
 
 // loadEnvFileInto loads the RUNWISP_* variables from the .env file into the

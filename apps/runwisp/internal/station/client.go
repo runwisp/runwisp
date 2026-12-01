@@ -141,7 +141,7 @@ func NewClient(cfg Config, deps Dependencies) (*Client, error) {
 		reloadCh:     make(chan struct{}, 1),
 		grepSlots:    make(chan struct{}, grepConcurrency),
 	}
-	client.uploader = NewLogUploader(deps.PendingUploadRepo, deps.RunRepo, deps.LogDir, deps.Now, client.requestUploads)
+	client.uploader = NewLogUploader(deps.PendingUploadRepo, deps.RunRepo, deps.LogDir, deps.Now, client.requestUploads, client.outbox.waitApplied)
 	client.uploader.TrustHost(logarchive.HostPort(cfg.BaseURL))
 	if cfg.AllowInsecure {
 		client.uploader.AllowInsecure()
@@ -211,6 +211,9 @@ func (client *Client) Run(ctx context.Context) error {
 // error that stops the client for good.
 func reconnectDelay(err error, retry *backoff.Exponential) (time.Duration, error) {
 	goodbye, isGoodbye := errors.AsType[*goodbyeError](err)
+	if isGoodbye && goodbye.Code == protocol.GoodbyeCodeDuplicateInstall {
+		slog.Error(duplicateInstallHint)
+	}
 	switch {
 	case isGoodbye && !goodbye.Retry:
 		slog.Error("station ended the session and asked this daemon not to reconnect; the station integration is stopped until the daemon restarts",
@@ -347,8 +350,8 @@ func (client *Client) probeAvailability(ctx context.Context) {
 	client.handler.setAvailability(client.deps.ProbeAvailability(ctx))
 }
 
-// buildHello describes this daemon: identity, features, catalog hash and
-// every execution it still owns.
+// buildHello describes this daemon: identity, features, catalog hash, the
+// station-declared services it holds and every execution it still owns.
 func (client *Client) buildHello(ctx context.Context) protocol.Hello {
 	hash := client.taskCatalog().Hash
 	return protocol.Hello{
@@ -356,6 +359,7 @@ func (client *Client) buildHello(ctx context.Context) protocol.Hello {
 		Agent:      client.agentInfo(),
 		Features:   client.features(),
 		TasksHash:  hash,
+		Services:   client.stationServices(),
 		Executions: client.tracker.Inventory(client.outbox.executions(ctx)),
 	}
 }
@@ -387,11 +391,12 @@ func (client *Client) current() *session {
 }
 
 // requestUploads asks the station for upload targets over the attached
-// session. It fails at once while disconnected; the caller retries later.
+// session. It fails at once with errSessionClosed while disconnected; the
+// caller retries after the next welcome.
 func (client *Client) requestUploads(ctx context.Context, req protocol.UploadRequest) (protocol.UploadRequestResult, error) {
 	sess := client.current()
 	if sess == nil {
-		return protocol.UploadRequestResult{}, &StationError{Code: protocol.ErrorCodeUnavailable, Message: "not connected to the station", Retryable: true}
+		return protocol.UploadRequestResult{}, errSessionClosed
 	}
 	env, err := sess.command(ctx, typeUploadRequest, req)
 	if err != nil {
@@ -489,8 +494,7 @@ func (client *Client) taskCatalog() protocol.TasksSync {
 }
 
 func (client *Client) taskCatalogLocked() protocol.TasksSync {
-	tasks, services := client.snapshotForSync()
-	catalog := protocol.TasksSync{Tasks: buildTaskDefinitions(tasks, client.daemonZone()), Services: services}
+	catalog := protocol.TasksSync{Tasks: buildTaskDefinitions(client.snapshotForSync(), client.daemonZone())}
 	catalog.Hash = tasksHash(catalog)
 	return catalog
 }
@@ -516,14 +520,13 @@ func (client *Client) daemonZone() string {
 }
 
 // snapshotForSync builds what tasks:sync reports: the TOML tasks plus every
-// supervised service the task manager holds that the TOML doesn't cover, and
-// apart from them the taskIds of the station-declared services
-// (service:apply); reporting those tells the station they are live here,
-// which gates their deletion. One-shot station executions are left out by
-// the ListServiceTasks filter: they are never a live task on this runner.
-func (client *Client) snapshotForSync() (map[string]*model.Task, []string) {
+// supervised service the task manager holds that the TOML doesn't cover.
+// Station-declared services (service:apply) are not catalog: hello reports
+// them (stationServices), so applying one never changes the catalog hash.
+// One-shot station executions are left out by the ListServiceTasks filter:
+// they are never a live task on this runner.
+func (client *Client) snapshotForSync() map[string]*model.Task {
 	snapshot := map[string]*model.Task{}
-	services := []string{}
 	if client.deps.LocalTasks != nil {
 		for name, task := range client.deps.LocalTasks.Snapshot() {
 			if task != nil {
@@ -532,17 +535,28 @@ func (client *Client) snapshotForSync() (map[string]*model.Task, []string) {
 		}
 	}
 	for _, svc := range client.deps.TaskManager.ListServiceTasks() {
-		if svc == nil {
+		if svc == nil || svc.StationTaskID != "" {
 			continue
 		}
-		if svc.StationTaskID != "" {
-			services = append(services, svc.StationTaskID)
-		} else if _, ok := snapshot[svc.Name]; !ok {
+		if _, ok := snapshot[svc.Name]; !ok {
 			snapshot[svc.Name] = svc
 		}
 	}
+	return snapshot
+}
+
+// stationServices is the taskId of every station-declared service this
+// install holds, sorted, for hello: the station removes the ones it no
+// longer has.
+func (client *Client) stationServices() []string {
+	services := []string{}
+	for _, svc := range client.deps.TaskManager.ListServiceTasks() {
+		if svc != nil && svc.StationTaskID != "" {
+			services = append(services, svc.StationTaskID)
+		}
+	}
 	slices.Sort(services)
-	return snapshot, services
+	return services
 }
 
 // serviceRef is how a service is named on the wire: exactly one of taskID (a

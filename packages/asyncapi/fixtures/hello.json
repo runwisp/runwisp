@@ -36,6 +36,9 @@
       }
     },
     "tasksHash": "9b1c4e7f20a3d5c8",
+    "services": [
+      "01JC8Y7W5K3M9P2Q4R6S8T0V1X"
+    ],
     "executions": [
       {
         "executionId": "ex_01JC8Y2Q",

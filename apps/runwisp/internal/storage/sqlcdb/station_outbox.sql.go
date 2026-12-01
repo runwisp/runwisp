@@ -18,6 +18,18 @@ func (q *Queries) DeleteOutboxUpdatesThrough(ctx context.Context, seq int64) err
 	return err
 }
 
+const firstOutboxSeq = `-- name: FirstOutboxSeq :one
+SELECT CAST(COALESCE(MIN(seq), 0) AS INTEGER) AS seq FROM station_outbox
+WHERE execution_id = ?
+`
+
+func (q *Queries) FirstOutboxSeq(ctx context.Context, executionID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, firstOutboxSeq, executionID)
+	var seq int64
+	err := row.Scan(&seq)
+	return seq, err
+}
+
 const insertOutboxUpdate = `-- name: InsertOutboxUpdate :one
 
 INSERT INTO station_outbox (execution_id, finished, payload)

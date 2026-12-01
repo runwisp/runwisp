@@ -190,7 +190,7 @@ func TestEncodeFrame_MatchesMarshal(t *testing.T) {
 }
 
 // The station knows a service it declared by its own taskId and a TOML one by
-// its name, in service:status, execution:update and tasks:sync alike.
+// its name, in service:status, execution:update, hello and tasks:sync alike.
 func TestServiceRefOf(t *testing.T) {
 	declared := &model.Task{Name: "station-01JC8Y7W", Kind: model.KindService, StationTaskID: "01JC8Y7W"}
 	toml := &model.Task{Name: "station-web", Kind: model.KindService}
@@ -201,10 +201,22 @@ func TestServiceRefOf(t *testing.T) {
 	assert.Equal(t, serviceRef{taskID: "01JC8Y9A"}, client.serviceRefOf("station-01JC8Y9A"), "one not re-declared since a restart")
 	assert.Equal(t, serviceRef{taskName: "web"}, client.serviceRefOf("web"))
 
-	tasks, services := client.snapshotForSync()
-	assert.Equal(t, []string{"01JC8Y7W"}, services)
+	assert.Equal(t, []string{"01JC8Y7W"}, client.stationServices())
+	tasks := client.snapshotForSync()
 	assert.Contains(t, tasks, "station-web")
 	assert.NotContains(t, tasks, "station-01JC8Y7W")
+}
+
+// Declaring or removing a station service leaves the catalog hash alone, so
+// a service:apply never costs a tasks:sync; hello reports the services.
+func TestCatalogHash_IgnoresStationServices(t *testing.T) {
+	runner := &fakeTaskRunner{tasks: map[string]*model.Task{"web": {Name: "web", Kind: model.KindService}}}
+	client := &Client{deps: Dependencies{TaskManager: runner}}
+	before := client.taskCatalog().Hash
+
+	runner.tasks["station-01JC8Y7W"] = &model.Task{Name: "station-01JC8Y7W", Kind: model.KindService, StationTaskID: "01JC8Y7W"}
+	assert.Equal(t, before, client.taskCatalog().Hash)
+	assert.Equal(t, []string{"01JC8Y7W"}, client.stationServices())
 }
 
 func TestToAgentStats_HostMetricsOnly(t *testing.T) {

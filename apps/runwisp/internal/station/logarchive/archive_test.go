@@ -50,7 +50,7 @@ func TestArchiveSuccess(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	size, err := archive(context.Background(), srv.Client(), put(srv.URL), logPath, noDelays)
+	size, err := archive(context.Background(), srv.Client(), put(srv.URL), []string{logPath}, noDelays)
 	if err != nil {
 		t.Fatalf("archive: %v", err)
 	}
@@ -114,7 +114,7 @@ func TestArchiveRetriesOn5xx(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	if _, err := archive(context.Background(), srv.Client(), put(srv.URL), logPath, noDelays); err != nil {
+	if _, err := archive(context.Background(), srv.Client(), put(srv.URL), []string{logPath}, noDelays); err != nil {
 		t.Fatalf("archive: %v", err)
 	}
 	if got := attempts.Load(); got != 2 {
@@ -131,7 +131,7 @@ func TestArchiveGivesUpAfterMaxAttempts(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	_, err := archive(context.Background(), srv.Client(), put(srv.URL), logPath, noDelays)
+	_, err := archive(context.Background(), srv.Client(), put(srv.URL), []string{logPath}, noDelays)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "upload failed after 3 attempts")
 	assert.Equal(t, int32(MaxAttempts), attempts.Load())
@@ -146,7 +146,7 @@ func TestArchivePermanentError(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	_, err := archive(context.Background(), srv.Client(), put(srv.URL), logPath, noDelays)
+	_, err := archive(context.Background(), srv.Client(), put(srv.URL), []string{logPath}, noDelays)
 	if err == nil {
 		t.Fatal("expected error")
 	}
@@ -161,7 +161,7 @@ func TestArchivePermanentError(t *testing.T) {
 
 func TestArchiveEmptyURL(t *testing.T) {
 	logPath := writeLog(t, "x")
-	if _, err := Archive(context.Background(), nil, put(""), logPath, false); err == nil {
+	if _, err := Archive(context.Background(), nil, put(""), []string{logPath}, false); err == nil {
 		t.Fatal("expected error")
 	}
 }
@@ -196,7 +196,7 @@ func TestArchiveRejectsNonHTTPSURL(t *testing.T) {
 	logPath := writeLog(t, "secret log data")
 	// A non-https URL is rejected as a permanent failure before any network
 	// call, so the daemon can't be used as a plaintext SSRF egress.
-	_, err := Archive(context.Background(), nil, put("http://169.254.169.254/steal"), logPath, false)
+	_, err := Archive(context.Background(), nil, put("http://169.254.169.254/steal"), []string{logPath}, false)
 	if err == nil {
 		t.Fatal("expected error for non-https URL")
 	}
@@ -215,14 +215,14 @@ func TestArchiveAllowInsecureReachesLoopbackHTTP(t *testing.T) {
 
 	// A local dev stack's object storage is plain http on a private address:
 	// hardened by default, reachable only with the insecure opt-in.
-	_, err := Archive(context.Background(), nil, put(srv.URL+"/key"), logPath, false)
+	_, err := Archive(context.Background(), nil, put(srv.URL+"/key"), []string{logPath}, false)
 	require.Error(t, err)
-	_, err = Archive(context.Background(), nil, put(srv.URL+"/key"), logPath, true)
+	_, err = Archive(context.Background(), nil, put(srv.URL+"/key"), []string{logPath}, true)
 	require.NoError(t, err)
 }
 
 func TestArchiveInvalidSignedURLDoesNotEchoCredentials(t *testing.T) {
-	_, err := Archive(context.Background(), nil, put("https://upload.example/%zz?token=secret"), "/does/not/exist", false)
+	_, err := Archive(context.Background(), nil, put("https://upload.example/%zz?token=secret"), []string{"/does/not/exist"}, false)
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), "token")
 	assert.NotContains(t, err.Error(), "secret")
@@ -347,7 +347,7 @@ func TestArchiveSendsTargetMethodAndHeadersExactly(t *testing.T) {
 	defer srv.Close()
 
 	target := Target{URL: srv.URL, Method: "post", Headers: map[string]string{"X-Upload-Token": "abc", "Content-Type": "application/gzip"}}
-	_, err := archive(context.Background(), srv.Client(), target, writeLog(t, "line\n"), noDelays)
+	_, err := archive(context.Background(), srv.Client(), target, []string{writeLog(t, "line\n")}, noDelays)
 	require.NoError(t, err)
 	assert.Equal(t, http.MethodPost, gotMethod)
 	assert.Equal(t, "abc", gotCustom)

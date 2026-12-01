@@ -34,13 +34,13 @@ type Target struct {
 	Headers map[string]string
 }
 
-// Archive gzips logFilePath and uploads it to target. Returns the gzipped
+// Archive gzips the log segments, joined in order, and uploads them to target. Returns the gzipped
 // byte count on success. Retries up to MaxAttempts on network errors and
 // 5xx responses with exponential backoff. allowInsecure also accepts http://
 // upload URLs; pair it with SafeClient(true). Plain http:// sends the runner
 // token and every command unencrypted: fine on a network you trust
 // (localhost, your LAN, a VPN like Tailscale); use HTTPS anywhere else.
-func Archive(ctx context.Context, client *http.Client, target Target, logFilePath string, allowInsecure bool) (int64, error) {
+func Archive(ctx context.Context, client *http.Client, target Target, segments []string, allowInsecure bool) (int64, error) {
 	if client == nil {
 		client = SafeClient(allowInsecure, "")
 	}
@@ -50,7 +50,7 @@ func Archive(ctx context.Context, client *http.Client, target Target, logFilePat
 	if err := validateTarget(target, allowInsecure); err != nil {
 		return 0, &PermanentError{StatusCode: 0, Status: err.Error()}
 	}
-	return archive(ctx, client, target, logFilePath, uploadRetryDelays)
+	return archive(ctx, client, target, segments, uploadRetryDelays)
 }
 
 // uploadRetryDelays are the waits between upload attempts: 2s, then 4s.
@@ -60,8 +60,8 @@ var uploadRetryDelays = [MaxAttempts - 1]time.Duration{2 * time.Second, 4 * time
 // delays between attempts. Split out of Archive so transport tests can
 // exercise the mechanics against a loopback test server, which
 // validateTarget rejects, without real-time waits.
-func archive(ctx context.Context, client *http.Client, target Target, logFilePath string, delays [MaxAttempts - 1]time.Duration) (int64, error) {
-	compressed, size, err := gzipFile(logFilePath)
+func archive(ctx context.Context, client *http.Client, target Target, segments []string, delays [MaxAttempts - 1]time.Duration) (int64, error) {
+	compressed, size, err := gzipFile(segments...)
 	if err != nil {
 		return 0, err
 	}
@@ -120,16 +120,22 @@ func putChunk(ctx context.Context, client *http.Client, target Target, data []by
 	return size, nil
 }
 
-// gzipFile compresses the log at path into an unlinked temp file in the
-// block layout described in blocks.go. The header holds the block table, so
-// the deflate stream is spooled to a second temp file first; memory stays
-// bounded for any log size.
-func gzipFile(path string) (*os.File, int64, error) {
-	src, err := os.Open(path)
-	if err != nil {
-		return nil, 0, fmt.Errorf("logarchive: open log file: %w", err)
+// gzipFile compresses the log segments at paths, joined in order, into an
+// unlinked temp file in the block layout described in blocks.go. Every
+// segment ends at a line end, so the join is the run's log. The header holds
+// the block table, so the deflate stream is spooled to a second temp file
+// first; memory stays bounded for any log size.
+func gzipFile(paths ...string) (*os.File, int64, error) {
+	readers := make([]io.Reader, 0, len(paths))
+	for _, path := range paths {
+		f, err := os.Open(path)
+		if err != nil {
+			return nil, 0, fmt.Errorf("logarchive: open log file: %w", err)
+		}
+		defer f.Close()
+		readers = append(readers, f)
 	}
-	defer src.Close()
+	src := io.MultiReader(readers...)
 
 	deflated, err := unlinkedTemp("runwisp-log-*.deflate")
 	if err != nil {

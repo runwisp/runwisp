@@ -238,6 +238,17 @@ func resolvePrevSegment(logPath string, meta LogMeta) (prevPath string, exists b
 	return prevPath, exists, firstAvailable
 }
 
+// Segments returns a run's on-disk log files in line order (the `.prev`
+// segment, if any, then the current one) and the absolute line the first one
+// starts at. Joined, they are every line the daemon still holds.
+func Segments(logPath string) (paths []string, firstLine int64) {
+	prevPath, prevExists, firstLine := resolvePrevSegment(logPath, ReadLogMeta(logPath))
+	if prevExists {
+		return []string{prevPath, logPath}, firstLine
+	}
+	return []string{logPath}, firstLine
+}
+
 // ResolveStartLine converts `from` into an absolute line number: negative
 // values count back from totalLines (a tail request), then the result is
 // clamped to the oldest surviving line, firstAvailable.

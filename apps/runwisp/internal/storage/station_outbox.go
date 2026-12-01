@@ -35,6 +35,9 @@ type StationOutboxRepository interface {
 	// AckOutboxUpdates deletes every update with seq <= seq.
 	AckOutboxUpdates(ctx context.Context, seq int64) error
 	ListOutboxExecutions(ctx context.Context) ([]OutboxExecution, error)
+	// FirstOutboxSeq returns the lowest seq still stored for executionID, 0
+	// when none is.
+	FirstOutboxSeq(ctx context.Context, executionID string) (int64, error)
 }
 
 func (db *SQLiteDatabase) AppendOutboxUpdate(ctx context.Context, executionID string, finished bool, payload []byte) (int64, error) {
@@ -71,4 +74,8 @@ func (db *SQLiteDatabase) ListOutboxExecutions(ctx context.Context) ([]OutboxExe
 		out[i] = OutboxExecution{ExecutionID: r.ExecutionID, Finished: r.Finished != 0}
 	}
 	return out, nil
+}
+
+func (db *SQLiteDatabase) FirstOutboxSeq(ctx context.Context, executionID string) (int64, error) {
+	return db.q.FirstOutboxSeq(ctx, executionID)
 }

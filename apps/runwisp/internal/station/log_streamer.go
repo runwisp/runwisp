@@ -72,6 +72,21 @@ func (u *LogUploader) StartStream(ctx context.Context, executionID, logFilePath 
 func (u *LogUploader) runStream(ctx context.Context, s *chunkStream) {
 	defer crashguard.Guard()
 	defer close(s.done)
+	// No chunk is asked for before the station has recorded the run (it would
+	// refuse it for good); a stream stopped meanwhile leaves it to the archive.
+	waitCtx, cancel := context.WithCancel(ctx)
+	go func() {
+		select {
+		case <-s.stop:
+			cancel()
+		case <-waitCtx.Done():
+		}
+	}()
+	err := u.applied(waitCtx, s.executionID)
+	cancel()
+	if err != nil {
+		return
+	}
 	ticker := time.NewTicker(logStreamInterval)
 	defer ticker.Stop()
 	for {
@@ -219,7 +234,7 @@ func (s *chunkStream) next(final bool) ([]byte, bool, error) {
 func (u *LogUploader) nextTarget(ctx context.Context, s *chunkStream) (protocol.UploadTarget, bool) {
 	s.dropMismatched()
 	if len(s.targets) == 0 && !s.stopped && time.Since(s.failedAt) >= logChunkRequestRetry {
-		res, err := u.request(ctx, protocol.UploadRequest{ExecutionID: s.executionID, Purpose: protocol.UploadPurposeLogChunk, FromChunk: s.chunk, Count: logChunkBatch})
+		res, err := u.ask(ctx, protocol.UploadRequest{ExecutionID: s.executionID, Purpose: protocol.UploadPurposeLogChunk, FromChunk: s.chunk, Count: logChunkBatch})
 		switch se, isStation := errors.AsType[*StationError](err); {
 		case err == nil:
 			s.targets = res.Uploads

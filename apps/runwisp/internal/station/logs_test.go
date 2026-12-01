@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -312,6 +313,56 @@ func TestUpload_ArchiveAfterFinishSendsSecondUpdate(t *testing.T) {
 	assert.Empty(t, pending)
 }
 
+// The station answers upload:request for a run it hasn't recorded with a final
+// not_found, so the archive waits until the station acked the run's update.
+func TestUpload_ArchiveWaitsForTheRunsUpdateAck(t *testing.T) {
+	st := stationtest.New(t)
+	target := newUploadTarget(t)
+	answerUploads(st, target, true)
+	h := newHarness(t, st, nil)
+	log := newRunLog(t, h, "e1")
+	log.write(t, 0, 2, nil)
+	require.NoError(t, h.client.uploader.RegisterDispatch(t.Context(), "e1", false))
+	h.start(t)
+
+	log.finish(h)
+	update := stationtest.Decode[protocol.ExecutionUpdate](t, st, "execution:update", nil)
+	assert.Never(t, func() bool { return st.Count("upload:request") > 0 }, 300*time.Millisecond, 10*time.Millisecond,
+		"no upload:request before the update is acked")
+
+	st.Send(t, "ack", "", protocol.Ack{Seq: update.Seq})
+	req := stationtest.Decode[protocol.UploadRequest](t, st, "upload:request", nil)
+	assert.Equal(t, "e1", req.ExecutionID)
+}
+
+// A busy station gets asked again with backoff on the same connection.
+func TestUpload_BusyArchiveRetriedWithoutReconnect(t *testing.T) {
+	st := stationtest.New(t)
+	st.AutoAck = true
+	target := newUploadTarget(t)
+	answerUploads(st, target, true)
+	answer := st.Answer
+	var busy atomic.Bool
+	st.Answer = func(env protocol.Envelope) (any, *protocol.ErrorInfo) {
+		if env.Type == "upload:request" && !busy.Swap(true) {
+			return nil, &protocol.ErrorInfo{Code: protocol.ErrorCodeBusy, Message: "try again shortly", Retryable: true}
+		}
+		return answer(env)
+	}
+	h := newHarness(t, st, nil)
+	log := newRunLog(t, h, "e1")
+	log.write(t, 0, 2, nil)
+	require.NoError(t, h.client.uploader.RegisterDispatch(t.Context(), "e1", false))
+	h.start(t)
+
+	log.finish(h)
+	archived := stationtest.Decode[protocol.ExecutionUpdate](t, st, "execution:update", func(u protocol.ExecutionUpdate) bool { return u.Log != nil })
+	assert.Equal(t, "logs/e1.gz", archived.Log.Key)
+	assert.Equal(t, 2, st.Count("upload:request"))
+	assert.Equal(t, 1, st.Count("hello"), "no reconnect")
+	assert.NoFileExists(t, log.path)
+}
+
 // An archive that couldn't be uploaded while the daemon was disconnected (or
 // down) uploads after the next welcome.
 func TestUpload_PendingArchiveRetriedAfterWelcome(t *testing.T) {
@@ -541,9 +592,10 @@ func TestServiceRun_FollowsLogUpload(t *testing.T) {
 	assert.False(t, h.client.uploader.wantsStream("r2"), "logUpload archive: no chunks while it runs")
 }
 
-// After a drop_old rotation the archive holds the current segment only, and
-// names the line it starts at.
-func TestUpload_ArchiveAfterRotationNamesItsFirstLine(t *testing.T) {
+// After a drop_old rotation the archive holds the `.prev` segment and the
+// current one, names the line it starts at, and every local file of the run
+// goes once it is uploaded.
+func TestUpload_ArchiveAfterRotationIncludesPrevSegment(t *testing.T) {
 	st := stationtest.New(t)
 	st.AutoAck = true
 	target := newUploadTarget(t)
@@ -553,26 +605,34 @@ func TestUpload_ArchiveAfterRotationNamesItsFirstLine(t *testing.T) {
 	require.NoError(t, log.writer.Close())
 	w, err := executor.NewLogWriter(executor.LogWriterOpts{LogPath: log.path, LogDir: h.logDir, MaxSize: 512, Overflow: model.LogOverflowDropOld})
 	require.NoError(t, err)
-	for n := range 100 {
+	for n := range 300 {
 		_, err := w.WriteLineEvent(fmt.Sprintf("line %d", n), logutil.StreamStdout)
 		require.NoError(t, err)
 	}
 	require.NoError(t, w.Close())
-	rotated := logutil.ReadLogMeta(log.path).RotatedLines
-	require.Positive(t, rotated)
-	first, _, _, err := logutil.ReadLineRange(log.path, rotated, 1)
+	meta := logutil.ReadLogMeta(log.path)
+	require.Positive(t, meta.PrevStart, "two rotations, so .prev starts past line 0")
+	first, _, _, err := logutil.ReadLineRange(log.path, meta.PrevStart, 1)
 	require.NoError(t, err)
 	require.Len(t, first, 1)
+	prev, err := os.ReadFile(logutil.PrevPath(log.path))
+	require.NoError(t, err)
+	cur, err := os.ReadFile(log.path)
+	require.NoError(t, err)
 	require.NoError(t, h.client.uploader.RegisterDispatch(t.Context(), "e1", false))
 	h.start(t)
 
 	log.finish(h)
 	archived := stationtest.Decode(t, st, "execution:update", func(u protocol.ExecutionUpdate) bool { return u.Log != nil })
-	assert.Equal(t, rotated, archived.Log.FirstLine)
+	assert.Equal(t, meta.PrevStart, archived.Log.FirstLine)
 	target.mu.Lock()
-	defer target.mu.Unlock()
+	assert.Equal(t, string(prev)+string(cur), target.body)
 	head, _, _ := strings.Cut(target.body, "\n")
 	assert.True(t, strings.HasSuffix(head, first[0].Text), "the archive starts at line firstLine: %q", head)
+	target.mu.Unlock()
+	for _, p := range []string{log.path, logutil.PrevPath(log.path), logutil.MetaPath(log.path)} {
+		assert.NoFileExists(t, p, "an archived run keeps no local log file")
+	}
 }
 
 // A chunk ends at a line end even when a whole chunk's worth is waiting.

@@ -20,3 +20,7 @@ SELECT execution_id, CAST(MAX(finished) AS INTEGER) AS finished FROM station_out
 GROUP BY execution_id
 ORDER BY execution_id;
 
+
+-- name: FirstOutboxSeq :one
+SELECT CAST(COALESCE(MIN(seq), 0) AS INTEGER) AS seq FROM station_outbox
+WHERE execution_id = ?;

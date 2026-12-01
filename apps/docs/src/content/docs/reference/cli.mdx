@@ -686,6 +686,21 @@ The variable is read at startup, so a change needs `runwisp restart`.
 RUNWISP_ALLOW=station-defaults runwisp station
 ```
 
+### `runwisp station reset-id`
+
+**since**: `1.12`
+
+```bash
+runwisp station reset-id --data /var/lib/runwisp
+```
+
+Gives the data directory a new install id, the id the Station tells hosts
+apart by. Run it on a copy of a data directory (a cloned VM, a copied volume):
+two daemons with the same id keep disconnecting each other, and the daemon
+logs a line naming this command when that happens. Stop the daemon first; the
+command refuses while one runs on that data directory. The Station sees the
+copy as a new host once it connects.
+
 ### `runwisp completion`
 
 ```bash

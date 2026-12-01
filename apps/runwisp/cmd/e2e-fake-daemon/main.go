@@ -92,6 +92,7 @@ func (d *fakeDaemon) handshake(ctx context.Context, instanceID string) error {
 		InstallID:  instanceID,
 		Agent:      &protocol.AgentInfo{Version: "0.0.0-e2e", Os: runtime.GOOS, Arch: runtime.GOARCH, Host: host},
 		Features:   map[string]*protocol.FeatureStatus{"exec.shell": {State: protocol.FeatureStateAvailable}},
+		Services:   []string{},
 		Executions: []protocol.InventoryEntry{},
 	}
 	if err := d.write(ctx, "hello", "", "", hello); err != nil {
@@ -201,7 +202,7 @@ func (d *fakeDaemon) archive(ctx context.Context, executionID, logBody string) (
 	if err := os.WriteFile(logFilePath, []byte(logBody), 0o600); err != nil {
 		return nil, fmt.Errorf("write log: %w", err)
 	}
-	size, err := logarchive.Archive(ctx, http.DefaultClient, logarchive.Target{URL: target.URL, Method: target.Method, Headers: target.Headers}, logFilePath, true)
+	size, err := logarchive.Archive(ctx, http.DefaultClient, logarchive.Target{URL: target.URL, Method: target.Method, Headers: target.Headers}, []string{logFilePath}, true)
 	if err != nil {
 		return nil, fmt.Errorf("archive: %w", err)
 	}

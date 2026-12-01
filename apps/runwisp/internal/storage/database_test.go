@@ -1323,6 +1323,14 @@ func TestStationOutbox_SeqSurvivesAckAndReopen(t *testing.T) {
 	assert.Equal(t, int64(2), after1[0].Seq)
 	assert.Equal(t, `{"a":2}`, string(after1[0].Payload))
 
+	require.NoError(t, db.AckOutboxUpdates(ctx, 1))
+	first, err := db.FirstOutboxSeq(ctx, "e1")
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), first, "the lowest seq still stored")
+	first, err = db.FirstOutboxSeq(ctx, "nope")
+	require.NoError(t, err)
+	assert.Zero(t, first)
+
 	// The station acks everything; the seq counter must not fall back.
 	require.NoError(t, db.AckOutboxUpdates(ctx, 3))
 	rest, err := db.ListOutboxUpdates(ctx, 0, 10)

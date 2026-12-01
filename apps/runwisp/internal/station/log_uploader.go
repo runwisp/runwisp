@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/runwisp/runwisp/apps/runwisp/internal/backoff"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/generated/protocol"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/logutil"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
@@ -25,8 +26,27 @@ import (
 // it; it keeps a misbehaving upload endpoint from wedging finalization.
 const archiveTimeout = 90 * time.Second
 
+// maxUploadRequests caps this daemon's upload:requests awaiting an answer.
+// The station answers busy past 32 relays in flight on one connection
+// (forwarder maxRelaysPerConn, shared with every other relayed request) and
+// past 8 upload requests answered at once per org (dispatchmgmt
+// maxOrgUploadRequests, shared with the org's other runners); staying well
+// under both keeps a burst of finished runs from being turned away.
+const maxUploadRequests = 4
+
+// newUploadBackoff spaces out retrying an archive that failed transiently in
+// one session: 1s, doubling to a minute. The jitter keeps a burst of runs
+// refused at once from asking again in step.
+func newUploadBackoff() *backoff.Exponential {
+	return &backoff.Exponential{Initial: time.Second, Max: time.Minute, Multiplier: 2, Jitter: reconnectJitterFraction}
+}
+
 // uploadRequester asks the station for upload targets (upload:request).
 type uploadRequester func(ctx context.Context, req protocol.UploadRequest) (protocol.UploadRequestResult, error)
+
+// appliedWaiter blocks until the station has recorded an execution, or ctx
+// ends (outbox.waitApplied).
+type appliedWaiter func(ctx context.Context, executionID string) error
 
 // LogUploader archives the logs of station executions to the targets the
 // station hands out. Every dispatched execution is recorded in
@@ -38,6 +58,8 @@ type LogUploader struct {
 	runRepo    ExternalRunGetter
 	logDir     string
 	request    uploadRequester
+	applied    appliedWaiter
+	slots      chan struct{} // maxUploadRequests
 	httpClient *http.Client
 	insecure   bool
 	trusted    string
@@ -53,13 +75,17 @@ type LogUploader struct {
 }
 
 // NewLogUploader returns an uploader. logDir must match the executor's LogDir.
-// now stamps the persisted records; request asks the station for targets.
-func NewLogUploader(repo storage.PendingLogUploadRepository, runRepo ExternalRunGetter, logDir string, now func() time.Time, request uploadRequester) *LogUploader {
+// now stamps the persisted records; request asks the station for targets,
+// each execution's first request only once applied says the station has
+// recorded it.
+func NewLogUploader(repo storage.PendingLogUploadRepository, runRepo ExternalRunGetter, logDir string, now func() time.Time, request uploadRequester, applied appliedWaiter) *LogUploader {
 	return &LogUploader{
 		repo:       repo,
 		runRepo:    runRepo,
 		logDir:     logDir,
 		request:    request,
+		applied:    applied,
+		slots:      make(chan struct{}, maxUploadRequests),
 		httpClient: logarchive.SafeClient(false, ""),
 		now:        func() time.Time { return now().UTC() },
 		pending:    map[string]bool{},
@@ -118,9 +144,10 @@ func (u *LogUploader) LoadPending(ctx context.Context) []string {
 
 // Archive uploads the finished run's log and returns what the second finished
 // update reports, or nil when there is nothing to report: the execution has no
-// pending archive, its log is gone, the station declined it, or the upload
-// failed and stays pending for RetryPending. chunks is how many log chunks
-// were uploaded, nil when unknown.
+// pending archive, its log is gone, the station declined it, or it failed and
+// stays pending for RetryPending. A transient failure (busy, unavailable, a
+// failed upload) is retried with backoff for as long as the session and ctx
+// last. chunks is how many log chunks were uploaded, nil when unknown.
 func (u *LogUploader) Archive(ctx context.Context, run *model.Run, chunks *int) *protocol.LogArchive {
 	if run == nil {
 		return nil
@@ -137,40 +164,85 @@ func (u *LogUploader) Archive(ctx context.Context, run *model.Run, chunks *int) 
 		return nil
 	}
 
+	// Before the timeout starts: the run's updates may queue behind many
+	// others, and the station refuses a run it hasn't recorded for good.
+	if err := u.applied(ctx, executionID); err != nil {
+		slog.Info("log archive postponed until the station records the run", "executionId", executionID, "err", err)
+		return nil
+	}
+	retry := newUploadBackoff()
+	for {
+		archived, again := u.archiveOnce(ctx, executionID, logFilePath, chunks)
+		if !again {
+			return archived
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(retry.Next()):
+		}
+	}
+}
+
+// archiveOnce asks for a target and uploads the archive to it, within
+// archiveTimeout. again means a transient failure (busy, unavailable, a
+// failed upload) worth retrying in this session; the archive then stays
+// pending either way.
+func (u *LogUploader) archiveOnce(ctx context.Context, executionID, logFilePath string, chunks *int) (archived *protocol.LogArchive, again bool) {
 	ctx, cancel := context.WithTimeout(ctx, archiveTimeout)
 	defer cancel()
-	res, err := u.request(ctx, protocol.UploadRequest{ExecutionID: executionID, Purpose: protocol.UploadPurposeLogArchive})
+	res, err := u.ask(ctx, protocol.UploadRequest{ExecutionID: executionID, Purpose: protocol.UploadPurposeLogArchive})
 	if err != nil {
-		if se, ok := errors.AsType[*StationError](err); ok && !se.Retryable {
+		se, isStation := errors.AsType[*StationError](err)
+		switch {
+		case isStation && !se.Retryable:
 			slog.Warn("station refused the log archive; keeping the log here", "executionId", executionID, "err", err)
 			u.forget(ctx, executionID)
-			return nil
+			return nil, false
+		case errors.Is(err, errSessionClosed):
+			slog.Info("log archive postponed until the station is reachable", "executionId", executionID, "err", err)
+			return nil, false
 		}
-		slog.Info("log archive postponed until the station is reachable", "executionId", executionID, "err", err)
-		return nil
+		slog.Debug("log archive request failed; retrying", "executionId", executionID, "err", err)
+		return nil, true
 	}
 	if len(res.Uploads) == 0 {
 		// No upload is allowed (the station's cap is reached): no retry.
 		u.forget(ctx, executionID)
-		return nil
+		return nil, false
 	}
 	target := res.Uploads[0]
-	// The archive holds the current segment only: after a drop_old rotation
-	// it starts where the rotated-away lines end.
-	firstLine := logutil.ReadLogMeta(logFilePath).RotatedLines
-	size, err := logarchive.Archive(ctx, u.httpClient, logarchive.Target{URL: target.URL, Method: target.Method, Headers: target.Headers}, logFilePath, u.insecure)
+	// The archive holds every line still on disk: after a drop_old rotation
+	// that is the `.prev` segment plus the current one, and firstLine says
+	// where it starts.
+	segments, firstLine := logutil.Segments(logFilePath)
+	size, err := logarchive.Archive(ctx, u.httpClient, logarchive.Target{URL: target.URL, Method: target.Method, Headers: target.Headers}, segments, u.insecure)
 	if err != nil {
-		slog.Warn("log archive upload failed; retrying after the next reconnect", "executionId", executionID, "err", err)
-		return nil
+		// A fresh target may well work: an expired link, a network blip, a
+		// server error. Any other refusal would repeat.
+		if _, permanent := errors.AsType[*logarchive.PermanentError](err); permanent && !authRefused(err) {
+			slog.Warn("log archive upload failed; retrying after the next reconnect", "executionId", executionID, "err", err)
+			return nil, false
+		}
+		slog.Debug("log archive upload failed; retrying", "executionId", executionID, "err", err)
+		return nil, true
 	}
 
 	u.forget(ctx, executionID)
-	if err := os.Remove(logFilePath); err != nil && !errors.Is(err, os.ErrNotExist) {
-		slog.Warn("failed to remove archived log file", "executionId", executionID, "path", logFilePath, "err", err)
+	logutil.RemoveLogFiles(logFilePath)
+	return &protocol.LogArchive{Key: target.Key, Bytes: size, Chunks: chunks, FirstLine: firstLine}, false
+}
+
+// ask sends one upload:request, waiting for one of the maxUploadRequests
+// slots first.
+func (u *LogUploader) ask(ctx context.Context, req protocol.UploadRequest) (protocol.UploadRequestResult, error) {
+	select {
+	case u.slots <- struct{}{}:
+	case <-ctx.Done():
+		return protocol.UploadRequestResult{}, ctx.Err()
 	}
-	// The meta sidecar is meaningless once the log is gone.
-	_ = os.Remove(logutil.MetaPath(logFilePath))
-	return &protocol.LogArchive{Key: target.Key, Bytes: size, Chunks: chunks, FirstLine: firstLine}
+	defer func() { <-u.slots }()
+	return u.request(ctx, req)
 }
 
 // RetryPending uploads the archives still pending for finished runs, after a
