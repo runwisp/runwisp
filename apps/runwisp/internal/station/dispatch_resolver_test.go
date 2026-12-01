@@ -509,6 +509,28 @@ func TestBuildDynamicStationTask_FailuresReplaceDefault(t *testing.T) {
 	assert.False(t, task.IsFailureReason(model.ReasonTimeout, -1, false), "timeout is dropped by a bare list")
 }
 
+// An empty failures list, like `failures = []` in TOML, means nothing fails;
+// an absent one keeps the default policy.
+func TestBuildDynamicStationTask_EmptyFailuresMeansNothingFails(t *testing.T) {
+	def := &model.ShellExecution{Script: "exit 1"}
+	for _, tc := range []struct {
+		name    string
+		options string
+		failed  bool
+	}{
+		{"empty list", `{"failures":[]}`, false},
+		{"absent", `{}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var dispatch protocol.ExecutionDispatch
+			require.NoError(t, json.Unmarshal([]byte(`{"taskId":"t","options":`+tc.options+`}`), &dispatch))
+			task := mustBuildDynamicStationTask(t, dispatch, def)
+			assert.Equal(t, tc.failed, task.IsFailureReason(model.ReasonFailed, 1, false))
+			assert.Equal(t, tc.failed, task.IsFailureReason(model.ReasonTimeout, -1, false))
+		})
+	}
+}
+
 func TestBuildDynamicStationTask_FailuresDeltaAdjustsDefault(t *testing.T) {
 	def := &model.ShellExecution{Script: "echo hi"}
 	task := mustBuildDynamicStationTask(t, protocol.ExecutionDispatch{

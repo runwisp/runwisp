@@ -160,8 +160,8 @@ type Run struct {
 	// re-deriving from EndReason, so the classification lives in exactly one place.
 	IsFailure bool `json:"isFailure"`
 	// ExitCode is -1 when the process never ran or was killed by a signal. Signal
-	// is that signal's number, set only for a process killed by one; it is not
-	// persisted, so a run read back from the store has none.
+	// is that signal's number, set only for a process killed by one (0 = none).
+	// Persisted for the control plane's execution:update; not exposed over REST.
 	ExitCode      int         `json:"exitCode"`
 	Signal        int         `json:"-"`
 	StartedAt     *time.Time  `json:"startedAt,omitempty"`

@@ -53,3 +53,39 @@ func TestRun_ResourceUsageRoundTrip(t *testing.T) {
 	assert.Equal(t, &cpu, listed[0].CPUTimeMs)
 	assert.Equal(t, new(int64(3)), listed[0].StderrLines)
 }
+
+// The killing signal survives a store round trip, so an execution:update
+// re-sent for a stored run still carries it; no signal stores NULL and reads
+// back as 0.
+func TestRun_SignalRoundTrip(t *testing.T) {
+	ctx := t.Context()
+	db := setupTestDB(t)
+	defer db.Close()
+
+	run := &model.Run{
+		ID:          ulid.Make().String(),
+		TaskName:    "backup",
+		Status:      model.PhaseRunning,
+		TriggeredBy: model.TriggeredByAPI,
+		CreatedAt:   time.Now(),
+	}
+	require.NoError(t, db.CreateRun(ctx, run))
+
+	var raw *int64
+	require.NoError(t, db.(*SQLiteDatabase).db.QueryRowContext(ctx, `SELECT signal FROM runs WHERE id = ?`, run.ID).Scan(&raw))
+	assert.Nil(t, raw, "no signal stores NULL")
+
+	run.End(&model.Task{Name: "backup"}, model.ReasonStopped, -1, time.Now())
+	run.Signal = 15
+	require.NoError(t, db.UpdateRun(ctx, run))
+
+	fetched, err := db.GetRun(ctx, run.ID)
+	require.NoError(t, err)
+	assert.Equal(t, 15, fetched.Signal)
+
+	run.Signal = 0
+	require.NoError(t, db.UpdateRun(ctx, run))
+	fetched, err = db.GetRun(ctx, run.ID)
+	require.NoError(t, err)
+	assert.Zero(t, fetched.Signal)
+}

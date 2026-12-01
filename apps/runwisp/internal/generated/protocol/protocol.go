@@ -124,11 +124,12 @@ type Goodbye struct {
 	// settings change (or it restarts). True: reconnect after
 	// retryAfterMs, plus normal jitter.
 	Retry bool `json:"retry"`
-	// Wait at least this long before reconnecting.
+	// Wait at least this long before reconnecting (with retrySpread, at
+	// most this long).
 	RetryAfterMs int `json:"retryAfterMs,omitzero"`
 	// Set with retry true when a fleet must not reconnect at once: the
 	// daemon then waits a random time in [0, retryAfterMs] instead of
-	// retryAfterMs.
+	// retryAfterMs plus jitter.
 	RetrySpread bool `json:"retrySpread,omitzero"`
 }
 
@@ -573,6 +574,8 @@ type RunOptions struct {
 	// entries all prefixed `+` (add) or `-` (drop) adjust it. Mixing
 	// the two, or an entry that doesn't parse, is refused with `invalid`.
 	// An EndReason the receiver doesn't know is refused with `unsupported`.
+	// Absent keeps the default policy; an empty list means no end
+	// counts as failed.
 	Failures []string `json:"failures,omitzero"`
 }
 
@@ -757,7 +760,9 @@ type LogLine struct {
 	Stream LogStream `json:"stream"`
 	// No trailing newline.
 	Text string `json:"text"`
-	// This segment continues the previous line
+	// This segment continues the previous line, which the daemon split
+	// at its maximum line size. Set on live lines only: the stored log
+	// doesn't keep the split, so a log:search hit never carries it.
 	Continued bool `json:"continued,omitzero"`
 	// Set on a log:search hit whose text was cut off at 4 KiB.
 	Truncated bool `json:"truncated,omitzero"`

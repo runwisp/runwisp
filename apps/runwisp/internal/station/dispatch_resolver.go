@@ -286,12 +286,13 @@ func checkStationInputKey(key string) error {
 // carries in options (execution:dispatch and service:apply) onto task. Each
 // field is honored only when set; an omitted/zero value leaves the daemon
 // default in place. failures uses the TOML `failures` grammar resolved against
-// the built-in default; an invalid list rejects the whole message.
+// the built-in default; an invalid list rejects the whole message. As in TOML,
+// an empty failures list (unlike an absent one) means no end counts as failed.
 func applyRunOptions(task *model.Task, cfg *protocol.RunOptions) error {
 	if cfg == nil {
 		return nil
 	}
-	if len(cfg.Failures) > 0 {
+	if cfg.Failures != nil {
 		spec, err := model.ParseFailures(cfg.Failures)
 		if errors.Is(err, model.ErrUnknownEndReason) {
 			return newError(protocol.ErrorCodeUnsupported, "options.failures: %v", err)

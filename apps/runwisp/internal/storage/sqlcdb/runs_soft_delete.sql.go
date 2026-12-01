@@ -174,7 +174,7 @@ WHERE deleted_at IS NOT NULL
 RETURNING id, execution_id, task_name, status, end_reason, exit_code,
   started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id,
   instance_index, params_json, deleted_at, is_failure, peak_memory_bytes,
-  cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start
+  cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, signal
 `
 
 type RestoreRunsByFilterParams struct {
@@ -245,6 +245,7 @@ func (q *Queries) RestoreRunsByFilter(ctx context.Context, arg RestoreRunsByFilt
 			&i.StderrLines,
 			&i.Pgid,
 			&i.ProcessStart,
+			&i.Signal,
 		); err != nil {
 			return nil, err
 		}
@@ -266,7 +267,7 @@ WHERE deleted_at IS NOT NULL
 RETURNING id, execution_id, task_name, status, end_reason, exit_code,
   started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id,
   instance_index, params_json, deleted_at, is_failure, peak_memory_bytes,
-  cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start
+  cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, signal
 `
 
 func (q *Queries) RestoreRunsByIDs(ctx context.Context, ids []string) ([]Run, error) {
@@ -311,6 +312,7 @@ func (q *Queries) RestoreRunsByIDs(ctx context.Context, ids []string) ([]Run, er
 			&i.StderrLines,
 			&i.Pgid,
 			&i.ProcessStart,
+			&i.Signal,
 		); err != nil {
 			return nil, err
 		}

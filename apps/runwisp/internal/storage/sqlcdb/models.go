@@ -59,6 +59,7 @@ type Run struct {
 	StderrLines     *int64            `json:"stderr_lines"`
 	Pgid            int64             `json:"pgid"`
 	ProcessStart    string            `json:"process_start"`
+	Signal          *int64            `json:"signal"`
 }
 
 type StationOutbox struct {
