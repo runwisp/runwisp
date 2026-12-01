@@ -423,3 +423,18 @@ func TestLogSubscribe_ServiceRunByRunID(t *testing.T) {
 	require.NotNil(t, res.Error, "a run no dispatch created is a service's or nobody's")
 	assert.Equal(t, protocol.ErrorCodeNotFound, res.Error.Code)
 }
+
+func TestLogSubscribe_TooManyInFlightIsBusy(t *testing.T) {
+	st := stationtest.New(t)
+	h := newHarness(t, st, nil)
+	newRunLog(t, h, "e1")
+	h.start(t)
+
+	for range maxAsyncCommands {
+		st.Command(t, "log:subscribe", protocol.LogSubscribe{ExecutionID: "e1", Follow: true})
+	}
+	id := st.Command(t, "log:subscribe", protocol.LogSubscribe{ExecutionID: "e1", Follow: true})
+	res := st.Result(t, id, nil)
+	require.NotNil(t, res.Error)
+	assert.Equal(t, protocol.ErrorCodeBusy, res.Error.Code)
+}

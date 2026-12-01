@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
-	"github.com/runwisp/runwisp/apps/runwisp/internal/textutil"
 )
 
 // ShellBackend executes shell scripts on the host via the task's shell
@@ -43,11 +42,13 @@ func (b *ShellBackend) Start(ctx context.Context, task *model.Task, run *model.R
 		runParams = run.Params
 	}
 	paramEnv := model.ParamEnvLayer(task.Parameters, runParams)
-	script := appendArgTokens(wrapScriptUmask(shell.Umask, shell.Script), model.ParamArgTokens(task.Parameters, runParams))
-
 	shellPath := shell.Shell
 	if shellPath == "" {
 		shellPath = model.DefaultShell
+	}
+	script, err := appendArgTokens(shellPath, wrapScriptUmask(shell.Umask, shell.Script), model.ParamArgTokens(task.Parameters, runParams))
+	if err != nil {
+		return nil, err
 	}
 	// Resolve run-as (user[:group]) at run time. RunUser is read from the task,
 	// never from the execution def, so a station-dispatched ad-hoc run can't pick
@@ -56,7 +57,6 @@ func (b *ShellBackend) Start(ctx context.Context, task *model.Task, run *model.R
 	var identity []string
 	var ra *runAs
 	if task.RunUser != "" {
-		var err error
 		ra, err = resolveRunAs(task.RunUser)
 		if err != nil {
 			return nil, fmt.Errorf("resolve run-as for task %q: %w", task.Name, err)
@@ -298,26 +298,31 @@ func wrapScriptUmask(umask, script string) string {
 }
 
 // appendArgTokens appends shell-quoted parameter tokens to a run script,
-// separated by spaces. Each token is wrapped so it reaches the program as one
-// argv entry with no shell interpretation — the inertness the trust model
-// requires for operator-supplied values.
+// separated by spaces. Each token is quoted for shellPath so it reaches the
+// program as one argv entry with no shell interpretation — the inertness the
+// trust model requires for API-supplied values. An interpreter whose quoting
+// RunWisp doesn't know refuses the tokens rather than risk a breakout.
 //
 // Trailing whitespace is trimmed first: a multiline `run` block ends in a
 // newline, and appending tokens after that newline would make them a separate
 // command (so a supplied value like `id` would execute the `id` binary). The
 // tokens therefore attach to the script's final command, matching the
 // documented "RunWisp runs `backup.sh '/data' …`" model.
-func appendArgTokens(script string, tokens []string) string {
+func appendArgTokens(shellPath, script string, tokens []string) (string, error) {
 	if len(tokens) == 0 {
-		return script
+		return script, nil
 	}
 	var b strings.Builder
 	b.WriteString(strings.TrimRight(script, " \t\r\n"))
 	for _, t := range tokens {
+		q, ok := model.QuoteShellArg(shellPath, t)
+		if !ok {
+			return "", fmt.Errorf("shell %q does not take arg or option parameters: RunWisp cannot quote values for it safely", shellPath)
+		}
 		b.WriteByte(' ')
-		b.WriteString(textutil.ShellQuote(t))
+		b.WriteString(q)
 	}
-	return b.String()
+	return b.String(), nil
 }
 
 func exitCodeFromError(err error) int {

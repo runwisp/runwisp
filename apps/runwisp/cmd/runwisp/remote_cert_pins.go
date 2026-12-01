@@ -9,7 +9,9 @@ package main
 // the fingerprint ever changes. The pins live in a per-user cache file keyed by
 // daemon URL — a remote client has no --data dir of its own, and one CLI may
 // hold pins for several daemons. The operator verifies the first-seen
-// fingerprint against the daemon's startup banner out-of-band.
+// fingerprint against the daemon's startup banner out-of-band. A cert that
+// chains to a trusted CA (a daemon behind a TLS proxy) is verified the normal
+// way instead, and the URL is then pinned as CA-verified (see apiclient.verifyPin).
 
 // certPinStore persists TOFU pins to ~/.cache/runwisp/pinned_certs.json. It
 // satisfies apiclient.CertPinStore; the apiclient calls Load/Store from inside

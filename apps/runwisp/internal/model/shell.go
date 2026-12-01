@@ -3,7 +3,12 @@
 
 package model
 
-import "path/filepath"
+import (
+	"path/filepath"
+	"strings"
+
+	"github.com/runwisp/runwisp/apps/runwisp/internal/textutil"
+)
 
 // DefaultShell is the interpreter for `run` scripts when neither the task nor
 // [defaults] selects one.
@@ -36,4 +41,20 @@ func ShellSupportsErrexit(path string) bool {
 	}
 	_, ok := posixShells[filepath.Base(path)]
 	return ok
+}
+
+// QuoteShellArg quotes s as one literal word for the interpreter at path ("" =
+// DefaultShell). ok is false when RunWisp doesn't know how that interpreter
+// quotes: POSIX close-escape-reopen quoting is not inert everywhere (fish and most
+// non-shell interpreters treat `\'` inside single quotes as an escape), so an
+// unknown interpreter gets no caller-supplied words at all.
+func QuoteShellArg(path, s string) (quoted string, ok bool) {
+	if ShellSupportsErrexit(path) {
+		return textutil.ShellQuote(s), true
+	}
+	if filepath.Base(path) == "fish" {
+		// fish single quotes honour exactly two escapes: \' and \\.
+		return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(s) + "'", true
+	}
+	return "", false
 }

@@ -409,9 +409,13 @@ func certPinMismatchError(baseURL string, mismatch *apiclient.CertPinMismatchErr
 	if err != nil {
 		path = "~/.cache/runwisp/pinned_certs.json"
 	}
+	pinned := "sha256:" + mismatch.Pinned
+	if mismatch.Pinned == apiclient.CAVerifiedPin {
+		pinned = "a certificate signed by a trusted CA"
+	}
 	return &userFacingError{
 		title: fmt.Sprintf("TLS certificate for %s changed since first connect", baseURL),
-		details: fmt.Sprintf("Pinned:   sha256:%s\n", mismatch.Pinned) +
+		details: fmt.Sprintf("Pinned:   %s\n", pinned) +
 			fmt.Sprintf("Presented: sha256:%s\n", mismatch.Got) +
 			"This means the daemon's certificate was replaced. If you regenerated it\n" +
 			"intentionally (or moved the daemon), verify the new fingerprint against the\n" +
