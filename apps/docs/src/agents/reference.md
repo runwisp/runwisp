@@ -311,6 +311,7 @@ notifiers:      []string (req, non-empty) — notifier ids (or "inapp"); "id:#ov
 ```
 invocation      <shell> -e -c <script>   — POSIX shells (sh bash dash ash busybox ksh mksh zsh yash ...)
                 <shell> -c <script>      — anything else (python3, perl, fish, ...); warned at boot + validate
+params          arg/option values are quoted for POSIX shells and fish; any other shell fails a run that gets one
 effect          multi-line run stops at the first failing command; that command's exit code is the run's
 NOT set         -u (write `set -u` yourself); -o pipefail (not POSIX — needs shell="/bin/bash")
 opt out         `set +e` as the script's first line; no TOML key exists for this

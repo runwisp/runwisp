@@ -268,10 +268,17 @@ func (h *InboundHandler) resolveServiceTarget(taskID, taskName string) (name str
 			return n, true, nil
 		}
 	}
-	if n := sanitizeStationTaskName(taskID); n != "" {
-		return n, false, nil
+	n := sanitizeStationTaskName(taskID)
+	if n == "" {
+		n = sanitizeStationTaskName(taskName)
 	}
-	return sanitizeStationTaskName(taskName), false, nil
+	// The station-<id> form is partly peer-chosen, so it can name a task defined
+	// locally as station-*. Only a service the station itself declared may be
+	// replaced under it.
+	if t, ok := h.taskManager.GetTask(n); ok && !t.StationDeclared {
+		return "", false, newError(protocol.ErrorCodeConflict, "task %q is defined locally; a station service message cannot replace it", n)
+	}
+	return n, false, nil
 }
 
 // mergeServiceApply overlays the fields a service:apply carries onto an

@@ -28,6 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Reloading while RunWisp checks whether system cron is running no longer causes imported jobs to be missed or run twice.
 - The dashboard shows the new timezone and next-run times after a timezone change and reload, even while the page stays open.
 - Signing out stops live system and notification updates, even while the dashboard is still loading.
+- `arg` and `option` parameter values are quoted correctly for tasks whose `shell` is fish. With an interpreter RunWisp doesn't recognise as a shell, a run that gets such a value fails instead of passing it on.
+- The CLI and TUI check a remote daemon's certificate against trusted CAs when `--url` points at one behind a TLS proxy, and pin only self-signed certificates.
 - Log search keeps your place as new runs appear or old ones are deleted. Later pages of results load faster when searching a large log.
 
 ## [1.11.0] - 2026-11-25

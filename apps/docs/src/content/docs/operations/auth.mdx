@@ -175,6 +175,11 @@ the daemon. Use it for local development or on an isolated network, never on a
 port the internet can reach. If you need remote access without a RunWisp login,
 put a proxy that does its own authentication in front.
 
+A web page you open in your browser can reach it too, even on loopback: a
+site that points its own hostname at `127.0.0.1` (DNS rebinding) can read your
+logs and start your tasks from your browser. Keep `RUNWISP_AUTH=off` to
+machines where nobody browses the web, or set a password.
+
 - `RUNWISP_AUTH` accepts `off` or `on` (any case). Any other value stops the
   daemon at startup.
 - It can't be combined with `RUNWISP_PASSWORD`; the daemon refuses to start with

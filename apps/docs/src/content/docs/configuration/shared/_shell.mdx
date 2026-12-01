@@ -4,6 +4,8 @@ The shell for [`run`](/configuration/tasks/#run), as an absolute path. Use
 `/bin/bash` for arrays, `[[ ]]`, or `set -o pipefail`. It is started as
 `<shell> -e -c <script>`, so [fail-fast](/configuration/tasks/#fail-fast) works
 for POSIX shells. RunWisp warns at boot when it can't turn fail-fast on.
+`arg` and `option` [parameters](/configuration/tasks/#params) work with POSIX
+shells and fish; with any other interpreter a run that gets one fails.
 Host processes only: it is an error on a compose unit.
 
 ```toml title="runwisp.toml"
