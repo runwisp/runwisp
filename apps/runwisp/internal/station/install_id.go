@@ -47,13 +47,21 @@ func ApplyInstallID(ctx context.Context, store SettingStore, cfg *Config) error 
 	return nil
 }
 
+// InstallResetter stores a new install id and forgets what the old install
+// owed its station (storage.SQLiteDatabase).
+type InstallResetter interface {
+	ResetStationInstall(ctx context.Context, key, installID string) error
+}
+
 // ResetInstallID stores a fresh install id for this data directory and
 // returns it, so a copy of the data directory stops presenting the id of the
-// one it was copied from. The daemon reads the id at boot, so run it while the
+// one it was copied from. The new install starts clean: the old one's unacked
+// updates and pending uploads are dropped, and its executionIds may be
+// dispatched again. The daemon reads the id at boot, so run it while the
 // daemon is stopped.
-func ResetInstallID(ctx context.Context, store SettingStore) (string, error) {
+func ResetInstallID(ctx context.Context, store InstallResetter) (string, error) {
 	id := ulid.Make().String()
-	if err := store.SetConfigValue(ctx, installIDKey, id); err != nil {
+	if err := store.ResetStationInstall(ctx, installIDKey, id); err != nil {
 		return "", err
 	}
 	return id, nil

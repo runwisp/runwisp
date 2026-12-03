@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -245,13 +246,16 @@ func (h *InboundHandler) findRun(ctx context.Context, executionID string) (*mode
 // isServiceRun reports whether run, which no dispatch created, is a service
 // instance's run the station hears of. The tracker and the pending archive
 // keep knowing one whose service was since removed, or not yet re-declared
-// after a daemon restart.
+// after a daemon restart; a run with no pending archive (logUpload none) is
+// still known by its stationTaskPrefix name, as in serviceRefOf.
 func (h *InboundHandler) isServiceRun(run *model.Run) bool {
 	if h.tracker.Known(run.ID) || h.uploader.isPending(run.ID) {
 		return true
 	}
-	task, ok := h.taskManager.GetTask(run.TaskName)
-	return ok && task.Kind.IsService()
+	if task, ok := h.taskManager.GetTask(run.TaskName); ok {
+		return task.Kind.IsService()
+	}
+	return strings.HasPrefix(run.TaskName, stationTaskPrefix)
 }
 
 // requireExecutionID rejects an id outside the station's id grammar.

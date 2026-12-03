@@ -699,7 +699,8 @@ apart by. Run it on a copy of a data directory (a cloned VM, a copied volume):
 two daemons with the same id keep disconnecting each other, and the daemon
 logs a line naming this command when that happens. Stop the daemon first; the
 command refuses while one runs on that data directory. The Station sees the
-copy as a new host once it connects.
+copy as a new host once it connects. Run results and log uploads the old id
+had not delivered yet are dropped.
 
 ### `runwisp completion`
 

@@ -30,7 +30,7 @@ func newTestHandler(t *testing.T) (*InboundHandler, *fakeTaskRunner, *memRuns, *
 		LogDir:       t.TempDir(),
 		Availability: executor.Availability{Shell: executor.BackendStatus{Available: true}},
 		AppendUpdate: func(u *protocol.ExecutionUpdate) { updates = append(updates, u) },
-		Uploader:     NewLogUploader(nil, runs, t.TempDir(), time.Now, nil, nil),
+		Uploader:     NewLogUploader(nil, runs, t.TempDir(), time.Now, nil, nil, nil),
 		Tracker:      NewExecutionTracker(),
 	})
 	return h, runner, runs, &updates

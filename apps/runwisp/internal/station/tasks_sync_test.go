@@ -4,6 +4,7 @@
 package station
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/generated/protocol"
@@ -66,4 +67,12 @@ func TestBuildTaskDefinition_SendsOwnFailures(t *testing.T) {
 	def, ok = buildTaskDefinition(&model.Task{Name: "t", Run: "echo"}, "UTC")
 	require.True(t, ok)
 	assert.Nil(t, def.Options)
+}
+
+// A task past a TaskDefinition bound is one a station leaves out.
+func TestPastBound(t *testing.T) {
+	assert.False(t, pastBound(protocol.TaskDefinition{Description: strings.Repeat("d", maxTaskDescriptionBytes)}))
+	assert.True(t, pastBound(protocol.TaskDefinition{Description: strings.Repeat("d", maxTaskDescriptionBytes+1)}))
+	assert.True(t, pastBound(protocol.TaskDefinition{Options: &protocol.RunOptions{Env: map[string]string{"K": strings.Repeat("v", maxTaskEnvBytes)}}}))
+	assert.True(t, pastBound(protocol.TaskDefinition{Schedules: make([]protocol.TaskSchedule, maxTaskSchedules+1)}))
 }

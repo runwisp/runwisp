@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math/rand/v2"
 	"net/http"
 	"slices"
@@ -110,6 +111,9 @@ type Client struct {
 	reloadCh   chan struct{}
 	// upgradeMu lets one agent:upgrade run at a time.
 	upgradeMu sync.Mutex
+	// resumeMu orders the bridge's updates after Recover's for a resumed run
+	// (see resumed).
+	resumeMu sync.Mutex
 	// grepSlots holds a token per running many-run log:search (see grepConcurrency).
 	grepSlots chan struct{}
 }
@@ -141,7 +145,7 @@ func NewClient(cfg Config, deps Dependencies) (*Client, error) {
 		reloadCh:     make(chan struct{}, 1),
 		grepSlots:    make(chan struct{}, grepConcurrency),
 	}
-	client.uploader = NewLogUploader(deps.PendingUploadRepo, deps.RunRepo, deps.LogDir, deps.Now, client.requestUploads, client.outbox.waitApplied)
+	client.uploader = NewLogUploader(deps.PendingUploadRepo, deps.RunRepo, deps.LogDir, deps.Now, client.requestUploads, client.outbox.waitApplied, client.appendUpdate)
 	client.uploader.TrustHost(logarchive.HostPort(cfg.BaseURL))
 	if cfg.AllowInsecure {
 		client.uploader.AllowInsecure()
@@ -162,24 +166,92 @@ func NewClient(cfg Config, deps Dependencies) (*Client, error) {
 	return client, nil
 }
 
-// RecoverArchiveBacklog runs at boot, before Run. Every execution still
-// waiting for its log archive whose run already ended (typically it ended
-// while the daemon was down, or the daemon crashed before reporting it) gets
-// its finished update stored again; the station applies it idempotently. The
-// archives themselves upload after the next welcome.
-func (client *Client) RecoverArchiveBacklog(ctx context.Context) {
-	for _, executionID := range client.uploader.LoadPending(ctx) {
-		run, err := client.handler.findRun(ctx, executionID)
-		if err != nil || run == nil || !run.Status.IsTerminal() {
-			continue
+// StartBridge has run events stored in the outbox from now until stop, or
+// until a session ends for good, whether a session is up or not. Start it before Recover and stop it only
+// once the runtime drained on shutdown, after Run returned: a run that ends
+// during the drain still gets its finished update stored. ctx bounds log
+// uploads.
+func (client *Client) StartBridge(ctx context.Context) (stop func()) {
+	client.bridge.Start(ctx)
+	return client.bridge.Shutdown
+}
+
+// Recover runs at boot, after StartBridge and before Run, and settles the
+// station runs the previous daemon left behind. unfinished are the ids of the
+// runs it left running or pending (read before boot marked them crashed or
+// resumed them). Each station run among them, and each one still waiting for
+// its log archive, that has ended gets a finished update unless the outbox
+// holds one; one boot resumed and that still goes is tracked, so hello lists
+// it. The archives upload after the next welcome.
+func (client *Client) Recover(ctx context.Context, unfinished []string) {
+	reported := map[string]bool{}
+	for _, e := range client.outbox.executions(ctx) {
+		reported[e.ExecutionID] = e.Finished
+	}
+	runs := client.runsToRecover(ctx, unfinished)
+	for _, id := range slices.Sorted(maps.Keys(runs)) { // run ids are ULIDs: oldest first
+		run := runs[id]
+		if !run.Status.IsTerminal() {
+			if run = client.resumed(ctx, run); run == nil {
+				continue
+			}
 		}
-		client.appendUpdate(executionUpdate(run))
+		if id := executionIDOf(run); !reported[id] {
+			reported[id] = true
+			client.appendUpdate(executionUpdate(run))
+		}
 	}
 }
 
+// runsToRecover reads the station runs among unfinished and those still
+// waiting for their log archive, by run id.
+func (client *Client) runsToRecover(ctx context.Context, unfinished []string) map[string]*model.Run {
+	// Loaded first: isServiceRun knows a service run by its pending archive.
+	pending := client.uploader.LoadPending(ctx)
+	runs := map[string]*model.Run{}
+	for _, id := range unfinished {
+		if run, err := client.deps.RunRepo.GetRun(ctx, id); err == nil && (run.ExecutionID != nil || client.handler.isServiceRun(run)) {
+			runs[run.ID] = run
+		}
+	}
+	for _, id := range pending {
+		if run, err := client.handler.findRun(ctx, id); err == nil && run != nil {
+			runs[run.ID] = run
+		}
+	}
+	return runs
+}
+
+// resumed tracks a run boot resumed, so hello lists it, and returns it
+// re-read if it has ended since (nil while it goes on). It is tracked before
+// the re-read: the runtime stores a run's end before publishing it, so one
+// that ends in between, which the bridge drops from the tracker, reads back
+// ended here. resumeMu holds the bridge's finished update until the running
+// one is stored, so it never lands before it.
+func (client *Client) resumed(ctx context.Context, run *model.Run) *model.Run {
+	id := executionIDOf(run)
+	if run.Status == model.PhaseRunning {
+		client.tracker.TrackRunning(id)
+	} else {
+		client.tracker.Reserve(id)
+	}
+	client.resumeMu.Lock()
+	defer client.resumeMu.Unlock()
+	fresh, err := client.deps.RunRepo.GetRun(ctx, run.ID)
+	if err == nil && fresh.Status.IsTerminal() {
+		client.tracker.Remove(id)
+		return fresh
+	}
+	if err == nil {
+		run = fresh
+	}
+	if run.Status == model.PhaseRunning {
+		client.appendUpdate(executionUpdate(run))
+	}
+	return nil
+}
+
 func (client *Client) Run(ctx context.Context) error {
-	client.bridge.Start(ctx)
-	defer client.bridge.Shutdown()
 	defer client.watchReloads(ctx)()
 
 	backoff := newReconnectBackoff()
@@ -197,6 +269,8 @@ func (client *Client) Run(ctx context.Context) error {
 
 		delay, err := reconnectDelay(err, backoff)
 		if err != nil {
+			// Ended for good: nothing would deliver what the bridge stores.
+			client.bridge.Shutdown()
 			return err
 		}
 		select {
@@ -471,6 +545,7 @@ func (client *Client) trySyncTasks(sess *session) (again bool, err error) {
 	if catalog.Hash == client.syncedHash {
 		return false, nil
 	}
+	warnPastBounds(catalog.Tasks)
 	ctx, cancel := context.WithTimeout(sess.ctx, tasksSyncTimeout)
 	defer cancel()
 	env, err := sess.command(ctx, typeTasksSync, catalog)
@@ -598,11 +673,15 @@ func (g *goodbyeError) Error() string {
 	return fmt.Sprintf("station said goodbye: %s: %s", g.Code, g.Message)
 }
 
-// delay is how long to wait before reconnecting: retryAfterMs plus jitter, or
-// with retrySpread a random time in [0, retryAfterMs] so a fleet spreads out.
-// 0 means the station named no wait; the normal backoff applies.
+// maxRetryAfter caps a goodbye's retryAfterMs, the spec's maximum.
+const maxRetryAfter = time.Hour
+
+// delay is how long to wait before reconnecting: retryAfterMs (at most
+// maxRetryAfter) plus jitter, or with retrySpread a random time in [0,
+// retryAfterMs] so a fleet spreads out. 0 means the station named no wait;
+// the normal backoff applies.
 func (g *goodbyeError) delay() time.Duration {
-	after := time.Duration(g.RetryAfterMs) * time.Millisecond
+	after := min(time.Duration(g.RetryAfterMs)*time.Millisecond, maxRetryAfter)
 	if after <= 0 {
 		return 0
 	}

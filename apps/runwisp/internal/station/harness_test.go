@@ -103,6 +103,8 @@ type harness struct {
 	logDir string
 	done   chan error
 	cancel context.CancelFunc
+	// stopBridge ends the bridge that run started.
+	stopBridge func()
 }
 
 func openDB(t *testing.T, path string) *storage.SQLiteDatabase {
@@ -150,12 +152,13 @@ func newHarness(t *testing.T, st *stationtest.Station, db *storage.SQLiteDatabas
 	return h
 }
 
-// run runs the client until the test ends.
+// run starts the bridge and runs the client until the test ends.
 func (h *harness) run(t *testing.T) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	h.cancel = cancel
 	h.done = make(chan error, 1)
+	h.stopBridge = h.client.StartBridge(ctx)
 	go func() { h.done <- h.client.Run(ctx) }()
 	t.Cleanup(h.stop)
 }
@@ -168,7 +171,8 @@ func (h *harness) start(t *testing.T) {
 	require.Eventually(t, func() bool { return h.client.current() != nil }, stationtest.WaitTimeout, time.Millisecond)
 }
 
-// stop ends the client and waits for Run to return.
+// stop ends the client, waits for Run to return, then stops the bridge, as
+// the daemon's shutdown does once the runtime drained.
 func (h *harness) stop() {
 	if h.cancel == nil {
 		return
@@ -178,6 +182,7 @@ func (h *harness) stop() {
 	case <-h.done:
 	case <-time.After(stationtest.WaitTimeout):
 	}
+	h.stopBridge()
 	h.cancel = nil
 }
 

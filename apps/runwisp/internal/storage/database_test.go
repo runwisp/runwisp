@@ -1345,3 +1345,48 @@ func TestStationOutbox_SeqSurvivesAckAndReopen(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(4), s4, "seq keeps growing across ack and restart")
 }
+
+// Executions come oldest first, by their first stored update, whatever
+// their ids.
+func TestStationOutbox_ExecutionsOldestFirst(t *testing.T) {
+	ctx := t.Context()
+	db, err := New(filepath.Join(t.TempDir(), "runwisp.db"))
+	require.NoError(t, err)
+	defer db.Close()
+	for _, id := range []string{"zz", "aa", "zz"} {
+		_, err = db.AppendOutboxUpdate(ctx, id, false, []byte(`{}`))
+		require.NoError(t, err)
+	}
+	execs, err := db.ListOutboxExecutions(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []OutboxExecution{{ExecutionID: "zz"}, {ExecutionID: "aa"}}, execs)
+}
+
+// A station install reset stores the new id and forgets what the old install
+// owed: its unacked updates, pending uploads and execution ids, so an old
+// executionId can be dispatched again.
+func TestResetStationInstall(t *testing.T) {
+	ctx := t.Context()
+	db, err := New(filepath.Join(t.TempDir(), "runwisp.db"))
+	require.NoError(t, err)
+	defer db.Close()
+	exec := "ex-1"
+	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: "t", Status: model.PhasePending, ExecutionID: &exec}))
+	_, err = db.AppendOutboxUpdate(ctx, exec, true, []byte(`{}`))
+	require.NoError(t, err)
+	require.NoError(t, db.UpsertPendingLogUpload(ctx, model.PendingLogUpload{ExecutionID: exec, InsertedAt: 1}))
+
+	require.NoError(t, db.ResetStationInstall(ctx, "install", "new-id"))
+	id, _, err := db.GetConfigValue(ctx, "install")
+	require.NoError(t, err)
+	assert.Equal(t, "new-id", id)
+	rows, err := db.ListOutboxUpdates(ctx, 0, 10)
+	require.NoError(t, err)
+	assert.Empty(t, rows)
+	pending, err := db.ListPendingLogUploads(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, pending)
+	_, err = db.GetRunByExecutionID(ctx, exec)
+	require.ErrorIs(t, err, ErrNotFound)
+	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: "t", Status: model.PhasePending, ExecutionID: &exec}))
+}

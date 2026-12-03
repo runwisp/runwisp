@@ -921,10 +921,33 @@ func TestHandleServiceApply_MergeResetsToTOML(t *testing.T) {
 	assert.Equal(t, map[string]string{"A": "1"}, got.Env)
 }
 
+// restartPolicy sets when the instances restart; absent keeps the TOML's
+// (always for a station-declared service).
+func TestHandleServiceApply_RestartPolicy(t *testing.T) {
+	toml := &model.Task{Name: "web", Kind: model.KindService, ManualTrigger: true, Restart: model.RestartOnFailure, Instances: 1, ExecutionDef: &model.ShellExecution{Script: "serve"}}
+	h := newDispatchHandler(shellAvailable(), map[string]*model.Task{"web": toml})
+	h.localTasks = runtime.NewTaskRegistry(map[string]*model.Task{"web": toml})
+	runner := h.taskManager.(*fakeTaskRunner)
+	apply := func(svc protocol.ServiceApply) model.RestartPolicy {
+		t.Helper()
+		svc.LogUpload, svc.State, svc.Settings = protocol.LogUploadNone, protocol.DesiredStateStopped, &protocol.ServiceSettings{}
+		require.NoError(t, h.HandleServiceApply(svc))
+		return runner.upserted[len(runner.upserted)-1].Restart
+	}
+
+	assert.Equal(t, model.RestartNever, apply(protocol.ServiceApply{TaskName: "web", RestartPolicy: protocol.RestartPolicyNever}))
+	assert.Equal(t, model.RestartOnFailure, apply(protocol.ServiceApply{TaskName: "web"}), "absent goes back to the TOML's")
+	declared := protocol.ServiceApply{TaskID: "svc-1", Spec: shellScript(t, "serve")}
+	assert.Equal(t, model.RestartAlways, apply(declared))
+	declared.RestartPolicy = protocol.RestartPolicyOnFailure
+	assert.Equal(t, model.RestartOnFailure, apply(declared))
+}
+
 func TestHandleServiceApply_RejectsUnknownEnums(t *testing.T) {
 	h := newDispatchHandler(executor.Availability{Shell: executor.BackendStatus{Available: true}}, nil)
 	for name, svc := range map[string]protocol.ServiceApply{
 		"backoff": {Settings: &protocol.ServiceSettings{RestartBackoff: "fibonacci"}, State: protocol.DesiredStateRunning},
+		"restart": {RestartPolicy: "sometimes", State: protocol.DesiredStateRunning},
 		"state":   {State: "paused"},
 	} {
 		svc.TaskID, svc.Spec, svc.LogUpload = "01HZX5Z8Q8YB6T2W6Z8Q8YB6T2", shellScript(t, "serve"), protocol.LogUploadNone
@@ -988,5 +1011,5 @@ func TestHandleServiceApply_LogUpload(t *testing.T) {
 	assert.Equal(t, protocol.LogUploadArchive, h.serviceLogUploadFor(name))
 
 	require.NoError(t, h.HandleServiceRemove(protocol.ServiceRemove{TaskID: "svc-1"}))
-	assert.Equal(t, protocol.LogUploadStream, h.serviceLogUploadFor(name), "a removed service's runs fall back to the default")
+	assert.Equal(t, protocol.LogUploadNone, h.serviceLogUploadFor(name), "a removed service's last run uploads nothing")
 }

@@ -28,9 +28,8 @@ import (
 // Either way the apply's state then starts or stops it.
 //
 // Unlike an execution dispatch, a service is a desired-state declaration: the
-// daemon's supervisor keeps `instances` copies alive, restarting them with the
-// configured backoff. The task is registered with Restart=always + Kind=service
-// so the supervisor owns its lifecycle (see retry.ShouldRestart).
+// daemon's supervisor keeps `instances` copies alive, restarting them per the
+// apply's restartPolicy (default always) with the configured backoff.
 func (h *InboundHandler) HandleServiceApply(svc protocol.ServiceApply) error {
 	if svc.Settings == nil {
 		svc.Settings = &protocol.ServiceSettings{}
@@ -43,6 +42,7 @@ func (h *InboundHandler) HandleServiceApply(svc protocol.ServiceApply) error {
 	}
 	if err := cmp.Or(knownEnum("state", svc.State, protocol.DesiredStateValues),
 		knownEnum("logUpload", svc.LogUpload, protocol.LogUploadValues),
+		knownEnum("restartPolicy", svc.RestartPolicy, protocol.RestartPolicyValues),
 		knownEnum("settings.restartBackoff", svc.Settings.RestartBackoff, protocol.BackoffValues)); err != nil {
 		return err
 	}
@@ -172,14 +172,20 @@ func (h *InboundHandler) forgetServiceLogUpload(name string) {
 
 // serviceLogUploadFor is the logUpload of the service called name, by its local
 // task name. A service no apply has named (one only runwisp.toml defines)
-// keeps the stream the daemon always made of its runs.
+// keeps the stream the daemon always made of its runs. A station-declared
+// service that is gone (its last run ends after service:remove) uploads
+// nothing: the station would refuse it.
 func (h *InboundHandler) serviceLogUploadFor(name string) protocol.LogUpload {
 	h.svcLogMu.Lock()
-	defer h.svcLogMu.Unlock()
-	if mode, ok := h.serviceLogUpload[name]; ok {
+	mode, ok := h.serviceLogUpload[name]
+	h.svcLogMu.Unlock()
+	if ok {
 		return mode
 	}
-	return protocol.LogUploadStream
+	if t, found := h.taskManager.GetTask(name); found && t.StationTaskID == "" {
+		return protocol.LogUploadStream
+	}
+	return protocol.LogUploadNone
 }
 
 // buildServiceTask maps a service:apply payload onto a supervisable model.Task
@@ -204,7 +210,8 @@ func (h *InboundHandler) buildServiceTask(svc protocol.ServiceApply, taskName st
 		Name:         taskName,
 		Kind:         model.KindService,
 		ExecutionDef: execDef,
-		// Services are supervisor-managed: every instance exit refills the slot.
+		// Services are supervisor-managed: unless the apply says otherwise,
+		// every instance exit refills the slot.
 		Restart:       model.RestartAlways,
 		Instances:     instances,
 		MaxConcurrent: instances,
@@ -219,7 +226,7 @@ func (h *InboundHandler) buildServiceTask(svc protocol.ServiceApply, taskName st
 		// and StartServiceInstances is a no-op on a parked service.
 		Autostart: running,
 	}
-	applyServiceSettings(task, settings)
+	applyServiceSettings(task, svc)
 	if err := applyRunOptions(task, svc.Options); err != nil {
 		return nil, err
 	}
@@ -230,7 +237,11 @@ func (h *InboundHandler) buildServiceTask(svc protocol.ServiceApply, taskName st
 // absent means "keep the current value". The wire's backoffResetAfterMs is the
 // daemon's HealthyAfter (which also clears the failed-start streak, a superset
 // of the station-side meaning).
-func applyServiceSettings(task *model.Task, settings *protocol.ServiceSettings) {
+func applyServiceSettings(task *model.Task, svc protocol.ServiceApply) {
+	if svc.RestartPolicy != "" {
+		task.Restart = model.RestartPolicy(svc.RestartPolicy)
+	}
+	settings := svc.Settings
 	if settings.RestartDelayMs != nil {
 		task.RestartDelay = millisToDuration(settings.RestartDelayMs)
 	}
@@ -323,7 +334,7 @@ func (h *InboundHandler) mergeServiceApply(task *model.Task, svc protocol.Servic
 		task.Instances = svc.Settings.Instances
 		task.MaxConcurrent = svc.Settings.Instances
 	}
-	applyServiceSettings(task, svc.Settings)
+	applyServiceSettings(task, svc)
 
 	if err := h.checkEnvOverrideAllowed(task, svc.Options); err != nil {
 		return err

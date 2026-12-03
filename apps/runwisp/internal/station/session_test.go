@@ -114,6 +114,19 @@ func TestSession_UnknownCommandIsUnsupported(t *testing.T) {
 	assert.True(t, st.Result(t, id, nil).Ok, "the session carries on")
 }
 
+// A command whose id is past the spec's 128 bytes gets no result (it would
+// have to echo the id); the session carries on.
+func TestSession_OversizedCommandIDIsDropped(t *testing.T) {
+	st := stationtest.New(t)
+	h := newHarness(t, st, nil)
+	h.start(t)
+
+	st.Send(t, "future:command", strings.Repeat("x", 129), map[string]any{})
+	id := st.Command(t, "future:command", map[string]any{})
+	// Frames are handled in order, so a result for the first would come first.
+	assert.Equal(t, id, st.Wait(t, "result", nil).ReplyTo, "the first result answers the second command")
+}
+
 func TestSession_RequiresMissingFeatureIsUnsupported(t *testing.T) {
 	st := stationtest.New(t)
 	h := newHarness(t, st, nil)
@@ -270,6 +283,7 @@ func TestGoodbye_NoRetryStopsTheIntegration(t *testing.T) {
 	st.Goodbye = &protocol.Goodbye{Code: protocol.GoodbyeCodeRevoked, Message: "token revoked", Retry: false}
 	h := newHarness(t, st, nil)
 
+	h.client.StartBridge(t.Context())
 	done := make(chan error, 1)
 	go func() { done <- h.client.Run(t.Context()) }()
 	select {
@@ -283,6 +297,9 @@ func TestGoodbye_NoRetryStopsTheIntegration(t *testing.T) {
 	// The station records hello after reacting to it: wait for the record.
 	st.Wait(t, "hello", nil)
 	assert.Equal(t, 1, st.Count("hello"), "no reconnect")
+
+	publishRun(h.bus, events.EventRunCompleted, finishedRun("e1", "job"))
+	assert.Empty(t, outboxed(t, h), "the outbox no longer grows")
 }
 
 func TestGoodbye_Delay(t *testing.T) {
@@ -297,6 +314,17 @@ func TestGoodbye_Delay(t *testing.T) {
 		assert.True(t, d >= time.Second && d <= 1200*time.Millisecond, "other codes wait at least retryAfterMs: %s", d)
 	}
 	assert.Zero(t, (&goodbyeError{protocol.Goodbye{Code: "brand_new_code", Retry: true}}).delay(), "no retryAfterMs: the normal backoff applies")
+	d := (&goodbyeError{protocol.Goodbye{Code: protocol.GoodbyeCodeOverloaded, Retry: true, RetryAfterMs: 1 << 40}}).delay()
+	assert.True(t, d >= maxRetryAfter && d <= maxRetryAfter*6/5, "capped at an hour: %s", d)
+}
+
+// Intervals under the spec's minimum are raised to it.
+func TestParamsFromWelcome_RaisesSmallIntervals(t *testing.T) {
+	p := paramsFromWelcome(protocol.Welcome{StatsIntervalMs: 5, Heartbeat: &protocol.Heartbeat{IntervalMs: 1, TimeoutMs: 10}})
+	assert.Equal(t, minInterval, p.statsInterval)
+	assert.Equal(t, minInterval, p.heartbeatInterval)
+	assert.Equal(t, minInterval, p.heartbeatTimeout)
+	assert.Zero(t, paramsFromWelcome(protocol.Welcome{}).statsInterval, "absent: no stats")
 }
 
 func TestAgentRestart_ReplyThenRestart(t *testing.T) {
@@ -316,7 +344,7 @@ func TestAgentRestart_ReplyThenRestart(t *testing.T) {
 	id := st.Command(t, "agent:restart", struct{}{})
 	res := st.Result(t, id, nil)
 	require.NotNil(t, res.Error)
-	assert.Equal(t, protocol.ErrorCodeForbidden, res.Error.Code)
+	assert.Equal(t, protocol.ErrorCodeUnsupported, res.Error.Code, "the host can't, so unsupported")
 	assert.Contains(t, res.Error.Message, "service manager")
 
 	allowed.Store(true)
@@ -341,7 +369,7 @@ func TestAgentUpgrade(t *testing.T) {
 	var optedIn atomic.Bool
 	h.client.deps.CanUpgrade = func() error {
 		if !optedIn.Load() {
-			return errors.New("station upgrades disabled")
+			return DisabledError{Reason: "station upgrades disabled"}
 		}
 		return nil
 	}
@@ -371,10 +399,18 @@ func TestAgentUpgrade(t *testing.T) {
 func TestMissingFeatures(t *testing.T) {
 	h := newHarness(t, stationtest.New(t), nil)
 	h.client.handler.availability = executor.Availability{Shell: executor.BackendStatus{Available: true}}
-	assert.Empty(t, h.client.missingFeatures(nil))
-	assert.Empty(t, h.client.missingFeatures([]string{"exec.shell"}))
-	assert.Contains(t, h.client.missingFeatures([]string{"exec.shell", "exec.http"}), "exec.http")
-	assert.Contains(t, h.client.missingFeatures([]string{"exec.future"}), "not supported")
+	h.client.handler.availability.Container = executor.BackendStatus{Policy: true, Reason: "station dispatch disabled"}
+	require.NoError(t, h.client.missingFeatures(nil))
+	require.NoError(t, h.client.missingFeatures([]string{"exec.shell"}))
+	code := func(requires ...string) protocol.ErrorCode {
+		se, ok := errors.AsType[*StationError](h.client.missingFeatures(requires))
+		require.True(t, ok)
+		return se.Code
+	}
+	assert.Equal(t, protocol.ErrorCodeUnsupported, code("exec.shell", "exec.http"), "unavailable")
+	assert.Equal(t, protocol.ErrorCodeUnsupported, code("exec.future"), "unknown")
+	assert.Equal(t, protocol.ErrorCodeForbidden, code("exec.container"), "disabled by the operator")
+	assert.Equal(t, protocol.ErrorCodeUnsupported, code("exec.container", "exec.http"))
 }
 
 func TestGoodbye_SentOnShutdown(t *testing.T) {

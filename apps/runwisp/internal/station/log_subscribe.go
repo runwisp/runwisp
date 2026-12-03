@@ -52,16 +52,24 @@ func (s *session) streamLog(ctx context.Context, id string, req protocol.LogSubs
 	if err != nil {
 		return nil, err
 	}
-	ctx, done := s.track(ctx, id)
+	ctx, done, err := s.track(ctx, id)
+	if err != nil {
+		return nil, err
+	}
 	defer done()
 	return s.streamRun(ctx, id, run, req.FromLine, req.Limit, req.Follow)
 }
 
 // track registers command id (a log:subscribe or log:search) so
-// cancel can end it; done unregisters it.
-func (s *session) track(ctx context.Context, id string) (_ context.Context, done func()) {
-	ctx, cancel := context.WithCancel(ctx)
+// cancel can end it; done unregisters it. An id already running is refused:
+// it would take over the first one's cancel.
+func (s *session) track(ctx context.Context, id string) (_ context.Context, done func(), err error) {
 	s.mu.Lock()
+	if _, dup := s.subs[id]; dup {
+		s.mu.Unlock()
+		return nil, nil, newError(protocol.ErrorCodeInvalid, "command id %q is already running", id)
+	}
+	ctx, cancel := context.WithCancel(ctx)
 	s.subs[id] = cancel
 	s.mu.Unlock()
 	return ctx, func() {
@@ -69,7 +77,7 @@ func (s *session) track(ctx context.Context, id string) (_ context.Context, done
 		delete(s.subs, id)
 		s.mu.Unlock()
 		cancel()
-	}
+	}, nil
 }
 
 // streamRun streams one run's log for subscription id: from, limit and follow

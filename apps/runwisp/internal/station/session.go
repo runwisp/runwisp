@@ -36,6 +36,9 @@ const (
 	// log:lines batch's budget, which holds a whole plain line (65537 cells
 	// of at most 6 JSON bytes each, see executor.MaxLineBufferSize).
 	minMaxFrameBytes = 1 << 20
+	// minInterval is the least heartbeat interval, heartbeat timeout and
+	// stats interval the spec allows; a smaller one is raised to it.
+	minInterval = time.Second
 	// goodbyeTimeout bounds the goodbye the daemon sends on shutdown.
 	goodbyeTimeout = time.Second
 )
@@ -62,23 +65,32 @@ func paramsFromWelcome(w protocol.Welcome) sessionParams {
 	p := sessionParams{
 		heartbeatInterval: defaultHeartbeatInterval,
 		heartbeatTimeout:  defaultHeartbeatTimeout,
-		statsInterval:     time.Duration(max(w.StatsIntervalMs, 0)) * time.Millisecond,
+		statsInterval:     atLeastInterval(w.StatsIntervalMs),
 		maxFrameBytes:     defaultMaxFrameBytes,
 		maxUnacked:        max(w.MaxUnackedUpdates, 0),
 		connectionID:      w.ConnectionID,
 	}
 	if hb := w.Heartbeat; hb != nil {
 		if hb.IntervalMs > 0 {
-			p.heartbeatInterval = time.Duration(hb.IntervalMs) * time.Millisecond
+			p.heartbeatInterval = atLeastInterval(hb.IntervalMs)
 		}
 		if hb.TimeoutMs > 0 {
-			p.heartbeatTimeout = time.Duration(hb.TimeoutMs) * time.Millisecond
+			p.heartbeatTimeout = atLeastInterval(hb.TimeoutMs)
 		}
 	}
 	if w.MaxFrameBytes > 0 {
 		p.maxFrameBytes = max(w.MaxFrameBytes, minMaxFrameBytes)
 	}
 	return p
+}
+
+// atLeastInterval is ms as a duration raised to minInterval; 0 (or less)
+// stays 0, unset.
+func atLeastInterval(ms int) time.Duration {
+	if ms <= 0 {
+		return 0
+	}
+	return max(time.Duration(ms)*time.Millisecond, minInterval)
 }
 
 type outFrame struct {
@@ -99,8 +111,10 @@ type session struct {
 	lastReceived atomic.Int64
 	nextID       atomic.Uint64
 	// acked is the highest seq the station acked; ackWake nudges an outbox
-	// loop waiting for room under params.maxUnacked.
+	// loop waiting for room under params.maxUnacked. sent is the highest seq
+	// this session sent (or skipped as unsendable), which caps an ack.
 	acked   atomic.Int64
+	sent    atomic.Int64
 	ackWake chan struct{}
 	// synced closes once the catalog sync after welcome is settled; the
 	// outbox and service loops wait for it (see afterWelcome).
@@ -200,7 +214,7 @@ func (s *session) afterWelcome() {
 	s.sendAgentUpdateIfChanged()
 	s.client.syncTasks(s)
 	close(s.synced)
-	s.client.uploader.RetryPending(s.ctx, s.client.tracker.Known, s.client.appendUpdate)
+	s.client.uploader.RetryPending(s.ctx, s.client.tracker.Known)
 }
 
 // waitSynced blocks until afterWelcome settled the catalog sync; false when
@@ -334,6 +348,8 @@ func (s *session) sendUpdates(updates []protocol.ExecutionUpdate, unacked []int6
 		if unacked, ok = s.awaitAckRoom(unacked); !ok {
 			return nil, false
 		}
+		// Before the send: the station may ack it before send returns.
+		s.sent.Store(u.Seq)
 		if err := s.send(typeExecUpdate, "", "", u); err != nil {
 			if s.ctx.Err() != nil {
 				return nil, false
@@ -538,12 +554,23 @@ func (s *session) handleFrame(payload []byte) (err error) {
 		slog.Debug("ignoring station frame", "type", env.Type)
 		return nil
 	}
+	if len(env.ID) > maxCommandIDBytes {
+		// A result would have to echo the oversized id, so none is sent.
+		slog.Info("ignoring station command with an oversized id", "type", env.Type, "bytes", len(env.ID))
+		return nil
+	}
 	s.runCommand(env)
 	return nil
 }
 
-// onAck drops the acked updates and wakes an outbox loop waiting for room.
+// onAck drops the acked updates and wakes an outbox loop waiting for room. An
+// ack past the highest seq sent is capped there: it would drop updates the
+// station never got.
 func (s *session) onAck(seq int64) {
+	if sent := s.sent.Load(); seq > sent {
+		slog.Warn("station acked execution updates this session never sent; ignoring the excess", "seq", seq, "sent", sent)
+		seq = sent
+	}
 	s.client.outbox.ack(seq)
 	if seq > s.acked.Load() {
 		s.acked.Store(seq) // only the read loop writes it
@@ -566,17 +593,20 @@ func (s *session) cancelCommand(env protocol.Envelope, target string, decodeErr 
 	}
 }
 
+// maxCommandIDBytes is the spec's bound on an envelope id.
+const maxCommandIDBytes = 128
+
 // runCommand answers one command with exactly one result. An unknown command,
 // or one requiring a feature this daemon lacks or can't use now, is refused
-// with unsupported before anything happens.
+// before anything happens.
 func (s *session) runCommand(env protocol.Envelope) {
 	cmd, known := commands[env.Type]
 	if !known {
 		s.reply(env.ID, nil, newError(protocol.ErrorCodeUnsupported, "unknown command %q", env.Type), false)
 		return
 	}
-	if missing := s.client.missingFeatures(env.Requires); missing != "" {
-		s.reply(env.ID, nil, newError(protocol.ErrorCodeUnsupported, "%s", missing), false)
+	if err := s.client.missingFeatures(env.Requires); err != nil {
+		s.reply(env.ID, nil, err, false)
 		return
 	}
 	exec := func() {

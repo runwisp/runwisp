@@ -218,3 +218,38 @@ func millisToDuration(ms *int) *time.Duration {
 	}
 	return new(time.Duration(max(*ms, 0)) * time.Millisecond)
 }
+
+// TaskDefinition's per-task bounds. runwisp.toml doesn't enforce them, so a
+// task can be past one; a station then leaves it out of its catalog. Service
+// instances are left out: config caps them at the same 64.
+const (
+	maxTaskDescriptionBytes = 16384
+	maxTaskSpecBytes        = 256 << 10
+	maxTaskEnvBytes         = 64 << 10
+	maxTaskSchedules        = 100
+)
+
+// warnPastBounds logs, once per sync, the tasks a station will leave out for
+// being past a bound, so the operator sees why they are missing.
+func warnPastBounds(defs []protocol.TaskDefinition) {
+	var names []string
+	for _, def := range defs {
+		if pastBound(def) {
+			names = append(names, def.Name)
+		}
+	}
+	if names != nil {
+		slog.Warn("tasks past the station's size limits (description 16 KiB, spec 256 KiB, env 64 KiB, 100 schedules); the station leaves them out", "tasks", names)
+	}
+}
+
+func pastBound(def protocol.TaskDefinition) bool {
+	env := 0
+	if def.Options != nil {
+		for k, v := range def.Options.Env {
+			env += len(k) + len(v)
+		}
+	}
+	return len(def.Description) > maxTaskDescriptionBytes || len(def.Spec) > maxTaskSpecBytes ||
+		env > maxTaskEnvBytes || len(def.Schedules) > maxTaskSchedules
+}

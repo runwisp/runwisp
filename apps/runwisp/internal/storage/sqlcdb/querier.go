@@ -13,6 +13,9 @@ type Querier interface {
 	// Only moves forward: a backdated row (a missed tick, a jittered run) must not
 	// pull the anchor back behind a run already recorded.
 	BumpTaskLastRun(ctx context.Context, arg BumpTaskLastRunParams) error
+	// A station install reset: the old install's dispatches stop being station
+	// executions of this one, so their ids can be dispatched again.
+	ClearExecutionIDs(ctx context.Context) error
 	// How many runs ListGrepRuns pages through from the start, read from
 	// idx_runs_grep alone. ListGrepRunsStartedBefore's runs come on top.
 	CountGrepRuns(ctx context.Context, arg CountGrepRunsParams) (int64, error)
@@ -21,6 +24,8 @@ type Querier interface {
 	// SPDX-FileCopyrightText: PoppyCake, s.r.o.
 	// SPDX-License-Identifier: GPL-3.0-or-later
 	CreateRun(ctx context.Context, arg CreateRunParams) error
+	DeleteAllOutboxUpdates(ctx context.Context) error
+	DeleteAllPendingLogUploads(ctx context.Context) error
 	DeleteOutboxUpdatesThrough(ctx context.Context, seq int64) error
 	DeletePendingLogUpload(ctx context.Context, executionID string) error
 	DeleteRun(ctx context.Context, id string) error
@@ -88,6 +93,7 @@ type Querier interface {
 	// SPDX-License-Identifier: GPL-3.0-or-later
 	ListNotifications(ctx context.Context, limit int64) ([]Notification, error)
 	ListNotificationsBefore(ctx context.Context, arg ListNotificationsBeforeParams) ([]Notification, error)
+	// Oldest first, by each execution's first stored update.
 	ListOutboxExecutions(ctx context.Context) ([]ListOutboxExecutionsRow, error)
 	ListOutboxUpdates(ctx context.Context, arg ListOutboxUpdatesParams) ([]StationOutbox, error)
 	ListPausedTaskSchedules(ctx context.Context) ([]ListPausedTaskSchedulesRow, error)

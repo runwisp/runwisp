@@ -141,12 +141,12 @@ func TestTracker_InventoryCoversLiveAndUnacked(t *testing.T) {
 	tr.TrackRunning("running")
 	assert.False(t, tr.Reserve("running"), "a known execution can't be reserved twice")
 
-	inv := tr.Inventory([]storage.OutboxExecution{{ExecutionID: "done"}, {ExecutionID: "running"}})
+	inv := tr.Inventory([]storage.OutboxExecution{{ExecutionID: "done", Finished: true}, {ExecutionID: "running"}, {ExecutionID: "lost"}})
 	assert.Equal(t, []protocol.InventoryEntry{
 		{ExecutionID: "accepted", Status: protocol.ExecutionStatusAccepted},
-		{ExecutionID: "done", Status: protocol.ExecutionStatusFinished},
 		{ExecutionID: "running", Status: protocol.ExecutionStatusRunning},
-	}, inv)
+		{ExecutionID: "done", Status: protocol.ExecutionStatusFinished},
+	}, inv, "live first; one neither live nor finished was lost, so it is left out")
 	assert.NotNil(t, NewExecutionTracker().Inventory(nil), "an empty inventory is [] on the wire")
 }
 
@@ -157,13 +157,13 @@ func TestTracker_InventoryBounded(t *testing.T) {
 	require.True(t, tr.Reserve("zz-live"))
 	outbox := make([]storage.OutboxExecution, maxInventory+10)
 	for i := range outbox {
-		outbox[i].ExecutionID = fmt.Sprintf("f%05d", i)
+		outbox[i] = storage.OutboxExecution{ExecutionID: fmt.Sprintf("f%05d", len(outbox)-i), Finished: true} // oldest first, ids descending
 	}
 	inv := tr.Inventory(outbox)
 	require.Len(t, inv, maxInventory)
-	assert.Equal(t, "f00000", inv[0].ExecutionID)
-	assert.Equal(t, fmt.Sprintf("f%05d", maxInventory-2), inv[maxInventory-2].ExecutionID)
-	assert.Equal(t, protocol.InventoryEntry{ExecutionID: "zz-live", Status: protocol.ExecutionStatusAccepted}, inv[maxInventory-1])
+	assert.Equal(t, protocol.InventoryEntry{ExecutionID: "zz-live", Status: protocol.ExecutionStatusAccepted}, inv[0])
+	assert.Equal(t, outbox[0].ExecutionID, inv[1].ExecutionID, "the outbox's order, not the ids'")
+	assert.Equal(t, outbox[maxInventory-2].ExecutionID, inv[maxInventory-1].ExecutionID)
 }
 
 // encodeFrame's spliced envelope is the one json.Marshal builds.

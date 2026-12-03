@@ -70,6 +70,12 @@ type daemonServices struct {
 	// caller can render them inside the startup banner instead of having
 	// them slog out and fragment the banner above it.
 	InitWarnings []string
+	// UnfinishedRuns are the ids of the runs the previous daemon left running
+	// or pending, for the station client to settle (station.Client.Recover).
+	UnfinishedRuns []string
+	// StopStationBridge stops recording station updates; shutdown calls it
+	// once the runtime drained. nil without a station client.
+	StopStationBridge func()
 }
 
 // initDaemonServices creates and wires together the core daemon services.
@@ -85,6 +91,7 @@ func initDaemonServices(ctx context.Context, cfg *daemonConfig, db *storage.SQLi
 	}
 
 	stopOrphanedRuns(ctx, db, cfg.Config.Tasks, f.LogDir(), cfg.Config.Daemon.ShutdownTimeout)
+	unfinished := unfinishedRunIDs(ctx, db)
 	crashed, err := markCrashedRunsWithRetry(ctx, db)
 	if err != nil {
 		return nil, fmt.Errorf("crash recovery failed; refusing to start with unresolved in-flight runs: %w", err)
@@ -176,6 +183,7 @@ func initDaemonServices(ctx context.Context, cfg *daemonConfig, db *storage.SQLi
 		CatchUpResult:       boot.catchUpResult,
 		RunOnStartResult:    boot.runOnStartResult,
 		ServiceLaunchCancel: serviceLaunchCancel,
+		UnfinishedRuns:      unfinished,
 		InitWarnings:        initWarnings,
 	}
 	svc.TaskShutdownTimeout.Store(int64(cfg.Config.Daemon.ShutdownTimeout))
@@ -490,6 +498,22 @@ func stopOrphanedRuns(ctx context.Context, db storage.RunRepository, tasks []mod
 		})
 	}
 	wg.Wait()
+}
+
+// unfinishedRunIDs lists the runs still running or pending, before boot marks
+// them crashed or resumes them: the previous daemon's unfinished runs.
+func unfinishedRunIDs(ctx context.Context, db storage.RunRepository) []string {
+	var ids []string
+	for _, list := range []func(context.Context) ([]model.Run, error){db.GetRunningRuns, db.GetPendingRuns} {
+		runs, err := list(ctx)
+		if err != nil {
+			slog.Warn("Failed to list the previous daemon's unfinished runs; the station may not hear how they ended", "err", err)
+		}
+		for _, r := range runs {
+			ids = append(ids, r.ID)
+		}
+	}
+	return ids
 }
 
 // markCrashedRunsWithRetry marks crash-orphaned runs terminal, retrying a

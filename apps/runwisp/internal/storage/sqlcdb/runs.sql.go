@@ -13,6 +13,17 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
 
+const clearExecutionIDs = `-- name: ClearExecutionIDs :exec
+UPDATE runs SET execution_id = NULL WHERE execution_id IS NOT NULL
+`
+
+// A station install reset: the old install's dispatches stop being station
+// executions of this one, so their ids can be dispatched again.
+func (q *Queries) ClearExecutionIDs(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, clearExecutionIDs)
+	return err
+}
+
 const countGrepRuns = `-- name: CountGrepRuns :one
 SELECT COUNT(*) FROM runs INDEXED BY idx_runs_grep
 WHERE deleted_at IS NULL

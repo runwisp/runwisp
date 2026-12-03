@@ -344,3 +344,8 @@ WHERE deleted_at IS NULL
   AND (sqlc.arg(all_tasks) OR task_name IN (sqlc.slice(task_names)))
   AND (execution_id IS NOT NULL OR task_name IN (sqlc.slice(service_tasks))
     OR id IN (SELECT execution_id FROM pending_log_uploads));
+
+-- name: ClearExecutionIDs :exec
+-- A station install reset: the old install's dispatches stop being station
+-- executions of this one, so their ids can be dispatched again.
+UPDATE runs SET execution_id = NULL WHERE execution_id IS NOT NULL;

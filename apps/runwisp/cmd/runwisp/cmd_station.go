@@ -49,7 +49,8 @@ var stationResetIDCmd = &cobra.Command{
 fresh one. The station tells installs apart by this id, so two daemons whose
 data directory was copied from the same one keep disconnecting each other
 (goodbye duplicate_install). Run it on the copy, with its daemon stopped; the
-station sees the copy as a new install once it connects.`,
+station sees the copy as a new install once it connects. The run updates and
+log uploads the old id still owed the station are dropped.`,
 	Args: cobra.NoArgs,
 	// Changes an existing data dir only, so it must not create one the way
 	// the root hook does.

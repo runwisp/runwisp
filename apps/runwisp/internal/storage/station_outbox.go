@@ -34,6 +34,8 @@ type StationOutboxRepository interface {
 	ListOutboxUpdates(ctx context.Context, after int64, limit int) ([]OutboxUpdate, error)
 	// AckOutboxUpdates deletes every update with seq <= seq.
 	AckOutboxUpdates(ctx context.Context, seq int64) error
+	// ListOutboxExecutions returns each execution with stored updates, oldest
+	// (by its first stored update) first.
 	ListOutboxExecutions(ctx context.Context) ([]OutboxExecution, error)
 	// FirstOutboxSeq returns the lowest seq still stored for executionID, 0
 	// when none is.
@@ -78,4 +80,25 @@ func (db *SQLiteDatabase) ListOutboxExecutions(ctx context.Context) ([]OutboxExe
 
 func (db *SQLiteDatabase) FirstOutboxSeq(ctx context.Context, executionID string) (int64, error) {
 	return db.q.FirstOutboxSeq(ctx, executionID)
+}
+
+// ResetStationInstall stores installID under key and, in the same
+// transaction, forgets everything the old install owed its station: the
+// unacked updates, the pending log uploads and the runs' execution ids.
+func (db *SQLiteDatabase) ResetStationInstall(ctx context.Context, key, installID string) error {
+	tx, err := db.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	qtx := db.q.WithTx(tx)
+	for _, step := range []func(context.Context) error{qtx.DeleteAllOutboxUpdates, qtx.DeleteAllPendingLogUploads, qtx.ClearExecutionIDs} {
+		if err := step(ctx); err != nil {
+			return err
+		}
+	}
+	if err := qtx.SetConfigValue(ctx, sqlcdb.SetConfigValueParams{Key: key, Value: installID}); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

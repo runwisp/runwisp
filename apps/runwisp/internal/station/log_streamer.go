@@ -15,6 +15,7 @@ import (
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/crashguard"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/generated/protocol"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/logutil"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/station/logarchive"
 )
 
@@ -124,13 +125,17 @@ func (u *LogUploader) StopStream(ctx context.Context, executionID string) *int {
 	return new(s.chunk)
 }
 
+// errSegmentSkipped means the log rotated more than once since the last read:
+// the segment in between is gone, so chunks would have a hole.
+var errSegmentSkipped = errors.New("log rotated past the held segment")
+
 // flushChunks uploads everything new in the log file, one chunk per target.
 // A failed upload leaves the offset alone so the next tick retries the chunk.
 func (u *LogUploader) flushChunks(ctx context.Context, s *chunkStream, final bool) {
-	for {
+	for !s.stopped {
 		data, rotated, err := s.next(final)
 		if err != nil {
-			slog.Debug("log stream read failed", "executionId", s.executionID, "err", err)
+			s.readFailed(err)
 			return
 		}
 		if len(data) == 0 {
@@ -163,6 +168,17 @@ func (u *LogUploader) flushChunks(ctx context.Context, s *chunkStream, final boo
 	}
 }
 
+// readFailed logs a failed read. A skipped segment stops the stream: the
+// archive holds what is still on disk.
+func (s *chunkStream) readFailed(err error) {
+	if errors.Is(err, errSegmentSkipped) {
+		slog.Info("log rotated faster than it streamed; leaving the rest to the archive", "executionId", s.executionID)
+		s.stopped = true
+		return
+	}
+	slog.Debug("log stream read failed", "executionId", s.executionID, "err", err)
+}
+
 // renewAfter handles a failed chunk upload; true means ask for fresh targets
 // from the same chunk now. Only a first 401/403 (the signed link expired or
 // was revoked) does: a second one in a row stops the stream, and any other
@@ -190,7 +206,9 @@ func authRefused(err error) bool {
 // the last complete line so a chunk never splits one; only a single line
 // longer than a whole chunk is cut. rotated reports that the
 // log path now names a different file (drop_old moved this one to .prev): the
-// held handle still reads the old segment to its end before switching.
+// held handle still reads the old segment to its end before switching. A
+// held file that isn't .prev either was rotated away twice:
+// errSegmentSkipped.
 func (s *chunkStream) next(final bool) ([]byte, bool, error) {
 	if s.file == nil {
 		f, err := os.Open(s.path)
@@ -205,8 +223,9 @@ func (s *chunkStream) next(final bool) ([]byte, bool, error) {
 	rotated := false
 	want := int64(logChunkMaxBytes)
 	if held, err := s.file.Stat(); err == nil {
-		cur, statErr := os.Stat(s.path)
-		rotated = statErr == nil && !os.SameFile(held, cur)
+		if rotated, err = s.rotated(held); err != nil {
+			return nil, true, err
+		}
 		// Size the buffer to what is there: most ticks find a few lines or none.
 		want = min(want, held.Size()-s.off)
 	}
@@ -225,6 +244,19 @@ func (s *chunkStream) next(final bool) ([]byte, bool, error) {
 		}
 	}
 	return buf, rotated, nil
+}
+
+// rotated reports whether the log path names another file than held, the
+// file the stream holds: errSegmentSkipped unless held is now .prev.
+func (s *chunkStream) rotated(held os.FileInfo) (bool, error) {
+	cur, err := os.Stat(s.path)
+	if err != nil || os.SameFile(held, cur) {
+		return false, nil
+	}
+	if prev, err := os.Stat(logutil.PrevPath(s.path)); err != nil || !os.SameFile(held, prev) {
+		return true, errSegmentSkipped
+	}
+	return true, nil
 }
 
 // nextTarget returns the target for the next chunk, asking the station for a

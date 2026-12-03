@@ -4,7 +4,6 @@
 package station
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"maps"
@@ -143,36 +142,28 @@ func (t *ExecutionTracker) Remove(executionID string) {
 // never reconnect.
 const maxInventory = 4096
 
-// Inventory lists every execution the daemon still owns for hello: accepted,
-// running, or finished with an update the station hasn't acked (inOutbox).
-// Past maxInventory it keeps every live one and the oldest finished ones (ids
-// are ULIDs): the station only holds active the runs it knew of before the
-// daemon went away. Never nil, so it marshals as a JSON array.
+// Inventory lists every execution the daemon still owns for hello: every
+// accepted or running one, sorted, then those finished with an update the
+// station hasn't acked (inOutbox, oldest first) while the list stays within
+// maxInventory: the station only holds active the runs it knew of before the
+// daemon went away. An outboxed execution that isn't live and has no finished
+// update was lost (Client.Recover stores one for every run that ended
+// unreported), so it is left out. Never nil, so it marshals as a JSON array.
 func (t *ExecutionTracker) Inventory(inOutbox []storage.OutboxExecution) []protocol.InventoryEntry {
 	t.mu.Lock()
-	byID := maps.Clone(t.live)
+	live := maps.Clone(t.live)
 	t.mu.Unlock()
-	keep := maxInventory - len(byID) // the finished ones listed, after every live one
+	out := make([]protocol.InventoryEntry, 0, len(live))
+	for _, id := range slices.Sorted(maps.Keys(live)) {
+		out = append(out, protocol.InventoryEntry{ExecutionID: id, Status: live[id]})
+	}
 	for _, e := range inOutbox {
-		if _, live := byID[e.ExecutionID]; !live {
-			// The terminal update is stored before the run leaves the tracker,
-			// so an outboxed execution that isn't live has finished.
-			byID[e.ExecutionID] = protocol.ExecutionStatusFinished
+		if len(out) >= maxInventory {
+			break
 		}
-	}
-	out := make([]protocol.InventoryEntry, 0, len(byID))
-	for id, status := range byID {
-		out = append(out, protocol.InventoryEntry{ExecutionID: id, Status: status})
-	}
-	slices.SortFunc(out, func(a, b protocol.InventoryEntry) int { return cmp.Compare(a.ExecutionID, b.ExecutionID) })
-	if len(out) > maxInventory {
-		out = slices.DeleteFunc(out, func(e protocol.InventoryEntry) bool {
-			if e.Status != protocol.ExecutionStatusFinished {
-				return false
-			}
-			keep--
-			return keep < 0
-		})
+		if _, isLive := live[e.ExecutionID]; !isLive && e.Finished {
+			out = append(out, protocol.InventoryEntry{ExecutionID: e.ExecutionID, Status: protocol.ExecutionStatusFinished})
+		}
 	}
 	return out
 }

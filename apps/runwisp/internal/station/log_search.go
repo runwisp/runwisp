@@ -73,7 +73,10 @@ func (s *session) grep(ctx context.Context, g *grepScan, req protocol.LogSearch)
 	id := g.replyTo
 	ctx, cancel := context.WithTimeoutCause(ctx, time.Duration(req.TimeoutMs)*time.Millisecond, errGrepTimeout)
 	defer cancel()
-	ctx, done := s.track(ctx, id)
+	ctx, done, err := s.track(ctx, id)
+	if err != nil {
+		return nil, err
+	}
 	defer done()
 
 	if g.run != nil {

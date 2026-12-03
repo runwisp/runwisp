@@ -192,6 +192,20 @@ func TestGracefulShutdown_WaitsForTaskManagerKill(t *testing.T) {
 	}
 }
 
+// The station bridge is stopped only after the drain, so a run the drain ends
+// still gets its update stored.
+func TestGracefulShutdown_StopsTheStationBridgeAfterTheDrain(t *testing.T) {
+	svc := minimalServices(t)
+	slow := &slowShutdownManager{TaskManager: svc.TaskManager}
+	svc.TaskManager = slow
+	var drainedFirst atomic.Bool
+	svc.StopStationBridge = func() { drainedFirst.Store(slow.finished.Load()) }
+
+	var stationWG sync.WaitGroup
+	gracefulShutdown(func() {}, &stationWG, svc, nil)
+	assert.True(t, drainedFirst.Load())
+}
+
 // stuckServiceManager has a service that never stops on its own.
 type stuckServiceManager struct{ slowShutdownManager }
 

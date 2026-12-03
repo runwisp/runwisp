@@ -20,7 +20,8 @@ type Envelope struct {
 	// Set on a `result` whose command failed; `data` is then absent.
 	Error *ErrorInfo `json:"error,omitzero"`
 	// Features the receiver must have to act on this command. A receiver
-	// missing any of them answers `unsupported` without acting.
+	// missing any of them answers without acting: `forbidden` when
+	// every one it lacks is `disabled`, else `unsupported`.
 	Requires []string `json:"requires,omitzero"`
 	// The payload, per message type. May be absent when empty.
 	Data json.RawMessage `json:"data,omitzero"`
@@ -41,6 +42,11 @@ type Hello struct {
 	// older one goodbye `duplicate_install` with `retry: false`; that
 	// daemon stops connecting until its station settings change or it
 	// restarts.
+	//
+	// A station refuses a hello with no installId or a longer one, or
+	// whose agent and features together pass 16 KiB (their strings,
+	// plus 16 bytes a feature), with goodbye `protocol_error`, retry
+	// true.
 	InstallID string     `json:"installId"`
 	Agent     *AgentInfo `json:"agent"`
 	// Optional features this daemon understands, by name, with whether
@@ -59,9 +65,10 @@ type Hello struct {
 	// Every execution the daemon still owns: accepted and not yet
 	// running, running, or finished with an update not yet acked. An
 	// execution the station believes active on this install and absent
-	// here was lost by the daemon. Every live one is listed; finished
-	// ones only while the list stays within 4096 entries, oldest first.
-	// One left out still gets its updates, which settle it.
+	// here was lost by the daemon. Every live one is listed, first;
+	// finished ones fill the list up to 4096 entries, oldest first,
+	// which keeps the hello under 1 MiB. One left out still gets its
+	// updates, which settle it.
 	Executions []InventoryEntry `json:"executions"`
 }
 
@@ -84,9 +91,11 @@ type FeatureStatus struct {
 	Reason string `json:"reason,omitzero"`
 }
 
-// Open; any state but available means the feature can't be used now.
-// available; disabled (the operator turned it off in the daemon's
-// config); unavailable (this host can't provide it, e.g. no Docker).
+// Open; any state but available means the feature can't be used now,
+// and an unknown one reads as unavailable. available; disabled (the
+// operator turned it off in the daemon's config; using it is refused
+// as `forbidden`); unavailable (this host can't provide it, e.g. no
+// Docker; using it is refused as `unsupported`).
 type FeatureState string
 
 const (
@@ -109,7 +118,7 @@ type Welcome struct {
 	// understood. None in v1.0, so `{}`.
 	Features  map[string]*FeatureStatus `json:"features"`
 	Heartbeat *Heartbeat                `json:"heartbeat"`
-	// How often to send agent:stats; absent = never.
+	// How often to send agent:stats; absent = never. A daemon raises a smaller value to the minimum.
 	StatsIntervalMs int `json:"statsIntervalMs,omitzero"`
 	// Largest frame the station accepts. The daemon batches log lines
 	// and search hits to fit, and drops any other frame over it. A
@@ -142,6 +151,8 @@ const (
 
 var TasksSyncModeValues = []TasksSyncMode{TasksSyncModeNone, TasksSyncModeFull}
 
+// timeoutMs must exceed intervalMs, so a ping's pong arrives before the
+// timeout. A daemon raises a value under the minimum to the minimum.
 type Heartbeat struct {
 	IntervalMs int `json:"intervalMs"`
 	TimeoutMs  int `json:"timeoutMs"`
@@ -156,6 +167,7 @@ type Goodbye struct {
 	Retry bool `json:"retry"`
 	// Wait at least this long before reconnecting (with retrySpread, at
 	// most this long). Absent or 0 = the daemon's own reconnect backoff.
+	// A daemon takes a larger value as the maximum, an hour.
 	RetryAfterMs int `json:"retryAfterMs,omitzero"`
 	// Set with retry true when a fleet must not reconnect at once: the
 	// daemon then waits a random time in [0, retryAfterMs] instead of
@@ -192,15 +204,15 @@ type ErrorInfo struct {
 // `invalid`: malformed, or a value that doesn't fit; the same command
 // fails again.
 // `unauthorized`.
-// `forbidden`: refused by the receiver's local policy (RUNWISP_ALLOW,
-// controlling a service with manual_trigger = false, dispatching a service).
+// `forbidden`: refused by the receiver's local policy: a feature the
+// operator turned off (`disabled`, RUNWISP_ALLOW), controlling a
+// service with manual_trigger = false, dispatching a service.
 // `not_found`: names something the receiver doesn't have.
 // `conflict`: collides with something the receiver holds (a name a
 // runwisp.toml task already has; a service message naming a task that
 // isn't a service).
-// `unsupported`: an unknown command or enum value, a missing required
-// feature, or one this host can't provide (its feature isn't
-// `available`).
+// `unsupported`: an unknown command or enum value, a feature the
+// receiver doesn't know, or one this host can't provide (`unavailable`).
 // `unavailable`: transient, can't now; retry later. Always retryable.
 // `busy`: at capacity; retryable.
 // `internal`: the receiver failed.
@@ -222,6 +234,8 @@ var ErrorCodeValues = []ErrorCode{ErrorCodeInvalid, ErrorCodeUnauthorized, Error
 
 // Cumulative. Covers every execution:update with a seq up to and including `seq`.
 type Ack struct {
+	// A daemon caps it at the highest seq it sent in this session: an
+	// ack past that covers nothing more.
 	Seq int64 `json:"seq"`
 }
 
@@ -232,9 +246,11 @@ type Cancel struct {
 	Command string `json:"command"`
 }
 
-// Fields set replace what hello said.
+// Fields set replace what hello said. A station drops an update whose
+// agent and features pass hello's 16 KiB.
 type AgentUpdate struct {
-	Agent    *AgentInfo                `json:"agent,omitzero"`
+	Agent *AgentInfo `json:"agent,omitzero"`
+	// The complete set, as in hello; it replaces hello's, it doesn't patch it.
 	Features map[string]*FeatureStatus `json:"features,omitzero"`
 }
 
@@ -262,13 +278,23 @@ type DaemonStats struct {
 
 // Install release `version` from the daemon's own built-in release source
 // (never a station-supplied location), verify it, replace the binary and
-// restart. The result is sent before the restart. Refused with
-// `forbidden` unless the operator allowed it locally.
+// restart. The result is sent before the restart. Refused as feature
+// agent.upgrade shows: `forbidden` unless the operator allowed it
+// locally, `unsupported` when this daemon can't replace itself.
 type AgentUpgrade struct {
 	// Release, e.g. 1.10.2 or v1.10.2.
 	Version string `json:"version"`
 }
 
+// A station never fails a tasks:sync over a value it doesn't know: it
+// leaves out a task whose kind or spec type it doesn't know, and reads
+// an unknown enum value anywhere else in a task by that enum's
+// fallback. It also leaves out a task past a bound in TaskDefinition
+// (description, spec, options.env, schedules, service instances), as
+// runwisp.toml doesn't bound them; the daemon logs a warning naming it.
+// A task left out keeps its stored row, and the station doesn't record
+// the sync's hash, so the next hello syncs again. Only a sync over
+// `tasks`' maxItems is refused as `invalid`, whole.
 type TasksSync struct {
 	// Identifies the catalog (hello's tasksHash).
 	Hash string `json:"hash"`
@@ -285,16 +311,18 @@ type TasksSyncResult struct {
 	Total   int `json:"total,omitzero"`
 }
 
+// A task past one of its bounds is left out of the sync (see TasksSync).
 type TaskDefinition struct {
 	Name        string   `json:"name"`
 	Kind        TaskKind `json:"kind"`
 	Group       string   `json:"group,omitzero"`
 	Description string   `json:"description,omitzero"`
-	// A task is one of the ExecutionSpec types. Units of other kinds are not synced.
+	// A task is one of the ExecutionSpec types. Units of other kinds are not synced. At most 256 KiB as JSON.
 	Spec ExecutionSpec `json:"spec"`
 	// Absent = no timeout.
-	TimeoutMs int         `json:"timeoutMs,omitzero"`
-	Options   *RunOptions `json:"options,omitzero"`
+	TimeoutMs int `json:"timeoutMs,omitzero"`
+	// options.env's keys and values together at most 64 KiB.
+	Options *RunOptions `json:"options,omitzero"`
 	// Absent = no limit.
 	MaxConcurrent int           `json:"maxConcurrent,omitzero"`
 	OnOverlap     OverlapPolicy `json:"onOverlap,omitzero"`
@@ -405,6 +433,7 @@ const (
 var ParamTypeValues = []ParamType{ParamTypeString, ParamTypeNumber}
 
 // The env a run starts from: the daemon's own, or crond's minimal set.
+// Open; a station shows a value it doesn't know as is.
 type EnvBase string
 
 const (
@@ -414,6 +443,7 @@ const (
 
 var EnvBaseValues = []EnvBase{EnvBaseInherit, EnvBaseClean}
 
+// Open; a station shows a value it doesn't know as is.
 type ComposeMode string
 
 const (
@@ -424,6 +454,7 @@ const (
 
 var ComposeModeValues = []ComposeMode{ComposeModeRun, ComposeModeStack, ComposeModeExec}
 
+// Open; a station shows a value it doesn't know as is.
 type ComposePull string
 
 const (
@@ -445,7 +476,7 @@ const (
 
 var LogOnFullValues = []LogOnFull{LogOnFullDropNew, LogOnFullDropOld, LogOnFullKill}
 
-// Open; an unknown kind is refused as `unsupported`. json sends `json` as application/json, form sends `fields` URL-encoded.
+// json sends `json` as application/json, form sends `fields` URL-encoded. Open; a station shows a kind it doesn't know as is.
 type HTTPBodyKind string
 
 const (
@@ -494,9 +525,12 @@ type ComposeRef struct {
 	Service     string `json:"service,omitzero"`
 }
 
-// What to run. Discriminated by `type`; type X needs feature `exec.X`,
-// so a sender puts `exec.X` in `requires`. Unknown types are refused
-// with `unsupported`.
+// What to run. Discriminated by `type`. In a command to the daemon,
+// type X needs feature `exec.X`, so the station puts `exec.X` in
+// `requires`, and the daemon refuses a type it doesn't know with
+// `unsupported`. A spec in tasks:sync carries no `requires` (the
+// station advertises no exec features); a station leaves out a task
+// whose type it doesn't know.
 type ExecutionSpec = json.RawMessage
 
 type ShellSpec struct {
@@ -544,7 +578,7 @@ type PortMapping struct {
 	Protocol  PortProtocol `json:"protocol,omitzero"`
 }
 
-// Absent = tcp.
+// Absent = tcp. Open; a station shows a value it doesn't know as is.
 type PortProtocol string
 
 const (
@@ -614,7 +648,8 @@ type RunOptions struct {
 	// output line matching). Plain entries replace the default policy;
 	// entries all prefixed `+` (add) or `-` (drop) adjust it. Mixing
 	// the two, or an entry that doesn't parse, is refused with `invalid`.
-	// An EndReason the receiver doesn't know is refused with `unsupported`.
+	// A daemon refuses an EndReason it doesn't know with `unsupported`;
+	// a station keeps such an entry of a tasks:sync as is.
 	// Absent keeps the default policy; an empty list means no end
 	// counts as failed.
 	Failures []string `json:"failures,omitzero"`
@@ -778,7 +813,9 @@ type ExecutionUsage struct {
 }
 
 type LogArchive struct {
-	// The key of the upload:request target used.
+	// The key of the upload:request target used. A station accepts only
+	// a key it issued for this executionId's log.archive and ignores the
+	// `log` of an update with any other.
 	Key string `json:"key"`
 	// Gzipped size.
 	Bytes int64 `json:"bytes"`
@@ -794,6 +831,9 @@ type LogArchive struct {
 // (LogSubscribeResult): when limit lines were sent, when the run finished
 // and all lines were sent, without follow once it caught up, or after
 // `cancel`. A log the daemon can't read ends it with an `internal` error.
+// Follow or not, an executionId the daemon has no run of (never had,
+// or retention removed it) is refused with `not_found`, and one it
+// accepted whose run isn't set up yet with `unavailable` (retryable).
 // Once a run's log.archive is uploaded the daemon deletes its local
 // log, so a subscription to that run sends no lines and ends `done`.
 type LogSubscribe struct {
@@ -832,7 +872,9 @@ type LogLines struct {
 
 // Lines [from, to) are gone from the daemon (rotated away under
 // logOnFull drop_old) and can't be fetched from it again. A station
-// that took the run's log chunks may still have them there.
+// that took the run's log chunks may still have them there. A gap
+// covers only lines the subscription asked for: from is never below
+// its fromLine.
 type LogGap struct {
 	From int64 `json:"from"`
 	To   int64 `json:"to"`
@@ -1039,8 +1081,12 @@ type ServiceApply struct {
 	// Absent keeps the command of a service from the daemon's own config.
 	Spec     ExecutionSpec    `json:"spec,omitzero"`
 	Settings *ServiceSettings `json:"settings"`
-	Options  *RunOptions      `json:"options,omitzero"`
-	State    DesiredState     `json:"state"`
+	// When the instances restart, as TaskDefinition's. Absent = the
+	// daemon's own config's for a service from it, else `always`. An
+	// unknown value is refused as `unsupported`.
+	RestartPolicy RestartPolicy `json:"restartPolicy,omitzero"`
+	Options       *RunOptions   `json:"options,omitzero"`
+	State         DesiredState  `json:"state"`
 	// What the daemon uploads of each run of this service. Required on
 	// every apply. A service no service:apply has named (one only
 	// runwisp.toml defines) streams its runs, as `stream`; the station
@@ -1096,14 +1142,15 @@ type ServiceRemove struct {
 // Sent on change and after welcome. Lives as long as the connection. A
 // service the daemon no longer has (removed, or dropped from its config)
 // gets one last status with state removed and no instances; the station
-// forgets it.
+// forgets it. A station drops a status over 64 KiB, and one for a new
+// service once it holds 1024 on the connection.
 type ServiceStatus struct {
 	// A service the station declared, by its own task id. The daemon runs it as its task `station-<taskId>`.
 	TaskID string `json:"taskId,omitzero"`
 	// A service from the daemon's own config
 	TaskName string       `json:"taskName,omitzero"`
 	State    ServiceState `json:"state"`
-	// One per desired instance, by its slot.
+	// One per desired instance, by its slot. A station keeps the first 256.
 	Instances []ServiceInstance `json:"instances"`
 }
 
