@@ -14,6 +14,7 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/executor"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/generated/protocol"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/update"
+	"golang.org/x/mod/semver"
 )
 
 // Feature names this daemon advertises in hello. Everything else in the
@@ -167,7 +168,10 @@ func (client *Client) restart() (any, error) {
 // upgrade answers agent:upgrade: it installs version from the daemon's own
 // release source, answers, then restarts onto it. One upgrade runs at a time.
 func (client *Client) upgrade(ctx context.Context, version string) (any, error) {
-	if !update.IsRelease(version) {
+	tag := "v" + strings.TrimPrefix(strings.TrimSpace(version), "v")
+	// IsRelease only checks the core version; the whole tag must be semver
+	// because it is spliced into the download URL path.
+	if !update.IsRelease(version) || !semver.IsValid(tag) {
 		return nil, newError(protocol.ErrorCodeInvalid, "version %q is not a release tag", version)
 	}
 	if err := client.upgradeBlocker(); err != nil {
@@ -177,7 +181,6 @@ func (client *Client) upgrade(ctx context.Context, version string) (any, error) 
 		return nil, newError(protocol.ErrorCodeBusy, "an upgrade is already running")
 	}
 	defer client.upgradeMu.Unlock()
-	tag := "v" + strings.TrimPrefix(strings.TrimSpace(version), "v")
 	slog.Info("upgrading on station request", "version", tag)
 	restart, err := client.deps.Upgrade(ctx, tag)
 	if err != nil {

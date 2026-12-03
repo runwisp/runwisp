@@ -755,3 +755,18 @@ func TestJSONTextCut_BoundsTheEncoding(t *testing.T) {
 		assert.GreaterOrEqual(t, n, len(raw)-2, "%q", s)
 	}
 }
+
+func TestLogSubscribe_TooManyInFlightIsBusy(t *testing.T) {
+	st := stationtest.New(t)
+	h := newHarness(t, st, nil)
+	newRunLog(t, h, "e1")
+	h.start(t)
+
+	for range maxAsyncCommands {
+		st.Command(t, "log:subscribe", protocol.LogSubscribe{ExecutionID: "e1", Follow: true})
+	}
+	id := st.Command(t, "log:subscribe", protocol.LogSubscribe{ExecutionID: "e1", Follow: true})
+	res := st.Result(t, id, nil)
+	require.NotNil(t, res.Error)
+	assert.Equal(t, protocol.ErrorCodeBusy, res.Error.Code)
+}

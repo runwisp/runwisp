@@ -420,3 +420,62 @@ describe("createRunsSource SSE filter parity (matchesFilters)", () => {
         expect(src.total).toBe(1);
     });
 });
+
+describe("createRunsSource skip streaks", () => {
+    const skip = (id: string, at: string, overrides: Partial<Run> = {}) =>
+        makeRun(id, { endReason: "skipped", createdAt: at, streakId: "s1", ...overrides });
+
+    async function loaded(runs: Run[]): Promise<RunsSource> {
+        const src = createRunsSource();
+        vi.mocked(runsApi.getAll).mockResolvedValue({ runs, total: runs.length });
+        src.setFilters(baseFilters());
+        await vi.waitFor(() => {
+            expect(src.loaded).toBe(true);
+        });
+        return src;
+    }
+
+    it("asks for consecutive skips as one row", async () => {
+        await loaded([]);
+        expect(runsApi.getAll).toHaveBeenCalledWith(
+            expect.objectContaining({ collapseSkips: true }),
+        );
+    });
+
+    it("folds a live skip into its streak's row", async () => {
+        const src = await loaded([
+            skip("b", "2026-06-22T12:01:00.000Z", {
+                skipStreak: {
+                    count: 2,
+                    firstAt: "2026-06-22T12:00:00.000Z",
+                    lastAt: "2026-06-22T12:01:00.000Z",
+                },
+            }),
+            makeRun("real", { createdAt: "2026-06-22T11:00:00.000Z" }),
+        ]);
+
+        // It arrives in flight, before the daemon knows it's a skip.
+        src.upsert(makeRun("c", { status: "pending", createdAt: "2026-06-22T12:02:00.000Z" }));
+        expect(src.total).toBe(3);
+        src.upsert(skip("c", "2026-06-22T12:02:00.000Z"));
+
+        expect(src.items.map((r) => r.id)).toEqual(["c", "real"]);
+        expect(src.items[0]?.skipStreak).toEqual({
+            count: 3,
+            firstAt: "2026-06-22T12:00:00.000Z",
+            lastAt: "2026-06-22T12:02:00.000Z",
+        });
+        expect(src.total).toBe(2);
+
+        // A later update of the row's newest run keeps the summary.
+        src.upsert(skip("c", "2026-06-22T12:02:00.000Z"));
+        expect(src.items[0]?.skipStreak?.count).toBe(3);
+    });
+
+    it("lists a skip of another streak on its own", async () => {
+        const src = await loaded([skip("a", "2026-06-22T12:00:00.000Z")]);
+        src.upsert(skip("b", "2026-06-22T12:01:00.000Z", { streakId: "s2" }));
+        expect(src.items.map((r) => r.id)).toEqual(["b", "a"]);
+        expect(src.total).toBe(2);
+    });
+});

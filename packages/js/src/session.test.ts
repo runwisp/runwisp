@@ -327,11 +327,13 @@ describe("Session", () => {
         await expect.poll(() => stops).toEqual(["stop r1", "kill r1"]);
         session.exit("r2", 1, "skipped");
         session.exit("r3", 0);
+        session.exit("r4", 1, "skipped", "busy");
         await expect
             .poll(() => got)
             .toEqual([
                 '{"type":"exit","run":"r2","code":1,"reason":"skipped"}',
                 '{"type":"exit","run":"r3","code":0}',
+                '{"type":"exit","run":"r4","code":1,"reason":"skipped","why":"busy"}',
             ]);
         await session.close();
     });

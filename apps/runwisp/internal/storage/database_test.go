@@ -101,29 +101,29 @@ func TestCountRunsFiltered(t *testing.T) {
 	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: "task2", Status: model.PhaseEnded, EndReason: model.EndReasonPtr(model.ReasonFailed), TriggeredBy: model.TriggeredByAPI}))
 	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: "task3", Status: model.PhaseEnded, EndReason: model.EndReasonPtr(model.ReasonLogOverflow), TriggeredBy: model.TriggeredByAPI}))
 
-	count, err := db.CountRunsFiltered(ctx, model.RunFilter{})
+	count, err := db.CountRunsFiltered(ctx, model.RunFilter{}, false)
 	require.NoError(t, err)
 	assert.Equal(t, int64(4), count)
 
-	count, err = db.CountRunsFiltered(ctx, model.RunFilter{Status: string(model.ReasonSuccess)})
+	count, err = db.CountRunsFiltered(ctx, model.RunFilter{Status: string(model.ReasonSuccess)}, false)
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), count)
 
-	count, err = db.CountRunsFiltered(ctx, model.RunFilter{Status: string(model.ReasonLogOverflow)})
+	count, err = db.CountRunsFiltered(ctx, model.RunFilter{Status: string(model.ReasonLogOverflow)}, false)
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), count)
 
 	// A status set matches a run whose phase OR end reason is in the set, so
 	// "pending" (a phase) and "failed" (an end reason) together select both.
-	count, err = db.CountRunsFiltered(ctx, model.RunFilter{Status: string(model.PhasePending) + "," + string(model.ReasonFailed)})
+	count, err = db.CountRunsFiltered(ctx, model.RunFilter{Status: string(model.PhasePending) + "," + string(model.ReasonFailed)}, false)
 	require.NoError(t, err)
 	assert.Equal(t, int64(2), count)
 
-	count, err = db.CountRunsFiltered(ctx, model.RunFilter{TaskName: "task1"})
+	count, err = db.CountRunsFiltered(ctx, model.RunFilter{TaskName: "task1"}, false)
 	require.NoError(t, err)
 	assert.Equal(t, int64(2), count)
 
-	count, err = db.CountRunsFiltered(ctx, model.RunFilter{Search: "task2"})
+	count, err = db.CountRunsFiltered(ctx, model.RunFilter{Search: "task2"}, false)
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), count)
 }
@@ -141,23 +141,23 @@ func TestFilterByFailureClassification(t *testing.T) {
 	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: "prod", Status: model.PhaseEnded, EndReason: model.EndReasonPtr(model.ReasonFailed), IsFailure: true, TriggeredBy: model.TriggeredByAPI}))
 
 	// Explicit IsFailure flag matches only the two classified failures.
-	count, err := db.CountRunsFiltered(ctx, model.RunFilter{IsFailure: true})
+	count, err := db.CountRunsFiltered(ctx, model.RunFilter{IsFailure: true}, false)
 	require.NoError(t, err)
 	assert.Equal(t, int64(2), count)
 
 	// The reserved status token decodes to the same thing (the web UI's path).
-	count, err = db.CountRunsFiltered(ctx, model.RunFilter{Status: model.FailureStatusToken})
+	count, err = db.CountRunsFiltered(ctx, model.RunFilter{Status: model.FailureStatusToken}, false)
 	require.NoError(t, err)
 	assert.Equal(t, int64(2), count, "the failure sentinel filters by is_failure")
 
 	// It OR-combines with a plain status bucket: failures + succeeded = 3.
-	count, err = db.CountRunsFiltered(ctx, model.RunFilter{Status: model.FailureStatusToken + ",succeeded"})
+	count, err = db.CountRunsFiltered(ctx, model.RunFilter{Status: model.FailureStatusToken + ",succeeded"}, false)
 	require.NoError(t, err)
 	assert.Equal(t, int64(3), count, "the sentinel OR-combines with other status buckets")
 
 	// A plain end-reason filter is unaffected by the classification: the demoted
 	// timeout still shows under a raw "timeout" filter.
-	count, err = db.CountRunsFiltered(ctx, model.RunFilter{Status: string(model.ReasonTimeout)})
+	count, err = db.CountRunsFiltered(ctx, model.RunFilter{Status: string(model.ReasonTimeout)}, false)
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), count)
 }
@@ -224,21 +224,6 @@ func TestQueryAllRuns(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, runs, 1)
 	assert.Equal(t, "task1", runs[0].TaskName)
-}
-
-func TestDeleteRun(t *testing.T) {
-	ctx := t.Context()
-	db := setupTestDB(t)
-	defer db.Close()
-
-	id := ulid.Make().String()
-	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: id, TaskName: "task1", Status: model.PhasePending, TriggeredBy: model.TriggeredByAPI}))
-
-	err := db.DeleteRun(ctx, id)
-	require.NoError(t, err)
-
-	_, err = db.GetRun(ctx, id)
-	assert.Error(t, err)
 }
 
 func TestDeleteOldRuns(t *testing.T) {
@@ -341,7 +326,7 @@ func TestDeleteOldRunsByCount(t *testing.T) {
 	assert.Len(t, selected, 1) // Should select the oldest one (1 out of 3, keeping 2)
 
 	// Select-only: nothing has been deleted yet.
-	count, err := db.CountRunsFiltered(ctx, model.RunFilter{TaskName: "task1"})
+	count, err := db.CountRunsFiltered(ctx, model.RunFilter{TaskName: "task1"}, false)
 	require.NoError(t, err)
 	assert.Equal(t, int64(3), count)
 
@@ -351,7 +336,7 @@ func TestDeleteOldRunsByCount(t *testing.T) {
 	}
 	require.NoError(t, db.DeleteRunsByIDs(ctx, ids))
 
-	count, err = db.CountRunsFiltered(ctx, model.RunFilter{TaskName: "task1"})
+	count, err = db.CountRunsFiltered(ctx, model.RunFilter{TaskName: "task1"}, false)
 	require.NoError(t, err)
 	assert.Equal(t, int64(2), count)
 }
@@ -376,7 +361,7 @@ func TestDeleteRunsByIDsBeyondSQLiteVariableLimit(t *testing.T) {
 
 	require.NoError(t, db.DeleteRunsByIDs(ctx, ids))
 
-	count, err := db.CountRunsFiltered(ctx, model.RunFilter{TaskName: "t"})
+	count, err := db.CountRunsFiltered(ctx, model.RunFilter{TaskName: "t"}, false)
 	require.NoError(t, err)
 	assert.Zero(t, count)
 }
@@ -456,7 +441,7 @@ func TestSearchMatchesLikeMetacharactersLiterally(t *testing.T) {
 	require.Len(t, runs, 1)
 	assert.Equal(t, "db_backup", runs[0].TaskName)
 
-	count, err := db.CountRunsFiltered(ctx, model.RunFilter{Search: "b_b"})
+	count, err := db.CountRunsFiltered(ctx, model.RunFilter{Search: "b_b"}, false)
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), count)
 }
@@ -588,7 +573,7 @@ func TestQueryRunsDurationTiesNewestFirst(t *testing.T) {
 }
 
 // TestQueryRunsFiltersAndPagination exercises the WHERE / LIMIT / OFFSET
-// branches of the dispatched queries that the all-variants test glosses
+// branches of the runs list query that the all-variants test glosses
 // over: status filter, task name filter, search filter, paging.
 func TestQueryRunsFiltersAndPagination(t *testing.T) {
 	ctx := t.Context()
@@ -703,7 +688,7 @@ func TestQueryRunsNewGates(t *testing.T) {
 		t.Helper()
 		// QueryRuns and CountRunsFiltered share buildRunFilterArgs, so they must
 		// always agree on which rows the filter selects.
-		n, err := db.CountRunsFiltered(ctx, f)
+		n, err := db.CountRunsFiltered(ctx, f, false)
 		require.NoError(t, err)
 		rs, err := db.QueryRuns(ctx, RunQuery{Filter: f, Limit: 50})
 		require.NoError(t, err)
@@ -779,7 +764,7 @@ func TestListRuns_CreatedAfterFilterAcrossTimezoneOffsets(t *testing.T) {
 
 	filter := model.RunFilter{CreatedAfter: &createdAfter}
 
-	count, err := db.CountRunsFiltered(ctx, filter)
+	count, err := db.CountRunsFiltered(ctx, filter, false)
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), count, "run's absolute instant is after createdAfter, so it must be counted")
 
@@ -852,7 +837,7 @@ func TestForgetTaskRegistrationsExcept(t *testing.T) {
 	reg, err = db.GetTaskRegistration(ctx, "kept")
 	require.NoError(t, err)
 	assert.NotNil(t, reg)
-	runs, err := db.CountRunsFiltered(ctx, model.RunFilter{})
+	runs, err := db.CountRunsFiltered(ctx, model.RunFilter{}, false)
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, runs, "runs are kept")
 
@@ -1134,7 +1119,7 @@ func TestSQLiteDatabase_ErrorPathsAfterClose(t *testing.T) {
 	_, err = db.GetRunSummary(ctx)
 	assert.Error(t, err)
 
-	_, err = db.CountRunsFiltered(ctx, model.RunFilter{TaskName: "t"})
+	_, err = db.CountRunsFiltered(ctx, model.RunFilter{TaskName: "t"}, false)
 	assert.Error(t, err)
 
 	_, err = db.QueryRuns(ctx, RunQuery{
@@ -1144,8 +1129,6 @@ func TestSQLiteDatabase_ErrorPathsAfterClose(t *testing.T) {
 		SortDirection: SortDesc,
 	})
 	assert.Error(t, err)
-
-	assert.Error(t, db.DeleteRun(ctx, "any-id"))
 
 	_, err = db.SelectOldRuns(ctx, &model.Task{Name: "t", KeepFor: 24 * time.Hour})
 	assert.Error(t, err)
@@ -1187,7 +1170,7 @@ func TestSQLiteDatabase_ErrorPathsAfterClose(t *testing.T) {
 	_, err = db.ResolveSelectorIDs(ctx, model.RunSelector{MatchAll: true}, "")
 	assert.Error(t, err)
 
-	_, err = db.SelectExpiredSoftDeletes(ctx, time.Hour)
+	_, err = db.ClaimExpiredSoftDeletes(ctx, time.Hour)
 	assert.Error(t, err)
 
 	_, _, err = db.GetConfigValue(ctx, "k")

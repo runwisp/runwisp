@@ -80,7 +80,7 @@ func TestSoftDeleteHidesRunFromReads(t *testing.T) {
 	assert.Equal(t, r2.ID, runs[0].ID)
 
 	// Counts ignore soft-deleted rows.
-	countF, err := db.CountRunsFiltered(ctx, model.RunFilter{TaskName: "task1"})
+	countF, err := db.CountRunsFiltered(ctx, model.RunFilter{TaskName: "task1"}, false)
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), countF)
 }
@@ -149,13 +149,16 @@ func TestRestoreRunsReversesSoftDelete(t *testing.T) {
 	assert.Equal(t, r.ID, got.ID)
 }
 
-func TestSelectExpiredSoftDeletesThenDeleteHardDeletesPastTTL(t *testing.T) {
+func TestClaimExpiredSoftDeletesThenDeleteHardDeletesPastTTL(t *testing.T) {
 	ctx := t.Context()
 	db := setupTestDB(t)
 	defer db.Close()
 
 	old := newTerminalRun("task1")
 	fresh := newTerminalRun("task1")
+	// A coarse clock (macOS) can stamp both runs identically, and the
+	// CreatedBefore bound is inclusive, so keep fresh strictly newer.
+	fresh.CreatedAt = old.CreatedAt.Add(time.Second)
 	require.NoError(t, db.CreateRun(ctx, old))
 	require.NoError(t, db.CreateRun(ctx, fresh))
 
@@ -166,18 +169,18 @@ func TestSelectExpiredSoftDeletesThenDeleteHardDeletesPastTTL(t *testing.T) {
 	require.NoError(t, err)
 
 	// TTL=5s: old is past it, fresh is not.
-	refs, err := db.SelectExpiredSoftDeletes(ctx, 5*time.Second)
+	refs, err := db.ClaimExpiredSoftDeletes(ctx, 5*time.Second)
 	require.NoError(t, err)
 	require.Len(t, refs, 1)
 	assert.Equal(t, old.ID, refs[0].ID)
 
-	// Select-only: the row must still be there, restorable, until DeleteRunsByIDs runs.
+	// Either restore selector must respect the claim.
 	restored, err := db.RestoreRuns(ctx, model.RunSelector{IDs: []string{old.ID}})
 	require.NoError(t, err)
-	require.Len(t, restored, 1)
-	// Put it back into soft-deleted state for the delete step below.
-	_, err = db.SoftDeleteRuns(ctx, model.RunSelector{IDs: []string{old.ID}}, time.Now().Add(-10*time.Second))
+	require.Empty(t, restored)
+	restored, err = db.RestoreRuns(ctx, model.RunSelector{MatchAll: true, Filter: model.RunFilter{TaskName: old.TaskName, CreatedBefore: &old.CreatedAt}})
 	require.NoError(t, err)
+	require.Empty(t, restored)
 
 	require.NoError(t, db.DeleteRunsByIDs(ctx, []string{refs[0].ID}))
 
@@ -263,7 +266,7 @@ func TestPurgeAllOnBoot(t *testing.T) {
 	require.NoError(t, err)
 
 	// TTL=0 selects everything currently soft-deleted (boot-time scenario).
-	refs, err := db.SelectExpiredSoftDeletes(ctx, 0)
+	refs, err := db.ClaimExpiredSoftDeletes(ctx, 0)
 	require.NoError(t, err)
 	require.Len(t, refs, 1)
 	assert.Equal(t, r.ID, refs[0].ID)

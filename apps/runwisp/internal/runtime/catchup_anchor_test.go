@@ -247,7 +247,7 @@ func TestSnapshotCatchupAnchors_RemovedTaskStartsFresh(t *testing.T) {
 	assert.Nil(t, reg.PausedAt, "the old pause must not come back with the task")
 	assert.Nil(t, reg.LastRunAt, "the old last run must not come back with the task")
 
-	runs, err := db.CountRunsFiltered(ctx, model.RunFilter{})
+	runs, err := db.CountRunsFiltered(ctx, model.RunFilter{}, false)
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, runs, "run history is kept")
 }

@@ -72,62 +72,13 @@ func (q *Queries) CountGrepRuns(ctx context.Context, arg CountGrepRunsParams) (i
 	return count, err
 }
 
-const countRunsFiltered = `-- name: CountRunsFiltered :one
-SELECT COUNT(*) FROM runs WHERE deleted_at IS NULL
-  AND ((?1 IS NULL AND ?2 = 0)
-       OR instr(?1, '|' || status || '|') > 0
-       OR (end_reason IS NOT NULL AND instr(?1, '|' || end_reason || '|') > 0)
-       OR (?2 = 1 AND is_failure = 1))
-  AND (?3 IS NULL OR created_at >= ?3)
-  AND (?4 IS NULL OR created_at <= ?4)
-  AND (?5 IS NULL OR triggered_by = ?5)
-  AND (?6 IS NULL OR exit_code >= ?6)
-  AND (?7 IS NULL OR exit_code <= ?7)
-  AND (?8 IS NULL OR retry_attempt > 0)
-  AND (?9 IS NULL OR task_name = ?9)
-  AND (?10 IS NULL OR (instr(lower(task_name), ?11) > 0 OR instr(lower(id), ?11) > 0))
-`
-
-type CountRunsFilteredParams struct {
-	StatusSet         interface{} `json:"status_set"`
-	MatchFailure      interface{} `json:"match_failure"`
-	CreatedAfter      interface{} `json:"created_after"`
-	CreatedBefore     interface{} `json:"created_before"`
-	TriggeredByFilter interface{} `json:"triggered_by_filter"`
-	ExitCodeMin       interface{} `json:"exit_code_min"`
-	ExitCodeMax       interface{} `json:"exit_code_max"`
-	RetriesOnly       interface{} `json:"retries_only"`
-	TaskNameFilter    interface{} `json:"task_name_filter"`
-	SearchFilter      interface{} `json:"search_filter"`
-	SearchTerm        string      `json:"search_term"`
-}
-
-func (q *Queries) CountRunsFiltered(ctx context.Context, arg CountRunsFilteredParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countRunsFiltered,
-		arg.StatusSet,
-		arg.MatchFailure,
-		arg.CreatedAfter,
-		arg.CreatedBefore,
-		arg.TriggeredByFilter,
-		arg.ExitCodeMin,
-		arg.ExitCodeMax,
-		arg.RetriesOnly,
-		arg.TaskNameFilter,
-		arg.SearchFilter,
-		arg.SearchTerm,
-	)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
 const createRun = `-- name: CreateRun :exec
 
 INSERT INTO runs (id, execution_id, task_name, status, end_reason,
   exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt,
   retry_of_run_id, instance_index, params_json, is_failure, peak_memory_bytes,
-  cpu_time_ms, stdout_lines, stderr_lines, signal)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  cpu_time_ms, stdout_lines, stderr_lines, signal, streak_id, skip_reason)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type CreateRunParams struct {
@@ -151,6 +102,8 @@ type CreateRunParams struct {
 	StdoutLines     *int64            `json:"stdout_lines"`
 	StderrLines     *int64            `json:"stderr_lines"`
 	Signal          *int64            `json:"signal"`
+	StreakID        *string           `json:"streak_id"`
+	SkipReason      *string           `json:"skip_reason"`
 }
 
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
@@ -177,16 +130,9 @@ func (q *Queries) CreateRun(ctx context.Context, arg CreateRunParams) error {
 		arg.StdoutLines,
 		arg.StderrLines,
 		arg.Signal,
+		arg.StreakID,
+		arg.SkipReason,
 	)
-	return err
-}
-
-const deleteRun = `-- name: DeleteRun :exec
-DELETE FROM runs WHERE id = ?
-`
-
-func (q *Queries) DeleteRun(ctx context.Context, id string) error {
-	_, err := q.db.ExecContext(ctx, deleteRun, id)
 	return err
 }
 
@@ -210,7 +156,7 @@ func (q *Queries) DeleteRunsByIDs(ctx context.Context, ids []string) error {
 }
 
 const getLastRun = `-- name: GetLastRun :one
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, signal FROM runs
+SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason, signal FROM runs
 WHERE task_name = ? AND deleted_at IS NULL
   AND (started_at IS NOT NULL OR is_failure = 1)
 ORDER BY COALESCE(started_at, created_at) DESC, id DESC
@@ -246,13 +192,16 @@ func (q *Queries) GetLastRun(ctx context.Context, taskName string) (Run, error) 
 		&i.StderrLines,
 		&i.Pgid,
 		&i.ProcessStart,
+		&i.PurgePending,
+		&i.StreakID,
+		&i.SkipReason,
 		&i.Signal,
 	)
 	return i, err
 }
 
 const getPendingRuns = `-- name: GetPendingRuns :many
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, signal FROM runs WHERE status = 'pending' AND deleted_at IS NULL
+SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason, signal FROM runs WHERE status = 'pending' AND deleted_at IS NULL
 ORDER BY created_at ASC
 `
 
@@ -288,6 +237,9 @@ func (q *Queries) GetPendingRuns(ctx context.Context) ([]Run, error) {
 			&i.StderrLines,
 			&i.Pgid,
 			&i.ProcessStart,
+			&i.PurgePending,
+			&i.StreakID,
+			&i.SkipReason,
 			&i.Signal,
 		); err != nil {
 			return nil, err
@@ -304,7 +256,7 @@ func (q *Queries) GetPendingRuns(ctx context.Context) ([]Run, error) {
 }
 
 const getRun = `-- name: GetRun :one
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, signal FROM runs WHERE id = ? AND deleted_at IS NULL LIMIT 1
+SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason, signal FROM runs WHERE id = ? AND deleted_at IS NULL LIMIT 1
 `
 
 func (q *Queries) GetRun(ctx context.Context, id string) (Run, error) {
@@ -333,13 +285,16 @@ func (q *Queries) GetRun(ctx context.Context, id string) (Run, error) {
 		&i.StderrLines,
 		&i.Pgid,
 		&i.ProcessStart,
+		&i.PurgePending,
+		&i.StreakID,
+		&i.SkipReason,
 		&i.Signal,
 	)
 	return i, err
 }
 
 const getRunByExecutionID = `-- name: GetRunByExecutionID :one
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, signal FROM runs WHERE execution_id = ? AND deleted_at IS NULL LIMIT 1
+SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason, signal FROM runs WHERE execution_id = ? AND deleted_at IS NULL LIMIT 1
 `
 
 func (q *Queries) GetRunByExecutionID(ctx context.Context, executionID *string) (Run, error) {
@@ -368,6 +323,9 @@ func (q *Queries) GetRunByExecutionID(ctx context.Context, executionID *string) 
 		&i.StderrLines,
 		&i.Pgid,
 		&i.ProcessStart,
+		&i.PurgePending,
+		&i.StreakID,
+		&i.SkipReason,
 		&i.Signal,
 	)
 	return i, err
@@ -415,7 +373,7 @@ func (q *Queries) GetRunSummary(ctx context.Context) (GetRunSummaryRow, error) {
 }
 
 const getRunningRuns = `-- name: GetRunningRuns :many
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, signal FROM runs WHERE status = 'running' AND ended_at IS NULL AND deleted_at IS NULL
+SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason, signal FROM runs WHERE status = 'running' AND ended_at IS NULL AND deleted_at IS NULL
 `
 
 func (q *Queries) GetRunningRuns(ctx context.Context) ([]Run, error) {
@@ -450,6 +408,74 @@ func (q *Queries) GetRunningRuns(ctx context.Context) ([]Run, error) {
 			&i.StderrLines,
 			&i.Pgid,
 			&i.ProcessStart,
+			&i.PurgePending,
+			&i.StreakID,
+			&i.SkipReason,
+			&i.Signal,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const getRunsByIDs = `-- name: GetRunsByIDs :many
+SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason, signal FROM runs WHERE id IN (/*SLICE:ids*/?) AND deleted_at IS NULL
+`
+
+// The rows of one runs-list page, whose ids QueryRuns selects (run_list.go).
+func (q *Queries) GetRunsByIDs(ctx context.Context, ids []string) ([]Run, error) {
+	query := getRunsByIDs
+	var queryParams []interface{}
+	if len(ids) > 0 {
+		for _, v := range ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Run{}
+	for rows.Next() {
+		var i Run
+		if err := rows.Scan(
+			&i.ID,
+			&i.ExecutionID,
+			&i.TaskName,
+			&i.Status,
+			&i.EndReason,
+			&i.ExitCode,
+			&i.StartedAt,
+			&i.EndedAt,
+			&i.TriggeredBy,
+			&i.CreatedAt,
+			&i.RetryAttempt,
+			&i.RetryOfRunID,
+			&i.InstanceIndex,
+			&i.ParamsJson,
+			&i.DeletedAt,
+			&i.IsFailure,
+			&i.PeakMemoryBytes,
+			&i.CpuTimeMs,
+			&i.StdoutLines,
+			&i.StderrLines,
+			&i.Pgid,
+			&i.ProcessStart,
+			&i.PurgePending,
+			&i.StreakID,
+			&i.SkipReason,
 			&i.Signal,
 		); err != nil {
 			return nil, err
@@ -647,6 +673,67 @@ func (q *Queries) ListGrepRunsStartedBefore(ctx context.Context, arg ListGrepRun
 	return items, nil
 }
 
+const listLogSearchRuns = `-- name: ListLogSearchRuns :many
+SELECT id, task_name, created_at, CAST(created_at AS TEXT) AS creation_key
+FROM runs
+WHERE task_name = ?1 AND deleted_at IS NULL
+  AND (created_at, id) <= (COALESCE(CAST(?2 AS TEXT), X'FF'), CAST(?3 AS TEXT))
+  AND (CAST(?4 AS INTEGER) = 1 OR id != ?3)
+ORDER BY created_at DESC, id DESC
+LIMIT ?5
+`
+
+type ListLogSearchRunsParams struct {
+	TaskName        string  `json:"task_name"`
+	CreationKey     *string `json:"creation_key"`
+	BoundaryID      string  `json:"boundary_id"`
+	IncludeBoundary int64   `json:"include_boundary"`
+	RowsLimit       int64   `json:"rows_limit"`
+}
+
+type ListLogSearchRunsRow struct {
+	ID          string    `json:"id"`
+	TaskName    string    `json:"task_name"`
+	CreatedAt   time.Time `json:"created_at"`
+	CreationKey string    `json:"creation_key"`
+}
+
+// Keep SQLite's stored timestamp as the cursor key, including its original
+// precision and offset. A NULL key starts at a BLOB, which sorts above text.
+func (q *Queries) ListLogSearchRuns(ctx context.Context, arg ListLogSearchRunsParams) ([]ListLogSearchRunsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listLogSearchRuns,
+		arg.TaskName,
+		arg.CreationKey,
+		arg.BoundaryID,
+		arg.IncludeBoundary,
+		arg.RowsLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListLogSearchRunsRow{}
+	for rows.Next() {
+		var i ListLogSearchRunsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TaskName,
+			&i.CreatedAt,
+			&i.CreationKey,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markCrashedRuns = `-- name: MarkCrashedRuns :execrows
 UPDATE runs SET status = 'ended', end_reason = 'crashed', ended_at = ?, exit_code = -2, is_failure = 1
 WHERE status = 'running' AND ended_at IS NULL AND deleted_at IS NULL
@@ -686,8 +773,9 @@ func (q *Queries) PreviousRunIsFailure(ctx context.Context, arg PreviousRunIsFai
 	return is_failure, err
 }
 
-const queryRunsCreatedAtAsc = `-- name: QueryRunsCreatedAtAsc :many
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, signal FROM runs WHERE deleted_at IS NULL
+const summarizeSkipStreaks = `-- name: SummarizeSkipStreaks :many
+SELECT streak_id, COUNT(*) AS run_count, CAST(MIN(created_at) AS TEXT) AS first_at, CAST(MAX(created_at) AS TEXT) AS last_at
+FROM runs WHERE deleted_at IS NULL
   AND ((?1 IS NULL AND ?2 = 0)
        OR instr(?1, '|' || status || '|') > 0
        OR (end_reason IS NOT NULL AND instr(?1, '|' || end_reason || '|') > 0)
@@ -699,11 +787,14 @@ SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, e
   AND (?7 IS NULL OR exit_code <= ?7)
   AND (?8 IS NULL OR retry_attempt > 0)
   AND (?9 IS NULL OR task_name = ?9)
-  AND (?10 IS NULL OR (instr(lower(task_name), ?11) > 0 OR instr(lower(id), ?11) > 0))
-ORDER BY created_at ASC LIMIT ?13 OFFSET ?12
+  AND (?10 IS NULL OR streak_id = ?10)
+  AND (?11 IS NULL OR (instr(lower(task_name), ?12) > 0 OR instr(lower(id), ?12) > 0))
+  -- Last: sqlc expands the slice into plain ?, which must follow the numbered params.
+  AND streak_id IN (/*SLICE:streak_ids*/?)
+GROUP BY streak_id
 `
 
-type QueryRunsCreatedAtAscParams struct {
+type SummarizeSkipStreaksParams struct {
 	StatusSet         interface{} `json:"status_set"`
 	MatchFailure      interface{} `json:"match_failure"`
 	CreatedAfter      interface{} `json:"created_after"`
@@ -713,1093 +804,57 @@ type QueryRunsCreatedAtAscParams struct {
 	ExitCodeMax       interface{} `json:"exit_code_max"`
 	RetriesOnly       interface{} `json:"retries_only"`
 	TaskNameFilter    interface{} `json:"task_name_filter"`
+	StreakFilter      interface{} `json:"streak_filter"`
 	SearchFilter      interface{} `json:"search_filter"`
 	SearchTerm        string      `json:"search_term"`
-	RowsOffset        int64       `json:"rows_offset"`
-	RowsLimit         int64       `json:"rows_limit"`
+	StreakIds         []*string   `json:"streak_ids"`
 }
 
-func (q *Queries) QueryRunsCreatedAtAsc(ctx context.Context, arg QueryRunsCreatedAtAscParams) ([]Run, error) {
-	rows, err := q.db.QueryContext(ctx, queryRunsCreatedAtAsc,
-		arg.StatusSet,
-		arg.MatchFailure,
-		arg.CreatedAfter,
-		arg.CreatedBefore,
-		arg.TriggeredByFilter,
-		arg.ExitCodeMin,
-		arg.ExitCodeMax,
-		arg.RetriesOnly,
-		arg.TaskNameFilter,
-		arg.SearchFilter,
-		arg.SearchTerm,
-		arg.RowsOffset,
-		arg.RowsLimit,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []Run{}
-	for rows.Next() {
-		var i Run
-		if err := rows.Scan(
-			&i.ID,
-			&i.ExecutionID,
-			&i.TaskName,
-			&i.Status,
-			&i.EndReason,
-			&i.ExitCode,
-			&i.StartedAt,
-			&i.EndedAt,
-			&i.TriggeredBy,
-			&i.CreatedAt,
-			&i.RetryAttempt,
-			&i.RetryOfRunID,
-			&i.InstanceIndex,
-			&i.ParamsJson,
-			&i.DeletedAt,
-			&i.IsFailure,
-			&i.PeakMemoryBytes,
-			&i.CpuTimeMs,
-			&i.StdoutLines,
-			&i.StderrLines,
-			&i.Pgid,
-			&i.ProcessStart,
-			&i.Signal,
-		); err != nil {
-			return nil, err
+type SummarizeSkipStreaksRow struct {
+	StreakID *string `json:"streak_id"`
+	RunCount int64   `json:"run_count"`
+	FirstAt  string  `json:"first_at"`
+	LastAt   string  `json:"last_at"`
+}
+
+// How many runs of each listed streak match the filters, and when the first
+// and last of them were created: what a collapsed list shows for a streak.
+func (q *Queries) SummarizeSkipStreaks(ctx context.Context, arg SummarizeSkipStreaksParams) ([]SummarizeSkipStreaksRow, error) {
+	query := summarizeSkipStreaks
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.StatusSet)
+	queryParams = append(queryParams, arg.MatchFailure)
+	queryParams = append(queryParams, arg.CreatedAfter)
+	queryParams = append(queryParams, arg.CreatedBefore)
+	queryParams = append(queryParams, arg.TriggeredByFilter)
+	queryParams = append(queryParams, arg.ExitCodeMin)
+	queryParams = append(queryParams, arg.ExitCodeMax)
+	queryParams = append(queryParams, arg.RetriesOnly)
+	queryParams = append(queryParams, arg.TaskNameFilter)
+	queryParams = append(queryParams, arg.StreakFilter)
+	queryParams = append(queryParams, arg.SearchFilter)
+	queryParams = append(queryParams, arg.SearchTerm)
+	if len(arg.StreakIds) > 0 {
+		for _, v := range arg.StreakIds {
+			queryParams = append(queryParams, v)
 		}
-		items = append(items, i)
+		query = strings.Replace(query, "/*SLICE:streak_ids*/?", strings.Repeat(",?", len(arg.StreakIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:streak_ids*/?", "NULL", 1)
 	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const queryRunsCreatedAtDesc = `-- name: QueryRunsCreatedAtDesc :many
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, signal FROM runs WHERE deleted_at IS NULL
-  AND ((?1 IS NULL AND ?2 = 0)
-       OR instr(?1, '|' || status || '|') > 0
-       OR (end_reason IS NOT NULL AND instr(?1, '|' || end_reason || '|') > 0)
-       OR (?2 = 1 AND is_failure = 1))
-  AND (?3 IS NULL OR created_at >= ?3)
-  AND (?4 IS NULL OR created_at <= ?4)
-  AND (?5 IS NULL OR triggered_by = ?5)
-  AND (?6 IS NULL OR exit_code >= ?6)
-  AND (?7 IS NULL OR exit_code <= ?7)
-  AND (?8 IS NULL OR retry_attempt > 0)
-  AND (?9 IS NULL OR task_name = ?9)
-  AND (?10 IS NULL OR (instr(lower(task_name), ?11) > 0 OR instr(lower(id), ?11) > 0))
-ORDER BY created_at DESC LIMIT ?13 OFFSET ?12
-`
-
-type QueryRunsCreatedAtDescParams struct {
-	StatusSet         interface{} `json:"status_set"`
-	MatchFailure      interface{} `json:"match_failure"`
-	CreatedAfter      interface{} `json:"created_after"`
-	CreatedBefore     interface{} `json:"created_before"`
-	TriggeredByFilter interface{} `json:"triggered_by_filter"`
-	ExitCodeMin       interface{} `json:"exit_code_min"`
-	ExitCodeMax       interface{} `json:"exit_code_max"`
-	RetriesOnly       interface{} `json:"retries_only"`
-	TaskNameFilter    interface{} `json:"task_name_filter"`
-	SearchFilter      interface{} `json:"search_filter"`
-	SearchTerm        string      `json:"search_term"`
-	RowsOffset        int64       `json:"rows_offset"`
-	RowsLimit         int64       `json:"rows_limit"`
-}
-
-func (q *Queries) QueryRunsCreatedAtDesc(ctx context.Context, arg QueryRunsCreatedAtDescParams) ([]Run, error) {
-	rows, err := q.db.QueryContext(ctx, queryRunsCreatedAtDesc,
-		arg.StatusSet,
-		arg.MatchFailure,
-		arg.CreatedAfter,
-		arg.CreatedBefore,
-		arg.TriggeredByFilter,
-		arg.ExitCodeMin,
-		arg.ExitCodeMax,
-		arg.RetriesOnly,
-		arg.TaskNameFilter,
-		arg.SearchFilter,
-		arg.SearchTerm,
-		arg.RowsOffset,
-		arg.RowsLimit,
-	)
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []Run{}
+	items := []SummarizeSkipStreaksRow{}
 	for rows.Next() {
-		var i Run
+		var i SummarizeSkipStreaksRow
 		if err := rows.Scan(
-			&i.ID,
-			&i.ExecutionID,
-			&i.TaskName,
-			&i.Status,
-			&i.EndReason,
-			&i.ExitCode,
-			&i.StartedAt,
-			&i.EndedAt,
-			&i.TriggeredBy,
-			&i.CreatedAt,
-			&i.RetryAttempt,
-			&i.RetryOfRunID,
-			&i.InstanceIndex,
-			&i.ParamsJson,
-			&i.DeletedAt,
-			&i.IsFailure,
-			&i.PeakMemoryBytes,
-			&i.CpuTimeMs,
-			&i.StdoutLines,
-			&i.StderrLines,
-			&i.Pgid,
-			&i.ProcessStart,
-			&i.Signal,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const queryRunsDurationAsc = `-- name: QueryRunsDurationAsc :many
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, signal FROM runs WHERE deleted_at IS NULL
-  AND ((?1 IS NULL AND ?2 = 0)
-       OR instr(?1, '|' || status || '|') > 0
-       OR (end_reason IS NOT NULL AND instr(?1, '|' || end_reason || '|') > 0)
-       OR (?2 = 1 AND is_failure = 1))
-  AND (?3 IS NULL OR created_at >= ?3)
-  AND (?4 IS NULL OR created_at <= ?4)
-  AND (?5 IS NULL OR triggered_by = ?5)
-  AND (?6 IS NULL OR exit_code >= ?6)
-  AND (?7 IS NULL OR exit_code <= ?7)
-  AND (?8 IS NULL OR retry_attempt > 0)
-  AND (?9 IS NULL OR task_name = ?9)
-  AND (?10 IS NULL OR (instr(lower(task_name), ?11) > 0 OR instr(lower(id), ?11) > 0))
-ORDER BY (COALESCE(julianday(ended_at) - julianday(started_at), 0)) ASC, id DESC LIMIT ?13 OFFSET ?12
-`
-
-type QueryRunsDurationAscParams struct {
-	StatusSet         interface{} `json:"status_set"`
-	MatchFailure      interface{} `json:"match_failure"`
-	CreatedAfter      interface{} `json:"created_after"`
-	CreatedBefore     interface{} `json:"created_before"`
-	TriggeredByFilter interface{} `json:"triggered_by_filter"`
-	ExitCodeMin       interface{} `json:"exit_code_min"`
-	ExitCodeMax       interface{} `json:"exit_code_max"`
-	RetriesOnly       interface{} `json:"retries_only"`
-	TaskNameFilter    interface{} `json:"task_name_filter"`
-	SearchFilter      interface{} `json:"search_filter"`
-	SearchTerm        string      `json:"search_term"`
-	RowsOffset        int64       `json:"rows_offset"`
-	RowsLimit         int64       `json:"rows_limit"`
-}
-
-func (q *Queries) QueryRunsDurationAsc(ctx context.Context, arg QueryRunsDurationAscParams) ([]Run, error) {
-	rows, err := q.db.QueryContext(ctx, queryRunsDurationAsc,
-		arg.StatusSet,
-		arg.MatchFailure,
-		arg.CreatedAfter,
-		arg.CreatedBefore,
-		arg.TriggeredByFilter,
-		arg.ExitCodeMin,
-		arg.ExitCodeMax,
-		arg.RetriesOnly,
-		arg.TaskNameFilter,
-		arg.SearchFilter,
-		arg.SearchTerm,
-		arg.RowsOffset,
-		arg.RowsLimit,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []Run{}
-	for rows.Next() {
-		var i Run
-		if err := rows.Scan(
-			&i.ID,
-			&i.ExecutionID,
-			&i.TaskName,
-			&i.Status,
-			&i.EndReason,
-			&i.ExitCode,
-			&i.StartedAt,
-			&i.EndedAt,
-			&i.TriggeredBy,
-			&i.CreatedAt,
-			&i.RetryAttempt,
-			&i.RetryOfRunID,
-			&i.InstanceIndex,
-			&i.ParamsJson,
-			&i.DeletedAt,
-			&i.IsFailure,
-			&i.PeakMemoryBytes,
-			&i.CpuTimeMs,
-			&i.StdoutLines,
-			&i.StderrLines,
-			&i.Pgid,
-			&i.ProcessStart,
-			&i.Signal,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const queryRunsDurationDesc = `-- name: QueryRunsDurationDesc :many
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, signal FROM runs WHERE deleted_at IS NULL
-  AND ((?1 IS NULL AND ?2 = 0)
-       OR instr(?1, '|' || status || '|') > 0
-       OR (end_reason IS NOT NULL AND instr(?1, '|' || end_reason || '|') > 0)
-       OR (?2 = 1 AND is_failure = 1))
-  AND (?3 IS NULL OR created_at >= ?3)
-  AND (?4 IS NULL OR created_at <= ?4)
-  AND (?5 IS NULL OR triggered_by = ?5)
-  AND (?6 IS NULL OR exit_code >= ?6)
-  AND (?7 IS NULL OR exit_code <= ?7)
-  AND (?8 IS NULL OR retry_attempt > 0)
-  AND (?9 IS NULL OR task_name = ?9)
-  AND (?10 IS NULL OR (instr(lower(task_name), ?11) > 0 OR instr(lower(id), ?11) > 0))
-ORDER BY (COALESCE(julianday(ended_at) - julianday(started_at), 0)) DESC, id DESC LIMIT ?13 OFFSET ?12
-`
-
-type QueryRunsDurationDescParams struct {
-	StatusSet         interface{} `json:"status_set"`
-	MatchFailure      interface{} `json:"match_failure"`
-	CreatedAfter      interface{} `json:"created_after"`
-	CreatedBefore     interface{} `json:"created_before"`
-	TriggeredByFilter interface{} `json:"triggered_by_filter"`
-	ExitCodeMin       interface{} `json:"exit_code_min"`
-	ExitCodeMax       interface{} `json:"exit_code_max"`
-	RetriesOnly       interface{} `json:"retries_only"`
-	TaskNameFilter    interface{} `json:"task_name_filter"`
-	SearchFilter      interface{} `json:"search_filter"`
-	SearchTerm        string      `json:"search_term"`
-	RowsOffset        int64       `json:"rows_offset"`
-	RowsLimit         int64       `json:"rows_limit"`
-}
-
-func (q *Queries) QueryRunsDurationDesc(ctx context.Context, arg QueryRunsDurationDescParams) ([]Run, error) {
-	rows, err := q.db.QueryContext(ctx, queryRunsDurationDesc,
-		arg.StatusSet,
-		arg.MatchFailure,
-		arg.CreatedAfter,
-		arg.CreatedBefore,
-		arg.TriggeredByFilter,
-		arg.ExitCodeMin,
-		arg.ExitCodeMax,
-		arg.RetriesOnly,
-		arg.TaskNameFilter,
-		arg.SearchFilter,
-		arg.SearchTerm,
-		arg.RowsOffset,
-		arg.RowsLimit,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []Run{}
-	for rows.Next() {
-		var i Run
-		if err := rows.Scan(
-			&i.ID,
-			&i.ExecutionID,
-			&i.TaskName,
-			&i.Status,
-			&i.EndReason,
-			&i.ExitCode,
-			&i.StartedAt,
-			&i.EndedAt,
-			&i.TriggeredBy,
-			&i.CreatedAt,
-			&i.RetryAttempt,
-			&i.RetryOfRunID,
-			&i.InstanceIndex,
-			&i.ParamsJson,
-			&i.DeletedAt,
-			&i.IsFailure,
-			&i.PeakMemoryBytes,
-			&i.CpuTimeMs,
-			&i.StdoutLines,
-			&i.StderrLines,
-			&i.Pgid,
-			&i.ProcessStart,
-			&i.Signal,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const queryRunsExitCodeAsc = `-- name: QueryRunsExitCodeAsc :many
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, signal FROM runs WHERE deleted_at IS NULL
-  AND ((?1 IS NULL AND ?2 = 0)
-       OR instr(?1, '|' || status || '|') > 0
-       OR (end_reason IS NOT NULL AND instr(?1, '|' || end_reason || '|') > 0)
-       OR (?2 = 1 AND is_failure = 1))
-  AND (?3 IS NULL OR created_at >= ?3)
-  AND (?4 IS NULL OR created_at <= ?4)
-  AND (?5 IS NULL OR triggered_by = ?5)
-  AND (?6 IS NULL OR exit_code >= ?6)
-  AND (?7 IS NULL OR exit_code <= ?7)
-  AND (?8 IS NULL OR retry_attempt > 0)
-  AND (?9 IS NULL OR task_name = ?9)
-  AND (?10 IS NULL OR (instr(lower(task_name), ?11) > 0 OR instr(lower(id), ?11) > 0))
-ORDER BY exit_code ASC LIMIT ?13 OFFSET ?12
-`
-
-type QueryRunsExitCodeAscParams struct {
-	StatusSet         interface{} `json:"status_set"`
-	MatchFailure      interface{} `json:"match_failure"`
-	CreatedAfter      interface{} `json:"created_after"`
-	CreatedBefore     interface{} `json:"created_before"`
-	TriggeredByFilter interface{} `json:"triggered_by_filter"`
-	ExitCodeMin       interface{} `json:"exit_code_min"`
-	ExitCodeMax       interface{} `json:"exit_code_max"`
-	RetriesOnly       interface{} `json:"retries_only"`
-	TaskNameFilter    interface{} `json:"task_name_filter"`
-	SearchFilter      interface{} `json:"search_filter"`
-	SearchTerm        string      `json:"search_term"`
-	RowsOffset        int64       `json:"rows_offset"`
-	RowsLimit         int64       `json:"rows_limit"`
-}
-
-func (q *Queries) QueryRunsExitCodeAsc(ctx context.Context, arg QueryRunsExitCodeAscParams) ([]Run, error) {
-	rows, err := q.db.QueryContext(ctx, queryRunsExitCodeAsc,
-		arg.StatusSet,
-		arg.MatchFailure,
-		arg.CreatedAfter,
-		arg.CreatedBefore,
-		arg.TriggeredByFilter,
-		arg.ExitCodeMin,
-		arg.ExitCodeMax,
-		arg.RetriesOnly,
-		arg.TaskNameFilter,
-		arg.SearchFilter,
-		arg.SearchTerm,
-		arg.RowsOffset,
-		arg.RowsLimit,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []Run{}
-	for rows.Next() {
-		var i Run
-		if err := rows.Scan(
-			&i.ID,
-			&i.ExecutionID,
-			&i.TaskName,
-			&i.Status,
-			&i.EndReason,
-			&i.ExitCode,
-			&i.StartedAt,
-			&i.EndedAt,
-			&i.TriggeredBy,
-			&i.CreatedAt,
-			&i.RetryAttempt,
-			&i.RetryOfRunID,
-			&i.InstanceIndex,
-			&i.ParamsJson,
-			&i.DeletedAt,
-			&i.IsFailure,
-			&i.PeakMemoryBytes,
-			&i.CpuTimeMs,
-			&i.StdoutLines,
-			&i.StderrLines,
-			&i.Pgid,
-			&i.ProcessStart,
-			&i.Signal,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const queryRunsExitCodeDesc = `-- name: QueryRunsExitCodeDesc :many
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, signal FROM runs WHERE deleted_at IS NULL
-  AND ((?1 IS NULL AND ?2 = 0)
-       OR instr(?1, '|' || status || '|') > 0
-       OR (end_reason IS NOT NULL AND instr(?1, '|' || end_reason || '|') > 0)
-       OR (?2 = 1 AND is_failure = 1))
-  AND (?3 IS NULL OR created_at >= ?3)
-  AND (?4 IS NULL OR created_at <= ?4)
-  AND (?5 IS NULL OR triggered_by = ?5)
-  AND (?6 IS NULL OR exit_code >= ?6)
-  AND (?7 IS NULL OR exit_code <= ?7)
-  AND (?8 IS NULL OR retry_attempt > 0)
-  AND (?9 IS NULL OR task_name = ?9)
-  AND (?10 IS NULL OR (instr(lower(task_name), ?11) > 0 OR instr(lower(id), ?11) > 0))
-ORDER BY exit_code DESC LIMIT ?13 OFFSET ?12
-`
-
-type QueryRunsExitCodeDescParams struct {
-	StatusSet         interface{} `json:"status_set"`
-	MatchFailure      interface{} `json:"match_failure"`
-	CreatedAfter      interface{} `json:"created_after"`
-	CreatedBefore     interface{} `json:"created_before"`
-	TriggeredByFilter interface{} `json:"triggered_by_filter"`
-	ExitCodeMin       interface{} `json:"exit_code_min"`
-	ExitCodeMax       interface{} `json:"exit_code_max"`
-	RetriesOnly       interface{} `json:"retries_only"`
-	TaskNameFilter    interface{} `json:"task_name_filter"`
-	SearchFilter      interface{} `json:"search_filter"`
-	SearchTerm        string      `json:"search_term"`
-	RowsOffset        int64       `json:"rows_offset"`
-	RowsLimit         int64       `json:"rows_limit"`
-}
-
-func (q *Queries) QueryRunsExitCodeDesc(ctx context.Context, arg QueryRunsExitCodeDescParams) ([]Run, error) {
-	rows, err := q.db.QueryContext(ctx, queryRunsExitCodeDesc,
-		arg.StatusSet,
-		arg.MatchFailure,
-		arg.CreatedAfter,
-		arg.CreatedBefore,
-		arg.TriggeredByFilter,
-		arg.ExitCodeMin,
-		arg.ExitCodeMax,
-		arg.RetriesOnly,
-		arg.TaskNameFilter,
-		arg.SearchFilter,
-		arg.SearchTerm,
-		arg.RowsOffset,
-		arg.RowsLimit,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []Run{}
-	for rows.Next() {
-		var i Run
-		if err := rows.Scan(
-			&i.ID,
-			&i.ExecutionID,
-			&i.TaskName,
-			&i.Status,
-			&i.EndReason,
-			&i.ExitCode,
-			&i.StartedAt,
-			&i.EndedAt,
-			&i.TriggeredBy,
-			&i.CreatedAt,
-			&i.RetryAttempt,
-			&i.RetryOfRunID,
-			&i.InstanceIndex,
-			&i.ParamsJson,
-			&i.DeletedAt,
-			&i.IsFailure,
-			&i.PeakMemoryBytes,
-			&i.CpuTimeMs,
-			&i.StdoutLines,
-			&i.StderrLines,
-			&i.Pgid,
-			&i.ProcessStart,
-			&i.Signal,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const queryRunsStartAtAsc = `-- name: QueryRunsStartAtAsc :many
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, signal FROM runs WHERE deleted_at IS NULL
-  AND ((?1 IS NULL AND ?2 = 0)
-       OR instr(?1, '|' || status || '|') > 0
-       OR (end_reason IS NOT NULL AND instr(?1, '|' || end_reason || '|') > 0)
-       OR (?2 = 1 AND is_failure = 1))
-  AND (?3 IS NULL OR created_at >= ?3)
-  AND (?4 IS NULL OR created_at <= ?4)
-  AND (?5 IS NULL OR triggered_by = ?5)
-  AND (?6 IS NULL OR exit_code >= ?6)
-  AND (?7 IS NULL OR exit_code <= ?7)
-  AND (?8 IS NULL OR retry_attempt > 0)
-  AND (?9 IS NULL OR task_name = ?9)
-  AND (?10 IS NULL OR (instr(lower(task_name), ?11) > 0 OR instr(lower(id), ?11) > 0))
-ORDER BY COALESCE(started_at, created_at) ASC, created_at ASC LIMIT ?13 OFFSET ?12
-`
-
-type QueryRunsStartAtAscParams struct {
-	StatusSet         interface{} `json:"status_set"`
-	MatchFailure      interface{} `json:"match_failure"`
-	CreatedAfter      interface{} `json:"created_after"`
-	CreatedBefore     interface{} `json:"created_before"`
-	TriggeredByFilter interface{} `json:"triggered_by_filter"`
-	ExitCodeMin       interface{} `json:"exit_code_min"`
-	ExitCodeMax       interface{} `json:"exit_code_max"`
-	RetriesOnly       interface{} `json:"retries_only"`
-	TaskNameFilter    interface{} `json:"task_name_filter"`
-	SearchFilter      interface{} `json:"search_filter"`
-	SearchTerm        string      `json:"search_term"`
-	RowsOffset        int64       `json:"rows_offset"`
-	RowsLimit         int64       `json:"rows_limit"`
-}
-
-func (q *Queries) QueryRunsStartAtAsc(ctx context.Context, arg QueryRunsStartAtAscParams) ([]Run, error) {
-	rows, err := q.db.QueryContext(ctx, queryRunsStartAtAsc,
-		arg.StatusSet,
-		arg.MatchFailure,
-		arg.CreatedAfter,
-		arg.CreatedBefore,
-		arg.TriggeredByFilter,
-		arg.ExitCodeMin,
-		arg.ExitCodeMax,
-		arg.RetriesOnly,
-		arg.TaskNameFilter,
-		arg.SearchFilter,
-		arg.SearchTerm,
-		arg.RowsOffset,
-		arg.RowsLimit,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []Run{}
-	for rows.Next() {
-		var i Run
-		if err := rows.Scan(
-			&i.ID,
-			&i.ExecutionID,
-			&i.TaskName,
-			&i.Status,
-			&i.EndReason,
-			&i.ExitCode,
-			&i.StartedAt,
-			&i.EndedAt,
-			&i.TriggeredBy,
-			&i.CreatedAt,
-			&i.RetryAttempt,
-			&i.RetryOfRunID,
-			&i.InstanceIndex,
-			&i.ParamsJson,
-			&i.DeletedAt,
-			&i.IsFailure,
-			&i.PeakMemoryBytes,
-			&i.CpuTimeMs,
-			&i.StdoutLines,
-			&i.StderrLines,
-			&i.Pgid,
-			&i.ProcessStart,
-			&i.Signal,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const queryRunsStartAtDesc = `-- name: QueryRunsStartAtDesc :many
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, signal FROM runs WHERE deleted_at IS NULL
-  AND ((?1 IS NULL AND ?2 = 0)
-       OR instr(?1, '|' || status || '|') > 0
-       OR (end_reason IS NOT NULL AND instr(?1, '|' || end_reason || '|') > 0)
-       OR (?2 = 1 AND is_failure = 1))
-  AND (?3 IS NULL OR created_at >= ?3)
-  AND (?4 IS NULL OR created_at <= ?4)
-  AND (?5 IS NULL OR triggered_by = ?5)
-  AND (?6 IS NULL OR exit_code >= ?6)
-  AND (?7 IS NULL OR exit_code <= ?7)
-  AND (?8 IS NULL OR retry_attempt > 0)
-  AND (?9 IS NULL OR task_name = ?9)
-  AND (?10 IS NULL OR (instr(lower(task_name), ?11) > 0 OR instr(lower(id), ?11) > 0))
-ORDER BY COALESCE(started_at, created_at) DESC, created_at DESC LIMIT ?13 OFFSET ?12
-`
-
-type QueryRunsStartAtDescParams struct {
-	StatusSet         interface{} `json:"status_set"`
-	MatchFailure      interface{} `json:"match_failure"`
-	CreatedAfter      interface{} `json:"created_after"`
-	CreatedBefore     interface{} `json:"created_before"`
-	TriggeredByFilter interface{} `json:"triggered_by_filter"`
-	ExitCodeMin       interface{} `json:"exit_code_min"`
-	ExitCodeMax       interface{} `json:"exit_code_max"`
-	RetriesOnly       interface{} `json:"retries_only"`
-	TaskNameFilter    interface{} `json:"task_name_filter"`
-	SearchFilter      interface{} `json:"search_filter"`
-	SearchTerm        string      `json:"search_term"`
-	RowsOffset        int64       `json:"rows_offset"`
-	RowsLimit         int64       `json:"rows_limit"`
-}
-
-func (q *Queries) QueryRunsStartAtDesc(ctx context.Context, arg QueryRunsStartAtDescParams) ([]Run, error) {
-	rows, err := q.db.QueryContext(ctx, queryRunsStartAtDesc,
-		arg.StatusSet,
-		arg.MatchFailure,
-		arg.CreatedAfter,
-		arg.CreatedBefore,
-		arg.TriggeredByFilter,
-		arg.ExitCodeMin,
-		arg.ExitCodeMax,
-		arg.RetriesOnly,
-		arg.TaskNameFilter,
-		arg.SearchFilter,
-		arg.SearchTerm,
-		arg.RowsOffset,
-		arg.RowsLimit,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []Run{}
-	for rows.Next() {
-		var i Run
-		if err := rows.Scan(
-			&i.ID,
-			&i.ExecutionID,
-			&i.TaskName,
-			&i.Status,
-			&i.EndReason,
-			&i.ExitCode,
-			&i.StartedAt,
-			&i.EndedAt,
-			&i.TriggeredBy,
-			&i.CreatedAt,
-			&i.RetryAttempt,
-			&i.RetryOfRunID,
-			&i.InstanceIndex,
-			&i.ParamsJson,
-			&i.DeletedAt,
-			&i.IsFailure,
-			&i.PeakMemoryBytes,
-			&i.CpuTimeMs,
-			&i.StdoutLines,
-			&i.StderrLines,
-			&i.Pgid,
-			&i.ProcessStart,
-			&i.Signal,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const queryRunsStatusAsc = `-- name: QueryRunsStatusAsc :many
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, signal FROM runs WHERE deleted_at IS NULL
-  AND ((?1 IS NULL AND ?2 = 0)
-       OR instr(?1, '|' || status || '|') > 0
-       OR (end_reason IS NOT NULL AND instr(?1, '|' || end_reason || '|') > 0)
-       OR (?2 = 1 AND is_failure = 1))
-  AND (?3 IS NULL OR created_at >= ?3)
-  AND (?4 IS NULL OR created_at <= ?4)
-  AND (?5 IS NULL OR triggered_by = ?5)
-  AND (?6 IS NULL OR exit_code >= ?6)
-  AND (?7 IS NULL OR exit_code <= ?7)
-  AND (?8 IS NULL OR retry_attempt > 0)
-  AND (?9 IS NULL OR task_name = ?9)
-  AND (?10 IS NULL OR (instr(lower(task_name), ?11) > 0 OR instr(lower(id), ?11) > 0))
-ORDER BY status ASC LIMIT ?13 OFFSET ?12
-`
-
-type QueryRunsStatusAscParams struct {
-	StatusSet         interface{} `json:"status_set"`
-	MatchFailure      interface{} `json:"match_failure"`
-	CreatedAfter      interface{} `json:"created_after"`
-	CreatedBefore     interface{} `json:"created_before"`
-	TriggeredByFilter interface{} `json:"triggered_by_filter"`
-	ExitCodeMin       interface{} `json:"exit_code_min"`
-	ExitCodeMax       interface{} `json:"exit_code_max"`
-	RetriesOnly       interface{} `json:"retries_only"`
-	TaskNameFilter    interface{} `json:"task_name_filter"`
-	SearchFilter      interface{} `json:"search_filter"`
-	SearchTerm        string      `json:"search_term"`
-	RowsOffset        int64       `json:"rows_offset"`
-	RowsLimit         int64       `json:"rows_limit"`
-}
-
-func (q *Queries) QueryRunsStatusAsc(ctx context.Context, arg QueryRunsStatusAscParams) ([]Run, error) {
-	rows, err := q.db.QueryContext(ctx, queryRunsStatusAsc,
-		arg.StatusSet,
-		arg.MatchFailure,
-		arg.CreatedAfter,
-		arg.CreatedBefore,
-		arg.TriggeredByFilter,
-		arg.ExitCodeMin,
-		arg.ExitCodeMax,
-		arg.RetriesOnly,
-		arg.TaskNameFilter,
-		arg.SearchFilter,
-		arg.SearchTerm,
-		arg.RowsOffset,
-		arg.RowsLimit,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []Run{}
-	for rows.Next() {
-		var i Run
-		if err := rows.Scan(
-			&i.ID,
-			&i.ExecutionID,
-			&i.TaskName,
-			&i.Status,
-			&i.EndReason,
-			&i.ExitCode,
-			&i.StartedAt,
-			&i.EndedAt,
-			&i.TriggeredBy,
-			&i.CreatedAt,
-			&i.RetryAttempt,
-			&i.RetryOfRunID,
-			&i.InstanceIndex,
-			&i.ParamsJson,
-			&i.DeletedAt,
-			&i.IsFailure,
-			&i.PeakMemoryBytes,
-			&i.CpuTimeMs,
-			&i.StdoutLines,
-			&i.StderrLines,
-			&i.Pgid,
-			&i.ProcessStart,
-			&i.Signal,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const queryRunsStatusDesc = `-- name: QueryRunsStatusDesc :many
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, signal FROM runs WHERE deleted_at IS NULL
-  AND ((?1 IS NULL AND ?2 = 0)
-       OR instr(?1, '|' || status || '|') > 0
-       OR (end_reason IS NOT NULL AND instr(?1, '|' || end_reason || '|') > 0)
-       OR (?2 = 1 AND is_failure = 1))
-  AND (?3 IS NULL OR created_at >= ?3)
-  AND (?4 IS NULL OR created_at <= ?4)
-  AND (?5 IS NULL OR triggered_by = ?5)
-  AND (?6 IS NULL OR exit_code >= ?6)
-  AND (?7 IS NULL OR exit_code <= ?7)
-  AND (?8 IS NULL OR retry_attempt > 0)
-  AND (?9 IS NULL OR task_name = ?9)
-  AND (?10 IS NULL OR (instr(lower(task_name), ?11) > 0 OR instr(lower(id), ?11) > 0))
-ORDER BY status DESC LIMIT ?13 OFFSET ?12
-`
-
-type QueryRunsStatusDescParams struct {
-	StatusSet         interface{} `json:"status_set"`
-	MatchFailure      interface{} `json:"match_failure"`
-	CreatedAfter      interface{} `json:"created_after"`
-	CreatedBefore     interface{} `json:"created_before"`
-	TriggeredByFilter interface{} `json:"triggered_by_filter"`
-	ExitCodeMin       interface{} `json:"exit_code_min"`
-	ExitCodeMax       interface{} `json:"exit_code_max"`
-	RetriesOnly       interface{} `json:"retries_only"`
-	TaskNameFilter    interface{} `json:"task_name_filter"`
-	SearchFilter      interface{} `json:"search_filter"`
-	SearchTerm        string      `json:"search_term"`
-	RowsOffset        int64       `json:"rows_offset"`
-	RowsLimit         int64       `json:"rows_limit"`
-}
-
-func (q *Queries) QueryRunsStatusDesc(ctx context.Context, arg QueryRunsStatusDescParams) ([]Run, error) {
-	rows, err := q.db.QueryContext(ctx, queryRunsStatusDesc,
-		arg.StatusSet,
-		arg.MatchFailure,
-		arg.CreatedAfter,
-		arg.CreatedBefore,
-		arg.TriggeredByFilter,
-		arg.ExitCodeMin,
-		arg.ExitCodeMax,
-		arg.RetriesOnly,
-		arg.TaskNameFilter,
-		arg.SearchFilter,
-		arg.SearchTerm,
-		arg.RowsOffset,
-		arg.RowsLimit,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []Run{}
-	for rows.Next() {
-		var i Run
-		if err := rows.Scan(
-			&i.ID,
-			&i.ExecutionID,
-			&i.TaskName,
-			&i.Status,
-			&i.EndReason,
-			&i.ExitCode,
-			&i.StartedAt,
-			&i.EndedAt,
-			&i.TriggeredBy,
-			&i.CreatedAt,
-			&i.RetryAttempt,
-			&i.RetryOfRunID,
-			&i.InstanceIndex,
-			&i.ParamsJson,
-			&i.DeletedAt,
-			&i.IsFailure,
-			&i.PeakMemoryBytes,
-			&i.CpuTimeMs,
-			&i.StdoutLines,
-			&i.StderrLines,
-			&i.Pgid,
-			&i.ProcessStart,
-			&i.Signal,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const queryRunsTaskNameAsc = `-- name: QueryRunsTaskNameAsc :many
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, signal FROM runs WHERE deleted_at IS NULL
-  AND ((?1 IS NULL AND ?2 = 0)
-       OR instr(?1, '|' || status || '|') > 0
-       OR (end_reason IS NOT NULL AND instr(?1, '|' || end_reason || '|') > 0)
-       OR (?2 = 1 AND is_failure = 1))
-  AND (?3 IS NULL OR created_at >= ?3)
-  AND (?4 IS NULL OR created_at <= ?4)
-  AND (?5 IS NULL OR triggered_by = ?5)
-  AND (?6 IS NULL OR exit_code >= ?6)
-  AND (?7 IS NULL OR exit_code <= ?7)
-  AND (?8 IS NULL OR retry_attempt > 0)
-  AND (?9 IS NULL OR task_name = ?9)
-  AND (?10 IS NULL OR (instr(lower(task_name), ?11) > 0 OR instr(lower(id), ?11) > 0))
-ORDER BY task_name ASC LIMIT ?13 OFFSET ?12
-`
-
-type QueryRunsTaskNameAscParams struct {
-	StatusSet         interface{} `json:"status_set"`
-	MatchFailure      interface{} `json:"match_failure"`
-	CreatedAfter      interface{} `json:"created_after"`
-	CreatedBefore     interface{} `json:"created_before"`
-	TriggeredByFilter interface{} `json:"triggered_by_filter"`
-	ExitCodeMin       interface{} `json:"exit_code_min"`
-	ExitCodeMax       interface{} `json:"exit_code_max"`
-	RetriesOnly       interface{} `json:"retries_only"`
-	TaskNameFilter    interface{} `json:"task_name_filter"`
-	SearchFilter      interface{} `json:"search_filter"`
-	SearchTerm        string      `json:"search_term"`
-	RowsOffset        int64       `json:"rows_offset"`
-	RowsLimit         int64       `json:"rows_limit"`
-}
-
-func (q *Queries) QueryRunsTaskNameAsc(ctx context.Context, arg QueryRunsTaskNameAscParams) ([]Run, error) {
-	rows, err := q.db.QueryContext(ctx, queryRunsTaskNameAsc,
-		arg.StatusSet,
-		arg.MatchFailure,
-		arg.CreatedAfter,
-		arg.CreatedBefore,
-		arg.TriggeredByFilter,
-		arg.ExitCodeMin,
-		arg.ExitCodeMax,
-		arg.RetriesOnly,
-		arg.TaskNameFilter,
-		arg.SearchFilter,
-		arg.SearchTerm,
-		arg.RowsOffset,
-		arg.RowsLimit,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []Run{}
-	for rows.Next() {
-		var i Run
-		if err := rows.Scan(
-			&i.ID,
-			&i.ExecutionID,
-			&i.TaskName,
-			&i.Status,
-			&i.EndReason,
-			&i.ExitCode,
-			&i.StartedAt,
-			&i.EndedAt,
-			&i.TriggeredBy,
-			&i.CreatedAt,
-			&i.RetryAttempt,
-			&i.RetryOfRunID,
-			&i.InstanceIndex,
-			&i.ParamsJson,
-			&i.DeletedAt,
-			&i.IsFailure,
-			&i.PeakMemoryBytes,
-			&i.CpuTimeMs,
-			&i.StdoutLines,
-			&i.StderrLines,
-			&i.Pgid,
-			&i.ProcessStart,
-			&i.Signal,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const queryRunsTaskNameDesc = `-- name: QueryRunsTaskNameDesc :many
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, signal FROM runs WHERE deleted_at IS NULL
-  AND ((?1 IS NULL AND ?2 = 0)
-       OR instr(?1, '|' || status || '|') > 0
-       OR (end_reason IS NOT NULL AND instr(?1, '|' || end_reason || '|') > 0)
-       OR (?2 = 1 AND is_failure = 1))
-  AND (?3 IS NULL OR created_at >= ?3)
-  AND (?4 IS NULL OR created_at <= ?4)
-  AND (?5 IS NULL OR triggered_by = ?5)
-  AND (?6 IS NULL OR exit_code >= ?6)
-  AND (?7 IS NULL OR exit_code <= ?7)
-  AND (?8 IS NULL OR retry_attempt > 0)
-  AND (?9 IS NULL OR task_name = ?9)
-  AND (?10 IS NULL OR (instr(lower(task_name), ?11) > 0 OR instr(lower(id), ?11) > 0))
-ORDER BY task_name DESC LIMIT ?13 OFFSET ?12
-`
-
-type QueryRunsTaskNameDescParams struct {
-	StatusSet         interface{} `json:"status_set"`
-	MatchFailure      interface{} `json:"match_failure"`
-	CreatedAfter      interface{} `json:"created_after"`
-	CreatedBefore     interface{} `json:"created_before"`
-	TriggeredByFilter interface{} `json:"triggered_by_filter"`
-	ExitCodeMin       interface{} `json:"exit_code_min"`
-	ExitCodeMax       interface{} `json:"exit_code_max"`
-	RetriesOnly       interface{} `json:"retries_only"`
-	TaskNameFilter    interface{} `json:"task_name_filter"`
-	SearchFilter      interface{} `json:"search_filter"`
-	SearchTerm        string      `json:"search_term"`
-	RowsOffset        int64       `json:"rows_offset"`
-	RowsLimit         int64       `json:"rows_limit"`
-}
-
-func (q *Queries) QueryRunsTaskNameDesc(ctx context.Context, arg QueryRunsTaskNameDescParams) ([]Run, error) {
-	rows, err := q.db.QueryContext(ctx, queryRunsTaskNameDesc,
-		arg.StatusSet,
-		arg.MatchFailure,
-		arg.CreatedAfter,
-		arg.CreatedBefore,
-		arg.TriggeredByFilter,
-		arg.ExitCodeMin,
-		arg.ExitCodeMax,
-		arg.RetriesOnly,
-		arg.TaskNameFilter,
-		arg.SearchFilter,
-		arg.SearchTerm,
-		arg.RowsOffset,
-		arg.RowsLimit,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []Run{}
-	for rows.Next() {
-		var i Run
-		if err := rows.Scan(
-			&i.ID,
-			&i.ExecutionID,
-			&i.TaskName,
-			&i.Status,
-			&i.EndReason,
-			&i.ExitCode,
-			&i.StartedAt,
-			&i.EndedAt,
-			&i.TriggeredBy,
-			&i.CreatedAt,
-			&i.RetryAttempt,
-			&i.RetryOfRunID,
-			&i.InstanceIndex,
-			&i.ParamsJson,
-			&i.DeletedAt,
-			&i.IsFailure,
-			&i.PeakMemoryBytes,
-			&i.CpuTimeMs,
-			&i.StdoutLines,
-			&i.StderrLines,
-			&i.Pgid,
-			&i.ProcessStart,
-			&i.Signal,
+			&i.StreakID,
+			&i.RunCount,
+			&i.FirstAt,
+			&i.LastAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1819,7 +874,8 @@ UPDATE runs SET execution_id = ?, task_name = ?, status = ?,
   end_reason = ?, exit_code = ?, started_at = ?, ended_at = ?, triggered_by = ?,
   created_at = ?, retry_attempt = ?, retry_of_run_id = ?, instance_index = ?,
   params_json = ?, is_failure = ?, peak_memory_bytes = ?, cpu_time_ms = ?,
-  stdout_lines = ?, stderr_lines = ?, pgid = ?, process_start = ?, signal = ?
+  stdout_lines = ?, stderr_lines = ?, pgid = ?, process_start = ?, signal = ?,
+  streak_id = ?, skip_reason = ?
 WHERE id = ?
 `
 
@@ -1845,6 +901,8 @@ type UpdateRunParams struct {
 	Pgid            int64             `json:"pgid"`
 	ProcessStart    string            `json:"process_start"`
 	Signal          *int64            `json:"signal"`
+	StreakID        *string           `json:"streak_id"`
+	SkipReason      *string           `json:"skip_reason"`
 	ID              string            `json:"id"`
 }
 
@@ -1871,6 +929,8 @@ func (q *Queries) UpdateRun(ctx context.Context, arg UpdateRunParams) (int64, er
 		arg.Pgid,
 		arg.ProcessStart,
 		arg.Signal,
+		arg.StreakID,
+		arg.SkipReason,
 		arg.ID,
 	)
 	if err != nil {

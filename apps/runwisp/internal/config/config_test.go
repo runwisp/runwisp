@@ -1154,6 +1154,46 @@ run = "echo hi"
 	})
 }
 
+func TestKeepSkipsRules(t *testing.T) {
+	t.Run("inherits from defaults and a task can override it", func(t *testing.T) {
+		path := writeTOML(t, `
+[defaults]
+keep_skips = 50
+
+[tasks.inheritor]
+run = "echo hi"
+
+[tasks.own]
+keep_skips = 0
+run = "echo hi"
+`)
+		cfg, err := Load(path)
+		require.NoError(t, err)
+		byName := map[string]*int{}
+		for _, task := range cfg.Tasks {
+			byName[task.Name] = task.KeepSkips
+		}
+		require.NotNil(t, byName["inheritor"])
+		assert.Equal(t, 50, *byName["inheritor"])
+		require.NotNil(t, byName["own"])
+		assert.Equal(t, 0, *byName["own"])
+	})
+
+	t.Run("unset stays nil", func(t *testing.T) {
+		cfg, err := Load(writeTOML(t, "[tasks.t]\nrun = \"echo hi\"\n"))
+		require.NoError(t, err)
+		assert.Nil(t, cfg.Tasks[0].KeepSkips)
+	})
+
+	for _, bad := range []string{"-1", "1000001"} {
+		t.Run("rejects "+bad, func(t *testing.T) {
+			_, err := Load(writeTOML(t, "[tasks.t]\nkeep_skips = "+bad+"\nrun = \"echo hi\"\n"))
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "keep_skips")
+		})
+	}
+}
+
 func TestKeepForRules(t *testing.T) {
 	t.Run("positive duration is preserved", func(t *testing.T) {
 		path := writeTOML(t, `

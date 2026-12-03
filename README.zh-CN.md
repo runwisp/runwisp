@@ -30,7 +30,7 @@ RunWisp 是一个开源、自托管的 cron 任务管理器和进程守护工具
 每次运行都会留下记录：退出码、耗时、时间戳以及 stdout/stderr。你可以在 Web 控制台、终端界面或 REST API 中查看历史、实时跟踪日志、触发或停止任务。任务定义始终以 TOML 形式保存在磁盘上。
 
 <div align="center">
-<img alt="RunWisp Web 控制台，显示一次任务运行、实时日志和失败详情" src="apps/docs/src/assets/screenshots/runwisp-demo.webp" width="780">
+<img alt="RunWisp Web 控制台，显示一次任务运行、实时日志和失败详情" src="apps/docs/src/assets/screenshots/runwisp-demo-framed.webp" width="800">
 <p><em>在内置控制台中触发运行、跟踪输出并排查失败。</em></p>
 </div>
 

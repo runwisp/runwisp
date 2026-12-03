@@ -675,7 +675,7 @@ func applyComposeOverride(task *model.Task, w *composeServiceOverrideWire, svcNa
 
 // applyComposeOverrideSupervision copies the override's identity and
 // supervision-policy fields (group, description, restart, instances, retries,
-// priority, autostart, log-on-full, keep_runs) onto the task, leaving unset
+// priority, autostart, log-on-full, keep_runs, keep_skips) onto the task, leaving unset
 // values at their compose-import default.
 func applyComposeOverrideSupervision(task *model.Task, w *composeServiceOverrideWire) {
 	if w.Group != "" {
@@ -713,6 +713,9 @@ func applyComposeOverrideSupervision(task *model.Task, w *composeServiceOverride
 	}
 	if w.KeepRuns != nil {
 		task.KeepRuns = w.KeepRuns
+	}
+	if w.KeepSkips != nil {
+		task.KeepSkips = w.KeepSkips
 	}
 }
 

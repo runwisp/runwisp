@@ -71,7 +71,8 @@ function asTrigger(value: string | undefined): Trigger | undefined {
 
 function buildQuery(offset: number, f: RunsListFilters): RunsQuery {
     const { triggeredBy, exitCodeMin, exitCodeMax, ...rest } = runFilterParams(f);
-    const params: RunsQuery = { limit: PAGE_SIZE, offset, ...rest };
+    // Consecutive skips come back as one row per streak, with skipStreak set.
+    const params: RunsQuery = { limit: PAGE_SIZE, offset, collapseSkips: true, ...rest };
     if (f.sortDirection) params.sortDirection = f.sortDirection;
     if (f.sortField) params.sortField = f.sortField;
     const trigger = asTrigger(triggeredBy);
@@ -228,8 +229,13 @@ export function createRunsSource(): RunsSource {
         void fetchPage(0, true);
     }
 
-    function replaceExisting(idx: number, run: Run, f: RunsListFilters): void {
+    function replaceExisting(idx: number, update: Run, f: RunsListFilters): void {
         const existing = items[idx];
+        // An SSE run doesn't carry its streak's summary; keep the row's.
+        const run =
+            existing?.skipStreak && !update.skipStreak
+                ? { ...update, skipStreak: existing.skipStreak }
+                : update;
         // Never regress a run's status (e.g. the pending HTTP response from
         // trigger arriving after SSE already advanced the row to succeeded).
         if (existing && runPhaseOrder(run.status) < runPhaseOrder(existing.status)) {
@@ -284,9 +290,40 @@ export function createRunsSource(): RunsSource {
         items = [...items, run];
     }
 
+    // A skip that continues a streak already listed joins its row as the
+    // newest member instead of getting its own. False when there's no such row.
+    function mergeIntoStreak(run: Run, f: RunsListFilters): boolean {
+        const streak = run.streakId;
+        if (!streak || !matchesFilters(run, f)) return false;
+        const gi = items.findIndex((r) => r.id !== run.id && r.streakId === streak);
+        const group = items[gi];
+        if (!group) return false;
+        // Older than the row's newest member: the row already counts it.
+        if (Date.parse(run.createdAt) < Date.parse(group.createdAt)) return true;
+        const prior = group.skipStreak ?? {
+            count: 1,
+            firstAt: group.createdAt,
+            lastAt: group.createdAt,
+        };
+        const merged: Run = {
+            ...run,
+            skipStreak: { count: prior.count + 1, firstAt: prior.firstAt, lastAt: run.createdAt },
+        };
+        const own = items.findIndex((r) => r.id === run.id);
+        const at = own === -1 ? gi : Math.min(gi, own);
+        const next = items.filter((r) => r.id !== run.id && r.id !== group.id);
+        next.splice(at, 0, merged);
+        // The run had a row of its own (it arrived before it was a skip).
+        if (own !== -1 && total > 0) total -= 1;
+        revealed.delete(run.id);
+        items = next;
+        return true;
+    }
+
     function upsert(run: Run): void {
         const f = currentFilters;
         if (!f) return;
+        if (mergeIntoStreak(run, f)) return;
         const idx = items.findIndex((r) => r.id === run.id);
         if (idx === -1) insertNew(run, f);
         else replaceExisting(idx, run, f);

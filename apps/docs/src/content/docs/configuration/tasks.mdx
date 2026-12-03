@@ -15,6 +15,7 @@ import StopSignal from "./shared/_stop_signal.mdx";
 import LogMaxSize from "./shared/_log_max_size.mdx";
 import LogOnFull from "./shared/_log_on_full.mdx";
 import KeepRuns from "./shared/_keep_runs.mdx";
+import KeepSkips from "./shared/_keep_skips.mdx";
 import KeepFor from "./shared/_keep_for.mdx";
 import Env from "./shared/_env.mdx";
 import Secrets from "./shared/_secrets.mdx";
@@ -526,6 +527,10 @@ exactly.
 
 <KeepRuns />
 
+### keep_skips
+
+<KeepSkips />
+
 ### keep_for
 
 <KeepFor />
@@ -597,7 +602,9 @@ Kind keyword (exactly one per entry):
 
 - `env`: pass the value as an environment variable with this name. The name
   can't also be an [`env`](#env) or [`secrets`](#secrets) key on the same task.
-- `arg`: append the value as a positional argument, in declaration order.
+- `arg`: append the value as a positional argument, in declaration order. A
+  value can start with `-`, so your command may read it as an option. Use
+  `choices`, or end the options in `run` with `--`, if that matters.
 - `option`: render as `--name value`. A name ending in `=` glues them
   (`--date=2026-01-01`).
 - `flag`: a boolean whose token is appended when on, omitted when off. Takes no

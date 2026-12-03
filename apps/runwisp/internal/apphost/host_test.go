@@ -243,6 +243,18 @@ func TestAppSkippedRunEndsSkipped(t *testing.T) {
 	_, _, exit := output(t, p)
 	assert.Equal(t, -1, exit)
 	assert.Equal(t, model.ReasonSkipped, p.EndReason())
+	assert.Empty(t, p.SkipReason(), "an app that doesn't say why")
+}
+
+func TestAppSkippedRunKeepsWhy(t *testing.T) {
+	h := New()
+	app := connect(t, h)
+	app.role()
+	p := startRun(t, h, app, "r1")
+
+	go app.send(message{Type: "exit", Run: "r1", Code: code(1), Reason: "skipped", Why: "when(false)"})
+	output(t, p)
+	assert.Equal(t, "when(false)", p.SkipReason())
 }
 
 func TestAppExitReasonOtherThanSkippedIsIgnored(t *testing.T) {
@@ -251,10 +263,11 @@ func TestAppExitReasonOtherThanSkippedIsIgnored(t *testing.T) {
 	app.role()
 	p := startRun(t, h, app, "r1")
 
-	go app.send(message{Type: "exit", Run: "r1", Code: code(1), Reason: "succeeded"})
+	go app.send(message{Type: "exit", Run: "r1", Code: code(1), Reason: "succeeded", Why: "not a skip"})
 	_, _, exit := output(t, p)
 	assert.Equal(t, 1, exit)
 	assert.Equal(t, model.EndReason(""), p.EndReason())
+	assert.Empty(t, p.SkipReason())
 }
 
 func TestDisconnectEndsRuns(t *testing.T) {

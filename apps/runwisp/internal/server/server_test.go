@@ -174,8 +174,7 @@ func TestGetAllRuns(t *testing.T) {
 	runs := []model.Run{
 		{ID: ulid.Make().String(), TaskName: "task1"},
 	}
-	repo.On("QueryRuns", mock.Anything, storage.RunQuery{Limit: 50}).Return(runs, nil)
-	repo.On("CountRunsFiltered", mock.Anything, model.RunFilter{}).Return(int64(len(runs)), nil)
+	repo.On("ListRuns", mock.Anything, storage.RunQuery{Limit: 50}).Return(runs, int64(len(runs)), nil)
 
 	req := httptest.NewRequest("GET", "/api/runs", nil)
 	w := httptest.NewRecorder()
@@ -199,11 +198,10 @@ func TestGetAllRuns_IsFailureQueryParam(t *testing.T) {
 	s, repo, _, _ := setupServer(t)
 
 	runs := []model.Run{{ID: ulid.Make().String(), TaskName: "task1"}}
-	repo.On("QueryRuns", mock.Anything, storage.RunQuery{
+	repo.On("ListRuns", mock.Anything, storage.RunQuery{
 		Filter: model.RunFilter{IsFailure: true},
 		Limit:  50,
-	}).Return(runs, nil)
-	repo.On("CountRunsFiltered", mock.Anything, model.RunFilter{IsFailure: true}).Return(int64(len(runs)), nil)
+	}).Return(runs, int64(len(runs)), nil)
 
 	req := httptest.NewRequest("GET", "/api/runs?isFailure=true", nil)
 	w := httptest.NewRecorder()
@@ -215,17 +213,36 @@ func TestGetAllRuns_IsFailureQueryParam(t *testing.T) {
 	repo.AssertExpectations(t)
 }
 
+// collapseSkips and streakId reach storage: the web UI lists a streak of
+// skipped runs once and expands it by its id.
+func TestGetAllRuns_SkipStreakParams(t *testing.T) {
+	s, repo, _, _ := setupServer(t)
+
+	streak := ulid.Make().String()
+	runs := []model.Run{{ID: streak, TaskName: "task1", StreakID: &streak, SkipStreak: &model.SkipStreak{Count: 3}}}
+	filter := model.RunFilter{StreakID: streak}
+	repo.On("ListRuns", mock.Anything, storage.RunQuery{Filter: filter, Limit: 50, CollapseSkips: true}).Return(runs, int64(1), nil)
+
+	req := httptest.NewRequest("GET", "/api/runs?collapseSkips=true&streakId="+streak, nil)
+	w := httptest.NewRecorder()
+	addAuth(req, s)
+	s.router.ServeHTTP(w, req)
+
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), `"skipStreak":{"count":3`)
+	repo.AssertExpectations(t)
+}
+
 func TestGetTaskRuns(t *testing.T) {
 	s, repo, _, _ := setupServer(t)
 
 	runs := []model.Run{
 		{ID: ulid.Make().String(), TaskName: "task1"},
 	}
-	repo.On("QueryRuns", mock.Anything, storage.RunQuery{
+	repo.On("ListRuns", mock.Anything, storage.RunQuery{
 		Filter: model.RunFilter{TaskName: "task1"},
 		Limit:  50,
-	}).Return(runs, nil)
-	repo.On("CountRunsFiltered", mock.Anything, model.RunFilter{TaskName: "task1"}).Return(int64(len(runs)), nil)
+	}).Return(runs, int64(len(runs)), nil)
 
 	req := httptest.NewRequest("GET", "/api/runs?taskName=task1", nil)
 	w := httptest.NewRecorder()
@@ -409,7 +426,7 @@ func TestStopRun(t *testing.T) {
 
 func TestGetAllRuns_RepoError(t *testing.T) {
 	s, repo, _, _ := setupServer(t)
-	repo.On("QueryRuns", mock.Anything, mock.Anything).Return([]model.Run(nil), errors.New("db down"))
+	repo.On("ListRuns", mock.Anything, mock.Anything).Return([]model.Run(nil), int64(0), errors.New("db down"))
 
 	req := httptest.NewRequest("GET", "/api/runs", nil)
 	w := httptest.NewRecorder()
@@ -421,7 +438,7 @@ func TestGetAllRuns_RepoError(t *testing.T) {
 
 func TestGetTaskRuns_RepoError(t *testing.T) {
 	s, repo, _, _ := setupServer(t)
-	repo.On("QueryRuns", mock.Anything, mock.Anything).Return([]model.Run(nil), errors.New("db down"))
+	repo.On("ListRuns", mock.Anything, mock.Anything).Return([]model.Run(nil), int64(0), errors.New("db down"))
 
 	req := httptest.NewRequest("GET", "/api/runs?taskName=task1", nil)
 	w := httptest.NewRecorder()

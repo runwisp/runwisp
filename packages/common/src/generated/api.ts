@@ -1040,6 +1040,10 @@ export interface components {
             /** Format: int64 */
             retryAttempt: number;
             retryOfRunId?: string;
+            /** @description Why the app skipped the run, as the SDK reported it. Absent when the daemon skipped it. */
+            skipReason?: string;
+            /** @description Set when a collapsed list shows this run for a streak of more than one skipped run. */
+            skipStreak?: components["schemas"]["SkipStreak"];
             /** Format: date-time */
             startedAt?: string;
             /**
@@ -1057,6 +1061,8 @@ export interface components {
              * @description Lines the run printed on stdout, including any the log dropped. Absent for runs that never executed.
              */
             stdoutLines?: number;
+            /** @description On a skipped run: the ID of the first run in its streak of consecutive skipped runs. Absent on other runs. */
+            streakId?: string;
             taskName: string;
             /**
              * @description How the run was triggered
@@ -1450,6 +1456,10 @@ export interface components {
             /** Format: int64 */
             retryAttempt: number;
             retryOfRunId?: string;
+            /** @description Why the app skipped the run, as the SDK reported it. Absent when the daemon skipped it. */
+            skipReason?: string;
+            /** @description Set when a collapsed list shows this run for a streak of more than one skipped run. */
+            skipStreak?: components["schemas"]["SkipStreak"];
             /** Format: date-time */
             startedAt?: string;
             /**
@@ -1467,6 +1477,8 @@ export interface components {
              * @description Lines the run printed on stdout, including any the log dropped. Absent for runs that never executed.
              */
             stdoutLines?: number;
+            /** @description On a skipped run: the ID of the first run in its streak of consecutive skipped runs. Absent on other runs. */
+            streakId?: string;
             taskName: string;
             /**
              * @description How the run was triggered
@@ -1519,6 +1531,8 @@ export interface components {
             search?: string;
             /** @description Comma-separated run statuses (phase or end reason); a run matches any listed value */
             status?: string;
+            /** @description Only the runs of this streak of consecutive skipped runs */
+            streakId?: string;
             /** @description Filter by task name */
             taskName?: string;
             /** @description Filter by what triggered the run (cron/api/ui/cli/station/service/startup/hook) */
@@ -1640,6 +1654,23 @@ export interface components {
              */
             state: "running" | "degraded" | "stopped" | "fatal";
         };
+        SkipStreak: {
+            /**
+             * Format: int64
+             * @description Skipped runs in the streak that match the list's filters.
+             */
+            count: number;
+            /**
+             * Format: date-time
+             * @description When the first of them was created.
+             */
+            firstAt: string;
+            /**
+             * Format: date-time
+             * @description When the last of them was created.
+             */
+            lastAt: string;
+        };
         SystemSampleSSEEvent: {
             /** @description Lines each running run has printed so far on stdout and stderr, keyed by run ID */
             outputLines?: {
@@ -1760,9 +1791,14 @@ export interface components {
             keepFor?: number;
             /**
              * Format: int64
-             * @description Row-count retention cap; 0 keeps no completed runs, omitted inherits the [defaults] value (or no cap)
+             * @description Row-count retention cap on runs that weren't skipped; 0 keeps none, omitted inherits the [defaults] value (or no cap)
              */
             keepRuns?: number;
+            /**
+             * Format: int64
+             * @description Row-count retention cap on skipped runs; 0 keeps none, omitted inherits the [defaults] value (or follows keep_runs)
+             */
+            keepSkips?: number;
             /**
              * @description Whether this is a scheduled task or an always-on service
              * @enum {string}
@@ -1968,9 +2004,14 @@ export interface components {
             keepFor?: number;
             /**
              * Format: int64
-             * @description Row-count retention cap; 0 keeps no completed runs, omitted inherits the [defaults] value (or no cap)
+             * @description Row-count retention cap on runs that weren't skipped; 0 keeps none, omitted inherits the [defaults] value (or no cap)
              */
             keepRuns?: number;
+            /**
+             * Format: int64
+             * @description Row-count retention cap on skipped runs; 0 keeps none, omitted inherits the [defaults] value (or follows keep_runs)
+             */
+            keepSkips?: number;
             /**
              * @description Whether this is a scheduled task or an always-on service
              * @enum {string}
@@ -3206,6 +3247,8 @@ export interface operations {
                 status?: string;
                 /** @description Filter by task name */
                 taskName?: string;
+                /** @description Only the runs of this streak of consecutive skipped runs */
+                streakId?: string;
                 /** @description Filter by what triggered the run */
                 triggeredBy?: "cron" | "api" | "ui" | "cli" | "station" | "service" | "startup" | "hook" | "";
                 /** @description Only runs created at or after this RFC3339 time */
@@ -3226,6 +3269,8 @@ export interface operations {
                 sortDirection?: "asc" | "desc" | "";
                 /** @description Search query */
                 search?: string;
+                /** @description List each streak of consecutive skipped runs once, as its newest run with skipStreak set; total counts streaks once */
+                collapseSkips?: boolean;
             };
             header?: never;
             path?: never;

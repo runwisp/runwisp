@@ -52,8 +52,9 @@ type unitOverrideWire struct {
 	LogMaxSize string `toml:"log_max_size,omitempty"`
 	LogOnFull  string `toml:"log_on_full,omitempty"`
 
-	KeepRuns *int   `toml:"keep_runs,omitempty"`
-	KeepFor  string `toml:"keep_for,omitempty"`
+	KeepRuns  *int   `toml:"keep_runs,omitempty"`
+	KeepSkips *int   `toml:"keep_skips,omitempty"`
+	KeepFor   string `toml:"keep_for,omitempty"`
 
 	Env         map[string]string `toml:"env,omitempty"`
 	EnvFile     string            `toml:"env_file,omitempty"`
@@ -309,6 +310,10 @@ func (w *taskServiceWireCore) toTaskCore(name, label string, kind model.TaskKind
 	if err != nil {
 		return model.Task{}, fmt.Errorf("invalid keep_runs for task %q: %w", name, err)
 	}
+	keepSkips, err := parseKeepRuns(w.KeepSkips)
+	if err != nil {
+		return model.Task{}, fmt.Errorf("invalid keep_skips for task %q: %w", name, err)
+	}
 	logMaxSize, err := parseLogMaxSize(w.LogMaxSize)
 	if err != nil {
 		return model.Task{}, fmt.Errorf("invalid log_max_size for task %q: %w", name, err)
@@ -343,6 +348,7 @@ func (w *taskServiceWireCore) toTaskCore(name, label string, kind model.TaskKind
 		LogMaxSize:    logMaxSize,
 		LogOnFull:     w.LogOnFull,
 		KeepRuns:      keepRuns,
+		KeepSkips:     keepSkips,
 		KeepFor:       keepFor,
 		WorkingDir:    w.WorkingDir,
 		Shell:         w.Shell,
@@ -763,6 +769,7 @@ type defaultsWire struct {
 	LogMaxSize   string `toml:"log_max_size,omitempty"`
 	LogOnFull    string `toml:"log_on_full,omitempty"`
 	KeepRuns     *int   `toml:"keep_runs,omitempty"`
+	KeepSkips    *int   `toml:"keep_skips,omitempty"`
 	KeepFor      string `toml:"keep_for,omitempty"`
 	HealthyAfter string `toml:"healthy_after,omitempty"`
 	// RestartAttempts is a pointer so an explicit `restart_attempts = 0` in
@@ -805,6 +812,10 @@ func (w *defaultsWire) toDefaults() (Defaults, error) {
 	if err != nil {
 		return Defaults{}, fmt.Errorf("invalid defaults.keep_runs: %w", err)
 	}
+	keepSkips, err := parseKeepRuns(w.KeepSkips)
+	if err != nil {
+		return Defaults{}, fmt.Errorf("invalid defaults.keep_skips: %w", err)
+	}
 	logMaxSize, err := parseLogMaxSize(w.LogMaxSize)
 	if err != nil {
 		return Defaults{}, fmt.Errorf("invalid defaults.log_max_size: %w", err)
@@ -841,6 +852,7 @@ func (w *defaultsWire) toDefaults() (Defaults, error) {
 		LogMaxSize:      logMaxSize,
 		LogOnFull:       w.LogOnFull,
 		KeepRuns:        keepRuns,
+		KeepSkips:       keepSkips,
 		KeepFor:         keepFor,
 		HealthyAfter:    healthyAfter,
 		RestartAttempts: w.RestartAttempts,

@@ -245,3 +245,50 @@ func TestParseMigrationVersion(t *testing.T) {
 		})
 	}
 }
+
+// TestMigration0013_BackfillsSkipStreaks: an upgrade groups the skipped runs
+// already stored, so an existing wall of skips collapses at once.
+func TestMigration0013_BackfillsSkipStreaks(t *testing.T) {
+	db := openRaw(t)
+	migs, err := parseMigrations(migrationsFS)
+	require.NoError(t, err)
+	var v13 migration
+	for _, m := range migs {
+		if m.version < 13 {
+			require.NoError(t, applyMigration(db, m))
+		} else if m.version == 13 {
+			v13 = m
+		}
+	}
+	require.Equal(t, 13, v13.version)
+
+	// a: real, skip, skip, queue_full, real, failed skip, dst skip; b: skip.
+	rows := []struct {
+		id, task, reason string
+		failure          int
+	}{
+		{"01A", "a", "success", 0}, {"01B", "a", "skipped", 0}, {"01C", "a", "skipped", 0},
+		{"01D", "a", "queue_full", 0}, {"01E", "a", "failed", 1}, {"01F", "a", "skipped", 1},
+		{"01G", "a", "dst_skipped", 0}, {"01H", "b", "skipped", 0},
+	}
+	for _, r := range rows {
+		_, err := db.Exec(`INSERT INTO runs (id, task_name, status, end_reason, is_failure, triggered_by, created_at)
+			VALUES (?, ?, 'ended', ?, ?, 'cron', '2026-01-02 03:04:05+00:00')`, r.id, r.task, r.reason, r.failure)
+		require.NoError(t, err)
+	}
+	require.NoError(t, applyMigration(db, v13))
+
+	got := map[string]string{}
+	res, err := db.Query(`SELECT id, COALESCE(streak_id, '') FROM runs`)
+	require.NoError(t, err)
+	defer res.Close()
+	for res.Next() {
+		var id, streak string
+		require.NoError(t, res.Scan(&id, &streak))
+		got[id] = streak
+	}
+	require.NoError(t, res.Err())
+	require.Equal(t, map[string]string{
+		"01A": "", "01B": "01B", "01C": "01B", "01D": "01B", "01E": "", "01F": "", "01G": "01G", "01H": "01H",
+	}, got)
+}

@@ -200,7 +200,8 @@ tls = "auto"
   The startup log prints its fingerprint
   (`Serving HTTPS bind=0.0.0.0 cert=self-signed fingerprint=sha256:…`) so you can
   compare it with what your browser shows. The CLI and TUI pin the certificate
-  on first connect, like SSH.
+  on first connect, like SSH. A certificate signed by a trusted CA is checked
+  the usual way instead, and the CLI then refuses one that isn't.
 - **New certificate:** if you delete `<data>/tls/` and restart, the CLI refuses
   to connect until you clear the old pin.
 - **Your own certificate:** set `tls_cert` and `tls_key` to a PEM pair (from

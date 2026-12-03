@@ -1,9 +1,11 @@
 # Two-tier layout: runwisp.d/imported.toml holds a staged task so the dashboard
 # renders the staged badge against real derived provenance, not a stub.
 [daemon]
+timezone = "UTC"
 include = ["runwisp.d/*.toml"]
 
 [tasks.echo-task]
+group = "Smoke"
 description = "Emits a few lines of stdout for basic streaming tests"
 run = """
 echo "echo-line-1"
@@ -12,6 +14,7 @@ echo "echo-line-3"
 """
 
 [tasks.fail-task]
+group = "Smoke"
 description = "Exits non-zero after a little output"
 run = """
 echo "fail-line-1"
@@ -59,6 +62,13 @@ description = "Cron task for schedule-pause.spec; fires only at midnight on 1 Ja
 cron = "0 0 1 1 *"
 timezone = "UTC"
 run = "echo nightly"
+
+# Blocks until stopped and skips any run that comes meanwhile, so runs-page.spec
+# can build a streak of skipped runs.
+[tasks.skip-task]
+description = "Skips while its first run is going"
+on_overlap = "skip"
+run = "tail -f /dev/null"
 
 # Service controls for task-controls.spec. Not autostarted, so it sits stopped
 # (and runs nothing) except while that spec starts it.

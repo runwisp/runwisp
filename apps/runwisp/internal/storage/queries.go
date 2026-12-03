@@ -13,7 +13,10 @@ import (
 // pagination, sort — into a single value. QueryRuns takes this struct so
 // its signature stays short as new query knobs land.
 type RunQuery struct {
-	Filter        model.RunFilter
+	Filter model.RunFilter
+	// CollapseSkips lists each streak of consecutive skipped runs once, as its
+	// newest run that matches Filter, with SkipStreak summarizing the rest.
+	CollapseSkips bool
 	Limit, Offset int
 	SortField     SortColumn
 	SortDirection SortDirection
@@ -45,9 +48,9 @@ const (
 )
 
 // allowedSortColumns is the set of SortColumn values ParseSortColumn accepts.
-// QueryRuns dispatches each (col, dir) pair to its dedicated sqlc query, so
-// no SQL fragment lives here — the map is the source of truth for "is this
-// a known column?".
+// The ORDER BY each (col, dir) pair renders lives in runListOrderBy
+// (run_list.go); this map is the source of truth for "is this a known
+// column?".
 var allowedSortColumns = map[SortColumn]struct{}{
 	SortColumnCreatedAt: {},
 	SortColumnStartedAt: {},

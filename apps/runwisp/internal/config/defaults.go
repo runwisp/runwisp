@@ -109,6 +109,9 @@ func applyInheritedDefaults(task *model.Task, d Defaults) {
 	if task.KeepRuns == nil {
 		task.KeepRuns = d.KeepRuns
 	}
+	if task.KeepSkips == nil {
+		task.KeepSkips = d.KeepSkips
+	}
 	task.KeepFor = cmp.Or(task.KeepFor, d.KeepFor)
 	// catch_up is a cron-task concept; a service must not inherit a [defaults]
 	// catch_up (a multi-run value against its on_overlap = skip would then be

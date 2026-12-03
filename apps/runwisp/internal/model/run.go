@@ -196,6 +196,15 @@ type Run struct {
 	// the dead daemon left running. Zero/empty for backends without one.
 	Pgid         int    `json:"-"`
 	ProcessStart string `json:"-"`
+	// StreakID is set on a skipped run (IsSkip): the ID of the first run of
+	// the streak of consecutive skipped runs it belongs to, so lists can show
+	// the streak as one entry. Nil for every other run.
+	StreakID *string `json:"streakId,omitempty" doc:"On a skipped run: the ID of the first run in its streak of consecutive skipped runs. Absent on other runs."`
+	// SkipReason is why the app skipped the run, as an SDK reported it.
+	SkipReason *string `json:"skipReason,omitempty" doc:"Why the app skipped the run, as the SDK reported it. Absent when the daemon skipped it."`
+	// SkipStreak summarizes the streak this run stands for in a list that
+	// collapses skips (GET /api/runs?collapseSkips=true). Never stored.
+	SkipStreak *SkipStreak `json:"skipStreak,omitempty" doc:"Set when a collapsed list shows this run for a streak of more than one skipped run."`
 	// Overlay adjusts a copy of the task for this run only: the control plane's
 	// overrides of a TOML task (failures, env, log knobs, timeout). Transient
 	// like OutputMatched: never stored, so a run still queued when the daemon
@@ -286,6 +295,15 @@ func (r *Run) Copy() *Run {
 	if r.StderrLines != nil {
 		cpy.StderrLines = new(*r.StderrLines)
 	}
+	if r.StreakID != nil {
+		cpy.StreakID = new(*r.StreakID)
+	}
+	if r.SkipReason != nil {
+		cpy.SkipReason = new(*r.SkipReason)
+	}
+	if r.SkipStreak != nil {
+		cpy.SkipStreak = new(*r.SkipStreak)
+	}
 	if r.Params != nil {
 		params := make(map[string]string, len(r.Params))
 		maps.Copy(params, r.Params)
@@ -307,6 +325,34 @@ func (r *Run) End(task *Task, reason EndReason, exitCode int, endedAt time.Time)
 	if task != nil {
 		r.IsFailure = task.IsFailureReason(reason, exitCode, r.OutputMatched)
 	}
+}
+
+// SkipsPerKeptRun bounds a task's skipped runs when keep_runs is set and
+// keep_skips isn't: at most this many per run keep_runs keeps.
+const SkipsPerKeptRun = 10
+
+// IsSkip reports a run that ended without executing because a policy or the
+// app chose not to run it (skipped, dst_skipped, queue_full) and that the
+// task doesn't count as a failure. Retention counts these apart from real
+// runs, and consecutive ones form a streak. The SQL in runs_retention.sql,
+// runs.sql and migration 0013 spells out the same set.
+func (r *Run) IsSkip() bool {
+	if r.Status != PhaseEnded || r.EndReason == nil || r.IsFailure {
+		return false
+	}
+	switch *r.EndReason {
+	case ReasonSkipped, ReasonDSTSkipped, ReasonQueueFull:
+		return true
+	default:
+		return false
+	}
+}
+
+// SkipStreak is one collapsed streak of consecutive skipped runs.
+type SkipStreak struct {
+	Count   int64     `json:"count" doc:"Skipped runs in the streak that match the list's filters."`
+	FirstAt time.Time `json:"firstAt" doc:"When the first of them was created."`
+	LastAt  time.Time `json:"lastAt" doc:"When the last of them was created."`
 }
 
 // IsRetryable reports whether a run ended with a reason that warrants

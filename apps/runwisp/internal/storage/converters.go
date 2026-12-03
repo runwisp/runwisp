@@ -39,6 +39,8 @@ func runFromRow(s sqlcdb.Run) model.Run {
 		StderrLines:     s.StderrLines,
 		Pgid:            int(s.Pgid),
 		ProcessStart:    s.ProcessStart,
+		StreakID:        s.StreakID,
+		SkipReason:      s.SkipReason,
 	}
 }
 
@@ -88,6 +90,8 @@ func runToCreateParams(r *model.Run) sqlcdb.CreateRunParams {
 		StdoutLines:     r.StdoutLines,
 		StderrLines:     r.StderrLines,
 		Signal:          signalColumn(r.Signal),
+		StreakID:        r.StreakID,
+		SkipReason:      r.SkipReason,
 	}
 }
 
@@ -117,6 +121,8 @@ func runToUpdateParams(r *model.Run) sqlcdb.UpdateRunParams {
 		Pgid:            int64(r.Pgid),
 		ProcessStart:    r.ProcessStart,
 		Signal:          signalColumn(r.Signal),
+		StreakID:        r.StreakID,
+		SkipReason:      r.SkipReason,
 	}
 }
 
@@ -140,8 +146,8 @@ func utcPtr(t *time.Time) *time.Time {
 	return &u
 }
 
-// boolToInt64 encodes the is_failure classification bit for its INTEGER column
-// (SQLite has no native boolean); runFromRow decodes it with `!= 0`.
+// boolToInt64 encodes a flag for an INTEGER column (SQLite has no native
+// boolean); readers decode it with `!= 0`.
 func boolToInt64(b bool) int64 {
 	if b {
 		return 1

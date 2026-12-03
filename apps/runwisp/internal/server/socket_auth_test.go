@@ -80,8 +80,7 @@ func TestSocketServer_EndToEnd(t *testing.T) {
 	s, repo, _, _ := setupServerWithSocket(t)
 
 	runs := []model.Run{}
-	repo.On("QueryRuns", mock.Anything, storage.RunQuery{Limit: 50}).Return(runs, nil)
-	repo.On("CountRunsFiltered", mock.Anything, model.RunFilter{}).Return(int64(0), nil)
+	repo.On("ListRuns", mock.Anything, storage.RunQuery{Limit: 50}).Return(runs, int64(0), nil)
 
 	// --- TCP path: no session token, no local flag → 401 ---
 	tcpReq := httptest.NewRequest("GET", "/api/runs", nil)

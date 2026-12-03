@@ -64,6 +64,12 @@ can add `skipped` to change that). It is never retried, whatever `failures`
 says. It still shows up in the history under its own status, so a task that
 keeps overlapping stands out.
 
+The Web UI shows a row of skips in a row as one entry, such as "skipped 58×",
+with how often they came. Open it to see each skip's time and reason, and open
+any of them to see that run. Each skip is still its own run, so filters and
+counts see every one, and skipped runs have their own retention (see
+[`keep_runs`](/configuration/tasks/#keep_runs)).
+
 A manual start that gets skipped tells you so: the CLI, Web UI, and API report
 that the run was skipped.
 

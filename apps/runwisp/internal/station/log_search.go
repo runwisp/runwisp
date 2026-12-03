@@ -284,7 +284,7 @@ func (client *Client) lookupRun(ctx context.Context, executionID string) (*model
 func (g *grepScan) scanRun(ctx context.Context, executionID, path string, from int64) error {
 	g.before.reset()
 	r := &runGrep{g: g, executionID: executionID, from: from}
-	err := logutil.ScanLineBytes(ctx, path, g.buf, r.visit)
+	err := logutil.ScanLineBytes(ctx, path, 0, g.buf, r.visit)
 	for _, h := range r.open { // the log ended before their after-context did
 		g.add(h)
 	}

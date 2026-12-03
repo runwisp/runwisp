@@ -557,6 +557,7 @@ func (m *defaultTaskManager) TriggerRunWithOptions(taskName string, options Trig
 		Overlay:       options.Overlay,
 	}
 
+	ts.noteCreated(run.ID)
 	m.persistence.PersistNew(run)
 	m.publishRun(events.EventRunCreated, run, "")
 
@@ -565,11 +566,13 @@ func (m *defaultTaskManager) TriggerRunWithOptions(taskName string, options Trig
 		switch action {
 		case actionRejected:
 			run.End(run.TaskFor(ts.task), model.ReasonSkipped, -1, m.clock())
+			run.StreakID = ts.endStreak(run)
 			m.persistence.PersistExisting(run)
 			publishTerminal = func() { m.publishTerminal(events.EventRunFailed, run, "") }
 			return run.Copy(), actionErr
 		case actionQueueFull:
 			run.End(run.TaskFor(ts.task), model.ReasonQueueFull, -1, m.clock())
+			run.StreakID = ts.endStreak(run)
 			m.persistence.PersistExisting(run)
 			publishTerminal = func() { m.publishTerminal(events.EventRunFailed, run, "") }
 			return run.Copy(), actionErr
@@ -613,7 +616,7 @@ func (m *defaultTaskManager) ScheduleJitteredRun(taskName string, tick, slot tim
 // re-acquires the manager lock beneath it.
 //
 // A fire can wait in the gate while the task becomes held, removed, or
-// paused. RefreshCronHolds and reloads cannot reach into the gate to cancel it,
+// paused. refreshCronHolds and reloads cannot reach into the gate to cancel it,
 // so it is refused here; otherwise a held task would run twice (once here, once
 // by the live system cron). Only this automatic path is guarded: manual/API
 // triggers of a held task are still allowed.
@@ -691,9 +694,11 @@ func (m *defaultTaskManager) recordPhantomRun(taskName string, at time.Time, rea
 		TriggeredBy: triggeredBy,
 		CreatedAt:   at,
 	}
+	ts.noteCreated(run.ID)
 	m.persistence.PersistNew(run)
 	m.publishRun(events.EventRunCreated, run, "")
 	run.End(ts.task, reason, -1, at)
+	run.StreakID = ts.endStreak(run)
 	m.persistence.PersistExisting(run)
 	return nil
 }

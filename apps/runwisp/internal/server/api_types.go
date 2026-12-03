@@ -167,6 +167,7 @@ type RunsQueryInput struct {
 	Offset        int       `query:"offset" minimum:"0" default:"0" doc:"Pagination offset"`
 	Status        string    `query:"status" doc:"Comma-separated run statuses (phase or end reason); a run matches any listed value"`
 	TaskName      string    `query:"taskName" doc:"Filter by task name"`
+	StreakID      string    `query:"streakId" pattern:"^[0-9A-HJKMNP-TV-Z]{26}$" doc:"Only the runs of this streak of consecutive skipped runs"`
 	TriggeredBy   string    `query:"triggeredBy" enum:"cron,api,ui,cli,station,service,startup,hook," doc:"Filter by what triggered the run"`
 	CreatedAfter  time.Time `query:"createdAfter" doc:"Only runs created at or after this RFC3339 time"`
 	CreatedBefore time.Time `query:"createdBefore" doc:"Only runs created at or before this RFC3339 time"`
@@ -180,6 +181,7 @@ type RunsQueryInput struct {
 	SortField     string `query:"sortField" enum:"taskName,status,startedAt,exitCode,duration,createdAt," doc:"Field to sort by"`
 	SortDirection string `query:"sortDirection" enum:"asc,desc," doc:"Sort direction"`
 	Search        string `query:"search" doc:"Search query"`
+	CollapseSkips bool   `query:"collapseSkips" doc:"List each streak of consecutive skipped runs once, as its newest run with skipStreak set; total counts streaks once"`
 }
 
 // toRunQuery parses the raw query strings into a typed RunFilter plus
@@ -194,6 +196,7 @@ func (q *RunsQueryInput) toRunQuery() storage.RunQuery {
 	filter := model.RunFilter{
 		Status:      q.Status,
 		TaskName:    q.TaskName,
+		StreakID:    q.StreakID,
 		Search:      q.Search,
 		TriggeredBy: q.TriggeredBy,
 		RetriesOnly: q.RetriesOnly,
@@ -228,6 +231,7 @@ func (q *RunsQueryInput) toRunQuery() storage.RunQuery {
 		Filter:        filter,
 		SortField:     sortCol,
 		SortDirection: sortDir,
+		CollapseSkips: q.CollapseSkips,
 	}
 }
 

@@ -41,6 +41,9 @@ const (
 	minInterval = time.Second
 	// goodbyeTimeout bounds the goodbye the daemon sends on shutdown.
 	goodbyeTimeout = time.Second
+	// maxAsyncCommands caps the async commands (log subscriptions, searches,
+	// an upgrade) one session runs at once; each holds a goroutine and buffers.
+	maxAsyncCommands = 64
 )
 
 var (
@@ -127,6 +130,7 @@ type session struct {
 	dirty       map[string]struct{}               // services whose status changed
 	rescan      bool                              // recheck every service, removed ones included
 	servicesDue chan struct{}
+	asyncSlots  chan struct{} // one per async command in flight
 }
 
 // advertisedAgent is the part of hello that agent:update can change.
@@ -153,6 +157,7 @@ func newSession(parent context.Context, client *Client, conn *websocket.Conn, we
 		servicesDue: make(chan struct{}, 1),
 		ackWake:     make(chan struct{}, 1),
 		synced:      make(chan struct{}),
+		asyncSlots:  make(chan struct{}, maxAsyncCommands),
 	}
 	s.lastReceived.Store(time.Now().UnixMilli())
 	return s
@@ -622,7 +627,16 @@ func (s *session) runCommand(env protocol.Envelope) {
 		}
 	}
 	if cmd.async {
-		go exec()
+		select {
+		case s.asyncSlots <- struct{}{}:
+		default:
+			s.reply(env.ID, nil, newError(protocol.ErrorCodeBusy, "too many commands in progress"), false)
+			return
+		}
+		go func() {
+			defer func() { <-s.asyncSlots }()
+			exec()
+		}()
 		return
 	}
 	exec()

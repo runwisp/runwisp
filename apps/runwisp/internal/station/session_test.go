@@ -386,6 +386,12 @@ func TestAgentUpgrade(t *testing.T) {
 	require.NotNil(t, res.Error)
 	assert.Equal(t, protocol.ErrorCodeInvalid, res.Error.Code)
 
+	// The tag lands in the download path, so only a full semver may pass.
+	id = st.Command(t, "agent:upgrade", protocol.AgentUpgrade{Version: "1.0.0-x/../../../evil/repo/releases/download/v9"})
+	res = st.Result(t, id, nil)
+	require.NotNil(t, res.Error)
+	assert.Equal(t, protocol.ErrorCodeInvalid, res.Error.Code)
+
 	id = st.Command(t, "agent:upgrade", protocol.AgentUpgrade{Version: "1.3.0"}, "agent.upgrade")
 	assert.True(t, st.Result(t, id, nil).Ok)
 	select {

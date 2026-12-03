@@ -50,9 +50,10 @@ type RunRepository interface {
 	// LastRuns returns, per task name, the newest run that started or failed
 	// (a missed run classed as a failure). Tasks without one are absent.
 	LastRuns(ctx context.Context, taskNames []string) (map[string]model.Run, error)
-	CountRunsFiltered(ctx context.Context, filter model.RunFilter) (int64, error)
+	CountRunsFiltered(ctx context.Context, filter model.RunFilter, collapseSkips bool) (int64, error)
 	QueryRuns(ctx context.Context, q RunQuery) ([]model.Run, error)
-	DeleteRun(ctx context.Context, id string) error
+	ListRuns(ctx context.Context, q RunQuery) ([]model.Run, int64, error)
+	ListLogSearchRuns(ctx context.Context, task string, limit int, boundary LogSearchBoundary) ([]LogSearchRun, error)
 	SelectOldRuns(ctx context.Context, task *model.Task) ([]model.Run, error)
 	DeleteRunsByIDs(ctx context.Context, ids []string) error
 	// GetRunningRuns returns the runs still marked running. At boot, before
@@ -78,7 +79,9 @@ type RunRepository interface {
 	SoftDeleteRuns(ctx context.Context, sel model.RunSelector, deletedAt time.Time) ([]RunRef, error)
 	RestoreRuns(ctx context.Context, sel model.RunSelector) ([]model.Run, error)
 	ResolveSelectorIDs(ctx context.Context, sel model.RunSelector, statusFilter string) ([]RunRef, error)
-	SelectExpiredSoftDeletes(ctx context.Context, ttl time.Duration) ([]RunRef, error)
+	ClaimExpiredSoftDeletes(ctx context.Context, ttl time.Duration) ([]RunRef, error)
+	ClaimRetentionDeletes(ctx context.Context, ids []string) ([]RunRef, error)
+	ListPendingRetentionDeletes(ctx context.Context) ([]RunRef, error)
 	Close() error
 }
 
@@ -240,39 +243,37 @@ func (db *SQLiteDatabase) GetRunSummary(ctx context.Context) (*model.RunSummary,
 	}, nil
 }
 
-func (db *SQLiteDatabase) CountRunsFiltered(ctx context.Context, filter model.RunFilter) (int64, error) {
-	return db.q.CountRunsFiltered(ctx, buildRunFilterArgs(filter))
+// LogSearchBoundary is the newest key allowed in the next log-search window.
+type LogSearchBoundary struct {
+	CreationKey string
+	ID          string
+	Include     bool
 }
 
-// QueryRuns dispatches to one of 12 sqlc-generated queries, picked by
-// (q.SortField, q.SortDirection). Each underlying query is a constant SQL
-// string emitted by sqlc, so the call sites are static — no hand-built
-// SQL leaks into the daemon.
-func (db *SQLiteDatabase) QueryRuns(ctx context.Context, q RunQuery) ([]model.Run, error) {
-	filter := buildRunFilterArgs(q.Filter)
-	params := sqlcdb.QueryRunsCreatedAtAscParams{
-		StatusSet:         filter.StatusSet,
-		TaskNameFilter:    filter.TaskNameFilter,
-		SearchFilter:      filter.SearchFilter,
-		SearchTerm:        filter.SearchTerm,
-		CreatedAfter:      filter.CreatedAfter,
-		CreatedBefore:     filter.CreatedBefore,
-		TriggeredByFilter: filter.TriggeredByFilter,
-		ExitCodeMin:       filter.ExitCodeMin,
-		ExitCodeMax:       filter.ExitCodeMax,
-		RetriesOnly:       filter.RetriesOnly,
-		MatchFailure:      filter.MatchFailure,
-		RowsLimit:         int64(q.Limit),
-		RowsOffset:        int64(q.Offset),
+type LogSearchRun struct {
+	RunRef
+	CreationKey string
+}
+
+func (db *SQLiteDatabase) ListLogSearchRuns(ctx context.Context, task string, limit int, boundary LogSearchBoundary) ([]LogSearchRun, error) {
+	var key *string
+	if boundary.ID != "" {
+		key = &boundary.CreationKey
 	}
-	return dispatchQueryRuns(ctx, db.q, q.SortField, q.SortDirection, params)
-}
-
-// DeleteRun hard-deletes a single run by id, bypassing the soft-delete
-// window. Used by retention sweeps; soft-delete-aware paths go through
-// SoftDeleteRuns instead.
-func (db *SQLiteDatabase) DeleteRun(ctx context.Context, id string) error {
-	return db.q.DeleteRun(ctx, id)
+	rows, err := db.q.ListLogSearchRuns(ctx, sqlcdb.ListLogSearchRunsParams{
+		TaskName: task, CreationKey: key, BoundaryID: boundary.ID, IncludeBoundary: boolToInt64(boundary.Include), RowsLimit: int64(limit),
+	})
+	if err != nil {
+		return nil, err
+	}
+	runs := make([]LogSearchRun, 0, len(rows))
+	for _, row := range rows {
+		runs = append(runs, LogSearchRun{
+			RunRef:      RunRef{ID: row.ID, TaskName: row.TaskName, CreatedAt: row.CreatedAt},
+			CreationKey: row.CreationKey,
+		})
+	}
+	return runs, nil
 }
 
 // deleteRunsChunk is how many ids one DELETE ... IN (...) binds. SQLite caps
@@ -281,26 +282,38 @@ func (db *SQLiteDatabase) DeleteRun(ctx context.Context, id string) error {
 const deleteRunsChunk = 10000
 
 // DeleteRunsByIDs hard-deletes the given rows in a single transaction. Used by
-// retention/purge callers as the second half of a select-then-delete
-// sequence: they must remove the on-disk log files for these rows first, so
-// a crash between the two steps leaves an orphan row (harmless) rather than
-// an orphan log file (a permanent disk leak). A no-op for an empty slice.
+// cleanup after removing the owned log files. A no-op for an empty slice.
 func (db *SQLiteDatabase) DeleteRunsByIDs(ctx context.Context, ids []string) error {
+	_, err := db.refsInChunkedTx(ctx, ids, func(q *sqlcdb.Queries, chunk []string) ([]RunRef, error) {
+		return nil, q.DeleteRunsByIDs(ctx, chunk)
+	})
+	return err
+}
+
+// refsInChunkedTx runs fn over ids in deleteRunsChunk-sized slices inside one
+// transaction, so the batch is all or nothing. A no-op for an empty slice.
+func (db *SQLiteDatabase) refsInChunkedTx(ctx context.Context, ids []string, fn func(q *sqlcdb.Queries, chunk []string) ([]RunRef, error)) ([]RunRef, error) {
 	if len(ids) == 0 {
-		return nil
+		return nil, nil
 	}
 	tx, err := db.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	qtx := db.q.WithTx(tx)
+	var refs []RunRef
 	for chunk := range slices.Chunk(ids, deleteRunsChunk) {
-		if err := qtx.DeleteRunsByIDs(ctx, chunk); err != nil {
-			return err
+		rows, err := fn(qtx, chunk)
+		if err != nil {
+			return nil, err
 		}
+		refs = append(refs, rows...)
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return refs, nil
 }
 
 // RunRef is the minimum identifying tuple needed to resolve a run's log path
@@ -339,6 +352,7 @@ func (db *SQLiteDatabase) SoftDeleteRuns(ctx context.Context, sel model.RunSelec
 			StatusPhase:       model.PhaseEnded,
 			StatusSet:         args.StatusSet,
 			TaskNameFilter:    args.TaskNameFilter,
+			StreakFilter:      args.StreakFilter,
 			SearchFilter:      args.SearchFilter,
 			SearchTerm:        args.SearchTerm,
 			CreatedAfter:      args.CreatedAfter,
@@ -355,29 +369,14 @@ func (db *SQLiteDatabase) SoftDeleteRuns(ctx context.Context, sel model.RunSelec
 		}
 		return runRefsFrom(rows), nil
 	}
-	// Chunked like DeleteRunsByIDs, in one transaction so the batch is all or nothing.
-	tx, err := db.db.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	qtx := db.q.WithTx(tx)
-	var refs []RunRef
-	for chunk := range slices.Chunk(sel.IDs, deleteRunsChunk) {
-		rows, err := qtx.SoftDeleteRunsByIDs(ctx, sqlcdb.SoftDeleteRunsByIDsParams{
+	return db.refsInChunkedTx(ctx, sel.IDs, func(q *sqlcdb.Queries, chunk []string) ([]RunRef, error) {
+		rows, err := q.SoftDeleteRunsByIDs(ctx, sqlcdb.SoftDeleteRunsByIDsParams{
 			DeletedAt:   &deletedAt,
 			StatusPhase: model.PhaseEnded,
 			Ids:         chunk,
 		})
-		if err != nil {
-			return nil, err
-		}
-		refs = append(refs, runRefsFrom(rows)...)
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-	return refs, nil
+		return runRefsFrom(rows), err
+	})
 }
 
 // RestoreRuns clears deleted_at for every soft-deleted run matched by sel
@@ -389,6 +388,7 @@ func (db *SQLiteDatabase) RestoreRuns(ctx context.Context, sel model.RunSelector
 		rows, err := db.q.RestoreRunsByFilter(ctx, sqlcdb.RestoreRunsByFilterParams{
 			StatusSet:         args.StatusSet,
 			TaskNameFilter:    args.TaskNameFilter,
+			StreakFilter:      args.StreakFilter,
 			SearchFilter:      args.SearchFilter,
 			SearchTerm:        args.SearchTerm,
 			CreatedAfter:      args.CreatedAfter,
@@ -421,6 +421,7 @@ func (db *SQLiteDatabase) ResolveSelectorIDs(ctx context.Context, sel model.RunS
 		rows, err := db.q.ResolveSelectorIDsByFilter(ctx, sqlcdb.ResolveSelectorIDsByFilterParams{
 			StatusSet:         args.StatusSet,
 			TaskNameFilter:    args.TaskNameFilter,
+			StreakFilter:      args.StreakFilter,
 			SearchFilter:      args.SearchFilter,
 			SearchTerm:        args.SearchTerm,
 			CreatedAfter:      args.CreatedAfter,
@@ -448,24 +449,29 @@ func (db *SQLiteDatabase) ResolveSelectorIDs(ctx context.Context, sel model.RunS
 	return runRefsFrom(rows), nil
 }
 
-// SelectExpiredSoftDeletes returns refs for every soft-deleted row whose
-// deleted_at is older than ttl ago (use ttl=0 to select everything currently
-// soft-deleted, for the boot-time drain) without deleting anything. Callers
-// must remove the referenced log files before hard-deleting the rows via
-// DeleteRunsByIDs — see the SQL query's comment for why the order matters.
-func (db *SQLiteDatabase) SelectExpiredSoftDeletes(ctx context.Context, ttl time.Duration) ([]RunRef, error) {
+// ClaimExpiredSoftDeletes claims expired runs before any filesystem changes.
+// Already claimed rows are returned again so interrupted cleanup can finish.
+func (db *SQLiteDatabase) ClaimExpiredSoftDeletes(ctx context.Context, ttl time.Duration) ([]RunRef, error) {
 	cutoff := time.Now().UTC().Add(-ttl)
-	rows, err := db.q.SelectExpiredSoftDeletes(ctx, &cutoff)
-	if err != nil {
-		return nil, err
-	}
-	return runRefsFrom(rows), nil
+	rows, err := db.q.ClaimExpiredSoftDeletes(ctx, &cutoff)
+	return runRefsFrom(rows), err
 }
 
-// SelectOldRuns returns the runs that KeepFor/KeepRuns retention would evict
-// for task, without deleting anything. Callers must remove the runs' log
-// files before hard-deleting the rows via DeleteRunsByIDs — see
-// SelectExpiredSoftDeletes for why the order matters.
+// ClaimRetentionDeletes reserves selected runs for cleanup, provided the
+// operator hasn't soft-deleted them since selection.
+func (db *SQLiteDatabase) ClaimRetentionDeletes(ctx context.Context, ids []string) ([]RunRef, error) {
+	return db.refsInChunkedTx(ctx, ids, func(q *sqlcdb.Queries, chunk []string) ([]RunRef, error) {
+		rows, err := q.ClaimRetentionDeletes(ctx, chunk)
+		return runRefsFrom(rows), err
+	})
+}
+
+func (db *SQLiteDatabase) ListPendingRetentionDeletes(ctx context.Context) ([]RunRef, error) {
+	rows, err := db.q.ListPendingRetentionDeletes(ctx)
+	return runRefsFrom(rows), err
+}
+
+// SelectOldRuns returns unclaimed runs eligible for age or count retention.
 func (db *SQLiteDatabase) SelectOldRuns(ctx context.Context, task *model.Task) ([]model.Run, error) {
 	uniqueRuns := make(map[string]model.Run)
 
@@ -482,20 +488,74 @@ func (db *SQLiteDatabase) SelectOldRuns(ctx context.Context, task *model.Task) (
 		collectRunsByID(uniqueRuns, rows)
 	}
 
-	if len(uniqueRuns) < retentionBatchSize && task.KeepRuns != nil {
-		remaining := retentionBatchSize - len(uniqueRuns)
-		rows, err := db.q.SelectOldRunsByCount(ctx, sqlcdb.SelectOldRunsByCountParams{
-			TaskName: task.Name,
-			Limit:    int64(remaining),
-			Offset:   int64(*task.KeepRuns),
-		})
-		if err != nil {
-			return nil, fmt.Errorf("query retention runs for %s: %w", task.Name, err)
+	// keep_runs counts real runs; skipped runs (model.Run.IsSkip) are kept apart
+	// so they never push real history out.
+	if task.KeepRuns != nil {
+		if err := db.collectOldRunsByCount(ctx, uniqueRuns, task.Name, false, *task.KeepRuns); err != nil {
+			return nil, err
 		}
-		collectRunsByID(uniqueRuns, rows)
+	}
+	switch {
+	case task.KeepSkips != nil:
+		if err := db.collectOldRunsByCount(ctx, uniqueRuns, task.Name, true, *task.KeepSkips); err != nil {
+			return nil, err
+		}
+	case task.KeepRuns != nil:
+		// By default a skipped run lives no longer than the real runs around it,
+		// and a task that only skips keeps a bounded number.
+		if err := db.collectOldRunsByCount(ctx, uniqueRuns, task.Name, true, model.SkipsPerKeptRun**task.KeepRuns); err != nil {
+			return nil, err
+		}
+		if err := db.collectSkipsBeforeOldestKeptRun(ctx, uniqueRuns, task.Name, *task.KeepRuns); err != nil {
+			return nil, err
+		}
 	}
 
 	return slices.AppendSeq(make([]model.Run, 0, len(uniqueRuns)), maps.Values(uniqueRuns)), nil
+}
+
+// collectOldRunsByCount adds the task's ended runs of one kind (skipped or
+// real) beyond the keep newest, within what's left of the retention batch.
+func (db *SQLiteDatabase) collectOldRunsByCount(ctx context.Context, dst map[string]model.Run, task string, skipped bool, keep int) error {
+	remaining := retentionBatchSize - len(dst)
+	if remaining <= 0 {
+		return nil
+	}
+	rows, err := db.q.SelectOldRunsByCount(ctx, sqlcdb.SelectOldRunsByCountParams{
+		TaskName: task,
+		Skipped:  boolToInt64(skipped),
+		Lim:      int64(remaining),
+		Off:      int64(keep),
+	})
+	if err != nil {
+		return fmt.Errorf("query retention runs for %s: %w", task, err)
+	}
+	collectRunsByID(dst, rows)
+	return nil
+}
+
+// collectSkipsBeforeOldestKeptRun adds the task's skipped runs older than the
+// oldest real run keep_runs = keepRuns keeps. Until the task has that many
+// real runs, nothing is trimmed and neither are its skips.
+func (db *SQLiteDatabase) collectSkipsBeforeOldestKeptRun(ctx context.Context, dst map[string]model.Run, task string, keepRuns int) error {
+	remaining := retentionBatchSize - len(dst)
+	if remaining <= 0 || keepRuns <= 0 {
+		// keep_runs = 0 keeps no real run, and its 10 × 0 cap already took every skip.
+		return nil
+	}
+	oldest, err := db.q.NthNewestRealRunCreatedAt(ctx, sqlcdb.NthNewestRealRunCreatedAtParams{TaskName: task, Off: int64(keepRuns - 1)})
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("query oldest kept run for %s: %w", task, err)
+	}
+	rows, err := db.q.SelectSkippedRunsBefore(ctx, sqlcdb.SelectSkippedRunsBeforeParams{TaskName: task, Before: oldest, Lim: int64(remaining)})
+	if err != nil {
+		return fmt.Errorf("query skipped runs for %s: %w", task, err)
+	}
+	collectRunsByID(dst, rows)
+	return nil
 }
 
 func (db *SQLiteDatabase) GetRunningRuns(ctx context.Context) ([]model.Run, error) {
@@ -604,11 +664,16 @@ func (db *SQLiteDatabase) Close() error {
 	return db.db.Close()
 }
 
-// ShrinkMemory releases heap held by SQLite's page cache back to the allocator
-// (PRAGMA shrink_memory). The runtime MemoryReclaimer calls this periodically
-// so idle RSS tracks the working set instead of the high-water mark. Cheap and
-// safe: it only drops clean cached pages, which are re-read on demand.
+// ShrinkMemory refreshes the query planner's statistics (PRAGMA optimize) and
+// then releases heap held by SQLite's page cache back to the allocator (PRAGMA
+// shrink_memory). The runtime MemoryReclaimer calls this periodically so idle
+// RSS tracks the working set instead of the high-water mark. Cheap and safe:
+// optimize only re-analyzes a table whose size changed a lot since the last
+// run (bounded by analysis_limit), and shrink only drops clean cached pages.
 func (db *SQLiteDatabase) ShrinkMemory(ctx context.Context) error {
+	if _, err := db.db.ExecContext(ctx, "PRAGMA optimize;"); err != nil {
+		return err
+	}
 	_, err := db.db.ExecContext(ctx, "PRAGMA shrink_memory;")
 	return err
 }

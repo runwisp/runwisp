@@ -321,6 +321,7 @@ type Defaults struct {
 	LogMaxSize int64
 	LogOnFull  string
 	KeepRuns   *int
+	KeepSkips  *int
 	KeepFor    time.Duration
 	// HealthyAfter is a pointer so an explicit `healthy_after = "0s"` in
 	// [defaults] is distinguishable from an omitted key (nil, services fall

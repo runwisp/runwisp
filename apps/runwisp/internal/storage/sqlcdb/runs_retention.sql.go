@@ -7,13 +7,116 @@ package sqlcdb
 
 import (
 	"context"
+	"strings"
 	"time"
 )
 
+const claimRetentionDeletes = `-- name: ClaimRetentionDeletes :many
+UPDATE runs SET purge_pending = 1
+WHERE deleted_at IS NULL AND purge_pending = 0 AND status = 'ended'
+  AND id IN (/*SLICE:ids*/?)
+RETURNING id, task_name, created_at
+`
+
+type ClaimRetentionDeletesRow struct {
+	ID        string    `json:"id"`
+	TaskName  string    `json:"task_name"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+func (q *Queries) ClaimRetentionDeletes(ctx context.Context, ids []string) ([]ClaimRetentionDeletesRow, error) {
+	query := claimRetentionDeletes
+	var queryParams []interface{}
+	if len(ids) > 0 {
+		for _, v := range ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ClaimRetentionDeletesRow{}
+	for rows.Next() {
+		var i ClaimRetentionDeletesRow
+		if err := rows.Scan(&i.ID, &i.TaskName, &i.CreatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPendingRetentionDeletes = `-- name: ListPendingRetentionDeletes :many
+SELECT id, task_name, created_at FROM runs
+WHERE purge_pending = 1 AND deleted_at IS NULL
+`
+
+type ListPendingRetentionDeletesRow struct {
+	ID        string    `json:"id"`
+	TaskName  string    `json:"task_name"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+func (q *Queries) ListPendingRetentionDeletes(ctx context.Context) ([]ListPendingRetentionDeletesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listPendingRetentionDeletes)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPendingRetentionDeletesRow{}
+	for rows.Next() {
+		var i ListPendingRetentionDeletesRow
+		if err := rows.Scan(&i.ID, &i.TaskName, &i.CreatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const nthNewestRealRunCreatedAt = `-- name: NthNewestRealRunCreatedAt :one
+SELECT created_at FROM runs
+WHERE task_name = ?1 AND status = 'ended' AND deleted_at IS NULL AND purge_pending = 0
+  AND COALESCE(end_reason IN ('skipped', 'dst_skipped', 'queue_full') AND is_failure = 0, 0) = 0
+ORDER BY created_at DESC
+LIMIT 1 OFFSET ?2
+`
+
+type NthNewestRealRunCreatedAtParams struct {
+	TaskName string `json:"task_name"`
+	Off      int64  `json:"off"`
+}
+
+// When the Nth newest real (not skipped) ended run was created: the oldest one
+// keep_runs = N + 1 keeps.
+func (q *Queries) NthNewestRealRunCreatedAt(ctx context.Context, arg NthNewestRealRunCreatedAtParams) (time.Time, error) {
+	row := q.db.QueryRowContext(ctx, nthNewestRealRunCreatedAt, arg.TaskName, arg.Off)
+	var created_at time.Time
+	err := row.Scan(&created_at)
+	return created_at, err
+}
+
 const selectOldRunsByAge = `-- name: SelectOldRunsByAge :many
 
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, signal FROM runs
-WHERE task_name = ? AND created_at < ? AND status = 'ended' AND deleted_at IS NULL
+SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason, signal FROM runs
+WHERE task_name = ? AND created_at < ? AND status = 'ended' AND deleted_at IS NULL AND purge_pending = 0
 ORDER BY created_at ASC
 LIMIT ?
 `
@@ -62,6 +165,9 @@ func (q *Queries) SelectOldRunsByAge(ctx context.Context, arg SelectOldRunsByAge
 			&i.StderrLines,
 			&i.Pgid,
 			&i.ProcessStart,
+			&i.PurgePending,
+			&i.StreakID,
+			&i.SkipReason,
 			&i.Signal,
 		); err != nil {
 			return nil, err
@@ -78,22 +184,31 @@ func (q *Queries) SelectOldRunsByAge(ctx context.Context, arg SelectOldRunsByAge
 }
 
 const selectOldRunsByCount = `-- name: SelectOldRunsByCount :many
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, signal FROM runs
-WHERE task_name = ? AND status = 'ended' AND deleted_at IS NULL
+SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason, signal FROM runs
+WHERE task_name = ?1 AND status = 'ended' AND deleted_at IS NULL AND purge_pending = 0
+  AND COALESCE(end_reason IN ('skipped', 'dst_skipped', 'queue_full') AND is_failure = 0, 0) = ?2
 ORDER BY created_at DESC
-LIMIT ? OFFSET ?
+LIMIT ?4 OFFSET ?3
 `
 
 type SelectOldRunsByCountParams struct {
 	TaskName string `json:"task_name"`
-	Limit    int64  `json:"limit"`
-	Offset   int64  `json:"offset"`
+	Skipped  int64  `json:"skipped"`
+	Off      int64  `json:"off"`
+	Lim      int64  `json:"lim"`
 }
 
 // Count-based retention likewise ranges over ended runs only, so in-flight
-// runs neither count against the cap nor get purged.
+// runs neither count against the cap nor get purged. Skipped runs (see
+// model.IsSkipBucket) and real runs are counted apart, so skips never push
+// real history out.
 func (q *Queries) SelectOldRunsByCount(ctx context.Context, arg SelectOldRunsByCountParams) ([]Run, error) {
-	rows, err := q.db.QueryContext(ctx, selectOldRunsByCount, arg.TaskName, arg.Limit, arg.Offset)
+	rows, err := q.db.QueryContext(ctx, selectOldRunsByCount,
+		arg.TaskName,
+		arg.Skipped,
+		arg.Off,
+		arg.Lim,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -124,6 +239,75 @@ func (q *Queries) SelectOldRunsByCount(ctx context.Context, arg SelectOldRunsByC
 			&i.StderrLines,
 			&i.Pgid,
 			&i.ProcessStart,
+			&i.PurgePending,
+			&i.StreakID,
+			&i.SkipReason,
+			&i.Signal,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const selectSkippedRunsBefore = `-- name: SelectSkippedRunsBefore :many
+SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason, signal FROM runs
+WHERE task_name = ?1 AND status = 'ended' AND deleted_at IS NULL AND purge_pending = 0
+  AND COALESCE(end_reason IN ('skipped', 'dst_skipped', 'queue_full') AND is_failure = 0, 0) = 1
+  AND created_at < ?2
+ORDER BY created_at ASC
+LIMIT ?3
+`
+
+type SelectSkippedRunsBeforeParams struct {
+	TaskName string    `json:"task_name"`
+	Before   time.Time `json:"before"`
+	Lim      int64     `json:"lim"`
+}
+
+// Skipped runs older than the oldest kept real run.
+func (q *Queries) SelectSkippedRunsBefore(ctx context.Context, arg SelectSkippedRunsBeforeParams) ([]Run, error) {
+	rows, err := q.db.QueryContext(ctx, selectSkippedRunsBefore, arg.TaskName, arg.Before, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Run{}
+	for rows.Next() {
+		var i Run
+		if err := rows.Scan(
+			&i.ID,
+			&i.ExecutionID,
+			&i.TaskName,
+			&i.Status,
+			&i.EndReason,
+			&i.ExitCode,
+			&i.StartedAt,
+			&i.EndedAt,
+			&i.TriggeredBy,
+			&i.CreatedAt,
+			&i.RetryAttempt,
+			&i.RetryOfRunID,
+			&i.InstanceIndex,
+			&i.ParamsJson,
+			&i.DeletedAt,
+			&i.IsFailure,
+			&i.PeakMemoryBytes,
+			&i.CpuTimeMs,
+			&i.StdoutLines,
+			&i.StderrLines,
+			&i.Pgid,
+			&i.ProcessStart,
+			&i.PurgePending,
+			&i.StreakID,
+			&i.SkipReason,
 			&i.Signal,
 		); err != nil {
 			return nil, err

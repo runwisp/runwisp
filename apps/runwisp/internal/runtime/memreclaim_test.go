@@ -45,9 +45,12 @@ func TestMemoryReclaimer_StopEndsLoop(t *testing.T) {
 	}
 	r.Stop()
 
+	// Stop only cancels the context; the loop goroutine may still be mid-tick
+	// under load. Let it observe the cancel before measuring.
+	time.Sleep(50 * time.Millisecond)
 	settled := reclaims.Load()
 	time.Sleep(20 * time.Millisecond)
-	if grew := reclaims.Load() - settled; grew > 1 {
+	if grew := reclaims.Load() - settled; grew > 0 {
 		t.Fatalf("reclaimer kept firing after Stop: %d extra ticks", grew)
 	}
 }

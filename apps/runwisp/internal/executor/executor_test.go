@@ -464,15 +464,17 @@ func TestExecuteBackendNotice(t *testing.T) {
 func TestExecuteBackendEndReason(t *testing.T) {
 	skipped := func() model.EndReason { return model.ReasonSkipped }
 
-	r, _ := newScriptedExecutor(t, &scriptedBackend{exitCode: -1, endReason: skipped})
+	r, _ := newScriptedExecutor(t, &scriptedBackend{exitCode: -1, endReason: skipped, why: "when(false)"})
 	result := r.Execute(context.Background(), &model.Task{Name: "t", Run: "x"}, newRun())
 	assert.Equal(t, model.ReasonSkipped, result.EndReason())
+	assert.Equal(t, "when(false)", result.SkipReason)
 
 	r, _ = newScriptedExecutor(t, &scriptedBackend{hang: true, endReason: skipped})
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	result = r.Execute(ctx, &model.Task{Name: "t", Run: "x"}, newRun())
 	assert.Equal(t, model.ReasonStopped, result.EndReason())
+	assert.Empty(t, result.SkipReason, "a stopped run has no skip reason")
 }
 
 func TestExecuteCommandStartFailure(t *testing.T) {

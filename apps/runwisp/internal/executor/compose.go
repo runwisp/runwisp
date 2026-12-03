@@ -528,7 +528,8 @@ func appendComposeExecArgs(args []string, ce *model.ComposeExecution, task *mode
 	if run != nil {
 		runParams = run.Params
 	}
-	script := appendArgTokens(ce.Command, model.ParamArgTokens(task.Parameters, runParams))
+	// composeExecShell is POSIX, so appendArgTokens cannot refuse the tokens.
+	script, _ := appendArgTokens(composeExecShell, ce.Command, model.ParamArgTokens(task.Parameters, runParams))
 
 	return append(args, ce.Service, composeExecShell, "-e", "-c", script)
 }

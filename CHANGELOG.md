@@ -9,88 +9,89 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Run lists can sort by duration, longest or shortest first: from the sort menu in the web UI, and with `o` in the TUI, which also gets oldest first.
-- After `crontab -e`, `runwisp status`, `runwisp list`, the TUI and the notification bell name the crontab that changed and say to run `runwisp reload`.
-- Select a range of runs with shift+click in the web UI and shift+↑/↓ in the TUI.
-- A run with no output whose command redirects it (`>> /var/log/backup.log`) says where the output went, in the web UI and the TUI.
-- `--no-http` on `runwisp daemon`, `runwisp` and `runwisp demo` runs the daemon without the HTTP port, for servers you only manage from the TUI and the CLI.
-- The TUI lists config warnings in full when you click the header's warning notice or press `w` on Home.
-- Find text in the log of the run you have open, with Ctrl+F in the web UI and the TUI, including while the run is still printing.
+- **Fold task groups in the web UI sidebar.** Click a group's name to fold it; the browser remembers it, and a folded group still shows how many of its tasks failed. The overview's task list can show one group at a time, and the pick stays in the address bar (`/?group=Backups`). ([#504](https://github.com/runwisp/runwisp/issues/504), thanks [@marckilgore-beep](https://github.com/marckilgore-beep))
+- The web UI shows consecutive skipped runs of a task as one entry, "skipped 58×", with each skip's time and reason a click away.
+- New task key `keep_skips` sets how many skipped runs a task keeps.
+- The Laravel adapter says which filter skipped a run, such as `outside between('09:00', '17:00')` or the file and line of a `when()` closure.
 
 ### Changed
 
-- `runwisp import` exits 1 when the config it printed or wrote won't load until fixed, such as a crontab line with a bad schedule. The draft is still printed or written.
-- The PHP and JavaScript SDKs put a `.gitignore` in their data directory (`storage/runwisp`, `.runwisp`), so `git add .` no longer commits RunWisp's database and logs.
-- The SDK startup line reads "get the password with:" before the command, and the PHP SDK quotes the path only when it needs quoting.
-- `runwisp` runs the daemon in the terminal and stops it when you quit the TUI, instead of asking you if you want to keep it running in the background.
-   Quitting asks first only when runs are in progress. To keep RunWisp running, install it with `runwisp service install` or run it in Docker.
-- `runwisp restart` restarts a daemon that isn't installed as a service in place, in the same process, so it works in Docker (`docker exec <container> runwisp restart`)
-   and keeps a foreground daemon in its terminal. `SIGUSR2` does the same.
-- `runwisp demo --no-tui` runs the demo in the foreground until Ctrl+C.
-- Cron jobs ending in `>/dev/null 2>&1` (or `&>/dev/null`) run without that redirect, so their output shows in the run's log. Cron needed it to stop mail, and RunWisp sends none.
-- `runwisp takeover`'s plan says how many jobs had that redirect dropped and how many still send their output to a file.
-- Tasks read from user crontabs and `/etc/cron.d` now carry their source in the name, such as `report-ops`, so adding a crontab never renames a job that already runs.
-   A short comment above a cron job names it (`# nightly backup` becomes `nightly-backup`), and names look past `sleep`, a piped `echo` and a bare `env`.
-   Migration: these tasks get their new name once on upgrade, and earlier runs stay under the old name. A `[[route]]` that still names the old task gets a warning on load; change its `match.task` to the new name.
-- A service whose `docker run --name` finds the name taken by a container started outside RunWisp takes that container over instead of failing with exit 125 in a loop:
-   it attaches to a running one, and removes a stopped one and starts again.
+- `keep_runs` no longer counts skipped runs, so a task that skips often keeps its real history. Skipped runs are kept as far back as the kept runs reach, up to 10 times `keep_runs`.
+- The PHP and JavaScript SDKs print a plain `runwisp password` as the way to get the dashboard password when RunWisp finds the data directory on its own.
+- The runs list, the overview, and their filters and sorts stay fast with millions of runs in the history. The first start after upgrading adds indexes to the database, which can take a little while on a large history.
 
 ### Fixed
 
-- `runwisp demo` starts without a config warning about tasks starting at the same second.
-- The TUI Home page no longer shifts a row when a config warning, stale-config or paused-schedule notice appears or goes away.
-- Log search finds text that colour codes split, such as a red `error:`.
-- Picking a TUI log search result older than the loaded part of the log now scrolls to it.
-- `runwisp takeover` lists every cron job with the task it becomes and where it comes from, and says that overlapping runs now queue.
-- The web UI's browser tab title names the task you are on, or Notifications, instead of keeping the previous page's title.
-- A blocked `runwisp takeover` prints only what stops it, and on a machine without cron it says so and how to start fresh.
-- `status`, `reload` and `validate` no longer warn about cron task renames, an empty `MAILTO`, or crontab jobs that start at the same second. A crontab's `MAILTO` warning is one line with a link.
-- "Run now" on a running task with `on_overlap = "skip"`, or on a task whose queue is full, answers 409 with the reason instead of a 500 "Failed to trigger run".
-- The web UI names the zone next to a task's next run time, "(14:00 UTC)", when it isn't the browser's zone. Before, a Laravel schedule in UTC, or a daemon in another zone than the browser, looked like it ran hours off.
-- Importing a crontab no longer turns the `# m h dom mon dow command` legend (or Alpine's `# min hour day month weekday command`) into the first job's description.
-- When a crontab command has an unescaped `%`, the import note now says to write `\%` if you meant a literal percent, as in `date +%F`.
-- `import cron` on a README or script says it doesn't look like a crontab instead of importing its prose as tasks.
-- `import cron` reads a line like `0=Sun` as a job line rather than an environment variable, since an env name can't start with a digit and the imported config would not load.
-- Line numbers in crontab warnings match `crontab -l` on Debian, which hides the three header lines cron writes atop the file.
-- The takeover plan says "1 of them needs a fix" instead of "need".
-- `runwisp takeover` without systemd as PID 1, as in most containers, stops before writing anything and lists the steps to do by hand, instead of failing at `systemctl daemon-reload` and then reporting "Nothing to do" on a re-run.
-- Without systemd, the held-jobs banner and `runwisp status` say to stop the cron process (drop `cron -f` or `crond` from the container's CMD) instead of suggesting `sudo runwisp takeover` or `systemctl`.
-- The note at the end of `runwisp import cron` also says what to do in a container: drop cron from the CMD.
-- On a box without sudo, `runwisp takeover` run as another user says to run it as root instead of printing a `sudo` command.
-- On Alpine and other BusyBox systems, `runwisp takeover` and `include_cron` find the crontabs in `/etc/crontabs`, and a symlinked directory on a crontab's path no longer counts as world-writable.
-- `runwisp import cron` of a per-user spool crontab (`/var/spool/cron/crontabs/www-data`) sets `user` to its owner, so the jobs no longer run as root. A piped crontab gets a note that its owner is unknown.
-- A run that exits 127 logs "command not found" next to the exit code, and `runwisp import cron` notes a job whose program isn't on cron's `PATH` (`php` in `/usr/local/bin` in the PHP images).
-- A crontab job for a user whose home directory doesn't exist (`www-data`'s `/var/www`) runs in `/` as cron does, instead of failing to start. Other tasks with `working_dir = "~"` fail with an error that names the missing home directory.
-- A run that couldn't start shows "didn't start" instead of exit code -1, in the web UI, the TUI and `runwisp run`.
-- `runwisp logs` on a task that has never run prints "`<task>` hasn't run yet." instead of a log line.
-- The task details panel in the web UI says to edit the crontab and run `sudo runwisp reload` for a task read from a crontab, instead of pointing at `runwisp.toml`.
-- `runwisp service install` and `runwisp service uninstall` re-run themselves with sudo for the system service, like `runwisp takeover`, instead of stopping with a "needs root" error.
-- `runwisp service uninstall` gives cron back even when removing the unit fails.
-- The system service starts with its generated password already in place, instead of starting once without it and restarting.
-- `runwisp takeover` no longer runs `@reboot` jobs a second time when it starts RunWisp on a machine where cron already ran them.
-- `sudo runwisp password` prints the password `service install` saved for the system service. The saved file also says how to rotate it.
-- When the system service installs a copy of a binary from your home directory, the home copy becomes a link to it, so `runwisp` and `sudo runwisp` run the same version.
-- `runwisp service status` checks the system service against the settings in its own unit, so it no longer reports a mismatch when run without the install flags, or calls its data dir not writable when run as a normal user.
-- `runwisp`, `runwisp reload`, `runwisp promote`, `runwisp status`, `runwisp list`, `runwisp logs` and `runwisp password` run as a normal user tell you to use `sudo runwisp` when only the system service is running.
-- `runwisp takeover` over SSH prints the `ssh -L` command that opens the dashboard from your machine.
-- Commands that need `--yes` without a terminal say "Nothing was changed. There's no terminal to ask, so pass --yes."
-- `runwisp promote` prints only the cron step that applies to your machine and the right reload command.
-- The install script points at `runwisp takeover` when the machine has cron jobs.
+- When you undo a run deletion, the restored run and its logs stay available even if cleanup was about to remove them.
+- If automatic cleanup fails to remove a run or its logs, RunWisp retries later. Cleanup messages count only the runs it successfully removed.
+- Queued JavaScript SDK tasks respect the limit you set on how many runs can be active at once.
+- Accented letters, emoji, and other characters stay intact in long lines of PHP SDK output.
+- Reloading while RunWisp checks whether system cron is running no longer causes imported jobs to be missed or run twice.
+- The dashboard shows the new timezone and next-run times after a timezone change and reload, even while the page stays open.
+- Signing out stops live system and notification updates, even while the dashboard is still loading.
+- `arg` and `option` parameter values are quoted correctly for tasks whose `shell` is fish. With an interpreter RunWisp doesn't recognise as a shell, a run that gets such a value fails instead of passing it on.
+- The CLI and TUI check a remote daemon's certificate against trusted CAs when `--url` points at one behind a TLS proxy, and pin only self-signed certificates.
+- Log search keeps your place as new runs appear or old ones are deleted. Later pages of results load faster when searching a large log.
+
+## [1.11.0] - 2026-11-25
+
+### Added
+
+- **Find in the run log.** Ctrl+F searches the log of the run you have open, in the web UI and the TUI, even while the run is still printing.
+- **Select a range of runs** with shift+click in the web UI and shift+↑/↓ in the TUI.
+- **Sort runs by duration**, longest or shortest first: from the sort menu in the web UI, and with `o` in the TUI, which also gets oldest first. ([#484](https://github.com/runwisp/runwisp/issues/484), thanks [@kzshantonu](https://github.com/kzshantonu))
+- **RunWisp notices when you edit a crontab.** After `crontab -e`, `runwisp status`, `runwisp list`, the TUI and the notification bell name the crontab that changed and say to run `runwisp reload`.
+- **`--no-http`** on `runwisp daemon`, `runwisp` and `runwisp demo` runs the daemon without the HTTP port, for servers you only manage from the TUI and the CLI. ([#494](https://github.com/runwisp/runwisp/issues/494), thanks [@jniggemann](https://github.com/jniggemann))
+- A run with no output whose command redirects it (`>> /var/log/backup.log`) says where the output went, in the web UI and the TUI.
+- The TUI lists config warnings in full when you click the header's warning notice or press `w` on Home.
+
+### Changed
+
+- **Readable names for `crontab` jobs.** A short comment above a job names it (`# nightly backup` becomes `nightly-backup`), and names look past `sleep`, a piped `echo` and a bare `env`. Tasks from user crontabs and `/etc/cron.d` carry their source in the name, such as `report-ops`, so adding a crontab never renames a job that already runs.
+   Migration: these tasks get their new name once on upgrade, and earlier runs stay under the old name. A `[[route]]` that still names the old task gets a warning on load; change its `match.task` to the new name.
+- **`runwisp restart` works in Docker.** A daemon that isn't installed as a service restarts in place, in the same process (`docker exec <container> runwisp restart`), and a foreground daemon stays in its terminal. `SIGUSR2` does the same.
+- **Quitting the TUI stops the daemon `runwisp` started**, instead of asking whether to keep it running in the background. Quitting asks first only when runs are in progress. To keep RunWisp running, install it with `runwisp service install` or run it in Docker.
+- Crontab jobs ending in `>/dev/null 2>&1` (or `&>/dev/null`) run without that redirect, so their output shows in the run's log. Cron needed it to stop mail, and RunWisp sends none. The `runwisp takeover` plan says how many jobs had it dropped and how many still send their output to a file.
+- A service whose `docker run --name` finds the name taken by a container started outside RunWisp takes that container over instead of failing with exit 125 in a loop: it attaches to a running one, and removes a stopped one and starts again.
+- The PHP and JavaScript SDKs put a `.gitignore` in their data directory (`storage/runwisp`, `.runwisp`), so `git add .` no longer commits RunWisp's database and logs.
+- `runwisp import` exits 1 when the config it printed or wrote won't load until fixed, such as a crontab line with a bad schedule. The draft is still printed or written.
+- `runwisp demo --no-tui` runs the demo in the foreground until Ctrl+C.
+- The SDK startup line reads "get the password with:" before the command, and the PHP SDK quotes the path only when it needs quoting.
 
 ### Security
 
-- A browser that has signed in before has its wrong passwords counted on its own instead of per IP, so someone guessing from the same IP or proxy can't slow down your logins.
-- Signing in with the read-only password no longer clears the count of wrong passwords, so it can't be used to keep guessing the operator password.
+- **Harder to brute-force, harder to lock you out.** A browser that has signed in before has its wrong passwords counted on its own instead of per IP, so someone guessing from the same IP or proxy can't slow down your logins.
 - The daemon checks at most 2 passwords at once from new browsers, plus 1 kept for browsers that signed in before, so a login flood from many IP addresses can't take all the CPU away from your tasks or keep you out. A login that waits more than 10 seconds for its turn gets 503 with `Retry-After`.
+- Signing in with the read-only password no longer clears the count of wrong passwords, so it can't be used to keep guessing the operator password.
 - Wrong API tokens sent in the session cookie to `/api/auth/status` count toward the API token lockout, like on every other route.
 - The daemon warns at startup when `RUNWISP_PASSWORD` or `RUNWISP_VIEWER_PASSWORD` is shorter than 12 characters.
 
+### Fixed
+
+- **`runwisp takeover` works in containers and on Alpine.** Without systemd as PID 1, it stops before writing anything and lists the steps to do by hand, and the held-jobs banner, `runwisp status` and `runwisp import cron` say to drop `cron -f` or `crond` from the container's CMD. On Alpine and other BusyBox systems, `takeover` and `include_cron` find the crontabs in `/etc/crontabs`, and a symlinked directory on a crontab's path no longer counts as world-writable.
+- **Imported cron jobs run as the right user.** `runwisp import cron` of a per-user spool crontab (`/var/spool/cron/crontabs/www-data`) sets `user` to its owner, so the jobs no longer run as root. A piped crontab gets a note that its owner is unknown.
+- **"command not found" is spelled out.** A run that exits 127 says so next to the exit code, and `runwisp import cron` notes a job whose program isn't on cron's `PATH` (`php` in `/usr/local/bin` in the PHP images). A run that couldn't start shows "didn't start" instead of exit code -1.
+- **Next run times name their zone.** The web UI shows "(14:00 UTC)" when the zone isn't the browser's, so a Laravel schedule in UTC, or a daemon in another zone, no longer looks hours off.
+- **`runwisp service install` and `uninstall` re-run themselves with sudo**, like `runwisp takeover`, instead of stopping with a "needs root" error. The system service starts with its generated password already in place, and `sudo runwisp password` prints it.
+- `runwisp takeover` no longer runs `@reboot` jobs a second time on a machine where cron already ran them.
+- `runwisp takeover` over SSH prints the `ssh -L` command that opens the dashboard from your machine.
+- A crontab job for a user whose home directory doesn't exist (`www-data`'s `/var/www`) runs in `/` as cron does, instead of failing to start. Other tasks with `working_dir = "~"` fail with an error that names the missing home directory.
+- "Run now" on a running task with `on_overlap = "skip"`, or on a task whose queue is full, answers 409 with the reason instead of a 500.
+- Log search finds text that colour codes split, such as a red `error:`, and picking a TUI search result older than the loaded part of the log scrolls to it.
+- When the system service installs a copy of a binary from your home directory, the home copy becomes a link to it, so `runwisp` and `sudo runwisp` run the same version.
+- `runwisp service uninstall` gives cron back even when removing the unit fails. `runwisp service status` checks against the unit's own settings, so it no longer reports a false mismatch or an unwritable data dir.
+- Crontab import: the `# m h dom mon dow command` legend no longer becomes a description, a bare `%` gets a note to write `\%`, a README is rejected as not a crontab, `0=Sun` reads as a job line, and line numbers match `crontab -l` on Debian.
+- Takeover wording: it lists every job with its task and source and says overlapping runs now queue, a blocked takeover prints only what stops it, without sudo it says to run as root, and `runwisp promote` prints only the steps for your machine.
+- Quieter `status`, `reload` and `validate`: no warnings about cron task renames, an empty `MAILTO` or jobs starting at the same second.
+- CLI commands run as a normal user say to use `sudo runwisp` when only the system service runs. Commands that need `--yes` without a terminal say so and change nothing. `runwisp logs` on a task that never ran says so.
+- The web UI task panel points crontab tasks at the crontab and `sudo runwisp reload`, and the tab title follows the page you're on.
+- The TUI Home page no longer shifts a row when a notice appears, `runwisp demo` starts without a config warning, and the install script points at `runwisp takeover` when the machine has cron jobs.
 
 ## [1.10.0] - 2026-11-15
 
 ### Added
 
-- On a terminal 143 columns or wider, the TUI Home run list also shows CPU, RAM and OUTPUT, with live CPU, memory and output lines for running runs. Home and the Web UI's Runs page color each run against its own task's usual run, and the Runs page shows the CPU, RAM and output bars. Running runs in the Web UI's run lists show the same live values.
+- On a terminal 143 columns or wider, the TUI Home run list also shows CPU, RAM and OUTPUT, with live CPU, memory and output lines for running runs. Home and the Web UI's Runs page color each run against its own task's usual run, and the Runs page shows the CPU, RAM and output bars. Running runs in the Web UI's run lists show the same live values. ([#467](https://github.com/runwisp/runwisp/issues/467), thanks [@jniggemann](https://github.com/jniggemann))
 
 ### Fixed
 
@@ -193,8 +194,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A hook `run` takes `tail=N` and returns the last N lines of the run's log with the run, so a CI job holding only a hook token can show why a run failed.
 - `runwisp start`, `stop` and `restart` take `--token` (or `RUNWISP_HOOK_TOKEN`) with `--url`, so a task that runs as another user can restart a service through its hook token.
 - `runwisp status` and `runwisp list` take `--url` and `--password` to ask a remote daemon, and `RUNWISP_URL` now applies to them too.
-- Runs record how many lines they printed. The TUI run list has an OUTPUT column and the Web UI's task page a third bar next to CPU and RAM, both amber when a run printed far more or far less than the task usually does, such as a silent backup that printed a warning.
-- A task's run durations are colored like CPU and RAM in the TUI run list and the Web UI's task page: amber from 1.5× the task's usual run, red from twice it. The TUI task details show the usual duration.
+- Runs record how many lines they printed. The TUI run list has an OUTPUT column and the Web UI's task page a third bar next to CPU and RAM, both amber when a run printed far more or far less than the task usually does, such as a silent backup that printed a warning. ([#436](https://github.com/runwisp/runwisp/issues/436), thanks [@jniggemann](https://github.com/jniggemann))
+- A task's run durations are colored like CPU and RAM in the TUI run list and the Web UI's task page: amber from 1.5× the task's usual run, red from twice it. The TUI task details show the usual duration. ([#437](https://github.com/runwisp/runwisp/issues/437), thanks [@jniggemann](https://github.com/jniggemann))
 - `[daemon] heartbeat_url` pings a dead man's switch such as healthchecks.io every minute, so you hear about it when the daemon itself is down.
 - A `recovered` notification tells you when a task succeeds after a failed run. It goes wherever the task's failures go, the bell included.
 
@@ -253,7 +254,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `runwisp restart` checks the config first and leaves the daemon running when the config is invalid, instead of stopping it for one that can't start.
 - Live logs and Web UI updates stream through nginx as they happen, instead of arriving in one burst.
 - A non-root `runwisp list` or `runwisp run` on a box with the system service says to use sudo, instead of failing on a missing `runwisp.toml`.
-- Opening a dropdown menu in the Web UI no longer scrolls the page. Thanks @dahool.
+- Opening a dropdown menu in the Web UI no longer scrolls the page. ([#435](https://github.com/runwisp/runwisp/pull/435), thanks [@dahool](https://github.com/dahool))
 - A failure that comes back after a successful run alerts again and gets a new bell row, instead of being held in the earlier failure's `coalesce_window`.
 - `runwisp takeover` ends with the upgrade command for the binary the service runs, not for the copy in your home directory.
 - Errors from the daemon, like a rejected `runwisp reload`, print the reason instead of the raw JSON response.
@@ -296,8 +297,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Cron expressions accept `L` (last day of the month), `LW`, `15W` (nearest weekday) and `FRI#3` / `FRI#L` (nth or last weekday).
 - `runwisp validate --explain` describes each schedule in plain words and lists its next 3 firings in the scheduler's zone, marking times a daylight saving change moves or skips.
 - `runwisp validate` and daemon startup suggest a `jitter` when three or more tasks would start at the same second.
-- The TUI run list shows each run's CPU time and peak memory, colored by how it compares with the task's usual run, so an unusually heavy run stands out.
-- The TUI task info (`i`) shows the task's timeout, log limit, retention and usual CPU and memory, and opens with the first lines of its `run` command; press `c` for the whole command.
+- The TUI run list shows each run's CPU time and peak memory, colored by how it compares with the task's usual run, so an unusually heavy run stands out. ([#398](https://github.com/runwisp/runwisp/issues/398), thanks [@jniggemann](https://github.com/jniggemann))
+- The TUI task info (`i`) shows the task's timeout, log limit, retention and usual CPU and memory, and opens with the first lines of its `run` command; press `c` for the whole command. ([#399](https://github.com/runwisp/runwisp/issues/399), thanks [@jniggemann](https://github.com/jniggemann))
 - `runwisp import cron` names jobs that Bun's `Bun.cron()` wrote into a crontab after their title.
 
 ### Changed
@@ -332,7 +333,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Each run in the Web UI run list shows small CPU and RAM bars, colored by how it compares with the task's usual run, so an unusually heavy run stands out.
 - **Details** on the Web UI task page shows the task's configuration in `runwisp.toml` key names, including its `run` command and environment.
 - Scrolling a run's output folds the task strip into the top bar to give the log more room. Scroll back up to bring it back.
-- `[daemon] name` gives each daemon a name you recognize in the TUI, the Web UI, the browser tab title and notification footers, in place of the fingerprint. `name = "${HOSTNAME}"` uses the machine's hostname.
+- `[daemon] name` gives each daemon a name you recognize in the TUI, the Web UI, the browser tab title and notification footers, in place of the fingerprint. `name = "${HOSTNAME}"` uses the machine's hostname. ([#389](https://github.com/runwisp/runwisp/issues/389), thanks [@jniggemann](https://github.com/jniggemann))
 - Notification links work out of the box: without `external_url`, RunWisp links to the address you last signed in to the Web UI from.
 - Cron tasks accept `autostart = false`: the schedule starts paused until you resume it from the Web UI, the TUI or `runwisp resume`.
 - Cron ranges can wrap around: `22-2` in the hour field runs from 22:00 to 02:00, and `FRI-MON` runs Friday to Monday.
@@ -412,7 +413,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The Web UI works on your phone**: check why a job failed without reaching for a laptop. Tap a run and its log fills the screen, the back arrow takes you to the list. On narrow windows the sidebar tucks into a menu, and up to 1600px wide you can fold the sidebar and run list away to give the log more room.
 - The Web UI and the TUI show live CPU and memory use for running tasks and services, and each run records its peak memory and CPU time. Live use is also exported as the `runwisp_task_cpu_percent` and `runwisp_task_memory_bytes` metrics.
 - The Docker image writes a starter `runwisp.toml` on first start when you mount an empty config directory at `/etc/runwisp`.
-- `runwisp start`, `stop` and `restart` take `--attach` to follow the targets' logs right after, like `runwisp logs -f`.
+- `runwisp start`, `stop` and `restart` take `--attach` to follow the targets' logs right after, like `runwisp logs -f`. ([#345](https://github.com/runwisp/runwisp/issues/345), thanks [@hash-bang](https://github.com/hash-bang))
 
 ### Changed
 
@@ -461,14 +462,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Quitting the TUI no longer asks about the daemon when it attached to one that was already running, such as a service or `runwisp tui`. The keep running / shut down choice only appears when the TUI started the daemon.
+- Quitting the TUI no longer asks about the daemon when it attached to one that was already running, such as a service or `runwisp tui`. The keep running / shut down choice only appears when the TUI started the daemon. ([#326](https://github.com/runwisp/runwisp/issues/326), thanks [@jniggemann](https://github.com/jniggemann))
 - Release binaries and Docker images are now built with Go 1.27.1, and the bundled SQLite driver, Docker client and other dependencies are on their latest releases.
 
 ### Fixed
 
 - Web UI pages now show loading skeletons while data arrives, instead of flashing a blank screen, a false "No runs yet", or the task you just left.
-- The TUI shows run and next-run times in the daemon's timezone, even when it runs in a container or under a service user in another zone.
-- The TUI sorts task groups by group name and shows a task's `description` in its detail view (`i`).
+- The TUI shows run and next-run times in the daemon's timezone, even when it runs in a container or under a service user in another zone. ([#329](https://github.com/runwisp/runwisp/issues/329), thanks [@jniggemann](https://github.com/jniggemann))
+- The TUI sorts task groups by group name and shows a task's `description` in its detail view (`i`). ([#327](https://github.com/runwisp/runwisp/issues/327), [#328](https://github.com/runwisp/runwisp/issues/328), thanks [@jniggemann](https://github.com/jniggemann))
 - The TUI reconnects to the run-event stream when the daemon was not ready at the first retry, search results jump to the matching log line, and older log lines load when you scroll to the top with the mouse wheel or on a rotated log.
 - Changing the run list's status filter in the TUI now clears the run selection, so bulk actions only touch runs you can see.
 - Stopping a run, or a selection of runs, now follows `manual_trigger = false` the same way stopping its task does.
@@ -496,7 +497,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Release tarballs, checksums and Docker images now ship with signed build provenance you can check with `gh attestation verify`.
 - **`failures` accepts `output:<regex>` tokens**: a run whose stdout or stderr matches the pattern is marked failed, even if it exits 0. For example, `failures = ["+output:(?i)error"]`.
 - **Pause a cron task's schedule** from the schedule chip on its Web UI page, `p` in the TUI, `runwisp pause`/`resume`, or `POST /api/tasks/{task}/pause` and `.../resume`. Skipped ticks are not caught up, manual runs still work, and the pause survives reloads and restarts. Needs `manual_trigger = true`; `runwisp status` lists paused tasks.
-- **`runwisp logs <target...>`** prints the output of tasks, services, and runs from the CLI (`-n N` for the last lines, `-n +N` for the first), or follows it live with `-f`. `--json` prints one record per line for scripts.
+- **`runwisp logs <target...>`** prints the output of tasks, services, and runs from the CLI (`-n N` for the last lines, `-n +N` for the first), or follows it live with `-f`. `--json` prints one record per line for scripts. ([#313](https://github.com/runwisp/runwisp/issues/313), thanks [@hash-bang](https://github.com/hash-bang))
 
 ### Changed
 
@@ -522,9 +523,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Crontabs read by `runwisp import cron` or `include_cron` no longer turn `TZ=` into the task's `timezone`; it goes into `env`, since cron only passes it to the job. `CRON_TZ=` is kept in `env` too, and sets `timezone` except on Debian/Ubuntu, whose cron ignores it.
 - A cron job with the same command as a job in another crontab, or for another user, now runs as its own task (renamed, like `backup-zeta`) in `include_cron`, `runwisp takeover` and `runwisp import cron`.
 - `runwisp takeover` now lists a symlink in `/etc/cron.d` as a job that won't run and stops on it, since RunWisp doesn't read cron sources through symlinks.
-- The TUI now shows a Delete button on failed runs, next to Retry.
+- The TUI now shows a Delete button on failed runs, next to Retry. ([#298](https://github.com/runwisp/runwisp/issues/298), thanks [@jniggemann](https://github.com/jniggemann))
 - The TUI run header fits an 80-column terminal: its Stop, Retry, and Delete buttons were pushed off-screen.
-- In the TUI, opening a notification whose run was deleted now says the run no longer exists, instead of closing the panel and showing nothing.
+- In the TUI, opening a notification whose run was deleted now says the run no longer exists, instead of closing the panel and showing nothing. ([#306](https://github.com/runwisp/runwisp/issues/306), thanks [@jniggemann](https://github.com/jniggemann))
 - In the TUI, stopping a service from a run opened on the Home page now works.
 - In the TUI, restarting a service now leaves the old run and opens the fresh instance (or returns to the task), instead of staying on the dead run with a Stop button.
 - The Web UI task list now picks up `runwisp reload` without a page refresh.
@@ -553,7 +554,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **`runwisp start`**, plus `stop`/`restart` now also accept a task or service target: `runwisp start|stop|restart <target...>`. A target is a name, a shell-style glob (`'*'` for everything), or — for `stop` — a run ID. Multiple targets can be given at once. `--url`/`--password` (or `RUNWISP_URL`/`RUNWISP_PASSWORD`) dispatch to a remote daemon, same as `runwisp run`.
+- **`runwisp start`**, plus `stop`/`restart` now also accept a task or service target: `runwisp start|stop|restart <target...>`. A target is a name, a shell-style glob (`'*'` for everything), or — for `stop` — a run ID. Multiple targets can be given at once. `--url`/`--password` (or `RUNWISP_URL`/`RUNWISP_PASSWORD`) dispatch to a remote daemon, same as `runwisp run`. ([#261](https://github.com/runwisp/runwisp/issues/261), thanks [@hash-bang](https://github.com/hash-bang))
 - `start`/`stop`/`restart` now work on tasks, not just services: `start` triggers a run (no-op if one's already active or queued), `stop` cancels the active run and drops anything queued, `restart` does both in sequence. `manual_trigger = false` now locks all three verbs for tasks too, matching services.
 - New `POST /api/tasks/{task}/start` endpoint.
 - **The Web UI asks for quick feedback** after an hour of uptime, at most once a month: a one-tap rating plus an optional note, sent to the maintainers. It can be dismissed, and `check_updates = false` turns it off.
@@ -585,7 +586,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Web UI login now works over plain HTTP on non-localhost addresses (e.g. a LAN IP), where browsers hide WebCrypto.
 - The Web UI login screen no longer clears the password field when you're rate limited.
 - The Web UI no longer flashes offline every few seconds when served over unsigned HTTPS.
-- **Long group and service names in the TUI sidebar no longer overflow the panel** — they're truncated to fit. (@hash-bang)
+- **Long group and service names in the TUI sidebar no longer overflow the panel** — they're truncated to fit. ([#267](https://github.com/runwisp/runwisp/pull/267), thanks [@hash-bang](https://github.com/hash-bang))
 - `on_overlap = "kill"` with `max_concurrent > 1` now cancels only the excess runs instead of killing every live run when triggers arrive faster than runs stop.
 - A day-of-week cron step like `1/2` now includes Sunday (matching vixie cron) instead of silently dropping it, so imported crontabs keep their full schedule.
 - An explicit `timeout = "0s"` or `jitter = "0s"` on a task now opts out of an inherited `[defaults]` value (run with no timeout / no jitter) instead of being overridden by the default.
@@ -607,7 +608,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`runwisp import systemd` converts systemd `.service` units into `runwisp.toml`** — a unit with `Restart=` becomes a service, a `Type=oneshot` unit a task — flagging anything it can't model (multiple `ExecStart`, `Type=notify`, sandboxing, socket activation) with inline `# TODO`s. See [From systemd](https://docs.runwisp.com/coming-from/systemd/).
 - **`[daemon] trusted_proxies`** sets the reverse-proxy CIDR allowlist in TOML; the `RUNWISP_TRUSTED_PROXIES` env var still works and overrides it. Catch-all ranges (`0.0.0.0/0`, `::/0`) are rejected at config load.
 - **`runwisp service install` now sets a stable Web UI password.** With auth on, it persists a password into a `0600` drop-in beside the unit — a freshly generated one (printed once), or your own `RUNWISP_PASSWORD` if you set it at install time — so a managed daemon no longer mints a new password — logging every session out — on each restart. Re-installing never rotates it.
-- **`runwisp service install` now carries your `RUNWISP_*` environment into the service** — `RUNWISP_AUTH`, `RUNWISP_TLS`, `RUNWISP_PASSWORD`, and the rest, into a `0600` drop-in beside the unit, refreshed on every re-install. A systemd unit or launchd plist never inherited these before, so they were silently dropped.
+- **`runwisp service install` now carries your `RUNWISP_*` environment into the service** — `RUNWISP_AUTH`, `RUNWISP_TLS`, `RUNWISP_PASSWORD`, and the rest, into a `0600` drop-in beside the unit, refreshed on every re-install. A systemd unit or launchd plist never inherited these before, so they were silently dropped. ([#251](https://github.com/runwisp/runwisp/issues/251), thanks [@hash-bang](https://github.com/hash-bang))
 - **`[defaults]` now accepts `restart_delay`, `restart_backoff`, `catch_up`, and `graceful_stop`**, so you can set these fleet-wide once instead of repeating them on every unit.
 - **Compose per-service overrides (`[compose.<alias>.<svc>]`) can now set `failures`**, matching what `[services.*]` already allows.
 
@@ -1327,7 +1328,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CHAP authentication for the HTTP API.
 - Deterministic human-readable instance fingerprint based on machine-id and working directory.
 
-[Unreleased]: https://github.com/runwisp/runwisp/compare/v1.10.0...main
+[Unreleased]: https://github.com/runwisp/runwisp/compare/v1.11.0...main
+[1.11.0]: https://github.com/runwisp/runwisp/compare/v1.10.0...v1.11.0
 [1.10.0]: https://github.com/runwisp/runwisp/compare/v1.9.3...v1.10.0
 [1.9.3]: https://github.com/runwisp/runwisp/compare/v1.9.2...v1.9.3
 [1.9.2]: https://github.com/runwisp/runwisp/compare/v1.9.1...v1.9.2

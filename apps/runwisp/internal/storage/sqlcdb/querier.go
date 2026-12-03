@@ -13,13 +13,18 @@ type Querier interface {
 	// Only moves forward: a backdated row (a missed tick, a jittered run) must not
 	// pull the anchor back behind a run already recorded.
 	BumpTaskLastRun(ctx context.Context, arg BumpTaskLastRunParams) error
+	// SPDX-FileCopyrightText: PoppyCake, s.r.o.
+	// SPDX-License-Identifier: GPL-3.0-or-later
+	// Claim and select in one write. A restore that commits first clears
+	// deleted_at; a purge that claims first owns cleanup across retries.
+	ClaimExpiredSoftDeletes(ctx context.Context, deletedAt *time.Time) ([]ClaimExpiredSoftDeletesRow, error)
+	ClaimRetentionDeletes(ctx context.Context, ids []string) ([]ClaimRetentionDeletesRow, error)
 	// A station install reset: the old install's dispatches stop being station
 	// executions of this one, so their ids can be dispatched again.
 	ClearExecutionIDs(ctx context.Context) error
 	// How many runs ListGrepRuns pages through from the start, read from
 	// idx_runs_grep alone. ListGrepRunsStartedBefore's runs come on top.
 	CountGrepRuns(ctx context.Context, arg CountGrepRunsParams) (int64, error)
-	CountRunsFiltered(ctx context.Context, arg CountRunsFilteredParams) (int64, error)
 	CountUnreadNotifications(ctx context.Context) (int64, error)
 	// SPDX-FileCopyrightText: PoppyCake, s.r.o.
 	// SPDX-License-Identifier: GPL-3.0-or-later
@@ -28,7 +33,6 @@ type Querier interface {
 	DeleteAllPendingLogUploads(ctx context.Context) error
 	DeleteOutboxUpdatesThrough(ctx context.Context, seq int64) error
 	DeletePendingLogUpload(ctx context.Context, executionID string) error
-	DeleteRun(ctx context.Context, id string) error
 	DeleteRunsByIDs(ctx context.Context, ids []string) error
 	// Forgets every task that left the config (first-seen time, last run, pause),
 	// so one that comes back starts fresh. Its runs are kept.
@@ -58,6 +62,8 @@ type Querier interface {
 	// set, so this metric can never drift from the rest of the failure readouts.
 	GetRunSummary(ctx context.Context) (GetRunSummaryRow, error)
 	GetRunningRuns(ctx context.Context) ([]Run, error)
+	// The rows of one runs-list page, whose ids QueryRuns selects (run_list.go).
+	GetRunsByIDs(ctx context.Context, ids []string) ([]Run, error)
 	// SPDX-FileCopyrightText: PoppyCake, s.r.o.
 	// SPDX-License-Identifier: GPL-3.0-or-later
 	GetTaskBootID(ctx context.Context, taskName string) (string, error)
@@ -89,6 +95,9 @@ type Querier interface {
 	// many as ListGrepRuns reads, and only those that started before it, a few
 	// per run running at since, are sorted. Filters as in ListGrepRuns.
 	ListGrepRunsStartedBefore(ctx context.Context, arg ListGrepRunsStartedBeforeParams) ([]ListGrepRunsStartedBeforeRow, error)
+	// Keep SQLite's stored timestamp as the cursor key, including its original
+	// precision and offset. A NULL key starts at a BLOB, which sorts above text.
+	ListLogSearchRuns(ctx context.Context, arg ListLogSearchRunsParams) ([]ListLogSearchRunsRow, error)
 	// SPDX-FileCopyrightText: PoppyCake, s.r.o.
 	// SPDX-License-Identifier: GPL-3.0-or-later
 	ListNotifications(ctx context.Context, limit int64) ([]Notification, error)
@@ -98,6 +107,7 @@ type Querier interface {
 	ListOutboxUpdates(ctx context.Context, arg ListOutboxUpdatesParams) ([]StationOutbox, error)
 	ListPausedTaskSchedules(ctx context.Context) ([]ListPausedTaskSchedulesRow, error)
 	ListPendingLogUploads(ctx context.Context) ([]PendingLogUpload, error)
+	ListPendingRetentionDeletes(ctx context.Context) ([]ListPendingRetentionDeletesRow, error)
 	MarkAllNotificationsRead(ctx context.Context, readAt *time.Time) error
 	// Boot-time crash recovery marks these orphans is_failure=1 using the default
 	// classification: a task that demoted 'crashed' from its `failures` would
@@ -106,6 +116,9 @@ type Querier interface {
 	MarkCrashedRuns(ctx context.Context, endedAt *time.Time) (int64, error)
 	MarkNotificationRead(ctx context.Context, arg MarkNotificationReadParams) (int64, error)
 	MarkNotificationUnread(ctx context.Context, id string) (int64, error)
+	// When the Nth newest real (not skipped) ended run was created: the oldest one
+	// keep_runs = N + 1 keeps.
+	NthNewestRealRunCreatedAt(ctx context.Context, arg NthNewestRealRunCreatedAtParams) (time.Time, error)
 	// Upsert: the registration row normally exists, but a failed registration
 	// write must not make a pause silently disappear. An already-paused task keeps
 	// its original paused_at.
@@ -115,18 +128,6 @@ type Querier interface {
 	PreviousRunIsFailure(ctx context.Context, arg PreviousRunIsFailureParams) (int64, error)
 	PruneNotificationsByAge(ctx context.Context, lastOccurredAt time.Time) (int64, error)
 	PruneNotificationsByCount(ctx context.Context, offset int64) (int64, error)
-	QueryRunsCreatedAtAsc(ctx context.Context, arg QueryRunsCreatedAtAscParams) ([]Run, error)
-	QueryRunsCreatedAtDesc(ctx context.Context, arg QueryRunsCreatedAtDescParams) ([]Run, error)
-	QueryRunsDurationAsc(ctx context.Context, arg QueryRunsDurationAscParams) ([]Run, error)
-	QueryRunsDurationDesc(ctx context.Context, arg QueryRunsDurationDescParams) ([]Run, error)
-	QueryRunsExitCodeAsc(ctx context.Context, arg QueryRunsExitCodeAscParams) ([]Run, error)
-	QueryRunsExitCodeDesc(ctx context.Context, arg QueryRunsExitCodeDescParams) ([]Run, error)
-	QueryRunsStartAtAsc(ctx context.Context, arg QueryRunsStartAtAscParams) ([]Run, error)
-	QueryRunsStartAtDesc(ctx context.Context, arg QueryRunsStartAtDescParams) ([]Run, error)
-	QueryRunsStatusAsc(ctx context.Context, arg QueryRunsStatusAscParams) ([]Run, error)
-	QueryRunsStatusDesc(ctx context.Context, arg QueryRunsStatusDescParams) ([]Run, error)
-	QueryRunsTaskNameAsc(ctx context.Context, arg QueryRunsTaskNameAscParams) ([]Run, error)
-	QueryRunsTaskNameDesc(ctx context.Context, arg QueryRunsTaskNameDescParams) ([]Run, error)
 	ResolveSelectorIDsByFilter(ctx context.Context, arg ResolveSelectorIDsByFilterParams) ([]ResolveSelectorIDsByFilterRow, error)
 	// Slice must come AFTER scalar args. sqlc emits `?N` for named scalars and
 	// positional `?` for slices; it appends scalar params to queryParams first,
@@ -139,24 +140,25 @@ type Querier interface {
 	SelectExistingForFingerprint(ctx context.Context, arg SelectExistingForFingerprintParams) (SelectExistingForFingerprintRow, error)
 	// SPDX-FileCopyrightText: PoppyCake, s.r.o.
 	// SPDX-License-Identifier: GPL-3.0-or-later
-	// Select-only: callers must remove the on-disk log files for the returned
-	// refs before hard-deleting the rows (via DeleteRunsByIDs), so a crash
-	// mid-purge leaves an orphan row rather than an orphan log file.
-	SelectExpiredSoftDeletes(ctx context.Context, deletedAt *time.Time) ([]SelectExpiredSoftDeletesRow, error)
-	// SPDX-FileCopyrightText: PoppyCake, s.r.o.
-	// SPDX-License-Identifier: GPL-3.0-or-later
 	// Only terminal (ended) runs are eligible for retention: a run that is still
 	// pending or running must never have its row or live log files removed.
 	// ORDER BY created_at ASC so a backlog larger than the retention batch size
 	// evicts the oldest runs first, rather than an arbitrary LIMIT slice.
 	SelectOldRunsByAge(ctx context.Context, arg SelectOldRunsByAgeParams) ([]Run, error)
 	// Count-based retention likewise ranges over ended runs only, so in-flight
-	// runs neither count against the cap nor get purged.
+	// runs neither count against the cap nor get purged. Skipped runs (see
+	// model.IsSkipBucket) and real runs are counted apart, so skips never push
+	// real history out.
 	SelectOldRunsByCount(ctx context.Context, arg SelectOldRunsByCountParams) ([]Run, error)
+	// Skipped runs older than the oldest kept real run.
+	SelectSkippedRunsBefore(ctx context.Context, arg SelectSkippedRunsBeforeParams) ([]Run, error)
 	SetConfigValue(ctx context.Context, arg SetConfigValueParams) error
 	SetTaskBootID(ctx context.Context, arg SetTaskBootIDParams) error
 	SoftDeleteRunsByFilter(ctx context.Context, arg SoftDeleteRunsByFilterParams) ([]SoftDeleteRunsByFilterRow, error)
 	SoftDeleteRunsByIDs(ctx context.Context, arg SoftDeleteRunsByIDsParams) ([]SoftDeleteRunsByIDsRow, error)
+	// How many runs of each listed streak match the filters, and when the first
+	// and last of them were created: what a collapsed list shows for a streak.
+	SummarizeSkipStreaks(ctx context.Context, arg SummarizeSkipStreaksParams) ([]SummarizeSkipStreaksRow, error)
 	UpdateNotificationCoalesced(ctx context.Context, arg UpdateNotificationCoalescedParams) error
 	UpdateRun(ctx context.Context, arg UpdateRunParams) (int64, error)
 	// SPDX-FileCopyrightText: PoppyCake, s.r.o.
