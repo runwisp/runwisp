@@ -7,7 +7,6 @@ import { appEventStream } from "$lib/stores/app-stream";
 import { createLogger } from "@runwisp/common";
 import { safeParseJSON } from "$lib/utils/parse";
 import type { ResourceUsage, Task } from "@runwisp/common";
-import type { RunLive } from "@runwisp/ui";
 
 // Live window for the metrics chart: seeded from /api/system/metrics, then
 // grown by pushed samples (one every ~5s). 120 is about 10 minutes.
@@ -46,7 +45,6 @@ class SystemStore {
     // Live CPU/memory per running run, by run ID, from the same event.
     #runUsage = $state<Record<string, ResourceUsage>>({});
     // Lines each running run has printed so far, by run ID, from the same event.
-    #runOutputLines = $state<Record<string, number>>({});
 
     #subscribed = false;
     #generation = 0;
@@ -74,10 +72,6 @@ class SystemStore {
 
     runUsage(runId: string): ResourceUsage | undefined {
         return this.#runUsage[runId];
-    }
-
-    runLive(runId: string): RunLive {
-        return { usage: this.#runUsage[runId], outputLines: this.#runOutputLines[runId] };
     }
 
     disconnect(): void {
@@ -146,7 +140,7 @@ class SystemStore {
                     this.#logger.warn("Invalid system SSE payload", parsed.error);
                     return;
                 }
-                const { sample, uptime, tasks, runs, outputLines } = parsed.data;
+                const { sample, uptime, tasks, runs } = parsed.data;
                 this.cpuUsage = sample.cpuUsage;
                 this.memUsage = sample.memUsage;
                 this.metricsHistory = [...this.metricsHistory, sample].slice(
@@ -155,7 +149,6 @@ class SystemStore {
                 this.uptime = uptime;
                 this.#taskUsage = tasks ?? {};
                 this.#runUsage = runs ?? {};
-                this.#runOutputLines = outputLines ?? {};
             }),
             appEventStream.subscribe("config.stale", (data) => {
                 const parsed = safeParseJSON(data, configStaleEventSchema);

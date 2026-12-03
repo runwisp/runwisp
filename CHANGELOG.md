@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `keep_runs` no longer counts skipped runs, so a task that skips often keeps its real history. Skipped runs are kept as far back as the kept runs reach, up to 10 times `keep_runs`.
 - The PHP and JavaScript SDKs print a plain `runwisp password` as the way to get the dashboard password when RunWisp finds the data directory on its own.
+- Running runs in the web UI's run lists no longer show live CPU, memory and output text on their row; select the run to see them. A service's instance number shows as a small tag on the right of its row. A failed run's row shows its exit code as `#137`.
 - The runs list, the overview, and their filters and sorts stay fast with millions of runs in the history. The first start after upgrading adds indexes to the database, which can take a little while on a large history.
 
 ### Fixed

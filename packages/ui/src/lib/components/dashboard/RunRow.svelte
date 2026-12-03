@@ -9,6 +9,7 @@
         formatTriggeredByLabel,
         runRetryLabel,
         runRowReadout,
+        runExitLabel,
         skipRowTitle,
         runUsageAmounts,
         runUsageLabel,
@@ -44,7 +45,6 @@
         usage,
         output,
         durationUsual,
-        live,
         onselect,
         onshiftselect,
     }: {
@@ -67,8 +67,6 @@
         output: OutputScale | undefined;
         /** The task's usual run duration in ms, undefined for none. */
         durationUsual: number | undefined;
-        /** A running run's live CPU, memory and lines printed so far, undefined for none. */
-        live: string | undefined;
         onselect: (runId: string) => void;
         /** Shift+click: extend the bulk selection to this row instead of opening it. */
         onshiftselect?: ((runId: string) => void) | undefined;
@@ -116,6 +114,7 @@
     const readoutTitle = $derived(
         [
             skipTitle,
+            (dstatus === "failed" || dstatus === "crashed") && runExitLabel(run),
             retry,
             durationLevel > 0 &&
                 durationUsual !== undefined &&
@@ -173,7 +172,6 @@
                 >
                     <span class="truncate">{formatDateTime(startedAt)}</span>
                     <span class="shrink-0">· {formatTriggeredByLabel(run.triggeredBy)}</span>
-                    {#if live}{@render liveUsage("truncate", "· ")}{/if}
                     {#if retry}
                         <span class="shrink-0 rounded bg-surface-sunken px-1 font-mono">
                             {retry}
@@ -184,7 +182,7 @@
             <!-- Level with the first line, beside the readout. -->
             {@render usageBars("mt-1 self-start")}
             <span
-                class="shrink-0 self-start pt-0.5 font-mono text-[11.5px] {READOUT_COLOR[
+                class="min-w-[6ch] shrink-0 self-start pt-0.5 text-right font-mono text-[11.5px] {READOUT_COLOR[
                     durationLevel
                 ]} tabular-nums"
                 title={readoutTitle}
@@ -205,29 +203,29 @@
                     class="font-mono text-[12.5px] font-semibold tracking-tight text-on-surface tabular-nums"
                     title={formatFullDateTime(startedAt)}
                 >
-                    {formatTimeHM(startedAt)}{live ? "" : " · " + formatDayMonth(startedAt)}
+                    {formatTimeHM(startedAt)} · {formatDayMonth(startedAt)}
                 </span>
-                {#if !live}
-                    <!-- With usage bars a tight rail drops the status word; the dot
-                         keeps its colour. -->
-                    <span class="text-on-surface-faint {tight}">·</span>
-                    <span class="font-mono text-[12.5px] font-semibold {config.color} {tight}">
-                        {statusWord}
-                    </span>
-                {/if}
-                {#if suffix}
-                    <span class="font-mono text-2xs text-on-surface-faint">{suffix}</span>
-                {/if}
-                {#if live}
-                    <!-- A running run trades its date and status word (the
-                         pulsing dot and "live" readout say it) for what it is
-                         doing right now. -->
-                    {@render liveUsage("truncate text-2xs", "· ")}
-                {/if}
+                <!-- With usage bars a tight rail drops the status word; the dot
+                     keeps its colour. -->
+                <span class="text-on-surface-faint {tight}">·</span>
+                <span class="font-mono text-[12.5px] font-semibold {config.color} {tight}">
+                    {statusWord}
+                </span>
             </span>
+            {#if suffix}
+                <!-- Outside the truncating line so a narrow rail never clips it. -->
+                <span
+                    class="shrink-0 rounded-[3px] border border-outline bg-surface-raised px-1 font-mono text-[10.5px] leading-[15px] text-on-surface-muted tabular-nums"
+                    title="Instance {suffix.slice(1)}"
+                >
+                    {suffix}
+                </span>
+            {/if}
             {@render usageBars("")}
             <span
-                class="shrink-0 font-mono text-[11.5px] {READOUT_COLOR[durationLevel]} tabular-nums"
+                class="min-w-[6ch] shrink-0 text-right font-mono text-[11.5px] {READOUT_COLOR[
+                    durationLevel
+                ]} tabular-nums"
                 title={readoutTitle}
             >
                 {runRowReadout(run, dstatus)}
@@ -291,16 +289,6 @@
     {:else if usage !== undefined}
         <span class="w-6 shrink-0" aria-hidden="true"></span>
     {/if}
-{/snippet}
-
-{#snippet liveUsage(cls: string, sep: string)}
-    <span
-        class="font-mono text-on-surface-faint tabular-nums {cls}"
-        title="Live CPU (100% = one core), memory and lines printed so far"
-        data-testid="run-row-live"
-    >
-        {sep}{live}
-    </span>
 {/snippet}
 
 {#snippet bar(value: number, max: number, level: 0 | 1 | 2)}

@@ -79,7 +79,6 @@
             onBulkDelete={selection.handleBulkDelete}
             onBulkRerun={selection.handleBulkRerun}
             {getInstanceCount}
-            getLive={(id) => systemStore.runLive(id)}
             motion={live.source.motion}
             usageBars
             folded={rail.listFolded}

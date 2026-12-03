@@ -16,7 +16,6 @@ import {
     formatTriggeredByLabel,
     runRetryLabel,
     runUsageLabel,
-    runLiveLabel,
     runUsageScale,
     usageLevel,
     usualDuration,
@@ -153,26 +152,6 @@ describe("formatTriggeredByLabel", () => {
     });
 });
 
-describe("runLiveLabel", () => {
-    it("is undefined before the first sample", () => {
-        expect(runLiveLabel(undefined)).toBeUndefined();
-        expect(runLiveLabel({ usage: undefined, outputLines: undefined })).toBeUndefined();
-    });
-
-    it("joins live CPU, memory and lines printed so far", () => {
-        expect(
-            runLiveLabel({
-                usage: { cpuPercent: 12.4, memoryBytes: 48 * 1024 * 1024 },
-                outputLines: 3,
-            }),
-        ).toBe("CPU 12% · 48 MB · 3 lines");
-    });
-
-    it("shows lines alone for a run without CPU and memory", () => {
-        expect(runLiveLabel({ usage: undefined, outputLines: 0 })).toBe("0 lines");
-    });
-});
-
 describe("runUsageLabel", () => {
     it("is undefined for an unmeasured run", () => {
         expect(runUsageLabel({})).toBeUndefined();
@@ -230,7 +209,7 @@ describe("runRowReadout", () => {
         expect(runRowReadout({ ...ended, status: "pending", exitCode: 0 }, "pending")).toBe(
             "queued",
         );
-        expect(runRowReadout({ ...ended, status: "ended", exitCode: 3 }, "failed")).toBe("exit 3");
+        expect(runRowReadout({ ...ended, status: "ended", exitCode: 3 }, "failed")).toBe("#3");
     });
 
     it("falls back to the duration, or a dash when it never started", () => {
@@ -247,7 +226,7 @@ describe("runRowReadout", () => {
         } as const;
         expect(runRowReadout(noStart, "failed")).toBe("didn't start");
         // Killed by a signal after printing: it ran, so the code stays.
-        expect(runRowReadout({ ...noStart, stdoutLines: 4 }, "failed")).toBe("exit -1");
+        expect(runRowReadout({ ...noStart, stdoutLines: 4 }, "failed")).toBe("#-1");
     });
 });
 
