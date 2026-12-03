@@ -115,7 +115,14 @@ func (s *seeder) run(ctx context.Context) (int, error) {
 	// entropy reader is not safe for concurrent use, and a run's ULID embeds
 	// its start so natural ULID ordering matches chronological order.
 	for _, spec := range specs {
-		spec.run.ID = newULID(*spec.run.StartedAt, rng)
+		spec.run.ID = newULID(spec.run.CreatedAt, rng)
+	}
+	// A skip's streak is named after its first skip, as the manager does.
+	for _, spec := range specs {
+		if spec.streakHead != nil {
+			id := spec.streakHead.run.ID
+			spec.run.StreakID = &id
+		}
 	}
 
 	if err := s.runAll(ctx, specs); err != nil {
@@ -135,11 +142,14 @@ func (s *seeder) run(ctx context.Context) (int, error) {
 // runSpec is one planned run plus the task it executes. forceReason overrides
 // the reason derived from the real run; it is non-nil only for the crashed
 // fraction of service restarts, which the executor can't infer from a bounded
-// sample window.
+// sample window. fakeDuration and streakHead are set only on a faked task
+// (see planFaked).
 type runSpec struct {
-	run         *model.Run
-	task        *model.Task
-	forceReason *model.EndReason
+	run          *model.Run
+	task         *model.Task
+	forceReason  *model.EndReason
+	fakeDuration time.Duration
+	streakHead   *runSpec
 }
 
 // plan builds the full set of run specs (without IDs) for every task.
@@ -151,7 +161,7 @@ func (s *seeder) plan(rng *rand.Rand) []*runSpec {
 		case task.Kind.IsService():
 			specs = append(specs, s.planService(task, rng)...)
 		case task.Cron != "":
-			specs = append(specs, s.planScheduled(task)...)
+			specs = append(specs, s.planScheduled(task, rng)...)
 		default:
 			specs = append(specs, s.planManual(task, rng)...)
 		}
@@ -171,7 +181,7 @@ func (s *seeder) plan(rng *rand.Rand) []*runSpec {
 
 // planScheduled walks the task's cron backwards over the lookback window and
 // emits one run per fire (capped), aligning history to the real schedule.
-func (s *seeder) planScheduled(task *model.Task) []*runSpec {
+func (s *seeder) planScheduled(task *model.Task, rng *rand.Rand) []*runSpec {
 	sched, err := cronspec.NewParser().Parse(task.Cron)
 	if err != nil {
 		return nil
@@ -183,10 +193,50 @@ func (s *seeder) planScheduled(task *model.Task) []*runSpec {
 	if len(fires) > limit {
 		fires = fires[len(fires)-limit:]
 	}
+	if faked(task) {
+		return s.planFaked(task, fires, rng)
+	}
 
 	specs := make([]*runSpec, 0, len(fires))
 	for _, f := range fires {
 		specs = append(specs, newSpec(task, f))
+	}
+	return specs
+}
+
+// faked reports demo tasks too slow to replay for real: each sync runs for
+// most of an hour.
+func faked(task *model.Task) bool { return task.Name == "analytics-export" }
+
+// planFaked plans a long task's history the way on_overlap = "skip" would have
+// played it: each run gets a made-up 40-70 minute duration, and every fire
+// that lands inside one is recorded as skipped, without running anything.
+func (s *seeder) planFaked(task *model.Task, fires []time.Time, rng *rand.Rand) []*runSpec {
+	var specs []*runSpec
+	var busyUntil time.Time
+	var head *runSpec
+	for _, f := range fires {
+		if f.Before(busyUntil) {
+			spec := &runSpec{
+				run:  &model.Run{TaskName: task.Name, CreatedAt: f, TriggeredBy: triggeredBy(task)},
+				task: task,
+			}
+			spec.run.End(task, model.ReasonSkipped, -1, f)
+			if head == nil {
+				head = spec
+			}
+			spec.streakHead = head
+			specs = append(specs, spec)
+			continue
+		}
+		d := time.Duration(40+rng.Intn(31)) * time.Minute
+		if f.Add(d).After(s.now) {
+			break // still running at now: the live daemon takes over from here
+		}
+		spec := newSpec(task, f)
+		spec.fakeDuration = d
+		specs = append(specs, spec)
+		busyUntil, head = f.Add(d), nil
 	}
 	return specs
 }
@@ -360,7 +410,14 @@ func (s *seeder) runAll(ctx context.Context, specs []*runSpec) error {
 // execOne runs one spec's real command through the executor with a backdated
 // clock, derives the terminal reason from the result, and inserts the row.
 func (s *seeder) execOne(ctx context.Context, spec *runSpec) error {
+	if spec.run.Status == model.PhaseEnded {
+		return s.db.CreateRun(ctx, spec.run) // a skip: never executed
+	}
 	start := *spec.run.StartedAt
+	task := spec.task
+	if spec.fakeDuration > 0 {
+		task = withoutSleep(task)
+	}
 
 	// Backdated, monotonic clock: captured log lines carry the historical run
 	// date while still advancing in real time as the process emits them.
@@ -374,11 +431,11 @@ func (s *seeder) execOne(ctx context.Context, spec *runSpec) error {
 		Clock:         clk,
 	})
 
-	runCtx, cancel := s.runContext(ctx, spec.task)
+	runCtx, cancel := s.runContext(ctx, task)
 	defer cancel()
 
 	t0 = time.Now()
-	res := exec.Execute(runCtx, spec.task, spec.run) // writes the real log + finalized sidecars
+	res := exec.Execute(runCtx, task, spec.run) // writes the real log + finalized sidecars
 
 	reason := res.EndReason()
 	if spec.forceReason != nil {
@@ -386,6 +443,9 @@ func (s *seeder) execOne(ctx context.Context, spec *runSpec) error {
 	}
 
 	end := start.Add(time.Since(t0))
+	if spec.fakeDuration > 0 {
+		end = start.Add(spec.fakeDuration)
+	}
 	if spec.task.Kind.IsService() {
 		// The captured log only spans the sample window; the row shows a fuller
 		// uptime, matching how a long-lived service's rotated log looks.
@@ -398,6 +458,22 @@ func (s *seeder) execOne(ctx context.Context, spec *runSpec) error {
 	spec.run.PeakMemoryBytes, spec.run.CPUTimeMs = seedUsage(spec.run.TaskName, start, end)
 	spec.run.StdoutLines, spec.run.StderrLines = res.StdoutLines, res.StderrLines
 	return s.db.CreateRun(ctx, spec.run)
+}
+
+// withoutSleep returns a copy of a shell task whose `sleep` is a no-op, so a
+// faked run prints its real output at once instead of taking an hour.
+// ponytail: the faked run's log lines all carry its start time; pace the
+// backdated clock if that ever matters.
+func withoutSleep(task *model.Task) *model.Task {
+	sh, ok := task.ResolvedExecutionDef().(*model.ShellExecution)
+	if !ok {
+		return task
+	}
+	fast := *sh
+	fast.Script = "sleep() { :; }\n" + sh.Script
+	t := *task
+	t.ExecutionDef = &fast
+	return &t
 }
 
 // seedUsage gives a seeded run believable resource totals. The demo commands
@@ -534,7 +610,7 @@ func retryGap(task *model.Task) time.Duration {
 func oldestPerTask(specs []*runSpec) map[string]time.Time {
 	out := make(map[string]time.Time)
 	for _, s := range specs {
-		ts := *s.run.StartedAt
+		ts := s.run.CreatedAt
 		if cur, ok := out[s.run.TaskName]; !ok || ts.Before(cur) {
 			out[s.run.TaskName] = ts
 		}

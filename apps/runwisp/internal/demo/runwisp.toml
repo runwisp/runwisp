@@ -488,6 +488,29 @@ echo "[billing] usage_rollup.csv (412 KB) generated"
 echo "[billing] report mailed to finance@acme-notes.example"
 '''
 
+# Outlasts its own schedule on purpose: a sync takes 40-70 minutes but fires
+# every 15, so most ticks land while one is still going and are skipped. The
+# demo seeder fakes this task's history instead of sleeping through it.
+[tasks.analytics-export]
+group       = "Reports"
+description = "Streams new usage events to the analytics warehouse every 15 minutes. A sync takes 40-70 minutes, so most ticks find the last one still going and are skipped."
+cron        = "*/15 * * * *"
+jitter      = "30s" # keeps it off the :00 instant the hourly and weekly jobs share
+on_overlap  = "skip"
+timeout     = "2h"
+shell       = "/bin/bash" # $RANDOM below is a bash-ism
+run = '''
+steps=$(( (40 + RANDOM % 31) * 4 ))
+echo "[analytics] exporting events since last sync"
+i=1
+while [ "$i" -le "$steps" ]; do
+  sleep 15
+  printf '[analytics] chunk %3d/%d  %7d rows\n' "$i" "$steps" "$((i * 12500))"
+  i=$((i + 1))
+done
+echo "[analytics] uploaded to warehouse"
+'''
+
 # ── Services ─────────────────────────────────────────────────────────────────
 
 [services.queue-worker]
