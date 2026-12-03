@@ -9,8 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math/rand/v2"
 	"net/http"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -45,10 +48,7 @@ type Dependencies struct {
 	RunRepo           ExternalRunGetter
 	PendingUploadRepo storage.PendingLogUploadRepository
 	Outbox            storage.StationOutboxRepository
-	// Credentials persists a token the station rotates in (agent:credentials).
-	// nil refuses rotation.
-	Credentials CredentialStore
-	EventBus    EventSubscriber
+	EventBus          EventSubscriber
 	// LocalTasks is the daemon's TOML-defined task set, re-read on every
 	// sync so a `runwisp reload` is reflected.
 	LocalTasks   *runtime.TaskRegistry
@@ -80,7 +80,7 @@ type Dependencies struct {
 	SystemStats func() model.SystemStats
 	// InstanceName returns the live [daemon] name, reported in hello.
 	InstanceName func() string
-	// Now is the wall-clock source for persisted timestamps and notAfter.
+	// Now is the wall-clock source for persisted timestamps.
 	// Production wires time.Now; tests inject a fixed clock.
 	Now func() time.Time
 }
@@ -96,11 +96,12 @@ type Client struct {
 	bridge   *EventBridge
 	// startedAt marks the daemon's start for agent:stats uptime.
 	startedAt time.Time
+	// reprobeEvery is availabilityReprobeInterval; tests shorten it.
+	reprobeEvery time.Duration
 
 	mu       sync.Mutex
 	session  *session // the session past welcome; nil while disconnected
-	token    string
-	everSeen bool // a session reached welcome at least once
+	everSeen bool     // a session reached welcome at least once
 
 	// syncMu serialises task syncs so a stale catalog never lands after a
 	// newer one. syncedHash is the catalog the station has, guarded by syncMu.
@@ -110,6 +111,11 @@ type Client struct {
 	reloadCh   chan struct{}
 	// upgradeMu lets one agent:upgrade run at a time.
 	upgradeMu sync.Mutex
+	// resumeMu orders the bridge's updates after Recover's for a resumed run
+	// (see resumed).
+	resumeMu sync.Mutex
+	// grepSlots holds a token per running many-run log:search (see grepConcurrency).
+	grepSlots chan struct{}
 }
 
 func NewClient(cfg Config, deps Dependencies) (*Client, error) {
@@ -130,15 +136,16 @@ func NewClient(cfg Config, deps Dependencies) (*Client, error) {
 	}
 
 	client := &Client{
-		config:    cfg,
-		deps:      deps,
-		tracker:   NewExecutionTracker(),
-		outbox:    newOutbox(deps.Outbox),
-		startedAt: deps.Now(),
-		token:     cfg.StationToken,
-		reloadCh:  make(chan struct{}, 1),
+		config:       cfg,
+		deps:         deps,
+		tracker:      NewExecutionTracker(),
+		outbox:       newOutbox(deps.Outbox),
+		startedAt:    deps.Now(),
+		reprobeEvery: availabilityReprobeInterval,
+		reloadCh:     make(chan struct{}, 1),
+		grepSlots:    make(chan struct{}, grepConcurrency),
 	}
-	client.uploader = NewLogUploader(deps.PendingUploadRepo, deps.RunRepo, deps.LogDir, deps.Now, client.requestUploads)
+	client.uploader = NewLogUploader(deps.PendingUploadRepo, deps.RunRepo, deps.LogDir, deps.Now, client.requestUploads, client.outbox.waitApplied, client.appendUpdate)
 	client.uploader.TrustHost(logarchive.HostPort(cfg.BaseURL))
 	if cfg.AllowInsecure {
 		client.uploader.AllowInsecure()
@@ -149,7 +156,7 @@ func NewClient(cfg Config, deps Dependencies) (*Client, error) {
 		LogDir:       deps.LogDir,
 		Availability: deps.Availability,
 		LocalTasks:   deps.LocalTasks,
-		AppendUpdate: client.outbox.append,
+		AppendUpdate: client.appendUpdate,
 		Uploader:     client.uploader,
 		Tracker:      client.tracker,
 		Now:          deps.Now,
@@ -159,24 +166,92 @@ func NewClient(cfg Config, deps Dependencies) (*Client, error) {
 	return client, nil
 }
 
-// RecoverArchiveBacklog runs at boot, before Run. Every execution still
-// waiting for its log archive whose run already ended (typically it ended
-// while the daemon was down, or the daemon crashed before reporting it) gets
-// its finished update stored again; the station applies it idempotently. The
-// archives themselves upload after the next welcome.
-func (client *Client) RecoverArchiveBacklog(ctx context.Context) {
-	for _, executionID := range client.uploader.LoadPending(ctx) {
-		run, err := client.handler.findRun(ctx, executionID)
-		if err != nil || run == nil || !run.Status.IsTerminal() {
-			continue
+// StartBridge has run events stored in the outbox from now until stop, or
+// until a session ends for good, whether a session is up or not. Start it before Recover and stop it only
+// once the runtime drained on shutdown, after Run returned: a run that ends
+// during the drain still gets its finished update stored. ctx bounds log
+// uploads.
+func (client *Client) StartBridge(ctx context.Context) (stop func()) {
+	client.bridge.Start(ctx)
+	return client.bridge.Shutdown
+}
+
+// Recover runs at boot, after StartBridge and before Run, and settles the
+// station runs the previous daemon left behind. unfinished are the ids of the
+// runs it left running or pending (read before boot marked them crashed or
+// resumed them). Each station run among them, and each one still waiting for
+// its log archive, that has ended gets a finished update unless the outbox
+// holds one; one boot resumed and that still goes is tracked, so hello lists
+// it. The archives upload after the next welcome.
+func (client *Client) Recover(ctx context.Context, unfinished []string) {
+	reported := map[string]bool{}
+	for _, e := range client.outbox.executions(ctx) {
+		reported[e.ExecutionID] = e.Finished
+	}
+	runs := client.runsToRecover(ctx, unfinished)
+	for _, id := range slices.Sorted(maps.Keys(runs)) { // run ids are ULIDs: oldest first
+		run := runs[id]
+		if !run.Status.IsTerminal() {
+			if run = client.resumed(ctx, run); run == nil {
+				continue
+			}
 		}
-		client.outbox.append(executionUpdate(run))
+		if id := executionIDOf(run); !reported[id] {
+			reported[id] = true
+			client.appendUpdate(executionUpdate(run))
+		}
 	}
 }
 
+// runsToRecover reads the station runs among unfinished and those still
+// waiting for their log archive, by run id.
+func (client *Client) runsToRecover(ctx context.Context, unfinished []string) map[string]*model.Run {
+	// Loaded first: isServiceRun knows a service run by its pending archive.
+	pending := client.uploader.LoadPending(ctx)
+	runs := map[string]*model.Run{}
+	for _, id := range unfinished {
+		if run, err := client.deps.RunRepo.GetRun(ctx, id); err == nil && (run.ExecutionID != nil || client.handler.isServiceRun(run)) {
+			runs[run.ID] = run
+		}
+	}
+	for _, id := range pending {
+		if run, err := client.handler.findRun(ctx, id); err == nil && run != nil {
+			runs[run.ID] = run
+		}
+	}
+	return runs
+}
+
+// resumed tracks a run boot resumed, so hello lists it, and returns it
+// re-read if it has ended since (nil while it goes on). It is tracked before
+// the re-read: the runtime stores a run's end before publishing it, so one
+// that ends in between, which the bridge drops from the tracker, reads back
+// ended here. resumeMu holds the bridge's finished update until the running
+// one is stored, so it never lands before it.
+func (client *Client) resumed(ctx context.Context, run *model.Run) *model.Run {
+	id := executionIDOf(run)
+	if run.Status == model.PhaseRunning {
+		client.tracker.TrackRunning(id)
+	} else {
+		client.tracker.Reserve(id)
+	}
+	client.resumeMu.Lock()
+	defer client.resumeMu.Unlock()
+	fresh, err := client.deps.RunRepo.GetRun(ctx, run.ID)
+	if err == nil && fresh.Status.IsTerminal() {
+		client.tracker.Remove(id)
+		return fresh
+	}
+	if err == nil {
+		run = fresh
+	}
+	if run.Status == model.PhaseRunning {
+		client.appendUpdate(executionUpdate(run))
+	}
+	return nil
+}
+
 func (client *Client) Run(ctx context.Context) error {
-	client.bridge.Start(ctx)
-	defer client.bridge.Shutdown()
 	defer client.watchReloads(ctx)()
 
 	backoff := newReconnectBackoff()
@@ -194,6 +269,8 @@ func (client *Client) Run(ctx context.Context) error {
 
 		delay, err := reconnectDelay(err, backoff)
 		if err != nil {
+			// Ended for good: nothing would deliver what the bridge stores.
+			client.bridge.Shutdown()
 			return err
 		}
 		select {
@@ -208,6 +285,9 @@ func (client *Client) Run(ctx context.Context) error {
 // error that stops the client for good.
 func reconnectDelay(err error, retry *backoff.Exponential) (time.Duration, error) {
 	goodbye, isGoodbye := errors.AsType[*goodbyeError](err)
+	if isGoodbye && goodbye.Code == protocol.GoodbyeCodeDuplicateInstall {
+		slog.Error(duplicateInstallHint)
+	}
 	switch {
 	case isGoodbye && !goodbye.Retry:
 		slog.Error("station ended the session and asked this daemon not to reconnect; the station integration is stopped until the daemon restarts",
@@ -256,7 +336,7 @@ func (client *Client) connectOnce(ctx context.Context) (stable bool, err error) 
 	}
 
 	client.syncMu.Lock()
-	if welcome.TasksHashKnown {
+	if welcome.TasksSync == protocol.TasksSyncModeNone {
 		client.syncedHash = hello.TasksHash
 	} else {
 		client.syncedHash = ""
@@ -271,12 +351,16 @@ func (client *Client) connectOnce(ctx context.Context) (stable bool, err error) 
 
 func (client *Client) dial(ctx context.Context) (*websocket.Conn, error) {
 	headers := http.Header{}
-	headers.Set("Authorization", "Bearer "+client.currentToken())
+	headers.Set("Authorization", "Bearer "+client.config.StationToken)
 	dialCtx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
 	conn, _, err := websocket.Dial(dialCtx, client.config.WebSocketURL(), &websocket.DialOptions{
 		HTTPHeader:   headers,
 		Subprotocols: []string{Subprotocol},
+		// permessage-deflate when the station accepts it: log batches shrink
+		// about 5x. No context takeover keeps no flate state between frames;
+		// frames under 512 bytes go uncompressed.
+		CompressionMode: websocket.CompressionNoContextTakeover,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("websocket dial failed: %w", err)
@@ -289,7 +373,7 @@ func (client *Client) dial(ctx context.Context) (*websocket.Conn, error) {
 func handshake(ctx context.Context, conn *websocket.Conn, hello protocol.Hello) (protocol.Welcome, error) {
 	hsCtx, cancel := context.WithTimeout(ctx, handshakeTimeout)
 	defer cancel()
-	frame, err := encodeFrame(typeHello, "", "", hello)
+	frame, err := encodeFrame(protocol.Envelope{Type: typeHello}, hello)
 	if err != nil {
 		return protocol.Welcome{}, err
 	}
@@ -321,13 +405,16 @@ func handshake(ctx context.Context, conn *websocket.Conn, hello protocol.Hello) 
 	}
 }
 
-// availabilityProbeTimeout bounds the container engine checks before hello.
-const availabilityProbeTimeout = 2 * time.Second
+const (
+	// availabilityProbeTimeout bounds the container engine checks before hello.
+	availabilityProbeTimeout = 2 * time.Second
+	// availabilityReprobeInterval is how often a session re-checks an
+	// unavailable container engine (see session.probeLoop).
+	availabilityReprobeInterval = time.Minute
+)
 
 // probeAvailability re-checks the container engines, so hello reports
 // exec.container and exec.compose unavailable on a host without Docker.
-// ponytail: probed only on connect; an engine that starts or stops mid-session
-// shows at the next reconnect. Re-probe on a timer if that proves too stale.
 func (client *Client) probeAvailability(ctx context.Context) {
 	if client.deps.ProbeAvailability == nil {
 		return
@@ -337,19 +424,17 @@ func (client *Client) probeAvailability(ctx context.Context) {
 	client.handler.setAvailability(client.deps.ProbeAvailability(ctx))
 }
 
-// buildHello describes this daemon: identity, features, catalog hash and
-// every execution it still owns.
+// buildHello describes this daemon: identity, features, catalog hash, the
+// station-declared services it holds and every execution it still owns.
 func (client *Client) buildHello(ctx context.Context) protocol.Hello {
-	_, hash := client.taskCatalog()
+	hash := client.taskCatalog().Hash
 	return protocol.Hello{
-		InstanceID:    client.config.Fingerprint,
-		Agent:         client.agentInfo(),
-		Features:      client.features(),
-		Labels:        map[string]string{},
-		MaxConcurrent: 0,
-		TasksHash:     hash,
-		LastSeq:       client.outbox.lastSeq(ctx),
-		Executions:    client.tracker.Inventory(client.outbox.executions(ctx)),
+		InstallID:  client.config.InstallID,
+		Agent:      client.agentInfo(),
+		Features:   client.features(),
+		TasksHash:  hash,
+		Services:   client.stationServices(),
+		Executions: client.tracker.Inventory(client.outbox.executions(ctx)),
 	}
 }
 
@@ -379,18 +464,13 @@ func (client *Client) current() *session {
 	return client.session
 }
 
-func (client *Client) currentToken() string {
-	client.mu.Lock()
-	defer client.mu.Unlock()
-	return client.token
-}
-
 // requestUploads asks the station for upload targets over the attached
-// session. It fails at once while disconnected; the caller retries later.
+// session. It fails at once with errSessionClosed while disconnected; the
+// caller retries after the next welcome.
 func (client *Client) requestUploads(ctx context.Context, req protocol.UploadRequest) (protocol.UploadRequestResult, error) {
 	sess := client.current()
 	if sess == nil {
-		return protocol.UploadRequestResult{}, &StationError{Code: protocol.ErrorCodeUnavailable, Message: "not connected to the station", Retryable: true}
+		return protocol.UploadRequestResult{}, errSessionClosed
 	}
 	env, err := sess.command(ctx, typeUploadRequest, req)
 	if err != nil {
@@ -419,7 +499,8 @@ func (client *Client) watchReloads(ctx context.Context) (stop func()) {
 			case <-client.reloadCh:
 				if sess := client.current(); sess != nil {
 					sess.sendAgentUpdateIfChanged()
-					client.syncTasks(sess, false)
+					sess.rescanServices()
+					client.syncTasks(sess)
 				}
 			}
 		}
@@ -430,42 +511,67 @@ func (client *Client) watchReloads(ctx context.Context) (stop func()) {
 	}
 }
 
-// syncTasks sends tasks:sync when the catalog differs from the one the station
-// has (or always, with force). A failure is only logged: the next hello
-// carries the hash again and the station asks for the catalog then.
-func (client *Client) syncTasks(sess *session, force bool) {
-	client.syncMu.Lock()
-	defer client.syncMu.Unlock()
-	defs, hash := client.taskCatalogLocked()
-	if !force && hash == client.syncedHash {
-		return
-	}
-	ctx, cancel := context.WithTimeout(sess.ctx, tasksSyncTimeout)
-	defer cancel()
-	env, err := sess.command(ctx, typeTasksSync, protocol.TasksSync{Hash: hash, Tasks: defs})
-	if err == nil {
-		var summary protocol.TasksSyncResult
-		if summary, err = decodeResult[protocol.TasksSyncResult](env); err == nil {
-			client.syncedHash = hash
-			slog.Info("task catalog synced", "added", summary.Added, "updated", summary.Updated, "removed", summary.Removed, "total", summary.Total)
+// syncTasks sends tasks:sync when the catalog differs from the one the
+// station has. A retryable failure (or no result in time) is retried with
+// backoff while the session lasts, each try with the catalog as it is then.
+// Any other failure is only logged: the next hello carries the hash again and
+// the station asks for the catalog then.
+func (client *Client) syncTasks(sess *session) {
+	retry := newTasksSyncBackoff()
+	for {
+		again, err := client.trySyncTasks(sess)
+		if !again {
+			if err != nil && sess.ctx.Err() == nil {
+				slog.Warn("task sync failed; the next reconnect retries", "error", err.Error())
+			}
 			return
 		}
-	}
-	if sess.ctx.Err() == nil {
-		slog.Warn("task sync failed; the next reconnect retries", "error", err.Error())
+		delay := retry.Next()
+		slog.Warn("task sync failed; retrying", "error", err.Error(), "retryIn", delay.String())
+		select {
+		case <-sess.ctx.Done():
+			return
+		case <-time.After(delay):
+		}
 	}
 }
 
-// taskCatalog returns the tasks:sync rows and their hash.
-func (client *Client) taskCatalog() ([]protocol.TaskDefinition, string) {
+// trySyncTasks sends the catalog once, unless the station has it. again
+// reports a failure worth retrying in this session.
+func (client *Client) trySyncTasks(sess *session) (again bool, err error) {
+	client.syncMu.Lock()
+	defer client.syncMu.Unlock()
+	catalog := client.taskCatalogLocked()
+	if catalog.Hash == client.syncedHash {
+		return false, nil
+	}
+	warnPastBounds(catalog.Tasks)
+	ctx, cancel := context.WithTimeout(sess.ctx, tasksSyncTimeout)
+	defer cancel()
+	env, err := sess.command(ctx, typeTasksSync, catalog)
+	if err == nil {
+		var summary protocol.TasksSyncResult
+		if summary, err = decodeResult[protocol.TasksSyncResult](env); err == nil {
+			client.syncedHash = catalog.Hash
+			slog.Info("task catalog synced", "added", summary.Added, "updated", summary.Updated, "removed", summary.Removed, "total", summary.Total)
+			return false, nil
+		}
+	}
+	se, isStation := errors.AsType[*StationError](err)
+	return isStation && se.Retryable && sess.ctx.Err() == nil, err
+}
+
+// taskCatalog returns the tasks:sync payload.
+func (client *Client) taskCatalog() protocol.TasksSync {
 	client.syncMu.Lock()
 	defer client.syncMu.Unlock()
 	return client.taskCatalogLocked()
 }
 
-func (client *Client) taskCatalogLocked() ([]protocol.TaskDefinition, string) {
-	defs := buildTaskDefinitions(client.snapshotForSync(), client.daemonZone())
-	return defs, tasksHash(defs)
+func (client *Client) taskCatalogLocked() protocol.TasksSync {
+	catalog := protocol.TasksSync{Tasks: buildTaskDefinitions(client.snapshotForSync(), client.daemonZone())}
+	catalog.Hash = tasksHash(catalog)
+	return catalog
 }
 
 // daemonZone is the zone tasks without their own timezone are synced in. The
@@ -488,12 +594,12 @@ func (client *Client) daemonZone() string {
 	return "UTC"
 }
 
-// snapshotForSync builds the task set reported in tasks:sync: the TOML tasks
-// plus every supervised service the task manager holds that the TOML doesn't
-// cover. The extras are station-declared services (service:apply, named
-// "station-<id>"); reporting them tells the station they are live here, which
-// gates their deletion. One-shot station executions are left out by the
-// ListServiceTasks filter: they are never a live task on this runner.
+// snapshotForSync builds what tasks:sync reports: the TOML tasks plus every
+// supervised service the task manager holds that the TOML doesn't cover.
+// Station-declared services (service:apply) are not catalog: hello reports
+// them (stationServices), so applying one never changes the catalog hash.
+// One-shot station executions are left out by the ListServiceTasks filter:
+// they are never a live task on this runner.
 func (client *Client) snapshotForSync() map[string]*model.Task {
 	snapshot := map[string]*model.Task{}
 	if client.deps.LocalTasks != nil {
@@ -504,7 +610,7 @@ func (client *Client) snapshotForSync() map[string]*model.Task {
 		}
 	}
 	for _, svc := range client.deps.TaskManager.ListServiceTasks() {
-		if svc == nil {
+		if svc == nil || svc.StationTaskID != "" {
 			continue
 		}
 		if _, ok := snapshot[svc.Name]; !ok {
@@ -514,6 +620,52 @@ func (client *Client) snapshotForSync() map[string]*model.Task {
 	return snapshot
 }
 
+// stationServices is the taskId of every station-declared service this
+// install holds, sorted, for hello: the station removes the ones it no
+// longer has.
+func (client *Client) stationServices() []string {
+	services := []string{}
+	for _, svc := range client.deps.TaskManager.ListServiceTasks() {
+		if svc != nil && svc.StationTaskID != "" {
+			services = append(services, svc.StationTaskID)
+		}
+	}
+	slices.Sort(services)
+	return services
+}
+
+// serviceRef is how a service is named on the wire: exactly one of taskID (a
+// service the station declared) and taskName (one from runwisp.toml).
+type serviceRef struct{ taskID, taskName string }
+
+// serviceRefOf names the service registered as name. A station-declared
+// service isn't registered again until the station re-applies it after a
+// daemon restart, so an update for its run read back from before then has
+// only the "station-" name (stationTaskName) to go by, and that prefix is
+// taken off.
+func (client *Client) serviceRefOf(name string) serviceRef {
+	if task, ok := client.deps.TaskManager.GetTask(name); ok {
+		if task.StationTaskID != "" {
+			return serviceRef{taskID: task.StationTaskID}
+		}
+		return serviceRef{taskName: name}
+	}
+	if id, ok := strings.CutPrefix(name, stationTaskPrefix); ok {
+		return serviceRef{taskID: id}
+	}
+	return serviceRef{taskName: name}
+}
+
+// appendUpdate stores an execution update for delivery, naming a service
+// run's task the way the station knows it.
+func (client *Client) appendUpdate(update *protocol.ExecutionUpdate) {
+	if update != nil && update.TaskName != "" {
+		ref := client.serviceRefOf(update.TaskName)
+		update.TaskID, update.TaskName = ref.taskID, ref.taskName
+	}
+	client.outbox.append(update)
+}
+
 // goodbyeError ends a session the station closed with goodbye.
 type goodbyeError struct{ protocol.Goodbye }
 
@@ -521,15 +673,19 @@ func (g *goodbyeError) Error() string {
 	return fmt.Sprintf("station said goodbye: %s: %s", g.Code, g.Message)
 }
 
-// delay is how long to wait before reconnecting: retryAfterMs plus jitter, or
-// for draining a random time in [0, retryAfterMs] so a fleet spreads out. 0
-// means the station named no wait; the normal backoff applies.
+// maxRetryAfter caps a goodbye's retryAfterMs, the spec's maximum.
+const maxRetryAfter = time.Hour
+
+// delay is how long to wait before reconnecting: retryAfterMs (at most
+// maxRetryAfter) plus jitter, or with retrySpread a random time in [0,
+// retryAfterMs] so a fleet spreads out. 0 means the station named no wait;
+// the normal backoff applies.
 func (g *goodbyeError) delay() time.Duration {
-	after := time.Duration(g.RetryAfterMs) * time.Millisecond
+	after := min(time.Duration(g.RetryAfterMs)*time.Millisecond, maxRetryAfter)
 	if after <= 0 {
 		return 0
 	}
-	if g.Code == protocol.GoodbyeCodeDraining {
+	if g.RetrySpread {
 		return rand.N(after + 1)
 	}
 	return after + rand.N(time.Duration(float64(after)*reconnectJitterFraction)+1)

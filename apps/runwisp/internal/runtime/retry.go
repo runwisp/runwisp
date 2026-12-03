@@ -40,7 +40,7 @@ func (m *defaultTaskManager) scheduleRetry(task *model.Task, failedRun *model.Ru
 		Params:  model.SuppliedFromResolved(task.Parameters, failedRun.Params),
 		Overlay: failedRun.Overlay,
 	})
-	if err != nil && !errors.Is(err, errShuttingDown) {
+	if err != nil && !errors.Is(err, ErrShuttingDown) {
 		slog.Error("Retry failed", "task", task.Name, "attempt", failedRun.RetryAttempt+1, "err", err)
 	}
 }
@@ -79,22 +79,23 @@ func (m *defaultTaskManager) scheduleRestart(task *model.Task, previousRun *mode
 	}
 
 	_, err := m.TriggerRunWithOptions(task.Name, options)
-	if err != nil && !errors.Is(err, errShuttingDown) {
+	if err != nil && !errors.Is(err, ErrShuttingDown) {
 		slog.Error("Restart failed", "task", task.Name, "instance", previousRun.InstanceIndex, "err", err)
 	}
 }
 
 // isServiceStopped reports whether an operator has flagged this service as
-// stopped via the REST / TUI controls. The flag is in-memory only and is
-// cleared on daemon restart.
+// stopped via the REST / TUI controls, or a reload removed it while its
+// restart was pending. The flag is in-memory only and is cleared on daemon
+// restart.
 func (m *defaultTaskManager) isServiceStopped(taskName string) bool {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	ts, exists := m.tasks[taskName]
-	if !exists || ts.supervisor == nil {
-		return false
+	if !exists {
+		return true
 	}
-	return ts.supervisor.IsStopped()
+	return ts.supervisor != nil && ts.supervisor.IsStopped()
 }
 
 // waitForDelay sleeps for the given duration, returning false if stop (nil for

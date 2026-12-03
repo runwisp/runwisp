@@ -34,6 +34,10 @@ type InboundHandler struct {
 	uploader     *LogUploader
 	tracker      *ExecutionTracker
 	now          func() time.Time
+	// serviceLogUpload is the logUpload of each service's latest apply, by its
+	// local task name (see serviceLogUploadFor).
+	svcLogMu         sync.Mutex
+	serviceLogUpload map[string]protocol.LogUpload
 }
 
 // InboundHandlerDeps bundles the collaborators an InboundHandler needs.
@@ -46,14 +50,13 @@ type InboundHandlerDeps struct {
 	AppendUpdate func(*protocol.ExecutionUpdate)
 	Uploader     *LogUploader
 	Tracker      *ExecutionTracker
-	// Now defaults to time.Now; it decides whether a dispatch's notAfter passed.
+	// Now is the clock early stops are timed by; nil is time.Now.
 	Now func() time.Time
 }
 
 func NewInboundHandler(deps InboundHandlerDeps) *InboundHandler {
-	now := deps.Now
-	if now == nil {
-		now = time.Now
+	if deps.Now == nil {
+		deps.Now = time.Now
 	}
 	return &InboundHandler{
 		taskManager:  deps.TaskManager,
@@ -64,7 +67,7 @@ func NewInboundHandler(deps InboundHandlerDeps) *InboundHandler {
 		appendUpdate: deps.AppendUpdate,
 		uploader:     deps.Uploader,
 		tracker:      deps.Tracker,
-		now:          now,
+		now:          deps.Now,
 	}
 }
 
@@ -76,7 +79,7 @@ func (h *InboundHandler) setAvailability(avail executor.Availability) {
 
 // liveAvailability is the boot-time availability with Config recomputed from
 // the current TOML task set, which a reload can grow from or shrink to empty.
-// The other types are fixed at boot by allow_station_dispatch, except that
+// The other types are fixed at boot by RUNWISP_ALLOW=station-dispatch, except that
 // container and compose are re-probed on each connect (setAvailability).
 func (h *InboundHandler) liveAvailability() executor.Availability {
 	h.availMu.Lock()
@@ -95,6 +98,22 @@ func (h *InboundHandler) HandleExecutionDispatch(ctx context.Context, d protocol
 	if err != nil {
 		return err
 	}
+	if err := checkStationID("taskId", d.TaskID); err != nil {
+		return err
+	}
+	if d.LogUpload == "" {
+		return newError(protocol.ErrorCodeInvalid, "logUpload is required")
+	}
+	if err := knownEnum("logUpload", d.LogUpload, protocol.LogUploadValues); err != nil {
+		return err
+	}
+
+	// The stop overtook this dispatch: accept it and finish it at once.
+	if h.tracker.StoppedEarly(executionID, h.now()) {
+		slog.Info("dispatched execution was stopped before it arrived", "executionId", executionID)
+		h.appendUpdate(h.stoppedBeforeDispatch(executionID, d))
+		return nil
+	}
 
 	// Idempotent re-dispatch: the station re-sends a dispatch whose result it
 	// never got. A known execution is accepted again without a second run.
@@ -102,15 +121,14 @@ func (h *InboundHandler) HandleExecutionDispatch(ctx context.Context, d protocol
 		slog.Info("duplicate execution dispatch accepted again", "executionId", executionID)
 		return nil
 	}
-	if d.NotAfter != nil && h.now().After(*d.NotAfter) {
-		h.tracker.Release(executionID)
-		return newError(protocol.ErrorCodeExpired, "dispatch arrived after its notAfter (%s)", d.NotAfter.UTC().Format(time.RFC3339))
-	}
 
 	// Record the pending archive BEFORE the run starts: a crash after the
-	// trigger would otherwise leave a log nobody uploads.
-	if err := h.uploader.RegisterDispatch(ctx, executionID, d.LogStream); err != nil {
-		slog.Warn("failed to record the execution's log for archival", "executionId", executionID, "err", err)
+	// trigger would otherwise leave a log nobody uploads. With logUpload none
+	// the log stays here and nothing is recorded.
+	if d.LogUpload != protocol.LogUploadNone {
+		if err := h.uploader.RegisterDispatch(ctx, executionID, d.LogUpload == protocol.LogUploadStream); err != nil {
+			slog.Warn("failed to record the execution's log for archival", "executionId", executionID, "err", err)
+		}
 	}
 
 	taskName, overlay, err := h.resolveDispatchTask(d)
@@ -120,9 +138,8 @@ func (h *InboundHandler) HandleExecutionDispatch(ctx context.Context, d protocol
 		return err
 	}
 
-	// TOML-defined tasks resolve inputs against their declared params;
-	// buildDynamicStationTask declares an env-kind param per key for inline
-	// executions, so both paths resolve the same way here.
+	// Both paths resolve inputs against the task's declared params: a TOML
+	// task's, or for an inline execution the dispatch's params.
 	run, err := h.taskManager.TriggerRunWithOptions(taskName, runtime.TriggerRunOptions{
 		TriggeredBy: model.TriggeredByStation,
 		ExecutionID: executionID,
@@ -140,11 +157,34 @@ func (h *InboundHandler) HandleExecutionDispatch(ctx context.Context, d protocol
 		}
 		h.tracker.Release(executionID)
 		h.uploader.forget(ctx, executionID)
-		return newError(protocol.ErrorCodeConflict, "%s", err.Error())
+		return managerError(err)
 	}
 
 	slog.Info("execution dispatched", "executionId", executionID, "task", taskName)
 	return nil
+}
+
+// stoppedBeforeDispatch is the finished update of a dispatch whose stop came
+// first: nothing ran, so it has no start, exit code or log. isFailure follows
+// the run's failures policy (the TOML task's for a config spec, then the
+// dispatch's options) as for any stopped run.
+func (h *InboundHandler) stoppedBeforeDispatch(executionID string, d protocol.ExecutionDispatch) *protocol.ExecutionUpdate {
+	task := &model.Task{}
+	if def, err := parseSpec(d.Spec); err == nil {
+		if cfg, ok := def.(*model.ConfigExecution); ok {
+			if own, found := h.taskManager.GetTask(cfg.TaskName); found {
+				task = own
+			}
+		}
+	}
+	_ = applyRunOptions(task, d.Options) // a list that doesn't parse leaves the policy as it was
+	return &protocol.ExecutionUpdate{
+		ExecutionID: executionID,
+		Status:      protocol.ExecutionStatusFinished,
+		FinishedAt:  h.now().UnixMilli(),
+		Reason:      protocol.EndReasonStopped,
+		IsFailure:   new(task.IsFailureReason(model.ReasonStopped, -1, false)),
+	}
 }
 
 // isDuplicateDispatch reports whether the daemon already knows the execution.
@@ -171,20 +211,21 @@ func (h *InboundHandler) isDuplicateDispatch(ctx context.Context, executionID st
 }
 
 // HandleExecutionStop stops a running execution. Stopping one that already
-// finished succeeds: the station's wish already holds.
+// finished succeeds: the station's wish already holds. One the daemon never
+// had is not_found, and remembered: its dispatch may still be on the way.
 func (h *InboundHandler) HandleExecutionStop(ctx context.Context, stop protocol.ExecutionStop) error {
 	executionID, err := requireExecutionID(stop.ExecutionID)
 	if err != nil {
 		return err
 	}
-	grace := time.Duration(stop.GracefulStopMs) * time.Millisecond
-	if err := h.taskManager.StopRunByExecutionID(executionID, grace, stop.Force); err == nil {
+	if err := h.taskManager.StopRunByExecutionID(executionID, 0, false); err == nil {
 		return nil
 	}
 
 	run, runErr := h.findRun(ctx, executionID)
 	if runErr != nil {
 		if errors.Is(runErr, storage.ErrNotFound) {
+			h.tracker.RememberStop(executionID, h.now())
 			return newError(protocol.ErrorCodeNotFound, "execution not found")
 		}
 		return &StationError{Code: protocol.ErrorCodeInternal, Message: "failed to inspect execution for stop", Retryable: true, Err: runErr}
@@ -192,7 +233,8 @@ func (h *InboundHandler) HandleExecutionStop(ctx context.Context, stop protocol.
 	if run.Status.IsTerminal() {
 		return nil
 	}
-	return newError(protocol.ErrorCodeConflict, "execution is not running yet")
+	// The stored run lags the run manager: transient, worth a retry.
+	return newError(protocol.ErrorCodeUnavailable, "execution is not running yet")
 }
 
 // findRun returns the run of a station execution, dispatched or a service
@@ -204,20 +246,19 @@ func (h *InboundHandler) findRun(ctx context.Context, executionID string) (*mode
 // isServiceRun reports whether run, which no dispatch created, is a service
 // instance's run the station hears of. The tracker and the pending archive
 // keep knowing one whose service was since removed, or not yet re-declared
-// after a daemon restart.
+// after a daemon restart; a run with no pending archive (logUpload none) is
+// still known by its stationTaskPrefix name, as in serviceRefOf.
 func (h *InboundHandler) isServiceRun(run *model.Run) bool {
 	if h.tracker.Known(run.ID) || h.uploader.isPending(run.ID) {
 		return true
 	}
-	task, ok := h.taskManager.GetTask(run.TaskName)
-	return ok && task.Kind.IsService()
+	if task, ok := h.taskManager.GetTask(run.TaskName); ok {
+		return task.Kind.IsService()
+	}
+	return strings.HasPrefix(run.TaskName, stationTaskPrefix)
 }
 
-// requireExecutionID trims raw and rejects an empty id.
-func requireExecutionID(raw string) (string, error) {
-	id := strings.TrimSpace(raw)
-	if id == "" {
-		return "", newError(protocol.ErrorCodeInvalid, "executionId is required")
-	}
-	return id, nil
+// requireExecutionID rejects an id outside the station's id grammar.
+func requireExecutionID(id string) (string, error) {
+	return id, checkStationID("executionId", id)
 }

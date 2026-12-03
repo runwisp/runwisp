@@ -21,6 +21,17 @@ const (
 	minStableSessionDuration = reconnectMaxDelay
 )
 
+// newTasksSyncBackoff spaces out retrying a tasks:sync the station refused
+// retryably: 1s, doubling to 30s.
+func newTasksSyncBackoff() *backoff.Exponential {
+	return &backoff.Exponential{
+		Initial:    time.Second,
+		Max:        30 * time.Second,
+		Multiplier: 2,
+		Jitter:     reconnectJitterFraction,
+	}
+}
+
 // newReconnectBackoff never gives up: the daemon keeps reconnecting for as
 // long as it runs.
 func newReconnectBackoff() *backoff.Exponential {

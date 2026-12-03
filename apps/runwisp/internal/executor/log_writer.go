@@ -551,11 +551,13 @@ func (w *LogWriter) Close() error {
 		}
 	}
 
-	// The `.prev` segment (if any) is NOT removed here: retention already
-	// accounts for its size and deletes it when the run itself is purged
-	// (see internal/runtime/retention.go, softdelete_purger.go). Deleting it
-	// on every Close would destroy the pre-rotation output of a run the
-	// instant it ends, before an operator can ever view or download it.
+	// The `.prev` segment (if any) is NOT removed here: retention accounts
+	// for its size and deletes it with the run (see
+	// internal/runtime/retention.go, softdelete_purger.go), and a station
+	// run's log archive includes it before the upload deletes it
+	// (logutil.Segments). Deleting it on every Close would destroy the
+	// pre-rotation output of a run the instant it ends, before an operator
+	// can ever view or download it.
 
 	return errors.Join(errs...)
 }

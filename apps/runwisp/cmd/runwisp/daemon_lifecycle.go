@@ -54,7 +54,6 @@ func startStationClient(
 		RunRepo:           svc.DB,
 		PendingUploadRepo: svc.DB,
 		Outbox:            svc.DB,
-		Credentials:       svc.DB,
 		EventBus:          svc.EventBus,
 		LocalTasks:        svc.Tasks,
 		LogDir:            flags.LogDir(),
@@ -79,16 +78,16 @@ func startStationClient(
 		return cancelStation, &stationWG
 	}
 
+	// Outlives stationCtx: runs that end during the shutdown drain still get
+	// their updates stored (gracefulShutdown stops it after the drain).
+	svc.StopStationBridge = stationClient.StartBridge(stationCtx)
 	stationWG.Add(1)
 	go func() {
 		defer crashguard.Guard()
 		defer stationWG.Done()
-		// Backlog recovery does real HTTP PUTs (up to 90s each) against the
-		// Station peer; running it here (not before srv.Start) means a slow or
-		// unreachable peer can never delay the UI/API from becoming
-		// available. stationCtx cancellation (on shutdown) unblocks it the same
-		// way it unblocks Run below.
-		stationClient.RecoverArchiveBacklog(stationCtx)
+		// Recovery only reads and writes the local database; the archives it
+		// leaves pending upload after the first welcome.
+		stationClient.Recover(stationCtx, svc.UnfinishedRuns)
 		if runErr := stationClient.Run(stationCtx); runErr != nil {
 			slog.Error("Station integration stopped", "err", runErr)
 		}
@@ -125,7 +124,7 @@ func requestSelfRestart(allowStationDispatch bool, fatalCh chan<- error) error {
 // dashboard can explain a restart it can't do instead of sending one.
 func selfRestartBlocker(allowStationDispatch bool) error {
 	if !allowStationDispatch {
-		return errors.New("station dispatch disabled (set [daemon] allow_station_dispatch = true to enable)")
+		return station.DisabledError{Reason: "station dispatch disabled (set RUNWISP_ALLOW=station-dispatch to enable)"}
 	}
 	if !autostart.RunningUnderServiceManager() {
 		return errors.New("daemon is not managed by a service manager; restart it manually")
@@ -143,7 +142,7 @@ var errUpgradeRestart = errors.New("upgraded by the station; exiting so the serv
 // manager must be there to start the new one.
 func stationUpgradeBlocker(allowStationUpgrade bool) error {
 	if !allowStationUpgrade {
-		return errors.New("station upgrades disabled (set [daemon] allow_station_upgrade = true to enable)")
+		return station.DisabledError{Reason: "station upgrades disabled (set RUNWISP_ALLOW=station-upgrade to enable)"}
 	}
 	if !isReleaseBuild(version.Version) {
 		return errors.New("this runwisp was built from source")
@@ -242,6 +241,10 @@ func gracefulShutdown(cancelStation context.CancelFunc, stationWG *sync.WaitGrou
 	waitInput(inputCtx, stationWG, srv)
 
 	waitDrain(svc, effectiveTaskTimeout(time.Duration(svc.TaskShutdownTimeout.Load())))
+	// After the drain, so the runs it ended have their updates stored.
+	if svc.StopStationBridge != nil {
+		svc.StopStationBridge()
+	}
 	// After the drain, so a handler run being stopped can still report its exit.
 	if svc.Apps != nil {
 		svc.Apps.Close()

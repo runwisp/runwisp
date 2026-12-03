@@ -34,13 +34,13 @@ type Target struct {
 	Headers map[string]string
 }
 
-// Archive gzips logFilePath and uploads it to target. Returns the gzipped
+// Archive gzips the log segments, joined in order, and uploads them to target. Returns the gzipped
 // byte count on success. Retries up to MaxAttempts on network errors and
 // 5xx responses with exponential backoff. allowInsecure also accepts http://
 // upload URLs; pair it with SafeClient(true). Plain http:// sends the runner
 // token and every command unencrypted: fine on a network you trust
 // (localhost, your LAN, a VPN like Tailscale); use HTTPS anywhere else.
-func Archive(ctx context.Context, client *http.Client, target Target, logFilePath string, allowInsecure bool) (int64, error) {
+func Archive(ctx context.Context, client *http.Client, target Target, segments []string, allowInsecure bool) (int64, error) {
 	if client == nil {
 		client = SafeClient(allowInsecure, "")
 	}
@@ -50,7 +50,7 @@ func Archive(ctx context.Context, client *http.Client, target Target, logFilePat
 	if err := validateTarget(target, allowInsecure); err != nil {
 		return 0, &PermanentError{StatusCode: 0, Status: err.Error()}
 	}
-	return archive(ctx, client, target, logFilePath, uploadRetryDelays)
+	return archive(ctx, client, target, segments, uploadRetryDelays)
 }
 
 // uploadRetryDelays are the waits between upload attempts: 2s, then 4s.
@@ -60,8 +60,8 @@ var uploadRetryDelays = [MaxAttempts - 1]time.Duration{2 * time.Second, 4 * time
 // delays between attempts. Split out of Archive so transport tests can
 // exercise the mechanics against a loopback test server, which
 // validateTarget rejects, without real-time waits.
-func archive(ctx context.Context, client *http.Client, target Target, logFilePath string, delays [MaxAttempts - 1]time.Duration) (int64, error) {
-	compressed, size, err := gzipFile(logFilePath)
+func archive(ctx context.Context, client *http.Client, target Target, segments []string, delays [MaxAttempts - 1]time.Duration) (int64, error) {
+	compressed, size, err := gzipFile(segments...)
 	if err != nil {
 		return 0, err
 	}
@@ -120,46 +120,79 @@ func putChunk(ctx context.Context, client *http.Client, target Target, data []by
 	return size, nil
 }
 
-func gzipFile(path string) (*os.File, int64, error) {
-	src, err := os.Open(path)
-	if err != nil {
-		return nil, 0, fmt.Errorf("logarchive: open log file: %w", err)
+// gzipFile compresses the log segments at paths, joined in order, into an
+// unlinked temp file in the block layout described in blocks.go. Every
+// segment ends at a line end, so the join is the run's log. The header holds
+// the block table, so the deflate stream is spooled to a second temp file
+// first; memory stays bounded for any log size.
+func gzipFile(paths ...string) (*os.File, int64, error) {
+	readers := make([]io.Reader, 0, len(paths))
+	for _, path := range paths {
+		f, err := os.Open(path)
+		if err != nil {
+			return nil, 0, fmt.Errorf("logarchive: open log file: %w", err)
+		}
+		defer f.Close()
+		readers = append(readers, f)
 	}
-	defer src.Close()
+	src := io.MultiReader(readers...)
 
-	tmp, err := os.CreateTemp("", "runwisp-log-*.gz")
+	deflated, err := unlinkedTemp("runwisp-log-*.deflate")
 	if err != nil {
 		return nil, 0, fmt.Errorf("logarchive: create compressed log spool: %w", err)
 	}
-	tmpPath := tmp.Name()
-	keep := false
-	defer func() {
-		if !keep {
-			_ = tmp.Close()
-			_ = os.Remove(tmpPath)
-		}
-	}()
-
-	gz := gzip.NewWriter(tmp)
-	if _, err := io.Copy(gz, src); err != nil {
-		_ = gz.Close()
+	defer deflated.Close()
+	blocks, crc, rawSize, err := deflateBlocks(deflated, src)
+	if err != nil {
 		return nil, 0, fmt.Errorf("logarchive: gzip log file: %w", err)
 	}
-	if err := gz.Close(); err != nil {
-		return nil, 0, fmt.Errorf("logarchive: close gzip writer: %w", err)
+
+	tmp, err := unlinkedTemp("runwisp-log-*.gz")
+	if err != nil {
+		return nil, 0, fmt.Errorf("logarchive: create compressed log spool: %w", err)
+	}
+	if err := writeMember(tmp, deflated, blocks, crc, rawSize); err != nil {
+		_ = tmp.Close()
+		return nil, 0, fmt.Errorf("logarchive: gzip log file: %w", err)
 	}
 	info, err := tmp.Stat()
 	if err != nil {
+		_ = tmp.Close()
 		return nil, 0, fmt.Errorf("logarchive: stat compressed log spool: %w", err)
 	}
-	// Keep the open descriptor for retries, but remove the directory entry so a
-	// crash during upload cannot leave a stale compressed copy on disk. CreateTemp
-	// uses mode 0600, so the spool is private while it exists.
-	if err := os.Remove(tmpPath); err != nil {
-		return nil, 0, fmt.Errorf("logarchive: unlink compressed log spool: %w", err)
-	}
-	keep = true
 	return tmp, info.Size(), nil
+}
+
+// writeMember writes the gzip member: header, the spooled deflate stream,
+// trailer.
+func writeMember(dst io.Writer, deflated io.ReadSeeker, blocks []archiveBlock, crc uint32, rawSize int64) error {
+	if _, err := dst.Write(gzipHeader(blocks)); err != nil {
+		return err
+	}
+	if _, err := deflated.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	if _, err := io.Copy(dst, deflated); err != nil {
+		return err
+	}
+	_, err := dst.Write(gzipTrailer(crc, rawSize))
+	return err
+}
+
+// unlinkedTemp creates a temp file and removes its directory entry at once:
+// the open descriptor keeps it readable for retries, and a crash can't leave
+// a stale compressed copy on disk. CreateTemp uses mode 0600, so the spool
+// is private while it has a name.
+func unlinkedTemp(pattern string) (*os.File, error) {
+	f, err := os.CreateTemp("", pattern)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Remove(f.Name()); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return f, nil
 }
 
 func putOnce(ctx context.Context, client *http.Client, target Target, compressed io.ReaderAt, size int64) error {

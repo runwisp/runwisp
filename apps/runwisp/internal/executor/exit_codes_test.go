@@ -4,10 +4,13 @@
 package executor
 
 import (
+	"os/exec"
+	"syscall"
 	"testing"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestEndReason_ExitCodeClassification(t *testing.T) {
@@ -32,4 +35,19 @@ func TestEndReason_ExitCodeClassification(t *testing.T) {
 			assert.Equal(t, tt.wantEnd, tt.result.EndReason())
 		})
 	}
+}
+
+// A process a signal killed has no exit code of its own: the result carries
+// the signal number, and an exit that wasn't a signal carries none.
+func TestClassifyExecuteResult_SignalAndExit(t *testing.T) {
+	killed := exec.Command("sh", "-c", "kill -KILL $$").Run()
+	require.Error(t, killed)
+	res := classifyExecuteResult(t.Context(), "", -1, killed)
+	assert.Equal(t, -1, res.ExitCode)
+	assert.Equal(t, int(syscall.SIGKILL), res.Signal)
+
+	exited := exec.Command("sh", "-c", "exit 3").Run()
+	res = classifyExecuteResult(t.Context(), "", 3, exited)
+	assert.Equal(t, 3, res.ExitCode)
+	assert.Zero(t, res.Signal)
 }

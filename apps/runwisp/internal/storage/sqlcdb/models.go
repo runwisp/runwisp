@@ -62,6 +62,7 @@ type Run struct {
 	PurgePending    int64             `json:"purge_pending"`
 	StreakID        *string           `json:"streak_id"`
 	SkipReason      *string           `json:"skip_reason"`
+	Signal          *int64            `json:"signal"`
 }
 
 type StationOutbox struct {

@@ -16,7 +16,15 @@ LIMIT ?;
 DELETE FROM station_outbox WHERE seq <= ?;
 
 -- name: ListOutboxExecutions :many
+-- Oldest first, by each execution's first stored update.
 SELECT execution_id, CAST(MAX(finished) AS INTEGER) AS finished FROM station_outbox
 GROUP BY execution_id
-ORDER BY execution_id;
+ORDER BY MIN(seq);
 
+
+-- name: FirstOutboxSeq :one
+SELECT CAST(COALESCE(MIN(seq), 0) AS INTEGER) AS seq FROM station_outbox
+WHERE execution_id = ?;
+
+-- name: DeleteAllOutboxUpdates :exec
+DELETE FROM station_outbox;

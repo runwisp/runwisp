@@ -22,10 +22,14 @@ const (
 	maxLogLineSize = 1024 * 1024
 )
 
-// newLineScanner returns a line scanner over r sized for log files.
-func newLineScanner(r io.Reader) *bufio.Scanner {
+// newLineScanner returns a line scanner over r sized for log files. buf, if
+// not nil, is its starting buffer, so one buffer can serve many scans.
+func newLineScanner(r io.Reader, buf []byte) *bufio.Scanner {
+	if buf == nil {
+		buf = make([]byte, ScanBufferSize)
+	}
 	scanner := bufio.NewScanner(r)
-	scanner.Buffer(make([]byte, ScanBufferSize), maxLogLineSize)
+	scanner.Buffer(buf, maxLogLineSize)
 	return scanner
 }
 
@@ -66,15 +70,20 @@ func FormatLine(text, stream string) string {
 //   - anything else → ("stdout", line as-is)
 //
 // The trailing newline (if any) is stripped from the returned text.
-func ParseStreamPrefix(line string) (stream, text string) {
-	trimmed := strings.TrimSuffix(line, "\n")
-	if rest, ok := strings.CutPrefix(trimmed, "[ERR] "); ok {
+//
+// It takes a string or bytes alike, so a scan can parse the scanner's buffer
+// without copying it.
+func ParseStreamPrefix[S ~string | ~[]byte](line S) (stream string, text S) {
+	if n := len(line); n > 0 && line[n-1] == '\n' {
+		line = line[:n-1]
+	}
+	if rest, ok := cutPrefix(line, "[ERR] "); ok {
 		return StreamStderr, rest
 	}
-	if rest, ok := stripSystemPrefix(trimmed); ok {
+	if rest, ok := stripSystemPrefix(line); ok {
 		return StreamSystem, rest
 	}
-	return StreamStdout, trimmed
+	return StreamStdout, line
 }
 
 // SystemLine formats msg as a run log's system line, the form
@@ -95,22 +104,32 @@ func AppendSystemLine(logPath string, now time.Time, msg string) error {
 }
 
 // stripSystemPrefix peels an optional "[<ts>] " prefix followed by "[SYSTEM] ".
-// Returns (rest, true) on match, ("", false) otherwise. Never panics.
-func stripSystemPrefix(line string) (string, bool) {
-	rest := line
-	if strings.HasPrefix(rest, "[") {
-		end := strings.Index(rest, "] ")
-		if end > 0 {
-			head := rest[1:end]
-			if head != "SYSTEM" && len(head) >= 19 {
-				rest = rest[end+2:]
+// Returns (rest, true) on match, (zero, false) otherwise. Never panics.
+func stripSystemPrefix[S ~string | ~[]byte](line S) (rest S, ok bool) {
+	rest = line
+	if len(rest) > 0 && rest[0] == '[' {
+		for end := 1; end+1 < len(rest); end++ {
+			if rest[end] == ']' && rest[end+1] == ' ' {
+				// A timestamp has at least 19 characters ("SYSTEM" has 6).
+				if end > 19 {
+					rest = rest[end+2:]
+				}
+				break
 			}
 		}
 	}
-	if r, ok := strings.CutPrefix(rest, "[SYSTEM] "); ok {
+	if r, ok := cutPrefix(rest, "[SYSTEM] "); ok {
 		return r, true
 	}
-	return "", false
+	return rest[:0], false
+}
+
+// cutPrefix is strings.CutPrefix for a string or bytes.
+func cutPrefix[S ~string | ~[]byte](s S, prefix string) (S, bool) {
+	if len(s) < len(prefix) || string(s[:len(prefix)]) != prefix {
+		return s, false
+	}
+	return s[len(prefix):], true
 }
 
 // LogLineRecord is one line read back from disk by ReadLineRange. LineNum is
@@ -201,7 +220,7 @@ func readCurrentSegment(file *os.File, indices []int64, meta LogMeta, startLine,
 	if _, err := file.Seek(startOffset, io.SeekStart); err != nil {
 		return nil, err
 	}
-	scanner := newLineScanner(file)
+	scanner := newLineScanner(file, nil)
 	return collectLines(scanner, startLine, limit)
 }
 
@@ -217,6 +236,17 @@ func resolvePrevSegment(logPath string, meta LogMeta) (prevPath string, exists b
 		firstAvailable = meta.PrevStart
 	}
 	return prevPath, exists, firstAvailable
+}
+
+// Segments returns a run's on-disk log files in line order (the `.prev`
+// segment, if any, then the current one) and the absolute line the first one
+// starts at. Joined, they are every line the daemon still holds.
+func Segments(logPath string) (paths []string, firstLine int64) {
+	prevPath, prevExists, firstLine := resolvePrevSegment(logPath, ReadLogMeta(logPath))
+	if prevExists {
+		return []string{prevPath, logPath}, firstLine
+	}
+	return []string{logPath}, firstLine
 }
 
 // ResolveStartLine converts `from` into an absolute line number: negative
@@ -260,7 +290,7 @@ func readSegmentRange(path string, segmentStart, startAt, limit int64) ([]LogLin
 		return nil, err
 	}
 	defer f.Close()
-	return collectLines(newLineScanner(f), start, limit)
+	return collectLines(newLineScanner(f, nil), start, limit)
 }
 
 // openSegmentAt opens a segment whose first line is absolute line segmentStart
@@ -293,36 +323,45 @@ func openSegmentAt(path string, indices []int64, segmentStart, line int64) (f *o
 // order. Line numbers are absolute across both segments. A false return from
 // visit stops the scan successfully.
 func ScanLines(ctx context.Context, logPath string, firstN int64, visit func(LogLineRecord) bool) error {
+	return ScanLineBytes(ctx, logPath, firstN, nil, func(n int64, stream string, text []byte) bool {
+		return visit(LogLineRecord{LineNum: n, Stream: stream, Text: string(text)})
+	})
+}
+
+// ScanLineBytes is ScanLines without a copy per line: text points into the
+// scan buffer and is valid only until visit returns. buf, if not nil, is
+// the scan buffer, so one buffer can serve the scans of many runs.
+func ScanLineBytes(ctx context.Context, logPath string, firstN int64, buf []byte, visit func(n int64, stream string, text []byte) bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	sc := ReadSidecar(logPath)
 	meta := sc.Meta
 	if firstN < meta.RotatedLines {
-		done, err := scanSegment(ctx, PrevPath(logPath), nil, meta.PrevStart, firstN, visit)
+		done, err := scanSegment(ctx, PrevPath(logPath), nil, meta.PrevStart, firstN, buf, visit)
 		if err != nil || done {
 			return err
 		}
 	}
-	_, err := scanSegment(ctx, logPath, sc.Index, meta.RotatedLines, firstN, visit)
+	_, err := scanSegment(ctx, logPath, sc.Index, meta.RotatedLines, firstN, buf, visit)
 	return err
 }
 
 // scanSegment returns done when visit asked to stop. A missing segment is
 // skipped, since there may be no .prev or the run may have been pruned.
-func scanSegment(ctx context.Context, path string, indices []int64, segmentStart, firstN int64, visit func(LogLineRecord) bool) (bool, error) {
+func scanSegment(ctx context.Context, path string, indices []int64, segmentStart, firstN int64, buf []byte, visit func(n int64, stream string, text []byte) bool) (bool, error) {
 	f, current, err := openSegmentAt(path, indices, segmentStart, firstN)
 	if f == nil {
 		return false, err
 	}
 	defer f.Close()
-	scanner := newLineScanner(f)
+	scanner := newLineScanner(f, buf)
 	for scanner.Scan() {
 		if err := ctx.Err(); err != nil {
 			return false, err
 		}
-		stream, text := ParseStreamPrefix(scanner.Text())
-		if !visit(LogLineRecord{LineNum: current, Stream: stream, Text: text}) {
+		stream, text := ParseStreamPrefix(scanner.Bytes())
+		if !visit(current, stream, text) {
 			return true, nil
 		}
 		current++

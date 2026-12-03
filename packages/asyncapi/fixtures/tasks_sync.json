@@ -1,7 +1,6 @@
 {
   "type": "tasks:sync",
   "id": "d7",
-  "sentAt": "2026-11-12T10:00:00.123Z",
   "data": {
     "hash": "9b1c4e7f20a3d5c8",
     "tasks": [
@@ -10,7 +9,6 @@
         "kind": "task",
         "group": "db",
         "description": "Nightly dump",
-        "enabled": true,
         "spec": {
           "type": "shell",
           "script": "pg_dump app > /backups/app.sql",
@@ -31,7 +29,6 @@
         },
         "maxConcurrent": 1,
         "onOverlap": "skip",
-        "restartPolicy": "never",
         "maxRetries": 2,
         "retryDelayMs": 60000,
         "retryBackoff": "exponential",
@@ -44,8 +41,9 @@
         ],
         "jitterMs": 30000,
         "catchUp": "latest",
-        "params": {
-          "TARGET": {
+        "params": [
+          {
+            "key": "TARGET",
             "kind": "env",
             "type": "string",
             "required": true,
@@ -57,19 +55,19 @@
             "allowCustom": true,
             "description": "What to dump"
           }
-        }
+        ]
       },
       {
         "name": "web",
         "kind": "service",
-        "enabled": true,
         "spec": {
           "type": "shell",
           "script": "node server.js"
         },
+        "restartPolicy": "always",
+        "autostart": true,
         "service": {
           "instances": 2,
-          "autostart": true,
           "restartDelayMs": 1000,
           "restartBackoff": "exponential",
           "backoffResetAfterMs": 60000
@@ -79,6 +77,63 @@
           "projectName": "shop",
           "service": "web"
         }
+      },
+      {
+        "name": "report",
+        "kind": "task",
+        "spec": {
+          "type": "container",
+          "script": "python report.py",
+          "baseImage": "python:3.13-alpine",
+          "blocks": [
+            {
+              "label": "deps",
+              "dockerfile": "RUN pip install requests"
+            }
+          ],
+          "env": {
+            "LANG": "C.UTF-8"
+          },
+          "volumes": [
+            {
+              "host": "/srv/reports",
+              "container": "/out",
+              "readOnly": true
+            }
+          ],
+          "ports": [
+            {
+              "host": 8080,
+              "container": 80,
+              "protocol": "tcp"
+            }
+          ]
+        }
+      },
+      {
+        "name": "ping",
+        "kind": "task",
+        "spec": {
+          "type": "http",
+          "method": "POST",
+          "url": "https://example.com/hook",
+          "headers": [
+            {
+              "key": "Authorization",
+              "value": "Bearer x"
+            }
+          ],
+          "body": {
+            "kind": "form",
+            "fields": [
+              {
+                "key": "a",
+                "value": "1"
+              }
+            ]
+          }
+        },
+        "manualTrigger": false
       }
     ]
   }

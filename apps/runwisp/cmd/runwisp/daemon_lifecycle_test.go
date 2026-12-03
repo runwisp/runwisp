@@ -83,7 +83,7 @@ func TestWaitInput_ImmediateReturnWhenNothingPending(t *testing.T) {
 }
 
 // TestRequestSelfRestart_RejectsWithoutStationDispatchOptIn is the bug-first
-// regression for agent:restart bypassing allow_station_dispatch: restarting the
+// regression for agent:restart bypassing RUNWISP_ALLOW=station-dispatch: restarting the
 // daemon process is at least as sensitive as the ad-hoc dispatch that flag
 // already gates (see internal/station/dispatch_resolver.go), so it must be
 // refused the same way — regardless of whether the daemon happens to be
@@ -94,7 +94,7 @@ func TestRequestSelfRestart_RejectsWithoutStationDispatchOptIn(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected requestSelfRestart(false) to be rejected")
 	}
-	const want = "station dispatch disabled (set [daemon] allow_station_dispatch = true to enable)"
+	const want = "station dispatch disabled (set RUNWISP_ALLOW=station-dispatch to enable)"
 	if err.Error() != want {
 		t.Fatalf("err = %q, want %q", err.Error(), want)
 	}
@@ -190,6 +190,20 @@ func TestGracefulShutdown_WaitsForTaskManagerKill(t *testing.T) {
 	if !slow.finished.Load() {
 		t.Fatal("gracefulShutdown returned before the task manager finished its force-kill")
 	}
+}
+
+// The station bridge is stopped only after the drain, so a run the drain ends
+// still gets its update stored.
+func TestGracefulShutdown_StopsTheStationBridgeAfterTheDrain(t *testing.T) {
+	svc := minimalServices(t)
+	slow := &slowShutdownManager{TaskManager: svc.TaskManager}
+	svc.TaskManager = slow
+	var drainedFirst atomic.Bool
+	svc.StopStationBridge = func() { drainedFirst.Store(slow.finished.Load()) }
+
+	var stationWG sync.WaitGroup
+	gracefulShutdown(func() {}, &stationWG, svc, nil)
+	assert.True(t, drainedFirst.Load())
 }
 
 // stuckServiceManager has a service that never stops on its own.

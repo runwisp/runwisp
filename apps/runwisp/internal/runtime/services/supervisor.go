@@ -43,8 +43,11 @@ type slotState struct {
 	// than merely stopped.
 	exitFailed bool
 	// lastExit is the exit code of the slot's most recent run, nil until one
-	// has exited. Reported so the UI can say why an instance is down.
+	// has exited on its own. Reported so the UI can say why an instance is down.
 	lastExit *int
+	// lastSignal is the signal that killed the slot's most recent run, 0 when
+	// it wasn't killed by one.
+	lastSignal int
 	// lastRun is the id of the slot's most recent ended run, "" until one
 	// has ended. Reported so the station can link an instance that is down
 	// to the run that left it so.
@@ -352,8 +355,17 @@ func (s *Supervisor) IsStopped() bool { return s.stopped }
 // for the FATAL event payload and tests.
 func (s *Supervisor) StartFails(idx int) int { return s.slot(idx).startFails }
 
-// SetLastExitCode records the exit code of the slot's run that just ended.
-func (s *Supervisor) SetLastExitCode(idx, code int) { s.mutateSlot(idx).lastExit = &code }
+// SetLastExit records how the slot's run that just ended went: its exit code,
+// nil when it never exited on its own, and the signal that killed it, 0 for
+// none.
+func (s *Supervisor) SetLastExit(idx int, code *int, signal int) {
+	st := s.mutateSlot(idx)
+	st.lastExit, st.lastSignal = code, signal
+}
+
+// LastSignal returns the signal that killed the slot's most recent run, 0
+// when none did or no run has ended since the daemon started.
+func (s *Supervisor) LastSignal(idx int) int { return s.slot(idx).lastSignal }
 
 // SetLastRun records the id of the slot's run that just ended.
 func (s *Supervisor) SetLastRun(idx int, runID string) { s.mutateSlot(idx).lastRun = runID }
@@ -363,7 +375,7 @@ func (s *Supervisor) SetLastRun(idx int, runID string) { s.mutateSlot(idx).lastR
 func (s *Supervisor) LastRun(idx int) string { return s.slot(idx).lastRun }
 
 // LastExitCode returns the exit code of the slot's most recent run, nil when
-// none has exited since the daemon started.
+// that run never exited on its own or none has run since the daemon started.
 func (s *Supervisor) LastExitCode(idx int) *int {
 	code := s.slot(idx).lastExit
 	if code == nil {

@@ -13,6 +13,11 @@ import (
 	"strings"
 )
 
+// ErrUnknownEndReason marks a `failures` token that names an end reason this
+// build doesn't know. A receiver of a newer station's spec refuses it as
+// unsupported, where other parse errors are invalid.
+var ErrUnknownEndReason = errors.New("unknown end reason")
+
 // FailedExecutionReasons are the end reasons that represent a run which actually
 // executed (or attempted to start) and failed — the only reasons where
 // automatically re-running the command is meaningful. It is the fixed ceiling
@@ -147,6 +152,51 @@ func ParseFailures(tokens []string) (*FailureSpec, error) {
 	return spec, nil
 }
 
+// Strings renders the spec as `failures` tokens in ParseFailures' grammar, so
+// ParseFailures(spec.Strings()) reads back an equal spec. A delta prefixes each
+// token with + or -. An empty spec renders as an empty, non-nil slice: an
+// explicit `failures = []` still means something, unlike an unset key.
+func (s *FailureSpec) Strings() []string {
+	out := []string{}
+	emit := func(drop bool, tok string) {
+		switch {
+		case !s.Delta:
+		case drop:
+			tok = "-" + tok
+		default:
+			tok = "+" + tok
+		}
+		out = append(out, tok)
+	}
+	for _, r := range slices.Sorted(maps.Keys(s.AddReasons)) {
+		emit(false, string(r))
+	}
+	for _, r := range slices.Sorted(maps.Keys(s.DropReasons)) {
+		emit(true, string(r))
+	}
+	for _, rg := range s.AddRanges {
+		emit(false, rangeToken(rg))
+	}
+	for _, rg := range s.DropRanges {
+		emit(true, rangeToken(rg))
+	}
+	for _, p := range s.AddPatterns {
+		emit(false, outputTokenPrefix+p)
+	}
+	for _, p := range s.DropPatterns {
+		emit(true, outputTokenPrefix+p)
+	}
+	return out
+}
+
+// rangeToken renders an inclusive exit-code range as "N" or "N-M".
+func rangeToken(rg [2]int) string {
+	if rg[0] == rg[1] {
+		return strconv.Itoa(rg[0])
+	}
+	return fmt.Sprintf("%d-%d", rg[0], rg[1])
+}
+
 // stripFailurePrefix peels an optional leading +/- off a token, reporting
 // whether it was a drop ("-") and whether any prefix was present (delta).
 func stripFailurePrefix(tok string) (rest string, drop, delta bool) {
@@ -188,7 +238,7 @@ func (s *FailureSpec) addToken(tok, raw string, drop bool) error {
 		return fmt.Errorf("failures: %q cannot be treated as a failure", tok)
 	}
 	if !slices.Contains(AllEndReasons, reason) {
-		return fmt.Errorf("failures: %q is not a known end reason or exit-code token", tok)
+		return fmt.Errorf("%w: failures: %q is not a known end reason or exit-code token", ErrUnknownEndReason, tok)
 	}
 	if drop {
 		s.DropReasons[reason] = struct{}{}

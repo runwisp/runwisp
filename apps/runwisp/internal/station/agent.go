@@ -5,11 +5,13 @@ package station
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	goruntime "runtime"
 	"strings"
 
+	"github.com/runwisp/runwisp/apps/runwisp/internal/executor"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/generated/protocol"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/update"
 	"golang.org/x/mod/semver"
@@ -43,41 +45,73 @@ func (client *Client) features() map[string]*protocol.FeatureStatus {
 	out := make(map[string]*protocol.FeatureStatus, len(execTypes)+2)
 	avail := client.handler.liveAvailability()
 	for execType, name := range execTypes {
-		status := avail.ForType(execType)
-		out[name] = &protocol.FeatureStatus{Available: status.Available, Reason: status.Reason}
+		out[name] = backendFeature(avail.ForType(execType))
 	}
 	out[featureAgentRestart] = featureStatus(client.restartBlocker())
 	out[featureAgentUpgrade] = featureStatus(client.upgradeBlocker())
 	return out
 }
 
+// DisabledError is a feature the operator turned off in the daemon's
+// config, as opposed to one this host can't provide.
+type DisabledError struct{ Reason string }
+
+func (e DisabledError) Error() string { return e.Reason }
+
 func featureStatus(blocker error) *protocol.FeatureStatus {
-	if blocker != nil {
-		return &protocol.FeatureStatus{Reason: blocker.Error()}
+	switch {
+	case blocker == nil:
+		return &protocol.FeatureStatus{State: protocol.FeatureStateAvailable}
+	case errors.As(blocker, new(DisabledError)):
+		return &protocol.FeatureStatus{State: protocol.FeatureStateDisabled, Reason: blocker.Error()}
+	default:
+		return &protocol.FeatureStatus{State: protocol.FeatureStateUnavailable, Reason: blocker.Error()}
 	}
-	return &protocol.FeatureStatus{Available: true}
 }
 
-// missingFeatures describes the required features this daemon lacks or can't
-// use right now, "" when it has them all.
-func (client *Client) missingFeatures(requires []string) string {
-	if len(requires) == 0 {
-		return ""
+func backendFeature(s executor.BackendStatus) *protocol.FeatureStatus {
+	switch {
+	case s.Available:
+		return &protocol.FeatureStatus{State: protocol.FeatureStateAvailable}
+	case s.Policy:
+		return &protocol.FeatureStatus{State: protocol.FeatureStateDisabled, Reason: s.Reason}
+	default:
+		return &protocol.FeatureStatus{State: protocol.FeatureStateUnavailable, Reason: s.Reason}
 	}
+}
+
+// missingFeatures refuses the command when this daemon lacks a required
+// feature or can't use it right now: forbidden when every one missing is
+// disabled by the operator, else unsupported. nil when it has them all.
+func (client *Client) missingFeatures(requires []string) error {
 	have := client.features()
 	var missing []string
+	code := protocol.ErrorCodeForbidden
 	for _, name := range requires {
 		switch status, ok := have[name]; {
 		case !ok:
 			missing = append(missing, name+" (not supported by this daemon)")
-		case !status.Available:
+			code = protocol.ErrorCodeUnsupported
+		case status.State != protocol.FeatureStateAvailable:
 			missing = append(missing, name+" ("+status.Reason+")")
+			if status.State != protocol.FeatureStateDisabled {
+				code = protocol.ErrorCodeUnsupported
+			}
 		}
 	}
 	if len(missing) == 0 {
-		return ""
+		return nil
 	}
-	return "missing required features: " + strings.Join(missing, ", ")
+	return newError(code, "missing required features: %s", strings.Join(missing, ", "))
+}
+
+// blockedError refuses a command whose feature is blocked: forbidden when the
+// operator turned it off, unsupported when this daemon can't provide it.
+func blockedError(blocker error) error {
+	if errors.As(blocker, new(DisabledError)) {
+		return newError(protocol.ErrorCodeForbidden, "%s", blocker.Error())
+	}
+	return newError(protocol.ErrorCodeUnsupported, "%s", blocker.Error())
 }
 
 // agentInfo identifies this daemon in hello and agent:update.
@@ -96,8 +130,8 @@ func (client *Client) agentInfo() *protocol.AgentInfo {
 }
 
 var (
-	errRestartUnsupported = newError(protocol.ErrorCodeForbidden, "this daemon can't restart itself")
-	errUpgradeUnsupported = newError(protocol.ErrorCodeForbidden, "this daemon can't upgrade itself")
+	errRestartUnsupported = errors.New("this daemon can't restart itself")
+	errUpgradeUnsupported = errors.New("this daemon can't upgrade itself")
 )
 
 func (client *Client) restartBlocker() error {
@@ -121,7 +155,7 @@ func (client *Client) upgradeBlocker() error {
 // restarts. Refused unless a service manager will bring the daemon back.
 func (client *Client) restart() (any, error) {
 	if err := client.restartBlocker(); err != nil {
-		return nil, newError(protocol.ErrorCodeForbidden, "%s", err.Error())
+		return nil, blockedError(err)
 	}
 	slog.Info("restarting on station request")
 	return followUp{then: func() {
@@ -141,7 +175,7 @@ func (client *Client) upgrade(ctx context.Context, version string) (any, error) 
 		return nil, newError(protocol.ErrorCodeInvalid, "version %q is not a release tag", version)
 	}
 	if err := client.upgradeBlocker(); err != nil {
-		return nil, newError(protocol.ErrorCodeForbidden, "%s", err.Error())
+		return nil, blockedError(err)
 	}
 	if !client.upgradeMu.TryLock() {
 		return nil, newError(protocol.ErrorCodeBusy, "an upgrade is already running")
@@ -153,24 +187,4 @@ func (client *Client) upgrade(ctx context.Context, version string) (any, error) 
 		return nil, &StationError{Code: protocol.ErrorCodeInternal, Message: "upgrade failed", Retryable: true, Err: err}
 	}
 	return followUp{then: restart}, nil
-}
-
-// rotateToken answers agent:credentials: the new token is stored durably
-// before the ok, and the next connection uses it.
-func (client *Client) rotateToken(ctx context.Context, token string) error {
-	token = strings.TrimSpace(token)
-	if token == "" {
-		return newError(protocol.ErrorCodeInvalid, "token is required")
-	}
-	if client.deps.Credentials == nil {
-		return newError(protocol.ErrorCodeForbidden, "this daemon can't store a new token")
-	}
-	if err := saveRotatedToken(ctx, client.deps.Credentials, client.config.ConfiguredToken, token); err != nil {
-		return &StationError{Code: protocol.ErrorCodeInternal, Message: "failed to store the new token", Retryable: true, Err: err}
-	}
-	client.mu.Lock()
-	client.token = token
-	client.mu.Unlock()
-	slog.Info("station rotated the runner token")
-	return nil
 }

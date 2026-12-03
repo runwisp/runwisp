@@ -1,28 +1,6 @@
 # =============================================================================
-# RunWisp station protocol v1: COMPATIBILITY CONTRACT. Read before editing.
-#
-# Daemons ship separately from stations and stay in the field for years. A
-# daemon built against v1.0 of this file must keep working against every later
-# station, and a later daemon against every v1 station. So v1 only ever grows:
-#
-#   1. Never remove, rename, retype or repurpose a message, field, feature
-#      name, error code or enum value. Deprecate by no longer sending it; keep
-#      accepting it.
-#   2. Adding an optional field is safe: receivers ignore fields they don't
-#      know. A field the receiver MUST honour (a limit, a security setting)
-#      belongs to a feature; the sender puts that feature in the envelope's
-#      `requires` whenever it sets the field.
-#   3. Adding a message type is safe: receivers ignore types they don't know,
-#      except that an unknown COMMAND (an envelope with an `id`) is answered
-#      with a `result` carrying error code `unsupported`. A sender that depends
-#      on a new command checks the peer's features first.
-#   4. Enums are open unless marked CLOSED. Receivers tolerate unknown values
-#      of an open enum by falling back to the closed field next to it (e.g. an
-#      unknown execution `reason` falls back to `isFailure`). CLOSED enums
-#      never grow.
-#   5. The major version is the WebSocket subprotocol (`runwisp.v1`). There is
-#      no version number inside messages. A v2 would be offered next to v1.
-#   6. Regenerate Go/TS types from this file; never hand-edit the output.
+# RunWisp station protocol v1. The compatibility rules are in info.description
+# (## Compatibility). Read them before editing.
 # =============================================================================
 asyncapi: 2.6.0
 info:
@@ -32,47 +10,192 @@ info:
     WebSocket protocol between a RunWisp daemon and a station. The daemon
     always dials out; nothing dials the daemon.
 
+    ## Compatibility
+
+    Daemons ship separately from stations and stay in the field for years. A
+    daemon built against v1.0 of this spec must keep working against every
+    later station, and a later daemon against every v1 station. So v1 only
+    ever grows:
+
+    1. Never remove, rename, retype or repurpose a message, field, feature
+       name, error code or enum value. Deprecate by no longer sending it;
+       keep accepting it.
+    2. Adding an optional field is safe: receivers ignore fields they don't
+       know. A field the receiver MUST honour (a limit, a security setting)
+       belongs to a feature. In a command, the sender puts that feature in
+       the envelope's `requires` whenever it sets the field. `requires` only
+       applies to commands: any other message carries such a field only when
+       the peer advertised the feature (hello's or welcome's `features`).
+       This can't apply to `hello`, which goes out before the daemon knows
+       the station's features, so hello never carries a field the station
+       must honour.
+    3. Adding a message type is safe: receivers ignore types they don't
+       know, except that an unknown COMMAND (an envelope with an `id`) is
+       answered with a `result` carrying error code `unsupported`. A sender
+       that depends on a new command checks the peer's features first.
+    4. Enums are open unless marked CLOSED. A receiver handles a value of an
+       open enum it doesn't know as the enum's description says: by the field
+       next to it (an unknown execution `reason` by `isFailure`), as a named
+       fallback value, by showing it as is (a value the receiver only
+       displays), or by refusing the command. CLOSED enums never grow.
+    5. The major version is the WebSocket subprotocol (`runwisp.v1`). There
+       is no version number inside messages. A v2 would be offered next to
+       v1.
+    6. Generated types come from this spec; never hand-edit them.
+
     ## Transport
 
     The daemon opens a WebSocket to `/api/v1/runner/ws` with
     `Authorization: Bearer <runner token>` and
     `Sec-WebSocket-Protocol: runwisp.v1`. A station that answers without
     selecting `runwisp.v1` doesn't speak this protocol. Text frames carry one
-    JSON message each. Binary frames are reserved and ignored.
+    JSON message each. Binary frames are reserved and ignored. Both sides
+    offer `permessage-deflate` without context takeover; a peer may decline
+    it. Frame size limits count decompressed bytes: a station accepts a
+    hello up to 1 MiB and later frames up to `welcome.maxFrameBytes`; a
+    daemon accepts frames up to 16 MiB. A frame over its receiver's limit
+    closes the connection, so the sender drops it instead (a command's result
+    that would be too large goes out as an `internal` error).
 
     ## Envelope
 
     Every frame is an `Envelope`; the message's payload is its `data`.
     A frame with an `id` is a COMMAND and gets exactly one `result` with
     `replyTo` set to that id (a log subscription first streams `log:lines`
-    frames with the same `replyTo`, then ends with its `result`). Ids are
-    unique per sender per connection.
+    frames with the same `replyTo`, and a log:search streams
+    `log:search:hits` frames, before its `result`). A result's `data` is the
+    command's own result (its `...Result` schema; absent when it has none);
+    a failed command's result carries `error` instead. Ids are unique per
+    sender per connection; the daemon refuses a log:subscribe or log:search
+    reusing the id of one still running as `invalid`. The station ends a
+    streaming command early with `cancel`; the command still ends with its
+    `result`.
 
     ## Session
 
     1. daemon -> `hello` (first frame, nothing else before it)
     2. station -> `welcome`, or `goodbye` and close
-    3. daemon resends every unacknowledged `execution:update`, sends
-       `service:status` for each service, and `tasks:sync` when
-       `welcome.tasksHashKnown` is false.
+    3. daemon -> `agent:update`, if its features or identity changed since
+       hello.
+    4. daemon -> `tasks:sync`, when the station lacks its catalog
+       (`welcome.tasksSync` is `full`, or a reload changed the catalog since
+       hello). A result with a `retryable` error, or none within 30 s, is
+       retried in this session after 1 s, doubling to 30 s; any other error,
+       or a catalog too large to send in one frame (`welcome.maxFrameBytes`),
+       fails it for good and leaves it to the next session's hello. Steps 5
+       and 6 wait until the sync succeeded or failed for good, so the
+       station knows the catalog, runwisp.toml services included, before it
+       hears of their runs.
+    5. daemon resends every unacknowledged `execution:update` in seq order,
+       then sends new ones as they are stored.
+    6. daemon -> `service:status` for each service, then on every change.
 
-    Either side may send `goodbye` and close at any time. Liveness: the daemon
-    sends `ping` every `welcome.heartbeat.intervalMs`; the station answers
-    `pong`. A side that hears nothing for `heartbeat.timeoutMs` closes.
+    Later, a reload that changes the catalog sends `tasks:sync` again,
+    retried the same way. Either side may send `goodbye` and close at any
+    time.
+
+    Liveness: the daemon sends `ping` every `welcome.heartbeat.intervalMs`;
+    the station answers `pong`. Every frame received counts as liveness, not
+    only ping and pong: a side that receives no frame at all for
+    `heartbeat.timeoutMs` closes. The station may send `pong` unprompted, for
+    example to keep the session alive while it holds off reading.
 
     ## Delivery
 
     `execution:update` carries `seq`, increasing per daemon install and kept
-    across restarts. The daemon stores each update before sending it and
-    deletes it once the station's `ack` covers its seq. The station acks only
-    after applying the update durably. Applying an update is idempotent, so
-    resends are harmless.
+    across restarts; the daemon sends updates in seq order. It stores each
+    update before sending it and deletes it once an `ack` covers its seq.
+    The station acks an update only after applying it durably, or once it
+    knows the update can never apply (malformed, or for an execution it has
+    no record of), so one bad update never holds back the acks after it.
+    Applying an update is idempotent, so resends are harmless.
+
+    Flow control: with `welcome.maxUnackedUpdates` set, the daemon keeps at
+    most that many `execution:update` frames sent and not yet covered by an
+    `ack`, and sends the next one only once an ack makes room. It limits no
+    other frame.
+
+    Several installs may share one runner token, each with its own
+    `installId`. Executions, their seqs, dispatch idempotency and
+    station-declared services are per install: a dispatch re-sent to another
+    install is a second run. The installs of one runner are expected to share
+    one runwisp.toml; the station keeps one task catalog per runner.
 
     ## Conventions
 
     Durations are integer milliseconds (`...Ms`), sizes integer bytes, times
-    RFC 3339 UTC strings, ids opaque strings up to 128 bytes. Log text is
+    integer Unix milliseconds (UTC, no time zone; absent = unset). An
+    `executionId` or `taskId` matches `^[A-Za-z0-9_-]{1,64}$` (StationId);
+    other ids are opaque strings up to 128 bytes. Log text is
     valid UTF-8 (invalid bytes become U+FFFD). Arrays are `[]`, never `null`.
+
+    An enum value the daemon doesn't know in a station's spec, options or
+    settings is refused as `unsupported`, never run as the default. A station
+    never fails a tasks:sync over a value it doesn't know (see TasksSync).
+
+    Bounds in the schema (`maxLength`, `maxItems`, `maximum`) are limits the
+    receiver enforces (a `maxLength` counts UTF-8 bytes). A command past one
+    is refused as `invalid`; any other message past one is dropped, unless
+    its description says otherwise. A command whose own `id` is past its
+    bound is dropped: a result can't name it.
+
+    A nullable field is omitted rather than sent as `null`; a receiver
+    treats `null` and absent the same.
+
+    ## Log objects
+
+    What the daemon uploads to `upload:request` targets, with the target's
+    headers, or with `Content-Encoding: gzip` and
+    `Content-Type: text/plain; charset=utf-8` when the target names none.
+    Both kinds are gzip (RFC 1952) of the run's stored log.
+
+    The stored log is UTF-8 text, one `\n`-terminated line per log line,
+    numbered from 0 across the whole run (log:lines `n`). Each line is the
+    text behind its stream's prefix:
+
+    - stdout: no prefix. A stdout line that happens to start with one of the
+      prefixes below reads back as that stream.
+    - stderr: `[ERR] `.
+    - system (lines the daemon writes itself): `[YYYY-MM-DD HH:MM:SS] [SYSTEM] `,
+      the time in the daemon's local zone; a reader also accepts the line
+      without the time part.
+
+    A line the daemon split at its maximum line size is stored as separate
+    lines. Only the very last line of a log can lack its `\n` (a daemon
+    killed mid-write).
+
+    `log.chunk` (logUpload `stream`): one gzip member holding the bytes the
+    log grew by since the previous chunk, at most 4 MiB, cut after the last
+    whole line (only a single line over 4 MiB is cut inside it). The last
+    chunk of a run, sent once it finished, holds whatever is left. Chunks are
+    numbered from 0 (UploadTarget `chunk`) and go up about every 5 s while
+    the run goes; joined in order they are the log from the line streaming
+    began at, which is 0 unless `logOnFull: drop_old` rotated the log before
+    the first chunk. A rotation after that doesn't break the order; two
+    between one chunk and the next end the run's chunks early, and its
+    archive carries the log. A chunk carries no line numbers and no block
+    table.
+
+    `log.archive` (logUpload `archive` or `stream`), uploaded once the run
+    finished: the log as the daemon still holds it, as one gzip member
+    (browsers' DecompressionStream accepts no more). It starts at line
+    `LogArchive.firstLine`; lines before it were rotated away
+    (`logOnFull: drop_old`) and the daemon no longer has them. The header
+    has no FNAME, FCOMMENT, MTIME or FHCRC, OS 255; the trailer is the
+    CRC-32 and size mod 2^32 of the whole uncompressed log. The deflate
+    stream is cut into blocks at a line end once a block holds 4 MiB of
+    uncompressed text (4 MiB, then on to the end of that line). Each block
+    is deflated by a fresh compressor, and every block but the last ends
+    with a sync flush, so a block starts byte-aligned, refers to nothing
+    before it and inflates on its own. The block table rides in the FEXTRA
+    field (FLG.FEXTRA set) as subfield `RB` (SI1 `R`, SI2 `B`): byte 1 (the
+    table's version), then per block, in order, its compressed length and
+    its uncompressed length, each an unsigned LEB128 varint (Go's
+    `binary.AppendUvarint`). Compressed lengths count from the first deflate
+    byte, right after the header. To read block k, inflate from the sum of
+    the earlier blocks' compressed lengths and stop after its uncompressed
+    length. An archive whose table would overflow FEXTRA's 64 KiB has no RB
+    subfield and is read whole.
 
 defaultContentType: application/json
 
@@ -87,18 +210,16 @@ channels:
           - $ref: "#/components/messages/pong"
           - $ref: "#/components/messages/result"
           - $ref: "#/components/messages/ack"
-          - $ref: "#/components/messages/sessionUpdate"
           - $ref: "#/components/messages/executionDispatch"
           - $ref: "#/components/messages/executionStop"
+          - $ref: "#/components/messages/cancel"
           - $ref: "#/components/messages/logSubscribe"
-          - $ref: "#/components/messages/logUnsubscribe"
           - $ref: "#/components/messages/logSearch"
           - $ref: "#/components/messages/serviceApply"
           - $ref: "#/components/messages/serviceControl"
           - $ref: "#/components/messages/serviceRemove"
           - $ref: "#/components/messages/agentRestart"
           - $ref: "#/components/messages/agentUpgrade"
-          - $ref: "#/components/messages/agentCredentials"
 
   daemonToStation:
     description: Frames the daemon sends.
@@ -114,6 +235,7 @@ channels:
           - $ref: "#/components/messages/tasksSync"
           - $ref: "#/components/messages/executionUpdate"
           - $ref: "#/components/messages/logLines"
+          - $ref: "#/components/messages/logSearchHits"
           - $ref: "#/components/messages/uploadRequest"
           - $ref: "#/components/messages/serviceStatus"
 
@@ -142,16 +264,18 @@ components:
       payload: { $ref: "#/components/schemas/Empty" }
     result:
       name: result
-      summary: The single reply to a command; `replyTo` names it.
-      payload: { $ref: "#/components/schemas/Result" }
+      summary: The single reply to a command; `replyTo` names it, envelope `error` says it failed.
+      payload:
+        type: object
+        description: The command's own result fields (its `...Result` schema), or absent.
     ack:
       name: ack
       summary: station -> daemon. Every execution:update up to seq is applied.
       payload: { $ref: "#/components/schemas/Ack" }
-    sessionUpdate:
-      name: session:update
-      summary: station -> daemon, command. Changes session parameters.
-      payload: { $ref: "#/components/schemas/SessionUpdate" }
+    cancel:
+      name: cancel
+      summary: station -> daemon. End the streaming command named in `command` early; it still sends its result.
+      payload: { $ref: "#/components/schemas/Cancel" }
 
     # --- agent ---------------------------------------------------------------
     agentUpdate:
@@ -170,10 +294,6 @@ components:
       name: agent:upgrade
       summary: station -> daemon, command. Install a release and restart. Feature agent.upgrade.
       payload: { $ref: "#/components/schemas/AgentUpgrade" }
-    agentCredentials:
-      name: agent:credentials
-      summary: station -> daemon, command. Replace the runner token.
-      payload: { $ref: "#/components/schemas/AgentCredentials" }
 
     # --- tasks ---------------------------------------------------------------
     tasksSync:
@@ -184,7 +304,7 @@ components:
     # --- executions ----------------------------------------------------------
     executionDispatch:
       name: execution:dispatch
-      summary: station -> daemon, command. Run one execution. Result ok = accepted.
+      summary: station -> daemon, command. Run one execution. A result without error = accepted.
       payload: { $ref: "#/components/schemas/ExecutionDispatch" }
     executionStop:
       name: execution:stop
@@ -200,18 +320,18 @@ components:
       name: log:subscribe
       summary: station -> daemon, command. Stream an execution's log lines.
       payload: { $ref: "#/components/schemas/LogSubscribe" }
-    logUnsubscribe:
-      name: log:unsubscribe
-      summary: station -> daemon. End a log:subscribe subscription; the daemon sends its result.
-      payload: { $ref: "#/components/schemas/LogUnsubscribe" }
     logLines:
       name: log:lines
       summary: daemon -> station. Lines for the subscription named in replyTo.
       payload: { $ref: "#/components/schemas/LogLines" }
     logSearch:
       name: log:search
-      summary: station -> daemon, command. Grep one execution's log.
+      summary: station -> daemon, command. Search one execution's log, or many.
       payload: { $ref: "#/components/schemas/LogSearch" }
+    logSearchHits:
+      name: log:search:hits
+      summary: daemon -> station. Hits for the log:search named in replyTo.
+      payload: { $ref: "#/components/schemas/LogSearchHits" }
     uploadRequest:
       name: upload:request
       summary: daemon -> station, command. Signed upload targets.
@@ -248,20 +368,22 @@ components:
           description: Message name, e.g. `execution:dispatch`.
         id:
           type: string
+          maxLength: 128
           description: Set on commands only. The receiver answers with one `result` whose replyTo is this id.
         replyTo:
           type: string
-          description: Set on `result` and on `log:lines`. The command this answers.
+          maxLength: 128
+          description: Set on `result`, `log:lines` and `log:search:hits`. The command this answers.
+        error:
+          $ref: "#/components/schemas/ErrorInfo"
+          description: Set on a `result` whose command failed; `data` is then absent.
         requires:
           type: array
           items: { type: string }
           description: |
             Features the receiver must have to act on this command. A receiver
-            missing any of them answers `unsupported` without acting.
-        sentAt:
-          type: string
-          format: date-time
-          description: Sender's clock. Informational.
+            missing any of them answers without acting: `forbidden` when
+            every one it lacks is `disabled`, else `unsupported`.
         data:
           type: object
           description: The payload, per message type. May be absent when empty.
@@ -271,12 +393,36 @@ components:
       type: object
       description: No payload.
 
+    StationId:
+      type: string
+      pattern: "^[A-Za-z0-9_-]{1,64}$"
+      description: |
+        An executionId or taskId. Anything else is refused as `invalid`. A
+        service instance's run is named by the daemon's run id, which fits.
+
     Hello:
       type: object
       properties:
-        instanceId:
+        installId:
           type: string
-          description: Stable id of this daemon install. Several installs may share one runner token.
+          minLength: 1
+          maxLength: 128
+          description: |
+            This install's id. Several installs may share one runner token;
+            each has its own installId. It is random, generated once per data
+            directory and stored there, so it survives restarts and upgrades.
+            The daemon can't tell a copied data directory from the original,
+            so copies (a cloned VM image, a copied volume) must not share one.
+            When a second connection comes with an installId already
+            connected, the station keeps the newest connection and sends the
+            older one goodbye `duplicate_install` with `retry: false`; that
+            daemon stops connecting until its station settings change or it
+            restarts.
+
+            A station refuses a hello with no installId or a longer one, or
+            whose agent and features together pass 16 KiB (their strings,
+            plus 16 bytes a feature), with goodbye `protocol_error`, retry
+            true.
         agent: { $ref: "#/components/schemas/AgentInfo" }
         features:
           type: object
@@ -285,22 +431,20 @@ components:
             Optional features this daemon understands, by name, with whether
             each can be used right now. A name that's absent is not understood.
             v1.0 names: exec.shell, exec.container, exec.compose, exec.http,
-            exec.config, agent.restart, agent.upgrade. Everything else in
-            this spec is baseline and has no feature name.
-        labels:
-          type: object
-          additionalProperties: { type: string }
-          description: Operator-set labels (`[daemon] labels`). May be empty.
-        maxConcurrent:
-          type: integer
-          description: Runs this daemon will hold at once. 0 = no local limit.
+            exec.config, agent.restart, agent.upgrade. Everything else in this
+            spec is baseline and has no feature name.
         tasksHash:
           type: string
+          maxLength: 128
           description: Hash of the task catalog the daemon would send in tasks:sync.
-        lastSeq:
-          type: integer
-          format: int64
-          description: Highest execution:update seq this install has ever assigned (0 = none).
+        services:
+          type: array
+          items: { $ref: "#/components/schemas/StationId" }
+          description: |
+            The taskId of every service the station declared (service:apply)
+            that this install holds. The station sends service:remove for one
+            it no longer has. Not part of the catalog: applying or removing a
+            declared service never triggers tasks:sync.
         executions:
           type: array
           items: { $ref: "#/components/schemas/InventoryEntry" }
@@ -308,8 +452,11 @@ components:
             Every execution the daemon still owns: accepted and not yet
             running, running, or finished with an update not yet acked. An
             execution the station believes active on this install and absent
-            here was lost by the daemon.
-      required: [instanceId, agent, features, labels, maxConcurrent, tasksHash, lastSeq, executions]
+            here was lost by the daemon. Every live one is listed, first;
+            finished ones fill the list up to 4096 entries, oldest first,
+            which keeps the hello under 1 MiB. One left out still gets its
+            updates, which settle it.
+      required: [installId, agent, features, tasksHash, services, executions]
 
     AgentInfo:
       type: object
@@ -318,47 +465,91 @@ components:
         os: { type: string, description: "linux, darwin, windows, ..." }
         arch: { type: string, description: "amd64, arm64, ..." }
         host: { type: string, description: Hostname. }
-        name: { type: string, description: "`[daemon] name` display label; empty when unset." }
+        name: { type: string, description: "`[daemon] name` display label; absent when unset." }
       required: [version, os, arch, host]
 
     FeatureStatus:
       type: object
       properties:
-        available: { type: boolean }
+        state: { $ref: "#/components/schemas/FeatureState" }
         reason:
           type: string
-          description: Why it's unavailable, for an operator to read.
-      required: [available]
+          description: Why it can't be used, for an operator to read.
+      required: [state]
+
+    FeatureState:
+      $id: FeatureState
+      type: string
+      description: |
+        Open; any state but available means the feature can't be used now,
+        and an unknown one reads as unavailable. available; disabled (the
+        operator turned it off in the daemon's config; using it is refused
+        as `forbidden`); unavailable (this host can't provide it, e.g. no
+        Docker; using it is refused as `unsupported`).
+      enum: [available, disabled, unavailable]
 
     InventoryEntry:
       type: object
       properties:
-        executionId: { type: string }
+        executionId: { $ref: "#/components/schemas/StationId" }
         status: { $ref: "#/components/schemas/ExecutionStatus" }
       required: [executionId, status]
 
     Welcome:
       type: object
       properties:
-        connectionId: { type: string }
+        connectionId: { type: string, maxLength: 128 }
         features:
-          type: array
-          items: { type: string }
-          description: Optional features this station understands. Empty in v1.0.
+          type: object
+          additionalProperties: { $ref: "#/components/schemas/FeatureStatus" }
+          description: |
+            Optional features this station understands, by name, with whether
+            each can be used now, as hello's. A name that's absent is not
+            understood. None in v1.0, so `{}`.
         heartbeat: { $ref: "#/components/schemas/Heartbeat" }
         statsIntervalMs:
           type: integer
-          description: How often to send agent:stats. 0 = don't.
+          minimum: 1000
+          description: How often to send agent:stats; absent = never. A daemon raises a smaller value to the minimum.
         maxFrameBytes:
           type: integer
-          description: Largest frame the station accepts. The daemon splits or truncates to stay under it.
-        tasksHashKnown:
-          type: boolean
-          description: False means send tasks:sync now.
-      required: [connectionId, features, heartbeat, statsIntervalMs, maxFrameBytes, tasksHashKnown]
+          minimum: 1048576
+          description: |
+            Largest frame the station accepts. The daemon batches log lines
+            and search hits to fit, and drops any other frame over it. A
+            tasks:sync is one frame: the whole catalog, scripts included, must
+            fit, or the station never gets it.
+
+            A log:lines frame holds at most half of it. The daemon splits a
+            log line at 65,536 terminal cells (the rest follows as
+            `continued` segments), so a line of plain text encodes to at most
+            about 384 KiB of JSON (6 bytes a cell when every character is
+            escaped), which fits half the minimum frame. A line with colour
+            codes on every cell can encode larger; the daemon cuts such a
+            line to fit and sets `truncated` on it.
+        maxUnackedUpdates:
+          type: integer
+          minimum: 1
+          description: |
+            Most execution:update frames the daemon keeps sent and not yet
+            acked; it waits for an ack before sending more. Absent = no limit.
+        tasksSync: { $ref: "#/components/schemas/TasksSyncMode" }
+      required: [connectionId, features, heartbeat, maxFrameBytes, tasksSync]
+
+    TasksSyncMode:
+      $id: TasksSyncMode
+      type: string
+      enum: [none, full]
+      description: |
+        What the daemon sends of its task catalog after welcome: `none` (the
+        station has the catalog hello's tasksHash names) or `full` (send
+        tasks:sync now). An unknown value is handled as `full`.
 
     Heartbeat:
       type: object
+      description: |
+        timeoutMs must exceed intervalMs, so a ping's pong arrives before the
+        timeout. A daemon raises a value under the minimum to the minimum.
       properties:
         intervalMs: { type: integer, minimum: 1000 }
         timeoutMs: { type: integer, minimum: 1000 }
@@ -377,15 +568,24 @@ components:
             retryAfterMs, plus normal jitter.
         retryAfterMs:
           type: integer
+          minimum: 0
+          maximum: 3600000
           description: |
-            Wait at least this long before reconnecting. For `draining` the
-            daemon waits a random time in [0, retryAfterMs] so a fleet spreads out.
+            Wait at least this long before reconnecting (with retrySpread, at
+            most this long). Absent or 0 = the daemon's own reconnect backoff.
+            A daemon takes a larger value as the maximum, an hour.
+        retrySpread:
+          type: boolean
+          description: |
+            Set with retry true when a fleet must not reconnect at once: the
+            daemon then waits a random time in [0, retryAfterMs] instead of
+            retryAfterMs plus jitter.
       required: [code, retry]
 
     GoodbyeCode:
       $id: GoodbyeCode
       type: string
-      description: Open. Act on `retry`/`retryAfterMs`, not on the code.
+      description: Open. Act on `retry`, `retryAfterMs` and `retrySpread`, not on the code.
       enum:
         - unauthorized
         - revoked
@@ -394,19 +594,9 @@ components:
         - unsupported_protocol
         - overloaded
         - draining
-        - duplicate_instance
+        - duplicate_install
         - shutdown
         - protocol_error
-
-    Result:
-      type: object
-      description: |
-        Command-specific result fields sit next to `ok` and `error` in the same
-        object (see the *Result schemas).
-      properties:
-        ok: { type: boolean }
-        error: { $ref: "#/components/schemas/ErrorInfo" }
-      required: [ok]
 
     ErrorInfo:
       type: object
@@ -416,17 +606,28 @@ components:
         retryable:
           type: boolean
           description: Authoritative, so a code added later is still handled right.
-        retryAfterMs: { type: integer }
       required: [code, message, retryable]
 
     ErrorCode:
       $id: ErrorCode
       type: string
       description: |
-        Open. `invalid` malformed; `unauthorized`; `forbidden` refused by local
-        policy; `not_found`; `conflict`; `unsupported` unknown command or
-        missing required feature; `unavailable` backend missing; `busy` at
-        capacity; `expired` notAfter passed; `internal`.
+        Open; act on `retryable`, which is authoritative.
+        `invalid`: malformed, or a value that doesn't fit; the same command
+        fails again.
+        `unauthorized`.
+        `forbidden`: refused by the receiver's local policy: a feature the
+        operator turned off (`disabled`, RUNWISP_ALLOW), controlling a
+        service with manual_trigger = false, dispatching a service.
+        `not_found`: names something the receiver doesn't have.
+        `conflict`: collides with something the receiver holds (a name a
+        runwisp.toml task already has; a service message naming a task that
+        isn't a service).
+        `unsupported`: an unknown command or enum value, a feature the
+        receiver doesn't know, or one this host can't provide (`unavailable`).
+        `unavailable`: transient, can't now; retry later. Always retryable.
+        `busy`: at capacity; retryable.
+        `internal`: the receiver failed.
       enum:
         - invalid
         - unauthorized
@@ -436,81 +637,108 @@ components:
         - unsupported
         - unavailable
         - busy
-        - expired
         - internal
 
     Ack:
       type: object
+      description: Cumulative. Covers every execution:update with a seq up to and including `seq`.
       properties:
-        seq: { type: integer, format: int64 }
+        seq:
+          type: integer
+          format: int64
+          minimum: 0
+          description: |
+            A daemon caps it at the highest seq it sent in this session: an
+            ack past that covers nothing more.
       required: [seq]
 
-    SessionUpdate:
+    Cancel:
       type: object
-      description: Any field set replaces the current value.
+      description: |
+        Ends a streaming command (log:subscribe, log:search) early. An id that
+        names no running command is ignored.
       properties:
-        heartbeat: { $ref: "#/components/schemas/Heartbeat" }
-        statsIntervalMs:
-          type: integer
-          nullable: true
-          description: null = leave as is, 0 = stop sending agent:stats.
+        command: { type: string, maxLength: 128, description: The id of the command to end. }
+      required: [command]
 
     # =========================================================================
     # Agent
     # =========================================================================
     AgentUpdate:
       type: object
-      description: Fields set replace what hello said.
+      description: |
+        Fields set replace what hello said. A station drops an update whose
+        agent and features pass hello's 16 KiB.
       properties:
         agent: { $ref: "#/components/schemas/AgentInfo" }
         features:
           type: object
           additionalProperties: { $ref: "#/components/schemas/FeatureStatus" }
-        labels:
-          type: object
-          additionalProperties: { type: string }
-        maxConcurrent: { type: integer, nullable: true }
+          description: The complete set, as in hello; it replaces hello's, it doesn't patch it.
 
     AgentStats:
       type: object
+      description: |
+        Sampled when sent. A value the daemon can't measure on its platform
+        is absent, never a stand-in.
       properties:
-        cpuUsage: { type: number, description: "Percent, 0-100." }
-        memUsage: { type: number, description: "Percent, 0-100." }
-        memTotalBytes: { type: integer, format: int64 }
-        memUsedBytes: { type: integer, format: int64 }
-        cpuCores: { type: integer }
-        uptimeMs: { type: integer, format: int64, description: Daemon process uptime. }
+        host: { $ref: "#/components/schemas/HostStats" }
+        daemon: { $ref: "#/components/schemas/DaemonStats" }
+      required: [host, daemon]
+
+    HostStats:
+      type: object
+      description: The machine the daemon runs on.
+      properties:
+        load1:
+          type: number
+          nullable: true
+          description: 1-minute load average, as the OS reports it (not a percent).
+        memTotalBytes: { type: integer, format: int64, minimum: 1 }
+        memUsedBytes: { type: integer, format: int64, minimum: 1, description: Total minus available. }
+        cpuCores: { type: integer, minimum: 1 }
+
+    DaemonStats:
+      type: object
+      description: The daemon process itself.
+      properties:
+        uptimeMs: { type: integer, format: int64 }
+      required: [uptimeMs]
 
     AgentUpgrade:
       type: object
       description: |
         Install release `version` from the daemon's own built-in release source
         (never a station-supplied location), verify it, replace the binary and
-        restart. The result is sent before the restart. Refused with
-        `forbidden` unless the operator allowed it locally.
+        restart. The result is sent before the restart. Refused as feature
+        agent.upgrade shows: `forbidden` unless the operator allowed it
+        locally, `unsupported` when this daemon can't replace itself.
       properties:
-        version: { type: string, description: "Release tag, e.g. v1.10.2." }
+        version: { type: string, description: "Release, e.g. 1.10.2 or v1.10.2." }
       required: [version]
-
-    AgentCredentials:
-      type: object
-      description: |
-        Replace the runner token. The daemon stores it durably before
-        answering ok; the station may revoke the old token after that.
-      properties:
-        token: { type: string }
-      required: [token]
 
     # =========================================================================
     # Tasks
     # =========================================================================
     TasksSync:
       type: object
+      description: |
+        A station never fails a tasks:sync over a value it doesn't know: it
+        leaves out a task whose kind or spec type it doesn't know, and reads
+        an unknown enum value anywhere else in a task by that enum's
+        fallback. It also leaves out a task past a bound in TaskDefinition
+        (description, spec, options.env, schedules, service instances), as
+        runwisp.toml doesn't bound them; the daemon logs a warning naming it.
+        A task left out keeps its stored row, and the station doesn't record
+        the sync's hash, so the next hello syncs again. Only a sync over
+        `tasks`' maxItems is refused as `invalid`, whole.
       properties:
-        hash: { type: string }
+        hash: { type: string, minLength: 1, maxLength: 128, description: Identifies the catalog (hello's tasksHash). }
         tasks:
           type: array
+          maxItems: 10000
           items: { $ref: "#/components/schemas/TaskDefinition" }
+          description: The daemon's own tasks and services (runwisp.toml), by name.
       required: [hash, tasks]
 
     TasksSyncResult:
@@ -524,51 +752,135 @@ components:
 
     TaskDefinition:
       type: object
+      description: A task past one of its bounds is left out of the sync (see TasksSync).
       properties:
         name: { type: string }
         kind: { $ref: "#/components/schemas/TaskKind" }
         group: { type: string }
-        description: { type: string }
-        enabled: { type: boolean }
-        spec: { $ref: "#/components/schemas/ExecutionSpec" }
-        timeoutMs: { type: integer }
-        options: { $ref: "#/components/schemas/RunOptions" }
-        maxConcurrent: { type: integer }
+        description: { type: string, maxLength: 16384 }
+        spec: { $ref: "#/components/schemas/ExecutionSpec", description: "A task is one of the ExecutionSpec types. Units of other kinds are not synced. At most 256 KiB as JSON." }
+        timeoutMs: { type: integer, minimum: 1, description: Absent = no timeout. }
+        options: { $ref: "#/components/schemas/RunOptions", description: "options.env's keys and values together at most 64 KiB." }
+        maxConcurrent: { type: integer, minimum: 1, description: Absent = no limit. }
         onOverlap: { $ref: "#/components/schemas/OverlapPolicy" }
-        restartPolicy: { type: string, description: "never, on_failure, always." }
-        maxRetries: { type: integer }
-        retryDelayMs: { type: integer }
+        restartPolicy:
+          $ref: "#/components/schemas/RestartPolicy"
+          description: Services only; absent for a task. A service's instances restart per this.
+        maxRetries:
+          type: integer
+          minimum: 0
+          description: A task's failed runs (isFailure) are retried up to this many times; the station owns the retries.
+        manualTrigger:
+          type: boolean
+          nullable: true
+          description: |
+            Absent = true. False (runwisp.toml's manual_trigger = false): no
+            one may start it by hand. The station still dispatches a task's
+            schedule, retries and chained runs, and refuses a run started by
+            hand itself; the daemon refuses service:control and service:apply
+            on such a service with `forbidden`, so it runs only on its restart
+            policy.
+        retryDelayMs: { type: integer, minimum: 0, nullable: true, description: "absent = the daemon default; 0 = retry at once." }
         retryBackoff: { $ref: "#/components/schemas/Backoff" }
         schedules:
           type: array
+          maxItems: 100
           items: { $ref: "#/components/schemas/TaskSchedule" }
         jitterMs:
           type: integer
           nullable: true
-          description: null = not set locally; 0 = explicitly no jitter.
-        catchUp: { type: string, description: "skip, latest, all." }
-        maxCatchUpRuns: { type: integer }
+          description: Absent = not set locally; 0 = explicitly no jitter.
+        catchUp: { $ref: "#/components/schemas/CatchUp" }
+        maxCatchUpRuns: { type: integer, minimum: 1, description: "Cap for catchUp all; absent = the station's default." }
         params:
-          type: object
-          additionalProperties: { $ref: "#/components/schemas/TaskParam" }
+          type: array
+          description: In declaration order. Arg params are positional in this order, and options are emitted in it.
+          items: { $ref: "#/components/schemas/TaskParam" }
+        autostart:
+          type: boolean
+          description: A service's instances start when the daemon does. A cron task's shows as its schedules' `enabled`.
         service: { $ref: "#/components/schemas/ServiceSettings" }
-        compose: { $ref: "#/components/schemas/ComposeRef" }
-      required: [name, kind, enabled, spec]
+        compose: { $ref: "#/components/schemas/ComposeRef", description: "Set on a task imported from a docker compose file: where it came from, for display." }
+      required: [name, kind, spec]
+      # A task has no restartPolicy.
+      if: { properties: { kind: { const: task } } }
+      then: { not: { required: [restartPolicy] } }
 
     TaskKind:
       $id: TaskKind
       type: string
+      description: |
+        Open. `task` (a cron or one-shot task) or `service`. A station that
+        doesn't know a kind leaves the task out.
       enum: [task, service]
 
     OverlapPolicy:
       $id: OverlapPolicy
       type: string
+      description: Open; a station that doesn't know a value treats it as skip.
       enum: [queue, skip, kill]
 
     Backoff:
       $id: Backoff
       type: string
+      description: Open; a station that doesn't know a value treats it as exponential.
       enum: [constant, linear, exponential]
+
+    RestartPolicy:
+      $id: RestartPolicy
+      type: string
+      description: Open; a station that doesn't know a value treats it as never.
+      enum: [never, on_failure, always]
+
+    CatchUp:
+      $id: CatchUp
+      type: string
+      enum: [skip, latest, all]
+      description: "Missed schedule ticks run: none, the latest one, or up to maxCatchUpRuns. Open; a station that doesn't know a value treats it as skip."
+
+    ParamKind:
+      $id: ParamKind
+      type: string
+      enum: [env, arg, option, flag]
+      description: How a param reaches the run. A flag is a boolean. Open; a station that doesn't know a value takes the param as a plain value, as option.
+
+    ParamType:
+      $id: ParamType
+      type: string
+      enum: [string, number]
+      description: A value type; a param with choices is an enum of them. Open; a station that doesn't know a value treats it as string.
+
+    EnvBase:
+      $id: EnvBase
+      type: string
+      enum: [inherit, clean]
+      description: |
+        The env a run starts from: the daemon's own, or crond's minimal set.
+        Open; a station shows a value it doesn't know as is.
+
+    ComposeMode:
+      $id: ComposeMode
+      type: string
+      enum: [run, stack, exec]
+      description: Open; a station shows a value it doesn't know as is.
+
+    ComposePull:
+      $id: ComposePull
+      type: string
+      enum: [missing, always, never]
+      description: Open; a station shows a value it doesn't know as is.
+
+    LogOnFull:
+      $id: LogOnFull
+      type: string
+      enum: [drop_new, drop_old, kill]
+      description: What a run does when its log reaches logMaxBytes. Open; a station shows a value it doesn't know as the daemon default.
+
+    HTTPBodyKind:
+      $id: HTTPBodyKind
+      type: string
+      enum: [json, form]
+      description: "json sends `json` as application/json, form sends `fields` URL-encoded. Open; a station shows a kind it doesn't know as is."
 
     TaskSchedule:
       type: object
@@ -581,8 +893,16 @@ components:
     TaskParam:
       type: object
       properties:
-        kind: { type: string, description: "env, arg, ..." }
-        type: { type: string }
+        key:
+          type: string
+          description: |
+            The param's identity, unique within the task: the `inputs` key and
+            how the daemon names it in runwisp.toml, its API and run history.
+            For an option or flag it is also the literal token passed
+            (`--force`, or `--level=` when a trailing `=` glues the value on);
+            for an env param, the variable name; for an arg, its label.
+        kind: { $ref: "#/components/schemas/ParamKind" }
+        type: { $ref: "#/components/schemas/ParamType" }
         required: { type: boolean }
         default: { type: string, nullable: true }
         choices:
@@ -590,15 +910,15 @@ components:
           items: { type: string }
         allowCustom: { type: boolean }
         description: { type: string }
+      required: [key, kind, type]
 
     ServiceSettings:
       type: object
       properties:
-        instances: { type: integer, minimum: 1 }
-        autostart: { type: boolean }
-        restartDelayMs: { type: integer }
+        instances: { type: integer, minimum: 1, maximum: 64, description: "Absent = 1; on service:apply for a service from the daemon's own config, its own." }
+        restartDelayMs: { type: integer, minimum: 0, nullable: true, description: "Before each restart; 0 = restart at once." }
         restartBackoff: { $ref: "#/components/schemas/Backoff" }
-        backoffResetAfterMs: { type: integer }
+        backoffResetAfterMs: { type: integer, minimum: 0, nullable: true, description: "Uptime after which an instance counts as healthy; 0 = at once." }
 
     ComposeRef:
       type: object
@@ -613,9 +933,12 @@ components:
     # =========================================================================
     ExecutionSpec:
       description: |
-        What to run. Discriminated by `type`; type X needs feature `exec.X`,
-        so a sender puts `exec.X` in `requires`. Unknown types are refused
-        with `unsupported`.
+        What to run. Discriminated by `type`. In a command to the daemon,
+        type X needs feature `exec.X`, so the station puts `exec.X` in
+        `requires`, and the daemon refuses a type it doesn't know with
+        `unsupported`. A spec in tasks:sync carries no `requires` (the
+        station advertises no exec features); a station leaves out a task
+        whose type it doesn't know.
       oneOf:
         - $ref: "#/components/schemas/ShellSpec"
         - $ref: "#/components/schemas/ContainerSpec"
@@ -628,10 +951,10 @@ components:
       properties:
         type: { type: string, const: shell }
         script: { type: string }
-        shell: { type: string, description: "Absolute interpreter path; empty = /bin/sh." }
+        shell: { type: string, description: "Absolute interpreter path; absent = /bin/sh." }
         workingDir: { type: string }
         umask: { type: string, description: 3 or 4 octal digits. }
-        envBase: { type: string, description: "inherit (default) or clean." }
+        envBase: { $ref: "#/components/schemas/EnvBase", description: Default inherit. }
       required: [type, script]
 
     ContainerSpec:
@@ -643,41 +966,48 @@ components:
         blocks:
           type: array
           items: { $ref: "#/components/schemas/DockerfileBlock" }
+          description: Built after baseImage, in order.
         env:
-          type: array
-          items: { $ref: "#/components/schemas/KeyValue" }
+          type: object
+          additionalProperties: { type: string }
+          description: Set in the container; the run's options.env and inputs override it.
         volumes:
           type: array
           items: { $ref: "#/components/schemas/VolumeMount" }
         ports:
           type: array
           items: { $ref: "#/components/schemas/PortMapping" }
-        dockerfile: { type: string, description: Raw Dockerfile; overrides baseImage and blocks. }
+        dockerfile: { type: string, description: "Raw Dockerfile. Exactly one of dockerfile and baseImage is set, and blocks only with baseImage; anything else is refused as `invalid`." }
       required: [type, script]
 
     DockerfileBlock:
       type: object
       properties:
-        label: { type: string }
-        dockerfile: { type: string }
-        enabled: { type: boolean }
-      required: [label, dockerfile, enabled]
+        label: { type: string, description: Written as a comment above the block. }
+        dockerfile: { type: string, description: Dockerfile instructions. }
+      required: [label, dockerfile]
 
     VolumeMount:
       type: object
       properties:
         host: { type: string }
         container: { type: string }
-        readonly: { type: boolean }
+        readOnly: { type: boolean }
       required: [host, container]
 
     PortMapping:
       type: object
       properties:
-        host: { type: integer }
-        container: { type: integer }
-        protocol: { type: string }
+        host: { type: integer, minimum: 1, maximum: 65535 }
+        container: { type: integer, minimum: 1, maximum: 65535 }
+        protocol: { $ref: "#/components/schemas/PortProtocol" }
       required: [host, container]
+
+    PortProtocol:
+      $id: PortProtocol
+      type: string
+      enum: [tcp, udp, sctp]
+      description: Absent = tcp. Open; a station shows a value it doesn't know as is.
 
     KeyValue:
       type: object
@@ -693,7 +1023,7 @@ components:
         file: { type: string }
         projectName: { type: string }
         service: { type: string }
-        mode: { type: string, description: "run, stack or exec." }
+        mode: { $ref: "#/components/schemas/ComposeMode" }
         profiles:
           type: array
           items: { type: string }
@@ -702,7 +1032,7 @@ components:
           items: { type: string }
         workingDir: { type: string }
         withDeps: { type: boolean }
-        pull: { type: string, description: "missing, always or never." }
+        pull: { $ref: "#/components/schemas/ComposePull" }
         servicePorts: { type: boolean }
         command: { type: string }
       required: [type, file, projectName, mode]
@@ -716,17 +1046,18 @@ components:
         headers:
           type: array
           items: { $ref: "#/components/schemas/KeyValue" }
-        body: { $ref: "#/components/schemas/HTTPBody" }
+        body: { $ref: "#/components/schemas/HTTPBody", description: Absent = no body. }
       required: [type, method, url]
 
     HTTPBody:
       type: object
       properties:
-        kind: { type: string }
-        json: { type: string }
+        kind: { $ref: "#/components/schemas/HTTPBodyKind" }
+        json: { type: string, description: "kind json: the JSON text." }
         fields:
           type: array
           items: { $ref: "#/components/schemas/KeyValue" }
+          description: "kind form: the fields, in order."
       required: [kind]
 
     ConfigSpec:
@@ -734,7 +1065,7 @@ components:
       description: |
         Run the daemon's own task `taskName`. The dispatch's timeoutMs and
         options apply to this run only; an env that differs from the task's
-        own needs the task's allow_station_dispatch.
+        own needs the task's RUNWISP_ALLOW=station-dispatch.
       properties:
         type: { type: string, const: config }
         taskName: { type: string }
@@ -745,62 +1076,108 @@ components:
     # =========================================================================
     RunOptions:
       type: object
-      description: Per-run knobs. An unset field means the daemon default (for a config spec, the task's own value).
+      description: Per-run knobs. An absent field means the daemon default (for a config spec, the task's own value).
       properties:
         env:
           type: object
           additionalProperties: { type: string }
-        gracefulStopMs: { type: integer, description: SIGTERM to SIGKILL window. }
-        logMaxBytes: { type: integer, format: int64 }
-        logOnFull: { type: string, description: "drop_new, drop_old or kill." }
+          description: Replaces the task's own env, not merged into it; `{}` clears it.
+        gracefulStopMs: { type: integer, minimum: 0, nullable: true, description: "SIGTERM to SIGKILL window; 0 = kill at once." }
+        logMaxBytes: { type: integer, format: int64, minimum: 1 }
+        logOnFull: { $ref: "#/components/schemas/LogOnFull" }
         failures:
           type: array
           items: { type: string }
-          description: The task's `failures` policy in runwisp.toml syntax. Invalid = refused with `invalid`.
+          description: |
+            Which ends count as failed (isFailure), as runwisp.toml's
+            `failures`. Each entry is an EndReason other than succeeded, an
+            exit code `N` or range `N-M` within 1-255, or `output:<RE2>` (an
+            output line matching). Plain entries replace the default policy;
+            entries all prefixed `+` (add) or `-` (drop) adjust it. Mixing
+            the two, or an entry that doesn't parse, is refused with `invalid`.
+            A daemon refuses an EndReason it doesn't know with `unsupported`;
+            a station keeps such an entry of a tasks:sync as is.
+            Absent keeps the default policy; an empty list means no end
+            counts as failed.
 
     ExecutionDispatch:
       type: object
       description: |
-        Idempotent by executionId: a repeat gets ok again without a second
-        run. Rejections: not_found (no such config task), forbidden (local
-        policy), unavailable (backend missing), busy (retryable), expired.
+        Idempotent by executionId: a repeat succeeds again without a second
+        run. A result without error is the acceptance; a run that then ends
+        before it starts (on_overlap skip, a full queue) says so in its
+        finished update. An executionId a stop named first (see
+        ExecutionStop) is accepted and finished at once with reason
+        `stopped`. A refusal leaves no run behind:
+        - `invalid`: a required field is missing, an executionId or taskId
+          isn't a StationId, or the spec, params, inputs or options don't
+          parse or don't fit (an input naming no
+          param or a reserved environment variable, params with a config
+          spec, a failures list that doesn't parse).
+        - `unsupported`: an unknown spec type or enum value, an unknown end
+          reason in failures, a `requires` feature the daemon lacks, or a
+          spec type whose backend this host lacks (no Docker; a config spec
+          with no runwisp.toml tasks), as its `exec.X` feature shows.
+        - `forbidden`: local policy: the spec type is off (RUNWISP_ALLOW),
+          the config spec names a service, or changes its env without
+          RUNWISP_ALLOW=station-dispatch.
+        - `not_found`: the config spec names no task of the daemon's config.
+        - `conflict`: an inline spec's taskId maps onto a runwisp.toml task's
+          name (`station-<taskId>`).
+        - `unavailable` (retryable): the daemon is shutting down.
+        - `internal`: anything unexpected.
       properties:
-        executionId: { type: string }
-        task: { $ref: "#/components/schemas/TaskRef" }
-        attempt: { type: integer }
-        priority: { type: integer }
+        executionId: { $ref: "#/components/schemas/StationId" }
+        taskId: { $ref: "#/components/schemas/StationId", description: "The station's task this runs. An inline spec runs as the daemon's task `station-<taskId>`." }
         spec: { $ref: "#/components/schemas/ExecutionSpec" }
         inputs:
           type: object
           additionalProperties: { type: string }
-        timeoutMs: { type: integer, description: 0 = no timeout (config spec - the task's own). }
+          description: |
+            Values of the run's params by key. For a config spec those are the
+            TOML task's params; for any other spec they are the `params` sent
+            with the dispatch. An absent key takes the param's default; a
+            present one, even empty, is that value. A flag's value is `true`
+            or `false`, a number's a decimal. A key that names no param, or a
+            value that doesn't fit its param, is refused as `invalid`.
+        params:
+          type: array
+          description: |
+            For a spec other than config: the parameters the run declares, in
+            declaration order, which `inputs` keys. A config spec takes none.
+          items: { $ref: "#/components/schemas/TaskParam" }
+        timeoutMs: { type: integer, minimum: 0, nullable: true, description: "0 = no timeout. Absent = the task's own for a config spec, else no timeout." }
         options: { $ref: "#/components/schemas/RunOptions" }
-        logStream:
-          type: boolean
-          description: Upload the log in chunks while running (upload:request purpose log.chunk).
-        notAfter:
-          type: string
-          format: date-time
-          nullable: true
-          description: Refuse with `expired` instead of starting after this time.
-      required: [executionId, task, spec]
+        logUpload: { $ref: "#/components/schemas/LogUpload" }
+      required: [executionId, taskId, spec, logUpload]
 
-    TaskRef:
-      type: object
-      properties:
-        id: { type: string }
-        name: { type: string }
-      required: [id, name]
+    LogUpload:
+      $id: LogUpload
+      type: string
+      description: |
+        Open; an unknown value is refused as `unsupported`. What the daemon uploads
+        of a run's log: none (it stays on the daemon, read through log:subscribe
+        and log:search), archive (one log.archive upload when the run ends),
+        stream (as archive, plus log.chunk uploads while it runs).
+      enum: [none, archive, stream]
 
     ExecutionStop:
       type: object
+      description: |
+        Stops a running execution, or one accepted and still waiting to start;
+        either finishes with reason stopped. Stopping a finished execution
+        succeeds. One the daemon can't stop yet (its state is still settling)
+        is refused with `unavailable`, retryable.
+
+        A stop travels apart from its dispatch and can arrive first. A stop
+        for an executionId the daemon never had is refused with `not_found`,
+        and the daemon remembers the id for 10 minutes (the latest 1024 such
+        ids): a dispatch of it in that time is accepted and at once finished
+        with an execution:update of reason `stopped` and no startedAt,
+        exitCode or log. Nothing runs. The daemon keeps these ids in memory
+        only: a daemon restart forgets them.
       properties:
-        executionId: { type: string }
-        reason: { type: string }
-        gracefulStopMs:
-          type: integer
-          description: Overrides the run's own window. 0 = keep it.
-        force: { type: boolean, description: Kill now. }
+        executionId: { $ref: "#/components/schemas/StationId" }
       required: [executionId]
 
     ExecutionStatus:
@@ -812,42 +1189,85 @@ components:
     ExecutionUpdate:
       type: object
       description: |
-        A finished execution gets one update with status finished, and,
-        after its log archive is uploaded, a second finished update carrying
-        `log`. Both are sequenced and acked.
+        Each update is a full snapshot of the execution, not a patch: a field
+        it leaves out is unset. A finished execution gets one update with
+        status finished, and, after its log archive is uploaded, a second one
+        repeating it with `log` added. Both are sequenced and acked; the
+        station keeps the first one's outcome.
 
         A service instance's run is an execution the daemon starts itself: its
-        executionId is the daemon's run id, and every update of it carries
-        taskId and instance, so the station records the run from whichever
-        update it sees first.
+        executionId is the daemon's run id, and every update of it carries the
+        service (taskId or taskName, as in service:status) and instance, so
+        the station records the run from whichever update it sees first.
       properties:
-        seq: { type: integer, format: int64 }
-        executionId: { type: string }
+        seq: { type: integer, format: int64, minimum: 1 }
+        executionId: { $ref: "#/components/schemas/StationId" }
         taskId:
+          $ref: "#/components/schemas/StationId"
+          description: Set on a run of a service the station declared. Its service:apply taskId.
+        taskName:
           type: string
-          description: Set on a service instance's run. The service, as in service:status.
+          description: Set on a run of a service from the daemon's own config. Its name.
         instance:
           type: integer
+          minimum: 0
           nullable: true
           description: Set on a service instance's run. 0-based instance slot.
-        status: { $ref: "#/components/schemas/ExecutionStatus" }
-        startedAt: { type: string, format: date-time, nullable: true }
-        finishedAt: { type: string, format: date-time, nullable: true }
+        status:
+          $ref: "#/components/schemas/ExecutionStatus"
+          description: running or finished. A dispatch's result is its acceptance; accepted appears only in hello's inventory.
+        startedAt: { type: integer, format: int64, minimum: 1, description: Unix ms. }
+        finishedAt: { type: integer, format: int64, minimum: 1, description: Unix ms. }
         reason:
-          type: string
-          description: |
-            Open. Set when finished: succeeded, failed, stopped, timeout,
-            crashed, skipped, log_overflow, queue_full, dst_skipped,
-            daemon_stopped, missed, start_failed, unhealthy, ... A receiver
-            that doesn't know the value uses isFailure.
+          $ref: "#/components/schemas/EndReason"
+          description: Set when finished.
         isFailure:
           type: boolean
           nullable: true
-          description: Set when finished. Whether the run counts as failed under its failures policy.
-        exitCode: { type: integer, nullable: true }
+          description: |
+            Set when finished. Whether the run failed, under its failures
+            policy; this alone decides it. `reason` only says how the run
+            ended: `failed` can come with isFailure false (an exit code the
+            policy doesn't count, or `failures = []`), `stopped` with
+            isFailure true (`stopped` in failures), and `failed` with exitCode
+            0 when an `output:` pattern matched. `succeeded` is never a
+            failure.
+        exitCode:
+          type: integer
+          nullable: true
+          description: Set when the process exited on its own. Absent for a run that never started or was killed by a signal.
+        signal:
+          type: string
+          pattern: "^SIG[A-Z0-9+-]+$"
+          maxLength: 32
+          description: |
+            Set when the process was killed by a signal: its POSIX name as the
+            daemon's OS knows it (SIGKILL, SIGTERM), since numbers differ
+            between platforms. A signal with no name is sent as SIG<number>.
         usage: { $ref: "#/components/schemas/ExecutionUsage" }
         log: { $ref: "#/components/schemas/LogArchive" }
       required: [seq, executionId, status]
+
+    EndReason:
+      $id: EndReason
+      type: string
+      description: |
+        Open. How a run ended, not whether it failed (isFailure says that). A
+        receiver that doesn't know the value goes by isFailure.
+      enum:
+        - succeeded
+        - failed
+        - stopped
+        - timeout
+        - crashed
+        - skipped
+        - log_overflow
+        - queue_full
+        - dst_skipped
+        - daemon_stopped
+        - missed
+        - start_failed
+        - unhealthy
 
     ExecutionUsage:
       type: object
@@ -858,12 +1278,25 @@ components:
     LogArchive:
       type: object
       properties:
-        key: { type: string, description: The key of the upload:request target used. }
-        bytes: { type: integer, format: int64, description: Gzipped size. }
+        key:
+          type: string
+          maxLength: 128
+          description: |
+            The key of the upload:request target used. A station accepts only
+            a key it issued for this executionId's log.archive and ignores the
+            `log` of an update with any other.
+        bytes: { type: integer, format: int64, minimum: 0, description: Gzipped size. }
         chunks:
           type: integer
           nullable: true
-          description: Log chunks uploaded (seq 0..chunks-1); null = unknown.
+          description: Log chunks uploaded (chunk 0..chunks-1); absent = unknown (an archive retried after a daemon restart).
+        firstLine:
+          type: integer
+          format: int64
+          minimum: 0
+          description: |
+            Absolute line index of the archive's first line; absent = 0. The
+            lines before it were rotated away (logOnFull drop_old).
       required: [key, bytes]
 
     # =========================================================================
@@ -875,25 +1308,36 @@ components:
         Streams log:lines (replyTo = this command's id) from fromLine on, then,
         with follow, live lines with no gap or overlap. Ends with a result
         (LogSubscribeResult): when limit lines were sent, when the run finished
-        and all lines were sent, or after log:unsubscribe.
+        and all lines were sent, without follow once it caught up, or after
+        `cancel`. A log the daemon can't read ends it with an `internal` error.
+        Follow or not, an executionId the daemon has no run of (never had,
+        or retention removed it) is refused with `not_found`, and one it
+        accepted whose run isn't set up yet with `unavailable` (retryable).
+        Once a run's log.archive is uploaded the daemon deletes its local
+        log, so a subscription to that run sends no lines and ends `done`.
       properties:
-        executionId: { type: string }
+        executionId: { $ref: "#/components/schemas/StationId" }
         fromLine: { type: integer, format: int64, description: "First absolute line; 0 = start; negative = the last -fromLine lines (a tail)." }
         follow: { type: boolean }
-        limit: { type: integer, format: int64, description: 0 = no limit. }
+        limit: { type: integer, format: int64, minimum: 1, description: Most lines to send; absent = no limit. }
       required: [executionId, fromLine, follow]
 
     LogSubscribeResult:
       type: object
       properties:
         nextLine: { type: integer, format: int64 }
-        eof: { type: boolean, description: The run is finished and every line was sent. }
+        stopped: { $ref: "#/components/schemas/LogSubscribeStop" }
+      required: [nextLine, stopped]
 
-    LogUnsubscribe:
-      type: object
-      properties:
-        subscription: { type: string, description: The log:subscribe command's id. }
-      required: [subscription]
+    LogSubscribeStop:
+      $id: LogSubscribeStop
+      type: string
+      description: |
+        Open. Why a log:subscribe ended: done (the run finished and every line
+        was sent), caught_up (no follow: every line written so far was sent;
+        the run goes on), limit, cancelled. Only done means there is nothing
+        more to read.
+      enum: [done, caught_up, limit, cancelled]
 
     LogLines:
       type: object
@@ -906,7 +1350,12 @@ components:
 
     LogGap:
       type: object
-      description: Lines [from, to) were dropped under backpressure; replay them if needed.
+      description: |
+        Lines [from, to) are gone from the daemon (rotated away under
+        logOnFull drop_old) and can't be fetched from it again. A station
+        that took the run's log chunks may still have them there. A gap
+        covers only lines the subscription asked for: from is never below
+        its fromLine.
       properties:
         from: { type: integer, format: int64 }
         to: { type: integer, format: int64 }
@@ -916,45 +1365,183 @@ components:
       type: object
       properties:
         n: { type: integer, format: int64, description: Absolute line index. }
-        ts: { type: integer, format: int64, description: Unix ms; 0 = unknown. }
+        ts: { type: integer, format: int64, minimum: 1, description: Unix ms; absent = unknown. }
         stream: { $ref: "#/components/schemas/LogStream" }
         text: { type: string, description: No trailing newline. }
-        continued: { type: boolean, description: Continues an oversized split line. }
+        continued:
+          type: boolean
+          description: |
+            This segment continues the previous line, which the daemon split
+            at its maximum line size. Set on live lines only: the stored log
+            doesn't keep the split, so a log:search hit never carries it.
+        truncated:
+          type: boolean
+          description: |
+            The text was cut off: a log:search hit's at 4 KiB, a log:lines
+            line's to fit the frame (see welcome.maxFrameBytes).
       required: [n, stream, text]
 
     LogStream:
       $id: LogStream
       type: string
+      description: CLOSED. stdout, stderr, or system (lines the daemon writes itself).
       enum: [stdout, stderr, system]
 
     LogSearch:
       type: object
+      description: |
+        Searches the local logs of the daemon's station executions, dispatched
+        or service instances' runs: with executionId that run alone, else
+        every run taskIds, taskNames, since and until select, newest first,
+        one run at a time. Hits stream as log:search:hits (replyTo = this command's id); a
+        LogSearchResult ends it once every run is scanned, a cap or timeoutMs
+        is reached, or after `cancel`. With executionId, an unknown execution
+        is refused with not_found and one not started yet with unavailable.
+        A run whose log.archive was uploaded has no local log left, so it
+        yields no hits (with executionId, the search ends `done`).
       properties:
-        executionId: { type: string }
-        query: { type: string }
-        regex: { type: boolean, description: RE2. }
-        caseSensitive: { type: boolean }
-        fromLine: { type: integer, format: int64 }
-        limit: { type: integer, format: int64 }
-      required: [executionId, query]
+        terms:
+          type: array
+          items: { $ref: "#/components/schemas/LogSearchTerm" }
+          description: |
+            A line matches when it matches every term. Compiled by the station
+            from the user's query. Exactly one of terms and regex is set; a
+            search with both or neither is refused as `invalid`.
+        regex:
+          type: string
+          description: RE2. A line matches when it matches regex.
+        caseSensitive:
+          type: boolean
+          description: |
+            False: terms and regex ignore case (terms' parts and the line are
+            both lowercased, as Go's strings.ToLower does).
+        executionId:
+          $ref: "#/components/schemas/StationId"
+          description: Search only this execution's log; taskIds, taskNames, since and until are ignored.
+        fromLine:
+          type: integer
+          format: int64
+          minimum: 0
+          description: With executionId, start at this absolute line (0 = the first), to resume where nextLine left off.
+        taskIds:
+          type: array
+          items: { $ref: "#/components/schemas/StationId" }
+          description: Station tasks to search, by the taskId of execution:dispatch or service:apply.
+        taskNames:
+          type: array
+          items: { type: string }
+          description: |
+            Tasks of the daemon's own config to search, by name (a config
+            spec's taskName, a service's taskName). With taskIds empty too,
+            every task is searched.
+        since: { type: integer, format: int64, minimum: 1, description: "Unix ms; only runs that overlap [since, until]: still running, or ended at or after since. Absent = no bound." }
+        until: { type: integer, format: int64, minimum: 1, description: "Unix ms; only runs that overlap [since, until]: started at or before until. Absent = no bound." }
+        context: { type: integer, minimum: 0, maximum: 5, description: Lines before and after each hit. }
+        maxHits: { type: integer, minimum: 1, description: Stop after this many hits. }
+        maxBytes: { type: integer, minimum: 1, description: "Stop after this many bytes of hit text (lines and context). Absent = no limit." }
+        timeoutMs: { type: integer, minimum: 1, description: The daemon stops on its own after this long. }
+      required: [maxHits, timeoutMs]
 
-    LogSearchResult:
+    LogSearchTerm:
+      type: object
+      description: |
+        One term: its literal parts in order, separated by `*` (any run of
+        characters on the line, including none). A word character is a
+        Unicode letter or digit; everything else separates words.
+      properties:
+        parts:
+          type: array
+          items: { type: string }
+          description: Non-empty literal pieces between the wildcards, in order.
+        start: { $ref: "#/components/schemas/TermAnchor", description: Where the first part must begin. }
+        end: { $ref: "#/components/schemas/TermAnchor", description: Where the last part must end. }
+      required: [parts, start, end]
+
+    TermAnchor:
+      $id: TermAnchor
+      type: string
+      enum: [any, word]
+      description: |
+        Where a term's edge may sit: `any` position, or a `word` boundary.
+        A search with an anchor the daemon doesn't know is refused as
+        `unsupported`.
+
+    LogSearchHits:
       type: object
       properties:
         hits:
           type: array
+          items: { $ref: "#/components/schemas/LogSearchHit" }
+        progress: { $ref: "#/components/schemas/LogSearchProgress" }
+      required: [hits, progress]
+
+    LogSearchHit:
+      type: object
+      description: A matching line and its context. Each line's text is cut to 4 KiB, with truncated set when it was.
+      properties:
+        executionId: { $ref: "#/components/schemas/StationId" }
+        line: { $ref: "#/components/schemas/LogLine" }
+        before:
+          type: array
           items: { $ref: "#/components/schemas/LogLine" }
-        nextLine: { type: integer, format: int64 }
-        exhausted: { type: boolean }
-      required: [hits, exhausted]
+        after:
+          type: array
+          items: { $ref: "#/components/schemas/LogLine" }
+      required: [executionId, line]
+      # No line of a hit is `continued`.
+      not:
+        anyOf:
+          - { properties: { line: { required: [continued] } } }
+          - { properties: { before: { contains: { required: [continued] } } } }
+          - { properties: { after: { contains: { required: [continued] } } } }
+
+    LogSearchProgress:
+      type: object
+      properties:
+        runsScanned: { type: integer }
+        runsTotal: { type: integer }
+        bytesScanned: { type: integer, format: int64 }
+      required: [runsScanned, runsTotal, bytesScanned]
+
+    LogSearchResult:
+      type: object
+      description: Fields of the `result` answering log:search.
+      properties:
+        progress: { $ref: "#/components/schemas/LogSearchProgress" }
+        stopped: { $ref: "#/components/schemas/LogSearchStop" }
+        nextLine:
+          type: integer
+          format: int64
+          description: With executionId, unless stopped is done, the line to resume the search from.
+      required: [progress, stopped]
+
+    LogSearchStop:
+      $id: LogSearchStop
+      type: string
+      description: Open. Why a log:search ended.
+      enum: [done, max_hits, max_bytes, timeout, cancelled]
 
     UploadRequest:
       type: object
+      description: |
+        The daemon asks for a run's uploads only after the station acked one
+        of that run's execution:updates. The station answers `not_found` for
+        a run it hasn't recorded. A retryable error (`busy`, `unavailable`)
+        makes the daemon ask again later, with backoff, without reconnecting.
+
+        For log.chunk the daemon asks for a batch of targets from the chunk
+        it is about to send, uses them in order, and asks again from the next
+        chunk once they run out. It stops streaming the run on an empty list
+        or a non-retryable error. A target the upload answers 401 or 403
+        (an expired or revoked link) makes the daemon drop the targets it
+        holds and ask again from the same chunk, once: a 401 or 403 from that
+        fresh target stops the stream too. Other failed uploads are retried
+        with the same target.
       properties:
-        executionId: { type: string }
+        executionId: { $ref: "#/components/schemas/StationId" }
         purpose: { $ref: "#/components/schemas/UploadPurpose" }
-        fromSeq: { type: integer, description: First chunk seq (log.chunk). }
-        count: { type: integer, description: Targets wanted (log.chunk). }
+        fromChunk: { type: integer, minimum: 0, description: "First chunk (log.chunk); absent = 0." }
+        count: { type: integer, minimum: 1, description: "Targets wanted (log.chunk); absent = as many as the station gives at once." }
       required: [executionId, purpose]
 
     UploadPurpose:
@@ -965,7 +1552,11 @@ components:
 
     UploadRequestResult:
       type: object
-      description: Fewer targets than asked for means a cap was reached; stop chunking.
+      description: |
+        Fewer targets than asked for is fine: the daemon asks again when they
+        run out. An empty list means no upload is allowed (the station
+        refused it, or a cap is reached): the daemon stops uploading for that
+        run and doesn't retry.
       properties:
         uploads:
           type: array
@@ -975,15 +1566,14 @@ components:
     UploadTarget:
       type: object
       properties:
-        seq: { type: integer }
+        chunk: { type: integer, minimum: 0, nullable: true, description: "Set on a log.chunk target: the chunk it takes. The daemon uses it only for that chunk and drops a target for any other." }
         url: { type: string }
         method: { type: string }
         headers:
           type: object
           additionalProperties: { type: string }
           description: Send exactly these headers with the upload.
-        key: { type: string }
-        expiresAt: { type: string, format: date-time }
+        key: { type: string, maxLength: 128 }
       required: [url, method, key]
 
     # =========================================================================
@@ -992,69 +1582,138 @@ components:
     ServiceApply:
       type: object
       description: |
-        Idempotent upsert of a service. Re-sent after reconnect. spec null
-        keeps the daemon's own command for a service from its config.
+        Idempotent upsert of a service. Re-sent after reconnect. For a
+        service from the daemon's own config, each apply is the station's
+        whole set of overrides of its TOML definition: an absent field (and
+        an absent spec) is the TOML's value, not the last apply's.
+
+        Exactly one of taskId and taskName is set, here and in every service
+        message; anything else is refused as `invalid`. A taskName the daemon
+        has no service of is `not_found`.
       properties:
-        taskId: { type: string }
-        taskName: { type: string }
+        taskId: { $ref: "#/components/schemas/StationId", description: "A service the station declared, by its own task id. The daemon runs it as its task `station-<taskId>`." }
+        taskName: { type: string, description: A service from the daemon's own config, by name. }
         spec:
           $ref: "#/components/schemas/ExecutionSpec"
-          description: null (or absent) keeps the daemon's own command.
+          description: Absent keeps the command of a service from the daemon's own config.
         settings: { $ref: "#/components/schemas/ServiceSettings" }
+        restartPolicy:
+          $ref: "#/components/schemas/RestartPolicy"
+          description: |
+            When the instances restart, as TaskDefinition's. Absent = the
+            daemon's own config's for a service from it, else `always`. An
+            unknown value is refused as `unsupported`.
         options: { $ref: "#/components/schemas/RunOptions" }
-      required: [taskId, taskName, settings]
+        state: { $ref: "#/components/schemas/DesiredState" }
+        logUpload:
+          $ref: "#/components/schemas/LogUpload"
+          description: |
+            What the daemon uploads of each run of this service. Required on
+            every apply. A service no service:apply has named (one only
+            runwisp.toml defines) streams its runs, as `stream`; the station
+            may refuse that upload:request, and then nothing is uploaded.
+      required: [settings, state, logUpload]
+
+    DesiredState:
+      $id: DesiredState
+      type: string
+      description: |
+        Open; an unknown state is refused as `unsupported`. What the daemon makes
+        of the service once applied: `running` starts its instances (running
+        ones are left alone), `stopped` stops them. Holds until the next
+        apply or service:control. A daemon restart forgets it: a service from
+        the daemon's own config falls back to its autostart, and a
+        station-declared one is gone until the station applies it again after
+        the next welcome.
+      enum: [running, stopped]
 
     ServiceControl:
       type: object
       properties:
-        taskId: { type: string }
+        taskId: { $ref: "#/components/schemas/StationId", description: "A service the station declared, by its own task id. The daemon runs it as its task `station-<taskId>`." }
+        taskName: { type: string, description: A service from the daemon's own config, by name. }
         action: { $ref: "#/components/schemas/ServiceAction" }
-      required: [taskId, action]
+      required: [action]
 
     ServiceAction:
       $id: ServiceAction
       type: string
+      description: Open; an unknown action is refused with `unsupported`.
       enum: [start, stop, restart]
 
     ServiceRemove:
       type: object
+      description: |
+        Removes a service the station declared; a taskId the daemon doesn't
+        hold succeeds. A taskName (a service from the daemon's own config) is
+        refused with `forbidden`.
       properties:
-        taskId: { type: string }
-      required: [taskId]
+        taskId: { $ref: "#/components/schemas/StationId", description: "A service the station declared, by its own task id. The daemon runs it as its task `station-<taskId>`." }
+        taskName: { type: string, description: A service from the daemon's own config, by name. }
 
     ServiceStatus:
       type: object
-      description: Sent on change and after welcome. Lives as long as the connection.
+      description: |
+        Sent on change and after welcome. Lives as long as the connection. A
+        service the daemon no longer has (removed, or dropped from its config)
+        gets one last status with state removed and no instances; the station
+        forgets it. A station drops a status over 64 KiB, and one for a new
+        service once it holds 1024 on the connection.
       properties:
-        taskId: { type: string }
+        taskId: { $ref: "#/components/schemas/StationId", description: "A service the station declared, by its own task id. The daemon runs it as its task `station-<taskId>`." }
+        taskName: { type: string, maxLength: 255, description: A service from the daemon's own config, by name. }
         state: { $ref: "#/components/schemas/ServiceState" }
-        desiredInstances: { type: integer }
-        runningInstances: { type: integer }
         instances:
           type: array
+          maxItems: 256
           items: { $ref: "#/components/schemas/ServiceInstance" }
-      required: [taskId, state, desiredInstances, runningInstances, instances]
+          description: One per desired instance, by its slot. A station keeps the first 256.
+      required: [state, instances]
 
     ServiceState:
       $id: ServiceState
       type: string
-      description: Open. running, degraded, stopped, fatal.
-      enum: [running, degraded, stopped, fatal]
+      description: Open. running, degraded, stopped, fatal, removed (the service is gone).
+      enum: [running, degraded, stopped, fatal, removed]
 
     ServiceInstance:
       type: object
       properties:
-        index: { type: integer }
+        instance: { type: integer, minimum: 0, description: 0-based slot. }
         state: { $ref: "#/components/schemas/ServiceInstanceState" }
         pid: { type: integer, nullable: true }
-        startedAt: { type: string, format: date-time, nullable: true }
-        restartCount: { type: integer, description: "Exits since the last healthy run, operator actions included." }
-        startFails: { type: integer, description: Failed starts in a row since the last healthy run. }
-        lastExitCode: { type: integer, nullable: true }
-        executionId:
+        startedAt: { type: integer, format: int64, minimum: 1, description: Unix ms. }
+        restartCount:
+          type: integer
+          description: |
+            Exits of this slot's runs, operator stops and restarts included,
+            counted afresh from the exit of a run that had become healthy (up
+            backoffResetAfterMs, or passed its health check): that exit counts
+            as 1. 0 before the first exit; a daemon restart resets it.
+        startFails:
+          type: integer
+          description: |
+            Runs in a row that ended failed, or exited 0, before becoming
+            healthy. A healthy run, or one ending any other way (stopped),
+            resets it; past the service's start retries the slot is fatal.
+        lastExitCode:
+          type: integer
+          nullable: true
+          description: |
+            Exit code of the slot's latest ended run, when its process exited
+            on its own. Absent when it was killed by a signal (see lastSignal),
+            never started, or no run ended since the daemon started.
+        lastSignal:
           type: string
+          pattern: "^SIG[A-Z0-9+-]+$"
+          maxLength: 32
+          description: |
+            Set when the slot's latest ended run was killed by a signal: its
+            name as in ExecutionUpdate.signal. lastExitCode is then absent.
+        executionId:
+          $ref: "#/components/schemas/StationId"
           description: The slot's current or latest run, as in execution:update. Absent before its first run.
-      required: [index, state, restartCount, startFails]
+      required: [instance, state, restartCount, startFails]
 
     ServiceInstanceState:
       $id: ServiceInstanceState

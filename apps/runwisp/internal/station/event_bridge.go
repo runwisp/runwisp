@@ -6,9 +6,11 @@ package station
 import (
 	"context"
 	"log/slog"
+	"sync"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/crashguard"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/events"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/generated/protocol"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/logutil"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
@@ -17,6 +19,7 @@ import (
 // into the outbox, service lifecycle changes into service:status.
 type EventBridge struct {
 	client        *Client
+	mu            sync.Mutex
 	unsubscribers []func()
 }
 
@@ -25,10 +28,13 @@ func NewEventBridge(client *Client) *EventBridge {
 }
 
 // Start subscribes to the run lifecycle. ctx bounds log archival, so in-flight
-// uploads abort when the daemon shuts down.
+// uploads abort when the daemon shuts down; what is stored doesn't depend on
+// it, as the bridge outlives ctx through the shutdown drain.
 func (b *EventBridge) Start(ctx context.Context) {
 	handle := func(e events.Event) { b.handleRunEvent(ctx, e) }
 	bus := b.client.deps.EventBus
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	b.unsubscribers = append(b.unsubscribers,
 		bus.Subscribe(events.EventRunStarted, handle),
 		bus.Subscribe(events.EventRunCompleted, handle),
@@ -36,8 +42,11 @@ func (b *EventBridge) Start(ctx context.Context) {
 	)
 }
 
-// Shutdown removes all event subscriptions.
+// Shutdown removes all event subscriptions. Both a final goodbye (Run) and
+// the daemon's shutdown call it.
 func (b *EventBridge) Shutdown() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	for _, unsubscribe := range b.unsubscribers {
 		unsubscribe()
 	}
@@ -79,14 +88,17 @@ func (b *EventBridge) handleRunEvent(ctx context.Context, event events.Event) {
 	}
 	if service {
 		// Recorded before the update, like a dispatch's (see
-		// HandleExecutionDispatch). A service runs for long, so its log always
-		// streams; the station refuses the chunks when its log storage mode
-		// doesn't want them.
-		if err := b.client.uploader.RegisterDispatch(ctx, executionID, true); err != nil {
-			slog.Warn("failed to record the service run's log for archival", "executionId", executionID, "err", err)
+		// HandleExecutionDispatch), and only when the service's logUpload wants
+		// an upload: the station would refuse one of none.
+		if mode := b.client.handler.serviceLogUploadFor(run.TaskName); mode != protocol.LogUploadNone {
+			if err := b.client.uploader.RegisterDispatch(context.WithoutCancel(ctx), executionID, mode == protocol.LogUploadStream); err != nil {
+				slog.Warn("failed to record the service run's log for archival", "executionId", executionID, "err", err)
+			}
 		}
 	}
-	b.client.outbox.append(update)
+	b.client.resumeMu.Lock()
+	b.client.appendUpdate(update)
+	b.client.resumeMu.Unlock()
 
 	if running {
 		logFilePath := logutil.ResolveRunLogPath(b.client.deps.LogDir, run.TaskName, run.ID, run.CreatedAt)
@@ -99,16 +111,12 @@ func (b *EventBridge) handleRunEvent(ctx context.Context, event events.Event) {
 	go b.finalizeRun(ctx, run)
 }
 
-// finalizeRun archives a finished run's log and stores a second finished
-// update carrying the archive. The station keeps the first one's outcome and
-// attaches the log.
+// finalizeRun archives a finished run's log; Archive stores a second finished
+// update carrying it. The station keeps the first one's outcome and attaches
+// the log.
 func (b *EventBridge) finalizeRun(ctx context.Context, run *model.Run) {
 	defer crashguard.Guard()
 	// Stop streaming before the archive removes the log file it tails.
 	chunks := b.client.uploader.StopStream(ctx, executionIDOf(run))
-	if archived := b.client.uploader.Archive(ctx, run, chunks); archived != nil {
-		update := executionUpdate(run)
-		update.Log = archived
-		b.client.outbox.append(update)
-	}
+	b.client.uploader.Archive(ctx, run, chunks)
 }

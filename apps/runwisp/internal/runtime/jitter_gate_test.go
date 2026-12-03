@@ -346,7 +346,7 @@ func TestBeginShutdown_StopsNewRunsAndKeepsActive(t *testing.T) {
 	mt.FireAll()
 	assert.Equal(t, 0, jm.GetActiveRunCount("b"), "the held fire is dropped")
 	_, err := jm.TriggerRunWithOptions("b", TriggerRunOptions{TriggeredBy: model.TriggeredByAPI})
-	require.ErrorIs(t, err, errShuttingDown)
+	require.ErrorIs(t, err, ErrShuttingDown)
 	assert.Equal(t, 1, jm.GetActiveRunCount("a"), "the run in flight is left to the drain")
 	exec.noMoreStarts(t)
 	jm.Shutdown()

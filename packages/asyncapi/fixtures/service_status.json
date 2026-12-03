@@ -1,28 +1,33 @@
 {
   "type": "service:status",
-  "sentAt": "2026-11-12T10:00:00.123Z",
   "data": {
-    "taskId": "station-tsk_01JC8Y7W",
+    "taskId": "01JC8Y7W5K3M9P2Q4R6S8T0V1X",
     "state": "degraded",
-    "desiredInstances": 2,
-    "runningInstances": 1,
     "instances": [
       {
-        "index": 0,
+        "instance": 0,
         "state": "running",
         "pid": 4242,
-        "startedAt": "2026-11-12T09:58:00Z",
+        "startedAt": 1794477480000,
         "restartCount": 0,
         "startFails": 0,
         "executionId": "01JC8Y9A2B3C4D5E6F7G8H9J0K"
       },
       {
-        "index": 1,
+        "instance": 1,
         "state": "restarting",
         "restartCount": 3,
         "startFails": 2,
         "lastExitCode": 137,
         "executionId": "01JC8Y9B2B3C4D5E6F7G8H9J0K"
+      },
+      {
+        "instance": 2,
+        "state": "restarting",
+        "restartCount": 1,
+        "startFails": 1,
+        "lastSignal": "SIGKILL",
+        "executionId": "01JC8Y9C2B3C4D5E6F7G8H9J0K"
       }
     ]
   }

@@ -42,16 +42,8 @@ func loadDaemonConfig(ctx context.Context, configRepo *storage.SQLiteDatabase, m
 
 	var stationCfg station.Config
 	if mode == modeStation {
-		// Station mode: env vars were already set by cmd_station.go, so pass empty
-		// overrides and let LoadConfig read from the environment.
-		stationCfg, err = station.LoadConfig(version.Version, "", "", fp)
-		if err != nil {
+		if stationCfg, err = loadStationConfig(ctx, configRepo, fp); err != nil {
 			return nil, err
-		}
-		if configRepo != nil {
-			if err := station.ApplyRotatedToken(ctx, configRepo, &stationCfg); err != nil {
-				slog.Warn("failed to read the token the station rotated in; using the configured token", "err", err)
-			}
 		}
 	}
 
@@ -192,6 +184,20 @@ func resolvePassword() (password string, ephemeral bool, err error) {
 		return "", false, err
 	}
 	return pw, true, nil
+}
+
+// loadStationConfig loads the station settings with this data directory's
+// install id. Env vars were already
+// set by cmd_station.go, so LoadConfig gets empty overrides.
+func loadStationConfig(ctx context.Context, configRepo *storage.SQLiteDatabase, fp string) (station.Config, error) {
+	cfg, err := station.LoadConfig(version.Version, "", "", fp)
+	if err != nil || configRepo == nil {
+		return cfg, err
+	}
+	if err := station.ApplyInstallID(ctx, configRepo, &cfg); err != nil {
+		return cfg, fmt.Errorf("station install id: %w", err)
+	}
+	return cfg, nil
 }
 
 // resolveFingerprint resolves the daemon's per-install fingerprint: an env

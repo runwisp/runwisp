@@ -22,6 +22,7 @@ func runFromRow(s sqlcdb.Run) model.Run {
 		Status:        s.Status,
 		EndReason:     s.EndReason,
 		ExitCode:      s.ExitCode,
+		Signal:        int(model.OrDefault(s.Signal, 0)),
 		StartedAt:     s.StartedAt,
 		EndedAt:       s.EndedAt,
 		TriggeredBy:   s.TriggeredBy,
@@ -88,6 +89,7 @@ func runToCreateParams(r *model.Run) sqlcdb.CreateRunParams {
 		CpuTimeMs:       r.CPUTimeMs,
 		StdoutLines:     r.StdoutLines,
 		StderrLines:     r.StderrLines,
+		Signal:          signalColumn(r.Signal),
 		StreakID:        r.StreakID,
 		SkipReason:      r.SkipReason,
 	}
@@ -118,9 +120,19 @@ func runToUpdateParams(r *model.Run) sqlcdb.UpdateRunParams {
 		StderrLines:     r.StderrLines,
 		Pgid:            int64(r.Pgid),
 		ProcessStart:    r.ProcessStart,
+		Signal:          signalColumn(r.Signal),
 		StreakID:        r.StreakID,
 		SkipReason:      r.SkipReason,
 	}
+}
+
+// signalColumn encodes Run.Signal for the nullable signal column: 0 (no
+// signal) stores NULL, which runFromRow reads back as 0.
+func signalColumn(sig int) *int64 {
+	if sig <= 0 {
+		return nil
+	}
+	return new(int64(sig))
 }
 
 // utcPtr normalizes a nullable time to UTC before it reaches SQLite, which

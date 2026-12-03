@@ -32,8 +32,8 @@ var spawnFields = map[string]bool{
 	"Autostart": false, "DependsOn": false, "RetryAttempts": false, "RetryDelay": false,
 	"RetryBackoff": false, "KeepRuns": false, "KeepSkips": false, "KeepFor": false, "EnvFile": false,
 	"SecretsFile": false, "HookTokens": false, "Compose": false, "Source": false,
-	"SourceFile": false, "HeldBy": false, "OutputRedirect": false, "FailureSpec": false, "Ephemeral": false,
-	"StationDeclared": false,
+	"SourceFile": false, "HeldBy": false, "OutputRedirect": false, "FailureSpec": false, "FailureTokens": false, "Ephemeral": false,
+	"StationTaskID": false,
 }
 
 func TestSpawnConfigClassifiesEveryTaskField(t *testing.T) {

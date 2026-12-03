@@ -38,7 +38,6 @@ func TestLoad(t *testing.T) {
 	t.Run("valid config", func(t *testing.T) {
 		path := writeTOML(t, `
 [daemon]
-allow_station_dispatch = true
 timezone = "UTC"
 
 [defaults]
@@ -76,7 +75,6 @@ run = "echo hello"
 		assert.Equal(t, 14*24*time.Hour, task.KeepFor)
 		assert.Equal(t, int64(5*1024*1024*1024), cfg.Storage.MaxSize)
 		assert.Equal(t, int64(500*1024*1024), cfg.Storage.MinFreeSpace)
-		assert.True(t, cfg.Daemon.AllowStationDispatch)
 		assert.Equal(t, "UTC", cfg.Scheduler.Timezone)
 		assert.Equal(t, TimezoneSourceConfig, cfg.Scheduler.Source)
 	})
@@ -664,6 +662,30 @@ func TestApplyDefaults(t *testing.T) {
 	// [defaults] healthy_after picks up the built-in default too.
 	require.NotNil(t, cfg.Defaults.HealthyAfter)
 	assert.Equal(t, DefaultHealthyAfter, *cfg.Defaults.HealthyAfter)
+}
+
+// The task's own failures list is kept as tokens for the station; an inherited
+// one is not, so the station doesn't get a copy of [defaults].
+func TestFailureTokensKeepOwnList(t *testing.T) {
+	path := writeTOML(t, `
+[defaults]
+failures = ["failed"]
+
+[tasks.own]
+run = "echo hi"
+failures = ["+stopped", "+output:boom"]
+
+[tasks.inherited]
+run = "echo hi"
+`)
+	cfg, err := Load(path)
+	require.NoError(t, err)
+	byName := map[string]*model.Task{}
+	for i := range cfg.Tasks {
+		byName[cfg.Tasks[i].Name] = &cfg.Tasks[i]
+	}
+	assert.Equal(t, []string{"+stopped", "+output:boom"}, byName["own"].FailureTokens)
+	assert.Nil(t, byName["inherited"].FailureTokens)
 }
 
 func TestFailuresClassification(t *testing.T) {

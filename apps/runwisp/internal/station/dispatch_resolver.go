@@ -4,12 +4,12 @@
 package station
 
 import (
-	"cmp"
 	"encoding/json"
-	"maps"
+	"errors"
+	"fmt"
+	"regexp"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/config"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/generated/protocol"
@@ -27,23 +27,24 @@ func (h *InboundHandler) resolveDispatchTask(dispatch protocol.ExecutionDispatch
 	}
 
 	if cfg, ok := execDef.(*model.ConfigExecution); ok {
-		// Config type means "resolve from this daemon's local tasks".
+		// Config type means "resolve from this daemon's local tasks", whose
+		// params are the TOML's: a dispatch can't declare its own.
+		if len(dispatch.Params) > 0 {
+			return "", nil, newError(protocol.ErrorCodeInvalid, "a config execution takes its params from runwisp.toml; params must be empty")
+		}
 		task, exists := h.taskManager.GetTask(cfg.TaskName)
 		if !exists {
 			return "", nil, newError(protocol.ErrorCodeNotFound, "config task '%s' not found", cfg.TaskName)
 		}
-		// The control plane is an out-of-scheduler trigger like the REST surface,
-		// so it honors the same gates via the same rule (model.Task.CheckTrigger).
-		// [services.*] is never manually triggered (checked first — without it,
-		// naming a service here would reserve it an extra instance outside its
-		// restart policy, bypassing the allow_station_dispatch gate meant for that).
-		// manual_trigger=false makes a task cron/schedule-only everywhere, not
-		// just over HTTP.
-		switch task.CheckTrigger() {
-		case model.TriggerBlockedService:
+		// [services.*] is never dispatched: naming a service here would reserve
+		// it an extra instance outside its restart policy, bypassing the
+		// RUNWISP_ALLOW=station-dispatch gate meant for that.
+		// manual_trigger = false is not checked: in station mode the station
+		// runs every schedule, retry and chained run through this dispatch, and
+		// it is the one that refuses a run started by hand (it gets the flag
+		// in tasks:sync as manualTrigger).
+		if task.Kind.IsService() {
 			return "", nil, newError(protocol.ErrorCodeForbidden, "config task '%s' is a service and cannot be triggered by the station", cfg.TaskName)
-		case model.TriggerBlockedManualDisabled:
-			return "", nil, newError(protocol.ErrorCodeForbidden, "config task '%s' has manual_trigger disabled and cannot be triggered by the station", cfg.TaskName)
 		}
 		overlay, err := h.configOverlay(task, dispatch)
 		if err != nil {
@@ -56,7 +57,7 @@ func (h *InboundHandler) resolveDispatchTask(dispatch protocol.ExecutionDispatch
 	if err != nil {
 		return "", nil, err
 	}
-	// sanitizeStationTaskName only prefixes "station-"; the rest of the name is
+	// stationTaskName only prefixes "station-"; the rest of the name is
 	// peer-supplied, so an inline dispatch can land on a locally-defined task
 	// named station-*. Upserting over it would let the peer replace a disk-defined
 	// task's execution (and have the ephemeral reaper delete it afterwards),
@@ -70,21 +71,17 @@ func (h *InboundHandler) resolveDispatchTask(dispatch protocol.ExecutionDispatch
 }
 
 // configOverlay applies the station's overrides of a TOML task to one run: the
-// run options (failures, env, graceful stop, log cap) and the timeout. The task's own definition is untouched, so the TOML's schedules and
-// local triggers keep running it as written. A station that predates
-// overrides echoes the TOML's own synced values back, which the overlay
-// re-applies unchanged; env goes through the same allow_station_dispatch gate
-// as a service's only when it differs from the TOML's, so that echo never
-// trips it. An invalid list rejects the dispatch here, before a run exists.
+// run options (failures, env, graceful stop, log cap) and the timeout, which
+// the dispatch always carries (0 = none). The task's own definition is
+// untouched, so the TOML's schedules and local triggers keep running it as
+// written. The station sends back what the sync told it unless it overrode a
+// value; env goes through the same RUNWISP_ALLOW=station-dispatch gate as a
+// service's only when it differs from the TOML's, so that echo never trips
+// it. An invalid list rejects the dispatch here, before a run exists.
 func (h *InboundHandler) configOverlay(task *model.Task, dispatch protocol.ExecutionDispatch) (func(*model.Task), error) {
-	cfg, timeoutMs := dispatch.Options, dispatch.TimeoutMs
-	if cfg == nil && timeoutMs <= 0 {
-		return nil, nil
-	}
-	if cfg != nil && len(cfg.Env) > 0 && !maps.Equal(cfg.Env, task.Env) {
-		if err := h.checkEnvOverrideAllowed(task, cfg); err != nil {
-			return nil, err
-		}
+	cfg, timeout := dispatch.Options, millisToDuration(dispatch.TimeoutMs)
+	if err := h.checkEnvOverrideAllowed(task, cfg); err != nil {
+		return nil, err
 	}
 	probe := *task
 	if err := applyRunOptions(&probe, cfg); err != nil {
@@ -92,9 +89,8 @@ func (h *InboundHandler) configOverlay(task *model.Task, dispatch protocol.Execu
 	}
 	return func(t *model.Task) {
 		_ = applyRunOptions(t, cfg) // validated on the probe above
-		if timeoutMs > 0 {
-			d := time.Duration(timeoutMs) * time.Millisecond
-			t.Timeout = &d
+		if timeout != nil {         // absent keeps the task's own
+			t.Timeout = timeout
 		}
 	}, nil
 }
@@ -112,28 +108,42 @@ func (h *InboundHandler) parseAvailableDef(spec json.RawMessage) (model.Executio
 	if _, known := featureForExecType(head.Type); !known {
 		return nil, newError(protocol.ErrorCodeUnsupported, "execution type %q is not supported by this daemon", head.Type)
 	}
-	execDef, err := model.ParseExecutionDef(spec)
+	execDef, err := parseSpec(spec)
+	if _, ok := errors.AsType[*StationError](err); ok {
+		return nil, err
+	}
 	if err != nil {
 		return nil, newError(protocol.ErrorCodeInvalid, "invalid spec: %v", err)
 	}
-	if status := h.liveAvailability().ForType(execDef.ExecType()); !status.Available {
-		code := protocol.ErrorCodeUnavailable
-		if status.Policy {
-			code = protocol.ErrorCodeForbidden
-		}
-		return nil, newError(code, "execution type %q not available: %s", execDef.ExecType(), status.Reason)
+	if err := checkSpecEnums(execDef); err != nil {
+		return nil, err
+	}
+	if err := h.checkAvailable(execDef.ExecType(), fmt.Sprintf("execution type %q", execDef.ExecType())); err != nil {
+		return nil, err
 	}
 	return execDef, nil
 }
 
-func buildDynamicStationTask(dispatch protocol.ExecutionDispatch, execDef model.ExecutionDef) (*model.Task, error) {
-	ref := cmp.Or(dispatch.Task, &protocol.TaskRef{})
-	taskName := sanitizeStationTaskName(ref.ID)
-	if taskName == "" {
-		taskName = sanitizeStationTaskName(ref.Name)
+// checkAvailable refuses an execution type this daemon can't run for the
+// station: forbidden when local policy (RUNWISP_ALLOW) keeps it off,
+// unsupported when the host lacks its backend (no Docker, no local tasks),
+// matching the feature's state in hello. what names it in the message.
+func (h *InboundHandler) checkAvailable(execType, what string) error {
+	status := h.liveAvailability().ForType(execType)
+	if status.Available {
+		return nil
 	}
-	if taskName == "" {
-		taskName = "station-inline"
+	code := protocol.ErrorCodeUnsupported
+	if status.Policy {
+		code = protocol.ErrorCodeForbidden
+	}
+	return newError(code, "%s not available: %s", what, status.Reason)
+}
+
+func buildDynamicStationTask(dispatch protocol.ExecutionDispatch, execDef model.ExecutionDef) (*model.Task, error) {
+	taskName, err := stationTaskName(dispatch.TaskID)
+	if err != nil {
+		return nil, err
 	}
 
 	task := &model.Task{
@@ -153,28 +163,98 @@ func buildDynamicStationTask(dispatch protocol.ExecutionDispatch, execDef model.
 		Ephemeral: true,
 	}
 
-	if dispatch.TimeoutMs > 0 {
-		timeout := time.Duration(dispatch.TimeoutMs) * time.Millisecond
-		task.Timeout = &timeout
+	if ms := dispatch.TimeoutMs; ms != nil && *ms > 0 {
+		task.Timeout = millisToDuration(ms)
 	}
 
 	if err := applyRunOptions(task, dispatch.Options); err != nil {
 		return nil, err
 	}
 
-	// An inline dispatch declares no TOML params, so every inputs key
-	// would otherwise fail ResolveParamValues as "unknown parameter". Declare
-	// each as an env-kind param on the fly so the supplied values land in the
-	// run's process environment under their own key. The key is peer-supplied
-	// and that layer wins over task.Env, so it is checked first.
-	for _, key := range slices.Sorted(maps.Keys(dispatch.Inputs)) {
-		if err := checkStationInputKey(key); err != nil {
+	params, err := dispatchParams(dispatch.Params)
+	if err != nil {
+		return nil, err
+	}
+	task.Parameters = params
+	return task, nil
+}
+
+// dispatchParams converts an inline dispatch's declared params, in declaration
+// order, into the run's task params. An env param's key lands in the run's
+// environment, so it is checked like any station input key. An unknown kind or
+// type is refused as unsupported; a missing or repeated key, or a missing kind
+// or type, as invalid.
+func dispatchParams(params []protocol.TaskParam) ([]model.TaskParam, error) {
+	if len(params) == 0 {
+		return nil, nil
+	}
+	out := make([]model.TaskParam, 0, len(params))
+	seen := make(map[string]struct{}, len(params))
+	for _, p := range params {
+		if p.Key == "" {
+			return nil, newError(protocol.ErrorCodeInvalid, "a param's key is required")
+		}
+		if _, dup := seen[p.Key]; dup {
+			return nil, newError(protocol.ErrorCodeInvalid, "param %q is declared twice", p.Key)
+		}
+		seen[p.Key] = struct{}{}
+		kind, err := paramKind(p.Kind)
+		if err != nil {
 			return nil, err
 		}
-		task.Parameters = append(task.Parameters, model.TaskParam{Kind: model.ParamEnv, Key: key})
+		if kind == model.ParamEnv {
+			if err := checkStationInputKey(p.Key); err != nil {
+				return nil, err
+			}
+		}
+		typ, err := paramType(p.Type)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, model.TaskParam{
+			Kind:        kind,
+			Key:         p.Key,
+			Type:        typ,
+			Default:     p.Default,
+			Required:    p.Required,
+			Choices:     p.Choices,
+			AllowCustom: p.AllowCustom,
+			Description: p.Description,
+		})
 	}
+	return out, nil
+}
 
-	return task, nil
+// paramKind maps a wire param kind to the model's. A missing kind is invalid;
+// one this daemon doesn't know is unsupported.
+func paramKind(k protocol.ParamKind) (model.ParamKind, error) {
+	switch k {
+	case protocol.ParamKindEnv:
+		return model.ParamEnv, nil
+	case protocol.ParamKindArg:
+		return model.ParamArg, nil
+	case protocol.ParamKindOption:
+		return model.ParamOption, nil
+	case protocol.ParamKindFlag:
+		return model.ParamFlag, nil
+	case "":
+		return "", newError(protocol.ErrorCodeInvalid, "a param's kind is required")
+	}
+	return "", newError(protocol.ErrorCodeUnsupported, "param kind %q is not supported by this daemon", k)
+}
+
+// paramType maps a wire param type to the model's, with the same missing and
+// unknown rules as paramKind.
+func paramType(t protocol.ParamType) (string, error) {
+	switch t {
+	case protocol.ParamTypeString:
+		return model.ParamTypeString, nil
+	case protocol.ParamTypeNumber:
+		return model.ParamTypeNumber, nil
+	case "":
+		return "", newError(protocol.ErrorCodeInvalid, "a param's type is required")
+	}
+	return "", newError(protocol.ErrorCodeUnsupported, "param type %q is not supported by this daemon", t)
 }
 
 // reservedInputEnvPrefixes and reservedInputEnvKeys name the environment
@@ -217,38 +297,63 @@ func checkStationInputKey(key string) error {
 // carries in options (execution:dispatch and service:apply) onto task. Each
 // field is honored only when set; an omitted/zero value leaves the daemon
 // default in place. failures uses the TOML `failures` grammar resolved against
-// the built-in default; an invalid list rejects the whole message.
+// the built-in default; an invalid list rejects the whole message. As in TOML,
+// an empty failures list (unlike an absent one) means no end counts as failed.
 func applyRunOptions(task *model.Task, cfg *protocol.RunOptions) error {
 	if cfg == nil {
 		return nil
 	}
-	if len(cfg.Failures) > 0 {
+	if cfg.Failures != nil {
 		spec, err := model.ParseFailures(cfg.Failures)
+		if errors.Is(err, model.ErrUnknownEndReason) {
+			return newError(protocol.ErrorCodeUnsupported, "options.failures: %v", err)
+		}
 		if err != nil {
 			return newError(protocol.ErrorCodeInvalid, "invalid options.failures: %v", err)
 		}
 		task.Failures = spec.Resolve(model.DefaultFailures())
 	}
-	if len(cfg.Env) > 0 {
+	// An empty env, unlike an absent one, clears the task's own.
+	if cfg.Env != nil {
 		task.Env = cfg.Env
 	}
-	if cfg.GracefulStopMs > 0 {
-		g := time.Duration(cfg.GracefulStopMs) * time.Millisecond
-		task.GracefulStop = &g
+	if cfg.GracefulStopMs != nil {
+		task.GracefulStop = millisToDuration(cfg.GracefulStopMs)
 	}
 	if cfg.LogMaxBytes > 0 {
 		task.LogMaxSize = cfg.LogMaxBytes
 	}
+	if err := knownEnum("options.logOnFull", cfg.LogOnFull, protocol.LogOnFullValues); err != nil {
+		return err
+	}
 	if cfg.LogOnFull != "" {
-		task.LogOnFull = cfg.LogOnFull
+		task.LogOnFull = string(cfg.LogOnFull)
 	}
 	return nil
 }
 
-func sanitizeStationTaskName(raw string) string {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return ""
+// stationTaskPrefix starts the local name of every task the station declares.
+const stationTaskPrefix = "station-"
+
+// stationIDPattern is the grammar of the station's executionId and taskId. It
+// is a subset of model.TaskNamePattern and short enough that
+// stationTaskPrefix+id stays within model.TaskNameMaxLength.
+var stationIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+// checkStationID refuses an id outside stationIDPattern as invalid; field
+// names it in the message.
+func checkStationID(field, id string) error {
+	if !stationIDPattern.MatchString(id) {
+		return newError(protocol.ErrorCodeInvalid, "%s %q must match %s", field, id, stationIDPattern)
 	}
-	return strings.Trim("station-"+model.SanitizeTaskName(raw), "-_")
+	return nil
+}
+
+// stationTaskName is the local name of the station task taskID. It is
+// "station-" plus the id as is, so serviceRefOf can take the prefix back off.
+func stationTaskName(taskID string) (string, error) {
+	if err := checkStationID("taskId", taskID); err != nil {
+		return "", err
+	}
+	return stationTaskPrefix + taskID, nil
 }

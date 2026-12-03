@@ -5,15 +5,15 @@
 INSERT INTO runs (id, execution_id, task_name, status, end_reason,
   exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt,
   retry_of_run_id, instance_index, params_json, is_failure, peak_memory_bytes,
-  cpu_time_ms, stdout_lines, stderr_lines, streak_id, skip_reason)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+  cpu_time_ms, stdout_lines, stderr_lines, signal, streak_id, skip_reason)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: UpdateRun :execrows
 UPDATE runs SET execution_id = ?, task_name = ?, status = ?,
   end_reason = ?, exit_code = ?, started_at = ?, ended_at = ?, triggered_by = ?,
   created_at = ?, retry_attempt = ?, retry_of_run_id = ?, instance_index = ?,
   params_json = ?, is_failure = ?, peak_memory_bytes = ?, cpu_time_ms = ?,
-  stdout_lines = ?, stderr_lines = ?, pgid = ?, process_start = ?,
+  stdout_lines = ?, stderr_lines = ?, pgid = ?, process_start = ?, signal = ?,
   streak_id = ?, skip_reason = ?
 WHERE id = ?;
 
@@ -104,6 +104,68 @@ ORDER BY created_at ASC;
 
 -- name: DeleteRunsByIDs :exec
 DELETE FROM runs WHERE id IN (sqlc.slice('ids'));
+
+-- name: ListGrepRuns :many
+-- One keyset page of station executions for log:search, newest start first:
+-- the runs sorting below the cursor (before_start, before_id) that started at
+-- or after since. A station execution is a run the station hears of: a
+-- dispatched one (an execution id), or a service instance's run, which the
+-- daemon starts itself: one of service_tasks, or one whose log archive is
+-- still pending (its service since removed). Times are bound as text in the
+-- stored format; sort_key is the row's raw start text, the next page's
+-- cursor. INDEXED BY pins idx_runs_grep: without statistics the planner
+-- would take idx_runs_deleted_at and sort every row instead. SQLite bounds an
+-- index scan by a plain comparison on the start but not by the row value, so
+-- the row value only breaks ties under the redundant start <= before_start;
+-- the || '' makes sqlc bind text where CAST would stop the index from
+-- bounding the scan. The slices come last and the page size is fixed because
+-- sqlc numbers a parameter after a slice wrongly.
+SELECT id, execution_id, task_name, created_at, started_at,
+  CAST(COALESCE(started_at, created_at) AS TEXT) AS sort_key
+FROM runs INDEXED BY idx_runs_grep
+WHERE deleted_at IS NULL
+  AND COALESCE(started_at, created_at) <= sqlc.arg(before_start) || ''
+  AND (COALESCE(started_at, created_at), id) < (sqlc.arg(before_start) || '', sqlc.arg(before_id) || '')
+  AND COALESCE(started_at, created_at) >= sqlc.arg(since) || ''
+  AND (sqlc.arg(all_tasks) OR task_name IN (sqlc.slice(task_names)))
+  AND (execution_id IS NOT NULL OR task_name IN (sqlc.slice(service_tasks))
+    OR id IN (SELECT execution_id FROM pending_log_uploads))
+ORDER BY COALESCE(started_at, created_at) DESC, id DESC
+LIMIT 500;
+
+-- name: ListGrepRunsStartedBefore :many
+-- The station executions for log:search that started before before (the
+-- lesser of since and the range's end) but overlap the range: still running
+-- (no ended_at) or ended at or after since. They sort after every run
+-- ListGrepRuns pages through, so they follow it, newest start first. The
+-- range on idx_runs_grep_end covers the runs that ended since since, about as
+-- many as ListGrepRuns reads, and only those that started before it, a few
+-- per run running at since, are sorted. Filters as in ListGrepRuns.
+SELECT id, execution_id, task_name, created_at
+FROM runs INDEXED BY idx_runs_grep_end
+WHERE deleted_at IS NULL
+  AND COALESCE(ended_at, '9') >= sqlc.arg(since) || ''
+  AND COALESCE(started_at, created_at) < sqlc.arg(before) || ''
+  AND (sqlc.arg(all_tasks) OR task_name IN (sqlc.slice(task_names)))
+  AND (execution_id IS NOT NULL OR task_name IN (sqlc.slice(service_tasks))
+    OR id IN (SELECT execution_id FROM pending_log_uploads))
+ORDER BY COALESCE(started_at, created_at) DESC, id DESC;
+
+-- name: CountGrepRuns :one
+-- How many runs ListGrepRuns pages through from the start, read from
+-- idx_runs_grep alone. ListGrepRunsStartedBefore's runs come on top.
+SELECT COUNT(*) FROM runs INDEXED BY idx_runs_grep
+WHERE deleted_at IS NULL
+  AND COALESCE(started_at, created_at) < sqlc.arg(before_start) || ''
+  AND COALESCE(started_at, created_at) >= sqlc.arg(since) || ''
+  AND (sqlc.arg(all_tasks) OR task_name IN (sqlc.slice(task_names)))
+  AND (execution_id IS NOT NULL OR task_name IN (sqlc.slice(service_tasks))
+    OR id IN (SELECT execution_id FROM pending_log_uploads));
+
+-- name: ClearExecutionIDs :exec
+-- A station install reset: the old install's dispatches stop being station
+-- executions of this one, so their ids can be dispatched again.
+UPDATE runs SET execution_id = NULL WHERE execution_id IS NOT NULL;
 
 -- name: ListLogSearchRuns :many
 -- Keep SQLite's stored timestamp as the cursor key, including its original

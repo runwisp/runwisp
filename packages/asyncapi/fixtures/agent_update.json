@@ -1,6 +1,5 @@
 {
   "type": "agent:update",
-  "sentAt": "2026-11-12T10:00:00.123Z",
   "data": {
     "agent": {
       "version": "1.12.0",
@@ -10,14 +9,31 @@
       "name": "Primary database"
     },
     "features": {
+      "exec.shell": {
+        "state": "available"
+      },
+      "exec.container": {
+        "state": "disabled",
+        "reason": "station dispatch disabled (set RUNWISP_ALLOW=station-dispatch to enable)"
+      },
+      "exec.compose": {
+        "state": "unavailable",
+        "reason": "docker compose not found"
+      },
+      "exec.http": {
+        "state": "available"
+      },
       "exec.config": {
-        "available": false,
+        "state": "unavailable",
         "reason": "no local tasks configured"
+      },
+      "agent.restart": {
+        "state": "available"
+      },
+      "agent.upgrade": {
+        "state": "disabled",
+        "reason": "station upgrades disabled (set RUNWISP_ALLOW=station-upgrade to enable)"
       }
-    },
-    "labels": {
-      "region": "eu"
-    },
-    "maxConcurrent": 4
+    }
   }
 }

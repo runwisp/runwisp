@@ -89,10 +89,10 @@ func (d *fakeDaemon) readLoop(ctx context.Context) {
 func (d *fakeDaemon) handshake(ctx context.Context, instanceID string) error {
 	host, _ := os.Hostname()
 	hello := protocol.Hello{
-		InstanceID: instanceID,
+		InstallID:  instanceID,
 		Agent:      &protocol.AgentInfo{Version: "0.0.0-e2e", Os: runtime.GOOS, Arch: runtime.GOARCH, Host: host},
-		Features:   map[string]*protocol.FeatureStatus{"exec.shell": {Available: true}},
-		Labels:     map[string]string{},
+		Features:   map[string]*protocol.FeatureStatus{"exec.shell": {State: protocol.FeatureStateAvailable}},
+		Services:   []string{},
 		Executions: []protocol.InventoryEntry{},
 	}
 	if err := d.write(ctx, "hello", "", "", hello); err != nil {
@@ -105,7 +105,7 @@ func (d *fakeDaemon) handshake(ctx context.Context, instanceID string) error {
 	var welcome protocol.Welcome
 	_ = json.Unmarshal(welcomeEnv.Data, &welcome)
 	slog.Info("welcomed", "connectionId", welcome.ConnectionID)
-	if !welcome.TasksHashKnown {
+	if welcome.TasksSync != protocol.TasksSyncModeNone {
 		if err := d.write(ctx, "tasks:sync", d.nextID(), "", protocol.TasksSync{Tasks: []protocol.TaskDefinition{}}); err != nil {
 			return err
 		}
@@ -126,20 +126,20 @@ func (d *fakeDaemon) session(ctx context.Context, instanceID, logBody string) er
 		return fmt.Errorf("bad dispatch: %s", dispatchEnv.Data)
 	}
 	slog.Info("dispatch received", "executionId", dispatch.ExecutionID)
-	if err := d.write(ctx, "result", "", dispatchEnv.ID, protocol.Result{Ok: true}); err != nil {
+	if err := d.write(ctx, "result", "", dispatchEnv.ID, nil); err != nil {
 		return err
 	}
 
-	startedAt := time.Now().UTC()
-	if err := d.update(ctx, protocol.ExecutionUpdate{ExecutionID: dispatch.ExecutionID, Status: protocol.ExecutionStatusRunning, StartedAt: &startedAt}); err != nil {
+	startedAt := time.Now().UnixMilli()
+	if err := d.update(ctx, protocol.ExecutionUpdate{ExecutionID: dispatch.ExecutionID, Status: protocol.ExecutionStatusRunning, StartedAt: startedAt}); err != nil {
 		return err
 	}
-	finishedAt := time.Now().UTC()
+	finishedAt := time.Now().UnixMilli()
 	finished := protocol.ExecutionUpdate{
 		ExecutionID: dispatch.ExecutionID,
 		Status:      protocol.ExecutionStatusFinished,
-		StartedAt:   &startedAt,
-		FinishedAt:  &finishedAt,
+		StartedAt:   startedAt,
+		FinishedAt:  finishedAt,
 		Reason:      "succeeded",
 		IsFailure:   new(false),
 		ExitCode:    new(0),
@@ -180,12 +180,12 @@ func (d *fakeDaemon) archive(ctx context.Context, executionID, logBody string) (
 	if err != nil {
 		return nil, fmt.Errorf("wait for upload targets: %w", err)
 	}
-	var res struct {
-		protocol.Result
-		protocol.UploadRequestResult
+	var res protocol.UploadRequestResult
+	if env.Error != nil {
+		return nil, fmt.Errorf("upload:request refused: %s", env.Error.Message)
 	}
-	if err := json.Unmarshal(env.Data, &res); err != nil || !res.Ok {
-		return nil, fmt.Errorf("upload:request refused: %s", env.Data)
+	if err := json.Unmarshal(env.Data, &res); err != nil {
+		return nil, fmt.Errorf("bad upload:request result: %w", err)
 	}
 	if len(res.Uploads) == 0 {
 		slog.Warn("station declined the log archive")
@@ -202,7 +202,7 @@ func (d *fakeDaemon) archive(ctx context.Context, executionID, logBody string) (
 	if err := os.WriteFile(logFilePath, []byte(logBody), 0o600); err != nil {
 		return nil, fmt.Errorf("write log: %w", err)
 	}
-	size, err := logarchive.Archive(ctx, http.DefaultClient, logarchive.Target{URL: target.URL, Method: target.Method, Headers: target.Headers}, logFilePath, true)
+	size, err := logarchive.Archive(ctx, http.DefaultClient, logarchive.Target{URL: target.URL, Method: target.Method, Headers: target.Headers}, []string{logFilePath}, true)
 	if err != nil {
 		return nil, fmt.Errorf("archive: %w", err)
 	}
@@ -239,8 +239,8 @@ func (d *fakeDaemon) await(ctx context.Context, match func(protocol.Envelope) bo
 				return protocol.Envelope{}, fmt.Errorf("station said goodbye: %s", env.Data)
 			case env.ID != "":
 				slog.Info("refusing command", "type", env.Type)
-				refusal := protocol.Result{Error: &protocol.ErrorInfo{Code: protocol.ErrorCodeUnsupported, Message: "fake daemon"}}
-				if err := d.write(ctx, "result", "", env.ID, refusal); err != nil {
+				refusal := protocol.Envelope{Type: "result", ReplyTo: env.ID, Error: &protocol.ErrorInfo{Code: protocol.ErrorCodeUnsupported, Message: "fake daemon"}}
+				if err := d.send(ctx, refusal); err != nil {
 					return protocol.Envelope{}, err
 				}
 			default:
@@ -256,7 +256,7 @@ func (d *fakeDaemon) nextID() string {
 }
 
 func (d *fakeDaemon) write(ctx context.Context, typ, id, replyTo string, data any) error {
-	env := protocol.Envelope{Type: typ, ID: id, ReplyTo: replyTo, SentAt: time.Now().UTC().Format(time.RFC3339Nano)}
+	env := protocol.Envelope{Type: typ, ID: id, ReplyTo: replyTo}
 	if data != nil {
 		raw, err := json.Marshal(data)
 		if err != nil {
@@ -264,12 +264,16 @@ func (d *fakeDaemon) write(ctx context.Context, typ, id, replyTo string, data an
 		}
 		env.Data = raw
 	}
+	return d.send(ctx, env)
+}
+
+func (d *fakeDaemon) send(ctx context.Context, env protocol.Envelope) error {
 	raw, err := json.Marshal(env)
 	if err != nil {
 		return err
 	}
 	if err := d.conn.Write(ctx, websocket.MessageText, raw); err != nil {
-		return fmt.Errorf("send %s: %w", typ, err)
+		return fmt.Errorf("send %s: %w", env.Type, err)
 	}
 	return nil
 }

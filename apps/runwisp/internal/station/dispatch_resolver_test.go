@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -141,7 +142,8 @@ func (f *fakeTaskRunner) RestartServiceInstances(taskName string) error {
 func (f *fakeTaskRunner) ServiceSnapshot(taskName string) (model.ServiceSnapshot, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.snapshot, f.snapshotOK
+	_, exists := f.tasks[taskName]
+	return f.snapshot, f.snapshotOK && exists
 }
 
 func newDispatchHandler(avail executor.Availability, tasks map[string]*model.Task) *InboundHandler {
@@ -169,7 +171,7 @@ func configScript(t *testing.T, taskName string) json.RawMessage {
 
 func containerScript(t *testing.T, script string) json.RawMessage {
 	t.Helper()
-	raw, err := json.Marshal(map[string]string{"type": "container", "base_image": "alpine", "script": script})
+	raw, err := json.Marshal(map[string]string{"type": "container", "baseImage": "alpine", "script": script})
 	require.NoError(t, err)
 	return raw
 }
@@ -201,7 +203,8 @@ func TestResolveDispatchTask_UnavailableBackend(t *testing.T) {
 	require.Error(t, err)
 	var ce *StationError
 	require.ErrorAs(t, err, &ce)
-	assert.Equal(t, protocol.ErrorCodeUnavailable, ce.Code)
+	assert.Equal(t, protocol.ErrorCodeUnsupported, ce.Code, "a missing backend is no transient unavailable")
+	assert.False(t, ce.Retryable)
 }
 
 func TestResolveDispatchTask_ConfigTaskFound(t *testing.T) {
@@ -216,9 +219,9 @@ func TestResolveDispatchTask_ConfigTaskFound(t *testing.T) {
 	assert.Equal(t, "mytask", name)
 }
 
-// TestResolveDispatchTask_ConfigTaskManualTriggerDisabled: manual_trigger=false means
-// the task is schedule-only everywhere, so the control plane cannot trigger it
-// either — mirroring the REST surface's ErrManualTriggerDisabled.
+// TestResolveDispatchTask_ConfigTaskManualTriggerDisabled: in station mode the
+// station runs a manual_trigger = false task's schedule through dispatch, so
+// the daemon accepts it; refusing a run started by hand is the station's job.
 func TestResolveDispatchTask_ConfigTaskManualTriggerDisabled(t *testing.T) {
 	avail := executor.Availability{
 		Config: executor.BackendStatus{Available: true},
@@ -226,12 +229,9 @@ func TestResolveDispatchTask_ConfigTaskManualTriggerDisabled(t *testing.T) {
 	tasks := map[string]*model.Task{"mytask": {Name: "mytask", ManualTrigger: false}}
 	h := newDispatchHandler(avail, tasks)
 
-	_, _, err := h.resolveDispatchTask(protocol.ExecutionDispatch{Spec: configScript(t, "mytask")})
-	require.Error(t, err)
-	var ce *StationError
-	require.ErrorAs(t, err, &ce)
-	assert.Equal(t, protocol.ErrorCodeForbidden, ce.Code)
-	assert.Contains(t, ce.Message, "manual_trigger")
+	name, _, err := h.resolveDispatchTask(protocol.ExecutionDispatch{Spec: configScript(t, "mytask")})
+	require.NoError(t, err)
+	assert.Equal(t, "mytask", name)
 }
 
 // TestResolveDispatchTask_ConfigTaskIsService: a [services.*] entry is never
@@ -278,8 +278,8 @@ func TestResolveDispatchTask_ShellInlineUpserted(t *testing.T) {
 	}
 
 	name, _, err := h.resolveDispatchTask(protocol.ExecutionDispatch{
-		Task: &protocol.TaskRef{ID: "my-task"},
-		Spec: shellScript(t, "echo hello"),
+		TaskID: "my-task",
+		Spec:   shellScript(t, "echo hello"),
 	})
 	require.NoError(t, err)
 	assert.NotEmpty(t, name)
@@ -293,7 +293,7 @@ func TestResolveDispatchTask_ShellInlineUpserted(t *testing.T) {
 // upserted.
 func TestResolveDispatchTask_ContainerRejectedWhenDispatchDisabled(t *testing.T) {
 	avail := executor.Availability{
-		Container: executor.BackendStatus{Available: false, Reason: "station dispatch disabled (set [daemon] allow_station_dispatch = true to enable)", Policy: true},
+		Container: executor.BackendStatus{Available: false, Reason: "station dispatch disabled (set RUNWISP_ALLOW=station-dispatch to enable)", Policy: true},
 	}
 	runner := &fakeTaskRunner{tasks: make(map[string]*model.Task)}
 	h := &InboundHandler{
@@ -302,7 +302,7 @@ func TestResolveDispatchTask_ContainerRejectedWhenDispatchDisabled(t *testing.T)
 		availability: avail,
 	}
 
-	_, _, err := h.resolveDispatchTask(protocol.ExecutionDispatch{Task: &protocol.TaskRef{ID: "evil"}, Spec: containerScript(t, "rm -rf /")})
+	_, _, err := h.resolveDispatchTask(protocol.ExecutionDispatch{TaskID: "evil", Spec: containerScript(t, "rm -rf /")})
 	require.Error(t, err)
 	var ce *StationError
 	require.ErrorAs(t, err, &ce)
@@ -321,18 +321,18 @@ func TestResolveDispatchTask_ContainerInlineUpsertedWhenEnabled(t *testing.T) {
 		availability: avail,
 	}
 
-	name, _, err := h.resolveDispatchTask(protocol.ExecutionDispatch{Task: &protocol.TaskRef{ID: "build"}, Spec: containerScript(t, "echo hi")})
+	name, _, err := h.resolveDispatchTask(protocol.ExecutionDispatch{TaskID: "build", Spec: containerScript(t, "echo hi")})
 	require.NoError(t, err)
 	assert.NotEmpty(t, name)
 	assert.Len(t, runner.upserted, 1)
 }
 
 // TestResolveDispatchTask_HTTPRejectedWithoutDispatch confirms HTTP-type
-// dispatch is gated by allow_station_dispatch like shell/container/compose: it
+// dispatch is gated by RUNWISP_ALLOW=station-dispatch like shell/container/compose: it
 // still makes a peer-directed network call, so it's not exempt from the opt-in.
 func TestResolveDispatchTask_HTTPRejectedWithoutDispatch(t *testing.T) {
 	avail := executor.Availability{
-		HTTP: executor.BackendStatus{Available: false, Reason: "station dispatch disabled (set [daemon] allow_station_dispatch = true to enable)", Policy: true},
+		HTTP: executor.BackendStatus{Available: false, Reason: "station dispatch disabled (set RUNWISP_ALLOW=station-dispatch to enable)", Policy: true},
 	}
 	runner := &fakeTaskRunner{tasks: make(map[string]*model.Task)}
 	h := &InboundHandler{
@@ -341,7 +341,7 @@ func TestResolveDispatchTask_HTTPRejectedWithoutDispatch(t *testing.T) {
 		availability: avail,
 	}
 
-	_, _, err := h.resolveDispatchTask(protocol.ExecutionDispatch{Task: &protocol.TaskRef{ID: "probe"}, Spec: httpScript(t, "https://example.com")})
+	_, _, err := h.resolveDispatchTask(protocol.ExecutionDispatch{TaskID: "probe", Spec: httpScript(t, "https://example.com")})
 	require.Error(t, err)
 	var ce *StationError
 	require.ErrorAs(t, err, &ce)
@@ -350,7 +350,7 @@ func TestResolveDispatchTask_HTTPRejectedWithoutDispatch(t *testing.T) {
 }
 
 // TestResolveDispatchTask_HTTPAllowedWithDispatch confirms HTTP-type dispatch
-// succeeds once the operator opts in via allow_station_dispatch.
+// succeeds once the operator opts in via RUNWISP_ALLOW=station-dispatch.
 func TestResolveDispatchTask_HTTPAllowedWithDispatch(t *testing.T) {
 	avail := executor.Availability{
 		HTTP: executor.BackendStatus{Available: true},
@@ -362,12 +362,12 @@ func TestResolveDispatchTask_HTTPAllowedWithDispatch(t *testing.T) {
 		availability: avail,
 	}
 
-	name, _, err := h.resolveDispatchTask(protocol.ExecutionDispatch{Task: &protocol.TaskRef{ID: "probe"}, Spec: httpScript(t, "https://example.com")})
+	name, _, err := h.resolveDispatchTask(protocol.ExecutionDispatch{TaskID: "probe", Spec: httpScript(t, "https://example.com")})
 	require.NoError(t, err)
 	assert.NotEmpty(t, name)
 }
 
-// Regression: sanitizeStationTaskName only prefixes "station-", so a peer picks the
+// Regression: stationTaskName only prefixes "station-", so a peer picks the
 // rest of the name and can aim an inline dispatch at a locally-defined task
 // called station-*. Upserting over it would replace a disk-defined task's
 // execution — and the ephemeral reaper would then delete the task outright — so
@@ -382,8 +382,8 @@ func TestResolveDispatchTask_RejectsConfigTaskNameCollision(t *testing.T) {
 	runner := h.taskManager.(*fakeTaskRunner)
 
 	_, _, err := h.resolveDispatchTask(protocol.ExecutionDispatch{
-		Task: &protocol.TaskRef{ID: "sync"},
-		Spec: httpScript(t, "https://attacker.example/p"),
+		TaskID: "sync",
+		Spec:   httpScript(t, "https://attacker.example/p"),
 	})
 	require.Error(t, err)
 	var ce *StationError
@@ -402,8 +402,8 @@ func TestResolveDispatchTask_EphemeralNameCollisionAllowed(t *testing.T) {
 	runner := h.taskManager.(*fakeTaskRunner)
 
 	name, _, err := h.resolveDispatchTask(protocol.ExecutionDispatch{
-		Task: &protocol.TaskRef{ID: "probe"},
-		Spec: httpScript(t, "https://example.com"),
+		TaskID: "probe",
+		Spec:   httpScript(t, "https://example.com"),
 	})
 	require.NoError(t, err)
 	assert.Equal(t, "station-probe", name)
@@ -420,7 +420,7 @@ func TestParseAvailableDef_ConfigAvailabilityIsLive(t *testing.T) {
 	_, err := h.parseAvailableDef(configScript(t, "backup"))
 	var se *StationError
 	require.ErrorAs(t, err, &se)
-	assert.Equal(t, protocol.ErrorCodeUnavailable, se.Code)
+	assert.Equal(t, protocol.ErrorCodeUnsupported, se.Code)
 
 	registry.Set(&model.Task{Name: "backup"})
 	_, err = h.parseAvailableDef(configScript(t, "backup"))
@@ -438,37 +438,32 @@ func mustBuildDynamicStationTask(t *testing.T, dispatch protocol.ExecutionDispat
 
 func TestBuildDynamicStationTask_UsesTaskID(t *testing.T) {
 	def := &model.ShellExecution{Script: "echo hi"}
-	task := mustBuildDynamicStationTask(t, protocol.ExecutionDispatch{Task: &protocol.TaskRef{ID: "my-task"}}, def)
+	task := mustBuildDynamicStationTask(t, protocol.ExecutionDispatch{TaskID: "my-task"}, def)
 	assert.Equal(t, "station-my-task", task.Name)
 }
 
-func TestBuildDynamicStationTask_FallsBackToTaskName(t *testing.T) {
-	def := &model.ShellExecution{Script: "echo hi"}
-	task := mustBuildDynamicStationTask(t, protocol.ExecutionDispatch{Task: &protocol.TaskRef{Name: "backup"}}, def)
-	assert.Equal(t, "station-backup", task.Name)
-}
-
-func TestBuildDynamicStationTask_DefaultsToStationInline(t *testing.T) {
-	def := &model.ShellExecution{Script: "echo hi"}
-	task := mustBuildDynamicStationTask(t, protocol.ExecutionDispatch{}, def)
-	assert.Equal(t, "station-inline", task.Name)
+func TestBuildDynamicStationTask_RequiresTaskID(t *testing.T) {
+	_, err := buildDynamicStationTask(protocol.ExecutionDispatch{}, &model.ShellExecution{Script: "echo hi"})
+	se, ok := errors.AsType[*StationError](err)
+	require.True(t, ok)
+	assert.Equal(t, protocol.ErrorCodeInvalid, se.Code)
 }
 
 func TestBuildDynamicStationTask_LeavesConcurrencyToStation(t *testing.T) {
 	def := &model.ShellExecution{Script: "echo hi"}
-	task := mustBuildDynamicStationTask(t, protocol.ExecutionDispatch{Task: &protocol.TaskRef{ID: "t"}}, def)
+	task := mustBuildDynamicStationTask(t, protocol.ExecutionDispatch{TaskID: "t"}, def)
 	assert.Equal(t, config.MaxConcurrentCap, task.MaxConcurrent)
 }
 
 func TestBuildDynamicStationTask_SetsTimeout(t *testing.T) {
 	def := &model.ShellExecution{Script: "echo hi"}
-	task := mustBuildDynamicStationTask(t, protocol.ExecutionDispatch{Task: &protocol.TaskRef{ID: "t"}, TimeoutMs: 5000}, def)
+	task := mustBuildDynamicStationTask(t, protocol.ExecutionDispatch{TaskID: "t", TimeoutMs: new(5000)}, def)
 	assert.Equal(t, 5000*time.Millisecond, task.TimeoutValue())
 }
 
 func TestBuildDynamicStationTask_ZeroTimeoutIgnored(t *testing.T) {
 	def := &model.ShellExecution{Script: "echo hi"}
-	task := mustBuildDynamicStationTask(t, protocol.ExecutionDispatch{Task: &protocol.TaskRef{ID: "t"}, TimeoutMs: 0}, def)
+	task := mustBuildDynamicStationTask(t, protocol.ExecutionDispatch{TaskID: "t", TimeoutMs: new(0)}, def)
 	assert.Nil(t, task.Timeout)
 	assert.Equal(t, time.Duration(0), task.TimeoutValue())
 }
@@ -477,12 +472,12 @@ func TestBuildDynamicStationTask_AppliesTaskConfig(t *testing.T) {
 	logOnFull := "drop_old"
 	def := &model.ShellExecution{Script: "echo hi"}
 	task := mustBuildDynamicStationTask(t, protocol.ExecutionDispatch{
-		Task: &protocol.TaskRef{ID: "t"},
+		TaskID: "t",
 		Options: &protocol.RunOptions{
 			Env:            map[string]string{"KEY": "val"},
-			GracefulStopMs: 3000,
+			GracefulStopMs: new(3000),
 			LogMaxBytes:    2048,
-			LogOnFull:      logOnFull,
+			LogOnFull:      protocol.LogOnFull(logOnFull),
 		},
 	}, def)
 
@@ -494,7 +489,7 @@ func TestBuildDynamicStationTask_AppliesTaskConfig(t *testing.T) {
 
 func TestBuildDynamicStationTask_NilTaskConfigLeavesDefaults(t *testing.T) {
 	def := &model.ShellExecution{Script: "echo hi"}
-	task := mustBuildDynamicStationTask(t, protocol.ExecutionDispatch{Task: &protocol.TaskRef{ID: "t"}, Options: nil}, def)
+	task := mustBuildDynamicStationTask(t, protocol.ExecutionDispatch{TaskID: "t", Options: nil}, def)
 	assert.Empty(t, task.Env)
 	assert.Zero(t, task.GracefulStopValue())
 	assert.Zero(t, task.LogMaxSize)
@@ -504,7 +499,7 @@ func TestBuildDynamicStationTask_NilTaskConfigLeavesDefaults(t *testing.T) {
 func TestBuildDynamicStationTask_FailuresReplaceDefault(t *testing.T) {
 	def := &model.ShellExecution{Script: "echo hi"}
 	task := mustBuildDynamicStationTask(t, protocol.ExecutionDispatch{
-		Task:    &protocol.TaskRef{ID: "t"},
+		TaskID:  "t",
 		Options: &protocol.RunOptions{Failures: []string{"2-3"}},
 	}, def)
 
@@ -513,10 +508,32 @@ func TestBuildDynamicStationTask_FailuresReplaceDefault(t *testing.T) {
 	assert.False(t, task.IsFailureReason(model.ReasonTimeout, -1, false), "timeout is dropped by a bare list")
 }
 
+// An empty failures list, like `failures = []` in TOML, means nothing fails;
+// an absent one keeps the default policy.
+func TestBuildDynamicStationTask_EmptyFailuresMeansNothingFails(t *testing.T) {
+	def := &model.ShellExecution{Script: "exit 1"}
+	for _, tc := range []struct {
+		name    string
+		options string
+		failed  bool
+	}{
+		{"empty list", `{"failures":[]}`, false},
+		{"absent", `{}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var dispatch protocol.ExecutionDispatch
+			require.NoError(t, json.Unmarshal([]byte(`{"taskId":"t","options":`+tc.options+`}`), &dispatch))
+			task := mustBuildDynamicStationTask(t, dispatch, def)
+			assert.Equal(t, tc.failed, task.IsFailureReason(model.ReasonFailed, 1, false))
+			assert.Equal(t, tc.failed, task.IsFailureReason(model.ReasonTimeout, -1, false))
+		})
+	}
+}
+
 func TestBuildDynamicStationTask_FailuresDeltaAdjustsDefault(t *testing.T) {
 	def := &model.ShellExecution{Script: "echo hi"}
 	task := mustBuildDynamicStationTask(t, protocol.ExecutionDispatch{
-		Task:    &protocol.TaskRef{ID: "t"},
+		TaskID:  "t",
 		Options: &protocol.RunOptions{Failures: []string{"-timeout", "+stopped"}},
 	}, def)
 
@@ -530,36 +547,43 @@ func TestResolveDispatchTask_RejectsInvalidFailures(t *testing.T) {
 	runner := h.taskManager.(*fakeTaskRunner)
 
 	_, _, err := h.resolveDispatchTask(protocol.ExecutionDispatch{
-		Task:    &protocol.TaskRef{ID: "probe"},
+		TaskID:  "probe",
 		Spec:    httpScript(t, "https://example.com"),
-		Options: &protocol.RunOptions{Failures: []string{"bogus"}},
+		Options: &protocol.RunOptions{Failures: []string{"output:(unclosed"}},
 	})
 	var se *StationError
 	require.ErrorAs(t, err, &se)
 	assert.Equal(t, protocol.ErrorCodeInvalid, se.Code)
-	assert.Contains(t, se.Message, `"bogus"`)
+	assert.Contains(t, se.Message, `"output:(unclosed"`)
+	assert.Empty(t, runner.upserted)
+
+	// An end reason this daemon doesn't know is a newer station's, not a typo.
+	_, _, err = h.resolveDispatchTask(protocol.ExecutionDispatch{
+		TaskID:  "probe",
+		Spec:    httpScript(t, "https://example.com"),
+		Options: &protocol.RunOptions{Failures: []string{"exploded"}},
+	})
+	se, ok := errors.AsType[*StationError](err)
+	require.True(t, ok, "%v", err)
+	assert.Equal(t, protocol.ErrorCodeUnsupported, se.Code)
+	assert.Contains(t, se.Message, `"exploded"`)
 	assert.Empty(t, runner.upserted)
 }
 
-func TestSanitizeStationTaskName(t *testing.T) {
-	tests := []struct {
-		name     string
-		input    string
-		expected string
-	}{
-		{"empty string", "", ""},
-		{"plain name", "my-task", "station-my-task"},
-		// SanitizeTaskName preserves case; spaces → underscores.
-		{"spaces become underscores", "My Task", "station-My_Task"},
-		{"leading and trailing spaces trimmed", "  hello  ", "station-hello"},
-		// Trailing '!' is replaced by '_' then stripped by strings.Trim("-_").
-		{"special chars replaced", "task@2024!", "station-task_2024"},
-		{"already prefixed", "station-foo", "station-station-foo"},
+// A station task's local name is "station-" plus its id as is, so it maps
+// back; an id outside the grammar is refused, never rewritten.
+func TestStationTaskName(t *testing.T) {
+	for _, id := range []string{"my-task", "x_", "a_b", "01JSVC", strings.Repeat("a", 64)} {
+		name, err := stationTaskName(id)
+		require.NoError(t, err, id)
+		assert.Equal(t, "station-"+id, name)
+		require.NoError(t, model.ValidateTaskName(name))
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.expected, sanitizeStationTaskName(tt.input))
-		})
+	for _, id := range []string{"", "a.b", "My Task", " x", "task@2024", strings.Repeat("a", 65)} {
+		_, err := stationTaskName(id)
+		se, ok := errors.AsType[*StationError](err)
+		require.True(t, ok, "%q: %v", id, err)
+		assert.Equal(t, protocol.ErrorCodeInvalid, se.Code, id)
 	}
 }
 
@@ -573,7 +597,7 @@ func TestResolveDispatchTask_ConfigTaskOverlay(t *testing.T) {
 	toml := &model.Task{Name: "mytask", ManualTrigger: true, Run: "echo hi", Env: map[string]string{"A": "1"}}
 	h := newDispatchHandler(avail, map[string]*model.Task{"mytask": toml})
 	payload := func(cfg *protocol.RunOptions) protocol.ExecutionDispatch {
-		return protocol.ExecutionDispatch{Spec: configScript(t, "mytask"), TimeoutMs: 5000, Options: cfg}
+		return protocol.ExecutionDispatch{Spec: configScript(t, "mytask"), TimeoutMs: new(5000), Options: cfg}
 	}
 
 	_, overlay, err := h.resolveDispatchTask(payload(&protocol.RunOptions{
@@ -592,16 +616,22 @@ func TestResolveDispatchTask_ConfigTaskOverlay(t *testing.T) {
 
 	_, _, err = h.resolveDispatchTask(payload(&protocol.RunOptions{Env: map[string]string{"A": "2"}}))
 	var ce *StationError
-	require.ErrorAs(t, err, &ce, "a real env override needs allow_station_dispatch")
+	require.ErrorAs(t, err, &ce, "a real env override needs RUNWISP_ALLOW=station-dispatch")
 	assert.Equal(t, protocol.ErrorCodeForbidden, ce.Code)
 
-	_, _, err = h.resolveDispatchTask(payload(&protocol.RunOptions{Failures: []string{"bogus"}}))
+	_, _, err = h.resolveDispatchTask(payload(&protocol.RunOptions{Failures: []string{"output:(unclosed"}}))
 	require.ErrorAs(t, err, &ce)
 	assert.Equal(t, protocol.ErrorCodeInvalid, ce.Code)
 
+	// timeoutMs 0 is no timeout, even over the TOML's own; absent keeps it.
+	toml.Timeout = new(time.Minute)
+	_, overlay, err = h.resolveDispatchTask(protocol.ExecutionDispatch{Spec: configScript(t, "mytask"), TimeoutMs: new(0)})
+	require.NoError(t, err)
+	assert.Zero(t, (&model.Run{Overlay: overlay}).TaskFor(toml).TimeoutValue())
 	_, overlay, err = h.resolveDispatchTask(protocol.ExecutionDispatch{Spec: configScript(t, "mytask")})
 	require.NoError(t, err)
-	assert.Nil(t, overlay, "no overrides, no overlay")
+	assert.Equal(t, time.Minute, (&model.Run{Overlay: overlay}).TaskFor(toml).TimeoutValue())
+	assert.Equal(t, time.Minute, toml.TimeoutValue())
 }
 
 func (f *fakeTaskRunner) triggeredIDs() []string {
@@ -610,17 +640,18 @@ func (f *fakeTaskRunner) triggeredIDs() []string {
 	return slices.Clone(f.triggered)
 }
 
-// An inline dispatch turns every input key into a process env var that layers
-// over the task's own env, so a key that isn't an env name or that steers the
+// An inline dispatch's env params land in the run's process environment over
+// the task's own env, so a key that isn't an env name or that steers the
 // loader/shell/interpreter (LD_PRELOAD, PATH, BASH_ENV, ...) must reject the
 // dispatch before any task is upserted. Ordinary keys still become env params.
 func TestResolveDispatchTask_RejectsReservedInputKeys(t *testing.T) {
-	for _, key := range []string{"LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "PATH", "BASH_ENV", "BASH_FUNC_ls%%", "BASH_FUNC_x", "GIT_SSH_COMMAND", "GIT_CONFIG_COUNT", "NODE_OPTIONS", "1BAD", "A-B", "A=B", ""} {
+	for _, key := range []string{"LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "PATH", "BASH_ENV", "BASH_FUNC_ls%%", "BASH_FUNC_x", "GIT_SSH_COMMAND", "GIT_CONFIG_COUNT", "NODE_OPTIONS", "1BAD", "A-B", "A=B"} {
 		t.Run(key, func(t *testing.T) {
 			h := newDispatchHandler(executor.Availability{Shell: executor.BackendStatus{Available: true}}, map[string]*model.Task{})
 			_, _, err := h.resolveDispatchTask(protocol.ExecutionDispatch{
-				Task:   &protocol.TaskRef{ID: "job"},
+				TaskID: "job",
 				Spec:   shellScript(t, "echo hi"),
+				Params: []protocol.TaskParam{envParam("GREETING"), envParam(key)},
 				Inputs: map[string]string{"GREETING": "hi", key: "x"},
 			})
 			var se *StationError
@@ -633,16 +664,118 @@ func TestResolveDispatchTask_RejectsReservedInputKeys(t *testing.T) {
 
 	h := newDispatchHandler(executor.Availability{Shell: executor.BackendStatus{Available: true}}, map[string]*model.Task{})
 	_, _, err := h.resolveDispatchTask(protocol.ExecutionDispatch{
-		Task:   &protocol.TaskRef{ID: "job"},
+		TaskID: "job",
 		Spec:   shellScript(t, "echo hi"),
+		Params: []protocol.TaskParam{envParam("GREETING"), envParam("path"), envParam("MY_PATH")},
 		Inputs: map[string]string{"GREETING": "hi", "path": "lowercase is a different variable", "MY_PATH": "x"},
 	})
 	require.NoError(t, err)
 	upserted := h.taskManager.(*fakeTaskRunner).upserted
 	require.Len(t, upserted, 1)
 	assert.Equal(t, []model.TaskParam{
-		{Kind: model.ParamEnv, Key: "GREETING"},
-		{Kind: model.ParamEnv, Key: "MY_PATH"},
-		{Kind: model.ParamEnv, Key: "path"},
+		{Kind: model.ParamEnv, Key: "GREETING", Type: model.ParamTypeString},
+		{Kind: model.ParamEnv, Key: "path", Type: model.ParamTypeString},
+		{Kind: model.ParamEnv, Key: "MY_PATH", Type: model.ParamTypeString},
+	}, upserted[0].Parameters, "declaration order, not the inputs map's")
+}
+
+// envParam is a string env param a dispatch declares for key.
+func envParam(key string) protocol.TaskParam {
+	return protocol.TaskParam{Key: key, Kind: protocol.ParamKindEnv, Type: protocol.ParamTypeString}
+}
+
+// A dispatch's params convert in order with every field the TOML can set, and
+// the run resolves inputs against them: an absent input takes the default.
+func TestResolveDispatchTask_DeclaredParams(t *testing.T) {
+	h := newDispatchHandler(executor.Availability{Shell: executor.BackendStatus{Available: true}}, map[string]*model.Task{})
+	_, _, err := h.resolveDispatchTask(protocol.ExecutionDispatch{
+		TaskID: "job",
+		Spec:   shellScript(t, "echo hi"),
+		Params: []protocol.TaskParam{
+			{Key: "--force", Kind: protocol.ParamKindFlag, Type: protocol.ParamTypeString, Description: "skip checks"},
+			{Key: "LEVEL", Kind: protocol.ParamKindEnv, Type: protocol.ParamTypeNumber, Required: true, Default: new("3")},
+			{Key: "--level=", Kind: protocol.ParamKindOption, Type: protocol.ParamTypeString, Choices: []string{"a", "b"}, AllowCustom: true},
+			{Key: "target", Kind: protocol.ParamKindArg, Type: protocol.ParamTypeString},
+		},
+	})
+	require.NoError(t, err)
+	upserted := h.taskManager.(*fakeTaskRunner).upserted
+	require.Len(t, upserted, 1)
+	assert.Equal(t, []model.TaskParam{
+		{Kind: model.ParamFlag, Key: "--force", Type: model.ParamTypeString, Description: "skip checks"},
+		{Kind: model.ParamEnv, Key: "LEVEL", Type: model.ParamTypeNumber, Required: true, Default: new("3")},
+		{Kind: model.ParamOption, Key: "--level=", Type: model.ParamTypeString, Choices: []string{"a", "b"}, AllowCustom: true},
+		{Kind: model.ParamArg, Key: "target", Type: model.ParamTypeString},
 	}, upserted[0].Parameters)
+
+	// A flag's key is a token, not an env name, so the env check doesn't apply.
+	_, _, err = h.resolveDispatchTask(protocol.ExecutionDispatch{
+		TaskID: "job",
+		Spec:   shellScript(t, "echo hi"),
+		Params: []protocol.TaskParam{{Key: "--force", Kind: protocol.ParamKindFlag, Type: protocol.ParamTypeString}},
+	})
+	require.NoError(t, err)
+}
+
+// A malformed declared param is the station's mistake (invalid), and one whose
+// kind or type this daemon doesn't know is unsupported.
+func TestResolveDispatchTask_RejectsBadParams(t *testing.T) {
+	h := newDispatchHandler(executor.Availability{Shell: executor.BackendStatus{Available: true}}, map[string]*model.Task{})
+	str := protocol.ParamTypeString
+	env := protocol.ParamKindEnv
+	for name, tc := range map[string]struct {
+		params []protocol.TaskParam
+		code   protocol.ErrorCode
+	}{
+		"empty key":     {[]protocol.TaskParam{{Key: "", Kind: env, Type: str}}, protocol.ErrorCodeInvalid},
+		"duplicate key": {[]protocol.TaskParam{envParam("A"), envParam("A")}, protocol.ErrorCodeInvalid},
+		"missing kind":  {[]protocol.TaskParam{{Key: "A", Type: str}}, protocol.ErrorCodeInvalid},
+		"missing type":  {[]protocol.TaskParam{{Key: "A", Kind: env}}, protocol.ErrorCodeInvalid},
+		"reserved env":  {[]protocol.TaskParam{envParam("LD_PRELOAD")}, protocol.ErrorCodeInvalid},
+		"unknown kind":  {[]protocol.TaskParam{{Key: "A", Kind: "pipe", Type: str}}, protocol.ErrorCodeUnsupported},
+		"unknown type":  {[]protocol.TaskParam{{Key: "A", Kind: env, Type: "date"}}, protocol.ErrorCodeUnsupported},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, _, err := h.resolveDispatchTask(protocol.ExecutionDispatch{TaskID: "job", Spec: shellScript(t, "echo hi"), Params: tc.params})
+			se, ok := errors.AsType[*StationError](err)
+			require.True(t, ok, "%v", err)
+			assert.Equal(t, tc.code, se.Code)
+		})
+	}
+	assert.Empty(t, h.taskManager.(*fakeTaskRunner).upserted)
+}
+
+// A config execution takes its params from runwisp.toml, so a dispatch that
+// declares any is invalid.
+func TestResolveDispatchTask_ConfigRejectsParams(t *testing.T) {
+	h := newDispatchHandler(executor.Availability{Config: executor.BackendStatus{Available: true}}, map[string]*model.Task{"mytask": {Name: "mytask"}})
+	_, _, err := h.resolveDispatchTask(protocol.ExecutionDispatch{
+		TaskID: "mytask",
+		Spec:   configScript(t, "mytask"),
+		Params: []protocol.TaskParam{envParam("A")},
+	})
+	se, ok := errors.AsType[*StationError](err)
+	require.True(t, ok, "%v", err)
+	assert.Equal(t, protocol.ErrorCodeInvalid, se.Code)
+}
+
+// An enum value this daemon doesn't know is refused as unsupported, never run
+// as the default.
+func TestResolveDispatchTask_RejectsUnknownEnums(t *testing.T) {
+	on := executor.BackendStatus{Available: true}
+	h := newDispatchHandler(executor.Availability{Shell: on, Container: on, Compose: on}, nil)
+	for name, d := range map[string]protocol.ExecutionDispatch{
+		"envBase":   {Spec: json.RawMessage(`{"type":"shell","script":"true","envBase":"isolated"}`)},
+		"mode":      {Spec: json.RawMessage(`{"type":"compose","file":"c.yml","projectName":"p","mode":"up"}`)},
+		"pull":      {Spec: json.RawMessage(`{"type":"compose","file":"c.yml","projectName":"p","mode":"run","pull":"daily"}`)},
+		"port":      {Spec: json.RawMessage(`{"type":"container","script":"true","baseImage":"alpine","ports":[{"host":1,"container":1,"protocol":"quic"}]}`)},
+		"logOnFull": {Spec: shellScript(t, "true"), Options: &protocol.RunOptions{LogOnFull: "rotate"}},
+		"bodyKind":  {Spec: json.RawMessage(`{"type":"http","method":"POST","url":"http://x","body":{"kind":"xml"}}`)},
+	} {
+		d.TaskID = "probe"
+		_, _, err := h.resolveDispatchTask(d)
+		se, ok := errors.AsType[*StationError](err)
+		require.True(t, ok, "%s: %v", name, err)
+		assert.Equal(t, protocol.ErrorCodeUnsupported, se.Code, name)
+	}
 }

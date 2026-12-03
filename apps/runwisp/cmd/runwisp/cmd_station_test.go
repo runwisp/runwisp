@@ -4,10 +4,14 @@
 package main
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/runwisp/runwisp/apps/runwisp/internal/datadir"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/station"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/storage"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -112,4 +116,39 @@ func TestLoadStationEnvFile_DoesNotOverrideSetVars(t *testing.T) {
 
 	require.NoError(t, loadEnvFileInto(path, true))
 	assert.Equal(t, "from-env", os.Getenv("RUNWISP_PRESET_TEST"))
+}
+
+// reset-id swaps a stopped data dir's install id for a fresh one, refuses
+// while a daemon holds the data dir, and never creates a data dir.
+func TestResetStationInstallID(t *testing.T) {
+	dataDir := t.TempDir()
+	installID := func() string {
+		t.Helper()
+		db, err := storage.New(datadir.DBPath(dataDir))
+		require.NoError(t, err)
+		defer db.Close()
+		cfg := station.Config{Enabled: true}
+		require.NoError(t, station.ApplyInstallID(t.Context(), db, &cfg))
+		return cfg.InstallID
+	}
+	before := installID()
+
+	lock, err := datadir.AcquireDaemonLock(dataDir)
+	require.NoError(t, err)
+	err = resetStationInstallID(t.Context(), &bytes.Buffer{}, dataDir)
+	lock.Release()
+	require.ErrorContains(t, err, "already running")
+	assert.Equal(t, before, installID(), "a running daemon's id is left alone")
+
+	var out bytes.Buffer
+	require.NoError(t, resetStationInstallID(t.Context(), &out, dataDir))
+	after := installID()
+	assert.NotEqual(t, before, after)
+	assert.Contains(t, out.String(), after)
+
+	missing := filepath.Join(t.TempDir(), "absent")
+	err = resetStationInstallID(t.Context(), &out, missing)
+	require.ErrorContains(t, err, "no RunWisp database")
+	assert.NoDirExists(t, missing)
+	assert.Equal(t, "runwisp station reset-id", stationResetIDCmd.CommandPath(), "the name the duplicate_install hint gives")
 }

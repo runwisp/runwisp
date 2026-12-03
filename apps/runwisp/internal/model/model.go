@@ -266,6 +266,12 @@ type Task struct {
 	// has finished with (and on Tasks built outside the loader).
 	FailureSpec *FailureSpec `toml:"-" json:"-"`
 
+	// FailureTokens is the `failures` list the task's own TOML set, rendered
+	// by FailureSpec.Strings and kept after config load for tasks:sync (which
+	// sends it as options.failures). nil when the TOML set none, so an
+	// inherited [defaults] list is not sent.
+	FailureTokens []string `toml:"-" json:"-"`
+
 	// Ephemeral marks a task the daemon registered at runtime for a single
 	// station-dispatched inline execution (never from TOML, never in the task
 	// registry). The run manager reaps such a task — and its queue-drain
@@ -274,15 +280,15 @@ type Task struct {
 	// Runtime-only: never serialized to API/UI/station/TOML.
 	Ephemeral bool `toml:"-" json:"-"`
 
-	// StationDeclared marks a service the control plane created at runtime via
-	// service:apply (never from TOML, never in the config registry). Only such
-	// a service may be torn down by service:remove: a TOML-defined
-	// [services.*] entry is owned by disk. Deliberately distinct from
-	// Ephemeral: that flag hooks the run-manager's one-shot reaper, which would
-	// wrongly delete a station service the moment it's idle (stopped) rather than
-	// only on an explicit remove. Runtime-only: never serialized to
-	// API/UI/station/TOML.
-	StationDeclared bool `toml:"-" json:"-"`
+	// StationTaskID is set on a service the control plane created at runtime via
+	// service:apply (never from TOML, never in the config registry): the
+	// station's taskId, which the station knows the service by. Only such a
+	// service may be torn down by service:remove: a TOML-defined [services.*]
+	// entry is owned by disk. Deliberately distinct from Ephemeral: that flag
+	// hooks the run-manager's one-shot reaper, which would wrongly delete a
+	// station service the moment it's idle (stopped) rather than only on an
+	// explicit remove. Runtime-only: never serialized to API/UI/station/TOML.
+	StationTaskID string `toml:"-" json:"-"`
 }
 
 // Held reports whether something other than RunWisp owns this task's firing.
@@ -396,7 +402,7 @@ func (t *Task) Pausable() bool { return !t.Kind.IsService() && t.Cron != "" && t
 func (t *Task) StartsPaused() bool { return !t.Autostart && t.Pausable() }
 
 // TriggerBlockReason identifies which of Triggerable's two conditions fails,
-// so a manual-trigger surface (REST, station dispatch, standalone CLI run) can
+// so a manual-trigger surface (REST, standalone CLI run) can
 // report a precise error without re-deriving the rule itself. CheckTrigger is
 // the one place that decides the order the two conditions are checked in.
 type TriggerBlockReason int

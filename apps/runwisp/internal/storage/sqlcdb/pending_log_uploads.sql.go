@@ -9,6 +9,15 @@ import (
 	"context"
 )
 
+const deleteAllPendingLogUploads = `-- name: DeleteAllPendingLogUploads :exec
+DELETE FROM pending_log_uploads
+`
+
+func (q *Queries) DeleteAllPendingLogUploads(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, deleteAllPendingLogUploads)
+	return err
+}
+
 const deletePendingLogUpload = `-- name: DeletePendingLogUpload :exec
 DELETE FROM pending_log_uploads WHERE execution_id = ?
 `

@@ -5,7 +5,9 @@ package station
 
 import (
 	"context"
+	"errors"
 	"time"
+	"unicode/utf8"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/events"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/generated/protocol"
@@ -50,16 +52,24 @@ func (s *session) streamLog(ctx context.Context, id string, req protocol.LogSubs
 	if err != nil {
 		return nil, err
 	}
-	ctx, done := s.track(ctx, id)
+	ctx, done, err := s.track(ctx, id)
+	if err != nil {
+		return nil, err
+	}
 	defer done()
-	return s.streamRun(ctx, id, run, req.FromLine, req.Limit, req.Follow), nil
+	return s.streamRun(ctx, id, run, req.FromLine, req.Limit, req.Follow)
 }
 
-// track registers subscription id so log:unsubscribe can cancel it; done
-// unregisters it.
-func (s *session) track(ctx context.Context, id string) (_ context.Context, done func()) {
-	ctx, cancel := context.WithCancel(ctx)
+// track registers command id (a log:subscribe or log:search) so
+// cancel can end it; done unregisters it. An id already running is refused:
+// it would take over the first one's cancel.
+func (s *session) track(ctx context.Context, id string) (_ context.Context, done func(), err error) {
 	s.mu.Lock()
+	if _, dup := s.subs[id]; dup {
+		s.mu.Unlock()
+		return nil, nil, newError(protocol.ErrorCodeInvalid, "command id %q is already running", id)
+	}
+	ctx, cancel := context.WithCancel(ctx)
 	s.subs[id] = cancel
 	s.mu.Unlock()
 	return ctx, func() {
@@ -67,12 +77,12 @@ func (s *session) track(ctx context.Context, id string) (_ context.Context, done
 		delete(s.subs, id)
 		s.mu.Unlock()
 		cancel()
-	}
+	}, nil
 }
 
 // streamRun streams one run's log for subscription id: from, limit and follow
 // as in log:subscribe.
-func (s *session) streamRun(ctx context.Context, id string, run *model.Run, from, limit int64, follow bool) protocol.LogSubscribeResult {
+func (s *session) streamRun(ctx context.Context, id string, run *model.Run, from, limit int64, follow bool) (protocol.LogSubscribeResult, error) {
 	path := logutil.ResolveRunLogPath(s.client.deps.LogDir, run.TaskName, run.ID, run.CreatedAt)
 	sub := &logSubscription{
 		sess:    s,
@@ -80,7 +90,7 @@ func (s *session) streamRun(ctx context.Context, id string, run *model.Run, from
 		path:    path,
 		next:    startLine(path, from),
 		limit:   limit,
-		budget:  s.maxFrameBytes() / 2,
+		budget:  s.params.maxFrameBytes / 2,
 	}
 
 	var live <-chan events.LogLineEvent
@@ -98,14 +108,15 @@ func (s *session) streamRun(ctx context.Context, id string, run *model.Run, from
 		}
 	}
 
-	caughtUp, err := sub.replay()
+	// replay stops short of the end only at the limit or on an error.
+	_, err := sub.replay()
 	switch {
 	case err != nil:
-		return sub.end(false)
-	case sub.full():
-		return sub.end(false)
-	case ended || !follow:
-		return sub.end(ended && caughtUp)
+		return sub.fail(err)
+	case sub.full(), ended:
+		return sub.end(protocol.LogSubscribeStopDone), nil
+	case !follow:
+		return sub.end(protocol.LogSubscribeStopCaughtUp), nil
 	}
 	return sub.tail(ctx, live, finished)
 }
@@ -153,30 +164,36 @@ func followRun(bus EventSubscriber, runID string) (<-chan events.LogLineEvent, <
 
 // tail sends live lines until the run ends, the limit is reached or the
 // subscription is cancelled.
-func (sub *logSubscription) tail(ctx context.Context, live <-chan events.LogLineEvent, finished <-chan struct{}) protocol.LogSubscribeResult {
+func (sub *logSubscription) tail(ctx context.Context, live <-chan events.LogLineEvent, finished <-chan struct{}) (protocol.LogSubscribeResult, error) {
 	ticker := time.NewTicker(logBatchWindow)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
-			return sub.end(false)
+			return sub.end(protocol.LogSubscribeStopCancelled), nil
 		case <-finished:
 			// Every line is on disk before the run ends: read to the end.
-			caughtUp, err := sub.replay()
-			return sub.end(err == nil && caughtUp && !sub.full())
+			if _, err := sub.replay(); err != nil {
+				return sub.fail(err)
+			}
+			return sub.end(protocol.LogSubscribeStopDone), nil
 		case le := <-live:
-			if !sub.addLive(le) || sub.full() {
-				return sub.end(false)
+			if !sub.addLive(le) {
+				return sub.fail(errSessionClosed)
+			}
+			if sub.full() {
+				return sub.end(protocol.LogSubscribeStopDone), nil // stops at the limit
 			}
 		case <-ticker.C:
 			if !sub.flush() {
-				return sub.end(false)
+				return sub.fail(errSessionClosed)
 			}
 		}
 	}
 }
 
-// unsubscribe ends the subscription started by command id, if it still runs.
+// unsubscribe ends the log:subscribe or log:search started by command id, if it
+// still runs.
 func (s *session) unsubscribe(id string) {
 	s.mu.Lock()
 	cancel := s.subs[id]
@@ -252,10 +269,20 @@ func (sub *logSubscription) addLive(le events.LogLineEvent) bool {
 	return sub.add(protocol.LogLine{N: le.LineNum, Ts: le.Timestamp, Stream: protocol.LogStream(le.Stream), Text: le.Text, Continued: le.Continued})
 }
 
+// lineFrameOverhead is a generous estimate of one log line's JSON framing
+// beyond its text, for keeping a frame under maxFrameBytes.
+const lineFrameOverhead = 96
+
 // add appends a line to the batch, sending the batch first when the line
-// would push it past the frame budget.
+// would push it past the frame budget. A line too long for the budget on its
+// own (one with colour codes on every cell can be) is cut and marked
+// truncated, so it never fails the subscription.
 func (sub *logSubscription) add(line protocol.LogLine) bool {
-	lineSize := len(line.Text) + lineFrameOverhead
+	text, size := jsonTextCut(line.Text, sub.budget-lineFrameOverhead)
+	if len(text) < len(line.Text) {
+		line.Text, line.Truncated = text, true
+	}
+	lineSize := size + lineFrameOverhead
 	if len(sub.batch) > 0 && sub.size+lineSize > sub.budget && !sub.flush() {
 		return false
 	}
@@ -271,7 +298,7 @@ func (sub *logSubscription) gap(to int64) {
 	if !sub.flush() {
 		return
 	}
-	_ = sub.sess.send(typeLogLines, "", sub.replyTo, protocol.LogLines{Lines: []protocol.LogLine{}, Gap: &protocol.LogGap{From: sub.next, To: to}}, false)
+	_ = sub.sess.send(typeLogLines, "", sub.replyTo, protocol.LogLines{Lines: []protocol.LogLine{}, Gap: &protocol.LogGap{From: sub.next, To: to}})
 	sub.next = to
 }
 
@@ -279,8 +306,9 @@ func (sub *logSubscription) flush() bool {
 	if len(sub.batch) == 0 {
 		return true
 	}
-	err := sub.sess.send(typeLogLines, "", sub.replyTo, protocol.LogLines{Lines: sub.batch}, false)
-	sub.batch, sub.size = nil, 0
+	err := sub.sess.send(typeLogLines, "", sub.replyTo, protocol.LogLines{Lines: sub.batch})
+	// send encoded the batch already, so its array is free to reuse.
+	sub.batch, sub.size = sub.batch[:0], 0
 	return err == nil
 }
 
@@ -288,8 +316,46 @@ func (sub *logSubscription) full() bool {
 	return sub.limit > 0 && sub.sent >= sub.limit
 }
 
-// end sends what is batched and returns the subscription's result.
-func (sub *logSubscription) end(eof bool) protocol.LogSubscribeResult {
+// end sends what is batched and returns the subscription's result. A
+// subscription that reached its limit stops at the limit, whatever else ended
+// it.
+func (sub *logSubscription) end(stopped protocol.LogSubscribeStop) protocol.LogSubscribeResult {
 	sub.flush()
-	return protocol.LogSubscribeResult{NextLine: sub.next, Eof: eof}
+	if sub.full() {
+		stopped = protocol.LogSubscribeStopLimit
+	}
+	return protocol.LogSubscribeResult{NextLine: sub.next, Stopped: stopped}
+}
+
+// fail ends the subscription on err. A closed session can't take a result,
+// so only a log the daemon couldn't read is reported, as internal.
+func (sub *logSubscription) fail(err error) (protocol.LogSubscribeResult, error) {
+	if !errors.Is(err, errSessionClosed) {
+		sub.flush()
+	}
+	return protocol.LogSubscribeResult{}, err
+}
+
+// jsonTextCut returns the longest prefix of s whose JSON encoding (as
+// encoding/json writes it, quotes excluded) is at most limit bytes, and an
+// upper bound on that encoding's size: HTML characters, control bytes,
+// U+2028, U+2029 and invalid UTF-8 take 6 bytes each.
+func jsonTextCut(s string, limit int) (string, int) {
+	n := 0
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		w := size
+		switch {
+		case r == utf8.RuneError && size == 1, r < 0x20, r == '<', r == '>', r == '&', r == '\u2028', r == '\u2029':
+			w = 6
+		case r == '"', r == '\\':
+			w = 2
+		}
+		if n+w > limit {
+			return s[:i], n
+		}
+		n += w
+		i += size
+	}
+	return s, n
 }

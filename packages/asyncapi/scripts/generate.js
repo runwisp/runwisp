@@ -69,10 +69,7 @@ function objectToZod(schema) {
     }
     if (schema.properties) {
         const props = Object.entries(schema.properties).map(([key, value]) => {
-            let zType = typeToZod(
-                value,
-                key.endsWith("At") && key !== "sentAt",
-            );
+            let zType = typeToZod(value);
             if (value.nullable) zType += ".nullable()";
             if (!schema.required?.includes(key)) zType += ".optional()";
             return `"${key}": ${zType}`;
@@ -85,10 +82,21 @@ function objectToZod(schema) {
     return "z.unknown()";
 }
 
-function typeToZod(schema, isDate = false) {
+// otherVariant keeps a union discriminated by a `type` const open (rule 4):
+// it accepts an object whose type no known variant has, for the receiver to
+// refuse as `unsupported`. A known type with a wrong shape still fails.
+function otherVariant(variants) {
+    const known = variants.map((v) => v.properties?.type?.const);
+    if (known.some((t) => typeof t !== "string")) return [];
+    return [
+        `z.looseObject({ "type": z.string().refine((t) => !${JSON.stringify(known)}.includes(t)) })`,
+    ];
+}
+
+function typeToZod(schema) {
     if (!schema) return "z.unknown()";
     if (schema.oneOf) {
-        return `z.union([${schema.oneOf.map((sub) => typeToZod(sub)).join(", ")}])`;
+        return `z.union([${schema.oneOf.map((sub) => typeToZod(sub)).concat(otherVariant(schema.oneOf)).join(", ")}])`;
     }
     if (schema.allOf) return objectToZod(schema);
     if (schema.const) return `z.literal(${JSON.stringify(schema.const)})`;
@@ -97,12 +105,7 @@ function typeToZod(schema, isDate = false) {
     if (schema.enum && schema.description?.startsWith("CLOSED"))
         return `z.enum([${schema.enum.map((value) => JSON.stringify(value)).join(", ")}])`;
     if (schema.enum) return "z.string()";
-    if (schema.type === "string") {
-        if (schema.format === "date-time") {
-            return isDate ? "z.coerce.date()" : "z.string()";
-        }
-        return "z.string()";
-    }
+    if (schema.type === "string") return "z.string()";
     if (schema.type === "integer" || schema.type === "number") {
         return numberToZod(schema);
     }

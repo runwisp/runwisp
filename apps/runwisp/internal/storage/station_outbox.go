@@ -5,8 +5,6 @@ package storage
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/storage/sqlcdb"
 )
@@ -36,9 +34,12 @@ type StationOutboxRepository interface {
 	ListOutboxUpdates(ctx context.Context, after int64, limit int) ([]OutboxUpdate, error)
 	// AckOutboxUpdates deletes every update with seq <= seq.
 	AckOutboxUpdates(ctx context.Context, seq int64) error
+	// ListOutboxExecutions returns each execution with stored updates, oldest
+	// (by its first stored update) first.
 	ListOutboxExecutions(ctx context.Context) ([]OutboxExecution, error)
-	// OutboxLastSeq is the highest seq ever assigned, 0 when none was.
-	OutboxLastSeq(ctx context.Context) (int64, error)
+	// FirstOutboxSeq returns the lowest seq still stored for executionID, 0
+	// when none is.
+	FirstOutboxSeq(ctx context.Context, executionID string) (int64, error)
 }
 
 func (db *SQLiteDatabase) AppendOutboxUpdate(ctx context.Context, executionID string, finished bool, payload []byte) (int64, error) {
@@ -77,14 +78,27 @@ func (db *SQLiteDatabase) ListOutboxExecutions(ctx context.Context) ([]OutboxExe
 	return out, nil
 }
 
-// OutboxLastSeq reads sqlite_sequence, which AUTOINCREMENT keeps at the highest
-// seq ever used even once every row is deleted. Raw SQL because sqlc doesn't
-// model that internal table.
-func (db *SQLiteDatabase) OutboxLastSeq(ctx context.Context) (int64, error) {
-	var seq int64
-	err := db.db.QueryRowContext(ctx, `SELECT seq FROM sqlite_sequence WHERE name = 'station_outbox'`).Scan(&seq)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, nil
+func (db *SQLiteDatabase) FirstOutboxSeq(ctx context.Context, executionID string) (int64, error) {
+	return db.q.FirstOutboxSeq(ctx, executionID)
+}
+
+// ResetStationInstall stores installID under key and, in the same
+// transaction, forgets everything the old install owed its station: the
+// unacked updates, the pending log uploads and the runs' execution ids.
+func (db *SQLiteDatabase) ResetStationInstall(ctx context.Context, key, installID string) error {
+	tx, err := db.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
 	}
-	return seq, err
+	defer func() { _ = tx.Rollback() }()
+	qtx := db.q.WithTx(tx)
+	for _, step := range []func(context.Context) error{qtx.DeleteAllOutboxUpdates, qtx.DeleteAllPendingLogUploads, qtx.ClearExecutionIDs} {
+		if err := step(ctx); err != nil {
+			return err
+		}
+	}
+	if err := qtx.SetConfigValue(ctx, sqlcdb.SetConfigValueParams{Key: key, Value: installID}); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

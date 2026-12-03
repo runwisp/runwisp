@@ -115,7 +115,7 @@ func (q *Queries) NthNewestRealRunCreatedAt(ctx context.Context, arg NthNewestRe
 
 const selectOldRunsByAge = `-- name: SelectOldRunsByAge :many
 
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason FROM runs
+SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason, signal FROM runs
 WHERE task_name = ? AND created_at < ? AND status = 'ended' AND deleted_at IS NULL AND purge_pending = 0
 ORDER BY created_at ASC
 LIMIT ?
@@ -168,6 +168,7 @@ func (q *Queries) SelectOldRunsByAge(ctx context.Context, arg SelectOldRunsByAge
 			&i.PurgePending,
 			&i.StreakID,
 			&i.SkipReason,
+			&i.Signal,
 		); err != nil {
 			return nil, err
 		}
@@ -183,7 +184,7 @@ func (q *Queries) SelectOldRunsByAge(ctx context.Context, arg SelectOldRunsByAge
 }
 
 const selectOldRunsByCount = `-- name: SelectOldRunsByCount :many
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason FROM runs
+SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason, signal FROM runs
 WHERE task_name = ?1 AND status = 'ended' AND deleted_at IS NULL AND purge_pending = 0
   AND COALESCE(end_reason IN ('skipped', 'dst_skipped', 'queue_full') AND is_failure = 0, 0) = ?2
 ORDER BY created_at DESC
@@ -241,6 +242,7 @@ func (q *Queries) SelectOldRunsByCount(ctx context.Context, arg SelectOldRunsByC
 			&i.PurgePending,
 			&i.StreakID,
 			&i.SkipReason,
+			&i.Signal,
 		); err != nil {
 			return nil, err
 		}
@@ -256,7 +258,7 @@ func (q *Queries) SelectOldRunsByCount(ctx context.Context, arg SelectOldRunsByC
 }
 
 const selectSkippedRunsBefore = `-- name: SelectSkippedRunsBefore :many
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason FROM runs
+SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason, signal FROM runs
 WHERE task_name = ?1 AND status = 'ended' AND deleted_at IS NULL AND purge_pending = 0
   AND COALESCE(end_reason IN ('skipped', 'dst_skipped', 'queue_full') AND is_failure = 0, 0) = 1
   AND created_at < ?2
@@ -306,6 +308,7 @@ func (q *Queries) SelectSkippedRunsBefore(ctx context.Context, arg SelectSkipped
 			&i.PurgePending,
 			&i.StreakID,
 			&i.SkipReason,
+			&i.Signal,
 		); err != nil {
 			return nil, err
 		}

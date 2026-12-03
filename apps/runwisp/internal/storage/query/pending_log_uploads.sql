@@ -12,3 +12,6 @@ DELETE FROM pending_log_uploads WHERE execution_id = ?;
 
 -- name: ListPendingLogUploads :many
 SELECT execution_id, inserted_at_unix FROM pending_log_uploads;
+
+-- name: DeleteAllPendingLogUploads :exec
+DELETE FROM pending_log_uploads;

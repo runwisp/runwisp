@@ -13,13 +13,72 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
 
+const clearExecutionIDs = `-- name: ClearExecutionIDs :exec
+UPDATE runs SET execution_id = NULL WHERE execution_id IS NOT NULL
+`
+
+// A station install reset: the old install's dispatches stop being station
+// executions of this one, so their ids can be dispatched again.
+func (q *Queries) ClearExecutionIDs(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, clearExecutionIDs)
+	return err
+}
+
+const countGrepRuns = `-- name: CountGrepRuns :one
+SELECT COUNT(*) FROM runs INDEXED BY idx_runs_grep
+WHERE deleted_at IS NULL
+  AND COALESCE(started_at, created_at) < ?1 || ''
+  AND COALESCE(started_at, created_at) >= ?2 || ''
+  AND (?3 OR task_name IN (/*SLICE:task_names*/?))
+  AND (execution_id IS NOT NULL OR task_name IN (/*SLICE:service_tasks*/?)
+    OR id IN (SELECT execution_id FROM pending_log_uploads))
+`
+
+type CountGrepRunsParams struct {
+	BeforeStart  *string     `json:"before_start"`
+	Since        *string     `json:"since"`
+	AllTasks     interface{} `json:"all_tasks"`
+	TaskNames    []string    `json:"task_names"`
+	ServiceTasks []string    `json:"service_tasks"`
+}
+
+// How many runs ListGrepRuns pages through from the start, read from
+// idx_runs_grep alone. ListGrepRunsStartedBefore's runs come on top.
+func (q *Queries) CountGrepRuns(ctx context.Context, arg CountGrepRunsParams) (int64, error) {
+	query := countGrepRuns
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.BeforeStart)
+	queryParams = append(queryParams, arg.Since)
+	queryParams = append(queryParams, arg.AllTasks)
+	if len(arg.TaskNames) > 0 {
+		for _, v := range arg.TaskNames {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:task_names*/?", strings.Repeat(",?", len(arg.TaskNames))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:task_names*/?", "NULL", 1)
+	}
+	if len(arg.ServiceTasks) > 0 {
+		for _, v := range arg.ServiceTasks {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:service_tasks*/?", strings.Repeat(",?", len(arg.ServiceTasks))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:service_tasks*/?", "NULL", 1)
+	}
+	row := q.db.QueryRowContext(ctx, query, queryParams...)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createRun = `-- name: CreateRun :exec
 
 INSERT INTO runs (id, execution_id, task_name, status, end_reason,
   exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt,
   retry_of_run_id, instance_index, params_json, is_failure, peak_memory_bytes,
-  cpu_time_ms, stdout_lines, stderr_lines, streak_id, skip_reason)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  cpu_time_ms, stdout_lines, stderr_lines, signal, streak_id, skip_reason)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type CreateRunParams struct {
@@ -42,6 +101,7 @@ type CreateRunParams struct {
 	CpuTimeMs       *int64            `json:"cpu_time_ms"`
 	StdoutLines     *int64            `json:"stdout_lines"`
 	StderrLines     *int64            `json:"stderr_lines"`
+	Signal          *int64            `json:"signal"`
 	StreakID        *string           `json:"streak_id"`
 	SkipReason      *string           `json:"skip_reason"`
 }
@@ -69,6 +129,7 @@ func (q *Queries) CreateRun(ctx context.Context, arg CreateRunParams) error {
 		arg.CpuTimeMs,
 		arg.StdoutLines,
 		arg.StderrLines,
+		arg.Signal,
 		arg.StreakID,
 		arg.SkipReason,
 	)
@@ -95,7 +156,7 @@ func (q *Queries) DeleteRunsByIDs(ctx context.Context, ids []string) error {
 }
 
 const getLastRun = `-- name: GetLastRun :one
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason FROM runs
+SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason, signal FROM runs
 WHERE task_name = ? AND deleted_at IS NULL
   AND (started_at IS NOT NULL OR is_failure = 1)
 ORDER BY COALESCE(started_at, created_at) DESC, id DESC
@@ -134,12 +195,13 @@ func (q *Queries) GetLastRun(ctx context.Context, taskName string) (Run, error) 
 		&i.PurgePending,
 		&i.StreakID,
 		&i.SkipReason,
+		&i.Signal,
 	)
 	return i, err
 }
 
 const getPendingRuns = `-- name: GetPendingRuns :many
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason FROM runs WHERE status = 'pending' AND deleted_at IS NULL
+SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason, signal FROM runs WHERE status = 'pending' AND deleted_at IS NULL
 ORDER BY created_at ASC
 `
 
@@ -178,6 +240,7 @@ func (q *Queries) GetPendingRuns(ctx context.Context) ([]Run, error) {
 			&i.PurgePending,
 			&i.StreakID,
 			&i.SkipReason,
+			&i.Signal,
 		); err != nil {
 			return nil, err
 		}
@@ -193,7 +256,7 @@ func (q *Queries) GetPendingRuns(ctx context.Context) ([]Run, error) {
 }
 
 const getRun = `-- name: GetRun :one
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason FROM runs WHERE id = ? AND deleted_at IS NULL LIMIT 1
+SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason, signal FROM runs WHERE id = ? AND deleted_at IS NULL LIMIT 1
 `
 
 func (q *Queries) GetRun(ctx context.Context, id string) (Run, error) {
@@ -225,12 +288,13 @@ func (q *Queries) GetRun(ctx context.Context, id string) (Run, error) {
 		&i.PurgePending,
 		&i.StreakID,
 		&i.SkipReason,
+		&i.Signal,
 	)
 	return i, err
 }
 
 const getRunByExecutionID = `-- name: GetRunByExecutionID :one
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason FROM runs WHERE execution_id = ? AND deleted_at IS NULL LIMIT 1
+SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason, signal FROM runs WHERE execution_id = ? AND deleted_at IS NULL LIMIT 1
 `
 
 func (q *Queries) GetRunByExecutionID(ctx context.Context, executionID *string) (Run, error) {
@@ -262,6 +326,7 @@ func (q *Queries) GetRunByExecutionID(ctx context.Context, executionID *string) 
 		&i.PurgePending,
 		&i.StreakID,
 		&i.SkipReason,
+		&i.Signal,
 	)
 	return i, err
 }
@@ -308,7 +373,7 @@ func (q *Queries) GetRunSummary(ctx context.Context) (GetRunSummaryRow, error) {
 }
 
 const getRunningRuns = `-- name: GetRunningRuns :many
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason FROM runs WHERE status = 'running' AND ended_at IS NULL AND deleted_at IS NULL
+SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason, signal FROM runs WHERE status = 'running' AND ended_at IS NULL AND deleted_at IS NULL
 `
 
 func (q *Queries) GetRunningRuns(ctx context.Context) ([]Run, error) {
@@ -346,6 +411,7 @@ func (q *Queries) GetRunningRuns(ctx context.Context) ([]Run, error) {
 			&i.PurgePending,
 			&i.StreakID,
 			&i.SkipReason,
+			&i.Signal,
 		); err != nil {
 			return nil, err
 		}
@@ -361,7 +427,7 @@ func (q *Queries) GetRunningRuns(ctx context.Context) ([]Run, error) {
 }
 
 const getRunsByIDs = `-- name: GetRunsByIDs :many
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason FROM runs WHERE id IN (/*SLICE:ids*/?) AND deleted_at IS NULL
+SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason, signal FROM runs WHERE id IN (/*SLICE:ids*/?) AND deleted_at IS NULL
 `
 
 // The rows of one runs-list page, whose ids QueryRuns selects (run_list.go).
@@ -410,6 +476,189 @@ func (q *Queries) GetRunsByIDs(ctx context.Context, ids []string) ([]Run, error)
 			&i.PurgePending,
 			&i.StreakID,
 			&i.SkipReason,
+			&i.Signal,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listGrepRuns = `-- name: ListGrepRuns :many
+SELECT id, execution_id, task_name, created_at, started_at,
+  CAST(COALESCE(started_at, created_at) AS TEXT) AS sort_key
+FROM runs INDEXED BY idx_runs_grep
+WHERE deleted_at IS NULL
+  AND COALESCE(started_at, created_at) <= ?1 || ''
+  AND (COALESCE(started_at, created_at), id) < (?1 || '', ?2 || '')
+  AND COALESCE(started_at, created_at) >= ?3 || ''
+  AND (?4 OR task_name IN (/*SLICE:task_names*/?))
+  AND (execution_id IS NOT NULL OR task_name IN (/*SLICE:service_tasks*/?)
+    OR id IN (SELECT execution_id FROM pending_log_uploads))
+ORDER BY COALESCE(started_at, created_at) DESC, id DESC
+LIMIT 500
+`
+
+type ListGrepRunsParams struct {
+	BeforeStart  *string     `json:"before_start"`
+	BeforeID     *string     `json:"before_id"`
+	Since        *string     `json:"since"`
+	AllTasks     interface{} `json:"all_tasks"`
+	TaskNames    []string    `json:"task_names"`
+	ServiceTasks []string    `json:"service_tasks"`
+}
+
+type ListGrepRunsRow struct {
+	ID          string     `json:"id"`
+	ExecutionID *string    `json:"execution_id"`
+	TaskName    string     `json:"task_name"`
+	CreatedAt   time.Time  `json:"created_at"`
+	StartedAt   *time.Time `json:"started_at"`
+	SortKey     string     `json:"sort_key"`
+}
+
+// One keyset page of station executions for log:search, newest start first:
+// the runs sorting below the cursor (before_start, before_id) that started at
+// or after since. A station execution is a run the station hears of: a
+// dispatched one (an execution id), or a service instance's run, which the
+// daemon starts itself: one of service_tasks, or one whose log archive is
+// still pending (its service since removed). Times are bound as text in the
+// stored format; sort_key is the row's raw start text, the next page's
+// cursor. INDEXED BY pins idx_runs_grep: without statistics the planner
+// would take idx_runs_deleted_at and sort every row instead. SQLite bounds an
+// index scan by a plain comparison on the start but not by the row value, so
+// the row value only breaks ties under the redundant start <= before_start;
+// the || ” makes sqlc bind text where CAST would stop the index from
+// bounding the scan. The slices come last and the page size is fixed because
+// sqlc numbers a parameter after a slice wrongly.
+func (q *Queries) ListGrepRuns(ctx context.Context, arg ListGrepRunsParams) ([]ListGrepRunsRow, error) {
+	query := listGrepRuns
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.BeforeStart)
+	queryParams = append(queryParams, arg.BeforeID)
+	queryParams = append(queryParams, arg.Since)
+	queryParams = append(queryParams, arg.AllTasks)
+	if len(arg.TaskNames) > 0 {
+		for _, v := range arg.TaskNames {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:task_names*/?", strings.Repeat(",?", len(arg.TaskNames))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:task_names*/?", "NULL", 1)
+	}
+	if len(arg.ServiceTasks) > 0 {
+		for _, v := range arg.ServiceTasks {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:service_tasks*/?", strings.Repeat(",?", len(arg.ServiceTasks))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:service_tasks*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListGrepRunsRow{}
+	for rows.Next() {
+		var i ListGrepRunsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ExecutionID,
+			&i.TaskName,
+			&i.CreatedAt,
+			&i.StartedAt,
+			&i.SortKey,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listGrepRunsStartedBefore = `-- name: ListGrepRunsStartedBefore :many
+SELECT id, execution_id, task_name, created_at
+FROM runs INDEXED BY idx_runs_grep_end
+WHERE deleted_at IS NULL
+  AND COALESCE(ended_at, '9') >= ?1 || ''
+  AND COALESCE(started_at, created_at) < ?2 || ''
+  AND (?3 OR task_name IN (/*SLICE:task_names*/?))
+  AND (execution_id IS NOT NULL OR task_name IN (/*SLICE:service_tasks*/?)
+    OR id IN (SELECT execution_id FROM pending_log_uploads))
+ORDER BY COALESCE(started_at, created_at) DESC, id DESC
+`
+
+type ListGrepRunsStartedBeforeParams struct {
+	Since        *string     `json:"since"`
+	Before       *string     `json:"before"`
+	AllTasks     interface{} `json:"all_tasks"`
+	TaskNames    []string    `json:"task_names"`
+	ServiceTasks []string    `json:"service_tasks"`
+}
+
+type ListGrepRunsStartedBeforeRow struct {
+	ID          string    `json:"id"`
+	ExecutionID *string   `json:"execution_id"`
+	TaskName    string    `json:"task_name"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+// The station executions for log:search that started before before (the
+// lesser of since and the range's end) but overlap the range: still running
+// (no ended_at) or ended at or after since. They sort after every run
+// ListGrepRuns pages through, so they follow it, newest start first. The
+// range on idx_runs_grep_end covers the runs that ended since since, about as
+// many as ListGrepRuns reads, and only those that started before it, a few
+// per run running at since, are sorted. Filters as in ListGrepRuns.
+func (q *Queries) ListGrepRunsStartedBefore(ctx context.Context, arg ListGrepRunsStartedBeforeParams) ([]ListGrepRunsStartedBeforeRow, error) {
+	query := listGrepRunsStartedBefore
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.Since)
+	queryParams = append(queryParams, arg.Before)
+	queryParams = append(queryParams, arg.AllTasks)
+	if len(arg.TaskNames) > 0 {
+		for _, v := range arg.TaskNames {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:task_names*/?", strings.Repeat(",?", len(arg.TaskNames))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:task_names*/?", "NULL", 1)
+	}
+	if len(arg.ServiceTasks) > 0 {
+		for _, v := range arg.ServiceTasks {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:service_tasks*/?", strings.Repeat(",?", len(arg.ServiceTasks))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:service_tasks*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListGrepRunsStartedBeforeRow{}
+	for rows.Next() {
+		var i ListGrepRunsStartedBeforeRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ExecutionID,
+			&i.TaskName,
+			&i.CreatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -625,7 +874,7 @@ UPDATE runs SET execution_id = ?, task_name = ?, status = ?,
   end_reason = ?, exit_code = ?, started_at = ?, ended_at = ?, triggered_by = ?,
   created_at = ?, retry_attempt = ?, retry_of_run_id = ?, instance_index = ?,
   params_json = ?, is_failure = ?, peak_memory_bytes = ?, cpu_time_ms = ?,
-  stdout_lines = ?, stderr_lines = ?, pgid = ?, process_start = ?,
+  stdout_lines = ?, stderr_lines = ?, pgid = ?, process_start = ?, signal = ?,
   streak_id = ?, skip_reason = ?
 WHERE id = ?
 `
@@ -651,6 +900,7 @@ type UpdateRunParams struct {
 	StderrLines     *int64            `json:"stderr_lines"`
 	Pgid            int64             `json:"pgid"`
 	ProcessStart    string            `json:"process_start"`
+	Signal          *int64            `json:"signal"`
 	StreakID        *string           `json:"streak_id"`
 	SkipReason      *string           `json:"skip_reason"`
 	ID              string            `json:"id"`
@@ -678,6 +928,7 @@ func (q *Queries) UpdateRun(ctx context.Context, arg UpdateRunParams) (int64, er
 		arg.StderrLines,
 		arg.Pgid,
 		arg.ProcessStart,
+		arg.Signal,
 		arg.StreakID,
 		arg.SkipReason,
 		arg.ID,

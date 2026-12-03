@@ -19,10 +19,18 @@ type Querier interface {
 	// deleted_at; a purge that claims first owns cleanup across retries.
 	ClaimExpiredSoftDeletes(ctx context.Context, deletedAt *time.Time) ([]ClaimExpiredSoftDeletesRow, error)
 	ClaimRetentionDeletes(ctx context.Context, ids []string) ([]ClaimRetentionDeletesRow, error)
+	// A station install reset: the old install's dispatches stop being station
+	// executions of this one, so their ids can be dispatched again.
+	ClearExecutionIDs(ctx context.Context) error
+	// How many runs ListGrepRuns pages through from the start, read from
+	// idx_runs_grep alone. ListGrepRunsStartedBefore's runs come on top.
+	CountGrepRuns(ctx context.Context, arg CountGrepRunsParams) (int64, error)
 	CountUnreadNotifications(ctx context.Context) (int64, error)
 	// SPDX-FileCopyrightText: PoppyCake, s.r.o.
 	// SPDX-License-Identifier: GPL-3.0-or-later
 	CreateRun(ctx context.Context, arg CreateRunParams) error
+	DeleteAllOutboxUpdates(ctx context.Context) error
+	DeleteAllPendingLogUploads(ctx context.Context) error
 	DeleteOutboxUpdatesThrough(ctx context.Context, seq int64) error
 	DeletePendingLogUpload(ctx context.Context, executionID string) error
 	DeleteRunsByIDs(ctx context.Context, ids []string) error
@@ -34,6 +42,7 @@ type Querier interface {
 	// A new row may start paused (autostart = false). An existing row is left
 	// untouched, so 0 rows affected means the task was already registered.
 	EnsureTaskRegistered(ctx context.Context, arg EnsureTaskRegisteredParams) (int64, error)
+	FirstOutboxSeq(ctx context.Context, executionID string) (int64, error)
 	// SPDX-FileCopyrightText: PoppyCake, s.r.o.
 	// SPDX-License-Identifier: GPL-3.0-or-later
 	GetConfigValue(ctx context.Context, key string) (string, error)
@@ -63,6 +72,29 @@ type Querier interface {
 	// SPDX-FileCopyrightText: PoppyCake, s.r.o.
 	// SPDX-License-Identifier: GPL-3.0-or-later
 	InsertOutboxUpdate(ctx context.Context, arg InsertOutboxUpdateParams) (int64, error)
+	// One keyset page of station executions for log:search, newest start first:
+	// the runs sorting below the cursor (before_start, before_id) that started at
+	// or after since. A station execution is a run the station hears of: a
+	// dispatched one (an execution id), or a service instance's run, which the
+	// daemon starts itself: one of service_tasks, or one whose log archive is
+	// still pending (its service since removed). Times are bound as text in the
+	// stored format; sort_key is the row's raw start text, the next page's
+	// cursor. INDEXED BY pins idx_runs_grep: without statistics the planner
+	// would take idx_runs_deleted_at and sort every row instead. SQLite bounds an
+	// index scan by a plain comparison on the start but not by the row value, so
+	// the row value only breaks ties under the redundant start <= before_start;
+	// the || '' makes sqlc bind text where CAST would stop the index from
+	// bounding the scan. The slices come last and the page size is fixed because
+	// sqlc numbers a parameter after a slice wrongly.
+	ListGrepRuns(ctx context.Context, arg ListGrepRunsParams) ([]ListGrepRunsRow, error)
+	// The station executions for log:search that started before before (the
+	// lesser of since and the range's end) but overlap the range: still running
+	// (no ended_at) or ended at or after since. They sort after every run
+	// ListGrepRuns pages through, so they follow it, newest start first. The
+	// range on idx_runs_grep_end covers the runs that ended since since, about as
+	// many as ListGrepRuns reads, and only those that started before it, a few
+	// per run running at since, are sorted. Filters as in ListGrepRuns.
+	ListGrepRunsStartedBefore(ctx context.Context, arg ListGrepRunsStartedBeforeParams) ([]ListGrepRunsStartedBeforeRow, error)
 	// Keep SQLite's stored timestamp as the cursor key, including its original
 	// precision and offset. A NULL key starts at a BLOB, which sorts above text.
 	ListLogSearchRuns(ctx context.Context, arg ListLogSearchRunsParams) ([]ListLogSearchRunsRow, error)
@@ -70,6 +102,7 @@ type Querier interface {
 	// SPDX-License-Identifier: GPL-3.0-or-later
 	ListNotifications(ctx context.Context, limit int64) ([]Notification, error)
 	ListNotificationsBefore(ctx context.Context, arg ListNotificationsBeforeParams) ([]Notification, error)
+	// Oldest first, by each execution's first stored update.
 	ListOutboxExecutions(ctx context.Context) ([]ListOutboxExecutionsRow, error)
 	ListOutboxUpdates(ctx context.Context, arg ListOutboxUpdatesParams) ([]StationOutbox, error)
 	ListPausedTaskSchedules(ctx context.Context) ([]ListPausedTaskSchedulesRow, error)

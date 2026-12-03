@@ -415,7 +415,7 @@ func TestTriggerRefusedAfterShutdown(t *testing.T) {
 	jm.Shutdown()
 
 	_, err := jm.TriggerRunWithOptions("task1", TriggerRunOptions{TriggeredBy: model.TriggeredByAPI})
-	require.ErrorIs(t, err, errShuttingDown, "a trigger after shutdown must be refused, not started")
+	require.ErrorIs(t, err, ErrShuttingDown, "a trigger after shutdown must be refused, not started")
 }
 
 // TestShutdownDoesNotPromoteQueuedRun is the regression test for a graceful-
@@ -1432,6 +1432,32 @@ func TestStopRunByExecutionID_MatchesActiveRun(t *testing.T) {
 	require.NoError(t, jm.StopRunByExecutionID("ext-123", 0, false))
 }
 
+// A run still waiting in the overlap queue is taken out of it and ends
+// stopped: it never starts once the slot frees.
+func TestStopRunByExecutionID_DequeuesQueuedRun(t *testing.T) {
+	jm, exec, eb := newGatedManager(t)
+	jm.UpsertTask(testTask("task1", model.PolicyQueue, 1))
+	failed := watchRuns(eb, events.EventRunFailed)
+
+	_, err := jm.TriggerRunWithOptions("task1", TriggerRunOptions{TriggeredBy: model.TriggeredByStation, ExecutionID: "ext-1"})
+	require.NoError(t, err)
+	exec.WaitStarted(t)
+	queued, err := jm.TriggerRunWithOptions("task1", TriggerRunOptions{TriggeredBy: model.TriggeredByStation, ExecutionID: "ext-2"})
+	require.NoError(t, err)
+	require.Equal(t, model.PhasePending, queued.Status)
+
+	require.NoError(t, jm.StopRunByExecutionID("ext-2", 0, false))
+	failed.waitFor(t, 1)
+	stopped := failed.snapshot()[0]
+	assert.Equal(t, queued.ID, stopped.ID)
+	require.NotNil(t, stopped.EndReason)
+	assert.Equal(t, model.ReasonStopped, *stopped.EndReason)
+
+	exec.ReleaseAll()
+	require.Eventually(t, func() bool { return jm.GetActiveRunCount("task1") == 0 }, time.Second, time.Millisecond)
+	assert.Equal(t, 1, exec.Calls(), "the stopped run must not start")
+}
+
 func TestStopService_TaskNotFound(t *testing.T) {
 	jm := NewTaskManager(new(testutil.MockExecutor), events.NewEventBus(), time.Now)
 	defer jm.Shutdown()
@@ -2007,4 +2033,18 @@ func TestTriggerRunOverlay(t *testing.T) {
 
 	assert.Equal(t, []int64{42, 42}, seen)
 	assert.Zero(t, task.LogMaxSize)
+}
+
+// A supplied value that doesn't fit the task's params rejects the trigger
+// with ErrInvalidParams, so callers can tell it from a busy or disabled task.
+func TestTriggerRejectsUnknownParam(t *testing.T) {
+	jm, _, _ := newTestManager(t)
+	jm.UpsertTask(testTask("task1", model.PolicySkip, 1))
+
+	run, err := jm.TriggerRunWithOptions("task1", TriggerRunOptions{
+		TriggeredBy: model.TriggeredByAPI,
+		Params:      map[string]*string{"nope": new("x")},
+	})
+	assert.Nil(t, run)
+	assert.ErrorIs(t, err, ErrInvalidParams)
 }

@@ -4,15 +4,9 @@
   "requires": [
     "exec.shell"
   ],
-  "sentAt": "2026-11-12T10:00:00.123Z",
   "data": {
     "executionId": "ex_01JC8Y5T",
-    "task": {
-      "id": "tsk_01JC8Y6V",
-      "name": "backup"
-    },
-    "attempt": 2,
-    "priority": 5,
+    "taskId": "tsk_01JC8Y6V",
     "spec": {
       "type": "shell",
       "script": "pg_dump app > /backups/app.sql",
@@ -22,6 +16,13 @@
     "inputs": {
       "TARGET": "schema"
     },
+    "params": [
+      {
+        "key": "TARGET",
+        "kind": "env",
+        "type": "string"
+      }
+    ],
     "timeoutMs": 3600000,
     "options": {
       "env": {
@@ -32,7 +33,6 @@
         "+timeout"
       ]
     },
-    "logStream": true,
-    "notAfter": "2026-11-12T10:00:00Z"
+    "logUpload": "stream"
   }
 }

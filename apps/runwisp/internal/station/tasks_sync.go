@@ -41,7 +41,12 @@ func buildTaskDefinition(t *model.Task, daemonTZ string) (protocol.TaskDefinitio
 	if execDef == nil {
 		return protocol.TaskDefinition{}, false
 	}
-	spec, err := model.MarshalExecutionDef(execDef)
+	// The spec set has no sdk type: an SDK unit runs in an app on this host,
+	// so it is not part of the station's catalog and is left out of the hash too.
+	if _, isSDK := execDef.(*model.SDKExecution); isSDK {
+		return protocol.TaskDefinition{}, false
+	}
+	spec, err := marshalSpec(execDef)
 	if err != nil {
 		slog.Warn("Failed to marshal execution", "task", t.Name, "err", err)
 		return protocol.TaskDefinition{}, false
@@ -55,22 +60,27 @@ func buildTaskDefinition(t *model.Task, daemonTZ string) (protocol.TaskDefinitio
 		Kind:          kind,
 		Group:         t.Group,
 		Description:   t.Description,
-		Enabled:       true,
 		Spec:          spec,
 		TimeoutMs:     durationToMillis(t.TimeoutValue()),
 		Options:       runOptions(t),
 		MaxConcurrent: max(t.MaxConcurrent, 0),
 		OnOverlap:     protocol.OverlapPolicy(t.OnOverlap),
-		RestartPolicy: string(cmp.Or(t.Restart, model.RestartNever)),
 		MaxRetries:    max(t.RetryAttempts, 0),
-		RetryDelayMs:  durationToMillis(t.RetryDelayValue()),
+		RetryDelayMs:  durationPtrToMillis(t.RetryDelay),
 		RetryBackoff:  protocol.Backoff(t.RetryBackoff),
 		Params:        taskParams(t.Parameters),
 		Compose:       composeRef(t.Compose),
 	}
+	// Absent is true; false is what CheckTrigger and ManuallyControllable refuse.
+	if !t.ManualTrigger {
+		def.ManualTrigger = new(false)
+	}
 	if t.Kind.IsService() {
-		// Services carry no cron, so they never emit a schedule.
+		// Services carry no cron, so they never emit a schedule. A task's
+		// retries are maxRetries alone, so only a service has a restart policy.
+		def.RestartPolicy = protocol.RestartPolicy(cmp.Or(t.Restart, model.RestartNever))
 		def.Service = serviceSettings(t)
+		def.Autostart = t.Autostart
 	} else {
 		applyScheduleFields(&def, t, daemonTZ)
 	}
@@ -81,11 +91,12 @@ func buildTaskDefinition(t *model.Task, daemonTZ string) (protocol.TaskDefinitio
 func runOptions(t *model.Task) *protocol.RunOptions {
 	opts := protocol.RunOptions{
 		Env:            t.Env,
-		GracefulStopMs: durationToMillis(t.GracefulStopValue()),
+		GracefulStopMs: durationPtrToMillis(t.GracefulStop),
 		LogMaxBytes:    max(t.LogMaxSize, 0),
-		LogOnFull:      t.LogOnFull,
+		LogOnFull:      protocol.LogOnFull(t.LogOnFull),
+		Failures:       t.FailureTokens,
 	}
-	if len(opts.Env) == 0 && opts.GracefulStopMs == 0 && opts.LogMaxBytes == 0 && opts.LogOnFull == "" {
+	if len(opts.Env) == 0 && opts.GracefulStopMs == nil && opts.LogMaxBytes == 0 && opts.LogOnFull == "" && opts.Failures == nil {
 		return nil
 	}
 	return &opts
@@ -122,34 +133,35 @@ func applyScheduleFields(def *protocol.TaskDefinition, t *model.Task, daemonTZ s
 // catchUpPolicy maps the TOML catch_up count to the station's policy name:
 // 0 re-runs nothing, 1 only the most recent missed tick, N > 1 up to N of them
 // (the cap travels separately as maxCatchUpRuns).
-func catchUpPolicy(n int) string {
+func catchUpPolicy(n int) protocol.CatchUp {
 	switch {
 	case n <= 0:
-		return "skip"
+		return protocol.CatchUpSkip
 	case n == 1:
-		return "latest"
+		return protocol.CatchUpLatest
 	default:
-		return "all"
+		return protocol.CatchUpAll
 	}
 }
 
-// taskParams converts declared params into the wire map keyed by
-// TaskParam.Key.
-func taskParams(params []model.TaskParam) map[string]*protocol.TaskParam {
+// taskParams converts declared params into the wire list, in declaration
+// order: arg params are positional in it.
+func taskParams(params []model.TaskParam) []protocol.TaskParam {
 	if len(params) == 0 {
 		return nil
 	}
-	out := make(map[string]*protocol.TaskParam, len(params))
+	out := make([]protocol.TaskParam, 0, len(params))
 	for _, p := range params {
-		out[p.Key] = &protocol.TaskParam{
-			Kind:        string(p.Kind),
-			Type:        p.Type,
+		out = append(out, protocol.TaskParam{
+			Key:         p.Key,
+			Kind:        protocol.ParamKind(p.Kind),
+			Type:        protocol.ParamType(cmp.Or(p.Type, model.ParamTypeString)),
 			Required:    p.Required,
 			Default:     p.Default,
 			Choices:     p.Choices,
 			AllowCustom: p.AllowCustom,
 			Description: p.Description,
-		}
+		})
 	}
 	return out
 }
@@ -158,7 +170,6 @@ func taskParams(params []model.TaskParam) map[string]*protocol.TaskParam {
 func serviceSettings(t *model.Task) *protocol.ServiceSettings {
 	return &protocol.ServiceSettings{
 		Instances:           max(t.Instances, 0),
-		Autostart:           t.Autostart,
 		RestartDelayMs:      durationPtrToMillis(t.RestartDelay),
 		RestartBackoff:      protocol.Backoff(t.RestartBackoff),
 		BackoffResetAfterMs: durationPtrToMillis(t.HealthyAfter),
@@ -174,8 +185,9 @@ func composeRef(c *model.TaskComposeRef) *protocol.ComposeRef {
 
 // tasksHash identifies a task catalog: hello carries it so a station that
 // already has this exact catalog skips the tasks:sync.
-func tasksHash(defs []protocol.TaskDefinition) string {
-	payload, err := json.Marshal(defs)
+func tasksHash(catalog protocol.TasksSync) string {
+	catalog.Hash = ""
+	payload, err := json.Marshal(catalog)
 	if err != nil {
 		return ""
 	}
@@ -191,10 +203,53 @@ func durationToMillis(d time.Duration) int {
 }
 
 // durationPtrToMillis is durationToMillis for the *time.Duration fields that
-// tell an explicit "0s" apart from unset. The wire can't, so both report 0.
-func durationPtrToMillis(d *time.Duration) int {
+// tell an explicit "0s" apart from unset; so does the wire, unset being nil.
+func durationPtrToMillis(d *time.Duration) *int {
 	if d == nil {
-		return 0
+		return nil
 	}
-	return durationToMillis(*d)
+	return new(durationToMillis(*d))
+}
+
+// millisToDuration reads a wire duration that may be unset.
+func millisToDuration(ms *int) *time.Duration {
+	if ms == nil {
+		return nil
+	}
+	return new(time.Duration(max(*ms, 0)) * time.Millisecond)
+}
+
+// TaskDefinition's per-task bounds. runwisp.toml doesn't enforce them, so a
+// task can be past one; a station then leaves it out of its catalog. Service
+// instances are left out: config caps them at the same 64.
+const (
+	maxTaskDescriptionBytes = 16384
+	maxTaskSpecBytes        = 256 << 10
+	maxTaskEnvBytes         = 64 << 10
+	maxTaskSchedules        = 100
+)
+
+// warnPastBounds logs, once per sync, the tasks a station will leave out for
+// being past a bound, so the operator sees why they are missing.
+func warnPastBounds(defs []protocol.TaskDefinition) {
+	var names []string
+	for _, def := range defs {
+		if pastBound(def) {
+			names = append(names, def.Name)
+		}
+	}
+	if names != nil {
+		slog.Warn("tasks past the station's size limits (description 16 KiB, spec 256 KiB, env 64 KiB, 100 schedules); the station leaves them out", "tasks", names)
+	}
+}
+
+func pastBound(def protocol.TaskDefinition) bool {
+	env := 0
+	if def.Options != nil {
+		for k, v := range def.Options.Env {
+			env += len(k) + len(v)
+		}
+	}
+	return len(def.Description) > maxTaskDescriptionBytes || len(def.Spec) > maxTaskSpecBytes ||
+		env > maxTaskEnvBytes || len(def.Schedules) > maxTaskSchedules
 }

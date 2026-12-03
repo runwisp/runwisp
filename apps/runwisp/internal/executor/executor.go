@@ -45,7 +45,10 @@ type Executor interface {
 }
 
 type ExecuteResult struct {
+	// ExitCode is -1 when the process never exited on its own; Signal is the
+	// number of the signal that killed it, 0 when none did.
 	ExitCode int
+	Signal   int
 	Error    error
 	TimedOut bool
 	Stopped  bool
@@ -140,7 +143,7 @@ type Options struct {
 // not gate local runwisp.toml tasks, which resolve backends directly and always
 // have full access.
 //
-// StationDispatchEnabled is the operator opt-in (daemon.allow_station_dispatch).
+// StationDispatchEnabled is the operator opt-in (RUNWISP_ALLOW=station-dispatch).
 // The policy is a whitelist: only config-backed
 // dispatch (triggering an existing TOML task) is permitted without it, since
 // that's the sole type that doesn't run peer-supplied code or make a
@@ -165,7 +168,7 @@ func New(opts Options) *RoutingExecutor {
 
 	// HTTP and the code-executing types require the dispatch opt-in.
 	if !opts.StationDispatchEnabled {
-		const reason = "station dispatch disabled (set [daemon] allow_station_dispatch = true to enable)"
+		const reason = "station dispatch disabled (set RUNWISP_ALLOW=station-dispatch to enable)"
 		disabled := BackendStatus{Available: false, Reason: reason, Policy: true}
 		avail.HTTP, avail.Shell, avail.Container, avail.Compose = disabled, disabled, disabled, disabled
 	} else {
@@ -382,6 +385,20 @@ func daemonizeHint(task *model.Task, result *ExecuteResult, uptime time.Duration
 		uptime.Round(time.Millisecond))
 }
 
+// waitSignal is the number of the signal that killed the process a wait error
+// reports, 0 when it exited on its own or there was no such error.
+func waitSignal(err error) int {
+	exitErr, ok := errors.AsType[*exec.ExitError](err)
+	if !ok {
+		return 0
+	}
+	ws, ok := exitErr.Sys().(syscall.WaitStatus)
+	if !ok || !ws.Signaled() {
+		return 0
+	}
+	return int(ws.Signal())
+}
+
 // abnormalExitMessage describes a wait error that the exit code alone does not
 // explain: death by signal (exit -1), a shell reporting a child's death by
 // signal as 128+n, or a backend failing to wait at all (a lost Docker
@@ -576,6 +593,7 @@ func classifyExecuteResult(ctx context.Context, killReason model.EndReason, exit
 
 	result := &ExecuteResult{
 		ExitCode: exitCode,
+		Signal:   waitSignal(waitErr),
 		Error:    resultErr,
 		TimedOut: timedOut,
 		Stopped:  stopped,

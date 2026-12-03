@@ -113,6 +113,23 @@ func tempFileWithContent(t *testing.T, content string) *os.File {
 	return f
 }
 
+// Segments lists `.prev` before the current segment and starts at PrevStart;
+// without a `.prev` it is the current segment alone, from RotatedLines.
+func TestSegments(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "task.log")
+	require.NoError(t, os.WriteFile(logPath, []byte("c5\n"), 0644))
+	writeContainer(t, logPath, MetaRecord(LogMeta{RotatedLines: 5, PrevStart: 3}))
+
+	paths, first := Segments(logPath)
+	assert.Equal(t, []string{logPath}, paths)
+	assert.Equal(t, int64(5), first)
+
+	require.NoError(t, os.WriteFile(PrevPath(logPath), []byte("p3\np4\n"), 0644))
+	paths, first = Segments(logPath)
+	assert.Equal(t, []string{PrevPath(logPath), logPath}, paths)
+	assert.Equal(t, int64(3), first)
+}
+
 func TestScanOffset_CountAllLines(t *testing.T) {
 	f := tempFileWithContent(t, "line1\nline2\nline3\n")
 	_, lines, err := ScanOffset(f, 0, -1)

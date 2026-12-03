@@ -264,8 +264,8 @@ func TestLogWriter_DropOldRotation(t *testing.T) {
 	// (log_max_size), not a stale pre-rename name like "logs.maxSize".
 	assert.Contains(t, string(data), "log_max_size")
 	assert.NotContains(t, string(data), "logs.maxSize")
-	// The rotated-away segment must survive Close(): retention owns its
-	// lifecycle (deleted when the run itself is purged), not the writer.
+	// The rotated-away segment must survive Close(): retention (or a station
+	// run's archive upload) deletes it, not the writer.
 	_, err = os.Stat(logutil.PrevPath(opts.LogPath))
 	assert.NoError(t, err, ".log.prev must survive Close() so it stays viewable/downloadable until retention purges the run")
 	// The container should record rotation info.

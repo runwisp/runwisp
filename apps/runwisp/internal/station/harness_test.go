@@ -4,6 +4,7 @@
 package station
 
 import (
+	"cmp"
 	"context"
 	"path/filepath"
 	"slices"
@@ -54,19 +55,40 @@ func (m *memRuns) GetRun(_ context.Context, id string) (*model.Run, error) {
 	return m.find(func(r *model.Run) bool { return r.ID == id })
 }
 
-// QueryRuns honours the task name filter and paging, newest first.
-func (m *memRuns) QueryRuns(_ context.Context, q storage.RunQuery) ([]model.Run, error) {
+// grepRuns is what storage's GrepRuns selects, newest start first, but for
+// the runs it selects by a pending log archive.
+func (m *memRuns) grepRuns(q storage.GrepRunsQuery) []storage.GrepRun {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	var out []model.Run
+	start := func(r *model.Run) time.Time { return *cmp.Or(r.StartedAt, &r.CreatedAt) }
+	var runs []*model.Run
 	for _, run := range m.runs {
-		if q.Filter.TaskName == "" || run.TaskName == q.Filter.TaskName {
-			out = append(out, *run)
+		at := start(run)
+		station := run.ExecutionID != nil || slices.Contains(q.ServiceTasks, run.TaskName)
+		if station && (len(q.TaskNames) == 0 || slices.Contains(q.TaskNames, run.TaskName)) &&
+			(q.Since.IsZero() || !at.Before(q.Since)) && (q.Before.IsZero() || at.Before(q.Before)) {
+			runs = append(runs, run)
 		}
 	}
-	slices.SortFunc(out, func(a, b model.Run) int { return b.CreatedAt.Compare(a.CreatedAt) })
-	out = out[min(q.Offset, len(out)):]
-	return out[:min(q.Limit, len(out))], nil
+	slices.SortFunc(runs, func(a, b *model.Run) int { return cmp.Or(start(b).Compare(start(a)), cmp.Compare(b.ID, a.ID)) })
+	out := make([]storage.GrepRun, len(runs))
+	for i, r := range runs {
+		out[i] = storage.GrepRun{ID: r.ID, ExecutionID: r.ExecutionID, TaskName: r.TaskName, CreatedAt: r.CreatedAt}
+	}
+	return out
+}
+
+func (m *memRuns) GrepRuns(_ context.Context, q storage.GrepRunsQuery, yield func(storage.GrepRun) bool) error {
+	for _, r := range m.grepRuns(q) {
+		if !yield(r) {
+			break
+		}
+	}
+	return nil
+}
+
+func (m *memRuns) CountGrepRuns(_ context.Context, q storage.GrepRunsQuery) (int, error) {
+	return len(m.grepRuns(q)), nil
 }
 
 // harness is a station client wired to a scripted station, an in-memory run
@@ -81,6 +103,8 @@ type harness struct {
 	logDir string
 	done   chan error
 	cancel context.CancelFunc
+	// stopBridge ends the bridge that run started.
+	stopBridge func()
 }
 
 func openDB(t *testing.T, path string) *storage.SQLiteDatabase {
@@ -106,20 +130,19 @@ func newHarness(t *testing.T, st *stationtest.Station, db *storage.SQLiteDatabas
 		logDir: t.TempDir(),
 	}
 	cfg := Config{
-		Enabled:         true,
-		BaseURL:         st.URL,
-		StationToken:    "tok",
-		ConfiguredToken: "tok",
-		AgentVersion:    "1.2.3",
-		Fingerprint:     "fp-1",
-		AllowInsecure:   true, // uploads go to a loopback test server
+		Enabled:       true,
+		BaseURL:       st.URL,
+		StationToken:  "tok",
+		AgentVersion:  "1.2.3",
+		Fingerprint:   "fp-1",
+		InstallID:     "install-1",
+		AllowInsecure: true, // uploads go to a loopback test server
 	}
 	client, err := NewClient(cfg, Dependencies{
 		TaskManager:       h.runner,
 		RunRepo:           h.runs,
 		PendingUploadRepo: db,
 		Outbox:            db,
-		Credentials:       db,
 		EventBus:          h.bus,
 		LogDir:            h.logDir,
 		Availability:      executor.Availability{Shell: executor.BackendStatus{Available: true}},
@@ -129,12 +152,13 @@ func newHarness(t *testing.T, st *stationtest.Station, db *storage.SQLiteDatabas
 	return h
 }
 
-// run runs the client until the test ends.
+// run starts the bridge and runs the client until the test ends.
 func (h *harness) run(t *testing.T) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	h.cancel = cancel
 	h.done = make(chan error, 1)
+	h.stopBridge = h.client.StartBridge(ctx)
 	go func() { h.done <- h.client.Run(ctx) }()
 	t.Cleanup(h.stop)
 }
@@ -147,7 +171,8 @@ func (h *harness) start(t *testing.T) {
 	require.Eventually(t, func() bool { return h.client.current() != nil }, stationtest.WaitTimeout, time.Millisecond)
 }
 
-// stop ends the client and waits for Run to return.
+// stop ends the client, waits for Run to return, then stops the bridge, as
+// the daemon's shutdown does once the runtime drained.
 func (h *harness) stop() {
 	if h.cancel == nil {
 		return
@@ -157,6 +182,7 @@ func (h *harness) stop() {
 	case <-h.done:
 	case <-time.After(stationtest.WaitTimeout):
 	}
+	h.stopBridge()
 	h.cancel = nil
 }
 

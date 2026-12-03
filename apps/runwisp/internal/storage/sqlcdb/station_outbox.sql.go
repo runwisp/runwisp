@@ -9,6 +9,15 @@ import (
 	"context"
 )
 
+const deleteAllOutboxUpdates = `-- name: DeleteAllOutboxUpdates :exec
+DELETE FROM station_outbox
+`
+
+func (q *Queries) DeleteAllOutboxUpdates(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, deleteAllOutboxUpdates)
+	return err
+}
+
 const deleteOutboxUpdatesThrough = `-- name: DeleteOutboxUpdatesThrough :exec
 DELETE FROM station_outbox WHERE seq <= ?
 `
@@ -16,6 +25,18 @@ DELETE FROM station_outbox WHERE seq <= ?
 func (q *Queries) DeleteOutboxUpdatesThrough(ctx context.Context, seq int64) error {
 	_, err := q.db.ExecContext(ctx, deleteOutboxUpdatesThrough, seq)
 	return err
+}
+
+const firstOutboxSeq = `-- name: FirstOutboxSeq :one
+SELECT CAST(COALESCE(MIN(seq), 0) AS INTEGER) AS seq FROM station_outbox
+WHERE execution_id = ?
+`
+
+func (q *Queries) FirstOutboxSeq(ctx context.Context, executionID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, firstOutboxSeq, executionID)
+	var seq int64
+	err := row.Scan(&seq)
+	return seq, err
 }
 
 const insertOutboxUpdate = `-- name: InsertOutboxUpdate :one
@@ -43,7 +64,7 @@ func (q *Queries) InsertOutboxUpdate(ctx context.Context, arg InsertOutboxUpdate
 const listOutboxExecutions = `-- name: ListOutboxExecutions :many
 SELECT execution_id, CAST(MAX(finished) AS INTEGER) AS finished FROM station_outbox
 GROUP BY execution_id
-ORDER BY execution_id
+ORDER BY MIN(seq)
 `
 
 type ListOutboxExecutionsRow struct {
@@ -51,6 +72,7 @@ type ListOutboxExecutionsRow struct {
 	Finished    int64  `json:"finished"`
 }
 
+// Oldest first, by each execution's first stored update.
 func (q *Queries) ListOutboxExecutions(ctx context.Context) ([]ListOutboxExecutionsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listOutboxExecutions)
 	if err != nil {

@@ -170,6 +170,7 @@ func (m *defaultTaskManager) recordRunOutcome(task *model.Task, run *model.Run, 
 	// instance has exhausted its start-retry budget decides the audit row.
 	// OutputMatched goes first: retireRun classifies the exit with it.
 	run.OutputMatched = result.OutputMatched
+	run.Signal = result.Signal
 	if result.SkipReason != "" {
 		run.SkipReason = &result.SkipReason
 	}
@@ -227,7 +228,7 @@ func (m *defaultTaskManager) retireRun(task *model.Task, run *model.Run, runDura
 		startRetries := model.OrDefault(task.RestartAttempts, config.DefaultStartRetries)
 		nextRestartAttempt, serviceFatal = ts.supervisor.RecordExit(
 			run.InstanceIndex, runDuration, startRetries, failedStart)
-		ts.supervisor.SetLastExitCode(run.InstanceIndex, exitCode)
+		ts.supervisor.SetLastExit(run.InstanceIndex, exitedCode(exitCode), run.Signal)
 		ts.supervisor.SetLastRun(run.InstanceIndex, run.ID)
 		if serviceFatal {
 			fatalAttempts = ts.supervisor.StartFails(run.InstanceIndex)
@@ -253,6 +254,15 @@ func (m *defaultTaskManager) retireRun(task *model.Task, run *model.Run, runDura
 // under m.mu in the same critical section that frees the slot, so a Start
 // reserving it right after never has its new run flagged exited, and before
 // the terminal event, so a client refreshing on it never sees "restarting".
+// exitedCode is a run's exit code as reported: nil when the process never exited
+// on its own (it never ran, or a signal killed it), where the run keeps -1.
+func exitedCode(code int) *int {
+	if code < 0 {
+		return nil
+	}
+	return &code
+}
+
 func markExitedIfDone(sup *services.Supervisor, task *model.Task, run *model.Run, endReason model.EndReason, exitCode int) {
 	ended := *run
 	ended.End(task, endReason, exitCode, time.Time{})
@@ -430,7 +440,7 @@ func (m *defaultTaskManager) StopTask(taskName string) error {
 
 	ts, exists := m.tasks[taskName]
 	if !exists {
-		return fmt.Errorf(errTaskNotFoundFmt, taskName)
+		return fmt.Errorf(errTaskNotFoundFmt, ErrTaskNotFound, taskName)
 	}
 	if ts.task.Kind.IsService() {
 		return fmt.Errorf(errTaskIsServiceFmt, taskName)
@@ -457,11 +467,28 @@ func (m *defaultTaskManager) TerminateRun(runID string) error {
 // ID, or a service instance's run by its own run ID (the id the station knows
 // it by; the supervisor restarts the instance per its policy). force kills its process at once; a positive grace kills it once grace
 // has passed, when that comes before the end of its own graceful-stop window.
+// A run still waiting in its task's overlap queue leaves the queue and ends
+// stopped without ever starting.
 func (m *defaultTaskManager) StopRunByExecutionID(executionID string, grace time.Duration, force bool) error {
+	// Deferred ahead of the lock so it runs after Unlock (see retireOrphaned).
+	var dequeued *model.Run
+	defer func() {
+		if dequeued != nil {
+			m.gate.onComplete(dequeued.ID)
+			m.publishTerminal(events.EventRunFailed, dequeued, "")
+		}
+	}()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	for _, ts := range m.allTaskStates() {
+		if i := slices.IndexFunc(ts.queue, func(r *model.Run) bool { return matchesExecution(ts.task, r, executionID) }); i >= 0 {
+			dequeued = ts.queue[i]
+			ts.queue = slices.Delete(ts.queue, i, i+1)
+			dequeued.End(ts.task, model.ReasonStopped, -1, m.clock())
+			m.persistence.PersistExisting(dequeued)
+			return nil
+		}
 		for _, ar := range ts.active {
 			if !matchesExecution(ts.task, ar.Run, executionID) {
 				continue
