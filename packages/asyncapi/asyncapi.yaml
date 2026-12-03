@@ -1,10 +1,6 @@
 # =============================================================================
 # RunWisp station protocol v1. The compatibility rules are in info.description
 # (## Compatibility). Read them before editing.
-#
-# Pre-freeze: v1 is not frozen yet. Until the maintainers declare the freeze
-# (before Station's first public release), rules 1 and 3 do not apply and v1
-# may break. Once frozen, the rules bind as written.
 # =============================================================================
 asyncapi: 2.6.0
 info:
