@@ -86,7 +86,7 @@
 -->
 <div
     class="inline-flex items-center rounded-[3px] border text-sm {active
-        ? 'border-primary-soft-border bg-primary-soft text-primary-soft-text'
+        ? 'border-transparent text-primary-soft-text bevel-primary'
         : 'border-outline bg-surface-raised text-on-surface-muted hover:border-outline-hover hover:text-on-surface'}"
 >
     <Popover bind:open placement="bottom-start" mobileSheet>
@@ -147,7 +147,7 @@
                     {#each [{ label: "Today", days: 0 }, { label: "7 days", days: 7 }, { label: "30 days", days: 30 }] as p (p.days)}
                         <button
                             type="button"
-                            class="rounded-[3px] border border-outline bg-surface-raised px-2 py-1 text-xs text-on-surface-muted hover:border-outline-hover hover:text-on-surface"
+                            class="rounded-[3px] px-2 py-1 text-xs text-on-surface-muted bevel-neutral hover:text-primary hover:bevel-primary"
                             onclick={() => setRange(p.days)}
                         >
                             {p.label}

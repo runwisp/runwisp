@@ -55,7 +55,6 @@
     interface TaskStateConfig {
         label: string;
         badge: BadgeTone;
-        accentClass: string;
         toneClass: string;
     }
 
@@ -63,44 +62,37 @@
         attention: {
             label: "Needs attention",
             badge: "danger",
-            accentClass: "border-l-danger-300",
-            toneClass: "bg-danger-soft text-danger-soft-text",
+            toneClass: "text-danger-soft-text bevel-danger-soft-text",
         },
         running: {
             label: "Running now",
             badge: "primary",
-            accentClass: "border-l-wisp-300",
-            toneClass: "bg-primary-soft text-primary-soft-text",
+            toneClass: "text-primary-soft-text bevel-primary-soft-text",
         },
         stopped: {
             label: "Stopped",
             badge: "warning",
-            accentClass: "border-l-warning-300",
-            toneClass: "bg-warning-soft text-warning-soft-text",
+            toneClass: "text-warning-soft-text bevel-warning-soft-text",
         },
         paused: {
             label: "Paused",
             badge: "warning",
-            accentClass: "border-l-warning-300",
-            toneClass: "bg-warning-soft text-warning-soft-text",
+            toneClass: "text-warning-soft-text bevel-warning-soft-text",
         },
         scheduled: {
             label: "Scheduled",
             badge: "info",
-            accentClass: "border-l-aurora-300",
-            toneClass: "bg-info-soft text-info-soft-text",
+            toneClass: "text-info-soft-text bevel-info-soft-text",
         },
         manual: {
             label: "Manual only",
             badge: "warning",
-            accentClass: "border-l-warning-300",
-            toneClass: "bg-warning-soft text-warning-soft-text",
+            toneClass: "text-warning-soft-text bevel-warning-soft-text",
         },
         idle: {
             label: "Idle",
             badge: "default",
-            accentClass: "border-l-mist-200",
-            toneClass: "bg-surface-sunken text-on-surface-muted",
+            toneClass: "text-on-surface-muted bevel-neutral",
         },
     };
 
@@ -184,8 +176,8 @@
                         class={[
                             "inline-flex h-8.5 items-center gap-1.5 rounded-[3px] border px-2.5 font-mono text-xs font-medium ",
                             taskFilter === filter.value
-                                ? "border-primary-soft-border bg-primary-soft text-primary-soft-text"
-                                : "border-outline bg-surface-raised text-on-surface-muted hover:border-outline-hover hover:text-primary",
+                                ? "border-transparent text-primary-soft-text bevel-primary"
+                                : "border-transparent text-on-surface-muted bevel-neutral hover:text-primary hover:bevel-primary",
                         ]}
                         onclick={() => (taskFilter = filter.value)}
                     >
@@ -261,7 +253,12 @@
                 {@const exitCode = failureExitCode(task.lastRun)}
 
                 <button
-                    class="group w-full rounded-[4px] border border-l-4 border-outline bg-surface-raised px-4 py-3 text-left hover:border-outline-hover hover:shadow-sm {taskState.accentClass}"
+                    class={[
+                        "group w-full rounded-[4px] px-4 py-3 text-left",
+                        task.state === "attention"
+                            ? "bevel-danger-soft-text hover:bevel-danger-surface"
+                            : "bevel-neutral hover:bevel-primary",
+                    ]}
                     onclick={() => onTaskClick(task.task.name)}
                 >
                     <div class="flex items-center gap-4">

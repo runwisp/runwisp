@@ -68,8 +68,8 @@
 {#snippet emptyNote(Icon: Component, text: string, good: boolean)}
     <div
         class="mt-4 flex items-center gap-2 rounded-[3px] px-3 py-2.5 {good
-            ? 'bg-success-soft text-success-soft-text'
-            : 'bg-surface-sunken text-on-surface-muted'}"
+            ? 'text-success-soft-text bevel-success-soft-text'
+            : 'text-on-surface-muted bevel-neutral'}"
     >
         <Icon size={14} />
         <span class="text-sm">{text}</span>

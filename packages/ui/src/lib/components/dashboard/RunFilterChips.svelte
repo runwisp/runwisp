@@ -35,7 +35,7 @@
     >
         {#each chips as chip (chip.dimension)}
             <span
-                class="inline-flex items-center gap-1 rounded-[3px] border border-primary-soft-border bg-primary-soft py-0.5 pr-1 pl-2 font-mono text-2xs font-medium text-primary-soft-text"
+                class="inline-flex items-center gap-1 rounded-[3px] py-0.5 pr-1 pl-2 font-mono text-2xs font-medium text-primary-soft-text bevel-primary"
             >
                 {chip.label}
                 <button

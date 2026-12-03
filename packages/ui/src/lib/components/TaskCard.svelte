@@ -15,21 +15,19 @@
 
     let { accent = "wisp", onclick, children, class: className = "" }: Props = $props();
 
-    // Each accent maps to a left keyline in the matching semantic colour. The
-    // other three sides stay a neutral hairline (set per-side so the shorthand
-    // never overrides the accent left-colour), and hover lifts the surface.
+    // A card is a soft bevel (DESIGN.md "Badges"): "danger" is an alarm, so it
+    // carries the tint; the others are neutral keys that lift to teal on hover
+    // and leave state to their content (a status dot, a badge).
     const accentClasses: Record<TaskCardAccent, string> = {
-        danger: "border-l-danger-surface",
-        wisp: "border-l-primary",
-        aurora: "border-l-info",
+        danger: "bevel-danger-soft-text hover:bevel-danger-surface",
+        wisp: "bevel-neutral hover:bevel-primary",
+        aurora: "bevel-neutral hover:bevel-primary",
     };
 </script>
 
 <button
     type="button"
-    class="group w-full rounded-[4px] border border-l-2 border-t-outline border-r-outline border-b-outline bg-surface-raised p-3 text-left hover:bg-surface-sunken {accentClasses[
-        accent
-    ]} {className}"
+    class="group w-full rounded-[4px] p-3 text-left {accentClasses[accent]} {className}"
     {onclick}
 >
     {@render children()}

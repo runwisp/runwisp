@@ -11,19 +11,18 @@ export const BUTTON_BASE = `
     cursor-pointer select-none border
     focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2
     disabled:opacity-50 disabled:cursor-not-allowed
-        active:translate-y-px
+    active:translate-y-px
 `;
 
 export const BUTTON_VARIANTS: Record<ButtonVariant, string> = {
     primary: `
-        bg-primary text-on-primary border-transparent
+        bg-primary text-on-primary border-transparent keycap
         hover:bg-primary-hover
         active:bg-primary-active
     `,
     secondary: `
-        bg-surface-raised text-on-surface border-outline
-        hover:border-outline-hover hover:text-primary
-        active:bg-surface-sunken
+        text-on-surface border-transparent bevel-neutral
+        hover:text-primary hover:bevel-primary
     `,
     ghost: `
         bg-transparent text-on-surface-muted border-transparent
@@ -31,12 +30,12 @@ export const BUTTON_VARIANTS: Record<ButtonVariant, string> = {
         active:bg-surface-sunken
     `,
     danger: `
-        bg-danger-surface text-on-danger border-transparent
+        bg-danger-surface text-on-danger border-transparent keycap
         hover:bg-danger-hover
         active:bg-danger-active
     `,
     success: `
-        bg-success-surface text-on-success border-transparent
+        bg-success-surface text-on-success border-transparent keycap
         hover:bg-success-hover
         active:bg-success-surface
     `,

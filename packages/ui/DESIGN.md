@@ -111,18 +111,41 @@ inline — there is no duration scale to reach for.
 ## Buttons (`button-styles.ts`)
 
 - Mono, ~13.5px, weight 500, padding ≈ `0.72em 1.15em`, radius **3px**.
-- `primary`: teal fill (`bg-primary text-on-primary`), hover `bg-primary-hover`,
+- `primary`: teal fill (`bg-primary text-on-primary`) plus `keycap` (`theme.css`: light top
+  edge, darker bottom edge, tiny drop in light only), hover `bg-primary-hover`,
   `active:translate-y-[1px]` + `active:bg-primary-active`.
-- `secondary` / `ghost`: transparent or raised surface, **border** `border-outline`, hover
-  `border-outline-hover` + `text-primary`.
-- `danger` / `success`: matching semantic fill, same shape.
+- `secondary`: the neutral bevel (`bevel-neutral`, `border-transparent`), hover
+  `bevel-primary` + `text-primary`. `ghost` stays flat: transparent, hover `bg-surface-sunken`.
+- `danger` / `success`: matching semantic fill plus `keycap`, same shape.
+- Hand-rolled buttons follow the same split: a tinted action (Run again, Stop) is a
+  `bevel-<tone>` with the tone's text colour, a plain one (Download, Load more) is the neutral
+  bevel. No `border-*-soft-border` outlines on buttons.
 - Sizes keep the existing `xs|sm|md|lg` enum — only adjust the class strings, not the names.
 
 ## Badges / pills / chips
 
-- Mono, tracked, small. The default "badge" reads like a config key / `.kw` token: a soft-teal
-  pill (`bg-primary-soft text-primary-soft-text`) with a hairline `border-primary-soft-border`,
-  3px radius. Status variants use the matching `-soft` token trio.
+- Mono, small, **3px** radius, like every other control.
+- **Status badges are a soft bevel, not an outline.** Use the `bevel-<colour>` utility
+  (`theme.css`) with the matching text colour: `text-success-soft-text bevel-success-soft-text`,
+  neutral states `text-on-surface-muted bevel-neutral`. No `border`, no `bg-*`; the utility
+  draws a faint tint with a barely-there edge. Light mode: the tint fades down, with a
+  hairline ring, a toned bottom edge and a tiny drop. Dark mode: flat tint, light top edge,
+  toned bottom edge, no drop.
+- **Grey is `bevel-neutral`, never `bevel-on-surface-<x>`.** A grey tint has no hue to carry
+  the toned edges, so in light mode it would be all edge. `bevel-neutral` is a white key with a
+  soft hairline in light mode and the usual flat tint in dark.
+- **Tags** (task groups like Health, Services: the default `Badge`) are the neutral bevel:
+  `text-on-surface-muted bevel-neutral`. `outline` badges (task source, compose) stay
+  a plain hairline `border`.
+- Don't add a coloured `border` to a badge; that is the look the bevel replaced.
+- **Selected / active is a `bevel-primary`.** The same treatment marks "this one": the active
+  nav item, the selected run row, the active filter tab, applied filter chips and link chips.
+  Drop the element's border colour (`border-transparent`) rather than stacking one on top.
+- **List entries and hover are bevels too.** A clickable entry (overview task rows,
+  `TaskCard`) is a `bevel-neutral` that lifts to `hover:bevel-primary`; a row that only
+  highlights on hover (sidebar nav, recent activity) gets `hover:bevel-neutral`. An entry that
+  is an alarm (needs attention) is a `bevel-danger-soft-text`. No coloured left keyline
+  (`border-l-4 border-l-<tone>`): state lives in the entry's dot or badge.
 
 ## Terminal / code surfaces
 

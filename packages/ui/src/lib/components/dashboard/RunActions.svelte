@@ -42,12 +42,12 @@
     {#if onRun}
         <!-- Split button: Run (defaults) + an arrow for the reuse-parameters
                  variant, shown only when there is one. -->
-        <div class="inline-flex overflow-hidden rounded-[3px] border border-primary-soft-border">
+        <div class="inline-flex overflow-hidden rounded-[3px] bevel-primary">
             <button
                 type="button"
                 onclick={() => onRun()}
                 title="Run this task now with default options"
-                class="inline-flex h-9 cursor-pointer items-center gap-1.5 bg-surface-raised px-3 font-mono text-sm font-medium text-primary hover:bg-primary-soft active:translate-y-px"
+                class="inline-flex h-9 cursor-pointer items-center gap-1.5 px-3 font-mono text-sm font-medium text-primary hover:bg-primary-soft active:translate-y-px"
             >
                 <Play size={15} fill="currentColor" stroke="none" />
                 <span class="@max-xs:hidden">Run</span>
@@ -56,7 +56,7 @@
                 <Popover bind:open={runMenuOpen} placement="bottom-end">
                     {#snippet trigger()}
                         <span
-                            class="flex h-9 cursor-pointer items-center border-l border-primary-soft-border bg-surface-raised px-2 text-primary hover:bg-primary-soft"
+                            class="flex h-9 cursor-pointer items-center border-l border-primary-soft-border px-2 text-primary hover:bg-primary-soft"
                             title="More run options"
                             aria-label="More run options"
                         >
@@ -93,7 +93,7 @@
             onclick={() => onRunAgain()}
             title="Run again, reusing this run's parameters"
             aria-label="Run again"
-            class="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-[3px] border border-primary-soft-border bg-surface-raised px-3 font-mono text-sm font-medium text-primary hover:bg-primary-soft active:translate-y-px @max-md:px-2.5"
+            class="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-[3px] px-3 font-mono text-sm font-medium text-primary bevel-primary hover:bevel-primary-soft-text active:translate-y-px @max-md:px-2.5"
         >
             <RotateCw size={15} />
             <span class="@max-md:hidden">Run again</span>
@@ -104,7 +104,7 @@
             type="button"
             onclick={() => onStop(runId)}
             aria-label={stopLabel}
-            class="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-[3px] border border-danger-soft-border bg-surface-raised px-3 font-mono text-sm font-medium text-danger-surface hover:bg-danger-soft active:translate-y-px"
+            class="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-[3px] px-3 font-mono text-sm font-medium text-danger-surface bevel-danger-surface hover:bevel-danger-soft-text active:translate-y-px"
         >
             <Square size={15} fill="currentColor" stroke="none" />
             <span class="@max-xs:hidden">{stopLabel}</span>
@@ -113,7 +113,7 @@
     <a
         href={runLogDownloadUrl(runId)}
         download="{taskName}-{runId}.log"
-        class="inline-flex items-center justify-center rounded-[3px] border border-outline-faint bg-surface-raised p-2 text-on-surface-muted hover:border-outline-hover hover:bg-surface-sunken hover:text-primary"
+        class="inline-flex items-center justify-center rounded-[3px] p-2 text-on-surface-muted bevel-neutral hover:text-primary hover:bevel-primary active:translate-y-px"
         title="Download the full log (rotated and current parts as one file)"
         aria-label="Download log"
     >
@@ -123,7 +123,7 @@
         <Popover bind:open={confirmDeleteOpen} placement="bottom-end">
             {#snippet trigger()}
                 <span
-                    class="flex cursor-pointer items-center justify-center rounded-[3px] border border-outline-faint bg-surface-raised p-2 text-on-surface-muted hover:border-danger-soft-border hover:bg-danger-soft hover:text-danger-surface"
+                    class="flex cursor-pointer items-center justify-center rounded-[3px] p-2 text-on-surface-muted bevel-neutral hover:text-danger-surface hover:bevel-danger-surface active:translate-y-px"
                     title="Delete this run"
                     aria-label="Delete run"
                 >

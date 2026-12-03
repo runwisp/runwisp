@@ -42,7 +42,7 @@ const DANGER = {
     bg: "bg-danger-soft",
     dot: "bg-danger-surface",
     solidDot: "bg-danger-surface",
-    badge: "bg-danger-soft text-danger-soft-text",
+    badge: "text-danger-soft-text bevel-danger-soft-text",
     alarm: "var(--color-danger-surface)",
 };
 const WARNING = {
@@ -50,7 +50,7 @@ const WARNING = {
     bg: "bg-warning-soft",
     dot: "bg-warning-surface",
     solidDot: "bg-warning-surface",
-    badge: "bg-warning-soft text-warning-soft-text",
+    badge: "text-warning-soft-text bevel-warning-soft-text",
     alarm: "var(--color-warning-surface)",
 };
 const NEUTRAL = {
@@ -58,7 +58,7 @@ const NEUTRAL = {
     bg: "bg-surface-sunken",
     dot: "bg-on-surface-faint",
     solidDot: "bg-on-surface-faint",
-    badge: "bg-surface-sunken text-on-surface",
+    badge: "text-on-surface-muted bevel-neutral",
     alarm: undefined,
 };
 
@@ -69,7 +69,7 @@ export const RUN_STATUS_CONFIG: Record<RunStatus, RunStatusConfig> = {
         bg: "bg-info-soft",
         dot: "bg-info-surface animate-pulse",
         solidDot: "bg-info-surface",
-        badge: "bg-info-soft text-info-soft-text",
+        badge: "text-info-soft-text bevel-info-soft-text",
         alarm: undefined,
         description: "This run is executing right now.",
     },
@@ -79,7 +79,7 @@ export const RUN_STATUS_CONFIG: Record<RunStatus, RunStatusConfig> = {
         bg: "bg-success-soft",
         dot: "bg-success-surface",
         solidDot: "bg-success-surface",
-        badge: "bg-success-soft text-success-soft-text",
+        badge: "text-success-soft-text bevel-success-soft-text",
         alarm: undefined,
         description: "The run finished with exit code 0 - everything OK.",
     },
@@ -97,6 +97,7 @@ export const RUN_STATUS_CONFIG: Record<RunStatus, RunStatusConfig> = {
     stopped: {
         ...WARNING,
         alarm: undefined,
+        badge: "text-warning-soft-text bevel-warning-soft-text",
         icon: CircleStop,
         description: "A human or an external script manually stopped this run before it finished.",
     },

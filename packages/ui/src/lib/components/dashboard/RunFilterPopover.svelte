@@ -144,7 +144,7 @@
             0
                 ? 'w-7 justify-center px-0'
                 : 'px-2'} {count > 0
-                ? 'border-primary-soft-border bg-primary-soft text-primary-soft-text'
+                ? 'border-transparent text-primary-soft-text bevel-primary'
                 : 'border-transparent text-on-surface-muted hover:border-outline-hover hover:bg-surface-sunken hover:text-primary'}"
             title="Filter runs"
         >

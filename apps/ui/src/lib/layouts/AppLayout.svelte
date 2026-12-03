@@ -180,8 +180,8 @@
         aria-current={active ? "page" : undefined}
         use:registerFirstLink={first}
         class="group flex items-center gap-3 rounded-[3px] px-3 py-2 font-mono text-sm font-medium {active
-            ? 'bg-primary-soft text-primary-soft-text'
-            : 'text-on-surface-muted hover:bg-surface-sunken hover:text-primary'}"
+            ? 'text-primary-soft-text bevel-primary'
+            : 'text-on-surface-muted hover:text-primary hover:bevel-neutral'}"
     >
         <!-- eslint-enable svelte/no-navigation-without-resolve -->
         <Icon

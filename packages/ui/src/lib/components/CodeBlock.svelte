@@ -57,7 +57,7 @@
             frame: "border-outline bg-surface-sunken text-on-surface-muted",
             header: "border-outline bg-surface text-on-surface-faint",
             prompt: "text-on-surface-faint",
-            button: "border-outline bg-surface-raised text-on-surface-faint hover:border-outline-hover hover:text-primary",
+            button: "border-transparent bevel-neutral text-on-surface-faint hover:bevel-primary hover:text-primary",
         },
     };
 

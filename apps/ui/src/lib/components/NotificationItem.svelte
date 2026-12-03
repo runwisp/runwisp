@@ -69,7 +69,7 @@
 
         {#if docsUrl}
             <span
-                class="inline-flex items-center gap-1 rounded-[3px] border border-primary-soft-border bg-primary-soft px-1.5 py-0.5 font-mono text-2xs font-medium text-primary-soft-text"
+                class="inline-flex items-center gap-1 rounded-[3px] px-1.5 py-0.5 font-mono text-2xs font-medium text-primary-soft-text bevel-primary"
             >
                 Read the docs <span aria-hidden="true">↗</span>
             </span>
@@ -77,7 +77,7 @@
 
         {#if notification.runId}
             <span
-                class="inline-flex items-center gap-1 rounded-[3px] border border-primary-soft-border bg-primary-soft px-1.5 py-0.5 font-mono text-2xs font-medium text-primary-soft-text"
+                class="inline-flex items-center gap-1 rounded-[3px] px-1.5 py-0.5 font-mono text-2xs font-medium text-primary-soft-text bevel-primary"
             >
                 View run #{formatShortId(notification.runId)} <span aria-hidden="true">→</span>
             </span>

@@ -304,6 +304,69 @@ body {
     backdrop-filter: var(--rw-glass-blur);
 }
 
+/* Soft bevel for badges, status chips and selected rows (DESIGN.md "Badges"):
+   a faint tint of the tone with a barely-there edge, so the chip reads as
+   gently raised rather than outlined. `bevel-success-soft-text`,
+   `bevel-primary`, ... take any colour token; pair it with the
+   matching `text-*`. Light mode mixes the tint into the raised surface (a
+   see-through tint turns murky on the grey sunken areas), fades it down, and
+   adds a hairline ring, a toned bottom edge and a tiny drop. Dark mode is a
+   flat see-through tint with a light top edge and no drop (dark = no shadow).
+   Used for status badges and for "this one is selected" (active nav item,
+   selected run row, active filter). Grey has its own `bevel-neutral` below. */
+@utility bevel-* {
+    --rw-bevel: --value(--color-*);
+    background: linear-gradient(
+        180deg,
+        color-mix(in oklab, var(--rw-bevel) 2%, var(--color-surface-raised)),
+        color-mix(in oklab, var(--rw-bevel) 5%, var(--color-surface-raised))
+    );
+    box-shadow:
+        inset 0 0 0 1px color-mix(in oklab, var(--rw-bevel) 12%, transparent),
+        inset 0 -1px 0 color-mix(in oklab, var(--rw-bevel) 20%, transparent),
+        0 1px 2px rgb(16 41 43 / 0.06);
+    :is(.dark, [data-theme="dark"]) & {
+        background: color-mix(in oklab, var(--rw-bevel) 9%, transparent);
+        box-shadow:
+            inset 0 1px 0 rgb(255 255 255 / 0.07),
+            inset 0 -1px 0 color-mix(in oklab, var(--rw-bevel) 22%, transparent);
+    }
+}
+
+/* The grey bevel (tags, neutral states, secondary buttons). A grey tint has no hue to
+   carry the toned edges, so in light it is a white key with a soft hairline instead;
+   dark is the same as `bevel-neutral`. */
+@utility bevel-neutral {
+    background: linear-gradient(
+        180deg,
+        var(--color-surface-raised),
+        color-mix(in oklab, var(--color-on-surface-muted) 3%, var(--color-surface-raised))
+    );
+    box-shadow:
+        inset 0 0 0 1px color-mix(in oklab, var(--color-on-surface-muted) 13%, transparent),
+        0 1px 1px rgb(16 41 43 / 0.05);
+    :is(.dark, [data-theme="dark"]) & {
+        background: color-mix(in oklab, var(--color-on-surface-muted) 9%, transparent);
+        box-shadow:
+            inset 0 1px 0 rgb(255 255 255 / 0.07),
+            inset 0 -1px 0 color-mix(in oklab, var(--color-on-surface-muted) 22%, transparent);
+    }
+}
+
+/* The bevel for a solid fill (primary/danger/success buttons): a light top edge and a
+   darker bottom edge over the button's own colour, so it reads as the same raised key. */
+@utility keycap {
+    box-shadow:
+        inset 0 1px 0 rgb(255 255 255 / 0.18),
+        inset 0 -1px 0 rgb(0 0 0 / 0.18),
+        0 1px 2px rgb(16 41 43 / 0.12);
+    :is(.dark, [data-theme="dark"]) & {
+        box-shadow:
+            inset 0 1px 0 rgb(255 255 255 / 0.14),
+            inset 0 -1px 0 rgb(0 0 0 / 0.25);
+    }
+}
+
 /* Utilities */
 .spinner {
     animation: spin 1s linear infinite;

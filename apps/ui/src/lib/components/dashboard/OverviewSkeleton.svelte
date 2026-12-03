@@ -106,9 +106,7 @@
         <Heading level={2} size="sm">Tasks</Heading>
         <div class="mt-4 space-y-2">
             {#each [0, 1, 2, 3] as i (i)}
-                <div
-                    class="space-y-2 rounded-[4px] border border-l-4 border-outline bg-surface-raised px-4 py-3"
-                >
+                <div class="space-y-2 rounded-[4px] px-4 py-3 bevel-neutral">
                     {@render bar("h-3.5 w-48")}
                     {@render bar("h-2.5 w-96 max-w-full")}
                 </div>
