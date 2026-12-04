@@ -97,8 +97,8 @@
 
 <div class="flex flex-col gap-5">
     {#if systemStore.stationEnabled}
-        <p class="text-on-surface-muted flex items-center gap-1.5 text-xs">
-            <RadioTower size={12} class="text-info shrink-0" />
+        <p class="flex items-center gap-1.5 text-xs text-on-surface-muted">
+            <RadioTower size={12} class="shrink-0 text-info" />
             Managed by RunWisp Station · scheduling handled in the station.
         </p>
     {/if}
@@ -109,22 +109,22 @@
                 <!-- Headline: the day's count, or the hovered hour's. -->
                 <div class="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
                     <div>
-                        <p class="text-on-surface-muted font-mono text-xs tabular-nums">
+                        <p class="font-mono text-xs text-on-surface-muted tabular-nums">
                             {focus ? hourRange(focus.start) : "Last 24 hours"}
                         </p>
                         <p class="mt-1 flex items-baseline gap-1.5">
                             <span
-                                class="text-on-surface font-mono text-[28px] leading-none font-semibold tracking-[-0.03em] tabular-nums"
+                                class="font-mono text-[28px] leading-none font-semibold tracking-[-0.03em] text-on-surface tabular-nums"
                             >
                                 {formatCompactCount(shownRuns)}
                             </span>
-                            <span class="text-on-surface-muted font-mono text-sm">
+                            <span class="font-mono text-sm text-on-surface-muted">
                                 {shownRuns === 1 ? "run" : "runs"}
                             </span>
                         </p>
                     </div>
                     <ul
-                        class="text-on-surface-muted flex items-center gap-4 pb-0.5 font-mono text-xs tabular-nums"
+                        class="flex items-center gap-4 pb-0.5 font-mono text-xs text-on-surface-muted tabular-nums"
                     >
                         {#each LEGEND as item (item.key)}
                             <li class="flex items-center gap-1.5">
@@ -132,7 +132,7 @@
                                     class="size-2 rounded-full bg-current {item.color}"
                                     aria-hidden="true"
                                 ></span>
-                                <span class="text-on-surface font-semibold">
+                                <span class="font-semibold text-on-surface">
                                     {formatCompactCount(shown[item.key])}
                                 </span>
                                 {item.label}
@@ -150,14 +150,14 @@
                             aria-hidden="true"
                         >
                             <div
-                                class="border-outline absolute inset-x-0 top-0 border-t border-dashed"
+                                class="absolute inset-x-0 top-0 border-t border-dashed border-outline"
                             ></div>
                             <div
-                                class="border-outline absolute inset-x-0 top-1/2 border-t border-dashed"
+                                class="absolute inset-x-0 top-1/2 border-t border-dashed border-outline"
                             ></div>
                         </div>
                         <div
-                            class="border-outline-hover relative grid h-24 grid-cols-[repeat(24,minmax(0,1fr))] border-b"
+                            class="relative grid h-24 grid-cols-[repeat(24,minmax(0,1fr))] border-b border-outline-hover"
                             role="img"
                             aria-label="Runs per hour over the last 24 hours: {String(
                                 dayTotals.succeeded,
@@ -195,7 +195,7 @@
                             {/each}
                             {#if activity && dayRuns === 0}
                                 <p
-                                    class="text-on-surface-faint absolute inset-0 flex items-center justify-center text-xs"
+                                    class="absolute inset-0 flex items-center justify-center text-xs text-on-surface-faint"
                                 >
                                     No runs in the last 24 hours
                                 </p>
@@ -204,7 +204,7 @@
                         <!-- Hour marks every six hours, at the start of their column; none
                              close enough to "now" to run into it. -->
                         <div
-                            class="text-on-surface-faint mt-1.5 grid grid-cols-[repeat(24,minmax(0,1fr))] font-mono text-[10px] tabular-nums"
+                            class="mt-1.5 grid grid-cols-[repeat(24,minmax(0,1fr))] font-mono text-[10px] text-on-surface-faint tabular-nums"
                             aria-hidden="true"
                         >
                             {#each hours as h, i (h.start.getTime())}
@@ -219,7 +219,7 @@
                         </div>
                     </div>
                     <div
-                        class="text-on-surface-faint relative h-24 w-6 shrink-0 font-mono text-[10px] tabular-nums"
+                        class="relative h-24 w-6 shrink-0 font-mono text-[10px] text-on-surface-faint tabular-nums"
                         aria-hidden="true"
                     >
                         <span class="absolute top-0 -translate-y-1/2">
@@ -238,7 +238,7 @@
             <!-- Two rings, each beside the number it draws, and the lifetime
                  count under them. -->
             <div
-                class="border-outline-faint flex flex-col justify-center gap-5 border-t pt-5 md:border-t-0 md:border-l md:pt-0 md:pl-6"
+                class="flex flex-col justify-center gap-5 border-t border-outline-faint pt-5 md:border-t-0 md:border-l md:pt-0 md:pl-6"
             >
                 <div class="flex flex-row flex-wrap gap-x-8 gap-y-5 md:flex-col">
                     {@render ring(
@@ -256,7 +256,7 @@
                         successTone(success),
                     )}
                 </div>
-                <p class="text-on-surface-faint font-mono text-xs whitespace-nowrap tabular-nums">
+                <p class="font-mono text-xs whitespace-nowrap text-on-surface-faint tabular-nums">
                     {formatCompactCount(totalRuns)} all time · up {systemStore.uptime}
                 </p>
             </div>
@@ -299,9 +299,9 @@
             <span
                 class="block font-mono text-xl leading-tight font-semibold tracking-[-0.02em] tabular-nums {tone}"
             >
-                {value}<span class="text-on-surface-faint text-sm font-medium">{unit}</span>
+                {value}<span class="text-sm font-medium text-on-surface-faint">{unit}</span>
             </span>
-            <span class="text-on-surface-muted block font-mono text-xs whitespace-nowrap">
+            <span class="block font-mono text-xs whitespace-nowrap text-on-surface-muted">
                 {label}
             </span>
         </figcaption>
