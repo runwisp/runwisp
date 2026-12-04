@@ -650,6 +650,13 @@ func budgetWatcher(st stop, budget time.Duration, virtual func() time.Duration) 
 // blocks on a fifo nobody writes, so the seeder's kill lands where the run
 // would really have been stopped; any later sleep (in a TERM trap) is a no-op.
 // `date` reports the run's virtual wall clock. Bash 3.2 compatible.
+//
+// stdout and stderr are read by separate goroutines, so output written with no
+// real time between it lands in the log in either order. A script that writes
+// to stderr gets $DEMO_SEED_SETTLE: each sleep also waits that long for real (50ms),
+// letting the readers drain what came before, so a failure's stderr follows
+// the stdout that led up to it. Scripts without stderr and services (a month of
+// sleeps in one loop) skip it: it would cost minutes across a month of runs.
 const sleepStub = `__rw_ms=0
 __rw_done=
 sleep() {
@@ -664,6 +671,7 @@ sleep() {
   fi
   SECONDS=$(( __rw_ms / 1000 ))
   echo "$__rw_ms" > "$DEMO_SEED_CLOCK"
+  if [ -n "$DEMO_SEED_SETTLE" ]; then command sleep "$DEMO_SEED_SETTLE"; fi
   if [ -n "$__rw_done" ]; then
     read -r __rw_x <> "$DEMO_SEED_FIFO"
     exit 143
@@ -689,7 +697,7 @@ func (s *seeder) stubbed(task *model.Task, start time.Time, budget time.Duration
 		return task
 	}
 	t := withScript(task, sleepStub+dateStub()+sh.Script)
-	t.Env = make(map[string]string, len(task.Env)+4)
+	t.Env = make(map[string]string, len(task.Env)+5)
 	for k, v := range task.Env {
 		t.Env[k] = v
 	}
@@ -697,6 +705,9 @@ func (s *seeder) stubbed(task *model.Task, start time.Time, budget time.Duration
 	t.Env["DEMO_SEED_FIFO"] = s.fifo
 	t.Env["DEMO_SEED_BUDGET_MS"] = strconv.FormatInt(budget.Milliseconds(), 10)
 	t.Env["DEMO_SEED_EPOCH"] = strconv.FormatInt(start.Unix(), 10)
+	if !task.Kind.IsService() && strings.Contains(sh.Script, ">&2") {
+		t.Env["DEMO_SEED_SETTLE"] = "0.05"
+	}
 	return t
 }
 

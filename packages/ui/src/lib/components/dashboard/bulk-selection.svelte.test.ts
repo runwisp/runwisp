@@ -32,6 +32,24 @@ describe("BulkSelection", () => {
         });
     });
 
+    it("counts every matching run in all mode, not just loaded ones", () => {
+        const sel = new BulkSelection();
+        const loaded = ["a", "b", "c"];
+        sel.toggle("a");
+        expect(sel.count(500, loaded)).toBe(1);
+        expect(sel.matchingAll).toBe(false);
+
+        sel.selectAll();
+        expect(sel.matchingAll).toBe(true);
+        expect(sel.count(500, loaded)).toBe(500);
+        sel.toggle("a");
+        sel.toggle("b");
+        expect(sel.count(500, loaded)).toBe(498);
+        sel.toggle("a");
+        expect(sel.count(500, loaded)).toBe(499);
+        expect(sel.selector({}, [])).toEqual({ matchAll: true, filter: {}, exceptIds: ["b"] });
+    });
+
     it("ticks a range of rows in either mode", () => {
         const sel = new BulkSelection();
         sel.toggle("a");

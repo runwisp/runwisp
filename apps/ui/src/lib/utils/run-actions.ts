@@ -85,16 +85,25 @@ interface RunActionsOptions {
  * and selection; this owns the API calls and the toast choreography.
  */
 export function createRunActions(opts: RunActionsOptions) {
+    // `affected` is the loaded rows to splice out now; a match-all selector
+    // also reaches runs never loaded, so it goes ahead even with none loaded,
+    // and the undo restores the ids the server reports, not just `affected`.
     async function handleBulkDelete(selector: RunSelector, affected: Run[]) {
-        if (affected.length === 0) return;
+        if (affected.length === 0 && selector.matchAll !== true) return;
         const removedIds = new Set(affected.map((r) => r.id));
         const snapshot = opts.getItems().filter((r) => removedIds.has(r.id));
         opts.onOptimisticRemove([...removedIds]);
         opts.onRemoved?.(removedIds);
 
         try {
-            const count = await runsApi.bulkDelete(selector);
-            const restoreSelector: RunSelector = { matchAll: false, ids: [...removedIds] };
+            const { affected: count, deleted } = await runsApi.bulkDelete(selector);
+            if (count === 0) {
+                // Nothing finished matched; an empty undo would be rejected.
+                opts.onOptimisticRestore(snapshot);
+                toast.info("No runs deleted");
+                return;
+            }
+            const restoreSelector: RunSelector = { matchAll: false, ids: deleted };
             toast.success(count === 1 ? "Run deleted" : `${String(count)} runs deleted`, {
                 duration: UNDO_MS,
                 action: {

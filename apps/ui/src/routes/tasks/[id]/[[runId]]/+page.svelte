@@ -102,9 +102,13 @@
 <AsyncDataView data={taskData}>
     {#snippet skeleton()}
         <!-- The task page's own rail and panel, in their loading states. -->
-        <div class="-m-6 flex h-[calc(100%+3rem)] min-h-0 flex-col md:flex-row">
-            <RunsList items={[]} total={0} loading filters={emptyRunFilters()} />
-            <RunDetailPanel run={undefined} loading fetchLogs={() => undefined} />
+        <div class="-m-6 flex h-[calc(100%+3rem)] min-h-0 flex-col">
+            <div
+                class="mt-2 flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row lg:gap-2 lg:*:rounded-[3px] lg:*:border lg:*:border-outline"
+            >
+                <RunsList items={[]} total={0} loading filters={emptyRunFilters()} />
+                <RunDetailPanel run={undefined} loading fetchLogs={() => undefined} />
+            </div>
         </div>
     {/snippet}
     {#if task}

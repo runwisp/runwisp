@@ -146,14 +146,14 @@
 <!-- One line: verdict, then the facts that fit, then the actions. Facts that
      don't fit fold into ⋯, the ID first. -->
 <div
-    class="head-line @container relative flex shrink-0 items-center gap-2.5 border-b border-outline-faint py-[7px] pr-3.5 pl-[18px]"
-    style="--rw-oc: {config.alarm ?? 'var(--color-surface-raised)'}"
+    class="@container relative flex shrink-0 items-center gap-2.5 rounded-[3px] border frost py-[7px] pr-3.5 pl-[18px]"
+    style:--rw-frost-wash={config.alarm}
 >
     {#if onBack}
         <button
             type="button"
             onclick={() => onBack()}
-            class="-ml-1.5 shrink-0 rounded-[3px] p-1.5 text-on-surface-muted hover:bg-surface-sunken hover:text-primary"
+            class="-ml-1.5 shrink-0 rounded-[3px] p-1.5 text-on-surface-muted hover:text-on-surface hover:bevel-neutral"
             title="Back to runs"
             aria-label="Back to runs"
         >
@@ -267,7 +267,7 @@
             <Popover placement="bottom-end">
                 {#snippet trigger()}
                     <span
-                        class="flex cursor-pointer items-center justify-center rounded-[3px] border border-outline-faint bg-surface-raised p-2 text-on-surface-muted hover:border-outline-hover hover:bg-surface-sunken hover:text-primary"
+                        class="flex cursor-pointer items-center justify-center rounded-[3px] border border-transparent p-2 text-on-surface-muted bevel-neutral hover:text-primary hover:bevel-primary"
                         title="More about this run"
                         aria-label="More about this run"
                     >
@@ -294,10 +294,3 @@
         {/if}
     </div>
 </div>
-
-<style>
-    /* Same wash as the stacked header: only a run worth triaging tints it. */
-    .head-line {
-        background: color-mix(in srgb, var(--rw-oc) 7%, var(--color-surface-raised));
-    }
-</style>

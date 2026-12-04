@@ -75,11 +75,11 @@
                     animate:shift
                     use:arrival={motion.arrived(run.id)}
                     out:leave={() => true}
-                    class="group flex w-full items-start gap-3 rounded-[3px] p-2.5 text-left hover:bg-surface-sunken"
+                    class="group flex w-full items-start gap-3 rounded-[3px] p-2.5 text-left hover:bevel-neutral"
                     onclick={() => onRunClick(run.taskName, run.id)}
                 >
                     <div
-                        class="flex h-8 w-8 shrink-0 items-center justify-center rounded-[3px] {statusConfig.bg}"
+                        class="flex h-8 w-8 shrink-0 items-center justify-center rounded-[3px] {statusConfig.badge}"
                     >
                         <StatusIcon
                             size={14}

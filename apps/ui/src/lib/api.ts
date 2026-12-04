@@ -196,6 +196,14 @@ export const runsApi = {
         return { runs: runs.items ?? [], total: runs.total };
     },
 
+    // Runs per hour by outcome for the hours hours from since, oldest first.
+    getActivity: async (since: Date, hours: number) => {
+        const { data } = await apiClient.GET("/api/runs/activity", {
+            params: { query: { since: since.toISOString(), hours } },
+        });
+        return unwrap(data);
+    },
+
     // Every run of one skip streak (consecutive skips of a task), newest first.
     getStreak: (streakId: string) => runsApi.getAll({ streakId, limit: 1000 }),
 
@@ -209,11 +217,13 @@ export const runsApi = {
         return unwrap(data);
     },
 
-    bulkDelete: async (selector: RunSelector): Promise<number> => {
+    /** Soft-deletes the selected runs; `deleted` lists their ids for an undo. */
+    bulkDelete: async (selector: RunSelector): Promise<{ affected: number; deleted: string[] }> => {
         const { data } = await apiClient.POST("/api/runs/bulk/delete", {
             body: selector,
         });
-        return unwrap(data).affected;
+        const { affected, deleted } = unwrap(data);
+        return { affected, deleted: deleted ?? [] };
     },
 
     bulkRestore: async (selector: RunSelector): Promise<number> => {

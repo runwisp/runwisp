@@ -33,6 +33,7 @@
         detailsOpen,
         onDetails,
         onRun,
+        openRunId,
         onOpenRun,
     }: {
         task: Task;
@@ -44,6 +45,8 @@
         onDetails: () => void;
         /** Open the Run dialog. */
         onRun: () => void;
+        /** The run open below the strip; the strip doesn't link to it. */
+        openRunId: string | undefined;
         onOpenRun: (runId: string) => void;
     } = $props();
 
@@ -59,6 +62,7 @@
             now: clock.now,
             daemonZone: systemStore.timezone,
             readOnly: authStore.current.readOnly,
+            ...(openRunId === undefined ? {} : { openRunId }),
         }),
     );
     const usage = $derived(systemStore.usageFor(task));
@@ -204,7 +208,7 @@
 {#if phone}
     {#if fold.folded}
         <section
-            class="flex shrink-0 items-center gap-2 border-b border-outline bg-surface-raised px-2.5 py-1.5"
+            class="flex shrink-0 items-center gap-2 frost px-2.5 py-1.5 frost-raised"
             data-testid="task-strip"
             data-folded
             bind:clientHeight={foldedHeight}
@@ -225,7 +229,7 @@
             {/if}
             <button
                 type="button"
-                class="shrink-0 rounded-[3px] p-1 text-on-surface-muted hover:text-primary"
+                class="shrink-0 rounded-[3px] p-1 text-on-surface-muted hover:text-on-surface hover:bevel-neutral"
                 aria-label="Show the task header"
                 onclick={() => fold.set(false)}
             >
@@ -236,7 +240,7 @@
         <!-- A phone has the height, not the width: the sentence wraps and the
              actions get their own row. -->
         <section
-            class="shrink-0 border-b border-outline bg-surface-raised px-3.5 py-3"
+            class="shrink-0 frost px-3.5 py-3 frost-raised"
             data-testid="task-strip"
             bind:clientHeight={fullHeight}
         >
@@ -283,7 +287,7 @@
 {:else if !fold.folded}
     <section
         transition:slide={{ duration: motion }}
-        class="shrink-0 border-b border-outline bg-surface-raised px-6 py-2.5"
+        class="shrink-0 frost px-6 py-2.5 frost-raised lg:rounded-b-[3px]"
         data-testid="task-strip"
         bind:clientHeight={fullHeight}
     >

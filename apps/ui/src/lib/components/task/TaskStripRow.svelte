@@ -220,7 +220,7 @@
         {#if bar && onUnfold}
             <button
                 type="button"
-                class="shrink-0 rounded-[3px] p-1 text-on-surface-muted hover:bg-surface-sunken hover:text-primary"
+                class="shrink-0 rounded-[3px] p-1 text-on-surface-muted hover:text-on-surface hover:bevel-neutral"
                 title="Show the task header"
                 aria-label="Show the task header"
                 onclick={onUnfold}

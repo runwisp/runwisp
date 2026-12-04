@@ -2,13 +2,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
 <script lang="ts">
-    import {
-        Terminal as TerminalIcon,
-        Play,
-        MousePointerClick,
-        ArrowLeft,
-        SearchX,
-    } from "@lucide/svelte";
+    import { Play, MousePointerClick, ArrowLeft, SearchX } from "@lucide/svelte";
     import EmptyState from "../EmptyState.svelte";
     import LogConsole from "../LogConsole.svelte";
     import Tooltip from "../Tooltip.svelte";
@@ -146,6 +140,13 @@
         return { update: play };
     }
 
+    // The console's view state, shared with its controls in the run header.
+    let consoleFrame = $state<{ openFind: () => Promise<void> } | null>(null);
+    let consoleWrap = $state(false);
+    // Height of the frosted header (and skip streak) floating over the console.
+    let chromeHeight = $state(0);
+    let consoleMaximized = $state(false);
+
     let canDelete = $derived.by(() => {
         if (!run || !onDelete) return false;
         const status = displayStatus(run.status, run.endReason);
@@ -171,26 +172,24 @@
         run.status === "running" ? durationTicker.now.getTime() : undefined,
     )}
     {@const suffix = instanceSuffix(run.instanceIndex, getInstanceCount(run.taskName))}
-    {@const spine = config.solidDot}
     {@const isRunning = run.status === "running"}
     <!-- A code is worth the ink only when it is news: `exit 0` restates
          "succeeded", while a non-zero code is the first thing to triage on. -->
     {@const showCode = status === "failed"}
     {@const verdict = RUN_VERDICTS[status]}
     {@const alarm = config.alarm}
-    <!-- The panel: a status spine runs the full left edge across both the header
-         readout and the console below, hugging the rail divider (artifact
-         ".detail .spine"). -->
+    <!-- The panel: its outcome glows out of the card's left edge in the status
+         colour, pulsing while the run is live. The header floats over the
+         console as a frosted card and the log scrolls up under it, so the
+         console starts below it (--rw-console-top). -->
     <div
         use:easeInFresh={run.id}
-        class="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+        class="status-glow relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden {isRunning
+            ? 'glow-live'
+            : ''}"
+        style="--rw-glow: {config.tone}"
+        style:--rw-console-top="{chromeHeight}px"
     >
-        <!-- Status spine: a vivid edge coloring the panel by outcome; it streams
-             a light sweep while a run is live. -->
-        <div
-            class="absolute inset-y-0 left-0 z-[3] w-1 {spine} {isRunning ? 'spine-flow' : ''}"
-            aria-hidden="true"
-        ></div>
         {#snippet actions()}
             <RunActions
                 runId={run.id}
@@ -202,126 +201,144 @@
                 {onStop}
                 {onDelete}
                 {stopLabel}
+                wrap={consoleWrap}
+                onToggleWrap={() => (consoleWrap = !consoleWrap)}
+                onExpand={() => (consoleMaximized = true)}
+                onFind={searchLog ? () => void consoleFrame?.openFind() : undefined}
             />
         {/snippet}
-        {#if headerLayout === "line"}
-            <RunHeaderLine
-                {run}
-                {status}
-                {duration}
-                {suffix}
-                live={isRunning ? getLiveUsage(run.id) : undefined}
-                {onBack}
-                {actions}
-            />
-        {:else}
-            <!-- Detailed header: a readout whose ink scales with how much went wrong.
+        <div
+            bind:clientHeight={chromeHeight}
+            class="pointer-events-none absolute inset-x-0 top-0 z-30 flex flex-col gap-2 p-2 pb-0 *:pointer-events-auto"
+        >
+            {#if headerLayout === "line"}
+                <RunHeaderLine
+                    {run}
+                    {status}
+                    {duration}
+                    {suffix}
+                    live={isRunning ? getLiveUsage(run.id) : undefined}
+                    {onBack}
+                    {actions}
+                />
+            {:else}
+                <!-- Detailed header: a readout whose ink scales with how much went wrong.
              Every run states its outcome in one phrase over one quiet fact line;
              only a run worth triaging colours the phrase and tints the surface.
              Nothing here is a fixed slot, every fact renders only when it is
              true, so the header's height is itself a signal. -->
-            <div
-                class="head-region @container relative shrink-0 border-b border-outline-faint"
-                style="--rw-oc: {alarm ?? 'var(--color-surface-raised)'}"
-            >
-                <div class="pt-[18px] pr-[22px] pb-[16px] pl-[26px]">
-                    <!-- The actions wrap onto their own row rather than squeeze the
+                <div
+                    class="@container relative shrink-0 rounded-[3px] border frost"
+                    style:--rw-frost-wash={alarm}
+                >
+                    <div class="pt-[18px] pr-[22px] pb-[16px] pl-[26px]">
+                        <!-- The actions wrap onto their own row rather than squeeze the
                      readout below a legible width on a narrow panel. -->
-                    <div class="flex flex-wrap items-start gap-x-3 gap-y-3">
-                        {#if onBack}
-                            <button
-                                type="button"
-                                onclick={() => onBack()}
-                                class="-mt-1 -ml-2 shrink-0 rounded-[3px] p-1.5 text-on-surface-muted hover:bg-surface-sunken hover:text-primary"
-                                title="Back to runs"
-                                aria-label="Back to runs"
-                            >
-                                <ArrowLeft size={20} />
-                            </button>
-                        {/if}
-                        <div class="min-w-60 flex-1">
-                            <!-- Identity, but only where the page around the panel isn't
+                        <div class="flex flex-wrap items-start gap-x-3 gap-y-3">
+                            {#if onBack}
+                                <button
+                                    type="button"
+                                    onclick={() => onBack()}
+                                    class="-mt-1 -ml-2 shrink-0 rounded-[3px] p-1.5 text-on-surface-muted hover:text-on-surface hover:bevel-neutral"
+                                    title="Back to runs"
+                                    aria-label="Back to runs"
+                                >
+                                    <ArrowLeft size={20} />
+                                </button>
+                            {/if}
+                            <div class="min-w-60 flex-1">
+                                <!-- Identity, but only where the page around the panel isn't
                          already saying it: the cross-task runs list needs the task
                          name, a task's own page already has it in the breadcrumb. -->
-                            {#if showTaskName || suffix}
-                                <div
-                                    class="mb-1.5 font-mono text-[11.5px] font-medium tracking-[0.06em] text-on-surface-muted"
-                                >
-                                    {showTaskName
-                                        ? `${run.taskName}${suffix}`
-                                        : `instance ${suffix}`}
-                                </div>
-                            {/if}
+                                {#if showTaskName || suffix}
+                                    <div
+                                        class="mb-1.5 font-mono text-[11.5px] font-medium tracking-[0.06em] text-on-surface-muted"
+                                    >
+                                        {showTaskName
+                                            ? `${run.taskName}${suffix}`
+                                            : `instance ${suffix}`}
+                                    </div>
+                                {/if}
 
-                            <!-- Verdict: the outcome as one sentence, and the only large
+                                <!-- Verdict: the outcome as one sentence, and the only large
                          type in the panel. It is prose, so the phrase is sans and
                          only the tokens inside it, the duration, a failing exit,
                          are mono (DESIGN.md's mono-vs-sans rule). The glyph is bare
                          (no plate, no ring) so it reads as part of the sentence,
                          and it alone carries the outcome colour on a healthy run:
                          green words are ink spent on nothing being wrong. -->
-                            <Tooltip content={config.description} position="right" wide>
-                                <h2
-                                    class="flex flex-wrap items-center gap-x-2.5 text-[22px] @max-2xl:text-[18px] @max-xs:text-[16px]"
-                                    data-testid="run-verdict"
-                                    data-status={status}
-                                >
-                                    <DetailIcon
-                                        size={18}
-                                        strokeWidth={2.25}
-                                        class="shrink-0 {config.color} {isRunning
-                                            ? 'animate-spin'
-                                            : ''}"
-                                    />
-                                    <span
-                                        class="font-sans font-semibold tracking-[-0.01em] {alarm
-                                            ? config.color
-                                            : 'text-on-surface'}"
+                                <Tooltip content={config.description} position="right" wide>
+                                    <h2
+                                        class="flex flex-wrap items-center gap-x-2.5 text-[22px] @max-2xl:text-[18px] @max-xs:text-[16px]"
+                                        data-testid="run-verdict"
+                                        data-status={status}
                                     >
-                                        {verdict.verb}
-                                    </span>
-                                    {#if verdict.timed && duration}
+                                        <DetailIcon
+                                            size={18}
+                                            strokeWidth={2.25}
+                                            class="shrink-0 {config.color} {isRunning
+                                                ? 'animate-spin'
+                                                : ''}"
+                                        />
                                         <span
-                                            class="font-mono text-[0.86em] font-medium text-on-surface tabular-nums"
-                                            data-testid="run-duration"
+                                            class="font-sans font-semibold tracking-[-0.01em] {alarm
+                                                ? config.color
+                                                : 'text-on-surface'}"
                                         >
-                                            {duration}
+                                            {verdict.verb}
                                         </span>
-                                    {/if}
-                                    {#if showCode}
-                                        <!-- Grouped with its own separator so a wrap can
-                                     never leave the dot dangling at a line end. -->
-                                        <span
-                                            class="inline-flex items-center gap-x-2.5 font-mono text-[0.86em] font-medium tabular-nums"
-                                        >
-                                            <span class="text-on-surface-faint" aria-hidden="true">
-                                                ·
-                                            </span>
+                                        {#if verdict.timed && duration}
                                             <span
-                                                class="text-danger-surface"
-                                                data-testid="run-exit"
+                                                class="font-mono text-[0.86em] font-medium text-on-surface tabular-nums"
+                                                data-testid="run-duration"
                                             >
-                                                {runExitLabel(run)}
+                                                {duration}
                                             </span>
-                                        </span>
-                                    {/if}
-                                </h2>
-                            </Tooltip>
+                                        {/if}
+                                        {#if showCode}
+                                            <!-- Grouped with its own separator so a wrap can
+                                     never leave the dot dangling at a line end. -->
+                                            <span
+                                                class="inline-flex items-center gap-x-2.5 font-mono text-[0.86em] font-medium tabular-nums"
+                                            >
+                                                <span
+                                                    class="text-on-surface-faint"
+                                                    aria-hidden="true"
+                                                >
+                                                    ·
+                                                </span>
+                                                <span
+                                                    class="text-danger-surface"
+                                                    data-testid="run-exit"
+                                                >
+                                                    {runExitLabel(run)}
+                                                </span>
+                                            </span>
+                                        {/if}
+                                    </h2>
+                                </Tooltip>
 
-                            <RunFacts {run} live={isRunning ? getLiveUsage(run.id) : undefined} />
+                                <RunFacts
+                                    {run}
+                                    live={isRunning ? getLiveUsage(run.id) : undefined}
+                                />
+                            </div>
+
+                            {@render actions()}
                         </div>
-
-                        {@render actions()}
                     </div>
                 </div>
-            </div>
-        {/if}
+            {/if}
 
-        {#if run.streakId && fetchStreak && onOpenRun}
-            <SkipStreak {run} {fetchStreak} {onOpenRun} />
-        {/if}
+            {#if run.streakId && fetchStreak && onOpenRun}
+                <SkipStreak {run} {fetchStreak} {onOpenRun} />
+            {/if}
+        </div>
 
         <RunConsoleFrame
+            bind:this={consoleFrame}
+            bind:wrap={consoleWrap}
+            bind:maximized={consoleMaximized}
             {run}
             {suffix}
             {fetchLogs}
@@ -341,7 +358,7 @@
         role="status"
         aria-label="Loading run"
     >
-        <div class="shrink-0 border-b border-outline-faint bg-surface-raised">
+        <div class="absolute inset-x-2 top-2 z-30 rounded-[3px] border frost">
             <div class="pt-[18px] pr-[22px] pb-[16px] pl-[26px]">
                 <div class="flex h-[33px] items-center gap-2.5">
                     <span class="size-[18px] animate-pulse rounded-full bg-outline-hover"></span>
@@ -353,15 +370,7 @@
                 </div>
             </div>
         </div>
-        <div
-            class="ml-1 flex min-h-[300px] flex-1 flex-col overflow-hidden border-t border-[var(--rw-con-gutter)] bg-[var(--rw-con-bg)]"
-        >
-            <div
-                class="flex shrink-0 items-center gap-2 border-b border-[var(--rw-con-gutter)] bg-[var(--rw-con-panel)] px-3.5 py-[9px] font-mono text-[11.5px] font-semibold text-[var(--rw-con-text)]"
-            >
-                <TerminalIcon size={14} class="opacity-70" />
-                Console output
-            </div>
+        <div class="flex min-h-[300px] flex-1 flex-col overflow-hidden bg-[var(--rw-con-bg)]">
             <LogConsole fetchLogs={() => undefined} loading class="min-h-0 flex-1" />
         </div>
     </div>
@@ -385,7 +394,7 @@
             <button
                 type="button"
                 onclick={() => onRunTask()}
-                class="inline-flex cursor-pointer items-center gap-1.5 rounded-[3px] border border-primary-soft-border bg-surface-raised px-3 py-2 font-mono text-sm font-medium text-primary hover:bg-primary-soft active:translate-y-px"
+                class="inline-flex cursor-pointer items-center gap-1.5 rounded-[3px] px-3 py-2 font-mono text-sm font-semibold text-primary bevel-primary bevel-strong hover:bevel-stronger active:translate-y-px"
             >
                 <Play size={15} fill="currentColor" stroke="none" />
                 Run task
@@ -395,42 +404,30 @@
 {/if}
 
 <style>
-    /* Only a run worth triaging is washed in its outcome colour (--rw-oc, set
-       inline). Everything else, success included, passes the surface itself so
-       the mix collapses to a plain surface, which is what lets a genuine failure
-       be the one lit thing on the page. */
-    .head-region {
-        background: color-mix(in srgb, var(--rw-oc) 7%, var(--color-surface-raised));
+    /* Status glow: light leaking out of the card's left edge into the gap beside
+       it. Two blurred layers, a tight bright one and a wide faint one, each
+       pulled in by a negative spread so nothing shows on the other sides and
+       no edge reads as a line. */
+    .status-glow {
+        box-shadow:
+            -1px 0 6px -3px color-mix(in oklab, var(--rw-glow) 45%, transparent),
+            -6px 0 18px -10px color-mix(in oklab, var(--rw-glow) 30%, transparent);
     }
 
-    /* Living spine: a light sweep travels down the edge while a run is in flight. */
-    .spine-flow {
-        overflow: hidden;
+    /* Live run: the glow breathes. */
+    .glow-live {
+        animation: glow-live 1.9s ease-in-out infinite alternate;
     }
-    .spine-flow::after {
-        content: "";
-        position: absolute;
-        inset: 0;
-        height: 40%;
-        background: linear-gradient(
-            180deg,
-            transparent,
-            color-mix(in srgb, #fff 70%, transparent),
-            transparent
-        );
-        animation: spine-flow 1.9s linear infinite;
-    }
-    @keyframes spine-flow {
-        from {
-            transform: translateY(-100%);
-        }
+    @keyframes glow-live {
         to {
-            transform: translateY(300%);
+            box-shadow:
+                -1px 0 8px -3px color-mix(in oklab, var(--rw-glow) 60%, transparent),
+                -8px 0 24px -10px color-mix(in oklab, var(--rw-glow) 45%, transparent);
         }
     }
 
     @media (prefers-reduced-motion: reduce) {
-        .spine-flow::after {
+        .glow-live {
             animation: none;
         }
     }

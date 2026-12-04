@@ -184,6 +184,27 @@ test.describe("task execution", () => {
         await expect(verdict).toHaveAttribute("data-run", newer.id, { timeout: 10_000 });
     });
 
+    test("a run started outside the UI doesn't take over the shown run", async ({
+        authenticatedPage: page,
+        daemonState,
+    }) => {
+        const first = await triggerRunViaAPI(page, "echo-task", daemonState.token);
+        await waitForRunEnded(page, "echo-task", first.id, daemonState.token);
+
+        await page.goto("/tasks/echo-task");
+        const verdict = page.getByTestId("run-verdict");
+        await expect(verdict).toHaveAttribute("data-run", first.id, { timeout: 10_000 });
+
+        // A run started elsewhere (here the API, like a schedule or the CLI)
+        // lands at the top of the rail but must not replace the shown run.
+        const second = await triggerRunViaAPI(page, "echo-task", daemonState.token);
+        await waitForRunEnded(page, "echo-task", second.id, daemonState.token);
+        await expect(page.locator(`main [data-run-id="${second.id}"]`)).toBeVisible();
+
+        await expect(verdict).toHaveAttribute("data-run", first.id);
+        await expect(page).toHaveURL(/\/tasks\/echo-task$/);
+    });
+
     test("switching tasks shows a loading state, not an empty one, while runs load", async ({
         authenticatedPage: page,
         daemonState,

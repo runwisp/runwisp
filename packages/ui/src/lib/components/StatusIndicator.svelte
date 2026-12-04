@@ -42,49 +42,49 @@
     > = {
         running: {
             label: "Running",
-            classes: "bg-info-soft text-info-soft-text border-info-soft-border",
+            classes: "text-info-soft-text bevel-info-soft-text",
             iconColor: "text-info-surface",
             icon: undefined,
             strokeWidth: 3,
         },
         success: {
             label: "Success",
-            classes: "bg-success-soft text-success-soft-text border-success-soft-border",
+            classes: "text-success-soft-text bevel-success-soft-text",
             iconColor: "text-success-surface",
             icon: Check,
             strokeWidth: 3,
         },
         failed: {
             label: "Failed",
-            classes: "bg-danger-soft text-danger-soft-text border-danger-soft-border",
+            classes: "text-danger-soft-text bevel-danger-soft-text",
             iconColor: "text-danger-surface",
             icon: X,
             strokeWidth: 3,
         },
         pending: {
             label: "Pending",
-            classes: "bg-warning-soft text-warning-soft-text border-warning-soft-border",
+            classes: "text-warning-soft-text bevel-warning-soft-text",
             iconColor: "text-warning-surface",
             icon: Clock,
             strokeWidth: 3,
         },
         paused: {
             label: "Paused",
-            classes: "bg-surface-sunken text-on-surface-muted border-outline",
+            classes: "text-on-surface-muted bevel-neutral",
             iconColor: "text-on-surface-faint",
             icon: Pause,
             strokeWidth: 0,
         },
         scheduled: {
             label: "Scheduled",
-            classes: "bg-primary-soft text-primary-soft-text border-primary-soft-border",
+            classes: "text-primary-soft-text bevel-primary-soft-text",
             iconColor: "text-primary",
             icon: Calendar,
             strokeWidth: 2.5,
         },
         cancelled: {
             label: "Cancelled",
-            classes: "bg-surface-sunken text-on-surface-faint border-outline opacity-75",
+            classes: "text-on-surface-faint bevel-neutral opacity-75",
             iconColor: "text-on-surface-faint",
             icon: Ban,
             strokeWidth: 2.5,
@@ -102,7 +102,7 @@
 </script>
 
 <div
-    class="inline-flex items-center justify-center rounded-full border font-mono tracking-wide {config.classes} {sizeConfig.classes} {className}"
+    class="inline-flex items-center justify-center rounded-[3px] font-mono tracking-wide {config.classes} {sizeConfig.classes} {className}"
     role="status"
     in:fade={{ duration: 150 }}
 >

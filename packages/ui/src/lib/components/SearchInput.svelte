@@ -81,7 +81,7 @@
     {#if raw}
         <button
             type="button"
-            class="absolute top-1/2 right-2 -translate-y-1/2 rounded-[3px] p-1 text-on-surface-faint hover:bg-surface-sunken hover:text-on-surface"
+            class="absolute top-1/2 right-2 -translate-y-1/2 rounded-[3px] p-1 text-on-surface-faint hover:text-on-surface hover:bevel-neutral"
             onclick={clear}
             aria-label="Clear search"
         >

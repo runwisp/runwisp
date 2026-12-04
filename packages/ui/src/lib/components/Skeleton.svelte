@@ -39,7 +39,7 @@
     </div>
 {:else if shape === "rect"}
     <div
-        class="animate-pulse rounded-[4px] bg-outline-hover {className}"
+        class="animate-pulse rounded-[3px] bg-outline-hover {className}"
         style="width: {width ?? '100%'}; height: {height ?? '2rem'}"
         role="status"
         aria-label="Loading"
@@ -50,7 +50,7 @@
     <div class="animate-pulse space-y-6 p-6 {className}" role="status" aria-label="Loading content">
         {#if header}
             <div class="space-y-3">
-                <div class="h-7 w-48 rounded-[4px] bg-outline-hover"></div>
+                <div class="h-7 w-48 rounded-[3px] bg-outline-hover"></div>
                 <div class="h-4 w-72 rounded-[3px] bg-outline-hover"></div>
             </div>
         {/if}

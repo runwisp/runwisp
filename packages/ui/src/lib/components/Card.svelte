@@ -46,7 +46,7 @@
 
 <div
     class="
-		overflow-hidden rounded-[4px] bg-surface-raised
+		overflow-hidden rounded-[3px] bg-surface-raised
 		{border ? 'border border-outline' : ''}
 		{shadowClasses[shadow]}
 		{hover ? 'hover:border-outline-hover hover:shadow-md' : ''}

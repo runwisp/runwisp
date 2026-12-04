@@ -44,27 +44,27 @@
 
     const variantClasses: Record<BadgeVariant, { solid: string; outline: string }> = {
         default: {
-            solid: "bg-surface-sunken text-on-surface-muted border border-outline",
+            solid: "text-on-surface-muted bevel-neutral",
             outline: "bg-transparent border border-outline-hover text-on-surface-muted",
         },
         primary: {
-            solid: "bg-primary-soft text-primary-soft-text border border-primary-soft-border",
+            solid: "text-primary-soft-text bevel-primary-soft-text",
             outline: "bg-transparent border border-primary-soft-border text-primary-soft-text",
         },
         success: {
-            solid: "bg-success-soft text-success-soft-text border border-success-soft-border",
+            solid: "text-success-soft-text bevel-success-soft-text",
             outline: "bg-transparent border border-success-soft-border text-success-soft-text",
         },
         warning: {
-            solid: "bg-warning-soft text-warning-soft-text border border-warning-soft-border",
+            solid: "text-warning-soft-text bevel-warning-soft-text",
             outline: "bg-transparent border border-warning-soft-border text-warning-soft-text",
         },
         danger: {
-            solid: "bg-danger-soft text-danger-soft-text border border-danger-soft-border",
+            solid: "text-danger-soft-text bevel-danger-soft-text",
             outline: "bg-transparent border border-danger-soft-border text-danger-soft-text",
         },
         info: {
-            solid: "bg-info-soft text-info-soft-text border border-info-soft-border",
+            solid: "text-info-soft-text bevel-info-soft-text",
             outline: "bg-transparent border border-info-soft-border text-info-soft-text",
         },
     };

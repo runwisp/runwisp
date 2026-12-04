@@ -107,10 +107,10 @@
             bind:this={contentEl}
             class="
                 z-[9999] max-h-[80vh] overflow-y-auto
-                border border-outline bg-surface-overlay shadow-lg
+                border frost shadow-lg
                 {asSheet
-                ? 'fixed inset-x-0 bottom-0 max-h-[85vh] rounded-t-[4px] border-x-0 border-b-0 p-5'
-                : 'rounded-[4px] p-4'}
+                ? 'fixed inset-x-0 bottom-0 max-h-[85vh] rounded-t-[3px] border-x-0 border-b-0 p-5'
+                : 'rounded-[3px] p-4'}
             "
         >
             {#if children}

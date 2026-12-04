@@ -53,6 +53,10 @@ type Querier interface {
 	GetNotificationByID(ctx context.Context, id string) (Notification, error)
 	GetPendingRuns(ctx context.Context) ([]Run, error)
 	GetRun(ctx context.Context, id string) (Run, error)
+	// Runs created at or after since, counted per minute (created_at is UTC text,
+	// so its first 16 characters are the minute) and by outcome, with 'failed'
+	// defined as in GetRunSummary. The caller folds minutes into its own buckets.
+	GetRunActivity(ctx context.Context, since time.Time) ([]GetRunActivityRow, error)
 	GetRunByExecutionID(ctx context.Context, executionID *string) (Run, error)
 	// 'missed' is counted on its own and deliberately excluded from 'failed':
 	// a missed run never executed, so folding it into the execution-failure

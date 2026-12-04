@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Web UI log console has a light theme now** - yeah, that's it.
+- **Your whole day on the overview.** A chart of the last 24 hours of runs, hour by hour and coloured by outcome, with rings for task health and today's success rate. `GET /api/runs/activity` returns the same hourly counts.
 - **Fold task groups in the web UI sidebar.** Click a group's name to fold it; the browser remembers it, and a folded group still shows how many of its tasks failed. The overview's task list can show one group at a time, and the pick stays in the address bar (`/?group=Backups`). ([#504](https://github.com/runwisp/runwisp/issues/504), thanks [@marckilgore-beep](https://github.com/marckilgore-beep))
 - The web UI shows consecutive skipped runs of a task as one entry, "skipped 58×", with each skip's time and reason a click away.
 - New task key `keep_skips` sets how many skipped runs a task keeps.
@@ -17,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A brand new web UI.** Every page is redesigned: the app is floating cards on a calm page tone, buttons and badges are soft bevels instead of flat fills, and menus, popovers and the page header are frosted glass.
 - `keep_runs` no longer counts skipped runs, so a task that skips often keeps its real history. Skipped runs are kept as far back as the kept runs reach, up to 10 times `keep_runs`.
 - The PHP and JavaScript SDKs print a plain `runwisp password` as the way to get the dashboard password when RunWisp finds the data directory on its own.
 - Running runs in the web UI's run lists no longer show live CPU, memory and output text on their row; select the run to see them. A service's instance number shows as a small tag on the right of its row. A failed run's row shows its exit code as `#137`.
@@ -25,6 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The web UI no longer switches to a newer run on its own when a schedule or the CLI starts one. It only jumps to runs you trigger from the web UI.
+- Select all in the web UI's run lists selects every matching run, not only the loaded ones, and the count says so. You can untick and retick runs after selecting all, and undoing a delete restores every deleted run. With an output search active, select all picks only the runs that matched.
 - When you undo a run deletion, the restored run and its logs stay available even if cleanup was about to remove them.
 - If automatic cleanup fails to remove a run or its logs, RunWisp retries later. Cleanup messages count only the runs it successfully removed.
 - Queued JavaScript SDK tasks respect the limit you set on how many runs can be active at once.
@@ -51,7 +56,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Readable names for `crontab` jobs.** A short comment above a job names it (`# nightly backup` becomes `nightly-backup`), and names look past `sleep`, a piped `echo` and a bare `env`. Tasks from user crontabs and `/etc/cron.d` carry their source in the name, such as `report-ops`, so adding a crontab never renames a job that already runs.
-   Migration: these tasks get their new name once on upgrade, and earlier runs stay under the old name. A `[[route]]` that still names the old task gets a warning on load; change its `match.task` to the new name.
+  Migration: these tasks get their new name once on upgrade, and earlier runs stay under the old name. A `[[route]]` that still names the old task gets a warning on load; change its `match.task` to the new name.
 - **`runwisp restart` works in Docker.** A daemon that isn't installed as a service restarts in place, in the same process (`docker exec <container> runwisp restart`), and a foreground daemon stays in its terminal. `SIGUSR2` does the same.
 - **Quitting the TUI stops the daemon `runwisp` started**, instead of asking whether to keep it running in the background. Quitting asks first only when runs are in progress. To keep RunWisp running, install it with `runwisp service install` or run it in Docker.
 - Crontab jobs ending in `>/dev/null 2>&1` (or `&>/dev/null`) run without that redirect, so their output shows in the run's log. Cron needed it to stop mail, and RunWisp sends none. The `runwisp takeover` plan says how many jobs had it dropped and how many still send their output to a file.

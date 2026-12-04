@@ -120,14 +120,20 @@
     const scales = $derived(usageBars ? runScalesByTask(items) : undefined);
 
     // Task-rail rows are one dense line (44px); the cross-task /runs view adds
-    // the task name on a second line (64px).
-    const rowHeight = $derived(showTaskName ? 64 : 44);
+    // the task name on a second line (63px). Each slot is the row plus its 2px
+    // margin above and below, so neighbouring rows never touch.
+    const rowHeight = $derived(showTaskName ? 63 : 44);
     const OVERSCAN = 8;
     const LOAD_AHEAD = 10;
 
     const selection = new BulkSelection();
 
     let scrollElement: HTMLDivElement | undefined = $state();
+    // Height of the frosted header card (toolbar + filter chips, with its 8px
+    // inset) floating over the top of the list. Rows scroll under it, so the
+    // list starts below it, 8px clear of the card.
+    let chromeHeight = $state(0);
+    const listTop = $derived(chromeHeight + 8);
 
     // Output search filters the rail by what each run printed; the query is the
     // parent's, this component only renders against it.
@@ -155,8 +161,10 @@
     // re-runs once the scroll element exists or the virtualizer never attaches.
     $effect.pre(() => {
         const count = items.length;
+        const scrollMargin = listTop;
+        const scrollPaddingStart = chromeHeight;
         if (!scrollElement) return;
-        untrack(() => $virtualizer.setOptions({ count }));
+        untrack(() => $virtualizer.setOptions({ count, scrollMargin, scrollPaddingStart }));
     });
 
     $effect(() => {
@@ -225,9 +233,19 @@
         anchorId = runId;
     }
 
+    // Loaded selected rows drive the per-status buttons; the count covers every
+    // matching run, since select-all also takes the ones not loaded yet.
     let selectedRuns = $derived(items.filter((r: Run) => selection.isSelected(r.id)));
-    let selectionCount = $derived(selectedRuns.length);
+    let selectionCount = $derived(
+        selection.count(
+            total,
+            items.map((r: Run) => r.id),
+        ),
+    );
     let hasSelection = $derived(selectionCount > 0);
+    // Select-all reaches past the loaded page; those runs are almost always
+    // finished, so Delete stays offered even if every loaded one is running.
+    let unloadedSelected = $derived(selection.matchingAll && items.length < total);
     // Task-rail rows overlay the checkbox on the status dot (it appears on hover
     // or once a selection exists). selectionActive forces all checkboxes visible
     // so the operator can extend the selection without hunting per-row hovers.
@@ -235,7 +253,8 @@
 
     let anyRunning = $derived(selectedRuns.some((r: Run) => r.status === "running"));
     let anyTerminal = $derived(
-        selectedRuns.some((r: Run) => r.status !== "running" && r.status !== "pending"),
+        unloadedSelected ||
+            selectedRuns.some((r: Run) => r.status !== "running" && r.status !== "pending"),
     );
 
     // The selector's filter is the same RunFilter the list query uses, so a
@@ -254,7 +273,7 @@
     function emitBulk(handler: BulkHandler | undefined, predicate: (r: Run) => boolean) {
         if (!handler) return;
         const affected = selectedRuns.filter(predicate);
-        if (affected.length === 0) return;
+        if (affected.length === 0 && !unloadedSelected) return;
         // In explicit mode the selector is narrowed to the affected rows, so
         // the server is never asked to touch rows the UI excluded.
         handler(
@@ -269,6 +288,9 @@
 
     function handleMasterToggle() {
         if (hasSelection) selection.clear();
+        // The server can't filter by output, so under an output search
+        // "all" means the matched rows on screen, picked explicitly.
+        else if (outputSearchActive) selection.selectMany(matchedRuns.map((r: Run) => r.id));
         else selection.selectAll();
     }
 
@@ -326,7 +348,7 @@
 {#if folded && onToggleFold}
     <button
         type="button"
-        class="flex w-[30px] shrink-0 flex-col items-center gap-2 border-r border-outline bg-surface pt-2.5 font-mono text-xs text-on-surface-muted hover:bg-surface-sunken hover:text-primary"
+        class="flex w-[30px] shrink-0 flex-col items-center gap-2 border-r border-outline bg-surface-raised pt-2.5 font-mono text-xs text-on-surface-muted hover:text-on-surface hover:bevel-neutral"
         title="Show run list"
         aria-label="Show run list"
         aria-expanded="false"
@@ -339,118 +361,132 @@
     <!-- A borderless rail that fills its column, divided from the detail panel by
      a single right border. -->
     <div
-        class="flex h-full w-full flex-col overflow-hidden border-b border-outline bg-surface md:w-[300px] md:shrink-0 md:border-r md:border-b-0"
+        class="relative z-[1] flex h-full w-full flex-col overflow-hidden border-b border-outline bg-surface-raised md:w-[300px] md:shrink-0 md:border-r md:border-b-0"
     >
         <div
-            class="flex shrink-0 items-center gap-2 border-b px-3 py-2 {hasSelection
-                ? 'border-outline-faint bg-primary-soft/40'
-                : 'border-transparent bg-surface'}"
+            bind:clientHeight={chromeHeight}
+            class="pointer-events-none absolute inset-x-0 top-0 z-10 p-2 pb-0"
         >
-            {#if bulkActions}
-                <label
-                    class="flex shrink-0 cursor-pointer items-center"
-                    title={hasSelection ? "Clear selection" : "Select all"}
+            <div class="pointer-events-auto overflow-hidden rounded-[3px] border frost">
+                <div
+                    class="flex items-center gap-2 border-b px-3 py-2 {hasSelection
+                        ? 'border-outline-faint bg-primary-soft/40'
+                        : 'border-transparent'}"
                 >
-                    <input
-                        bind:this={masterCheckboxRef}
-                        type="checkbox"
-                        checked={selection.allSelected}
-                        onchange={handleMasterToggle}
-                        class="h-3.5 w-3.5 cursor-pointer rounded border-outline accent-primary"
-                        aria-label={hasSelection ? "Clear selection" : "Select all"}
-                    />
-                </label>
-            {/if}
+                    {#if bulkActions}
+                        <label
+                            class="flex shrink-0 cursor-pointer items-center"
+                            title={hasSelection ? "Clear selection" : "Select all"}
+                        >
+                            <input
+                                bind:this={masterCheckboxRef}
+                                type="checkbox"
+                                checked={selection.allSelected}
+                                onchange={handleMasterToggle}
+                                class="h-3.5 w-3.5 cursor-pointer rounded border-outline accent-primary"
+                                aria-label={hasSelection ? "Clear selection" : "Select all"}
+                            />
+                        </label>
+                    {/if}
 
-            {#if hasSelection}
-                <span class="font-mono text-xs font-medium text-on-surface tabular-nums">
-                    {selectionCount} selected
-                </span>
-                <div class="ml-auto flex items-center gap-1">
-                    {#if onBulkRerun}
-                        <Button
-                            variant="ghost"
-                            size="xs"
-                            class="h-7 w-7 px-0"
-                            onclick={() => emitBulk(onBulkRerun, () => true)}
-                            title="Re-run task{selectionCount === 1 ? '' : 's'}"
-                        >
-                            {#snippet icon()}<RotateCw size={14} />{/snippet}
-                        </Button>
-                    {/if}
-                    {#if onBulkCancel && anyRunning}
-                        <Button
-                            variant="ghost"
-                            size="xs"
-                            class="h-7 w-7 px-0"
-                            onclick={() => emitBulk(onBulkCancel, (r) => r.status === "running")}
-                            title="Cancel running run{selectionCount === 1 ? '' : 's'}"
-                        >
-                            {#snippet icon()}<Square size={14} />{/snippet}
-                        </Button>
-                    {/if}
-                    {#if onBulkDelete && anyTerminal}
-                        <Button
-                            variant="danger"
-                            size="xs"
-                            class="h-7 w-7 px-0"
-                            onclick={() =>
-                                emitBulk(
-                                    onBulkDelete,
-                                    (r) => r.status !== "running" && r.status !== "pending",
-                                )}
-                            title="Delete run{selectionCount === 1 ? '' : 's'}"
-                        >
-                            {#snippet icon()}<Trash size={14} />{/snippet}
-                        </Button>
-                    {/if}
-                </div>
-            {:else}
-                <span
-                    class="shrink-0 font-mono text-xs whitespace-nowrap text-on-surface-muted tabular-nums"
-                >
-                    {countLabel}
-                </span>
-                <div class="ml-auto flex items-center gap-1">
-                    {#if showFilters}
-                        <RunFilterPopover bind:filters {showTask} {tasks} />
-                    {/if}
-                    <Dropdown items={sortItems} triggerLabel="Sort runs">
-                        {#snippet trigger()}
-                            {#if filters.sortField === "duration"}
-                                <Timer size={14} />
-                            {:else}
-                                <ArrowUpDown
-                                    size={14}
-                                    class={filters.sortDirection === "asc" ? "rotate-180" : ""}
-                                />
+                    {#if hasSelection}
+                        <span class="font-mono text-xs font-medium text-on-surface tabular-nums">
+                            {selectionCount} selected
+                        </span>
+                        <div class="ml-auto flex items-center gap-1">
+                            {#if onBulkRerun}
+                                <Button
+                                    variant="ghost"
+                                    size="xs"
+                                    class="h-7 w-7 px-0"
+                                    onclick={() => emitBulk(onBulkRerun, () => true)}
+                                    title="Re-run task{selectionCount === 1 ? '' : 's'}"
+                                >
+                                    {#snippet icon()}<RotateCw size={14} />{/snippet}
+                                </Button>
                             {/if}
-                        {/snippet}
-                    </Dropdown>
-                    {#if onToggleFold}
-                        <Button
-                            variant="ghost"
-                            size="xs"
-                            class="h-7 w-7 px-0"
-                            onclick={onToggleFold}
-                            title="Hide run list"
-                            aria-label="Hide run list"
-                            aria-expanded="true"
+                            {#if onBulkCancel && anyRunning}
+                                <Button
+                                    variant="ghost"
+                                    size="xs"
+                                    class="h-7 w-7 px-0"
+                                    onclick={() =>
+                                        emitBulk(onBulkCancel, (r) => r.status === "running")}
+                                    title="Cancel running run{selectionCount === 1 ? '' : 's'}"
+                                >
+                                    {#snippet icon()}<Square size={14} />{/snippet}
+                                </Button>
+                            {/if}
+                            {#if onBulkDelete && anyTerminal}
+                                <Button
+                                    variant="danger"
+                                    size="xs"
+                                    class="h-7 w-7 px-0"
+                                    onclick={() =>
+                                        emitBulk(
+                                            onBulkDelete,
+                                            (r) => r.status !== "running" && r.status !== "pending",
+                                        )}
+                                    title="Delete run{selectionCount === 1 ? '' : 's'}"
+                                >
+                                    {#snippet icon()}<Trash size={14} />{/snippet}
+                                </Button>
+                            {/if}
+                        </div>
+                    {:else}
+                        <span
+                            class="shrink-0 font-mono text-xs whitespace-nowrap text-on-surface-muted tabular-nums"
                         >
-                            {#snippet icon()}
-                                <PanelLeftClose size={14} class="text-on-surface-muted" />
-                            {/snippet}
-                        </Button>
+                            {countLabel}
+                        </span>
+                        <div class="ml-auto flex items-center gap-1">
+                            {#if showFilters}
+                                <RunFilterPopover bind:filters {showTask} {tasks} />
+                            {/if}
+                            <Dropdown items={sortItems} triggerLabel="Sort runs" size="sm">
+                                {#snippet trigger()}
+                                    {#if filters.sortField === "duration"}
+                                        <Timer size={14} />
+                                    {:else}
+                                        <ArrowUpDown
+                                            size={14}
+                                            class={filters.sortDirection === "asc"
+                                                ? "rotate-180"
+                                                : ""}
+                                        />
+                                    {/if}
+                                {/snippet}
+                            </Dropdown>
+                            {#if onToggleFold}
+                                <Button
+                                    variant="ghost"
+                                    size="xs"
+                                    class="h-7 w-7 px-0"
+                                    onclick={onToggleFold}
+                                    title="Hide run list"
+                                    aria-label="Hide run list"
+                                    aria-expanded="true"
+                                >
+                                    {#snippet icon()}
+                                        <PanelLeftClose size={14} />
+                                    {/snippet}
+                                </Button>
+                            {/if}
+                        </div>
                     {/if}
                 </div>
-            {/if}
+
+                {#if showFilters}
+                    <RunFilterChips bind:filters {showTask} />
+                {/if}
+            </div>
         </div>
 
-        {#if showFilters}
-            <RunFilterChips bind:filters {showTask} />
-        {/if}
-
-        <div bind:this={scrollElement} class="min-h-0 flex-1 overflow-y-auto p-2">
+        <div
+            bind:this={scrollElement}
+            class="min-h-0 flex-1 overflow-y-auto p-2"
+            style:padding-top="{listTop}px"
+        >
             {#if outputSearchActive}
                 <!-- Output-search results: the rail filters to runs that printed the
                  query, each annotated with the matching line. -->
@@ -465,7 +501,7 @@
                         Try a different term.
                     </div>
                 {:else}
-                    <div class="flex flex-col gap-0.5">
+                    <div class="flex flex-col">
                         {#each matchedRuns as run (run.id)}
                             <div class="group/row relative flex items-stretch gap-1">
                                 {#if bulkActions}
@@ -527,7 +563,7 @@
                                 style:left="0"
                                 style:width="100%"
                                 style:height="{row.size}px"
-                                style:transform="translateY({row.start}px)"
+                                style:transform="translateY({row.start - listTop}px)"
                             >
                                 {#if bulkActions}
                                     {@render rowCheckboxOverlay(run)}

@@ -57,7 +57,7 @@
             frame: "border-outline bg-surface-sunken text-on-surface-muted",
             header: "border-outline bg-surface text-on-surface-faint",
             prompt: "text-on-surface-faint",
-            button: "border-outline bg-surface-raised text-on-surface-faint hover:border-outline-hover hover:text-primary",
+            button: "border-transparent bevel-neutral text-on-surface-faint hover:bevel-primary hover:text-primary",
         },
     };
 
@@ -81,7 +81,7 @@
     </button>
 {/snippet}
 
-<div class="overflow-hidden rounded-[4px] border {tone.frame} {className}">
+<div class="overflow-hidden rounded-[3px] border {tone.frame} {className}">
     {#if hasHeader}
         <div
             class="flex items-center justify-between gap-3 border-b px-4 py-2 font-mono text-xs {tone.header}"

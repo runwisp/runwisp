@@ -86,7 +86,7 @@
 -->
 <div
     class="inline-flex items-center rounded-[3px] border text-sm {active
-        ? 'border-primary-soft-border bg-primary-soft text-primary-soft-text'
+        ? 'border-transparent text-primary-soft-text bevel-primary'
         : 'border-outline bg-surface-raised text-on-surface-muted hover:border-outline-hover hover:text-on-surface'}"
 >
     <Popover bind:open placement="bottom-start" mobileSheet>
@@ -105,7 +105,7 @@
                     {@const selected = String(values[field.key] ?? "") === String(opt.value)}
                     <button
                         type="button"
-                        class="flex items-center justify-between gap-2 rounded-[3px] px-2.5 py-1.5 text-left text-sm hover:bg-surface-sunken {selected
+                        class="flex items-center justify-between gap-2 rounded-[3px] px-2.5 py-1.5 text-left text-sm hover:bevel-neutral {selected
                             ? 'text-on-surface'
                             : 'text-on-surface-muted'}"
                         onclick={() => {
@@ -147,7 +147,7 @@
                     {#each [{ label: "Today", days: 0 }, { label: "7 days", days: 7 }, { label: "30 days", days: 30 }] as p (p.days)}
                         <button
                             type="button"
-                            class="rounded-[3px] border border-outline bg-surface-raised px-2 py-1 text-xs text-on-surface-muted hover:border-outline-hover hover:text-on-surface"
+                            class="rounded-[3px] px-2 py-1 text-xs text-on-surface-muted bevel-neutral hover:text-primary hover:bevel-primary"
                             onclick={() => setRange(p.days)}
                         >
                             {p.label}
@@ -170,7 +170,7 @@
     {#if active}
         <button
             type="button"
-            class="self-stretch rounded-r-[3px] border-l border-primary-soft-border px-2 hover:bg-primary/15"
+            class="self-stretch rounded-r-[3px] border-l border-primary-soft-border px-2 hover:bevel-primary hover:bevel-strong"
             onclick={clear}
             aria-label="Clear {label} filter"
         >

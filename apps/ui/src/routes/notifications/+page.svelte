@@ -22,7 +22,7 @@
 {#snippet markAllReadButton()}
     <button
         type="button"
-        class="rounded-[3px] border border-primary-soft-border bg-primary-soft px-3 py-1.5 font-mono text-sm font-medium text-primary-soft-text hover:border-outline-hover"
+        class="rounded-[3px] px-3 py-1.5 font-mono text-sm font-medium text-primary-soft-text bevel-primary hover:bevel-primary-soft-text active:translate-y-px"
         onclick={() => void markAllRead()}
     >
         Mark all read
@@ -52,7 +52,7 @@
     {:else if !notificationStore.loaded}
         <Skeleton rows={4} header={false} />
     {:else if items.length === 0}
-        <div class="rounded-[4px] border border-dashed border-outline bg-surface-raised">
+        <div class="rounded-[3px] border border-dashed border-outline bg-surface-raised">
             <EmptyState
                 title="No notifications yet"
                 description="Failed runs and notifier delivery problems will appear here. Configure Slack or Telegram notifiers in your runwisp.toml."
@@ -81,7 +81,7 @@
             <div class="flex justify-center pt-4">
                 <button
                     type="button"
-                    class="rounded-[3px] border border-outline bg-surface-raised px-4 py-1.5 font-mono text-sm font-medium text-on-surface-muted hover:border-outline-hover hover:text-primary"
+                    class="rounded-[3px] px-4 py-1.5 font-mono text-sm font-medium text-on-surface-muted bevel-neutral hover:text-primary hover:bevel-primary active:translate-y-px"
                     onclick={() => void loadMore()}
                 >
                     Load more

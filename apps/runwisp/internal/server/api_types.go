@@ -275,6 +275,7 @@ type BulkAffectedOutput struct {
 
 type BulkAffectedBody struct {
 	Affected int      `json:"affected" doc:"Number of rows the operation touched"`
+	Deleted  []string `json:"deleted,omitempty" doc:"IDs of the runs deleted, to restore them on undo (delete only)"`
 	Skipped  []string `json:"skipped,omitempty" doc:"Run IDs left untouched because they are still active (delete only)"`
 }
 
@@ -309,6 +310,16 @@ type MetricsHistoryBody struct {
 
 type RunSummaryOutput struct {
 	Body model.RunSummary
+}
+
+// RunActivityInput picks the window of GET /api/runs/activity.
+type RunActivityInput struct {
+	Since time.Time `query:"since" doc:"Start of the first hour, RFC3339; defaults to the hour hours-1 before the current one"`
+	Hours int       `query:"hours" minimum:"1" maximum:"168" default:"24" doc:"Number of hourly buckets"`
+}
+
+type RunActivityOutput struct {
+	Body model.RunActivity
 }
 
 type ReloadOutput struct {

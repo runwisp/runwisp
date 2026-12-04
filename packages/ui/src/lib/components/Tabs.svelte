@@ -86,8 +86,8 @@
     <div
         class="
 			{variant === 'underline' ? 'border-b border-outline' : ''}
-			{variant === 'pills' ? 'rounded-[4px] bg-surface-sunken p-1' : ''}
-			{variant === 'enclosed' ? 'rounded-[4px] border border-outline bg-surface-sunken p-1' : ''}
+			{variant === 'pills' ? 'rounded-[3px] bg-surface-sunken p-1' : ''}
+			{variant === 'enclosed' ? 'rounded-[3px] border border-outline bg-surface-sunken p-1' : ''}
 			{scrollable ? 'w-max min-w-full whitespace-nowrap' : ''}
 		"
         role="tablist"

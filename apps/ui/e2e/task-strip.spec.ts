@@ -11,12 +11,20 @@ test.describe("task strip", () => {
         authenticatedPage: page,
     }) => {
         await page.goto("/tasks/fail-task");
+        const older = await triggerRunViaUI(page, "fail-task");
+        await expect(runVerdict(page, "failed")).toBeVisible({ timeout: 30_000 });
         const run = await triggerRunViaUI(page, "fail-task");
+        await expect(page).toHaveURL(new RegExp(`/tasks/fail-task/${run.id}`));
         await expect(runVerdict(page, "failed")).toBeVisible({ timeout: 30_000 });
 
+        // With that run already open the badge is just a word, not a link.
         const badge = page.getByTestId("task-strip").getByTestId("task-state");
         await expect(badge).toHaveText("Last run failed", { timeout: 10_000 });
-        await page.goto("/tasks/fail-task");
+        await expect(
+            page.getByTestId("task-strip").getByRole("button", { name: "Last run failed" }),
+        ).toHaveCount(0);
+
+        await page.goto(`/tasks/fail-task/${older.id}`);
         await badge.click();
         await expect(page).toHaveURL(new RegExp(`/tasks/fail-task/${run.id}`));
     });

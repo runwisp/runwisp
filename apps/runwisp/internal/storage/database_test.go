@@ -189,6 +189,38 @@ func TestRunSummaryGroupsLogOverflowAsFailed(t *testing.T) {
 	assert.Equal(t, startFailedAt.UTC(), summary.LastFailure.UTC())
 }
 
+func TestRunActivityFoldsMinutesIntoHoursFromSince(t *testing.T) {
+	ctx := t.Context()
+	db := setupTestDB(t)
+	defer db.Close()
+
+	// A half-hour since, like a viewer's local hour in UTC+5:30.
+	since := time.Date(2026, 7, 18, 9, 30, 0, 0, time.UTC)
+	add := func(at time.Duration, reason model.EndReason, failure bool) {
+		require.NoError(t, db.CreateRun(ctx, &model.Run{
+			ID: ulid.Make().String(), TaskName: "t", Status: model.PhaseEnded,
+			EndReason: model.EndReasonPtr(reason), IsFailure: failure,
+			CreatedAt: since.Add(at), TriggeredBy: model.TriggeredByCron,
+		}))
+	}
+	add(-time.Minute, model.ReasonSuccess, false) // before the window
+	add(0, model.ReasonSuccess, false)
+	add(59*time.Minute, model.ReasonFailed, true)
+	add(time.Hour, model.ReasonSkipped, false)
+	add(2*time.Hour+15*time.Minute, model.ReasonSuccess, false)
+	add(2*time.Hour+20*time.Minute, model.ReasonMissed, true) // never ran: other, not failed
+	add(3*time.Hour, model.ReasonSuccess, false)              // after the window
+
+	activity, err := db.GetRunActivity(ctx, since, 3)
+	require.NoError(t, err)
+	assert.Equal(t, since, activity.Since)
+	assert.Equal(t, []model.RunActivityBucket{
+		{Succeeded: 1, Failed: 1},
+		{Other: 1},
+		{Succeeded: 1, Other: 1},
+	}, activity.Buckets)
+}
+
 func TestQueryRunsByTask(t *testing.T) {
 	ctx := t.Context()
 	db := setupTestDB(t)

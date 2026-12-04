@@ -5,17 +5,21 @@ package server
 
 import (
 	"context"
+	"net/http"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/sse"
 	"github.com/oklog/ulid/v2"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/events"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/notify/channel/inapp"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil/fakeclock"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
 
@@ -261,4 +265,42 @@ func TestAppStreamHandler_NoResyncForSatisfiableCursor(t *testing.T) {
 			require.NotEqual(t, ResyncEvent{}, m.Data, "cursor %+v", input)
 		}
 	}
+}
+
+func TestHumaGetRunActivity(t *testing.T) {
+	t.Run("explicit since goes through", func(t *testing.T) {
+		repo := new(testutil.MockRunRepository)
+		srv := &Server{db: repo}
+		since := time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC)
+		want := &model.RunActivity{Since: since, Buckets: make([]model.RunActivityBucket, 3)}
+		repo.On("GetRunActivity", mock.Anything, since, 3).Return(want, nil)
+
+		out, err := srv.humaGetRunActivity(context.Background(), &RunActivityInput{Since: since, Hours: 3})
+		require.NoError(t, err)
+		assert.Equal(t, *want, out.Body)
+	})
+
+	t.Run("zero since defaults to the hour hours-1 back", func(t *testing.T) {
+		repo := new(testutil.MockRunRepository)
+		srv := &Server{db: repo}
+		repo.On("GetRunActivity", mock.Anything, mock.MatchedBy(func(since time.Time) bool {
+			first := time.Now().Truncate(time.Hour).Add(-23 * time.Hour)
+			return since.Equal(first) || since.Equal(first.Add(-time.Hour)) // an hour boundary may pass mid-test
+		}), 24).Return(&model.RunActivity{}, nil)
+
+		_, err := srv.humaGetRunActivity(context.Background(), &RunActivityInput{Hours: 24})
+		require.NoError(t, err)
+		repo.AssertExpectations(t)
+	})
+
+	t.Run("a failed query is a 500", func(t *testing.T) {
+		repo := new(testutil.MockRunRepository)
+		srv := &Server{db: repo}
+		repo.On("GetRunActivity", mock.Anything, mock.Anything, 24).Return(nil, assert.AnError)
+
+		_, err := srv.humaGetRunActivity(context.Background(), &RunActivityInput{Hours: 24})
+		var se huma.StatusError
+		require.ErrorAs(t, err, &se)
+		assert.Equal(t, http.StatusInternalServerError, se.GetStatus())
+	})
 }

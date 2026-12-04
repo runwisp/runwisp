@@ -408,6 +408,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/runs/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Count runs per hour by outcome */
+        get: operations["getRunActivity"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/runs/bulk/delete": {
         parameters: {
             query?: never;
@@ -883,6 +900,8 @@ export interface components {
              * @description Number of rows the operation touched
              */
             affected: number;
+            /** @description IDs of the runs deleted, to restore them on undo (delete only) */
+            deleted?: string[] | null;
             /** @description Run IDs left untouched because they are still active (delete only) */
             skipped?: string[] | null;
         };
@@ -1485,6 +1504,38 @@ export interface components {
              * @enum {string}
              */
             triggeredBy: "cron" | "api" | "ui" | "cli" | "station" | "service" | "startup" | "hook";
+        };
+        RunActivity: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example http://localhost:9477/schemas/RunActivity.json
+             */
+            readonly $schema?: string;
+            /** @description One bucket per hour, oldest first */
+            buckets: components["schemas"]["RunActivityBucket"][] | null;
+            /**
+             * Format: date-time
+             * @description Start of the first bucket
+             */
+            since: string;
+        };
+        RunActivityBucket: {
+            /**
+             * Format: int64
+             * @description Runs that failed (as in the run summary, missed runs excluded)
+             */
+            failed: number;
+            /**
+             * Format: int64
+             * @description Every other run: running, skipped, missed, stopped
+             */
+            other: number;
+            /**
+             * Format: int64
+             * @description Runs that succeeded
+             */
+            succeeded: number;
         };
         RunCompletedEvent: {
             error?: string;
@@ -3298,6 +3349,40 @@ export interface operations {
             };
         };
     };
+    getRunActivity: {
+        parameters: {
+            query?: {
+                /** @description Start of the first hour, RFC3339; defaults to the hour hours-1 before the current one */
+                since?: string;
+                /** @description Number of hourly buckets */
+                hours?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunActivity"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     bulkDeleteRuns: {
         parameters: {
             query?: never;
@@ -4164,3 +4249,4 @@ export type Task = Schemas["TaskResponse"];
 export type Run = Schemas["Run"];
 export type DaemonInfo = Schemas["DaemonInfo"];
 export type SystemStats = Schemas["SystemStats"];
+export type RunActivity = Schemas["RunActivity"];

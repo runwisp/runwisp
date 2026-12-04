@@ -108,38 +108,40 @@
     --rw-color-warning-600: oklch(0.6 0.14 62);
     --rw-color-warning-700: oklch(0.52 0.12 60);
 
-    /* ANSI console palette, 16-color map for the log console, tuned for
-     * its always-dark surface (no .dark override needed). Hues follow the
-     * semantic scales: red→danger, green→success, yellow→warning,
-     * blue→wisp, cyan→aurora, grays→mist. */
-    --rw-ansi-black: var(--rw-color-mist-700);
-    --rw-ansi-red: var(--rw-color-danger-400);
-    --rw-ansi-green: var(--rw-color-success-400);
-    --rw-ansi-yellow: var(--rw-color-warning-400);
-    --rw-ansi-blue: var(--rw-color-wisp-400);
-    --rw-ansi-magenta: oklch(0.68 0.14 320); /* between wisp and danger hues */
-    --rw-ansi-cyan: var(--rw-color-aurora-400);
-    --rw-ansi-white: var(--rw-color-mist-300);
-    --rw-ansi-bright-black: var(--rw-color-mist-500);
-    --rw-ansi-bright-red: var(--rw-color-danger-300);
-    --rw-ansi-bright-green: var(--rw-color-success-300);
-    --rw-ansi-bright-yellow: var(--rw-color-warning-300);
-    --rw-ansi-bright-blue: var(--rw-color-wisp-300);
-    --rw-ansi-bright-magenta: oklch(0.78 0.1 320);
-    --rw-ansi-bright-cyan: var(--rw-color-aurora-300);
-    --rw-ansi-bright-white: var(--rw-color-mist-50);
+    /* Log console, the `--rw-con-*` surface and `--rw-ansi-*` 16-colour map.
+     * Both follow the theme: light here, dark under `.dark` below. Hues follow
+     * the semantic scales: red→danger, green→success, yellow→warning,
+     * blue→wisp, cyan→aurora, grays→mist. On the light ground the map uses the
+     * deep shades, and "white" lands on a mid grey so it stays readable. */
+    --rw-con-bg: var(--rw-surface-raised); /* body / gutter backing */
+    --rw-con-panel: var(--rw-surface); /* footer + find bar chrome */
+    --rw-con-text: var(--rw-on-surface); /* default log text */
+    --rw-con-dim: var(--rw-on-surface-muted); /* footer + muted readouts */
+    --rw-con-gutter: var(--rw-on-surface-faint); /* line numbers + sentinel rule */
+    --rw-con-line: var(--rw-outline); /* hairline borders around the console */
+    --rw-con-accent: var(--rw-primary); /* live state, cursor, lit toggles */
+    --rw-con-ok: var(--rw-success);
+    --rw-con-warn: var(--rw-warning);
+    --rw-con-bad: var(--rw-danger);
+    --rw-ansi-black: var(--rw-color-mist-900);
+    --rw-ansi-red: var(--rw-color-danger-600);
+    --rw-ansi-green: var(--rw-color-success-600);
+    --rw-ansi-yellow: var(--rw-color-warning-700);
+    --rw-ansi-blue: var(--rw-color-wisp-600);
+    --rw-ansi-magenta: oklch(0.5 0.14 320); /* between wisp and danger hues */
+    --rw-ansi-cyan: var(--rw-color-aurora-600);
+    --rw-ansi-white: var(--rw-color-mist-500);
+    --rw-ansi-bright-black: var(--rw-color-mist-600);
+    --rw-ansi-bright-red: var(--rw-color-danger-500);
+    --rw-ansi-bright-green: var(--rw-color-success-500);
+    --rw-ansi-bright-yellow: var(--rw-color-warning-600);
+    --rw-ansi-bright-blue: var(--rw-color-wisp-500);
+    --rw-ansi-bright-magenta: oklch(0.58 0.14 320);
+    --rw-ansi-bright-cyan: var(--rw-color-aurora-500);
+    --rw-ansi-bright-white: var(--rw-color-mist-400);
 
-    /* Fixed-dark sibling palettes, the `--rw-con-*` log console (a "black box"
-     * device) and the `--rw-term-*`/`--rw-syn-*` website terminal surfaces both
-     * keep their own dark palette in BOTH themes; they never flip light/dark. */
-
-    /* Console device surface, the log console instrument.
-     * Exact values from the approved execution-detail design. */
-    --rw-con-bg: #0e141b; /* body / gutter backing */
-    --rw-con-panel: #11181f; /* toolbar + footer chrome */
-    --rw-con-text: #c3cfda; /* default log text */
-    --rw-con-dim: #6c7d8c; /* footer + muted readouts */
-    --rw-con-gutter: #3c4a58; /* line numbers + sentinel rule */
+    /* Fixed-dark website surfaces, the `--rw-term-*` terminal and `--rw-syn-*`
+     * syntax palettes keep their dark look in BOTH themes. */
 
     /* Terminal surface, always dark in both themes (website --term-* set) */
     --rw-term: #0a1116;
@@ -202,7 +204,6 @@
     /* Success */
     --rw-success: #1e8a4a;
     --rw-success-hover: #1a753e;
-    --rw-success-active: #156033;
     --rw-on-success: #ffffff;
     --rw-success-soft: rgba(30, 138, 74, 0.1);
     --rw-success-soft-text: #1e8a4a;
@@ -230,9 +231,18 @@
     --rw-info-soft: rgba(21, 160, 168, 0.1);
     --rw-info-soft-text: #15a0a8;
     --rw-info-soft-border: rgba(21, 160, 168, 0.25);
-    /* Glass */
-    --rw-glass: rgba(255, 255, 255, 0.78);
-    --rw-glass-blur: blur(12px);
+    /* Chart fills. Primary as is; red and grey lose chroma (not lightness),
+     * so a bar full of failures reads firm instead of shouting, and "other"
+     * stays a quiet neutral. Relative colours, so they follow the theme. */
+    --rw-chart-good: var(--rw-primary);
+    --rw-chart-bad: oklch(from var(--rw-danger) l calc(c * 0.7) h);
+    --rw-chart-other: var(--rw-outline-hover);
+    /* Frost (DESIGN.md, `frost`): a 1-bit grain tile over a thin tint, on
+     * an 18px saturated blur. Light frost is milky white so colour under it goes
+     * pastel, not grey; dark frost is a whisper of white. */
+    --rw-frost-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='256' height='256'%3E%3Cfilter id='f' x='0' y='0' width='100%' height='100%' color-interpolation-filters='sRGB'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='2' numOctaves='1' stitchTiles='stitch'/%3E%3CfeColorMatrix values='1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0'/%3E%3CfeComponentTransfer%3E%3CfeFuncR type='discrete' tableValues='0 1'/%3E%3CfeFuncG type='discrete' tableValues='0 1'/%3E%3CfeFuncB type='discrete' tableValues='0 1'/%3E%3CfeFuncA type='table' tableValues='0.066 0 0.066'/%3E%3C/feComponentTransfer%3E%3C/filter%3E%3Crect width='100%' height='100%' filter='url(%23f)'/%3E%3C/svg%3E");
+    --rw-frost-tint: rgb(255 255 255 / 0.4);
+    --rw-frost-edge: rgb(0 0 0 / 0.08);
 }
 
 /* Dark-mode semantic tokens, `.dark` class for Svelte apps, `[data-theme="dark"]`
@@ -291,8 +301,38 @@
     --rw-info-soft: rgba(47, 212, 221, 0.14);
     --rw-info-soft-text: #2fd4dd;
     --rw-info-soft-border: rgba(47, 212, 221, 0.28);
-    /* Glass */
-    --rw-glass: rgba(8, 15, 17, 0.9);
+    /* Chart grey: outline-hover is near-invisible on a dark card. */
+    --rw-chart-other: var(--rw-on-surface-faint);
+    /* Log console, exact values from the approved execution-detail design. */
+    --rw-con-bg: #0e141b;
+    --rw-con-panel: #11181f;
+    --rw-con-text: #c3cfda;
+    --rw-con-dim: #6c7d8c;
+    --rw-con-gutter: #3c4a58;
+    --rw-con-line: #3c4a58;
+    --rw-con-accent: var(--rw-term-teal);
+    --rw-con-ok: var(--rw-term-ok);
+    --rw-con-warn: var(--rw-term-warn);
+    --rw-con-bad: var(--rw-term-bad);
+    --rw-ansi-black: var(--rw-color-mist-700);
+    --rw-ansi-red: var(--rw-color-danger-400);
+    --rw-ansi-green: var(--rw-color-success-400);
+    --rw-ansi-yellow: var(--rw-color-warning-400);
+    --rw-ansi-blue: var(--rw-color-wisp-400);
+    --rw-ansi-magenta: oklch(0.68 0.14 320);
+    --rw-ansi-cyan: var(--rw-color-aurora-400);
+    --rw-ansi-white: var(--rw-color-mist-300);
+    --rw-ansi-bright-black: var(--rw-color-mist-500);
+    --rw-ansi-bright-red: var(--rw-color-danger-300);
+    --rw-ansi-bright-green: var(--rw-color-success-300);
+    --rw-ansi-bright-yellow: var(--rw-color-warning-300);
+    --rw-ansi-bright-blue: var(--rw-color-wisp-300);
+    --rw-ansi-bright-magenta: oklch(0.78 0.1 320);
+    --rw-ansi-bright-cyan: var(--rw-color-aurora-300);
+    --rw-ansi-bright-white: var(--rw-color-mist-50);
+    /* Frost */
+    --rw-frost-tint: rgb(255 255 255 / 0.06);
+    --rw-frost-edge: rgb(255 255 255 / 0.14);
     /* Elevation, borders-only in dark, no drop shadow */
     --rw-shadow-xs: none;
     --rw-shadow-sm: none;

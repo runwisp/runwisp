@@ -23,7 +23,7 @@ interface RunStatusConfig {
     color: string;
     bg: string;
     dot: string;
-    /** `dot` without the running pulse, for static markers (spines, filter swatches). */
+    /** `dot` without the running pulse, for static markers (row markers, filter swatches). */
     solidDot: string;
     badge: string;
     /**
@@ -31,6 +31,8 @@ interface RunStatusConfig {
      * A deliberate stop or a skip is not an alarm, and success least of all.
      */
     alarm: string | undefined;
+    /** The status colour as a CSS value, for the detail card's edge glow. */
+    tone: string;
     /** One-sentence explanation of what this status means, for tooltips. */
     description: string;
 }
@@ -42,24 +44,27 @@ const DANGER = {
     bg: "bg-danger-soft",
     dot: "bg-danger-surface",
     solidDot: "bg-danger-surface",
-    badge: "bg-danger-soft text-danger-soft-text",
+    badge: "text-danger-soft-text bevel-danger-soft-text",
     alarm: "var(--color-danger-surface)",
+    tone: "var(--color-danger-surface)",
 };
 const WARNING = {
     color: "text-warning-surface",
     bg: "bg-warning-soft",
     dot: "bg-warning-surface",
     solidDot: "bg-warning-surface",
-    badge: "bg-warning-soft text-warning-soft-text",
+    badge: "text-warning-soft-text bevel-warning-soft-text",
     alarm: "var(--color-warning-surface)",
+    tone: "var(--color-warning-surface)",
 };
 const NEUTRAL = {
     color: "text-on-surface-muted",
     bg: "bg-surface-sunken",
     dot: "bg-on-surface-faint",
     solidDot: "bg-on-surface-faint",
-    badge: "bg-surface-sunken text-on-surface",
+    badge: "text-on-surface-muted bevel-neutral",
     alarm: undefined,
+    tone: "var(--color-on-surface-faint)",
 };
 
 export const RUN_STATUS_CONFIG: Record<RunStatus, RunStatusConfig> = {
@@ -69,8 +74,9 @@ export const RUN_STATUS_CONFIG: Record<RunStatus, RunStatusConfig> = {
         bg: "bg-info-soft",
         dot: "bg-info-surface animate-pulse",
         solidDot: "bg-info-surface",
-        badge: "bg-info-soft text-info-soft-text",
+        badge: "text-info-soft-text bevel-info-soft-text",
         alarm: undefined,
+        tone: "var(--color-info-surface)",
         description: "This run is executing right now.",
     },
     succeeded: {
@@ -79,8 +85,9 @@ export const RUN_STATUS_CONFIG: Record<RunStatus, RunStatusConfig> = {
         bg: "bg-success-soft",
         dot: "bg-success-surface",
         solidDot: "bg-success-surface",
-        badge: "bg-success-soft text-success-soft-text",
+        badge: "text-success-soft-text bevel-success-soft-text",
         alarm: undefined,
+        tone: "var(--color-success-surface)",
         description: "The run finished with exit code 0 - everything OK.",
     },
     failed: {
@@ -97,6 +104,7 @@ export const RUN_STATUS_CONFIG: Record<RunStatus, RunStatusConfig> = {
     stopped: {
         ...WARNING,
         alarm: undefined,
+        badge: "text-warning-soft-text bevel-warning-soft-text",
         icon: CircleStop,
         description: "A human or an external script manually stopped this run before it finished.",
     },

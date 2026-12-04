@@ -88,12 +88,12 @@
     <section
         transition:slide={{ duration: 150 }}
         aria-label="Feedback"
-        class="relative mx-3 mb-3 flex flex-col gap-2 rounded-[3px] border border-outline bg-surface-sunken/60 p-3 text-xs"
+        class="relative mx-2 mb-2 flex flex-col gap-2 rounded-[3px] border border-outline bg-surface-raised p-3 text-xs"
     >
         <button
             type="button"
             aria-label="Close feedback"
-            class="absolute top-1.5 right-1.5 rounded-[3px] p-1 text-on-surface-faint hover:bg-surface-sunken hover:text-on-surface"
+            class="absolute top-1.5 right-1.5 rounded-[3px] p-1 text-on-surface-faint hover:text-on-surface hover:bevel-neutral"
             onclick={close}
         >
             <X size={14} />

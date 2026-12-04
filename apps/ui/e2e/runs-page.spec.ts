@@ -183,11 +183,11 @@ test.describe("runs page", () => {
         // The detail panel confirms the target is the selected run.
         await expect(page.getByText(target.id)).toBeVisible({ timeout: 10_000 });
 
-        // The active row is the one run-row button carrying the selected styling
-        // (`bg-surface-raised`); `btn-scale` is unique to run rows, so this can't
-        // collide with buttons in the detail panel or with runs seeded by other
-        // specs. It must have been scrolled into the viewport.
-        const activeRow = page.getByRole("main").locator("button.btn-scale.bg-surface-raised");
+        // The active row is the one run-row button marked aria-current;
+        // `btn-scale` is unique to run rows, so this can't collide with buttons
+        // in the detail panel or with runs seeded by other specs. It must have
+        // been scrolled into the viewport.
+        const activeRow = page.getByRole("main").locator('button.btn-scale[aria-current="true"]');
         await expect(activeRow).toBeInViewport({ timeout: 10_000 });
     });
 

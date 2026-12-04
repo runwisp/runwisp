@@ -25,7 +25,7 @@
     const THEMES: Record<ConnectionStatus, Theme> = {
         connected: {
             label: "Connected",
-            container: "bg-surface-sunken/50 border-outline-faint",
+            container: "frost",
             title: "Connected to the runner API",
             color: "text-on-surface-muted",
             tone: "success",
@@ -33,7 +33,7 @@
         },
         connecting: {
             label: "Connecting",
-            container: "bg-warning-soft/70 border-warning-soft-border",
+            container: "border-transparent bevel-warning-soft-text",
             title: "Attempting to reach the runner API",
             color: "text-warning-soft-text",
             tone: "warning",
@@ -41,7 +41,7 @@
         },
         disconnected: {
             label: "Offline",
-            container: "bg-danger-soft/70 border-danger-soft-border hover:bg-danger-soft",
+            container: "border-transparent bevel-danger-soft-text hover:bevel-strong",
             title: "Click to retry connecting to the runner API",
             color: "text-danger-soft-text",
             tone: "danger",
@@ -50,7 +50,7 @@
         stalled: {
             // Label and title come from stalledCopy, which depends on tab sharing.
             label: "",
-            container: "bg-warning-soft/70 border-warning-soft-border",
+            container: "border-transparent bevel-warning-soft-text",
             title: "",
             color: "text-warning-soft-text",
             tone: "warning",
@@ -144,14 +144,17 @@
 {/snippet}
 
 {#if status === "connected" || status === "stalled"}
-    <div class="flex items-center gap-3 border-t p-4 {theme.container}" title={theme.title}>
+    <div
+        class="mx-2 flex items-center gap-3 rounded-[3px] border p-3 {theme.container}"
+        title={theme.title}
+    >
         {@render body()}
         {#if status === "connected" && systemStore.checkUpdates && !feedbackStore.open}
             <button
                 type="button"
                 title="Send feedback"
                 aria-label="Send feedback"
-                class="ml-auto shrink-0 rounded-[3px] p-1 text-on-surface-faint hover:bg-surface-sunken hover:text-primary"
+                class="ml-auto shrink-0 rounded-[3px] p-1 text-on-surface-faint hover:text-primary hover:bevel-neutral"
                 onclick={feedbackStore.show}
             >
                 <MessageSquareHeart size={14} />
@@ -164,7 +167,7 @@
         onclick={connectionStore.retryNow}
         disabled={status === "connecting"}
         title={theme.title}
-        class="flex w-full items-center gap-3 border-t p-4 text-left disabled:cursor-progress {theme.container}"
+        class="mx-2 flex w-[calc(100%-1rem)] items-center gap-3 rounded-[3px] border p-3 text-left disabled:cursor-progress {theme.container}"
     >
         {@render body()}
     </button>

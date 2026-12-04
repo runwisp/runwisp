@@ -25,8 +25,8 @@
     import { Funnel, ChevronRight } from "@lucide/svelte";
     import { END_REASONS, type RunStatus } from "@runwisp/common";
     import Popover from "../Popover.svelte";
-    import Badge from "../Badge.svelte";
     import Toggle from "../Toggle.svelte";
+    import { ICON_BUTTON, ICON_BUTTON_ON } from "../button-styles.js";
     import { RUN_STATUS_CONFIG } from "./status-config.js";
     import {
         activeFilterCount,
@@ -61,6 +61,7 @@
     ];
 
     let advancedOpen = $state(false);
+    let open = $state(false);
 
     const count = $derived(activeFilterCount(filters) + (showTask && filters.taskName ? 1 : 0));
 
@@ -137,20 +138,19 @@
     }
 </script>
 
-<Popover placement="right-start" mobileSheet>
+<Popover placement="right-start" mobileSheet bind:open>
     {#snippet trigger()}
+        <!-- Same box, hover and press as the sort and fold buttons beside it;
+             lit while open or while any filter is on. -->
         <span
-            class="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-[3px] border font-mono text-xs font-medium {count ===
-            0
-                ? 'w-7 justify-center px-0'
-                : 'px-2'} {count > 0
-                ? 'border-primary-soft-border bg-primary-soft text-primary-soft-text'
-                : 'border-transparent text-on-surface-muted hover:border-outline-hover hover:bg-surface-sunken hover:text-primary'}"
+            class="{ICON_BUTTON} h-7 min-w-7 font-mono text-xs font-medium {count > 0
+                ? 'px-1.5'
+                : ''} {open || count > 0 ? ICON_BUTTON_ON : ''}"
             title="Filter runs"
         >
             <Funnel size={13} />
             {#if count > 0}
-                <Badge variant="primary" size="sm" class="px-1.5 py-0">{count}</Badge>
+                <span class="tabular-nums">{count}</span>
             {/if}
         </span>
     {/snippet}

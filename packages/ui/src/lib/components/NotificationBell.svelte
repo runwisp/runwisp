@@ -40,7 +40,7 @@
 <Popover bind:open placement="bottom-end" mobileSheet class="flex {className}">
     {#snippet trigger()}
         <span
-            class="relative flex h-9 w-9 items-center justify-center rounded-[3px] border border-transparent text-on-surface-muted hover:border-outline-hover hover:bg-surface-sunken hover:text-primary"
+            class="relative flex h-9 w-9 items-center justify-center rounded-[3px] border border-transparent text-on-surface-muted hover:text-on-surface hover:bevel-neutral"
             title="Notifications"
         >
             <Bell size={18} aria-hidden="true" />

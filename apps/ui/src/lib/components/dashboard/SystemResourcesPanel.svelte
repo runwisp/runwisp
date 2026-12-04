@@ -23,18 +23,11 @@
 
     let resourcePoints = $derived(metricsHistory.map(toResourcePoint));
     let latestSample = $derived(metricsHistory[metricsHistory.length - 1]);
-    let cpuData = $derived(
-        fitToLength(
-            resourcePoints.map((point: ResourcePoint) => point.cpu),
-            CHART_POINTS,
-        ),
-    );
-    let memData = $derived(
-        fitToLength(
-            resourcePoints.map((point: ResourcePoint) => point.mem),
-            CHART_POINTS,
-        ),
-    );
+    // The newest CHART_POINTS samples; a shorter history starts part way
+    // across the chart (Sparkline `capacity`) rather than padded with zeros.
+    let recent = $derived(resourcePoints.slice(-CHART_POINTS));
+    let cpuData = $derived(recent.map((point: ResourcePoint) => point.cpu));
+    let memData = $derived(recent.map((point: ResourcePoint) => point.mem));
 
     function toResourcePoint(sample: MetricsSample): ResourcePoint {
         return {
@@ -43,24 +36,22 @@
         };
     }
 
-    function fitToLength(values: number[], length: number): number[] {
-        if (values.length > length) {
-            return values.slice(values.length - length);
-        }
-
-        if (values.length < length) {
-            return Array(length - values.length)
-                .fill(0)
-                .concat(values);
-        }
-
-        return values;
-    }
-
     function formatUsage(value: number): string {
         return `${Math.round(value)}%`;
     }
 </script>
+
+<!-- The same plot language as the Runs chart: no frame, dashed hairlines at
+     the top and half of the 0-100% scale, a solid baseline. -->
+{#snippet plot(data: number[], color: string)}
+    <div class="relative border-b border-outline-hover {color}">
+        <div class="pointer-events-none absolute inset-0" aria-hidden="true">
+            <div class="absolute inset-x-0 top-0 border-t border-dashed border-outline"></div>
+            <div class="absolute inset-x-0 top-1/2 border-t border-dashed border-outline"></div>
+        </div>
+        <Sparkline {data} capacity={CHART_POINTS} height={44} />
+    </div>
+{/snippet}
 
 <Card padding="lg">
     <div class="flex items-center justify-between gap-3">
@@ -78,11 +69,7 @@
                     {formatUsage(stats.cpuUsage)}
                 </span>
             </div>
-            <div
-                class="overflow-hidden rounded-[4px] border border-outline-faint bg-surface-sunken/50 text-primary"
-            >
-                <Sparkline data={cpuData} height={44} />
-            </div>
+            {@render plot(cpuData, "text-chart-good")}
         </div>
 
         <div>
@@ -101,11 +88,7 @@
                     </span>
                 </span>
             </div>
-            <div
-                class="overflow-hidden rounded-[4px] border border-outline-faint bg-surface-sunken/50 text-info"
-            >
-                <Sparkline data={memData} height={44} />
-            </div>
+            {@render plot(memData, "text-info")}
         </div>
     </div>
 </Card>

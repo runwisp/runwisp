@@ -14,7 +14,7 @@
 
     // Env var / command rendered as inline chips inside the hint callout.
     const chip =
-        "rounded-[3px] border border-outline bg-surface-sunken px-1 py-0.5 font-mono text-[0.7rem] text-on-surface";
+        "rounded-[3px] border border-outline bg-surface-sunken px-1 py-0.5 font-mono text-[0.7rem] whitespace-nowrap text-on-surface";
 
     let isOpen = $state(false);
     let password = $state("");
@@ -120,7 +120,7 @@
         ></div>
 
         <div
-            class="relative z-10 flex w-full max-w-sm flex-col rounded-[4px] border border-outline bg-surface-overlay p-8 shadow-lg"
+            class="relative z-10 flex w-full max-w-sm flex-col rounded-[3px] border border-outline bg-surface-overlay p-8 shadow-lg"
         >
             <div class="flex flex-col items-center gap-3 text-center">
                 <!-- The canonical brand lockup (same as the app nav): bare teal
@@ -180,7 +180,7 @@
             </form>
 
             <div class="mt-4 flex justify-center">
-                <Popover placement="top">
+                <Popover>
                     {#snippet trigger()}
                         <span
                             class="inline-flex cursor-pointer items-center gap-1.5 rounded-[3px] px-2 py-1 font-sans text-xs text-on-surface-muted hover:text-primary"
@@ -189,13 +189,21 @@
                             Where's my password?
                         </span>
                     {/snippet}
-                    <p class="max-w-[16rem] text-xs leading-relaxed text-on-surface-muted">
-                        Running as a system service? Run
-                        <code class={chip}>sudo runwisp password</code> on the host.
-                        <br />Otherwise it's <code class={chip}>RUNWISP_PASSWORD</code> if that's
-                        set, or the daemon makes one up each start: run
-                        <code class={chip}>runwisp password</code> on the host to print it.
-                    </p>
+                    <div
+                        class="flex max-w-[17rem] flex-col gap-2 text-xs leading-relaxed text-pretty text-on-surface-muted"
+                    >
+                        <p>
+                            Running as a system service? Run
+                            <code class={chip}>sudo runwisp password</code> on the host.
+                        </p>
+                        <p>
+                            Set <code class={chip}>RUNWISP_PASSWORD</code>? That's the password.
+                        </p>
+                        <p>
+                            Otherwise it changes each start. Print it with
+                            <code class={chip}>runwisp password</code>.
+                        </p>
+                    </div>
                 </Popover>
             </div>
         </div>

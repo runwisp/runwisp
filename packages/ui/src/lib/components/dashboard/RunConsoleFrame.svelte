@@ -3,14 +3,7 @@
 
 <script lang="ts">
     import { tick, untrack } from "svelte";
-    import {
-        Maximize2,
-        Minimize2,
-        Search,
-        Terminal as TerminalIcon,
-        TextWrap,
-    } from "@lucide/svelte";
-    import Kbd from "../Kbd.svelte";
+    import { Minimize2, Search, TextWrap } from "@lucide/svelte";
     import LogConsole from "../LogConsole.svelte";
     import LogFindBar from "../../log-console/LogFindBar.svelte";
     import { LogFind, type SearchLogFn } from "../../log-console/log-find.svelte.js";
@@ -22,6 +15,7 @@
     import { RUN_STATUS_CONFIG } from "./status-config.js";
     import { humanizeStatus } from "./run-filters.js";
     import { runEndMarker } from "./run-helpers.js";
+    import { ICON_BUTTON, ICON_BUTTON_ON } from "../button-styles.js";
 
     let {
         run,
@@ -33,6 +27,8 @@
         outputRedirect,
         searchLog,
         findSeed,
+        wrap = $bindable(false),
+        maximized = $bindable(false),
     }: {
         run: Run;
         /** The task's outputRedirect, explaining an empty log. */
@@ -58,6 +54,10 @@
         /** A query to open the find bar with whenever a run is shown (e.g. the
          *  page's search across runs), so the reader lands on the hit. */
         findSeed?: string | undefined;
+        /** Wrap long lines instead of scrolling them sideways. */
+        wrap?: boolean;
+        /** Console fills the viewport (focus mode). */
+        maximized?: boolean;
     } = $props();
 
     const TAIL_LINES = 1000;
@@ -80,7 +80,7 @@
         find.ingest(event.lines);
     }
 
-    async function openFind() {
+    export async function openFind() {
         find.open = true;
         await tick();
         findInput?.focus();
@@ -193,10 +193,8 @@
     // (escaping any transformed/blurred ancestor that would otherwise trap a
     // position:fixed child) and moves it back on restore, so the SSE stream,
     // scroll position, and the {#key run.id} mount all survive the toggle.
-    let consoleMaximized = $state(false);
-    // Wrap long console lines instead of horizontally scrolling them. Owned
-    // here so the toolbar toggle and the <LogConsole> share one source of truth.
-    let consoleWrap = $state(false);
+    // Both toggles are bindable: inline, their buttons live in the run header.
+    let toolbarHeight = $state(0);
 
     // Ctrl/Cmd+F, or `/` outside a text field, opens find: the console is
     // windowed, so the browser's own find can't see most of the log. Ctrl+F
@@ -216,8 +214,8 @@
             void openFind();
             return;
         }
-        if (event.key === "Escape" && consoleMaximized) {
-            consoleMaximized = false;
+        if (event.key === "Escape" && maximized) {
+            maximized = false;
             return;
         }
         // `F` toggles focus mode, the way a media player does, but never while
@@ -230,7 +228,7 @@
         ) {
             if (isTypingTarget(event.target)) return;
             event.preventDefault();
-            consoleMaximized = !consoleMaximized;
+            maximized = !maximized;
         }
     }
 
@@ -269,111 +267,103 @@
 <svelte:window onkeydown={handleKeydown} />
 
 <!-- Console hero, maximizes to a full-bleed overlay via portal -->
-{#if consoleMaximized}
+{#if maximized}
     <div
         use:portal
         class="console-backdrop fixed inset-0 z-40 bg-backdrop backdrop-blur-sm"
-        onclick={() => (consoleMaximized = false)}
+        onclick={() => (maximized = false)}
         role="presentation"
     ></div>
 {/if}
 <div
-    use:maximizePortal={consoleMaximized}
-    class={consoleMaximized
-        ? "console-zoom fixed inset-3 z-50 flex flex-col overflow-hidden rounded-[4px] bg-[var(--rw-con-bg)] shadow-2xl ring-1 ring-[var(--rw-con-gutter)] sm:inset-6"
-        : "ml-1 flex min-h-[300px] flex-1 flex-col overflow-hidden border-t border-[var(--rw-con-gutter)] bg-[var(--rw-con-bg)]"}
+    use:maximizePortal={maximized}
+    class={maximized
+        ? "console-zoom fixed inset-3 z-50 flex flex-col overflow-hidden rounded-[3px] border border-[var(--rw-con-line)] bg-[var(--rw-con-bg)] shadow-lg sm:inset-6 dark:shadow-none"
+        : "flex min-h-[300px] flex-1 flex-col overflow-hidden bg-[var(--rw-con-bg)]"}
+    style:--rw-console-top={maximized ? `${String(toolbarHeight)}px` : undefined}
 >
-    <div
-        class="@container flex shrink-0 items-center justify-between gap-3 border-b border-[var(--rw-con-gutter)] bg-[var(--rw-con-panel)] px-3.5 py-[9px] font-mono text-[11.5px] text-[var(--rw-con-dim)]"
-    >
-        <div class="flex min-w-0 items-center gap-3">
-            {#if consoleMaximized}
-                <!-- Focus-mode identity: which run is filling the screen -->
-                <span class="flex min-w-0 items-center gap-2">
-                    <span class="h-2 w-2 shrink-0 rounded-full {config.solidDot}"></span>
-                    <span class="truncate font-medium text-[var(--rw-con-text)]">
+    {#if maximized}
+        <!-- Focus-mode toolbar: which run fills the screen, and the view
+             controls that inline live in the run header. It is the run
+             header's frosted card floating over the log, which scrolls up
+             under it (--rw-console-top on the frame). -->
+        <div
+            bind:clientHeight={toolbarHeight}
+            class="pointer-events-none absolute inset-x-0 top-0 z-30 p-2 pb-0 *:pointer-events-auto"
+        >
+            <div
+                class="flex h-[52px] items-center justify-between gap-3 rounded-[3px] border frost pr-2 pl-[18px]"
+                style:--rw-frost-wash={config.alarm}
+            >
+                <span class="flex min-w-0 items-center gap-2.5 font-mono">
+                    <span class="size-2 shrink-0 rounded-full {config.solidDot}"></span>
+                    <span class="truncate text-sm font-semibold text-on-surface">
                         {run.taskName}{suffix}
                     </span>
-                    <span class="text-[var(--rw-con-gutter)]">·</span>
-                    <span class="font-semibold {config.color}">{humanizeStatus(status)}</span>
+                    <span class="shrink-0 text-xs font-medium {config.color}">
+                        {humanizeStatus(status)}
+                    </span>
                 </span>
-            {:else}
-                <span
-                    class="flex items-center gap-2 font-semibold whitespace-nowrap text-[var(--rw-con-text)]"
-                >
-                    <TerminalIcon size={14} class="opacity-70" />
-                    Console output
-                </span>
-                <span class="hidden text-[var(--rw-con-gutter)] @lg:inline">stdout + stderr</span>
-            {/if}
+                <div class="flex shrink-0 items-center gap-0.5">
+                    {#if searchLog}
+                        <button
+                            type="button"
+                            onclick={() => (find.open ? find.close() : void openFind())}
+                            class="{ICON_BUTTON} p-2 {find.open ? ICON_BUTTON_ON : ''}"
+                            title="Find in this log · Ctrl+F"
+                            aria-pressed={find.open}
+                            aria-label="Find in this log"
+                        >
+                            <Search size={16} />
+                        </button>
+                    {/if}
+                    <button
+                        type="button"
+                        onclick={() => (wrap = !wrap)}
+                        class="{ICON_BUTTON} p-2 {wrap ? ICON_BUTTON_ON : ''}"
+                        title={wrap ? "Unwrap lines" : "Wrap long lines"}
+                        aria-pressed={wrap}
+                        aria-label="Toggle line wrapping"
+                    >
+                        <TextWrap size={16} />
+                    </button>
+                    <button
+                        type="button"
+                        onclick={() => (maximized = false)}
+                        class="{ICON_BUTTON} p-2"
+                        title="Restore console · Esc"
+                        aria-label="Restore console"
+                    >
+                        <Minimize2 size={16} />
+                    </button>
+                </div>
+            </div>
         </div>
-        <div class="flex shrink-0 items-center gap-3">
-            {#if searchLog}
-                <button
-                    type="button"
-                    onclick={() => (find.open ? find.close() : void openFind())}
-                    class="flex cursor-pointer items-center gap-1.5 rounded-[3px] px-2 py-1 hover:bg-[var(--rw-con-gutter)]/30 hover:text-[var(--rw-con-text)] {find.open
-                        ? 'text-[var(--rw-con-text)]'
-                        : 'text-[var(--rw-con-dim)]'}"
-                    title="Find in this log (Ctrl+F)"
-                    aria-pressed={find.open}
-                    aria-label="Find in this log"
-                >
-                    <Search size={13} />
-                    <span class="hidden @sm:inline">Find</span>
-                </button>
-            {/if}
-            <button
-                type="button"
-                onclick={() => (consoleWrap = !consoleWrap)}
-                class="flex cursor-pointer items-center gap-1.5 rounded-[3px] px-2 py-1 hover:bg-[var(--rw-con-gutter)]/30 hover:text-[var(--rw-con-text)] {consoleWrap
-                    ? 'text-[var(--rw-con-text)]'
-                    : 'text-[var(--rw-con-dim)]'}"
-                title={consoleWrap ? "Unwrap lines" : "Wrap long lines"}
-                aria-pressed={consoleWrap}
-                aria-label="Toggle line wrapping"
-            >
-                <TextWrap size={13} />
-                <span class="hidden @sm:inline">Wrap</span>
-            </button>
-            <button
-                type="button"
-                onclick={() => (consoleMaximized = !consoleMaximized)}
-                class="flex cursor-pointer items-center gap-1.5 rounded-[3px] px-2 py-1 text-[var(--rw-con-dim)] hover:bg-[var(--rw-con-gutter)]/30 hover:text-[var(--rw-con-text)]"
-                title={consoleMaximized ? "Restore console (Esc)" : "Maximize console · F"}
-                aria-label={consoleMaximized ? "Restore console" : "Maximize console"}
-            >
-                {#if consoleMaximized}
-                    <Minimize2 size={13} />
-                    <Kbd keys="Esc" size="xs" tone="console" />
-                {:else}
-                    <Maximize2 size={13} />
-                    Expand
-                {/if}
-            </button>
-        </div>
-    </div>
-    {#if find.open}
-        <LogFindBar {find} bind:input={findInput} onClose={() => find.close()} />
     {/if}
-    {#key run.id}
-        <LogConsole
-            {find}
-            bind:this={logConsole}
-            fetchLogs={(f: number, t: number) => fetchLogs(run.id, f, t)}
-            fetchLineHistory={fetchLineHistory
-                ? (n: number) => fetchLineHistory(run.id, n)
-                : undefined}
-            bind:wrap={consoleWrap}
-            {outputRedirect}
-            class="min-h-0 flex-1"
-            {highlightLine}
-            endLabel={endMarker.label}
-            endTone={endMarker.tone}
-            error={logFetchError}
-            loading={seededRunId !== run.id}
-        />
-    {/key}
+    <!-- The find bar floats over the log, so this is its positioning box. -->
+    <div class="relative flex min-h-0 flex-1 flex-col">
+        {#if find.open}
+            <LogFindBar {find} bind:input={findInput} onClose={() => find.close()} />
+        {/if}
+        {#key run.id}
+            <LogConsole
+                {find}
+                bind:this={logConsole}
+                fetchLogs={(f: number, t: number) => fetchLogs(run.id, f, t)}
+                fetchLineHistory={fetchLineHistory
+                    ? (n: number) => fetchLineHistory(run.id, n)
+                    : undefined}
+                bind:wrap
+                {outputRedirect}
+                class="min-h-0 flex-1"
+                {highlightLine}
+                endLabel={endMarker.label}
+                endTone={endMarker.tone}
+                error={logFetchError}
+                loading={seededRunId !== run.id}
+            />
+        {/key}
+    </div>
 </div>
 
 <style>

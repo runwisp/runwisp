@@ -17,9 +17,10 @@ the library reads as one system.
    `border-outline`, `text-primary`, `bg-primary`, the `-soft`/`-soft-text`/`-soft-border`
    sets) or the `--rw-*` custom properties. The palette lives in `theme-tokens.css` +
    `theme.css` — never inline a hex.
-3. **Terminal/console surfaces stay dark in BOTH themes.** `LogConsole`, code blocks, and
-   any "device" surface use the fixed `--rw-con-*` / `--rw-term-*` / `--rw-syn-*` palettes
-   and must NOT flip with light/dark.
+3. **The log console follows the theme; terminal and code surfaces stay dark.** `LogConsole`
+   and its chrome use the `--rw-con-*` / `--rw-ansi-*` palettes, which flip with light/dark.
+   Code blocks and website "device" surfaces use the fixed `--rw-term-*` / `--rw-syn-*`
+   palettes and must NOT flip.
 
 ## Typography
 
@@ -61,16 +62,47 @@ failed 3 times`. Do not set the whole line mono to avoid a nested span.
 
 ## Radii (small — this is signature)
 
-- **Controls** (buttons, inputs, tabs, chips, small pills): **3px** (`rounded-[3px]`).
-- **Panels / cards / code boxes / popovers / modals**: **4px** (`rounded-[4px]`).
+- **Everything square-ish is 3px** (`rounded-[3px]`): controls (buttons, inputs, tabs, chips,
+  small pills) and panels, cards, code boxes, popovers and modals alike. One radius, so a card
+  and the control inside it share a corner.
 - **macOS-window shell** (if used): 11px.
-- **Round pills / avatars / status dots / toggles**: `rounded-full`.
+- **Round pills / avatars / status dots**: `rounded-full`.
+- **Toggles are 3px too**: a key in a slot. Off, a sunken grey track with a raised white key;
+  on, a `bevel-primary bevel-stronger` track with a solid `bg-primary keycap` key. The key slides.
 - Do not use the old `rounded-lg`/`rounded-xl` (8–12px) look anywhere.
 
 ## Borders & elevation
 
 - **Everything is bordered.** Hairline `border border-outline`. Structure comes from lines,
   not fills.
+- **App shell is the exception.** No hairlines between sidebar, header and content: the page
+  is cards on the page tone (`bg-surface-sunken`). The sidebar sits on the page; from `lg` up
+  the header is a `frost frost-raised` card (3px radius) 8px in from the window edges. On a
+  task page the task strip joins the header into one card, and below it the run rail and the
+  detail panel are two more cards side by side, 8px apart (a 1px `border-outline`, 3px radius; a real border rather than an inset outline, which at a half-pixel position snaps one device pixel off the background and leaves a white sliver above the line);
+  All Runs uses the same pair. The detail card shows the run's outcome as a soft glow of the
+  status colour leaking out of its left edge into the gap (no solid stripe), passing under the
+  rail card rather than over it. It breathes
+  while the run is live. This status light is the one shadow allowed in dark mode. The
+  sidebar's brand is a `frost` card level with the page header, and its footer is cards
+  inset 8px from the edges, like the page cards (feedback card, then the connection status as a `frost` card).
+  Both are sticky inside the nav scroller, so the nav scrolls under them. The nav and page
+  scrollers run to the window edges; the cards keep their 8px inset as padding.
+  The page header floats over the page scroller so the page scrolls up under it; on a task
+  page the task strip is `frost frost-raised` as well, so the two read as one card. The
+  run list's toolbar and filter chips are one `frost` bar floating over the list the same way.
+- **The run console has no toolbar of its own.** It starts right under the run header, and its
+  view toggles (wrap, expand) sit there as ghost icon buttons beside the run's actions; find,
+  download and delete fold into the ⋯ menu. Only the maximized console gets a toolbar, since
+  the run header isn't on screen then: a 52px `frost` card floating 8px in over the log, like
+  the run header, with the run's dot, task name and status on the left and the run header's
+  icon buttons (find, wrap, restore) on the right, same size, no labels. The log scrolls up
+  under it. The maximized console is a hairline-bordered card with the light-only shadow. Its status line (stream state, line count, follow)
+  is a frosted card floating over the bottom of the log, in the console palette, and
+  "Scroll to bottom" lives in that card's right end instead of floating on its own. The find
+  bar is the same card at the top right; its field is a soft well with no ring (the caret
+  is the focus cue) that tints red when nothing matches. Both use `frost`, and their buttons use
+  `console-button` (lit: `console-button-on`), the console-palette twin of the icon button.
 - **Dark mode = borders only, NO shadow.** Do not apply `shadow-*` when dark. If a component
   needs elevation, gate the shadow to light only (e.g. a `dark:shadow-none` or a token that
   resolves to `none` in dark).
@@ -84,6 +116,8 @@ failed 3 times`. Do not set the whole line mono to avoid a nested span.
   soft glow rings.
 - **Hover:** lift toward teal — border goes `border-outline-hover`, text/icon can go
   `text-primary`; ghost surfaces get `bg-surface-sunken`.
+- **Cursor:** anything clickable shows the hand. The base layer sets `cursor: pointer` on
+  enabled buttons and `role="button"`, so a clickable `<div>` needs `cursor-pointer` itself.
 - **Active (buttons):** `active:translate-y-[1px]` (the physical key-press feel). Keep the
   existing `active:` color darkening.
 
@@ -111,23 +145,76 @@ inline — there is no duration scale to reach for.
 ## Buttons (`button-styles.ts`)
 
 - Mono, ~13.5px, weight 500, padding ≈ `0.72em 1.15em`, radius **3px**.
-- `primary`: teal fill (`bg-primary text-on-primary`), hover `bg-primary-hover`,
-  `active:translate-y-[1px]` + `active:bg-primary-active`.
-- `secondary` / `ghost`: transparent or raised surface, **border** `border-outline`, hover
-  `border-outline-hover` + `text-primary`.
-- `danger` / `success`: matching semantic fill, same shape.
+- **Every button is a soft bevel, never a solid fill.** `primary` is `bevel-primary
+bevel-strong` with `text-primary` and semibold text: the same glass as the secondary
+  buttons beside it, with twice the tint so it still reads first. Hover deepens it
+  (`hover:bevel-stronger`). `danger` / `success` are the same with their `-soft-text` tone.
+  `keycap` stays in `theme.css` for anything that really is a solid fill, but no button
+  variant uses it.
+- `secondary`: the neutral bevel (`bevel-neutral`, `border-transparent`), hover
+  `bevel-primary` + `text-primary`. `ghost` is flat until hovered, then `bevel-neutral`.
+- **Toolbar icon buttons** (sort, filter, fold, wrap, maximize, ⋯) share `ICON_BUTTON`
+  from `button-styles.ts`: flat and muted, `bevel-neutral` on hover, a 1px press, and
+  `ICON_BUTTON_ON` (`bevel-primary text-primary`) while their menu is open or their
+  setting is on. Neighbours in one toolbar must be the same box (`h-7 min-w-7` in the run
+  list header), so hover and click never look different from one icon to the next.
+- Hand-rolled buttons follow the same split: a tinted action (Run again, Stop) is a
+  `bevel-<tone>` with the tone's text colour, a plain one (Download, Load more) is the neutral
+  bevel. No `border-*-soft-border` outlines on buttons.
 - Sizes keep the existing `xs|sm|md|lg` enum — only adjust the class strings, not the names.
+
+## Dialogs, drawers, menus
+
+- A modal or drawer is a card: 3px radius, hairline border, `bg-surface-overlay`, no hairline
+  under its title and no grey footer band; header, body and footer are spaced, not ruled.
+  The close ✕ is a toolbar icon button.
+- A drawer floats 8px in from the window edges like the shell's cards instead of running
+  flush to them.
+- Menus, popovers and toasts are `frost`, so what's under them blurs instead of showing through.
+  `frost` is the one frosted glass for anything that floats over content: a 1-bit grain tile
+  over a thin tint (milky white in light mode so colour under it goes pastel, not grey; a
+  whisper of white in dark), on a 24px blur with 1.6× saturation and a hairline edge. Its
+  values are the `--rw-frost-*` tokens. It colours the edge only; add `border` (or `border-t`
+  for a surface flush with its container) for the hairline.
+  `frost-raised` swaps the tint for the card surface at 85%, for frosted chrome that has to
+  read as a white card (the page header and the task strip joined to it).
 
 ## Badges / pills / chips
 
-- Mono, tracked, small. The default "badge" reads like a config key / `.kw` token: a soft-teal
-  pill (`bg-primary-soft text-primary-soft-text`) with a hairline `border-primary-soft-border`,
-  3px radius. Status variants use the matching `-soft` token trio.
+- Mono, small, **3px** radius, like every other control.
+- **Status badges are a soft bevel, not an outline.** Use the `bevel-<colour>` utility
+  (`theme.css`) with the matching text colour: `text-success-soft-text bevel-success-soft-text`,
+  neutral states `text-on-surface-muted bevel-neutral`. No `border`, no `bg-*`; the utility
+  draws a faint tint under glass. Light mode: tint plus a faint white sheen fading top to bottom,
+  a hairline ring of the tone with a white highlight just inside its top edge (the ring stays
+  visible all round), and a soft glow of the tone below. Dark mode:
+  flat see-through tint, light top edge, toned bottom edge. Keep the light sheen faint and
+  never add a darker bottom edge or a hard drop shadow; that reads as 2007 gloss.
+- **Grey is `bevel-neutral`, never `bevel-on-surface-<x>`.** A grey tint has no hue to carry
+  the toned edges, so in light mode it would be all edge. `bevel-neutral` is the same glass over a
+  lighter (2%) grey tint.
+- **Tags** (task groups like Health, Services: the default `Badge`) are the neutral bevel:
+  `text-on-surface-muted bevel-neutral`. `outline` badges (task source, compose) stay
+  a plain hairline `border`.
+- Don't add a coloured `border` to a badge; that is the look the bevel replaced.
+- **Selected / active is a `bevel-primary`.** The same treatment marks "this one": the active
+  nav item, the selected run row, the active filter tab, applied filter chips and link chips.
+  Drop the element's border colour (`border-transparent`) rather than stacking one on top.
+  The bevel is the whole cue: no status-coloured bar beside the selected row. A run that
+  arrives live drops into the list wearing the same primary bevel, which fades back into the
+  list over a second and a half (`.run-arrive`).
+- **List entries and hover are bevels too.** A clickable entry (overview task rows,
+  `TaskCard`) is a `bevel-neutral` that lifts to `hover:bevel-primary`; a row that only
+  highlights on hover (sidebar nav, recent activity) gets `hover:bevel-neutral`. An entry that
+  is an alarm (needs attention) is a `bevel-danger-soft-text`. No coloured left keyline
+  (`border-l-4 border-l-<tone>`): state lives in the entry's dot or badge.
 
 ## Terminal / code surfaces
 
-- Background `--rw-con-bg` / `--rw-term` (fixed dark). Text `--rw-con-text`. Dim/gutter
-  `--rw-con-dim` / `--rw-con-gutter`.
+- Log console: background `--rw-con-bg`, chrome `--rw-con-panel`, text `--rw-con-text`,
+  dim/gutter `--rw-con-dim` / `--rw-con-gutter`, hairlines `--rw-con-line`, state colours
+  `--rw-con-accent` / `-ok` / `-warn` / `-bad`. All of them flip with the theme.
+- Code blocks and website terminals: background `--rw-term` (fixed dark).
 - Syntax tokens: comment `--rw-syn-comment`, keyword `--rw-syn-kw`, string `--rw-syn-str`,
   number `--rw-syn-num`, punctuation `--rw-syn-punc`, function `--rw-syn-fn`.
 - These are added to `theme-tokens.css` in Phase 1. Use them; do not invent new ones.
@@ -140,10 +227,24 @@ inline — there is no duration scale to reach for.
   knock out the line, mono ~10.5px, **lowercase**, tracked `0.06em`. A short state token may
   ride the same line on the right, colored by the `-soft-text` tokens. Lowercase is what
   separates a pane title from an eyebrow; don't mix the two voices on one element.
-- **Tint is for alarms only.** In a row of stat panes, every pane sits on plain
-  `border-outline bg-surface-raised` and carries its state in the tag word. Only a genuine
-  problem (something to triage) gets a tinted surface, so a failure is the one lit thing on
-  the page. Tinting the healthy states too is what turns a status row into decoration.
+- **Tint is for alarms only.** Stats sit in one readout panel: a single bordered panel split
+  into cells by hairlines (`gap-px` over `bg-outline`), each titled by a lowercase mono label.
+  A number stays neutral while things are fine and takes a tone only when they aren't, so a
+  failure is the one lit thing on the page.
+- **Charts show what a number is made of.** A chart lives in an ordinary titled card and
+  leads with its headline number (large mono, the unit small and muted beside it), with the
+  legend under it doubling as the readout. Time goes in a stacked bar chart: one bar per
+  hour with a 3px rounded top, failures on the baseline, segments flush with no gap between them, dashed
+  hairline gridlines at half and at a round top value labelled on the right, mono hour
+  marks below. Pointing at a bar dims the rest and the headline reads that bar. A ratio
+  (healthy tasks, success rate) is a small ring with round-capped slices, set beside its
+  number and a short label. A live reading over time (CPU, memory) is a `Sparkline` on the
+  same unframed plot: dashed hairlines at the top and half, a solid baseline, a 1.5px line
+  over an area that fades out toward the baseline, and a dot on the newest value. It only
+  draws samples it has, so a short history starts part way across instead of a flat zero. Fills use the chart tokens (`chart-good`, `chart-bad`,
+  `chart-other`): primary teal as is, the danger red with its chroma cut (same lightness, not
+  washed toward white) and a quiet grey, so failures are still the one red thing without
+  shouting. A number turns `danger-soft-text` only when it isn't all good.
 - **No framed icon badges.** A big mono number in a tab-titled pane says "operator console";
   a soft-tinted rounded square holding a lucide glyph says "dashboard template". If a stat
   needs an icon to be legible, the label is wrong.

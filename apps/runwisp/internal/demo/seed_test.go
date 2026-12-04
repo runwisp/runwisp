@@ -67,6 +67,9 @@ cron           = "15 * * * *"
 retry_attempts = 1
 retry_delay    = "30s"
 run = '''
+echo "probing"
+echo "probe sent"
+sleep 1
 echo "boom" >&2
 exit 1
 '''
@@ -228,6 +231,18 @@ func TestSeed(t *testing.T) {
 		}
 		if retries == 0 {
 			t.Fatal("no retries of an always-failing task with retry_attempts = 1")
+		}
+	})
+
+	t.Run("stderr lands after the stdout written before it", func(t *testing.T) {
+		for _, r := range byTask["flaky"] {
+			if *r.EndReason != model.ReasonFailed {
+				continue // missed while the daemon was down: no log
+			}
+			log := readLog(t, logDir, r)
+			if sent, boom := strings.Index(log, "probe sent"), strings.Index(log, "boom"); sent < 0 || boom < sent {
+				t.Fatalf("run %s log out of order:\n%s", r.ID, log)
+			}
 		}
 	})
 
@@ -476,7 +491,9 @@ func TestSeedDemoConfig(t *testing.T) {
 	defer db.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	now := time.Now()
+	// Pinned: the seeder's randomness derives from now, and whether a failure
+	// lands in the unread window is luck, so a moving now made this flaky.
+	now := time.Date(2026, 6, 2, 12, 0, 0, 0, time.UTC)
 	if _, err := seedWith(ctx, db, cfg, t.TempDir(), now, seedOptions{
 		lookback:        3 * 24 * time.Hour,
 		maxPerScheduled: 30,

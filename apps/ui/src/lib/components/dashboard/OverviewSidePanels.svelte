@@ -46,12 +46,6 @@
         onRunClick: (taskName: string, runId: string) => void;
         getInstanceCount: (taskName: string) => number;
     } = $props();
-
-    // Cap the "Up next" list so a long schedule can't run the column off the
-    // page; the badge still counts them all and a footer names the remainder.
-    const UPCOMING_LIMIT = 5;
-    let visibleUpcoming = $derived(upcomingTasks.slice(0, UPCOMING_LIMIT));
-    let upcomingOverflow = $derived(Math.max(0, upcomingTasks.length - UPCOMING_LIMIT));
 </script>
 
 {#snippet cardHeader(
@@ -68,20 +62,19 @@
 {#snippet emptyNote(Icon: Component, text: string, good: boolean)}
     <div
         class="mt-4 flex items-center gap-2 rounded-[3px] px-3 py-2.5 {good
-            ? 'bg-success-soft text-success-soft-text'
-            : 'bg-surface-sunken text-on-surface-muted'}"
+            ? 'text-success-soft-text bevel-success-soft-text'
+            : 'text-on-surface-muted bevel-neutral'}"
     >
         <Icon size={14} />
         <span class="text-sm">{text}</span>
     </div>
 {/snippet}
 
-<!-- flex-1 lets the panels fill the left column's leftover height; the md:grid-rows-1
-     1fr track then stretches each card to the full height so their ends line up
-     with the taller Recent activity rail beside them. -->
+<!-- The md:grid-rows-1 1fr track stretches each card to the grid cell's height so
+     their ends line up with Recent activity beside them. -->
 <div
     class={[
-        "grid flex-1 grid-cols-1 gap-4 md:grid-rows-1",
+        "grid grid-cols-1 gap-4 md:grid-rows-1",
         showUpcoming ? "md:grid-cols-3" : "md:grid-cols-2",
     ]}
 >
@@ -195,14 +188,16 @@
     </Card>
 
     {#if showUpcoming}
-        <Card>
+        <Card class="flex flex-col" bodyClass="flex min-h-0 flex-1 flex-col">
             {@render cardHeader("Up next", upcomingTasks.length, "info")}
 
             {#if upcomingTasks.length === 0}
                 {@render emptyNote(Clock3, "No scheduled runs queued", false)}
             {:else}
-                <div class="mt-4 space-y-2">
-                    {#each visibleUpcoming as task (task.task.name)}
+                <!-- Every scheduled task, scrolling inside the card: the cap keeps a
+                     long schedule from stretching the whole row of cards. -->
+                <div class="mt-4 max-h-[27rem] min-h-0 flex-1 space-y-2 overflow-y-auto">
+                    {#each upcomingTasks as task (task.task.name)}
                         <TaskCard accent="aurora" onclick={() => onTaskClick(task.task.name)}>
                             <div class="flex items-start justify-between gap-2">
                                 <div class="@container min-w-0 flex-1">
@@ -243,12 +238,6 @@
                             </div>
                         </TaskCard>
                     {/each}
-
-                    {#if upcomingOverflow > 0}
-                        <p class="pt-1 text-center text-xs text-on-surface-muted">
-                            +{upcomingOverflow} more
-                        </p>
-                    {/if}
                 </div>
             {/if}
         </Card>

@@ -111,9 +111,9 @@
         </div>
     </div>
     <div
-        class="flex items-start gap-3 rounded-[4px] border p-3 {isError
-            ? 'border-danger-soft-border bg-danger-soft'
-            : 'border-outline bg-surface-sunken'}"
+        class="flex items-start gap-3 rounded-[3px] p-3 {isError
+            ? 'bevel-danger-soft-text'
+            : 'bevel-neutral'}"
     >
         <Info size={18} class="mt-0.5 {isError ? 'text-danger-surface' : 'text-primary'}" />
         <div>
@@ -145,7 +145,7 @@
             {#each cronExamples as example (example.cron)}
                 <button
                     type="button"
-                    class="flex w-full items-center justify-between rounded-[3px] px-3 py-2 text-left hover:bg-surface-sunken"
+                    class="flex w-full items-center justify-between rounded-[3px] px-3 py-2 text-left hover:bevel-neutral"
                     onclick={() => selectExample(example.cron)}
                 >
                     <code class="font-mono text-sm text-on-surface">{example.cron}</code>

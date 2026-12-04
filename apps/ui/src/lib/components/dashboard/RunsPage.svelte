@@ -52,54 +52,59 @@
     let panes = $derived(rail.panes(!!selection.selectedRun, false));
 </script>
 
-<!-- Card-less, full-bleed: the history rail and detail panel fill the content
-     area edge-to-edge (cancelling AppLayout's p-6), divided only by the rail's
-     right border, the same chrome-less frame as a task's detail page. -->
-<div class="-m-6 flex h-[calc(100%+3rem)] min-h-0 flex-col md:flex-row">
-    {#if panes.list}
-        <RunsList
-            items={live.source.items}
-            total={live.source.total}
-            loading={live.loading}
-            bind:filters
-            onLoadMore={() => live.source.loadMore()}
-            selectedRunId={selection.selectedRunId}
-            onselect={(id) => {
-                selection.userSelectedRunId = id;
-                rail.picked();
-            }}
-            showFilters
-            showTask
-            tasks={taskStore.items}
-            showTaskName
-            emptyText="No runs found"
-            emptyDescription="Trigger a task manually with Re-run, or wait for a schedule to fire."
-            bulkActions={!authStore.current.readOnly}
-            onBulkCancel={selection.handleBulkCancel}
-            onBulkDelete={selection.handleBulkDelete}
-            onBulkRerun={selection.handleBulkRerun}
-            {getInstanceCount}
-            motion={live.source.motion}
-            usageBars
-            folded={rail.listFolded}
-            onToggleFold={rail.collapsible ? rail.toggleList : undefined}
-        />
-    {/if}
+<!-- Full-bleed (cancelling AppLayout's p-6): the history rail and detail panel
+     sit in one card below the header card, divided only by the rail's right
+     border, the same frame as a task's detail page. -->
+<div class="-m-6 flex h-[calc(100%+3rem)] min-h-0 flex-col">
+    <div
+        class="mt-2 flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row lg:gap-2 lg:*:rounded-[3px] lg:*:border lg:*:border-outline"
+    >
+        {#if panes.list}
+            <RunsList
+                items={live.source.items}
+                total={live.source.total}
+                loading={live.loading}
+                bind:filters
+                onLoadMore={() => live.source.loadMore()}
+                selectedRunId={selection.selectedRunId}
+                onselect={(id) => {
+                    selection.userSelectedRunId = id;
+                    rail.picked();
+                }}
+                showFilters
+                showTask
+                tasks={taskStore.items}
+                showTaskName
+                emptyText="No runs found"
+                emptyDescription="Trigger a task manually with Re-run, or wait for a schedule to fire."
+                bulkActions={!authStore.current.readOnly}
+                onBulkCancel={selection.handleBulkCancel}
+                onBulkDelete={selection.handleBulkDelete}
+                onBulkRerun={selection.handleBulkRerun}
+                {getInstanceCount}
+                motion={live.source.motion}
+                usageBars
+                folded={rail.listFolded}
+                onToggleFold={rail.collapsible ? rail.toggleList : undefined}
+            />
+        {/if}
 
-    {#if panes.detail}
-        <RunDetailPanel
-            run={selection.selectedRun}
-            {...live.logSession}
-            showTaskName
-            onDelete={authStore.current.readOnly ? undefined : selection.deleteSingle}
-            onBack={rail.phone ? rail.back : undefined}
-            {getInstanceCount}
-            getLiveUsage={(id) => systemStore.runUsage(id)}
-            fetchStreak={runsApi.getStreak}
-            onOpenRun={selection.open}
-            motion={live.source.motion}
-            notFound={selection.deepLinkMissing}
-            loading={(live.loading && live.source.items.length === 0) || selection.deepLinkPending}
-        />
-    {/if}
+        {#if panes.detail}
+            <RunDetailPanel
+                run={selection.selectedRun}
+                {...live.logSession}
+                showTaskName
+                onDelete={authStore.current.readOnly ? undefined : selection.deleteSingle}
+                onBack={rail.phone ? rail.back : undefined}
+                {getInstanceCount}
+                getLiveUsage={(id) => systemStore.runUsage(id)}
+                fetchStreak={runsApi.getStreak}
+                onOpenRun={selection.open}
+                motion={live.source.motion}
+                notFound={selection.deepLinkMissing}
+                loading={(live.loading && live.source.items.length === 0) ||
+                    selection.deepLinkPending}
+            />
+        {/if}
+    </div>
 </div>

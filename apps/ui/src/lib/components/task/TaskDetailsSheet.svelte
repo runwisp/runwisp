@@ -36,7 +36,7 @@
                 </h3>
                 {#if section.command}
                     <pre
-                        class="overflow-x-auto rounded-[3px] bg-surface-sunken px-3 py-2 font-mono text-xs whitespace-pre text-on-surface"
+                        class="overflow-x-auto rounded-[3px] border border-outline-faint bg-surface-sunken px-3 py-2 font-mono text-xs whitespace-pre text-on-surface"
                         data-testid="task-command">{section.command}</pre>
                 {/if}
                 {#if section.path}

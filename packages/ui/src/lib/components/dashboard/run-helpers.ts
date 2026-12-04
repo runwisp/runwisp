@@ -399,7 +399,8 @@ export function runRowReadout(
         // "#137" keeps the readout column narrow; the row's title spells it out.
         return runNeverStarted(run) ? "didn't start" : "#" + String(run.exitCode);
     }
-    return runDuration(run) ?? "—";
+    // "3m27s": the rows are tight, so the readout drops the space.
+    return runDuration(run)?.replace(" ", "") ?? "—";
 }
 
 export interface HighlightParts {

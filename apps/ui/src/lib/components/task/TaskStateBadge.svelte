@@ -33,12 +33,13 @@
 
     // The palette has five distinct hues (info is the brand teal too), so the
     // state words share them by meaning: teal is busy right now, green is
-    // healthy, amber is held back on purpose, red needs a look.
-    const NEUTRAL = "border-outline bg-surface-sunken text-on-surface-muted";
-    const BUSY = "border-primary-soft-border bg-primary-soft text-primary-soft-text";
-    const HEALTHY = "border-success-soft-border bg-success-soft text-success-soft-text";
-    const HELD_BACK = "border-warning-soft-border bg-warning-soft text-warning-soft-text";
-    const NEEDS_LOOK = "border-danger-soft-border bg-danger-soft text-danger-soft-text";
+    // healthy, amber is held back on purpose, red needs a look. Each is a
+    // soft bevel in its tone (DESIGN.md "Badges").
+    const NEUTRAL = "text-on-surface-muted bevel-neutral";
+    const BUSY = "text-primary-soft-text bevel-primary-soft-text";
+    const HEALTHY = "text-success-soft-text bevel-success-soft-text";
+    const HELD_BACK = "text-warning-soft-text bevel-warning-soft-text";
+    const NEEDS_LOOK = "text-danger-soft-text bevel-danger-soft-text";
 
     // Full class literals so Tailwind's scanner sees them.
     const LOOKS: Record<StripBadgeKind, { tone: string; icon: Component; spin?: true }> = {
@@ -61,7 +62,7 @@
         size === "sm" ? "gap-1 px-1.5 py-px text-xs" : "gap-1.5 px-2 py-0.5 text-[13px]",
     );
     const classes = $derived(
-        `inline-flex shrink-0 items-center rounded-[3px] border font-mono font-semibold whitespace-nowrap ${look.tone} ${sizing} ${className}`,
+        `inline-flex shrink-0 items-center rounded-[3px] font-mono font-semibold whitespace-nowrap ${look.tone} ${sizing} ${className}`,
     );
 </script>
 
@@ -78,7 +79,7 @@
     {@const runId = badge.runId}
     <button
         type="button"
-        class="{classes} cursor-pointer underline decoration-dotted underline-offset-3"
+        class="{classes} cursor-pointer hover:bevel-strong active:translate-y-px"
         title={badge.title}
         data-testid="task-state"
         onclick={() => onOpenRun(runId)}

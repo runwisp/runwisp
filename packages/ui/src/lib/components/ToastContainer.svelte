@@ -19,19 +19,6 @@
         }
     }
 
-    function getColorClasses(type: Toast["type"]) {
-        switch (type) {
-            case "success":
-                return "border-success-soft-border text-success-soft-text";
-            case "error":
-                return "border-danger-soft-border text-danger-soft-text";
-            case "warning":
-                return "border-warning-soft-border text-warning-soft-text";
-            case "info":
-                return "border-primary-soft-border text-primary-soft-text";
-        }
-    }
-
     function getIconColor(type: Toast["type"]) {
         switch (type) {
             case "success":
@@ -57,9 +44,7 @@
         <div
             in:fly={{ y: 20, duration: 300 }}
             out:fade={{ duration: 200 }}
-            class="pointer-events-auto isolate flex max-w-md min-w-[320px] items-start gap-3 rounded-[4px] border bg-surface-overlay px-4 py-3 shadow-lg {getColorClasses(
-                toastItem.type,
-            )}"
+            class="pointer-events-auto isolate flex max-w-md min-w-[320px] items-start gap-3 rounded-[3px] border frost px-4 py-3 text-on-surface shadow-lg"
             role="alert"
         >
             <Icon
@@ -74,14 +59,14 @@
                         action.onClick();
                         toast.remove(toastItem.id);
                     }}
-                    class="flex-shrink-0 rounded-[3px] px-2 py-1 font-mono text-xs font-semibold text-on-surface underline-offset-2 hover:bg-surface-sunken hover:underline"
+                    class="flex-shrink-0 cursor-pointer rounded-[3px] px-2 py-1 font-mono text-xs font-semibold text-on-surface bevel-neutral hover:text-primary hover:bevel-primary active:translate-y-px"
                 >
                     {action.label}
                 </button>
             {/if}
             <button
                 onclick={() => toast.remove(toastItem.id)}
-                class="flex-shrink-0 rounded-[3px] p-1 text-on-surface-muted hover:bg-surface-sunken hover:text-on-surface"
+                class="flex-shrink-0 rounded-[3px] p-1 text-on-surface-muted hover:text-on-surface hover:bevel-neutral"
                 aria-label="Close notification"
             >
                 <X class="h-4 w-4" aria-hidden="true" />

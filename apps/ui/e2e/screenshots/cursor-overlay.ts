@@ -178,6 +178,60 @@ export class DemoCursor {
         await locator.click({ position });
     }
 
+    /**
+     * Drift slowly and level to a point over `ms`, like a hand reading along a
+     * chart, so hover states have time to show. moveTo is a quick reach.
+     */
+    async sweepTo(x: number, y: number, ms: number): Promise<void> {
+        const sx = this.x;
+        const sy = this.y;
+        await this.animate(ms, async (t) => {
+            await this.page.mouse.move(sx + (x - sx) * t, sy + (y - sy) * t);
+        });
+        this.x = x;
+        this.y = y;
+    }
+
+    /**
+     * Scroll whatever is under the pointer by `dy` px, eased over `ms` in
+     * frame-sized wheel ticks, so it glides like a trackpad instead of jumping.
+     */
+    async scroll(dy: number, ms = 700): Promise<void> {
+        let done = 0;
+        await this.animate(ms, async (t) => {
+            const next = Math.round(dy * t);
+            if (next !== done) await this.page.mouse.wheel(0, next - done);
+            done = next;
+        });
+    }
+
+    /**
+     * Drive `step` with the eased progress once a frame for `ms`, paced by the
+     * clock rather than a step count, so slow round trips to the browser can't
+     * stretch the motion.
+     */
+    private async animate(ms: number, step: (t: number) => Promise<void>): Promise<void> {
+        const start = Date.now();
+        for (;;) {
+            const p = Math.min(1, (Date.now() - start) / ms);
+            await step(DemoCursor.ease(p));
+            if (p === 1) return;
+            await this.page.waitForTimeout(16);
+        }
+    }
+
+    /**
+     * Smoothly scroll the container under the pointer until `locator` sits in
+     * the band between `top` and `bottom` (viewport px). Use before click() so
+     * moveOver's scrollIntoViewIfNeeded has nothing left to jump.
+     */
+    async scrollIntoView(locator: Locator, top: number, bottom: number): Promise<void> {
+        const box = await locator.boundingBox();
+        if (!box) throw new Error("scrollIntoView: target has no bounding box");
+        if (box.y >= top && box.y + box.height <= bottom) return;
+        await this.scroll(box.y + box.height / 2 - (top + bottom) / 2);
+    }
+
     /** Return to the canonical overview resting spot (used to close the loop). */
     async home(): Promise<void> {
         await this.moveTo(CURSOR_HOME.x, CURSOR_HOME.y);

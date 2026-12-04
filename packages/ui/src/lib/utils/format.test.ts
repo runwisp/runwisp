@@ -1,12 +1,13 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
     formatBytes,
     formatCalendarDate,
     formatClockTime,
     formatDayMonth,
+    formatRunDay,
     formatDuration,
     formatDurationExact,
     parseDuration,
@@ -258,6 +259,39 @@ describe("formatDayMonth", () => {
         const r = formatDayMonth("2026-06-22T12:00:00Z");
         expect(r).toMatch(/\d/);
         expect(r).not.toContain("2026");
+    });
+});
+
+describe("formatRunDay", () => {
+    // Midday UTC keeps the calendar day stable across every timezone.
+    const now = new Date("2026-12-04T12:00:00Z");
+
+    it("shows weekday, day and month within a year", () => {
+        const r = formatRunDay("2026-12-04T12:00:00Z", now);
+        expect(r).toMatch(/^\S+ 4 \S+$/);
+        expect(r).not.toContain("2026");
+    });
+
+    it("swaps the weekday for the year once a run is over a year old", () => {
+        expect(formatRunDay("2025-11-05T12:00:00Z", now)).toMatch(/^5 \S+ 2025$/);
+    });
+
+    it("keeps the month a capitalized name in locales that number or lower-case it", async () => {
+        // Slovak renders day + short month as "4. 12." and names in lower case.
+        const Real = Intl.DateTimeFormat;
+        class Slovak extends Real {
+            constructor(_locale?: string, options?: Intl.DateTimeFormatOptions) {
+                super("sk-SK", options);
+            }
+        }
+        vi.stubGlobal("Intl", Object.assign(Object.create(Intl), { DateTimeFormat: Slovak }));
+        vi.resetModules();
+        try {
+            const { formatRunDay: slovakRunDay } = await import("./format.js");
+            expect(slovakRunDay("2026-12-04T12:00:00Z", now)).toBe("Pi 4 Dec");
+        } finally {
+            vi.unstubAllGlobals();
+        }
     });
 });
 

@@ -32,8 +32,8 @@ const ANSI_PALETTE: Record<number, string> = Object.freeze({
 export function ansiLineToHtml(text: string): string {
     return new Convert({
         escapeXML: true,
-        fg: "var(--rw-color-mist-200)",
-        bg: "var(--rw-color-mist-950)",
+        fg: "var(--rw-con-text)",
+        bg: "var(--rw-con-bg)",
         colors: ANSI_PALETTE,
     }).toHtml(text);
 }

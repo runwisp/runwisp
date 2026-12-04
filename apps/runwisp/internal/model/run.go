@@ -385,6 +385,21 @@ func (r *Run) DisplayStatus() string {
 	return string(r.Status)
 }
 
+// RunActivity counts the runs created in each hour of a window, by outcome,
+// for the dashboard's activity chart. Buckets[i] covers the hour starting
+// Since + i hours.
+type RunActivity struct {
+	Since   time.Time           `json:"since" doc:"Start of the first bucket"`
+	Buckets []RunActivityBucket `json:"buckets" doc:"One bucket per hour, oldest first"`
+}
+
+// RunActivityBucket is one hour of RunActivity.
+type RunActivityBucket struct {
+	Succeeded int64 `json:"succeeded" doc:"Runs that succeeded"`
+	Failed    int64 `json:"failed" doc:"Runs that failed (as in the run summary, missed runs excluded)"`
+	Other     int64 `json:"other" doc:"Every other run: running, skipped, missed, stopped"`
+}
+
 // RunSummary holds aggregate run statistics surfaced by the GET /api/runs
 // summary endpoint.
 type RunSummary struct {

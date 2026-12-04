@@ -69,7 +69,7 @@
 
         {#if docsUrl}
             <span
-                class="inline-flex items-center gap-1 rounded-[3px] border border-primary-soft-border bg-primary-soft px-1.5 py-0.5 font-mono text-2xs font-medium text-primary-soft-text"
+                class="inline-flex items-center gap-1 rounded-[3px] px-1.5 py-0.5 font-mono text-2xs font-medium text-primary-soft-text bevel-primary"
             >
                 Read the docs <span aria-hidden="true">↗</span>
             </span>
@@ -77,7 +77,7 @@
 
         {#if notification.runId}
             <span
-                class="inline-flex items-center gap-1 rounded-[3px] border border-primary-soft-border bg-primary-soft px-1.5 py-0.5 font-mono text-2xs font-medium text-primary-soft-text"
+                class="inline-flex items-center gap-1 rounded-[3px] px-1.5 py-0.5 font-mono text-2xs font-medium text-primary-soft-text bevel-primary"
             >
                 View run #{formatShortId(notification.runId)} <span aria-hidden="true">→</span>
             </span>
@@ -107,7 +107,7 @@
             : resolve(`/tasks/${encodeURIComponent(notification.taskName)}`)}
         {onclick}
         data-testid="notification-item"
-        class="flex gap-3 rounded-[4px] border border-outline-faint bg-surface-raised p-3 no-underline hover:border-outline-hover hover:bg-surface-sunken"
+        class="flex gap-3 rounded-[3px] border border-transparent p-3 no-underline bevel-neutral hover:bevel-primary"
         aria-label={notification.title || notification.kind}
     >
         {@render body()}
@@ -119,7 +119,7 @@
         variant="unstyled"
         {onclick}
         data-testid="notification-item"
-        class="flex gap-3 rounded-[4px] border border-outline-faint bg-surface-raised p-3 no-underline hover:border-outline-hover hover:bg-surface-sunken"
+        class="flex gap-3 rounded-[3px] border border-transparent p-3 no-underline bevel-neutral hover:bevel-primary"
         aria-label={notification.title || notification.kind}
     >
         {@render body()}
@@ -127,7 +127,7 @@
 {:else}
     <article
         data-testid="notification-item"
-        class="flex gap-3 rounded-[4px] border border-outline-faint bg-surface-raised p-3 hover:border-outline-hover hover:bg-surface-sunken"
+        class="flex gap-3 rounded-[3px] border border-transparent p-3 bevel-neutral"
         aria-label={notification.title || notification.kind}
     >
         {@render body()}

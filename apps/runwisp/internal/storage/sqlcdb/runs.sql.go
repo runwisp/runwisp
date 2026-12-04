@@ -293,6 +293,55 @@ func (q *Queries) GetRun(ctx context.Context, id string) (Run, error) {
 	return i, err
 }
 
+const getRunActivity = `-- name: GetRunActivity :many
+SELECT
+  CAST(substr(created_at, 1, 16) AS TEXT) AS minute,
+  CAST(SUM(CASE WHEN end_reason = 'succeeded' THEN 1 ELSE 0 END) AS INTEGER) AS succeeded,
+  CAST(SUM(CASE WHEN is_failure = 1 AND end_reason != 'missed' THEN 1 ELSE 0 END) AS INTEGER) AS failed,
+  CAST(COUNT(*) AS INTEGER) AS total
+FROM runs
+WHERE deleted_at IS NULL AND created_at >= ?1
+GROUP BY minute
+`
+
+type GetRunActivityRow struct {
+	Minute    string `json:"minute"`
+	Succeeded int64  `json:"succeeded"`
+	Failed    int64  `json:"failed"`
+	Total     int64  `json:"total"`
+}
+
+// Runs created at or after since, counted per minute (created_at is UTC text,
+// so its first 16 characters are the minute) and by outcome, with 'failed'
+// defined as in GetRunSummary. The caller folds minutes into its own buckets.
+func (q *Queries) GetRunActivity(ctx context.Context, since time.Time) ([]GetRunActivityRow, error) {
+	rows, err := q.db.QueryContext(ctx, getRunActivity, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []GetRunActivityRow{}
+	for rows.Next() {
+		var i GetRunActivityRow
+		if err := rows.Scan(
+			&i.Minute,
+			&i.Succeeded,
+			&i.Failed,
+			&i.Total,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getRunByExecutionID = `-- name: GetRunByExecutionID :one
 SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason, signal FROM runs WHERE execution_id = ? AND deleted_at IS NULL LIMIT 1
 `

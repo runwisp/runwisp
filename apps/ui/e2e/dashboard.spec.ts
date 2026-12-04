@@ -11,7 +11,8 @@ test.describe("dashboard", () => {
         await page.goto("/");
 
         await expect(page.getByRole("heading", { name: "Tasks" })).toBeVisible();
-        await expect(page.getByText("Healthy tasks")).toBeVisible();
+        await expect(page.getByRole("img", { name: /^Runs per hour/ })).toBeVisible();
+        await expect(page.getByText("tasks healthy", { exact: true })).toBeVisible();
     });
 
     test("updates the dashboard timezone after a timezone-only reload", async ({

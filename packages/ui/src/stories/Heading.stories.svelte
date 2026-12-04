@@ -24,7 +24,7 @@
 
 <!-- A card title: the semantic level stays, the size shrinks. -->
 <Story name="Card title" asChild>
-    <div class="max-w-sm rounded-[4px] border border-outline bg-surface-raised p-4">
+    <div class="max-w-sm rounded-[3px] border border-outline bg-surface-raised p-4">
         <Heading level={2} size="sm" id="resources-title">System resources</Heading>
         <Text size="sm" color="muted" class="mt-2">CPU and memory over the last hour.</Text>
     </div>

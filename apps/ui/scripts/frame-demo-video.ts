@@ -28,7 +28,8 @@ const chromePath = join(uiDir, "e2e/screenshots/browser-frame.png");
 const DISPLAY_ORIGIN = "http://localhost:9477";
 
 // Geometry of browser-frame.png in its own (2x) pixels. The capture is
-// 1280x800 CSS pixels, so it lands 2x scaled in the transparent hole.
+// 2560x1600 device pixels (playwright.demo-video.config.ts), the size of the
+// transparent hole.
 const LAYOUT = {
     content: { x: 48, y: 212, w: 2560, h: 1600, radius: 30 },
     url: { x: 634, baseline: 182, maxX: 2150 },

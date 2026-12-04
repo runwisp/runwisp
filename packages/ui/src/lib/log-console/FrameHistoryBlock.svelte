@@ -19,7 +19,7 @@
 </script>
 
 <div
-    class="frame-history absolute right-0 left-0 overflow-y-auto border-y border-[var(--rw-con-gutter)] bg-[var(--rw-con-panel)]"
+    class="frame-history absolute right-0 left-0 overflow-y-auto border-y border-[var(--rw-con-line)] bg-[var(--rw-con-panel)]"
     style="top: {top}px; height: {history.blockHeight}px;"
 >
     <div style="padding: {FRAME_BLOCK_PAD}px 0;">

@@ -71,7 +71,7 @@
     const framed = $derived(variant === "framed");
 </script>
 
-<div class="group {framed ? `rounded-[4px] border ${frameClass}` : ''} {className}">
+<div class="group {framed ? `rounded-[3px] border ${frameClass}` : ''} {className}">
     <div class="flex items-center gap-3 {framed ? 'px-4' : ''}">
         {#if leading}
             <div class="flex shrink-0 items-center">

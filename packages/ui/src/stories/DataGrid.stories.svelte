@@ -164,7 +164,7 @@
 </Story>
 
 <Story name="Bare With Footer, No Header" asChild>
-    <div class="rounded-[4px] border border-outline">
+    <div class="rounded-[3px] border border-outline">
         <DataGrid columns={[nameColumn]} data={tasks} bare showHeader={false}>
             {#snippet footer()}
                 <button class="font-mono text-xs text-primary hover:underline">Load more</button>

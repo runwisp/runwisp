@@ -124,7 +124,7 @@
                 {#each addable as field (field.key)}
                     <button
                         type="button"
-                        class="rounded-[3px] px-2.5 py-1.5 text-left text-sm text-on-surface-muted hover:bg-surface-sunken hover:text-on-surface"
+                        class="rounded-[3px] px-2.5 py-1.5 text-left text-sm text-on-surface-muted hover:text-on-surface hover:bevel-neutral"
                         onclick={(e) => {
                             // Stop the click reaching window: the pill we're about
                             // to add auto-opens its editor, and this same click would
@@ -142,7 +142,7 @@
 
     {#if anyActive}
         <button
-            class="inline-flex items-center gap-1.5 rounded-[3px] px-2.5 py-2 text-sm font-medium text-on-surface-muted hover:bg-surface-sunken hover:text-on-surface"
+            class="inline-flex items-center gap-1.5 rounded-[3px] px-2.5 py-2 text-sm font-medium text-on-surface-muted hover:text-on-surface hover:bevel-neutral"
             onclick={reset}
         >
             <RotateCcw size={14} />
