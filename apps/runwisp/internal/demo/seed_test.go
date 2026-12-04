@@ -491,7 +491,9 @@ func TestSeedDemoConfig(t *testing.T) {
 	defer db.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	now := time.Now()
+	// Pinned: the seeder's randomness derives from now, and whether a failure
+	// lands in the unread window is luck, so a moving now made this flaky.
+	now := time.Date(2026, 6, 2, 12, 0, 0, 0, time.UTC)
 	if _, err := seedWith(ctx, db, cfg, t.TempDir(), now, seedOptions{
 		lookback:        3 * 24 * time.Hour,
 		maxPerScheduled: 30,
