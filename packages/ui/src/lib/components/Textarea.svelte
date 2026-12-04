@@ -36,7 +36,7 @@
     const textareaClasses = `
 		w-full px-3.5 py-2.5 rounded-[3px] border font-mono
 		text-sm bg-surface-raised text-on-surface placeholder:text-on-surface-faint
-		focus:outline-none focus:ring-2 focus:ring-offset-2
+		focus:outline-none focus:ring-1
 		disabled:bg-surface-sunken disabled:text-on-surface-muted disabled:cursor-not-allowed
 			`;
 

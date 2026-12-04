@@ -51,7 +51,7 @@
         class="
 			absolute z-50 {positionClasses[position]}
 			pointer-events-none invisible rounded-[3px]
-			border border-outline bg-surface-overlay px-2.5 py-1.5 font-sans
+			border frost px-2.5 py-1.5 font-sans
 			text-xs
 			{wide ? 'w-max max-w-xs whitespace-normal' : 'whitespace-nowrap'}
 			text-on-surface opacity-0 transition-[opacity,visibility]

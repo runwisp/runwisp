@@ -345,9 +345,14 @@
  * theme.css so apps/docs (no Tailwind) gets the same treatment as the
  * Svelte apps. */
 
-:focus-visible {
-    outline: 2px solid var(--rw-ring);
-    outline-offset: 2px;
+/* The default ring, in the base layer: unlayered it would outrank every
+ * utility, so a field's own focus style (outline-none plus its border ring)
+ * could never switch it off and focus would draw two rings. */
+@layer base {
+    :focus-visible {
+        outline: 2px solid var(--rw-ring);
+        outline-offset: 2px;
+    }
 }
 
 ::selection {
