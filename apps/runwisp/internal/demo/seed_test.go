@@ -41,28 +41,31 @@ func loadConfigTOML(t *testing.T, toml string) *config.Config {
 	return cfg
 }
 
-// syntheticConfig is a tiny stand-in for the real demo config: an always-green
-// cron task, an always-red cron task that allows a retry, a manual task, the
-// hour-long task whose history is faked, and a two-instance service. It exercises every seeding mechanic (cron alignment,
-// real outcomes, retry linkage, instance indexing) cheaply, over a short
-// lookback with only a few service runs. The service window stays generous:
-// on a loaded CI runner, shell spawn alone can take tens of ms, and a window
-// shorter than that kills the worker before it logs its first line.
+// syntheticConfig is a tiny stand-in for the real demo config with one task
+// per seeding mechanic. Durations come from the scripts' own sleeps, so the
+// assertions below can check them exactly; nothing here really waits.
 const syntheticConfig = `
 [daemon]
 timezone = "UTC"
 
 [defaults]
+shell     = "/bin/bash"
 keep_runs = 60
+catch_up  = 1
 
 [tasks.tick]
 cron = "15 * * * *"
-run = "sleep 0.02; echo tick-ok"
+run  = "echo tick-start; sleep 40; sleep 2.5; echo tick-ok"
+
+[tasks.slowpoke]
+cron    = "45 * * * *"
+timeout = "10m"
+run     = "echo slow-start; sleep 3600; echo never-printed"
 
 [tasks.flaky]
-cron = "15 * * * *"
+cron           = "15 * * * *"
 retry_attempts = 1
-retry_delay = "30s"
+retry_delay    = "30s"
 run = '''
 echo "boom" >&2
 exit 1
@@ -70,7 +73,9 @@ exit 1
 
 [tasks.deploy-thing]
 manual_trigger = true
-run = "echo deployed"
+on_overlap     = "queue"
+max_queued     = 1
+run            = "sleep 120; echo deployed"
 
 [tasks.export-thing]
 manual_trigger = true
@@ -82,18 +87,31 @@ params = [
 run = '''
 set -eu
 echo "tenant=${ORG_ID}"
-printf 'arg=%s\n' '''
+printf 'arg=%s\\n' '''
 
 [tasks.analytics-export]
-cron = "*/15 * * * *"
+cron       = "*/15 * * * *"
 on_overlap = "skip"
-run = "sleep 3600; echo synced"
+run        = "sleep 3600; echo synced"
+
+[tasks.syncer]
+cron       = "*/30 * * * *"
+on_overlap = "kill"
+run        = "echo sync-start; sleep 2700; echo sync-done"
+
+[tasks.warmup]
+run_on_start = true
+run          = "sleep 5; echo warm"
 
 [services.worker]
-instances = 2
+instances        = 2
+restart_attempts = 2
 run = '''
-echo "started $$"
-sleep 30
+echo "started"
+while true; do
+  sleep 600
+  echo "beat"
+done
 '''
 `
 
@@ -108,173 +126,118 @@ func TestSeed(t *testing.T) {
 	ctx := context.Background()
 	logDir := filepath.Join(t.TempDir(), "logs")
 	now := time.Date(2026, 6, 2, 12, 0, 0, 0, time.UTC)
+	down, up := now.Add(-2*time.Hour), now.Add(-2*time.Hour+35*time.Minute)
 
 	n, err := seedWith(ctx, db, cfg, logDir, now, seedOptions{
-		lookback:           6 * time.Hour,
-		maxPerScheduled:    50,
-		serviceWindow:      time.Second,
-		servicePerInstance: 4,
+		lookback:        6 * time.Hour,
+		maxPerScheduled: 50,
+		downtimeAgo:     2 * time.Hour,
+		downtimeLen:     35 * time.Minute,
+		fatalService:    "worker",
+		fatalAgo:        4 * time.Hour,
 	})
 	if err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	if n == 0 {
-		t.Fatal("seeded 0 runs")
+	all := queryAll(t, db, "")
+	if n == 0 || len(all) != n {
+		t.Fatalf("seeded %d runs, stored %d", n, len(all))
+	}
+	byTask := map[string][]model.Run{}
+	for _, r := range all {
+		byTask[r.TaskName] = append(byTask[r.TaskName], r)
+	}
+	for _, runs := range byTask {
+		slices.SortFunc(runs, func(a, b model.Run) int { return a.CreatedAt.Compare(b.CreatedAt) })
 	}
 
-	// Every executed run must be persisted.
-	sum, err := db.GetRunSummary(ctx)
-	if err != nil {
-		t.Fatalf("summary: %v", err)
-	}
-	if sum.Total != int64(n) {
-		t.Fatalf("summary total = %d, want %d", sum.Total, n)
-	}
-
-	t.Run("every run carries seeded resource usage", func(t *testing.T) {
-		for _, r := range queryAll(t, db, "tick") {
-			if r.PeakMemoryBytes == nil || *r.PeakMemoryBytes < 16<<20 || r.CPUTimeMs == nil {
+	t.Run("all runs are ended, backdated and carry seeded usage", func(t *testing.T) {
+		for _, r := range all {
+			if r.Status != model.PhaseEnded || r.EndReason == nil || r.EndedAt == nil {
+				t.Fatalf("run %s (%s) not ended: %+v", r.ID, r.TaskName, r)
+			}
+			if r.EndedAt.After(now) {
+				t.Fatalf("run %s (%s) ends %v, after now", r.ID, r.TaskName, r.EndedAt)
+			}
+			if r.StartedAt != nil && (r.PeakMemoryBytes == nil || *r.PeakMemoryBytes < 16<<20 || r.CPUTimeMs == nil) {
 				t.Fatalf("run %s usage = %v / %v, want a seeded peak and CPU time", r.ID, r.PeakMemoryBytes, r.CPUTimeMs)
 			}
 		}
 	})
 
-	t.Run("scheduled runs align to cron, are cron-triggered, and log for real", func(t *testing.T) {
-		// "15 * * * *" fires hourly on minute 15.
-		runs := queryAll(t, db, "tick")
+	t.Run("a run lasts exactly as long as its script sleeps", func(t *testing.T) {
+		runs := byTask["tick"]
 		if len(runs) == 0 {
 			t.Fatal("no tick runs")
 		}
 		for _, r := range runs {
-			if r.StartedAt == nil || r.StartedAt.Minute() != 15 {
-				t.Fatalf("run %s start minute = %v, want 15", r.ID, r.StartedAt)
+			if *r.EndReason == model.ReasonMissed {
+				continue
 			}
-			if r.TriggeredBy != model.TriggeredByCron {
-				t.Errorf("run %s triggered_by = %q, want cron", r.ID, r.TriggeredBy)
+			if *r.EndReason != model.ReasonSuccess {
+				t.Fatalf("run %s ended %s, want succeeded", r.ID, *r.EndReason)
 			}
-			if r.EndReason == nil || *r.EndReason != model.ReasonSuccess {
-				t.Errorf("run %s end reason = %v, want success (real exit 0)", r.ID, r.EndReason)
+			if r.TriggeredBy == model.TriggeredByCron && r.StartedAt.Minute() != 15 && !r.StartedAt.Equal(up) {
+				t.Errorf("run %s starts %v, want minute 15 (or the catch-up at %v)", r.ID, r.StartedAt, up)
 			}
-			assertFinalizedLog(t, logDir, r, 1)
-		}
-	})
-
-	t.Run("manual task is ui-triggered with a finalized log", func(t *testing.T) {
-		runs := queryAll(t, db, "deploy-thing")
-		if len(runs) == 0 {
-			t.Fatal("no deploy-thing runs")
-		}
-		for _, r := range runs {
-			if r.TriggeredBy != model.TriggeredByUI {
-				t.Errorf("manual run %s triggered_by = %q, want ui", r.ID, r.TriggeredBy)
-			}
-			assertFinalizedLog(t, logDir, r, 1)
-		}
-	})
-
-	t.Run("parameterised runs carry a resolved param set the command echoes", func(t *testing.T) {
-		runs := queryAll(t, db, "export-thing")
-		if len(runs) == 0 {
-			t.Fatal("no export-thing runs")
-		}
-		for _, r := range runs {
-			// ORG_ID (required env) and format (has a default) are always
-			// resolved; both must be persisted on every run.
-			org := r.Params["ORG_ID"]
-			if org == "" {
-				t.Fatalf("run %s missing resolved ORG_ID param: %#v", r.ID, r.Params)
-			}
-			if r.Params["format"] == "" {
-				t.Errorf("run %s missing resolved format param (has default): %#v", r.ID, r.Params)
-			}
-			// The executor injected the env var, so the real log echoes it —
-			// proving the resolve → persist → inject path end to end.
-			assertFinalizedLog(t, logDir, r, 1)
-			data, err := os.ReadFile(logutil.ResolveRunLogPath(logDir, r.TaskName, r.ID, r.CreatedAt))
-			if err != nil {
-				t.Fatalf("read log for run %s: %v", r.ID, err)
-			}
-			if want := "tenant=" + org; !strings.Contains(string(data), want) {
-				t.Errorf("run %s log missing %q; got:\n%s", r.ID, want, data)
+			assertDuration(t, r, 42500*time.Millisecond)
+			log := readLog(t, logDir, r)
+			if !strings.Contains(log, "tick-start") || !strings.Contains(log, "tick-ok") {
+				t.Errorf("run %s log = %q, want the script's real output", r.ID, log)
 			}
 		}
 	})
 
-	t.Run("service runs carry instance index and the service trigger", func(t *testing.T) {
-		runs := queryAll(t, db, "worker")
-		if len(runs) == 0 {
-			t.Fatal("no worker runs")
-		}
-		sawInstance1 := false
-		for _, r := range runs {
-			if r.TriggeredBy != model.TriggeredByService {
-				t.Errorf("service run %s triggered_by = %q, want service", r.ID, r.TriggeredBy)
+	t.Run("a sleep past timeout ends the run timed out at the limit", func(t *testing.T) {
+		timedOut := 0
+		for _, r := range byTask["slowpoke"] {
+			if *r.EndReason != model.ReasonTimeout {
+				continue
 			}
-			if r.InstanceIndex == 1 {
-				sawInstance1 = true
+			timedOut++
+			assertDuration(t, r, 10*time.Minute)
+			log := readLog(t, logDir, r)
+			if !strings.Contains(log, "slow-start") || strings.Contains(log, "never-printed") {
+				t.Errorf("run %s log = %q, want output up to the timeout only", r.ID, log)
 			}
-			assertFinalizedLog(t, logDir, r, 1)
 		}
-		if !sawInstance1 {
-			t.Error("expected at least one worker run on instance index 1")
+		if timedOut == 0 {
+			t.Fatal("no timed-out slowpoke runs")
 		}
 	})
 
-	t.Run("real failures derive a failed reason and spawn linked retries", func(t *testing.T) {
-		runs := queryAll(t, db, "flaky")
-		if len(runs) == 0 {
-			t.Fatal("no flaky runs")
-		}
-		ids := make(map[string]bool, len(runs))
+	t.Run("failures retry once after the retry delay", func(t *testing.T) {
+		runs := byTask["flaky"]
+		ids := map[string]model.Run{}
 		for _, r := range runs {
-			ids[r.ID] = true
+			ids[r.ID] = r
 		}
-		var primaries, retries int
+		retries := 0
 		for _, r := range runs {
-			if r.EndReason == nil || *r.EndReason != model.ReasonFailed {
-				t.Errorf("run %s end reason = %v, want failed (real exit 1)", r.ID, r.EndReason)
-			}
 			if r.RetryOfRunID == nil {
-				primaries++
 				continue
 			}
 			retries++
-			if r.RetryAttempt != 1 {
-				t.Errorf("retry %s attempt = %d, want 1", r.ID, r.RetryAttempt)
+			parent, ok := ids[*r.RetryOfRunID]
+			if !ok || r.RetryAttempt != 1 || *r.EndReason != model.ReasonFailed {
+				t.Fatalf("retry %s: parent found %v, attempt %d, reason %s", r.ID, ok, r.RetryAttempt, *r.EndReason)
 			}
-			if !ids[*r.RetryOfRunID] {
-				t.Errorf("retry %s points at unknown parent %q", r.ID, *r.RetryOfRunID)
+			if gap := r.StartedAt.Sub(*parent.EndedAt); gap != 30*time.Second {
+				t.Errorf("retry %s starts %v after its parent ended, want 30s", r.ID, gap)
 			}
-		}
-		if primaries == 0 {
-			t.Fatal("no primary flaky runs")
 		}
 		if retries == 0 {
-			t.Fatal("expected at least one linked retry for an always-failing retrying task")
+			t.Fatal("no retries of an always-failing task with retry_attempts = 1")
 		}
 	})
 
-	t.Run("all runs are terminal and backdated", func(t *testing.T) {
-		runs := queryAll(t, db, "")
-		for _, r := range runs {
-			if r.Status != model.PhaseEnded {
-				t.Fatalf("run %s status = %q, want ended", r.ID, r.Status)
-			}
-			if !r.CreatedAt.Before(now) {
-				t.Fatalf("run %s created %v not before now %v", r.ID, r.CreatedAt, now)
-			}
-		}
-	})
-
-	// The task sleeps an hour, so reaching this at all proves it wasn't replayed.
-	t.Run("a faked long task plays out its overlaps as skip streaks", func(t *testing.T) {
-		runs := queryAll(t, db, "analytics-export")
-		slices.SortFunc(runs, func(a, b model.Run) int { return a.CreatedAt.Compare(b.CreatedAt) })
-		var real, skips int
+	t.Run("on_overlap skip records skip streaks", func(t *testing.T) {
 		var busyUntil time.Time
 		var head string
-		for _, r := range runs {
-			if r.EndReason != nil && *r.EndReason == model.ReasonSkipped {
+		var real, skips int
+		for _, r := range byTask["analytics-export"] {
+			switch *r.EndReason {
+			case model.ReasonSkipped:
 				skips++
 				if !r.CreatedAt.Before(busyUntil) {
 					t.Fatalf("skip %s at %v outside a run (busy until %v)", r.ID, r.CreatedAt, busyUntil)
@@ -285,27 +248,174 @@ func TestSeed(t *testing.T) {
 				if r.StreakID == nil || *r.StreakID != head {
 					t.Fatalf("skip %s streak = %v, want %s", r.ID, r.StreakID, head)
 				}
-				continue
+			default:
+				head = ""
+				busyUntil = *r.EndedAt
+				if *r.EndReason == model.ReasonSuccess {
+					real++
+					assertDuration(t, r, time.Hour)
+				}
 			}
-			real++
-			head = ""
-			if r.StartedAt.Before(busyUntil) {
-				t.Fatalf("run %s starts before the previous one ended", r.ID)
-			}
-			d := r.EndedAt.Sub(*r.StartedAt)
-			if d < 40*time.Minute || d > 70*time.Minute || r.EndedAt.After(now) {
-				t.Fatalf("run %s lasted %v ending %v, want 40-70m before now", r.ID, d, r.EndedAt)
-			}
-			if r.EndReason == nil || *r.EndReason != model.ReasonSuccess {
-				t.Fatalf("run %s end reason = %v, want success", r.ID, r.EndReason)
-			}
-			assertFinalizedLog(t, logDir, r, 1)
-			busyUntil = *r.EndedAt
 		}
 		if real == 0 || skips == 0 {
 			t.Fatalf("got %d runs and %d skips, want both", real, skips)
 		}
 	})
+
+	t.Run("on_overlap queue waits for the slot, then rejects past max_queued", func(t *testing.T) {
+		var queued, full int
+		for _, r := range byTask["deploy-thing"] {
+			switch {
+			case *r.EndReason == model.ReasonQueueFull:
+				full++
+			case r.StartedAt != nil && r.StartedAt.After(r.CreatedAt):
+				queued++
+			}
+		}
+		if queued == 0 || full == 0 {
+			t.Fatalf("got %d queued and %d queue_full runs, want both", queued, full)
+		}
+	})
+
+	t.Run("on_overlap kill stops the previous run at the next fire", func(t *testing.T) {
+		stopped := 0
+		for _, r := range byTask["syncer"] {
+			if *r.EndReason != model.ReasonStopped {
+				continue
+			}
+			stopped++
+			if end := r.EndedAt.UTC(); end.Minute()%30 != 0 || end.Second() != 0 {
+				t.Errorf("run %s stopped at %v, want the next */30 fire", r.ID, end)
+			}
+		}
+		if stopped == 0 {
+			t.Fatal("no syncer run was cut short by the next fire")
+		}
+	})
+
+	t.Run("the outage stops runs, records missed ticks and catches up", func(t *testing.T) {
+		var missed, catchUp int
+		for _, r := range byTask["tick"] {
+			if *r.EndReason == model.ReasonMissed {
+				missed++
+				if r.CreatedAt.Before(down) || !r.CreatedAt.Before(up) {
+					t.Errorf("missed row %s at %v outside the outage", r.ID, r.CreatedAt)
+				}
+			}
+			if r.StartedAt != nil && r.StartedAt.Equal(up) {
+				catchUp++
+			}
+		}
+		if missed != 1 || catchUp != 1 {
+			t.Errorf("tick: %d missed rows and %d catch-up runs, want 1 and 1", missed, catchUp)
+		}
+		stopped := 0
+		for _, r := range all {
+			if *r.EndReason == model.ReasonDaemonStopped {
+				// Services also keep their last segment, cut when the live
+				// daemon takes over at now; task runs still going then are left out.
+				if r.EndedAt.Equal(now) && r.TaskName == "worker" {
+					continue
+				}
+				stopped++
+				if !r.EndedAt.Equal(down) {
+					t.Errorf("run %s (%s) daemon_stopped at %v, want the outage start %v", r.ID, r.TaskName, r.EndedAt, down)
+				}
+			}
+			if r.StartedAt != nil && !r.StartedAt.Before(down) && r.StartedAt.Before(up) {
+				t.Errorf("run %s (%s) started at %v, inside the outage", r.ID, r.TaskName, r.StartedAt)
+			}
+		}
+		if stopped == 0 {
+			t.Error("no run was in flight when the daemon went down")
+		}
+		var startups int
+		for _, r := range byTask["warmup"] {
+			if r.TriggeredBy == model.TriggeredByStartup {
+				startups++
+			}
+		}
+		if startups != 2 {
+			t.Errorf("warmup has %d startup runs, want 2 (first boot and after the outage)", startups)
+		}
+	})
+
+	t.Run("services run in segments, with one FATAL episode", func(t *testing.T) {
+		var inst1, failedStarts, fatal int
+		for _, r := range byTask["worker"] {
+			if r.InstanceIndex == 1 {
+				inst1++
+			}
+			switch *r.EndReason {
+			case model.ReasonFailed:
+				failedStarts++
+			case model.ReasonStartFailed:
+				fatal++
+			}
+			if r.EndedAt.Sub(*r.StartedAt) > time.Minute && !strings.Contains(readLog(t, logDir, r), "beat") {
+				t.Errorf("service run %s lasted %v without a beat line", r.ID, r.EndedAt.Sub(*r.StartedAt))
+			}
+		}
+		if inst1 == 0 || failedStarts != 2 || fatal != 1 {
+			t.Errorf("worker: %d instance-1 runs, %d failed starts, %d start_failed; want >0, 2, 1", inst1, failedStarts, fatal)
+		}
+	})
+
+	t.Run("parameterised runs carry a resolved param set the command echoes", func(t *testing.T) {
+		runs := byTask["export-thing"]
+		if len(runs) == 0 {
+			t.Fatal("no export-thing runs")
+		}
+		for _, r := range runs {
+			org := r.Params["ORG_ID"]
+			if org == "" || r.Params["format"] == "" {
+				t.Fatalf("run %s params = %#v, want ORG_ID and format resolved", r.ID, r.Params)
+			}
+			if want := "tenant=" + org; !strings.Contains(readLog(t, logDir, r), want) {
+				t.Errorf("run %s log missing %q", r.ID, want)
+			}
+		}
+	})
+
+	t.Run("the bell holds the notifications the history raised", func(t *testing.T) {
+		rows, err := db.ListNotifications(ctx, 500, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		kinds := map[string]int{}
+		for _, n := range rows {
+			kinds[n.Kind]++
+			if n.ReadAt == nil && n.LastOccurredAt.Before(now.Add(-unreadFor)) {
+				t.Errorf("notification %s (%s) from %v is unread", n.ID, n.Kind, n.LastOccurredAt)
+			}
+		}
+		for _, k := range []string{"run.failed", "run.timeout", "run.missed", "service.fatal"} {
+			if kinds[k] == 0 {
+				t.Errorf("no %s notification; got %v", k, kinds)
+			}
+		}
+		if kinds["run.succeeded"] != 0 {
+			t.Errorf("successes reached the bell: %v", kinds)
+		}
+	})
+}
+
+// assertDuration checks a run lasted exactly want on the virtual clock.
+func assertDuration(t *testing.T, r model.Run, want time.Duration) {
+	t.Helper()
+	if got := r.EndedAt.Sub(*r.StartedAt); got != want {
+		t.Errorf("run %s (%s, %s) lasted %v, want %v", r.ID, r.TaskName, *r.EndReason, got, want)
+	}
+}
+
+func readLog(t *testing.T, logDir string, r model.Run) string {
+	t.Helper()
+	assertFinalizedLog(t, logDir, r, 1)
+	data, err := os.ReadFile(logutil.ResolveRunLogPath(logDir, r.TaskName, r.ID, r.CreatedAt))
+	if err != nil {
+		t.Fatalf("read log for run %s: %v", r.ID, err)
+	}
+	return string(data)
 }
 
 // queryAll pages through every run for a task (empty taskName = all tasks).
@@ -349,4 +459,46 @@ func assertFinalizedLog(t *testing.T, logDir string, r model.Run, minLines int64
 		t.Fatalf("log for run %s has %d lines, want >= %d", r.ID, total, minLines)
 	}
 	return total
+}
+
+// TestSeedDemoConfig seeds the real demo over a few days: every unit must get
+// history, and no script may hang the seeder (a sleep the stub can't see, a
+// budget it never reaches).
+func TestSeedDemoConfig(t *testing.T) {
+	if testing.Short() {
+		t.Skip("seeds the full demo")
+	}
+	cfg := loadDemoConfig(t)
+	db, err := storage.New(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	now := time.Now()
+	if _, err := seedWith(ctx, db, cfg, t.TempDir(), now, seedOptions{
+		lookback:        3 * 24 * time.Hour,
+		maxPerScheduled: 30,
+		downtimeAgo:     9 * time.Hour,
+		downtimeLen:     35 * time.Minute,
+		fatalService:    defaultFatalService,
+		fatalAgo:        2 * 24 * time.Hour,
+	}); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	for i := range cfg.Tasks {
+		task := &cfg.Tasks[i]
+		frequent := strings.Contains(task.Cron, "/") || strings.HasPrefix(task.Cron, "@every")
+		if task.Cron != "" && !frequent {
+			continue // daily and rarer schedules may not fire in three days
+		}
+		if len(queryAll(t, db, task.Name)) == 0 {
+			t.Errorf("%s has no seeded runs", task.Name)
+		}
+	}
+	unread, err := db.CountUnreadNotifications(context.Background())
+	if err != nil || unread == 0 {
+		t.Errorf("unread notifications = %d (%v), want some", unread, err)
+	}
 }

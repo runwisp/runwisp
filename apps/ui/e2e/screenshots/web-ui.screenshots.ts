@@ -36,8 +36,8 @@ const SUCCESS_TASK = "backup-postgres";
 // Runs every 5 minutes, so it's always among the most-recent runs — a stable
 // anchor for the /runs list (which shows newest-first, not backup-postgres).
 const RECENT_TASK = "healthcheck-api";
-// Times out ~1/6 of the time (2s budget, occasional 5s stall) with no retry, so
-// each timeout is terminal and fast. run.timeout hits the demo's in-app
+// Times out now and then (2s budget, a ~1 in 40 5s stall) with no retry, so
+// each timeout is terminal and fast. The seeded bell is usually lit already. run.timeout hits the demo's in-app
 // catch-all (global_notifiers = ["inapp"]) and lights up the bell.
 const FLAKY_TASK = "cache-prewarm-probe";
 

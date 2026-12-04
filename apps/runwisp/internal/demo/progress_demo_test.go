@@ -76,7 +76,7 @@ func TestDemoProgressTasksCommitCleanFinalFrames(t *testing.T) {
 
 		// Each "applying … " tail merges with its later "ok" into one line.
 		requireCount(t, clean, ".sql ... ok", 3)
-		requireContains(t, clean, "done in 0.8s")
+		requireContains(t, clean, "[migrate] done in ")
 	})
 }
 
@@ -143,4 +143,13 @@ func requireContains(t *testing.T, body, sub string) {
 	if !strings.Contains(body, sub) {
 		t.Fatalf("expected body to contain %q; body:\n%s", sub, body)
 	}
+}
+
+func findTask(cfg *config.Config, name string) *model.Task {
+	for i := range cfg.Tasks {
+		if cfg.Tasks[i].Name == name {
+			return &cfg.Tasks[i]
+		}
+	}
+	return nil
 }

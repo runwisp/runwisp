@@ -197,7 +197,7 @@ func seedDemoHistory(f Flags) error {
 	}
 	defer db.Close()
 
-	fmt.Fprintln(os.Stderr, "Seeding demo history by running your tasks (a few seconds)...")
+	fmt.Fprintln(os.Stderr, "Seeding a month of demo history...")
 	n, err := demo.Seed(context.Background(), db, cfg, f.LogDir(), time.Now())
 	if err != nil {
 		return fmt.Errorf("seed demo data: %w", err)

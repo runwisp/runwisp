@@ -64,7 +64,7 @@ test.beforeAll(async () => {
         extraHTTPHeaders: { Authorization: `Bearer ${token}` },
     });
     try {
-        for (let i = 0; i < 40; i++) {
+        for (let i = 0; i < 200; i++) {
             const res = await ctx.post(`/api/tasks/${FAIL_TASK}/run`);
             if (!res.ok()) continue;
             const started = (await res.json()) as Run;
@@ -123,8 +123,9 @@ test("web ui showcase tour", async ({ authenticatedPage: page }) => {
     await cursor.click(runNow);
 
     // ── Beat 4: Live streaming console (money shot) ──────────────────────────
-    // The panel switches to the new live run; the pg_dump progress bar streams
-    // and redraws in place. Hold long enough to watch it fill and complete.
+    // The panel switches to the new live run: colour-highlighted SQL scrolls
+    // in, ahead of a pg_dump progress bar that redraws in place (the full
+    // backup takes 20-35 minutes, so the beat only shows its opening).
     await beat(page, 4200);
 
     // ── Beat 5: Why it failed ────────────────────────────────────────────────
