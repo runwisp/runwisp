@@ -9,8 +9,14 @@ import (
 	"hash/fnv"
 	"io"
 	"math/rand"
-	"runtime"
+	"os"
+	"path/filepath"
+	goruntime "runtime"
+	"slices"
 	"strconv"
+	"strings"
+	"sync"
+	"syscall"
 	"time"
 
 	cron "github.com/netresearch/go-cron"
@@ -19,262 +25,745 @@ import (
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/config"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/cronspec"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/events"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/executor"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/logutil"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/runtime"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/runtime/retry"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/storage"
 )
 
-// minRuns is the floor on how many historical runs Seed produces; plan() tops
-// up below it so the demo never looks sparse.
-const minRuns = 500
-
 const (
-	// defaultLookback bounds how far back runs are scattered. 30 days stays
-	// inside the config's default keep_for, so boot-time retention never trims a
+	// defaultLookback bounds how far back history goes. 30 days stays inside
+	// the config's default keep_for, so boot-time retention never trims a
 	// seeded row.
 	defaultLookback = 30 * 24 * time.Hour
 
 	// defaultMaxPerScheduled caps fires per scheduled task so a `*/5` probe
-	// doesn't alone write thousands of files, while still leaving a dense history.
+	// doesn't alone write thousands of runs, while still leaving a dense history.
 	defaultMaxPerScheduled = 180
 
-	// defaultServiceWindow bounds a service's infinite loop (which never exits on
-	// its own) so execOne captures a representative sample instead of blocking
-	// forever. The demo services log their sample lines within milliseconds of
-	// spawning; the window just needs headroom for shell startup under load.
-	defaultServiceWindow = 400 * time.Millisecond
+	// defaultDowntimeAgo and defaultDowntimeLen place the one simulated daemon
+	// outage ("kernel upgrade reboot"): runs in flight end daemon_stopped,
+	// ticks inside it are recorded as missed, then catch_up and run_on_start
+	// fire when it comes back. Recent enough to sit inside the capped history
+	// of the every-few-minutes tasks.
+	defaultDowntimeAgo = 9 * time.Hour
+	defaultDowntimeLen = 35 * time.Minute
 
-	// defaultServicePerInstance is how many past restart runs each service
-	// instance gets.
-	defaultServicePerInstance = 45
+	// defaultFatalService and defaultFatalAgo stage the one FATAL episode: a
+	// bad config deploy makes the gateway crash on start until it gives up,
+	// and an operator starts it again 40 minutes later.
+	defaultFatalService = "realtime-gateway"
+	defaultFatalAgo     = 11*24*time.Hour + 14*time.Hour
+
+	// unboundedRun is the budget of a run nothing is set to cut short.
+	unboundedRun = 24 * time.Hour
 )
 
-// seedOptions tunes the planning/execution knobs. Production uses the defaults
-// (see Seed); tests pass small values so a synthetic config seeds fast.
-type seedOptions struct {
-	lookback           time.Duration
-	maxPerScheduled    int
-	serviceWindow      time.Duration
-	servicePerInstance int
+// Store is where Seed writes: run rows and in-app notifications.
+type Store interface {
+	storage.RunRepository
+	storage.NotificationRepository
 }
 
-// Seed populates the database and on-disk log directory with believable
-// historical runs for every task in cfg, then returns how many it created.
+// seedOptions tunes the simulation. Production uses the defaults (see Seed);
+// tests pass a short lookback so a synthetic config seeds fast.
+type seedOptions struct {
+	lookback        time.Duration
+	maxPerScheduled int
+	downtimeAgo     time.Duration // 0 = no outage
+	downtimeLen     time.Duration
+	fatalService    string // service whose instance 0 has the FATAL incident
+	fatalAgo        time.Duration
+}
+
+// Seed fills the database, the log directory and the notification bell with a
+// month of believable history for every unit in cfg and returns how many runs
+// it created.
 //
-// Each command runs through the real executor under a backdated clock: captured
-// output is the log, exit code is the outcome, nothing fabricated. Planning is
-// single-threaded (order-sensitive); subprocess execution fans out across CPUs.
-func Seed(ctx context.Context, db storage.RunRepository, cfg *config.Config, logDir string, now time.Time) (int, error) {
+// Nothing is waited for. Every run executes its real script through the real
+// executor, but with `sleep` swapped for a virtual clock (see sleepStub): the
+// script's own pacing decides the run's duration, its output is the log, its
+// exit code the outcome. Timeouts, overlaps, retries, restarts and an outage
+// are then played out per task the way the daemon would have.
+func Seed(ctx context.Context, db Store, cfg *config.Config, logDir string, now time.Time) (int, error) {
 	return seedWith(ctx, db, cfg, logDir, now, seedOptions{
-		lookback:           defaultLookback,
-		maxPerScheduled:    defaultMaxPerScheduled,
-		serviceWindow:      defaultServiceWindow,
-		servicePerInstance: defaultServicePerInstance,
+		lookback:        defaultLookback,
+		maxPerScheduled: defaultMaxPerScheduled,
+		downtimeAgo:     defaultDowntimeAgo,
+		downtimeLen:     defaultDowntimeLen,
+		fatalService:    defaultFatalService,
+		fatalAgo:        defaultFatalAgo,
 	})
 }
 
-// seedWith is Seed with explicit knobs, so tests can drive a tiny config over a
-// short lookback without the full 30-day real-execution cost.
-func seedWith(ctx context.Context, db storage.RunRepository, cfg *config.Config, logDir string, now time.Time, opts seedOptions) (int, error) {
-	s := &seeder{db: db, cfg: cfg, logDir: logDir, now: now, opts: opts}
+func seedWith(ctx context.Context, db Store, cfg *config.Config, logDir string, now time.Time, opts seedOptions) (int, error) {
+	tmp, err := os.MkdirTemp("", "runwisp-demo-seed-")
+	if err != nil {
+		return 0, err
+	}
+	defer os.RemoveAll(tmp)
+	fifo := filepath.Join(tmp, "block")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		return 0, fmt.Errorf("create seed fifo: %w", err)
+	}
+
+	s := &seeder{db: db, cfg: cfg, logDir: logDir, now: now, opts: opts, tmp: tmp, fifo: fifo, start: now.Add(-opts.lookback)}
+	if opts.downtimeAgo > 0 {
+		s.down = now.Add(-opts.downtimeAgo)
+		s.up = s.down.Add(opts.downtimeLen)
+	}
 	return s.run(ctx)
 }
 
-// seeder owns one seeding pass: the config, target paths, the reference "now",
-// and the tuning knobs.
+// seeder owns one seeding pass.
 type seeder struct {
-	db     storage.RunRepository
+	db     Store
 	cfg    *config.Config
 	logDir string
 	now    time.Time
 	opts   seedOptions
+	tmp    string // scratch dir: per-run clock files
+	fifo   string // never written: the sleep stub blocks reading it
+	start  time.Time
+	down   time.Time // outage window; zero when there is none
+	up     time.Time
+
+	mu    sync.Mutex
+	count int
+	bell  []bellEvent
 }
 
-// run plans the primaries, executes them, then follows the genuine failures
-// with honest retry runs.
 func (s *seeder) run(ctx context.Context) (int, error) {
-	rng := rand.New(rand.NewSource(s.now.UnixNano()))
-
-	specs := s.plan(rng)
-
-	// Backdate each task's "first seen" to its oldest run so the UI doesn't
-	// claim every task appeared the instant the demo booted.
-	firstSeen := oldestPerTask(specs)
 	for i := range s.cfg.Tasks {
-		name := s.cfg.Tasks[i].Name
-		ts, ok := firstSeen[name]
-		if !ok {
-			ts = s.now
-		}
-		if _, err := s.db.EnsureTaskRegistered(ctx, name, ts, s.cfg.Tasks[i].StartsPaused()); err != nil {
-			return 0, fmt.Errorf("register task %q: %w", name, err)
+		t := &s.cfg.Tasks[i]
+		if _, err := s.db.EnsureTaskRegistered(ctx, t.Name, s.start, t.StartsPaused()); err != nil {
+			return 0, fmt.Errorf("register task %q: %w", t.Name, err)
 		}
 	}
 
-	// Mint backdated ULIDs single-threaded before the parallel pass: the
-	// entropy reader is not safe for concurrent use, and a run's ULID embeds
-	// its start so natural ULID ordering matches chronological order.
-	for _, spec := range specs {
-		spec.run.ID = newULID(spec.run.CreatedAt, rng)
-	}
-	// A skip's streak is named after its first skip, as the manager does.
-	for _, spec := range specs {
-		if spec.streakHead != nil {
-			id := spec.streakHead.run.ID
-			spec.run.StreakID = &id
-		}
-	}
-
-	if err := s.runAll(ctx, specs); err != nil {
-		return 0, err
-	}
-
-	// Honest retry pass: now that every primary carries a real outcome, follow
-	// up the runs that genuinely failed on a retrying cron task.
-	retries := s.planRetries(specs, rng)
-	if err := s.runAll(ctx, retries); err != nil {
-		return 0, err
-	}
-
-	return len(specs) + len(retries), nil
-}
-
-// runSpec is one planned run plus the task it executes. forceReason overrides
-// the reason derived from the real run; it is non-nil only for the crashed
-// fraction of service restarts, which the executor can't infer from a bounded
-// sample window. fakeDuration and streakHead are set only on a faked task
-// (see planFaked).
-type runSpec struct {
-	run          *model.Run
-	task         *model.Task
-	forceReason  *model.EndReason
-	fakeDuration time.Duration
-	streakHead   *runSpec
-}
-
-// plan builds the full set of run specs (without IDs) for every task.
-func (s *seeder) plan(rng *rand.Rand) []*runSpec {
-	var specs []*runSpec
+	g, gctx := errgroup.WithContext(ctx)
 	for i := range s.cfg.Tasks {
 		task := &s.cfg.Tasks[i]
-		switch {
-		case task.Kind.IsService():
-			specs = append(specs, s.planService(task, rng)...)
-		case task.Cron != "":
-			specs = append(specs, s.planScheduled(task, rng)...)
-		default:
-			specs = append(specs, s.planManual(task, rng)...)
+		if !task.Kind.IsService() {
+			g.Go(func() error { return s.simulateTask(gctx, task, s.rng(task.Name, 0)) })
+			continue
+		}
+		for inst := range max(task.Instances, 1) {
+			g.Go(func() error { return s.simulateService(gctx, task, inst, s.rng(task.Name, inst)) })
 		}
 	}
-	// Top up with extra manual deploy runs if a future config edit drops the
-	// total below the floor, so the demo never looks sparse.
-	if len(specs) < minRuns {
-		if t := findTask(s.cfg, "deploy-migrate"); t != nil {
-			for n := len(specs); n < minRuns; n++ {
-				off := time.Duration(rng.Int63n(int64(s.opts.lookback)))
-				specs = append(specs, newSpec(t, s.now.Add(-off)))
-			}
-		}
+	if err := g.Wait(); err != nil {
+		return 0, err
 	}
-	return specs
+	if err := s.replayBell(ctx); err != nil {
+		return 0, err
+	}
+	return s.count, nil
 }
 
-// planScheduled walks the task's cron backwards over the lookback window and
-// emits one run per fire (capped), aligning history to the real schedule.
-func (s *seeder) planScheduled(task *model.Task, rng *rand.Rand) []*runSpec {
+// rng gives each simulated unit its own source: they run in parallel and a
+// math/rand source is not safe to share.
+func (s *seeder) rng(name string, inst int) *rand.Rand {
+	h := fnv.New64a()
+	_, _ = fmt.Fprintf(h, "%s/%d", name, inst)
+	return rand.New(rand.NewSource(s.now.UnixNano() ^ int64(h.Sum64())))
+}
+
+// --- tasks -------------------------------------------------------------------
+
+// trigger is one reason a task run was asked for.
+type trigger struct {
+	at     time.Time
+	by     model.TriggeredBy
+	params map[string]string
+}
+
+// simulateTask plays a task's triggers oldest-first through its overlap
+// policy, executing every run that starts and following failures with retries.
+func (s *seeder) simulateTask(ctx context.Context, task *model.Task, rng *rand.Rand) error {
+	triggers, err := s.taskTriggers(ctx, task, rng)
+	if err != nil {
+		return err
+	}
+	q := overlapState{slots: make([]time.Time, max(task.MaxConcurrentValue(), 1))}
+	for i, tr := range triggers {
+		slot, start, rejected := q.admit(task, tr.at)
+		if rejected != "" {
+			q.streak = s.recordRejected(ctx, task, tr, rejected, q.streak, rng)
+			continue
+		}
+		q.streak = nil
+
+		// on_overlap = "kill": the next trigger cuts this run short.
+		var cut stop
+		if task.OnOverlap == model.PolicyKill && i+1 < len(triggers) {
+			cut = stop{after: triggers[i+1].at.Sub(start), reason: model.ReasonStopped}
+		}
+		end, err := s.runWithRetries(ctx, task, tr, start, cut, rng)
+		if err != nil {
+			return err
+		}
+		q.slots[slot] = end
+	}
+	return nil
+}
+
+// overlapState is what the run manager tracks to apply on_overlap.
+type overlapState struct {
+	slots   []time.Time // when each concurrency slot frees up
+	waiting []time.Time // start times of queued runs
+	streak  *string     // first run of the current skipped/queue_full streak
+}
+
+// admit picks the slot that frees first and says when a run triggered at at
+// starts, or why the overlap policy turned it away.
+func (q *overlapState) admit(task *model.Task, at time.Time) (slot int, start time.Time, rejected model.EndReason) {
+	for j := range q.slots {
+		if q.slots[j].Before(q.slots[slot]) {
+			slot = j
+		}
+	}
+	if !q.slots[slot].After(at) {
+		return slot, at, ""
+	}
+	switch task.OnOverlap {
+	case model.PolicySkip:
+		return slot, at, model.ReasonSkipped
+	case model.PolicyQueue:
+		q.waiting = slices.DeleteFunc(q.waiting, func(w time.Time) bool { return !w.After(at) })
+		if len(q.waiting) >= task.MaxQueuedValue() {
+			return slot, at, model.ReasonQueueFull
+		}
+		q.waiting = append(q.waiting, q.slots[slot])
+		return slot, q.slots[slot], ""
+	}
+	return slot, at, ""
+}
+
+// runWithRetries executes one triggered run and the retries its failures
+// earn, returning when the last of them ended.
+func (s *seeder) runWithRetries(ctx context.Context, task *model.Task, tr trigger, start time.Time, cut stop, rng *rand.Rand) (time.Time, error) {
+	run := newRun(task, tr, start)
+	run.ID = newULID(tr.at, rng)
+	for {
+		if err := s.execute(ctx, task, run, s.withShutdown(start, cut), nil); err != nil {
+			return time.Time{}, err
+		}
+		if run.EndReason == nil || !retry.ShouldRetry(task, run) { // nil: dropped, still live
+			return *run.EndedAt, nil
+		}
+		at := run.EndedAt.Add(retry.ComputeRetryDelay(task, run.RetryAttempt))
+		if !s.running(at) {
+			return *run.EndedAt, nil
+		}
+		next := newRun(task, trigger{at: at, by: run.TriggeredBy, params: run.Params}, at)
+		next.ID = newULID(at, rng)
+		next.RetryAttempt = run.RetryAttempt + 1
+		next.RetryOfRunID = &run.ID
+		run, start, cut = next, at, stop{}
+	}
+}
+
+// taskTriggers lists a task's triggers in time order: cron fires (minus the
+// outage, which becomes a missed row plus catch-up runs), hand triggers for
+// manual and paused tasks, and run_on_start at each daemon start.
+func (s *seeder) taskTriggers(ctx context.Context, task *model.Task, rng *rand.Rand) ([]trigger, error) {
+	var out []trigger
+	if task.Cron != "" && !task.StartsPaused() {
+		fires, err := s.cronTriggers(ctx, task, rng)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, fires...)
+	} else if task.ManualTrigger {
+		out = append(out, s.manualTriggers(task, rng)...)
+	}
+	if task.RunOnStart {
+		out = append(out, trigger{at: s.start, by: model.TriggeredByStartup})
+		if !s.up.IsZero() {
+			out = append(out, trigger{at: s.up, by: model.TriggeredByStartup})
+		}
+	}
+	slices.SortStableFunc(out, func(a, b trigger) int { return a.at.Compare(b.at) })
+	return out, nil
+}
+
+func (s *seeder) cronTriggers(ctx context.Context, task *model.Task, rng *rand.Rand) ([]trigger, error) {
 	sched, err := cronspec.NewParser().Parse(task.Cron)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	loc := taskLocation(task, s.cfg)
 	fires := pastFires(sched, s.now.In(loc), s.opts.lookback)
-
-	limit := min(effectiveCap(task, s.cfg), s.opts.maxPerScheduled)
-	if len(fires) > limit {
+	if limit := min(effectiveCap(task, s.cfg), s.opts.maxPerScheduled); len(fires) > limit {
 		fires = fires[len(fires)-limit:]
 	}
-	if faked(task) {
-		return s.planFaked(task, fires, rng)
-	}
 
-	specs := make([]*runSpec, 0, len(fires))
+	var out []trigger
+	var missed []time.Time
 	for _, f := range fires {
-		specs = append(specs, newSpec(task, f))
-	}
-	return specs
-}
-
-// faked reports demo tasks too slow to replay for real: each sync runs for
-// most of an hour.
-func faked(task *model.Task) bool { return task.Name == "analytics-export" }
-
-// planFaked plans a long task's history the way on_overlap = "skip" would have
-// played it: each run gets a made-up 40-70 minute duration, and every fire
-// that lands inside one is recorded as skipped, without running anything.
-func (s *seeder) planFaked(task *model.Task, fires []time.Time, rng *rand.Rand) []*runSpec {
-	var specs []*runSpec
-	var busyUntil time.Time
-	var head *runSpec
-	for _, f := range fires {
-		if f.Before(busyUntil) {
-			spec := &runSpec{
-				run:  &model.Run{TaskName: task.Name, CreatedAt: f, TriggeredBy: triggeredBy(task)},
-				task: task,
-			}
-			spec.run.End(task, model.ReasonSkipped, -1, f)
-			if head == nil {
-				head = spec
-			}
-			spec.streakHead = head
-			specs = append(specs, spec)
+		if s.inOutage(f) {
+			missed = append(missed, f)
 			continue
 		}
-		d := time.Duration(40+rng.Intn(31)) * time.Minute
-		if f.Add(d).After(s.now) {
-			break // still running at now: the live daemon takes over from here
-		}
-		spec := newSpec(task, f)
-		spec.fakeDuration = d
-		specs = append(specs, spec)
-		busyUntil, head = f.Add(d), nil
+		out = append(out, trigger{at: f, by: model.TriggeredByCron})
 	}
-	return specs
+	if len(missed) == 0 {
+		return out, nil
+	}
+
+	// What the daemon does on the way back up: one missed row documenting the
+	// gap, then up to catch_up re-runs of the most recent ticks.
+	reruns := min(len(missed), task.CatchUpValue())
+	last := missed[len(missed)-1]
+	row := &model.Run{TaskName: task.Name, Status: model.PhasePending, TriggeredBy: model.TriggeredByCron, CreatedAt: last}
+	row.ID = newULID(last, rng)
+	row.End(task, model.ReasonMissed, -1, last)
+	reason := runtime.MissedRunReason(len(missed), missed[0], len(missed) > reruns, reruns, false)
+	if err := s.persist(ctx, task, row, reason); err != nil {
+		return nil, err
+	}
+	for i := range reruns {
+		out = append(out, trigger{at: s.up.Add(time.Duration(i) * time.Millisecond), by: model.TriggeredByCron})
+	}
+	return out, nil
 }
 
-// planManual scatters a handful of hand-triggered runs across recent history.
-// The first few land on the canonical "5 minutes / 1 hour / 2 days ago" offsets
-// the demo is meant to showcase.
-func (s *seeder) planManual(task *model.Task, rng *rand.Rand) []*runSpec {
+// manualTriggers scatters hand-triggered runs across recent history. The first
+// few land on the "5 minutes / 1 hour / 2 days ago" offsets the demo is meant
+// to show, and one is a burst of three triggers seconds apart, so the overlap
+// policy has something to decide.
+func (s *seeder) manualTriggers(task *model.Task, rng *rand.Rand) []trigger {
 	offsets := []time.Duration{
 		5 * time.Minute, 70 * time.Minute, 5 * time.Hour,
 		26 * time.Hour, 2 * 24 * time.Hour, 4 * 24 * time.Hour,
 	}
+	bys := []model.TriggeredBy{model.TriggeredByUI, model.TriggeredByUI, model.TriggeredByCLI, model.TriggeredByAPI}
 	count := manualCount(task)
-	specs := make([]*runSpec, 0, count)
-	for i := 0; i < count; i++ {
-		var off time.Duration
-		if i < len(offsets) {
+	var out []trigger
+	for i := range count {
+		off := time.Duration(rng.Int63n(int64(s.opts.lookback)))
+		if i < len(offsets) && offsets[i] < s.opts.lookback {
 			off = offsets[i] + time.Duration(rng.Int63n(int64(3*time.Minute)))
-		} else {
-			off = time.Duration(rng.Int63n(int64(s.opts.lookback)))
 		}
-		spec := newSpec(task, s.now.Add(-off))
-		// A task that declares parameters gets a different resolved set per run,
-		// so the history shows a realistic spread (and the real command, run
-		// under the seeder's executor, echoes exactly those values).
-		spec.run.Params = seedParams(task, rng)
-		specs = append(specs, spec)
+		at := s.now.Add(-off)
+		if s.inOutage(at) {
+			continue
+		}
+		tr := trigger{at: at, by: bys[rng.Intn(len(bys))], params: seedParams(task, rng)}
+		out = append(out, tr)
+		if i == 3 { // an impatient double-click, then a third: overlap policy at work
+			for range 2 {
+				tr.at = tr.at.Add(time.Duration(8+rng.Intn(20)) * time.Second)
+				tr.params = seedParams(task, rng)
+				out = append(out, tr)
+			}
+		}
 	}
-	return specs
+	return out
 }
+
+// recordRejected persists a run the overlap policy turned away (skipped or
+// queue_full) and returns the head of the streak it belongs to.
+func (s *seeder) recordRejected(ctx context.Context, task *model.Task, tr trigger, reason model.EndReason, head *string, rng *rand.Rand) *string {
+	run := newRun(task, tr, tr.at)
+	run.ID = newULID(tr.at, rng)
+	run.Status, run.StartedAt = model.PhasePending, nil
+	run.End(task, reason, -1, tr.at)
+	if head == nil {
+		head = &run.ID
+	}
+	run.StreakID = head
+	_ = s.persist(ctx, task, run, "")
+	return head
+}
+
+func newRun(task *model.Task, tr trigger, start time.Time) *model.Run {
+	return &model.Run{
+		TaskName:    task.Name,
+		Status:      model.PhaseRunning,
+		StartedAt:   &start,
+		CreatedAt:   tr.at,
+		TriggeredBy: tr.by,
+		Params:      tr.params,
+	}
+}
+
+// --- services ----------------------------------------------------------------
+
+// simulateService plays one service instance's month: long stretches between
+// deploy restarts, the script's own rare crashes followed by a restart after
+// restart_delay, an occasional unhealthy stop for a health-checked service, the
+// outage, and the staged FATAL incident on opts.fatalService.
+func (s *seeder) simulateService(ctx context.Context, task *model.Task, inst int, rng *rand.Rand) error {
+	if !task.Autostart {
+		return s.simulateOnDemandService(ctx, task, inst, rng)
+	}
+	incident := time.Time{}
+	if task.Name == s.opts.fatalService && inst == 0 {
+		incident = s.now.Add(-s.opts.fatalAgo)
+	}
+	t := s.start.Add(time.Duration(inst) * 3 * time.Second)
+	by := model.TriggeredByService
+	attempt := 0
+	for s.running(t) {
+		run := newServiceRun(task, inst, t, by, rng)
+		if err := s.execute(ctx, task, run, s.withShutdown(t, segment(task, inst, t, incident, rng)), nil); err != nil {
+			return err
+		}
+		end := *run.EndedAt
+		by = model.TriggeredByService
+
+		switch {
+		case *run.EndReason == model.ReasonDaemonStopped:
+			if !s.up.After(end) {
+				return nil // the final shutdown at now
+			}
+			t, attempt = s.up.Add(time.Duration(inst)*3*time.Second), 0
+		case !incident.IsZero() && !end.Before(incident):
+			end, err := s.fatalIncident(ctx, task, inst, end, rng)
+			if err != nil {
+				return err
+			}
+			incident = time.Time{}
+			t, by, attempt = end.Add(40*time.Minute), model.TriggeredByUI, 0
+		default:
+			attempt = crashLoopAttempt(task, run, attempt)
+			t = end.Add(retry.RestartDelay(task, attempt, run.EndReason) + 400*time.Millisecond)
+		}
+	}
+	return nil
+}
+
+// segment is how long a service instance started at t keeps running before
+// the next deploy restart, a rare unhealthy stop, or the staged incident.
+func segment(task *model.Task, inst int, t, incident time.Time, rng *rand.Rand) stop {
+	seg := stop{after: 6*time.Hour + time.Duration(rng.Int63n(int64(66*time.Hour))), reason: model.ReasonStopped}
+	if task.HealthCheck != nil && inst == 0 && rng.Intn(25) == 0 {
+		seg = unhealthyStop(task, time.Duration(rng.Int63n(int64(seg.after))))
+	}
+	if !incident.IsZero() && t.Before(incident) && t.Add(seg.after).After(incident) {
+		seg = stop{after: incident.Sub(t), reason: model.ReasonStopped}
+	}
+	return seg
+}
+
+// crashLoopAttempt counts consecutive crashes before healthy_after, which set
+// the restart backoff; a run that stayed up resets it.
+func crashLoopAttempt(task *model.Task, run *model.Run, attempt int) int {
+	if run.IsFailure && run.EndedAt.Sub(*run.StartedAt) < model.OrDefault(task.HealthyAfter, config.DefaultHealthyAfter) {
+		return attempt + 1
+	}
+	return 0
+}
+
+// fatalIncident replays a bad deploy: the instance crashes on start until it
+// exhausts restart_attempts, and the last attempt is the FATAL start_failed
+// row. Returns when the instance gave up.
+func (s *seeder) fatalIncident(ctx context.Context, task *model.Task, inst int, at time.Time, rng *rand.Rand) (time.Time, error) {
+	broken := withScript(task, `echo "[gateway] listening on :8081"
+sleep 1.3
+echo "[gateway] fatal: redis channel note-edits: dial tcp 10.0.4.12:6379: connect: connection refused" >&2
+echo "[gateway] check REDIS_URL (deploy 2f9c1d0 changed it)" >&2
+exit 1`)
+	attempts := model.OrDefault(task.RestartAttempts, 10)
+	t := at.Add(time.Second)
+	for i := 0; ; i++ {
+		run := newServiceRun(task, inst, t, model.TriggeredByService, rng)
+		if err := s.execute(ctx, broken, run, stop{}, func(r *model.Run) {
+			if i >= attempts {
+				r.End(task, model.ReasonStartFailed, r.ExitCode, *r.EndedAt)
+			}
+		}); err != nil {
+			return t, err
+		}
+		if i >= attempts {
+			s.addBell(*run.EndedAt, events.Event{Type: events.EventServiceFatal, Data: events.ServiceFatalEvent{
+				TaskName: task.Name, InstanceIndex: inst, Attempts: attempts + 1, LastExitCode: run.ExitCode,
+			}})
+			return *run.EndedAt, nil
+		}
+		t = run.EndedAt.Add(retry.RestartDelay(task, i+1, run.EndReason))
+	}
+}
+
+// simulateOnDemandService gives a service that boots stopped a few stretches
+// where support started it by hand and stopped it again afterwards.
+func (s *seeder) simulateOnDemandService(ctx context.Context, task *model.Task, inst int, rng *rand.Rand) error {
+	for _, ago := range []time.Duration{19 * 24 * time.Hour, 8 * 24 * time.Hour, 2 * 24 * time.Hour} {
+		at := s.now.Add(-ago - time.Duration(rng.Int63n(int64(10*time.Hour))))
+		if at.Before(s.start) || s.inOutage(at) {
+			continue
+		}
+		run := newServiceRun(task, inst, at, model.TriggeredByUI, rng)
+		seg := stop{after: time.Hour + time.Duration(rng.Int63n(int64(2*time.Hour))), reason: model.ReasonStopped}
+		if err := s.execute(ctx, task, run, s.withShutdown(at, seg), nil); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func newServiceRun(task *model.Task, inst int, at time.Time, by model.TriggeredBy, rng *rand.Rand) *model.Run {
+	run := newRun(task, trigger{at: at, by: by}, at)
+	run.InstanceIndex = inst
+	run.ID = newULID(at, rng)
+	return run
+}
+
+// unhealthyStop is how the health watcher (internal/runtime/health) ends an
+// instance whose probe keeps failing, with the log lines it writes.
+func unhealthyStop(task *model.Task, after time.Duration) stop {
+	checks := task.HealthCheck.RetryAttempts + 1
+	notes := make([]string, 0, checks+1)
+	for i := 1; i <= checks; i++ {
+		notes = append(notes, fmt.Sprintf("health check failed (%d/%d): timed out after %s", i, checks, task.HealthCheck.TimeoutValue()))
+	}
+	notes = append(notes, fmt.Sprintf("health check failed %d times in a row; stopping the instance as unhealthy", checks))
+	return stop{after: after, reason: model.ReasonUnhealthy, notes: notes}
+}
+
+// --- execution ---------------------------------------------------------------
+
+// stop is an end the seeder imposes on a run: once the script's virtual clock
+// reaches after, notes go to the log and the run is killed with reason. A zero
+// stop lets the run end on its own.
+type stop struct {
+	after  time.Duration
+	reason model.EndReason
+	notes  []string
+	live   bool // cut by the final shutdown at now: the live daemon takes over
+}
+
+// withShutdown caps a run starting at start at the next daemon shutdown: the
+// outage, or the final one at now, when the live demo daemon takes over.
+func (s *seeder) withShutdown(start time.Time, st stop) stop {
+	shutdown := s.now
+	if !s.down.IsZero() && start.Before(s.down) {
+		shutdown = s.down
+	}
+	if d := shutdown.Sub(start); st.reason == "" || d < st.after {
+		return stop{after: d, reason: model.ReasonDaemonStopped, live: shutdown.Equal(s.now)}
+	}
+	return st
+}
+
+func (s *seeder) running(t time.Time) bool { return t.Before(s.now) && !s.inOutage(t) }
+
+func (s *seeder) inOutage(t time.Time) bool {
+	return !s.down.IsZero() && !t.Before(s.down) && t.Before(s.up)
+}
+
+// execute runs one run's real script under the virtual clock, ends it the way
+// the executor reports (or st imposes), lets adjust relabel it, and persists it.
+func (s *seeder) execute(ctx context.Context, task *model.Task, run *model.Run, st stop, adjust func(*model.Run)) error {
+	start := *run.StartedAt
+	st = withTimeout(task, st)
+	// The script's clock counts whole milliseconds.
+	budget := st.after.Truncate(time.Millisecond)
+	if st.reason == "" {
+		budget = unboundedRun
+	}
+
+	clockPath := filepath.Join(s.tmp, run.ID)
+	if err := os.WriteFile(clockPath, []byte("0"), 0o600); err != nil {
+		return err
+	}
+	defer os.Remove(clockPath)
+	virtual := func() time.Duration {
+		b, _ := os.ReadFile(clockPath)
+		ms, _ := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
+		return time.Duration(ms) * time.Millisecond
+	}
+	clk := func() time.Time { return start.Add(virtual()) }
+
+	exec := executor.New(executor.Options{LogDir: s.logDir, HasLocalTasks: true, Clock: clk})
+	exec.SetRunWatcher(budgetWatcher(st, budget, virtual))
+
+	res := exec.Execute(ctx, s.stubbed(task, start, budget, clockPath), run)
+	end := clk()
+	if st.live && !task.Kind.IsService() && res.EndReason() == model.ReasonDaemonStopped {
+		// Still running when the demo daemon starts: leave it out rather than
+		// show a run the live daemon never had. Its log goes with it.
+		run.EndedAt = &end
+		return os.Remove(logutil.ResolveRunLogPath(s.logDir, run.TaskName, run.ID, run.CreatedAt))
+	}
+	run.End(task, res.EndReason(), res.ExitCode, end)
+	run.OutputMatched = res.OutputMatched
+	run.IsFailure = task.IsFailureReason(*run.EndReason, run.ExitCode, run.OutputMatched)
+	run.StdoutLines, run.StderrLines = res.StdoutLines, res.StderrLines
+	if adjust != nil {
+		adjust(run)
+	}
+	run.PeakMemoryBytes, run.CPUTimeMs = seedUsage(run.TaskName, start, end)
+	return s.persist(ctx, task, run, "")
+}
+
+// apply writes st's notes to the run's log and kills it with st's reason.
+func (st stop) apply(ctl executor.RunControl) {
+	for _, n := range st.notes {
+		ctl.Annotate(n)
+	}
+	ctl.Kill(st.reason)
+}
+
+// withTimeout caps st at the task's timeout when that comes first.
+func withTimeout(task *model.Task, st stop) stop {
+	if timeout := task.TimeoutValue(); timeout > 0 && !task.Kind.IsService() && (st.reason == "" || timeout < st.after) {
+		return stop{after: timeout, reason: model.ReasonTimeout}
+	}
+	return st
+}
+
+// budgetWatcher follows a run's virtual clock: it notes a health-checked
+// instance turning healthy and kills the run with st once budget is spent.
+func budgetWatcher(st stop, budget time.Duration, virtual func() time.Duration) executor.RunWatcher {
+	return func(wctx context.Context, task *model.Task, _ *model.Run, ctl executor.RunControl) {
+		ticker := time.NewTicker(2 * time.Millisecond) // ponytail: polls the clock file; a pipe would wake exactly
+		defer ticker.Stop()
+		healthy := task.HealthCheck == nil
+		for {
+			select {
+			case <-wctx.Done():
+				return
+			case <-ticker.C:
+			}
+			v := virtual()
+			if !healthy && v >= 5*time.Second {
+				healthy = true
+				ctl.Annotate("health check passed; the instance is healthy")
+			}
+			if st.reason != "" && v >= budget {
+				st.apply(ctl)
+				return
+			}
+		}
+	}
+}
+
+// sleepStub replaces `sleep` for a seeded run: instead of waiting it advances
+// the run's virtual clock (the file in $DEMO_SEED_CLOCK, read by the seeder)
+// and SECONDS. Once the clock reaches $DEMO_SEED_BUDGET_MS it stops there and
+// blocks on a fifo nobody writes, so the seeder's kill lands where the run
+// would really have been stopped; any later sleep (in a TERM trap) is a no-op.
+// `date` reports the run's virtual wall clock. Bash 3.2 compatible.
+const sleepStub = `__rw_ms=0
+__rw_done=
+sleep() {
+  if [ -n "$__rw_done" ]; then return 0; fi
+  local s="${1%s}" i f
+  case $s in *.*) i=${s%%.*}; f=${s#*.}000 ;; *) i=$s; f=000 ;; esac
+  f=${f:0:3}
+  __rw_ms=$(( __rw_ms + 10#${i:-0} * 1000 + 10#$f ))
+  if [ "$__rw_ms" -ge "$DEMO_SEED_BUDGET_MS" ]; then
+    __rw_ms=$DEMO_SEED_BUDGET_MS
+    __rw_done=1
+  fi
+  SECONDS=$(( __rw_ms / 1000 ))
+  echo "$__rw_ms" > "$DEMO_SEED_CLOCK"
+  if [ -n "$__rw_done" ]; then
+    read -r __rw_x <> "$DEMO_SEED_FIFO"
+    exit 143
+  fi
+}
+`
+
+// dateStub pins `date` to the run's virtual wall clock; GNU and BSD date spell
+// "this epoch second" differently.
+func dateStub() string {
+	flag := `-d "@$(( DEMO_SEED_EPOCH + __rw_ms / 1000 ))"`
+	if goruntime.GOOS == "darwin" {
+		flag = `-r "$(( DEMO_SEED_EPOCH + __rw_ms / 1000 ))"`
+	}
+	return "date() { command date " + flag + ` "$@"; }` + "\n"
+}
+
+// stubbed returns a copy of task whose script runs under sleepStub and dateStub.
+// The copy only lives for this run; the loaded config is never touched.
+func (s *seeder) stubbed(task *model.Task, start time.Time, budget time.Duration, clockPath string) *model.Task {
+	sh, ok := task.ResolvedExecutionDef().(*model.ShellExecution)
+	if !ok {
+		return task
+	}
+	t := withScript(task, sleepStub+dateStub()+sh.Script)
+	t.Env = make(map[string]string, len(task.Env)+4)
+	for k, v := range task.Env {
+		t.Env[k] = v
+	}
+	t.Env["DEMO_SEED_CLOCK"] = clockPath
+	t.Env["DEMO_SEED_FIFO"] = s.fifo
+	t.Env["DEMO_SEED_BUDGET_MS"] = strconv.FormatInt(budget.Milliseconds(), 10)
+	t.Env["DEMO_SEED_EPOCH"] = strconv.FormatInt(start.Unix(), 10)
+	return t
+}
+
+// withScript returns a copy of a shell task running script instead.
+func withScript(task *model.Task, script string) *model.Task {
+	sh, ok := task.ResolvedExecutionDef().(*model.ShellExecution)
+	if !ok {
+		return task
+	}
+	fast := *sh
+	fast.Script = script
+	t := *task
+	t.ExecutionDef = &fast
+	return &t
+}
+
+// persist writes a finished run and queues the bell events it would have
+// raised: its terminal event, and long_running when it outlived warn_after.
+func (s *seeder) persist(ctx context.Context, task *model.Task, run *model.Run, errText string) error {
+	if err := s.db.CreateRun(ctx, run); err != nil {
+		return err
+	}
+	snapshot := *run
+	logPath := ""
+	if run.StartedAt != nil {
+		logPath = logutil.ResolveRunLogPath(s.logDir, run.TaskName, run.ID, run.CreatedAt)
+	}
+	typ := events.EventRunFailed
+	if *run.EndReason == model.ReasonSuccess {
+		typ = events.EventRunCompleted
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.count++
+	s.bell = append(s.bell, bellEvent{at: *run.EndedAt, ev: events.Event{Type: typ, Timestamp: *run.EndedAt, Data: events.RunEvent{Run: &snapshot, LogPath: logPath, Error: errText}}})
+	if warn := model.OrDefault(task.WarnAfter, 0); warn > 0 && run.StartedAt != nil && run.EndedAt.Sub(*run.StartedAt) > warn {
+		live := snapshot
+		live.Status, live.EndReason, live.EndedAt, live.IsFailure = model.PhaseRunning, nil, nil, false
+		at := run.StartedAt.Add(warn)
+		s.bell = append(s.bell, bellEvent{at: at, ev: events.Event{Type: events.EventRunLongRunning, Timestamp: at, Data: events.RunEvent{Run: &live, LogPath: logPath}}})
+	}
+	return nil
+}
+
+// seedUsage gives a seeded run believable resource totals. Each task gets a
+// stable profile from its name (16-255 MB peak, 5-64% of one core) that every
+// run jitters from its start (no rng: units are simulated in parallel).
+func seedUsage(taskName string, start, end time.Time) (peakMemoryBytes, cpuTimeMs *int64) {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(taskName))
+	profile := int64(h.Sum32())
+	jitter := int64(uint64(start.UnixNano()) % 40) // 0-39%
+
+	peak := (16 + profile%240) << 20
+	peak += peak * jitter / 100
+	share := 5 + (profile>>8)%60
+	cpu := end.Sub(start).Milliseconds() * share * (80 + jitter) / 10000
+	return &peak, &cpu
+}
+
+// --- params ------------------------------------------------------------------
 
 // demoOrgSlugs seeds believable tenant ids for parameterised demo runs.
 var demoOrgSlugs = []string{"acme", "globex", "initech", "umbrella", "hooli", "wonka"}
 
 // seedParams resolves a per-execution parameter set for a task that declares
-// params, varying the supplied values run-to-run. Tasks without params get nil
-// — the executor then spawns exactly as before, so zero-param tasks are
-// untouched.
+// params, varying the supplied values run-to-run. Tasks without params get nil.
 func seedParams(task *model.Task, rng *rand.Rand) map[string]string {
 	if len(task.Parameters) == 0 {
 		return nil
@@ -304,8 +793,6 @@ func sampleParamValue(p model.TaskParam, rng *rand.Rand) (string, bool) {
 		return demoOrgSlugs[rng.Intn(len(demoOrgSlugs))], true
 	}
 	if len(p.Choices) > 0 {
-		// Supply a listed choice most of the time (valid for strict and
-		// allow_custom); otherwise inherit the default when one exists.
 		if p.Required || p.Default == nil || rng.Intn(10) < 7 {
 			return p.Choices[rng.Intn(len(p.Choices))], true
 		}
@@ -314,212 +801,10 @@ func sampleParamValue(p model.TaskParam, rng *rand.Rand) (string, bool) {
 	if p.Type == model.ParamTypeNumber {
 		return strconv.Itoa((rng.Intn(20) + 1) * 500), true
 	}
-	// Free-text value param: supply something when required, else inherit the
-	// declared default.
 	if p.Required {
 		return p.Key + "-" + demoOrgSlugs[rng.Intn(len(demoOrgSlugs))], true
 	}
 	return "", false
-}
-
-// planService emits past restart runs for each instance. Services are infinite
-// loops, so their terminal reason is assigned, not derived: most are clean
-// cycles (Stopped, from the real cancellation), a fraction are forced Crashed.
-func (s *seeder) planService(task *model.Task, rng *rand.Rand) []*runSpec {
-	instances := max(task.Instances, 1)
-	var specs []*runSpec
-	for inst := 0; inst < instances; inst++ {
-		for i := 0; i < s.opts.servicePerInstance; i++ {
-			off := time.Duration(rng.Int63n(int64(s.opts.lookback)))
-			spec := newSpec(task, s.now.Add(-off))
-			spec.run.InstanceIndex = inst
-			if rng.Intn(100) < 20 {
-				spec.forceReason = model.EndReasonPtr(model.ReasonCrashed)
-			}
-			specs = append(specs, spec)
-		}
-	}
-	return specs
-}
-
-// planRetries follows each genuinely-failed primary on a retrying cron task with
-// one linked retry run, minting its ULID after the parent so ULID order matches
-// causal order.
-func (s *seeder) planRetries(primaries []*runSpec, rng *rand.Rand) []*runSpec {
-	var retries []*runSpec
-	for _, p := range primaries {
-		if !retryEligible(p) {
-			continue
-		}
-		start := p.run.EndedAt.Add(retryGap(p.task))
-		if start.After(s.now) {
-			continue // keep every seeded row backdated
-		}
-		retry := newSpec(p.task, start)
-		retry.run.RetryAttempt = 1
-		retry.run.ID = newULID(start, rng)
-		parentID := p.run.ID
-		retry.run.RetryOfRunID = &parentID
-		retries = append(retries, retry)
-	}
-	return retries
-}
-
-// retryEligible reports whether a primary's real outcome warrants a seeded
-// retry: a non-service cron task that allows retries and really did not succeed.
-func retryEligible(p *runSpec) bool {
-	return p.task.Cron != "" &&
-		!p.task.Kind.IsService() &&
-		p.task.RetryAttempts > 0 &&
-		p.run.RetryOfRunID == nil &&
-		p.run.IsRetryable()
-}
-
-// newSpec builds a running run anchored at start. EndedAt/EndReason are filled in
-// by execOne once the real command has run.
-func newSpec(task *model.Task, start time.Time) *runSpec {
-	return &runSpec{
-		run: &model.Run{
-			TaskName:    task.Name,
-			Status:      model.PhaseRunning,
-			StartedAt:   &start,
-			CreatedAt:   start,
-			TriggeredBy: triggeredBy(task),
-		},
-		task: task,
-	}
-}
-
-// runAll executes every spec through the real executor, fanning out well past
-// the core count — the subprocesses spend their time in `sleep`, so a
-// CPU-sized pool would sit >90% idle — then inserts each run row.
-func (s *seeder) runAll(ctx context.Context, specs []*runSpec) error {
-	if len(specs) == 0 {
-		return nil
-	}
-	workers := max(8*runtime.NumCPU(), 8)
-	g, gctx := errgroup.WithContext(ctx)
-	g.SetLimit(workers)
-	for _, spec := range specs {
-		spec := spec
-		g.Go(func() error { return s.execOne(gctx, spec) })
-	}
-	return g.Wait()
-}
-
-// execOne runs one spec's real command through the executor with a backdated
-// clock, derives the terminal reason from the result, and inserts the row.
-func (s *seeder) execOne(ctx context.Context, spec *runSpec) error {
-	if spec.run.Status == model.PhaseEnded {
-		return s.db.CreateRun(ctx, spec.run) // a skip: never executed
-	}
-	start := *spec.run.StartedAt
-	task := spec.task
-	if spec.fakeDuration > 0 {
-		task = withoutSleep(task)
-	}
-
-	// Backdated, monotonic clock: captured log lines carry the historical run
-	// date while still advancing in real time as the process emits them.
-	var t0 time.Time
-	clk := func() time.Time { return start.Add(time.Since(t0)) }
-
-	exec := executor.New(executor.Options{
-		LogDir:        s.logDir,
-		HasLocalTasks: true,
-		MinFreeDisk:   0,
-		Clock:         clk,
-	})
-
-	runCtx, cancel := s.runContext(ctx, task)
-	defer cancel()
-
-	t0 = time.Now()
-	res := exec.Execute(runCtx, task, spec.run) // writes the real log + finalized sidecars
-
-	reason := res.EndReason()
-	if spec.forceReason != nil {
-		reason = *spec.forceReason
-	}
-
-	end := start.Add(time.Since(t0))
-	if spec.fakeDuration > 0 {
-		end = start.Add(spec.fakeDuration)
-	}
-	if spec.task.Kind.IsService() {
-		// The captured log only spans the sample window; the row shows a fuller
-		// uptime, matching how a long-lived service's rotated log looks.
-		end = start.Add(serviceUptime(spec))
-		if end.After(s.now) {
-			end = s.now
-		}
-	}
-	spec.run.End(spec.task, reason, res.ExitCode, end)
-	spec.run.PeakMemoryBytes, spec.run.CPUTimeMs = seedUsage(spec.run.TaskName, start, end)
-	spec.run.StdoutLines, spec.run.StderrLines = res.StdoutLines, res.StderrLines
-	return s.db.CreateRun(ctx, spec.run)
-}
-
-// withoutSleep returns a copy of a shell task whose `sleep` is a no-op, so a
-// faked run prints its real output at once instead of taking an hour.
-// ponytail: the faked run's log lines all carry its start time; pace the
-// backdated clock if that ever matters.
-func withoutSleep(task *model.Task) *model.Task {
-	sh, ok := task.ResolvedExecutionDef().(*model.ShellExecution)
-	if !ok {
-		return task
-	}
-	fast := *sh
-	fast.Script = "sleep() { :; }\n" + sh.Script
-	t := *task
-	t.ExecutionDef = &fast
-	return &t
-}
-
-// seedUsage gives a seeded run believable resource totals. The demo commands
-// are sleeps and echoes whose real usage rounds to nothing, so each task gets
-// a stable profile from its name (16-255 MB peak, 5-64% of one core) that
-// every run jitters from its start (no rng: execOne runs in parallel).
-func seedUsage(taskName string, start, end time.Time) (peakMemoryBytes, cpuTimeMs *int64) {
-	h := fnv.New32a()
-	_, _ = h.Write([]byte(taskName))
-	profile := int64(h.Sum32())
-	jitter := int64(uint64(start.UnixNano()) % 40) // 0-39%
-
-	peak := (16 + profile%240) << 20
-	peak += peak * jitter / 100
-	share := 5 + (profile>>8)%60
-	cpu := end.Sub(start).Milliseconds() * share * (80 + jitter) / 10000
-	return &peak, &cpu
-}
-
-// runContext bounds a run the way the manager does: non-services get
-// task.Timeout, so a run that blows its budget really times out. A service's
-// infinite loop is cancelled by a short sample window, which the executor
-// reports as Stopped — a clean instance cycle, not a timeout.
-func (s *seeder) runContext(ctx context.Context, task *model.Task) (context.Context, context.CancelFunc) {
-	if task.Kind.IsService() {
-		runCtx, cancel := context.WithCancel(ctx)
-		timer := time.AfterFunc(s.opts.serviceWindow, cancel)
-		return runCtx, func() { timer.Stop(); cancel() }
-	}
-	if timeout := task.TimeoutValue(); timeout > 0 {
-		return context.WithTimeout(ctx, timeout)
-	}
-	return context.WithCancel(ctx)
-}
-
-// serviceUptime returns a believable uptime for a seeded service instance run.
-// Derived from the run's start (no rng: execOne runs in parallel and a
-// math/rand source is not safe to share); a crashed instance died early.
-func serviceUptime(spec *runSpec) time.Duration {
-	const base = 90 * time.Minute
-	jitter := time.Duration(spec.run.StartedAt.UnixNano() % int64(base))
-	d := base/2 + jitter // 45–135 min
-	if spec.forceReason != nil && *spec.forceReason == model.ReasonCrashed {
-		d /= 4
-	}
-	return d
 }
 
 // --- helpers -----------------------------------------------------------------
@@ -555,9 +840,9 @@ func taskLocation(task *model.Task, cfg *config.Config) *time.Location {
 	return loc
 }
 
-// effectiveCap is how many recent runs to keep per task, leaving headroom under
-// the task's keep_runs so the live runs the daemon adds on boot don't push the
-// seeded history past retention and trim it away.
+// effectiveCap is how many recent fires to play per task, leaving headroom
+// under the task's keep_runs so the live runs the daemon adds on boot don't
+// push the seeded history past retention.
 func effectiveCap(task *model.Task, cfg *config.Config) int {
 	keep := 0
 	if task.KeepRuns != nil {
@@ -575,60 +860,21 @@ func effectiveCap(task *model.Task, cfg *config.Config) int {
 	return keep - 10
 }
 
-// triggeredBy maps a task's kind/schedule to how its runs were started.
-func triggeredBy(task *model.Task) model.TriggeredBy {
-	switch {
-	case task.Kind.IsService():
-		return model.TriggeredByService
-	case task.Cron != "":
-		return model.TriggeredByCron
-	default:
-		return model.TriggeredByUI
-	}
-}
-
 func manualCount(task *model.Task) int {
-	switch task.Name {
-	case "reindex-search":
-		return 5
-	case "import-legacy-data":
-		return 4
+	switch {
+	case task.Cron != "":
+		return 2 // a paused schedule: a couple of hand-run test sends
+	case task.Name == "reindex-search":
+		return 6
+	case task.Name == "import-legacy-data":
+		return 6
 	default:
 		return 12
 	}
 }
 
-func retryGap(task *model.Task) time.Duration {
-	if task.RetryDelayValue() > 0 {
-		return task.RetryDelayValue()
-	}
-	return 30 * time.Second
-}
-
-// oldestPerTask finds the earliest run start per task name for backdating
-// task-registration "first seen" timestamps.
-func oldestPerTask(specs []*runSpec) map[string]time.Time {
-	out := make(map[string]time.Time)
-	for _, s := range specs {
-		ts := s.run.CreatedAt
-		if cur, ok := out[s.run.TaskName]; !ok || ts.Before(cur) {
-			out[s.run.TaskName] = ts
-		}
-	}
-	return out
-}
-
-func findTask(cfg *config.Config, name string) *model.Task {
-	for i := range cfg.Tasks {
-		if cfg.Tasks[i].Name == name {
-			return &cfg.Tasks[i]
-		}
-	}
-	return nil
-}
-
-// newULID mints a backdated ULID whose embedded timestamp is the run's start,
-// so the natural ULID ordering matches chronological order.
+// newULID mints a backdated ULID whose embedded timestamp is the run's
+// creation, so natural ULID ordering matches chronological order.
 func newULID(t time.Time, entropy io.Reader) string {
 	return ulid.MustNew(ulid.Timestamp(t), entropy).String()
 }

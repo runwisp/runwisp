@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The PHP and JavaScript SDKs print a plain `runwisp password` as the way to get the dashboard password when RunWisp finds the data directory on its own.
 - Running runs in the web UI's run lists no longer show live CPU, memory and output text on their row; select the run to see them. A service's instance number shows as a small tag on the right of its row. A failed run's row shows its exit code as `#137`.
 - The runs list, the overview, and their filters and sorts stay fast with millions of runs in the history. The first start after upgrading adds indexes to the database, which can take a little while on a large history.
+- `runwisp demo` tasks run at realistic speeds (a health check takes seconds, a search reindex about two hours) and print realistic output. The sample config uses every scheduling, supervision and notification feature, and the demo starts with a month of history and a few notifications in the bell.
 
 ### Fixed
 

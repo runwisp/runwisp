@@ -172,7 +172,7 @@ func catchupOneTask(parser cron.ScheduleParser, task *model.Task, runner RunTrig
 	if truncated {
 		anchorTick = now
 	}
-	reason := missedRunReason(missedCount, firstTick, capped, triggerCount, truncated)
+	reason := MissedRunReason(missedCount, firstTick, capped, triggerCount, truncated)
 	if err := runner.RecordMissedRun(task.Name, anchorTick, reason); err != nil {
 		slog.Error("Failed to record missed run", "task", task.Name, "err", err)
 		errors++
@@ -278,13 +278,13 @@ func countMissedTicks(schedule cron.Schedule, lastRunTime, now time.Time, maxCou
 	return count, lastTick, false
 }
 
-// missedRunReason builds the human sentence recorded on the missed run and
+// MissedRunReason builds the human sentence recorded on the missed run and
 // surfaced as the notification body. since is the first missed tick; the count
 // is the detected total even when catch_up capped the re-run, so the
 // operator sees the true size of the gap. When counting was truncated (a huge
 // sub-minute backlog), the count is reported as "at least N+" rather than
 // understated. When capped, it notes how many of the backlog were re-fired.
-func missedRunReason(missedCount int, since time.Time, capped bool, triggered int, truncated bool) string {
+func MissedRunReason(missedCount int, since time.Time, capped bool, triggered int, truncated bool) string {
 	atLeast, plus := "", ""
 	if truncated {
 		atLeast, plus = "at least ", "+"

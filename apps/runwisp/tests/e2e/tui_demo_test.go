@@ -103,23 +103,23 @@ func TestCaptureTUIDemo(t *testing.T) {
 	s.waitForAll(t, 15*time.Second, "done")
 	time.Sleep(1500 * time.Millisecond)
 
-	// Log search over a huge log: reindex-search wrote 8000 lines. Search, jump
-	// to a hit, then wheel through the surrounding lines.
+	// Log search over a huge log: each reindex-search run wrote ~30k lines.
+	// Search, jump to a hit, then wheel through the surrounding lines.
 	m.click(t, "← Back", mainPanel)
 	time.Sleep(300 * time.Millisecond)
 	s.press(t, keyLeft)
 	jumpToTask(t, s, "rei", "reindex-search")
 	// Right focuses the run list; "/" there searches every run of the task. The
-	// query matches one line near the end of each run's log: a hit outside the
-	// loaded tail page would open the run without scrolling to it.
+	// query matches the second-to-last line of each run's log: a hit outside
+	// the loaded tail page would open the run without scrolling to it.
 	s.press(t, keyRight)
 	time.Sleep(500 * time.Millisecond)
 	s.press(t, "/")
 	time.Sleep(400 * time.Millisecond)
-	s.press(t, strings.Split("org=7 id=0000796", "")...)
+	s.press(t, strings.Split("alias notes", "")...)
 	time.Sleep(300 * time.Millisecond)
 	s.press(t, keyEnter)
-	s.waitForAll(t, 30*time.Second, "L7963")
+	s.waitForAll(t, 30*time.Second, "notes_v5")
 	time.Sleep(1200 * time.Millisecond)
 	s.press(t, keyEnter)
 	s.waitForAll(t, 10*time.Second, "← Back", "[reindex]")
@@ -128,15 +128,16 @@ func TestCaptureTUIDemo(t *testing.T) {
 	m.wheel(t, false, 10)
 	time.Sleep(400 * time.Millisecond)
 
-	// Finale: a scheduled backup whose run streams coloured SQL and live `\r`
-	// progress bars.
+	// Finale: a scheduled backup whose run streams coloured SQL, then a live
+	// `\r` progress bar. The whole backup takes 20-35 minutes, so the cast ends
+	// once the bar is on screen.
 	m.click(t, "← Back", mainPanel)
 	time.Sleep(300 * time.Millisecond)
 	m.click(t, "backup-postgres", sidebar)
 	s.waitForAll(t, 5*time.Second, "Run Now")
 	m.click(t, "Run Now", mainPanel)
 	confirmRun(t, s, "backup-postgres")
-	s.waitForAll(t, 8*time.Second, "uploaded to s3")
+	s.waitForAll(t, 60*time.Second, "pg_dump")
 	time.Sleep(1200 * time.Millisecond)
 
 	entries := s.castSnapshot()
