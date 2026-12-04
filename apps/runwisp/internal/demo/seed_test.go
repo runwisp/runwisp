@@ -67,6 +67,9 @@ cron           = "15 * * * *"
 retry_attempts = 1
 retry_delay    = "30s"
 run = '''
+echo "probing"
+echo "probe sent"
+sleep 1
 echo "boom" >&2
 exit 1
 '''
@@ -228,6 +231,18 @@ func TestSeed(t *testing.T) {
 		}
 		if retries == 0 {
 			t.Fatal("no retries of an always-failing task with retry_attempts = 1")
+		}
+	})
+
+	t.Run("stderr lands after the stdout written before it", func(t *testing.T) {
+		for _, r := range byTask["flaky"] {
+			if *r.EndReason != model.ReasonFailed {
+				continue // missed while the daemon was down: no log
+			}
+			log := readLog(t, logDir, r)
+			if sent, boom := strings.Index(log, "probe sent"), strings.Index(log, "boom"); sent < 0 || boom < sent {
+				t.Fatalf("run %s log out of order:\n%s", r.ID, log)
+			}
 		}
 	})
 

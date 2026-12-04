@@ -14,11 +14,13 @@ import { runPort } from "./e2e/fixtures/daemon-boot";
 
 const port = await runPort("SCREENSHOT_PORT");
 
-// 16:10 canvas. The DevTools screencast emits frames at this CSS-pixel size, but
-// deviceScaleFactor:2 makes Chrome render the page at 2× and downsample into each
-// frame — supersampled anti-aliasing, so text stays crisp without a huge asset.
-const WIDTH = 1280;
-const HEIGHT = 800;
+// 16:10 canvas at a common laptop size, so the redesigned layout has room to
+// breathe (1280 truncated task names). Chrome renders it at 2560x1600 device
+// pixels: a supersampled frame for crisp text, and the exact hole of the
+// browser frame scripts/frame-demo-video.ts draws around it.
+const WIDTH = 1440;
+const HEIGHT = 900;
+const FRAME_WIDTH = 2560;
 
 export default defineConfig({
     testDir: "./e2e/screenshots",
@@ -31,8 +33,8 @@ export default defineConfig({
     // Deterministic home for the captured frames so the encode script finds them.
     outputDir: "./test-results/demo-video",
 
-    // Reuse the demo-seeded daemon boot + teardown from the screenshot harness.
-    globalSetup: "./e2e/screenshots/global-setup.ts",
+    // The screenshot harness's demo-seeded daemon, with backup-postgres sped up.
+    globalSetup: "./e2e/screenshots/demo-video-setup.ts",
     globalTeardown: "./e2e/global-teardown.ts",
 
     use: {
@@ -40,9 +42,7 @@ export default defineConfig({
         bypassCSP: true,
         ...devices["Desktop Chrome"],
         viewport: { width: WIDTH, height: HEIGHT },
-        // 2× so the page renders (and the screencast downsamples) supersampled —
-        // crisp text in the captured frames. Frame size stays WIDTH×HEIGHT.
-        deviceScaleFactor: 2,
+        deviceScaleFactor: FRAME_WIDTH / WIDTH,
         // Light theme, per the showcase art direction. DEMO_COLOR_SCHEME=dark
         // records a dark variant (used outside this repo).
         colorScheme: process.env.DEMO_COLOR_SCHEME === "dark" ? "dark" : "light",

@@ -18,7 +18,7 @@
 
 import type { FullConfig } from "@playwright/test";
 import { spawn } from "node:child_process";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,7 +28,11 @@ import { generatePassword, obtainToken, runPort, startDaemon } from "../fixtures
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const STATE_PATH = resolve(__dirname, "../.state.json");
 
-async function globalSetup(_config: FullConfig): Promise<void> {
+/**
+ * Seed the demo data dir, optionally rewrite the seeded config (the showcase
+ * clip speeds up a task so a live run fits on camera), then boot the daemon.
+ */
+export async function bootDemoDaemon(prepareConfig?: (toml: string) => string): Promise<void> {
     const port = await runPort("SCREENSHOT_PORT");
     const runnerRoot = resolve(__dirname, "../../../runwisp");
     const binaryPath = join(runnerRoot, "runwisp");
@@ -41,6 +45,9 @@ async function globalSetup(_config: FullConfig): Promise<void> {
     console.log(`[screenshots] Port: ${port}`);
 
     await seedDemoData(binaryPath, runnerRoot, configPath, dataDir);
+    if (prepareConfig) {
+        await writeFile(configPath, prepareConfig(await readFile(configPath, "utf-8")));
+    }
 
     const pid = await startDaemon({
         binaryPath,
@@ -86,4 +93,6 @@ function seedDemoData(
     });
 }
 
-export default globalSetup;
+export default function globalSetup(_config: FullConfig): Promise<void> {
+    return bootDemoDaemon();
+}

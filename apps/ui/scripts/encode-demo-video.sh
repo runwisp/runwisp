@@ -36,7 +36,7 @@
 #   DEMO_VIDEO_WEBP_Q     WebP quality 0-100, higher=big  (default 82)
 #   DEMO_VIDEO_FRAMED_WIDTH framed WebP width in px       (default 1000)
 #   DEMO_VIDEO_FRAMED_Q   framed WebP quality 0-100       (default 72)
-#   DEMO_VIDEO_MP4_WIDTH  MP4 width in px                 (default 1280)
+#   DEMO_VIDEO_MP4_WIDTH  MP4 width in px                 (default 1920)
 #   DEMO_VIDEO_MP4_CRF    H.264 CRF, lower=better/bigger  (default 20)
 #   DEMO_REC_SUBDIR       test-results/<subdir> to read   (default demo-video)
 #   DEMO_OUT_BASENAME     output file basename            (default runwisp-demo)
@@ -56,7 +56,7 @@ webp_width="${DEMO_VIDEO_WEBP_WIDTH:-1120}"
 webp_q="${DEMO_VIDEO_WEBP_Q:-82}"
 framed_width="${DEMO_VIDEO_FRAMED_WIDTH:-1000}"
 framed_q="${DEMO_VIDEO_FRAMED_Q:-72}"
-mp4_width="${DEMO_VIDEO_MP4_WIDTH:-1280}"
+mp4_width="${DEMO_VIDEO_MP4_WIDTH:-1920}"
 mp4_crf="${DEMO_VIDEO_MP4_CRF:-20}"
 
 # --- locate ffmpeg -----------------------------------------------------------
