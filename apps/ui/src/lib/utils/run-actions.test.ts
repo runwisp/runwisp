@@ -114,6 +114,18 @@ describe("handleBulkDelete", () => {
         expect(toastMocks.error).toHaveBeenCalledWith("boom");
     });
 
+    it("restores the rows and says so when nothing matched", async () => {
+        const run = makeRun("a");
+        const { actions, onOptimisticRestore } = setup([run]);
+        vi.mocked(runsApi.bulkDelete).mockResolvedValue({ affected: 0, deleted: [] });
+
+        await actions.handleBulkDelete(idsSelector(["a"]), [run]);
+
+        expect(onOptimisticRestore).toHaveBeenCalledWith([run]);
+        expect(toastMocks.info).toHaveBeenCalledWith("No runs deleted");
+        expect(toastMocks.success).not.toHaveBeenCalled();
+    });
+
     it("undo restores the snapshot via bulkRestore", async () => {
         const run = makeRun("a");
         const { actions, onOptimisticRestore } = setup([run]);
