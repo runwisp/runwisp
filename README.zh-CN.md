@@ -1,8 +1,6 @@
 <div align="center">
 
-<img alt="RunWisp 标志" src="packages/ui/static/runwisp_c.svg" width="120">
-
-# RunWisp
+<h1><img alt="RunWisp" src="packages/ui/static/runwisp_flame.webp" height="120"></h1>
 
 **看清运行了什么、何时运行、为什么失败，以及输出了什么。**
 

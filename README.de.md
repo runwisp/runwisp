@@ -1,8 +1,6 @@
 <div align="center">
 
-<img alt="RunWisp-Logo" src="packages/ui/static/runwisp_c.svg" width="120">
-
-# RunWisp
+<h1><img alt="RunWisp" src="packages/ui/static/runwisp_flame.webp" height="120"></h1>
 
 **Sieh, was lief, wann, warum es fehlschlug und was es ausgegeben hat.**
 
