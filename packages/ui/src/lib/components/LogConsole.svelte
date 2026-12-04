@@ -117,6 +117,13 @@
 
     let truncationBannerHeight = $derived(cache.firstAvailableLine > 0 ? lineHeight : 0);
 
+    // Room above the log while the find bar floats over its top: the bar is
+    // ~50px tall from the console's edge, so line 1 can scroll clear of it.
+    const FIND_ROOM = 48;
+    let findRoom = $derived(find?.open ? FIND_ROOM : 0);
+    // Everything that sits above line 1 on the scroll surface.
+    let topInset = $derived(findRoom + truncationBannerHeight);
+
     let gutterWidth = $derived(Math.max(4, String(cache.totalLines || 1).length) * 10 + 16);
 
     const layout = new WrapLayout(cache, {
@@ -135,8 +142,7 @@
     // history block are pushed down by the block's height (single expansion).
     function lineTop(lineNum: number): number {
         const base =
-            truncationBannerHeight +
-            (frames.line !== null && lineNum > frames.line ? frames.blockHeight : 0);
+            topInset + (frames.line !== null && lineNum > frames.line ? frames.blockHeight : 0);
         return layout.rowsAbove(lineNum) * lineHeight + base;
     }
 
@@ -145,7 +151,7 @@
     }
 
     // Scroll offset past the truncation banner, in rows.
-    let scrollRows = $derived(Math.max(0, scrollTop - truncationBannerHeight) / lineHeight);
+    let scrollRows = $derived(Math.max(0, scrollTop - topInset) / lineHeight);
 
     let visibleStart = $derived(
         Math.max(
@@ -171,11 +177,15 @@
     // Live-region overlay rows, rendered in place below the committed lines.
     let overlayRows = $derived(cache.overlayRows);
 
-    // Height of the log itself; the scroll surface (totalHeight) is never
-    // shorter than the viewport. Exposed as data-content-height so a page can
-    // tell when the whole log fits without scrolling.
+    // Height of the log itself. The scroll surface is sized to it and floored
+    // by CSS (`min-height: 100%` of the padded viewport), not by the measured
+    // containerHeight: that one includes the top padding and can lag a
+    // horizontal scrollbar, and either way a log that fits would scroll a few
+    // pixels and following the tail would hide the padding above line 1.
+    // Exposed as data-content-height so a page can tell when the whole log
+    // fits without scrolling.
     let contentHeight = $derived.by(() => {
-        const linesHeight = layout.totalRows * lineHeight + truncationBannerHeight;
+        const linesHeight = layout.totalRows * lineHeight + topInset;
         const overlayHeight = overlayRows.length * lineHeight;
         // Reserve a row for the streaming cursor only when it stands on its own
         // fresh line. With a live tail it rides the last overlay row (counted in
@@ -331,6 +341,20 @@
         scrollTop = 0;
     }
 
+    // Opening find adds room above the log and closing it takes the room
+    // away; shift the scroll position by the same amount in the same frame,
+    // so nothing on screen moves. The room is then there to scroll up into,
+    // to read what the bar covers.
+    let appliedRoom = untrack(() => findRoom);
+    $effect(() => {
+        const delta = findRoom - appliedRoom;
+        appliedRoom = findRoom;
+        if (!delta || !containerEl) return;
+        const next = Math.max(0, untrack(() => scrollTop) + delta);
+        containerEl.scrollTop = next;
+        scrollTop = next;
+    });
+
     // Centres `line` in the viewport and leaves follow mode. With
     // onlyIfOffscreen, a line already comfortably on screen stays put, so
     // stepping through nearby find matches doesn't jolt the view.
@@ -339,7 +363,7 @@
         const top = lineTop(line);
         if (
             opts.onlyIfOffscreen &&
-            top >= scrollTop + lineHeight &&
+            top >= scrollTop + findRoom + lineHeight &&
             top + lineHeightPx(line) <= scrollTop + containerHeight - lineHeight
         ) {
             return;
@@ -347,7 +371,10 @@
         const targetY = top - containerHeight / 2 + lineHeight / 2;
         const clamped = Math.max(0, Math.min(targetY, totalHeight - containerHeight));
         containerEl.scrollTo({ top: clamped, behavior: opts.smooth ? "smooth" : "auto" });
-        followTail = false;
+        // Same rule as onScroll: landing at the foot (or a log that fits on
+        // screen) still follows, so the footer doesn't offer a no-op "Scroll
+        // to bottom".
+        followTail = totalHeight - containerHeight - clamped < lineHeight * 2;
     }
 
     // Search-hit deep-link: scroll the viewport so the highlighted line is
@@ -506,10 +533,13 @@
         {RULER_SAMPLE}
     </span>
 
+    <!-- --rw-console-top is the height of chrome a page floats over the console's
+         top edge (the run header card): the log starts below it and scrolls up
+         under it. Unset, the log starts at the edge. -->
     {#if error}
         <div
-            class="flex shrink-0 items-center gap-2 border-b border-[var(--rw-con-gutter)] px-3.5 py-2 text-[11.5px]"
-            style="color: var(--rw-term-bad); background-color: color-mix(in srgb, var(--rw-term-bad) 12%, transparent);"
+            class="mt-[var(--rw-console-top,0px)] flex shrink-0 items-center gap-2 border-b border-[var(--rw-con-line)] px-3.5 py-2 text-[11.5px]"
+            style="color: var(--rw-con-bad); background-color: color-mix(in srgb, var(--rw-con-bad) 12%, transparent);"
         >
             Failed to load log: {error}
         </div>
@@ -518,19 +548,21 @@
     <div class="relative flex min-h-0 flex-1 flex-col">
         <div
             bind:this={containerEl}
-            class="min-h-0 flex-1 overflow-auto"
+            class="min-h-0 flex-1 overflow-auto pb-12 {error
+                ? 'pt-2'
+                : 'pt-[calc(var(--rw-console-top,0px)+8px)]'}"
             onscroll={onScroll}
             data-content-height={contentHeight}
         >
             <div
                 bind:this={surfaceEl}
                 class="relative"
-                style="height: {totalHeight}px; min-height: 100%; width: {surfaceWidth}px; min-width: 100%;"
+                style="height: {contentHeight}px; min-height: calc(100% + {findRoom}px); width: {surfaceWidth}px; min-width: 100%;"
             >
                 {#if cache.firstAvailableLine > 0}
                     <div
-                        class="absolute right-0 left-0 flex items-center text-term-warn"
-                        style="top: 0px; height: {lineHeight}px; background-color: color-mix(in srgb, var(--rw-term-warn) 15%, transparent);"
+                        class="absolute right-0 left-0 flex items-center text-[var(--rw-con-warn)]"
+                        style="top: {findRoom}px; height: {lineHeight}px; background-color: color-mix(in srgb, var(--rw-con-warn) 15%, transparent);"
                     >
                         <div
                             class="sticky left-0 z-10 flex-shrink-0 pr-3 text-right select-none"
@@ -566,8 +598,8 @@
                                 <button
                                     type="button"
                                     class="frame-toggle {frames.line === line.num
-                                        ? 'text-aurora-400'
-                                        : 'text-[var(--rw-con-dim)] hover:text-aurora-400'}"
+                                        ? 'text-[var(--rw-con-accent)]'
+                                        : 'text-[var(--rw-con-dim)] hover:text-[var(--rw-con-accent)]'}"
                                     title="{line.frameCount} earlier frame{line.frameCount === 1
                                         ? ''
                                         : 's'}, click to {frames.line === line.num
@@ -749,17 +781,17 @@
                 {/each}
             </div>
         {/if}
-    </div>
 
-    <LogConsoleFooter
-        {followTail}
-        streaming={isStreaming}
-        finished={cache.finished}
-        fetching={fetcher?.isFetching ?? false}
-        totalLines={cache.totalLines}
-        totalBytes={cache.totalBytes}
-        onFollow={enableAutoScroll}
-    />
+        <LogConsoleFooter
+            {followTail}
+            streaming={isStreaming}
+            finished={cache.finished}
+            fetching={fetcher?.isFetching ?? false}
+            totalLines={cache.totalLines}
+            totalBytes={cache.totalBytes}
+            onFollow={enableAutoScroll}
+        />
+    </div>
 </div>
 
 <style>
@@ -774,27 +806,26 @@
         border-top-color: var(--rw-con-gutter);
     }
     .sentinel--warn {
-        color: var(--rw-term-warn);
-        border-top-color: color-mix(in srgb, var(--rw-term-warn) 30%, transparent);
+        color: var(--rw-con-warn);
+        border-top-color: color-mix(in srgb, var(--rw-con-warn) 30%, transparent);
     }
 
-    /* Subtle row hover on the fixed-dark console surface, a faint lift of the
-       console text colour, never a theme-flipping fill. */
+    /* Subtle row hover, a faint wash of the console text colour. */
     .log-line:hover {
         background-color: color-mix(in srgb, var(--rw-con-text) 4%, transparent);
     }
 
     /* The selected find match: a steady tint, unlike the one-shot flash. */
     .log-line--current {
-        background-color: color-mix(in srgb, var(--rw-term-warn) 14%, transparent);
+        background-color: color-mix(in srgb, var(--rw-con-warn) 14%, transparent);
     }
 
     :global(::highlight(rw-find)) {
-        background-color: color-mix(in srgb, var(--rw-term-warn) 40%, transparent);
+        background-color: color-mix(in srgb, var(--rw-con-warn) 40%, transparent);
         color: inherit;
     }
     :global(::highlight(rw-find-current)) {
-        background-color: var(--rw-term-warn);
+        background-color: var(--rw-con-warn);
         color: var(--rw-con-bg);
     }
 
@@ -803,11 +834,11 @@
         right: 1px;
         left: 1px;
         height: 2px;
-        background-color: color-mix(in srgb, var(--rw-term-warn) 70%, transparent);
+        background-color: color-mix(in srgb, var(--rw-con-warn) 70%, transparent);
     }
     .find-tick--current {
         height: 3px;
-        background-color: var(--color-aurora-400);
+        background-color: var(--rw-con-accent);
     }
 
     .log-line--flash {
@@ -825,7 +856,7 @@
 
     @keyframes log-line-flash {
         0% {
-            background-color: color-mix(in srgb, var(--rw-term-warn) 45%, transparent);
+            background-color: color-mix(in srgb, var(--rw-con-warn) 45%, transparent);
         }
         100% {
             background-color: transparent;
@@ -840,7 +871,7 @@
         width: 1ch;
         height: 1.1em;
         vertical-align: text-bottom;
-        background-color: var(--color-aurora-400);
+        background-color: var(--rw-con-accent);
         animation: stream-cursor-blink 1.05s steps(2, start) infinite;
     }
 
@@ -895,14 +926,14 @@
     }
 
     .log-console ::-webkit-scrollbar-thumb {
-        background-color: var(--color-mist-700);
+        background-color: var(--rw-con-gutter);
         border-radius: 5px;
         border: 2px solid transparent;
         background-clip: content-box;
     }
 
     .log-console ::-webkit-scrollbar-thumb:hover {
-        background-color: var(--color-mist-600);
+        background-color: var(--rw-con-dim);
         background-clip: content-box;
     }
 

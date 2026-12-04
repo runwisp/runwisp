@@ -215,6 +215,8 @@ describe("runRowReadout", () => {
     it("falls back to the duration, or a dash when it never started", () => {
         expect(runRowReadout({ ...ended, status: "ended", exitCode: 0 }, "succeeded")).toBe("2s");
         expect(runRowReadout({ status: "ended", exitCode: 0 }, "missed")).toBe("—");
+        const long = { startedAt: "2026-01-01T00:00:00Z", endedAt: "2026-01-01T00:03:27Z" };
+        expect(runRowReadout({ ...long, status: "ended", exitCode: 0 }, "succeeded")).toBe("3m27s");
     });
 
     it("says didn't start instead of a made-up exit -1", () => {

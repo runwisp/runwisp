@@ -121,6 +121,14 @@ func (m *MockRunRepository) ForgetTaskRegistrationsExcept(ctx context.Context, k
 	return args.Error(0)
 }
 
+func (m *MockRunRepository) GetRunActivity(ctx context.Context, since time.Time, hours int) (*model.RunActivity, error) {
+	args := m.Called(ctx, since, hours)
+	if args.Get(0) == nil {
+		return nil, args.Error(1)
+	}
+	return args.Get(0).(*model.RunActivity), args.Error(1)
+}
+
 func (m *MockRunRepository) GetRunSummary(ctx context.Context) (*model.RunSummary, error) {
 	args := m.Called(ctx)
 	if args.Get(0) == nil {

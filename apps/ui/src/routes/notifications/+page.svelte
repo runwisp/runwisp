@@ -52,7 +52,7 @@
     {:else if !notificationStore.loaded}
         <Skeleton rows={4} header={false} />
     {:else if items.length === 0}
-        <div class="rounded-[4px] border border-dashed border-outline bg-surface-raised">
+        <div class="rounded-[3px] border border-dashed border-outline bg-surface-raised">
             <EmptyState
                 title="No notifications yet"
                 description="Failed runs and notifier delivery problems will appear here. Configure Slack or Telegram notifiers in your runwisp.toml."

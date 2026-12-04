@@ -30,9 +30,7 @@
      each chip's X clears its dimension. The filter controls themselves live in
      the popover. -->
 {#if chips.length > 0}
-    <div
-        class="flex shrink-0 flex-wrap gap-1 border-b border-outline-faint bg-surface-sunken px-3 py-2"
-    >
+    <div class="flex shrink-0 flex-wrap gap-1 border-b border-outline-faint px-3 py-2">
         {#each chips as chip (chip.dimension)}
             <span
                 class="inline-flex items-center gap-1 rounded-[3px] py-0.5 pr-1 pl-2 font-mono text-2xs font-medium text-primary-soft-text bevel-primary"

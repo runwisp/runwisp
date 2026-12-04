@@ -83,7 +83,7 @@ describe("handleBulkDelete", () => {
     it("removes optimistically, reports removed ids, and toasts the count", async () => {
         const run = makeRun("a");
         const { actions, onOptimisticRemove, onRemoved } = setup([run]);
-        vi.mocked(runsApi.bulkDelete).mockResolvedValue(1);
+        vi.mocked(runsApi.bulkDelete).mockResolvedValue({ affected: 1, deleted: ["a"] });
 
         await actions.handleBulkDelete(idsSelector(["a"]), [run]);
 
@@ -96,7 +96,7 @@ describe("handleBulkDelete", () => {
     it("pluralises the toast when more than one run is deleted", async () => {
         const runs = [makeRun("a"), makeRun("b")];
         const { actions } = setup(runs);
-        vi.mocked(runsApi.bulkDelete).mockResolvedValue(2);
+        vi.mocked(runsApi.bulkDelete).mockResolvedValue({ affected: 2, deleted: ["a", "b"] });
 
         await actions.handleBulkDelete(idsSelector(["a", "b"]), runs);
 
@@ -117,7 +117,7 @@ describe("handleBulkDelete", () => {
     it("undo restores the snapshot via bulkRestore", async () => {
         const run = makeRun("a");
         const { actions, onOptimisticRestore } = setup([run]);
-        vi.mocked(runsApi.bulkDelete).mockResolvedValue(1);
+        vi.mocked(runsApi.bulkDelete).mockResolvedValue({ affected: 1, deleted: ["a"] });
         vi.mocked(runsApi.bulkRestore).mockResolvedValue(1);
 
         await actions.handleBulkDelete(idsSelector(["a"]), [run]);
@@ -129,10 +129,35 @@ describe("handleBulkDelete", () => {
         expect(onOptimisticRestore).toHaveBeenLastCalledWith([run]);
     });
 
+    it("undo after a match-all delete restores every deleted run, not just loaded ones", async () => {
+        const run = makeRun("a");
+        const { actions } = setup([run]);
+        const all: RunSelector = { matchAll: true, filter: {}, exceptIds: [] };
+        vi.mocked(runsApi.bulkDelete).mockResolvedValue({ affected: 3, deleted: ["a", "b", "c"] });
+        vi.mocked(runsApi.bulkRestore).mockResolvedValue(3);
+
+        await actions.handleBulkDelete(all, [run]);
+        expect(toastMocks.success).toHaveBeenCalledWith("3 runs deleted", expect.anything());
+        lastUndoHandler()?.();
+
+        await vi.waitFor(() => {
+            expect(runsApi.bulkRestore).toHaveBeenCalledWith(idsSelector(["a", "b", "c"]));
+        });
+    });
+
+    it("sends a match-all delete even when no matching run is loaded", async () => {
+        const { actions } = setup();
+        vi.mocked(runsApi.bulkDelete).mockResolvedValue({ affected: 2, deleted: ["b", "c"] });
+
+        await actions.handleBulkDelete({ matchAll: true, filter: {}, exceptIds: [] }, []);
+
+        expect(runsApi.bulkDelete).toHaveBeenCalled();
+    });
+
     it("undo toasts an error when the restore fails", async () => {
         const run = makeRun("a");
         const { actions } = setup([run]);
-        vi.mocked(runsApi.bulkDelete).mockResolvedValue(1);
+        vi.mocked(runsApi.bulkDelete).mockResolvedValue({ affected: 1, deleted: ["a"] });
         vi.mocked(runsApi.bulkRestore).mockRejectedValue(new Error("no restore"));
 
         await actions.handleBulkDelete(idsSelector(["a"]), [run]);
@@ -234,7 +259,7 @@ describe("handleBulkRerun", () => {
             triggered: [{ taskName: "backup-db", runId: "r1" }],
         });
         vi.mocked(runsApi.bulkCancel).mockResolvedValue(1);
-        vi.mocked(runsApi.bulkDelete).mockResolvedValue(1);
+        vi.mocked(runsApi.bulkDelete).mockResolvedValue({ affected: 1, deleted: ["a"] });
 
         await actions.handleBulkRerun(idsSelector(["a"]));
         lastUndoHandler()?.();
@@ -267,7 +292,7 @@ describe("deleteSingle", () => {
     it("deletes the matching run", async () => {
         const run = makeRun("a");
         const { actions } = setup([run]);
-        vi.mocked(runsApi.bulkDelete).mockResolvedValue(1);
+        vi.mocked(runsApi.bulkDelete).mockResolvedValue({ affected: 1, deleted: ["a"] });
 
         actions.deleteSingle("a");
 

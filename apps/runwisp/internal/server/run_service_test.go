@@ -6,6 +6,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"strconv"
 	"testing"
@@ -1094,14 +1095,45 @@ func TestDeleteRuns_ActiveRunsRejectedConsistently(t *testing.T) {
 
 	svc := newRunService(db, nil, runtime.NewTaskRegistry(nil), nil, events.NewEventBus())
 
-	affected, skipped, err := svc.bulkSoftDelete(ctx,
+	deleted, skipped, err := svc.bulkSoftDelete(ctx,
 		model.RunSelector{IDs: []string{ended.ID, running.ID, pending.ID}})
 	require.NoError(t, err)
-	assert.Equal(t, 1, affected, "only the terminal run is deleted")
+	assert.Equal(t, []string{ended.ID}, deleted, "only the terminal run is deleted")
 	assert.ElementsMatch(t, []string{running.ID, pending.ID}, skipped)
 
 	// Single-delete of an active run stays a hard rejection.
 	assert.ErrorIs(t, svc.DeleteRun(ctx, running.ID), ErrCannotDeleteActiveRun)
+}
+
+// A match-all delete reports every run it deleted, including ones the UI never
+// loaded, so undoing it with those IDs restores all of them, not a page.
+func TestBulkSoftDelete_MatchAllReturnsIDsForUndo(t *testing.T) {
+	ctx := t.Context()
+	db, err := storage.New(":memory:")
+	require.NoError(t, err)
+	defer db.Close()
+
+	now := time.Now()
+	var ids []string
+	for i := range 5 {
+		r := &model.Run{ID: fmt.Sprintf("run-%d", i), TaskName: "t", Status: model.PhaseEnded, EndReason: model.EndReasonPtr(model.ReasonSuccess), TriggeredBy: model.TriggeredByAPI, CreatedAt: now}
+		require.NoError(t, db.CreateRun(ctx, r))
+		ids = append(ids, r.ID)
+	}
+
+	svc := newRunService(db, nil, runtime.NewTaskRegistry(nil), nil, events.NewEventBus())
+
+	deleted, _, err := svc.bulkSoftDelete(ctx, model.RunSelector{
+		MatchAll:  true,
+		Filter:    model.RunFilter{TaskName: "t"},
+		ExceptIDs: []string{"run-0"},
+	})
+	require.NoError(t, err)
+	assert.ElementsMatch(t, ids[1:], deleted)
+
+	restored, err := svc.bulkRestore(ctx, model.RunSelector{IDs: deleted})
+	require.NoError(t, err)
+	assert.Equal(t, 4, restored)
 }
 
 // ---- wait on start/stop/restart ----

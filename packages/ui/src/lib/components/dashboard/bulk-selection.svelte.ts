@@ -42,6 +42,21 @@ export class BulkSelection {
         this.#all = true;
     }
 
+    /** "All matching" mode: runs that aren't loaded yet are selected too. */
+    get matchingAll(): boolean {
+        return this.#all;
+    }
+
+    /**
+     * How many runs are selected out of `total` matching ones. Opt-outs can only
+     * be loaded rows (they were unticked on screen), so in "all" mode that is
+     * `total` minus the loaded opt-outs; explicit picks count only while loaded.
+     */
+    count(total: number, loadedIds: string[]): number {
+        const picked = loadedIds.filter((id) => this.isSelected(id)).length;
+        return this.#all ? total - (loadedIds.length - picked) : picked;
+    }
+
     /** Every matching run is selected, with no opt-outs. */
     get allSelected(): boolean {
         return this.#all && this.#except.size === 0;

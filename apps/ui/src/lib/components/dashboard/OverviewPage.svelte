@@ -16,12 +16,11 @@
         sortRunsByStartDesc,
         type OverviewTaskFilter,
         type OverviewTaskSortKey,
-        type TaskOverview,
     } from "./overview.js";
     import { instanceCountResolver } from "$lib/utils/task";
     import { TickingNow, PageContainer, Card } from "@runwisp/ui";
     import type { DaemonStats, RunMotion } from "@runwisp/ui";
-    import type { Run, Task } from "@runwisp/common";
+    import type { Run, RunActivity, Task } from "@runwisp/common";
     import { systemStore } from "$lib/stores";
 
     const TASK_FILTERS: { value: OverviewTaskFilter; label: string }[] = [
@@ -53,6 +52,7 @@
         recentRuns,
         runningRuns,
         totalRuns,
+        activity,
         tasks,
         group,
         onGroupChange,
@@ -65,6 +65,8 @@
         recentRuns: Run[];
         runningRuns: Run[];
         totalRuns: number;
+        /** Runs per hour over the last day, for the activity chart. */
+        activity: RunActivity | undefined;
         tasks: Task[];
         /** The group picked in the task list (`?group=`), if any. */
         group: string | undefined;
@@ -129,34 +131,22 @@
     // Recent activity is for finished work; running runs have their own
     // "Running now" pane. Pending runs are excluded too: a scheduled run is
     // pending for an instant, and listing it would make rows jump in and out.
-    let recentActivity = $derived(
-        sortRunsByStartDesc(recentRuns.filter((run: Run) => run.status === "ended")).slice(
-            0,
-            RECENT_ACTIVITY_LIMIT,
-        ),
+    let completedRuns = $derived(
+        sortRunsByStartDesc(recentRuns.filter((run: Run) => run.status === "ended")),
     );
-    let completedRunsCount = $derived(
-        recentRuns.filter((run: Run) => run.status === "ended").length,
-    );
-    let healthyTasksCount = $derived(
-        taskOverviews.filter((task: TaskOverview) => task.state !== "attention").length,
-    );
+    let recentActivity = $derived(completedRuns.slice(0, RECENT_ACTIVITY_LIMIT));
 </script>
 
 <PageContainer variant="wide" class="space-y-5">
-    <!-- One grid so the left column (stat panes → attention/running/up-next)
-         flows straight into the panels with no gap under the short stat row,
-         while the 320px rail (resources → recent activity) tracks alongside. -->
-    <div class="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_320px]">
-        <div class="flex flex-col gap-5">
-            <OverviewHero
-                {stats}
-                totalTasks={taskOverviews.length}
-                {totalRuns}
-                {completedRunsCount}
-                {healthyTasksCount}
-            />
+    <!-- A 2×2 grid: the runs card beside resources, the triage lists beside
+         recent activity, so each row's cards share a top and a bottom. Each
+         cell is a one-track grid so the card inside stretches to the row. -->
+    <div class="grid grid-cols-1 gap-5 *:grid xl:grid-cols-[minmax(0,1fr)_320px]">
+        <div>
+            <OverviewHero tasks={taskOverviews} {totalRuns} {activity} />
+        </div>
 
+        <div class="xl:col-start-1 xl:row-start-2">
             <OverviewSidePanels
                 {attentionTasks}
                 {runningNow}
@@ -169,9 +159,11 @@
             />
         </div>
 
-        <div class="flex flex-col gap-5">
+        <div class="xl:col-start-2 xl:row-start-1">
             <SystemResourcesPanel {stats} metricsHistory={systemStore.metricsHistory} />
+        </div>
 
+        <div class="xl:col-start-2 xl:row-start-2">
             <RecentActivityPanel
                 {recentActivity}
                 now={ticker.now}

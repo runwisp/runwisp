@@ -27,7 +27,7 @@
 
 <button
     type="button"
-    class="group w-full rounded-[4px] p-3 text-left {accentClasses[accent]} {className}"
+    class="group w-full rounded-[3px] p-3 text-left {accentClasses[accent]} {className}"
     {onclick}
 >
     {@render children()}

@@ -2,8 +2,21 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
 <script lang="ts">
-    import { ChevronDown, Download, Play, RotateCw, Square, Trash } from "@lucide/svelte";
-    import Button from "../Button.svelte";
+    import {
+        ChevronDown,
+        Download,
+        Ellipsis,
+        Maximize2,
+        Play,
+        RotateCw,
+        Search,
+        Square,
+        TextWrap,
+        Trash,
+    } from "@lucide/svelte";
+    import AlertDialog from "../AlertDialog.svelte";
+    import Dropdown from "../Dropdown.svelte";
+    import { ICON_BUTTON, ICON_BUTTON_ON } from "../button-styles.js";
     import Popover from "../Popover.svelte";
     import { runLogDownloadUrl } from "./run-helpers.js";
 
@@ -17,6 +30,10 @@
         onStop,
         onDelete,
         stopLabel = "Stop",
+        wrap,
+        onToggleWrap,
+        onExpand,
+        onFind,
     }: {
         runId: string;
         taskName: string;
@@ -27,27 +44,58 @@
         onStop: ((runId: string) => void) | undefined;
         onDelete: ((runId: string) => void) | undefined;
         stopLabel?: string | undefined;
+        // Console controls: the console has no toolbar of its own, so its
+        // view toggles sit here beside the run's actions.
+        wrap: boolean;
+        onToggleWrap: () => void;
+        onExpand: () => void;
+        // Opens find in this run's log; omitted when the log isn't searchable.
+        onFind: (() => void) | undefined;
     } = $props();
 
-    // Inline-confirm popover for delete.
     let confirmDeleteOpen = $state(false);
+
+    // The rarely used, run-level extras fold into one ⋯ menu.
+    let menu = $derived([
+        ...(onFind
+            ? [{ label: "Find in log", icon: Search, title: "Ctrl+F", onClick: onFind }]
+            : []),
+        {
+            label: "Download log",
+            icon: Download,
+            href: runLogDownloadUrl(runId),
+            download: `${taskName}-${runId}.log`,
+            title: "The full log, rotated and current parts as one file",
+        },
+        ...(canDelete && onDelete
+            ? [
+                  { divider: true },
+                  {
+                      label: "Delete run",
+                      icon: Trash,
+                      danger: true,
+                      onClick: () => (confirmDeleteOpen = true),
+                  },
+              ]
+            : []),
+    ]);
     // Dropdown half of the Run split button (the "reuse parameters" variant).
     let runMenuOpen = $state(false);
 </script>
 
-<!-- Run-level actions: run (split) · stop · download · delete (delete behind an
-     inline confirm). Task-level ones (pause, service start/stop/restart) live
-     on the task header. -->
+<!-- Run-level actions: run (split) · stop, then the console's view toggles
+     (wrap, expand) and a ⋯ menu with find, download and delete. Task-level
+     ones (pause, service start/stop/restart) live on the task header. -->
 <div class="flex flex-wrap items-center gap-2">
     {#if onRun}
         <!-- Split button: Run (defaults) + an arrow for the reuse-parameters
                  variant, shown only when there is one. -->
-        <div class="inline-flex overflow-hidden rounded-[3px] bevel-primary">
+        <div class="inline-flex overflow-hidden rounded-[3px] bevel-primary bevel-strong">
             <button
                 type="button"
                 onclick={() => onRun()}
                 title="Run this task now with default options"
-                class="inline-flex h-9 cursor-pointer items-center gap-1.5 px-3 font-mono text-sm font-medium text-primary hover:bg-primary-soft active:translate-y-px"
+                class="inline-flex h-9 cursor-pointer items-center gap-1.5 px-3 font-mono text-sm font-semibold text-primary hover:bevel-primary hover:bevel-stronger active:translate-y-px"
             >
                 <Play size={15} fill="currentColor" stroke="none" />
                 <span class="@max-xs:hidden">Run</span>
@@ -56,7 +104,7 @@
                 <Popover bind:open={runMenuOpen} placement="bottom-end">
                     {#snippet trigger()}
                         <span
-                            class="flex h-9 cursor-pointer items-center border-l border-primary-soft-border px-2 text-primary hover:bg-primary-soft"
+                            class="flex h-9 cursor-pointer items-center border-l border-primary-soft-border px-2 text-primary hover:bevel-primary hover:bevel-stronger"
                             title="More run options"
                             aria-label="More run options"
                         >
@@ -110,47 +158,37 @@
             <span class="@max-xs:hidden">{stopLabel}</span>
         </button>
     {/if}
-    <a
-        href={runLogDownloadUrl(runId)}
-        download="{taskName}-{runId}.log"
-        class="inline-flex items-center justify-center rounded-[3px] p-2 text-on-surface-muted bevel-neutral hover:text-primary hover:bevel-primary active:translate-y-px"
-        title="Download the full log (rotated and current parts as one file)"
-        aria-label="Download log"
-    >
-        <Download size={15} />
-    </a>
-    {#if canDelete && onDelete}
-        <Popover bind:open={confirmDeleteOpen} placement="bottom-end">
-            {#snippet trigger()}
-                <span
-                    class="flex cursor-pointer items-center justify-center rounded-[3px] p-2 text-on-surface-muted bevel-neutral hover:text-danger-surface hover:bevel-danger-surface active:translate-y-px"
-                    title="Delete this run"
-                    aria-label="Delete run"
-                >
-                    <Trash size={15} />
-                </span>
-            {/snippet}
-            <div class="w-60">
-                <div class="font-mono text-sm font-semibold text-on-surface">Delete this run?</div>
-                <div class="mt-1 text-xs leading-relaxed text-on-surface-muted">
-                    Its captured output is removed from disk. This can't be undone.
-                </div>
-                <div class="mt-3 flex justify-end gap-2">
-                    <Button variant="ghost" size="sm" onclick={() => (confirmDeleteOpen = false)}>
-                        Cancel
-                    </Button>
-                    <Button
-                        variant="danger"
-                        size="sm"
-                        onclick={() => {
-                            confirmDeleteOpen = false;
-                            onDelete(runId);
-                        }}
-                    >
-                        Delete run
-                    </Button>
-                </div>
-            </div>
-        </Popover>
-    {/if}
+    <div class="flex items-center gap-0.5">
+        <button
+            type="button"
+            onclick={onToggleWrap}
+            class="{ICON_BUTTON} p-2 {wrap ? ICON_BUTTON_ON : ''}"
+            title={wrap ? "Unwrap lines" : "Wrap long lines"}
+            aria-pressed={wrap}
+            aria-label="Toggle line wrapping"
+        >
+            <TextWrap size={16} />
+        </button>
+        <button
+            type="button"
+            onclick={onExpand}
+            class="{ICON_BUTTON} p-2"
+            title="Maximize console · F"
+            aria-label="Maximize console"
+        >
+            <Maximize2 size={16} />
+        </button>
+        <Dropdown items={menu} triggerLabel="More run actions">
+            {#snippet trigger()}<Ellipsis size={16} />{/snippet}
+        </Dropdown>
+    </div>
 </div>
+
+<AlertDialog
+    bind:open={confirmDeleteOpen}
+    title="Delete this run?"
+    description="Its captured output is removed from disk. This can't be undone."
+    confirmLabel="Delete run"
+    confirmIcon={Trash}
+    onConfirm={() => onDelete?.(runId)}
+/>

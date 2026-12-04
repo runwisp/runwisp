@@ -541,6 +541,7 @@ Read (GET):
 /api/tasks/{task}/log/search                     search log lines across runs
 /api/runs                                        list runs; filter with query params (taskName, status, triggeredBy, …), no separate per-task route
 /api/runs/summary                               aggregate run stats
+/api/runs/activity                              runs per hour by outcome (since, hours ≤ 168)
 /api/events/stream                              run lifecycle + system + config-stale + notification + tasks.changed (reload, pause/resume: refetch /api/tasks) events (SSE)
 /api/notifications                              in-app notifications
 /api/notifications/unread-count                 unread count

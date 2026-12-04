@@ -7,16 +7,22 @@
     import { page } from "$app/stores";
     import { resolve } from "$app/paths";
     import { OverviewPage, OverviewSkeleton } from "$lib/components/dashboard";
+    import { activityWindowStart } from "$lib/components/dashboard/overview-activity";
     import { RunMotion, type DaemonStats } from "@runwisp/ui";
     import AsyncDataView from "$lib/components/AsyncDataView.svelte";
     import { runsApi } from "$lib/api";
     import { runUpdatesStore, systemStore, taskStore } from "$lib/stores";
     import { mergeRuns } from "$lib/utils/overview-runs";
     import { AsyncData } from "$lib/utils/async-data.svelte";
-    import type { Run } from "@runwisp/common";
+    import type { Run, RunActivity } from "@runwisp/common";
 
     const RECENT_RUN_LIMIT = 16;
     const RUNNING_RUN_LIMIT = 8;
+    const ACTIVITY_HOURS = 24;
+    // Run events refetch the activity chart after this pause, so a burst of
+    // runs costs one request; the interval rolls the window over idle hours.
+    const ACTIVITY_DEBOUNCE_MS = 2000;
+    const ACTIVITY_REFRESH_MS = 5 * 60_000;
 
     const isRunning = (run: Run) => run.status === "running";
 
@@ -78,11 +84,42 @@
         };
     });
 
+    // Runs per hour over the last day, for the overview's activity chart. The
+    // window starts on a local hour, so the bars line up with the clock.
+    let activity = $state<RunActivity | undefined>();
+    let activityTimer: ReturnType<typeof setTimeout> | undefined;
+
+    async function loadActivity() {
+        try {
+            activity = await runsApi.getActivity(
+                activityWindowStart(new Date(), ACTIVITY_HOURS),
+                ACTIVITY_HOURS,
+            );
+        } catch {
+            // Keep the last chart; the next run event or interval tries again.
+        }
+    }
+
+    function loadActivitySoon() {
+        clearTimeout(activityTimer);
+        activityTimer = setTimeout(() => void loadActivity(), ACTIVITY_DEBOUNCE_MS);
+    }
+
+    $effect(() => {
+        void loadActivity();
+        const interval = setInterval(() => void loadActivity(), ACTIVITY_REFRESH_MS);
+        return () => {
+            clearInterval(interval);
+            clearTimeout(activityTimer);
+        };
+    });
+
     // Runs that finish while the page is open slide into Recent activity.
     const motion = new RunMotion();
 
     $effect(() => {
         const unsubscribe = runUpdatesStore.subscribeToUpdates((event) => {
+            loadActivitySoon();
             if (event.type === "run.deleted") {
                 const { runId } = event.data;
                 dashState.recentRuns = dashState.recentRuns.filter((r) => r.id !== runId);
@@ -179,6 +216,7 @@
         recentRuns={dashState.recentRuns}
         runningRuns={dashState.runningRuns}
         totalRuns={dashState.totalRuns}
+        {activity}
         tasks={taskStore.items}
         {group}
         onGroupChange={handleGroupChange}

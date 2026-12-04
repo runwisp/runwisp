@@ -98,6 +98,33 @@ export const formatTimeHM = dateFormatter({ hour: "2-digit", minute: "2-digit", 
 /** Day and month, no year, e.g. "22 Jun". */
 export const formatDayMonth = dateFormatter({ month: "short", day: "numeric" });
 
+const runDayFormat = new Intl.DateTimeFormat(undefined, {
+    weekday: "short",
+    day: "numeric",
+    year: "numeric",
+});
+// The month on its own: next to a day, some locales (sk, cs) switch to a number.
+const runMonthFormat = new Intl.DateTimeFormat(undefined, { month: "short" });
+const YEAR_MS = 365 * 86_400_000;
+
+/**
+ * The day a run started, in the locale's names but always day before month and
+ * capitalized: "Fri 4 Dec" ("Pi 4 Dec" in Slovak), or "4 Dec 2025" once it is
+ * over a year old.
+ */
+export function formatRunDay(date: string | Date, now: Date = new Date()): string {
+    const d = new Date(date);
+    const parts = runDayFormat.formatToParts(d);
+    const part = (type: Intl.DateTimeFormatPartTypes): string =>
+        parts.find((p) => p.type === type)?.value ?? "";
+    // Capitalized like a heading even where the locale writes them lower-case ("pi", "dec").
+    const title = (name: string): string => name.charAt(0).toLocaleUpperCase() + name.slice(1);
+    const month = title(runMonthFormat.format(d));
+    return now.getTime() - d.getTime() > YEAR_MS
+        ? `${part("day")} ${month} ${part("year")}`
+        : `${title(part("weekday"))} ${part("day")} ${month}`;
+}
+
 export const formatFullDateTime = dateFormatter({
     year: "numeric",
     month: "short",

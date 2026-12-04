@@ -70,7 +70,7 @@
                 <a
                     href={resolve("/notifications")}
                     onclick={close}
-                    class="block rounded-[3px] px-2 py-2 text-center font-mono text-xs text-on-surface-muted hover:bg-surface-sunken hover:text-primary"
+                    class="block rounded-[3px] px-2 py-2 text-center font-mono text-xs text-on-surface-muted hover:text-on-surface hover:bevel-neutral"
                 >
                     +{extra} more · View all
                 </a>

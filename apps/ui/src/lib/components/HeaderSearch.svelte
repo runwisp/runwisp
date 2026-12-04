@@ -94,7 +94,7 @@
                 }}
                 title="Clear search"
                 aria-label="Clear search"
-                class="shrink-0 cursor-pointer rounded-[3px] p-0.5 text-on-surface-faint hover:bg-surface-sunken hover:text-primary"
+                class="shrink-0 cursor-pointer rounded-[3px] p-0.5 text-on-surface-faint hover:text-on-surface hover:bevel-neutral"
             >
                 <X size={14} />
             </button>

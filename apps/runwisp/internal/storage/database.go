@@ -62,6 +62,7 @@ type RunRepository interface {
 	MarkCrashedRuns(ctx context.Context) (int64, error)
 	GetPendingRuns(ctx context.Context) ([]model.Run, error)
 	GetRunSummary(ctx context.Context) (*model.RunSummary, error)
+	GetRunActivity(ctx context.Context, since time.Time, hours int) (*model.RunActivity, error)
 	// EnsureTaskRegistered records the task's first-seen time unless it is
 	// already registered, and reports whether it inserted a new row. paused
 	// makes a new row start with its schedule paused at firstSeen; an existing
@@ -243,6 +244,34 @@ func (db *SQLiteDatabase) GetRunSummary(ctx context.Context) (*model.RunSummary,
 	}, nil
 }
 
+// GetRunActivity counts the runs created in the hours hours from since, per
+// hour and by outcome. Runs are grouped per minute in SQL and folded into
+// hours here, so since may sit on any minute (a viewer's local hour in a
+// half-hour timezone).
+func (db *SQLiteDatabase) GetRunActivity(ctx context.Context, since time.Time, hours int) (*model.RunActivity, error) {
+	since = since.UTC().Truncate(time.Minute)
+	rows, err := db.q.GetRunActivity(ctx, since)
+	if err != nil {
+		return nil, err
+	}
+	activity := &model.RunActivity{Since: since, Buckets: make([]model.RunActivityBucket, hours)}
+	for _, row := range rows {
+		minute, err := time.Parse("2006-01-02 15:04", row.Minute)
+		if err != nil {
+			return nil, fmt.Errorf("run activity minute %q: %w", row.Minute, err)
+		}
+		i := int(minute.Sub(since) / time.Hour)
+		if i < 0 || i >= hours {
+			continue
+		}
+		b := &activity.Buckets[i]
+		b.Succeeded += row.Succeeded
+		b.Failed += row.Failed
+		b.Other += row.Total - row.Succeeded - row.Failed
+	}
+	return activity, nil
+}
+
 // LogSearchBoundary is the newest key allowed in the next log-search window.
 type LogSearchBoundary struct {
 	CreationKey string
@@ -284,15 +313,15 @@ const deleteRunsChunk = 10000
 // DeleteRunsByIDs hard-deletes the given rows in a single transaction. Used by
 // cleanup after removing the owned log files. A no-op for an empty slice.
 func (db *SQLiteDatabase) DeleteRunsByIDs(ctx context.Context, ids []string) error {
-	_, err := db.refsInChunkedTx(ctx, ids, func(q *sqlcdb.Queries, chunk []string) ([]RunRef, error) {
+	_, err := inChunkedTx(ctx, db, ids, func(q *sqlcdb.Queries, chunk []string) ([]RunRef, error) {
 		return nil, q.DeleteRunsByIDs(ctx, chunk)
 	})
 	return err
 }
 
-// refsInChunkedTx runs fn over ids in deleteRunsChunk-sized slices inside one
+// inChunkedTx runs fn over ids in deleteRunsChunk-sized slices inside one
 // transaction, so the batch is all or nothing. A no-op for an empty slice.
-func (db *SQLiteDatabase) refsInChunkedTx(ctx context.Context, ids []string, fn func(q *sqlcdb.Queries, chunk []string) ([]RunRef, error)) ([]RunRef, error) {
+func inChunkedTx[T any](ctx context.Context, db *SQLiteDatabase, ids []string, fn func(q *sqlcdb.Queries, chunk []string) ([]T, error)) ([]T, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -302,18 +331,18 @@ func (db *SQLiteDatabase) refsInChunkedTx(ctx context.Context, ids []string, fn 
 	}
 	defer func() { _ = tx.Rollback() }()
 	qtx := db.q.WithTx(tx)
-	var refs []RunRef
+	var out []T
 	for chunk := range slices.Chunk(ids, deleteRunsChunk) {
 		rows, err := fn(qtx, chunk)
 		if err != nil {
 			return nil, err
 		}
-		refs = append(refs, rows...)
+		out = append(out, rows...)
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	return refs, nil
+	return out, nil
 }
 
 // RunRef is the minimum identifying tuple needed to resolve a run's log path
@@ -369,7 +398,7 @@ func (db *SQLiteDatabase) SoftDeleteRuns(ctx context.Context, sel model.RunSelec
 		}
 		return runRefsFrom(rows), nil
 	}
-	return db.refsInChunkedTx(ctx, sel.IDs, func(q *sqlcdb.Queries, chunk []string) ([]RunRef, error) {
+	return inChunkedTx(ctx, db, sel.IDs, func(q *sqlcdb.Queries, chunk []string) ([]RunRef, error) {
 		rows, err := q.SoftDeleteRunsByIDs(ctx, sqlcdb.SoftDeleteRunsByIDsParams{
 			DeletedAt:   &deletedAt,
 			StatusPhase: model.PhaseEnded,
@@ -405,11 +434,11 @@ func (db *SQLiteDatabase) RestoreRuns(ctx context.Context, sel model.RunSelector
 		}
 		return runsFromRows(rows), nil
 	}
-	rows, err := db.q.RestoreRunsByIDs(ctx, sel.IDs)
-	if err != nil {
-		return nil, err
-	}
-	return runsFromRows(rows), nil
+	// Chunked like the delete: undoing a select-all delete restores every id.
+	return inChunkedTx(ctx, db, sel.IDs, func(q *sqlcdb.Queries, chunk []string) ([]model.Run, error) {
+		rows, err := q.RestoreRunsByIDs(ctx, chunk)
+		return runsFromRows(rows), err
+	})
 }
 
 // ResolveSelectorIDs returns the IDs of non-deleted runs matched by sel,
@@ -460,7 +489,7 @@ func (db *SQLiteDatabase) ClaimExpiredSoftDeletes(ctx context.Context, ttl time.
 // ClaimRetentionDeletes reserves selected runs for cleanup, provided the
 // operator hasn't soft-deleted them since selection.
 func (db *SQLiteDatabase) ClaimRetentionDeletes(ctx context.Context, ids []string) ([]RunRef, error) {
-	return db.refsInChunkedTx(ctx, ids, func(q *sqlcdb.Queries, chunk []string) ([]RunRef, error) {
+	return inChunkedTx(ctx, db, ids, func(q *sqlcdb.Queries, chunk []string) ([]RunRef, error) {
 		rows, err := q.ClaimRetentionDeletes(ctx, chunk)
 		return runRefsFrom(rows), err
 	})

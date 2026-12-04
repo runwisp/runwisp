@@ -4,6 +4,7 @@
 export type {
   Task,
   Run,
+  RunActivity,
   paths as APIPaths,
   operations as APIOperations,
 } from "./generated/api.js";

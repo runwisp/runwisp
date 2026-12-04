@@ -107,7 +107,7 @@
             : resolve(`/tasks/${encodeURIComponent(notification.taskName)}`)}
         {onclick}
         data-testid="notification-item"
-        class="flex gap-3 rounded-[4px] border border-outline-faint bg-surface-raised p-3 no-underline hover:border-outline-hover hover:bg-surface-sunken"
+        class="flex gap-3 rounded-[3px] border border-transparent p-3 no-underline bevel-neutral hover:bevel-primary"
         aria-label={notification.title || notification.kind}
     >
         {@render body()}
@@ -119,7 +119,7 @@
         variant="unstyled"
         {onclick}
         data-testid="notification-item"
-        class="flex gap-3 rounded-[4px] border border-outline-faint bg-surface-raised p-3 no-underline hover:border-outline-hover hover:bg-surface-sunken"
+        class="flex gap-3 rounded-[3px] border border-transparent p-3 no-underline bevel-neutral hover:bevel-primary"
         aria-label={notification.title || notification.kind}
     >
         {@render body()}
@@ -127,7 +127,7 @@
 {:else}
     <article
         data-testid="notification-item"
-        class="flex gap-3 rounded-[4px] border border-outline-faint bg-surface-raised p-3 hover:border-outline-hover hover:bg-surface-sunken"
+        class="flex gap-3 rounded-[3px] border border-transparent p-3 bevel-neutral"
         aria-label={notification.title || notification.kind}
     >
         {@render body()}

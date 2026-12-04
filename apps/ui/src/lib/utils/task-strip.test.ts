@@ -286,6 +286,30 @@ describe("taskStrip: services", () => {
     });
 });
 
+describe("taskStrip with the run already open", () => {
+    const failed = makeTask({
+        lastRun: makeRun({ id: "last", isFailure: true, endReason: "failed" }),
+    });
+    const input = (openRunId: string) => ({
+        task: failed,
+        running: undefined,
+        schedulingActive: true,
+        now: NOW,
+        openRunId,
+    });
+
+    it("drops the badge's link to the open run", () => {
+        const m = taskStrip(input("last"));
+        expect(m.badge.text).toBe("Last run failed");
+        expect(m.badge.runId).toBeUndefined();
+        expect(m.badge.title).toBeUndefined();
+    });
+
+    it("keeps it when another run is open", () => {
+        expect(taskStrip(input("other")).badge.runId).toBe("last");
+    });
+});
+
 describe("taskStrip read-only", () => {
     const input = (task: Task, readOnly: boolean) => ({
         task,

@@ -68,6 +68,8 @@ export interface TaskStripInput {
     viewerZone?: string;
     /** Signed in with the read-only password: the strip shows state but offers no actions. */
     readOnly?: boolean;
+    /** The run already open below the strip: links to it would go nowhere. */
+    openRunId?: string;
 }
 
 const t = (text: string): StripText => ({ text });
@@ -414,8 +416,18 @@ function serviceStrip({ task, now }: TaskStripInput): TaskStripModel {
 
 /** The task strip: one state word, one sentence, and the task's actions. */
 export function taskStrip(input: TaskStripInput): TaskStripModel {
-    const model = buildStrip(input);
+    const model = unlinkOpenRun(buildStrip(input), input.openRunId);
     return input.readOnly === true ? { ...model, actions: [] } : model;
+}
+
+function unlinkOpenRun(model: TaskStripModel, openRunId: string | undefined): TaskStripModel {
+    if (openRunId === undefined) return model;
+    const { badge, link, ...rest } = model;
+    return {
+        ...rest,
+        badge: badge.runId === openRunId ? { text: badge.text, kind: badge.kind } : badge,
+        ...(link && link.runId !== openRunId ? { link } : {}),
+    };
 }
 
 function buildStrip(input: TaskStripInput): TaskStripModel {

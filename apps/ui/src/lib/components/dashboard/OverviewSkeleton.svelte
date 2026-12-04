@@ -6,7 +6,6 @@
 <script lang="ts">
     import { PageContainer, Card, Heading } from "@runwisp/ui";
 
-    const STAT_LABELS = ["healthy tasks", "uptime", "total runs", "recent success"];
     const PANEL_TITLES = ["Needs attention", "Running now", "Up next"];
 </script>
 
@@ -21,24 +20,32 @@
         aria-label="Loading overview"
     >
         <div class="flex flex-col gap-5">
-            <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                {#each STAT_LABELS as label (label)}
-                    <div
-                        class="relative rounded-[4px] border border-outline bg-surface-raised shadow-sm"
-                    >
-                        <span
-                            class="absolute top-0 left-3.5 -translate-y-1/2 bg-surface-sunken px-2 font-mono text-[10.5px] leading-[1.6] font-medium tracking-[0.06em] text-on-surface-muted"
-                        >
-                            {label}
+            <Card padding="lg">
+                <div class="grid gap-x-6 gap-y-6 md:grid-cols-[minmax(0,1fr)_auto]">
+                    <div class="space-y-2">
+                        <span class="block font-mono text-xs text-on-surface-muted">
+                            Last 24 hours
                         </span>
-                        <div class="px-4 pt-5 pb-4">{@render bar("h-7 w-20")}</div>
-                        <div class="space-y-1.5 border-t border-outline-faint px-4 py-2.5">
-                            {@render bar("h-2.5 w-4/5")}
-                            {@render bar("h-2.5 w-1/2")}
-                        </div>
+                        {@render bar("h-7 w-24")}
+                        {@render bar("h-3 w-56")}
+                        <div class="pt-3">{@render bar("h-24 w-full")}</div>
                     </div>
-                {/each}
-            </div>
+                    <div
+                        class="flex flex-row gap-x-8 gap-y-5 border-t border-outline-faint pt-5 md:flex-col md:justify-center md:border-t-0 md:border-l md:pt-0 md:pl-6"
+                    >
+                        {#each [0, 1] as i (i)}
+                            <div class="flex items-center gap-3">
+                                {@render bar("size-11 rounded-full")}
+                                <div class="space-y-1.5">
+                                    {@render bar("h-5 w-12")}
+                                    {@render bar("h-3 w-24")}
+                                </div>
+                            </div>
+                        {/each}
+                        {@render bar("h-3 w-32")}
+                    </div>
+                </div>
+            </Card>
 
             <div class="grid flex-1 gap-4 md:grid-cols-3">
                 {#each PANEL_TITLES as title (title)}
@@ -106,7 +113,7 @@
         <Heading level={2} size="sm">Tasks</Heading>
         <div class="mt-4 space-y-2">
             {#each [0, 1, 2, 3] as i (i)}
-                <div class="space-y-2 rounded-[4px] px-4 py-3 bevel-neutral">
+                <div class="space-y-2 rounded-[3px] px-4 py-3 bevel-neutral">
                     {@render bar("h-3.5 w-48")}
                     {@render bar("h-2.5 w-96 max-w-full")}
                 </div>

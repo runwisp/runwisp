@@ -18,6 +18,11 @@
 @plugin "@tailwindcss/forms";
 @plugin "@tailwindcss/typography";
 
+/* `dark:` follows the picked theme (the .dark class themeStore sets, or
+   data-theme on a themed island), not the OS setting, the same rule the
+   bevel and frost utilities use. */
+@custom-variant dark (&:where(.dark, .dark *, [data-theme="dark"], [data-theme="dark"] *));
+
 @theme {
     /* Wide enough for the sidebar, run list and run detail to stay side by
      * side for good; below it the operator can fold the first two away. */
@@ -130,7 +135,7 @@
      * remain for legacy call sites but should not be used going forward. */
     --radius-none: 0;
     --radius-sm: 0.1875rem; /* 3px, controls */
-    --radius-md: 0.25rem; /* 4px, panels / cards */
+    --radius-md: 0.1875rem; /* 3px, panels / cards (same as controls) */
     --radius-lg: 0.5rem;
     --radius-xl: 0.75rem;
     --radius-2xl: 1rem;
@@ -209,6 +214,11 @@
     --color-warning-soft-border: var(--rw-warning-soft-border);
     --color-info-soft-border: var(--rw-info-soft-border);
 
+    /* Chart fills */
+    --color-chart-good: var(--rw-chart-good);
+    --color-chart-bad: var(--rw-chart-bad);
+    --color-chart-other: var(--rw-chart-other);
+
     /* Terminal surface, fixed dark in both themes */
     --color-term: var(--rw-term);
     --color-term-2: var(--rw-term-2);
@@ -279,6 +289,13 @@ body {
     h3 {
         text-wrap: balance;
     }
+
+    /* Tailwind v4's preflight gives buttons the arrow cursor; anything
+       clickable (task rows, run rows, tabs) should show the hand. */
+    button:not(:disabled),
+    [role="button"]:not([aria-disabled="true"]) {
+        cursor: pointer;
+    }
 }
 
 /* Utility classes for the design system */
@@ -289,78 +306,133 @@ body {
     background-clip: text;
 }
 
-.rw-border-subtle {
-    border-color: var(--rw-color-mist-200);
-}
-
-.rw-bg-glass {
-    background: var(--rw-glass);
-    backdrop-filter: var(--rw-glass-blur);
-}
-
-/* Legacy aliases, prefer .rw-bg-glass which adapts to light/dark */
-.rw-bg-glass-dark {
-    background: var(--rw-glass);
-    backdrop-filter: var(--rw-glass-blur);
-}
-
-/* Soft bevel for badges, status chips and selected rows (DESIGN.md "Badges"):
-   a faint tint of the tone with a barely-there edge, so the chip reads as
-   gently raised rather than outlined. `bevel-success-soft-text`,
-   `bevel-primary`, ... take any colour token; pair it with the
-   matching `text-*`. Light mode mixes the tint into the raised surface (a
-   see-through tint turns murky on the grey sunken areas), fades it down, and
-   adds a hairline ring, a toned bottom edge and a tiny drop. Dark mode is a
-   flat see-through tint with a light top edge and no drop (dark = no shadow).
-   Used for status badges and for "this one is selected" (active nav item,
-   selected run row, active filter). Grey has its own `bevel-neutral` below. */
+/* Soft bevel for badges, status chips, buttons and selected rows (DESIGN.md "Badges"):
+   a faint tint of the tone under a pane of glass. `bevel-primary`,
+   `bevel-success-soft-text`, ... take any colour token; pair it with the matching
+   `text-*`. Light mode mixes the tint into the raised surface (a see-through tint
+   turns murky on the grey sunken areas), lays a faint white sheen that fades top to
+   bottom, a hairline ring of the tone painted over a white highlight just inside the
+   top edge (so the top edge stays visible), and a soft glow of the tone below. Keep
+   the sheen faint: a strong one, or a darker bottom edge, reads as 2007 gloss. Dark
+   mode is a see-through tint with a light top edge and no drop (dark = no shadow).
+   Every layer is painted to the padding box: on an element with a transparent border
+   the fill would otherwise run under the border as a pale line outside the ring.
+   `--rw-bevel-tint` and `--rw-bevel-sheen` are reset here so a hover bevel doesn't
+   inherit `bevel-neutral`'s lighter values. */
 @utility bevel-* {
     --rw-bevel: --value(--color-*);
-    background: linear-gradient(
-        180deg,
-        color-mix(in oklab, var(--rw-bevel) 2%, var(--color-surface-raised)),
-        color-mix(in oklab, var(--rw-bevel) 5%, var(--color-surface-raised))
-    );
+    --rw-bevel-tint: 6%;
+    --rw-bevel-sheen: 0.3;
+    background:
+        linear-gradient(180deg, rgb(255 255 255 / var(--rw-bevel-sheen)), transparent) padding-box,
+        color-mix(
+                in oklab,
+                var(--rw-bevel) calc(var(--rw-bevel-tint) * var(--rw-bevel-k, 1)),
+                var(--color-surface-raised)
+            )
+            padding-box;
     box-shadow:
-        inset 0 0 0 1px color-mix(in oklab, var(--rw-bevel) 12%, transparent),
-        inset 0 -1px 0 color-mix(in oklab, var(--rw-bevel) 20%, transparent),
-        0 1px 2px rgb(16 41 43 / 0.06);
-    :is(.dark, [data-theme="dark"]) & {
-        background: color-mix(in oklab, var(--rw-bevel) 9%, transparent);
+        inset 0 0 0 1px
+            color-mix(in oklab, var(--rw-bevel) calc(14% * var(--rw-bevel-k, 1)), transparent),
+        inset 0 2px 0 rgb(255 255 255 / 0.9),
+        0 4px 12px -8px color-mix(in oklab, var(--rw-bevel) 26%, transparent);
+    @variant dark {
+        background: color-mix(
+                in oklab,
+                var(--rw-bevel) calc(9% * var(--rw-bevel-k, 1)),
+                transparent
+            )
+            padding-box;
         box-shadow:
             inset 0 1px 0 rgb(255 255 255 / 0.07),
-            inset 0 -1px 0 color-mix(in oklab, var(--rw-bevel) 22%, transparent);
+            inset 0 -1px 0
+                color-mix(in oklab, var(--rw-bevel) calc(22% * var(--rw-bevel-k, 1)), transparent);
     }
 }
 
-/* The grey bevel (tags, neutral states, secondary buttons). A grey tint has no hue to
-   carry the toned edges, so in light it is a white key with a soft hairline instead;
-   dark is the same as `bevel-neutral`. */
+/* Tint strength for a bevel: `bevel-strong` (the primary button) doubles the tint and
+   ring so the one action that matters reads first, and a hover deepens it a step
+   further. Same glass, more colour; never a solid fill. */
+@utility bevel-strong {
+    --rw-bevel-k: 2;
+}
+@utility bevel-stronger {
+    --rw-bevel-k: 2.8;
+}
+
+/* The grey bevel (tags, neutral states, secondary buttons, entry cards): the same glass
+   over a lighter grey tint and a touch more sheen, so it doesn't turn into a dirty
+   sticker. */
 @utility bevel-neutral {
-    background: linear-gradient(
-        180deg,
-        var(--color-surface-raised),
-        color-mix(in oklab, var(--color-on-surface-muted) 3%, var(--color-surface-raised))
-    );
+    @apply bevel-on-surface-muted;
+    --rw-bevel-tint: 2%;
+    --rw-bevel-sheen: 0.4;
+}
+
+/* Frosted glass (DESIGN.md, `frost`): anything that floats over content,
+   menus, popovers, toasts, the sidebar footer, the run header and run list toolbar,
+   the console status line and find bar. Grain + tint over a saturated blur. It
+   colours the edge; add `border` for the hairline. `--rw-frost-wash` (a colour, set
+   inline) washes the glass in a tone: the run header of a run worth triaging takes
+   its outcome colour, so a genuine failure is the one lit thing on the page. */
+@utility frost {
+    background:
+        var(--rw-frost-grain) 0 0 / 256px,
+        linear-gradient(color-mix(in oklab, var(--rw-frost-wash, transparent) 8%, transparent) 0 0),
+        var(--rw-frost-tint);
+    backdrop-filter: blur(24px) saturate(1.6);
+    border-color: var(--rw-frost-edge);
+}
+
+/* Frost tinted with the card surface, for chrome that sits where an opaque
+   card shows on other pages (the page header), so switching pages doesn't
+   swap its colour. Pair with `frost`. */
+@utility frost-raised {
+    --rw-frost-tint: color-mix(in oklab, var(--color-surface-raised) 85%, transparent);
+}
+
+/* Console chrome (DESIGN.md "Terminal / code surfaces"): the log console has its
+   own --rw-con-* palette (light or dark with the theme), so its cards and buttons
+   use it instead of the theme bevels. Its floating cards (status line, find bar) are
+   `frost`; `console-button` is a flat icon/text button
+   that lifts on hover; `console-button-on` marks a toggle that is on. */
+@utility console-button {
+    color: var(--rw-con-dim);
+    border-radius: 3px;
+    cursor: pointer;
+    &:hover:not(:disabled) {
+        color: var(--rw-con-text);
+        background: color-mix(in oklab, var(--rw-con-text) 8%, transparent);
+        box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.07);
+    }
+    &:active:not(:disabled) {
+        translate: 0 1px;
+    }
+    &:disabled {
+        cursor: default;
+        opacity: 0.35;
+    }
+}
+@utility console-button-on {
+    color: var(--rw-con-accent);
+    background: color-mix(in oklab, var(--rw-con-accent) 14%, transparent);
     box-shadow:
-        inset 0 0 0 1px color-mix(in oklab, var(--color-on-surface-muted) 13%, transparent),
-        0 1px 1px rgb(16 41 43 / 0.05);
-    :is(.dark, [data-theme="dark"]) & {
-        background: color-mix(in oklab, var(--color-on-surface-muted) 9%, transparent);
-        box-shadow:
-            inset 0 1px 0 rgb(255 255 255 / 0.07),
-            inset 0 -1px 0 color-mix(in oklab, var(--color-on-surface-muted) 22%, transparent);
+        inset 0 1px 0 rgb(255 255 255 / 0.07),
+        inset 0 -1px 0 color-mix(in oklab, var(--rw-con-accent) 30%, transparent);
+    &:hover:not(:disabled) {
+        color: var(--rw-con-accent);
+        background: color-mix(in oklab, var(--rw-con-accent) 20%, transparent);
     }
 }
 
-/* The bevel for a solid fill (primary/danger/success buttons): a light top edge and a
-   darker bottom edge over the button's own colour, so it reads as the same raised key. */
+/* The bevel for a solid fill (the toggle's knob): a light top edge and a darker bottom
+   edge over the fill's own colour, so it reads as a raised key. */
 @utility keycap {
     box-shadow:
         inset 0 1px 0 rgb(255 255 255 / 0.18),
         inset 0 -1px 0 rgb(0 0 0 / 0.18),
         0 1px 2px rgb(16 41 43 / 0.12);
-    :is(.dark, [data-theme="dark"]) & {
+    @variant dark {
         box-shadow:
             inset 0 1px 0 rgb(255 255 255 / 0.14),
             inset 0 -1px 0 rgb(0 0 0 / 0.25);
@@ -381,41 +453,45 @@ body {
     transform: scale(0.97);
 }
 
-/* Live arrival: the row drops in, then a primary ring glows and fades so the
-   eye finds the new run. Added by the `arrival` action; `translate` composes
-   with any inline `transform`. */
+/* Live arrival: the row drops in wearing a primary bevel (tint, hairline ring, soft glow
+   below), which then melts back into the list so the eye finds the new run. Added by
+   the `arrival` action; `translate` composes with any inline `transform`. With reduced
+   motion the row just appears and the bevel still fades. */
 .run-arrive {
+    --rw-arrive-fill: color-mix(in oklab, var(--color-primary) 10%, transparent);
+    --rw-arrive-ring: color-mix(in oklab, var(--color-primary) 28%, transparent);
+    --rw-arrive-glow: color-mix(in oklab, var(--color-primary) 30%, transparent);
     border-radius: 3px;
-    animation: run-arrive 1.2s ease-out;
+    animation:
+        run-drop 0.25s ease-out,
+        run-glow 1.6s ease-out;
+    @variant dark {
+        --rw-arrive-fill: color-mix(in oklab, var(--color-primary) 16%, transparent);
+        --rw-arrive-ring: color-mix(in oklab, var(--color-primary) 34%, transparent);
+        --rw-arrive-glow: transparent;
+    }
+    @media (prefers-reduced-motion: reduce) {
+        animation: run-glow 1.6s ease-out;
+    }
 }
-@keyframes run-arrive {
-    0% {
+@keyframes run-drop {
+    from {
         opacity: 0;
         translate: 0 -6px;
-        box-shadow: 0 0 0 1px var(--color-primary);
-    }
-    18% {
-        opacity: 1;
-        translate: 0 0;
-        box-shadow:
-            0 0 0 1px var(--color-primary),
-            0 0 12px color-mix(in srgb, var(--color-primary) 35%, transparent);
-    }
-    100% {
-        box-shadow: 0 0 0 1px transparent;
     }
 }
-@keyframes run-arrive-still {
+@keyframes run-glow {
     0%,
-    18% {
-        box-shadow: 0 0 0 1px var(--color-primary);
+    30% {
+        background-color: var(--rw-arrive-fill);
+        box-shadow:
+            inset 0 0 0 1px var(--rw-arrive-ring),
+            0 4px 12px -8px var(--rw-arrive-glow);
     }
     100% {
-        box-shadow: 0 0 0 1px transparent;
-    }
-}
-@media (prefers-reduced-motion: reduce) {
-    .run-arrive {
-        animation-name: run-arrive-still;
+        background-color: transparent;
+        box-shadow:
+            inset 0 0 0 1px transparent,
+            0 4px 12px -8px transparent;
     }
 }

@@ -3,6 +3,7 @@
 
 <script lang="ts">
     import { displayStatus, type Run } from "@runwisp/common";
+    import { devicePixelRatio } from "svelte/reactivity/window";
     import { RUN_STATUS_CONFIG } from "./status-config.js";
     import { humanizeStatus } from "./run-filters.js";
     import {
@@ -25,10 +26,9 @@
     } from "./run-helpers.js";
     import type { RunOutputMatch } from "./types.js";
     import {
-        formatDateTime,
         formatFullDateTime,
         formatTimeHM,
-        formatDayMonth,
+        formatRunDay,
         formatBytes,
         formatDuration,
     } from "../../utils/format.js";
@@ -129,7 +129,51 @@
         "text-danger-soft-text",
     ];
     const tight = $derived(usage === undefined ? "" : "@max-[19rem]:hidden");
-    const LEVEL_COLOR = ["bg-success-surface", "bg-warning-surface", "bg-danger-surface"];
+    // Gauge ink per usage level: quiet grey when usual, amber/red (and glowing) when not.
+    const LEVEL_COLOR = ["text-on-surface-muted", "text-warning-surface", "text-danger-surface"];
+    // The meter is a few pixels tall, so it is an SVG drawn in whole device
+    // pixels: CSS lengths snap to 1/64px, so at a fractional scale (125%,
+    // 150%) HTML cells and gaps drift onto uneven pixel rows.
+    const dpr = $derived(devicePixelRatio.current ?? 1);
+    const led = $derived.by(() => {
+        const px = (css: number, min: number): number => Math.max(min, Math.round(css * dpr));
+        const cell = px(2, 2);
+        const gap = px(1, 1);
+        const w = px(4, 3);
+        const colGap = px(2, 1);
+        return {
+            cell,
+            gap,
+            w,
+            step: w + colGap,
+            width: 3 * w + 2 * colGap,
+            height: 5 * cell + 4 * gap,
+        };
+    });
+    // The SVG box is whole CSS pixels (exact in layout, so the drawing's
+    // scale is exactly 1) with a device pixel of margin all round: it sits at
+    // a fractional position and its edge could round away a cell's outer row.
+    const ledBox = $derived({
+        w: Math.ceil((led.width + 2) / dpr),
+        h: Math.ceil((led.height + 2) / dpr),
+    });
+    /** One gauge per slot (CPU, RAM, lines): lit cells out of five, and its level. */
+    type Gauge = { lit: number; level: 0 | 1 | 2 } | undefined;
+    const gauge = (value: number, max: number, level: 0 | 1 | 2): Gauge => ({
+        lit: max > 0 ? Math.min(5, Math.max(1, Math.ceil((5 * value) / max))) : 1,
+        level,
+    });
+    const gauges = $derived<Gauge[]>([
+        usage && amounts
+            ? gauge(amounts.cpu, usage.max.cpu, usageLevel(amounts.cpu, usage.usual.cpu, "cpu"))
+            : undefined,
+        usage && amounts
+            ? gauge(amounts.ram, usage.max.ram, usageLevel(amounts.ram, usage.usual.ram, "ram"))
+            : undefined,
+        output && lines !== undefined
+            ? gauge(lines, output.max, output.band && outputUnusual(lines, output.band) ? 1 : 0)
+            : undefined,
+    ]);
     // With bulk actions on, the status dot fades out on row hover, or whenever a
     // selection exists, so the row checkbox can take its place over it.
     const dotFade = $derived(
@@ -138,11 +182,11 @@
 </script>
 
 <button
-    class="btn-scale group @container relative w-full rounded-[3px] border text-left select-none {showTaskName
-        ? 'p-3'
-        : 'px-3 py-[11px]'} {active
+    class="btn-scale group @container relative my-0.5 w-full rounded-[3px] border text-left select-none {showTaskName
+        ? 'px-3 py-2.5'
+        : 'px-3 py-[9px]'} {active
         ? 'border-transparent bevel-primary'
-        : 'border-transparent hover:border-outline-hover hover:bg-surface-sunken'}"
+        : 'border-transparent hover:bevel-neutral'}"
     aria-current={active ? "true" : undefined}
     onclick={(e) => {
         if (e.shiftKey && onshiftselect) onshiftselect(run.id);
@@ -150,28 +194,26 @@
     }}
 >
     {#if showTaskName}
-        <!-- Cross-task /runs variant: the same readout language as the task
-                 rail, status dot, status-colored outcome, mono right readout,
-                 with the task name carried as the primary. -->
+        <!-- Cross-task /runs variant: two columns, so every row lines up.
+                 Left: task name over when and how it started. Right, flush to
+                 the edge: the status-coloured outcome over the mono readout,
+                 then the usage bars in a fixed slot. -->
         <div class="flex items-center gap-2.5">
             {@render dot()}
             <span class="flex min-w-0 flex-1 flex-col gap-0.5">
-                <span class="flex items-center gap-1.5">
-                    <span class="truncate font-mono text-[13px] font-semibold text-on-surface">
-                        {run.taskName}{#if suffix}<span class="text-on-surface-muted">
-                                {suffix}
-                            </span>{/if}
-                    </span>
-                    <span class="shrink-0 text-on-surface-faint">·</span>
-                    <span class="shrink-0 font-mono text-[12px] font-semibold {config.color}">
-                        {statusWord}
-                    </span>
+                <span class="truncate font-mono text-[13px] font-semibold text-on-surface">
+                    {run.taskName}{#if suffix}<span class="text-on-surface-muted">
+                            {suffix}
+                        </span>{/if}
                 </span>
                 <span
                     class="flex min-w-0 items-center gap-1.5 font-mono text-2xs text-on-surface-faint"
                     title={formatFullDateTime(startedAt)}
                 >
-                    <span class="truncate">{formatDateTime(startedAt)}</span>
+                    <span class="shrink-0 tabular-nums">
+                        {formatRunDay(startedAt)}
+                        <span class="text-on-surface-muted">{formatTimeHM(startedAt)}</span>
+                    </span>
                     <span class="shrink-0">· {formatTriggeredByLabel(run.triggeredBy)}</span>
                     {#if retry}
                         <span class="shrink-0 rounded bg-surface-sunken px-1 font-mono">
@@ -180,20 +222,26 @@
                     {/if}
                 </span>
             </span>
-            <!-- Level with the first line, beside the readout. -->
-            {@render usageBars("mt-1 self-start")}
-            <span
-                class="min-w-[6ch] shrink-0 self-start pt-0.5 text-right font-mono text-[11.5px] {READOUT_COLOR[
-                    durationLevel
-                ]} tabular-nums"
-                title={readoutTitle}
-            >
-                {runRowReadout(run, dstatus)}
+            <span class="flex shrink-0 flex-col items-end gap-0.5">
+                <span class="font-mono text-[12px] font-semibold {config.color}">
+                    {statusWord}
+                </span>
+                <span class="flex items-center gap-2">
+                    {@render usageBars()}
+                    <span
+                        class="min-w-[6ch] text-right font-mono text-2xs {READOUT_COLOR[
+                            durationLevel
+                        ]} tabular-nums"
+                        title={readoutTitle}
+                    >
+                        {runRowReadout(run, dstatus)}
+                    </span>
+                </span>
             </span>
         </div>
     {:else}
         <!-- Task-rail variant (artifact ".run"): a single dense line,
-                 time · date · outcome, with a mono exit/duration readout.
+                 date, time · outcome, with a mono exit/duration readout.
                  leading-tight matches the artifact's ~1.2 line-height so the
                  (descender-less) text optically centers instead of riding high
                  inside Tailwind's default 1.5 line box. -->
@@ -204,7 +252,8 @@
                     class="font-mono text-[12.5px] font-semibold tracking-tight text-on-surface tabular-nums"
                     title={formatFullDateTime(startedAt)}
                 >
-                    {formatTimeHM(startedAt)} · {formatDayMonth(startedAt)}
+                    <span class="text-on-surface-muted">{formatRunDay(startedAt)}</span>
+                    {formatTimeHM(startedAt)}
                 </span>
                 <!-- With usage bars a tight rail drops the status word; the dot
                      keeps its colour. -->
@@ -222,7 +271,7 @@
                     {suffix}
                 </span>
             {/if}
-            {@render usageBars("")}
+            {@render usageBars()}
             <span
                 class="min-w-[6ch] shrink-0 text-right font-mono text-[11.5px] {READOUT_COLOR[
                     durationLevel
@@ -245,60 +294,51 @@
             </div>
         {/if}
     {/if}
-
-    <div
-        class="absolute inset-y-2 left-[-6px] w-[3px] rounded-[3px] {config.solidDot} {active
-            ? 'opacity-100'
-            : 'opacity-0'}"
-        aria-hidden="true"
-    ></div>
 </button>
 
-{#snippet usageBars(align: string)}
+{#snippet usageBars()}
     {#if usage !== undefined && (amounts || lines !== undefined)}
-        <!-- Fixed slots, CPU over RAM over lines printed, so a run
-             missing one (a non-shell backend has no CPU/RAM) keeps the
-             others aligned with its neighbours. -->
-        <span
-            class="flex w-6 shrink-0 cursor-help flex-col gap-0.5 {align}"
-            title={barsTitle}
-            data-testid="run-usage-bars"
-        >
-            {#if usage && amounts}
-                {@render bar(
-                    amounts.cpu,
-                    usage.max.cpu,
-                    usageLevel(amounts.cpu, usage.usual.cpu, "cpu"),
-                )}
-                {@render bar(
-                    amounts.ram,
-                    usage.max.ram,
-                    usageLevel(amounts.ram, usage.usual.ram, "ram"),
-                )}
-            {:else}
-                <span class="block h-[3px]"></span>
-                <span class="block h-[3px]"></span>
-            {/if}
-            {#if output && lines !== undefined}
-                {@render bar(
-                    lines,
-                    output.max,
-                    output.band && outputUnusual(lines, output.band) ? 1 : 0,
-                )}
-            {/if}
+        <!-- Three upright LED gauges, CPU, RAM and lines printed, five cells
+             each lit from the bottom against the task's busiest run. Fixed
+             slots, so a run missing one (a non-shell backend has no CPU/RAM)
+             keeps the others aligned with its neighbours. -->
+        <span class="shrink-0 cursor-help" title={barsTitle} data-testid="run-usage-bars">
+            <svg
+                class="block overflow-visible"
+                width={ledBox.w}
+                height={ledBox.h}
+                viewBox="-1 -1 {ledBox.w * dpr} {ledBox.h * dpr}"
+                preserveAspectRatio="xMinYMin"
+                shape-rendering="crispEdges"
+                aria-hidden="true"
+            >
+                {#each gauges as g, col (col)}
+                    <!-- A gauge without a reading stays all unlit (a measured
+                         one lights at least one cell), so a lone lit column
+                         still shows which slot it is. -->
+                    {@const lit = g?.lit ?? 0}
+                    {@const level = g?.level ?? 0}
+                    <g class={LEVEL_COLOR[level]}>
+                        {#each { length: 5 }, i (i)}
+                            <rect
+                                class={i < 5 - lit
+                                    ? "led"
+                                    : level > 0
+                                      ? "led-on led-hot"
+                                      : "led-on"}
+                                x={col * led.step}
+                                y={i * (led.cell + led.gap)}
+                                width={led.w}
+                                height={led.cell}
+                            />
+                        {/each}
+                    </g>
+                {/each}
+            </svg>
         </span>
     {:else if usage !== undefined}
-        <span class="w-6 shrink-0" aria-hidden="true"></span>
+        <span class="shrink-0" style:width="{ledBox.w}px" aria-hidden="true"></span>
     {/if}
-{/snippet}
-
-{#snippet bar(value: number, max: number, level: 0 | 1 | 2)}
-    <span class="block h-[3px] overflow-hidden rounded-[1px] bg-outline-faint">
-        <span
-            class="block h-full {LEVEL_COLOR[level]}"
-            style="width: {String(max > 0 ? Math.max(4, Math.round((100 * value) / max)) : 4)}%"
-        ></span>
-    </span>
 {/snippet}
 
 {#snippet dot()}
@@ -309,3 +349,17 @@
         aria-hidden="true"
     ></span>
 {/snippet}
+
+<style>
+    /* Unlit LED cells are a faint hairline tone, lit ones take the level's
+       ink, and an unusual level glows like a hot LED. */
+    .led {
+        fill: var(--color-outline-faint);
+    }
+    .led-on {
+        fill: currentColor;
+    }
+    .led-hot {
+        filter: drop-shadow(0 0 1.5px currentColor);
+    }
+</style>

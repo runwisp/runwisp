@@ -87,6 +87,19 @@ SELECT
    ORDER BY ended_at DESC LIMIT 1) AS ended_at
 FROM runs WHERE deleted_at IS NULL;
 
+-- name: GetRunActivity :many
+-- Runs created at or after since, counted per minute (created_at is UTC text,
+-- so its first 16 characters are the minute) and by outcome, with 'failed'
+-- defined as in GetRunSummary. The caller folds minutes into its own buckets.
+SELECT
+  CAST(substr(created_at, 1, 16) AS TEXT) AS minute,
+  CAST(SUM(CASE WHEN end_reason = 'succeeded' THEN 1 ELSE 0 END) AS INTEGER) AS succeeded,
+  CAST(SUM(CASE WHEN is_failure = 1 AND end_reason != 'missed' THEN 1 ELSE 0 END) AS INTEGER) AS failed,
+  CAST(COUNT(*) AS INTEGER) AS total
+FROM runs
+WHERE deleted_at IS NULL AND created_at >= sqlc.arg(since)
+GROUP BY minute;
+
 -- name: GetRunningRuns :many
 SELECT * FROM runs WHERE status = 'running' AND ended_at IS NULL AND deleted_at IS NULL;
 

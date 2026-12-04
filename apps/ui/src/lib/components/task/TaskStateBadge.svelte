@@ -79,7 +79,7 @@
     {@const runId = badge.runId}
     <button
         type="button"
-        class="{classes} cursor-pointer underline decoration-dotted underline-offset-3"
+        class="{classes} cursor-pointer hover:bevel-strong active:translate-y-px"
         title={badge.title}
         data-testid="task-state"
         onclick={() => onOpenRun(runId)}

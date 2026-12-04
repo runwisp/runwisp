@@ -3,7 +3,7 @@
 
 <script lang="ts">
     type KbdSize = "xs" | "sm";
-    /** `faint` sits quietly inside an input; `console` rides dark terminal chrome and inherits its text color. */
+    /** `faint` sits quietly inside an input; `console` rides log console chrome and inherits its text color. */
     type KbdTone = "default" | "faint" | "console";
 
     interface Props {
@@ -28,7 +28,7 @@
         default:
             "py-0.5 font-medium bg-surface-sunken text-on-surface-muted border-outline shadow-sm",
         faint: "py-0.5 font-medium bg-surface-raised text-on-surface-faint border-outline-faint shadow-sm",
-        console: "tracking-wide border-[var(--rw-con-gutter)]",
+        console: "tracking-wide border-[var(--rw-con-line)]",
     };
 </script>
 

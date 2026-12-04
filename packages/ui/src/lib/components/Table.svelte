@@ -20,7 +20,7 @@
         {@render children()}
     </table>
 {:else}
-    <div class="overflow-x-auto rounded-[4px] border border-outline {className}">
+    <div class="overflow-x-auto rounded-[3px] border border-outline {className}">
         <table class="w-full text-sm">
             {@render children()}
         </table>

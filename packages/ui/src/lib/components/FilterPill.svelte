@@ -105,7 +105,7 @@
                     {@const selected = String(values[field.key] ?? "") === String(opt.value)}
                     <button
                         type="button"
-                        class="flex items-center justify-between gap-2 rounded-[3px] px-2.5 py-1.5 text-left text-sm hover:bg-surface-sunken {selected
+                        class="flex items-center justify-between gap-2 rounded-[3px] px-2.5 py-1.5 text-left text-sm hover:bevel-neutral {selected
                             ? 'text-on-surface'
                             : 'text-on-surface-muted'}"
                         onclick={() => {
@@ -170,7 +170,7 @@
     {#if active}
         <button
             type="button"
-            class="self-stretch rounded-r-[3px] border-l border-primary-soft-border px-2 hover:bg-primary/15"
+            class="self-stretch rounded-r-[3px] border-l border-primary-soft-border px-2 hover:bevel-primary hover:bevel-strong"
             onclick={clear}
             aria-label="Clear {label} filter"
         >

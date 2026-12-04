@@ -3,7 +3,6 @@
 
 <script lang="ts">
     import { CaseSensitive, ChevronDown, ChevronUp, Regex, Search, X } from "@lucide/svelte";
-    import Kbd from "../components/Kbd.svelte";
     import type { LogFind } from "./log-find.svelte.js";
 
     let {
@@ -64,27 +63,24 @@
     // Toggles sit inside the field, VS Code style: a quiet glyph that fills
     // with the accent when on.
     const toggleClass = (on: boolean) =>
-        `flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-[3px] transition-colors ${
-            on
-                ? "bg-term-teal/15 text-term-teal ring-1 ring-term-teal/40"
-                : "text-[var(--rw-con-dim)] hover:bg-[var(--rw-con-gutter)]/30 hover:text-[var(--rw-con-text)]"
-        }`;
-    const iconButton =
-        "flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-[3px] text-[var(--rw-con-dim)] transition-colors hover:bg-[var(--rw-con-gutter)]/30 hover:text-[var(--rw-con-text)] disabled:cursor-default disabled:opacity-35 disabled:hover:bg-transparent";
+        `flex size-6 shrink-0 items-center justify-center console-button ${on ? "console-button-on" : ""}`;
+    const iconButton = "flex size-6 shrink-0 items-center justify-center console-button";
 </script>
 
-<!-- Mouse clicks on the bar's buttons leave focus in the input, so typing
-     carries on; keyboard users still tab to them. -->
+<!-- A frosted card floating over the top right of the log, like the status
+     card at its foot, below any chrome over the console's top (--rw-console-top). Mouse clicks on the bar's buttons leave focus in the
+     input, so typing carries on; keyboard users still tab to them. -->
 <div
     onmousedown={keepFocus}
-    class="find-bar @container flex shrink-0 items-center gap-2 border-b border-[var(--rw-con-gutter)] bg-[var(--rw-con-panel)] px-3.5 py-1.5 font-mono text-[11.5px] text-[var(--rw-con-dim)]"
+    class="absolute inset-x-2 top-[calc(var(--rw-console-top,0px)+8px)] z-20 flex items-center gap-2 rounded-[3px] border frost py-1.5 pr-1.5 pl-1.5 font-mono text-[11.5px] text-[var(--rw-con-dim)] md:left-auto md:w-[34rem]"
     role="search"
 >
-    <!-- The field draws its own focus ring, so the input's outline is off. -->
+    <!-- A soft well in the card, no ring: the box only opens focused, so the
+         caret is the focus cue. It tints red when nothing matches. -->
     <div
-        class="flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-[3px] bg-[var(--rw-con-bg)] pr-0.5 pl-2 ring-1 transition-shadow @md:max-w-[26rem] {invalid
-            ? 'ring-term-bad/60 focus-within:ring-term-bad'
-            : 'ring-[var(--rw-con-gutter)]/70 focus-within:ring-term-teal/70'}"
+        class="flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-[3px] pr-0.5 pl-2 shadow-[inset_0_1px_0_rgb(0_0_0/0.05)] {invalid
+            ? 'bg-[color-mix(in_srgb,var(--rw-con-bad)_12%,transparent)]'
+            : 'bg-[color-mix(in_srgb,var(--rw-con-text)_7%,transparent)]'}"
     >
         <Search size={13} class="shrink-0 opacity-60" />
         <input
@@ -98,7 +94,7 @@
             aria-label="Find in this log"
             aria-invalid={invalid}
             class="h-full min-w-0 flex-1 border-0 bg-transparent p-0 font-mono text-[12px] outline-none! placeholder:text-[var(--rw-con-gutter)] focus:[box-shadow:none] {invalid
-                ? 'text-term-bad'
+                ? 'text-[var(--rw-con-bad)]'
                 : 'text-[var(--rw-con-text)]'}"
         />
         <button
@@ -123,7 +119,9 @@
         </button>
     </div>
     <span
-        class="min-w-[9ch] truncate whitespace-nowrap tabular-nums {invalid ? 'text-term-bad' : ''}"
+        class="min-w-[9ch] truncate whitespace-nowrap tabular-nums {invalid
+            ? 'text-[var(--rw-con-bad)]'
+            : ''}"
         aria-live="polite"
         data-testid="log-find-count"
     >
@@ -151,15 +149,9 @@
             <ChevronDown size={15} />
         </button>
     </div>
-    <span class="ml-auto hidden items-center gap-1.5 whitespace-nowrap @2xl:flex">
-        <Kbd keys="Enter" size="xs" tone="console" />
-        <span>next</span>
-        <Kbd keys="Shift+Enter" size="xs" tone="console" class="ml-1" />
-        <span>prev</span>
-    </span>
     <button
         type="button"
-        class="{iconButton} ml-auto @2xl:ml-1"
+        class={iconButton}
         aria-label="Close find"
         title="Close (Esc)"
         onclick={onClose}
@@ -167,21 +159,3 @@
         <X size={15} />
     </button>
 </div>
-
-<style>
-    /* Drop in from the toolbar; skipped under reduced motion. */
-    .find-bar {
-        animation: find-bar-in 120ms ease-out;
-    }
-    @keyframes find-bar-in {
-        from {
-            opacity: 0;
-            transform: translateY(-3px);
-        }
-    }
-    @media (prefers-reduced-motion: reduce) {
-        .find-bar {
-            animation: none;
-        }
-    }
-</style>

@@ -277,7 +277,7 @@
         >
             <div
                 class="
-                overflow-hidden rounded-[4px] border border-outline bg-surface-overlay shadow-md
+                overflow-hidden rounded-[3px] border border-outline bg-surface-overlay shadow-md
             "
             >
                 {#if searchable}
@@ -378,9 +378,9 @@
         onmouseenter={onsemiactive}
         class="
             flex w-full items-start gap-3 rounded-[3px] px-2.5 py-2 text-left {active
-            ? 'bg-surface-sunken'
-            : 'hover:bg-surface-sunken/50'}
-            {selected ? 'bg-primary-soft/50 font-medium text-on-surface' : 'text-on-surface-muted'}
+            ? 'bevel-neutral'
+            : 'hover:bevel-neutral'}
+            {selected ? 'font-medium text-primary-soft-text' : 'text-on-surface-muted'}
             {option.disabled
             ? 'pointer-events-none cursor-not-allowed opacity-50'
             : 'cursor-pointer'}

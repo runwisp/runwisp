@@ -9,7 +9,7 @@ interface RunSelectionOptions {
     live: LiveRuns;
     /** The deep-linked run id from the URL, if any. */
     getInitialRunId: () => string | null;
-    /** With no explicit pick, fall back to a running run before the newest. */
+    /** With no explicit pick, start on a running run before the newest. */
     preferRunning?: boolean;
     /** A run picked from outside the list (e.g. one just triggered). */
     getSelectRunId?: () => string | null;
@@ -28,6 +28,10 @@ interface RunSelectionOptions {
 export function createRunSelection(opts: RunSelectionOptions) {
     const { source, deepLink } = opts.live;
     let userSelectedRunId = $state<string | null>(null);
+    // The run the fallback landed on. It stays put while it's in the list, so a
+    // run started elsewhere (a schedule, the CLI) doesn't yank the view to it;
+    // only a run triggered here is picked, via getSelectRunId.
+    let autoRunId = $state<string | null>(null);
 
     // The deep-linked run genuinely doesn't exist: its id is the current URL
     // selection, the fetch confirmed it missing, and it isn't in the list. Show
@@ -50,11 +54,17 @@ export function createRunSelection(opts: RunSelectionOptions) {
             return userSelectedRunId;
         }
         if (deepLinkMissing || deepLinkPending) return null;
+        if (autoRunId && items.some((r) => r.id === autoRunId)) return autoRunId;
         if (opts.preferRunning === true) {
             const running = items.find((r) => r.status === "running");
             if (running) return running.id;
         }
         return items[0]?.id ?? null;
+    });
+
+    // Latch the fallback's pick. Not reported upward: the URL names explicit picks only.
+    $effect(() => {
+        if (!userSelectedRunId) autoRunId = selectedRunId;
     });
 
     const selectedRun = $derived(source.items.find((r) => r.id === selectedRunId));

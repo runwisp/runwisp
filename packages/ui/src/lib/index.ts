@@ -118,6 +118,7 @@ export { extractErrorMessage } from "./utils/error.js";
 export {
     formatBytes,
     formatDayMonth,
+    formatTimeHM,
     formatRelativeCompact,
     formatRelativeTime,
     formatRelativeTimeWithAbsolute,

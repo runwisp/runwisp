@@ -261,9 +261,9 @@
     );
 </script>
 
-<!-- Card-less, full-bleed: the rail and detail panel fill the content area
-     edge-to-edge (cancelling AppLayout's p-6), divided only by the rail's
-     right border. The topbar/sidebar are the outer frame; no nested card. -->
+<!-- Full-bleed (cancelling AppLayout's p-6): the task strip finishes the
+     header card, and the rail and detail panel sit in a second card below
+     it, divided only by the rail's right border. -->
 <div bind:this={root} class="-m-6 flex h-[calc(100%+3rem)] min-h-0 flex-col">
     {#if panes.strip}
         <TaskStrip
@@ -274,11 +274,14 @@
             {detailsOpen}
             onDetails={() => (detailsOpen = !detailsOpen)}
             onRun={openRun}
+            openRunId={panes.detail ? selection.selectedRun?.id : undefined}
             onOpenRun={openRunById}
         />
     {/if}
 
-    <div class="flex min-h-0 flex-1 flex-col md:flex-row">
+    <div
+        class="mt-2 flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row lg:gap-2 lg:*:rounded-[3px] lg:*:border lg:*:border-outline"
+    >
         {#if panes.list}
             <RunsList
                 items={live.source.items}

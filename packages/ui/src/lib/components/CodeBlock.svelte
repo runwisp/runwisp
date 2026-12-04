@@ -81,7 +81,7 @@
     </button>
 {/snippet}
 
-<div class="overflow-hidden rounded-[4px] border {tone.frame} {className}">
+<div class="overflow-hidden rounded-[3px] border {tone.frame} {className}">
     {#if hasHeader}
         <div
             class="flex items-center justify-between gap-3 border-b px-4 py-2 font-mono text-xs {tone.header}"

@@ -43,8 +43,9 @@ export default defineConfig({
         // 2× so the page renders (and the screencast downsamples) supersampled —
         // crisp text in the captured frames. Frame size stays WIDTH×HEIGHT.
         deviceScaleFactor: 2,
-        // Light theme, per the showcase art direction.
-        colorScheme: "light",
+        // Light theme, per the showcase art direction. DEMO_COLOR_SCHEME=dark
+        // records a dark variant (used outside this repo).
+        colorScheme: process.env.DEMO_COLOR_SCHEME === "dark" ? "dark" : "light",
         // No Playwright video — frames come from the lossless DevTools screencast.
         video: "off",
     },

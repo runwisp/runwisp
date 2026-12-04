@@ -35,7 +35,7 @@
 
 {#if stalled}
     <div
-        class="flex flex-col items-center justify-center gap-5 rounded-[4px] border border-warning-soft-border bg-warning-soft/40 px-6 py-12 text-center"
+        class="flex flex-col items-center justify-center gap-5 rounded-[3px] px-6 py-12 text-center bevel-warning-soft-text"
         role="alert"
         aria-live="polite"
     >
@@ -50,7 +50,7 @@
     </div>
 {:else}
     <div
-        class="flex flex-col items-center justify-center gap-5 rounded-[4px] border border-danger-soft-border bg-danger-soft/40 px-6 py-12 text-center"
+        class="flex flex-col items-center justify-center gap-5 rounded-[3px] px-6 py-12 text-center bevel-danger-soft-text"
         role="alert"
         aria-live="polite"
     >
@@ -74,7 +74,7 @@
         </div>
 
         <dl
-            class="grid w-full max-w-md grid-cols-2 gap-x-6 gap-y-2 rounded-[4px] border border-outline bg-surface-raised px-5 py-3 text-left font-mono text-xs"
+            class="grid w-full max-w-md grid-cols-2 gap-x-6 gap-y-2 rounded-[3px] border border-outline bg-surface-raised px-5 py-3 text-left font-mono text-xs"
         >
             {#if downFor}
                 <dt class="text-on-surface-muted">Down for</dt>

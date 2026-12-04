@@ -35,10 +35,12 @@
     }
 </script>
 
+<!-- A card under the page header; on a task page it is a band inside the
+     header + task strip card instead, so that card stays one piece. -->
 {#if visible}
     <div
         role="status"
-        class="flex items-center gap-3 border-b border-warning-soft-border bg-warning-soft px-6 py-2 text-sm text-warning-soft-text"
+        class="mx-2 mt-2 flex items-center gap-3 rounded-[3px] py-2 pr-2 pl-4 text-sm text-warning-soft-text bevel-warning-soft-text group-has-[[data-testid=task-strip]]/main:m-0 group-has-[[data-testid=task-strip]]/main:rounded-none lg:mx-0"
     >
         <TriangleAlert size={16} class="shrink-0" />
         <span class="flex-1">
@@ -49,7 +51,7 @@
             <button
                 type="button"
                 disabled={reloading}
-                class="rounded-[3px] border border-warning-soft-border px-2 py-1 font-semibold hover:bg-warning-soft-border/50 disabled:opacity-50"
+                class="cursor-pointer rounded-[3px] px-2.5 py-1 font-mono font-semibold bevel-warning-soft-text bevel-strong hover:bevel-stronger active:translate-y-px disabled:opacity-50"
                 onclick={handleReload}
             >
                 {reloading ? "Reloading…" : "Reload"}
@@ -58,7 +60,7 @@
         <button
             type="button"
             aria-label="Dismiss"
-            class="rounded-[3px] p-1 hover:bg-warning-soft-border/50"
+            class="cursor-pointer rounded-[3px] p-1 hover:bevel-warning-soft-text"
             onclick={() => (dismissed = true)}
         >
             <X size={16} />

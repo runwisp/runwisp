@@ -100,6 +100,14 @@ func (srv *Server) registerProtectedHumaRoutes(r chi.Router) {
 	}, srv.humaGetRunSummary)
 
 	huma.Register(protectedAPI, huma.Operation{
+		OperationID: "getRunActivity",
+		Method:      http.MethodGet,
+		Path:        "/api/runs/activity",
+		Summary:     "Count runs per hour by outcome",
+		Tags:        []string{"Runs"},
+	}, srv.humaGetRunActivity)
+
+	huma.Register(protectedAPI, huma.Operation{
 		OperationID: "getRun",
 		Method:      http.MethodGet,
 		Path:        "/api/runs/{runId}",
@@ -273,6 +281,18 @@ func (srv *Server) humaGetRunSummary(ctx context.Context, input *struct{}) (*Run
 	return &RunSummaryOutput{Body: *summary}, nil
 }
 
+func (srv *Server) humaGetRunActivity(ctx context.Context, input *RunActivityInput) (*RunActivityOutput, error) {
+	since := input.Since
+	if since.IsZero() {
+		since = time.Now().Truncate(time.Hour).Add(-time.Duration(input.Hours-1) * time.Hour)
+	}
+	activity, err := srv.db.GetRunActivity(ctx, since, input.Hours)
+	if err != nil {
+		return nil, huma.Error500InternalServerError("Failed to get run activity")
+	}
+	return &RunActivityOutput{Body: *activity}, nil
+}
+
 // The four control operations are defined once and registered twice: as the
 // session routes above, and through hookOperation as their token-authenticated
 // /api/hooks mirrors (see hooks.go). They are functions, not shared vars, so
@@ -398,11 +418,11 @@ func (srv *Server) humaStopRun(ctx context.Context, input *RunIDInput) (*struct{
 }
 
 func (srv *Server) humaBulkDeleteRuns(ctx context.Context, input *BulkRunSelectorInput) (*BulkAffectedOutput, error) {
-	n, skipped, err := srv.runService.bulkSoftDelete(ctx, input.Body)
+	deleted, skipped, err := srv.runService.bulkSoftDelete(ctx, input.Body)
 	if err != nil {
 		return nil, mapDomainError(ctx, err, "Failed to delete runs")
 	}
-	return &BulkAffectedOutput{Body: BulkAffectedBody{Affected: n, Skipped: skipped}}, nil
+	return &BulkAffectedOutput{Body: BulkAffectedBody{Affected: len(deleted), Deleted: deleted, Skipped: skipped}}, nil
 }
 
 func (srv *Server) humaBulkRestoreRuns(ctx context.Context, input *BulkRunSelectorInput) (*BulkAffectedOutput, error) {

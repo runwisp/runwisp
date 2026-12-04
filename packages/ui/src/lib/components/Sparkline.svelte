@@ -1,9 +1,18 @@
 <!-- SPDX-FileCopyrightText: PoppyCake, s.r.o. -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
+<!--
+  A line over a faint area, with a dot on the newest value. With `capacity`
+  the samples fill the right-hand end of that many slots, so a short history
+  starts part way across instead of being padded with invented zeros.
+-->
 <script lang="ts">
     interface Props {
         data: number[];
+        /** Slots across the width; the data fills the right-hand end, newest last. */
+        capacity?: number;
+        /** The value at the top edge. */
+        max?: number;
         color?: string;
         fillColor?: string;
         fillOpacity?: number;
@@ -16,36 +25,40 @@
     // hardcoded hex in here.
     let {
         data,
+        capacity,
+        max = 100,
         color = "currentColor",
         fillColor,
-        fillOpacity = 0.12,
+        fillOpacity = 0.22,
         height = 40,
         class: className = "",
     }: Props = $props();
 
     const viewBoxW = 200;
+    const uid = $props.id();
+    const fadeId = `sparkline-fade-${uid}`;
 
-    let pathD = $derived.by(() => {
-        if (data.length < 2) return "";
-
-        const max = 100;
-        const step = viewBoxW / (data.length - 1);
-
-        return data
-            .map((v: number, i: number) => {
-                const x = i * step;
-                const y = height - (v / max) * height;
-                return `${i === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`;
-            })
-            .join(" ");
+    let points = $derived.by(() => {
+        const slots = Math.max(capacity ?? 0, data.length, 2);
+        const offset = slots - data.length;
+        return data.map((v: number, i: number) => ({
+            x: ((offset + i) / (slots - 1)) * viewBoxW,
+            y: height - (Math.min(Math.max(v, 0), max) / max) * height,
+        }));
     });
+
+    let pathD = $derived(
+        points.map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" "),
+    );
 
     let fillD = $derived.by(() => {
-        if (data.length < 2 || !pathD) return "";
-        const step = viewBoxW / (data.length - 1);
-        const lastX = (data.length - 1) * step;
-        return `${pathD} L${lastX.toFixed(1)},${height} L0,${height} Z`;
+        const first = points[0];
+        const last = points.at(-1);
+        if (!first || !last || points.length < 2) return "";
+        return `${pathD} L${last.x.toFixed(1)},${String(height)} L${first.x.toFixed(1)},${String(height)} Z`;
     });
+
+    let last = $derived(points.at(-1));
 
     // Use `fill-opacity` rather than appending "18" to a hex, that trick
     // breaks for `currentColor` / `oklch()` / `var(...)` values.
@@ -53,14 +66,42 @@
     let resolvedFillOpacity = $derived(fillColor === undefined ? fillOpacity : 1);
 </script>
 
-<svg
-    viewBox="0 0 {viewBoxW} {height}"
-    preserveAspectRatio="none"
-    class="w-full {className}"
-    style="height: {height}px"
->
-    {#if data.length >= 2}
-        <path d={fillD} fill={resolvedFill} fill-opacity={resolvedFillOpacity} />
-        <path d={pathD} fill="none" stroke={color} stroke-width="1.5" stroke-linejoin="round" />
+<div class="relative w-full {className}" style:height="{String(height)}px" style:color>
+    <!-- The viewBox stretches to the width; non-scaling-stroke keeps the line
+         an even 1.5px however wide the card is. -->
+    <svg
+        viewBox="0 0 {viewBoxW} {height}"
+        preserveAspectRatio="none"
+        class="absolute inset-0 size-full overflow-visible"
+        aria-hidden="true"
+    >
+        {#if points.length >= 2}
+            <!-- The area fades out toward the baseline, so where the history
+                 starts reads as a soft edge, not a block. -->
+            <defs>
+                <linearGradient id={fadeId} x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0" stop-color={resolvedFill} stop-opacity={resolvedFillOpacity} />
+                    <stop offset="1" stop-color={resolvedFill} stop-opacity="0" />
+                </linearGradient>
+            </defs>
+            <path d={fillD} fill="url(#{fadeId})" />
+            <path
+                d={pathD}
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.5"
+                stroke-linejoin="round"
+                stroke-linecap="round"
+                vector-effect="non-scaling-stroke"
+            />
+        {/if}
+    </svg>
+    {#if last}
+        <span
+            class="absolute size-[7px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-current ring-2 ring-surface-raised"
+            style:left="{String((last.x / viewBoxW) * 100)}%"
+            style:top="{String(last.y)}px"
+            aria-hidden="true"
+        ></span>
     {/if}
-</svg>
+</div>

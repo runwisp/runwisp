@@ -254,7 +254,7 @@
 
                 <button
                     class={[
-                        "group w-full rounded-[4px] px-4 py-3 text-left",
+                        "group w-full rounded-[3px] px-4 py-3 text-left",
                         task.state === "attention"
                             ? "bevel-danger-soft-text hover:bevel-danger-surface"
                             : "bevel-neutral hover:bevel-primary",
@@ -368,7 +368,7 @@
 
                     {#if exitCode !== undefined}
                         <div
-                            class="mt-2 rounded-[3px] border border-danger-soft-border bg-danger-soft/80 px-3 py-2 text-xs text-danger-soft-text"
+                            class="mt-2 rounded-[3px] px-3 py-2 text-xs text-danger-soft-text bevel-danger-soft-text"
                         >
                             Last run exited with code <span class="font-mono tabular-nums">
                                 {exitCode}

@@ -126,6 +126,16 @@
             "format": "int64",
             "type": "integer"
           },
+          "deleted": {
+            "description": "IDs of the runs deleted, to restore them on undo (delete only)",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "skipped": {
             "description": "Run IDs left untouched because they are still active (delete only)",
             "items": {
@@ -1524,6 +1534,66 @@
           "createdAt",
           "retryAttempt",
           "instanceIndex"
+        ],
+        "type": "object"
+      },
+      "RunActivity": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "http://localhost:9477/schemas/RunActivity.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "buckets": {
+            "description": "One bucket per hour, oldest first",
+            "items": {
+              "$ref": "#/components/schemas/RunActivityBucket"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "since": {
+            "description": "Start of the first bucket",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "since",
+          "buckets"
+        ],
+        "type": "object"
+      },
+      "RunActivityBucket": {
+        "additionalProperties": false,
+        "properties": {
+          "failed": {
+            "description": "Runs that failed (as in the run summary, missed runs excluded)",
+            "format": "int64",
+            "type": "integer"
+          },
+          "other": {
+            "description": "Every other run: running, skipped, missed, stopped",
+            "format": "int64",
+            "type": "integer"
+          },
+          "succeeded": {
+            "description": "Runs that succeeded",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "succeeded",
+          "failed",
+          "other"
         ],
         "type": "object"
       },
@@ -4796,6 +4866,64 @@
           }
         },
         "summary": "List all runs",
+        "tags": [
+          "Runs"
+        ]
+      }
+    },
+    "/api/runs/activity": {
+      "get": {
+        "operationId": "getRunActivity",
+        "parameters": [
+          {
+            "description": "Start of the first hour, RFC3339; defaults to the hour hours-1 before the current one",
+            "explode": false,
+            "in": "query",
+            "name": "since",
+            "schema": {
+              "description": "Start of the first hour, RFC3339; defaults to the hour hours-1 before the current one",
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Number of hourly buckets",
+            "explode": false,
+            "in": "query",
+            "name": "hours",
+            "schema": {
+              "default": 24,
+              "description": "Number of hourly buckets",
+              "format": "int64",
+              "maximum": 168,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunActivity"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Count runs per hour by outcome",
         "tags": [
           "Runs"
         ]

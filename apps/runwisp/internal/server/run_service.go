@@ -445,26 +445,30 @@ func (s *runService) DeleteRun(ctx context.Context, runID string) error {
 }
 
 // bulkSoftDelete applies a selector against the soft-delete storage method and
-// publishes run.deleted for every affected row. SoftDeleteRuns only touches
-// terminal rows, so any pending/running run in the selector is left in place;
-// their IDs are returned as skipped so the caller can report the skip instead
-// of silently dropping them.
-func (s *runService) bulkSoftDelete(ctx context.Context, sel model.RunSelector) (int, []string, error) {
+// publishes run.deleted for every affected row, returning the deleted IDs so
+// an undo can restore exactly them (a match-all delete reaches runs the UI
+// never loaded). SoftDeleteRuns only touches terminal rows, so any
+// pending/running run in the selector is left in place; their IDs are
+// returned as skipped so the caller can report the skip instead of silently
+// dropping them.
+func (s *runService) bulkSoftDelete(ctx context.Context, sel model.RunSelector) (deleted, skipped []string, err error) {
 	if err := sel.Validate(); err != nil {
-		return 0, nil, wrapSelectorErr(err)
+		return nil, nil, wrapSelectorErr(err)
 	}
-	skipped, err := s.resolveActiveIDs(ctx, sel)
+	skipped, err = s.resolveActiveIDs(ctx, sel)
 	if err != nil {
-		return 0, nil, err
+		return nil, nil, err
 	}
 	refs, err := s.db.SoftDeleteRuns(ctx, sel, time.Now())
 	if err != nil {
-		return 0, nil, err
+		return nil, nil, err
 	}
+	deleted = make([]string, 0, len(refs))
 	for _, ref := range refs {
 		s.publishDeleted(ref)
+		deleted = append(deleted, ref.ID)
 	}
-	return len(refs), skipped, nil
+	return deleted, skipped, nil
 }
 
 // resolveActiveIDs returns the IDs of selector-matched runs that are still

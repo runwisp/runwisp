@@ -110,14 +110,14 @@ test.describe("theme switch", () => {
         await page.goto("/");
         await expect(page.getByRole("heading", { name: "System resources" })).toBeVisible();
 
-        // The CPU wrapper carries `text-primary`; Memory carries `text-info`.
+        // The CPU wrapper carries `text-chart-good`; Memory carries `text-info`.
         // `fill="none"` picks the stroke path (vs. the filled area underneath).
         // Use `toBeAttached` rather than `toBeVisible`: when CPU/Mem readings are
         // flat (common on a freshly-booted CI runner — e.g. macOS), the path's
         // bounding box has zero height and Playwright treats it as hidden, even
         // though it paints. The regression check only needs the stroke to exist
         // so its computed color can be sampled.
-        const cpuStroke = page.locator('div.text-primary svg path[fill="none"]').first();
+        const cpuStroke = page.locator('div.text-chart-good svg path[fill="none"]').first();
         const memStroke = page.locator('div.text-info svg path[fill="none"]').first();
         await expect(cpuStroke).toBeAttached();
         await expect(memStroke).toBeAttached();

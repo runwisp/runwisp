@@ -5,6 +5,7 @@
     import type { Snippet } from "svelte";
     import { X } from "@lucide/svelte";
     import Heading from "./Heading.svelte";
+    import { ICON_BUTTON } from "./button-styles.js";
     import { trapFocus } from "../actions/focusTrap.js";
     import { modalDialogHandlers, showModal } from "../actions/modal-dialog.js";
     import { fade, fly } from "svelte/transition";
@@ -51,15 +52,15 @@
 
     const panelStyle = $derived(
         isHorizontal
-            ? `width: ${sizeValues[size]}; max-width: 100vw;`
-            : `height: ${sizeValues[size]}; max-height: 100vh;`,
+            ? `width: ${sizeValues[size]}; max-width: calc(100vw - 16px);`
+            : `height: ${sizeValues[size]}; max-height: calc(100vh - 16px);`,
     );
 
     const positionClasses: Record<Side, string> = {
-        left: "inset-y-0 left-0",
-        right: "inset-y-0 right-0",
-        top: "inset-x-0 top-0",
-        bottom: "inset-x-0 bottom-0",
+        left: "inset-y-2 left-2",
+        right: "inset-y-2 right-2",
+        top: "inset-x-2 top-2",
+        bottom: "inset-x-2 bottom-2",
     };
 
     const flyParams: Record<Side, { x?: number; y?: number }> = {
@@ -98,7 +99,7 @@
             use:trapFocus
             class="
                 absolute z-10 flex flex-col
-                border border-outline bg-surface-overlay shadow-lg
+                rounded-[3px] border border-outline bg-surface-overlay shadow-lg
                 {positionClasses[side]}
                 {className}
             "
@@ -106,12 +107,14 @@
             transition:fly={{ ...flyParams[side], duration: 250 }}
         >
             {#if header}
-                <div class="border-b border-outline px-6 py-4">
+                <div class="px-6 pt-5">
                     {@render header()}
                 </div>
             {:else if title || closable}
                 <div
-                    class="flex items-start justify-between gap-4 border-b border-outline px-6 py-4"
+                    class="flex items-start justify-between gap-4 px-6 pt-5 {children || footer
+                        ? ''
+                        : 'pb-5'}"
                 >
                     <div>
                         {#if title}
@@ -121,23 +124,23 @@
                     {#if closable}
                         <button
                             onclick={handleClose}
-                            class="-m-2 shrink-0 rounded-[3px] p-2 text-on-surface-faint hover:bg-surface-sunken hover:text-on-surface-muted"
+                            class="{ICON_BUTTON} -m-1.5 p-1.5"
                             aria-label="Close"
                         >
-                            <X size={20} />
+                            <X size={18} />
                         </button>
                     {/if}
                 </div>
             {/if}
 
             {#if children}
-                <div class="flex-1 overflow-y-auto px-6 py-4">
+                <div class="flex-1 overflow-y-auto px-6 pt-4 {footer ? '' : 'pb-5'}">
                     {@render children()}
                 </div>
             {/if}
 
             {#if footer}
-                <div class="border-t border-outline bg-surface-sunken px-6 py-4">
+                <div class="px-6 pt-5 pb-5">
                     {@render footer()}
                 </div>
             {/if}

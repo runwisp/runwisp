@@ -97,6 +97,7 @@ export type Task = Schemas["TaskResponse"];
 export type Run = Schemas["Run"];
 export type DaemonInfo = Schemas["DaemonInfo"];
 export type SystemStats = Schemas["SystemStats"];
+export type RunActivity = Schemas["RunActivity"];
 `;
 writeFileSync(outputFile, content + aliases);
 

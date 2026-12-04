@@ -9,11 +9,14 @@
     import { portal } from "../actions/portal.js";
     import { trapFocus } from "../actions/focusTrap.js";
     import Separator from "./Separator.svelte";
+    import { ICON_BUTTON, ICON_BUTTON_ON } from "./button-styles.js";
 
     interface MenuItem {
         label?: string;
         icon?: Component;
         href?: string;
+        /** File name for an `href` the browser should save rather than open. */
+        download?: string;
         onClick?: () => void;
         danger?: boolean;
         disabled?: boolean;
@@ -28,6 +31,8 @@
         children?: Snippet;
         align?: "left" | "right";
         triggerLabel?: string;
+        /** Trigger box: `sm` is the 28px toolbar square (run list header). */
+        size?: "sm" | "md";
         class?: string;
     }
 
@@ -37,6 +42,7 @@
         children,
         align = "right",
         triggerLabel = "Options",
+        size = "md",
         class: className = "",
     }: Props = $props();
 
@@ -77,7 +83,9 @@
         bind:this={triggerEl}
         aria-label={triggerLabel}
         aria-expanded={open}
-        class="rounded-[3px] p-2 text-on-surface-muted hover:bg-surface-sunken hover:text-on-surface focus:ring-2 focus:ring-outline focus:outline-none active:bg-surface-sunken"
+        class="{ICON_BUTTON} {size === 'sm' ? 'h-7 min-w-7 px-1.5' : 'p-2'} {open
+            ? ICON_BUTTON_ON
+            : ''}"
     >
         {#if trigger}
             {@render trigger()}
@@ -102,8 +110,8 @@
             class="
 				z-[9999]
 				min-w-48 overflow-y-auto
-				rounded-[4px]
-				border border-outline bg-surface-overlay py-1 shadow-lg
+				rounded-[3px]
+				border frost py-1 shadow-lg
 			"
             style="transform-origin: {transformOrigin};"
         >
@@ -116,13 +124,15 @@
                     {:else if item.href}
                         <a
                             href={item.href}
+                            download={item.download}
+                            onclick={() => (open = false)}
                             title={item.title}
                             role="menuitem"
                             class="
 									mx-1 flex items-center gap-3 rounded-[3px] px-3 py-2 font-mono text-sm
 									{item.danger
                                 ? 'text-danger-soft-text hover:bg-danger-soft'
-                                : 'text-on-surface-muted hover:bg-surface-sunken hover:text-on-surface'}
+                                : 'text-on-surface-muted hover:text-on-surface hover:bevel-neutral'}
 									{item.disabled ? 'cursor-not-allowed opacity-50' : ''}
 															"
                         >
@@ -142,7 +152,7 @@
 									mx-1 box-border flex w-full max-w-[calc(100%-8px)] items-center gap-3 rounded-[3px] px-3 py-2 text-left font-mono text-sm
 									{item.danger
                                 ? 'text-danger-soft-text hover:bg-danger-soft'
-                                : 'text-on-surface-muted hover:bg-surface-sunken hover:text-on-surface'}
+                                : 'text-on-surface-muted hover:text-on-surface hover:bevel-neutral'}
 									disabled:cursor-not-allowed
 									disabled:opacity-50
 							"
