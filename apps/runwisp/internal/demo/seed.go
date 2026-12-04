@@ -653,7 +653,7 @@ func budgetWatcher(st stop, budget time.Duration, virtual func() time.Duration) 
 //
 // stdout and stderr are read by separate goroutines, so output written with no
 // real time between it lands in the log in either order. A script that writes
-// to stderr gets $DEMO_SEED_SETTLE: each sleep also waits that long for real,
+// to stderr gets $DEMO_SEED_SETTLE: each sleep also waits that long for real (50ms),
 // letting the readers drain what came before, so a failure's stderr follows
 // the stdout that led up to it. Scripts without stderr and services (a month of
 // sleeps in one loop) skip it: it would cost minutes across a month of runs.
@@ -706,7 +706,7 @@ func (s *seeder) stubbed(task *model.Task, start time.Time, budget time.Duration
 	t.Env["DEMO_SEED_BUDGET_MS"] = strconv.FormatInt(budget.Milliseconds(), 10)
 	t.Env["DEMO_SEED_EPOCH"] = strconv.FormatInt(start.Unix(), 10)
 	if !task.Kind.IsService() && strings.Contains(sh.Script, ">&2") {
-		t.Env["DEMO_SEED_SETTLE"] = "0.005"
+		t.Env["DEMO_SEED_SETTLE"] = "0.05"
 	}
 	return t
 }
