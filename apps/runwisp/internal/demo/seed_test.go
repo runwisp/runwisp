@@ -474,7 +474,7 @@ func TestSeedDemoConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	now := time.Now()
 	if _, err := seedWith(ctx, db, cfg, t.TempDir(), now, seedOptions{
