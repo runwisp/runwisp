@@ -18,7 +18,7 @@ Notation in schema blocks: `key: type =default — note`. `=default` omitted mea
 
 ## runwisp.toml
 
-Machine-readable JSON Schema (draft 2020-12): `runwisp schema` (offline) or https://docs.runwisp.com/config.schema.json. Scaffolded/imported configs carry a `#:schema` directive so editors validate them. After editing, `runwisp validate --json` reports errors with structured `key`/`line`/`column`.
+Machine-readable JSON Schema (draft 2020-12): `runwisp schema` (offline) or https://docs.runwisp.com/config.schema.json. Scaffolded/imported configs carry a `#:schema` directive so editors validate them. After editing, `runwisp validate --json` reports errors with structured `key`/`line`/`column`, plus an optional `notes` array of suggestions (e.g. a `run` calling `docker compose` should usually be a `[compose.<alias>]` block).
 
 ### [storage] (daemon-wide log disk safeguards)
 
