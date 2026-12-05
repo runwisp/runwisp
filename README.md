@@ -1,6 +1,6 @@
 <div align="center">
 
-<h1><img alt="RunWisp" src="packages/ui/static/runwisp_flame.webp" height="120"></h1>
+<h1><picture><source media="(prefers-color-scheme: dark)" srcset="packages/ui/static/runwisp_flame_dark.webp"><img alt="RunWisp" src="packages/ui/static/runwisp_flame.webp" height="120"></picture></h1>
 
 **See what ran, when, why it failed, and what it printed.**
 
