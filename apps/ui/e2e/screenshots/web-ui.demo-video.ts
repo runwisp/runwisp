@@ -19,17 +19,11 @@
 //   6. Loop back to the overview for a seamless repeat.
 
 import { type Page } from "@playwright/test";
-import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { test, expect } from "../fixtures/test-base";
 import { runVerdict } from "../fixtures/api";
 import { DemoCursor } from "./cursor-overlay";
 import { Screencast } from "./screencast";
-
-const __dirname = dirname(fileURLToPath(import.meta.url));
-// Lossless PNG frames land here (under the gitignored test-results/ dir);
-// scripts/encode-demo-video.sh reads frames.txt from it. Must match that script.
-const FRAMES_DIR = resolve(__dirname, "../../test-results/demo-video/frames");
 
 // A scheduled task whose run streams `\r` progress bars (pg_dump, then the s3
 // upload) — the live-console "money shot". demo-video-setup.ts speeds it up.
@@ -59,7 +53,11 @@ test("web ui showcase tour", async ({ authenticatedPage: page }) => {
     // frame is the clean loop anchor (populated dashboard, cursor at home) — the
     // "Connecting…" load flash never enters the clip.
     await beat(page, 350);
-    const screencast = await Screencast.start(page, FRAMES_DIR);
+    // Lossless PNG frames land under the config's outputDir (gitignored
+    // test-results/demo-video[-dark]); scripts/frame-demo-video.ts and
+    // scripts/encode-demo-video.sh read frames.txt from there.
+    const framesDir = join(test.info().project.outputDir, "frames");
+    const screencast = await Screencast.start(page, framesDir);
     await beat(page, 900);
 
     // Read back along the last hours of the chart: the headline switches to
@@ -143,5 +141,5 @@ test("web ui showcase tour", async ({ authenticatedPage: page }) => {
     // closing beat so the overview lingers before the loop wraps.
     await beat(page, 250);
     await screencast.stop(900);
-    console.log(`[demo-video] captured ${screencast.frameCount} frames -> ${FRAMES_DIR}`);
+    console.log(`[demo-video] captured ${screencast.frameCount} frames -> ${framesDir}`);
 });
