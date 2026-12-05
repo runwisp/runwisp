@@ -88,7 +88,7 @@
     <section
         transition:slide={{ duration: 150 }}
         aria-label="Feedback"
-        class="relative mx-2 mb-2 flex flex-col gap-2 rounded-[3px] border border-outline bg-surface-raised p-3 text-xs"
+        class="relative mx-2 mb-2 flex flex-col gap-2 rounded-[3px] bg-surface-raised p-3 text-xs shadow-card"
     >
         <button
             type="button"

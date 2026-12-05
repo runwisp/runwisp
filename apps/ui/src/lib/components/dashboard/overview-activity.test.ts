@@ -45,7 +45,7 @@ describe("successPercent", () => {
 });
 
 describe("taskHealthSlices", () => {
-    it("groups task states into healthy, attention and paused", () => {
+    it("counts paused and stopped tasks as healthy, like the number beside the ring", () => {
         const states: TaskOverview["state"][] = [
             "idle",
             "scheduled",
@@ -55,7 +55,7 @@ describe("taskHealthSlices", () => {
             "stopped",
         ];
         const tasks = states.map((state) => ({ state }));
-        expect(taskHealthSlices(tasks).map((s) => s.value)).toEqual([3, 1, 2]);
+        expect(taskHealthSlices(tasks).map((s) => s.value)).toEqual([5, 1]);
     });
 });
 

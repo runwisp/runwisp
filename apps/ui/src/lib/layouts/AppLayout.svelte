@@ -98,6 +98,20 @@
     // scroller; the scroller pads its top by it so content starts below and
     // scrolls up under the frosted header.
     let chromeHeight = $state(0);
+    // The header spans the scroller's scrollbar, so the page's 24px right inset
+    // counts the bar: the content then ends under the header's own padding,
+    // with classic (8px) and overlay (0px) scrollbars alike.
+    let pageScroller = $state<HTMLElement | null>(null);
+    let pageScrollbar = $state(0);
+    $effect(() => {
+        const el = pageScroller;
+        if (!el) return;
+        const ro = new ResizeObserver(() => {
+            pageScrollbar = el.offsetWidth - el.clientWidth;
+        });
+        ro.observe(el);
+        return () => ro.disconnect();
+    });
     // Between lg and 3xl the sidebar sits beside the page but can be folded
     // away for room; from 3xl it always shows. Below lg it is the drawer.
     const sidebarHidden = new StoredFlag("runwisp:sidebar-hidden");
@@ -229,7 +243,7 @@
              scrolls under it. -->
             <div class="sticky top-0 z-10 lg:px-2 lg:pt-2">
                 <div
-                    class="flex h-[52px] items-center gap-[9px] border-b frost px-5 lg:rounded-[3px] lg:border lg:px-3"
+                    class="flex h-[52px] items-center gap-[9px] border-b frost px-5 frost-raised lg:rounded-[3px] lg:border-0 lg:px-3 lg:shadow-card"
                 >
                     <Logo size="md" />
                     <div class="flex flex-1 flex-col leading-none">
@@ -250,7 +264,7 @@
                 </div>
             </div>
 
-            <div class="px-3 pt-4 pb-6">
+            <div class="px-2 pt-4 pb-6">
                 <nav class="mb-6 space-y-0.5">
                     {@render navLink(
                         resolve("/"),
@@ -352,12 +366,13 @@
     >
         <!-- The header is frosted glass over the page scroller, tinted with the
              card surface. On a task page it joins the task strip (the same
-             frost) into one card.
+             frost) into one card: each clips its card shadow at the seam, so
+             neither casts onto the other.
              The scroller runs to the window edges; the header's 8px inset is
              padding here, and the page keeps 8px more at the bottom. -->
         <div bind:clientHeight={chromeHeight} class="z-20 col-start-1 row-start-1 lg:pt-2">
             <header
-                class="@container relative flex h-[52px] items-center justify-between gap-2 border-b frost px-6 frost-raised group-has-[[data-testid=task-strip]]/main:border-transparent lg:rounded-[3px] lg:border lg:group-has-[[data-testid=task-strip]]/main:rounded-b-none"
+                class="@container relative flex h-[52px] items-center justify-between gap-2 border-b frost px-6 frost-raised group-has-[[data-testid=task-strip]]/main:border-transparent lg:rounded-[3px] lg:border-0 lg:shadow-card lg:group-has-[[data-testid=task-strip]]/main:rounded-b-none lg:group-has-[[data-testid=task-strip]]/main:[clip-path:inset(-4rem_-4rem_0_-4rem)]"
             >
                 <div class="flex min-w-0 items-center gap-3 {taskRow ? 'flex-1' : ''}">
                     <button
@@ -488,8 +503,10 @@
         </div>
 
         <div
+            bind:this={pageScroller}
             class="col-start-1 row-span-2 row-start-1 overflow-y-auto scroll-smooth p-6 lg:pb-8"
             style:padding-top="{chromeHeight + 24}px"
+            style:padding-right="{Math.max(0, 24 - pageScrollbar)}px"
             style:scroll-padding-top="{chromeHeight}px"
         >
             {@render children()}

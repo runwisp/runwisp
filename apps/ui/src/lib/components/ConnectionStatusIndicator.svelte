@@ -25,7 +25,7 @@
     const THEMES: Record<ConnectionStatus, Theme> = {
         connected: {
             label: "Connected",
-            container: "frost",
+            container: "border-transparent frost shadow-card frost-raised",
             title: "Connected to the runner API",
             color: "text-on-surface-muted",
             tone: "success",

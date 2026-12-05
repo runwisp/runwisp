@@ -287,7 +287,7 @@
 {:else if !fold.folded}
     <section
         transition:slide={{ duration: motion }}
-        class="shrink-0 frost px-6 py-2.5 frost-raised lg:rounded-b-[3px]"
+        class="shrink-0 frost px-6 py-2.5 frost-raised lg:rounded-b-[3px] lg:shadow-card lg:[clip-path:inset(0_-4rem_-4rem_-4rem)]"
         data-testid="task-strip"
         bind:clientHeight={fullHeight}
     >
@@ -309,7 +309,7 @@
 
 {#snippet description(clamp: string)}
     {#if task.description}
-        <div class="mt-1 flex items-end gap-2 text-[13px] text-on-surface-muted">
+        <div class="mt-1 flex items-end gap-2 text-[13px] leading-5 text-on-surface-muted">
             <p
                 bind:this={descEl}
                 class="min-w-0 flex-1 {descOpen ? '' : clamp}"

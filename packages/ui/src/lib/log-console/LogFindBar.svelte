@@ -72,7 +72,7 @@
      input, so typing carries on; keyboard users still tab to them. -->
 <div
     onmousedown={keepFocus}
-    class="absolute inset-x-2 top-[calc(var(--rw-console-top,0px)+8px)] z-20 flex items-center gap-2 rounded-[3px] border frost py-1.5 pr-1.5 pl-1.5 font-mono text-[11.5px] text-[var(--rw-con-dim)] md:left-auto md:w-[34rem]"
+    class="absolute inset-x-2 top-[calc(var(--rw-console-top,0px)+8px)] z-20 flex items-center gap-2 rounded-[3px] frost py-1.5 pr-1.5 pl-1.5 font-mono text-[11.5px] text-[var(--rw-con-dim)] shadow-float md:left-auto md:w-[34rem]"
     role="search"
 >
     <!-- A soft well in the card, no ring: the box only opens focused, so the

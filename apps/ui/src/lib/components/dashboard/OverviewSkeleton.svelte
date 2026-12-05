@@ -47,9 +47,9 @@
                 </div>
             </Card>
 
-            <div class="grid flex-1 gap-4 md:grid-cols-3">
+            <div class="grid flex-1 gap-5 md:grid-cols-3">
                 {#each PANEL_TITLES as title (title)}
-                    <Card>
+                    <Card padding="none" bodyClass="px-4 pt-6 pb-4">
                         <div class="flex items-center justify-between gap-3">
                             <Heading level={3} size="sm">{title}</Heading>
                             {@render bar("h-6 w-6")}
@@ -90,13 +90,13 @@
             </Card>
 
             <Card padding="lg">
-                <div class="flex items-center justify-between gap-3">
+                <div class="flex min-h-5 items-center justify-between gap-3">
                     <Heading level={2} size="sm">Recent activity</Heading>
                     {@render bar("h-3 w-14")}
                 </div>
                 <div class="mt-4 space-y-1.5">
                     {#each [0, 1, 2, 3, 4] as i (i)}
-                        <div class="flex items-start gap-3 p-2.5">
+                        <div class="-mx-2.5 flex items-start gap-3 p-2.5">
                             {@render bar("size-8 shrink-0")}
                             <div class="flex-1 space-y-2 pt-0.5">
                                 {@render bar("h-3 w-4/5")}

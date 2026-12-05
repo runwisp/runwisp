@@ -28,7 +28,7 @@
      "Auto-scroll" while pinned to the tail, a "Scroll to bottom" button once
      the reader scrolls up. -->
 <div
-    class="absolute inset-x-2 bottom-2 z-10 flex items-center justify-between gap-3 rounded-[3px] border frost py-1.5 pr-1.5 pl-3 text-[11px] tracking-wide text-[var(--rw-con-dim)]"
+    class="absolute inset-x-2 bottom-2 z-10 flex items-center justify-between gap-3 rounded-[3px] frost py-1.5 pr-1.5 pl-3 text-[11px] tracking-wide text-[var(--rw-con-dim)] shadow-float"
 >
     <div class="flex min-w-0 items-center gap-3">
         {#if streaming}

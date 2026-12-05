@@ -280,7 +280,7 @@
     {/if}
 
     <div
-        class="mt-2 flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row lg:gap-2 lg:*:rounded-[3px] lg:*:border lg:*:border-outline"
+        class="mt-2 flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row lg:gap-2 lg:*:rounded-[3px] lg:*:border-0 lg:*:shadow-card"
     >
         {#if panes.list}
             <RunsList

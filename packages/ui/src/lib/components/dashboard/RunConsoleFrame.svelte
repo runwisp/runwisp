@@ -292,7 +292,7 @@
             class="pointer-events-none absolute inset-x-0 top-0 z-30 p-2 pb-0 *:pointer-events-auto"
         >
             <div
-                class="flex h-[52px] items-center justify-between gap-3 rounded-[3px] border frost pr-2 pl-[18px]"
+                class="flex h-[52px] items-center justify-between gap-3 rounded-[3px] frost pr-2 pl-[18px] shadow-float"
                 style:--rw-frost-wash={config.alarm}
             >
                 <span class="flex min-w-0 items-center gap-2.5 font-mono">

@@ -149,6 +149,8 @@
     --shadow-md: var(--rw-shadow-md);
     --shadow-lg: var(--rw-shadow-lg);
     --shadow-xl: var(--rw-shadow-xl);
+    --shadow-card: var(--rw-shadow-card);
+    --shadow-float: var(--rw-shadow-float);
 }
 
 /* Semantic Design Tokens, Tailwind utility aliases.
@@ -311,10 +313,11 @@ body {
    `bevel-success-soft-text`, ... take any colour token; pair it with the matching
    `text-*`. Light mode mixes the tint into the raised surface (a see-through tint
    turns murky on the grey sunken areas), lays a faint white sheen that fades top to
-   bottom, a hairline ring of the tone painted over a white highlight just inside the
-   top edge (so the top edge stays visible), and a soft glow of the tone below. Keep
-   the sheen faint: a strong one, or a darker bottom edge, reads as 2007 gloss. Dark
-   mode is a see-through tint with a light top edge and no drop (dark = no shadow).
+   bottom, and draws the edges like a pane of glass, as dark mode does: a white top
+   edge, a toned bottom edge, only a whisper of a ring at the sides (no outline), and a
+   soft lift of the tone below. Keep the sheen faint; a strong one reads as 2007 gloss.
+   Dark mode is a see-through tint with a light top edge, a toned bottom edge and no
+   drop (dark = no shadow).
    Every layer is painted to the padding box: on an element with a transparent border
    the fill would otherwise run under the border as a pale line outside the ring.
    `--rw-bevel-tint` and `--rw-bevel-sheen` are reset here so a hover bevel doesn't
@@ -332,9 +335,12 @@ body {
             )
             padding-box;
     box-shadow:
+        inset 0 1px 0 rgb(255 255 255 / 0.95),
+        inset 0 -1px 0
+            color-mix(in oklab, var(--rw-bevel) calc(12% * var(--rw-bevel-k, 1)), transparent),
         inset 0 0 0 1px
-            color-mix(in oklab, var(--rw-bevel) calc(14% * var(--rw-bevel-k, 1)), transparent),
-        inset 0 2px 0 rgb(255 255 255 / 0.9),
+            color-mix(in oklab, var(--rw-bevel) calc(4% * var(--rw-bevel-k, 1)), transparent),
+        0 1px 2px color-mix(in oklab, var(--rw-bevel) 10%, transparent),
         0 4px 12px -8px color-mix(in oklab, var(--rw-bevel) 26%, transparent);
     @variant dark {
         background: color-mix(
@@ -388,7 +394,7 @@ body {
    card shows on other pages (the page header), so switching pages doesn't
    swap its colour. Pair with `frost`. */
 @utility frost-raised {
-    --rw-frost-tint: color-mix(in oklab, var(--color-surface-raised) 85%, transparent);
+    --rw-frost-tint: color-mix(in oklab, var(--color-surface-raised) 92%, transparent);
 }
 
 /* Console chrome (DESIGN.md "Terminal / code surfaces"): the log console has its

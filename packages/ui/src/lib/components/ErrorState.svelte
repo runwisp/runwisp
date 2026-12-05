@@ -49,7 +49,7 @@
 </script>
 
 <div
-    class="flex flex-col items-center justify-center gap-4 rounded-[3px] border border-outline bg-surface-raised px-6 py-12 text-center {className}"
+    class="flex flex-col items-center justify-center gap-4 rounded-[3px] bg-surface-raised px-6 py-12 text-center shadow-card {className}"
     role="alert"
 >
     <div class="rounded-full {iconBg} p-3">

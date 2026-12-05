@@ -202,7 +202,7 @@
 <div
     class="relative flex flex-col {bare
         ? ''
-        : 'rounded-[3px] border border-outline bg-surface-raised shadow-sm'} {className}"
+        : 'rounded-[3px] bg-surface-raised shadow-card'} {className}"
 >
     <!-- A sticky header needs the page as its scroll parent, so it only gets its
          own horizontal scroller on phones, where a wide table would otherwise
