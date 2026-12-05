@@ -240,7 +240,7 @@ func runDaemon(mode daemonMode, f Flags, headless bool) (err error) {
 		Headless:       headless,
 
 		ScheduleWarnings: svc.ScheduleResult.Warnings,
-		InitWarnings:     svc.InitWarnings,
+		InitWarnings:     appendPID1Warning(svc.InitWarnings, os.Getpid(), stdruntime.GOOS),
 		CrashedRuns:      svc.CrashedRuns,
 		PendingRuns:      svc.PendingSummary,
 		CatchUpTriggered: svc.CatchUpResult.Triggered,
@@ -467,6 +467,17 @@ func signalSelfTerm() error {
 // into Docker logs / journald (non-TTY) or under --log-format=json it would
 // be escape-code noise, so headless emits the same essential facts as plain
 // slog lines.
+// appendPID1Warning adds a warning when the daemon is PID 1 on Linux, i.e. the
+// init process of a container started without --init. RunWisp doesn't reap
+// orphaned grandchildren, so they would pile up as zombies unnoticed. pid and
+// goos are parameters so the check is testable without being PID 1.
+func appendPID1Warning(warnings []string, pid int, goos string) []string {
+	if pid != 1 || goos != "linux" {
+		return warnings
+	}
+	return append(warnings, "RunWisp is PID 1 and doesn't reap orphaned processes, so they pile up as zombies. Run the container with --init (compose: init: true)")
+}
+
 func emitStartupBanner(info uikit.StartupInfo, f Flags) {
 	if clilog.FancyBanner(f.LogFormat) {
 		tui.PrintStartup(info)

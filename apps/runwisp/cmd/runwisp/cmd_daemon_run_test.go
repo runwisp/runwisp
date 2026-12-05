@@ -379,3 +379,17 @@ func TestLogStartupSummary_WarnsAboutEphemeralPassword(t *testing.T) {
 	assert.NotContains(t, capture(uikit.StartupInfo{}), "no RUNWISP_PASSWORD set",
 		"an operator-supplied password needs no warning")
 }
+
+func TestAppendPID1Warning(t *testing.T) {
+	base := []string{"existing"}
+	if got := appendPID1Warning(base, 42, "linux"); len(got) != 1 {
+		t.Fatalf("non-PID-1 added a warning: %v", got)
+	}
+	if got := appendPID1Warning(base, 1, "darwin"); len(got) != 1 {
+		t.Fatalf("PID 1 off Linux added a warning: %v", got)
+	}
+	got := appendPID1Warning(base, 1, "linux")
+	if len(got) != 2 || !strings.Contains(got[1], "--init") {
+		t.Fatalf("PID 1 on Linux: want an --init warning, got %v", got)
+	}
+}
