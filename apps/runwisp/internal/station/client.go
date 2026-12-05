@@ -300,7 +300,7 @@ func reconnectDelay(err error, retry *backoff.Exponential) (time.Duration, error
 		}
 		slog.Info("station ended the session", "code", goodbye.Code, "message", goodbye.Message, "reconnectIn", delay.String())
 		return delay, nil
-	case errors.Is(err, errOutdatedToken):
+	case errors.Is(err, errMalformedToken):
 		slog.Error(err.Error() + "; the station integration is stopped until the daemon restarts")
 		return 0, err
 	case errors.Is(err, errStationTooOld):

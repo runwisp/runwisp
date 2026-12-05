@@ -33,9 +33,9 @@ const (
 	authNonceBytes    = 32
 )
 
-// errOutdatedToken is a token without the rwrun_<org>.<runner>.<secret>
-// shape: minted before the handshake, it can't authenticate.
-var errOutdatedToken = errors.New("this runner token was minted before Station's encrypted handshake; mint a new token for this runner in Station and set it as RUNWISP_STATION_TOKEN")
+// errMalformedToken is a token without the rwrun_<org>.<runner>.<secret>
+// shape. It never authenticates, so the integration stops.
+var errMalformedToken = errors.New("RUNWISP_STATION_TOKEN is not a runner token (rwrun_<org>.<runner>.<secret>); copy it from the runner's page in Station")
 
 // channel is an authenticated connection: every frame is encrypted.
 type channel struct {
@@ -102,7 +102,7 @@ func unverifiedGoodbye(payload []byte) error {
 func authenticate(ctx context.Context, conn *websocket.Conn, token string) (*channel, error) {
 	org, ok := psk.TokenOrg(token)
 	if !ok {
-		return nil, errOutdatedToken
+		return nil, errMalformedToken
 	}
 	dk, err := mlkem.GenerateKey768()
 	if err != nil {

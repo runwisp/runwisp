@@ -100,7 +100,7 @@ func TestCounter_RejectsReplayAndTampering(t *testing.T) {
 func TestTokenOrg(t *testing.T) {
 	for token, want := range map[string]bool{
 		"rwrun_o.r.s":       true,
-		"rwrun_abc":         false, // minted before the handshake
+		"rwrun_abc":         false,
 		"rwrun_o.r.":        false,
 		"rwrun_o.r.s.extra": false,
 		"other_o.r.s":       false,

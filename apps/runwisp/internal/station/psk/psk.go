@@ -25,8 +25,7 @@ const TokenPrefix = "rwrun_"
 const TagBytes = 16
 
 // TokenOrg returns the org id of a runner token
-// (rwrun_<orgId>.<runnerId>.<secret>), ok=false for any other shape, tokens
-// minted before the handshake included.
+// (rwrun_<orgId>.<runnerId>.<secret>), ok=false for any other shape.
 func TokenOrg(token string) (org string, ok bool) {
 	rest, found := strings.CutPrefix(token, TokenPrefix)
 	if !found {

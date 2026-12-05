@@ -41,10 +41,6 @@ info:
     5. The major version is the WebSocket subprotocol (`runwisp.v1`). There
        is no version number inside messages. A v2 would be offered next to
        v1.
-
-       The one break: v1 replaced bearer-token authentication with the
-       handshake in Authentication before any station release. Stations
-       refuse daemons older than 1.13.0.
     6. Generated types come from this spec; never hand-edit them.
 
     ## Transport
@@ -85,9 +81,8 @@ info:
     over the exact bytes of frames 1 and 2. `HKDF-SHA256(secret: K || ss,
     salt: th, info: "runwisp.v1 keys")` (ss = the ML-KEM shared secret)
     gives 96 bytes: `kMac || kD2S || kS2D`. The station checks the proof in
-    constant time; a wrong one, an unknown or expired token, or an outdated
-    token without a stored K gets an unauthenticated `goodbye`
-    (`unauthorized`).
+    constant time; a wrong one, or an unknown or expired token, gets an
+    unauthenticated `goodbye` (`unauthorized`).
 
     From then on every frame in each direction is one binary frame: AES-256-GCM
     with that direction's key (kD2S daemon to station, kS2D station to
