@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.12.0] - 2026-12-05
+
 ### Added
 
 - **Web UI log console has a light theme now** - yeah, that's it.
@@ -1336,7 +1338,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CHAP authentication for the HTTP API.
 - Deterministic human-readable instance fingerprint based on machine-id and working directory.
 
-[Unreleased]: https://github.com/runwisp/runwisp/compare/v1.11.0...main
+[Unreleased]: https://github.com/runwisp/runwisp/compare/v1.12.0...main
+[1.12.0]: https://github.com/runwisp/runwisp/compare/v1.11.0...v1.12.0
 [1.11.0]: https://github.com/runwisp/runwisp/compare/v1.10.0...v1.11.0
 [1.10.0]: https://github.com/runwisp/runwisp/compare/v1.9.3...v1.10.0
 [1.9.3]: https://github.com/runwisp/runwisp/compare/v1.9.2...v1.9.3
