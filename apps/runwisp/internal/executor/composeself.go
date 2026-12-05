@@ -16,6 +16,10 @@ import (
 // creates, holding the project the container belongs to.
 const composeProjectLabel = "com.docker.compose.project"
 
+// composeServiceLabel holds the compose service a container runs. Compose and
+// podman-compose both stamp it, alongside composeProjectLabel.
+const composeServiceLabel = "com.docker.compose.service"
+
 // containerIDInMountinfo finds the container's own ID in /proc/self/mountinfo.
 // The runtime bind-mounts /etc/hostname, /etc/hosts and /etc/resolv.conf from a
 // directory named after the container (`.../containers/<id>/hostname` on Docker,

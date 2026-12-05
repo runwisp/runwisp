@@ -241,7 +241,7 @@ Any other key is rejected. `health_check` on `[tasks.*]` is rejected.
 
 ### [compose.&lt;alias&gt;] (import docker-compose services)
 
-Expands to one observable service-task per imported compose service (or one task for the whole stack). Imported tasks default `restart=on_failure`, `instances=1`. Reserved scalar keys (any other key = a per-service override sub-table `[compose.<alias>.<svc>]`):
+Expands to one observable service-task per imported compose service (or one task for the whole stack). Compose units (this block and task compose_file/compose_service) call `docker compose`; when `docker compose version` fails they call `podman compose` instead (since 1.13), with docker-compose or podman-compose behind it. With podman-compose, labels/`-e KEY`/`--pull` go through `--podman-run-args`, `--use-aliases` is dropped, and stack logs keep the `[service] |` prefix. Imported tasks default `restart=on_failure`, `instances=1`. Reserved scalar keys (any other key = a per-service override sub-table `[compose.<alias>.<svc>]`):
 
 ```
 file:         path =auto-discover  — compose.yaml/.yml/docker-compose.yaml/.yml

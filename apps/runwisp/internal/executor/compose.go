@@ -21,6 +21,7 @@ import (
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/composespec"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/textutil"
 )
 
 // composeAvailableTimeout caps the `docker compose version` probe we use to
@@ -59,18 +60,31 @@ const (
 	labelRun        = "com.runwisp.run"
 )
 
+// composeCLIs are the CLIs the probe tries, in order: Docker, then Podman, whose
+// `podman compose` hands the call to docker-compose or podman-compose.
+var composeCLIs = []string{"docker", "podman"}
+
+// podmanComposeQuiet silences the "Executing external compose provider" banner
+// `podman compose` prints on every call, which would otherwise open every run
+// log. Docker ignores it.
+const podmanComposeQuiet = "PODMAN_COMPOSE_WARNING_LOGS=false"
+
 // ComposeBackend executes docker-compose-declared services by shelling out to
-// the `docker compose` CLI. The CLI gates this entirely: composespec is used
+// the `docker compose` (or `podman compose`) CLI. The CLI gates this entirely: composespec is used
 // at config-load to enumerate services (offline), but every actual container
 // spawn goes through `docker compose run --rm` (or `up` in stack mode).
 type ComposeBackend struct {
-	// dockerCmd is the binary name; "docker" by default. Tests inject a shim.
+	// dockerCmd is the container CLI, "docker" or "podman"; empty until the
+	// probe finds one that runs compose. Tests set it to pin the CLI.
 	dockerCmd string
+	// podmanCompose is set by the probe when compose is the podman-compose
+	// provider, whose run and up flags differ (see appendComposeRunArgs).
+	podmanCompose bool
 	// fingerprint identifies this daemon instance; stamped on managed
 	// containers and used to scope reclaim/cleanup to our own containers.
 	fingerprint string
 
-	// probeMu guards avail. The probe runs under it so concurrent first starts
+	// probeMu guards avail, dockerCmd and podmanCompose. The probe runs under it so concurrent first starts
 	// share one `docker compose version` call.
 	probeMu sync.Mutex
 	avail   bool
@@ -107,12 +121,12 @@ type composeSlot struct {
 // CLI is missing or slow. fingerprint scopes managed-container reclaim to this
 // daemon instance.
 func NewComposeBackend(fingerprint string) *ComposeBackend {
-	return &ComposeBackend{dockerCmd: "docker", fingerprint: fingerprint}
+	return &ComposeBackend{fingerprint: fingerprint}
 }
 
-// available probes `docker compose version` with a short timeout. Returns
-// false when the binary is missing, the daemon is unreachable, or the call
-// exceeds composeAvailableTimeout. Only success is cached: a transient failure
+// available probes `docker compose version`, then `podman compose version`,
+// with a short timeout, and keeps the first CLI that answers. Returns false
+// when neither does within composeAvailableTimeout. Only success is cached: a transient failure
 // (docker still coming up) must not disable compose for the daemon's lifetime,
 // so it re-probes until the probe passes.
 func (b *ComposeBackend) available(ctx context.Context) bool {
@@ -121,12 +135,24 @@ func (b *ComposeBackend) available(ctx context.Context) bool {
 	if !b.avail {
 		probeCtx, cancel := context.WithTimeout(ctx, composeAvailableTimeout)
 		defer cancel()
-		b.avail = exec.CommandContext(probeCtx, b.dockerCmd, "compose", "version").Run() == nil
+		clis := composeCLIs
+		if b.dockerCmd != "" {
+			clis = []string{b.dockerCmd}
+		}
+		for _, cli := range clis {
+			out, err := exec.CommandContext(probeCtx, cli, "compose", "version").Output()
+			if err == nil {
+				b.dockerCmd, b.avail = cli, true
+				b.podmanCompose = strings.Contains(string(out), "podman-compose")
+				break
+			}
+		}
 	}
 	return b.avail
 }
 
-var errComposeCLIMissing = errors.New("docker compose unavailable: install Docker (with the compose plugin) or check that `docker compose version` succeeds")
+var errComposeCLIMissing = errors.New("docker compose unavailable: install Docker with the compose plugin, or Podman with docker-compose or podman-compose, " +
+	"and check that `docker compose version` or `podman compose version` succeeds")
 
 // Probe checks what a compose run needs: the CLI, and an engine it reaches.
 // `docker compose version` alone succeeds without one, so `docker version`,
@@ -218,7 +244,7 @@ func (b *ComposeBackend) Start(ctx context.Context, task *model.Task, run *model
 		slot, containerName = b.claimRunSlot(ctx, ce, task, instanceIndex, runID)
 	}
 
-	args := buildComposeArgs(ce, task, run, b.fingerprint, containerName)
+	args := buildComposeArgs(ce, task, run, b.fingerprint, containerName, b.podmanCompose)
 	cmd := exec.CommandContext(ctx, b.dockerCmd, args...)
 	if ce.WorkingDir != "" {
 		cmd.Dir = ce.WorkingDir
@@ -231,7 +257,7 @@ func (b *ComposeBackend) Start(ctx context.Context, task *model.Task, run *model
 	// `-e KEY` flags (see buildComposeArgs) resolve their values from the CLI's
 	// own environment — keeping secret values off argv (and out of `ps` output).
 	// Stack mode forwards env via compose itself, not `-e`, so it's exempt.
-	cmd.Env = buildProcessEnv(os.Environ())
+	cmd.Env = append(buildProcessEnv(os.Environ()), podmanComposeQuiet)
 	if ce.Mode != model.ComposeModeStack {
 		cmd.Env = append(cmd.Env, composeEnv(task, run, instanceIndex)...)
 	}
@@ -285,30 +311,34 @@ func (b *ComposeBackend) Start(ctx context.Context, task *model.Task, run *model
 // compose file mounted into the RunWisp container at another path) is the
 // usual cause. Returns "" when the container is running, so a failure of the
 // command itself gets no hint, or when Docker can't tell.
+//
+// The lookup asks the engine by compose label rather than `compose ps
+// SERVICE`, which podman-compose doesn't take; both providers stamp the labels.
 func (b *ComposeBackend) execNotRunningHint(ce *model.ComposeExecution) string {
-	ctx, cancel := context.WithTimeout(context.Background(), composeHousekeepingTimeout)
-	defer cancel()
-	args := append(composeProjectArgs(ce), "ps", "-q", ce.Service)
-	cmd := exec.CommandContext(ctx, b.dockerCmd, args...)
-	cmd.Dir = ce.WorkingDir
-	cmd.Env = buildProcessEnv(os.Environ())
-	out, err := cmd.Output()
-	if err != nil || strings.TrimSpace(string(out)) != "" {
-		return ""
-	}
 	project := ce.ProjectName
 	if project == "" {
 		if p, err := composespec.Load(ce.File, ce.Profiles, ce.EnvFile); err == nil {
 			project = p.Name
 		}
 	}
+	if project == "" {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), composeHousekeepingTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, b.dockerCmd, "ps", "-q",
+		"--filter", "label="+composeProjectLabel+"="+project,
+		"--filter", "label="+composeServiceLabel+"="+ce.Service).Output()
+	if err != nil || strings.TrimSpace(string(out)) != "" {
+		return ""
+	}
 	if ce.File == "" {
 		return fmt.Sprintf("No running %q container in compose project %q, the project RunWisp's own container belongs to. "+
-			"Start that service, or check its name with `docker compose ps`.", ce.Service, project)
+			"Start that service, or check its name with `%s compose ps`.", ce.Service, project, b.dockerCmd)
 	}
 	return fmt.Sprintf("No running %q container in compose project %q (from %s). "+
-		"Start the stack, or if it runs under another project name (see `docker compose ls`), "+
-		"set that name as the top-level `name:` in the compose file.", ce.Service, project, ce.File)
+		"Start the stack, or if it runs under another project name (see `%s ps -a`), "+
+		"set that name as the top-level `name:` in the compose file.", ce.Service, project, ce.File, b.dockerCmd)
 }
 
 // claimName returns the --name for a run of one slot: the plain name unless an
@@ -462,14 +492,20 @@ func parseContainerIDs(out []byte) []string {
 // ordered; docker resolves each value from the CLI's environment (injected in
 // Start), so no value ever appears on argv.
 // fingerprint scopes the ownership labels stamped on the container, and
-// containerName is the --name used in run mode.
-func buildComposeArgs(ce *model.ComposeExecution, task *model.Task, run *model.Run, fingerprint, containerName string) []string {
+// containerName is the --name used in run mode. podmanCompose selects the
+// podman-compose provider's flags.
+func buildComposeArgs(ce *model.ComposeExecution, task *model.Task, run *model.Run, fingerprint, containerName string, podmanCompose bool) []string {
 	args := composeProjectArgs(ce)
-	switch ce.Mode {
-	case model.ComposeModeStack:
+	switch {
+	case ce.Mode == model.ComposeModeStack && podmanCompose:
+		// podman-compose has no --no-log-prefix: lines keep their `[service] |`.
+		args = append(args, "up", "--abort-on-container-exit")
+	case ce.Mode == model.ComposeModeStack:
 		args = append(args, "up", "--abort-on-container-exit", "--no-log-prefix")
-	case model.ComposeModeExec:
+	case ce.Mode == model.ComposeModeExec:
 		args = appendComposeExecArgs(args, ce, task, run)
+	case podmanCompose:
+		args = appendPodmanComposeRunArgs(args, ce, task, run, fingerprint, containerName)
 	default:
 		args = appendComposeRunArgs(args, ce, task, run, fingerprint, containerName)
 	}
@@ -574,6 +610,40 @@ func appendComposeRunArgs(args []string, ce *model.ComposeExecution, task *model
 	if run != nil {
 		runParams = run.Params
 	}
+	return append(args, model.ParamArgTokens(task.Parameters, runParams)...)
+}
+
+// appendPodmanComposeRunArgs is appendComposeRunArgs for the podman-compose
+// provider, which ignores `run --label`, crashes on a value-less `-e KEY`, has
+// no --pull or --use-aliases, and allocates a TTY unless given -T. Labels, env
+// names and pull go to `podman run` itself through --podman-run-args (a global
+// option, so it precedes `run`), where `--env KEY` still reads its value from
+// the CLI's environment and keeps it off argv.
+func appendPodmanComposeRunArgs(args []string, ce *model.ComposeExecution, task *model.Task, run *model.Run, fingerprint, containerName string) []string {
+	instanceIndex, runID := 0, ""
+	var runParams map[string]string
+	if run != nil {
+		instanceIndex, runID, runParams = run.InstanceIndex, run.ID, run.Params
+	}
+	// podman-compose splits this string with shlex, so each token is quoted.
+	var podmanRun []string
+	for _, l := range composeManagedLabels(task.Name, instanceIndex, fingerprint, runID) {
+		podmanRun = append(podmanRun, "--label", textutil.ShellQuote(l))
+	}
+	for _, k := range composeEnvFlags(task, run, instanceIndex) {
+		podmanRun = append(podmanRun, "--env", textutil.ShellQuote(k))
+	}
+	if ce.Pull != "" && ce.Pull != model.ComposePullMissing {
+		podmanRun = append(podmanRun, "--pull", textutil.ShellQuote(ce.Pull))
+	}
+	args = append(args, "--podman-run-args", strings.Join(podmanRun, " "), "run", "--rm", "-T")
+	if ce.ServicePorts {
+		args = append(args, "--service-ports")
+	}
+	if !ce.WithDeps {
+		args = append(args, "--no-deps")
+	}
+	args = append(args, "--name", containerName, ce.Service)
 	return append(args, model.ParamArgTokens(task.Parameters, runParams)...)
 }
 
