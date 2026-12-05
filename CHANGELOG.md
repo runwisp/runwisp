@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The connection to RunWisp Station no longer sends the runner token. The daemon proves it holds the token and then encrypts every message with keys derived from it, so the connection stays private and authenticated even if TLS certificates are forged. Runner tokens minted before this change no longer work: mint a new token for the runner in Station.
+
 ### Added
 
 - `runwisp validate` suggests a `[compose.*]` block when a task's `run` calls `docker compose` itself.

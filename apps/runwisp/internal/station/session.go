@@ -105,7 +105,7 @@ type outFrame struct {
 // session is one accepted connection: from welcome until either side closes.
 type session struct {
 	client *Client
-	conn   *websocket.Conn
+	conn   *channel
 	ctx    context.Context
 	cancel context.CancelCauseFunc
 	out    chan outFrame
@@ -139,7 +139,7 @@ type advertisedAgent struct {
 	features map[string]*protocol.FeatureStatus
 }
 
-func newSession(parent context.Context, client *Client, conn *websocket.Conn, welcome protocol.Welcome, hello protocol.Hello) *session {
+func newSession(parent context.Context, client *Client, conn *channel, welcome protocol.Welcome, hello protocol.Hello) *session {
 	// Not cancelled with parent: a cancelled read closes the socket, and on
 	// shutdown the goodbye must go out first. run ends the session itself.
 	ctx, cancel := context.WithCancelCause(context.WithoutCancel(parent))
@@ -242,12 +242,12 @@ func (s *session) sayGoodbye() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), goodbyeTimeout)
 	defer cancel()
-	_ = s.conn.Write(ctx, websocket.MessageText, frame)
+	_ = s.conn.Write(ctx, frame)
 }
 
 func (s *session) readLoop() error {
 	for {
-		_, payload, err := s.conn.Read(s.ctx)
+		payload, err := s.conn.Read(s.ctx)
 		if err != nil {
 			return fmt.Errorf("read: %w", err)
 		}
@@ -265,7 +265,7 @@ func (s *session) writeLoop() error {
 			return nil
 		case f := <-s.out:
 			ctx, cancel := context.WithTimeout(s.ctx, writeTimeout)
-			err := s.conn.Write(ctx, websocket.MessageText, f.data)
+			err := s.conn.Write(ctx, f.data)
 			cancel()
 			if f.written != nil {
 				f.written <- err

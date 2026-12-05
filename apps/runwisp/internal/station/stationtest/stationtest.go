@@ -4,11 +4,16 @@
 // Package stationtest is a scripted station for tests of the daemon's
 // station client: it accepts the daemon's WebSocket, answers hello with
 // welcome, ping with pong and every daemon command with a result, and records
-// every frame the daemon sends.
+// every frame the daemon sends. It speaks the station's side of the
+// authentication handshake and encrypts every frame after it, as Station does.
 package stationtest
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/mlkem"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -23,14 +28,23 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/generated/protocol"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/station/psk"
 )
 
 // WaitTimeout bounds every wait for a daemon frame.
 const WaitTimeout = 5 * time.Second
 
+// Token is the runner token a Station accepts unless its Token is changed.
+const Token = "rwrun_org1.runner1.c2VjcmV0c2VjcmV0c2VjcmV0c2VjcmV0"
+
 // Station is one scripted station. Set its fields before the daemon dials.
 type Station struct {
 	URL *url.URL
+	// Token is the runner token the daemon must hold.
+	Token string
+	// PlainGoodbye, when set, answers auth:proof unencrypted, as Station
+	// refuses a token, then closes.
+	PlainGoodbye *protocol.Goodbye
 	// Welcome is sent in answer to every hello.
 	Welcome protocol.Welcome
 	// Goodbye, when set, answers hello instead of Welcome, then closes.
@@ -48,6 +62,7 @@ type Station struct {
 
 	mu       sync.Mutex
 	conn     *websocket.Conn
+	sends    map[*websocket.Conn]*psk.Counter // each connection's send direction
 	frames   []protocol.Envelope
 	consumed []bool
 	changed  chan struct{}
@@ -59,6 +74,8 @@ type Station struct {
 // New starts a station; it stops when the test ends.
 func New(t testing.TB) *Station {
 	s := &Station{
+		Token: Token,
+		sends: map[*websocket.Conn]*psk.Counter{},
 		Welcome: protocol.Welcome{
 			ConnectionID:  "conn-1",
 			Features:      map[string]*protocol.FeatureStatus{},
@@ -75,7 +92,7 @@ func New(t testing.TB) *Station {
 }
 
 func (s *Station) serve(w http.ResponseWriter, r *http.Request) {
-	opts := &websocket.AcceptOptions{CompressionMode: websocket.CompressionNoContextTakeover} // as Station does
+	opts := &websocket.AcceptOptions{CompressionMode: websocket.CompressionDisabled} // as Station does
 	if !s.NoSubprotocol {
 		opts.Subprotocols = []string{"runwisp.v1"}
 	}
@@ -87,13 +104,20 @@ func (s *Station) serve(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.tokens = append(s.tokens, r.Header.Get("Authorization"))
 	s.offered = r.Header.Get("Sec-WebSocket-Extensions")
-	s.conn = conn
 	s.mu.Unlock()
 	defer conn.CloseNow()
 
 	ctx := r.Context()
+	recv, ok := s.authenticate(ctx, conn)
+	if !ok {
+		return
+	}
 	for {
-		_, raw, err := conn.Read(ctx)
+		_, sealed, err := conn.Read(ctx)
+		if err != nil {
+			return
+		}
+		raw, err := recv.Open(sealed)
 		if err != nil {
 			return
 		}
@@ -118,6 +142,68 @@ func (s *Station) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+}
+
+// authenticate plays the station's side of the handshake and returns the
+// receive direction; false refused the daemon (and closed).
+func (s *Station) authenticate(ctx context.Context, conn *websocket.Conn) (*psk.Counter, bool) {
+	_, f1, err := conn.Read(ctx)
+	if err != nil {
+		return nil, false
+	}
+	var env protocol.Envelope
+	_ = json.Unmarshal(f1, &env)
+	s.record(env)
+	var init protocol.AuthInit
+	_ = json.Unmarshal(env.Data, &init)
+	ekBytes, _ := base64.StdEncoding.DecodeString(init.Ek)
+	ek, err := mlkem.NewEncapsulationKey768(ekBytes)
+	if err != nil {
+		return nil, false
+	}
+	shared, ct := ek.Encapsulate()
+	nonce := make([]byte, 32)
+	_, _ = rand.Read(nonce)
+	challenge, _ := json.Marshal(protocol.AuthChallenge{
+		Nonce: base64.StdEncoding.EncodeToString(nonce),
+		Ct:    base64.StdEncoding.EncodeToString(ct),
+	})
+	f2, _ := json.Marshal(protocol.Envelope{Type: "auth:challenge", Data: challenge})
+	if conn.Write(ctx, websocket.MessageText, f2) != nil {
+		return nil, false
+	}
+	_, f3, err := conn.Read(ctx)
+	if err != nil {
+		return nil, false
+	}
+	env = protocol.Envelope{}
+	_ = json.Unmarshal(f3, &env)
+	s.record(env)
+	var proof protocol.AuthProof
+	_ = json.Unmarshal(env.Data, &proof)
+	mac, _ := base64.StdEncoding.DecodeString(proof.Mac)
+
+	th := psk.TranscriptHash(f1, f2)
+	keys, err := psk.SessionKeys(psk.TokenKey(s.Token), shared, th)
+	valid := err == nil && init.Token == psk.TokenHash(s.Token) && hmac.Equal(mac, psk.Proof(keys.MAC, th))
+	if !valid || s.PlainGoodbye != nil {
+		g := s.PlainGoodbye
+		if g == nil {
+			g = &protocol.Goodbye{Code: protocol.GoodbyeCodeUnauthorized, Message: "runner token rejected"}
+		}
+		data, _ := json.Marshal(g)
+		frame, _ := json.Marshal(protocol.Envelope{Type: "goodbye", Data: data})
+		_ = conn.Write(ctx, websocket.MessageText, frame)
+		_ = conn.Close(websocket.StatusPolicyViolation, string(g.Code))
+		return nil, false
+	}
+	send, _ := psk.NewCounter(keys.S2D)
+	recv, _ := psk.NewCounter(keys.D2S)
+	s.mu.Lock()
+	s.conn = conn
+	s.sends[conn] = send
+	s.mu.Unlock()
+	return recv, true
 }
 
 // react plays the station's side of one frame; false closes the connection.
@@ -171,7 +257,7 @@ func (s *Station) writeEnv(ctx context.Context, conn *websocket.Conn, env protoc
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return conn.Write(ctx, websocket.MessageText, raw)
+	return conn.Write(ctx, websocket.MessageBinary, s.sends[conn].Seal(raw))
 }
 
 func (s *Station) record(env protocol.Envelope) {
@@ -216,7 +302,7 @@ func (s *Station) Command(t testing.TB, typ string, data any, requires ...string
 	env.Data = raw
 	frame, _ := json.Marshal(env)
 	s.mu.Lock()
-	err = conn.Write(t.Context(), websocket.MessageText, frame)
+	err = conn.Write(t.Context(), websocket.MessageBinary, s.sends[conn].Seal(frame))
 	s.mu.Unlock()
 	if err != nil {
 		t.Fatalf("stationtest: send %s: %v", typ, err)

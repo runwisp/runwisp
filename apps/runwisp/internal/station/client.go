@@ -11,7 +11,6 @@ import (
 	"log/slog"
 	"maps"
 	"math/rand/v2"
-	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -26,6 +25,7 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/runtime"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/station/logarchive"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/station/psk"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/storage"
 )
 
@@ -300,6 +300,9 @@ func reconnectDelay(err error, retry *backoff.Exponential) (time.Duration, error
 		}
 		slog.Info("station ended the session", "code", goodbye.Code, "message", goodbye.Message, "reconnectIn", delay.String())
 		return delay, nil
+	case errors.Is(err, errOutdatedToken):
+		slog.Error(err.Error() + "; the station integration is stopped until the daemon restarts")
+		return 0, err
 	case errors.Is(err, errStationTooOld):
 		slog.Error("station too old for this daemon: it does not speak protocol "+Subprotocol+"; upgrade the station", "retryIn", stationTooOldRetry.String())
 		return stationTooOldRetry, nil
@@ -326,10 +329,18 @@ func (client *Client) connectOnce(ctx context.Context) (stable bool, err error) 
 		_ = conn.Close(websocket.StatusPolicyViolation, "unsupported protocol")
 		return false, errStationTooOld
 	}
-	conn.SetReadLimit(maxInboundFrameBytes)
+	conn.SetReadLimit(maxAuthFrameBytes)
 
 	hello := client.buildHello(ctx)
-	welcome, err := handshake(ctx, conn, hello)
+	hsCtx, cancel := context.WithTimeout(ctx, handshakeTimeout)
+	ch, err := authenticate(hsCtx, conn, client.config.StationToken)
+	var welcome protocol.Welcome
+	if err == nil {
+		// Plus the GCM tag: the limit is the plaintext's.
+		conn.SetReadLimit(maxInboundFrameBytes + psk.TagBytes)
+		welcome, err = handshake(hsCtx, ch, hello)
+	}
+	cancel()
 	if err != nil {
 		_ = conn.Close(websocket.StatusNormalClosure, "")
 		return false, err
@@ -343,24 +354,23 @@ func (client *Client) connectOnce(ctx context.Context) (stable bool, err error) 
 	}
 	client.syncMu.Unlock()
 
-	sess := newSession(ctx, client, conn, welcome, hello)
+	sess := newSession(ctx, client, ch, welcome, hello)
 	start := time.Now()
 	err = sess.run(ctx)
 	return time.Since(start) >= minStableSessionDuration, err
 }
 
+// dial opens the socket. It carries no credentials: the token never leaves
+// the daemon (see authenticate).
 func (client *Client) dial(ctx context.Context) (*websocket.Conn, error) {
-	headers := http.Header{}
-	headers.Set("Authorization", "Bearer "+client.config.StationToken)
 	dialCtx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
 	conn, _, err := websocket.Dial(dialCtx, client.config.WebSocketURL(), &websocket.DialOptions{
-		HTTPHeader:   headers,
 		Subprotocols: []string{Subprotocol},
-		// permessage-deflate when the station accepts it: log batches shrink
-		// about 5x. No context takeover keeps no flate state between frames;
-		// frames under 512 bytes go uncompressed.
-		CompressionMode: websocket.CompressionNoContextTakeover,
+		// Encrypted frames don't compress. ponytail: log batches travel
+		// about 5x larger than with permessage-deflate; compress before
+		// sealing if that bandwidth matters.
+		CompressionMode: websocket.CompressionDisabled,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("websocket dial failed: %w", err)
@@ -368,20 +378,22 @@ func (client *Client) dial(ctx context.Context) (*websocket.Conn, error) {
 	return conn, nil
 }
 
-// handshake sends hello and waits for the station's welcome. A goodbye comes
-// back as a *goodbyeError.
-func handshake(ctx context.Context, conn *websocket.Conn, hello protocol.Hello) (protocol.Welcome, error) {
-	hsCtx, cancel := context.WithTimeout(ctx, handshakeTimeout)
-	defer cancel()
+// handshake sends hello and waits for the station's welcome, both encrypted.
+// A goodbye comes back as a *goodbyeError; an unencrypted one is only ever
+// retried (see unverifiedGoodbye).
+func handshake(ctx context.Context, ch *channel, hello protocol.Hello) (protocol.Welcome, error) {
 	frame, err := encodeFrame(protocol.Envelope{Type: typeHello}, hello)
 	if err != nil {
 		return protocol.Welcome{}, err
 	}
-	if err := conn.Write(hsCtx, websocket.MessageText, frame); err != nil {
+	if err := ch.Write(ctx, frame); err != nil {
 		return protocol.Welcome{}, fmt.Errorf("send hello: %w", err)
 	}
 	for {
-		_, payload, err := conn.Read(hsCtx)
+		payload, err := ch.Read(ctx)
+		if plain, ok := errors.AsType[*errPlaintext](err); ok {
+			return protocol.Welcome{}, unverifiedGoodbye(plain.payload)
+		}
 		if err != nil {
 			return protocol.Welcome{}, fmt.Errorf("wait for welcome: %w", err)
 		}
