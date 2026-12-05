@@ -485,7 +485,7 @@ describe("skip streaks", () => {
 
     it("shows a streak row as its pace, with the span in the tooltip", () => {
         const run = skip("a", 57, { skipStreak: { count: 58, firstAt: at(0), lastAt: at(57) } });
-        expect(runRowReadout(run, "skipped")).toBe("every 1m");
+        expect(runRowReadout(run, "skipped")).toBe("58×");
         expect(skipRowTitle(run, (iso) => iso.slice(11, 16))).toBe(
             "Skipped 58× from 09:00 to 09:57. Latest: outside between('10:00', '17:00')",
         );
