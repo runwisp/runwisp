@@ -387,12 +387,12 @@ export function runExitLabel(run: RunExitFields): string {
     return runNeverStarted(run) ? "didn't start" : "exit " + String(run.exitCode);
 }
 
-/** Right-hand mono readout of a run row: live / queued / #N exit code / duration. */
+/** Right-hand mono readout of a run row: live / queued / #N exit code / duration / skip count. */
 export function runRowReadout(
     run: RunExitFields & Pick<Run, "startedAt" | "endedAt" | "skipStreak">,
     displayed: RunStatus,
 ): string {
-    if (run.skipStreak) return skipStreakCadence(run.skipStreak) ?? "—";
+    if (run.skipStreak) return run.skipStreak.count > 1 ? String(run.skipStreak.count) + "×" : "—";
     if (run.status === "running") return "live";
     if (run.status === "pending") return "queued";
     if (displayed === "failed" || displayed === "crashed") {
