@@ -803,9 +803,10 @@ const (
 	EndReasonMissed        EndReason = "missed"
 	EndReasonStartFailed   EndReason = "start_failed"
 	EndReasonUnhealthy     EndReason = "unhealthy"
+	EndReasonContainerDown EndReason = "container_down"
 )
 
-var EndReasonValues = []EndReason{EndReasonSucceeded, EndReasonFailed, EndReasonStopped, EndReasonTimeout, EndReasonCrashed, EndReasonSkipped, EndReasonLogOverflow, EndReasonQueueFull, EndReasonDstSkipped, EndReasonDaemonStopped, EndReasonMissed, EndReasonStartFailed, EndReasonUnhealthy}
+var EndReasonValues = []EndReason{EndReasonSucceeded, EndReasonFailed, EndReasonStopped, EndReasonTimeout, EndReasonCrashed, EndReasonSkipped, EndReasonLogOverflow, EndReasonQueueFull, EndReasonDstSkipped, EndReasonDaemonStopped, EndReasonMissed, EndReasonStartFailed, EndReasonUnhealthy, EndReasonContainerDown}
 
 type ExecutionUsage struct {
 	PeakMemoryBytes *int64 `json:"peakMemoryBytes,omitzero"`

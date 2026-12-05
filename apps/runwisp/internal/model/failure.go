@@ -32,7 +32,7 @@ var ErrUnknownEndReason = errors.New("unknown end reason")
 // automatically re-run a run the operator just stopped, since `stopped` is
 // never in this set.
 var FailedExecutionReasons = []EndReason{
-	ReasonFailed, ReasonTimeout, ReasonCrashed, ReasonLogOverflow, ReasonStartFailed, ReasonUnhealthy,
+	ReasonFailed, ReasonTimeout, ReasonCrashed, ReasonLogOverflow, ReasonStartFailed, ReasonUnhealthy, ReasonContainerDown,
 }
 
 // DefaultFailureTokens is the built-in `failures` list used when a task (and

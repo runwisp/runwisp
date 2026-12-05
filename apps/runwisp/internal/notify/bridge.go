@@ -142,7 +142,7 @@ func mapRunEventType(t events.EventType, run *model.Run) (Kind, bool) {
 			return KindRunFailed, true
 		}
 		switch *run.EndReason {
-		case model.ReasonFailed, model.ReasonLogOverflow, model.ReasonUnhealthy:
+		case model.ReasonFailed, model.ReasonLogOverflow, model.ReasonUnhealthy, model.ReasonContainerDown:
 			return KindRunFailed, true
 		case model.ReasonTimeout:
 			return KindRunTimeout, true

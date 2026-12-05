@@ -526,7 +526,11 @@ func (r *RoutingExecutor) startBackend(ctx context.Context, backend Backend, tas
 		if ctx.Err() != nil {
 			return nil, classifyExecuteResult(ctx, "", -1, err)
 		}
-		return nil, &ExecuteResult{ExitCode: -1, Error: errors.New(errMsg)}
+		result := &ExecuteResult{ExitCode: -1, Error: errors.New(errMsg)}
+		if _, down := errors.AsType[*containerDownError](err); down {
+			result.KillReason = model.ReasonContainerDown
+		}
+		return nil, result
 	}
 	if proc.Notice != "" {
 		r.systemLine(writer, task, run, proc.Notice)

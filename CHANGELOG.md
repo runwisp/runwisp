@@ -12,10 +12,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `runwisp validate` suggests a `[compose.*]` block when a task's `run` calls `docker compose` itself.
 - **Compose tasks and `[compose.*]` imports work on Podman.** On a host without Docker, RunWisp runs them with `podman compose`, through either docker-compose or podman-compose.
 - The daemon warns at startup when it runs as PID 1 in a container, since it doesn't reap orphaned processes; run the container with `--init`.
+- A run whose `compose_service` container is not running now ends as `container_down`, so you can tell "nothing ran" from a failed command. It counts as a failure and is retried like one.
 
 ### Changed
 
 - **Shutdown is faster.** Running tasks get their stop signal right away, services stop alongside them (dependents first), and everything shares one `shutdown_timeout`. The default `shutdown_timeout` is now 8s, so a stuck run is killed and recorded before Docker's 10s `docker stop` grace period runs out.
+- Tasks that run a command in an existing container (`compose_service` with `run`) work on the plain image, with only the Docker socket mounted. The `-docker` tags are needed only for tasks that run `docker` themselves or start a fresh container.
+
+### Fixed
+
+- Stopping or timing out a task that runs in an existing container now stops the command inside the container, along with everything it started. Before, only the local `docker compose exec` client was stopped and the command kept running.
 
 ## [1.12.0] - 2026-12-05
 

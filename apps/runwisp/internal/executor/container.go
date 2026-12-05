@@ -79,9 +79,20 @@ type ContainerBackend struct {
 	builder *ImageBuilder
 }
 
-// NewContainerBackend tries the environment-configured host first (DOCKER_HOST),
-// then falls back to well-known socket paths including the Podman Docker-compatible socket.
+// NewContainerBackend connects to Docker or Podman (see connectDocker) and
+// returns a backend that runs container tasks there.
 func NewContainerBackend(ctx context.Context) (*ContainerBackend, error) {
+	cli, err := connectDocker(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return newContainerBackend(cli), nil
+}
+
+// connectDocker tries the environment-configured host first (DOCKER_HOST),
+// then falls back to well-known socket paths including the Podman
+// Docker-compatible socket.
+func connectDocker(ctx context.Context) (*client.Client, error) {
 	// If DOCKER_HOST is set, try only that.
 	if os.Getenv("DOCKER_HOST") != "" {
 		return tryDockerClient(ctx)
@@ -118,7 +129,7 @@ func NewContainerBackend(ctx context.Context) (*ContainerBackend, error) {
 			lastErr = fmt.Errorf("daemon at %s unreachable: %w", sock, err)
 			continue
 		}
-		return newContainerBackend(cli), nil
+		return cli, nil
 	}
 
 	if lastErr != nil {
@@ -128,7 +139,7 @@ func NewContainerBackend(ctx context.Context) (*ContainerBackend, error) {
 }
 
 // tryDockerClient attempts to connect using the default Docker client options.
-func tryDockerClient(ctx context.Context) (*ContainerBackend, error) {
+func tryDockerClient(ctx context.Context) (*client.Client, error) {
 	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
 	if err != nil {
 		return nil, fmt.Errorf("create docker client: %w", err)
@@ -139,7 +150,7 @@ func tryDockerClient(ctx context.Context) (*ContainerBackend, error) {
 		return nil, fmt.Errorf("docker daemon unreachable: %w", err)
 	}
 
-	return newContainerBackend(cli), nil
+	return cli, nil
 }
 
 // newContainerBackend wraps a connected Docker client; the image builder shares it.
@@ -169,7 +180,7 @@ func (b *ContainerBackend) Start(ctx context.Context, task *model.Task, run *mod
 		return nil, err
 	}
 
-	stdoutPR, stderrPR := demuxAttachStream(attachResp)
+	stdoutPR, stderrPR := demuxAttachStream(attachResp.HijackedResponse)
 
 	// Capture the cleanup budget once: the closures below outlive Start and must
 	// not re-read the package var, which tests mutate.
@@ -351,7 +362,7 @@ func (b *ContainerBackend) createAndStartContainer(ctx context.Context, imageTag
 // demuxAttachStream demultiplexes the Docker attach stream into separate
 // stdout/stderr readers. Without a TTY, Docker frames each chunk with an 8-byte
 // header (stream type + size).
-func demuxAttachStream(attachResp client.ContainerAttachResult) (io.ReadCloser, io.ReadCloser) {
+func demuxAttachStream(attachResp client.HijackedResponse) (io.ReadCloser, io.ReadCloser) {
 	stdoutPR, stdoutPW := io.Pipe()
 	stderrPR, stderrPW := io.Pipe()
 	go func() {

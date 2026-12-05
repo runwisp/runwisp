@@ -26,6 +26,7 @@ export const RUN_VERDICTS: Record<RunStatus, RunVerdict> = {
     running: { verb: "running for", timed: true },
     pending: { verb: "queued", timed: false },
     missed: { verb: "never ran", timed: false },
+    container_down: { verb: "never ran", timed: false },
     skipped: { verb: "skipped", timed: false },
     dst_skipped: { verb: "skipped", timed: false },
     queue_full: { verb: "skipped", timed: false },

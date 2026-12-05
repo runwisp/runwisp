@@ -383,7 +383,8 @@
           "daemon_stopped",
           "missed",
           "start_failed",
-          "unhealthy"
+          "unhealthy",
+          "container_down"
         ],
         "type": "string"
       },
