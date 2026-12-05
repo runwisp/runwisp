@@ -54,6 +54,12 @@ export interface TrapFocusOptions {
      */
     autoFocus?: boolean;
     /**
+     * Auto-focus the container itself instead of its first focusable
+     * descendant, so opening a panel doesn't draw a focus ring on whatever
+     * control happens to come first. Tab still moves into the panel.
+     */
+    focusContainer?: boolean;
+    /**
      * When true, focusing elements inside the trap (and restoring focus upon
      * teardown) will not cause the browser to scroll the viewport. Defaults to `false`.
      */
@@ -79,7 +85,10 @@ export function trapFocus(node: HTMLElement, options: TrapFocusOptions = {}) {
         // microtask lets any such move finish first, so the focus target
         // ends up wherever the element actually settles.
         queueMicrotask(() => {
-            const target = getFocusableElements(node)[0] ?? node;
+            const target =
+                (currentOptions.focusContainer ?? false)
+                    ? node
+                    : (getFocusableElements(node)[0] ?? node);
             if (target === node && !node.hasAttribute("tabindex")) {
                 node.tabIndex = -1;
             }
@@ -89,7 +98,10 @@ export function trapFocus(node: HTMLElement, options: TrapFocusOptions = {}) {
 
     function handleKeydown(e: KeyboardEvent) {
         const active = isHTMLElement(document.activeElement) ? document.activeElement : null;
-        const target = resolveTrapFocusTarget(e, getFocusableElements(node), active);
+        const focusable = getFocusableElements(node);
+        // A focused container sits just before its first control in tab order.
+        const effectiveActive = active === node ? (focusable[0] ?? null) : active;
+        const target = resolveTrapFocusTarget(e, focusable, effectiveActive);
         if (target) {
             e.preventDefault();
             target.focus({ preventScroll: currentOptions.preventScroll ?? false });

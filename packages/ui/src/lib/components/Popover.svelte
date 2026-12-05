@@ -98,7 +98,7 @@
         {/if}
         <div
             use:portal
-            use:trapFocus
+            use:trapFocus={{ focusContainer: true }}
             use:floating={{
                 reference: triggerEl,
                 placement,
@@ -108,8 +108,8 @@
             }}
             bind:this={contentEl}
             class="
-                z-[9999] max-h-[80vh] overflow-y-auto
-                border frost shadow-lg
+                z-[9999] max-h-[80vh] overflow-y-auto border
+                frost shadow-lg outline-none
                 {asSheet
                 ? 'fixed inset-x-0 bottom-0 max-h-[85vh] rounded-t-[3px] border-x-0 border-b-0 p-5'
                 : 'rounded-[3px] p-4'}
