@@ -21,6 +21,9 @@ const port = await runPort("SCREENSHOT_PORT");
 const WIDTH = 1440;
 const HEIGHT = 900;
 const FRAME_WIDTH = 2560;
+// DEMO_COLOR_SCHEME=dark records the dark variant into its own directory, so
+// both recordings can sit side by side.
+const dark = process.env.DEMO_COLOR_SCHEME === "dark";
 
 export default defineConfig({
     testDir: "./e2e/screenshots",
@@ -31,7 +34,7 @@ export default defineConfig({
     reporter: "list",
     timeout: 120_000,
     // Deterministic home for the captured frames so the encode script finds them.
-    outputDir: "./test-results/demo-video",
+    outputDir: dark ? "./test-results/demo-video-dark" : "./test-results/demo-video",
 
     // The screenshot harness's demo-seeded daemon, with backup-postgres sped up.
     globalSetup: "./e2e/screenshots/demo-video-setup.ts",
@@ -43,9 +46,7 @@ export default defineConfig({
         ...devices["Desktop Chrome"],
         viewport: { width: WIDTH, height: HEIGHT },
         deviceScaleFactor: FRAME_WIDTH / WIDTH,
-        // Light theme, per the showcase art direction. DEMO_COLOR_SCHEME=dark
-        // records a dark variant (used outside this repo).
-        colorScheme: process.env.DEMO_COLOR_SCHEME === "dark" ? "dark" : "light",
+        colorScheme: dark ? "dark" : "light",
         // No Playwright video — frames come from the lossless DevTools screencast.
         video: "off",
     },

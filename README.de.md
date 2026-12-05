@@ -28,7 +28,7 @@ RunWisp ersetzt `crond` und `supervisord`, wenn du geplante Jobs und langlaufend
 Jeder Lauf hinterlässt Spuren: Exit-Code, Dauer, Zeitstempel und stdout/stderr. Du kannst den Verlauf ansehen, Logs live verfolgen und Tasks über das Web-Dashboard, die Terminal-UI oder die REST-API starten und stoppen. Die Task-Definitionen bleiben als TOML auf der Platte.
 
 <div align="center">
-<img alt="RunWisp-Web-Dashboard mit einem Task-Lauf, Live-Logs und Fehlerdetails" src="apps/docs/src/assets/screenshots/runwisp-demo-framed.webp" width="800">
+<picture><source media="(prefers-color-scheme: dark)" srcset="apps/docs/src/assets/screenshots/runwisp-demo-framed-dark.webp"><img alt="RunWisp-Web-Dashboard mit einem Task-Lauf, Live-Logs und Fehlerdetails" src="apps/docs/src/assets/screenshots/runwisp-demo-framed.webp" width="800"></picture>
 <p><em>Starte einen Lauf, verfolge seine Ausgabe und untersuche Fehler im eingebauten Dashboard.</em></p>
 </div>
 

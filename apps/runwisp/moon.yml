@@ -194,11 +194,16 @@ tasks:
     # project-graph reason as screenshots/test-e2e. Encoding needs ffmpeg on
     # PATH (or the host's, via flatpak-spawn on Silverblue).
     description: 'Generate the Web UI showcase clip (WebP + MP4) from a demo-seeded daemon.'
+    # Records twice: light (WebP + framed WebP + MP4), then dark (framed WebP
+    # only, the README's <picture> dark source).
     script: |
       set -e
-      cd ../ui && playwright test --config playwright.demo-video.config.ts
-      bun scripts/frame-demo-video.ts
-      bash scripts/encode-demo-video.sh
+      cd ../ui
+      for scheme in light dark; do
+        DEMO_COLOR_SCHEME=$scheme playwright test --config playwright.demo-video.config.ts
+        DEMO_COLOR_SCHEME=$scheme bun scripts/frame-demo-video.ts
+        DEMO_COLOR_SCHEME=$scheme bash scripts/encode-demo-video.sh
+      done
     deps:
       - '~:build'
     options:
