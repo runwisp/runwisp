@@ -18,6 +18,7 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/generated/protocol"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/runtime"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/station/psk"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/station/stationtest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -31,8 +32,11 @@ func TestSession_HelloDescribesTheDaemon(t *testing.T) {
 
 	hello := stationtest.Decode[protocol.Hello](t, st, "hello", nil)
 	assert.Equal(t, []string{"svc1"}, hello.Services)
-	assert.Equal(t, []string{"Bearer tok"}, st.Tokens())
-	assert.Contains(t, st.Extensions(), "permessage-deflate")
+	assert.Equal(t, []string{""}, st.Tokens(), "the token never crosses the wire")
+	init := stationtest.Decode[protocol.AuthInit](t, st, "auth:init", nil)
+	assert.Equal(t, "org1", init.Org)
+	assert.Equal(t, psk.TokenHash(stationtest.Token), init.Token)
+	assert.Empty(t, st.Extensions(), "encrypted frames do not compress")
 	assert.Equal(t, "install-1", hello.InstallID)
 	assert.Equal(t, "1.2.3", hello.Agent.Version)
 	assert.NotEmpty(t, hello.Agent.Os)
@@ -93,6 +97,53 @@ func TestSession_StationWithoutV1IsTooOld(t *testing.T) {
 	_, err := h.client.connectOnce(t.Context())
 	require.ErrorIs(t, err, errStationTooOld)
 	assert.Zero(t, st.Count("hello"), "nothing is sent to a station that doesn't speak v1")
+}
+
+// A goodbye that arrives before the channel is keyed is unauthenticated:
+// whatever it asks, the daemon retries on its own backoff, so a man in the
+// middle can't stop it for good.
+func TestSession_UnencryptedGoodbyeIsOnlyRetried(t *testing.T) {
+	st := stationtest.New(t)
+	st.PlainGoodbye = &protocol.Goodbye{Code: protocol.GoodbyeCodeDisabled, Retry: false, RetryAfterMs: 3_600_000}
+	h := newHarness(t, st, nil)
+
+	_, err := h.client.connectOnce(t.Context())
+	goodbye, ok := errors.AsType[*goodbyeError](err)
+	require.True(t, ok, "got %v", err)
+	assert.True(t, goodbye.Retry)
+	assert.Zero(t, goodbye.RetryAfterMs)
+	delay, err := reconnectDelay(err, newReconnectBackoff())
+	require.NoError(t, err, "the integration keeps going")
+	assert.Less(t, delay, time.Hour)
+	assert.Zero(t, st.Count("hello"), "hello never went out unencrypted")
+}
+
+// A daemon holding the wrong token can't prove it: the station refuses it
+// and no hello reaches it.
+func TestSession_WrongTokenIsRefused(t *testing.T) {
+	st := stationtest.New(t)
+	st.Token = "rwrun_org1.runner1.another"
+	h := newHarness(t, st, nil)
+
+	_, err := h.client.connectOnce(t.Context())
+	goodbye, ok := errors.AsType[*goodbyeError](err)
+	require.True(t, ok, "got %v", err)
+	assert.Equal(t, protocol.GoodbyeCodeUnauthorized, goodbye.Code)
+	assert.Zero(t, st.Count("hello"))
+}
+
+// A token minted before the handshake can't authenticate: nothing is sent,
+// and the integration stops with a hint to mint a new one.
+func TestSession_OutdatedTokenStopsTheIntegration(t *testing.T) {
+	st := stationtest.New(t)
+	h := newHarness(t, st, nil)
+	h.client.config.StationToken = "rwrun_3kTMd8sQ"
+
+	_, err := h.client.connectOnce(t.Context())
+	require.ErrorIs(t, err, errOutdatedToken)
+	assert.Zero(t, st.Count("auth:init"))
+	_, err = reconnectDelay(err, newReconnectBackoff())
+	assert.ErrorIs(t, err, errOutdatedToken)
 }
 
 func TestSession_UnknownCommandIsUnsupported(t *testing.T) {

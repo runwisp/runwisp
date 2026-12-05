@@ -31,6 +31,29 @@ type Envelope struct {
 type Empty struct {
 }
 
+type AuthInit struct {
+	// The org id from the runner token.
+	Org string `json:"org"`
+	// tokenHash, hex SHA-256 of the whole runner token.
+	Token string `json:"token"`
+	// Base64 (standard, padded) of 32 random bytes.
+	Nonce string `json:"nonce"`
+	// Base64 of a fresh ML-KEM-768 encapsulation key (1184 bytes).
+	Ek string `json:"ek"`
+}
+
+type AuthChallenge struct {
+	// Base64 of 32 random bytes.
+	Nonce string `json:"nonce"`
+	// Base64 of the ML-KEM-768 ciphertext for auth:init's ek (1088 bytes).
+	Ct string `json:"ct"`
+}
+
+type AuthProof struct {
+	// Base64 of HMAC-SHA256(kMac, th).
+	Mac string `json:"mac"`
+}
+
 type Hello struct {
 	// This install's id. Several installs may share one runner token;
 	// each has its own installId. It is random, generated once per data

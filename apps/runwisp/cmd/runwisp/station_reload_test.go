@@ -36,7 +36,7 @@ func TestReload_StationMode(t *testing.T) {
 	require.NoError(t, err)
 	dc := &daemonConfig{
 		Config:        cfg,
-		StationConfig: station.Config{Enabled: true, BaseURL: st.URL, StationToken: "tok", AgentVersion: "0.0.0"},
+		StationConfig: station.Config{Enabled: true, BaseURL: st.URL, StationToken: stationtest.Token, AgentVersion: "0.0.0"},
 	}
 	svc, err := initDaemonServices(t.Context(), dc, db, modeStation, f)
 	require.NoError(t, err)

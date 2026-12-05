@@ -30,9 +30,10 @@ type Config struct {
 	InstallID string
 	// AllowInsecure mirrors RUNWISP_STATION_ALLOW_INSECURE=true: besides an
 	// http:// station URL it lets log archives go to http:// and private-IP
-	// upload URLs. Plain http:// sends the runner token and every command
-	// unencrypted: fine on a network you trust (localhost, your LAN, a VPN like
-	// Tailscale); use HTTPS anywhere else.
+	// upload URLs. The station connection is encrypted either way and the
+	// runner token never crosses the wire, but over plain http:// log
+	// archives travel unencrypted: fine on a network you trust (localhost,
+	// your LAN, a VPN like Tailscale); use HTTPS anywhere else.
 	AllowInsecure bool
 }
 
@@ -70,7 +71,7 @@ func LoadConfig(agentVersion, tokenOverride, urlOverride, fingerprint string) (C
 		if !allowInsecure {
 			return Config{}, fmt.Errorf("insecure http:// station URL rejected; set RUNWISP_STATION_ALLOW_INSECURE=true to allow")
 		}
-		slog.Warn("RUNWISP_STATION_ALLOW_INSECURE=true: Plain http:// sends the runner token and every command unencrypted: fine on a network you trust (localhost, your LAN, a VPN like Tailscale); use HTTPS anywhere else.",
+		slog.Warn("RUNWISP_STATION_ALLOW_INSECURE=true: over plain http:// log archives travel unencrypted: fine on a network you trust (localhost, your LAN, a VPN like Tailscale); use HTTPS anywhere else.",
 			"url", baseURL.Redacted())
 	}
 
