@@ -40,6 +40,13 @@ describe("foldStep", () => {
             fold: false,
         });
     });
+
+    it("doesn't fold when leaving the bottom or unfold when leaving the top", () => {
+        expect(foldStep(0, { delta: -0.5, atTop: false, atBottom: true })).toEqual({
+            run: -0.5,
+        });
+        expect(foldStep(0, { delta: 0.5, atTop: true, atBottom: false })).toEqual({ run: 0.5 });
+    });
 });
 
 describe("fitsUnfolded", () => {

@@ -21,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `runwisp demo` seeds its history in seconds again; 1.12.0 took several minutes.
 
+### Fixed
+
+- Scrolling up from the end of a run's output no longer folds the task strip before unfolding it.
+
 ## [1.12.0] - 2026-12-05
 
 ### Added
