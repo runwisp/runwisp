@@ -439,7 +439,8 @@ type orderRecordingManager struct {
 	calls []string
 }
 
-func (m *orderRecordingManager) BeginShutdown() { m.calls = append(m.calls, "begin") }
+func (m *orderRecordingManager) BeginShutdown()  { m.calls = append(m.calls, "begin") }
+func (m *orderRecordingManager) CancelTaskRuns() { m.calls = append(m.calls, "signal-tasks") }
 func (m *orderRecordingManager) StopService(string) error {
 	m.calls = append(m.calls, "stop-service")
 	return nil
@@ -449,7 +450,8 @@ func (m *orderRecordingManager) ShutdownWithDeadline(time.Duration) {}
 
 // TestWaitDrain_RefusesNewRunsBeforeStoppingServices: stopping the scheduler
 // alone left held jittered fires, retries and queued runs free to start while
-// services stopped.
+// services stopped. Cron runs get their stop signal up front too, not after
+// the services.
 func TestWaitDrain_RefusesNewRunsBeforeStoppingServices(t *testing.T) {
 	svc := minimalServices(t)
 	rec := &orderRecordingManager{TaskManager: svc.TaskManager}
@@ -458,5 +460,69 @@ func TestWaitDrain_RefusesNewRunsBeforeStoppingServices(t *testing.T) {
 
 	waitDrain(svc, 100*time.Millisecond)
 
-	assert.Equal(t, []string{"begin", "stop-service"}, rec.calls)
+	assert.Equal(t, []string{"begin", "signal-tasks", "stop-service"}, rec.calls)
+}
+
+// stuckServicesManager has services that never stop on their own. It records
+// what the drain asked of it and the deadline it handed the task manager.
+type stuckServicesManager struct {
+	runtime.TaskManager
+	mu       sync.Mutex
+	calls    []string
+	killWait time.Duration
+}
+
+func (m *stuckServicesManager) record(call string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.calls = append(m.calls, call)
+}
+func (m *stuckServicesManager) BeginShutdown()                { m.record("begin") }
+func (m *stuckServicesManager) CancelTaskRuns()               { m.record("signal-tasks") }
+func (m *stuckServicesManager) StopService(name string) error { m.record("stop " + name); return nil }
+func (m *stuckServicesManager) GetActiveRunCount(string) int  { return 1 }
+func (m *stuckServicesManager) ShutdownWithDeadline(d time.Duration) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.killWait = d
+}
+
+// TestGracefulShutdown_OneDeadlineForServicesAndTasks: shutdown used to stop
+// services one at a time, each waiting its turn, and only then signal cron
+// runs with a fresh shutdown_timeout of their own. Two stuck services and a
+// cron task could hold the daemon for twice shutdown_timeout plus margins,
+// past Docker's 10s SIGKILL. Now cron runs are signalled first, independent
+// services stop together, and the kill lands at the one shared deadline.
+func TestGracefulShutdown_OneDeadlineForServicesAndTasks(t *testing.T) {
+	const timeout = 200 * time.Millisecond
+	svc := minimalServices(t)
+	stuck := &stuckServicesManager{TaskManager: svc.TaskManager}
+	svc.TaskManager = stuck
+	svc.Tasks = runtime.NewTaskRegistry(map[string]*model.Task{
+		"web":    {Name: "web", Kind: model.KindService},
+		"worker": {Name: "worker", Kind: model.KindService},
+		"backup": {Name: "backup", Cron: "@daily"},
+	})
+	svc.TaskShutdownTimeout.Store(int64(timeout))
+
+	start := time.Now()
+	var stationWG sync.WaitGroup
+	gracefulShutdown(func() {}, &stationWG, svc, nil)
+	elapsed := time.Since(start)
+
+	stuck.mu.Lock()
+	defer stuck.mu.Unlock()
+	require.Len(t, stuck.calls, 4)
+	assert.Equal(t, []string{"begin", "signal-tasks"}, stuck.calls[:2], "cron runs are signalled before any service stop")
+	assert.ElementsMatch(t, []string{"stop web", "stop worker"}, stuck.calls[2:], "independent services stop together")
+	assert.Less(t, stuck.killWait, timeout/2, "the kill must land at the shared deadline, not a fresh timeout after the services")
+	assert.Less(t, elapsed, timeout+drainKillMargin)
+}
+
+// TestShutdownBudget_FitsDockerStopGrace: Docker SIGKILLs a container 10s
+// after `docker stop`; with the default shutdown_timeout the daemon must kill
+// stuck runs (and record them) before that.
+func TestShutdownBudget_FitsDockerStopGrace(t *testing.T) {
+	assert.Less(t, config.DefaultDaemonShutdown, 10*time.Second)
+	assert.Equal(t, config.DefaultDaemonShutdown+drainKillMargin, shutdownBudget(config.DefaultDaemonShutdown))
 }

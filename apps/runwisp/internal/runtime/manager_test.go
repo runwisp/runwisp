@@ -711,6 +711,33 @@ func TestShutdownWithDeadlineMarksSurvivorsDaemonStopped(t *testing.T) {
 	assert.True(t, sawDaemonStopped, "shutdown survivor must be recorded with ReasonDaemonStopped")
 }
 
+// TestCancelTaskRuns_SignalsTasksAndLeavesServices: at shutdown the daemon
+// signals cron runs at once while it stops services in dependency order, so
+// CancelTaskRuns must stop a task's run without touching a running service.
+func TestCancelTaskRuns_SignalsTasksAndLeavesServices(t *testing.T) {
+	djm, _, eb := newGatedManager(t)
+	jm := TaskManager(djm)
+	jm.UpsertTask(serviceTask("svc", 1))
+	jm.UpsertTask(testTask("job", model.PolicySkip, 1))
+
+	started := watchRuns(eb, events.EventRunStarted)
+	done := watchCompletions(eb)
+	require.NoError(t, jm.StartServiceInstances("svc", model.TriggeredByService))
+	_, err := jm.TriggerRunWithOptions("job", TriggerRunOptions{TriggeredBy: model.TriggeredByAPI})
+	require.NoError(t, err)
+	started.waitFor(t, 2)
+
+	jm.BeginShutdown()
+	jm.CancelTaskRuns()
+
+	done.waitFor(t, 1)
+	done.mu.Lock()
+	assert.Equal(t, "job", done.runs[0].TaskName)
+	done.mu.Unlock()
+	assert.Equal(t, 0, jm.GetActiveRunCount("job"))
+	assert.Equal(t, 1, jm.GetActiveRunCount("svc"), "the service is left to StopService")
+}
+
 // TestShutdownUnblocksParkedDelay is the regression test for a shutdown
 // deadlock. A goroutine parked in waitForDelay (retry, restart, or jittered
 // dispatch) is tracked by m.wg, so the shutdown drain cannot complete until it

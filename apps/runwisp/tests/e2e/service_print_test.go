@@ -155,7 +155,7 @@ func assertSystemdGolden(t *testing.T, body string) {
 		"Restart=on-failure",
 		"RestartSec=5s",
 		"KillMode=mixed",
-		"TimeoutStopSec=30s",
+		"TimeoutStopSec=15s",
 		`Environment="HOME=/home/runwisp"`,
 		`Environment="PATH=/usr/local/bin:/usr/bin:/bin"`,
 		"Environment=LANG=C.UTF-8",

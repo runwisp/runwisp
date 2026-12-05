@@ -188,9 +188,8 @@ const (
 	// fallbackTaskTimeout stands in for an unset [daemon] shutdown_timeout to
 	// keep developer setups responsive.
 	fallbackTaskTimeout = 3 * time.Second
-	// drainKillMargin is the safety-net slack added on top of the task
-	// manager's own shutdown deadline, covering the force-kill and the reaping
-	// of survivors.
+	// drainKillMargin is the safety-net slack added on top of the shutdown
+	// deadline, covering the force-kill and the reaping of survivors.
 	drainKillMargin = 5 * time.Second
 )
 
@@ -204,20 +203,24 @@ func effectiveTaskTimeout(taskTimeout time.Duration) time.Duration {
 }
 
 // shutdownBudget is the longest gracefulShutdown can take for a given
-// [daemon] shutdown_timeout: the input drain, then the service stop pass
-// (one timeout), then the cron/task-manager drain (another timeout plus the
-// kill margin). `runwisp stop`/`restart` size their wait from it.
+// [daemon] shutdown_timeout: survivors are killed one timeout after shutdown
+// begins (or once the shorter input drain ends, if that is later), plus the
+// kill margin. `runwisp stop`/`restart` size their wait from it.
 func shutdownBudget(taskTimeout time.Duration) time.Duration {
-	return inputDrainTimeout + 2*effectiveTaskTimeout(taskTimeout) + drainKillMargin
+	return max(inputDrainTimeout, effectiveTaskTimeout(taskTimeout)) + drainKillMargin
 }
 
-// gracefulShutdown tears down all daemon subsystems in two layers. The input
-// layer (HTTP server, station connection) drains under a short fixed deadline
-// so no new requests can enter; the worker layer (scheduler, notifications,
-// task manager) drains under [daemon] shutdown_timeout so per-task graceful
-// stop windows can complete. Both runHeadless and runWithTUI funnel through
-// here.
+// gracefulShutdown tears down all daemon subsystems. Every run gets the same
+// deadline, [daemon] shutdown_timeout from the moment shutdown begins: cron
+// runs get their stop signal at once, services stop layer by layer in
+// reverse-dependency order meanwhile, and whatever is still running at the
+// deadline is SIGKILLed. The input layer (HTTP server, station connection)
+// drains alongside under its own short deadline. Both runHeadless and
+// runWithTUI funnel through here.
 func gracefulShutdown(cancelStation context.CancelFunc, stationWG *sync.WaitGroup, svc *daemonServices, srv *server.Server) {
+	taskTimeout := effectiveTaskTimeout(time.Duration(svc.TaskShutdownTimeout.Load()))
+	deadline := time.Now().Add(taskTimeout)
+
 	cancelStation()
 	// Abort any depends_on launcher still waiting on a dependency so it can't
 	// start a service mid-teardown.
@@ -236,11 +239,28 @@ func gracefulShutdown(cancelStation context.CancelFunc, stationWG *sync.WaitGrou
 	// nil receiver when the pprof endpoint was never enabled — Close handles it.
 	svc.DebugServer.Close()
 
+	// Stopping runs overlaps the input drain: once BeginShutdown has run, a
+	// request still in flight can't start one (a trigger, an operator's service
+	// start, or a reload's new service is refused), and the scheduler's mutators
+	// are no-ops on a stopped cron. The final teardown (finishDrain) waits for
+	// the input drain, though: a reload in flight can still swap the notifier
+	// Notify.Stop would be stopping, and a handler can still hand the task
+	// manager a write its persistence shutdown would drop.
+	beginDrain(svc, taskTimeout)
+	stopCtx, cancelStop := context.WithDeadline(context.Background(), deadline)
+	defer cancelStop()
+	servicesStopped := make(chan struct{})
+	go func() {
+		defer close(servicesStopped)
+		stopServiceLayers(stopCtx, svc)
+	}()
+
 	inputCtx, cancelInput := context.WithTimeout(context.Background(), inputDrainTimeout)
 	defer cancelInput()
 	waitInput(inputCtx, stationWG, srv)
+	<-servicesStopped
 
-	waitDrain(svc, effectiveTaskTimeout(time.Duration(svc.TaskShutdownTimeout.Load())))
+	finishDrain(svc, deadline)
 	// After the drain, so the runs it ended have their updates stored.
 	if svc.StopStationBridge != nil {
 		svc.StopStationBridge()
@@ -278,12 +298,11 @@ func waitInput(ctx context.Context, stationWG *sync.WaitGroup, srv *server.Serve
 	awaitOrLog(ctx, &wg, "input layer")
 }
 
-// waitDrain stops worker subsystems: the scheduler first, then services in
-// dependency order, then notifications and the task manager under one shared
-// deadline (they don't call into each other). The task manager
-// drain is bounded by taskTimeout so survivors get SIGKILLed and recorded as
-// ReasonDaemonStopped if their per-task graceful_stop overruns.
-func waitDrain(svc *daemonServices, taskTimeout time.Duration) {
+// beginDrain stops new work and signals cron runs: the scheduler stops, the
+// task manager refuses every new run, and each active non-service run gets its
+// stop signal now rather than after the services, so its graceful_stop runs
+// alongside theirs inside the one shutdown deadline.
+func beginDrain(svc *daemonServices, taskTimeout time.Duration) {
 	if inflight := inflightRunCount(svc); inflight > 0 {
 		slog.Info("stopping scheduler and waiting for in-flight runs",
 			"in_flight", inflight, "timeout", taskTimeout)
@@ -291,46 +310,46 @@ func waitDrain(svc *daemonServices, taskTimeout time.Duration) {
 		slog.Info("stopping scheduler", "timeout", taskTimeout)
 	}
 
-	// No new cron firings from here on: a tick during a slow service stop
-	// would start a run only for the drain below to kill it. Stop returns once
-	// the cron loop has halted and any tick already firing has handed off its
-	// run; in-flight runs keep going and drain below.
+	// No new cron firings from here on. Stop returns once the cron loop has
+	// halted and any tick already firing has handed off its run.
 	if svc.Scheduler != nil {
 		svc.Scheduler.Stop()
 	}
 	// Nor any other new run: a held jittered fire, a retry or a queued run
 	// would otherwise start while services stop.
 	svc.TaskManager.BeginShutdown()
+	svc.TaskManager.CancelTaskRuns()
+}
 
-	// Tear services down in reverse-dependency order before the bulk drain, so
-	// a dependent stops before the services it relies on. ShutdownWithDeadline
-	// below stays the safety net for cron tasks and anything that didn't drain.
-	stopCtx, cancelStop := context.WithTimeout(context.Background(), taskTimeout)
-	preStopServices(stopCtx, svc)
-	cancelStop()
-
-	// The task manager enforces taskTimeout itself (SIGKILL on survivors, then
-	// it waits for them to be reaped). The outer wait only has to outlast
-	// that; a timer of the same length would fire first and let the daemon
-	// exit before the kill landed. It starts after the service stops above, so
-	// a service ignoring its stop signal can't use it up before the kill.
-	ctx, cancel := context.WithTimeout(context.Background(), taskTimeout+drainKillMargin)
+// finishDrain stops notifications and the task manager once the service pass
+// is over. The task manager cancels anything left and SIGKILLs survivors at
+// deadline, recording them as ReasonDaemonStopped.
+func finishDrain(svc *daemonServices, deadline time.Time) {
+	// The task manager enforces the deadline itself (SIGKILL on survivors, then
+	// it waits for them to be reaped). The outer wait only has to outlast that;
+	// a timer of the same length would fire first and let the daemon exit
+	// before the kill landed.
+	ctx, cancel := context.WithDeadline(context.Background(), deadline.Add(drainKillMargin))
 	defer cancel()
+	// At least a moment, never 0: ShutdownWithDeadline(0) waits forever, and
+	// the input drain can outlast a short shutdown_timeout.
+	remaining := max(time.Until(deadline), time.Millisecond)
 
 	var wg sync.WaitGroup
-
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		svc.Notify.Stop(ctx)
-	}()
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		svc.TaskManager.ShutdownWithDeadline(taskTimeout)
-	}()
-
+	wg.Go(func() { svc.Notify.Stop(ctx) })
+	wg.Go(func() { svc.TaskManager.ShutdownWithDeadline(remaining) })
 	awaitOrLog(ctx, &wg, "drain layer")
+}
+
+// waitDrain runs the worker drain on its own (no input layer), as
+// gracefulShutdown does: signal, stop services, then kill at taskTimeout.
+func waitDrain(svc *daemonServices, taskTimeout time.Duration) {
+	deadline := time.Now().Add(taskTimeout)
+	beginDrain(svc, taskTimeout)
+	ctx, cancel := context.WithDeadline(context.Background(), deadline)
+	stopServiceLayers(ctx, svc)
+	cancel()
+	finishDrain(svc, deadline)
 }
 
 // inflightRunCount sums active runs across all tasks. Cheap enough at shutdown
@@ -344,21 +363,24 @@ func inflightRunCount(svc *daemonServices) int {
 	return total
 }
 
-// preStopServices stops services in reverse-dependency order (dependents
-// first), giving each a chance to drain before moving on. The whole pass shares
-// ctx's deadline; whatever doesn't finish here is caught by the subsequent
-// ShutdownWithDeadline safety net. Services-only — cron tasks are left to the
-// bulk drain.
-func preStopServices(ctx context.Context, svc *daemonServices) {
-	for _, task := range orderServicesForStop(svc.Tasks.Snapshot()) {
+// stopServiceLayers stops services layer by layer (see serviceStopLayers):
+// every service in a layer gets its stop signal at once, and the next layer
+// starts once all of them are idle. The whole pass shares ctx's deadline;
+// whatever hasn't stopped by then is killed by finishDrain.
+func stopServiceLayers(ctx context.Context, svc *daemonServices) {
+	for _, layer := range serviceStopLayers(svc.Tasks.Snapshot()) {
 		if ctx.Err() != nil {
 			return
 		}
-		if err := svc.TaskManager.StopService(task.Name); err != nil {
-			slog.Warn("failed to stop service during shutdown", "task", task.Name, "err", err)
-			continue
+		var wg sync.WaitGroup
+		for _, task := range layer {
+			if err := svc.TaskManager.StopService(task.Name); err != nil {
+				slog.Warn("failed to stop service during shutdown", "task", task.Name, "err", err)
+				continue
+			}
+			wg.Go(func() { _ = runtime.WaitIdle(ctx, svc.TaskManager, task.Name) })
 		}
-		_ = runtime.WaitIdle(ctx, svc.TaskManager, task.Name)
+		wg.Wait()
 	}
 }
 
