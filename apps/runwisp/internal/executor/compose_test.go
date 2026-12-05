@@ -41,7 +41,7 @@ func TestComposeBackend_BuildArgs_ServicesMode(t *testing.T) {
 	}
 	run := &model.Run{InstanceIndex: 2}
 
-	args := buildComposeArgs(ce, task, run, "fp-123", "myapp_web_2")
+	args := buildComposeArgs(ce, task, run, "fp-123", "myapp_web_2", false)
 	joined := strings.Join(args, " ")
 
 	assert.Contains(t, joined, "compose -f ./docker-compose.yml")
@@ -81,7 +81,7 @@ func TestComposeBackend_BuildArgs_ExecMode(t *testing.T) {
 	}
 	task := &model.Task{Name: "myapp.schedule", Env: map[string]string{"LOG_LEVEL": "info"}}
 
-	args := buildComposeArgs(ce, task, &model.Run{InstanceIndex: 0}, "fp-123", "")
+	args := buildComposeArgs(ce, task, &model.Run{InstanceIndex: 0}, "fp-123", "", false)
 	joined := strings.Join(args, " ")
 
 	assert.Contains(t, joined, "compose -f ./compose.yaml")
@@ -111,13 +111,13 @@ func TestComposeBackend_BuildArgs_ExecMode(t *testing.T) {
 // service's name. Only a [compose.*] import, which stands in for `up`, does.
 func TestComposeBackend_BuildArgs_RunModeServicePortsOnlyWhenImported(t *testing.T) {
 	ce := &model.ComposeExecution{File: "./compose.yaml", Service: "backup", Mode: model.ComposeModeRun}
-	args := buildComposeArgs(ce, &model.Task{Name: "backup"}, &model.Run{}, "fp", "backup_0")
+	args := buildComposeArgs(ce, &model.Task{Name: "backup"}, &model.Run{}, "fp", "backup_0", false)
 	assert.Contains(t, args, "run")
 	assert.NotContains(t, args, "--service-ports")
 	assert.NotContains(t, args, "--use-aliases")
 
 	ce.ServicePorts = true
-	args = buildComposeArgs(ce, &model.Task{Name: "backup"}, &model.Run{}, "fp", "backup_0")
+	args = buildComposeArgs(ce, &model.Task{Name: "backup"}, &model.Run{}, "fp", "backup_0", false)
 	assert.Contains(t, args, "--service-ports")
 	assert.Contains(t, args, "--use-aliases")
 }
@@ -131,7 +131,7 @@ func TestComposeBackend_BuildArgs_ExecModeAlwaysDisablesTTY(t *testing.T) {
 		Mode:    model.ComposeModeExec,
 		Command: "true",
 	}
-	args := buildComposeArgs(ce, &model.Task{}, nil, "", "")
+	args := buildComposeArgs(ce, &model.Task{}, nil, "", "", false)
 
 	execIdx := -1
 	for i, a := range args {
@@ -159,7 +159,7 @@ func TestComposeBackend_BuildArgs_ExecModeAppendsParamTokens(t *testing.T) {
 	}
 	run := &model.Run{Params: map[string]string{"target": "nightly; rm -rf /"}}
 
-	args := buildComposeArgs(ce, task, run, "", "")
+	args := buildComposeArgs(ce, task, run, "", "", false)
 	// Shell-quoted into the script text, exactly as the host shell backend does,
 	// so a hostile parameter value is an inert literal rather than a second
 	// command running inside the user's container.
@@ -172,7 +172,7 @@ func TestComposeBackend_BuildArgs_StackMode(t *testing.T) {
 		ProjectName: "myapp",
 		Mode:        model.ComposeModeStack,
 	}
-	args := buildComposeArgs(ce, &model.Task{}, nil, "", "")
+	args := buildComposeArgs(ce, &model.Task{}, nil, "", "", false)
 	joined := strings.Join(args, " ")
 
 	assert.Contains(t, joined, "compose -f ./docker-compose.yml -p myapp up --abort-on-container-exit --no-log-prefix")
@@ -187,7 +187,7 @@ func TestComposeBackend_BuildArgs_OmitsNoDepsWhenWithDeps(t *testing.T) {
 		Mode:     model.ComposeModeRun,
 		WithDeps: true,
 	}
-	args := buildComposeArgs(ce, &model.Task{}, nil, "", "")
+	args := buildComposeArgs(ce, &model.Task{}, nil, "", "", false)
 	assert.NotContains(t, strings.Join(args, " "), "--no-deps")
 }
 
@@ -198,7 +198,7 @@ func TestComposeBackend_BuildArgs_OmitsPullWhenMissing(t *testing.T) {
 		Mode:    model.ComposeModeRun,
 		Pull:    model.ComposePullMissing,
 	}
-	args := buildComposeArgs(ce, &model.Task{}, nil, "", "")
+	args := buildComposeArgs(ce, &model.Task{}, nil, "", "", false)
 	assert.NotContains(t, strings.Join(args, " "), "--pull")
 }
 
@@ -779,7 +779,8 @@ func TestComposeBackend_ReprobesAfterTransientFailure(t *testing.T) {
 		"exit 0\n"
 	installDockerShimScript(t, dir, body)
 
-	b := NewComposeBackend("fp-test")
+	// Pinned to docker: the podman fallback would find a real podman on PATH.
+	b := &ComposeBackend{dockerCmd: "docker", fingerprint: "fp-test"}
 
 	assert.False(t, b.available(context.Background()), "the transient first-probe failure must report unavailable")
 	assert.True(t, b.available(context.Background()), "compose must be re-probed and become available once docker is up")

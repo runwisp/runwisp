@@ -38,10 +38,18 @@ func (b *ComposeBackend) composeUpContainer(ctx context.Context, ce *model.Compo
 	}
 	ctx, cancel := context.WithTimeout(ctx, composeHousekeepingTimeout)
 	defer cancel()
+	// podman-compose sets no oneoff label, so RunWisp's own containers are left
+	// out by its ownership label instead (a Podman-only filter).
+	// ponytail: a user's own `podman compose run` of the service would still
+	// match; nothing tells it apart from an `up` container.
+	notOneOff := "label=com.docker.compose.oneoff=False"
+	if b.podmanCompose {
+		notOneOff = "label!=" + labelManaged
+	}
 	out, err := exec.CommandContext(ctx, b.dockerCmd, "ps",
-		"--filter", "label=com.docker.compose.project="+ce.ProjectName,
-		"--filter", "label=com.docker.compose.service="+ce.Service,
-		"--filter", "label=com.docker.compose.oneoff=False",
+		"--filter", "label="+composeProjectLabel+"="+ce.ProjectName,
+		"--filter", "label="+composeServiceLabel+"="+ce.Service,
+		"--filter", notOneOff,
 		"--format", "{{.ID}} {{.Names}}").Output()
 	if err != nil {
 		slog.Warn("compose: could not check for a docker compose up container, starting a managed one",
