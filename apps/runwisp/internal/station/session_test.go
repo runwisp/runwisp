@@ -132,18 +132,18 @@ func TestSession_WrongTokenIsRefused(t *testing.T) {
 	assert.Zero(t, st.Count("hello"))
 }
 
-// A token minted before the handshake can't authenticate: nothing is sent,
-// and the integration stops with a hint to mint a new one.
-func TestSession_OutdatedTokenStopsTheIntegration(t *testing.T) {
+// A malformed token can't authenticate: nothing is sent, and the
+// integration stops.
+func TestSession_MalformedTokenStopsTheIntegration(t *testing.T) {
 	st := stationtest.New(t)
 	h := newHarness(t, st, nil)
 	h.client.config.StationToken = "rwrun_3kTMd8sQ"
 
 	_, err := h.client.connectOnce(t.Context())
-	require.ErrorIs(t, err, errOutdatedToken)
+	require.ErrorIs(t, err, errMalformedToken)
 	assert.Zero(t, st.Count("auth:init"))
 	_, err = reconnectDelay(err, newReconnectBackoff())
-	assert.ErrorIs(t, err, errOutdatedToken)
+	assert.ErrorIs(t, err, errMalformedToken)
 }
 
 func TestSession_UnknownCommandIsUnsupported(t *testing.T) {
