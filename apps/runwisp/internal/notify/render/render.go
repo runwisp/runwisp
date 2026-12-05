@@ -352,6 +352,8 @@ func failedSentence(e *notify.Event) string {
 		switch *e.Run.EndReason {
 		case model.ReasonUnhealthy:
 			return durationSentence("Stopped for failing its health check", e.Run)
+		case model.ReasonContainerDown:
+			return "Did not run: its container was not running."
 		case model.ReasonLogOverflow:
 			return durationSentence("Killed for exceeding log_max_size", e.Run)
 		}

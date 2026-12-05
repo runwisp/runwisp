@@ -143,6 +143,7 @@ describe("STATUS_BUCKETS", () => {
         "start_failed",
         "unhealthy",
         "missed",
+        "container_down",
     ];
 
     it("no status appears in two buckets", () => {

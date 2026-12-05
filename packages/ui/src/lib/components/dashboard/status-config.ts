@@ -14,6 +14,7 @@ import {
     CalendarX,
     OctagonX,
     HeartCrack,
+    Unplug,
 } from "@lucide/svelte";
 import type { Component } from "svelte";
 import type { RunStatus } from "@runwisp/common";
@@ -159,6 +160,12 @@ export const RUN_STATUS_CONFIG: Record<RunStatus, RunStatusConfig> = {
         icon: HeartCrack,
         description:
             "The service instance kept failing its health_check, so RunWisp stopped it. Its restart policy decides what happens next.",
+    },
+    container_down: {
+        ...DANGER,
+        icon: Unplug,
+        description:
+            "The container this command runs in was not running, so nothing ran. Usually the stack is down or a deploy is recreating it.",
     },
     pending: {
         ...NEUTRAL,

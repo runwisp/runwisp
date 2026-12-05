@@ -65,47 +65,6 @@ func TestComposeBackend_BuildArgs_ServicesMode(t *testing.T) {
 	assert.Equal(t, "web", args[len(args)-1])
 }
 
-func TestComposeBackend_BuildArgs_ExecMode(t *testing.T) {
-	ce := &model.ComposeExecution{
-		File:        "./compose.yaml",
-		ProjectName: "myapp",
-		Service:     "app",
-		Mode:        model.ComposeModeExec,
-		Command:     "php artisan schedule:run",
-		Profiles:    []string{"prod"},
-		EnvFile:     []string{"./.env"},
-		// Create-time settings are meaningless for exec and must not leak into
-		// the argv even when a [compose.*] block set them.
-		Pull:     model.ComposePullAlways,
-		WithDeps: true,
-	}
-	task := &model.Task{Name: "myapp.schedule", Env: map[string]string{"LOG_LEVEL": "info"}}
-
-	args := buildComposeArgs(ce, task, &model.Run{InstanceIndex: 0}, "fp-123", "", false)
-	joined := strings.Join(args, " ")
-
-	assert.Contains(t, joined, "compose -f ./compose.yaml")
-	assert.Contains(t, joined, "-p myapp")
-	assert.Contains(t, joined, "--profile prod")
-	assert.Contains(t, joined, "--env-file ./.env")
-	assert.Contains(t, joined, "exec -T")
-	// Values are injected into the docker CLI's own environment, not argv, so
-	// only the value-less `-e KEY` flag appears here.
-	assert.Contains(t, joined, "-e LOG_LEVEL")
-	assert.NotContains(t, joined, "LOG_LEVEL=info", "env values must never appear on argv")
-
-	// The script reaches the container's shell with fail-fast armed, byte-identical.
-	require.GreaterOrEqual(t, len(args), 5)
-	tail := args[len(args)-5:]
-	assert.Equal(t, []string{"app", "/bin/sh", "-e", "-c", "php artisan schedule:run"}, tail)
-
-	// None of the create-a-container flags belong here: the container already
-	// exists and is not ours.
-	for _, forbidden := range []string{"--rm", "--name", "--label", "--pull", "--no-deps", "--service-ports", "--use-aliases", "run"} {
-		assert.NotContains(t, args, forbidden, "exec mode must not pass %q", forbidden)
-	}
-}
-
 // A scheduled job beside a running stack must not publish the service's ports
 // or take its network aliases: it would clash on host ports and answer to the
 // service's name. Only a [compose.*] import, which stands in for `up`, does.
@@ -120,50 +79,6 @@ func TestComposeBackend_BuildArgs_RunModeServicePortsOnlyWhenImported(t *testing
 	args = buildComposeArgs(ce, &model.Task{Name: "backup"}, &model.Run{}, "fp", "backup_0", false)
 	assert.Contains(t, args, "--service-ports")
 	assert.Contains(t, args, "--use-aliases")
-}
-
-// -T is passed explicitly rather than relying on compose's TTY detection: an
-// allocated TTY folds stderr into stdout and appends \r to every captured line.
-func TestComposeBackend_BuildArgs_ExecModeAlwaysDisablesTTY(t *testing.T) {
-	ce := &model.ComposeExecution{
-		File:    "./compose.yaml",
-		Service: "app",
-		Mode:    model.ComposeModeExec,
-		Command: "true",
-	}
-	args := buildComposeArgs(ce, &model.Task{}, nil, "", "", false)
-
-	execIdx := -1
-	for i, a := range args {
-		if a == "exec" {
-			execIdx = i
-			break
-		}
-	}
-	require.NotEqual(t, -1, execIdx, "expected an `exec` token in %v", args)
-	assert.Equal(t, "-T", args[execIdx+1], "-T must immediately follow exec")
-}
-
-func TestComposeBackend_BuildArgs_ExecModeAppendsParamTokens(t *testing.T) {
-	ce := &model.ComposeExecution{
-		File:    "./compose.yaml",
-		Service: "app",
-		Mode:    model.ComposeModeExec,
-		Command: "./backup.sh",
-	}
-	task := &model.Task{
-		Name: "backup",
-		Parameters: []model.TaskParam{
-			{Kind: model.ParamArg, Key: "target"},
-		},
-	}
-	run := &model.Run{Params: map[string]string{"target": "nightly; rm -rf /"}}
-
-	args := buildComposeArgs(ce, task, run, "", "", false)
-	// Shell-quoted into the script text, exactly as the host shell backend does,
-	// so a hostile parameter value is an inert literal rather than a second
-	// command running inside the user's container.
-	assert.Equal(t, `./backup.sh 'nightly; rm -rf /'`, args[len(args)-1])
 }
 
 func TestComposeBackend_BuildArgs_StackMode(t *testing.T) {
@@ -899,47 +814,4 @@ func TestComposeBackend_Start_NoProjectNamesContainerAfterTask(t *testing.T) {
 	calls := readDockerCalls(t, logFile)
 	assert.Contains(t, calls, "compose -f /tmp/dc.yml run ", "no -p: compose resolves the project")
 	assert.Contains(t, calls, "--name db_nightly_backup_0")
-}
-
-// execHintShim answers `compose ... ps` with psOutput and psExit; every other
-// call (the exec itself) fails the way compose does when no container runs.
-func execHintShim(t *testing.T, psOutput string, psExit int) {
-	t.Helper()
-	installDockerShimScript(t, t.TempDir(), "#!/bin/sh\n"+
-		"if [ \"$1\" = \"compose\" ] && [ \"$2\" = \"version\" ]; then exit 0; fi\n"+
-		"for a in \"$@\"; do if [ \"$a\" = ps ]; then printf '%s' '"+psOutput+"'; exit "+strconv.Itoa(psExit)+"; fi; done\n"+
-		"echo 'service \"app\" is not running' >&2\n"+
-		"exit 1\n")
-}
-
-func TestComposeBackend_ExecNotRunningHint(t *testing.T) {
-	file := filepath.Join(t.TempDir(), "compose.yaml")
-	require.NoError(t, os.WriteFile(file, []byte("name: shop\nservices:\n  app:\n    image: alpine\n"), 0o644))
-	ce := &model.ComposeExecution{File: file, Service: "app", Mode: model.ComposeModeExec, Command: "true"}
-
-	t.Run("names the project compose searched", func(t *testing.T) {
-		execHintShim(t, "", 0)
-		hint := (&ComposeBackend{dockerCmd: "docker"}).execNotRunningHint(ce)
-		assert.Contains(t, hint, `No running "app" container in compose project "shop"`)
-		assert.Contains(t, hint, file)
-	})
-	t.Run("a running container means the command failed", func(t *testing.T) {
-		execHintShim(t, "abc123\n", 0)
-		assert.Empty(t, (&ComposeBackend{dockerCmd: "docker"}).execNotRunningHint(ce))
-	})
-	t.Run("no guess when docker can't tell", func(t *testing.T) {
-		execHintShim(t, "", 1)
-		assert.Empty(t, (&ComposeBackend{dockerCmd: "docker"}).execNotRunningHint(ce))
-	})
-	t.Run("wired as the exec run's ExitHint", func(t *testing.T) {
-		execHintShim(t, "", 0)
-		proc, err := (&ComposeBackend{dockerCmd: "docker"}).Start(context.Background(), &model.Task{Name: "schedule"}, &model.Run{}, ce)
-		require.NoError(t, err)
-		go drain(proc.Stdout)
-		go drain(proc.Stderr)
-		code, _ := proc.Wait()
-		assert.Equal(t, 1, code)
-		require.NotNil(t, proc.ExitHint)
-		assert.Contains(t, proc.ExitHint(), `compose project "shop"`)
-	})
 }

@@ -123,7 +123,7 @@ jitter:              dur          — start-spread window inherited by cron task
 warn_after:          dur          — one long_running notification when a run is still going this long after it started (queue wait excluded); the run keeps going; off when unset, "0s" turns off an inherited value; since 1.7 (TASKS only)
 shell:               path =/bin/sh — interpreter for run scripts (absolute path); see FAIL-FAST
 stop_signal:         enum =SIGTERM — stop-ladder signal: SIGTERM|SIGINT|SIGQUIT|SIGHUP|SIGKILL|SIGUSR1|SIGUSR2
-failures:            []str        — outcomes classified as a failure (stats/UI/notify, and gates retry/restart); tokens are reason names (failed,timeout,crashed,log_overflow,start_failed,unhealthy,missed,stopped,daemon_stopped,skipped,queue_full,dst_skipped; not succeeded), exit codes ("42","1-23"; 1..255), or output patterns ("output:<RE2>", matched per stdout/stderr line after secret redaction; a match turns an exit-0 run into reason failed and writes a system log line). Default [failed,timeout,crashed,log_overflow,start_failed,unhealthy,missed]. is_failure = reason∈tokens OR (reason==failed AND (exit∈ranges OR output matched)). Bare list replaces; all-+/- tokens ("-missed","+stopped") adjust the inherited set (task adjusts [defaults], [defaults] adjusts built-in); mixing bare & +/- rejected ("-output:X" drops only an identical pattern). exit 0 = success unless an output pattern matched. retry_attempts/restart=on_failure fire only when reason∈{failed,timeout,crashed,log_overflow,start_failed,unhealthy} AND is_failure — narrowing failures narrows retry/restart; promoting stopped/missed never makes them retry
+failures:            []str        — outcomes classified as a failure (stats/UI/notify, and gates retry/restart); tokens are reason names (failed,timeout,crashed,log_overflow,start_failed,unhealthy,container_down,missed,stopped,daemon_stopped,skipped,queue_full,dst_skipped; not succeeded), exit codes ("42","1-23"; 1..255), or output patterns ("output:<RE2>", matched per stdout/stderr line after secret redaction; a match turns an exit-0 run into reason failed and writes a system log line). Default [failed,timeout,crashed,log_overflow,start_failed,unhealthy,container_down,missed]. is_failure = reason∈tokens OR (reason==failed AND (exit∈ranges OR output matched)). Bare list replaces; all-+/- tokens ("-missed","+stopped") adjust the inherited set (task adjusts [defaults], [defaults] adjusts built-in); mixing bare & +/- rejected ("-output:X" drops only an identical pattern). exit 0 = success unless an output pattern matched. retry_attempts/restart=on_failure fire only when reason∈{failed,timeout,crashed,log_overflow,start_failed,unhealthy,container_down} AND is_failure — narrowing failures narrows retry/restart; promoting stopped/missed never makes them retry
 log_max_size:        size =100mb  — per-run log cap (effective task default)
 log_on_full:         enum =drop_old — drop_new | drop_old | kill
 keep_runs:           int          — row-count retention of real runs (skipped runs don't count since 1.12); 0..1000000 (0 = keep none; unset = no limit). Skipped runs (ended skipped|queue_full|dst_skipped and not a failure) are kept while newer than the oldest kept real run, at most 10×keep_runs
@@ -184,13 +184,14 @@ keep_for:          dur              — age retention (inherits [defaults])
 run:               string (req)     — shell command; with compose_file it is the command run in the service (see compose_mode)
 compose_file:      path             — run a compose service instead of run=; runs in the file's own compose project (COMPOSE_PROJECT_NAME > top-level name: > dir name), like `docker compose up` there
 compose_service:   string =taskname — which compose service; must exist in compose_file (validate rejects unknown). Without compose_file (since 1.7): exec mode only, project read from RunWisp's own container labels (docker socket only); validate warns when not in a container
-compose_mode:      enum             — exec | run. exec = `docker compose exec` into the service's RUNNING container (requires run);
-                                      run = `docker compose run --rm` fresh container (runs `run` if set, else the service's own
-                                      command). Default: exec when run is set, else run. Command runs as `/bin/sh -e -c` inside the
-                                      target; `shell` is rejected on compose units. exec ignores pull/with_deps/instances naming and
-                                      never removes the container. Docker cannot cancel an exec: `timeout` kills only the local
-                                      client, so bound long work inside (`timeout N …`); exec on a [services.*] unit emits a
-                                      startup warning
+compose_mode:      enum             — exec | run. exec = run in the service's RUNNING container like `docker compose exec` (requires run;
+                                      since 1.13 via the engine API, Docker or Podman socket only (podman.socket must be enabled), no CLI needed; first replica; none running = end
+                                      reason container_down); run = `docker compose run --rm` fresh container (runs `run` if set, else
+                                      the service's own command; needs the docker CLI). Default: exec when run is set, else run. Command
+                                      runs as `/bin/sh -e -c` inside the target; `shell` is rejected on compose units. exec ignores
+                                      pull/with_deps/instances naming and never removes the container. Stop/timeout on exec: stop_signal
+                                      to every process in the target carrying RUNWISP_RUN_ID=<run id> (the whole tree), SIGKILL after
+                                      graceful_stop; needs sh, tr, grep, kill in the target, else the run log says the stop could not reach it
 env:               map<str,str>     — inline env (merged over defaults.env)
 env_file:          path             — dotenv file
 secrets:           map<str,str>     — inline secrets (merged over defaults.secrets); never shown in API/UI
@@ -299,7 +300,7 @@ Secret-bearing values (`webhook_url`, `bot_token`, `password`, …) arrive final
 
 ```
 match.failure: bool     — match any run classified as a failure (same axis as [tasks.*] failures) (optional)
-match.kinds:   []string — outcomes (same vocab as failures): started | succeeded | failed | timeout | crashed | log_overflow | unhealthy | queue_full | stopped | daemon_stopped | missed | service.fatal | log.disk_pressure | long_running | recovered (notify.delivery_failed rejected; long_running/recovered + match.failure rejected). recovered (since 1.8) = a success whose previous ended run of the task failed; sent as run.recovered alongside run.succeeded, severity info
+match.kinds:   []string — outcomes (same vocab as failures): started | succeeded | failed | timeout | crashed | log_overflow | unhealthy | container_down | queue_full | stopped | daemon_stopped | missed | service.fatal | log.disk_pressure | long_running | recovered (notify.delivery_failed rejected; long_running/recovered + match.failure rejected). recovered (since 1.8) = a success whose previous ended run of the task failed; sent as run.recovered alongside run.succeeded, severity info
 match.task:    string   — glob over task name (optional)
 notifiers:      []string (req, non-empty) — notifier ids (or "inapp"); "id:#override" inline target (slack #/@, telegram chat_id, smtp/sendmail email)
 ```

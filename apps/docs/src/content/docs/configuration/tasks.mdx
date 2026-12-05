@@ -333,8 +333,8 @@ timeout    = "2h"
 **type**: `integer` **default**: `0` **min**: `0` **max**: `100`
 
 Extra attempts after the first one fails. A retry happens only when the reason
-is `failed`, `timeout`, `crashed`, `log_overflow`, `start_failed`, or
-`unhealthy`, **and**
+is `failed`, `timeout`, `crashed`, `log_overflow`, `start_failed`,
+`unhealthy`, or `container_down`, **and**
 [`failures`](#failures) counts the run as a failure. A manual stop or a kill ends
 the retries.
 
@@ -424,7 +424,7 @@ It also limits [`retry_attempts`](#retry_attempts) and services'
 
 ### failures
 
-**type**: `string[]` **default**: `["failed", "timeout", "crashed", "log_overflow", "start_failed", "unhealthy", "missed"]`
+**type**: `string[]` **default**: `["failed", "timeout", "crashed", "log_overflow", "start_failed", "unhealthy", "container_down", "missed"]`
 
 Which run outcomes count as a failure.
 
@@ -450,6 +450,7 @@ Possible values:
 - `log_overflow`: hit [`log_max_size`](#log_max_size) under `log_on_full = "kill"`
 - `start_failed`: a service gave up after too many fast restarts (see [`restart_attempts`](/configuration/services/#restart_attempts))
 - `unhealthy`: a service instance was stopped for failing its [`health_check`](/configuration/services/#health_check)
+- `container_down`: nothing ran, because the container a [`compose_mode = "exec"`](#compose_mode) command runs in was not running (since 1.13)
 - `missed`: a scheduled firing was skipped while the daemon was down
 - `stopped`: an operator stopped the run
 - `daemon_stopped`: still running when the daemon shut down

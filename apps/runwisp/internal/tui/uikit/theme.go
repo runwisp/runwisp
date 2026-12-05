@@ -164,7 +164,8 @@ func StatusColor(status string) color.Color {
 	case string(model.PhasePending):
 		return ColorPending
 	case string(model.ReasonFailed), string(model.ReasonCrashed), string(model.ReasonTimeout),
-		string(model.ReasonStartFailed), string(model.ReasonLogOverflow), string(model.ReasonUnhealthy):
+		string(model.ReasonStartFailed), string(model.ReasonLogOverflow), string(model.ReasonUnhealthy),
+		string(model.ReasonContainerDown):
 		return ColorError
 	case string(model.ReasonStopped), string(model.ReasonMissed):
 		return ColorWarning
