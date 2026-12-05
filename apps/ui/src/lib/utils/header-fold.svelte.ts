@@ -6,7 +6,7 @@
  * own scrolling in the log or the run list:
  *   scroll FOLD_DISTANCE down without reversing = fold
  *   scroll FOLD_DISTANCE up without reversing = unfold
- *   reach the bottom = fold right away; reach the top = unfold right away
+ *   scroll into the bottom = fold right away; into the top = unfold right away
  *   a log short enough to need no scrollbar (with the header unfolded) = unfold,
  *   and no scrolling (the run list's included) folds it
  * Only the native scroll event measures distance, so wheel, touchpad, touch,
@@ -38,8 +38,10 @@ export interface ScrollStep {
  * whether to fold (true), unfold (false) or wait (undefined).
  */
 export function foldStep(run: number, step: ScrollStep): { run: number; fold?: boolean } {
-    if (step.atTop) return { run: 0, fold: false };
-    if (step.atBottom) return { run: 0, fold: true };
+    // Only while moving toward that end: smooth scrolling's first frame up from
+    // the bottom moves under a pixel and still reads as at the bottom.
+    if (step.atTop && step.delta <= 0) return { run: 0, fold: false };
+    if (step.atBottom && step.delta >= 0) return { run: 0, fold: true };
     const next = Math.sign(step.delta) === Math.sign(run) ? run + step.delta : step.delta;
     if (Math.abs(next) >= FOLD_DISTANCE) return { run: 0, fold: next > 0 };
     return { run: next };
