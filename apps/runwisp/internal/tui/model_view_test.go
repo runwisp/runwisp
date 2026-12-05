@@ -115,8 +115,8 @@ func TestRenderBody_FullscreenExecViewTrimsTrailingNewline(t *testing.T) {
 func TestRenderMainContent_PageInfoUsesInfoView(t *testing.T) {
 	m := newTestModel([]model.Task{{Name: "t1"}})
 	m.handleWindowSize(tea.WindowSizeMsg{Width: 120, Height: 30})
-	// Sidebar items: [Home(0), t1(1), Info(2), Debug(3)] — pick Info.
-	selectSidebarItem(&m, 2)
+	// Sidebar items: [Dashboard(0), Runs(1), Notifications(2), t1(3), Info(4), Debug(5)] — pick Info.
+	selectSidebarItem(&m, 4)
 
 	main := m.renderMainContent()
 	if main == "" {
@@ -128,7 +128,7 @@ func TestRenderMainContent_PageDebugUsesDebugView(t *testing.T) {
 	m := newTestModel([]model.Task{{Name: "t1"}})
 	m.handleWindowSize(tea.WindowSizeMsg{Width: 120, Height: 30})
 	// Item index 3 = Debug.
-	selectSidebarItem(&m, 3)
+	selectSidebarItem(&m, 5)
 	m.debugView.AppendLine("hello debug")
 	main := m.renderMainContent()
 	if !strings.Contains(main, "hello debug") {
@@ -136,13 +136,13 @@ func TestRenderMainContent_PageDebugUsesDebugView(t *testing.T) {
 	}
 }
 
-func TestBuildHelpText_NotificationsExpandedHint(t *testing.T) {
+func TestBuildHelpText_NotificationsPageHint(t *testing.T) {
 	m := newTestModel(nil)
 	m.notifications.Upsert(testNotif("n1"))
-	m.notifications.Toggle()
+	openNotifications(&m)
 	got := m.buildHelpText().String()
 	if !strings.Contains(got, "mark read") {
-		t.Fatalf("expanded-notifications hint missing: %q", got)
+		t.Fatalf("notifications hint missing: %q", got)
 	}
 }
 
@@ -159,9 +159,11 @@ func TestBuildHelpText_ExecViewHintIncludesQuit(t *testing.T) {
 
 func TestBuildSidebarHelpText_ServiceShowsRestart(t *testing.T) {
 	m := newTestModel([]model.Task{{Name: "svc", Kind: model.KindService}})
-	// Place the cursor on the service entry (item 1) without pressing Enter so
-	// CursorTaskName returns the service.
-	m.sidebar.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
+	// Place the cursor on the service entry (item 3, below Dashboard, Runs and
+	// Notifications) without pressing Enter so CursorTaskName returns it.
+	for range 3 {
+		m.sidebar.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
+	}
 	got := m.buildSidebarHelpText().String()
 	if !strings.Contains(got, "restart") {
 		t.Fatalf("expected restart hint for service, got: %q", got)
@@ -183,7 +185,7 @@ func TestBuildSidebarHelpText_NoCursorTaskOmitsActionHint(t *testing.T) {
 func TestRenderHomeContent_NoActiveTaskRendersHomeHeader(t *testing.T) {
 	m := newTestModel(nil)
 	m.handleWindowSize(tea.WindowSizeMsg{Width: 120, Height: 30})
-	got := m.renderHomeContent(80, "")
+	got := m.renderHomeContent(80)
 	if got == "" {
 		t.Fatal("expected non-empty home content with no active task")
 	}
@@ -195,21 +197,28 @@ func TestRenderHomeContent_ActiveTaskRendersTaskHeader(t *testing.T) {
 	tasks := []model.Task{{Name: "backup"}}
 	m := newTestModel(tasks)
 	m.handleWindowSize(tea.WindowSizeMsg{Width: 120, Height: 30})
-	selectSidebarItem(&m, 1)
-	got := m.renderHomeContent(80, "")
+	selectSidebarItem(&m, 3)
+	got := m.renderHomeContent(80)
 	if got == "" {
 		t.Fatal("expected non-empty content for active task")
 	}
 }
 
-// TestRenderHomeContent_WithPanelView verifies the panel-view is prepended to
-// the rendered content.
-func TestRenderHomeContent_WithPanelView(t *testing.T) {
+// TestRenderHomeContent_HeaderScrollsWithDashboard: the header strip (title,
+// Web UI link, URL, password) is part of the dashboard's scrolled content.
+func TestRenderHomeContent_HeaderScrollsWithDashboard(t *testing.T) {
 	m := newTestModel(nil)
-	m.handleWindowSize(tea.WindowSizeMsg{Width: 120, Height: 30})
-	got := m.renderHomeContent(80, "PANEL\n")
-	if !strings.Contains(got, "PANEL") {
-		t.Fatalf("expected panel view in output, got: %q", got)
+	m.handleWindowSize(tea.WindowSizeMsg{Width: 120, Height: 20})
+	top := strings.Split(m.renderHomeContent(80), "\n")
+	m.dashboard.ScrollBy(3)
+	scrolled := strings.Split(m.renderHomeContent(80), "\n")
+	if scrolled[0] != top[3] {
+		t.Fatalf("scrolling 3 lines should move the header up 3:\n%q\nvs\n%q", scrolled[0], top[3])
+	}
+	// Focusing a header field brings the strip back into view.
+	m.focusHomeField(0)
+	if m.dashboard.Scroll() != 0 {
+		t.Fatalf("focusing a header field should scroll to the top, scroll = %d", m.dashboard.Scroll())
 	}
 }
 
@@ -231,18 +240,28 @@ func TestRenderMainContent_WithExecViewRoutesToExecView(t *testing.T) {
 	}
 }
 
-// TestRenderMainContent_HomeWithNotificationsPrependsPanelView covers the
-// notifications-panel-height>0 branch when on PageHome.
-func TestRenderMainContent_HomeWithNotificationsPrependsPanelView(t *testing.T) {
+// TestRenderMainContent_NotificationsPage: notifications have their own page,
+// badged in the sidebar, and no longer sit on the dashboard.
+func TestRenderMainContent_NotificationsPage(t *testing.T) {
 	m := newTestModel(nil)
 	m.handleWindowSize(tea.WindowSizeMsg{Width: 120, Height: 30})
-	m.notifications.Upsert(testNotif("n1"))
-	if m.notifications.PanelHeight() == 0 {
-		t.Fatal("precondition: expected non-zero panel height")
+	n := testNotif("n1")
+	n.Title = "backup failed"
+	m.notifications.Upsert(n)
+	m.notifications.SetUnread(1)
+	if got := ansi.Strip(m.renderMainContent()); strings.Contains(got, "backup failed") {
+		t.Fatalf("the dashboard must not show notifications, got %q", got)
 	}
-	got := m.renderMainContent()
-	if got == "" {
-		t.Fatal("expected non-empty content with notifications")
+	if got := ansi.Strip(m.renderBody()); !strings.Contains(got, "Notifications (1)") {
+		t.Fatalf("expected the sidebar badge, got %q", got)
+	}
+	openNotifications(&m)
+	got := ansi.Strip(m.renderMainContent())
+	if !strings.Contains(got, "backup failed") {
+		t.Fatalf("expected the notification on its page, got %q", got)
+	}
+	if lines := strings.Count(got, "\n") + 1; lines != m.height-1 {
+		t.Fatalf("the page should fill the main area (%d lines), got %d", m.height-1, lines)
 	}
 }
 
@@ -403,7 +422,7 @@ func TestAppendExecViewActionHints_AllActionsAndExtras(t *testing.T) {
 func TestBuildMainHelpText_PageDebug(t *testing.T) {
 	m := newTestModel(nil)
 	// Without tasks, items are [Home(0), Info(1), Debug(2)]
-	selectSidebarItem(&m, 2) // Debug
+	selectSidebarItem(&m, 4) // Debug
 	m.focusMainPanel()
 	got := m.buildMainHelpText().String()
 	if !strings.Contains(got, "scroll") {
@@ -421,16 +440,5 @@ func TestBuildMainHelpText_HomeCursorOnOpenWebUI(t *testing.T) {
 	got := m.buildMainHelpText().String()
 	if !strings.Contains(got, "open") {
 		t.Fatalf("expected open hint for FieldOpenWebUI cursor, got: %q", got)
-	}
-}
-
-// TestBuildMainHelpText_HomeWithNotifications adds the notifications hint.
-func TestBuildMainHelpText_HomeWithNotifications(t *testing.T) {
-	m := newTestModel(nil)
-	m.focusMainPanel()
-	m.notifications.Upsert(testNotif("n1"))
-	got := m.buildMainHelpText().String()
-	if !strings.Contains(got, "n notifications") {
-		t.Fatalf("expected notifications hint, got: %q", got)
 	}
 }

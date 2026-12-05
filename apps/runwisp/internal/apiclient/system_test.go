@@ -63,6 +63,23 @@ func TestGetRunSummary(t *testing.T) {
 	assert.Equal(t, int64(2), got.Failed)
 }
 
+func TestGetRunActivity(t *testing.T) {
+	since := time.Date(2026, 1, 2, 3, 0, 0, 0, time.UTC)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/api/runs/activity", r.URL.Path)
+		assert.Equal(t, "2026-01-02T03:00:00Z", r.URL.Query().Get("since"))
+		assert.Equal(t, "24", r.URL.Query().Get("hours"))
+		_ = json.NewEncoder(w).Encode(model.RunActivity{Since: since, Buckets: []model.RunActivityBucket{{Succeeded: 3, Failed: 1}}})
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL, "")
+	got, err := c.GetRunActivity(t.Context(), since, 24)
+	require.NoError(t, err)
+	require.Len(t, got.Buckets, 1)
+	assert.Equal(t, int64(3), got.Buckets[0].Succeeded)
+}
+
 func TestGetDaemonInfo(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "/api/daemon", r.URL.Path)

@@ -94,7 +94,7 @@ func TestRootTUIRestartInPlace(t *testing.T) {
 	after, err := sock.GetDaemonInfo(t.Context())
 	require.NoError(t, err)
 	require.True(t, after.StartedAt.After(before.StartedAt), "the daemon should have started again")
-	session.waitForAll(t, 15*time.Second, "Home", "Open Web UI")
+	session.waitForAll(t, 15*time.Second, "Dashboard", "Open Web UI")
 
 	session.press(t, "q")
 	requireExitedWithDaemon(t, session, port)
@@ -157,7 +157,7 @@ func startLocalTUI(t *testing.T, projectDir, binaryPath, configPath, dataDir str
 	})
 
 	session.waitForAll(t, 15*time.Second,
-		"Home",
+		"Dashboard",
 		"Web UI",
 		"Open Web UI",
 	)

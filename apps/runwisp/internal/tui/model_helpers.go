@@ -61,7 +61,12 @@ func (m *Model) focusMainPanel() tea.Cmd {
 	m.sidebar.SetFocused(false)
 	m.homeCursor = -1
 	m.starFocused = false
-	m.execList.SetFocused(m.execView == nil && m.sidebar.ActivePage() == uikit.PageHome)
+	m.execList.SetFocused(m.execView == nil && m.listPage())
+	if m.onDashboard() {
+		if _, ok := m.dashboard.Current(); !ok {
+			m.dashboard.FocusFirst()
+		}
+	}
 	if m.execView != nil {
 		m.execView.SetFocused(true)
 	}
@@ -73,6 +78,9 @@ func (m *Model) focusHomeField(index int) tea.Cmd {
 	m.sidebar.SetFocused(false)
 	m.homeCursor = index
 	m.starFocused = false
+	if index >= 0 {
+		m.dashboard.ScrollToTop() // the fields scroll with the dashboard
+	}
 	m.execList.SetFocused(false)
 	if m.execView != nil {
 		m.execView.SetFocused(false)
@@ -84,6 +92,7 @@ func (m *Model) focusHomeField(index int) tea.Cmd {
 func (m *Model) focusStar() tea.Cmd {
 	cmd := m.focusHomeField(-1)
 	m.starFocused = true
+	m.dashboard.ScrollToTop()
 	return cmd
 }
 
@@ -98,6 +107,9 @@ func (m *Model) applySidebarSelectionChange(prevPage uikit.Page, prevTask string
 	}
 	m.homeCursor = -1
 	m.starFocused = false
+	if m.sidebar.ActivePage() == uikit.PageNotifications {
+		m.notifications.CursorToTop()
+	}
 	m.execList.SetFilter(m.sidebar.ActiveTask())
 	m.recalcExecListHeight()
 
@@ -110,22 +122,19 @@ func (m *Model) applySidebarSelectionChange(prevPage uikit.Page, prevTask string
 	if cmd := m.autoOpenService(m.sidebar.ActiveTask()); cmd != nil {
 		cmds = append(cmds, cmd)
 	}
-	if m.sidebar.ActivePage() == uikit.PageInfo && prevPage != uikit.PageInfo {
-		cmds = append(cmds, m.streams.FetchMetricsHistory(), m.streams.FetchSystemStats(), m.streams.FetchRunSummary())
-	}
 
 	return tea.Batch(cmds...)
 }
 
 func (m *Model) mainHeaderHeight() int {
-	base := m.layout.homeH
-	if m.sidebar.ActiveTask() != "" {
-		base = m.layout.taskH
+	switch {
+	case m.sidebar.ActiveTask() != "":
+		return m.layout.taskH
+	case m.sidebar.ActivePage() == uikit.PageRuns:
+		return runsHeaderHeight
 	}
-	if m.sidebar.ActivePage() == uikit.PageHome {
-		base += m.notifications.PanelHeight()
-	}
-	return base
+	// The dashboard scrolls its header strip with the panels.
+	return 0
 }
 
 func (m *Model) detectDoubleClick(y int) bool {

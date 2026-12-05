@@ -8,6 +8,9 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
+	"strconv"
+	"time"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/server"
@@ -28,6 +31,13 @@ func (c *Client) GetMetricsHistory(ctx context.Context) ([]model.MetricsSample, 
 
 func (c *Client) GetRunSummary(ctx context.Context) (*model.RunSummary, error) {
 	return doJSONAs[model.RunSummary](ctx, c, http.MethodGet, "/api/runs/summary", nil)
+}
+
+// GetRunActivity counts the runs created in each of hours hours from since,
+// by outcome.
+func (c *Client) GetRunActivity(ctx context.Context, since time.Time, hours int) (*model.RunActivity, error) {
+	q := url.Values{"since": {since.UTC().Format(time.RFC3339)}, "hours": {strconv.Itoa(hours)}}
+	return doJSONAs[model.RunActivity](ctx, c, http.MethodGet, "/api/runs/activity?"+q.Encode(), nil)
 }
 
 func (c *Client) GetDaemonInfo(ctx context.Context) (*model.DaemonInfo, error) {
