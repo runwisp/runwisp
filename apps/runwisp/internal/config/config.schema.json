@@ -82,10 +82,10 @@
     },
     "failures": {
       "type": "array",
-      "description": "Which outcomes count as a failure (for stats, UI badges, notifications, and gating retry_attempts/restart=on_failure). Each token is an EndReason name (failed, timeout, crashed, log_overflow, start_failed, missed, stopped, …), an exit code / inclusive range (\"42\", \"1-23\"; 1-255), or an output pattern (\"output:(?i)error\", RE2) matched against each stdout/stderr line. Exit 0 succeeds unless an output pattern matched, which ends the run as failed. A bare list replaces the inherited set; prefix every token with + or - to add/drop against it instead (\"-missed\", \"+stopped\") — mixing bare and prefixed tokens is rejected. Exit and output tokens only apply to a run that actually exited (reason failed). Omit to inherit; the built-in default is [\"failed\",\"timeout\",\"crashed\",\"log_overflow\",\"start_failed\",\"unhealthy\",\"missed\"]. A retry/restart still only fires for failed/timeout/crashed/log_overflow/start_failed/unhealthy, so narrowing failures narrows retries but promoting stopped/missed never triggers one.",
+      "description": "Which outcomes count as a failure (for stats, UI badges, notifications, and gating retry_attempts/restart=on_failure). Each token is an EndReason name (failed, timeout, crashed, log_overflow, start_failed, missed, stopped, …), an exit code / inclusive range (\"42\", \"1-23\"; 1-255), or an output pattern (\"output:(?i)error\", RE2) matched against each stdout/stderr line. Exit 0 succeeds unless an output pattern matched, which ends the run as failed. A bare list replaces the inherited set; prefix every token with + or - to add/drop against it instead (\"-missed\", \"+stopped\") — mixing bare and prefixed tokens is rejected. Exit and output tokens only apply to a run that actually exited (reason failed). Omit to inherit; the built-in default is [\"failed\",\"timeout\",\"crashed\",\"log_overflow\",\"start_failed\",\"unhealthy\",\"container_down\",\"missed\"]. A retry/restart still only fires for failed/timeout/crashed/log_overflow/start_failed/unhealthy/container_down, so narrowing failures narrows retries but promoting stopped/missed never triggers one.",
       "items": {
         "type": "string",
-        "pattern": "^[+-]?((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9][0-9]?)(-(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9][0-9]?))?|failed|stopped|timeout|crashed|skipped|log_overflow|queue_full|dst_skipped|daemon_stopped|missed|start_failed|unhealthy|output:.+)$"
+        "pattern": "^[+-]?((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9][0-9]?)(-(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9][0-9]?))?|failed|stopped|timeout|crashed|skipped|log_overflow|queue_full|dst_skipped|daemon_stopped|missed|start_failed|unhealthy|container_down|output:.+)$"
       }
     },
     "envMap": {
@@ -198,7 +198,7 @@
         "warn_after": { "$ref": "#/$defs/duration", "description": "Send a long_running notification when a run is still going after this long, without stopping it (tasks only)." },
         "shell": { "type": "string", "default": "/bin/sh", "description": "Interpreter for run scripts (absolute path)." },
         "stop_signal": { "$ref": "#/$defs/stopSignal", "default": "SIGTERM" },
-        "failures": { "$ref": "#/$defs/failures", "description": "Which outcomes count as a failure, inherited by every unit. Bare list replaces the built-in default; +/- tokens (\"-missed\", \"+stopped\") adjust it. Built-in default: [\"failed\",\"timeout\",\"crashed\",\"log_overflow\",\"start_failed\",\"unhealthy\",\"missed\"]." },
+        "failures": { "$ref": "#/$defs/failures", "description": "Which outcomes count as a failure, inherited by every unit. Bare list replaces the built-in default; +/- tokens (\"-missed\", \"+stopped\") adjust it. Built-in default: [\"failed\",\"timeout\",\"crashed\",\"log_overflow\",\"start_failed\",\"unhealthy\",\"container_down\",\"missed\"]." },
         "log_max_size": { "$ref": "#/$defs/byteSize", "description": "Per-run log cap. Default 100mb." },
         "log_on_full": { "$ref": "#/$defs/logOnFull", "default": "drop_old" },
         "keep_runs": { "type": "integer", "minimum": 0, "maximum": 1000000, "description": "Row-count retention on runs that weren't skipped; 0 keeps none." },
@@ -436,7 +436,7 @@
               "description": "Match on fine-grained outcomes — the same vocabulary as [tasks.*] failures.",
               "items": {
                 "type": "string",
-                "enum": ["started", "succeeded", "failed", "timeout", "crashed", "log_overflow", "queue_full", "stopped", "daemon_stopped", "missed", "unhealthy", "service.fatal", "log.disk_pressure", "long_running", "recovered"]
+                "enum": ["started", "succeeded", "failed", "timeout", "crashed", "log_overflow", "queue_full", "stopped", "daemon_stopped", "missed", "unhealthy", "container_down", "service.fatal", "log.disk_pressure", "long_running", "recovered"]
               }
             },
             "failure": { "type": "boolean", "description": "Match any run classified as a failure (per [tasks.*] failures)." },

@@ -329,7 +329,6 @@ func homeIsTheRunUsers(task *model.Task) bool {
 // here, so future advisory checks land in one place and stay in sync.
 func Warnings(cfg *Config) []string {
 	w := append(gracefulStopWarnings(cfg), nonPosixShellWarnings(cfg)...)
-	w = append(w, composeExecServiceWarnings(cfg)...)
 	w = append(w, composeOwnProjectWarnings(cfg)...)
 	w = append(w, cfg.composeWarnings...)
 	w = append(w, cfg.scheduleWarnings...)
@@ -352,32 +351,6 @@ func (c *Config) SchedulerLocation() *time.Location {
 		return loc
 	}
 	return time.UTC
-}
-
-// composeExecServiceWarnings reports long-running services running in compose
-// exec mode. Docker offers no way to cancel an exec (the API has ExecCreate,
-// ExecStart, ExecAttach and ExecInspect, and nothing that stops one), so when
-// RunWisp stops or restarts the unit it can only kill the local `docker compose
-// exec` client. The process inside the target container keeps running, and the
-// restart then starts a second copy alongside it. For a service that compounds
-// on every restart, so it is reported at boot.
-func composeExecServiceWarnings(cfg *Config) []string {
-	var warnings []string
-	for i := range cfg.Tasks {
-		task := &cfg.Tasks[i]
-		if task.Kind != model.KindService {
-			continue
-		}
-		ce, ok := task.ExecutionDef.(*model.ComposeExecution)
-		if !ok || ce.Mode != model.ComposeModeExec {
-			continue
-		}
-		warnings = append(warnings, fmt.Sprintf(
-			"service %q uses compose_mode = %q; Docker cannot cancel an exec, so stopping or restarting this service kills only the local client and leaves the process running inside %q — a restart then adds a second copy. Bound it inside the container (e.g. `timeout`), or run it as a fresh container with compose_mode = %q",
-			task.Name, model.ComposeModeExec, ce.Service, model.ComposeModeRun,
-		))
-	}
-	return warnings
 }
 
 // composeOwnProjectWarnings reports units that set compose_service without

@@ -23,7 +23,7 @@ compose_service = "app"
 run             = "php artisan schedule:run"
 ```
 
-RunWisp runs the command in the running `app` container with
+RunWisp runs the command in the running `app` container, like
 `docker compose exec`, so it gets the app's code, environment, and
 credentials. Use it for anything that belongs to an app: an `artisan` command,
 a `manage.py` job, `psql` against your database.
@@ -32,11 +32,10 @@ a `manage.py` job, `psql` against your database.
   [`secrets`](/configuration/tasks/#secrets), and
   [`params`](/configuration/tasks/#params) are passed in, stdout and stderr
   stay separate, and [fail-fast](/configuration/tasks/#fail-fast) applies.
-- The container must already be running. A run that finds none fails, and its
-  log names the compose project RunWisp searched.
-- [`timeout`](/configuration/tasks/#timeout) can't stop the process inside the
-  container. Limit it in the command too:
-  `run = "timeout 3600 php artisan long-job"`.
+- The container must already be running. A run that finds none ends as
+  `container_down`, and its log names the compose project RunWisp searched.
+- A stop or [`timeout`](/configuration/tasks/#timeout) stops the command inside
+  the container, along with everything it started.
 
 [`compose_mode`](/configuration/compose/#running-a-command-in-a-service-compose_mode)
 has the details.
@@ -110,26 +109,27 @@ the service.
 
 ## If RunWisp runs in a container
 
-A task runs inside the RunWisp container. To run `docker` or
-[`compose_file`](/configuration/tasks/#compose_file) tasks from there, the
-`runwisp` service needs a Docker CLI and the host's Docker socket:
+A task runs inside the RunWisp container. To reach your other containers from
+there, the `runwisp` service needs the host's Docker socket:
 
 ```yaml title="compose.yaml"
 services:
     runwisp:
-        image: runwisp/runwisp:latest-docker
+        image: runwisp/runwisp:latest
         # ...
         volumes:
             - /var/run/docker.sock:/var/run/docker.sock
             # ...
 ```
 
-1. **A Docker CLI.** A `-docker` tag includes the CLI and the Compose plugin.
-   Without it, compose tasks fail with `docker compose unavailable`. You can
-   also add `docker-cli docker-cli-compose` in your own Dockerfile.
-2. **The host's Docker socket.** It is root access to the host: a task can
-   start a privileged container. Your TOML is trusted input, so this is
-   usually fine, but decide it on purpose.
+The socket is root access to the host: a task can start a privileged container.
+Your TOML is trusted input, so this is usually fine, but decide it on purpose.
+
+That is enough to run a command in an existing container. A task that runs
+`docker` itself, or starts a fresh container, also needs a Docker CLI. A
+`-docker` tag includes the CLI and the Compose plugin; without it, those tasks
+fail with `docker compose unavailable`. You can also add
+`docker-cli docker-cli-compose` in your own Dockerfile.
 
 A task that runs a command in a service of RunWisp's own compose project can
 leave out `compose_file`. RunWisp reads the project from its own container:
@@ -151,8 +151,7 @@ volumes:
     - /srv/shop:/srv/shop:ro
 ```
 
-The CLI in the RunWisp container reads `compose.yaml`, and the host's Docker
-creates the containers. Compose names the project after the directory and
+RunWisp reads `compose.yaml`, and the host's Docker creates the containers. Compose names the project after the directory and
 resolves `./dumps` and `env_file:` against it. At the same path, both match what
 `docker compose up` used on the host. RunWisp only reads the directory, so `:ro`
 is enough.
@@ -161,7 +160,6 @@ With the directory mounted at another path, such as `/srv`, an exec run fails
 with:
 
 ```text
-service "app" is not running
 No running "app" container in compose project "srv" (from /srv/compose.yaml). Start the stack, or if it runs under another project name (see `docker compose ls`), set that name as the top-level `name:` in the compose file.
 ```
 

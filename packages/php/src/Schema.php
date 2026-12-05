@@ -259,7 +259,7 @@ namespace RunWisp;
  * }
  * @phpstan-type NotificationRouteConfig array{
  *     match?: array{
- *         kinds?: list<'started'|'succeeded'|'failed'|'timeout'|'crashed'|'log_overflow'|'queue_full'|'stopped'|'daemon_stopped'|'missed'|'unhealthy'|'service.fatal'|'log.disk_pressure'|'long_running'|'recovered'>,
+ *         kinds?: list<'started'|'succeeded'|'failed'|'timeout'|'crashed'|'log_overflow'|'queue_full'|'stopped'|'daemon_stopped'|'missed'|'unhealthy'|'container_down'|'service.fatal'|'log.disk_pressure'|'long_running'|'recovered'>,
  *         failure?: bool,
  *         task?: string,
  *     },

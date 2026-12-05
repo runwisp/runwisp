@@ -7,9 +7,9 @@ import (
 	"context"
 	"errors"
 	"os"
-	"os/exec"
 	"regexp"
-	"strings"
+
+	"github.com/moby/moby/client"
 )
 
 // composeProjectLabel is the label Docker Compose stamps on every container it
@@ -47,12 +47,11 @@ func selfContainerRefs() []string {
 // ownProject returns the compose project RunWisp's own container belongs to,
 // read from that container's compose label. It lets a task say
 // `compose_service = "app"` with no compose_file when RunWisp runs as a service
-// of the stack it schedules jobs for: compose exec needs only the project name,
-// so the project directory doesn't have to be mounted into RunWisp.
+// of the stack it schedules jobs for: exec needs only the project name, so the
+// project directory doesn't have to be mounted into RunWisp.
 //
-// Only a success is cached. A failed lookup (the docker socket isn't mounted
-// yet, say) is retried by the next run.
-func (b *ComposeBackend) ownProject(ctx context.Context) (string, error) {
+// Only a success is cached. A failed lookup is retried by the next run.
+func (b *ComposeBackend) ownProject(ctx context.Context, cli execClient) (string, error) {
 	b.selfMu.Lock()
 	defer b.selfMu.Unlock()
 	if b.selfProject != "" {
@@ -64,15 +63,17 @@ func (b *ComposeBackend) ownProject(ctx context.Context) (string, error) {
 	}
 	for _, ref := range refs() {
 		lookupCtx, cancel := context.WithTimeout(ctx, composeHousekeepingTimeout)
-		out, err := exec.CommandContext(lookupCtx, b.dockerCmd, "inspect", "--type", "container",
-			"--format", `{{index .Config.Labels "`+composeProjectLabel+`"}}`, ref).Output()
+		res, err := cli.ContainerInspect(lookupCtx, ref, client.ContainerInspectOptions{})
 		cancel()
-		if project := strings.TrimSpace(string(out)); err == nil && project != "" {
+		if err != nil || res.Container.Config == nil {
+			continue
+		}
+		if project := res.Container.Config.Labels[composeProjectLabel]; project != "" {
 			b.selfProject = project
 			return project, nil
 		}
 	}
 	return "", errors.New("compose_service without compose_file needs RunWisp to run as a service of the compose project it targets, " +
 		"and no " + composeProjectLabel + " label was found on RunWisp's own container " +
-		"(is /var/run/docker.sock mounted? did you start it with `docker run` rather than compose?); set compose_file to target a stack by its file")
+		"(did you start it with `docker run` rather than compose?); set compose_file to target a stack by its file")
 }
