@@ -65,6 +65,10 @@ type daemonServices struct {
 	// dependency doesn't start mid-teardown. Services are supervised in both
 	// standalone and station mode, so this is always a real cancel.
 	ServiceLaunchCancel context.CancelFunc
+	// StartServices brings services up to their desired instance count. Call
+	// it once, after the station bridge subscribed: a service run that starts
+	// before is never reported, so the station can't open it.
+	StartServices func()
 	// InitWarnings holds non-fatal warnings collected during service init
 	// (notify subsystem failures, scheduler start hiccups, etc.) so the
 	// caller can render them inside the startup banner instead of having
@@ -133,13 +137,11 @@ func initDaemonServices(ctx context.Context, cfg *daemonConfig, db *storage.SQLi
 		boot = startStandaloneScheduling(ctx, db, taskManager, tasksMap, schedLoc, &initWarnings)
 	}
 
-	// Bring services up to their desired instance count in both modes (a
-	// timezone error above already aborted, so this never runs on a bad config).
-	// Autostart is honored by the supervisor (NewSupervisor's isStopped =
-	// !Autostart), so a non-autostart service boots stopped — StartServiceInstances
-	// no-ops on a stopped supervisor.
+	// Services come up in both modes, but only once the caller calls
+	// StartServices (see the field). Autostart is honored by the supervisor
+	// (NewSupervisor's isStopped = !Autostart), so a non-autostart service boots
+	// stopped: StartServiceInstances no-ops on a stopped supervisor.
 	launchCtx, serviceLaunchCancel := context.WithCancel(ctx)
-	startServiceInstances(launchCtx, taskManager, tasksMap)
 
 	retentionCleaner := initRetentionCleaner(cfg, db, tasks, f.LogDir(), eventBus)
 
@@ -183,6 +185,7 @@ func initDaemonServices(ctx context.Context, cfg *daemonConfig, db *storage.SQLi
 		CatchUpResult:       boot.catchUpResult,
 		RunOnStartResult:    boot.runOnStartResult,
 		ServiceLaunchCancel: serviceLaunchCancel,
+		StartServices:       func() { startServiceInstances(launchCtx, taskManager, tasksMap) },
 		UnfinishedRuns:      unfinished,
 		InitWarnings:        initWarnings,
 	}

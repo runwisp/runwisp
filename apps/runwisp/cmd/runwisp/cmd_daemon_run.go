@@ -256,6 +256,8 @@ func runDaemon(mode daemonMode, f Flags, headless bool) (err error) {
 	// Station client is only started in station mode; standalone gets no-ops.
 	cancelStation, stationWG := startStationIfEnabled(mode, cfg, svc, srv, fatalCh)
 	defer cancelStation()
+	// After the station bridge subscribed, so it reports every service run.
+	svc.StartServices()
 
 	go superviseServerStart(srv, fatalCh)
 
