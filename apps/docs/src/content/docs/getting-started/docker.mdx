@@ -22,6 +22,7 @@ services:
             - "9477:9477"
         environment:
             - RUNWISP_PASSWORD=change-me
+            - TZ=Europe/Berlin
         volumes:
             - ./runwisp:/etc/runwisp
             - runwisp-data:/var/lib/runwisp
@@ -29,6 +30,9 @@ services:
 volumes:
     runwisp-data:
 ```
+
+Set `TZ` to your zone, or cron schedules run in UTC. See
+[Timezone](#timezone).
 
 If your app already has a `compose.yaml`, add the `runwisp` service and the
 `runwisp-data` volume to it. Then start it:
@@ -52,6 +56,7 @@ The same container with `docker run`:
 docker run -d --name runwisp \
   -p 9477:9477 \
   -e RUNWISP_PASSWORD=change-me \
+  -e TZ=Europe/Berlin \
   -v ./runwisp:/etc/runwisp \
   -v runwisp-data:/var/lib/runwisp \
   runwisp/runwisp:latest
@@ -218,13 +223,19 @@ The daemon serves plain HTTP. Either:
 
 ## Timezone
 
+Cron schedules follow [`[daemon] timezone`](/configuration/daemon/#timezone).
+If it isn't set, they follow the `TZ` variable, and UTC if `TZ` isn't set
+either. The boot log names the zone in use:
+`scheduler timezone timezone=Europe/Berlin source=system`.
+
 The timezone database is built into the binary, so
 [`[daemon] timezone`](/configuration/daemon/#timezone) works on both bases
 without extra packages. The image also installs `tzdata` for your tasks, so
 `date`, PHP, Python, and similar tools get real zone data.
 
-To use the host's local time in tasks, set `-e TZ=Europe/Helsinki` or mount
-`/etc/localtime:/etc/localtime:ro`.
+`TZ` also sets the local time your tasks see. Mounting
+`/etc/localtime:/etc/localtime:ro` changes it for tasks only, not for
+schedules.
 
 ## Inside your own image
 
@@ -250,7 +261,7 @@ Pass the password when you run the container rather than baking it into the
 image. Without one, the daemon makes up a new password on every start.
 
 Run the container with `init: true` (`docker run --init`): RunWisp doesn't reap
-orphaned processes itself. List the processes as
+orphaned processes itself, and warns at startup when it runs as PID 1. List the processes as
 [services](/configuration/services/) that stay in the foreground:
 
 ```toml title="runwisp.toml"

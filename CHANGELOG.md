@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `runwisp validate` suggests a `[compose.*]` block when a task's `run` calls `docker compose` itself.
 - **Compose tasks and `[compose.*]` imports work on Podman.** On a host without Docker, RunWisp runs them with `podman compose`, through either docker-compose or podman-compose.
+- The daemon warns at startup when it runs as PID 1 in a container, since it doesn't reap orphaned processes; run the container with `--init`.
 
 ## [1.12.0] - 2026-12-05
 
