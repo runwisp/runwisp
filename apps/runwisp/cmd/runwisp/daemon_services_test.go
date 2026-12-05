@@ -302,6 +302,48 @@ func TestInitDaemonServices_StationModeResolvesPendingRuns(t *testing.T) {
 		"a run left pending by a prior crash must be resolved to a terminal status on boot, even in station mode")
 }
 
+// TestInitDaemonServices_ServicesWaitForStartServices: boot subscribes the
+// station bridge after initDaemonServices returns, and the station only hears
+// of a service run through the bridge. A service started inside
+// initDaemonServices ran unreported, so the station 404ed opening it.
+func TestInitDaemonServices_ServicesWaitForStartServices(t *testing.T) {
+	f, db := daemonServicesTestEnv(t)
+	svcTask := bootTestService("svc", time.Nanosecond)
+	svcTask.Run = "sleep 30"
+	cfg := &config.Config{Tasks: []model.Task{*svcTask}}
+	config.ApplyDefaults(cfg)
+
+	svc, err := initDaemonServices(t.Context(), &daemonConfig{Config: cfg}, db, modeStation, f)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		svc.ServiceLaunchCancel()
+		svc.TaskManager.Shutdown()
+		svc.RetentionCleaner.Stop()
+		svc.SoftDeletePurger.Stop()
+		svc.MemoryReclaimer.Stop()
+	})
+
+	// Time for a launcher initDaemonServices started to spawn the service.
+	time.Sleep(200 * time.Millisecond)
+	started := make(chan string, 1)
+	svc.EventBus.Subscribe(events.EventRunStarted, func(e events.Event) {
+		if re, ok := e.Data.(events.RunEvent); ok && re.Run != nil {
+			select {
+			case started <- re.Run.TaskName:
+			default:
+			}
+		}
+	})
+	svc.StartServices()
+
+	select {
+	case name := <-started:
+		assert.Equal(t, "svc", name)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the service's start was published before a subscriber after initDaemonServices could see it")
+	}
+}
+
 // TestBuildDaemonInfo_SchedulingActiveReflectsScheduler locks the wiring that
 // drives the Web UI's station-mode reframe: scheduling_active must be false when
 // the local scheduler is absent (e.g. `runwisp station`, where the station owns
