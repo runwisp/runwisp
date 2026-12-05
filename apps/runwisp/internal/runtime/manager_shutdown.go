@@ -29,15 +29,24 @@ func (m *defaultTaskManager) BeginShutdown() {
 	m.gate.shutdown()
 }
 
-// ShutdownWithDeadline cancels every active run, waits up to deadline for
-// goroutines to exit cleanly, and on timeout SIGKILLs survivors so the
-// daemon can exit without leaving orphaned processes behind. Surviving runs
-// are recorded with ReasonDaemonStopped via the deadlineExceeded flag.
-// deadline <= 0 means "wait indefinitely".
-func (m *defaultTaskManager) ShutdownWithDeadline(deadline time.Duration) {
-	m.BeginShutdown()
+// CancelTaskRuns sends the stop signal to every active run of a non-service
+// task, so cron jobs start their graceful_stop at once while the daemon stops
+// services in dependency order. Call it after BeginShutdown. Queued runs stay
+// queued (BeginShutdown keeps them from starting) and services are left to
+// StopService; ShutdownWithDeadline cancels whatever remains.
+func (m *defaultTaskManager) CancelTaskRuns() {
+	m.cancelActive(false)
+}
+
+// cancelActive cancels the active runs of every task, or of every non-service
+// task, and wakes the queue loops so they see the shutdown flag.
+func (m *defaultTaskManager) cancelActive(withServices bool) {
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	for _, ts := range m.allTaskStates() {
+		if !withServices && ts.task.Kind.IsService() {
+			continue
+		}
 		for _, ar := range ts.active {
 			ar.Cancel()
 		}
@@ -45,7 +54,16 @@ func (m *defaultTaskManager) ShutdownWithDeadline(deadline time.Duration) {
 			ts.cond.Broadcast()
 		}
 	}
-	m.mu.Unlock()
+}
+
+// ShutdownWithDeadline cancels every active run, waits up to deadline for
+// goroutines to exit cleanly, and on timeout SIGKILLs survivors so the
+// daemon can exit without leaving orphaned processes behind. Surviving runs
+// are recorded with ReasonDaemonStopped via the deadlineExceeded flag.
+// deadline <= 0 means "wait indefinitely".
+func (m *defaultTaskManager) ShutdownWithDeadline(deadline time.Duration) {
+	m.BeginShutdown()
+	m.cancelActive(true)
 
 	done := make(chan struct{})
 	go func() {

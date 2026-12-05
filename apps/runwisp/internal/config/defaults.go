@@ -25,7 +25,7 @@ const (
 const (
 	DefaultGracefulStop   = 5 * time.Second
 	DefaultRetryDelay     = 5 * time.Second
-	DefaultDaemonShutdown = 10 * time.Second
+	DefaultDaemonShutdown = 8 * time.Second
 	DefaultHealthyAfter   = 60 * time.Second
 	// DefaultStartRetries is the number of consecutive fast failures a service
 	// instance may accrue before the supervisor marks it FATAL and stops

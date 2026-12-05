@@ -5,6 +5,7 @@ package main
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -244,31 +245,30 @@ func TestOrderServicesForStart_DropsNonServices(t *testing.T) {
 	assert.Empty(t, orderServicesForStart(tasksMap))
 }
 
-// TestOrderServicesForStop_DependentsFirst checks the reverse-dependency
-// teardown order over a diamond (a→b, a→c, b→d, c→d): every service must appear
-// before each service it depends on.
-func TestOrderServicesForStop_DependentsFirst(t *testing.T) {
+// TestServiceStopLayers_DependentsFirst checks the shutdown layers over a
+// diamond (a→b, a→c, b→d, c→d) plus an independent service e: a service is in
+// an earlier layer than everything it depends on, and services with no
+// dependents, however unrelated, share the first layer so they stop together.
+func TestServiceStopLayers_DependentsFirst(t *testing.T) {
 	tasksMap := map[string]*model.Task{
 		"a": {Name: "a", Kind: model.KindService, DependsOn: []string{"b", "c"}},
 		"b": {Name: "b", Kind: model.KindService, DependsOn: []string{"d"}},
 		"c": {Name: "c", Kind: model.KindService, DependsOn: []string{"d"}},
 		"d": {Name: "d", Kind: model.KindService},
+		"e": {Name: "e", Kind: model.KindService},
 		"x": {Name: "x", Kind: model.KindTask},
 	}
 
-	got := orderServicesForStop(tasksMap)
-	pos := make(map[string]int, len(got))
-	for i, task := range got {
-		assert.Equal(t, model.KindService, task.Kind, "non-services must be dropped")
-		pos[task.Name] = i
+	var got [][]string
+	for _, layer := range serviceStopLayers(tasksMap) {
+		var names []string
+		for _, task := range layer {
+			names = append(names, task.Name)
+		}
+		slices.Sort(names)
+		got = append(got, names)
 	}
-	require.Len(t, got, 4)
-
-	// A service is stopped before any service it depends on.
-	assert.Less(t, pos["a"], pos["b"], "a depends on b → a stops first")
-	assert.Less(t, pos["a"], pos["c"], "a depends on c → a stops first")
-	assert.Less(t, pos["b"], pos["d"], "b depends on d → b stops first")
-	assert.Less(t, pos["c"], pos["d"], "c depends on d → c stops first")
+	assert.Equal(t, [][]string{{"a", "e"}, {"b", "c"}, {"d"}}, got)
 }
 
 // TestInitDaemonServices_StationModeResolvesPendingRuns locks the crash-safety

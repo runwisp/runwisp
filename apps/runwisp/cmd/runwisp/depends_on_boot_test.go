@@ -130,10 +130,10 @@ func TestStartServiceInstances_GatesDependentOnDependencyHealth(t *testing.T) {
 		2*time.Second, 10*time.Millisecond, "web should start once db is healthy")
 }
 
-// TestPreStopServices_StopsDependentBeforeDependency proves reverse-dependency
+// TestStopServiceLayers_StopsDependentBeforeDependency proves reverse-dependency
 // teardown: web (the dependent) is fully drained before db (its dependency) is
 // stopped.
-func TestPreStopServices_StopsDependentBeforeDependency(t *testing.T) {
+func TestStopServiceLayers_StopsDependentBeforeDependency(t *testing.T) {
 	// Record the order in which the services' runs actually stop. Terminal
 	// events can't show it: each is published after its own async storage
 	// flush, so db's can land before web's.
@@ -155,15 +155,15 @@ func TestPreStopServices_StopsDependentBeforeDependency(t *testing.T) {
 
 	svc := &daemonServices{TaskManager: tm, Tasks: runtime.NewTaskRegistry(tasksMap)}
 
-	// orderServicesForStop must list the dependent first.
-	stopOrder := orderServicesForStop(tasksMap)
-	require.Len(t, stopOrder, 2)
-	assert.Equal(t, "web", stopOrder[0].Name)
-	assert.Equal(t, "db", stopOrder[1].Name)
+	// serviceStopLayers must put the dependent in an earlier layer.
+	layers := serviceStopLayers(tasksMap)
+	require.Len(t, layers, 2)
+	assert.Equal(t, "web", layers[0][0].Name)
+	assert.Equal(t, "db", layers[1][0].Name)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	preStopServices(ctx, svc)
+	stopServiceLayers(ctx, svc)
 
 	assert.Equal(t, 0, activeCount(tm, "web"), "web should be drained")
 	assert.Equal(t, 0, activeCount(tm, "db"), "db should be drained")

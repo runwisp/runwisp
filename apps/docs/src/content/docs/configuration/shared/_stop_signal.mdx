@@ -8,7 +8,7 @@ Anything still running after [`graceful_stop`](/configuration/tasks/#graceful_st
 [tasks.queue-drain]
 # ...
 stop_signal   = "SIGINT"
-graceful_stop = "10s"
+graceful_stop = "8s"
 ```
 
 Possible values: `SIGTERM`, `SIGINT`, `SIGQUIT`, `SIGHUP`, `SIGKILL`, `SIGUSR1`,

@@ -422,16 +422,28 @@ func orderServicesForStart(tasksMap map[string]*model.Task) []*model.Task {
 	return services
 }
 
-// orderServicesForStop returns services in reverse-dependency order — every
-// dependent appears before the dependencies it relies on — so shutdown can stop
-// the top of a dependency chain before the services beneath it. It is the
-// reverse of a topological start order (dependencies first), with the
-// priority/name spawn order as the tiebreak. depends_on is validated acyclic,
-// so the DFS always terminates.
-func orderServicesForStop(tasksMap map[string]*model.Task) []*model.Task {
-	stop := topoStartOrder(tasksMap)
-	slices.Reverse(stop)
-	return stop
+// serviceStopLayers groups services for shutdown: every service in a layer
+// stops at once, and the layers run in reverse-dependency order, so a service
+// stops only after everything that depends on it has. A service nothing
+// depends on lands in the first layer; any other lands one layer after its
+// latest dependent. Within a layer the order is deterministic (reversed
+// topological start order). depends_on is validated acyclic.
+func serviceStopLayers(tasksMap map[string]*model.Task) [][]*model.Task {
+	order := topoStartOrder(tasksMap)
+	slices.Reverse(order) // every dependent before what it depends on
+	layer := make(map[string]int, len(order))
+	var layers [][]*model.Task
+	for _, s := range order {
+		n := layer[s.Name] // final: all of s's dependents came earlier
+		if n == len(layers) {
+			layers = append(layers, nil)
+		}
+		layers[n] = append(layers[n], s)
+		for _, dep := range s.DependsOn {
+			layer[dep] = max(layer[dep], n+1)
+		}
+	}
+	return layers
 }
 
 // topoStartOrder returns services so each appears after all services it depends

@@ -55,6 +55,7 @@ type TaskManager interface {
 	SetDaemonLocation(loc *time.Location)
 	WaitServiceHealthy(ctx context.Context, taskName string) error
 	BeginShutdown()
+	CancelTaskRuns()
 	Shutdown()
 	ShutdownWithDeadline(deadline time.Duration)
 }

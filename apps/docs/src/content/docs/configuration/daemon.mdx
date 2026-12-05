@@ -18,7 +18,7 @@ before the config file is read.
 ```toml title="runwisp.toml"
 [daemon]
 name             = "storage-nas"
-shutdown_timeout = "10s"
+shutdown_timeout = "8s"
 timezone         = "Europe/Bratislava"
 external_url     = "https://runwisp.example.com"
 check_updates    = true
@@ -56,13 +56,19 @@ name = "${HOSTNAME}"
 
 ### `shutdown_timeout`
 
-**type**: `duration` **default**: `"10s"`
+**type**: `duration` **default**: `"8s"`
 
 How long the daemon waits for running tasks and services to exit on shutdown.
-After that, it SIGKILLs what is left.
-Cron schedules stop firing as soon as shutdown begins. Services stop first,
-then tasks, and each step gets the full `shutdown_timeout`.
+After that, it SIGKILLs what is left and records those runs as
+`daemon_stopped`.
+Cron schedules stop firing as soon as shutdown begins. Running tasks get their
+stop signal right away, and services stop meanwhile: each one once every
+service that depends on it has stopped. Everything shares the one
+`shutdown_timeout`.
 
+- The default fits inside Docker's 10 second stop grace period, so a stuck run
+  is killed and recorded by RunWisp before `docker stop` kills the container.
+  If you raise it, raise the container's `stop_grace_period` with it.
 - Each unit's [`graceful_stop`](/configuration/tasks/#graceful_stop) must fit
   inside this. If one is longer, the daemon warns about it by name at boot, and
   at shutdown the unit may be killed before its own grace window ends.

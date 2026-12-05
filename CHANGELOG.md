@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Compose tasks and `[compose.*]` imports work on Podman.** On a host without Docker, RunWisp runs them with `podman compose`, through either docker-compose or podman-compose.
 - The daemon warns at startup when it runs as PID 1 in a container, since it doesn't reap orphaned processes; run the container with `--init`.
 
+### Changed
+
+- **Shutdown is faster.** Running tasks get their stop signal right away, services stop alongside them (dependents first), and everything shares one `shutdown_timeout`. The default `shutdown_timeout` is now 8s, so a stuck run is killed and recorded before Docker's 10s `docker stop` grace period runs out.
+
 ## [1.12.0] - 2026-12-05
 
 ### Added
