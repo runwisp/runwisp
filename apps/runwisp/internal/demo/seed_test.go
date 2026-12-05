@@ -68,8 +68,8 @@ retry_attempts = 1
 retry_delay    = "30s"
 run = '''
 echo "probing"
-echo "probe sent"
 sleep 1
+echo "probe sent"
 echo "boom" >&2
 exit 1
 '''

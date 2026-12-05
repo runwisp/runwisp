@@ -650,13 +650,6 @@ func budgetWatcher(st stop, budget time.Duration, virtual func() time.Duration) 
 // blocks on a fifo nobody writes, so the seeder's kill lands where the run
 // would really have been stopped; any later sleep (in a TERM trap) is a no-op.
 // `date` reports the run's virtual wall clock. Bash 3.2 compatible.
-//
-// stdout and stderr are read by separate goroutines, so output written with no
-// real time between it lands in the log in either order. A script that writes
-// to stderr gets $DEMO_SEED_SETTLE: each sleep also waits that long for real (1s, enough for a loaded CI runner),
-// letting the readers drain what came before, so a failure's stderr follows
-// the stdout that led up to it. Scripts without stderr and services (a month of
-// sleeps in one loop) skip it: it would cost minutes across a month of runs.
 const sleepStub = `__rw_ms=0
 __rw_done=
 sleep() {
@@ -670,13 +663,30 @@ sleep() {
     __rw_done=1
   fi
   SECONDS=$(( __rw_ms / 1000 ))
-  echo "$__rw_ms" > "$DEMO_SEED_CLOCK"
-  if [ -n "$DEMO_SEED_SETTLE" ]; then command sleep "$DEMO_SEED_SETTLE"; fi
+  builtin echo "$__rw_ms" > "$DEMO_SEED_CLOCK"
   if [ -n "$__rw_done" ]; then
     read -r __rw_x <> "$DEMO_SEED_FIFO"
     exit 143
   fi
 }
+`
+
+// settleStub keeps a failure's stderr after the stdout that led up to it.
+// stdout and stderr are read by separate goroutines, so output written with no
+// real time between it lands in the log in either order. echo and printf note
+// which stream they write to (fd 1 and 2 are the same pipe under >&2) and wait
+// 1s for real (enough for a loaded CI runner) when it differs from the last
+// write, letting the readers drain what came before. Stderr only shows up in
+// failure branches, so this costs a few seconds per seed, not one per sleep.
+const settleStub = `__rw_stream=1
+__rw_write() {
+  local s=1
+  [ /dev/fd/1 -ef /dev/fd/2 ] && s=2
+  if [ "$s" != "$__rw_stream" ]; then command sleep 1; fi
+  __rw_stream=$s
+}
+echo() { __rw_write; builtin echo "$@"; }
+printf() { [ "$1" = -v ] || __rw_write; builtin printf "$@"; }
 `
 
 // dateStub pins `date` to the run's virtual wall clock; GNU and BSD date spell
@@ -696,8 +706,12 @@ func (s *seeder) stubbed(task *model.Task, start time.Time, budget time.Duration
 	if !ok {
 		return task
 	}
-	t := withScript(task, sleepStub+dateStub()+sh.Script)
-	t.Env = make(map[string]string, len(task.Env)+5)
+	stub := sleepStub + dateStub()
+	if strings.Contains(sh.Script, ">&2") {
+		stub += settleStub
+	}
+	t := withScript(task, stub+sh.Script)
+	t.Env = make(map[string]string, len(task.Env)+4)
 	for k, v := range task.Env {
 		t.Env[k] = v
 	}
@@ -705,9 +719,6 @@ func (s *seeder) stubbed(task *model.Task, start time.Time, budget time.Duration
 	t.Env["DEMO_SEED_FIFO"] = s.fifo
 	t.Env["DEMO_SEED_BUDGET_MS"] = strconv.FormatInt(budget.Milliseconds(), 10)
 	t.Env["DEMO_SEED_EPOCH"] = strconv.FormatInt(start.Unix(), 10)
-	if !task.Kind.IsService() && strings.Contains(sh.Script, ">&2") {
-		t.Env["DEMO_SEED_SETTLE"] = "1"
-	}
 	return t
 }
 

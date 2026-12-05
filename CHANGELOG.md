@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Shutdown is faster.** Running tasks get their stop signal right away, services stop alongside them (dependents first), and everything shares one `shutdown_timeout`. The default `shutdown_timeout` is now 8s, so a stuck run is killed and recorded before Docker's 10s `docker stop` grace period runs out.
 
+### Fixed
+
+- `runwisp demo` seeds its history in seconds again; 1.12.0 took several minutes.
+
 ## [1.12.0] - 2026-12-05
 
 ### Added
