@@ -151,7 +151,6 @@
                 {attentionTasks}
                 {runningNow}
                 {upcomingTasks}
-                showUpcoming={schedulingActive}
                 now={ticker.now}
                 {onTaskClick}
                 {onRunClick}

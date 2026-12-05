@@ -2,7 +2,14 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 
 <script lang="ts">
-    import { Activity, ArrowRight, Clock3, ShieldAlert, ShieldCheck } from "@lucide/svelte";
+    import {
+        Activity,
+        ArrowRight,
+        Clock3,
+        RadioTower,
+        ShieldAlert,
+        ShieldCheck,
+    } from "@lucide/svelte";
     import type { Component } from "svelte";
     import RunStatusBadge from "./RunStatusBadge.svelte";
     import TaskBadges from "./TaskBadges.svelte";
@@ -31,7 +38,6 @@
         attentionTasks,
         runningNow,
         upcomingTasks,
-        showUpcoming,
         now,
         onTaskClick,
         onRunClick,
@@ -40,7 +46,6 @@
         attentionTasks: TaskOverview[];
         runningNow: Run[];
         upcomingTasks: TaskOverview[];
-        showUpcoming: boolean;
         now: Date;
         onTaskClick: (taskName: string) => void;
         onRunClick: (taskName: string, runId: string) => void;
@@ -72,12 +77,7 @@
 
 <!-- The md:grid-rows-1 1fr track stretches each card to the grid cell's height so
      their ends line up with Recent activity beside them. -->
-<div
-    class={[
-        "grid grid-cols-1 gap-4 md:grid-rows-1",
-        showUpcoming ? "md:grid-cols-3" : "md:grid-cols-2",
-    ]}
->
+<div class="grid grid-cols-1 gap-4 md:grid-cols-3 md:grid-rows-1">
     <Card>
         {@render cardHeader(
             "Needs attention",
@@ -187,59 +187,53 @@
         {/if}
     </Card>
 
-    {#if showUpcoming}
-        <Card class="flex flex-col" bodyClass="flex min-h-0 flex-1 flex-col">
-            {@render cardHeader("Up next", upcomingTasks.length, "info")}
+    <Card class="flex flex-col" bodyClass="flex min-h-0 flex-1 flex-col">
+        {@render cardHeader("Up next", upcomingTasks.length, "info")}
 
-            {#if upcomingTasks.length === 0}
-                {@render emptyNote(Clock3, "No scheduled runs queued", false)}
-            {:else}
-                <!-- Every scheduled task, scrolling inside the card: the cap keeps a
-                     long schedule from stretching the whole row of cards. -->
-                <div class="mt-4 max-h-[27rem] min-h-0 flex-1 space-y-2 overflow-y-auto">
-                    {#each upcomingTasks as task (task.task.name)}
-                        <TaskCard accent="aurora" onclick={() => onTaskClick(task.task.name)}>
-                            <div class="flex items-start justify-between gap-2">
-                                <div class="@container min-w-0 flex-1">
-                                    <div class="flex flex-wrap items-center gap-1.5">
-                                        <span
-                                            class="truncate font-mono text-sm font-medium text-on-surface"
-                                        >
-                                            {task.task.name}
-                                        </span>
-                                        <TaskBadges task={task.task} />
-                                    </div>
-                                    <!-- Time + cron share one line to keep the card short, but the
-                                         column gets tight on smaller screens: drop the cron (never
-                                         truncate it) once there's no room, keeping the next-run time. -->
-                                    <div
-                                        class="mt-1 flex items-baseline gap-x-2 text-xs text-on-surface-muted"
+        {#if !systemStore.schedulingActive}
+            {@render emptyNote(RadioTower, "Scheduled by RunWisp Station", false)}
+        {:else if upcomingTasks.length === 0}
+            {@render emptyNote(Clock3, "No scheduled runs queued", false)}
+        {:else}
+            <!-- Every scheduled task, scrolling inside the card: the cap keeps a
+                 long schedule from stretching the whole row of cards. -->
+            <div class="mt-4 max-h-[27rem] min-h-0 flex-1 space-y-2 overflow-y-auto">
+                {#each upcomingTasks as task (task.task.name)}
+                    <TaskCard accent="aurora" onclick={() => onTaskClick(task.task.name)}>
+                        <div class="flex items-start justify-between gap-2">
+                            <div class="@container min-w-0 flex-1">
+                                <div class="flex flex-wrap items-center gap-1.5">
+                                    <span
+                                        class="truncate font-mono text-sm font-medium text-on-surface"
                                     >
-                                        <span class="truncate">
-                                            {formatTaskNextRunLabel(
-                                                task,
-                                                now,
-                                                systemStore.timezone,
-                                            )}
-                                        </span>
-                                        {#if task.task.cron}
-                                            <span
-                                                class="hidden shrink-0 font-mono @min-[16rem]:inline"
-                                            >
-                                                {task.task.cron}
-                                            </span>
-                                        {/if}
-                                    </div>
+                                        {task.task.name}
+                                    </span>
+                                    <TaskBadges task={task.task} />
                                 </div>
-                                <ArrowRight
-                                    size={14}
-                                    class="shrink-0 text-on-surface-faint group-hover:text-info"
-                                />
+                                <!-- Time + cron share one line to keep the card short, but the
+                                     column gets tight on smaller screens: drop the cron (never
+                                     truncate it) once there's no room, keeping the next-run time. -->
+                                <div
+                                    class="mt-1 flex items-baseline gap-x-2 text-xs text-on-surface-muted"
+                                >
+                                    <span class="truncate">
+                                        {formatTaskNextRunLabel(task, now, systemStore.timezone)}
+                                    </span>
+                                    {#if task.task.cron}
+                                        <span class="hidden shrink-0 font-mono @min-[16rem]:inline">
+                                            {task.task.cron}
+                                        </span>
+                                    {/if}
+                                </div>
                             </div>
-                        </TaskCard>
-                    {/each}
-                </div>
-            {/if}
-        </Card>
-    {/if}
+                            <ArrowRight
+                                size={14}
+                                class="shrink-0 text-on-surface-faint group-hover:text-info"
+                            />
+                        </div>
+                    </TaskCard>
+                {/each}
+            </div>
+        {/if}
+    </Card>
 </div>
