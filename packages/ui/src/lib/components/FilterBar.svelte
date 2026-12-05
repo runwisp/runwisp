@@ -114,17 +114,17 @@
         <Popover bind:open={addOpen} placement="bottom-start" mobileSheet>
             {#snippet trigger()}
                 <span
-                    class="inline-flex cursor-pointer items-center gap-1.5 rounded-[3px] border border-dashed border-outline-hover bg-transparent px-3 py-2 text-sm text-on-surface-muted hover:border-solid hover:bg-surface-raised hover:text-on-surface"
+                    class="inline-flex cursor-pointer items-center gap-1.5 rounded-[3px] border border-dashed border-outline-hover bg-transparent px-3 py-2 font-mono text-sm text-on-surface-muted hover:border-solid hover:bg-surface-raised hover:text-on-surface"
                 >
                     <Plus size={14} />
                     {shownPills.length > 0 ? "Filter" : "Add filter"}
                 </span>
             {/snippet}
-            <div class="flex w-48 flex-col gap-0.5">
+            <div class="-m-3 flex w-48 flex-col">
                 {#each addable as field (field.key)}
                     <button
                         type="button"
-                        class="rounded-[3px] px-2.5 py-1.5 text-left text-sm text-on-surface-muted hover:text-on-surface hover:bevel-neutral"
+                        class="rounded-[3px] px-2.5 py-2 text-left font-mono text-sm text-on-surface-muted hover:text-on-surface hover:bevel-neutral"
                         onclick={(e) => {
                             // Stop the click reaching window: the pill we're about
                             // to add auto-opens its editor, and this same click would
@@ -142,7 +142,7 @@
 
     {#if anyActive}
         <button
-            class="inline-flex items-center gap-1.5 rounded-[3px] px-2.5 py-2 text-sm font-medium text-on-surface-muted hover:text-on-surface hover:bevel-neutral"
+            class="inline-flex items-center gap-1.5 rounded-[3px] px-2.5 py-2 font-mono text-sm font-medium text-on-surface-muted hover:text-on-surface hover:bevel-neutral"
             onclick={reset}
         >
             <RotateCcw size={14} />

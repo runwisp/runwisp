@@ -72,7 +72,9 @@
     }
 </script>
 
-<svelte:window onclick={handleOutsideClick} onkeydown={handleKeyDown} />
+<!-- Capture phase: a trigger that stops its click (Popover's) must still close
+     this menu, so opening one menu shuts any other. -->
+<svelte:window onclickcapture={handleOutsideClick} onkeydown={handleKeyDown} />
 
 <div class="dropdown-container relative inline-block {className}">
     <button

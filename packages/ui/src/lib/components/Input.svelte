@@ -45,7 +45,7 @@
     const inputClasses = `
 		w-full rounded-[3px] border font-mono
 		bg-surface-raised text-on-surface placeholder:text-on-surface-faint
-		focus:outline-none focus:border-ring focus:ring-2 focus:ring-ring focus:ring-offset-2
+		focus:outline-none focus:border-ring focus:ring-1 focus:ring-ring
 		disabled:bg-surface-sunken disabled:text-on-surface-muted disabled:cursor-not-allowed
 			`;
 

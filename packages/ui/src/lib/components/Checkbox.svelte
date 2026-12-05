@@ -50,8 +50,8 @@
 				border border-outline
 				bg-surface-raised checked:border-primary
 				checked:bg-primary hover:border-outline-hover checked:hover:border-primary-hover checked:hover:bg-primary-hover
-				focus:ring-2 focus:ring-ring focus:ring-offset-2
-				focus:outline-none
+				focus:outline-none focus-visible:ring-2 focus-visible:ring-ring
+				focus-visible:ring-offset-2
 				disabled:cursor-not-allowed disabled:hover:border-outline
 				disabled:checked:hover:bg-primary
 			"

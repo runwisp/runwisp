@@ -196,19 +196,21 @@
         relative w-full text-left cursor-pointer font-mono
         rounded-[3px] border bg-surface-raised
                 flex items-center justify-between
-        focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:border-ring
+        focus:outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring
     `;
 
     const borderClass = $derived(
         error
             ? "border-danger-surface"
             : isOpen
-              ? "border-ring ring-2 ring-ring ring-offset-2"
+              ? "border-ring"
               : "border-outline hover:border-outline-hover shadow-sm hover:shadow-md",
     );
 </script>
 
-<svelte:window onclick={handleOutsideClick} />
+<!-- Capture phase: a trigger that stops its click (Popover's) must still close
+     this menu, so opening one menu shuts any other. -->
+<svelte:window onclickcapture={handleOutsideClick} />
 
 <div class="relative w-full {className}">
     {#if label}
@@ -277,15 +279,15 @@
         >
             <div
                 class="
-                overflow-hidden rounded-[3px] border border-outline bg-surface-overlay shadow-md
+                overflow-hidden rounded-[3px] border frost shadow-lg
             "
             >
                 {#if searchable}
-                    <div class="border-b border-outline-faint bg-surface-sunken/50 p-2">
+                    <div class="border-b border-outline-faint px-3 py-2">
                         <div class="relative">
                             <Search
                                 size={14}
-                                class="absolute top-1/2 left-2.5 -translate-y-1/2 text-on-surface-faint"
+                                class="absolute top-1/2 left-0 -translate-y-1/2 text-on-surface-faint"
                             />
                             <input
                                 bind:this={searchInputEl}
@@ -293,9 +295,8 @@
                                 onkeydown={handleKeydown}
                                 placeholder="Search..."
                                 class="
-                                    w-full rounded-[3px] border border-outline bg-surface-raised py-1.5 pr-3 pl-8 font-mono text-xs
-                                    text-on-surface placeholder:text-on-surface-faint focus:border-ring focus:ring-2
-                                    focus:ring-ring focus:outline-none
+                                    w-full border-0 bg-transparent py-0.5 pr-0 pl-6 font-mono text-xs text-on-surface
+                                    outline-none! placeholder:text-on-surface-faint focus:[box-shadow:none]
                                 "
                             />
                         </div>
