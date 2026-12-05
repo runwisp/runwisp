@@ -17,7 +17,7 @@ func TestRemoteTUINavigatesAcrossPrimaryScreens(t *testing.T) {
 	suite := newTUISuite(t)
 
 	homeScreen := suite.tui.currentScreen(t)
-	require.Contains(t, homeScreen, "Home")
+	require.Contains(t, homeScreen, "Dashboard")
 	require.Contains(t, homeScreen, "Web UI")
 	require.Contains(t, homeScreen, "Open Web UI")
 	// The remote TUI fetches the ephemeral password over the socket and shows

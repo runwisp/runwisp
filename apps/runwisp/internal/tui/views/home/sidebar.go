@@ -4,6 +4,8 @@
 package home
 
 import (
+	"fmt"
+	"image/color"
 	"slices"
 	"strings"
 	"unicode"
@@ -68,6 +70,11 @@ type Sidebar struct {
 	// marks is each task's status mark (running, failed, ...), keyed by task
 	// name; a task with no entry gets none. Set by the model before View.
 	marks map[string]uikit.TaskMark
+
+	// notifUnread and notifColor badge the Notifications entry: the unread
+	// count, and a dot in the colour of the most severe unread one.
+	notifUnread int
+	notifColor  color.Color
 }
 
 // versionRow is the fixed screen row of the version line inside the brand block
@@ -112,7 +119,9 @@ func (s *Sidebar) Rebuild(tasks []model.Task) {
 
 func buildItems(tasks []model.Task) []sidebarItem {
 	items := []sidebarItem{
-		{label: "Home", page: uikit.PageHome, kind: entryPage},
+		{label: "Dashboard", page: uikit.PageHome, kind: entryPage},
+		{label: "Runs", page: uikit.PageRuns, kind: entryPage},
+		{label: "Notifications", page: uikit.PageNotifications, kind: entryPage},
 	}
 
 	if hasMultipleGroups(tasks) {
@@ -361,6 +370,22 @@ func (s *Sidebar) selectCursor() {
 	}
 }
 
+// Select activates the entry for page, or task's page when task is set, as
+// if it were picked; false when there is no such entry.
+func (s *Sidebar) Select(page uikit.Page, task string) bool {
+	if s.filtering {
+		s.StopFilter()
+	}
+	for i, it := range s.allItems {
+		if it.kind != entryGroupHeader && it.page == page && it.taskName == task {
+			s.selected, s.cursor = i, i
+			s.ensureVisible()
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Sidebar) HandleClick(y int) {
 	index := s.RowIndexAt(y)
 	if index < 0 || s.items[index].kind == entryGroupHeader {
@@ -489,6 +514,12 @@ func (s *Sidebar) renderVersionLine() string {
 	return base + marker
 }
 
+// SetNotifications badges the Notifications entry with the unread count and
+// a dot in c; c nil draws no dot.
+func (s *Sidebar) SetNotifications(unread int, c color.Color) {
+	s.notifUnread, s.notifColor = unread, c
+}
+
 // SetTaskMarks replaces the per-task status marks drawn at the row ends.
 func (s *Sidebar) SetTaskMarks(marks map[string]uikit.TaskMark) {
 	s.marks = marks
@@ -563,8 +594,15 @@ func (s *Sidebar) renderItem(index int) string {
 	}
 
 	label := item.label
-	if item.kind == entryTask {
+	mark := s.marks[item.taskName]
+	switch {
+	case item.kind == entryTask:
 		label = "  " + label
+	case item.page == uikit.PageNotifications && s.notifUnread > 0:
+		label = fmt.Sprintf("%s (%d)", label, s.notifUnread)
+		if s.notifColor != nil {
+			mark = uikit.TaskMark{Glyph: "●", Color: s.notifColor}
+		}
 	}
 
 	selected := s.isSelected(index)
@@ -573,11 +611,11 @@ func (s *Sidebar) renderItem(index int) string {
 		indicator = "▸ "
 	}
 
-	// A marked task row ends in its 2-cell status mark (glyph + space). Only
+	// A marked row ends in its 2-cell status mark (glyph + space). Only
 	// marked rows give those cells up, so a long name without a mark isn't
 	// truncated for a mark it doesn't have.
-	mark, markW := s.marks[item.taskName], 0
-	if item.kind == entryTask && mark.Glyph != "" {
+	markW := 0
+	if mark.Glyph != "" {
 		markW = 2
 	}
 	text := " " + indicator + truncateToWidth(label, max(1, s.width-4-markW))

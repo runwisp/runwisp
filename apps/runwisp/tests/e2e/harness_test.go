@@ -120,7 +120,8 @@ func socketClient(t testing.TB, dataDir string) *apiclient.Client {
 func (s *tuiSuite) selectAlphaTask(t *testing.T) string {
 	t.Helper()
 
-	s.tui.press(t, keyDown, keyEnter)
+	// Sidebar: Dashboard, Runs, Notifications, alpha-stream, bravo-fail, Info, Debug.
+	s.tui.press(t, keyDown, keyDown, keyDown, keyEnter)
 	return s.tui.waitForAll(t, 5*time.Second,
 		"alpha-stream",
 		"Schedule: manual",
@@ -131,7 +132,7 @@ func (s *tuiSuite) selectAlphaTask(t *testing.T) string {
 func (s *tuiSuite) selectBravoTask(t *testing.T) string {
 	t.Helper()
 
-	s.tui.press(t, keyDown, keyDown, keyEnter)
+	s.tui.press(t, keyDown, keyDown, keyDown, keyDown, keyEnter)
 	return s.tui.waitForAll(t, 5*time.Second,
 		"bravo-fail",
 		"Schedule: manual",
@@ -142,9 +143,9 @@ func (s *tuiSuite) selectBravoTask(t *testing.T) string {
 func (s *tuiSuite) selectInfoScreen(t *testing.T) string {
 	t.Helper()
 
-	// Info is the third sidebar item; cursor is on alpha after selectAlphaTask.
+	// Info is two rows below alpha-stream, where selectAlphaTask leaves the cursor.
 	s.tui.press(t, keyDown, keyDown, keyEnter)
-	return s.tui.waitForAll(t, 5*time.Second, "System", "Configuration", "Tasks (2)")
+	return s.tui.waitForAll(t, 5*time.Second, "Daemon", "Configuration", "Tasks (2)")
 }
 
 func (s *tuiSuite) selectDebugScreen(t *testing.T) string {
@@ -391,7 +392,7 @@ func startRemoteTUIEnv(t *testing.T, projectDir, binaryPath, configPath string, 
 
 	session := launchTUISession(t, cmd)
 	session.waitForAll(t, 10*time.Second,
-		"Home",
+		"Dashboard",
 		"Web UI",
 		"Open Web UI",
 	)

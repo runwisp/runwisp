@@ -9,9 +9,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/config"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/datadir"
@@ -197,11 +199,31 @@ func seedDemoHistory(f Flags) error {
 	}
 	defer db.Close()
 
-	fmt.Fprintln(os.Stderr, "Seeding a month of demo history...")
-	n, err := demo.Seed(context.Background(), db, cfg, f.LogDir(), time.Now())
+	const label = "Seeding a month of demo history"
+	progress := seedProgressBar(os.Stderr, label)
+	if progress == nil {
+		fmt.Fprintln(os.Stderr, label+"...")
+	}
+	n, err := demo.Seed(context.Background(), db, cfg, f.LogDir(), time.Now(), progress)
+	if progress != nil {
+		fmt.Fprintln(os.Stderr)
+	}
 	if err != nil {
 		return fmt.Errorf("seed demo data: %w", err)
 	}
 	fmt.Fprintf(os.Stderr, "Seeded %d demo runs.\n", n)
 	return nil
+}
+
+// seedProgressBar redraws one "label [███░░░] 42%  480 runs" line on w, or
+// returns nil when w is not a terminal (the screenshot tooling pipes stderr).
+func seedProgressBar(w *os.File, label string) demo.Progress {
+	if !term.IsTerminal(int(w.Fd())) {
+		return nil
+	}
+	const width = 30
+	return func(frac float64, runs int) {
+		n := int(frac * width)
+		fmt.Fprintf(w, "\r%s [%s%s] %3d%%  %d runs", label, strings.Repeat("█", n), strings.Repeat("░", width-n), int(frac*100), runs)
+	}
 }

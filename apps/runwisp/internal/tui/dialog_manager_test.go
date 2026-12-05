@@ -375,8 +375,8 @@ func TestDialogManager_RenderOverlays_ConfirmTakesPrecedenceOverHelp(t *testing.
 func TestHelpDialog_ViewListsSections(t *testing.T) {
 	d := &HelpDialog{}
 	// A tall screen fits the whole reference table without scrolling.
-	out := d.View(100, 80)
-	for _, want := range []string{"Keyboard Shortcuts", "Global", "Navigate", "Exec view", "Notifications"} {
+	out := d.View(100, 100)
+	for _, want := range []string{"Keyboard Shortcuts", "Global", "Navigate", "Dashboard", "Exec view", "Notifications"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("expected help view to contain %q", want)
 		}

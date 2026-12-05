@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/server"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
 )
 
 func unreadNotification(id, sev string, occurredAt time.Time, title string) server.NotificationDTO {
@@ -57,7 +58,7 @@ func TestNotificationsPanel_UpsertSameTimestampNoOp(t *testing.T) {
 }
 
 // TestNotificationsPanel_CursorTracksInsert guards M4: when a notification
-// streams in above the cursor while the panel is expanded, the cursor must
+// streams in above the cursor, the cursor must
 // follow the item it was pointing at so open/toggle-read act on the right row.
 func TestNotificationsPanel_CursorTracksInsert(t *testing.T) {
 	p := NewPanel()
@@ -66,7 +67,7 @@ func TestNotificationsPanel_CursorTracksInsert(t *testing.T) {
 	p.Upsert(unreadNotification("01B", "info", now, "b"))
 	p.Upsert(unreadNotification("01C", "info", now, "c"))
 
-	p.Toggle() // expand; cursor 0 → highest ULID "01C"
+	p.CursorToTop() // expand; cursor 0 → highest ULID "01C"
 	if !p.MoveCursor(1) {
 		t.Fatal("expected cursor to move to the second row")
 	}
@@ -88,94 +89,17 @@ func TestNotificationsPanel_OrderedDescending(t *testing.T) {
 	p.Upsert(unreadNotification("01AAAA", "info", now.Add(-time.Hour), "old"))
 	p.Upsert(unreadNotification("01ZZZZ", "warn", now, "new"))
 
-	p.Toggle()
+	p.CursorToTop()
 	if got := p.Selected(); got == nil || got.ID != "01ZZZZ" {
 		t.Fatalf("Selected on first toggle should be the higher ULID; got %v", got)
 	}
 }
 
-func TestNotificationsPanel_ExpandedEmptySaysSo(t *testing.T) {
-	// Pressing n with no notifications used to toggle an invisible panel: the
-	// help bar switched to panel keys but nothing appeared.
+func TestNotificationsPanel_EmptySaysSo(t *testing.T) {
 	p := NewPanel()
-	p.SetWidth(80)
-	p.Toggle()
-	if got := p.PanelHeight(); got != ExpandedH {
-		t.Fatalf("expanded empty panel: want height %d, got %d", ExpandedH, got)
-	}
+	p.SetSize(80, 10)
 	if got := p.View(); !strings.Contains(got, "No notifications yet.") {
 		t.Fatalf("expected the empty-state line, got %q", got)
-	}
-}
-
-func TestNotificationsPanel_PanelHeightEmpty(t *testing.T) {
-	p := NewPanel()
-	if got := p.PanelHeight(); got != 0 {
-		t.Fatalf("empty panel should not reserve space; got %d", got)
-	}
-	if got := p.View(); got != "" {
-		t.Fatalf("empty panel should render empty string; got %q", got)
-	}
-}
-
-func TestNotificationsPanel_CollapsedView(t *testing.T) {
-	p := NewPanel()
-	p.SetWidth(120)
-	n := unreadNotification("01HX", "error", time.Now(), "backup-db failed")
-	n.Count = 3
-	p.Upsert(n)
-
-	if p.PanelHeight() != CollapsedH {
-		t.Fatalf("collapsed PanelHeight: want %d, got %d", CollapsedH, p.PanelHeight())
-	}
-	view := p.View()
-	if !strings.Contains(view, "backup-db failed") {
-		t.Errorf("collapsed view should include the title, got %q", view)
-	}
-	if !strings.Contains(view, "press n to expand") {
-		t.Errorf("collapsed view should hint at expand keybinding, got %q", view)
-	}
-}
-
-// The collapsed preview is a "you have something to look at" hint, so a newer
-// already-read row must not eclipse the freshest unread one.
-func TestNotificationsPanel_CollapsedPreviewSkipsReadNewerItem(t *testing.T) {
-	p := NewPanel()
-	p.SetWidth(120)
-	now := time.Now()
-	p.Upsert(unreadNotification("01A", "warn", now.Add(-time.Hour), "older-unread"))
-	p.Upsert(readNotification("01Z", "error", now, "newer-read"))
-
-	view := p.View()
-	if !strings.Contains(view, "older-unread") {
-		t.Errorf("collapsed preview should surface the newest unread row; got %q", view)
-	}
-	if strings.Contains(view, "newer-read") {
-		t.Errorf("collapsed preview must not show a read row even when it has the higher ULID; got %q", view)
-	}
-}
-
-// When every tracked row is read, the collapsed line falls back to the bare
-// header — no severity tag, no title — instead of advertising stale state.
-func TestNotificationsPanel_CollapsedPreviewEmptyWhenAllRead(t *testing.T) {
-	p := NewPanel()
-	p.SetWidth(120)
-	now := time.Now()
-	p.Upsert(readNotification("01A", "error", now.Add(-time.Hour), "first-read"))
-	p.Upsert(readNotification("01B", "error", now, "second-read"))
-
-	view := p.View()
-	if !strings.Contains(view, "Notifications") {
-		t.Errorf("collapsed view should still show the header label; got %q", view)
-	}
-	if !strings.Contains(view, "press n to expand") {
-		t.Errorf("collapsed view should still show the expand hint; got %q", view)
-	}
-	if strings.Contains(view, "ERROR") {
-		t.Errorf("collapsed view must not render a severity tag when nothing is unread; got %q", view)
-	}
-	if strings.Contains(view, "first-read") || strings.Contains(view, "second-read") {
-		t.Errorf("collapsed view must not render a row title when nothing is unread; got %q", view)
 	}
 }
 
@@ -193,44 +117,63 @@ func TestNotificationsPanel_UpsertCoalesceRepaints(t *testing.T) {
 	}
 }
 
-func TestNotificationsPanel_ToggleAndExpandedHeight(t *testing.T) {
+func TestNotificationsPanel_ViewFillsHeight(t *testing.T) {
 	p := NewPanel()
-	p.SetWidth(80)
+	p.SetSize(80, 12)
 	p.Upsert(unreadNotification("01H1", "error", time.Now(), "boom"))
 
-	if p.IsExpanded() {
-		t.Fatal("panel should start collapsed")
-	}
-	p.Toggle()
-	if !p.IsExpanded() {
-		t.Fatal("Toggle should expand the panel")
-	}
-	if p.PanelHeight() != ExpandedH {
-		t.Fatalf("expanded PanelHeight: want %d, got %d", ExpandedH, p.PanelHeight())
-	}
 	view := p.View()
 	if !strings.Contains(view, "boom") {
-		t.Errorf("expanded view should include item title; got %q", view)
+		t.Errorf("view should include item title; got %q", view)
 	}
-	if !strings.Contains(view, "collapse") {
-		t.Errorf("expanded view should show collapse hint; got %q", view)
+	if got := strings.Count(view, "\n") + 1; got != 12 {
+		t.Errorf("view should be 12 lines, got %d", got)
+	}
+}
+
+func TestNotificationsPanel_Badge(t *testing.T) {
+	p := NewPanel()
+	if n, c := p.Badge(); n != 0 || c != nil {
+		t.Fatalf("no unread: want (0, nil), got (%d, %v)", n, c)
+	}
+	now := time.Now()
+	p.Upsert(unreadNotification("01A", "info", now, "a"))
+	p.Upsert(unreadNotification("01B", "warn", now, "b"))
+	p.Upsert(readNotification("01C", "error", now, "c"))
+	p.SetUnread(2)
+	// The read error doesn't count: the dot takes the worst unread severity.
+	if n, c := p.Badge(); n != 2 || c != uikit.ColorWarning {
+		t.Fatalf("want (2, warning), got (%d, %v)", n, c)
+	}
+}
+
+func TestNotificationsPanel_SelectAt(t *testing.T) {
+	p := NewPanel()
+	p.SetSize(80, 10)
+	now := time.Now()
+	p.Upsert(unreadNotification("01A", "info", now, "a"))
+	p.Upsert(unreadNotification("01B", "info", now, "b"))
+	p.CursorToTop()
+	if p.SelectAt(0) {
+		t.Fatal("the header line holds no notification")
+	}
+	if !p.SelectAt(2) || p.Selected().ID != "01A" {
+		t.Fatalf("line 2 is the second row, 01A; got %v", p.Selected())
+	}
+	if p.SelectAt(3) {
+		t.Fatal("below the last row holds no notification")
 	}
 }
 
 func TestNotificationsPanel_MoveCursorBounded(t *testing.T) {
 	p := NewPanel()
-	p.SetWidth(80)
+	p.SetSize(80, 10)
 	now := time.Now()
 	p.Upsert(unreadNotification("01A", "info", now.Add(-2*time.Hour), "first"))
 	p.Upsert(unreadNotification("01B", "warn", now.Add(-time.Hour), "second"))
 	p.Upsert(unreadNotification("01C", "error", now, "third"))
 
-	// Collapsed → no movement.
-	if p.MoveCursor(1) {
-		t.Fatal("MoveCursor on collapsed panel should be a no-op")
-	}
-
-	p.Toggle()
+	p.CursorToTop()
 	if got := p.Selected(); got == nil || got.ID != "01C" {
 		t.Fatalf("initial selection should be the newest item; got %v", got)
 	}
@@ -260,7 +203,7 @@ func TestNotificationsPanel_MarkReadLocalFlipsReadAt(t *testing.T) {
 	if !p.MarkReadLocal("x", now) {
 		t.Fatal("MarkReadLocal on a known unread row must succeed")
 	}
-	p.Toggle()
+	p.CursorToTop()
 	if got := p.Selected(); got == nil || got.ReadAt == nil {
 		t.Fatalf("MarkReadLocal must stamp ReadAt on the row; got %+v", got)
 	}
@@ -281,7 +224,7 @@ func TestNotificationsPanel_MarkUnreadLocalClearsReadAt(t *testing.T) {
 	if !p.MarkUnreadLocal("x") {
 		t.Fatal("MarkUnreadLocal on a read row must succeed")
 	}
-	p.Toggle()
+	p.CursorToTop()
 	if got := p.Selected(); got == nil || got.ReadAt != nil {
 		t.Fatalf("MarkUnreadLocal must clear ReadAt on the row; got %+v", got)
 	}
@@ -317,9 +260,6 @@ func TestNotificationsPanel_SetUnread(t *testing.T) {
 	p.SetUnread(7)
 	if p.unread != 7 {
 		t.Fatalf("SetUnread: want 7, got %d", p.unread)
-	}
-	if p.PanelHeight() != CollapsedH {
-		t.Fatal("SetUnread alone should make the panel visible at collapsed height")
 	}
 	// Negative values are the "server query failed" sentinel; the badge must
 	// keep its last known good value rather than drift to a wrong number.
@@ -376,8 +316,8 @@ func TestNotificationsPanel_LoadHistoricalDoesNotTouchUnread(t *testing.T) {
 		t.Fatal("LoadHistorical with already-known items should be a no-op")
 	}
 
-	// Ordered DESC by ID — newest selected first when expanded.
-	p.Toggle()
+	// Ordered DESC by ID: newest selected first.
+	p.CursorToTop()
 	if got := p.Selected(); got == nil || got.ID != "01B" {
 		t.Fatalf("Selected should be highest ULID; got %v", got)
 	}
@@ -419,9 +359,9 @@ func TestNotificationsPanel_UnreadIDsForRun(t *testing.T) {
 
 func TestNotificationsPanel_MoveCursorBoundaryDoesNotMove(t *testing.T) {
 	p := NewPanel()
-	p.SetWidth(80)
+	p.SetSize(80, 10)
 	p.Upsert(unreadNotification("01H1", "error", time.Now(), "only"))
-	p.Toggle()
+	p.CursorToTop()
 	if p.MoveCursor(1) {
 		t.Fatal("MoveCursor on a single-item list should be a no-op (no boundary movement)")
 	}
@@ -432,9 +372,9 @@ func TestNotificationsPanel_MoveCursorBoundaryDoesNotMove(t *testing.T) {
 
 func TestNotificationsPanel_BumpBoundaryFlashSetsTimestamp(t *testing.T) {
 	p := NewPanel()
-	p.SetWidth(80)
+	p.SetSize(80, 10)
 	p.Upsert(unreadNotification("01H1", "error", time.Now(), "only"))
-	p.Toggle()
+	p.CursorToTop()
 
 	if p.flashActive() {
 		t.Fatal("flash should be inactive before any bump")
@@ -463,9 +403,9 @@ func TestNotificationsPanel_ClearBoundaryFlashIdempotent(t *testing.T) {
 		t.Fatal("ClearBoundaryFlash without a prior bump must leave the field zeroed")
 	}
 
-	p.SetWidth(80)
+	p.SetSize(80, 10)
 	p.Upsert(unreadNotification("01H1", "error", time.Now(), "only"))
-	p.Toggle()
+	p.CursorToTop()
 	p.BumpBoundaryFlash()
 	// Calling Clear while the flash is still in-window must NOT zero the field;
 	// rapid repeat keypresses extend it forward and the early Clear-tick is
@@ -476,25 +416,18 @@ func TestNotificationsPanel_ClearBoundaryFlashIdempotent(t *testing.T) {
 	}
 }
 
-func TestNotificationsPanel_BumpBoundaryFlashNoOpWhenCollapsedOrEmpty(t *testing.T) {
+func TestNotificationsPanel_BumpBoundaryFlashNoOpWhenEmpty(t *testing.T) {
 	p := NewPanel()
-	p.SetWidth(80)
-	// Empty + collapsed → bump must be a no-op.
+	p.SetSize(80, 10)
 	p.BumpBoundaryFlash()
 	if p.flashActive() {
 		t.Fatal("BumpBoundaryFlash on an empty panel should not start a flash")
-	}
-	// Items present but collapsed → bump still no-op (only useful when expanded).
-	p.Upsert(unreadNotification("01H1", "error", time.Now(), "only"))
-	p.BumpBoundaryFlash()
-	if p.flashActive() {
-		t.Fatal("BumpBoundaryFlash while collapsed should not start a flash")
 	}
 }
 
 func TestNotificationsPanel_CountLabelShowsUnreadCountOnly(t *testing.T) {
 	p := NewPanel()
-	p.SetWidth(80)
+	p.SetSize(80, 10)
 	now := time.Now()
 	p.LoadHistorical([]server.NotificationDTO{
 		readNotification("01A", "info", now, "first"),
@@ -503,30 +436,30 @@ func TestNotificationsPanel_CountLabelShowsUnreadCountOnly(t *testing.T) {
 	p.SetUnread(1)
 	view := p.View()
 	if !strings.Contains(view, "Notifications (1)") {
-		t.Errorf("collapsed view should show single-number badge; got %q", view)
+		t.Errorf("view should show single-number badge; got %q", view)
 	}
 	if strings.Contains(view, "unread") {
-		t.Errorf("collapsed view should not contain the word 'unread'; got %q", view)
+		t.Errorf("view should not contain the word 'unread'; got %q", view)
 	}
 	// Server emits the post-mutation count via SSE → SetUnread(0) drops the
 	// parens entirely so pressing "r" produces visible feedback.
 	p.SetUnread(0)
 	view = p.View()
 	if !strings.Contains(view, "Notifications") {
-		t.Errorf("with no unread, collapsed view should still show 'Notifications'; got %q", view)
+		t.Errorf("with no unread, the view should still show 'Notifications'; got %q", view)
 	}
 	if strings.Contains(view, "Notifications (") {
-		t.Errorf("with no unread, collapsed view must not show a count badge; got %q", view)
+		t.Errorf("with no unread, the view must not show a count badge; got %q", view)
 	}
 }
 
 func TestNotificationsPanel_ReadItemHidesSeverityDot(t *testing.T) {
 	p := NewPanel()
-	p.SetWidth(80)
+	p.SetSize(80, 10)
 	t0 := time.Now()
 	p.Upsert(readNotification("01A", "error", t0.Add(-time.Hour), "old"))
 	p.Upsert(unreadNotification("01B", "error", t0.Add(time.Hour), "fresh"))
-	p.Toggle()
+	p.CursorToTop()
 
 	view := p.View()
 	if !strings.Contains(view, "fresh") || !strings.Contains(view, "old") {
@@ -562,67 +495,19 @@ func TestScheduleFlashClear_TickBodyProducesClearMsg(t *testing.T) {
 	}
 }
 
-// TestNotificationsPanel_ToggleCollapsesAndExpands cycles the panel through
-// both states so the collapse branch of Toggle (else of `if p.expanded`) is
-// executed. The first Toggle expanded; a second Toggle should collapse.
-func TestNotificationsPanel_ToggleCollapsesAndExpands(t *testing.T) {
+// TestNotificationsPanel_SetSizeClampsNegativeToZero exercises the w<0 guard
+// inside SetSize so the clamping branch is covered.
+func TestNotificationsPanel_SetSizeClampsNegativeToZero(t *testing.T) {
 	p := NewPanel()
-	p.SetWidth(80)
-	p.Upsert(unreadNotification("01ID", "info", time.Now(), "hello"))
-	p.Toggle()
-	if !p.IsExpanded() {
-		t.Fatal("first Toggle should expand")
-	}
-	p.Toggle()
-	if p.IsExpanded() {
-		t.Fatal("second Toggle should collapse")
-	}
-}
-
-// TestNotificationsPanel_SetWidthClampsNegativeToZero exercises the w<0 guard
-// inside SetWidth so the clamping branch is covered.
-func TestNotificationsPanel_SetWidthClampsNegativeToZero(t *testing.T) {
-	p := NewPanel()
-	p.SetWidth(-5)
+	p.SetSize(-5, 10)
 	if p.width != 0 {
 		t.Fatalf("width = %d, want 0", p.width)
 	}
 }
 
-// TestNotificationsPanel_SelectedNilWhenCollapsedOrOutOfRange ensures Selected
-// returns nil in both guarded branches: collapsed and cursor-out-of-range.
-func TestNotificationsPanel_SelectedNilWhenCollapsedOrOutOfRange(t *testing.T) {
+func TestNotificationsPanel_SelectedNilWhenEmpty(t *testing.T) {
 	p := NewPanel()
 	if got := p.Selected(); got != nil {
-		t.Fatalf("Selected on empty collapsed panel must be nil; got %v", got)
+		t.Fatalf("Selected on an empty panel must be nil; got %v", got)
 	}
-	p.Upsert(unreadNotification("a", "info", time.Now(), "t"))
-	// Still collapsed — selection is meaningless.
-	if p.Selected() != nil {
-		t.Fatal("Selected while collapsed must be nil")
-	}
-}
-
-func TestRefreshLabels_CollapsedIsNoOp(t *testing.T) {
-	p := NewPanel()
-	p.SetWidth(120)
-	p.Upsert(unreadNotification("01HX", "info", time.Now(), "t"))
-	// Collapsed: RefreshLabels must not rebuild content (cheap branch).
-	p.RefreshLabels()
-	if p.IsExpanded() {
-		t.Fatal("RefreshLabels must not flip expanded state")
-	}
-}
-
-func TestRefreshLabels_ExpandedRebuildsContent(t *testing.T) {
-	p := NewPanel()
-	p.SetWidth(120)
-	p.Upsert(unreadNotification("01HX", "info", time.Now().Add(-5*time.Minute), "t"))
-	p.Toggle()
-	if !p.IsExpanded() {
-		t.Fatal("precondition: panel must be expanded")
-	}
-	// Just exercising the expanded path of RefreshLabels — relative-time labels
-	// are re-rendered behind p.View()'s cache.
-	p.RefreshLabels()
 }

@@ -13,7 +13,8 @@ import (
 )
 
 func TestPage_String(t *testing.T) {
-	assert.Equal(t, "Home", PageHome.String())
+	assert.Equal(t, "Dashboard", PageHome.String())
+	assert.Equal(t, "Runs", PageRuns.String())
 	assert.Equal(t, "Info", PageInfo.String())
 	assert.Equal(t, "Debug", PageDebug.String())
 	assert.Equal(t, "Unknown", Page(99).String())

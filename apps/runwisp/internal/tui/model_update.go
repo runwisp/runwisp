@@ -127,6 +127,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.infoView.SetTaskUsage(msg.Usage)
 			m.info.StoppedServices = msg.Stopped
 			m.info.TaskCommands = msg.Commands
+			m.nextRuns = msg.NextRuns
 			m.lastRuns = lastRuns{}
 			maps.Copy(m.lastRuns, msg.LastRuns)
 			if m.currentRun() != nil {
@@ -166,8 +167,8 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleReloadResult(msg)
 	case uikit.MetricsHistoryMsg:
 		m.handleMetricsHistory(msg)
-	case uikit.RunSummaryMsg:
-		m.handleRunSummary(msg)
+	case uikit.DashboardRunsMsg, uikit.RunActivityMsg, uikit.ActivityRefetchMsg:
+		return m, m.handleDashboardMsg(msg)
 	case uikit.TaskSummaryMsg:
 		m.dialogs.ApplyTaskSummary(msg)
 	default:
@@ -733,14 +734,15 @@ func (m Model) handleTick() (tea.Model, tea.Cmd) {
 	if m.execList.NeedsFetch() {
 		cmds = append(cmds, m.fetchExecWindow())
 	}
-	if m.sidebar.ActivePage() == uikit.PageInfo {
-		cmds = append(cmds, m.streams.FetchSystemStats())
+	if time.Since(m.lastActivityFetch) >= activityRefresh {
+		m.lastActivityFetch = time.Now()
+		cmds = append(cmds, m.streams.FetchRunActivity())
 	}
 	if time.Since(m.lastInfoFetch) >= infoPollInterval {
 		m.lastInfoFetch = time.Now()
 		cmds = append(cmds, m.streams.FetchDaemonInfo(), m.streams.FetchTaskState())
 	}
-	if m.notifications.PanelHeight() > 0 {
+	if m.sidebar.ActivePage() == uikit.PageNotifications {
 		m.notifications.RefreshLabels()
 	}
 	return m, tea.Batch(cmds...)
@@ -761,7 +763,7 @@ func (m *Model) handleFlashExpired() {
 
 func (m *Model) handleSystemStats(msg uikit.SystemStatsMsg) {
 	if msg.Err == nil && msg.Stats != nil {
-		m.infoView.UpdateStats(msg.Stats)
+		m.dashboard.SetStats(msg.Stats)
 	}
 }
 
@@ -850,13 +852,7 @@ func reloadSummary(r *model.ReloadResult) string {
 
 func (m *Model) handleMetricsHistory(msg uikit.MetricsHistoryMsg) {
 	if msg.Err == nil && msg.Samples != nil {
-		m.infoView.LoadHistory(msg.Samples)
-	}
-}
-
-func (m *Model) handleRunSummary(msg uikit.RunSummaryMsg) {
-	if msg.Err == nil && msg.Summary != nil {
-		m.infoView.UpdateRunSummary(msg.Summary)
+		m.dashboard.LoadHistory(msg.Samples)
 	}
 }
 
@@ -885,6 +881,18 @@ func (m *Model) maybeLoadOlderLogs() tea.Cmd {
 // handleSSEEvent processes a parsed event off the unified stream: run
 // lifecycle events (the default, handled below) and notification events
 // (created/updated/unreadCountChanged) share this one connection.
+// handleRunDeleted drops a deleted run from the dashboard and recounts the
+// activity chart.
+func (m *Model) handleRunDeleted(evt apiclient.RunStreamEvent) tea.Cmd {
+	var del server.RunDeletedSSEEvent
+	if err := json.Unmarshal(evt.Data, &del); err != nil {
+		m.debugView.AppendLine("Failed to parse event: " + err.Error())
+		return nil
+	}
+	m.dashboard.RemoveRun(del.RunID)
+	return m.scheduleActivityRefetch()
+}
+
 func (m *Model) handleSSEEvent(evt apiclient.RunStreamEvent) tea.Cmd {
 	if m.handleNotificationSSEEvent(evt) {
 		return nil
@@ -894,22 +902,28 @@ func (m *Model) handleSSEEvent(evt apiclient.RunStreamEvent) tea.Cmd {
 		return nil
 	}
 
+	if evt.Type == string(events.EventRunDeleted) {
+		return m.handleRunDeleted(evt)
+	}
+
 	var runEvt server.RunEventBody
 	if err := json.Unmarshal(evt.Data, &runEvt); err != nil {
 		m.debugView.AppendLine("Failed to parse event: " + err.Error())
 		return nil
 	}
 
+	var cmds []tea.Cmd
 	if runEvt.Run != nil {
 		m.execWindow.UpsertRun(*runEvt.Run)
 		m.lastRuns.observe(*runEvt.Run)
+		cmds = append(cmds, m.observeDashboardRun(evt.Type, *runEvt.Run))
 
 		// Update exec view if watching this run.
 		if m.execView != nil && m.execView.RunID() == runEvt.Run.ID {
 			prevStatus := m.execView.Run.Status
 			m.execView.Run = runEvt.Run
 			if runEvt.Run.Status == model.PhaseRunning && prevStatus != model.PhaseRunning {
-				return m.streams.StartLogStream(runEvt.Run, -int64(execlist.LogTailLines))
+				cmds = append(cmds, m.streams.StartLogStream(runEvt.Run, -int64(execlist.LogTailLines)))
 			}
 		}
 
@@ -917,16 +931,16 @@ func (m *Model) handleSSEEvent(evt apiclient.RunStreamEvent) tea.Cmd {
 		if m.execView == nil && runEvt.Run.Status == model.PhaseRunning &&
 			m.sidebar.ActiveTask() == runEvt.Run.TaskName &&
 			m.isSingleInstanceService(runEvt.Run.TaskName) {
-			return m.openExecView(runEvt.Run)
+			cmds = append(cmds, m.openExecView(runEvt.Run))
 		}
 	}
 
-	return nil
+	return tea.Batch(cmds...)
 }
 
 // handleSystemSample takes the live CPU and memory use off a system sample, so
-// the task header, the Info page and an open run's header follow it as it
-// changes.
+// the task header, the Info page, the dashboard and an open run's header
+// follow it as it changes.
 func (m *Model) handleSystemSample(evt apiclient.RunStreamEvent) {
 	var sample server.SystemSampleSSEEvent
 	if err := json.Unmarshal(evt.Data, &sample); err != nil {
@@ -935,6 +949,7 @@ func (m *Model) handleSystemSample(evt apiclient.RunStreamEvent) {
 	}
 	m.info.TaskUsage = sample.Tasks
 	m.info.RunUsage = sample.Runs
+	m.dashboard.ApplySample(sample.Sample, sample.Uptime)
 	m.infoView.SetTaskUsage(sample.Tasks)
 	m.execList.SetLive(sample.Runs, sample.OutputLines)
 	if m.execView != nil {

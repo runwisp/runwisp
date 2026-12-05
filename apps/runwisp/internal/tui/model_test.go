@@ -434,7 +434,7 @@ func TestOpenRunByID_DeletedRunReportsNotFound(t *testing.T) {
 func TestResolveTaskName_PanelMainReturnsSidebarActive(t *testing.T) {
 	tasks := []model.Task{{Name: "backup-db"}}
 	m := newTestModel(tasks)
-	selectSidebarItem(&m, 1)
+	selectSidebarItem(&m, 3)
 	m.focusMainPanel()
 
 	if name := m.resolveTaskName(); name != "backup-db" {

@@ -54,30 +54,32 @@ func TestCaptureTUIDemo(t *testing.T) {
 		"TERM=xterm-256color", "COLORTERM=truecolor")
 	defer s.forceStop()
 
-	// Home: wait for the recent-activity table to populate, then mark this as
+	// Dashboard: wait for the task list to populate, then mark this as
 	// the point the replay should switch from an instant fast-forward to real
 	// time. Everything before it (daemon connect, initial paint) still gets
 	// replayed, into a fresh browser terminal that needs it to reach the same
 	// state, just without spending clip time on it, so the clip opens on the
-	// clean, populated Home screen with no "Connecting…" flash.
-	s.waitForScreen(t, 10*time.Second, "populated recent-activity table", recentActivityPopulated)
+	// clean, populated Dashboard with no "Connecting…" flash.
+	s.waitForScreen(t, 10*time.Second, "populated dashboard task list", dashboardPopulated)
 	time.Sleep(300 * time.Millisecond)
 	markTime := s.elapsed()
 	time.Sleep(800 * time.Millisecond)
 
 	m := &demoMouse{s: s, col: 90, row: 12}
 
-	// Home: the pointer sweeps the recent-activity table (rows highlight under
-	// it), then the wheel scrolls it.
+	// Dashboard: the pointer sweeps the panels (rows highlight under it), then
+	// the wheel scrolls the page.
 	m.glideTo(t, 70, 8)
 	m.glideTo(t, 70, 20)
 	m.wheel(t, true, 4)
 	m.wheel(t, false, 4)
 	time.Sleep(300 * time.Millisecond)
 
-	// Failures stay visible: cycle the status filter to FAILED
-	// (all -> running -> succeeded -> failed), then double-click the top failed
-	// run to show its captured stderr.
+	// Failures stay visible: open the Runs page, cycle the status filter to
+	// FAILED (all -> running -> succeeded -> failed), then double-click the top
+	// failed run to show its captured stderr.
+	m.click(t, "Runs", sidebar)
+	time.Sleep(300 * time.Millisecond)
 	s.press(t, keyRight)
 	time.Sleep(300 * time.Millisecond)
 	s.press(t, "f", "f", "f")

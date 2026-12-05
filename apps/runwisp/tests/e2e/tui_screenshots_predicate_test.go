@@ -15,73 +15,65 @@ import "testing"
 // match and the shot always timed out. Keeping the predicate pure and testing it
 // here means the sentinel can't rot unnoticed again.
 
-// homeScreenPopulated is a real capture of the demo-seeded home screen, trimmed to
-// the rows that matter. Note the sidebar on the left and the table on the right.
-const homeScreenPopulated = `
- ⟡ RunWisp                    Home
-   v0.0.0-dev
-   still-dew
-                              ⮕  Open Web UI
- ▸ Home                       Web UI  https://runwisp.acme-notes.example
- Backups                      Password  ••••••••••••••••••••••
-     backup-postgres
-     backup-restore-test      TASK                        STATUS       STARTED     DURATION   TRIGGER
- Health                       queue-worker#2              running      9s ago      9.1s       service
-     cache-prewarm-probe      queue-worker#1              running      9s ago      9.1s       service
-     healthcheck-api          healthcheck-api             success      1m ago      125ms      cron
+// dashboardScreenPopulated is a capture of the demo-seeded dashboard, trimmed to
+// the task list. Note the sidebar on the left and the panel on the right.
+const dashboardScreenPopulated = `
+ ⟡ RunWisp                    Dashboard
+ ▸ Dashboard                ┌─ Tasks ────────────────────────────────────────────── 24 of 24 ─┐
+   Runs                     │  All 24   Attention 1   Running 2   Scheduled 14   Manual 7     │
+ Backups                    │   NAME                    SCHEDULE         LAST RUN    NEXT RUN │
+     backup-postgres        │ ✗ backup-restore-test     daily 03:30      2h ago      in 9h    │
+     backup-restore-test    │ ● queue-worker            service          9s ago      service  │
 `
 
-// homeScreenEmpty is the same screen before any run rows have landed: headers
-// painted, body still showing the empty-state message.
-const homeScreenEmpty = `
- ⟡ RunWisp                    Home
-   v0.0.0-dev
- ▸ Home                       Web UI  https://runwisp.acme-notes.example
- Backups                      Password  ••••••••••••••••••••••
-     backup-postgres          TASK                        STATUS       STARTED     DURATION   TRIGGER
-     backup-restore-test      No executions yet. Waiting for tasks to run...
+// dashboardScreenEmpty is the same screen before any runs have landed: the
+// header is painted, and the rows have no last run yet.
+const dashboardScreenEmpty = `
+ ⟡ RunWisp                    Dashboard
+ ▸ Dashboard                ┌─ Tasks ────────────────────────────────────────────── 24 of 24 ─┐
+   Runs                     │   NAME                    SCHEDULE         LAST RUN    NEXT RUN │
+ Backups                    │ · backup-postgres         daily 02:00      no runs yet in 8h    │
 `
 
-// homeScreenLoading is the screen before the table itself has rendered.
-const homeScreenLoading = `
- ⟡ RunWisp                    Home
-   v0.0.0-dev
- ▸ Home                       Web UI  https://runwisp.acme-notes.example
- Backups                      Password  ••••••••••••••••••••••
+// dashboardScreenLoading is the screen before the task list has rendered.
+const dashboardScreenLoading = `
+ ⟡ RunWisp                    Dashboard
+ ▸ Dashboard                  Web UI  https://runwisp.acme-notes.example
+   Runs                       Password  ••••••••••••••••••••••
 `
 
-func TestRecentActivityPopulated(t *testing.T) {
+func TestDashboardPopulated(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name   string
 		screen string
 		want   bool
 	}{
-		{"populated table", homeScreenPopulated, true},
-		{"header but no rows", homeScreenEmpty, false},
-		{"table not yet rendered", homeScreenLoading, false},
+		{"populated list", dashboardScreenPopulated, true},
+		{"header but no runs", dashboardScreenEmpty, false},
+		{"list not yet rendered", dashboardScreenLoading, false},
 		{"blank screen", "", false},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := recentActivityPopulated(tc.screen); got != tc.want {
-				t.Errorf("recentActivityPopulated() = %v, want %v", got, tc.want)
+			if got := dashboardPopulated(tc.screen); got != tc.want {
+				t.Errorf("dashboardPopulated() = %v, want %v", got, tc.want)
 			}
 		})
 	}
 }
 
-// A row above the header must not count — the chrome above the table (the Web UI
-// URL, the fingerprint) is outside the region the predicate inspects.
-func TestRecentActivityPopulatedIgnoresRowsAboveHeader(t *testing.T) {
+// A relative time above the header must not count: the panels above the task
+// list (Recent activity, Needs attention) are outside the region inspected.
+func TestDashboardPopulatedIgnoresRowsAboveHeader(t *testing.T) {
 	t.Parallel()
 	screen := `
- ▸ Home                       Last synced 4m ago
- Backups                      TASK          STATUS    STARTED    DURATION   TRIGGER
-     backup-postgres          No executions yet. Waiting for tasks to run...
+ ▸ Dashboard                │ backup-postgres     success   4m ago │
+   Runs                     │   NAME          SCHEDULE    LAST RUN    NEXT RUN │
+     backup-postgres        │ · backup-postgres  daily    no runs yet in 8h    │
 `
-	if recentActivityPopulated(screen) {
-		t.Error("recentActivityPopulated() = true, want false: ' ago' above the header is not a run row")
+	if dashboardPopulated(screen) {
+		t.Error("dashboardPopulated() = true, want false: ' ago' above the header is not a task row")
 	}
 }
