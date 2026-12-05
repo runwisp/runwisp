@@ -2,7 +2,6 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 
 <script lang="ts">
-    import { RadioTower } from "@lucide/svelte";
     import { Card, formatTimeHM } from "@runwisp/ui";
     import type { RunActivity } from "@runwisp/common";
     import { formatCompactCount } from "./overview-format.js";
@@ -95,174 +94,165 @@
     }
 </script>
 
-<div class="flex flex-col gap-5">
-    {#if systemStore.stationEnabled}
-        <p class="flex items-center gap-1.5 text-xs text-on-surface-muted">
-            <RadioTower size={12} class="shrink-0 text-info" />
-            Managed by RunWisp Station · scheduling handled in the station.
-        </p>
-    {/if}
-
-    <Card padding="lg" class="flex-1">
-        <div class="grid gap-x-6 gap-y-6 md:grid-cols-[minmax(0,1fr)_auto]">
-            <div class="min-w-0">
-                <!-- Headline: the day's count, or the hovered hour's. -->
-                <div class="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
-                    <div>
-                        <p class="font-mono text-xs text-on-surface-muted tabular-nums">
-                            {focus ? hourRange(focus.start) : "Last 24 hours"}
-                        </p>
-                        <p class="mt-1 flex items-baseline gap-1.5">
-                            <span
-                                class="font-mono text-[28px] leading-none font-semibold tracking-[-0.03em] text-on-surface tabular-nums"
-                            >
-                                {formatCompactCount(shownRuns)}
-                            </span>
-                            <span class="font-mono text-sm text-on-surface-muted">
-                                {shownRuns === 1 ? "run" : "runs"}
-                            </span>
-                        </p>
-                    </div>
-                    <ul
-                        class="flex items-center gap-4 pb-0.5 font-mono text-xs text-on-surface-muted tabular-nums"
-                    >
-                        {#each LEGEND as item (item.key)}
-                            <li class="flex items-center gap-1.5">
-                                <span
-                                    class="size-2 rounded-full bg-current {item.color}"
-                                    aria-hidden="true"
-                                ></span>
-                                <span class="font-semibold text-on-surface">
-                                    {formatCompactCount(shown[item.key])}
-                                </span>
-                                {item.label}
-                            </li>
-                        {/each}
-                    </ul>
+<Card padding="lg">
+    <div class="grid gap-x-6 gap-y-6 md:grid-cols-[minmax(0,1fr)_auto]">
+        <div class="min-w-0">
+            <!-- Headline: the day's count, or the hovered hour's. -->
+            <div class="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
+                <div>
+                    <p class="font-mono text-xs text-on-surface-muted tabular-nums">
+                        {focus ? hourRange(focus.start) : "Last 24 hours"}
+                    </p>
+                    <p class="mt-1 flex items-baseline gap-1.5">
+                        <span
+                            class="font-mono text-[28px] leading-none font-semibold tracking-[-0.03em] text-on-surface tabular-nums"
+                        >
+                            {formatCompactCount(shownRuns)}
+                        </span>
+                        <span class="font-mono text-sm text-on-surface-muted">
+                            {shownRuns === 1 ? "run" : "runs"}
+                        </span>
+                    </p>
                 </div>
+                <ul
+                    class="flex items-center gap-4 pb-0.5 font-mono text-xs text-on-surface-muted tabular-nums"
+                >
+                    {#each LEGEND as item (item.key)}
+                        <li class="flex items-center gap-1.5">
+                            <span
+                                class="size-2 rounded-full bg-current {item.color}"
+                                aria-hidden="true"
+                            ></span>
+                            <span class="font-semibold text-on-surface">
+                                {formatCompactCount(shown[item.key])}
+                            </span>
+                            {item.label}
+                        </li>
+                    {/each}
+                </ul>
+            </div>
 
-                <!-- Plot: gridlines at half and at the scale's top, labelled on
-                     the right; one bar per hour. -->
-                <div class="mt-5 flex gap-2">
-                    <div class="relative min-w-0 flex-1">
-                        <div
-                            class="pointer-events-none absolute inset-x-0 top-0 h-24"
-                            aria-hidden="true"
-                        >
-                            <div
-                                class="absolute inset-x-0 top-0 border-t border-dashed border-outline"
-                            ></div>
-                            <div
-                                class="absolute inset-x-0 top-1/2 border-t border-dashed border-outline"
-                            ></div>
-                        </div>
-                        <div
-                            class="relative grid h-24 grid-cols-[repeat(24,minmax(0,1fr))] border-b border-outline-hover"
-                            role="img"
-                            aria-label="Runs per hour over the last 24 hours: {String(
-                                dayTotals.succeeded,
-                            )} succeeded, {String(dayTotals.failed)} failed, {String(
-                                dayTotals.other,
-                            )} other"
-                            onpointerleave={() => (hovered = undefined)}
-                        >
-                            {#each hours as h, i (h.start.getTime())}
-                                <!-- The whole column is the hover target, not just the bar. -->
-                                <div
-                                    class="flex h-full flex-col justify-end px-[17%] {hovered !==
-                                        undefined && hovered !== i
-                                        ? 'opacity-35'
-                                        : ''}"
-                                    onpointerenter={() => (hovered = i)}
-                                    aria-hidden="true"
-                                >
-                                    {#if h.total > 0}
-                                        <div
-                                            class="flex min-h-[3px] flex-col overflow-hidden rounded-t-[3px]"
-                                            style:height="{String((100 * h.total) / scaleTop)}%"
-                                        >
-                                            {#each STACK as part (part.key)}
-                                                {#if h[part.key] > 0}
-                                                    <span
-                                                        class="min-h-[2px] basis-0 bg-current {part.color}"
-                                                        style:flex-grow={h[part.key]}
-                                                    ></span>
-                                                {/if}
-                                            {/each}
-                                        </div>
-                                    {/if}
-                                </div>
-                            {/each}
-                            {#if activity && dayRuns === 0}
-                                <p
-                                    class="absolute inset-0 flex items-center justify-center text-xs text-on-surface-faint"
-                                >
-                                    No runs in the last 24 hours
-                                </p>
-                            {/if}
-                        </div>
-                        <!-- Hour marks every six hours, at the start of their column; none
-                             close enough to "now" to run into it. -->
-                        <div
-                            class="mt-1.5 grid grid-cols-[repeat(24,minmax(0,1fr))] font-mono text-[10px] text-on-surface-faint tabular-nums"
-                            aria-hidden="true"
-                        >
-                            {#each hours as h, i (h.start.getTime())}
-                                <span class="whitespace-nowrap">
-                                    {#if i === hours.length - 1}
-                                        <span class="block text-right">now</span>
-                                    {:else if h.start.getHours() % 6 === 0 && i < hours.length - 3}
-                                        {formatTimeHM(h.start)}
-                                    {/if}
-                                </span>
-                            {/each}
-                        </div>
-                    </div>
+            <!-- Plot: gridlines at half and at the scale's top, labelled on
+                 the right; one bar per hour. -->
+            <div class="mt-5 flex gap-2">
+                <div class="relative min-w-0 flex-1">
                     <div
-                        class="relative h-24 w-6 shrink-0 font-mono text-[10px] text-on-surface-faint tabular-nums"
+                        class="pointer-events-none absolute inset-x-0 top-0 h-24"
                         aria-hidden="true"
                     >
-                        <span class="absolute top-0 -translate-y-1/2">
-                            {formatCompactCount(scaleTop)}
-                        </span>
-                        {#if scaleTop > 1}
-                            <span class="absolute top-1/2 -translate-y-1/2">
-                                {formatCompactCount(scaleTop / 2)}
-                            </span>
+                        <div
+                            class="absolute inset-x-0 top-0 border-t border-dashed border-outline"
+                        ></div>
+                        <div
+                            class="absolute inset-x-0 top-1/2 border-t border-dashed border-outline"
+                        ></div>
+                    </div>
+                    <div
+                        class="relative grid h-24 grid-cols-[repeat(24,minmax(0,1fr))] border-b border-outline-hover"
+                        role="img"
+                        aria-label="Runs per hour over the last 24 hours: {String(
+                            dayTotals.succeeded,
+                        )} succeeded, {String(dayTotals.failed)} failed, {String(
+                            dayTotals.other,
+                        )} other"
+                        onpointerleave={() => (hovered = undefined)}
+                    >
+                        {#each hours as h, i (h.start.getTime())}
+                            <!-- The whole column is the hover target, not just the bar. -->
+                            <div
+                                class="flex h-full flex-col justify-end px-[17%] {hovered !==
+                                    undefined && hovered !== i
+                                    ? 'opacity-35'
+                                    : ''}"
+                                onpointerenter={() => (hovered = i)}
+                                aria-hidden="true"
+                            >
+                                {#if h.total > 0}
+                                    <div
+                                        class="flex min-h-[3px] flex-col overflow-hidden rounded-t-[3px]"
+                                        style:height="{String((100 * h.total) / scaleTop)}%"
+                                    >
+                                        {#each STACK as part (part.key)}
+                                            {#if h[part.key] > 0}
+                                                <span
+                                                    class="min-h-[2px] basis-0 bg-current {part.color}"
+                                                    style:flex-grow={h[part.key]}
+                                                ></span>
+                                            {/if}
+                                        {/each}
+                                    </div>
+                                {/if}
+                            </div>
+                        {/each}
+                        {#if activity && dayRuns === 0}
+                            <p
+                                class="absolute inset-0 flex items-center justify-center text-xs text-on-surface-faint"
+                            >
+                                No runs in the last 24 hours
+                            </p>
                         {/if}
-                        <span class="absolute bottom-0 translate-y-1/2">0</span>
+                    </div>
+                    <!-- Hour marks every six hours, at the start of their column; none
+                         close enough to "now" to run into it. -->
+                    <div
+                        class="mt-1.5 grid grid-cols-[repeat(24,minmax(0,1fr))] font-mono text-[10px] text-on-surface-faint tabular-nums"
+                        aria-hidden="true"
+                    >
+                        {#each hours as h, i (h.start.getTime())}
+                            <span class="whitespace-nowrap">
+                                {#if i === hours.length - 1}
+                                    <span class="block text-right">now</span>
+                                {:else if h.start.getHours() % 6 === 0 && i < hours.length - 3}
+                                    {formatTimeHM(h.start)}
+                                {/if}
+                            </span>
+                        {/each}
                     </div>
                 </div>
-            </div>
-
-            <!-- Two rings, each beside the number it draws, and the lifetime
-                 count under them. -->
-            <div
-                class="flex flex-col justify-center gap-5 border-t border-outline-faint pt-5 md:border-t-0 md:border-l md:pt-0 md:pl-6"
-            >
-                <div class="flex flex-row flex-wrap gap-x-8 gap-y-5 md:flex-col">
-                    {@render ring(
-                        healthSlices,
-                        tasks.length > 0 ? String(healthy) : "—",
-                        tasks.length > 0 ? `/${String(tasks.length)}` : "",
-                        "tasks healthy",
-                        attention > 0 ? "text-danger-soft-text" : "text-on-surface",
-                    )}
-                    {@render ring(
-                        outcomeSlices(dayTotals),
-                        success === undefined ? "—" : String(success),
-                        success === undefined ? "" : "%",
-                        "runs succeeded",
-                        successTone(success),
-                    )}
+                <div
+                    class="relative h-24 w-6 shrink-0 font-mono text-[10px] text-on-surface-faint tabular-nums"
+                    aria-hidden="true"
+                >
+                    <span class="absolute top-0 -translate-y-1/2">
+                        {formatCompactCount(scaleTop)}
+                    </span>
+                    {#if scaleTop > 1}
+                        <span class="absolute top-1/2 -translate-y-1/2">
+                            {formatCompactCount(scaleTop / 2)}
+                        </span>
+                    {/if}
+                    <span class="absolute bottom-0 translate-y-1/2">0</span>
                 </div>
-                <p class="font-mono text-xs whitespace-nowrap text-on-surface-faint tabular-nums">
-                    {formatCompactCount(totalRuns)} all time · up {systemStore.uptime}
-                </p>
             </div>
         </div>
-    </Card>
-</div>
+
+        <!-- Two rings, each beside the number it draws, and the lifetime
+             count under them. -->
+        <div
+            class="flex flex-col justify-center gap-5 border-t border-outline-faint pt-5 md:border-t-0 md:border-l md:pt-0 md:pl-6"
+        >
+            <div class="flex flex-row flex-wrap gap-x-8 gap-y-5 md:flex-col">
+                {@render ring(
+                    healthSlices,
+                    tasks.length > 0 ? String(healthy) : "—",
+                    tasks.length > 0 ? `/${String(tasks.length)}` : "",
+                    "tasks healthy",
+                    attention > 0 ? "text-danger-soft-text" : "text-on-surface",
+                )}
+                {@render ring(
+                    outcomeSlices(dayTotals),
+                    success === undefined ? "—" : String(success),
+                    success === undefined ? "" : "%",
+                    "runs succeeded",
+                    successTone(success),
+                )}
+            </div>
+            <p class="font-mono text-xs whitespace-nowrap text-on-surface-faint tabular-nums">
+                {formatCompactCount(totalRuns)} all time · up {systemStore.uptime}
+            </p>
+        </div>
+    </div>
+</Card>
 
 {#snippet ring(slices: DonutSlice[], value: string, unit: string, label: string, tone: string)}
     <figure class="flex items-center gap-3">
