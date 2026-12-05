@@ -111,6 +111,7 @@ func runValidate(w io.Writer, f Flags, opts validateOpts) error {
 			Services:       services,
 			Warnings:       messagesFromStrings(config.Warnings(cfg)),
 			Errors:         []messageJSON{},
+			Notes:          messagesFromStrings(validateNotes(cfg)),
 			Schedules:      schedules,
 		})
 	}
@@ -132,6 +133,9 @@ func runValidate(w io.Writer, f Flags, opts validateOpts) error {
 	// `validate` run surfaces them before deploy. They don't affect exit code.
 	for _, warning := range config.Warnings(cfg) {
 		fmt.Fprintf(w, "! %s\n", warning)
+	}
+	for _, note := range validateNotes(cfg) {
+		fmt.Fprintf(w, "note: %s\n", note)
 	}
 	// Held tasks are not a finding — the config is fine, RunWisp is just standing
 	// down for cron — so they get their own block instead of another "!" line.

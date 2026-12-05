@@ -252,3 +252,37 @@ func TestRunValidate_WithoutTomlPointsAtTheApp(t *testing.T) {
 	assert.Contains(t, ufe.details, "php artisan runwisp:check")
 	assert.NotContains(t, ufe.title, "is not valid")
 }
+
+func TestRunValidateNotesRawDockerCompose(t *testing.T) {
+	t.Parallel()
+	f := writeValidateConfig(t, `
+[tasks.deploy]
+run = "cd /srv/app && docker compose pull && docker compose up -d"
+
+[tasks.legacy]
+run = "docker-compose restart web"
+
+[tasks.plain]
+run = "docker ps"
+`)
+	var out strings.Builder
+	require.NoError(t, runValidate(&out, f, validateOpts{}))
+	assert.Contains(t, out.String(), "note: tasks \"deploy\", \"legacy\" run docker compose by hand.")
+	assert.Contains(t, out.String(), "[compose.<name>]")
+	assert.NotContains(t, out.String(), "\"plain\"")
+
+	var buf bytes.Buffer
+	require.NoError(t, runValidate(&buf, f, validateOpts{JSON: true}))
+	var doc struct{ Notes []struct{ Message string } }
+	require.NoError(t, json.Unmarshal(buf.Bytes(), &doc))
+	require.Len(t, doc.Notes, 1)
+	assert.Contains(t, doc.Notes[0].Message, "[compose.<name>]")
+}
+
+func TestRunValidateNoNoteWithoutDockerCompose(t *testing.T) {
+	t.Parallel()
+	f := writeValidateConfig(t, "[tasks.t]\nrun = \"docker ps\"\n")
+	var buf bytes.Buffer
+	require.NoError(t, runValidate(&buf, f, validateOpts{JSON: true}))
+	assert.NotContains(t, buf.String(), "notes")
+}

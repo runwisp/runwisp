@@ -128,6 +128,11 @@ Loads and checks `runwisp.toml` exactly like daemon startup, then prints a
 summary (task and service counts, the timezone) and any warnings. Starts
 nothing. Exits non-zero on an invalid config.
 
+It also prints notes, which are suggestions rather than problems, such as using
+[`[compose.*]`](/configuration/compose/) when a task's `run` calls
+`docker compose` itself. With `--json`, they are in a `notes` array that is
+present only when one applies.
+
 | Flag        | Description                                                                                                                                                                                                                                                                                                     |
 | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `--explain` | Since 1.7. Describe each schedule in words and list its next 3 firings in the zone the scheduler uses, with [daylight saving](/concepts/scheduling/) effects marked. `@every` schedules are described but not previewed, since they count from when the daemon starts. With `--json`, adds a `schedules` array. |

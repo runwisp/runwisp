@@ -317,6 +317,8 @@ type validateJSONDoc struct {
 	Services       int           `json:"services"`
 	Warnings       []messageJSON `json:"warnings"`
 	Errors         []messageJSON `json:"errors"`
+	// Notes are recommendations, not problems; present only when one applies.
+	Notes []messageJSON `json:"notes,omitempty"`
 	// Schedules is present only with --explain.
 	Schedules []scheduleJSON `json:"schedules,omitempty"`
 }
