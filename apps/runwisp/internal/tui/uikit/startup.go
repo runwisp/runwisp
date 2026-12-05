@@ -58,6 +58,9 @@ type StartupInfo struct {
 	AuthDisabled bool
 
 	StationEnabled bool
+	// SchedulingActive is false when the local scheduler is off (a station
+	// owns scheduling), so the dashboard hides next-run panels and tabs.
+	SchedulingActive bool
 	// ServiceManaged is true when the daemon runs under systemd / launchd.
 	// The quit dialog then drops its "Shut Down" option in favour of a
 	// `runwisp stop` hint, so the TUI never fights the service manager.
@@ -128,6 +131,7 @@ func (s *StartupInfo) ApplyDaemonInfo(info model.DaemonInfo) {
 	s.Fingerprint = info.Fingerprint
 	s.Port = info.Port
 	s.StationEnabled = info.StationEnabled
+	s.SchedulingActive = info.SchedulingActive
 	s.ServiceManaged = info.ServiceManaged
 	s.AuthDisabled = info.AuthDisabled
 	s.ConfigStale = info.ConfigStale

@@ -4,6 +4,8 @@
 package tui
 
 import (
+	"time"
+
 	"fmt"
 	"strings"
 
@@ -106,6 +108,7 @@ func (m Model) renderBody() string {
 		return strings.TrimRight(m.execView.View(), "\n")
 	}
 	m.sidebar.SetTaskMarks(m.taskMarks())
+	m.sidebar.SetNotifications(m.notifications.Badge())
 	return lipgloss.JoinHorizontal(lipgloss.Top,
 		strings.TrimRight(m.sidebar.View(), "\n"),
 		strings.TrimRight(m.renderMainContent(), "\n"),
@@ -118,16 +121,15 @@ func (m Model) renderMainContent() string {
 	}
 	mainW, _ := m.mainSize()
 	panelW := m.contentWidth()
-	m.notifications.SetWidth(panelW)
-	panelView := ""
-	if m.sidebar.ActivePage() == uikit.PageHome && m.notifications.PanelHeight() > 0 {
-		panelView = m.notifications.View() + "\n"
-	}
 	switch m.sidebar.ActivePage() {
 	case uikit.PageHome:
 		// Render the panel at the bounded width, then fill the right margin with
 		// the app background so a wide terminal shows a left-aligned panel.
-		return padPanelRight(m.renderHomeContent(panelW, panelView), mainW)
+		return padPanelRight(m.renderHomeContent(panelW), mainW)
+	case uikit.PageRuns:
+		return padPanelRight(m.renderRunsHeader(panelW)+m.execList.View(), mainW)
+	case uikit.PageNotifications:
+		return padPanelRight(m.notifications.View(), mainW)
 	case uikit.PageInfo:
 		return m.infoView.View()
 	case uikit.PageDebug:
@@ -136,18 +138,22 @@ func (m Model) renderMainContent() string {
 	return ""
 }
 
-func (m Model) renderHomeContent(panelW int, panelView string) string {
+func (m Model) renderHomeContent(panelW int) string {
 	if m.sidebar.ActiveTask() != "" {
 		h := m.taskHeader(m.sidebar.ActiveTask())
 		if m.mouse.hoverY == m.layout.taskBtnY {
 			h.Hovered = h.ButtonAt(m.mouse.hoverX-uikit.SidebarWidth, panelW)
 		}
 		header, _ := h.Render(panelW)
-		return header + panelView + m.execList.View()
+		return header + m.execList.View()
 	}
-	starHovered := m.mouse.hoverY == home.StarButtonY && home.StarButtonAt(m.mouse.hoverX-uikit.SidebarWidth, panelW)
+	// The header strip scrolls with the dashboard, so hit-test it in content
+	// lines.
+	starHovered := m.mouse.hoverY+m.dashboard.Scroll() == home.StarButtonY && home.StarButtonAt(m.mouse.hoverX-uikit.SidebarWidth, panelW)
 	header, _ := home.RenderHeader(m.info, m.hasLaunchTicket(), panelW, m.homeCursor, m.mouse.homeHover, starHovered || m.starFocused)
-	return header + panelView + m.execList.View()
+	_, mainH := m.mainSize()
+	m.dashboard.SetFocused(m.dashboardFocused())
+	return m.dashboard.View(m.dashboardData(), header, panelW, mainH, time.Now())
 }
 
 // padPanelRight right-pads every line of a bounded panel block to width with the
@@ -173,12 +179,12 @@ func (m Model) buildContextHelpText() helpBar {
 	if m.sidebar.Filtering() {
 		return helpBar{}.add(prioAction, "type to filter").add(prioNav, "↑↓ move", "enter select", "esc cancel")
 	}
-	if m.notifications.IsExpanded() {
+	if m.notificationsFocused() {
 		bar := helpBar{}.add(prioNav, keys.Move.Bar).add(prioAction, keys.NotifOpen.Bar)
 		if !m.readOnly {
 			bar = bar.add(prioAction, keys.NotifRead.Bar, keys.NotifReadAll.Bar)
 		}
-		return bar.add(prioNav, keys.NotifCollapse.Bar).
+		return bar.add(prioNav, keys.ToSidebar.Bar).
 			add(prioQuit, keys.Quit.Bar)
 	}
 	if m.runListFocused() && m.execList.SelectionActive() {
@@ -270,6 +276,9 @@ func (m Model) buildMainHelpText() helpBar {
 		return helpBar{}.add(prioNav, keys.Move.Bar).add(prioAction, enter).
 			add(prioNav, keys.ToSidebar.Bar).add(prioQuit, keys.Quit.Bar)
 	}
+	if m.dashboardFocused() {
+		return m.buildDashboardHelpText()
+	}
 	if m.sidebar.ActivePage() == uikit.PageInfo {
 		return helpBar{}.add(prioNav, keys.Scroll.Bar, keys.BackSidebar.Bar).add(prioQuit, keys.Quit.Bar)
 	}
@@ -289,10 +298,24 @@ func (m Model) buildMainHelpText() helpBar {
 		}
 		bar = bar.add(prioNav, keys.ToSidebar.Bar)
 	}
-	if m.sidebar.ActivePage() == uikit.PageHome && m.notifications.PanelHeight() > 0 {
-		bar = bar.add(prioNav, keys.NotifPanel.Bar)
-	}
 	return bar.add(prioQuit, keys.Quit.Bar)
+}
+
+// buildDashboardHelpText lists the dashboard's keys, plus the focused task
+// row's actions.
+func (m Model) buildDashboardHelpText() helpBar {
+	if m.dashboard.Searching() {
+		return helpBar{}.add(prioAction, "type to search").add(prioNav, "enter keep", "esc clear")
+	}
+	bar := helpBar{}.add(prioNav, keys.Move.Bar, keys.Open.Bar, keys.Panels.Bar)
+	if name := m.dashboardTask(); name != "" {
+		bar = bar.add(prioAction, m.taskHeader(name).Hints()...).add(prioAction, keys.TaskInfo.Bar)
+	}
+	bar = bar.add(prioNav, keys.TaskFilter.Bar, keys.TaskSort.Bar, keys.TaskSearch.Bar)
+	if m.dashboard.Grouped() {
+		bar = bar.add(prioNav, keys.TaskGroup.Bar)
+	}
+	return bar.add(prioNav, keys.ToSidebar.Bar).add(prioQuit, keys.Quit.Bar)
 }
 
 // buildSelectionHelpText renders the bottom-bar action set shown while one or

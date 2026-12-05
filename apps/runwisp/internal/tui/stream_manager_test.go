@@ -281,8 +281,8 @@ func TestListenDaemonLog_ClosedSentinel(t *testing.T) {
 
 // newFakeDaemonServer returns an httptest server that responds with the
 // minimum valid JSON envelope for the endpoints the StreamManager fetches.
-// This unlocks the non-nil-client branches of FetchSystemStats / Run Summary
-// / Metrics History / Unread Count / Notifications / Mark*.
+// This unlocks the non-nil-client branches of FetchSystemStats / Dashboard Runs
+// / Run Activity / Metrics History / Unread Count / Notifications / Mark*.
 func newFakeDaemonServer(t *testing.T) *httptest.Server {
 	t.Helper()
 	mux := http.NewServeMux()
@@ -294,9 +294,13 @@ func newFakeDaemonServer(t *testing.T) *httptest.Server {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"items":[]}`))
 	})
-	mux.HandleFunc("/api/runs/summary", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("/api/runs", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{}`))
+		_, _ = w.Write([]byte(`{"items":[],"total":0}`))
+	})
+	mux.HandleFunc("/api/runs/activity", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"since":"2026-01-01T00:00:00Z","buckets":[]}`))
 	})
 	mux.HandleFunc("/api/notifications", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -325,14 +329,21 @@ func TestStreamManager_FetchSystemStats_HappyPath(t *testing.T) {
 	assert.NotNil(t, msg.Stats)
 }
 
-func TestStreamManager_FetchRunSummary_HappyPath(t *testing.T) {
+func TestStreamManager_FetchDashboardRuns_HappyPath(t *testing.T) {
 	sm := newSMFor(t, newFakeDaemonServer(t))
 
-	cmd := sm.FetchRunSummary()
-	require.NotNil(t, cmd)
-	msg, ok := cmd().(uikit.RunSummaryMsg)
+	msg, ok := sm.FetchDashboardRuns()().(uikit.DashboardRunsMsg)
 	require.True(t, ok)
 	assert.NoError(t, msg.Err)
+}
+
+func TestStreamManager_FetchRunActivity_HappyPath(t *testing.T) {
+	sm := newSMFor(t, newFakeDaemonServer(t))
+
+	msg, ok := sm.FetchRunActivity()().(uikit.RunActivityMsg)
+	require.True(t, ok)
+	assert.NoError(t, msg.Err)
+	assert.NotNil(t, msg.Activity)
 }
 
 func TestStreamManager_FetchMetricsHistory_HappyPath(t *testing.T) {

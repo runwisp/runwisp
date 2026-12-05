@@ -24,7 +24,7 @@ import (
 func TestMouseHandlers_Guards(t *testing.T) {
 	t.Run("handleMainPanelClick on non-home page returns nil cmd", func(t *testing.T) {
 		m := newTestModel([]model.Task{{Name: "t1"}})
-		selectSidebarItem(&m, 2) // Info
+		selectSidebarItem(&m, 4) // Info
 		if m.sidebar.ActivePage() == uikit.PageHome {
 			t.Fatalf("precondition: expected non-home page after selecting Info")
 		}
@@ -99,7 +99,7 @@ func TestScrollWheelDown_WithExecViewScrollsPaneDown(t *testing.T) {
 func TestScrollWheelUp_OnInfoPageScrollsInfoView(t *testing.T) {
 	tasks := []model.Task{{Name: "t1"}}
 	m := newTestModel(tasks)
-	selectSidebarItem(&m, 2) // Info page
+	selectSidebarItem(&m, 4) // Info page
 	if cmd := m.scrollWheelUp(uikit.SidebarWidth + 5); cmd != nil {
 		t.Fatalf("expected nil cmd on info page, got %v", cmd)
 	}
@@ -108,7 +108,7 @@ func TestScrollWheelUp_OnInfoPageScrollsInfoView(t *testing.T) {
 func TestScrollWheelDown_OnInfoPageScrollsInfoView(t *testing.T) {
 	tasks := []model.Task{{Name: "t1"}}
 	m := newTestModel(tasks)
-	selectSidebarItem(&m, 2) // Info
+	selectSidebarItem(&m, 4) // Info
 	if cmd := m.scrollWheelDown(uikit.SidebarWidth + 5); cmd != nil {
 		t.Fatalf("expected nil cmd on info page, got %v", cmd)
 	}
@@ -117,7 +117,7 @@ func TestScrollWheelDown_OnInfoPageScrollsInfoView(t *testing.T) {
 func TestScrollWheelUp_OnDebugPageScrollsDebugView(t *testing.T) {
 	tasks := []model.Task{{Name: "t1"}}
 	m := newTestModel(tasks)
-	selectSidebarItem(&m, 3) // Debug
+	selectSidebarItem(&m, 5) // Debug
 	if cmd := m.scrollWheelUp(uikit.SidebarWidth + 5); cmd != nil {
 		t.Fatalf("expected nil cmd on debug page, got %v", cmd)
 	}
@@ -126,7 +126,7 @@ func TestScrollWheelUp_OnDebugPageScrollsDebugView(t *testing.T) {
 func TestScrollWheelDown_OnDebugPageScrollsDebugView(t *testing.T) {
 	tasks := []model.Task{{Name: "t1"}}
 	m := newTestModel(tasks)
-	selectSidebarItem(&m, 3) // Debug
+	selectSidebarItem(&m, 5) // Debug
 	if cmd := m.scrollWheelDown(uikit.SidebarWidth + 5); cmd != nil {
 		t.Fatalf("expected nil cmd on debug page, got %v", cmd)
 	}
@@ -157,23 +157,23 @@ func TestHandleHomePageClick_TaskHeaderButtons(t *testing.T) {
 	}
 
 	m := newTestModel(tasks)
-	selectSidebarItem(&m, 1)
+	selectSidebarItem(&m, 3)
 	got, _ := clickTaskButton(t, m, "Run Now")
 	assert.Equal(t, "Run Task", got.dialogs.confirm().title)
 
 	m = newTestModel(tasks)
-	selectSidebarItem(&m, 1)
+	selectSidebarItem(&m, 3)
 	got, cmd := clickTaskButton(t, m, "Pause")
 	assert.NotNil(t, cmd, "pause acts at once, like p")
 	assert.False(t, got.dialogs.Has(dlgConfirm))
 
 	m = newTestModel(tasks)
-	selectSidebarItem(&m, 2)
+	selectSidebarItem(&m, 4)
 	got, _ = clickTaskButton(t, m, "Stop")
 	assert.Equal(t, "Stop Service", got.dialogs.confirm().title)
 
 	m = newTestModel(tasks)
-	selectSidebarItem(&m, 2)
+	selectSidebarItem(&m, 4)
 	m.info.StoppedServices = map[string]bool{"web": true}
 	got, _ = clickTaskButton(t, m, "Start")
 	assert.Equal(t, "Start Service", got.dialogs.confirm().title)
@@ -189,7 +189,7 @@ func TestHandleHomePageClick_HeaderButtonsActOnHeaderTask(t *testing.T) {
 	}
 	for _, label := range []string{"Stop", "Restart"} {
 		m := newTestModel(tasks)
-		selectSidebarItem(&m, 2)
+		selectSidebarItem(&m, 4)
 		m.sidebar.MoveCursor(-1)
 		require.Equal(t, "backup", m.sidebar.CursorTaskName())
 		require.Equal(t, uikit.PanelSidebar, m.panelFocus)
@@ -632,7 +632,7 @@ func TestUpdateHoverState_ExecViewSetsHoveredHeader(t *testing.T) {
 func TestUpdateHoverState_HomePageWithActiveTaskResetsHomeHover(t *testing.T) {
 	tasks := []model.Task{{Name: "backup"}}
 	m := newTestModel(tasks)
-	selectSidebarItem(&m, 1) // active task
+	selectSidebarItem(&m, 3) // active task
 
 	m.updateHoverState(uikit.SidebarWidth+10, 5)
 	if m.mouse.homeHover != -1 {
@@ -657,7 +657,7 @@ func TestUpdateHoverState_HomePageNoTaskHoversField(t *testing.T) {
 func TestUpdateHoverState_NonHomePageResetsHomeHover(t *testing.T) {
 	tasks := []model.Task{{Name: "t1"}}
 	m := newTestModel(tasks)
-	selectSidebarItem(&m, 2) // Info
+	selectSidebarItem(&m, 4) // Info
 
 	m.updateHoverState(uikit.SidebarWidth+10, 5)
 	if m.mouse.homeHover != -1 {

@@ -31,10 +31,13 @@ const (
 // in the copy modal.
 const PasswordMaskWidth = 22
 
+// title heads the Home page, named as its sidebar entry.
+const title = "Dashboard"
+
 // RepoURL is where the star button on the Home title row points.
 const RepoURL = "https://github.com/runwisp/runwisp"
 
-// StarButtonY is the header row holding the star button (the "Home" title row).
+// StarButtonY is the header row holding the star button (the title row).
 const StarButtonY = 1
 
 const starButtonLabel = "★ Star"
@@ -45,7 +48,7 @@ const starButtonLabel = "★ Star"
 func starButtonSpan(w int) (from, to int, ok bool) {
 	to = w - 1
 	from = to - lipgloss.Width(uikit.BtnBackStyle.Render(starButtonLabel))
-	return from, to, from >= 2+lipgloss.Width("Home")+2
+	return from, to, from >= 2+lipgloss.Width(title)+2
 }
 
 // StarButtonFits reports whether a header rendered at width w has room for
@@ -160,7 +163,7 @@ func RenderHeader(info uikit.StartupInfo, hasLaunchTicket bool, w, homeCursor, h
 
 	title := uikit.OnBg(uikit.ColorBgLight, uikit.ColorTextBright).
 		Bold(true).
-		Render("  Home")
+		Render("  " + title)
 	muted := uikit.OnBg(uikit.ColorBgLight, uikit.ColorTextMuted)
 	// A quiet star button on the title row: no prompt, no network call, and
 	// dropped when the panel is too narrow to fit it beside the title. ↑ from

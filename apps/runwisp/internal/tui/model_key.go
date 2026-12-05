@@ -67,15 +67,8 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.sidebar.Filtering() {
 		return m.handleSidebarFilterKey(msg)
 	}
-	if msg.String() == "/" {
-		if newM, cmd, handled := m.handleSlashKey(); handled {
-			return newM, cmd
-		}
-	}
-	if m.runListFocused() {
-		if newM, cmd, handled := m.handleRunListSelectionKey(msg); handled {
-			return newM, cmd
-		}
+	if newM, cmd, handled := m.handleFocusedListKey(msg); handled {
+		return newM, cmd
 	}
 	if handler, ok := globalKeyHandlers[msg.String()]; ok {
 		newM, extraCmd, handled := handler(m, msg)
@@ -89,6 +82,25 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 	}
 	return m.delegateKeyToFocusedView(msg)
+}
+
+// handleFocusedListKey gives the focused dashboard or run list, and `/`, first
+// claim on a key, ahead of the global shortcuts.
+func (m Model) handleFocusedListKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool) {
+	if m.dashboardFocused() {
+		if newM, cmd, handled := m.handleDashboardKey(msg); handled {
+			return newM, cmd, true
+		}
+	}
+	if msg.String() == "/" {
+		if newM, cmd, handled := m.handleSlashKey(); handled {
+			return newM, cmd, true
+		}
+	}
+	if m.runListFocused() {
+		return m.handleRunListSelectionKey(msg)
+	}
+	return m, nil, false
 }
 
 // handleSlashKey: `/` filters tasks when the sidebar is focused, and searches
@@ -127,7 +139,7 @@ func (m Model) delegateKeyToFocusedView(msg tea.KeyPressMsg) (tea.Model, tea.Cmd
 		m.infoView.Update(msg)
 	} else if m.panelFocus == uikit.PanelMain && m.sidebar.ActivePage() == uikit.PageDebug {
 		m.debugView.Update(msg)
-	} else if m.panelFocus == uikit.PanelMain && m.homeCursor < 0 && !m.starFocused {
+	} else if m.panelFocus == uikit.PanelMain && m.listPage() {
 		cmds = append(cmds, delegateToExecList(&m, msg)...)
 	}
 	return m, tea.Batch(cmds...)
@@ -172,29 +184,22 @@ func handleKeyN(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 	if m.execView != nil && m.logFind != nil {
 		return m, m.logFind.Next(), true
 	}
-	if m.execView == nil && m.sidebar.ActivePage() == uikit.PageHome {
-		m.notifications.Toggle()
-		m.updateLayout()
-		return m, nil, true
+	if m.execView == nil {
+		return m, m.selectPage(uikit.PageNotifications, ""), true
 	}
 	return m, nil, false
 }
 
-// handleKeyA marks every notification read while the notifications panel is
-// expanded. Elsewhere it falls through so `a` stays free for sub-components.
+// handleKeyA marks every notification read on the Notifications page.
+// Elsewhere it falls through so `a` stays free for sub-components.
 func handleKeyA(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
-	if m.notifications.IsExpanded() && !m.readOnly {
+	if m.notificationsFocused() && !m.readOnly {
 		return m, m.markAllNotificationsRead(), true
 	}
 	return m, nil, false
 }
 
 func handleKeyEsc(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
-	if m.notifications.IsExpanded() {
-		m.notifications.Toggle()
-		m.updateLayout()
-		return m, nil, true
-	}
 	// With a find active, esc goes back to editing the query; esc there
 	// clears the find (handleLogFindKey), and the next esc goes back as usual.
 	if m.execView != nil && m.logFind != nil {
@@ -282,7 +287,7 @@ func handleKeyRight(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 }
 
 func handleKeyEnter(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
-	if m.notifications.IsExpanded() {
+	if m.notificationsFocused() {
 		return handleKeyEnterNotifications(m)
 	}
 	if m.panelFocus == uikit.PanelSidebar && m.sidebar.VersionFocused() {
@@ -309,9 +314,8 @@ func handleKeyEnter(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 func handleKeyEnterNotifications(m Model) (Model, tea.Cmd, bool) {
 	sel := m.notifications.Selected()
 	if sel != nil && sel.RunID != "" {
-		// The panel stays open until the run actually opens (openExecView
-		// collapses it), so a run that no longer exists leaves the operator
-		// where they were, with a flash explaining why.
+		// A run that no longer exists leaves the operator where they were,
+		// with a flash explaining why.
 		return m, m.openRunByID(sel.RunID), true
 	}
 	return m, nil, true
@@ -398,6 +402,9 @@ func handleKeyEnterMainPanel(m Model) (Model, tea.Cmd, bool) {
 	if m.homeCursor >= 0 {
 		return m, m.activateHomeField(), true
 	}
+	if !m.listPage() {
+		return m, nil, false
+	}
 	if run := m.execList.SelectedRun(); run != nil {
 		return m, m.openExecView(run), true
 	}
@@ -409,7 +416,7 @@ func handleKeyR(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 		// Every r/R action writes: run, retry, restart, reload, mark read.
 		return m, nil, true
 	}
-	if m.notifications.IsExpanded() {
+	if m.notificationsFocused() {
 		return m, m.toggleSelectedNotificationRead(), true
 	}
 	if msg.String() == "R" {
@@ -520,27 +527,28 @@ func handleKeyD(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 }
 
 func handleKeyUp(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
-	if m.notifications.IsExpanded() {
+	if m.notificationsFocused() {
 		if m.notifications.MoveCursor(-1) {
 			return m, nil, true
 		}
 		m.notifications.BumpBoundaryFlash()
 		return m, notifications.ScheduleFlashClear(), true
 	}
-	if m.panelFocus == uikit.PanelMain && m.execView == nil && m.sidebar.ActivePage() == uikit.PageHome && m.sidebar.ActiveTask() == "" {
+	if m.panelFocus == uikit.PanelMain && m.onDashboard() {
 		return handleKeyUpHome(m)
 	}
 	return m, nil, false
 }
 
-// handleKeyUpHome walks up from the top of the run list through the header
-// fields to the Star button, the topmost stop when the panel fits it.
+// handleKeyUpHome walks up the dashboard's rows, then off the top of them
+// through the header fields to the Star button, the topmost stop when the
+// panel fits it.
 func handleKeyUpHome(m Model) (Model, tea.Cmd, bool) {
 	if m.starFocused {
 		return m, nil, true
 	}
-	if m.homeCursor < 0 && m.execList.Cursor() != 0 && m.execList.TotalCount() != 0 {
-		return m, nil, false
+	if m.homeCursor < 0 && m.dashboard.Move(-1) {
+		return m, nil, true
 	}
 	fields := home.Fields(m.info, m.hasLaunchTicket())
 	switch {
@@ -556,7 +564,7 @@ func handleKeyUpHome(m Model) (Model, tea.Cmd, bool) {
 }
 
 func handleKeyDown(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
-	if m.notifications.IsExpanded() {
+	if m.notificationsFocused() {
 		if m.notifications.MoveCursor(1) {
 			return m, nil, true
 		}
@@ -566,9 +574,15 @@ func handleKeyDown(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 	if m.panelFocus == uikit.PanelMain && m.execView == nil && (m.homeCursor >= 0 || m.starFocused) {
 		return handleKeyDownHome(m)
 	}
+	if m.dashboardFocused() {
+		m.dashboard.Move(1)
+		return m, nil, true
+	}
 	return m, nil, false
 }
 
+// handleKeyDownHome walks down the header fields and off the last one onto
+// the dashboard's first row.
 func handleKeyDownHome(m Model) (Model, tea.Cmd, bool) {
 	fields := home.Fields(m.info, m.hasLaunchTicket())
 	m.starFocused = false
@@ -576,7 +590,7 @@ func handleKeyDownHome(m Model) (Model, tea.Cmd, bool) {
 		m.homeCursor++
 	} else {
 		m.homeCursor = -1
-		m.execList.SetFocused(true)
+		m.dashboard.FocusFirst()
 	}
 	return m, m.dialogs.SyncMouseState(), true
 }
@@ -598,6 +612,9 @@ func (m Model) focusedTaskName() string {
 	if m.currentRun() != nil {
 		return m.execView.Run.TaskName
 	}
+	if m.onDashboard() {
+		return m.dashboardTask()
+	}
 	return m.sidebar.ActiveTask()
 }
 
@@ -614,16 +631,13 @@ func (m Model) openLogSearch() (tea.Model, tea.Cmd) {
 }
 
 // runListFocused reports whether the executions list is the active, interactive
-// surface: the Home page main panel is focused with no exec view open, the
-// notifications panel collapsed, and the cursor off the home-overview fields.
-// Only then do the run-list multi-select keys (space/a/c/e/d/esc) apply.
+// surface: a run list (the Runs page or a task's page) is focused with no exec
+// view open. Only then do the run-list multi-select keys (space/a/c/e/d/esc)
+// apply.
 func (m Model) runListFocused() bool {
 	return m.execView == nil &&
 		m.panelFocus == uikit.PanelMain &&
-		m.sidebar.ActivePage() == uikit.PageHome &&
-		!m.notifications.IsExpanded() &&
-		m.homeCursor < 0 &&
-		!m.starFocused
+		m.listPage()
 }
 
 // handleRunListSelectionKey routes the run-list multi-select keys while the

@@ -77,7 +77,12 @@ type seedOptions struct {
 	downtimeLen     time.Duration
 	fatalService    string // service whose instance 0 has the FATAL incident
 	fatalAgo        time.Duration
+	progress        Progress // nil = no reporting
 }
+
+// Progress is told how far seeding has got (0..1) and how many runs it has
+// written so far. It is called from the seeding goroutines, one call at a time.
+type Progress func(frac float64, runs int)
 
 // Seed fills the database, the log directory and the notification bell with a
 // month of believable history for every unit in cfg and returns how many runs
@@ -88,7 +93,9 @@ type seedOptions struct {
 // script's own pacing decides the run's duration, its output is the log, its
 // exit code the outcome. Timeouts, overlaps, retries, restarts and an outage
 // are then played out per task the way the daemon would have.
-func Seed(ctx context.Context, db Store, cfg *config.Config, logDir string, now time.Time) (int, error) {
+//
+// progress, when non-nil, is called after every run written.
+func Seed(ctx context.Context, db Store, cfg *config.Config, logDir string, now time.Time, progress Progress) (int, error) {
 	return seedWith(ctx, db, cfg, logDir, now, seedOptions{
 		lookback:        defaultLookback,
 		maxPerScheduled: defaultMaxPerScheduled,
@@ -96,6 +103,7 @@ func Seed(ctx context.Context, db Store, cfg *config.Config, logDir string, now 
 		downtimeLen:     defaultDowntimeLen,
 		fatalService:    defaultFatalService,
 		fatalAgo:        defaultFatalAgo,
+		progress:        progress,
 	})
 }
 
@@ -131,9 +139,18 @@ type seeder struct {
 	down   time.Time // outage window; zero when there is none
 	up     time.Time
 
-	mu    sync.Mutex
-	count int
-	bell  []bellEvent
+	mu      sync.Mutex
+	count   int
+	bell    []bellEvent
+	weight  map[unit]float64 // each unit's share of the work: its trigger count
+	done    map[unit]float64 // how far each unit has got, 0..1
+	weights float64          // sum of weight
+}
+
+// unit is one independently simulated task or service instance.
+type unit struct {
+	task string
+	inst int
 }
 
 func (s *seeder) run(ctx context.Context) (int, error) {
@@ -144,16 +161,45 @@ func (s *seeder) run(ctx context.Context) (int, error) {
 		}
 	}
 
+	// Triggers are listed up front so progress can weigh each unit by its
+	// run count. A service's runs aren't known until it is played out, so it
+	// weighs as much as the average task.
 	g, gctx := errgroup.WithContext(ctx)
+	sims := map[unit]func() error{}
+	s.weight, s.done = map[unit]float64{}, map[unit]float64{}
+	var services []unit
 	for i := range s.cfg.Tasks {
 		task := &s.cfg.Tasks[i]
-		if !task.Kind.IsService() {
-			g.Go(func() error { return s.simulateTask(gctx, task, s.rng(task.Name, 0)) })
+		if task.Kind.IsService() {
+			for inst := range max(task.Instances, 1) {
+				u := unit{task.Name, inst}
+				services = append(services, u)
+				sims[u] = func() error { return s.simulateService(gctx, task, inst, s.rng(task.Name, inst)) }
+			}
 			continue
 		}
-		for inst := range max(task.Instances, 1) {
-			g.Go(func() error { return s.simulateService(gctx, task, inst, s.rng(task.Name, inst)) })
+		u, rng := unit{task.Name, 0}, s.rng(task.Name, 0)
+		triggers, err := s.taskTriggers(ctx, task, rng)
+		if err != nil {
+			return 0, err
 		}
+		s.weight[u] = float64(max(len(triggers), 1))
+		s.weights += s.weight[u]
+		sims[u] = func() error { return s.simulateTask(gctx, task, u, triggers, rng) }
+	}
+	avg := max(s.weights/float64(max(len(sims)-len(services), 1)), 1)
+	for _, u := range services {
+		s.weight[u] = avg
+		s.weights += avg
+	}
+	for u, sim := range sims {
+		g.Go(func() error {
+			err := sim()
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			s.advance(u, 1)
+			return err
+		})
 	}
 	if err := g.Wait(); err != nil {
 		return 0, err
@@ -162,6 +208,20 @@ func (s *seeder) run(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	return s.count, nil
+}
+
+// advance records that unit u is frac of the way through and reports overall
+// progress. Caller holds s.mu.
+func (s *seeder) advance(u unit, frac float64) {
+	if s.opts.progress == nil {
+		return
+	}
+	s.done[u] = max(s.done[u], frac)
+	var sum float64
+	for v, d := range s.done {
+		sum += d * s.weight[v]
+	}
+	s.opts.progress(sum/s.weights, s.count)
 }
 
 // rng gives each simulated unit its own source: they run in parallel and a
@@ -183,13 +243,12 @@ type trigger struct {
 
 // simulateTask plays a task's triggers oldest-first through its overlap
 // policy, executing every run that starts and following failures with retries.
-func (s *seeder) simulateTask(ctx context.Context, task *model.Task, rng *rand.Rand) error {
-	triggers, err := s.taskTriggers(ctx, task, rng)
-	if err != nil {
-		return err
-	}
+func (s *seeder) simulateTask(ctx context.Context, task *model.Task, u unit, triggers []trigger, rng *rand.Rand) error {
 	q := overlapState{slots: make([]time.Time, max(task.MaxConcurrentValue(), 1))}
 	for i, tr := range triggers {
+		s.mu.Lock()
+		s.advance(u, float64(i)/float64(len(triggers)))
+		s.mu.Unlock()
 		slot, start, rejected := q.admit(task, tr.at)
 		if rejected != "" {
 			q.streak = s.recordRejected(ctx, task, tr, rejected, q.streak, rng)
@@ -742,6 +801,9 @@ func (s *seeder) persist(ctx context.Context, task *model.Task, run *model.Run, 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.count++
+	if task.Kind.IsService() {
+		s.advance(unit{run.TaskName, run.InstanceIndex}, float64(run.CreatedAt.Sub(s.start))/float64(s.now.Sub(s.start)))
+	}
 	s.bell = append(s.bell, bellEvent{at: *run.EndedAt, ev: events.Event{Type: typ, Timestamp: *run.EndedAt, Data: events.RunEvent{Run: &snapshot, LogPath: logPath, Error: errText}}})
 	if warn := model.OrDefault(task.WarnAfter, 0); warn > 0 && run.StartedAt != nil && run.EndedAt.Sub(*run.StartedAt) > warn {
 		live := snapshot

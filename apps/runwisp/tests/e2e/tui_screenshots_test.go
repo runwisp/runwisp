@@ -49,18 +49,17 @@ func TestCaptureTUIScreenshots(t *testing.T) {
 	daemon := startDaemonOn(t, projectDir, binaryPath, configPath, dataDir, reserveTCPPort(t))
 
 	shots := []tuiShot{
-		// Home: the landing screen. Wait for the recent-activity table to
-		// populate — headers *and* at least one run row — so the capture isn't
-		// taken mid-load.
+		// Dashboard: the landing screen. Wait for the task list to show a last
+		// run, so the capture isn't taken mid-load.
 		{name: "home", capture: func(t *testing.T, s *tuiSession) {
-			s.waitForScreen(t, 10*time.Second, "populated recent-activity table", recentActivityPopulated)
+			s.waitForScreen(t, 10*time.Second, "populated dashboard task list", dashboardPopulated)
 		}},
 		// Task detail: a scheduled health check with run history + Run Now.
 		{name: "task-detail", capture: func(t *testing.T, s *tuiSession) {
 			selectSidebarItem(t, s, "healthcheck-api")
 			s.waitForAll(t, 5*time.Second, "healthcheck-api", "Run Now")
 		}},
-		// Info page: system metrics + configuration summary.
+		// Info page: daemon and configuration summary.
 		{name: "info", capture: func(t *testing.T, s *tuiSession) {
 			selectSidebarItem(t, s, "Info")
 			s.waitForAll(t, 5*time.Second, "Configuration")
@@ -103,18 +102,16 @@ type tuiShot struct {
 	capture func(t *testing.T, s *tuiSession)
 }
 
-// recentActivityPopulated reports whether the home screen's recent-activity table
-// has rendered its header row *and* at least one execution beneath it.
+// dashboardPopulated reports whether the dashboard's task list has rendered its
+// header row *and* at least one task with a last run beneath it.
 //
-// Waiting on the header alone is not enough: the table paints its columns before
-// the first rows arrive, so a header-only match can capture an empty table. Rows
-// are identified by the relative time in the STARTED column ("9s ago", "41m ago"),
-// which every seeded run has and no chrome above the table does.
-func recentActivityPopulated(screen string) bool {
+// Waiting on the header alone is not enough: the list paints before the runs
+// arrive. A row with a relative time ("9s ago") only shows once they have.
+func dashboardPopulated(screen string) bool {
 	lines := strings.Split(screen, "\n")
 
 	for i, line := range lines {
-		if !strings.Contains(line, "TASK") || !strings.Contains(line, "TRIGGER") {
+		if !strings.Contains(line, "NAME") || !strings.Contains(line, "LAST RUN") {
 			continue
 		}
 		for _, row := range lines[i+1:] {

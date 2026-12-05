@@ -34,8 +34,8 @@ func TestReadOnly_HidesWriteActions(t *testing.T) {
 	assert.Contains(t, m.sidebar.View(), "read-only")
 	assert.False(t, newTestModel(tasks).readOnly)
 
-	for _, item := range []int{1, 2} {
-		selectSidebarItem(&m, item)
+	for _, task := range []string{"backup", "web"} {
+		require.True(t, m.sidebar.Select(uikit.PageHome, task))
 		m.focusMainPanel()
 		assert.Empty(t, m.taskHeader(m.sidebar.ActiveTask()).Hints())
 		for _, key := range []string{"r", "R", "s", "p"} {
@@ -51,7 +51,7 @@ func TestReadOnly_HidesWriteActions(t *testing.T) {
 	}
 
 	m.notifications.Upsert(testNotif("n1"))
-	m.notifications.Toggle()
+	openNotifications(&m)
 	assert.NotContains(t, m.buildHelpText().String(), "mark read")
 	assert.NotContains(t, m.notifications.View(), "mark read")
 

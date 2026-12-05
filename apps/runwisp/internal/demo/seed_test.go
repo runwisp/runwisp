@@ -131,6 +131,8 @@ func TestSeed(t *testing.T) {
 	now := time.Date(2026, 6, 2, 12, 0, 0, 0, time.UTC)
 	down, up := now.Add(-2*time.Hour), now.Add(-2*time.Hour+35*time.Minute)
 
+	var lastFrac float64
+	var lastRuns int
 	n, err := seedWith(ctx, db, cfg, logDir, now, seedOptions{
 		lookback:        6 * time.Hour,
 		maxPerScheduled: 50,
@@ -138,9 +140,18 @@ func TestSeed(t *testing.T) {
 		downtimeLen:     35 * time.Minute,
 		fatalService:    "worker",
 		fatalAgo:        4 * time.Hour,
+		progress: func(frac float64, runs int) {
+			if frac < lastFrac || frac > 1 {
+				t.Errorf("progress went %v -> %v", lastFrac, frac)
+			}
+			lastFrac, lastRuns = frac, runs
+		},
 	})
 	if err != nil {
 		t.Fatalf("seed: %v", err)
+	}
+	if lastFrac < 0.999 || lastRuns != n {
+		t.Errorf("progress ended at %v with %d runs, want 1 with %d", lastFrac, lastRuns, n)
 	}
 	all := queryAll(t, db, "")
 	if n == 0 || len(all) != n {

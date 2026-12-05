@@ -100,12 +100,20 @@ func (m *Model) scrollWheelUp(x int) tea.Cmd {
 		// Reaching the top by wheel must page in older lines like the keys do.
 		return m.maybeLoadOlderLogs()
 	}
+	if m.sidebar.ActivePage() == uikit.PageNotifications && x >= uikit.SidebarWidth {
+		m.notifications.MoveCursor(-3)
+		return nil
+	}
 	if m.sidebar.ActivePage() == uikit.PageInfo && x >= uikit.SidebarWidth {
 		m.infoView.ScrollUp(3)
 		return nil
 	}
 	if m.sidebar.ActivePage() == uikit.PageDebug && x >= uikit.SidebarWidth {
 		m.debugView.ScrollUp(3)
+		return nil
+	}
+	if m.onDashboard() {
+		m.dashboard.ScrollBy(-3)
 		return nil
 	}
 	m.execList.ScrollBy(-3)
@@ -121,12 +129,20 @@ func (m *Model) scrollWheelDown(x int) tea.Cmd {
 		m.execView.HeaderFocus = execlist.HeaderFocusNone
 		return nil
 	}
+	if m.sidebar.ActivePage() == uikit.PageNotifications && x >= uikit.SidebarWidth {
+		m.notifications.MoveCursor(3)
+		return nil
+	}
 	if m.sidebar.ActivePage() == uikit.PageInfo && x >= uikit.SidebarWidth {
 		m.infoView.ScrollDown(3)
 		return nil
 	}
 	if m.sidebar.ActivePage() == uikit.PageDebug && x >= uikit.SidebarWidth {
 		m.debugView.ScrollDown(3)
+		return nil
+	}
+	if m.onDashboard() {
+		m.dashboard.ScrollBy(3)
 		return nil
 	}
 	m.execList.ScrollBy(3)
@@ -140,10 +156,26 @@ func (m Model) handleMainPanelClick(x, y int) (tea.Model, tea.Cmd) {
 	if m.execView != nil {
 		return m.handleExecViewClick(x, y)
 	}
-	if m.sidebar.ActivePage() == uikit.PageHome {
+	switch m.sidebar.ActivePage() {
+	case uikit.PageHome:
 		return m.handleHomePageClick(x, y)
+	case uikit.PageRuns:
+		return m.handleExecListClick(y, m.focusMainPanel())
+	case uikit.PageNotifications:
+		return m.handleNotificationsClick(y)
 	}
 	return m, nil
+}
+
+// handleNotificationsClick focuses the notification under the pointer; a
+// double-click opens its run.
+func (m Model) handleNotificationsClick(y int) (tea.Model, tea.Cmd) {
+	focusCmd := m.focusMainPanel()
+	if m.notifications.SelectAt(y) && m.detectDoubleClick(y) {
+		newM, cmd, _ := handleKeyEnterNotifications(m)
+		return newM, tea.Batch(focusCmd, cmd)
+	}
+	return m, focusCmd
 }
 
 func (m Model) handleHomePageClick(x, y int) (tea.Model, tea.Cmd) {
@@ -161,15 +193,16 @@ func (m Model) handleHomePageClick(x, y int) (tea.Model, tea.Cmd) {
 			}
 		}
 	} else {
-		if y == home.StarButtonY && home.StarButtonAt(x-uikit.SidebarWidth, m.contentWidth()) {
+		// The header strip scrolls with the dashboard: hit-test content lines.
+		cy := y + m.dashboard.Scroll()
+		if cy == home.StarButtonY && home.StarButtonAt(x-uikit.SidebarWidth, m.contentWidth()) {
 			return m, func() tea.Msg { return browseMsg(home.RepoURL) }
 		}
-		if y == home.NoticesY && home.WarningsNoticeAt(m.info, x-uikit.SidebarWidth) {
+		if cy == home.NoticesY && home.WarningsNoticeAt(m.info, x-uikit.SidebarWidth) {
 			return m, m.showConfigWarnings()
 		}
-		fieldsStartY := m.layout.homeFieldsY
 		fields := home.Fields(m.info, m.hasLaunchTicket())
-		fieldIdx := y - fieldsStartY
+		fieldIdx := cy - m.layout.homeFieldsY
 		if fieldIdx >= 0 && fieldIdx < len(fields) {
 			focusCmd := m.focusHomeField(fieldIdx)
 			if m.detectDoubleClick(y) {
@@ -177,8 +210,25 @@ func (m Model) handleHomePageClick(x, y int) (tea.Model, tea.Cmd) {
 			}
 			return m, focusCmd
 		}
+		return m.handleDashboardClick(x, y)
 	}
 	return m.handleExecListClick(y, m.focusMainPanel())
+}
+
+// handleDashboardClick focuses the dashboard row under the pointer; a click
+// on the row that already has focus, or a double-click, opens it.
+func (m Model) handleDashboardClick(x, y int) (tea.Model, tea.Cmd) {
+	t, ok := m.dashboard.TargetAt(x-uikit.SidebarWidth, y-m.mainHeaderHeight())
+	if !ok {
+		return m, m.focusMainPanel()
+	}
+	open := m.dashboardFocused() && m.dashboard.IsCurrent(t)
+	focusCmd := m.focusMainPanel()
+	m.dashboard.Select(t)
+	if open || m.detectDoubleClick(y) {
+		return m, tea.Batch(focusCmd, m.activateDashboardTarget(t))
+	}
+	return m, focusCmd
 }
 
 func (m Model) handleExecListClick(y int, focusCmd tea.Cmd) (tea.Model, tea.Cmd) {
@@ -199,6 +249,7 @@ func (m *Model) updateHoverState(x, y int) {
 	if x < uikit.SidebarWidth {
 		m.sidebar.SetHovered(m.sidebar.RowIndexAt(y))
 		m.execList.SetHovered(-1)
+		m.dashboard.SetHover(-1, -1)
 		m.mouse.homeHover = -1
 		if m.execView != nil {
 			m.execView.HoveredHeader = execlist.HeaderFocusNone
@@ -215,28 +266,18 @@ func (m *Model) updateHoverState(x, y int) {
 		return
 	}
 
-	// Home page hover: fields + exec list.
-	if m.sidebar.ActivePage() == uikit.PageHome {
-
-		// Home field hover (only when no task is selected).
-		if m.sidebar.ActiveTask() == "" {
-			fieldsStartY := m.layout.homeFieldsY
-			fields := home.Fields(m.info, m.hasLaunchTicket())
-			fieldIdx := y - fieldsStartY
-			if fieldIdx >= 0 && fieldIdx < len(fields) {
-				m.mouse.homeHover = fieldIdx
-			} else {
-				m.mouse.homeHover = -1
-			}
-		} else {
-			m.mouse.homeHover = -1
+	m.mouse.homeHover = -1
+	m.execList.SetHovered(-1)
+	m.dashboard.SetHover(-1, -1)
+	localY := y - m.mainHeaderHeight()
+	switch {
+	case m.onDashboard():
+		if i := y + m.dashboard.Scroll() - m.layout.homeFieldsY; i >= 0 && i < len(home.Fields(m.info, m.hasLaunchTicket())) {
+			m.mouse.homeHover = i
 		}
-
-		localY := y - m.mainHeaderHeight()
+		m.dashboard.SetHover(x-uikit.SidebarWidth, localY)
+	case m.listPage():
 		m.execList.SetHoveredFromLocalY(localY)
-	} else {
-		m.execList.SetHovered(-1)
-		m.mouse.homeHover = -1
 	}
 }
 

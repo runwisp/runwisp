@@ -52,7 +52,7 @@ func TestRenderHelpBar_FitsTerminalWidth(t *testing.T) {
 		for _, width := range []int{60, 80, 120} {
 			m := newTestModel(tasks)
 			m.handleWindowSize(tea.WindowSizeMsg{Width: width, Height: 30})
-			selectSidebarItem(&m, 1)
+			selectSidebarItem(&m, 3)
 			if focusMain {
 				m.focusMainPanel()
 			}

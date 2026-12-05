@@ -26,22 +26,14 @@ func keyMsgSpecial(code rune) tea.KeyPressMsg {
 
 // ─── handleKeyN ─────────────────────────────────────────────────────────────
 
-func TestHandleKeyN_NoExecViewHomePageTogglesNotifications(t *testing.T) {
+func TestHandleKeyN_OpensNotificationsPage(t *testing.T) {
 	m := newTestModel(nil)
-	// ensure on PageHome (default) and no execView
-	if m.sidebar.ActivePage() != uikit.PageHome {
-		t.Fatal("expected PageHome")
-	}
-	if m.notifications.IsExpanded() {
-		t.Fatal("expected notifications collapsed initially")
-	}
-
 	newM, _, handled := handleKeyN(m, keyMsg("n"))
 	if !handled {
 		t.Fatal("expected handled=true")
 	}
-	if !newM.notifications.IsExpanded() {
-		t.Fatal("expected notifications expanded after toggle")
+	if !newM.notificationsFocused() {
+		t.Fatalf("expected the focused Notifications page, got page %v focus %v", newM.sidebar.ActivePage(), newM.panelFocus)
 	}
 }
 
@@ -59,19 +51,16 @@ func TestHandleKeyN_WithExecViewReturnsFalse(t *testing.T) {
 
 // ─── handleKeyEsc ────────────────────────────────────────────────────────────
 
-func TestHandleKeyEsc_NotificationsExpanded(t *testing.T) {
+func TestHandleKeyEsc_NotificationsBackToSidebar(t *testing.T) {
 	m := newTestModel(nil)
-	m.notifications.Toggle()
-	if !m.notifications.IsExpanded() {
-		t.Fatal("expected expanded")
-	}
+	openNotifications(&m)
 
 	newM, _, handled := handleKeyEsc(m, keyMsgSpecial(tea.KeyEsc))
 	if !handled {
 		t.Fatal("expected handled=true")
 	}
-	if newM.notifications.IsExpanded() {
-		t.Fatal("expected notifications collapsed after esc")
+	if newM.panelFocus != uikit.PanelSidebar {
+		t.Fatal("expected esc to focus the sidebar")
 	}
 }
 
@@ -257,7 +246,7 @@ func TestHandleKeyRight_NoExecViewMainPanelHomePageFocusesMain(t *testing.T) {
 func TestHandleKeyRight_NoExecViewMainPanelDebugPageReturnsFalse(t *testing.T) {
 	m := newTestModel(nil)
 	// Navigate to Debug page: no tasks → items are [Home(0), Info(1), Debug(2)]
-	selectSidebarItem(&m, 2)
+	selectSidebarItem(&m, 4)
 	if m.sidebar.ActivePage() != uikit.PageDebug {
 		t.Fatalf("expected PageDebug, got %v", m.sidebar.ActivePage())
 	}
@@ -372,45 +361,46 @@ func TestHandleKeyEnterNotifications_NilSelected(t *testing.T) {
 
 // TestHandleKeyEnterNotifications_SelectedWithRunID covers the
 // `sel != nil && sel.RunID != ""` branch by seeding a notification carrying a
-// RunID and expanding the panel so Selected() is non-nil.
+// RunID so Selected() is non-nil.
 func TestHandleKeyEnterNotifications_SelectedWithRunID(t *testing.T) {
 	m := newTestModel(nil)
 	n := testNotif("n1")
 	n.RunID = "run-1"
 	n.TaskName = "t1"
 	m.notifications.Upsert(n)
-	m.notifications.Toggle()
+	openNotifications(&m)
 
 	if m.notifications.Selected() == nil {
-		t.Fatal("precondition: expected a selection after Upsert+Toggle")
+		t.Fatal("precondition: expected a selection after Upsert")
 	}
 
 	newM, _, handled := handleKeyEnterNotifications(m)
 	if !handled {
 		t.Fatal("expected handled=true for selected with RunID")
 	}
-	// The run isn't loaded locally, so the lookup is async: the panel must
-	// stay open until it resolves (it may turn out deleted, see #306).
-	if !newM.notifications.IsExpanded() {
-		t.Fatal("expected panel to stay open while the run is fetched")
+	// The run isn't loaded locally, so the lookup is async: the page must
+	// stay until it resolves (it may turn out deleted, see #306).
+	if !newM.notificationsFocused() {
+		t.Fatal("expected the Notifications page to stay while the run is fetched")
 	}
 }
 
-func TestHandleKeyEnterNotifications_CachedRunOpensAndCollapses(t *testing.T) {
+func TestHandleKeyEnterNotifications_CachedRunOpens(t *testing.T) {
 	m := newTestModel(nil)
 	m.execWindow.UpsertRun(model.Run{ID: "run-1", TaskName: "t1", Status: model.PhasePending})
 	n := testNotif("n1")
 	n.RunID = "run-1"
 	n.TaskName = "t1"
 	m.notifications.Upsert(n)
-	m.notifications.Toggle()
+	openNotifications(&m)
 
 	newM, _, _ := handleKeyEnterNotifications(m)
 	if newM.execView == nil || newM.execView.Run.ID != "run-1" {
 		t.Fatal("expected exec view for run-1")
 	}
-	if newM.notifications.IsExpanded() {
-		t.Fatal("expected panel collapsed once the run opened")
+	// Closing the run returns to the page it was opened from.
+	if newM.sidebar.ActivePage() != uikit.PageNotifications {
+		t.Fatalf("expected to stay on the Notifications page, got %v", newM.sidebar.ActivePage())
 	}
 }
 
@@ -538,10 +528,10 @@ func TestHandleKeyS_StopsServiceFromTaskPage(t *testing.T) {
 		stopped bool
 		want    bool
 	}{
-		{"running service", 1, false, true},
-		{"stopped service", 1, true, false},
-		{"locked service", 2, false, false},
-		{"cron task", 3, false, false},
+		{"running service", 3, false, true},
+		{"stopped service", 3, true, false},
+		{"locked service", 4, false, false},
+		{"cron task", 5, false, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			m := newTestModel(tasks)
@@ -649,6 +639,7 @@ func TestHandleKeyDCapital_RunningRun_NoOp(t *testing.T) {
 
 func TestHandleKeyUp_MainPanelNoExecViewHomeNoActiveTask(t *testing.T) {
 	m := newTestModel(nil)
+	m.width = 120 // room for the Star button beside the title
 	m.focusMainPanel()
 	// PageHome, no active task, no execView
 
@@ -663,6 +654,7 @@ func TestHandleKeyUp_MainPanelNoExecViewHomeNoActiveTask(t *testing.T) {
 
 func TestHandleKeyUpHome_EmptyFieldsEmptyList(t *testing.T) {
 	m := newTestModel(nil)
+	m.width = 120 // room for the Star button beside the title
 	// No port set -> Fields() returns empty -> the Star button is the only stop.
 	got, _, handled := handleKeyUpHome(m)
 	if !handled || !got.starFocused {
@@ -783,7 +775,7 @@ func TestHandleKeyEnterHeader_FocusCopyField(t *testing.T) {
 func TestHandleKeyR_NotificationsExpanded(t *testing.T) {
 	m := newTestModel(nil)
 	m.notifications.Upsert(server.NotificationDTO{ID: "n1", Severity: "error", Count: 1, Title: "t"})
-	m.notifications.Toggle()
+	openNotifications(&m)
 	_, _, handled := handleKeyR(m, tea.KeyPressMsg{Code: 'r', Text: "r"})
 	if !handled {
 		t.Fatal("expected handled=true when notifications expanded")
@@ -822,7 +814,7 @@ func TestHandleKeyUp_NotificationsScrollable(t *testing.T) {
 			Title:    "x",
 		})
 	}
-	m.notifications.Toggle()
+	openNotifications(&m)
 	_, _, handled := handleKeyUp(m, tea.KeyPressMsg{Code: tea.KeyUp})
 	if !handled {
 		t.Fatal("expected handled=true when notifications expanded and can scroll")
@@ -839,7 +831,7 @@ func TestHandleKeyDown_NotificationsScrollable(t *testing.T) {
 			Title:    "x",
 		})
 	}
-	m.notifications.Toggle()
+	openNotifications(&m)
 	_, _, handled := handleKeyDown(m, tea.KeyPressMsg{Code: tea.KeyDown})
 	if !handled {
 		t.Fatal("expected handled=true when notifications expanded")
@@ -1021,7 +1013,7 @@ func TestDelegateKeyToFocusedView_SidebarBranch(t *testing.T) {
 func TestDelegateKeyToFocusedView_InfoPage(t *testing.T) {
 	tasks := []model.Task{{Name: "t1"}}
 	m := newTestModel(tasks)
-	selectSidebarItem(&m, 2) // Info
+	selectSidebarItem(&m, 4) // Info
 	m.focusMainPanel()
 	newM, _ := m.delegateKeyToFocusedView(keyMsgSpecial(tea.KeyDown))
 	if _, ok := newM.(Model); !ok {
@@ -1033,7 +1025,7 @@ func TestDelegateKeyToFocusedView_InfoPage(t *testing.T) {
 func TestDelegateKeyToFocusedView_DebugPage(t *testing.T) {
 	tasks := []model.Task{{Name: "t1"}}
 	m := newTestModel(tasks)
-	selectSidebarItem(&m, 3) // Debug
+	selectSidebarItem(&m, 5) // Debug
 	m.focusMainPanel()
 	newM, _ := m.delegateKeyToFocusedView(keyMsgSpecial(tea.KeyDown))
 	if _, ok := newM.(Model); !ok {
@@ -1109,7 +1101,7 @@ func TestHandleKeyLeft_ExecViewNotAtLeftEdge(t *testing.T) {
 func TestHandleKeyLeftNoExecView_DebugWithHScroll(t *testing.T) {
 	tasks := []model.Task{{Name: "t1"}}
 	m := newTestModel(tasks)
-	selectSidebarItem(&m, 3) // Debug
+	selectSidebarItem(&m, 5) // Debug
 	m.focusMainPanel()
 	m.debugView.pane.HScroll = 5
 
@@ -1121,11 +1113,11 @@ func TestHandleKeyLeftNoExecView_DebugWithHScroll(t *testing.T) {
 
 // ─── handleKeyEnter additional branches ─────────────────────────────────────
 
-// TestHandleKeyEnter_NotificationsExpanded covers the notifications-expanded
+// TestHandleKeyEnter_NotificationsPage covers the notifications
 // branch.
-func TestHandleKeyEnter_NotificationsExpanded(t *testing.T) {
+func TestHandleKeyEnter_NotificationsPage(t *testing.T) {
 	m := newTestModel(nil)
-	m.notifications.Toggle()
+	openNotifications(&m)
 	_, _, handled := handleKeyEnter(m, keyMsgSpecial(tea.KeyEnter))
 	if !handled {
 		t.Fatal("expected handled=true on notifications branch")
@@ -1210,7 +1202,7 @@ func TestHandleKeyEnterHeader_Delete(t *testing.T) {
 func TestHandleKeyR_CronTaskTriggers(t *testing.T) {
 	tasks := []model.Task{{Name: "backup"}}
 	m := newTestModel(tasks)
-	selectSidebarItem(&m, 1)
+	selectSidebarItem(&m, 3)
 	_, _, handled := handleKeyR(m, keyMsg("r"))
 	if !handled {
 		t.Fatal("expected handled=true for r on cron task")
@@ -1275,9 +1267,11 @@ func TestHandleKeyD_LowerCaseDDownload(t *testing.T) {
 
 // ─── handleKeyDown additional branches ───────────────────────────────────────
 
-// TestHandleKeyDown_NoCursorReturnsFalse covers the no-homeCursor branch.
+// TestHandleKeyDown_NoCursorReturnsFalse covers the no-homeCursor branch off
+// the dashboard: the run list handles ↓ itself.
 func TestHandleKeyDown_NoCursorReturnsFalse(t *testing.T) {
 	m := newTestModel(nil)
+	selectSidebarItem(&m, 1) // Runs
 	m.focusMainPanel()
 	m.homeCursor = -1
 	_, _, handled := handleKeyDown(m, keyMsgSpecial(tea.KeyDown))
@@ -1312,7 +1306,7 @@ func TestHandleKeyDownHome_IncrementsWithinFields(t *testing.T) {
 func TestHandleKeyUp_NotificationsBoundaryFlash(t *testing.T) {
 	m := newTestModel(nil)
 	m.notifications.Upsert(server.NotificationDTO{ID: "n1", Severity: "info", Count: 1, Title: "x"})
-	m.notifications.Toggle()
+	openNotifications(&m)
 	// Cursor at 0 already; up should hit boundary.
 	_, cmd, handled := handleKeyUp(m, keyMsgSpecial(tea.KeyUp))
 	if !handled {
@@ -1327,7 +1321,7 @@ func TestHandleKeyUp_NotificationsBoundaryFlash(t *testing.T) {
 func TestHandleKeyDown_NotificationsBoundaryFlash(t *testing.T) {
 	m := newTestModel(nil)
 	m.notifications.Upsert(server.NotificationDTO{ID: "n1", Severity: "info", Count: 1, Title: "x"})
-	m.notifications.Toggle()
+	openNotifications(&m)
 	// Cursor at 0 on a single-item panel: down hits boundary immediately.
 	_, cmd, handled := handleKeyDown(m, keyMsgSpecial(tea.KeyDown))
 	if !handled {
@@ -1344,6 +1338,7 @@ func TestHandleKeyDown_NotificationsBoundaryFlash(t *testing.T) {
 // button on the title row takes focus, Enter opens the repo, ↓ comes back.
 func TestHandleKeyUpHome_CursorTopBoundary(t *testing.T) {
 	m := newTestModel(nil)
+	m.width = 120 // room for the Star button beside the title
 	m.info.Port = 8181
 	m.info.PasswordEphemeral = true
 	m.info.Password = "swordfish"
@@ -1425,7 +1420,7 @@ func TestCanOpenLogSearch_ExecViewRun(t *testing.T) {
 func TestCanOpenLogSearch_SidebarTask(t *testing.T) {
 	tasks := []model.Task{{Name: "alpha"}}
 	m := newTestModel(tasks)
-	selectSidebarItem(&m, 1)
+	selectSidebarItem(&m, 3)
 	if m.sidebar.ActiveTask() == "" {
 		t.Fatal("precondition: sidebar should report active task")
 	}
@@ -1462,7 +1457,7 @@ func TestOpenLogSearch_FromExecView(t *testing.T) {
 func TestOpenLogSearch_FromSidebar(t *testing.T) {
 	tasks := []model.Task{{Name: "alpha"}}
 	m := newTestModel(tasks)
-	selectSidebarItem(&m, 1)
+	selectSidebarItem(&m, 3)
 
 	newM, _ := m.openLogSearch()
 	got := newM.(Model)

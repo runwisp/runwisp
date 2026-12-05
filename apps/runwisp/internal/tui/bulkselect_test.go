@@ -19,7 +19,8 @@ import (
 func runListModel(t *testing.T, ids ...string) Model {
 	t.Helper()
 	m := newTestModel(nil)
-	m.focusMainPanel() // PanelMain + homeCursor = -1
+	selectSidebarItem(&m, 1) // Runs
+	m.focusMainPanel()
 	items := make([]uikit.ExecListItem, len(ids))
 	for i, id := range ids {
 		items[i] = uikit.ExecListItem{Run: model.Run{ID: id, TaskName: "task"}}

@@ -17,7 +17,7 @@ import (
 // TestHTTPTUI_AuthenticatesAndStreamsLiveLogs is the headline proof for the
 // `runwisp tui --url` remote mode: a TUI launched from a FRESH, empty data dir
 // — no socket to fall back to — reaches a password-protected daemon purely over
-// HTTP, logs in via CHAP using RUNWISP_PASSWORD, renders Home, then triggers a
+// HTTP, logs in via CHAP using RUNWISP_PASSWORD, renders the Dashboard, then triggers a
 // task and watches its log lines stream in. Every byte the TUI shows here
 // arrived over the HTTP transport.
 func TestHTTPTUI_AuthenticatesAndStreamsLiveLogs(t *testing.T) {
@@ -42,11 +42,11 @@ func TestHTTPTUI_AuthenticatesAndStreamsLiveLogs(t *testing.T) {
 
 	// Reaching Home means CHAP login over HTTP succeeded and the daemon info
 	// (tasks, web URL) was fetched over the same connection.
-	tui.waitForAll(t, 15*time.Second, "Home", "Web UI", "Open Web UI", "alpha-stream")
+	tui.waitForAll(t, 15*time.Second, "Dashboard", "Web UI", "Open Web UI", "alpha-stream")
 
 	// Drive a real run and confirm its streamed stdout shows up live — the
 	// SSE log stream is flowing over HTTP, not a local socket.
-	tui.press(t, keyDown, keyEnter)
+	tui.press(t, keyDown, keyDown, keyDown, keyEnter)
 	tui.waitForAll(t, 5*time.Second, "alpha-stream", "Run Now (r)")
 
 	tui.press(t, "r")
@@ -77,7 +77,7 @@ func TestHTTPTUI_NoAuthConnectsWithoutPassword(t *testing.T) {
 		"XDG_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"),
 	)
 
-	tui.waitForAll(t, 15*time.Second, "Home", "Web UI", "alpha-stream")
+	tui.waitForAll(t, 15*time.Second, "Dashboard", "Web UI", "alpha-stream")
 }
 
 // TestHTTPTUI_WrongPasswordFailsClearly verifies a bad RUNWISP_PASSWORD never

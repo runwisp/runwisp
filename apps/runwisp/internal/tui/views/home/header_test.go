@@ -438,12 +438,12 @@ func TestNextCronRun_ShownInGivenZone(t *testing.T) {
 }
 
 func TestRenderHeader_StarButton(t *testing.T) {
-	for _, w := range []int{80, 17, 16} {
+	for _, w := range []int{80, 22, 21} {
 		header, _ := RenderHeader(uikit.StartupInfo{Port: 9477}, false, w, -1, -1, false)
 		lines := strings.Split(header, "\n")
 		assert.Equal(t, w, lipgloss.Width(lines[StarButtonY]), "width %d", w)
 		from, to, ok := starButtonSpan(w)
-		assert.Equal(t, w >= 17, ok, "width %d", w)
+		assert.Equal(t, w >= 22, ok, "width %d", w)
 		assert.Equal(t, ok, strings.Contains(lines[StarButtonY], starButtonLabel), "width %d", w)
 		assert.Equal(t, ok, StarButtonAt(from, w), "width %d", w)
 		assert.False(t, StarButtonAt(to, w), "width %d", w)

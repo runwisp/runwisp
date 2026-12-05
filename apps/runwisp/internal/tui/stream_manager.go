@@ -12,6 +12,7 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/apiclient"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/views/dashboard"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/views/execlist"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/views/notifications"
 )
@@ -305,7 +306,11 @@ func taskStateMsg(tasks []model.TaskResponse) uikit.TaskStateMsg {
 	stopped := make(map[string]bool)
 	lastRuns := make(map[string]model.Run)
 	commands := make(map[string]string)
+	nextRuns := make(map[string]time.Time)
 	for _, t := range tasks {
+		if t.NextRunAt != nil {
+			nextRuns[t.Name] = *t.NextRunAt
+		}
 		if t.RunCommand != "" {
 			commands[t.Name] = t.RunCommand
 		}
@@ -322,7 +327,7 @@ func taskStateMsg(tasks []model.TaskResponse) uikit.TaskStateMsg {
 			usage[t.Name] = *t.Usage
 		}
 	}
-	return uikit.TaskStateMsg{Paused: paused, Usage: usage, Stopped: stopped, LastRuns: lastRuns, Commands: commands}
+	return uikit.TaskStateMsg{NextRuns: nextRuns, Paused: paused, Usage: usage, Stopped: stopped, LastRuns: lastRuns, Commands: commands}
 }
 
 // SetSchedulePaused pauses (pause=true) or resumes a task's cron schedule.
@@ -470,13 +475,34 @@ func (sm *StreamManager) bulkAction(verb string, fn func(*apiclient.Client) (int
 	}
 }
 
-// FetchRunSummary returns a command that fetches aggregate run statistics.
-func (sm *StreamManager) FetchRunSummary() tea.Cmd {
+// FetchDashboardRuns loads the dashboard's run lists, as the web overview
+// does: the newest runs by start (whose unfiltered total is every run
+// recorded) and the running ones.
+func (sm *StreamManager) FetchDashboardRuns() tea.Cmd {
 	client := sm.client
 	ctx := sm.streamCtx
 	return func() tea.Msg {
-		summary, err := client.GetRunSummary(ctx)
-		return uikit.RunSummaryMsg{Summary: summary, Err: err}
+		recent, total, err := client.ListRuns(ctx, apiclient.RunsParams{
+			Limit: dashboard.RecentLimit, SortField: "startedAt", SortDirection: "desc",
+		})
+		if err != nil {
+			return uikit.DashboardRunsMsg{Err: err}
+		}
+		running, _, err := client.ListRuns(ctx, apiclient.RunsParams{
+			Limit: dashboard.RunningLimit, Status: string(model.PhaseRunning), SortField: "startedAt", SortDirection: "desc",
+		})
+		return uikit.DashboardRunsMsg{Recent: recent, Running: running, Total: total, Err: err}
+	}
+}
+
+// FetchRunActivity loads the dashboard's runs-per-hour chart for the day
+// ending with the current hour.
+func (sm *StreamManager) FetchRunActivity() tea.Cmd {
+	client := sm.client
+	ctx := sm.streamCtx
+	return func() tea.Msg {
+		a, err := client.GetRunActivity(ctx, dashboard.ActivityWindowStart(time.Now()), dashboard.ActivityHours)
+		return uikit.RunActivityMsg{Activity: a, Err: err}
 	}
 }
 
