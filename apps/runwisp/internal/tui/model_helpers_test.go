@@ -123,6 +123,12 @@ func selectSidebarItem(m *Model, index int) {
 	m.sidebar.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 }
 
+// openNotifications switches to the Notifications page with the main panel
+// focused, as pressing n does.
+func openNotifications(m *Model) {
+	m.selectPage(uikit.PageNotifications, "")
+}
+
 // testNotif is a minimal unread notification for seeding the panel.
 func testNotif(id string) server.NotificationDTO {
 	return server.NotificationDTO{
@@ -136,97 +142,32 @@ func testNotif(id string) server.NotificationDTO {
 
 // ─── mainHeaderHeight ────────────────────────────────────────────────────────
 
-// TestMainHeaderHeight_HomeNoTask verifies that on the Home page with no
-// active task the result is homeH + notifications.PanelHeight().
-func TestMainHeaderHeight_HomeNoTask(t *testing.T) {
+// TestMainHeaderHeight_Dashboard: the dashboard scrolls its header strip
+// with the panels, so nothing sits fixed above it.
+func TestMainHeaderHeight_Dashboard(t *testing.T) {
 	m := newTestModel(nil)
-
-	if m.sidebar.ActivePage() != uikit.PageHome {
-		t.Fatalf("expected PageHome, got %v", m.sidebar.ActivePage())
-	}
-	if m.sidebar.ActiveTask() != "" {
-		t.Fatalf("expected empty active task, got %q", m.sidebar.ActiveTask())
-	}
-
 	m.layout.homeH = 5
-	m.layout.taskH = 99 // must not contribute
-	// notifications panel is empty → PanelHeight() == 0
-	got := m.mainHeaderHeight()
-	want := 5 // homeH + 0
-	if got != want {
-		t.Fatalf("mainHeaderHeight (home, empty notifications): want %d, got %d", want, got)
-	}
-}
-
-// TestMainHeaderHeight_HomeWithNotifications verifies that a non-zero
-// notifications panel height is added when on the Home page.
-func TestMainHeaderHeight_HomeWithNotifications(t *testing.T) {
-	m := newTestModel(nil)
-	m.layout.homeH = 3
-
-	// Seed a notification so the panel reserves collapsed height (1 line).
+	m.layout.taskH = 99
 	m.notifications.Upsert(testNotif("n1"))
-	panelH := m.notifications.PanelHeight()
-	if panelH == 0 {
-		t.Fatal("expected non-zero panel height after upsert")
-	}
-
-	got := m.mainHeaderHeight()
-	want := 3 + panelH
-	if got != want {
-		t.Fatalf("mainHeaderHeight (home, with notifications): want %d, got %d", want, got)
+	if got := m.mainHeaderHeight(); got != 0 {
+		t.Fatalf("mainHeaderHeight (dashboard): want 0, got %d", got)
 	}
 }
 
-// TestMainHeaderHeight_ActiveTask verifies that taskH (not homeH) is used as
-// the base when a task is active. Notifications are still included because
-// task items live on PageHome.
+// TestMainHeaderHeight_ActiveTask verifies that taskH is used when a task is
+// active.
 func TestMainHeaderHeight_ActiveTask(t *testing.T) {
 	tasks := []model.Task{{Name: "backup-db"}}
 	m := newTestModel(tasks)
-	// Sidebar items: [Home(0), backup-db(1), Info(2), Debug(3)]
-	selectSidebarItem(&m, 1)
-
+	// Sidebar items: [Dashboard(0), Runs(1), Notifications(2), backup-db(3), Info(4), Debug(5)]
+	selectSidebarItem(&m, 3)
 	if m.sidebar.ActiveTask() != "backup-db" {
 		t.Fatalf("expected active task backup-db, got %q", m.sidebar.ActiveTask())
 	}
-	if m.sidebar.ActivePage() != uikit.PageHome {
-		t.Fatalf("expected PageHome for task entry, got %v", m.sidebar.ActivePage())
-	}
-
-	m.layout.homeH = 99 // must not be used
+	m.layout.homeH = 99
 	m.layout.taskH = 7
-	panelH := m.notifications.PanelHeight() // empty → 0
-
-	got := m.mainHeaderHeight()
-	want := 7 + panelH
-	if got != want {
-		t.Fatalf("mainHeaderHeight (active task): want %d, got %d", want, got)
-	}
-}
-
-// TestMainHeaderHeight_NonHomePage verifies that notifications.PanelHeight()
-// is NOT added when the active page is not PageHome.
-func TestMainHeaderHeight_NonHomePage(t *testing.T) {
-	tasks := []model.Task{{Name: "backup-db"}}
-	m := newTestModel(tasks)
-	// Sidebar items: [Home(0), backup-db(1), Info(2), Debug(3)]
-	selectSidebarItem(&m, 2)
-
-	if m.sidebar.ActivePage() == uikit.PageHome {
-		t.Fatalf("expected non-home page after selecting Info, got PageHome")
-	}
-
-	m.layout.homeH = 4
-	m.layout.taskH = 99 // no active task on Info page
-	// Seed a notification so PanelHeight > 0 — it must NOT be counted here.
-	m.notifications.Upsert(testNotif("n2"))
-
-	got := m.mainHeaderHeight()
-	// No active task → base = homeH; page != PageHome → no panel height added.
-	want := 4
-	if got != want {
-		t.Fatalf("mainHeaderHeight (info page, no panel): want %d, got %d", want, got)
+	if got := m.mainHeaderHeight(); got != 7 {
+		t.Fatalf("mainHeaderHeight (active task): want 7, got %d", got)
 	}
 }
 
@@ -342,7 +283,7 @@ func TestConfirmHelpers_Guards(t *testing.T) {
 
 	t.Run("confirmRestartService with task opens dialog", func(t *testing.T) {
 		m := newTestModel(svc)
-		selectSidebarItem(&m, 1)
+		selectSidebarItem(&m, 3)
 		if cmd := m.confirmRestartService(m.resolveTaskName()); cmd != nil {
 			t.Fatalf("showConfirmDialog returns nil itself, got %v", cmd)
 		}
@@ -360,7 +301,7 @@ func TestConfirmHelpers_Guards(t *testing.T) {
 
 	t.Run("confirmStopService with task opens dialog", func(t *testing.T) {
 		m := newTestModel(svc)
-		selectSidebarItem(&m, 1)
+		selectSidebarItem(&m, 3)
 		m.confirmStopService(m.resolveTaskName())
 		if !m.dialogs.Has(dlgConfirm) {
 			t.Fatal("expected a confirm dialog to be queued")
@@ -397,7 +338,7 @@ func TestConfirmHelpers_Guards(t *testing.T) {
 func TestTriggerRun_ShowsConfirmDialog(t *testing.T) {
 	tasks := []model.Task{{Name: "backup"}}
 	m := newTestModel(tasks)
-	selectSidebarItem(&m, 1)
+	selectSidebarItem(&m, 3)
 
 	m.triggerRun(m.resolveTaskName())
 	if !m.dialogs.Has(dlgConfirm) {
@@ -410,7 +351,7 @@ func TestTriggerRun_ShowsConfirmDialog(t *testing.T) {
 func TestTriggerRun_ServiceDelegatesToRestart(t *testing.T) {
 	tasks := []model.Task{{Name: "svc", Kind: model.KindService}}
 	m := newTestModel(tasks)
-	selectSidebarItem(&m, 1)
+	selectSidebarItem(&m, 3)
 
 	m.triggerRun(m.resolveTaskName())
 	if !m.dialogs.Has(dlgConfirm) {
@@ -492,7 +433,7 @@ func TestConfirmAction_DispatchesToEveryAction(t *testing.T) {
 
 	t.Run("Trigger queues a confirm dialog", func(t *testing.T) {
 		m := newTestModel(tasks)
-		selectSidebarItem(&m, 1)
+		selectSidebarItem(&m, 3)
 		m.confirmAction(confirmActionTrigger)
 		if !m.dialogs.Has(dlgConfirm) {
 			t.Fatal("expected Trigger to queue a confirm dialog")
@@ -501,7 +442,7 @@ func TestConfirmAction_DispatchesToEveryAction(t *testing.T) {
 
 	t.Run("RestartService routes via service task", func(t *testing.T) {
 		m := newTestModel(tasks)
-		selectSidebarItem(&m, 2) // svc
+		selectSidebarItem(&m, 4) // svc
 		m.confirmAction(confirmActionRestartService)
 		if !m.dialogs.Has(dlgConfirm) {
 			t.Fatal("expected RestartService to queue a dialog")
@@ -510,7 +451,7 @@ func TestConfirmAction_DispatchesToEveryAction(t *testing.T) {
 
 	t.Run("StopService routes via service task", func(t *testing.T) {
 		m := newTestModel(tasks)
-		selectSidebarItem(&m, 2) // svc
+		selectSidebarItem(&m, 4) // svc
 		m.confirmAction(confirmActionStopService)
 		if !m.dialogs.Has(dlgConfirm) {
 			t.Fatal("expected StopService to queue a dialog")
@@ -626,7 +567,7 @@ func TestRetryRun_HappyPath(t *testing.T) {
 func TestConfirmRestartService_MultipleInstancesUsesPluralPrompt(t *testing.T) {
 	tasks := []model.Task{{Name: "svc", Kind: model.KindService, Instances: 3}}
 	m := newTestModel(tasks)
-	selectSidebarItem(&m, 1)
+	selectSidebarItem(&m, 3)
 	m.confirmRestartService(m.resolveTaskName())
 	if !m.dialogs.Has(dlgConfirm) {
 		t.Fatal("expected restart-service dialog")
@@ -654,7 +595,7 @@ func TestBuildMainHelpText(t *testing.T) {
 
 	t.Run("info page", func(t *testing.T) {
 		m := newTestModel([]model.Task{{Name: "t1"}})
-		selectSidebarItem(&m, 2)
+		selectSidebarItem(&m, 4)
 		if m.buildMainHelpText().String() == "" {
 			t.Fatal("expected non-empty help text for PageInfo")
 		}
@@ -662,7 +603,7 @@ func TestBuildMainHelpText(t *testing.T) {
 
 	t.Run("active service task", func(t *testing.T) {
 		m := newTestModel([]model.Task{{Name: "svc", Kind: model.KindService}})
-		selectSidebarItem(&m, 1)
+		selectSidebarItem(&m, 3)
 		if m.buildMainHelpText().String() == "" {
 			t.Fatal("expected non-empty help text with active service task")
 		}
@@ -692,7 +633,7 @@ func TestApplySidebarSelectionChange_TaskChangedFiresFetchAndResetsCursor(t *tes
 	// Simulate moving from "no task" to "backup".
 	prevPage := m.sidebar.ActivePage()
 	prevTask := m.sidebar.ActiveTask()
-	selectSidebarItem(&m, 1)
+	selectSidebarItem(&m, 3)
 
 	cmd := m.applySidebarSelectionChange(prevPage, prevTask)
 	// fetchExecWindow returns nil here (no client), but the batched cmd from
@@ -714,36 +655,11 @@ func TestApplySidebarSelectionChange_WithExecViewClosesIt(t *testing.T) {
 
 	prevPage := m.sidebar.ActivePage()
 	prevTask := m.sidebar.ActiveTask()
-	selectSidebarItem(&m, 1) // change to "backup"
+	selectSidebarItem(&m, 3) // change to "backup"
 	m.applySidebarSelectionChange(prevPage, prevTask)
 
 	if m.execView != nil {
 		t.Fatal("expected execView nil after sidebar selection change")
-	}
-}
-
-// TestApplySidebarSelectionChange_ToPageInfoQueuesMetricsFetch covers the
-// PageInfo entry branch that appends the three info-page fetch commands.
-func TestApplySidebarSelectionChange_ToPageInfoQueuesMetricsFetch(t *testing.T) {
-	tasks := []model.Task{{Name: "backup"}}
-	// batchSize navigates from Home to the sidebar item at index and counts
-	// the commands the selection change queues.
-	batchSize := func(index int) int {
-		m := newTestModel(tasks)
-		prevPage, prevTask := m.sidebar.ActivePage(), m.sidebar.ActiveTask()
-		selectSidebarItem(&m, index)
-		cmd := m.applySidebarSelectionChange(prevPage, prevTask)
-		if cmd == nil {
-			return 0
-		}
-		if batch, ok := cmd().(tea.BatchMsg); ok {
-			return len(batch)
-		}
-		return 1 // tea.Batch unwraps a lone command
-	}
-	// Items: [Home(0), backup(1), Info(2), Debug(3)].
-	if got, base := batchSize(2), batchSize(3); got != base+3 {
-		t.Fatalf("entering Info queued %d commands, want the %d of any page plus its 3 fetches", got, base)
 	}
 }
 
@@ -756,7 +672,7 @@ func TestApplySidebarSelectionChange_NonServiceTaskNoAutoOpen(t *testing.T) {
 
 	prevPage := m.sidebar.ActivePage()
 	prevTask := m.sidebar.ActiveTask()
-	selectSidebarItem(&m, 1) // cronjob
+	selectSidebarItem(&m, 3) // cronjob
 	m.applySidebarSelectionChange(prevPage, prevTask)
 
 	if m.execView != nil {
@@ -771,7 +687,7 @@ func TestApplySidebarSelectionChange_NonServiceTaskNoAutoOpen(t *testing.T) {
 func TestConfirmStopService_HappyPath(t *testing.T) {
 	tasks := []model.Task{{Name: "svc", Kind: model.KindService}}
 	m := newTestModel(tasks)
-	selectSidebarItem(&m, 1)
+	selectSidebarItem(&m, 3)
 	m.confirmStopService(m.resolveTaskName())
 	if !m.dialogs.Has(dlgConfirm) {
 		t.Fatal("expected stop-service dialog to be queued")
@@ -868,7 +784,7 @@ func TestRecalcExecListHeight_WithActiveTask(t *testing.T) {
 	m := newTestModel(tasks)
 	m.width = 120
 	m.height = 30
-	selectSidebarItem(&m, 1) // active task → backup
+	selectSidebarItem(&m, 3) // active task → backup
 	m.recalcExecListHeight()
 	if m.layout.taskH == 0 {
 		t.Fatal("expected taskH > 0 after recalc with active task")
@@ -887,7 +803,7 @@ func TestToggleSelectedNotificationRead_ReadToUnread(t *testing.T) {
 	now := time.Now()
 	n.ReadAt = &now
 	m.notifications.Upsert(n)
-	m.notifications.Toggle()
+	m.notifications.CursorToTop()
 
 	if m.notifications.Selected() == nil {
 		t.Fatal("precondition: expected a selection")

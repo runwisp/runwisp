@@ -14,6 +14,7 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/netguard"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/views/dashboard"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/views/execlist"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/views/home"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/views/info"
@@ -57,6 +58,16 @@ type Model struct {
 	execView   *execlist.ExecView
 	infoView   *info.InfoView
 	debugView  DebugView
+	// dashboard is the Home page; a pointer so View can record what it drew
+	// (rows for the keys and mouse) across the value-copied model.
+	dashboard *dashboard.Dashboard
+	// activityGen numbers the pending activity refetches; only the newest
+	// fires (see scheduleActivityRefetch).
+	activityGen int
+	// lastActivityFetch paces the periodic activity refresh.
+	lastActivityFetch time.Time
+	// nextRuns is each scheduled task's next run, from the task-state poll.
+	nextRuns map[string]time.Time
 
 	dialogs       DialogManager
 	streams       StreamManager
@@ -170,6 +181,7 @@ func NewModel(cfg TUIConfig) Model {
 		execWindow:       execWindow,
 		infoView:         &infoView,
 		debugView:        debugView,
+		dashboard:        dashboard.New(),
 		dialogs:          DialogManager{},
 		streams:          NewStreamManager(cfg.Client),
 		notifications:    notifications.NewPanel(),
@@ -185,7 +197,6 @@ func NewModel(cfg TUIConfig) Model {
 		launchTicketFunc: cfg.LaunchTicketFunc,
 		readOnly:         cfg.Client != nil && cfg.Client.ReadOnly(),
 	}
-	m.notifications.ReadOnly = m.readOnly
 	m.sidebar.ReadOnly = m.readOnly
 	// serviceInstances reads only the immutable info.Tasks snapshot, so this
 	// closure stays correct across the value-copied model.
@@ -202,6 +213,10 @@ func (m Model) Init() tea.Cmd {
 		m.streams.FetchUnreadCount(),
 		m.streams.FetchNotifications(),
 		m.streams.FetchTaskState(),
+		m.streams.FetchDashboardRuns(),
+		m.streams.FetchRunActivity(),
+		m.streams.FetchSystemStats(),
+		m.streams.FetchMetricsHistory(),
 		m.tickCmd(),
 	}
 	if m.outOfProcess {
@@ -220,16 +235,11 @@ func (m Model) tickCmd() tea.Cmd {
 // It checks the exec window for a more recent version of the run
 // (SSE events may arrive before the API response that triggered this call).
 // Any unread notifications attached to this run are marked read — opening the
-// run is the operator acknowledging it. An expanded notifications panel is
-// collapsed so the run gets the full main area.
+// run is the operator acknowledging it.
 // Returns a tea.Cmd to start log streaming if the run is active or completed.
 func (m *Model) openExecView(run *model.Run) tea.Cmd {
 	if latest := m.execWindow.FindRun(run.ID); latest != nil {
 		run = latest
-	}
-	if m.notifications.IsExpanded() {
-		m.notifications.Toggle()
-		m.updateLayout()
 	}
 	ev := execlist.NewExecView(run)
 	ev.Loc = m.loc
@@ -334,8 +344,8 @@ func (m *Model) fetchExecWindow() tea.Cmd {
 func (m *Model) updateLayout() {
 	mainW, mainH := m.mainSize()
 	m.sidebar.SetSize(uikit.SidebarWidth, m.height-1) // -1 for help bar
-	m.infoView.SetSize(mainW, mainH)
-	m.debugView.SetSize(mainW, mainH)
+	m.infoView.SetSize(m.contentWidth(), mainH)
+	m.debugView.SetSize(m.contentWidth(), mainH)
 	if m.execView != nil {
 		m.execView.SetSize(mainW, mainH)
 	}
@@ -352,35 +362,40 @@ func (m *Model) mainSize() (int, int) {
 	return w, h
 }
 
-// contentWidth is the main panel width bounded by MaxContentWidth so the home
-// header and exec table stay left-aligned and don't stretch on wide terminals.
+// contentWidth is the main panel width bounded by MaxContentWidth so pages
+// don't stretch on wide terminals.
 func (m *Model) contentWidth() int {
 	mainW, _ := m.mainSize()
 	return min(mainW, uikit.MaxContentWidth)
+}
+
+// contentLeft is the screen column where a page starts: pages are centered
+// in the main pane like a web page.
+func (m *Model) contentLeft() int {
+	mainW, _ := m.mainSize()
+	return uikit.SidebarWidth + (mainW-m.contentWidth())/2
 }
 
 // recalcExecListHeight adjusts the exec list height based on the active view header.
 func (m *Model) recalcExecListHeight() {
 	_, mainH := m.mainSize()
 	listH := mainH
-	if m.sidebar.ActivePage() == uikit.PageHome || m.sidebar.ActiveTask() != "" {
-		if m.sidebar.ActiveTask() != "" {
-			header, btnY := m.taskHeader(m.sidebar.ActiveTask()).Render(m.contentWidth())
-			m.layout.taskBtnY = btnY
-			m.layout.taskH = strings.Count(header, "\n")
-			listH -= m.layout.taskH
-		} else {
-			header, fieldsStartY := home.RenderHeader(m.info, m.hasLaunchTicket(), m.contentWidth(), -1, -1, false)
-			m.layout.homeH = strings.Count(header, "\n")
-			m.layout.homeFieldsY = fieldsStartY
-			listH -= m.layout.homeH
-		}
+	switch {
+	case m.sidebar.ActiveTask() != "":
+		header, btnY := m.taskHeader(m.sidebar.ActiveTask()).Render(m.contentWidth())
+		m.layout.taskBtnY = btnY
+		m.layout.taskH = strings.Count(header, "\n")
+		listH -= m.layout.taskH
+	case m.sidebar.ActivePage() == uikit.PageHome:
+		header, fieldsStartY := home.RenderHeader(m.info, m.hasLaunchTicket(), m.contentWidth(), -1, -1, false)
+		m.layout.homeH = strings.Count(header, "\n")
+		m.layout.homeFieldsY = fieldsStartY
+		listH -= m.layout.homeH
+	case m.sidebar.ActivePage() == uikit.PageRuns:
+		listH -= uikit.TitleBandHeight
 	}
 	panelW := m.contentWidth()
-	m.notifications.SetWidth(panelW)
-	if m.sidebar.ActivePage() == uikit.PageHome {
-		listH -= m.notifications.PanelHeight()
-	}
+	m.notifications.SetSize(panelW, mainH)
 	listH = max(listH, 5)
 	m.execList.SetSize(panelW, listH)
 }
@@ -535,6 +550,9 @@ func (m *Model) resolveTaskName() string {
 		return m.execView.Run.TaskName
 	}
 	if m.panelFocus == uikit.PanelMain {
+		if m.onDashboard() {
+			return m.dashboardTask()
+		}
 		return m.sidebar.ActiveTask()
 	}
 	name := m.sidebar.CursorTaskName()

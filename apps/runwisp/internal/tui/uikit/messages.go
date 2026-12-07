@@ -17,6 +17,8 @@ type Page int
 
 const (
 	PageHome Page = iota
+	PageRuns
+	PageNotifications
 	PageInfo
 	PageDebug
 )
@@ -24,7 +26,11 @@ const (
 func (p Page) String() string {
 	switch p {
 	case PageHome:
-		return "Home"
+		return "Dashboard"
+	case PageRuns:
+		return "Runs"
+	case PageNotifications:
+		return "Notifications"
 	case PageInfo:
 		return "Info"
 	case PageDebug:
@@ -119,10 +125,11 @@ type SchedulePauseMsg struct {
 
 // TaskStateMsg delivers live per-task state from a fresh /api/tasks read:
 // the tasks whose cron schedule is paused, the live usage of running ones, and
-// the services that are stopped, each task's newest started run, and each
-// task's run command (which /api/daemon's task list leaves out), all keyed by
-// name.
+// the services that are stopped, each task's newest started run, each task's
+// run command (which /api/daemon's task list leaves out), and each scheduled
+// task's next run, all keyed by name.
 type TaskStateMsg struct {
+	NextRuns map[string]time.Time
 	Paused   map[string]time.Time
 	Usage    map[string]model.ResourceUsage
 	Stopped  map[string]bool
@@ -278,11 +285,24 @@ type MetricsHistoryMsg struct {
 	Err     error
 }
 
-// RunSummaryMsg delivers aggregate run statistics.
-type RunSummaryMsg struct {
-	Summary *model.RunSummary
+// DashboardRunsMsg delivers the dashboard's run lists: the newest runs by
+// start, the running ones, and the count of every run recorded.
+type DashboardRunsMsg struct {
+	Recent  []model.Run
+	Running []model.Run
+	Total   int64
 	Err     error
 }
+
+// RunActivityMsg delivers the dashboard's runs-per-hour chart.
+type RunActivityMsg struct {
+	Activity *model.RunActivity
+	Err      error
+}
+
+// ActivityRefetchMsg asks for the activity chart again once a burst of run
+// events settles; only the newest Gen fetches.
+type ActivityRefetchMsg struct{ Gen int }
 
 // TaskSummaryMsg delivers the per-task health figures the on-demand task-detail
 // panel shows. Total is the task's all-time run count; Success/Failed/Other are

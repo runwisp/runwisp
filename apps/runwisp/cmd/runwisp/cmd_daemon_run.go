@@ -236,8 +236,9 @@ func runDaemon(mode daemonMode, f Flags, headless bool) (err error) {
 		Password:          cfg.Password,
 		AuthDisabled:      cfg.NoAuth,
 
-		StationEnabled: cfg.StationConfig.Enabled,
-		Headless:       headless,
+		StationEnabled:   cfg.StationConfig.Enabled,
+		SchedulingActive: daemonInfo.SchedulingActive,
+		Headless:         headless,
 
 		ScheduleWarnings: svc.ScheduleResult.Warnings,
 		InitWarnings:     appendPID1Warning(svc.InitWarnings, os.Getpid(), stdruntime.GOOS),

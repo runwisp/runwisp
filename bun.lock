@@ -22,7 +22,7 @@
         "@astrojs/svelte": "^9.1.6",
         "@runwisp/ui": "workspace:*",
         "astro": "^7.4.14",
-        "js-yaml": "^4.3.2",
+        "js-yaml": "^4.3.3",
         "sharp": "^0.35.6",
         "starlight-openapi": "^0.27.2",
         "svelte": "^5.60.2",
@@ -45,7 +45,7 @@
       "version": "0.0.0",
       "dependencies": {
         "@lucide/svelte": "1.88.0",
-        "@noble/hashes": "^2.4.0",
+        "@noble/hashes": "^2.5.0",
         "@runwisp/common": "workspace:*",
         "@runwisp/ui": "workspace:*",
         "@types/event-source-polyfill": "^1.0.5",
@@ -55,7 +55,7 @@
       },
       "devDependencies": {
         "@eslint/js": "^10.0.1",
-        "@fontsource-variable/geist-mono": "^5.3.0",
+        "@fontsource-variable/geist-mono": "^5.3.1",
         "@playwright/test": "^1.65.2",
         "@runwisp/eslint-config": "workspace:*",
         "@runwisp/typescript-config": "workspace:*",
@@ -169,7 +169,7 @@
       "version": "0.0.0",
       "dependencies": {
         "@floating-ui/dom": "^1.8.0",
-        "@fontsource-variable/geist-mono": "^5.3.0",
+        "@fontsource-variable/geist-mono": "^5.3.1",
         "@fontsource/tasa-orbiter": "^5.3.0",
         "@lucide/svelte": "^1.52.0",
         "@runwisp/common": "workspace:*",
@@ -219,7 +219,7 @@
     "@emnapi/runtime": "1.11.3",
     "@redocly/openapi-core": {
       ".": "1.34.19",
-      "js-yaml": "4.3.2",
+      "js-yaml": "4.3.3",
     },
     "@sveltejs/kit": {
       "cookie": "0.7.2",
@@ -446,7 +446,7 @@
 
     "@floating-ui/utils": ["@floating-ui/utils@0.2.12", "", {}, "sha512-HpCo8tmWzLVad5s2d19EhAz5zqrrQ6s69qd6moPMQvkOuSwDT1YgRfWSVuc4ennqrgv3OHppiOGMQ7oC13yIww=="],
 
-    "@fontsource-variable/geist-mono": ["@fontsource-variable/geist-mono@5.3.0", "", {}, "sha512-vBbuwDEo9AkrqADMXOrlAR3DFcJi4/JxeuU43FoiQERnNwsfXNnvxvReZG02cQKmyk4DZkZdBZX3oTDvy2zBAw=="],
+    "@fontsource-variable/geist-mono": ["@fontsource-variable/geist-mono@5.3.1", "", {}, "sha512-v56FPkAweNYp/9XlfU2pTs+8nDAKDuP8VGyXty/95BDJjEuGftAY7sWQ58C7iQF2MXM4rL2zGlpzPDIEGJWebw=="],
 
     "@fontsource/tasa-orbiter": ["@fontsource/tasa-orbiter@5.3.0", "", {}, "sha512-MjLDEu+tl09w61kAb/nVKt5A6ZDFukjjB79NIDEtmgIkcchSLXbRVulAeaoTbH+TWPvB5KmgfbA7IWd5ZcAfxg=="],
 
@@ -564,7 +564,7 @@
 
     "@nestjs/testing": ["@nestjs/testing@12.1.2", "", { "dependencies": { "tslib": "2.8.1" }, "peerDependencies": { "@nestjs/common": "^12.0.0", "@nestjs/core": "^12.0.0", "@nestjs/microservices": "^12.0.0", "@nestjs/platform-express": "^12.0.0" }, "optionalPeers": ["@nestjs/microservices", "@nestjs/platform-express"] }, "sha512-JgetYeGHGK6iUEztXyiQLOfYLWqUgAyexLMzhuAMasgLiDgYShh/PoRESE9tzpRZo4eWKme3uSZ9DFR6Myuojw=="],
 
-    "@noble/hashes": ["@noble/hashes@2.4.0", "", {}, "sha512-X5XaVWZIBCT7HHZGm5I7ZQXDwLG+bGXuSrMQAW+7Zvl87h1kmc1ZB1VSRJcpUfoUrGQp4Fkoxm5kZ+Ms+aW+eA=="],
+    "@noble/hashes": ["@noble/hashes@2.5.0", "", {}, "sha512-SJV8dKyHXdSX3YveupF9LGoP5fzCZVsB0uC9m30zc0b3/K6yElQq4VKAaCnw06yr2/sznoE7FrBBFRVtiUi7nA=="],
 
     "@oslojs/encoding": ["@oslojs/encoding@1.1.0", "", {}, "sha512-70wQhgYmndg4GCPxPPxPGevRKqTIJ2Nh4OkiMWmDAVYsTQ+Ta7Sq+rPevXyXGdzr30/qZBnyOalCszoMxlyldQ=="],
 
@@ -1380,7 +1380,7 @@
 
     "js-tokens": ["js-tokens@10.0.0", "", {}, "sha512-lM/UBzQmfJRo9ABXbPWemivdCW8V2G8FHaHdypQaIy523snUjog0W71ayWXTjiR+ixeMyVHN2XcpnTd/liPg/Q=="],
 
-    "js-yaml": ["js-yaml@4.3.2", "", { "dependencies": { "argparse": "^2.0.1" }, "bin": { "js-yaml": "bin/js-yaml.js" } }, "sha512-SFNOvSJ+Dgf/9An904Yx+CgSlIPCkIpao4qo51lpee25TIRejdH3rhR4EZMGoNx3/TP3O+wzWuiTFl4sqbltzA=="],
+    "js-yaml": ["js-yaml@4.3.3", "", { "dependencies": { "argparse": "^2.0.1" }, "bin": { "js-yaml": "bin/js-yaml.js" } }, "sha512-Ba8qCsNXxvfnGJyExbqwstn5IFwq8XC2HkzWmJasttDy0B+wDPhZ6CfwcSpSUcgjChic8VBPQG0yumFhofT0rQ=="],
 
     "json-schema-traverse": ["json-schema-traverse@1.0.0", "", {}, "sha512-NM8/P9n3XjXhIZn1lLhkFaACTOURQXjWhV4BA/RnOv8xvgqtqpAX9IO4mRQxSx1Rlo4tqzeqb0sOlruaOy3dug=="],
 

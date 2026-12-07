@@ -25,6 +25,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Scrolling up from the end of a run's output no longer folds the task strip before unfolding it.
 
+### Changed
+
+- **The TUI gets a dashboard.** The Home page, now called Dashboard, has the same panels as the web UI overview: recent runs hour by hour, system use, what needs attention, what's running, what's next, and every task. The full run history moved to a new Runs page, notifications moved to their own page with an unread count in the sidebar, and CPU and memory moved from Info to the dashboard.
+- `runwisp demo` shows a progress bar while it seeds its month of history.
+
 ## [1.12.0] - 2026-12-05
 
 ### Added

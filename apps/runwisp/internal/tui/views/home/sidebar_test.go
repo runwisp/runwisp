@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
 	"github.com/stretchr/testify/assert"
@@ -32,9 +33,10 @@ func makeGroupedTasks() []model.Task {
 
 func TestBuildItems_NoTasks(t *testing.T) {
 	items := buildItems(nil)
-	// Should have at least Home, Info, Debug
-	require.GreaterOrEqual(t, len(items), 3)
-	assert.Equal(t, "Home", items[0].label)
+	// Dashboard, Runs, Info, Debug
+	require.GreaterOrEqual(t, len(items), 4)
+	assert.Equal(t, "Dashboard", items[0].label)
+	assert.Equal(t, "Runs", items[1].label)
 }
 
 func TestBuildItems_FlatTasks(t *testing.T) {
@@ -44,7 +46,7 @@ func TestBuildItems_FlatTasks(t *testing.T) {
 	for i, item := range items {
 		labels[i] = item.label
 	}
-	assert.Contains(t, labels, "Home")
+	assert.Equal(t, []string{"Dashboard", "Runs", "Notifications", "alpha", "bravo", "Info", "Debug"}, labels)
 	assert.Contains(t, labels, "alpha")
 	assert.Contains(t, labels, "bravo")
 	assert.Contains(t, labels, "Info")
@@ -147,7 +149,7 @@ func TestSidebar_SetHovered(t *testing.T) {
 
 func TestSidebar_ActiveTask_WithNoTaskSelected(t *testing.T) {
 	s := NewSidebar("RunWisp", "0.1.0", "", makeTasks("t1", "t2"))
-	// Default selected=0 → Home which has no taskName
+	// Default selected=0 → Dashboard which has no taskName
 	assert.Equal(t, "", s.ActiveTask())
 }
 
@@ -156,8 +158,8 @@ func TestSidebar_CursorTaskName(t *testing.T) {
 	s := NewSidebar("RunWisp", "0.1.0", "", tasks)
 	s.SetSize(20, 20)
 
-	// Move cursor to first task (index 1, after Home)
-	s.cursor = 1
+	// Move cursor to first task (index 3, after Dashboard, Runs, Notifications)
+	s.cursor = 3
 	assert.Equal(t, "alpha", s.CursorTaskName())
 }
 
@@ -639,4 +641,33 @@ func TestSidebar_View_RendersUpdateIndicator(t *testing.T) {
 	out := s.View()
 	assert.Contains(t, out, "⚠")
 	assert.Contains(t, out, "v0.2.0")
+}
+
+func TestSidebar_Select(t *testing.T) {
+	s := NewSidebar("RunWisp", "0.1.0", "", makeTasks("alpha", "bravo"))
+	s.SetSize(20, 20)
+
+	require.True(t, s.Select(uikit.PageHome, "bravo"))
+	assert.Equal(t, "bravo", s.ActiveTask())
+	require.True(t, s.Select(uikit.PageRuns, ""))
+	assert.Equal(t, uikit.PageRuns, s.ActivePage())
+	assert.Equal(t, "", s.ActiveTask())
+	assert.False(t, s.Select(uikit.PageHome, "nope"))
+	assert.Equal(t, uikit.PageRuns, s.ActivePage(), "a miss leaves the selection")
+}
+
+// TestSidebar_NotificationsBadge: the Notifications entry carries the unread
+// count and a dot, and drops both once nothing is unread.
+func TestSidebar_NotificationsBadge(t *testing.T) {
+	s := NewSidebar("RunWisp", "0.1.0", "", makeTasks("alpha"))
+	s.SetSize(uikit.SidebarWidth, 20)
+	s.SetNotifications(3, uikit.ColorError)
+	view := ansi.Strip(s.View())
+	assert.Contains(t, view, "Notifications (3)")
+	assert.Contains(t, view, "●")
+
+	s.SetNotifications(0, nil)
+	view = ansi.Strip(s.View())
+	assert.NotContains(t, view, "Notifications (")
+	assert.NotContains(t, view, "●")
 }

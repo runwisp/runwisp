@@ -36,7 +36,7 @@ type Section struct {
 var (
 	Help         = Binding{Keys: "?", Desc: "toggle this help", Bar: "? help"}
 	Quit         = Binding{Keys: "q / ctrl+c", Desc: "quit", Bar: "q/^C quit"}
-	NotifPanel   = Binding{Keys: "n", Desc: "notifications panel (Home)", Bar: "n notifications"}
+	NotifPanel   = Binding{Keys: "n", Desc: "go to notifications", Bar: "n notifications"}
 	Warnings     = Binding{Keys: "w", Desc: "list config warnings (Home)"}
 	ReloadConfig = Binding{Keys: "R", Desc: "reload runwisp.toml", Bar: "R reload", Writes: true}
 	SearchLogs   = Binding{Keys: "/", Desc: "search logs of the focused task"}
@@ -67,6 +67,16 @@ var (
 	// Pause and Resume are the two bar forms of `p`, like RunNow and Restart.
 	Pause  = Binding{Keys: "p", Desc: "pause / resume the cron schedule", Bar: "p pause", Writes: true}
 	Resume = Binding{Bar: "p resume"}
+)
+
+// Dashboard keys, active while a dashboard row has focus. f, o and / drive
+// the task list at the bottom of the page.
+var (
+	Panels     = Binding{Keys: "tab / shift+tab", Desc: "next / previous panel", Bar: "tab panels"}
+	TaskFilter = Binding{Keys: "f", Desc: "task list: next tab (all, attention, running...)", Bar: "f filter"}
+	TaskSort   = Binding{Keys: "o", Desc: "task list: sort by priority, last activity, next run, name", Bar: "o sort"}
+	TaskGroup  = Binding{Keys: "t", Desc: "task list: show one group", Bar: "t group"}
+	TaskSearch = Binding{Keys: "/", Desc: "task list: search", Bar: "/ search"}
 )
 
 // Run-list filter action, active when the executions list is focused.
@@ -115,13 +125,12 @@ var (
 	RunCancel   = Binding{Keys: "enter", Desc: "run · esc cancel", Writes: true}
 )
 
-// Notifications panel actions. Navigation reuses Move; these add the
-// panel-specific actions.
+// Notifications page actions. Navigation reuses Move; these add the
+// page-specific actions.
 var (
-	NotifOpen     = Binding{Keys: "enter", Desc: "open the run", Bar: "enter open"}
-	NotifRead     = Binding{Keys: "r", Desc: "mark read", Bar: "r mark read", Writes: true}
-	NotifReadAll  = Binding{Keys: "a", Desc: "mark all read", Bar: "a all read", Writes: true}
-	NotifCollapse = Binding{Keys: "n / esc", Desc: "collapse", Bar: "n/esc collapse"}
+	NotifOpen    = Binding{Keys: "enter", Desc: "open the run", Bar: "enter open"}
+	NotifRead    = Binding{Keys: "r", Desc: "mark read", Bar: "r mark read", Writes: true}
+	NotifReadAll = Binding{Keys: "a", Desc: "mark all read", Bar: "a all read", Writes: true}
 )
 
 // OverlaySections is the help overlay's full reference table, in display order.
@@ -130,9 +139,10 @@ var (
 var OverlaySections = []Section{
 	{Title: "Global", Bindings: []Binding{Help, Quit, NotifPanel, Warnings, ReloadConfig, SearchLogs}},
 	{Title: "Navigate", Bindings: []Binding{Move, SwitchPanel, Open, Back, FilterTasks}},
+	{Title: "Dashboard", Bindings: []Binding{Panels, TaskFilter, TaskSort, TaskGroup, TaskSearch}},
 	{Title: "Task", Bindings: []Binding{Run, Stop, Pause, OpenRun, TaskInfo, Undo}},
 	{Title: "Run list", Bindings: []Binding{Filter, Sort, Select, SelectRange, SelectAll, BulkDelete, BulkCancel, BulkRerun, ClearSelect}},
 	{Title: "Exec view", Bindings: []Binding{Retry, DownloadDel, Fullscreen, TopEnd, Page, FrameHist, Find, FindStep}},
 	{Title: "Run dialog", Bindings: []Binding{FlagToggle, ChooseOpt, IncludeOmit, RunCancel}},
-	{Title: "Notifications", Bindings: []Binding{NotifOpen, NotifRead, NotifReadAll, NotifCollapse}},
+	{Title: "Notifications", Bindings: []Binding{NotifOpen, NotifRead, NotifReadAll}},
 }

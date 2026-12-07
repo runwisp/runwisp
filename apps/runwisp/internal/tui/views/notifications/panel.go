@@ -16,15 +16,10 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/server"
-	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/keys"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
 )
 
 const (
-	CollapsedH    = 1
-	viewportLines = 8
-	ExpandedH     = viewportLines + 2 // header + viewport + spacer
-
 	// InitialPageSize matches the web UI's PAGE_SIZE so both
 	// surfaces hydrate from the same initial slice.
 	InitialPageSize = 50
@@ -34,20 +29,16 @@ const (
 	boundaryFlashDuration = 150 * time.Millisecond
 )
 
-// Panel mirrors the web UI's bell + popover: an always-on
-// summary line that the operator can expand into a scrollable list. Items
-// are tracked by ID so SSE updates mutate in place; the cursor highlights
-// one row at a time inside a bubble's viewport. Read state is per-item
-// (carried on server.NotificationDTO.ReadAt).
+// Panel is the Notifications page: a title band over a scrollable list.
+// Items are tracked by ID so SSE updates mutate in place; the cursor
+// highlights one row at a time inside a bubble's viewport. Read state is
+// per-item (carried on server.NotificationDTO.ReadAt). The sidebar entry
+// shows Badge.
 type Panel struct {
-	// ReadOnly drops the mark-read hints: the session can't change read state.
-	ReadOnly bool
-
 	items   map[string]server.NotificationDTO
 	ordered []string // ULIDs DESC
 
-	expanded bool
-	cursor   int // index into `ordered`; only meaningful when expanded
+	cursor int // index into `ordered`
 
 	// unread is the server-authoritative count of rows with read_at IS NULL.
 	// It is *replaced* (never delta'd) — seeded once at startup from
@@ -67,7 +58,7 @@ type Panel struct {
 }
 
 func NewPanel() Panel {
-	vp := viewport.New(viewport.WithWidth(0), viewport.WithHeight(viewportLines))
+	vp := viewport.New(viewport.WithWidth(0), viewport.WithHeight(1))
 	// Bubbles' viewport pads visible lines to its Width with unstyled spaces;
 	// without a styled background the trailing pad and any blank rows below
 	// the content render with the terminal's default colour. Apply uikit.ColorBg so
@@ -102,9 +93,7 @@ func (p *Panel) Upsert(n server.NotificationDTO) bool {
 	}
 	if changed {
 		p.rebuildContent()
-		if p.expanded {
-			p.ensureCursorVisible()
-		}
+		p.ensureCursorVisible()
 	}
 	return changed
 }
@@ -115,32 +104,22 @@ func (p *Panel) Upsert(n server.NotificationDTO) bool {
 // read) would land on the neighbour that slid under the highlight.
 func (p *Panel) insertOrdered(idx int, id string) {
 	p.ordered = slices.Insert(p.ordered, idx, id)
-	// Only meaningful while expanded — a collapsed panel has no positioned
-	// cursor (Toggle snaps it into range on expand).
-	if p.expanded && idx <= p.cursor {
+	// The first item lands under the cursor rather than pushing it past the end.
+	if len(p.ordered) > 1 && idx <= p.cursor {
 		p.cursor++
 	}
 }
 
-// IsExpanded reports whether the panel is in expanded mode.
-func (p *Panel) IsExpanded() bool { return p.expanded }
-
-// Toggle flips expanded state and snaps the cursor into a valid range.
-func (p *Panel) Toggle() {
-	p.expanded = !p.expanded
-	if p.expanded {
-		p.cursor = max(p.cursor, 0)
-		if p.cursor >= len(p.ordered) && len(p.ordered) > 0 {
-			p.cursor = len(p.ordered) - 1
-		}
-		p.rebuildContent()
-		p.ensureCursorVisible()
-	}
+// CursorToTop moves the cursor to the newest notification.
+func (p *Panel) CursorToTop() {
+	p.cursor = 0
+	p.rebuildContent()
+	p.ensureCursorVisible()
 }
 
-// MoveCursor advances the cursor; no-op when collapsed or empty.
+// MoveCursor advances the cursor; no-op when empty.
 func (p *Panel) MoveCursor(delta int) bool {
-	if !p.expanded || len(p.ordered) == 0 {
+	if len(p.ordered) == 0 {
 		return false
 	}
 	next := p.cursor + delta
@@ -163,7 +142,7 @@ func (p *Panel) MoveCursor(delta int) bool {
 // boundary (or the list has only one item). Callers schedule a clear-tick so
 // the panel repaints once the duration elapses.
 func (p *Panel) BumpBoundaryFlash() {
-	if !p.expanded || len(p.ordered) == 0 {
+	if len(p.ordered) == 0 {
 		return
 	}
 	p.flashCursorUntil = time.Now().Add(boundaryFlashDuration)
@@ -197,11 +176,21 @@ func ScheduleFlashClear() tea.Cmd {
 	})
 }
 
+// SelectAt moves the cursor to the notification on line y of the page (the
+// title band comes first); false when none is there.
+func (p *Panel) SelectAt(y int) bool {
+	line := y - uikit.TitleBandHeight
+	i := (line + p.viewport.YOffset()) / rowHeight
+	if line < 0 || i >= len(p.ordered) {
+		return false
+	}
+	p.cursor = i
+	p.rebuildContent()
+	return true
+}
+
 // Selected returns the currently-highlighted notification or nil.
 func (p *Panel) Selected() *server.NotificationDTO {
-	if !p.expanded || len(p.ordered) == 0 {
-		return nil
-	}
 	if p.cursor < 0 || p.cursor >= len(p.ordered) {
 		return nil
 	}
@@ -241,21 +230,15 @@ func (p *Panel) LoadHistorical(items []server.NotificationDTO) bool {
 	}
 	if changed {
 		p.rebuildContent()
-		if p.expanded {
-			p.ensureCursorVisible()
-		}
+		p.ensureCursorVisible()
 	}
 	return changed
 }
 
-// RefreshLabels rebuilds the cached expanded viewport content so relative
-// time labels ("5m ago") tick forward without waiting for an SSE event.
-// Cheap: a string-builder pass over the in-memory ordered list.
-func (p *Panel) RefreshLabels() {
-	if p.expanded {
-		p.rebuildContent()
-	}
-}
+// RefreshLabels rebuilds the cached viewport content so relative time labels
+// ("5m ago") tick forward without waiting for an SSE event. Cheap: a
+// string-builder pass over the in-memory ordered list.
+func (p *Panel) RefreshLabels() { p.rebuildContent() }
 
 // MarkReadLocal stamps a single notification's ReadAt. No-op if the id is
 // unknown or the row was already read. The badge does not change here — the
@@ -326,127 +309,80 @@ func (p *Panel) UnreadIDsForRun(runID string) []string {
 	return out
 }
 
-// SetWidth tells the panel how much horizontal space it has.
-func (p *Panel) SetWidth(w int) {
-	w = max(w, 0)
-	p.width = w
-	inner := max(w, 1)
-	p.viewport.SetWidth(inner)
+// SetSize gives the panel its area: the title band, then the list.
+func (p *Panel) SetSize(w, h int) {
+	p.width = max(w, 0)
+	p.viewport.SetWidth(max(p.width, 1))
+	p.viewport.SetHeight(max(h-uikit.TitleBandHeight, 1))
 	p.rebuildContent()
+	p.ensureCursorVisible()
 }
 
-// PanelHeight returns the total height the panel needs: 0 when collapsed with
-// no items and no unread state to report, >=1 otherwise. An expanded panel
-// always shows, so pressing n with nothing to show still answers with its
-// "No notifications yet." line instead of silently doing nothing.
-func (p *Panel) PanelHeight() int {
-	if p.expanded {
-		return ExpandedH
+// Badge is what the sidebar entry shows: the unread count, and the colour of
+// the most severe unread notification (nil when none is unread).
+func (p *Panel) Badge() (unread int, c color.Color) {
+	if p.unread == 0 {
+		return 0, nil
 	}
-	if len(p.items) == 0 && p.unread == 0 {
+	worst := ""
+	for _, n := range p.items {
+		if isUnread(n) && severityRank(n.Severity) > severityRank(worst) {
+			worst = n.Severity
+		}
+	}
+	return p.unread, severityColor(worst)
+}
+
+func severityRank(severity string) int {
+	switch severity {
+	case "error":
+		return 3
+	case "warn":
+		return 2
+	case "":
 		return 0
 	}
-	return CollapsedH
+	return 1
 }
 
-// View renders the panel.
+// View renders the title band and the list.
 func (p *Panel) View() string {
-	if p.PanelHeight() == 0 {
-		return ""
-	}
-	if !p.expanded {
-		return p.renderCollapsed()
-	}
-	return p.renderExpanded()
+	return uikit.TitleBand(p.width, "Notifications", p.headerDetail()) + "\n" + p.viewport.View()
 }
 
-// countLabel renders the header label. With unread > 0 it includes the count
-// in parentheses; with zero unread the parens drop entirely so pressing "r"
-// produces visible feedback.
-func (p *Panel) countLabel() string {
-	if p.unread == 0 {
-		return "Notifications"
+// headerDetail is the title band's detail: the unread count, or "all read" so
+// marking everything read shows.
+func (p *Panel) headerDetail() string {
+	switch {
+	case p.unread > 0:
+		return fmt.Sprintf("%d unread", p.unread)
+	case len(p.ordered) > 0:
+		return "all read"
 	}
-	return fmt.Sprintf("Notifications (%d)", p.unread)
-}
-
-func (p *Panel) renderCollapsed() string {
-	prefix := panelPrefixStyle.Render("  " + p.countLabel())
-	hint := panelHintStyle.Render("  press n to expand")
-	body := prefix + hint
-
-	if latest := p.latest(); latest != nil {
-		// Each segment sets its own background. Wrapping a pre-styled string in
-		// another Render would inject ANSI reset codes mid-line, dropping the
-		// background back to the terminal default for everything after the
-		// embedded style.
-		summaryStyle := uikit.OnBg(uikit.ColorBgLight, uikit.ColorTextDim)
-		sev := severityStyle(latest.Severity).Background(uikit.ColorBgLight).Render(strings.ToUpper(latest.Severity))
-		leading := summaryStyle.Render("  ")
-		trailing := summaryStyle.Render(" · " + summarizeNotification(*latest) + " · " + uikit.RelativeTime(latest.LastOccurredAt, time.Now()))
-		body = prefix + leading + sev + trailing + hint
-	}
-
-	if p.width > 0 {
-		body = uikit.TruncateToWidth(body, p.width)
-	}
-	return uikit.PadLine(body, p.width, uikit.ColorBgLight)
-}
-
-func (p *Panel) renderExpanded() string {
-	headerL := panelPrefixStyle.Render("  " + p.countLabel())
-	// Same notification keybindings as the help bar and overlay (keys package),
-	// joined with the panel's own separator so the three never drift.
-	hints := []string{keys.NotifCollapse.Bar, keys.Move.Bar}
-	if !p.ReadOnly {
-		hints = append(hints, keys.NotifRead.Bar, keys.NotifReadAll.Bar)
-	}
-	hint := strings.Join(append(hints, keys.NotifOpen.Bar), " · ") + "  "
-	headerR := panelHintStyle.Render(hint)
-	header := joinHeaderLine(headerL, headerR, p.width)
-
-	// renderRow already pads each row to viewport.Width with uikit.ColorBg, and the
-	// viewport's Style fills its remaining rectangle with uikit.ColorBg too.
-	body := p.viewport.View()
-
-	spacer := stripeFocusLine("", p.width-1, uikit.ColorBg)
-	return header + "\n" + body + "\n" + spacer
-}
-
-func joinHeaderLine(left, right string, width int) string {
-	lw := lipgloss.Width(left)
-	rw := lipgloss.Width(right)
-	gap := max(width-lw-rw, 1)
-	pad := lipgloss.NewStyle().Background(uikit.ColorBgLight).Render(strings.Repeat(" ", gap))
-	line := left + pad + right
-	if width > 0 {
-		line = uikit.PadLine(line, width, uikit.ColorBgLight)
-	}
-	return line
+	return ""
 }
 
 func (p *Panel) rebuildContent() {
-	if !p.expanded {
-		return
-	}
-	rest := max(p.viewport.Width()-1, 0)
-	lines := make([]string, 0, max(len(p.ordered), viewportLines))
+	w := p.viewport.Width()
+	lines := make([]string, 0, max(len(p.ordered)*rowHeight, p.viewport.Height()))
 	if len(p.ordered) == 0 {
 		hint := uikit.OnBg(uikit.ColorBg, uikit.ColorTextMuted).
 			Render("  No notifications yet.")
-		lines = append(lines, stripeFocusLine(hint, rest, uikit.ColorBg))
+		lines = append(lines, uikit.PadLine(hint, w, uikit.ColorBg))
 	}
 	for i, id := range p.ordered {
-		n := p.items[id]
-		lines = append(lines, p.renderRow(n, i == p.cursor))
+		lines = append(lines, p.renderRow(p.items[id], i == p.cursor)...)
 	}
-	for len(lines) < viewportLines {
-		lines = append(lines, stripeFocusLine("", rest, uikit.ColorBg))
+	for len(lines) < p.viewport.Height() {
+		lines = append(lines, uikit.PadLine("", w, uikit.ColorBg))
 	}
 	p.viewport.SetContent(strings.Join(lines, "\n"))
 }
 
-func (p *Panel) renderRow(n server.NotificationDTO, selected bool) string {
+// renderRow renders a notification as rowHeight lines: the severity dot (unread
+// only), title and age, then the body.
+func (p *Panel) renderRow(n server.NotificationDTO, selected bool) []string {
+	w := p.viewport.Width()
 	bg := uikit.ColorBg
 	if selected {
 		bg = uikit.ColorBgLight
@@ -454,13 +390,13 @@ func (p *Panel) renderRow(n server.NotificationDTO, selected bool) string {
 			bg = uikit.ColorPrimaryDim
 		}
 	}
-	indicator := "  "
+	indicator := "    "
 	if selected {
-		indicator = "▸ "
+		indicator = "  ▸ "
 	}
-	sev := lipgloss.NewStyle().Background(bg).Render(" ")
+	dot := uikit.OnBg(bg, bg).Render(" ")
 	if isUnread(n) {
-		sev = severityStyle(n.Severity).Background(bg).Render("●")
+		dot = uikit.OnBg(bg, severityColor(n.Severity)).Bold(true).Render("●")
 	}
 
 	title := n.Title
@@ -470,75 +406,47 @@ func (p *Panel) renderRow(n server.NotificationDTO, selected bool) string {
 	if n.Count > 1 {
 		title = fmt.Sprintf("%s ×%d", title, n.Count)
 	}
-	when := uikit.RelativeTime(n.LastOccurredAt, time.Now())
-
-	indentStyle := uikit.OnBg(bg, uikit.ColorTextMuted)
-	titleStyle := uikit.OnBg(bg, uikit.ColorText).Bold(selected)
-	whenStyle := uikit.OnBg(bg, uikit.ColorTextMuted)
-
-	line := indentStyle.Render(indicator) + sev + titleStyle.Render(" "+title) + whenStyle.Render("  "+when)
-	rest := max(p.viewport.Width()-1, 0)
-	return stripeFocusLine(line, rest, bg)
-}
-
-// stripeFocusLine prepends a single primary-coloured cell to a row and pads
-// the remainder with the row's own background. This is the "focus stripe" the
-// expanded panel uses to broadcast that it owns keyboard input — visually
-// the same idea as RunsList' active-row stripe in the web UI.
-func stripeFocusLine(content string, restWidth int, restBg color.Color) string {
-	stripe := lipgloss.NewStyle().Background(uikit.ColorPrimary).Render(" ")
-	restWidth = max(restWidth, 0)
-	return stripe + uikit.PadLine(content, restWidth, restBg)
-}
-
-func (p *Panel) latest() *server.NotificationDTO {
-	for _, id := range p.ordered {
-		n := p.items[id]
-		if isUnread(n) {
-			return &n
-		}
+	when := uikit.RelativeTime(n.LastOccurredAt, time.Now()) + "  "
+	body := strings.Join(strings.Fields(n.Body), " ")
+	if body == "" {
+		body = n.TaskName
 	}
-	return nil
+
+	muted := uikit.OnBg(bg, uikit.ColorTextMuted)
+	const textX = 6 // indicator, dot and a space: where title and body start
+	titleW := max(w-textX-lipgloss.Width(when)-2, 0)
+	left := muted.Render(indicator) + dot + uikit.OnBg(bg, uikit.ColorText).Bold(selected).
+		Render(" "+uikit.TruncateToWidth(title, titleW))
+	gap := max(w-lipgloss.Width(left)-lipgloss.Width(when), 0)
+	first := left + uikit.FillBg(gap, bg) + muted.Render(when)
+
+	second := muted.Render(strings.Repeat(" ", textX) + uikit.TruncateToWidth(body, max(w-textX-2, 0)))
+	return []string{uikit.PadLine(first, w, bg), uikit.PadLine(second, w, bg)}
 }
+
+// rowHeight is how many lines one notification takes.
+const rowHeight = 2
 
 func (p *Panel) ensureCursorVisible() {
 	top := p.viewport.YOffset()
-	bottom := top + p.viewport.Height() - 1
-	if p.cursor < top {
-		p.viewport.SetYOffset(p.cursor)
-	} else if p.cursor > bottom {
-		p.viewport.SetYOffset(p.cursor - p.viewport.Height() + 1)
+	first := p.cursor * rowHeight
+	last := first + rowHeight - 1
+	if first < top {
+		p.viewport.SetYOffset(first)
+	} else if bottom := top + p.viewport.Height() - 1; last > bottom {
+		p.viewport.SetYOffset(last - p.viewport.Height() + 1)
 	}
-}
-
-func summarizeNotification(n server.NotificationDTO) string {
-	title := n.Title
-	if title == "" {
-		title = n.Kind
-	}
-	if n.Count > 1 {
-		return fmt.Sprintf("%s (×%d)", title, n.Count)
-	}
-	return title
 }
 
 func isUnread(n server.NotificationDTO) bool { return n.ReadAt == nil }
 
-var (
-	panelPrefixStyle = uikit.OnBg(uikit.ColorBgLight, uikit.ColorTextBright).
-				Bold(true)
-
-	panelHintStyle = uikit.OnBg(uikit.ColorBgLight, uikit.ColorTextMuted)
-)
-
-func severityStyle(severity string) lipgloss.Style {
-	base := lipgloss.NewStyle().Background(uikit.ColorBg).Bold(true)
+func severityColor(severity string) color.Color {
 	switch severity {
 	case "error":
-		return base.Foreground(uikit.ColorError)
+		return uikit.ColorError
 	case "warn":
-		return base.Foreground(uikit.ColorWarning)
+		return uikit.ColorWarning
 	default:
-		return base.Foreground(uikit.ColorSuccess)
+		return uikit.ColorSuccess
 	}
 }

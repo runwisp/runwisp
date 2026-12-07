@@ -486,7 +486,7 @@ func TestHandleSSEEvent_NotificationCreatedUpdatesUnreadAndPanel(t *testing.T) {
 	if cmd != nil {
 		t.Fatal("expected nil cmd")
 	}
-	if view := m.notifications.View(); !strings.Contains(view, "Notifications (1)") {
+	if view := m.notifications.View(); !strings.Contains(view, "1 unread") {
 		t.Fatalf("expected unread=1, got %q", view)
 	}
 }
@@ -503,7 +503,7 @@ func TestHandleSSEEvent_NotificationUpdatedUpdatesUnread(t *testing.T) {
 	m := newTestModel(nil)
 	payload := []byte(`{"notification":{"id":"n-1","severity":"info","title":"hi","count":1,"lastOccurredAt":"2026-01-01T00:00:00Z"},"unreadCount":2}`)
 	_ = m.handleSSEEvent(apiclient.RunStreamEvent{Type: "notification.updated", Data: payload})
-	if view := m.notifications.View(); !strings.Contains(view, "Notifications (2)") {
+	if view := m.notifications.View(); !strings.Contains(view, "2 unread") {
 		t.Fatalf("expected unread=2, got %q", view)
 	}
 }
@@ -515,7 +515,7 @@ func TestHandleSSEEvent_NotificationUnreadCountChanged(t *testing.T) {
 	if cmd != nil {
 		t.Fatal("expected nil cmd")
 	}
-	if view := m.notifications.View(); !strings.Contains(view, "Notifications (7)") {
+	if view := m.notifications.View(); !strings.Contains(view, "7 unread") {
 		t.Fatalf("expected unread=7 after unreadCountChanged, got %q", view)
 	}
 }
@@ -1372,7 +1372,7 @@ func TestHandleOpenRun_DeletedRunFlashesAndKeepsPanel(t *testing.T) {
 	n := testNotif("n1")
 	n.RunID = "run-gone"
 	m.notifications.Upsert(n)
-	m.notifications.Toggle()
+	openNotifications(&m)
 
 	newM, cmd := m.handleOpenRun(uikit.OpenRunMsg{
 		RunID: "run-gone",
@@ -1385,8 +1385,8 @@ func TestHandleOpenRun_DeletedRunFlashesAndKeepsPanel(t *testing.T) {
 	if !strings.Contains(got.dialogs.flashMessage, "no longer exists") {
 		t.Fatalf("flash: got %q", got.dialogs.flashMessage)
 	}
-	if !got.notifications.IsExpanded() {
-		t.Fatal("expected notifications panel to stay open")
+	if !got.notificationsFocused() {
+		t.Fatal("expected the Notifications page to stay")
 	}
 	if ids := got.notifications.UnreadIDsForRun("run-gone"); len(ids) != 0 {
 		t.Fatalf("expected notification marked read, still unread: %v", ids)
@@ -1517,7 +1517,7 @@ func TestStoppedServiceOffersStartFromDaemonState(t *testing.T) {
 // the server reports it running. The payload is the server's own SSE shape.
 func TestHandleSSEEvent_AutoOpensViewedSingleInstanceService(t *testing.T) {
 	m := newTestModel([]model.Task{{Name: "svc", Kind: model.KindService, MaxConcurrent: 1}})
-	selectSidebarItem(&m, 1)
+	selectSidebarItem(&m, 3)
 	payload, err := json.Marshal(server.RunEventBody{Run: &model.Run{ID: "r-svc", TaskName: "svc", Status: model.PhaseRunning}})
 	if err != nil {
 		t.Fatal(err)

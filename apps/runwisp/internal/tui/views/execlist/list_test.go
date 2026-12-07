@@ -9,6 +9,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
@@ -687,10 +688,10 @@ func TestBuildRowText_Branches(t *testing.T) {
 
 // A status cut short by a narrow column keeps its own badge colour.
 func TestBuildRowText_BadgesShareOneWidth(t *testing.T) {
-	ok, failed := model.ReasonSuccess, model.ReasonFailed
+	stopped, failed := model.ReasonStopped, model.ReasonFailed
 	w := NewExecWindow(nil)
 	w.ApplyFetch([]uikit.ExecListItem{
-		{Run: model.Run{ID: "r1", TaskName: "task", Status: model.PhaseEnded, EndReason: &ok}},
+		{Run: model.Run{ID: "r1", TaskName: "task", Status: model.PhaseEnded, EndReason: &stopped}},
 		{Run: model.Run{ID: "r2", TaskName: "task", Status: model.PhaseEnded, EndReason: &failed}},
 	}, 0, 2)
 	l := NewExecList(w)
@@ -701,17 +702,17 @@ func TestBuildRowText_BadgesShareOneWidth(t *testing.T) {
 		if got := uikit.VisibleWidth(text); got != cw.rowWidth() {
 			t.Fatalf("row %d: width %d, want %d", i, got, cw.rowWidth())
 		}
-		// The badge is sized to its label, not stretched across the column.
+		// Every status fills the column, its label at the same place.
 		status := l.window.Item(i).Run.DisplayStatus()
-		want := uikit.StatusStyle(status).Render(uikit.StatusLabel(status))
-		if !strings.Contains(text, want) {
-			t.Fatalf("row %d: expected a label-sized %s badge in %q", i, status, text)
+		want := " " + statusGlyph(status) + " " + uikit.StatusLabel(status)
+		if !strings.Contains(ansi.Strip(text), " "+padCell(want, cw.status)+" ") {
+			t.Fatalf("row %d: expected a column-wide %q in %q", i, want, ansi.Strip(text))
 		}
 	}
 }
 
 func TestBuildRowText_TruncatedStatusKeepsColour(t *testing.T) {
-	reason := model.ReasonSuccess
+	reason := model.ReasonFailed
 	w := NewExecWindow(nil)
 	w.ApplyFetch([]uikit.ExecListItem{
 		{Run: model.Run{ID: "r1", TaskName: "task", Status: model.PhaseEnded, EndReason: &reason}},
@@ -722,9 +723,21 @@ func TestBuildRowText_TruncatedStatusKeepsColour(t *testing.T) {
 	cw.status = 5
 	text := l.buildRowText(l.window.Item(0), 0, cw, nil)
 	// The label truncates to the 5-cell column minus the badge's padding.
-	want := uikit.StatusStyle("succeeded").Render(uikit.TruncateToWidth("success", 3))
+	want := lipgloss.NewStyle().Bold(true).Background(uikit.ColorError).Foreground(uikit.ColorBg).Render(" ✗ f…")
 	if !strings.Contains(text, want) {
-		t.Fatalf("expected the success badge %q in %q", want, text)
+		t.Fatalf("expected the failed badge %q in %q", want, text)
+	}
+}
+
+// A success is quiet green text rather than a badge, so failures stand out.
+func TestStatusCell_SuccessIsText(t *testing.T) {
+	row := uikit.OnBg(uikit.ColorBg, uikit.ColorText)
+	got := statusCell(string(model.ReasonSuccess), statusColW, row, false)
+	if want := row.Foreground(uikit.ColorSuccess).Render(padCell(" ✓ success", statusColW)); got != want {
+		t.Errorf("success = %q, want %q", got, want)
+	}
+	if got := statusCell(string(model.ReasonSuccess), statusColW, row, true); got != row.Render(padCell(" ✓ success", statusColW)) {
+		t.Errorf("the cursor row keeps its own colour, got %q", got)
 	}
 }
 
@@ -948,11 +961,11 @@ func TestView_ScopedListLeadsWithStartTime(t *testing.T) {
 	out := ansi.Strip(l.View())
 
 	header := strings.Split(out, "\n")[0]
-	if !strings.HasPrefix(strings.TrimSpace(header), "TIME") || !strings.Contains(header, "STARTED") {
-		t.Errorf("expected the start time first and the relative STARTED column kept, got header %q", header)
+	if !strings.HasPrefix(strings.TrimSpace(header), "TIME") || strings.Contains(header, "STARTED") {
+		t.Errorf("expected the start time first and no STARTED column repeating it, got header %q", header)
 	}
-	// A space-padded day without seconds, and a relative time even past one day.
-	for _, want := range []string{started.Format("Jan _2 15:04") + " ", " success ", " 3d ago "} {
+	// A space-padded day without seconds.
+	for _, want := range []string{started.Format("Jan _2 15:04") + " ", " success "} {
 		if !strings.Contains(out, want) {
 			t.Errorf("expected %q in %q", want, out)
 		}
@@ -1008,8 +1021,8 @@ func TestUsageCells_ColorByUsualRun(t *testing.T) {
 	usual := &uikit.RunUsage{CPUMs: 10_000, MemBytes: 16 << 20}
 
 	c, m := usageCells(&run, nil, usual, false)
-	if c.fg != uikit.ColorError || m.fg != nil {
-		t.Errorf("expected a 2x CPU run flagged and usual RAM left plain, got %v / %v", c.fg, m.fg)
+	if c.fg != uikit.ColorError || m.fg != uikit.ColorTextDim {
+		t.Errorf("expected a 2x CPU run flagged and usual RAM dimmed, got %v / %v", c.fg, m.fg)
 	}
 	// The cursor row keeps its own highlight colour.
 	if c, _ := usageCells(&run, nil, usual, true); c.fg != nil {
@@ -1028,8 +1041,8 @@ func TestDurationCell_ColorByUsualRun(t *testing.T) {
 	if c := durationCell(item(model.PhaseEnded, 4*time.Minute), usual, false); c.fg != uikit.ColorError {
 		t.Errorf("expected a 4m run flagged against a usual 20s, got %v", c.fg)
 	}
-	if c := durationCell(item(model.PhaseEnded, 22*time.Second), usual, false); c.fg != nil {
-		t.Errorf("expected a usual run left plain, got %v", c.fg)
+	if c := durationCell(item(model.PhaseEnded, 22*time.Second), usual, false); c.fg != uikit.ColorTextDim {
+		t.Errorf("expected a usual run dimmed, got %v", c.fg)
 	}
 	if c := durationCell(item(model.PhaseEnded, 4*time.Minute), nil, false); c.fg != nil {
 		t.Errorf("expected no colour without a baseline, got %v", c.fg)
@@ -1051,6 +1064,9 @@ func TestOutputCell_FlagsRunOutsideBand(t *testing.T) {
 	}
 	if c := outputCell(new(printed(0)), nil, silent, false); c.text != "none" || c.fg != uikit.ColorTextMuted {
 		t.Errorf("expected a muted none, got %+v", c)
+	}
+	if c := outputCell(new(printed(5)), nil, &uikit.OutputBand{P10: 3, P90: 8}, false); c.fg != uikit.ColorTextDim {
+		t.Errorf("expected a usual count dimmed, got %+v", c)
 	}
 	if c := outputCell(&model.Run{Status: model.PhaseEnded}, nil, silent, false); c.text != "–" {
 		t.Errorf("expected a dash for a run without counts, got %+v", c)
@@ -1083,17 +1099,17 @@ func TestComputeColWidths_HomeUsageFitsMaxContentWidth(t *testing.T) {
 }
 
 func TestComputeColWidths_ScopedDropsTriggerThenOutputThenUsage(t *testing.T) {
-	if cw := computeColWidths(89, timeColW); cw.cpu == 0 || cw.mem == 0 || cw.output == 0 || cw.trigger == 0 {
-		t.Fatalf("expected every column at 89 cells, got %+v", cw)
+	if cw := computeColWidths(72, timeColW); cw.cpu == 0 || cw.mem == 0 || cw.output == 0 || cw.trigger == 0 || cw.started != 0 {
+		t.Fatalf("expected every column but STARTED at 72 cells, got %+v", cw)
 	}
-	if cw := computeColWidths(76, timeColW); cw.trigger != 0 || cw.output == 0 {
-		t.Fatalf("expected only TRIGGER hidden at 76 cells, got %+v", cw)
+	if cw := computeColWidths(68, timeColW); cw.trigger != 0 || cw.output == 0 {
+		t.Fatalf("expected only TRIGGER hidden at 68 cells, got %+v", cw)
 	}
-	if cw := computeColWidths(64, timeColW); cw.output != 0 || cw.mem == 0 {
-		t.Fatalf("expected OUTPUT hidden before RAM at 64 cells, got %+v", cw)
+	if cw := computeColWidths(60, timeColW); cw.output != 0 || cw.mem == 0 {
+		t.Fatalf("expected OUTPUT hidden before RAM at 60 cells, got %+v", cw)
 	}
-	if cw := computeColWidths(56, timeColW); cw.mem != 0 || cw.cpu == 0 {
-		t.Fatalf("expected RAM hidden before CPU at 56 cells, got %+v", cw)
+	if cw := computeColWidths(52, timeColW); cw.mem != 0 || cw.cpu == 0 {
+		t.Fatalf("expected RAM hidden before CPU at 52 cells, got %+v", cw)
 	}
 }
 
@@ -1123,5 +1139,53 @@ func TestLiveCells_RunningShowsLiveUsageAndOutput(t *testing.T) {
 	}
 	if c := outputCell(&run, map[string]int64{"r1": 3}, nil, false); c.text != "3 lines" {
 		t.Errorf("expected the live line count, got %q", c.text)
+	}
+}
+
+func TestStampCell_DateAndTimeColoredApart(t *testing.T) {
+	st := uikit.OnBg(uikit.ColorBg, uikit.ColorText)
+	got := stampCell("Jan  2 15:04", 14, st, uikit.ColorTextDim)
+	if want := st.Foreground(uikit.ColorTextDim).Render("Jan  2 ") + st.Render("15:04  "); got != want {
+		t.Errorf("stamp = %q, want %q", got, want)
+	}
+	if got, want := stampCell("5m ago", 14, st, uikit.ColorTextDim), st.Render("5m ago        "); got != want {
+		t.Errorf("relative = %q, want one colour %q", got, want)
+	}
+}
+
+func TestComputeColWidths_ScopedWidensGapsEvenly(t *testing.T) {
+	for _, w := range []int{100, 114, 200} {
+		cw := computeColWidths(w, timeColW)
+		if cw.rowWidth() != w {
+			t.Fatalf("w=%d: row = %d cells, want the full width", w, cw.rowWidth())
+		}
+		if cw.gap == 0 || cw.gap > maxColGap || cw.duration != durationColCap || cw.cpu != usageColCap || cw.output != outputColCap {
+			t.Errorf("w=%d: surplus should widen the gaps, not the columns: %+v", w, cw)
+		}
+	}
+	if cw := computeColWidths(200, timeColW); cw.gap != maxColGap {
+		t.Errorf("a wide pane should cap the gap at %d, got %+v", maxColGap, cw)
+	}
+}
+
+// A list scoped to one task shows each day's date once, on its first row.
+func TestView_ScopedListShowsEachDateOnce(t *testing.T) {
+	ok := model.ReasonSuccess
+	day := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	w := NewExecWindow(nil)
+	w.SetLocation(time.UTC)
+	w.SetFilter("backup")
+	var items []uikit.ExecListItem
+	for _, at := range []time.Time{day, day.Add(-time.Hour), day.Add(-13 * time.Hour)} {
+		items = append(items, uikit.ExecListItem{Run: model.Run{ID: at.String(), TaskName: "backup", Status: model.PhaseEnded, EndReason: &ok, CreatedAt: at}})
+	}
+	w.ApplyFetch(items, 0, len(items))
+	l := NewExecList(w)
+	l.SetSize(90, 10)
+	lines := strings.Split(ansi.Strip(l.View()), "\n")
+	for i, want := range []string{"  Dec  7 12:00 ", "         11:00 ", "  Dec  6 23:00 "} {
+		if !strings.HasPrefix(lines[i+1], want) {
+			t.Errorf("row %d = %q, want prefix %q", i, lines[i+1], want)
+		}
 	}
 }

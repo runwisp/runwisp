@@ -19,10 +19,24 @@ import (
 const SidebarWidth = 28
 
 // MaxContentWidth bounds the main content panel on wide terminals so the table
-// and header don't stretch edge-to-edge. The panel is left-aligned against the
-// sidebar; any extra width is filled with the app background. It leaves room
+// and header don't stretch edge-to-edge. Any extra width is filled with the
+// app background (pages center in it). It leaves room
 // for Home's widest table (CPU, RAM and OUTPUT included) plus its scrollbar.
 const MaxContentWidth = 115
+
+// TitleBandHeight is how many rows TitleBand takes.
+const TitleBandHeight = 3
+
+// TitleBand is a page's title band, w cells wide: the title in bold and the
+// detail muted after it, between two empty band rows. No trailing newline.
+func TitleBand(w int, title, detail string) string {
+	band := FillBg(w, ColorBgLight)
+	line := OnBg(ColorBgLight, ColorTextBright).Bold(true).Render("  " + title)
+	if detail != "" {
+		line += OnBg(ColorBgLight, ColorTextMuted).Render("  ·  " + detail)
+	}
+	return band + "\n" + PadLine(line, w, ColorBgLight) + "\n" + band
+}
 
 // OnBg is a style that draws fg text on a bg fill.
 func OnBg(bg, fg color.Color) lipgloss.Style {

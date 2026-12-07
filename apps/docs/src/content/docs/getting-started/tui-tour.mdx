@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: PoppyCake, s.r.o.
 # SPDX-License-Identifier: GPL-3.0-or-later
 title: TUI
-description: A tour of the RunWisp terminal UI. Starting it, the Home, Info, and Debug pages, following a run, reading failures, and keyboard shortcuts.
+description: A tour of the RunWisp terminal UI. Starting it, the Dashboard, Runs, Info, and Debug pages, following a run, reading failures, and keyboard shortcuts.
 head:
     - tag: title
       content: "RunWisp TUI: supervise and watch runs from your terminal"
@@ -26,15 +26,15 @@ shows the keys for whatever is focused.
 
 ## Layout
 
-The sidebar on the left starts with **Home**, followed by your tasks and
-services (grouped by [`group`](/configuration/tasks/#group)), then **Info**
+The sidebar on the left starts with **Dashboard**, **Runs** and
+[**Notifications**](#notifications), followed by your tasks and services (grouped by [`group`](/configuration/tasks/#group)), then **Info**
 and **Debug** at the bottom. `▸` marks what the right pane shows. Moving the
 cursor does nothing until you press <kbd>Enter</kbd>.
 
 A mark after a task's name shows its state: `●` running, `✗` last run failed,
 `■` stopped service, `‖` paused schedule. Press <kbd>?</kbd> to see the list.
 
-## Home
+## Dashboard
 
 ![TUI Home page: sidebar listing task groups, right pane showing Open Web UI row, Web UI URL, masked password, and a recent-activity table with status, duration, and trigger columns.](../../../assets/screenshots/tui-home.png)
 
@@ -45,13 +45,48 @@ A mark after a task's name shows its state: `●` running, `✗` last run failed
 - **Web UI**: the address. <kbd>Enter</kbd> copies it.
 - **Password**: shown only when the daemon generated the password.
     <kbd>Enter</kbd> copies it.
-- **Recent activity**: the latest runs across all tasks. On a terminal at
-  least 143 columns wide, it also shows CPU, RAM and OUTPUT. Each run is colored
-  against its own task, as in [Task detail](#task-detail).
 
-Press <kbd>n</kbd> to open the notifications panel. If some tasks come from
-crontabs that cron still runs, the header shows how many are
+Below these rows are the same panels as the Web UI overview. They sit side by
+side on a wide terminal and stack on a narrow one, and the page scrolls, these
+rows included:
+
+- **Recent hours**: runs per hour, colored by outcome, with how many tasks are
+  healthy and the share of runs that succeeded. A wider terminal shows more
+  hours, up to the last 36.
+- **System**: CPU and memory use, with a graph of each.
+- **Needs attention**, **Running now** and **Up next**: tasks whose last run
+  failed, runs in progress, and the next scheduled runs.
+- **Recent activity**: the latest finished runs, and **View all runs**, which
+  opens [Runs](#runs).
+- **Tasks**: every task with its schedule, last run and next run.
+
+Move through the rows with <kbd>↑</kbd>/<kbd>↓</kbd>, and press <kbd>Tab</kbd>
+to jump to the next panel. <kbd>Enter</kbd> on a task opens its
+[detail](#task-detail); on a run it opens the run. On a task row,
+
+<kbd>r</kbd>, <kbd>p</kbd> and <kbd>i</kbd> work as on the task's own page. In the task list,
+<kbd>f</kbd> picks a filter tab, <kbd>o</kbd> changes the order,
+<kbd>/</kbd> searches, and <kbd>t</kbd> shows one group.
+
+If some tasks come from crontabs that cron still runs, the header shows how many are
 [held](/coming-from/cron/#held-jobs). It also counts paused schedules.
+
+## Runs
+
+**Runs** lists the latest runs across all tasks. On a terminal at least 143
+columns wide, it also shows CPU, RAM and OUTPUT. Each run is colored against its
+own task, as in [Task detail](#task-detail). Filtering, sorting and selecting
+runs work as on a task's page. <kbd>Enter</kbd> opens a run and <kbd>Esc</kbd>
+comes back.
+
+## Notifications
+
+**Notifications** lists what the [bell](/notifications/#the-bell) collects,
+newest first. Its sidebar entry shows how many are unread, with a dot colored
+by the most severe one. Press <kbd>n</kbd> anywhere to go there.
+
+<kbd>Enter</kbd> opens the notification's run and <kbd>Esc</kbd> comes back.
+<kbd>r</kbd> marks one read or unread, and <kbd>a</kbd> marks all read.
 
 ## Task detail
 
@@ -116,37 +151,38 @@ In the sidebar, a task whose last run failed has a red `✗`. With
 
 ## Info and Debug
 
-**Info** shows CPU and memory graphs, run counts, version, and uptime.
-
-![TUI Info page: CPU and memory sparklines, activity summary, daemon version and Web UI address, configuration, and task list.](../../../assets/screenshots/tui-info.png)
+**Info** shows the daemon's version, address and uptime, its configuration,
+each task's resource use, and config warnings.
 
 **Debug** shows the daemon's own log. Reconnect messages appear here when the
 connection drops. The TUI reconnects by itself.
 
 ## Keyboard shortcuts
 
-| Key                                                 | Action                                                |
-| --------------------------------------------------- | ----------------------------------------------------- |
-| <kbd>?</kbd>                                        | Show all keys                                         |
-| <kbd>q</kbd> / <kbd>Ctrl+C</kbd>                    | Quit                                                  |
-| <kbd>↑</kbd><kbd>↓</kbd> / <kbd>k</kbd><kbd>j</kbd> | Move                                                  |
-| <kbd>←</kbd><kbd>→</kbd> / <kbd>h</kbd><kbd>l</kbd> | Switch between sidebar and main pane                  |
-| <kbd>Enter</kbd>                                    | Open, activate, or copy a field                       |
-| <kbd>Esc</kbd> / <kbd>⌫</kbd>                       | Back                                                  |
-| <kbd>/</kbd>                                        | Filter tasks (sidebar) or search the task's logs      |
-| <kbd>r</kbd>                                        | Run now (task), restart or start (service), or retry  |
-| <kbd>s</kbd>                                        | Stop a service, or the open run                       |
-| <kbd>p</kbd>                                        | Pause or resume a task's schedule                     |
-| <kbd>R</kbd>                                        | Reload `runwisp.toml` ([Reload](/operations/reload/)) |
-| <kbd>n</kbd>                                        | Notifications panel (on Home)                         |
-| <kbd>i</kbd>                                        | Task or run details                                   |
-| <kbd>f</kbd>                                        | Filter runs, or full-screen log in a run              |
-| <kbd>d</kbd> / <kbd>D</kbd>                         | In a run: download the log / delete the run           |
-| <kbd>g</kbd> / <kbd>G</kbd>                         | Jump to the top / end of the log                      |
-| <kbd>Ctrl+F</kbd>                                   | Find text in the open run's log                       |
-| <kbd>n</kbd> / <kbd>N</kbd>                         | In a run, while finding: next / previous match        |
-| <kbd>Home</kbd> / <kbd>End</kbd>                    | While finding: first / last match                     |
-| <kbd>PgUp</kbd> / <kbd>PgDn</kbd>                   | While finding: jump a tenth of the matches            |
+| Key                                                 | Action                                                                          |
+| --------------------------------------------------- | ------------------------------------------------------------------------------- |
+| <kbd>?</kbd>                                        | Show all keys                                                                   |
+| <kbd>q</kbd> / <kbd>Ctrl+C</kbd>                    | Quit                                                                            |
+| <kbd>↑</kbd><kbd>↓</kbd> / <kbd>k</kbd><kbd>j</kbd> | Move                                                                            |
+| <kbd>←</kbd><kbd>→</kbd> / <kbd>h</kbd><kbd>l</kbd> | Switch between sidebar and main pane                                            |
+| <kbd>Enter</kbd>                                    | Open, activate, or copy a field                                                 |
+| <kbd>Esc</kbd> / <kbd>⌫</kbd>                       | Back                                                                            |
+| <kbd>/</kbd>                                        | Filter tasks (sidebar), search the Dashboard's tasks, or search the task's logs |
+| <kbd>r</kbd>                                        | Run now (task), restart or start (service), or retry                            |
+| <kbd>s</kbd>                                        | Stop a service, or the open run                                                 |
+| <kbd>p</kbd>                                        | Pause or resume a task's schedule                                               |
+| <kbd>R</kbd>                                        | Reload `runwisp.toml` ([Reload](/operations/reload/))                           |
+| <kbd>n</kbd>                                        | Go to Notifications                                                             |
+| <kbd>Tab</kbd>                                      | Next panel on the Dashboard                                                     |
+| <kbd>o</kbd>                                        | Change the order of runs or of the Dashboard's tasks                            |
+| <kbd>i</kbd>                                        | Task or run details                                                             |
+| <kbd>f</kbd>                                        | Filter runs or the Dashboard's tasks, or full-screen log in a run               |
+| <kbd>d</kbd> / <kbd>D</kbd>                         | In a run: download the log / delete the run                                     |
+| <kbd>g</kbd> / <kbd>G</kbd>                         | Jump to the top / end of the log                                                |
+| <kbd>Ctrl+F</kbd>                                   | Find text in the open run's log                                                 |
+| <kbd>n</kbd> / <kbd>N</kbd>                         | In a run, while finding: next / previous match                                  |
+| <kbd>Home</kbd> / <kbd>End</kbd>                    | While finding: first / last match                                               |
+| <kbd>PgUp</kbd> / <kbd>PgDn</kbd>                   | While finding: jump a tenth of the matches                                      |
 
 ## Quitting
 

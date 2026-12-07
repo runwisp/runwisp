@@ -101,10 +101,19 @@ func (s *Station) serve(w http.ResponseWriter, r *http.Request) {
 		if json.Unmarshal(raw, &env) != nil {
 			continue
 		}
-		// React first: once a test sees hello, the welcome is already on the
-		// wire, so a command it sends next can't overtake it.
+		// A request is recorded before its result goes out: the daemon blocks
+		// on the result, so a test that counts requests right after it must
+		// see this one. Anything else reacts first: once a test sees hello, the
+		// welcome is already on the wire, so a command it sends next can't
+		// overtake it.
+		request := env.ID != ""
+		if request {
+			s.record(env)
+		}
 		keep := s.react(ctx, conn, env)
-		s.record(env)
+		if !request {
+			s.record(env)
+		}
 		if !keep {
 			return
 		}

@@ -50,7 +50,9 @@ func TestModelUpdate_HandlesEveryMessageKind(t *testing.T) {
 		uikit.OpenRunMsg{},
 		uikit.SystemStatsMsg{},
 		uikit.MetricsHistoryMsg{},
-		uikit.RunSummaryMsg{},
+		uikit.DashboardRunsMsg{},
+		uikit.RunActivityMsg{},
+		uikit.ActivityRefetchMsg{},
 	}
 	for _, msg := range msgs {
 		m := newTestModel(nil)
