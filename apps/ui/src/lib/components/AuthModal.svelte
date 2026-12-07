@@ -111,7 +111,7 @@
         aria-modal="true"
         aria-labelledby="auth-title"
     >
-        <div class="absolute inset-0 bg-backdrop backdrop-blur-sm"></div>
+        <div class="absolute inset-0 scrim"></div>
         <!-- Subtle brand glow so the card doesn't read as floating on a void.
              --rw-primary-soft is teal at low alpha and adapts to both themes. -->
         <div
@@ -119,9 +119,7 @@
             style="background: radial-gradient(55rem 55rem at 50% 26%, var(--rw-primary-soft), transparent 60%);"
         ></div>
 
-        <div
-            class="relative z-10 flex w-full max-w-sm flex-col rounded-[3px] border border-outline bg-surface-overlay p-8 shadow-lg"
-        >
+        <div class="relative z-10 flex w-full max-w-sm flex-col rounded-[3px] p-8 glass">
             <div class="flex flex-col items-center gap-3 text-center">
                 <!-- The canonical brand lockup (same as the app nav): bare teal
                      mark beside the wordmark in the body sans at 700, brand

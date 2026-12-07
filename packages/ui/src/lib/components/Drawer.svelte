@@ -90,7 +90,7 @@
         class="fixed inset-0 m-0 h-full max-h-none w-full max-w-none border-0 bg-transparent p-0 text-inherit backdrop:bg-transparent"
     >
         <div
-            class="pointer-events-none absolute inset-0 z-0 bg-backdrop backdrop-blur-sm"
+            class="pointer-events-none absolute inset-0 z-0 scrim"
             aria-hidden="true"
             transition:fade={{ duration: 150 }}
         ></div>
@@ -99,7 +99,7 @@
             use:trapFocus
             class="
                 absolute z-10 flex flex-col
-                rounded-[3px] border border-outline bg-surface-overlay shadow-lg
+                rounded-[3px] glass
                 {positionClasses[side]}
                 {className}
             "

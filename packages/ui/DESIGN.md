@@ -79,7 +79,7 @@ failed 3 times`. Do not set the whole line mono to avoid a nested span.
   `shadow-card` (`--rw-shadow-card`), a wide, very faint shadow, lifts it off the page tone.
   In dark mode it is a faint top highlight over a deep, soft shadow. Two cards joined into
   one (the page header and the task strip) clip their shadows at the seam with `clip-path`,
-  so neither casts onto the other. Menus, popovers, tooltips, toasts, modals and drawers
+  so neither casts onto the other. Menus, popovers, tooltips and toasts
   keep their hairline edge: they float over anything, and the edge is what separates them.
   The frost bars floating over a list or log inside a card (run header, run list toolbar,
   console status line, find bar) have no border either: `shadow-float`
@@ -95,12 +95,15 @@ failed 3 times`. Do not set the whole line mono to avoid a nested span.
   rail card rather than over it. It breathes
   while the run is live; its rule owns `box-shadow`, so it appends the card lift
   (`var(--tw-shadow)`). The
-  sidebar's brand is a `frost frost-raised` card level with the page header, and its footer is cards
-  inset 8px from the edges, like the page cards (feedback card, then the connection status as a `frost frost-raised` card).
+  sidebar's brand is a `frost frost-sidebar` card level with the page header, and its footer is cards
+  inset 8px from the edges, like the page cards (feedback card, then the connection status as a `frost frost-sidebar` card; when the connection is down it
+  keeps that glass, washed in warning or danger with `--rw-frost-wash`, never a see-through bevel
+  the nav would show through).
   Both are sticky inside the nav scroller, so the nav scrolls under them. The nav and page
   scrollers run to the window edges; the cards keep their 8px inset as padding.
   The page header floats over the page scroller so the page scrolls up under it; on a task
-  page the task strip is `frost frost-raised` as well, so the two read as one card. The
+  page the task strip is `frost` on an opaque card fill (nothing scrolls under it), so the two
+  read as one card. The
   run list's toolbar and filter chips are one `frost` bar floating over the list the same way.
 - **The run console has no toolbar of its own.** It starts right under the run header, and its
   view toggles (wrap, expand) sit there as ghost icon buttons beside the run's actions; find,
@@ -176,21 +179,34 @@ bevel-strong` with `text-primary` and semibold text: the same glass as the secon
 
 ## Dialogs, drawers, menus
 
-- A modal or drawer is a card: 3px radius, hairline border, `bg-surface-overlay`, no hairline
+- A modal or drawer is a pane of glass (`glass`): 3px radius, the same edges as the bevel (white
+  top edge, grey bottom edge, only a whisper of a ring at the sides, no hairline border) over the
+  card surface at half (`--rw-glass-tint`, tuned apart from the `frost-raised` chrome) on its own blur (`--rw-glass-blur`), with a faint sheen and a `shadow-lg` lift in light
+  mode. No hairline
   under its title and no grey footer band; header, body and footer are spaced, not ruled.
   The close ✕ is a toolbar icon button.
+- Every scrim (behind a modal, a drawer, the maximized console, the mobile sidebar) is
+  `scrim`: one dim (`--rw-backdrop`), one 11px blur (`--rw-scrim-blur`).
 - A drawer floats 8px in from the window edges like the shell's cards instead of running
   flush to them.
 - Menus, popovers and toasts are `frost`, so what's under them blurs instead of showing through.
   `frost` is the one frosted glass for anything that floats over content: a 1-bit grain tile
-  over a thin tint (milky white in light mode so colour under it goes pastel, not grey; a
-  whisper of white in dark), on a 24px blur with 1.6× saturation and a hairline edge. Its
+  (mostly light specks in light mode, so the glass reads frosted without greying white cards;
+  mostly dark specks in dark) over the log console's background (`--rw-con-bg`: white at 70% in light
+  mode, the card colour at 66% in dark), on a blur saturated 1.6× (`--rw-frost-blur`; header glass, dialogs and scrims
+  each have their own radius, the sidebar cards the lightest) and a hairline edge. Its
   values are the `--rw-frost-*` tokens. It colours the edge only; add `border` (or `border-t`
   for a surface flush with its container) for the hairline on menus and popovers; the frost
   bars inside cards take `shadow-float` instead.
-  `frost-raised` swaps the tint for the card surface at 92%, for frosted chrome that has to
+  `frost-raised` swaps the tint for the card surface at 83% (`--rw-frost-raised-tint`, on
+  `--rw-frost-raised-blur`), for frosted chrome that has to
   read as a white card (the page header, the task strip joined to it, and the sidebar's brand
-  and connection cards), so every card in the shell is one tone.
+  and connection cards), so every card in the shell is one tone. AppLayout puts an opaque
+  card-coloured backing under the scrollers where that chrome sits, so at rest it is a plain
+  card and only what scrolls in over the backing shows, blurred. The swap (and `--rw-frost-wash`)
+  doesn't inherit, so a menu or tooltip opened inside that chrome keeps the plain frost.
+  `frost-sidebar` is the same tint on its own blur (`--rw-frost-sidebar-blur`) for the sidebar's
+  brand and connection cards.
 
 ## Badges / pills / chips
 

@@ -212,9 +212,7 @@
             (stickyHeader ? 'max-md:overflow-x-auto' : 'overflow-x-auto')}"
     >
         {#if loading}
-            <div
-                class="absolute inset-0 z-10 flex items-center justify-center bg-surface-raised/50 backdrop-blur-[1px]"
-            >
+            <div class="absolute inset-0 z-10 flex items-center justify-center scrim">
                 <div
                     class="flex items-center gap-3 rounded-full border border-outline bg-surface-raised px-4 py-2 shadow-md"
                 >
@@ -226,11 +224,7 @@
 
         <Table bare>
             {#if showHeader}
-                <TableHead
-                    class={stickyHeader
-                        ? "sticky top-0 z-10 bg-surface-raised/95 backdrop-blur-sm"
-                        : ""}
-                >
+                <TableHead class={stickyHeader ? "sticky top-0 z-10 frost frost-raised" : ""}>
                     {#if selectable}
                         <!-- w-px: in an auto-layout table a width is only a minimum, so a
                              fixed width still soaks up spare space. 1px shrinks the

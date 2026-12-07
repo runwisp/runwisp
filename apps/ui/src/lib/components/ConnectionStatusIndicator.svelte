@@ -25,7 +25,7 @@
     const THEMES: Record<ConnectionStatus, Theme> = {
         connected: {
             label: "Connected",
-            container: "border-transparent frost shadow-card frost-raised",
+            container: "border-transparent frost shadow-card frost-sidebar",
             title: "Connected to the runner API",
             color: "text-on-surface-muted",
             tone: "success",
@@ -33,7 +33,8 @@
         },
         connecting: {
             label: "Connecting",
-            container: "border-transparent bevel-warning-soft-text",
+            container:
+                "border-transparent frost shadow-card frost-sidebar [--rw-frost-wash:var(--color-warning)]",
             title: "Attempting to reach the runner API",
             color: "text-warning-soft-text",
             tone: "warning",
@@ -41,7 +42,8 @@
         },
         disconnected: {
             label: "Offline",
-            container: "border-transparent bevel-danger-soft-text hover:bevel-strong",
+            container:
+                "border-transparent frost shadow-card frost-sidebar [--rw-frost-wash:var(--color-danger)] hover:[--rw-frost-wash-strength:16%]",
             title: "Click to retry connecting to the runner API",
             color: "text-danger-soft-text",
             tone: "danger",
@@ -50,7 +52,8 @@
         stalled: {
             // Label and title come from stalledCopy, which depends on tab sharing.
             label: "",
-            container: "border-transparent bevel-warning-soft-text",
+            container:
+                "border-transparent frost shadow-card frost-sidebar [--rw-frost-wash:var(--color-warning)]",
             title: "",
             color: "text-warning-soft-text",
             tone: "warning",

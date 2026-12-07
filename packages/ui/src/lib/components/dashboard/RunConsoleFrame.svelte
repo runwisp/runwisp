@@ -270,7 +270,7 @@
 {#if maximized}
     <div
         use:portal
-        class="console-backdrop fixed inset-0 z-40 bg-backdrop backdrop-blur-sm"
+        class="console-backdrop fixed inset-0 z-40 scrim"
         onclick={() => (maximized = false)}
         role="presentation"
     ></div>

@@ -208,7 +208,7 @@
 {#if phone}
     {#if fold.folded}
         <section
-            class="flex shrink-0 items-center gap-2 frost px-2.5 py-1.5 frost-raised"
+            class="flex shrink-0 items-center gap-2 frost px-2.5 py-1.5 [--rw-frost-fill:var(--color-surface-raised)]"
             data-testid="task-strip"
             data-folded
             bind:clientHeight={foldedHeight}
@@ -240,7 +240,7 @@
         <!-- A phone has the height, not the width: the sentence wraps and the
              actions get their own row. -->
         <section
-            class="shrink-0 frost px-3.5 py-3 frost-raised"
+            class="shrink-0 frost px-3.5 py-3 [--rw-frost-fill:var(--color-surface-raised)]"
             data-testid="task-strip"
             bind:clientHeight={fullHeight}
         >
@@ -287,7 +287,7 @@
 {:else if !fold.folded}
     <section
         transition:slide={{ duration: motion }}
-        class="shrink-0 frost px-6 py-2.5 frost-raised lg:rounded-b-[3px] lg:shadow-card lg:[clip-path:inset(0_-4rem_-4rem_-4rem)]"
+        class="shrink-0 frost px-6 py-2.5 [--rw-frost-fill:var(--color-surface-raised)] lg:rounded-b-[3px] lg:shadow-card lg:[clip-path:inset(0_-4rem_-4rem_-4rem)]"
         data-testid="task-strip"
         bind:clientHeight={fullHeight}
     >

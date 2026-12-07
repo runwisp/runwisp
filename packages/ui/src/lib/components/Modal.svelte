@@ -71,17 +71,14 @@
 			text-inherit backdrop:bg-transparent
 		"
     >
-        <div
-            class="pointer-events-none absolute inset-0 z-0 bg-backdrop backdrop-blur-sm"
-            aria-hidden="true"
-        ></div>
+        <div class="pointer-events-none absolute inset-0 z-0 scrim" aria-hidden="true"></div>
 
         <div
             use:trapFocus
             class="
 				relative z-10 w-full {sizeClasses[size]}
 				flex max-h-[90vh] flex-col
-				rounded-[3px] border border-outline bg-surface-overlay shadow-lg
+				rounded-[3px] glass
 				{className}
 			"
         >

@@ -98,6 +98,7 @@
     // scroller; the scroller pads its top by it so content starts below and
     // scrolls up under the frosted header.
     let chromeHeight = $state(0);
+    let connectionHeight = $state(0);
     // The header spans the scroller's scrollbar, so the page's 24px right inset
     // counts the bar: the content then ends under the header's own padding,
     // with classic (8px) and overlay (0px) scrollbars alike.
@@ -219,7 +220,7 @@
         <button
             type="button"
             aria-label="Close navigation"
-            class="fixed inset-0 z-30 bg-black/40 lg:hidden"
+            class="fixed inset-0 z-30 scrim lg:hidden"
             onclick={closeDrawer}
         ></button>
     {/if}
@@ -227,10 +228,22 @@
     <aside
         id="app-sidebar"
         aria-label="Primary"
-        class="fixed inset-y-0 left-0 z-40 flex w-64 flex-col bg-surface-raised transition-transform duration-150 ease-out lg:static lg:translate-x-0 lg:bg-transparent {sidebarOpen
+        class="fixed inset-y-0 left-0 isolate z-40 flex w-64 flex-col bg-surface-raised transition-transform duration-150 ease-out lg:relative lg:translate-x-0 lg:bg-transparent {sidebarOpen
             ? 'translate-x-0'
             : '-translate-x-full'} {sidebarHidden.current ? 'lg:hidden 3xl:flex' : ''}"
     >
+        <!-- Opaque card-coloured backings under the scroller, where the brand and
+             connection cards sit: through the glass they show as a plain card,
+             and nav that scrolls in passes over them and shows blurred. -->
+        <div
+            aria-hidden="true"
+            class="absolute inset-x-2 top-2 -z-10 hidden h-[52px] rounded-[3px] bg-surface-raised lg:block"
+        ></div>
+        <div
+            aria-hidden="true"
+            class="absolute inset-x-2 bottom-2 -z-10 rounded-[3px] bg-surface-raised"
+            style:height="{connectionHeight}px"
+        ></div>
         <!-- The brand and footer cards are sticky inside the scroller, so the
              nav scrolls under frost instead of stopping at a line. With no border
              beside it, a scrollbar track would stand alone as a grey stripe,
@@ -243,7 +256,7 @@
              scrolls under it. -->
             <div class="sticky top-0 z-10 lg:px-2 lg:pt-2">
                 <div
-                    class="flex h-[52px] items-center gap-[9px] border-b frost px-5 frost-raised lg:rounded-[3px] lg:border-0 lg:px-3 lg:shadow-card"
+                    class="flex h-[52px] items-center gap-[9px] border-b frost px-5 frost-sidebar lg:rounded-[3px] lg:border-0 lg:px-3 lg:shadow-card"
                 >
                     <Logo size="md" />
                     <div class="flex flex-1 flex-col leading-none">
@@ -350,7 +363,9 @@
 
             <div class="sticky bottom-0 mt-auto pb-2">
                 <FeedbackCard />
-                <ConnectionStatusIndicator />
+                <div bind:clientHeight={connectionHeight}>
+                    <ConnectionStatusIndicator />
+                </div>
             </div>
         </div>
     </aside>
@@ -370,6 +385,13 @@
              neither casts onto the other.
              The scroller runs to the window edges; the header's 8px inset is
              padding here, and the page keeps 8px more at the bottom. -->
+        <!-- Under the page scroller, where the header sits: the same backing as
+             the sidebar's, so the header glass reads as a plain card until the
+             page scrolls under it. -->
+        <div
+            aria-hidden="true"
+            class="col-start-1 row-start-1 h-[52px] self-start bg-surface-raised lg:mt-2 lg:rounded-[3px]"
+        ></div>
         <div bind:clientHeight={chromeHeight} class="z-20 col-start-1 row-start-1 lg:pt-2">
             <header
                 class="@container relative flex h-[52px] items-center justify-between gap-2 border-b frost px-6 frost-raised group-has-[[data-testid=task-strip]]/main:border-transparent lg:rounded-[3px] lg:border-0 lg:shadow-card lg:group-has-[[data-testid=task-strip]]/main:rounded-b-none lg:group-has-[[data-testid=task-strip]]/main:[clip-path:inset(-4rem_-4rem_0_-4rem)]"
