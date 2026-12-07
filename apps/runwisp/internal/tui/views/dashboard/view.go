@@ -506,6 +506,9 @@ type panel struct {
 	title, aside string
 	asideColor   color.Color
 	body         block
+	// refill, when set, renders the panel again to fill rows body lines, for a
+	// row whose other panels are taller.
+	refill func(rows int) panel
 }
 
 // panelFunc renders a panel for an inner width.
@@ -519,6 +522,11 @@ func boxRow(fns []panelFunc, widths []int) block {
 	for i, fn := range fns {
 		panels[i] = fn(widths[i] - 4)
 		height = max(height, len(panels[i].body.lines))
+	}
+	for i, p := range panels {
+		if p.refill != nil && len(p.body.lines) < height {
+			panels[i] = p.refill(height)
+		}
 	}
 	var out block
 	out.lines = make([]string, height+2)
@@ -726,6 +734,7 @@ func (d *Dashboard) systemPanel() panelFunc {
 			up = []seg{muted("up " + s.Uptime)}
 		}
 		text(&body, inner, up, []seg{muted(fmt.Sprintf("%d cores", s.CPUCores))})
+		text(&body, inner, nil, nil)
 		spark := func(history []float64, fg color.Color) {
 			body.lines = append(body.lines, uikit.OnBg(uikit.ColorBgRaised, fg).Render(uikit.Sparkline(history, inner)))
 		}
@@ -810,29 +819,51 @@ func (d *Dashboard) upNextPanel(ov []TaskOverview, now time.Time) panelFunc {
 	}
 }
 
+// recentPanel lists the latest ended runs, recentActivityLimit of them or as
+// many as fit when its row is taller, with "View all runs" on the last line.
 func (d *Dashboard) recentPanel(data Data, now time.Time) panelFunc {
 	return func(inner int) panel {
-		var body block
 		ended := SortRunsByStartDesc(slices.DeleteFunc(slices.Clone(d.recent), func(r model.Run) bool {
 			return r.Status != model.PhaseEnded
 		}))
-		for _, run := range ended[:min(len(ended), recentActivityLimit)] {
-			status := run.DisplayStatus()
-			when := startTime(run)
-			if run.EndedAt != nil {
-				when = *run.EndedAt
-			}
-			d.card(&body, Target{Kind: TargetRun, Task: run.TaskName, RunID: run.ID, area: "recent"}, inner,
-				[]seg{{text: statusGlyph(run) + " ", fg: uikit.StatusColor(status)}, plain(d.runLabel(data, run))},
-				[]seg{muted(uikit.RelativeTime(when, now))})
-		}
-		if len(ended) == 0 {
-			text(&body, inner, []seg{muted("No recent activity")}, nil)
-		}
-		d.row(&body, Target{Kind: TargetAllRuns, area: "recent"}, inner,
-			[]seg{{text: "View all runs →", fg: uikit.ColorPrimary}}, []seg{muted(CompactCount(d.total) + " total")})
-		return panel{title: "Recent activity", body: body}
+		build := func(rows int) panel { return d.recentBody(data, ended, inner, rows, now) }
+		p := build(0)
+		p.refill = build
+		return p
 	}
+}
+
+// recentBody renders Recent activity at its own height (rows 0) or filling
+// rows body lines.
+func (d *Dashboard) recentBody(data Data, ended []model.Run, inner, rows int, now time.Time) panel {
+	var body block
+	limit := recentActivityLimit
+	if rows > 0 {
+		limit = len(ended)
+	}
+	for _, run := range ended[:min(len(ended), limit)] {
+		n, nt := len(body.lines), len(body.targets)
+		when := startTime(run)
+		if run.EndedAt != nil {
+			when = *run.EndedAt
+		}
+		d.card(&body, Target{Kind: TargetRun, Task: run.TaskName, RunID: run.ID, area: "recent"}, inner,
+			[]seg{{text: statusGlyph(run) + " ", fg: uikit.StatusColor(run.DisplayStatus())}, plain(d.runLabel(data, run))},
+			[]seg{muted(uikit.RelativeTime(when, now))})
+		if rows > 0 && len(body.lines) >= rows { // the last line is the link's
+			body.lines, body.targets = body.lines[:n], body.targets[:nt]
+			break
+		}
+	}
+	if len(ended) == 0 {
+		text(&body, inner, []seg{muted("No recent activity")}, nil)
+	}
+	for len(body.lines) < rows-1 {
+		text(&body, inner, nil, nil)
+	}
+	d.row(&body, Target{Kind: TargetAllRuns, area: "recent"}, inner,
+		[]seg{{text: "View all runs →", fg: uikit.ColorPrimary}}, []seg{muted(CompactCount(d.total) + " total")})
+	return panel{title: "Recent activity", body: body}
 }
 
 func (d *Dashboard) tasksPanel(data Data, ov []TaskOverview, now time.Time) panelFunc {

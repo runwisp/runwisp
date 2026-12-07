@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/server"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
 )
@@ -154,13 +155,18 @@ func TestNotificationsPanel_SelectAt(t *testing.T) {
 	p.Upsert(unreadNotification("01A", "info", now, "a"))
 	p.Upsert(unreadNotification("01B", "info", now, "b"))
 	p.CursorToTop()
-	if p.SelectAt(0) {
-		t.Fatal("the header line holds no notification")
+	band := uikit.TitleBandHeight
+	if p.SelectAt(band - 1) {
+		t.Fatal("the title band holds no notification")
 	}
-	if !p.SelectAt(2) || p.Selected().ID != "01A" {
-		t.Fatalf("line 2 is the second row, 01A; got %v", p.Selected())
+	// Each notification takes two lines; either line selects it.
+	if !p.SelectAt(band+3) || p.Selected().ID != "01A" {
+		t.Fatalf("the body line of the second row is 01A; got %v", p.Selected())
 	}
-	if p.SelectAt(3) {
+	if !p.SelectAt(band) || p.Selected().ID != "01B" {
+		t.Fatalf("the first line is 01B; got %v", p.Selected())
+	}
+	if p.SelectAt(band + 4) {
 		t.Fatal("below the last row holds no notification")
 	}
 }
@@ -425,7 +431,7 @@ func TestNotificationsPanel_BumpBoundaryFlashNoOpWhenEmpty(t *testing.T) {
 	}
 }
 
-func TestNotificationsPanel_CountLabelShowsUnreadCountOnly(t *testing.T) {
+func TestNotificationsPanel_HeaderShowsUnreadCount(t *testing.T) {
 	p := NewPanel()
 	p.SetSize(80, 10)
 	now := time.Now()
@@ -434,22 +440,37 @@ func TestNotificationsPanel_CountLabelShowsUnreadCountOnly(t *testing.T) {
 		unreadNotification("01B", "info", now, "second"),
 	})
 	p.SetUnread(1)
-	view := p.View()
-	if !strings.Contains(view, "Notifications (1)") {
-		t.Errorf("view should show single-number badge; got %q", view)
+	if view := ansi.Strip(p.View()); !strings.Contains(view, "Notifications  ·  1 unread") {
+		t.Errorf("the title band should show the unread count; got %q", view)
 	}
-	if strings.Contains(view, "unread") {
-		t.Errorf("view should not contain the word 'unread'; got %q", view)
-	}
-	// Server emits the post-mutation count via SSE → SetUnread(0) drops the
-	// parens entirely so pressing "r" produces visible feedback.
+	// Marking everything read must show in the header.
 	p.SetUnread(0)
-	view = p.View()
-	if !strings.Contains(view, "Notifications") {
-		t.Errorf("with no unread, the view should still show 'Notifications'; got %q", view)
+	if view := ansi.Strip(p.View()); !strings.Contains(view, "Notifications  ·  all read") {
+		t.Errorf("with no unread, the title band should say all read; got %q", view)
 	}
-	if strings.Contains(view, "Notifications (") {
-		t.Errorf("with no unread, the view must not show a count badge; got %q", view)
+}
+
+func TestNotificationsPanel_RowShowsBody(t *testing.T) {
+	p := NewPanel()
+	p.SetSize(80, 10)
+	n := unreadNotification("01A", "error", time.Now(), "backup failed")
+	n.Body = "exit code 1\n(run 01ABC)"
+	p.Upsert(n)
+	lines := strings.Split(ansi.Strip(p.View()), "\n")
+	band := uikit.TitleBandHeight
+	if !strings.Contains(lines[band], "backup failed") || !strings.Contains(lines[band], "just now") {
+		t.Errorf("first line should hold title and age; got %q", lines[band])
+	}
+	if ix, bx := strings.Index(lines[band], "backup"), strings.Index(lines[band+1], "exit"); bx < 0 || ansi.StringWidth(lines[band][:ix]) != bx {
+		t.Errorf("the body should line up under the title; got %q / %q", lines[band], lines[band+1])
+	}
+	if !strings.Contains(lines[band+1], "exit code 1 (run 01ABC)") {
+		t.Errorf("second line should hold the body on one line; got %q", lines[band+1])
+	}
+	for i, ln := range lines {
+		if w := ansi.StringWidth(ln); w != 80 {
+			t.Errorf("line %d is %d wide, want 80: %q", i, w, ln)
+		}
 	}
 }
 

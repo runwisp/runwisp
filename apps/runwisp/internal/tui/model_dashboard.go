@@ -178,11 +178,5 @@ func (m *Model) observeDashboardRun(evtType string, run model.Run) tea.Cmd {
 
 // renderRunsHeader is the Runs page's title band.
 func (m Model) renderRunsHeader(w int) string {
-	band := uikit.FillBg(w, uikit.ColorBgLight)
-	title := uikit.OnBg(uikit.ColorBgLight, uikit.ColorTextBright).Bold(true).Render("  Runs")
-	count := uikit.OnBg(uikit.ColorBgLight, uikit.ColorTextMuted).Render("  ·  " + strconv.Itoa(m.execList.TotalCount()) + " total")
-	return band + "\n" + uikit.PadLine(title+count, w, uikit.ColorBgLight) + "\n" + band + "\n"
+	return uikit.TitleBand(w, "Runs", strconv.Itoa(m.execList.TotalCount())+" total") + "\n"
 }
-
-// runsHeaderHeight is how many rows renderRunsHeader takes.
-const runsHeaderHeight = 3

@@ -4,6 +4,7 @@
 package dashboard
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -227,4 +228,37 @@ func TestFocusSurvivesARowGoingAway(t *testing.T) {
 	d.View(data, "", 120, 100, t0)
 	_, ok := d.Current()
 	assert.True(t, ok, "focus lands on a neighbour when its row goes away")
+}
+
+func TestView_RecentActivityFillsItsRow(t *testing.T) {
+	d, data := fixture()
+	start, ended := *at(-2), *at(-1)
+	fail, ok := model.ReasonFailed, model.ReasonSuccess
+	var recent []model.Run
+	for i := range 12 {
+		recent = append(recent, model.Run{ID: fmt.Sprintf("02%02d", i), TaskName: fmt.Sprintf("job-%02d", i), Status: model.PhaseEnded, EndReason: &ok, StartedAt: &start, EndedAt: &ended, CreatedAt: start})
+	}
+	d.SetRuns(recent, nil, 99)
+	// Four failing tasks with long names make Needs attention taller than
+	// Recent activity's own six runs.
+	for i := range 4 {
+		name := fmt.Sprintf("a-failing-task-with-a-long-name-%d", i)
+		data.Tasks = append(data.Tasks, model.Task{Name: name})
+		data.LastRuns[name] = model.Run{ID: fmt.Sprintf("03%d", i), TaskName: name, Status: model.PhaseEnded, EndReason: &fail, IsFailure: true, ExitCode: 1, StartedAt: &start, EndedAt: &ended, CreatedAt: start}
+	}
+	lines := render(d, data, 115)
+	link := lineWith(lines, "View all runs")
+	require.Positive(t, link)
+	assert.Contains(t, lines[link+1], "└", "View all runs is the card's last line")
+	// Only Recent activity's rows end "1m ago".
+	assert.Greater(t, strings.Count(strings.Join(lines[:link], "\n"), "1m ago"), recentActivityLimit, "the taller row is filled with more runs")
+}
+
+func TestView_RecentActivityLinkIsLastWhenEmpty(t *testing.T) {
+	d, data := fixture()
+	d.SetRuns(nil, nil, 0)
+	lines := render(d, data, 115)
+	link := lineWith(lines, "View all runs")
+	require.Positive(t, link)
+	assert.Contains(t, lines[link+1], "└")
 }

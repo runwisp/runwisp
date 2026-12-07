@@ -16,7 +16,6 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/server"
-	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/keys"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
 )
 
@@ -30,15 +29,12 @@ const (
 	boundaryFlashDuration = 150 * time.Millisecond
 )
 
-// Panel is the Notifications page: a header line over a scrollable list.
+// Panel is the Notifications page: a title band over a scrollable list.
 // Items are tracked by ID so SSE updates mutate in place; the cursor
 // highlights one row at a time inside a bubble's viewport. Read state is
 // per-item (carried on server.NotificationDTO.ReadAt). The sidebar entry
 // shows Badge.
 type Panel struct {
-	// ReadOnly drops the mark-read hints: the session can't change read state.
-	ReadOnly bool
-
 	items   map[string]server.NotificationDTO
 	ordered []string // ULIDs DESC
 
@@ -180,11 +176,12 @@ func ScheduleFlashClear() tea.Cmd {
 	})
 }
 
-// SelectAt moves the cursor to the row on line y of the page (0 is the
-// header); false when no notification is there.
+// SelectAt moves the cursor to the notification on line y of the page (the
+// title band comes first); false when none is there.
 func (p *Panel) SelectAt(y int) bool {
-	i := y - 1 + p.viewport.YOffset()
-	if y < 1 || i >= len(p.ordered) {
+	line := y - uikit.TitleBandHeight
+	i := (line + p.viewport.YOffset()) / rowHeight
+	if line < 0 || i >= len(p.ordered) {
 		return false
 	}
 	p.cursor = i
@@ -312,11 +309,11 @@ func (p *Panel) UnreadIDsForRun(runID string) []string {
 	return out
 }
 
-// SetSize gives the panel its area: the header line plus h-1 rows of list.
+// SetSize gives the panel its area: the title band, then the list.
 func (p *Panel) SetSize(w, h int) {
 	p.width = max(w, 0)
 	p.viewport.SetWidth(max(p.width, 1))
-	p.viewport.SetHeight(max(h-1, 1))
+	p.viewport.SetHeight(max(h-uikit.TitleBandHeight, 1))
 	p.rebuildContent()
 	p.ensureCursorVisible()
 }
@@ -348,56 +345,33 @@ func severityRank(severity string) int {
 	return 1
 }
 
-// View renders the header line and the list.
+// View renders the title band and the list.
 func (p *Panel) View() string {
-	return p.renderHeader() + "\n" + p.viewport.View()
+	return uikit.TitleBand(p.width, "Notifications", p.headerDetail()) + "\n" + p.viewport.View()
 }
 
-// countLabel renders the header label. With unread > 0 it includes the count
-// in parentheses; with zero unread the parens drop entirely so pressing "r"
-// produces visible feedback.
-func (p *Panel) countLabel() string {
-	if p.unread == 0 {
-		return "Notifications"
+// headerDetail is the title band's detail: the unread count, or "all read" so
+// marking everything read shows.
+func (p *Panel) headerDetail() string {
+	switch {
+	case p.unread > 0:
+		return fmt.Sprintf("%d unread", p.unread)
+	case len(p.ordered) > 0:
+		return "all read"
 	}
-	return fmt.Sprintf("Notifications (%d)", p.unread)
-}
-
-func (p *Panel) renderHeader() string {
-	headerL := panelPrefixStyle.Render("  " + p.countLabel())
-	// Same notification keybindings as the help bar and overlay (keys package),
-	// joined with the panel's own separator so the three never drift.
-	hints := []string{keys.Move.Bar}
-	if !p.ReadOnly {
-		hints = append(hints, keys.NotifRead.Bar, keys.NotifReadAll.Bar)
-	}
-	hint := strings.Join(append(hints, keys.NotifOpen.Bar), " · ") + "  "
-	return joinHeaderLine(headerL, panelHintStyle.Render(hint), p.width)
-}
-
-func joinHeaderLine(left, right string, width int) string {
-	lw := lipgloss.Width(left)
-	rw := lipgloss.Width(right)
-	gap := max(width-lw-rw, 1)
-	pad := lipgloss.NewStyle().Background(uikit.ColorBgLight).Render(strings.Repeat(" ", gap))
-	line := left + pad + right
-	if width > 0 {
-		line = uikit.PadLine(line, width, uikit.ColorBgLight)
-	}
-	return line
+	return ""
 }
 
 func (p *Panel) rebuildContent() {
 	w := p.viewport.Width()
-	lines := make([]string, 0, max(len(p.ordered), p.viewport.Height()))
+	lines := make([]string, 0, max(len(p.ordered)*rowHeight, p.viewport.Height()))
 	if len(p.ordered) == 0 {
 		hint := uikit.OnBg(uikit.ColorBg, uikit.ColorTextMuted).
 			Render("  No notifications yet.")
 		lines = append(lines, uikit.PadLine(hint, w, uikit.ColorBg))
 	}
 	for i, id := range p.ordered {
-		n := p.items[id]
-		lines = append(lines, p.renderRow(n, i == p.cursor))
+		lines = append(lines, p.renderRow(p.items[id], i == p.cursor)...)
 	}
 	for len(lines) < p.viewport.Height() {
 		lines = append(lines, uikit.PadLine("", w, uikit.ColorBg))
@@ -405,7 +379,10 @@ func (p *Panel) rebuildContent() {
 	p.viewport.SetContent(strings.Join(lines, "\n"))
 }
 
-func (p *Panel) renderRow(n server.NotificationDTO, selected bool) string {
+// renderRow renders a notification as rowHeight lines: the severity dot (unread
+// only), title and age, then the body.
+func (p *Panel) renderRow(n server.NotificationDTO, selected bool) []string {
+	w := p.viewport.Width()
 	bg := uikit.ColorBg
 	if selected {
 		bg = uikit.ColorBgLight
@@ -413,13 +390,13 @@ func (p *Panel) renderRow(n server.NotificationDTO, selected bool) string {
 			bg = uikit.ColorPrimaryDim
 		}
 	}
-	indicator := "  "
+	indicator := "    "
 	if selected {
-		indicator = "▸ "
+		indicator = "  ▸ "
 	}
-	sev := lipgloss.NewStyle().Background(bg).Render(" ")
+	dot := uikit.OnBg(bg, bg).Render(" ")
 	if isUnread(n) {
-		sev = severityStyle(n.Severity).Background(bg).Render("●")
+		dot = uikit.OnBg(bg, severityColor(n.Severity)).Bold(true).Render("●")
 	}
 
 	title := n.Title
@@ -429,38 +406,39 @@ func (p *Panel) renderRow(n server.NotificationDTO, selected bool) string {
 	if n.Count > 1 {
 		title = fmt.Sprintf("%s ×%d", title, n.Count)
 	}
-	when := uikit.RelativeTime(n.LastOccurredAt, time.Now())
+	when := uikit.RelativeTime(n.LastOccurredAt, time.Now()) + "  "
+	body := strings.Join(strings.Fields(n.Body), " ")
+	if body == "" {
+		body = n.TaskName
+	}
 
-	indentStyle := uikit.OnBg(bg, uikit.ColorTextMuted)
-	titleStyle := uikit.OnBg(bg, uikit.ColorText).Bold(selected)
-	whenStyle := uikit.OnBg(bg, uikit.ColorTextMuted)
+	muted := uikit.OnBg(bg, uikit.ColorTextMuted)
+	const textX = 6 // indicator, dot and a space: where title and body start
+	titleW := max(w-textX-lipgloss.Width(when)-2, 0)
+	left := muted.Render(indicator) + dot + uikit.OnBg(bg, uikit.ColorText).Bold(selected).
+		Render(" "+uikit.TruncateToWidth(title, titleW))
+	gap := max(w-lipgloss.Width(left)-lipgloss.Width(when), 0)
+	first := left + uikit.FillBg(gap, bg) + muted.Render(when)
 
-	line := indentStyle.Render(indicator) + sev + titleStyle.Render(" "+title) + whenStyle.Render("  "+when)
-	return uikit.PadLine(line, p.viewport.Width(), bg)
+	second := muted.Render(strings.Repeat(" ", textX) + uikit.TruncateToWidth(body, max(w-textX-2, 0)))
+	return []string{uikit.PadLine(first, w, bg), uikit.PadLine(second, w, bg)}
 }
+
+// rowHeight is how many lines one notification takes.
+const rowHeight = 2
 
 func (p *Panel) ensureCursorVisible() {
 	top := p.viewport.YOffset()
-	bottom := top + p.viewport.Height() - 1
-	if p.cursor < top {
-		p.viewport.SetYOffset(p.cursor)
-	} else if p.cursor > bottom {
-		p.viewport.SetYOffset(p.cursor - p.viewport.Height() + 1)
+	first := p.cursor * rowHeight
+	last := first + rowHeight - 1
+	if first < top {
+		p.viewport.SetYOffset(first)
+	} else if bottom := top + p.viewport.Height() - 1; last > bottom {
+		p.viewport.SetYOffset(last - p.viewport.Height() + 1)
 	}
 }
 
 func isUnread(n server.NotificationDTO) bool { return n.ReadAt == nil }
-
-var (
-	panelPrefixStyle = uikit.OnBg(uikit.ColorBgLight, uikit.ColorTextBright).
-				Bold(true)
-
-	panelHintStyle = uikit.OnBg(uikit.ColorBgLight, uikit.ColorTextMuted)
-)
-
-func severityStyle(severity string) lipgloss.Style {
-	return lipgloss.NewStyle().Background(uikit.ColorBg).Bold(true).Foreground(severityColor(severity))
-}
 
 func severityColor(severity string) color.Color {
 	switch severity {

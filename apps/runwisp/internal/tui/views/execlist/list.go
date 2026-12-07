@@ -361,26 +361,61 @@ func (e *ExecList) buildRowText(item *uikit.ExecListItem, rowIdx int, cw colWidt
 	}
 	usual := baselines[item.Run.TaskName]
 	cpu, mem := usageCells(&item.Run, e.liveUsage, usual.usage, isCursor)
-	return rowStyle.Render(e.rowPrefix(item.Run.ID)+padCell(e.firstCell(item.Run, cw), cw.first)+" ") +
-		statusCell(item.Run.DisplayStatus(), cw.status, rowStyle) +
-		trailingCells(cw, rowStyle, cell{text: e.startedCell(item, cw)}, durationCell(item, usual.duration, isCursor),
-			cpu, mem, outputCell(&item.Run, e.liveLines, usual.output, isCursor), cell{text: string(item.Run.TriggeredBy)})
+	dateFg := color.Color(uikit.ColorTextDim)
+	if isCursor {
+		dateFg = uikit.ColorText
+	}
+	first := rowStyle.Render(padCell(e.firstCell(item.Run, cw), cw.first))
+	if cw.scoped {
+		stamp := e.firstCell(item.Run, cw)
+		if e.sameDayAsAbove(rowIdx) {
+			stamp = strings.Repeat(" ", stampDateW) + stamp[stampDateW:]
+		}
+		first = stampCell(stamp, cw.first, rowStyle, dateFg)
+	}
+	trigger := cell{text: string(item.Run.TriggeredBy)}
+	if item.Run.TriggeredBy == model.TriggeredByCron && !isCursor {
+		trigger.fg = uikit.ColorTextDim
+	}
+	return rowStyle.Render(e.rowPrefix(item.Run.ID)) + first + rowStyle.Render(cw.sep()) +
+		statusCell(item.Run.DisplayStatus(), cw.status, rowStyle, isCursor) +
+		trailingCells(cw, rowStyle, cell{text: e.startedCell(item, cw), date: dateFg}, durationCell(item, usual.duration, isCursor),
+			cpu, mem, outputCell(&item.Run, e.liveLines, usual.output, isCursor), trigger)
+}
+
+// sameDayAsAbove reports whether the run on row i started the same day as the
+// one above it, so a list scoped to one task shows each date once. The top
+// visible row always shows its date.
+func (e *ExecList) sameDayAsAbove(i int) bool {
+	if i <= e.Scroll {
+		return false
+	}
+	above, cur := e.window.Item(i-1), e.window.Item(i)
+	if above == nil || cur == nil {
+		return false
+	}
+	loc := cmp.Or(e.window.Location(), time.Local)
+	y1, m1, d1 := above.Run.CreatedAt.In(loc).Date()
+	y2, m2, d2 := cur.Run.CreatedAt.In(loc).Date()
+	return y1 == y2 && m1 == m2 && d1 == d2
 }
 
 // durationCell is a run's DURATION cell, colored like CPU and RAM by how it
-// compares with the task's usual run so a slow one stands out. Live runs stay
+// compares with the task's usual run so a slow one stands out and a usual one
+// recedes. Live runs stay
 // uncolored. The cursor row keeps its own highlight colour.
 func durationCell(item *uikit.ExecListItem, usual *time.Duration, isCursor bool) cell {
 	c := cell{text: item.Duration}
 	if d, ok := item.Run.Duration(); ok && item.Run.Status == model.PhaseEnded && usual != nil && !isCursor {
-		c.fg = uikit.UsageColor(int64(d), int64(*usual), int64(uikit.UsageFloorDuration), nil)
+		c.fg = uikit.UsageColor(int64(d), int64(*usual), int64(uikit.UsageFloorDuration), uikit.ColorTextDim)
 	}
 	return c
 }
 
 // outputCell is a run's OUTPUT cell, its line count, in the warning colour
 // when the run printed far more or far less than the task usually does. The
-// cursor row keeps its own highlight colour. A running run shows the lines it
+// cursor row keeps its own highlight colour, and a usual count is dimmed. A
+// running run shows the lines it
 // has printed so far, uncolored like its DURATION.
 func outputCell(run *model.Run, live map[string]int64, band *uikit.OutputBand, isCursor bool) cell {
 	lines, ok := run.OutputLines()
@@ -396,8 +431,11 @@ func outputCell(run *model.Run, live map[string]int64, band *uikit.OutputBand, i
 	default:
 		c = cell{text: uikit.FormatLines(lines)}
 	}
-	if ok && band != nil && band.Unusual(lines) {
+	switch {
+	case ok && band != nil && band.Unusual(lines):
 		c.fg = uikit.ColorWarning
+	case ok && band != nil && c.fg == nil:
+		c.fg = uikit.ColorTextDim
 	}
 	if isCursor {
 		c.fg = nil
@@ -406,7 +444,8 @@ func outputCell(run *model.Run, live map[string]int64, band *uikit.OutputBand, i
 }
 
 // usageCells are a run's CPU and RAM cells, colored by how they compare with
-// the task's usual run so a heavy one stands out, like the web UI's usage bars.
+// the task's usual run so a heavy one stands out and a usual one recedes, like
+// the web UI's usage bars.
 // A running run shows its live CPU percent and resident memory instead,
 // uncolored like its DURATION. The cursor row keeps its own highlight colour.
 func usageCells(run *model.Run, live map[string]model.ResourceUsage, usual *uikit.RunUsage, isCursor bool) (cpu, mem cell) {
@@ -423,17 +462,43 @@ func usageCells(run *model.Run, live map[string]model.ResourceUsage, usual *uiki
 	cpu = cell{text: uikit.FormatCPUTime(u.CPUMs)}
 	mem = cell{text: config.FormatByteSize(u.MemBytes)}
 	if usual != nil && !isCursor {
-		cpu.fg = uikit.UsageColor(u.CPUMs, usual.CPUMs, uikit.UsageFloorCPUMs, nil)
-		mem.fg = uikit.UsageColor(u.MemBytes, usual.MemBytes, uikit.UsageFloorMemBytes, nil)
+		cpu.fg = uikit.UsageColor(u.CPUMs, usual.CPUMs, uikit.UsageFloorCPUMs, uikit.ColorTextDim)
+		mem.fg = uikit.UsageColor(u.MemBytes, usual.MemBytes, uikit.UsageFloorMemBytes, uikit.ColorTextDim)
 	}
 	return cpu, mem
 }
 
-// statusCell is a label-sized badge padded out to the column width in the
-// row's background.
-func statusCell(status string, width int, rowStyle lipgloss.Style) string {
-	badge := uikit.StatusStyle(status).Render(uikit.TruncateToWidth(uikit.StatusLabel(status), max(width-2, 1)))
-	return badge + rowStyle.Render(strings.Repeat(" ", max(width-uikit.VisibleWidth(badge), 0)))
+// statusCell is a run's STATUS: a glyph and label filling the column, at the
+// same place for every status. A success is quiet green text; anything else
+// fills the column with its colour, so the runs that need a look stand out.
+func statusCell(status string, width int, rowStyle lipgloss.Style, isCursor bool) string {
+	text := padCell(" "+statusGlyph(status)+" "+uikit.StatusLabel(status), width)
+	if status != string(model.ReasonSuccess) {
+		return lipgloss.NewStyle().Bold(true).Background(uikit.StatusColor(status)).Foreground(uikit.ColorBg).Render(text)
+	}
+	if !isCursor {
+		rowStyle = rowStyle.Foreground(uikit.ColorSuccess)
+	}
+	return rowStyle.Render(text)
+}
+
+// statusGlyph is the one-cell mark before a status label, chosen by the
+// status's colour so every failure reason shares one.
+func statusGlyph(status string) string {
+	switch uikit.StatusColor(status) {
+	case uikit.ColorSuccess:
+		return "✓"
+	case uikit.ColorError:
+		return uikit.MarkFailed.Glyph
+	case uikit.ColorRunning:
+		return uikit.MarkRunning.Glyph
+	case uikit.ColorWarning:
+		return "!"
+	case uikit.ColorPending:
+		return "○"
+	default:
+		return "–"
+	}
 }
 
 // startedCell is the STARTED column value. A scoped list already shows the
@@ -477,15 +542,33 @@ func (e *ExecList) timeColWidth() int {
 	return timeColW
 }
 
-// cell is one trailing column's value; a nil fg keeps the row's colour.
+// cell is one trailing column's value; a nil fg keeps the row's colour. A
+// non-nil date colours the date of an absolute stamp (see stampCell).
 type cell struct {
 	text string
 	fg   color.Color
+	date color.Color
+}
+
+// stampDateW is the width of the date in a "Jan _2 15:04" stamp, separator
+// included.
+const stampDateW = len("Jan _2 ")
+
+// stampCell pads s to width in st. When s is a "Jan _2 15:04" stamp its date
+// renders in dateFg, a shade off the time, so the two read apart; relative
+// times ("5m ago") render plain.
+func stampCell(s string, width int, st lipgloss.Style, dateFg color.Color) string {
+	s = padCell(s, width)
+	if len(s) < stampDateW+5 || s[stampDateW+2] != ':' {
+		return st.Render(s)
+	}
+	return st.Foreground(dateFg).Render(s[:stampDateW]) + st.Render(s[stampDateW:])
 }
 
 // trailingCells renders the STARTED, DURATION, CPU, RAM, OUTPUT and TRIGGER cells in
 // style, each led by its separating space; hidden (zero-width) columns are
-// skipped.
+// skipped. The measures (DURATION through OUTPUT) are right-aligned so their
+// units line up.
 func trailingCells(cw colWidths, style lipgloss.Style, cells ...cell) string {
 	var s string
 	for i, width := range cw.trailing() {
@@ -496,7 +579,20 @@ func trailingCells(cw colWidths, style lipgloss.Style, cells ...cell) string {
 		if cells[i].fg != nil {
 			st = st.Foreground(cells[i].fg)
 		}
-		s += st.Render(" " + padCell(cells[i].text, width))
+		if cells[i].date != nil {
+			s += st.Render(cw.sep()) + stampCell(cells[i].text, width, st, cells[i].date)
+			continue
+		}
+		text := cells[i].text
+		switch {
+		case i >= 1 && i <= 4:
+			s += st.Render(cw.sep() + padCellRight(text, width))
+			continue
+		case i == 5 && cw.gap == 0:
+			// TRIGGER follows the right-aligned OUTPUT; keep them apart.
+			text = strings.Repeat(" ", min(2, max(width-triggerColMin, 0))) + text
+		}
+		s += st.Render(cw.sep() + padCell(text, width))
 	}
 	return s
 }
@@ -601,7 +697,7 @@ func (e *ExecList) View() string {
 		first = "TIME"
 	}
 	// STATUS sits over the badge text, past the badge's padding.
-	header := uikit.TableHeaderStyle.Render("  "+padCell(first, cw.first)+" "+padCell(" STATUS", cw.status)) +
+	header := uikit.TableHeaderStyle.Render("  "+padCell(first, cw.first)+cw.sep()+padCell(" STATUS", cw.status)) +
 		trailingCells(cw, uikit.TableHeaderStyle,
 			cell{text: "STARTED"}, cell{text: "DURATION"}, cell{text: "CPU"}, cell{text: "RAM"}, cell{text: "OUTPUT"}, cell{text: "TRIGGER"})
 	b.WriteString(uikit.PadLine(header, w, uikit.ColorBgLight))
@@ -709,6 +805,12 @@ func (e *ExecList) NeedsFetch() bool {
 }
 
 // padCell truncates or pads a string to exactly the given visible width.
+// padCellRight is padCell aligned to the right edge.
+func padCellRight(s string, w int) string {
+	s = uikit.TruncateToWidth(s, w)
+	return strings.Repeat(" ", max(w-uikit.VisibleWidth(s), 0)) + s
+}
+
 func padCell(s string, w int) string {
 	s = uikit.TruncateToWidth(s, w)
 	if vis := uikit.VisibleWidth(s); vis < w {

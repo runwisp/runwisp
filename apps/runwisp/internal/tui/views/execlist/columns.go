@@ -3,18 +3,21 @@
 
 package execlist
 
+import "strings"
+
 // Column sizing envelopes for the execution table. Each column grows from its
 // floor (the narrowest still-useful width) as the pane widens. The fixed
 // columns grow proportionally up to a hard cap of "longest possible value + 2"
 // and never exceed it. On Home the first column is TASK, which shares the
 // proportional band via taskColIdeal and then absorbs every spare cell once the
 // fixed columns have reached their caps. In a list scoped to one task the
-// first column is the absolute start time instead, capped like the others, so
-// the table stays compact rather than stretching across the pane. CPU, RAM and
-// OUTPUT follow DURATION.
+// first column is the absolute start time instead, capped like the others, and
+// STARTED is left out since TIME already says when the run started; once every
+// column is at its cap the surplus widens the gaps between columns. CPU, RAM and OUTPUT
+// follow DURATION.
 //
 // When a scoped list is too narrow for every floor, TRIGGER drops first, then
-// OUTPUT, RAM, CPU and DURATION, so the remaining columns stay readable instead
+// OUTPUT, RAM and CPU, so the remaining columns stay readable instead
 // of every header truncating ("DURATI", "TRIGG"). Home shows CPU, RAM and
 // OUTPUT only once every column fits at its cap, so they go first there and a
 // narrower Home keeps its plain table.
@@ -30,9 +33,9 @@ const (
 	usageColMin    = 7 // CPU "12m 30s", RAM "1023 MB"
 	outputColMin   = 7 // "3 lines"
 
-	// statusColW fits the longest uikit.StatusLabel ("queue full", 10) plus
-	// the badge's own padding.
-	statusColW = 12
+	// statusColW fits the longest uikit.StatusLabel ("queue full", 10) after
+	// its glyph (" ✗ "), plus a cell of padding.
+	statusColW = 14
 
 	// Caps: longest renderable value + 2 cells of padding. A fixed column never
 	// grows past its cap; on Home the surplus flows to TASK instead.
@@ -50,9 +53,13 @@ const (
 	timeColW        = 14
 	instanceSuffixW = 4
 
+	// maxColGap caps the extra space between columns in a list scoped to one
+	// task, so a wide pane doesn't scatter the table.
+	maxColGap = 4
+
 	// taskColIdeal is TASK's proportional-band target, not a hard ceiling: TASK
 	// keeps every cell of surplus left once the fixed columns have reached their caps.
-	taskColIdeal = 30
+	taskColIdeal = 28
 )
 
 // colWidths holds the resolved width of every execution-table column for a
@@ -71,7 +78,13 @@ type colWidths struct {
 	mem      int
 	output   int
 	trigger  int
+	// gap is the extra space between neighbouring columns, past the one
+	// separating space.
+	gap int
 }
+
+// sep is the space between two neighbouring columns.
+func (c colWidths) sep() string { return strings.Repeat(" ", 1+c.gap) }
 
 // trailing lists the widths of the columns after STATUS, in on-screen order.
 func (c colWidths) trailing() []int {
@@ -79,12 +92,12 @@ func (c colWidths) trailing() []int {
 }
 
 // rowWidth returns the cells a rendered row occupies: the 2-cell indent, every
-// visible column, and one separating space between neighbours.
+// visible column, and the separating space between neighbours.
 func (c colWidths) rowWidth() int {
-	w := 2 + c.first + 1 + c.status
+	w := 2 + c.first + 1 + c.gap + c.status
 	for _, col := range c.trailing() {
 		if col > 0 {
-			w += 1 + col
+			w += 1 + c.gap + col
 		}
 	}
 	return w
@@ -97,24 +110,28 @@ func gutter(n int) int { return 2 + n - 1 }
 // computeColWidths distributes contentW across the columns without ever
 // overflowing it. On Home the row fills the pane, with the surplus going to
 // TASK. A list scoped to one task passes timeW, the width of its start-time
-// column, and keeps its columns compact by padding the last one; timeW 0 means
+// column, and widens its gaps evenly with any surplus past the caps; timeW 0 means
 // the Home table. As the pane narrows the columns give up space together, then
 // the trailing columns drop, last first, once even their floors no longer fit.
 func computeColWidths(contentW, timeW int) colWidths {
 	if timeW > 0 {
 		w := fitColumns(contentW,
-			[]int{timeW, statusColW, startedColMin, durationColMin, usageColMin, usageColMin, outputColMin, triggerColMin},
-			[]int{timeW, statusColW, startedColCap, durationColCap, usageColCap, usageColCap, outputColCap, triggerColCap})
-		// The surplus pads the last column instead, so the table stays compact
-		// while a highlighted row still spans the pane.
+			[]int{timeW, statusColW, durationColMin, usageColMin, usageColMin, outputColMin, triggerColMin},
+			[]int{timeW, statusColW, durationColCap, usageColCap, usageColCap, outputColCap, triggerColCap})
+		// Past the caps the surplus widens every gap alike, up to maxColGap,
+		// so the table breathes with the pane at one even rhythm; the rest
+		// pads the last column, keeping a highlighted row across the pane.
+		cw := colWidths{
+			scoped: true, first: timeW, status: w[1],
+			duration: w[2], cpu: at(w, 3), mem: at(w, 4), output: at(w, 5), trigger: at(w, 6),
+		}
 		if extra := w[0] - timeW; extra > 0 {
-			w[0] = timeW
-			w[len(w)-1] += extra
+			cw.gap = min(extra/(len(w)-1), maxColGap)
+			// The last visible column; a narrow pane hides the trailing ones.
+			last := []*int{&cw.duration, &cw.cpu, &cw.mem, &cw.output, &cw.trigger}[len(w)-3]
+			*last += extra - cw.gap*(len(w)-1)
 		}
-		return colWidths{
-			scoped: true, first: w[0], status: w[1], started: w[2],
-			duration: at(w, 3), cpu: at(w, 4), mem: at(w, 5), output: at(w, 6), trigger: at(w, 7),
-		}
+		return cw
 	}
 	// Home: CPU, RAM and OUTPUT join only when every column fits at its cap,
 	// TASK at its ideal: 114 cells, plus the scrollbar, within uikit.MaxContentWidth.

@@ -55,7 +55,7 @@
     "nanoid": "3.3.18",
     "@redocly/openapi-core": {
       ".": "1.34.19",
-      "js-yaml": "4.3.2"
+      "js-yaml": "4.3.3"
     },
     "@sveltejs/kit": {
       "cookie": "0.7.2"

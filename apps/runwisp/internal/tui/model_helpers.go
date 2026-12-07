@@ -131,7 +131,7 @@ func (m *Model) mainHeaderHeight() int {
 	case m.sidebar.ActiveTask() != "":
 		return m.layout.taskH
 	case m.sidebar.ActivePage() == uikit.PageRuns:
-		return runsHeaderHeight
+		return uikit.TitleBandHeight
 	}
 	// The dashboard scrolls its header strip with the panels.
 	return 0

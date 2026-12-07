@@ -121,48 +121,50 @@ func (m Model) renderMainContent() string {
 	}
 	mainW, _ := m.mainSize()
 	panelW := m.contentWidth()
+	var page string
 	switch m.sidebar.ActivePage() {
 	case uikit.PageHome:
-		// Render the panel at the bounded width, then fill the right margin with
-		// the app background so a wide terminal shows a left-aligned panel.
-		return padPanelRight(m.renderHomeContent(panelW), mainW)
+		page = m.renderHomeContent(panelW)
 	case uikit.PageRuns:
-		return padPanelRight(m.renderRunsHeader(panelW)+m.execList.View(), mainW)
+		page = m.renderRunsHeader(panelW) + m.execList.View()
 	case uikit.PageNotifications:
-		return padPanelRight(m.notifications.View(), mainW)
+		page = m.notifications.View()
 	case uikit.PageInfo:
-		return m.infoView.View()
+		page = m.infoView.View()
 	case uikit.PageDebug:
-		return m.debugView.View()
+		page = m.debugView.View()
 	}
-	return ""
+	// Pages render at the bounded width and sit centered, the margins filled
+	// with the app background.
+	return placePanel(page, m.contentLeft()-uikit.SidebarWidth, mainW)
 }
 
 func (m Model) renderHomeContent(panelW int) string {
 	if m.sidebar.ActiveTask() != "" {
 		h := m.taskHeader(m.sidebar.ActiveTask())
 		if m.mouse.hoverY == m.layout.taskBtnY {
-			h.Hovered = h.ButtonAt(m.mouse.hoverX-uikit.SidebarWidth, panelW)
+			h.Hovered = h.ButtonAt(m.mouse.hoverX-m.contentLeft(), panelW)
 		}
 		header, _ := h.Render(panelW)
 		return header + m.execList.View()
 	}
 	// The header strip scrolls with the dashboard, so hit-test it in content
 	// lines.
-	starHovered := m.mouse.hoverY+m.dashboard.Scroll() == home.StarButtonY && home.StarButtonAt(m.mouse.hoverX-uikit.SidebarWidth, panelW)
+	starHovered := m.mouse.hoverY+m.dashboard.Scroll() == home.StarButtonY && home.StarButtonAt(m.mouse.hoverX-m.contentLeft(), panelW)
 	header, _ := home.RenderHeader(m.info, m.hasLaunchTicket(), panelW, m.homeCursor, m.mouse.homeHover, starHovered || m.starFocused)
 	_, mainH := m.mainSize()
 	m.dashboard.SetFocused(m.dashboardFocused())
 	return m.dashboard.View(m.dashboardData(), header, panelW, mainH, time.Now())
 }
 
-// padPanelRight right-pads every line of a bounded panel block to width with the
-// app background, leaving the panel left-aligned and the margin filled. PadLine
-// is a no-op for lines already at width, so narrow terminals are unaffected.
-func padPanelRight(block string, width int) string {
+// placePanel indents every line of a bounded panel block by left cells and
+// pads it to width with the app background, filling both margins. PadLine is
+// a no-op for lines already at width, so narrow terminals are unaffected.
+func placePanel(block string, left, width int) string {
+	margin := uikit.FillBg(left, uikit.ColorBg)
 	lines := strings.Split(strings.TrimRight(block, "\n"), "\n")
 	for i, ln := range lines {
-		lines[i] = uikit.PadLine(ln, width, uikit.ColorBg)
+		lines[i] = uikit.PadLine(margin+ln, width, uikit.ColorBg)
 	}
 	return strings.Join(lines, "\n")
 }

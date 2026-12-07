@@ -183,7 +183,7 @@ func (m Model) handleHomePageClick(x, y int) (tea.Model, tea.Cmd) {
 		if y == m.layout.taskBtnY {
 			// The buttons belong to the header's task, not to wherever the
 			// sidebar cursor happens to sit (resolveTaskName's pick).
-			switch m.taskHeader(name).ButtonAt(x-uikit.SidebarWidth, m.contentWidth()) {
+			switch m.taskHeader(name).ButtonAt(x-m.contentLeft(), m.contentWidth()) {
 			case home.TaskButtonRun:
 				return m, m.triggerRun(name)
 			case home.TaskButtonStop:
@@ -195,10 +195,10 @@ func (m Model) handleHomePageClick(x, y int) (tea.Model, tea.Cmd) {
 	} else {
 		// The header strip scrolls with the dashboard: hit-test content lines.
 		cy := y + m.dashboard.Scroll()
-		if cy == home.StarButtonY && home.StarButtonAt(x-uikit.SidebarWidth, m.contentWidth()) {
+		if cy == home.StarButtonY && home.StarButtonAt(x-m.contentLeft(), m.contentWidth()) {
 			return m, func() tea.Msg { return browseMsg(home.RepoURL) }
 		}
-		if cy == home.NoticesY && home.WarningsNoticeAt(m.info, x-uikit.SidebarWidth) {
+		if cy == home.NoticesY && home.WarningsNoticeAt(m.info, x-m.contentLeft()) {
 			return m, m.showConfigWarnings()
 		}
 		fields := home.Fields(m.info, m.hasLaunchTicket())
@@ -218,7 +218,7 @@ func (m Model) handleHomePageClick(x, y int) (tea.Model, tea.Cmd) {
 // handleDashboardClick focuses the dashboard row under the pointer; a click
 // on the row that already has focus, or a double-click, opens it.
 func (m Model) handleDashboardClick(x, y int) (tea.Model, tea.Cmd) {
-	t, ok := m.dashboard.TargetAt(x-uikit.SidebarWidth, y-m.mainHeaderHeight())
+	t, ok := m.dashboard.TargetAt(x-m.contentLeft(), y-m.mainHeaderHeight())
 	if !ok {
 		return m, m.focusMainPanel()
 	}
@@ -275,7 +275,7 @@ func (m *Model) updateHoverState(x, y int) {
 		if i := y + m.dashboard.Scroll() - m.layout.homeFieldsY; i >= 0 && i < len(home.Fields(m.info, m.hasLaunchTicket())) {
 			m.mouse.homeHover = i
 		}
-		m.dashboard.SetHover(x-uikit.SidebarWidth, localY)
+		m.dashboard.SetHover(x-m.contentLeft(), localY)
 	case m.listPage():
 		m.execList.SetHoveredFromLocalY(localY)
 	}

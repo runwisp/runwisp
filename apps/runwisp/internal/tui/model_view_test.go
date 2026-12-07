@@ -12,6 +12,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/keys"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/views/execlist"
 )
 
@@ -440,5 +441,33 @@ func TestBuildMainHelpText_HomeCursorOnOpenWebUI(t *testing.T) {
 	got := m.buildMainHelpText().String()
 	if !strings.Contains(got, "open") {
 		t.Fatalf("expected open hint for FieldOpenWebUI cursor, got: %q", got)
+	}
+}
+
+func TestRenderMainContent_PagesCentered(t *testing.T) {
+	m := newTestModel([]model.Task{{Name: "backup"}})
+	m.handleWindowSize(tea.WindowSizeMsg{Width: 200, Height: 30})
+	mainW, _ := m.mainSize()
+	margin := (mainW - uikit.MaxContentWidth) / 2
+	if got := m.contentLeft(); got != uikit.SidebarWidth+margin {
+		t.Fatalf("contentLeft = %d, want %d", got, uikit.SidebarWidth+margin)
+	}
+	pages := []struct {
+		page uikit.Page
+		task string
+	}{
+		{uikit.PageHome, ""}, {uikit.PageHome, "backup"}, {uikit.PageRuns, ""},
+		{uikit.PageNotifications, ""}, {uikit.PageInfo, ""}, {uikit.PageDebug, ""},
+	}
+	for _, p := range pages {
+		m.selectPage(p.page, p.task)
+		for i, ln := range strings.Split(ansi.Strip(m.renderMainContent()), "\n") {
+			if w := ansi.StringWidth(ln); w != mainW {
+				t.Fatalf("%s %q line %d is %d wide, want %d", p.page, p.task, i, w, mainW)
+			}
+			if strings.TrimSpace(ln[:margin]) != "" {
+				t.Fatalf("%s %q line %d has content in the left margin: %q", p.page, p.task, i, ln)
+			}
+		}
 	}
 }

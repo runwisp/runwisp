@@ -197,7 +197,6 @@ func NewModel(cfg TUIConfig) Model {
 		launchTicketFunc: cfg.LaunchTicketFunc,
 		readOnly:         cfg.Client != nil && cfg.Client.ReadOnly(),
 	}
-	m.notifications.ReadOnly = m.readOnly
 	m.sidebar.ReadOnly = m.readOnly
 	// serviceInstances reads only the immutable info.Tasks snapshot, so this
 	// closure stays correct across the value-copied model.
@@ -345,8 +344,8 @@ func (m *Model) fetchExecWindow() tea.Cmd {
 func (m *Model) updateLayout() {
 	mainW, mainH := m.mainSize()
 	m.sidebar.SetSize(uikit.SidebarWidth, m.height-1) // -1 for help bar
-	m.infoView.SetSize(mainW, mainH)
-	m.debugView.SetSize(mainW, mainH)
+	m.infoView.SetSize(m.contentWidth(), mainH)
+	m.debugView.SetSize(m.contentWidth(), mainH)
 	if m.execView != nil {
 		m.execView.SetSize(mainW, mainH)
 	}
@@ -363,11 +362,18 @@ func (m *Model) mainSize() (int, int) {
 	return w, h
 }
 
-// contentWidth is the main panel width bounded by MaxContentWidth so the home
-// header and exec table stay left-aligned and don't stretch on wide terminals.
+// contentWidth is the main panel width bounded by MaxContentWidth so pages
+// don't stretch on wide terminals.
 func (m *Model) contentWidth() int {
 	mainW, _ := m.mainSize()
 	return min(mainW, uikit.MaxContentWidth)
+}
+
+// contentLeft is the screen column where a page starts: pages are centered
+// in the main pane like a web page.
+func (m *Model) contentLeft() int {
+	mainW, _ := m.mainSize()
+	return uikit.SidebarWidth + (mainW-m.contentWidth())/2
 }
 
 // recalcExecListHeight adjusts the exec list height based on the active view header.
@@ -386,7 +392,7 @@ func (m *Model) recalcExecListHeight() {
 		m.layout.homeFieldsY = fieldsStartY
 		listH -= m.layout.homeH
 	case m.sidebar.ActivePage() == uikit.PageRuns:
-		listH -= runsHeaderHeight
+		listH -= uikit.TitleBandHeight
 	}
 	panelW := m.contentWidth()
 	m.notifications.SetSize(panelW, mainH)

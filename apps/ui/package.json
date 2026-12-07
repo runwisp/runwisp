@@ -8,7 +8,7 @@
     },
     "devDependencies": {
         "@eslint/js": "^10.0.1",
-        "@fontsource-variable/geist-mono": "^5.3.0",
+        "@fontsource-variable/geist-mono": "^5.3.1",
         "@playwright/test": "^1.65.2",
         "@runwisp/eslint-config": "workspace:*",
         "@runwisp/typescript-config": "workspace:*",
@@ -40,7 +40,7 @@
     },
     "dependencies": {
         "@lucide/svelte": "1.88.0",
-        "@noble/hashes": "^2.4.0",
+        "@noble/hashes": "^2.5.0",
         "@runwisp/common": "workspace:*",
         "@runwisp/ui": "workspace:*",
         "@types/event-source-polyfill": "^1.0.5",
