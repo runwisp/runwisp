@@ -77,8 +77,8 @@
 
 <!-- The md:grid-rows-1 1fr track stretches each card to the grid cell's height so
      their ends line up with Recent activity beside them. -->
-<div class="grid grid-cols-1 gap-4 md:grid-cols-3 md:grid-rows-1">
-    <Card>
+<div class="grid grid-cols-1 gap-5 md:grid-cols-3 md:grid-rows-1">
+    <Card padding="none" bodyClass="px-4 pt-6 pb-4">
         {@render cardHeader(
             "Needs attention",
             attentionTasks.length,
@@ -137,7 +137,7 @@
         {/if}
     </Card>
 
-    <Card>
+    <Card padding="none" bodyClass="px-4 pt-6 pb-4">
         {@render cardHeader(
             "Running now",
             runningNow.length,
@@ -187,7 +187,11 @@
         {/if}
     </Card>
 
-    <Card class="flex flex-col" bodyClass="flex min-h-0 flex-1 flex-col">
+    <Card
+        padding="none"
+        class="flex flex-col"
+        bodyClass="flex min-h-0 flex-1 flex-col px-4 pt-6 pb-4"
+    >
         {@render cardHeader("Up next", upcomingTasks.length, "info")}
 
         {#if !systemStore.schedulingActive}
@@ -197,7 +201,9 @@
         {:else}
             <!-- Every scheduled task, scrolling inside the card: the cap keeps a
                  long schedule from stretching the whole row of cards. -->
-            <div class="mt-4 max-h-[27rem] min-h-0 flex-1 space-y-2 overflow-y-auto">
+            <div
+                class="mt-4 -mr-3 max-h-[27rem] min-h-0 flex-1 [scrollbar-gutter:stable] space-y-2 overflow-y-auto pr-1"
+            >
                 {#each upcomingTasks as task (task.task.name)}
                     <TaskCard accent="aurora" onclick={() => onTaskClick(task.task.name)}>
                         <div class="flex items-start justify-between gap-2">

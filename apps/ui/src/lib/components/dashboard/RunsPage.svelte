@@ -57,7 +57,7 @@
      border, the same frame as a task's detail page. -->
 <div class="-m-6 flex h-[calc(100%+3rem)] min-h-0 flex-col">
     <div
-        class="mt-2 flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row lg:gap-2 lg:*:rounded-[3px] lg:*:border lg:*:border-outline"
+        class="mt-2 flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row lg:gap-2 lg:*:rounded-[3px] lg:*:border-0 lg:*:shadow-card"
     >
         {#if panes.list}
             <RunsList

@@ -10,9 +10,9 @@
 <div class="flex flex-col" role="status" aria-busy="true" aria-label={label}>
     {#each [0, 1, 2, 3, 4, 5] as i (i)}
         <div
-            class="my-0.5 rounded-[3px] border border-transparent {showTaskName
-                ? 'px-3 py-2.5'
-                : 'px-3 py-[9px]'}"
+            class="my-px rounded-[3px] border border-transparent {showTaskName
+                ? 'px-3 py-[11px]'
+                : 'px-3 py-3'}"
         >
             <div class="flex items-center {showTaskName ? 'gap-2.5' : 'gap-[11px]'}">
                 <span class="size-[9px] shrink-0 animate-pulse rounded-full bg-outline-hover"

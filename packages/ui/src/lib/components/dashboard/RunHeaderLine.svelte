@@ -146,7 +146,7 @@
 <!-- One line: verdict, then the facts that fit, then the actions. Facts that
      don't fit fold into ⋯, the ID first. -->
 <div
-    class="@container relative flex shrink-0 items-center gap-2.5 rounded-[3px] border frost py-[7px] pr-3.5 pl-[18px]"
+    class="@container relative flex shrink-0 items-center gap-2.5 rounded-[3px] frost py-[7px] pr-3.5 pl-[18px] shadow-float"
     style:--rw-frost-wash={config.alarm}
 >
     {#if onBack}
@@ -185,14 +185,14 @@
             </span>
             {#if verdict.timed && duration}
                 <span
-                    class="font-mono text-[13px] font-medium text-on-surface tabular-nums"
+                    class="font-mono text-[13px] leading-5 font-medium text-on-surface tabular-nums"
                     data-testid="run-duration"
                 >
                     {duration}
                 </span>
             {/if}
             {#if status === "failed"}
-                <span class="font-mono text-[13px] font-medium tabular-nums">
+                <span class="font-mono text-[13px] leading-5 font-medium tabular-nums">
                     <span class="text-on-surface-faint" aria-hidden="true">·</span>
                     <span class="text-danger-surface" data-testid="run-exit">
                         {runExitLabel(run)}
@@ -267,11 +267,11 @@
             <Popover placement="bottom-end">
                 {#snippet trigger()}
                     <span
-                        class="flex cursor-pointer items-center justify-center rounded-[3px] border border-transparent p-2 text-on-surface-muted bevel-neutral hover:text-primary hover:bevel-primary"
+                        class="flex cursor-pointer items-center justify-center rounded-[3px] p-2 text-on-surface-muted bevel-neutral hover:text-primary hover:bevel-primary"
                         title="More about this run"
                         aria-label="More about this run"
                     >
-                        <Ellipsis size={15} />
+                        <Ellipsis size={16} />
                     </span>
                 {/snippet}
                 <dl class="grid min-w-56 grid-cols-[max-content_1fr] gap-x-4 gap-y-2 text-xs">

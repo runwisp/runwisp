@@ -228,7 +228,7 @@
              Nothing here is a fixed slot, every fact renders only when it is
              true, so the header's height is itself a signal. -->
                 <div
-                    class="@container relative shrink-0 rounded-[3px] border frost"
+                    class="@container relative shrink-0 rounded-[3px] frost shadow-float"
                     style:--rw-frost-wash={alarm}
                 >
                     <div class="pt-[18px] pr-[22px] pb-[16px] pl-[26px]">
@@ -358,7 +358,7 @@
         role="status"
         aria-label="Loading run"
     >
-        <div class="absolute inset-x-2 top-2 z-30 rounded-[3px] border frost">
+        <div class="absolute inset-x-2 top-2 z-30 rounded-[3px] frost shadow-float">
             <div class="pt-[18px] pr-[22px] pb-[16px] pl-[26px]">
                 <div class="flex h-[33px] items-center gap-2.5">
                     <span class="size-[18px] animate-pulse rounded-full bg-outline-hover"></span>
@@ -407,11 +407,13 @@
     /* Status glow: light leaking out of the card's left edge into the gap beside
        it. Two blurred layers, a tight bright one and a wide faint one, each
        pulled in by a negative spread so nothing shows on the other sides and
-       no edge reads as a line. */
+       no edge reads as a line. This rule owns box-shadow, so it carries on the
+       page's own card lift (a `shadow-*` utility sets --tw-shadow). */
     .status-glow {
         box-shadow:
             -1px 0 6px -3px color-mix(in oklab, var(--rw-glow) 45%, transparent),
-            -6px 0 18px -10px color-mix(in oklab, var(--rw-glow) 30%, transparent);
+            -6px 0 18px -10px color-mix(in oklab, var(--rw-glow) 30%, transparent),
+            var(--tw-shadow, 0 0 #0000);
     }
 
     /* Live run: the glow breathes. */
@@ -422,7 +424,8 @@
         to {
             box-shadow:
                 -1px 0 8px -3px color-mix(in oklab, var(--rw-glow) 60%, transparent),
-                -8px 0 24px -10px color-mix(in oklab, var(--rw-glow) 45%, transparent);
+                -8px 0 24px -10px color-mix(in oklab, var(--rw-glow) 45%, transparent),
+                var(--tw-shadow, 0 0 #0000);
         }
     }
 

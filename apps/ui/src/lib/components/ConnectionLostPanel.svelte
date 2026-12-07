@@ -74,7 +74,7 @@
         </div>
 
         <dl
-            class="grid w-full max-w-md grid-cols-2 gap-x-6 gap-y-2 rounded-[3px] border border-outline bg-surface-raised px-5 py-3 text-left font-mono text-xs"
+            class="grid w-full max-w-md grid-cols-2 gap-x-6 gap-y-2 rounded-[3px] bg-surface-raised px-5 py-3 text-left font-mono text-xs shadow-card"
         >
             {#if downFor}
                 <dt class="text-on-surface-muted">Down for</dt>

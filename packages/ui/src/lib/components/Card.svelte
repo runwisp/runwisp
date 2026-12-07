@@ -8,7 +8,7 @@
         padding?: "none" | "sm" | "md" | "lg";
         hover?: boolean;
         border?: boolean;
-        shadow?: "none" | "sm" | "md" | "lg" | "xl";
+        shadow?: "none" | "card" | "sm" | "md" | "lg" | "xl";
         header?: Snippet;
         footer?: Snippet;
         children?: Snippet;
@@ -19,8 +19,8 @@
     let {
         padding = "md",
         hover = false,
-        border = true,
-        shadow = "sm",
+        border = false,
+        shadow = "card",
         header,
         footer,
         children,
@@ -37,6 +37,7 @@
 
     const shadowClasses: Record<string, string> = {
         none: "",
+        card: "shadow-card",
         sm: "shadow-sm",
         md: "shadow-md",
         lg: "shadow-lg",

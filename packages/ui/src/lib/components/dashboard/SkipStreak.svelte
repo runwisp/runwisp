@@ -56,7 +56,7 @@
 
 {#if members && members.runs.length > 1 && first && last}
     <section
-        class="shrink-0 rounded-[3px] border frost px-[18px] py-3 font-mono text-[12px] text-on-surface-muted"
+        class="shrink-0 rounded-[3px] frost px-[18px] py-3 font-mono text-[12px] text-on-surface-muted shadow-float"
         data-testid="skip-streak"
     >
         <p class="mb-1.5 text-on-surface">

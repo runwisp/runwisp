@@ -59,7 +59,7 @@
     const look = $derived(LOOKS[badge.kind]);
     const Icon = $derived(look.icon);
     const sizing = $derived(
-        size === "sm" ? "gap-1 px-1.5 py-px text-xs" : "gap-1.5 px-2 py-0.5 text-[13px]",
+        size === "sm" ? "gap-1 px-1.5 py-px text-xs" : "gap-1.5 px-2 py-0.5 text-[13px] leading-5",
     );
     const classes = $derived(
         `inline-flex shrink-0 items-center rounded-[3px] font-mono font-semibold whitespace-nowrap ${look.tone} ${sizing} ${className}`,

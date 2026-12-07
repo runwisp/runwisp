@@ -16,14 +16,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Shutdown is faster.** Running tasks get their stop signal right away, services stop alongside them (dependents first), and everything shares one `shutdown_timeout`. The default `shutdown_timeout` is now 8s, so a stuck run is killed and recorded before Docker's 10s `docker stop` grace period runs out.
+- Web UI cards drop their borders and sit on a soft shadow instead, in light and dark mode, with their edges and titles lined up across the page.
+- In dark mode the log console and the sidebar cards share the teal of the rest of the page instead of each using a tone of their own.
+- Dialogs, drawers, the page header and the sidebar cards are frosted glass, so what scrolls under them shows through softly blurred, and buttons and chips read as glass in light mode too.
 
 ### Fixed
 
 - `runwisp demo` seeds its history in seconds again; 1.12.0 took several minutes.
-
-### Fixed
-
 - Scrolling up from the end of a run's output no longer folds the task strip before unfolding it.
+- On the All Runs list, a retry chip no longer runs under the run's usage meter.
+- The overview's task health ring counts paused and stopped tasks as healthy, so it is full when the count beside it says every task is.
 
 ### Changed
 

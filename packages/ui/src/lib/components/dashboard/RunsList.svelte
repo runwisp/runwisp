@@ -120,8 +120,9 @@
     const scales = $derived(usageBars ? runScalesByTask(items) : undefined);
 
     // Task-rail rows are one dense line (44px); the cross-task /runs view adds
-    // the task name on a second line (63px). Each slot is the row plus its 2px
-    // margin above and below, so neighbouring rows never touch.
+    // the task name on a second line (63px). The row fills its slot but a 1px
+    // margin above and below, so the whole slot is clickable and neighbouring
+    // rows still never touch.
     const rowHeight = $derived(showTaskName ? 63 : 44);
     const OVERSCAN = 8;
     const LOAD_AHEAD = 10;
@@ -134,6 +135,20 @@
     // list starts below it, 8px clear of the card.
     let chromeHeight = $state(0);
     const listTop = $derived(chromeHeight + 8);
+
+    // The header card floats over the list, so it can't see the list's
+    // scrollbar. It stops this far short of the right edge to end where the
+    // rows do: 0 for overlay scrollbars, the bar's width for classic ones.
+    let scrollbarWidth = $state(0);
+    $effect(() => {
+        const el = scrollElement;
+        if (!el) return;
+        const ro = new ResizeObserver(() => {
+            scrollbarWidth = el.offsetWidth - el.clientWidth;
+        });
+        ro.observe(el);
+        return () => ro.disconnect();
+    });
 
     // Output search filters the rail by what each run printed; the query is the
     // parent's, this component only renders against it.
@@ -365,9 +380,10 @@
     >
         <div
             bind:clientHeight={chromeHeight}
-            class="pointer-events-none absolute inset-x-0 top-0 z-10 p-2 pb-0"
+            class="pointer-events-none absolute top-0 left-0 z-10 px-2 pt-2"
+            style:right="{scrollbarWidth}px"
         >
-            <div class="pointer-events-auto overflow-hidden rounded-[3px] border frost">
+            <div class="pointer-events-auto overflow-hidden rounded-[3px] frost shadow-float">
                 <div
                     class="flex items-center gap-2 border-b px-3 py-2 {hasSelection
                         ? 'border-outline-faint bg-primary-soft/40'
@@ -484,7 +500,7 @@
 
         <div
             bind:this={scrollElement}
-            class="min-h-0 flex-1 overflow-y-auto p-2"
+            class="min-h-0 flex-1 overflow-y-auto px-2 py-2"
             style:padding-top="{listTop}px"
         >
             {#if outputSearchActive}

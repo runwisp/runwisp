@@ -182,11 +182,11 @@
 </script>
 
 <button
-    class="btn-scale group @container relative my-0.5 w-full rounded-[3px] border text-left select-none {showTaskName
-        ? 'px-3 py-2.5'
-        : 'px-3 py-[9px]'} {active
-        ? 'border-transparent bevel-primary'
-        : 'border-transparent hover:bevel-neutral'}"
+    class="btn-scale group @container relative my-px w-full rounded-[3px] border text-left select-none {showTaskName
+        ? 'px-3 py-[11px]'
+        : 'px-3 py-3'} {active
+        ? 'border-transparent bevel-primary bevel-emboss'
+        : 'border-transparent hover:bevel-neutral hover:bevel-emboss'}"
     aria-current={active ? "true" : undefined}
     onclick={(e) => {
         if (e.shiftKey && onshiftselect) onshiftselect(run.id);
@@ -201,7 +201,9 @@
         <div class="flex items-center gap-2.5">
             {@render dot()}
             <span class="flex min-w-0 flex-1 flex-col gap-0.5">
-                <span class="truncate font-mono text-[13px] font-semibold text-on-surface">
+                <span
+                    class="truncate font-mono text-[13px] leading-5 font-semibold text-on-surface"
+                >
                     {run.taskName}{#if suffix}<span class="text-on-surface-muted">
                             {suffix}
                         </span>{/if}
@@ -216,7 +218,9 @@
                     </span>
                     <span class="shrink-0">· {formatTriggeredByLabel(run.triggeredBy)}</span>
                     {#if retry}
-                        <span class="shrink-0 rounded bg-surface-sunken px-1 font-mono">
+                        <span
+                            class="min-w-0 truncate rounded-[3px] bg-surface-sunken px-1 font-mono"
+                        >
                             {retry}
                         </span>
                     {/if}

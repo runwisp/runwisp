@@ -42,7 +42,7 @@
 </script>
 
 <Card padding="lg">
-    <div class="flex items-center justify-between gap-3">
+    <div class="flex min-h-5 items-center justify-between gap-3">
         <Heading level={2} size="sm">Recent activity</Heading>
         <button
             class="inline-flex items-center gap-1 font-mono text-xs font-medium text-on-surface-muted hover:text-primary"
@@ -62,7 +62,7 @@
             />
         </div>
     {:else}
-        <div class="mt-4 space-y-1.5">
+        <div class="-mx-2.5 mt-4 space-y-1.5">
             {#each recentActivity as run (run.id)}
                 {@const status = displayStatus(run.status, run.endReason)}
                 {@const statusConfig = RUN_STATUS_CONFIG[status]}

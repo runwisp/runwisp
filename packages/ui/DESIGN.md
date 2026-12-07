@@ -4,8 +4,8 @@
 # RunWisp UI — Design Contract ("Runbook" aesthetic)
 
 This is the single reference for restyling `@runwisp/ui` components. The look is an
-**operator's terminal / runbook**: monospace chrome, hairline borders, small radii, flat
-dark mode. It comes from the redesigned website. Every component must follow these rules so
+**operator's terminal / runbook**: monospace chrome, hairline rules, small radii, borderless
+cards lifted off the page by a faint shadow. It comes from the redesigned website. Every component must follow these rules so
 the library reads as one system.
 
 ## Hard constraints (do not break these)
@@ -73,23 +73,37 @@ failed 3 times`. Do not set the whole line mono to avoid a nested span.
 
 ## Borders & elevation
 
-- **Everything is bordered.** Hairline `border border-outline`. Structure comes from lines,
-  not fills.
+- **Cards have no border; everything inside them is hairlines.** Controls, dividers and
+  tables use the hairline `border-outline`. A card (`Card`, the shell's cards below, the
+  sidebar footer cards) has no border:
+  `shadow-card` (`--rw-shadow-card`), a wide, very faint shadow, lifts it off the page tone.
+  In dark mode it is a faint top highlight over a deep, soft shadow. Two cards joined into
+  one (the page header and the task strip) clip their shadows at the seam with `clip-path`,
+  so neither casts onto the other. Menus, popovers, tooltips and toasts
+  keep their hairline edge: they float over anything, and the edge is what separates them.
+  The frost bars floating over a list or log inside a card (run header, run list toolbar,
+  console status line, find bar) have no border either: `shadow-float`
+  (`--rw-shadow-float`) is a soft halo with little offset, so it rings the bar on the card's
+  own white instead of pooling under it like the wider card shadow would.
 - **App shell is the exception.** No hairlines between sidebar, header and content: the page
   is cards on the page tone (`bg-surface-sunken`). The sidebar sits on the page; from `lg` up
   the header is a `frost frost-raised` card (3px radius) 8px in from the window edges. On a
   task page the task strip joins the header into one card, and below it the run rail and the
-  detail panel are two more cards side by side, 8px apart (a 1px `border-outline`, 3px radius; a real border rather than an inset outline, which at a half-pixel position snaps one device pixel off the background and leaves a white sliver above the line);
+  detail panel are two more cards side by side, 8px apart (3px radius, `shadow-card`);
   All Runs uses the same pair. The detail card shows the run's outcome as a soft glow of the
   status colour leaking out of its left edge into the gap (no solid stripe), passing under the
   rail card rather than over it. It breathes
-  while the run is live. This status light is the one shadow allowed in dark mode. The
-  sidebar's brand is a `frost` card level with the page header, and its footer is cards
-  inset 8px from the edges, like the page cards (feedback card, then the connection status as a `frost` card).
+  while the run is live; its rule owns `box-shadow`, so it appends the card lift
+  (`var(--tw-shadow)`). The
+  sidebar's brand is a `frost frost-sidebar` card level with the page header, and its footer is cards
+  inset 8px from the edges, like the page cards (feedback card, then the connection status as a `frost frost-sidebar` card; when the connection is down it
+  keeps that glass, washed in warning or danger with `--rw-frost-wash`, never a see-through bevel
+  the nav would show through).
   Both are sticky inside the nav scroller, so the nav scrolls under them. The nav and page
   scrollers run to the window edges; the cards keep their 8px inset as padding.
   The page header floats over the page scroller so the page scrolls up under it; on a task
-  page the task strip is `frost frost-raised` as well, so the two read as one card. The
+  page the task strip is `frost` on an opaque card fill (nothing scrolls under it), so the two
+  read as one card. The
   run list's toolbar and filter chips are one `frost` bar floating over the list the same way.
 - **The run console has no toolbar of its own.** It starts right under the run header, and its
   view toggles (wrap, expand) sit there as ghost icon buttons beside the run's actions; find,
@@ -103,9 +117,9 @@ failed 3 times`. Do not set the whole line mono to avoid a nested span.
   bar is the same card at the top right; its field is a soft well with no ring (the caret
   is the focus cue) that tints red when nothing matches. Both use `frost`, and their buttons use
   `console-button` (lit: `console-button-on`), the console-palette twin of the icon button.
-- **Dark mode = borders only, NO shadow.** Do not apply `shadow-*` when dark. If a component
-  needs elevation, gate the shadow to light only (e.g. a `dark:shadow-none` or a token that
-  resolves to `none` in dark).
+- **Dark mode = no drop shadows, except the card lift and the status light.** The
+  `shadow-xs`…`shadow-xl` scale resolves to `none` in dark; `shadow-card` is the one that
+  stays. Don't reach for a raw shadow to lift something in dark.
 - **Light mode = restrained elevation.** Panels/cards: `0 1px 2px rgba(16,41,43,.04),
 0 12px 28px -20px rgba(16,41,43,.22)`. Terminal-surfaced things get a slightly deeper drop.
   Prefer the existing `--shadow-sm/md` tokens (retuned in Phase 1) over inline shadows.
@@ -165,19 +179,34 @@ bevel-strong` with `text-primary` and semibold text: the same glass as the secon
 
 ## Dialogs, drawers, menus
 
-- A modal or drawer is a card: 3px radius, hairline border, `bg-surface-overlay`, no hairline
+- A modal or drawer is a pane of glass (`glass`): 3px radius, the same edges as the bevel (white
+  top edge, grey bottom edge, only a whisper of a ring at the sides, no hairline border) over the
+  card surface at half (`--rw-glass-tint`, tuned apart from the `frost-raised` chrome) on its own blur (`--rw-glass-blur`), with a faint sheen and a `shadow-lg` lift in light
+  mode. No hairline
   under its title and no grey footer band; header, body and footer are spaced, not ruled.
   The close ✕ is a toolbar icon button.
+- Every scrim (behind a modal, a drawer, the maximized console, the mobile sidebar) is
+  `scrim`: one dim (`--rw-backdrop`), one 11px blur (`--rw-scrim-blur`).
 - A drawer floats 8px in from the window edges like the shell's cards instead of running
   flush to them.
 - Menus, popovers and toasts are `frost`, so what's under them blurs instead of showing through.
   `frost` is the one frosted glass for anything that floats over content: a 1-bit grain tile
-  over a thin tint (milky white in light mode so colour under it goes pastel, not grey; a
-  whisper of white in dark), on a 24px blur with 1.6× saturation and a hairline edge. Its
+  (mostly light specks in light mode, so the glass reads frosted without greying white cards;
+  mostly dark specks in dark) over the log console's background (`--rw-con-bg`: white at 70% in light
+  mode, the card colour at 66% in dark), on a blur saturated 1.6× (`--rw-frost-blur`; header glass, dialogs and scrims
+  each have their own radius, the sidebar cards the lightest) and a hairline edge. Its
   values are the `--rw-frost-*` tokens. It colours the edge only; add `border` (or `border-t`
-  for a surface flush with its container) for the hairline.
-  `frost-raised` swaps the tint for the card surface at 85%, for frosted chrome that has to
-  read as a white card (the page header and the task strip joined to it).
+  for a surface flush with its container) for the hairline on menus and popovers; the frost
+  bars inside cards take `shadow-float` instead.
+  `frost-raised` swaps the tint for the card surface at 83% (`--rw-frost-raised-tint`, on
+  `--rw-frost-raised-blur`), for frosted chrome that has to
+  read as a white card (the page header, the task strip joined to it, and the sidebar's brand
+  and connection cards), so every card in the shell is one tone. AppLayout puts an opaque
+  card-coloured backing under the scrollers where that chrome sits, so at rest it is a plain
+  card and only what scrolls in over the backing shows, blurred. The swap (and `--rw-frost-wash`)
+  doesn't inherit, so a menu or tooltip opened inside that chrome keeps the plain frost.
+  `frost-sidebar` is the same tint on its own blur (`--rw-frost-sidebar-blur`) for the sidebar's
+  brand and connection cards.
 
 ## Badges / pills / chips
 
@@ -185,11 +214,12 @@ bevel-strong` with `text-primary` and semibold text: the same glass as the secon
 - **Status badges are a soft bevel, not an outline.** Use the `bevel-<colour>` utility
   (`theme.css`) with the matching text colour: `text-success-soft-text bevel-success-soft-text`,
   neutral states `text-on-surface-muted bevel-neutral`. No `border`, no `bg-*`; the utility
-  draws a faint tint under glass. Light mode: tint plus a faint white sheen fading top to bottom,
-  a hairline ring of the tone with a white highlight just inside its top edge (the ring stays
-  visible all round), and a soft glow of the tone below. Dark mode:
-  flat see-through tint, light top edge, toned bottom edge. Keep the light sheen faint and
-  never add a darker bottom edge or a hard drop shadow; that reads as 2007 gloss.
+  draws a faint tint under glass, and in both themes it reads as a pane of glass, not an
+  outline. Light mode: tint plus a faint white sheen fading top to bottom, a white top edge, a
+  toned bottom edge, only a whisper of a ring at the sides, and a soft lift of the tone below.
+  Dark mode: flat see-through tint, light top edge, toned bottom edge. Keep the light sheen faint
+  and never add a hard drop shadow or a full-strength ring; the first reads as 2007 gloss, the
+  second as an outline button.
 - **Grey is `bevel-neutral`, never `bevel-on-surface-<x>`.** A grey tint has no hue to carry
   the toned edges, so in light mode it would be all edge. `bevel-neutral` is the same glass over a
   lighter (2%) grey tint.
@@ -200,6 +230,8 @@ bevel-strong` with `text-primary` and semibold text: the same glass as the secon
 - **Selected / active is a `bevel-primary`.** The same treatment marks "this one": the active
   nav item, the selected run row, the active filter tab, applied filter chips and link chips.
   Drop the element's border colour (`border-transparent`) rather than stacking one on top.
+  On a white card (run history) add `bevel-emboss`: a soft grey haze above the white top edge,
+  which otherwise vanishes on white. Keep it blurred; a crisp line reads as a border.
   The bevel is the whole cue: no status-coloured bar beside the selected row. A run that
   arrives live drops into the list wearing the same primary bevel, which fades back into the
   list over a second and a half (`.run-arrive`).
@@ -213,7 +245,9 @@ bevel-strong` with `text-primary` and semibold text: the same glass as the secon
 
 - Log console: background `--rw-con-bg`, chrome `--rw-con-panel`, text `--rw-con-text`,
   dim/gutter `--rw-con-dim` / `--rw-con-gutter`, hairlines `--rw-con-line`, state colours
-  `--rw-con-accent` / `-ok` / `-warn` / `-bad`. All of them flip with the theme.
+  `--rw-con-accent` / `-ok` / `-warn` / `-bad`. All of them flip with the theme, and the
+  surfaces and text map to the semantic tokens in both themes, so in dark mode the console
+  is the same teal card as the panes beside it, not a separate blue-grey.
 - Code blocks and website terminals: background `--rw-term` (fixed dark).
 - Syntax tokens: comment `--rw-syn-comment`, keyword `--rw-syn-kw`, string `--rw-syn-str`,
   number `--rw-syn-num`, punctuation `--rw-syn-punc`, function `--rw-syn-fn`.
@@ -221,6 +255,17 @@ bevel-strong` with `text-primary` and semibold text: the same glass as the secon
 
 ## Layout voice
 
+- **Edges line up.** Shell cards (sidebar brand, header, sidebar footer) sit 8px apart and
+  8px from the window. Page content is inset 24px from the header card on both sides; the
+  right inset counts the scrollbar (measured, since overlay scrollbars take no room), so
+  it matches the left. A card floating over a list (the run list toolbar) ends where the
+  list's rows end for the same reason.
+  Sidebar links, the brand and the footer share one 8px inset, so their icons share a left
+  edge. Cards in a row are 20px apart, start their content 24px from the top so titles in a
+  row share a baseline, and a narrow card may keep 16px sides. Hover rows inside a card pull
+  out by their own padding (`-mx-2.5 p-2.5`) so their content aligns with the card title.
+  Text sizes without a matching Tailwind line height (`text-[13px]`) get one (`leading-5`):
+  a 19.5px line puts everything under it on half pixels and blurs card edges.
 - Section labels sit on a hairline as an uppercase mono "tab" (the eyebrow style above).
 - **Pane tab / pane tag** (the website's `.pane-tab` / `.pane-tag`): a panel's title can ride
   its own top border — absolutely positioned, `-translate-y-1/2`, `bg-surface-sunken px-2` to
