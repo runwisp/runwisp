@@ -230,6 +230,8 @@ bevel-strong` with `text-primary` and semibold text: the same glass as the secon
 - **Selected / active is a `bevel-primary`.** The same treatment marks "this one": the active
   nav item, the selected run row, the active filter tab, applied filter chips and link chips.
   Drop the element's border colour (`border-transparent`) rather than stacking one on top.
+  On a white card (run history) add `bevel-emboss`: a soft grey haze above the white top edge,
+  which otherwise vanishes on white. Keep it blurred; a crisp line reads as a border.
   The bevel is the whole cue: no status-coloured bar beside the selected row. A run that
   arrives live drops into the list wearing the same primary bevel, which fades back into the
   list over a second and a half (`.run-arrive`).

@@ -355,6 +355,7 @@ body {
             )
             border-box;
     box-shadow:
+        0 -1px 3px var(--rw-bevel-emboss, transparent),
         0 1px 2px color-mix(in oklab, var(--rw-bevel) 10%, transparent),
         0 4px 12px -8px color-mix(in oklab, var(--rw-bevel) 26%, transparent);
     @variant dark {
@@ -383,6 +384,14 @@ body {
 }
 @utility bevel-stronger {
     --rw-bevel-k: 2.8;
+}
+
+/* A bevel on a white card (run history rows): the white top edge that lifts a bevel
+   off the grey page vanishes on white, so this casts a soft grey haze just above it
+   (blurred, never a crisp line, which reads as a border) and the edge reads as
+   embossed again. Light mode only; dark bevels have no drop. */
+@utility bevel-emboss {
+    --rw-bevel-emboss: color-mix(in oklab, var(--color-on-surface) 8%, transparent);
 }
 
 /* The grey bevel (tags, neutral states, secondary buttons, entry cards): the same glass
@@ -480,6 +489,11 @@ body {
     inherits: false;
 }
 @property --rw-frost-wash-strength {
+    syntax: "*";
+    inherits: false;
+}
+
+@property --rw-bevel-emboss {
     syntax: "*";
     inherits: false;
 }

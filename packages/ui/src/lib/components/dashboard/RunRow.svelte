@@ -185,8 +185,8 @@
     class="btn-scale group @container relative my-px w-full rounded-[3px] border text-left select-none {showTaskName
         ? 'px-3 py-[11px]'
         : 'px-3 py-3'} {active
-        ? 'border-transparent bevel-primary'
-        : 'border-transparent hover:bevel-neutral'}"
+        ? 'border-transparent bevel-primary bevel-emboss'
+        : 'border-transparent hover:bevel-neutral hover:bevel-emboss'}"
     aria-current={active ? "true" : undefined}
     onclick={(e) => {
         if (e.shiftKey && onshiftselect) onshiftselect(run.id);
