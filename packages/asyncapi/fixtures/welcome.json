@@ -2,6 +2,7 @@
   "type": "welcome",
   "data": {
     "connectionId": "conn_01JC8Y4S",
+    "runnerId": "run_01JC8Y2K",
     "features": {},
     "heartbeat": {
       "intervalMs": 15000,

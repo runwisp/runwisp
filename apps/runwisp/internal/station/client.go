@@ -58,6 +58,9 @@ type Dependencies struct {
 	// (executor.RoutingExecutor.ProbedAvailability); nil keeps Availability.
 	ProbeAvailability func(ctx context.Context) executor.Availability
 	OnConnected       func()
+	// OnWelcome gets the station's id for this runner on every welcome
+	// (empty when the station left it out).
+	OnWelcome func(runnerID string)
 	// Timezone returns the live [daemon] timezone (an IANA name, kept current by
 	// reloads), the zone synced schedules default to. nil or an unloadable name
 	// falls back to UTC.
@@ -458,6 +461,9 @@ func (client *Client) attach(sess *session) {
 	client.mu.Unlock()
 	if first && client.deps.OnConnected != nil {
 		client.deps.OnConnected()
+	}
+	if client.deps.OnWelcome != nil {
+		client.deps.OnWelcome(sess.params.runnerID)
 	}
 }
 

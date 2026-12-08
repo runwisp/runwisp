@@ -30,6 +30,9 @@ class SystemStore {
     // daemon must never flash a station chip or hide its scheduling UI during
     // hydration. Components read these reactively and self-correct.
     stationEnabled = $state(false);
+    // This runner's page on the station (its runner list until the station has
+    // named it); empty when no station is configured.
+    stationUrl = $state("");
     schedulingActive = $state(true);
     // Update availability lands from /api/daemon once the background checker has
     // heard back from concierge; false/empty until then and when the check is off.
@@ -117,6 +120,7 @@ class SystemStore {
             this.configStale = info.configStale;
             this.runsAsRoot = info.runsAsRoot;
             this.stationEnabled = info.stationEnabled;
+            this.stationUrl = info.stationUrl ?? "";
             this.schedulingActive = info.schedulingActive;
             this.updateAvailable = info.updateAvailable;
             this.latestVersion = info.latestVersion;

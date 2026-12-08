@@ -586,6 +586,11 @@ func resumePendingRuns(ctx context.Context, db storage.RunRepository, taskManage
 func buildDaemonInfo(cfg *daemonConfig, svc *daemonServices, configLoadedAt time.Time, port int) *model.DaemonInfo {
 	tasks, capInfos := liveTaskInfo(svc)
 
+	var stationURL string
+	if cfg.StationConfig.Enabled {
+		stationURL = cfg.StationConfig.RunnerURL("")
+	}
+
 	return &model.DaemonInfo{
 		Version:          version.Version,
 		Name:             cfg.Config.Daemon.Name,
@@ -593,6 +598,7 @@ func buildDaemonInfo(cfg *daemonConfig, svc *daemonServices, configLoadedAt time
 		Port:             port,
 		ExternalURL:      cfg.Config.Daemon.ExternalURL,
 		StationEnabled:   cfg.StationConfig.Enabled,
+		StationURL:       stationURL,
 		SchedulingActive: svc.Scheduler != nil,
 		ServiceManaged:   autostart.RunningUnderServiceManager(),
 		RunsAsRoot:       os.Geteuid() == 0,

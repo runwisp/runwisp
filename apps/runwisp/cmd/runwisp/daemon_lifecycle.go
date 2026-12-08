@@ -63,6 +63,9 @@ func startStationClient(
 		OnConnected: func() {
 			slog.Info("Station connected")
 		},
+		OnWelcome: func(runnerID string) {
+			srv.UpdateDaemonInfo(func(info *model.DaemonInfo) { info.StationURL = cfg.StationConfig.RunnerURL(runnerID) })
+		},
 		RequestRestart: func() error { return requestSelfRestart(cfg.Config.Daemon.AllowStationDispatch, fatalCh) },
 		CanRestart:     func() error { return selfRestartBlocker(cfg.Config.Daemon.AllowStationDispatch) },
 		Upgrade: func(ctx context.Context, tag string) (func(), error) {

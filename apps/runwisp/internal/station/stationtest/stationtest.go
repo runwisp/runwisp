@@ -78,6 +78,7 @@ func New(t testing.TB) *Station {
 		sends: map[*websocket.Conn]*psk.Counter{},
 		Welcome: protocol.Welcome{
 			ConnectionID:  "conn-1",
+			RunnerID:      "runner-1",
 			Features:      map[string]*protocol.FeatureStatus{},
 			Heartbeat:     &protocol.Heartbeat{IntervalMs: 15000, TimeoutMs: 45000},
 			MaxFrameBytes: 4 << 20,

@@ -105,3 +105,16 @@ func (cfg Config) WebSocketURL() string {
 	wsURL.Fragment = ""
 	return wsURL.String()
 }
+
+// RunnerURL is this runner's page on the station, or the station's runner list
+// while the station hasn't named the runner (runnerID empty).
+func (cfg Config) RunnerURL(runnerID string) string {
+	u := *cfg.BaseURL
+	u.Path, u.RawPath = "/runners", ""
+	if runnerID != "" {
+		u.Path, u.RawPath = "/runners/"+runnerID, "/runners/"+url.PathEscape(runnerID)
+	}
+	u.RawQuery = ""
+	u.Fragment = ""
+	return u.String()
+}

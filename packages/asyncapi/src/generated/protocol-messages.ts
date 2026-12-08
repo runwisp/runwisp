@@ -30,7 +30,7 @@ export const daemonToStationSchemas = {
 /** Payload (`data`) schemas of the frames a station sends, by type. */
 export const stationToDaemonSchemas = {
   "auth:challenge": z.object({ "nonce": z.string(), "ct": z.string() }),
-  "welcome": z.object({ "connectionId": z.string(), "features": z.record(z.string(), z.object({ "state": z.string(), "reason": z.string().optional() })), "heartbeat": z.object({ "intervalMs": z.number().int().min(1000), "timeoutMs": z.number().int().min(1000) }), "statsIntervalMs": z.number().int().min(1000).optional(), "maxFrameBytes": z.number().int().min(1048576), "maxUnackedUpdates": z.number().int().min(1).optional(), "tasksSync": z.string() }),
+  "welcome": z.object({ "connectionId": z.string(), "runnerId": z.string(), "features": z.record(z.string(), z.object({ "state": z.string(), "reason": z.string().optional() })), "heartbeat": z.object({ "intervalMs": z.number().int().min(1000), "timeoutMs": z.number().int().min(1000) }), "statsIntervalMs": z.number().int().min(1000).optional(), "maxFrameBytes": z.number().int().min(1048576), "maxUnackedUpdates": z.number().int().min(1).optional(), "tasksSync": z.string() }),
   "goodbye": z.object({ "code": z.string(), "message": z.string().optional(), "retry": z.boolean(), "retryAfterMs": z.number().int().nonnegative().max(3600000).optional(), "retrySpread": z.boolean().optional() }),
   "pong": z.unknown(),
   "result": z.unknown(),

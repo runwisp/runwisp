@@ -74,11 +74,20 @@ func (p *statsProvider) GetDaemonInfo() *model.DaemonInfo {
 
 // UpdateDaemonInfo applies edit to a copy of the current DaemonInfo and swaps
 // the copy in, so a reload can change what /api/daemon reports without racing
-// a request that is reading it.
+// a request that is reading it. Concurrent edits (a reload and a station
+// welcome) retry rather than drop one another; edit may run more than once.
 func (srv *Server) UpdateDaemonInfo(edit func(*model.DaemonInfo)) {
-	info := *srv.stats.GetDaemonInfo()
-	edit(&info)
-	srv.stats.daemonInfo.Store(&info)
+	for {
+		cur := srv.stats.daemonInfo.Load()
+		info := model.DaemonInfo{}
+		if cur != nil {
+			info = *cur
+		}
+		edit(&info)
+		if srv.stats.daemonInfo.CompareAndSwap(cur, &info) {
+			return
+		}
+	}
 }
 
 func (srv *Server) humaGetInfo(ctx context.Context, input *struct{}) (*DaemonInfoOutput, error) {

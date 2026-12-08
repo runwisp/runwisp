@@ -116,3 +116,22 @@ func TestSession_UnsolicitedPongKeepsTheSessionAlive(t *testing.T) {
 	require.NotNil(t, h.client.current())
 	assert.Equal(t, 1, st.Count("hello"), "never reconnected")
 }
+
+// Every welcome hands the station's runner id to OnWelcome, reconnects too.
+func TestSession_WelcomeReportsRunnerID(t *testing.T) {
+	st := stationtest.New(t)
+	h := newHarness(t, st, nil)
+	ids := make(chan string, 4)
+	h.client.deps.OnWelcome = func(id string) { ids <- id }
+	h.start(t)
+	assert.Equal(t, "runner-1", <-ids)
+
+	st.Welcome.RunnerID = "runner-2"
+	st.Drop()
+	select {
+	case id := <-ids:
+		assert.Equal(t, "runner-2", id)
+	case <-time.After(stationtest.WaitTimeout):
+		t.Fatal("no welcome after reconnect")
+	}
+}

@@ -673,6 +673,7 @@ type DaemonInfo struct {
 	ExternalURL       string    `json:"externalUrl" doc:"Web UI base used for notification links: [daemon] external_url, else the address of the latest Web UI password sign-in. Empty when neither is known."`
 	ExternalURLSource string    `json:"externalUrlSource,omitempty" enum:"config,detected" doc:"Where externalUrl came from. Omitted when externalUrl is empty."`
 	StationEnabled    bool      `json:"stationEnabled"`
+	StationURL        string    `json:"stationUrl,omitempty" doc:"This runner's page on the station once the station has named it, else the station's runner list. Omitted when no station is configured."`
 	SchedulingActive  bool      `json:"schedulingActive"`
 	ServiceManaged    bool      `json:"serviceManaged"`
 	RunsAsRoot        bool      `json:"runsAsRoot" doc:"True when the daemon runs as root, so a shell on the host needs sudo to reach it (sudo runwisp reload)."`

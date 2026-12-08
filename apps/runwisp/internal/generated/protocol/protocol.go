@@ -136,6 +136,8 @@ type InventoryEntry struct {
 
 type Welcome struct {
 	ConnectionID string `json:"connectionId"`
+	// The station's id for this runner, for links to its page on the station.
+	RunnerID string `json:"runnerId"`
 	// Optional features this station understands, by name, with whether
 	// each can be used now, as hello's. A name that's absent is not
 	// understood. None in v1.0, so `{}`.
