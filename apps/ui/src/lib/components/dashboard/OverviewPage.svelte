@@ -140,9 +140,11 @@
 <PageContainer variant="wide" class="space-y-5">
     <!-- A 2×2 grid: the runs card beside resources, the triage lists beside
          recent activity, so each row's cards share a top and a bottom. Each
-         cell is a one-track grid so the card inside stretches to the row. -->
+         cell is a one-track grid so the card inside stretches to the row, and
+         a single-card cell casts that card's lift, so no card's shadow falls on
+         its neighbour (the triage lists cast their own). -->
     <div class="grid grid-cols-1 gap-5 *:grid xl:grid-cols-[minmax(0,1fr)_320px]">
-        <div>
+        <div class="lift relative rounded-[3px]">
             <OverviewHero tasks={taskOverviews} {totalRuns} {activity} />
         </div>
 
@@ -158,11 +160,11 @@
             />
         </div>
 
-        <div class="xl:col-start-2 xl:row-start-1">
+        <div class="lift relative rounded-[3px] xl:col-start-2 xl:row-start-1">
             <SystemResourcesPanel {stats} metricsHistory={systemStore.metricsHistory} />
         </div>
 
-        <div class="xl:col-start-2 xl:row-start-2">
+        <div class="lift relative rounded-[3px] xl:col-start-2 xl:row-start-2">
             <RecentActivityPanel
                 {recentActivity}
                 now={ticker.now}

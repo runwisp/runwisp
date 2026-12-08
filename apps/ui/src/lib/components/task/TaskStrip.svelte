@@ -287,7 +287,7 @@
 {:else if !fold.folded}
     <section
         transition:slide={{ duration: motion }}
-        class="shrink-0 frost px-6 py-2.5 [--rw-frost-fill:var(--color-surface-raised)] lg:rounded-b-[3px] lg:shadow-card lg:[clip-path:inset(0_-4rem_-4rem_-4rem)]"
+        class="relative shrink-0 frost px-6 py-2.5 [backdrop-filter:none]! [--rw-frost-fill:var(--color-surface-raised)] lg:lift lg:rounded-b-[3px] lg:shadow-card-edge lg:[--rw-lift-top:-52px]"
         data-testid="task-strip"
         bind:clientHeight={fullHeight}
     >

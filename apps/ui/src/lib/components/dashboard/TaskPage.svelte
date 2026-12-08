@@ -280,64 +280,70 @@
     {/if}
 
     <div
-        class="mt-2 flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row lg:gap-2 lg:*:rounded-[3px] lg:*:border-0 lg:*:shadow-card"
+        class="mt-2 flex min-h-0 flex-1 flex-col *:relative *:flex *:min-h-0 *:flex-col md:flex-row md:*:flex-row lg:gap-2 lg:*:lift lg:*:*:rounded-[3px] lg:*:rounded-[3px] lg:*:*:border-0 lg:*:*:shadow-card"
     >
         {#if panes.list}
-            <RunsList
-                items={live.source.items}
-                total={live.source.total}
-                loading={live.loading}
-                bind:filters
-                onLoadMore={() => live.source.loadMore()}
-                selectedRunId={selection.selectedRunId}
-                onselect={(id) => {
-                    selection.userSelectedRunId = id;
-                    rail.picked();
-                }}
-                showFilters
-                bulkActions={!readOnly}
-                taskNameFilter={task.name}
-                emptyText={panes.detail ? "" : empty.title}
-                emptyDescription={panes.detail ? undefined : empty.description}
-                onBulkCancel={selection.handleBulkCancel}
-                onBulkDelete={selection.handleBulkDelete}
-                onBulkRerun={selection.handleBulkRerun}
-                getInstanceCount={() => instanceCount}
-                motion={live.source.motion}
-                outputSearch
-                usageBars
-                folded={rail.listFolded}
-                onToggleFold={rail.collapsible ? rail.toggleList : undefined}
-                {outputQuery}
-                {outputMatches}
-                {outputSearchPending}
-            />
+            <div class="h-full md:shrink-0">
+                <RunsList
+                    items={live.source.items}
+                    total={live.source.total}
+                    loading={live.loading}
+                    bind:filters
+                    onLoadMore={() => live.source.loadMore()}
+                    selectedRunId={selection.selectedRunId}
+                    onselect={(id) => {
+                        selection.userSelectedRunId = id;
+                        rail.picked();
+                    }}
+                    showFilters
+                    bulkActions={!readOnly}
+                    taskNameFilter={task.name}
+                    emptyText={panes.detail ? "" : empty.title}
+                    emptyDescription={panes.detail ? undefined : empty.description}
+                    onBulkCancel={selection.handleBulkCancel}
+                    onBulkDelete={selection.handleBulkDelete}
+                    onBulkRerun={selection.handleBulkRerun}
+                    getInstanceCount={() => instanceCount}
+                    motion={live.source.motion}
+                    outputSearch
+                    usageBars
+                    folded={rail.listFolded}
+                    onToggleFold={rail.collapsible ? rail.toggleList : undefined}
+                    {outputQuery}
+                    {outputMatches}
+                    {outputSearchPending}
+                />
+            </div>
         {/if}
 
         {#if panes.detail}
-            <RunDetailPanel
-                run={selection.selectedRun}
-                {...live.logSession}
-                headerLayout="line"
-                stopLabel="Stop run"
-                emptyTitle={empty.title}
-                emptyDescription={empty.description}
-                onDelete={readOnly ? undefined : selection.deleteSingle}
-                onRunAgain={runTriggerable && hasParams ? openRunAgain : undefined}
-                onStop={!taskIsService && !readOnly ? () => (stopConfirmOpen = true) : undefined}
-                onBack={rail.phone ? rail.back : undefined}
-                {highlightLine}
-                findSeed={outputSearchActive ? outputQuery.trim() : undefined}
-                outputRedirect={task.outputRedirect}
-                getInstanceCount={() => instanceCount}
-                getLiveUsage={(id) => systemStore.runUsage(id)}
-                fetchStreak={runsApi.getStreak}
-                onOpenRun={selection.open}
-                motion={live.source.motion}
-                notFound={selection.deepLinkMissing}
-                loading={(live.loading && live.source.items.length === 0) ||
-                    selection.deepLinkPending}
-            />
+            <div class="min-w-0 flex-1">
+                <RunDetailPanel
+                    run={selection.selectedRun}
+                    {...live.logSession}
+                    headerLayout="line"
+                    stopLabel="Stop run"
+                    emptyTitle={empty.title}
+                    emptyDescription={empty.description}
+                    onDelete={readOnly ? undefined : selection.deleteSingle}
+                    onRunAgain={runTriggerable && hasParams ? openRunAgain : undefined}
+                    onStop={!taskIsService && !readOnly
+                        ? () => (stopConfirmOpen = true)
+                        : undefined}
+                    onBack={rail.phone ? rail.back : undefined}
+                    {highlightLine}
+                    findSeed={outputSearchActive ? outputQuery.trim() : undefined}
+                    outputRedirect={task.outputRedirect}
+                    getInstanceCount={() => instanceCount}
+                    getLiveUsage={(id) => systemStore.runUsage(id)}
+                    fetchStreak={runsApi.getStreak}
+                    onOpenRun={selection.open}
+                    motion={live.source.motion}
+                    notFound={selection.deepLinkMissing}
+                    loading={(live.loading && live.source.items.length === 0) ||
+                        selection.deepLinkPending}
+                />
+            </div>
         {/if}
     </div>
 </div>
