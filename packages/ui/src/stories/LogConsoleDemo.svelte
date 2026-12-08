@@ -14,6 +14,7 @@
         firstAvailableLine?: number;
         streamLines?: string[];
         height?: string;
+        startAtTop?: boolean;
     }
 
     let {
@@ -22,6 +23,7 @@
         firstAvailableLine = 0,
         streamLines = [],
         height = "24rem",
+        startAtTop = false,
     }: Props = $props();
 
     let logConsole = $state<LogConsole | null>(null);
@@ -56,5 +58,5 @@
 </script>
 
 <div class="overflow-hidden rounded-xl border border-outline" style="height: {height};">
-    <LogConsole bind:this={logConsole} />
+    <LogConsole bind:this={logConsole} {startAtTop} />
 </div>
