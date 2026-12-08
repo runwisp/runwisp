@@ -132,7 +132,7 @@ func newHarness(t *testing.T, st *stationtest.Station, db *storage.SQLiteDatabas
 	cfg := Config{
 		Enabled:       true,
 		BaseURL:       st.URL,
-		StationToken:  "tok",
+		StationToken:  stationtest.Token,
 		AgentVersion:  "1.2.3",
 		Fingerprint:   "fp-1",
 		InstallID:     "install-1",

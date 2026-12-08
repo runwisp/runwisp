@@ -28,6 +28,9 @@ const grepTermsFixture = "log-search-terms.json"
 
 // payloadTypes decodes each message's data; nil means it carries none.
 var payloadTypes = map[string]func() any{
+	"auth:init":          func() any { return &protocol.AuthInit{} },
+	"auth:challenge":     func() any { return &protocol.AuthChallenge{} },
+	"auth:proof":         func() any { return &protocol.AuthProof{} },
 	"hello":              func() any { return &protocol.Hello{} },
 	"welcome":            func() any { return &protocol.Welcome{} },
 	"goodbye":            func() any { return &protocol.Goodbye{} },

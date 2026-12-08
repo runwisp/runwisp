@@ -46,16 +46,56 @@ info:
     ## Transport
 
     The daemon opens a WebSocket to `/api/v1/runner/ws` with
-    `Authorization: Bearer <runner token>` and
-    `Sec-WebSocket-Protocol: runwisp.v1`. A station that answers without
-    selecting `runwisp.v1` doesn't speak this protocol. Text frames carry one
-    JSON message each. Binary frames are reserved and ignored. Both sides
-    offer `permessage-deflate` without context takeover; a peer may decline
-    it. Frame size limits count decompressed bytes: a station accepts a
-    hello up to 1 MiB and later frames up to `welcome.maxFrameBytes`; a
-    daemon accepts frames up to 16 MiB. A frame over its receiver's limit
-    closes the connection, so the sender drops it instead (a command's result
-    that would be too large goes out as an `internal` error).
+    `Sec-WebSocket-Protocol: runwisp.v1` and no credentials. A station that
+    answers without selecting `runwisp.v1` doesn't speak this protocol.
+    Neither side offers `permessage-deflate`: encrypted frames don't
+    compress. The three authentication frames are text frames carrying one
+    JSON message each, at most 4 KiB. Every frame after them is a binary
+    frame carrying one encrypted JSON message (see Authentication); a text
+    frame after them is only ever an unauthenticated `goodbye`. Frame size
+    limits count plaintext bytes: a station accepts a hello up to 1 MiB and
+    later frames up to `welcome.maxFrameBytes`; a daemon accepts frames up
+    to 16 MiB. A frame over its receiver's limit closes the connection, so
+    the sender drops it instead (a command's result that would be too large
+    goes out as an `internal` error).
+
+    ## Authentication
+
+    Nothing here relies on public-key cryptography for authentication, so it
+    holds if RSA and elliptic curves fall; TLS only adds a layer. The runner
+    token is a pre-shared secret and never crosses the wire.
+
+    A runner token is `rwrun_<orgId>.<runnerId>.<secret>`, the secret being
+    base62 of 32 random bytes. Both sides derive the token key
+    `K = HMAC-SHA256(key: token, message: "runwisp.v1 psk")`; the station
+    stores K, never the token, and looks the token up by
+    `tokenHash = hex(SHA-256(token))`.
+
+    1. daemon -> `auth:init` (text): org id, tokenHash, a 32-byte random
+       nonce and a fresh ML-KEM-768 encapsulation key.
+    2. station -> `auth:challenge` (text): its own 32-byte random nonce and
+       an ML-KEM-768 ciphertext for that key.
+    3. daemon -> `auth:proof` (text): `HMAC-SHA256(kMac, th)`.
+
+    `th = SHA-256("runwisp.v1" || u32be(len f1) || f1 || u32be(len f2) || f2)`
+    over the exact bytes of frames 1 and 2. `HKDF-SHA256(secret: K || ss,
+    salt: th, info: "runwisp.v1 keys")` (ss = the ML-KEM shared secret)
+    gives 96 bytes: `kMac || kD2S || kS2D`. The station checks the proof in
+    constant time; a wrong one, or an unknown or expired token, gets an
+    unauthenticated `goodbye` (`unauthorized`).
+
+    From then on every frame in each direction is one binary frame: AES-256-GCM
+    with that direction's key (kD2S daemon to station, kS2D station to
+    daemon), the nonce a 96-bit big-endian counter starting at 0 for the
+    first frame and increasing by one per frame, no associated data, and the
+    plaintext one Envelope as JSON. A frame that fails to decrypt closes the
+    connection. The daemon sends `hello` as its first encrypted frame,
+    right after `auth:proof`; the station's encrypted `welcome` is what
+    proves the station holds K.
+
+    A text `goodbye` after `auth:init` is unauthenticated: anyone on the path
+    could have sent it. A daemon treats it as `retry: true` with its own
+    backoff whatever it says, so it can't be told to stop for good.
 
     ## Envelope
 
@@ -73,7 +113,8 @@ info:
 
     ## Session
 
-    1. daemon -> `hello` (first frame, nothing else before it)
+    1. daemon -> `hello` (first encrypted frame, right after
+       authentication)
     2. station -> `welcome`, or `goodbye` and close
     3. daemon -> `agent:update`, if its features or identity changed since
        hello.
@@ -205,6 +246,7 @@ channels:
     publish:
       message:
         oneOf:
+          - $ref: "#/components/messages/authChallenge"
           - $ref: "#/components/messages/welcome"
           - $ref: "#/components/messages/goodbye"
           - $ref: "#/components/messages/pong"
@@ -226,6 +268,8 @@ channels:
     subscribe:
       message:
         oneOf:
+          - $ref: "#/components/messages/authInit"
+          - $ref: "#/components/messages/authProof"
           - $ref: "#/components/messages/hello"
           - $ref: "#/components/messages/goodbye"
           - $ref: "#/components/messages/ping"
@@ -241,6 +285,19 @@ channels:
 
 components:
   messages:
+    # --- authentication ------------------------------------------------------
+    authInit:
+      name: auth:init
+      summary: daemon -> station. First frame (text); names the token and starts the key exchange.
+      payload: { $ref: "#/components/schemas/AuthInit" }
+    authChallenge:
+      name: auth:challenge
+      summary: station -> daemon. Answer to auth:init (text).
+      payload: { $ref: "#/components/schemas/AuthChallenge" }
+    authProof:
+      name: auth:proof
+      summary: daemon -> station. Proves the daemon holds the token (text); encrypted frames follow.
+      payload: { $ref: "#/components/schemas/AuthProof" }
     # --- session -------------------------------------------------------------
     hello:
       name: hello
@@ -399,6 +456,50 @@ components:
       description: |
         An executionId or taskId. Anything else is refused as `invalid`. A
         service instance's run is named by the daemon's run id, which fits.
+
+    AuthInit:
+      type: object
+      properties:
+        org:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: The org id from the runner token.
+        token:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+          description: tokenHash, hex SHA-256 of the whole runner token.
+        nonce:
+          type: string
+          maxLength: 64
+          description: Base64 (standard, padded) of 32 random bytes.
+        ek:
+          type: string
+          maxLength: 2048
+          description: Base64 of a fresh ML-KEM-768 encapsulation key (1184 bytes).
+      required: [org, token, nonce, ek]
+
+    AuthChallenge:
+      type: object
+      properties:
+        nonce:
+          type: string
+          maxLength: 64
+          description: Base64 of 32 random bytes.
+        ct:
+          type: string
+          maxLength: 2048
+          description: Base64 of the ML-KEM-768 ciphertext for auth:init's ek (1088 bytes).
+      required: [nonce, ct]
+
+    AuthProof:
+      type: object
+      properties:
+        mac:
+          type: string
+          maxLength: 64
+          description: Base64 of HMAC-SHA256(kMac, th).
+      required: [mac]
 
     Hello:
       type: object

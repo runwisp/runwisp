@@ -1,5 +1,6 @@
 // Command e2e-fake-daemon impersonates the daemon for a single execution
-// against a live station stack, over protocol runwisp.v1. It says hello,
+// against a live station stack, over protocol runwisp.v1. It authenticates,
+// then over the encrypted channel says hello,
 // waits for one execution:dispatch, accepts it, reports it running, uploads
 // its log to the target an upload:request returns, reports it finished with
 // the archive, and waits for the station to ack every update.
@@ -7,6 +8,9 @@ package main
 
 import (
 	"context"
+	"crypto/mlkem"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -22,6 +26,7 @@ import (
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/generated/protocol"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/station/logarchive"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/station/psk"
 )
 
 func main() {
@@ -33,7 +38,7 @@ func main() {
 
 func run() error {
 	wsURL := flag.String("ws", "ws://127.0.0.1:18788/api/v1/runner/ws", "Station WebSocket URL")
-	token := flag.String("token", "", "Runner token (rt_...)")
+	token := flag.String("token", "", "Runner token (rwrun_...)")
 	fingerprint := flag.String("fingerprint", "e2e-fp-001", "Instance id sent in hello")
 	logBody := flag.String("log", "hello-from-e2e\n", "Log body to archive")
 	flag.Parse()
@@ -45,9 +50,7 @@ func run() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 
-	headers := http.Header{}
-	headers.Set("Authorization", "Bearer "+*token)
-	conn, _, err := websocket.Dial(ctx, *wsURL, &websocket.DialOptions{HTTPHeader: headers, Subprotocols: []string{"runwisp.v1"}})
+	conn, _, err := websocket.Dial(ctx, *wsURL, &websocket.DialOptions{Subprotocols: []string{"runwisp.v1"}})
 	if err != nil {
 		return fmt.Errorf("ws dial: %w", err)
 	}
@@ -58,15 +61,85 @@ func run() error {
 	conn.SetReadLimit(4 << 20)
 
 	d := &fakeDaemon{conn: conn, frames: make(chan protocol.Envelope, 64)}
+	if err := d.authenticate(ctx, *token); err != nil {
+		return err
+	}
 	go d.readLoop(ctx)
 	return d.session(ctx, *fingerprint, *logBody)
 }
 
 type fakeDaemon struct {
-	conn   *websocket.Conn
-	frames chan protocol.Envelope
-	seq    int64
-	ids    int
+	conn *websocket.Conn
+	// sealer and opener are the channel's directions; only the main
+	// goroutine writes and only readLoop reads.
+	sealer, opener *psk.Counter
+	frames         chan protocol.Envelope
+	seq            int64
+	ids            int
+}
+
+// authenticate runs the protocol's three authentication frames (spec:
+// Authentication) and keys the channel.
+func (d *fakeDaemon) authenticate(ctx context.Context, token string) error {
+	org, ok := psk.TokenOrg(token)
+	if !ok {
+		return errors.New("--token is not a rwrun_<org>.<runner>.<secret> token")
+	}
+	dk, err := mlkem.GenerateKey768()
+	if err != nil {
+		return err
+	}
+	nonce := make([]byte, 32)
+	_, _ = rand.Read(nonce)
+	f1, err := frame("auth:init", protocol.AuthInit{
+		Org: org, Token: psk.TokenHash(token),
+		Nonce: base64.StdEncoding.EncodeToString(nonce),
+		Ek:    base64.StdEncoding.EncodeToString(dk.EncapsulationKey().Bytes()),
+	})
+	if err != nil {
+		return err
+	}
+	if err := d.conn.Write(ctx, websocket.MessageText, f1); err != nil {
+		return err
+	}
+	_, f2, err := d.conn.Read(ctx)
+	if err != nil {
+		return fmt.Errorf("wait for auth:challenge: %w", err)
+	}
+	var env protocol.Envelope
+	var challenge protocol.AuthChallenge
+	if json.Unmarshal(f2, &env) != nil || env.Type != "auth:challenge" || json.Unmarshal(env.Data, &challenge) != nil {
+		return fmt.Errorf("expected auth:challenge, got %s", f2)
+	}
+	ct, _ := base64.StdEncoding.DecodeString(challenge.Ct)
+	shared, err := dk.Decapsulate(ct)
+	if err != nil {
+		return err
+	}
+	th := psk.TranscriptHash(f1, f2)
+	keys, err := psk.SessionKeys(psk.TokenKey(token), shared, th)
+	if err != nil {
+		return err
+	}
+	f3, err := frame("auth:proof", protocol.AuthProof{Mac: base64.StdEncoding.EncodeToString(psk.Proof(keys.MAC, th))})
+	if err != nil {
+		return err
+	}
+	if d.sealer, err = psk.NewCounter(keys.D2S); err != nil {
+		return err
+	}
+	if d.opener, err = psk.NewCounter(keys.S2D); err != nil {
+		return err
+	}
+	return d.conn.Write(ctx, websocket.MessageText, f3)
+}
+
+func frame(typ string, data any) ([]byte, error) {
+	raw, err := json.Marshal(data)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(protocol.Envelope{Type: typ, Data: raw})
 }
 
 // readLoop hands every inbound frame to the main goroutine, which does all
@@ -74,8 +147,17 @@ type fakeDaemon struct {
 func (d *fakeDaemon) readLoop(ctx context.Context) {
 	defer close(d.frames)
 	for {
-		_, raw, err := d.conn.Read(ctx)
+		typ, sealed, err := d.conn.Read(ctx)
 		if err != nil {
+			return
+		}
+		if typ != websocket.MessageBinary {
+			slog.Error("unencrypted frame from the station", "frame", string(sealed))
+			return
+		}
+		raw, err := d.opener.Open(sealed)
+		if err != nil {
+			slog.Error("a frame failed to decrypt")
 			return
 		}
 		var env protocol.Envelope
@@ -272,7 +354,7 @@ func (d *fakeDaemon) send(ctx context.Context, env protocol.Envelope) error {
 	if err != nil {
 		return err
 	}
-	if err := d.conn.Write(ctx, websocket.MessageText, raw); err != nil {
+	if err := d.conn.Write(ctx, websocket.MessageBinary, d.sealer.Seal(raw)); err != nil {
 		return fmt.Errorf("send %s: %w", env.Type, err)
 	}
 	return nil
