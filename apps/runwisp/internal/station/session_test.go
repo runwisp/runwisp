@@ -122,7 +122,7 @@ func TestSession_UnencryptedGoodbyeIsOnlyRetried(t *testing.T) {
 // and no hello reaches it.
 func TestSession_WrongTokenIsRefused(t *testing.T) {
 	st := stationtest.New(t)
-	st.Token = "rwrun_org1.runner1.another"
+	st.Token = "rwrun_MPX3UVciPCTw0uZzfgC2lC0vvMRP3kndjYl9UhxyVha6QA"
 	h := newHarness(t, st, nil)
 
 	_, err := h.client.connectOnce(t.Context())
@@ -137,7 +137,7 @@ func TestSession_WrongTokenIsRefused(t *testing.T) {
 func TestSession_MalformedTokenStopsTheIntegration(t *testing.T) {
 	st := stationtest.New(t)
 	h := newHarness(t, st, nil)
-	h.client.config.StationToken = "rwrun_3kTMd8sQ"
+	h.client.config.StationToken = "rwrun_org1.runner1.secret"
 
 	_, err := h.client.connectOnce(t.Context())
 	require.ErrorIs(t, err, errMalformedToken)

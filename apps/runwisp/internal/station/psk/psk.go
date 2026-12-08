@@ -15,6 +15,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"math/big"
 	"strings"
 )
 
@@ -24,19 +25,36 @@ const TokenPrefix = "rwrun_"
 // TagBytes is what sealing adds to a frame.
 const TagBytes = 16
 
-// TokenOrg returns the org id of a runner token
-// (rwrun_<orgId>.<runnerId>.<secret>), ok=false for any other shape.
+// TokenOrg returns the org id of a runner token, ok=false for any other
+// shape. A token is rwrun_ and the base62 (0-9a-zA-Z) of
+// N = org * 2^256 + secret, the secret 32 random bytes and the org its
+// characters as base-38 digits, first character least significant, each
+// digit 1 + its index in orgAlphabet. No digit is 0, so the org ends where
+// the number does.
 func TokenOrg(token string) (org string, ok bool) {
 	rest, found := strings.CutPrefix(token, TokenPrefix)
 	if !found {
 		return "", false
 	}
-	parts := strings.Split(rest, ".")
-	if len(parts) != 3 || parts[0] == "" || parts[1] == "" || parts[2] == "" {
+	n, ok := new(big.Int).SetString(rest, 62)
+	if !ok || n.Sign() <= 0 {
 		return "", false
 	}
-	return parts[0], true
+	n.Rsh(n, 256)
+	var b strings.Builder
+	base, d := big.NewInt(int64(len(orgAlphabet)+1)), new(big.Int)
+	for n.Sign() > 0 {
+		n.DivMod(n, base, d)
+		if d.Sign() == 0 {
+			return "", false
+		}
+		b.WriteByte(orgAlphabet[d.Int64()-1])
+	}
+	return b.String(), b.Len() > 0
 }
+
+// orgAlphabet is every character an org id (a slug) can hold.
+const orgAlphabet = "-0123456789abcdefghijklmnopqrstuvwxyz"
 
 // TokenKey is K = HMAC-SHA256(token, "runwisp.v1 psk"), what the station
 // stores in place of the token.

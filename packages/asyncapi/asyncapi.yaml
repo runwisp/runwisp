@@ -65,8 +65,13 @@ info:
     holds if RSA and elliptic curves fall; TLS only adds a layer. The runner
     token is a pre-shared secret and never crosses the wire.
 
-    A runner token is `rwrun_<orgId>.<runnerId>.<secret>`, the secret being
-    base62 of 32 random bytes. Both sides derive the token key
+    A runner token is `rwrun_` and the base62 (digits `0-9a-zA-Z`) of
+    `N = org * 2^256 + secret`, the secret being 32 random bytes. `org` is
+    the org id's characters as base-38 digits, the first character least
+    significant, each digit 1 + the character's index in
+    `-0123456789abcdefghijklmnopqrstuvwxyz`. No digit is 0, so the daemon
+    reads the org id back from `N >> 256` until it reaches 0; anything else
+    is not a runner token. Both sides derive the token key
     `K = HMAC-SHA256(key: token, message: "runwisp.v1 psk")`; the station
     stores K, never the token, and looks the token up by
     `tokenHash = hex(SHA-256(token))`.
