@@ -741,6 +741,11 @@ func (m Model) handleTick() (tea.Model, tea.Cmd) {
 	if time.Since(m.lastInfoFetch) >= infoPollInterval {
 		m.lastInfoFetch = time.Now()
 		cmds = append(cmds, m.streams.FetchDaemonInfo(), m.streams.FetchTaskState())
+		// Live samples only update stats already loaded, so a failed first
+		// fetch would leave the System panel loading for good.
+		if !m.dashboard.HasStats() {
+			cmds = append(cmds, m.streams.FetchSystemStats())
+		}
 	}
 	if m.sidebar.ActivePage() == uikit.PageNotifications {
 		m.notifications.RefreshLabels()
@@ -878,9 +883,6 @@ func (m *Model) maybeLoadOlderLogs() tea.Cmd {
 	)
 }
 
-// handleSSEEvent processes a parsed event off the unified stream: run
-// lifecycle events (the default, handled below) and notification events
-// (created/updated/unreadCountChanged) share this one connection.
 // handleRunDeleted drops a deleted run from the dashboard and recounts the
 // activity chart.
 func (m *Model) handleRunDeleted(evt apiclient.RunStreamEvent) tea.Cmd {
@@ -893,6 +895,24 @@ func (m *Model) handleRunDeleted(evt apiclient.RunStreamEvent) tea.Cmd {
 	return m.scheduleActivityRefetch()
 }
 
+// resyncEventType is the stream's "events were lost" marker (a daemon restart,
+// or a gap past the replay buffer): no lifecycle event will arrive for runs
+// that ended meanwhile, so state is refetched over REST.
+const resyncEventType = "resync"
+
+func (m *Model) resync() tea.Cmd {
+	m.dashboard.ResetRuns()
+	return tea.Batch(
+		m.streams.FetchDashboardRuns(),
+		m.streams.FetchRunActivity(),
+		m.streams.FetchTaskState(),
+		m.fetchExecWindow(),
+	)
+}
+
+// handleSSEEvent processes a parsed event off the unified stream: run
+// lifecycle events (the default, handled below) and notification events
+// (created/updated/unreadCountChanged) share this one connection.
 func (m *Model) handleSSEEvent(evt apiclient.RunStreamEvent) tea.Cmd {
 	if m.handleNotificationSSEEvent(evt) {
 		return nil
@@ -904,6 +924,10 @@ func (m *Model) handleSSEEvent(evt apiclient.RunStreamEvent) tea.Cmd {
 
 	if evt.Type == string(events.EventRunDeleted) {
 		return m.handleRunDeleted(evt)
+	}
+
+	if evt.Type == resyncEventType {
+		return m.resync()
 	}
 
 	var runEvt server.RunEventBody

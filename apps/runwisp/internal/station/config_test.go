@@ -146,4 +146,8 @@ func TestRunnerURL(t *testing.T) {
 	assert.Equal(t, "https://station.example/runners/01JRUNNER", cfg.RunnerURL("01JRUNNER"))
 	assert.Equal(t, "https://station.example/runners/a%2Fb%20c", cfg.RunnerURL("a/b c"))
 	assert.Equal(t, "https://station.example/app?x=1#frag", cfg.BaseURL.String(), "BaseURL is left alone")
+
+	withUser, err := LoadConfig("1.0.0", "rt_token", "https://user:secret@station.example", "fp")
+	require.NoError(t, err)
+	assert.Equal(t, "https://station.example/runners", withUser.RunnerURL(""), "credentials stay out of the UI link")
 }

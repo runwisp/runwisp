@@ -114,6 +114,8 @@ func (cfg Config) RunnerURL(runnerID string) string {
 	if runnerID != "" {
 		u.Path, u.RawPath = "/runners/"+runnerID, "/runners/"+url.PathEscape(runnerID)
 	}
+	// The link is served to the UI: credentials in the station URL stay out.
+	u.User = nil
 	u.RawQuery = ""
 	u.Fragment = ""
 	return u.String()
