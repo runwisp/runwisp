@@ -1537,3 +1537,11 @@ func contiguousLines(from, to int64) []server.LogLineEntry {
 	}
 	return lines
 }
+
+// A resync (events lost, e.g. the daemon restarted) refetches over REST.
+func TestHandleSSEEvent_ResyncRefetches(t *testing.T) {
+	m := newTestModel(nil)
+	if cmd := m.handleSSEEvent(apiclient.RunStreamEvent{Type: "resync", Data: []byte(`{}`)}); cmd == nil {
+		t.Fatal("expected a refetch command on resync")
+	}
+}

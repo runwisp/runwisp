@@ -36,9 +36,11 @@ type scriptedBackend struct {
 	endReason func() model.EndReason
 	why       string
 	notice    string
+	lastRun   *model.Run
 }
 
-func (b *scriptedBackend) Start(ctx context.Context, task *model.Task, _ *model.Run, _ model.ExecutionDef) (*Process, error) {
+func (b *scriptedBackend) Start(ctx context.Context, task *model.Task, run *model.Run, _ model.ExecutionDef) (*Process, error) {
+	b.lastRun = run
 	if task.Name == "svc" {
 		return &Process{
 			Stdout: io.NopCloser(strings.NewReader("")),
@@ -195,6 +197,19 @@ func TestProbe_Timeout(t *testing.T) {
 	res := r.probe(context.Background(), &model.Task{Name: "p", Run: "check", Timeout: &timeout}, newRun())
 
 	assert.Equal(t, model.ReasonTimeout, res.EndReason())
+}
+
+func TestProbe_OwnRunID(t *testing.T) {
+	b := &scriptedBackend{}
+	r, _ := newScriptedExecutor(t, b)
+	watched := newRun()
+	watched.InstanceIndex = 2
+
+	r.probe(context.Background(), &model.Task{Name: "p", Run: "check"}, watched)
+
+	require.NotNil(t, b.lastRun)
+	assert.NotEqual(t, watched.ID, b.lastRun.ID, "a compose exec probe's stop must not signal the watched run")
+	assert.Equal(t, 2, b.lastRun.InstanceIndex, "the probe targets the watched instance")
 }
 
 func TestProbe_StartError(t *testing.T) {

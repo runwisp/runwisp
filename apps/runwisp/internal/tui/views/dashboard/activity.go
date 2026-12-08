@@ -251,13 +251,16 @@ func renderChart(hours []Hour, width, barW, height int, loc *time.Location) []st
 	// Hour marks every six hours at the start of their column, none close
 	// enough to "now" to run into it.
 	marks := []rune(strings.Repeat(" ", plotW))
+	now := []rune("now")
+	const markW = len("15:04")
 	for i, h := range hours {
-		if i >= len(hours)-3 || h.Start.In(loc).Hour()%6 != 0 {
+		// By cell, not by hour: with 1-cell bars a mark three hours back
+		// still reaches "now". One space must stay between them.
+		if colX(i)+markW >= chartW-len(now) || h.Start.In(loc).Hour()%6 != 0 {
 			continue
 		}
 		copy(marks[colX(i):], []rune(h.Start.In(loc).Format("15:04")))
 	}
-	now := []rune("now")
 	if chartW >= len(now) {
 		copy(marks[chartW-len(now):], now)
 	}

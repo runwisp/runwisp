@@ -102,3 +102,28 @@ func TestRenderChartEvenSpacing(t *testing.T) {
 		assert.LessOrEqual(t, width-chartScaleW-ansi.StringWidth(base), barW, "width %d: leftover before the labels", width)
 	}
 }
+
+// No hour mark runs into "now", whatever the bar width.
+func TestRenderChartMarksClearNow(t *testing.T) {
+	for _, width := range []int{20, 26, 30, 35, 39, 60, 77} {
+		for offset := range 6 {
+			start := time.Date(2026, 12, 4, offset, 0, 0, 0, time.UTC)
+			all := make([]Hour, ActivityHours)
+			for i := range all {
+				all[i] = Hour{Start: start.Add(time.Duration(i) * time.Hour)}
+			}
+			n, barW := ChartHours(width, len(all))
+			lines := renderChart(all[len(all)-n:], width, barW, 2, time.UTC)
+			marks := strings.TrimRight(ansi.Strip(lines[len(lines)-1]), " ")
+			assert.True(t, strings.HasSuffix(marks, " now") || marks == "now", "width %d offset %d: %q", width, offset, marks)
+		}
+	}
+}
+
+func TestResetRuns(t *testing.T) {
+	var d Dashboard
+	d.SetRuns(nil, []model.Run{{ID: "r1", Status: model.PhaseRunning}}, 1)
+	d.ResetRuns()
+	d.SetRuns(nil, nil, 0)
+	assert.Empty(t, d.running, "a resync snapshot without the run drops it")
+}

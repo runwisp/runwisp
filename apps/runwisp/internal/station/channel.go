@@ -16,7 +16,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sync"
 
 	"github.com/coder/websocket"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/generated/protocol"
@@ -42,8 +41,9 @@ type channel struct {
 	conn *websocket.Conn
 	// writeMu keeps the send counter and the socket's frame order the same:
 	// a nonce used twice, or frames sent out of counter order, would break
-	// the channel.
-	writeMu sync.Mutex
+	// the channel. A one-slot channel rather than a mutex, so a writer
+	// waiting on it (the shutdown goodbye) gives up with its context.
+	writeMu chan struct{}
 	send    *psk.Counter
 	// recv is used by one reader at a time: the handshake, then readLoop.
 	recv *psk.Counter
@@ -56,8 +56,12 @@ type errPlaintext struct{ payload []byte }
 func (e *errPlaintext) Error() string { return "unencrypted frame after authentication" }
 
 func (c *channel) Write(ctx context.Context, plaintext []byte) error {
-	c.writeMu.Lock()
-	defer c.writeMu.Unlock()
+	select {
+	case c.writeMu <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-c.writeMu }()
 	return c.conn.Write(ctx, websocket.MessageBinary, c.send.Seal(plaintext))
 }
 
@@ -156,7 +160,7 @@ func authenticate(ctx context.Context, conn *websocket.Conn, token string) (*cha
 	if err != nil {
 		return nil, err
 	}
-	return &channel{conn: conn, send: send, recv: recv}, nil
+	return &channel{conn: conn, writeMu: make(chan struct{}, 1), send: send, recv: recv}, nil
 }
 
 // readChallenge reads auth:challenge and returns it with its exact bytes,

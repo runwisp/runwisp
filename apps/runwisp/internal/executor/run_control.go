@@ -136,9 +136,14 @@ func (r *RoutingExecutor) startWatcher(task *model.Task, run *model.Run, writer 
 
 // probe executes probe through the backend its definition resolves to, the
 // same Backend.Start a run goes through, but keeps only a capped output tail
-// in memory instead of a log file. run is the watched run: it carries the
-// instance index a compose exec probe targets.
-func (r *RoutingExecutor) probe(ctx context.Context, probe *model.Task, run *model.Run) ProbeResult {
+// in memory instead of a log file. watched is the watched run: it carries the
+// instance index a compose exec probe targets. The probe starts under its own
+// run ID: a compose exec stop signals every process in the container marked
+// with the run's ID, so a probe sharing the watched run's ID would take the
+// service down with it when the probe timed out.
+func (r *RoutingExecutor) probe(ctx context.Context, probe *model.Task, watched *model.Run) ProbeResult {
+	run := *watched
+	run.ID = watched.ID + "-probe"
 	execDef := probe.ResolvedExecutionDef()
 	if execDef == nil {
 		return probeError(errors.New("missing execution definition"))
@@ -150,7 +155,7 @@ func (r *RoutingExecutor) probe(ctx context.Context, probe *model.Task, run *mod
 
 	ctx, cancel := probe.WithTimeout(ctx)
 	defer cancel()
-	proc, err := backend.Start(ctx, probe, run, execDef)
+	proc, err := backend.Start(ctx, probe, &run, execDef)
 	if err != nil {
 		return probeError(fmt.Errorf("failed to start %s execution: %w", execDef.ExecType(), err))
 	}

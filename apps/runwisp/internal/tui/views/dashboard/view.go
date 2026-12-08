@@ -132,6 +132,10 @@ func (d *Dashboard) ObserveRun(run model.Run, created bool) {
 	}
 }
 
+// ResetRuns forgets the run lists after events were lost (a resync), so the
+// refetch that follows replaces them instead of merging into stale entries.
+func (d *Dashboard) ResetRuns() { d.recent, d.running = nil, nil }
+
 // RemoveRun drops a deleted run.
 func (d *Dashboard) RemoveRun(id string) {
 	drop := func(r model.Run) bool { return r.ID == id }
@@ -146,6 +150,9 @@ func (d *Dashboard) SetActivity(a *model.RunActivity) { d.activity = a }
 // SetStats records the daemon's system stats: its host and the latest
 // figures. The sparklines grow from live samples (ApplySample).
 func (d *Dashboard) SetStats(s *model.SystemStats) { d.stats = s }
+
+// HasStats reports whether the System panel has its stats yet.
+func (d *Dashboard) HasStats() bool { return d.stats != nil }
 
 // ApplySample takes a live system sample: the latest figures and one more
 // sparkline point.
