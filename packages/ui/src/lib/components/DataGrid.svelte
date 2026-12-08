@@ -55,7 +55,7 @@
         /** Drop the outer border/shadow/bg so the grid sits flush inside a Card
          *  or panel that already supplies its own frame. */
         bare?: boolean;
-        /** Extra classes per row, e.g. a left accent bar for a failing row.
+        /** Extra classes per row, e.g. a tint for a failing row.
          *  Rows always carry `group`, so a `render`/`rowAction` snippet can use
          *  `group-hover:` to reveal on-hover controls. */
         rowClass?: (row: T) => string;
@@ -195,8 +195,6 @@
 
     // Cell rhythm, airy by default, tight when compact. Header + body share it.
     const density = $derived(compact ? "compact" : "comfortable");
-    // Hover reveals a teal accent rail on the leftmost cell (see .group on <tr>).
-    const railHover = "group-hover:shadow-[inset_3px_0_0_var(--color-primary)]";
 </script>
 
 <div
@@ -323,7 +321,7 @@
                                      fire onRowClick (which usually navigates away). -->
                                 <TableCell
                                     {density}
-                                    class="cursor-pointer pr-0 {hoverable ? railHover : ''}"
+                                    class="cursor-pointer pr-0"
                                     onclick={(e) => {
                                         e.stopPropagation();
                                         if (!(e.target instanceof HTMLInputElement)) toggleRow(row);
@@ -336,15 +334,11 @@
                                     />
                                 </TableCell>
                             {/if}
-                            {#each columns as column, ci (column.key)}
+                            {#each columns as column (column.key)}
                                 <TableCell
                                     {density}
                                     align={column.align}
-                                    class="text-on-surface-muted {ci === 0 &&
-                                    !selectable &&
-                                    hoverable
-                                        ? railHover
-                                        : ''}"
+                                    class="text-on-surface-muted"
                                 >
                                     {#if column.render}
                                         {@render column.render(row)}
@@ -369,8 +363,10 @@
         </Table>
     </div>
 
+    <!-- empty:hidden: a footer whose content renders nothing (a pager with
+         one page) leaves no blank band (:empty ignores Svelte's comments). -->
     {#if footer}
-        <div class="border-t border-outline p-3">
+        <div class="border-t border-outline p-3 empty:hidden">
             {@render footer()}
         </div>
     {/if}

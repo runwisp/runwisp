@@ -16,8 +16,8 @@
     } = $props();
 
     const variantClasses: Record<string, string> = {
-        standard: "mx-auto w-full max-w-7xl flex flex-col min-h-full p-4 md:p-8",
-        full: "mx-auto w-full max-w-7xl flex flex-col h-full min-h-0 p-4 md:p-8",
+        standard: "mx-auto w-full max-w-7xl flex flex-col min-h-full p-4 md:p-6",
+        full: "mx-auto w-full max-w-7xl flex flex-col h-full min-h-0 p-4 md:p-6",
         wide: "mx-auto w-full max-w-7xl",
         narrow: "mx-auto w-full max-w-3xl",
         flush: "flex flex-col h-full min-h-0",
