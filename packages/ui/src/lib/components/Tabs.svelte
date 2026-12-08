@@ -52,47 +52,33 @@
         onChange?.(tabId);
     }
 
+    // Every variant is the same chip (DESIGN.md "Selected / active is a
+    // bevel-primary"): flat and muted at rest, the neutral bevel on hover, the
+    // primary bevel on the active tab. Variants differ only in the track.
     function getTabButtonClasses(tab: Tab): string {
-        const baseClasses = `
-            ${fullWidth ? "flex-1" : ""}
-            inline-flex items-center justify-center gap-2 px-4 py-2.5
-            text-sm font-mono
-                        disabled:cursor-not-allowed disabled:opacity-50
-        `;
-
         const isActive = activeTab === tab.id;
-
-        if (variant === "underline") {
-            return `${baseClasses} -mb-px border-b-2 ${
+        return `${fullWidth ? "flex-1" : ""}
+            inline-flex h-8 items-center justify-center gap-2 rounded-[3px] px-3
+            font-mono text-[13px] leading-5 active:translate-y-px
+            disabled:cursor-not-allowed disabled:opacity-50
+            ${
                 isActive
-                    ? "border-primary text-primary"
-                    : "border-transparent text-on-surface-muted hover:border-outline-hover hover:text-primary"
+                    ? "bevel-primary text-primary"
+                    : "text-on-surface-muted hover:bevel-neutral hover:text-on-surface"
             }`;
-        }
-
-        if (variant === "pills" || variant === "enclosed") {
-            return `${baseClasses} rounded-[3px] ${
-                isActive
-                    ? "bg-primary-soft text-primary-soft-text"
-                    : "text-on-surface-muted hover:text-primary"
-            }`;
-        }
-
-        return baseClasses;
     }
 </script>
 
 {#snippet tablist()}
     <div
         class="
-			{variant === 'underline' ? 'border-b border-outline' : ''}
 			{variant === 'pills' ? 'rounded-[3px] bg-surface-sunken p-1' : ''}
-			{variant === 'enclosed' ? 'rounded-[3px] border border-outline bg-surface-sunken p-1' : ''}
+			{variant === 'enclosed' ? 'rounded-[3px] border border-outline p-1' : ''}
 			{scrollable ? 'w-max min-w-full whitespace-nowrap' : ''}
 		"
         role="tablist"
     >
-        <nav class="flex {fullWidth ? '' : 'gap-1'}" aria-label="Tabs">
+        <nav class="flex gap-1" aria-label="Tabs">
             {#each tabs as tab (tab.id)}
                 <button
                     onclick={() => handleTabClick(tab.id)}
@@ -105,7 +91,7 @@
                     {#if tab.icon}
                         {@const Icon = tab.icon}
                         <Icon
-                            size={16}
+                            size={15}
                             class={activeTab === tab.id ? "text-primary" : "text-on-surface-faint"}
                         />
                     {/if}
@@ -121,12 +107,9 @@
                     {/if}
                     {#if tab.badge || tab.badge === 0}
                         <span
-                            class="
-							rounded-[3px] px-1.5 py-0.5 font-mono text-xs
-							{activeTab === tab.id
-                                ? 'bg-primary-soft text-primary-soft-text'
-                                : 'bg-surface-sunken text-on-surface-muted'}
-						"
+                            class="font-mono text-xs tabular-nums {activeTab === tab.id
+                                ? 'text-primary/70'
+                                : 'text-on-surface-faint'}"
                         >
                             {tab.badge}
                         </span>
