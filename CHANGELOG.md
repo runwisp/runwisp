@@ -13,7 +13,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Compose tasks and `[compose.*]` imports work on Podman.** On a host without Docker, RunWisp runs them with `podman compose`, through either docker-compose or podman-compose.
 - The daemon warns at startup when it runs as PID 1 in a container, since it doesn't reap orphaned processes; run the container with `--init`.
 - A run whose `compose_service` container is not running now ends as `container_down`, so you can tell "nothing ran" from a failed command. It counts as a failure and is retried like one.
-- Tasks that run a command in an existing container (`compose_service` with `run`) work on the plain image, with only the Docker socket mounted. The `-docker` tags are needed only for tasks that run `docker` themselves or start a fresh container.
 
 ### Changed
 

@@ -184,14 +184,14 @@ keep_for:          dur              — age retention (inherits [defaults])
 run:               string (req)     — shell command; with compose_file it is the command run in the service (see compose_mode)
 compose_file:      path             — run a compose service instead of run=; runs in the file's own compose project (COMPOSE_PROJECT_NAME > top-level name: > dir name), like `docker compose up` there
 compose_service:   string =taskname — which compose service; must exist in compose_file (validate rejects unknown). Without compose_file (since 1.7): exec mode only, project read from RunWisp's own container labels (docker socket only); validate warns when not in a container
-compose_mode:      enum             — exec | run. exec = run in the service's RUNNING container like `docker compose exec` (requires run;
-                                      since 1.13 via the engine API, Docker or Podman socket only (podman.socket must be enabled), no CLI needed; first replica; none running = end
-                                      reason container_down); run = `docker compose run --rm` fresh container (runs `run` if set, else
-                                      the service's own command; needs the docker CLI). Default: exec when run is set, else run. Command
-                                      runs as `/bin/sh -e -c` inside the target; `shell` is rejected on compose units. exec ignores
-                                      pull/with_deps/instances naming and never removes the container. Stop/timeout on exec: stop_signal
-                                      to every process in the target carrying RUNWISP_RUN_ID=<run id> (the whole tree), SIGKILL after
-                                      graceful_stop; needs sh, tr, grep, kill in the target, else the run log says the stop could not reach it
+compose_mode:      enum             — exec | run. exec = `docker compose exec` into the service's RUNNING container (requires run;
+                                      none running = end reason container_down since 1.13); run = `docker compose run --rm` fresh
+                                      container (runs `run` if set, else the service's own command). Default: exec when run is set,
+                                      else run. Command runs as `/bin/sh -e -c` inside the target; `shell` is rejected on compose
+                                      units. exec ignores pull/with_deps/instances naming and never removes the container.
+                                      Stop/timeout on exec (since 1.13): stop_signal to every process in the target carrying
+                                      RUNWISP_RUN_ID=<run id> (the whole tree), SIGKILL after graceful_stop; needs sh, tr, grep, kill
+                                      in the target, else the run log says the stop could not reach it
 env:               map<str,str>     — inline env (merged over defaults.env)
 env_file:          path             — dotenv file
 secrets:           map<str,str>     — inline secrets (merged over defaults.secrets); never shown in API/UI

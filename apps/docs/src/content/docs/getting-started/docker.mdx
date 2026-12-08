@@ -77,19 +77,21 @@ add the tools to the RunWisp image.
 
 A job that belongs to your app (`php artisan`, `manage.py`, a database dump)
 can run in the app's own container, with the app's code and credentials.
-Mount the Docker socket in the `runwisp` service in `compose.yaml`, so RunWisp
-can start commands in your containers:
+Change the `runwisp` service in `compose.yaml`:
 
 ```yaml title="compose.yaml"
 services:
     runwisp:
-        image: runwisp/runwisp:latest
+        image: runwisp/runwisp:latest-docker
         # ...
         volumes:
             - /var/run/docker.sock:/var/run/docker.sock
             - ./runwisp:/etc/runwisp
             - runwisp-data:/var/lib/runwisp
 ```
+
+- The `-docker` tag adds the Docker CLI with the Compose plugin.
+- The Docker socket lets RunWisp start commands in your containers.
 
 Run `docker compose up -d` to recreate the container, then point a task at a
 service:
@@ -134,8 +136,9 @@ docker run --rm --entrypoint sh runwisp/runwisp:latest -c 'command -v pg_dump cu
 
 - Pick Debian if your tasks need glibc or a Debian-only package, otherwise
   Alpine.
-- Pick a `-docker` tag only if your tasks run `docker` themselves, or start a
-  fresh container with [`compose_mode = "run"`](/configuration/tasks/#compose_mode).
+- Pick a `-docker` tag if your tasks run `docker` themselves, or use
+  [`compose_service`](/configuration/tasks/#compose_service) or
+  [`compose_file`](/configuration/tasks/#compose_file).
 - `X.Y.Z` is the only tag that never changes. `X.Y`, `X`, and `latest` move
   with new releases. Breaking changes only ship in a new major version, so `1`
   is safe to follow.

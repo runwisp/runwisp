@@ -13,7 +13,7 @@ run             = "rails db:migrate"
 Possible values:
 
 - `exec`: run your [`run`](/configuration/tasks/#run) command inside the service's running container
-  (like `docker compose exec`). Requires `run`.
+  (`docker compose exec`). Requires `run`.
 - `run`: start a new container for each run (`docker compose run --rm`). It runs
   your `run` command if set, else the service's own command.
 

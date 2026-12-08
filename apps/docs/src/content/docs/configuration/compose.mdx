@@ -385,10 +385,9 @@ Both run in the compose file's own project, which is also the default for a
 
 With [`run`](/configuration/tasks/#run) set next to
 [`compose_service`](/configuration/tasks/#compose_service), RunWisp runs your
-command inside the service's running container, like `docker compose exec`. No
-new container is started, and the command gets that container's env, code, and
-credentials. Since 1.13, RunWisp talks to the Docker API for this, so it needs
-the Docker socket but no Docker CLI.
+command inside the service's running container (`docker compose exec`). No new
+container is started, and the command gets that container's env, code, and
+credentials.
 
 ```toml title="runwisp.toml"
 [tasks.laravel-schedule]
@@ -402,7 +401,7 @@ run             = "php artisan schedule:run"
 
 | Value  | What happens                                                                                                                                                                               |
 | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `exec` | Runs in the running container, like `docker compose exec`. Requires `run`. Default when `run` is set.                                                                                      |
+| `exec` | `docker compose exec` in the running container. Requires `run`. Default when `run` is set.                                                                                                 |
 | `run`  | `docker compose run --rm` in a new container, without the service's ports or network aliases. Runs your `run` command if set, else the service's own command. Default when `run` is unset. |
 
 ### Without `compose_file`
@@ -453,14 +452,7 @@ Limits of `exec`:
 
 When `docker compose version` fails, RunWisp runs every compose command with
 `podman compose` instead, which hands it to docker-compose or podman-compose.
-Everything on this page works with both.
-
-An [`exec`](#running-a-command-in-a-service-compose_mode) task talks to the
-engine directly, so on Podman it needs the Podman socket. Turn it on with
-`systemctl --user enable --now podman.socket`, or without `--user` for rootful
-Podman.
-
-With podman-compose:
+Everything on this page works with both. With podman-compose:
 
 - Labels, `-e KEY` and `--pull` reach `podman run` through
   `--podman-run-args`, because podman-compose's own `run` doesn't support them.

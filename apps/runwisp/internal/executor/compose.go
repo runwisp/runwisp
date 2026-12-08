@@ -69,10 +69,9 @@ var composeCLIs = []string{"docker", "podman"}
 const podmanComposeQuiet = "PODMAN_COMPOSE_WARNING_LOGS=false"
 
 // ComposeBackend executes docker-compose-declared services by shelling out to
-// the `docker compose` (or `podman compose`) CLI: composespec is used at
-// config-load to enumerate services (offline), but every container it creates
-// goes through `docker compose run --rm` (or `up` in stack mode). Exec mode
-// creates no container and uses the engine API instead (compose_exec.go).
+// the `docker compose` (or `podman compose`) CLI. The CLI gates this entirely: composespec is used
+// at config-load to enumerate services (offline), but every actual container
+// spawn goes through `docker compose run --rm` (or `up` in stack mode).
 type ComposeBackend struct {
 	// dockerCmd is the container CLI, "docker" or "podman"; empty until the
 	// probe finds one that runs compose. Tests set it to pin the CLI.
@@ -88,13 +87,6 @@ type ComposeBackend struct {
 	// share one `docker compose version` call.
 	probeMu sync.Mutex
 	avail   bool
-
-	// apiMu guards apiClient, the Docker API client exec mode uses (see
-	// compose_exec.go), connected on first use. connect is nil in production
-	// (connectDocker); tests inject a fake.
-	apiMu     sync.Mutex
-	apiClient execClient
-	connect   func(context.Context) (execClient, error)
 
 	// selfMu guards selfProject, the compose project of RunWisp's own
 	// container (see ownProject). selfRefs lists what names that container;
@@ -174,6 +166,21 @@ func (b *ComposeBackend) Probe(ctx context.Context) error {
 	return nil
 }
 
+// withOwnProject fills in the project of RunWisp's own container for a unit
+// with no compose file, and returns any other unit unchanged.
+func (b *ComposeBackend) withOwnProject(ctx context.Context, ce *model.ComposeExecution) (*model.ComposeExecution, error) {
+	if ce.File != "" {
+		return ce, nil
+	}
+	project, err := b.ownProject(ctx)
+	if err != nil {
+		return nil, err
+	}
+	own := *ce
+	own.ProjectName = project
+	return &own, nil
+}
+
 // claimRunSlot reclaims the previous daemon life's container for this slot and
 // picks the deterministic name for the new one (services mode only).
 func (b *ComposeBackend) claimRunSlot(ctx context.Context, ce *model.ComposeExecution, task *model.Task, instanceIndex int, runID string) (*composeSlot, string) {
@@ -186,26 +193,30 @@ func (b *ComposeBackend) claimRunSlot(ctx context.Context, ce *model.ComposeExec
 	return slot, b.claimName(composeContainerName(prefix, ce.Service, instanceIndex), runID)
 }
 
-func (b *ComposeBackend) Start(ctx context.Context, task *model.Task, run *model.Run, def model.ExecutionDef) (*Process, error) {
+// resolve checks that a compose unit can start here and returns it with its
+// project filled in.
+func (b *ComposeBackend) resolve(ctx context.Context, def model.ExecutionDef) (*model.ComposeExecution, error) {
 	ce, ok := def.(*model.ComposeExecution)
 	if !ok {
 		return nil, fmt.Errorf("ComposeBackend received non-compose execution: %s", def.ExecType())
 	}
-	// Exec mode needs no CLI and, with no file, targets the project RunWisp
-	// itself runs in.
-	if ce.Mode == model.ComposeModeExec {
-		return b.startExec(ctx, task, run, ce)
-	}
-	return b.startCLI(ctx, task, run, ce)
-}
-
-// startCLI runs a run- or stack-mode unit through the compose CLI.
-func (b *ComposeBackend) startCLI(ctx context.Context, task *model.Task, run *model.Run, ce *model.ComposeExecution) (*Process, error) {
-	if ce.File == "" {
+	// An exec unit with no file targets the project RunWisp itself runs in.
+	if ce.File == "" && ce.Mode != model.ComposeModeExec {
 		return nil, fmt.Errorf("compose execution missing file path")
 	}
 	if !b.available(ctx) {
 		return nil, errComposeCLIMissing
+	}
+	return b.withOwnProject(ctx, ce)
+}
+
+func (b *ComposeBackend) Start(ctx context.Context, task *model.Task, run *model.Run, def model.ExecutionDef) (*Process, error) {
+	ce, err := b.resolve(ctx, def)
+	if err != nil {
+		return nil, err
+	}
+	if ce.Mode == model.ComposeModeExec {
+		return b.startExec(ctx, task, run, ce)
 	}
 
 	instanceIndex := 0
@@ -245,7 +256,7 @@ func (b *ComposeBackend) startCLI(ctx context.Context, task *model.Task, run *mo
 	// leaking the admin password / station token into every container's build
 	// environment. Task env/secrets/params are then appended so the value-less
 	// `-e KEY` flags (see buildComposeArgs) resolve their values from the CLI's
-	// own environment, keeping secret values off argv (and out of `ps` output).
+	// own environment — keeping secret values off argv (and out of `ps` output).
 	// Stack mode forwards env via compose itself, not `-e`, so it's exempt.
 	cmd.Env = append(buildProcessEnv(os.Environ()), podmanComposeQuiet)
 	if ce.Mode != model.ComposeModeStack {
@@ -448,6 +459,8 @@ func buildComposeArgs(ce *model.ComposeExecution, task *model.Task, run *model.R
 		args = append(args, "up", "--abort-on-container-exit")
 	case ce.Mode == model.ComposeModeStack:
 		args = append(args, "up", "--abort-on-container-exit", "--no-log-prefix")
+	case ce.Mode == model.ComposeModeExec:
+		args = appendComposeExecArgs(args, ce, task, run)
 	case podmanCompose:
 		args = appendPodmanComposeRunArgs(args, ce, task, run, fingerprint, containerName)
 	default:
@@ -473,6 +486,48 @@ func composeProjectArgs(ce *model.ComposeExecution) []string {
 		args = append(args, "--env-file", ef)
 	}
 	return args
+}
+
+// appendComposeExecArgs appends the `compose exec`-specific flags: the command
+// runs inside the service's already-running container, so none of the
+// create-time flags (--rm, --name, --label, --service-ports, --pull, --no-deps)
+// apply and none are passed.
+//
+// -T is explicit rather than implied. Compose does detect the absent TTY on its
+// own, but a RunWisp run has no terminal and we never want to depend on that
+// detection: with a TTY allocated, stderr folds into stdout and every captured
+// line gains a trailing \r, which would corrupt the run log.
+//
+// The command goes through `sh -e -c` for the same reason the host shell backend
+// does it (see executor.shellArgs): a multi-line script whose middle line fails
+// must fail the run rather than inherit the last command's exit code. That makes
+// fail-fast uniform across backends — the target container needs a POSIX `sh`,
+// which every image carrying a shell has.
+func appendComposeExecArgs(args []string, ce *model.ComposeExecution, task *model.Task, run *model.Run) []string {
+	args = append(args, "exec", "-T")
+
+	instanceIndex := 0
+	if run != nil {
+		instanceIndex = run.InstanceIndex
+	}
+	for _, kv := range composeEnvFlags(task, run, instanceIndex) {
+		args = append(args, "-e", kv)
+	}
+
+	// Arg/option/flag parameters are appended to the script text shell-quoted,
+	// exactly as the host shell backend does it (executor.appendArgTokens), so a
+	// task reads the same whether it runs on the host or inside a container.
+	var runParams map[string]string
+	if run != nil {
+		runParams = run.Params
+	}
+	// composeExecShell is POSIX, so appendArgTokens cannot refuse the tokens.
+	script, _ := appendArgTokens(composeExecShell, ce.Command, model.ParamArgTokens(task.Parameters, runParams))
+
+	if run != nil && run.ID != "" {
+		args = append(args, "-e", runIDEnvKey+"="+run.ID)
+	}
+	return append(args, ce.Service, composeExecShell, "-e", "-c", script)
 }
 
 // appendComposeRunArgs appends the `compose run`-specific flags (one-off
