@@ -1775,54 +1775,6 @@ func TestNonPosixShellWarnings(t *testing.T) {
 	})
 }
 
-func TestComposeExecServiceWarnings(t *testing.T) {
-	execDef := func(mode string) *model.ComposeExecution {
-		return &model.ComposeExecution{
-			File:    "./compose.yaml",
-			Service: "app",
-			Mode:    mode,
-			Command: "consume-queue",
-		}
-	}
-
-	t.Run("warns for a service, where the orphan compounds on every restart", func(t *testing.T) {
-		cfg := &Config{Tasks: []model.Task{testTask("myapp.worker")}}
-		cfg.Tasks[0].Kind = model.KindService
-		cfg.Tasks[0].ExecutionDef = execDef(model.ComposeModeExec)
-
-		warnings := composeExecServiceWarnings(cfg)
-
-		require.Len(t, warnings, 1)
-		assert.Contains(t, warnings[0], `service "myapp.worker"`)
-		assert.Contains(t, warnings[0], "cannot cancel an exec")
-		assert.Contains(t, warnings[0], `"app"`)
-	})
-
-	t.Run("stays quiet for a task, where a timeout inside the command is enough", func(t *testing.T) {
-		cfg := &Config{Tasks: []model.Task{testTask("myapp.schedule")}}
-		cfg.Tasks[0].Kind = model.KindTask
-		cfg.Tasks[0].ExecutionDef = execDef(model.ComposeModeExec)
-
-		assert.Empty(t, composeExecServiceWarnings(cfg))
-	})
-
-	t.Run("stays quiet for a compose service RunWisp owns the container of", func(t *testing.T) {
-		cfg := &Config{Tasks: []model.Task{testTask("myapp.web")}}
-		cfg.Tasks[0].Kind = model.KindService
-		cfg.Tasks[0].ExecutionDef = execDef(model.ComposeModeRun)
-
-		assert.Empty(t, composeExecServiceWarnings(cfg))
-	})
-
-	t.Run("is reachable from Warnings", func(t *testing.T) {
-		cfg := &Config{Tasks: []model.Task{testTask("myapp.worker")}}
-		cfg.Tasks[0].Kind = model.KindService
-		cfg.Tasks[0].ExecutionDef = execDef(model.ComposeModeExec)
-
-		assert.NotEmpty(t, Warnings(cfg))
-	})
-}
-
 func TestLoad_ParseErrors(t *testing.T) {
 	tests := []struct {
 		name    string

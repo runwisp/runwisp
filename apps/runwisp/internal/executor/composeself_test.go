@@ -41,6 +41,7 @@ func TestComposeBackend_Start_OwnProjectExec(t *testing.T) {
 	installDockerShimScript(t, dir, "#!/bin/sh\n"+
 		"if [ \"$1\" = inspect ]; then\n  [ \"$6\" = known ] && echo shop\n  exit 0\nfi\n"+
 		"if [ \"$1\" = compose ] && [ \"$2\" = version ]; then exit 0; fi\n"+
+		"if [ \"$1\" = ps ]; then echo abc; exit 0; fi\n"+
 		"echo \"$@\" > '"+argsFile+"'\n")
 
 	b := &ComposeBackend{dockerCmd: "docker", selfRefs: func() []string { return []string{"unknown", "known"} }}

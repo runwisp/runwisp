@@ -1374,6 +1374,7 @@ components:
         - missed
         - start_failed
         - unhealthy
+        - container_down
 
     ExecutionUsage:
       type: object

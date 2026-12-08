@@ -56,6 +56,7 @@ export const END_REASONS = [
   "missed",
   "start_failed",
   "unhealthy",
+  "container_down",
 ] as const satisfies readonly EndReason[];
 
 // Compile-time exhaustiveness: identity-asserts that every EndReason

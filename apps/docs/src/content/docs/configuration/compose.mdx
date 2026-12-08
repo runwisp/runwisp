@@ -424,14 +424,16 @@ when RunWisp doesn't run in a container, since every run would fail.
 
 Limits of `exec`:
 
-- The container must be running. If it isn't, the run fails, and its log names
-  the compose project RunWisp searched (see
+- The container must be running. If it isn't, nothing runs: the run ends as
+  `container_down`, and its log names the compose project RunWisp searched (see
   [If RunWisp runs in a container](/recipes/docker/#if-runwisp-runs-in-a-container)).
-- [`timeout`](/configuration/tasks/#timeout) can't stop the process inside the
-  container. Docker can't cancel an exec, so RunWisp stops only the local client.
-  Add a limit inside the command too: `run = "timeout 3600 php artisan long-job"`.
-  RunWisp warns at startup about a long-running service in `exec` mode, because
-  each restart leaves another process behind.
+- A stop or [`timeout`](/configuration/tasks/#timeout) sends
+  [`stop_signal`](/configuration/tasks/#stop_signal) to the command and
+  everything it started inside the container, then `SIGKILL` after
+  [`graceful_stop`](/configuration/tasks/#graceful_stop). To find those
+  processes, the container needs `sh`, `tr`, `grep`, and `kill`, which every
+  image with a shell has. Without them the stop can't reach the command, and
+  the run's log says so.
 - The command runs under the container's `/bin/sh` with
   [fail-fast](/configuration/tasks/#fail-fast), like `run` on the host.
   [`shell`](/configuration/tasks/#shell) is not accepted.

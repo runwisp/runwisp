@@ -32,11 +32,10 @@ a `manage.py` job, `psql` against your database.
   [`secrets`](/configuration/tasks/#secrets), and
   [`params`](/configuration/tasks/#params) are passed in, stdout and stderr
   stay separate, and [fail-fast](/configuration/tasks/#fail-fast) applies.
-- The container must already be running. A run that finds none fails, and its
-  log names the compose project RunWisp searched.
-- [`timeout`](/configuration/tasks/#timeout) can't stop the process inside the
-  container. Limit it in the command too:
-  `run = "timeout 3600 php artisan long-job"`.
+- The container must already be running. A run that finds none ends as
+  `container_down`, and its log names the compose project RunWisp searched.
+- A stop or [`timeout`](/configuration/tasks/#timeout) stops the command inside
+  the container, along with everything it started.
 
 [`compose_mode`](/configuration/compose/#running-a-command-in-a-service-compose_mode)
 has the details.
@@ -110,9 +109,9 @@ the service.
 
 ## If RunWisp runs in a container
 
-A task runs inside the RunWisp container. To run `docker` or
-[`compose_file`](/configuration/tasks/#compose_file) tasks from there, the
-`runwisp` service needs a Docker CLI and the host's Docker socket:
+A task runs inside the RunWisp container. To run `docker` or compose tasks
+from there, the `runwisp` service needs a Docker CLI and the host's Docker
+socket:
 
 ```yaml title="compose.yaml"
 services:
@@ -161,8 +160,7 @@ With the directory mounted at another path, such as `/srv`, an exec run fails
 with:
 
 ```text
-service "app" is not running
-No running "app" container in compose project "srv" (from /srv/compose.yaml). Start the stack, or if it runs under another project name (see `docker compose ls`), set that name as the top-level `name:` in the compose file.
+No running "app" container in compose project "srv" (from /srv/compose.yaml). Start the stack, or if it runs under another project name (see `docker ps -a`), set that name as the top-level `name:` in the compose file.
 ```
 
 `docker compose ls` on the host shows the project your stack runs under. Mount

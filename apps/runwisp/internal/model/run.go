@@ -81,6 +81,11 @@ const (
 	// retry_* chain) after it had passed. Treated as a failure, so restart =
 	// "on_failure" restarts it.
 	ReasonUnhealthy EndReason = "unhealthy"
+	// ReasonContainerDown marks a run whose command was to run in a container
+	// that was not running (compose_service with run, while the stack is down
+	// or a deploy is recreating it). Nothing executed. Treated as a failure by
+	// default; `failures = ["-container_down"]` stops it paging.
+	ReasonContainerDown EndReason = "container_down"
 )
 
 // AllEndReasons is the canonical, ordered list of end-reason values. The order
@@ -101,6 +106,7 @@ var AllEndReasons = []EndReason{
 	ReasonMissed,
 	ReasonStartFailed,
 	ReasonUnhealthy,
+	ReasonContainerDown,
 }
 
 const endReasonSchemaName = "EndReason"

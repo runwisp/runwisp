@@ -19,7 +19,6 @@ import (
 
 	"log/slog"
 
-	"github.com/runwisp/runwisp/apps/runwisp/internal/composespec"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/textutil"
 )
@@ -216,6 +215,9 @@ func (b *ComposeBackend) Start(ctx context.Context, task *model.Task, run *model
 	if err != nil {
 		return nil, err
 	}
+	if ce.Mode == model.ComposeModeExec {
+		return b.startExec(ctx, task, run, ce)
+	}
 
 	instanceIndex := 0
 	if run != nil {
@@ -232,8 +234,7 @@ func (b *ComposeBackend) Start(ctx context.Context, task *model.Task, run *model
 	// previous daemon life left behind for this slot before launching, so a
 	// kill -9 / restart can't collide with our own orphan. Label-scoped to this
 	// daemon's fingerprint, so a user's unrelated same-named container is never
-	// touched. Stack mode lets compose own container lifecycle, and exec mode
-	// targets a container we never created, so both are exempt.
+	// touched. Stack mode lets compose own container lifecycle, so it is exempt.
 	runID := ""
 	if run != nil {
 		runID = run.ID
@@ -279,10 +280,6 @@ func (b *ComposeBackend) Start(ctx context.Context, task *model.Task, run *model
 	// never fires. Background context: the run's ctx is already cancelled by the
 	// time cleanup runs. Reclaim-on-start (above) is the backstop for kill -9 of
 	// the daemon itself, where cleanup never gets to run.
-	//
-	// Exec mode is exempt for a much sharper reason than stack mode: the target
-	// container belongs to the user, so tearing it down because a cron task
-	// inside it overran would take their application with it.
 	if ce.Mode == model.ComposeModeRun {
 		taskName := task.Name
 		proc.Cleanup = func() {
@@ -298,47 +295,7 @@ func (b *ComposeBackend) Start(ctx context.Context, task *model.Task, run *model
 		}
 	}
 
-	if ce.Mode == model.ComposeModeExec {
-		proc.ExitHint = func() string { return b.execNotRunningHint(ce) }
-	}
-
 	return proc, nil
-}
-
-// execNotRunningHint explains a failed exec whose target container is not
-// running. Compose's own `service "app" is not running` does not say which
-// project it searched, and a project resolved from the wrong directory (the
-// compose file mounted into the RunWisp container at another path) is the
-// usual cause. Returns "" when the container is running, so a failure of the
-// command itself gets no hint, or when Docker can't tell.
-//
-// The lookup asks the engine by compose label rather than `compose ps
-// SERVICE`, which podman-compose doesn't take; both providers stamp the labels.
-func (b *ComposeBackend) execNotRunningHint(ce *model.ComposeExecution) string {
-	project := ce.ProjectName
-	if project == "" {
-		if p, err := composespec.Load(ce.File, ce.Profiles, ce.EnvFile); err == nil {
-			project = p.Name
-		}
-	}
-	if project == "" {
-		return ""
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), composeHousekeepingTimeout)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, b.dockerCmd, "ps", "-q",
-		"--filter", "label="+composeProjectLabel+"="+project,
-		"--filter", "label="+composeServiceLabel+"="+ce.Service).Output()
-	if err != nil || strings.TrimSpace(string(out)) != "" {
-		return ""
-	}
-	if ce.File == "" {
-		return fmt.Sprintf("No running %q container in compose project %q, the project RunWisp's own container belongs to. "+
-			"Start that service, or check its name with `%s compose ps`.", ce.Service, project, b.dockerCmd)
-	}
-	return fmt.Sprintf("No running %q container in compose project %q (from %s). "+
-		"Start the stack, or if it runs under another project name (see `%s ps -a`), "+
-		"set that name as the top-level `name:` in the compose file.", ce.Service, project, ce.File, b.dockerCmd)
 }
 
 // claimName returns the --name for a run of one slot: the plain name unless an
@@ -567,6 +524,9 @@ func appendComposeExecArgs(args []string, ce *model.ComposeExecution, task *mode
 	// composeExecShell is POSIX, so appendArgTokens cannot refuse the tokens.
 	script, _ := appendArgTokens(composeExecShell, ce.Command, model.ParamArgTokens(task.Parameters, runParams))
 
+	if run != nil && run.ID != "" {
+		args = append(args, "-e", runIDEnvKey+"="+run.ID)
+	}
 	return append(args, ce.Service, composeExecShell, "-e", "-c", script)
 }
 

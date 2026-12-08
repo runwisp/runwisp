@@ -136,8 +136,9 @@ docker run --rm --entrypoint sh runwisp/runwisp:latest -c 'command -v pg_dump cu
 
 - Pick Debian if your tasks need glibc or a Debian-only package, otherwise
   Alpine.
-- Pick a `-docker` tag only if your tasks run `docker` themselves, including
-  tasks with [`compose_file`](/configuration/tasks/#compose_file).
+- Pick a `-docker` tag if your tasks run `docker` themselves, or use
+  [`compose_service`](/configuration/tasks/#compose_service) or
+  [`compose_file`](/configuration/tasks/#compose_file).
 - `X.Y.Z` is the only tag that never changes. `X.Y`, `X`, and `latest` move
   with new releases. Breaking changes only ship in a new major version, so `1`
   is safe to follow.
