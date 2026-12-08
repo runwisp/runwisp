@@ -62,6 +62,8 @@ type sessionParams struct {
 	// connectionID is the station's id for this session, logged so the two
 	// sides' logs can be matched.
 	connectionID string
+	// runnerID is the station's id for this runner, for links to its page.
+	runnerID string
 }
 
 func paramsFromWelcome(w protocol.Welcome) sessionParams {
@@ -72,6 +74,7 @@ func paramsFromWelcome(w protocol.Welcome) sessionParams {
 		maxFrameBytes:     defaultMaxFrameBytes,
 		maxUnacked:        max(w.MaxUnackedUpdates, 0),
 		connectionID:      w.ConnectionID,
+		runnerID:          w.RunnerID,
 	}
 	if hb := w.Heartbeat; hb != nil {
 		if hb.IntervalMs > 0 {

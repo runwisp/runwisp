@@ -26,7 +26,7 @@
     import StaleConfigBanner from "$lib/components/StaleConfigBanner.svelte";
     import { authStore, headerSearchStore, systemStore, taskBarStore } from "$lib/stores";
     import { StoredFlag, StoredSet } from "$lib/utils/stored-flag.svelte";
-    import { Badge, ThemeToggle, Logo, Heading } from "@runwisp/ui";
+    import { Badge, ThemeToggle, Logo, Heading, Link } from "@runwisp/ui";
     import type { Task } from "@runwisp/common";
 
     let {
@@ -482,15 +482,24 @@
                         </button>
                     {/if}
                     {#if systemStore.stationEnabled}
-                        <Badge
-                            variant="info"
-                            class="shrink-0"
-                            tooltip="This runner is managed by RunWisp Station. Scheduling and dispatch happen in the station; this page shows what runs on this machine."
-                            tooltipPosition="bottom"
+                        <Link
+                            href={systemStore.stationUrl}
+                            external
+                            variant="unstyled"
+                            aria-label="Open this runner in RunWisp Station"
+                            class="shrink-0 rounded-[3px] hover:bevel-stronger"
                         >
-                            <RadioTower size={12} class="shrink-0" />
-                            <span class="hidden sm:inline md:@max-5xl:hidden">RunWisp Station</span>
-                        </Badge>
+                            <Badge
+                                variant="info"
+                                tooltip="This runner is managed by RunWisp Station. Scheduling and dispatch happen in the station; this page shows what runs on this machine. Click to open it in the station."
+                                tooltipPosition="bottom"
+                            >
+                                <RadioTower size={12} class="shrink-0" />
+                                <span class="hidden sm:inline md:@max-5xl:hidden">
+                                    RunWisp Station
+                                </span>
+                            </Badge>
+                        </Link>
                     {/if}
                     <!-- Persistent on purpose: a daemon running with RUNWISP_AUTH=off
                      must never be mistaken for a secured instance. -->

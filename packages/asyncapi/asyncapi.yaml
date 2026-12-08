@@ -600,6 +600,11 @@ components:
       type: object
       properties:
         connectionId: { type: string, maxLength: 128 }
+        runnerId:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: The station's id for this runner, for links to its page on the station.
         features:
           type: object
           additionalProperties: { $ref: "#/components/schemas/FeatureStatus" }
@@ -635,7 +640,7 @@ components:
             Most execution:update frames the daemon keeps sent and not yet
             acked; it waits for an ack before sending more. Absent = no limit.
         tasksSync: { $ref: "#/components/schemas/TasksSyncMode" }
-      required: [connectionId, features, heartbeat, maxFrameBytes, tasksSync]
+      required: [connectionId, runnerId, features, heartbeat, maxFrameBytes, tasksSync]
 
     TasksSyncMode:
       $id: TasksSyncMode

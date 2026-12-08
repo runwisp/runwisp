@@ -308,6 +308,10 @@
           "stationEnabled": {
             "type": "boolean"
           },
+          "stationUrl": {
+            "description": "This runner's page on the station once the station has named it, else the station's runner list. Omitted when no station is configured.",
+            "type": "string"
+          },
           "tasks": {
             "items": {
               "$ref": "#/components/schemas/Task"

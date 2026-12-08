@@ -960,6 +960,8 @@ export interface components {
             /** Format: date-time */
             startedAt: string;
             stationEnabled: boolean;
+            /** @description This runner's page on the station once the station has named it, else the station's runner list. Omitted when no station is configured. */
+            stationUrl?: string;
             tasks: components["schemas"]["Task"][] | null;
             /** @enum {string} */
             timezoneSource: "config" | "system";
