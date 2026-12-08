@@ -35,6 +35,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - On the All Runs list, a retry chip no longer runs under the run's usage meter.
 - The overview's task health ring counts paused and stopped tasks as healthy, so it is full when the count beside it says every task is.
 
+### Security
+
+- Signing in with the read-only viewer password no longer sets the address used for notification links when `external_url` is unset. Only an operator sign-in does. (thanks [@droyti46](https://github.com/droyti46))
+- A launch ticket's `redirect` that decodes to a control character, such as `/%09/example.com`, now falls back to `/` instead of redirecting off-site. (thanks [@droyti46](https://github.com/droyti46))
+
 ## [1.12.0] - 2026-12-05
 
 ### Added
