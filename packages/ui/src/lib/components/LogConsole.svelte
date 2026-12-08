@@ -281,6 +281,20 @@
         prevTailRows = currentTail;
     });
 
+    // A log that fits on screen never fires a scroll event, so a console
+    // mounted with startAtTop would keep followTail off and offer a no-op
+    // Scroll to bottom. Re-check whenever the content or viewport height
+    // changes: once everything fits, it follows the tail.
+    $effect(() => {
+        if (!containerEl || containerHeight <= 0 || contentHeight <= 0) return;
+        const el = containerEl;
+        untrack(() => {
+            if (cache.totalLines > 0 && el.scrollHeight - el.clientHeight < lineHeight * 2) {
+                followTail = true;
+            }
+        });
+    });
+
     function onScroll(e: Event & { currentTarget: EventTarget & HTMLDivElement }) {
         const target = e.currentTarget;
         scrollTop = target.scrollTop;

@@ -75,6 +75,14 @@
     <LogConsoleDemo lines={PALETTE_DEMO} />
 </Story>
 
+<Story name="Start At Top" asChild>
+    <LogConsoleDemo lines={[...SAMPLE_LOG, ...SAMPLE_LOG]} startAtTop />
+</Story>
+
+<Story name="Start At Top, Fits" asChild>
+    <LogConsoleDemo lines={SAMPLE_LOG.slice(-1)} startAtTop />
+</Story>
+
 <Story name="Streaming" asChild>
     <LogConsoleDemo lines={SAMPLE_LOG.slice(0, 5)} finished={false} streamLines={STREAM_TICKS} />
 </Story>
