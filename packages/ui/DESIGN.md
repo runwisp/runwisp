@@ -77,29 +77,39 @@ failed 3 times`. Do not set the whole line mono to avoid a nested span.
   tables use the hairline `border-outline`. A card (`Card`, the shell's cards below, the
   sidebar footer cards) has no border:
   `shadow-card` (`--rw-shadow-card`), a wide, very faint shadow, lifts it off the page tone.
-  In dark mode it is a faint top highlight over a deep, soft shadow. Two cards joined into
-  one (the page header and the task strip) clip their shadows at the seam with `clip-path`,
-  so neither casts onto the other. Menus, popovers, tooltips and toasts
+  In dark mode it is a faint top highlight over a deep, soft shadow.
+- **A card's shadow never falls on another card, and is never cut off.** Where cards sit
+  side by side (the app shell, the run rail and detail panel, the overview grid), each casts
+  its drop with `lift` (theme.css): the drop paints on a `::before` in the app root's bottom
+  layer, under every card, and the card's own `shadow-card` keeps only the edge. `lift` needs
+  a positioned element that doesn't clip or start a stacking context, so a card that does
+  (`overflow-hidden`, `frost`, a z-index) sits in a lifted wrapper. Two cards joined into one
+  (the page header and the task strip) cast one drop: the strip's caster reaches up behind the
+  header (`--rw-lift-top`). Nothing between a card and the window edge clips: the page
+  scroller runs to the window edge and 2rem under the sidebar, and a scroller inside a card
+  reaches past its rows by their shadow. Menus, popovers, tooltips and toasts
   keep their hairline edge: they float over anything, and the edge is what separates them.
   The frost bars floating over a list or log inside a card (run header, run list toolbar,
   console status line, find bar) have no border either: `shadow-float`
   (`--rw-shadow-float`) is a soft halo with little offset, so it rings the bar on the card's
-  own white instead of pooling under it like the wider card shadow would.
+  own white instead of pooling under it like the wider card shadow would. It reaches 8px,
+  the bars' inset, so the card's edge never cuts it.
 - **App shell is the exception.** No hairlines between sidebar, header and content: the page
   is cards on the page tone (`bg-surface-sunken`). The sidebar sits on the page; from `lg` up
   the header is a `frost frost-raised` card (3px radius) 8px in from the window edges. On a
   task page the task strip joins the header into one card, and below it the run rail and the
-  detail panel are two more cards side by side, 8px apart (3px radius, `shadow-card`);
+  detail panel are two more cards side by side, 8px apart (3px radius, each in a `lift` wrapper);
   All Runs uses the same pair. The detail card shows the run's outcome as a soft glow of the
   status colour leaking out of its left edge into the gap (no solid stripe), passing under the
   rail card rather than over it. It breathes
-  while the run is live; its rule owns `box-shadow`, so it appends the card lift
+  while the run is live; its rule owns `box-shadow`, so it appends the card's edge
   (`var(--tw-shadow)`). The
   sidebar's brand is a `frost frost-sidebar` card level with the page header, and its footer is cards
   inset 8px from the edges, like the page cards (feedback card, then the connection status as a `frost frost-sidebar` card; when the connection is down it
   keeps that glass, washed in warning or danger with `--rw-frost-wash`, never a see-through bevel
   the nav would show through).
-  Both are sticky inside the nav scroller, so the nav scrolls under them. The nav and page
+  Both are sticky inside the nav scroller, so the nav scrolls under them; their drops are cast
+  by the opaque backings outside the scroller, which would clip them. The nav and page
   scrollers run to the window edges; the cards keep their 8px inset as padding.
   The page header floats over the page scroller so the page scrolls up under it; on a task
   page the task strip is `frost` on an opaque card fill (nothing scrolls under it), so the two

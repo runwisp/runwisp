@@ -104,10 +104,14 @@
         <!-- The task page's own rail and panel, in their loading states. -->
         <div class="-m-6 flex h-[calc(100%+3rem)] min-h-0 flex-col">
             <div
-                class="mt-2 flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row lg:gap-2 lg:*:rounded-[3px] lg:*:border-0 lg:*:shadow-card"
+                class="mt-2 flex min-h-0 flex-1 flex-col *:relative *:flex *:min-h-0 *:flex-col md:flex-row md:*:flex-row lg:gap-2 lg:*:lift lg:*:*:rounded-[3px] lg:*:rounded-[3px] lg:*:*:border-0 lg:*:*:shadow-card"
             >
-                <RunsList items={[]} total={0} loading filters={emptyRunFilters()} />
-                <RunDetailPanel run={undefined} loading fetchLogs={() => undefined} />
+                <div class="h-full md:shrink-0">
+                    <RunsList items={[]} total={0} loading filters={emptyRunFilters()} />
+                </div>
+                <div class="min-w-0 flex-1">
+                    <RunDetailPanel run={undefined} loading fetchLogs={() => undefined} />
+                </div>
             </div>
         </div>
     {/snippet}

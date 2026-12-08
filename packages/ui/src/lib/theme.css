@@ -150,6 +150,7 @@
     --shadow-lg: var(--rw-shadow-lg);
     --shadow-xl: var(--rw-shadow-xl);
     --shadow-card: var(--rw-shadow-card);
+    --shadow-card-edge: var(--rw-shadow-card-edge);
     --shadow-float: var(--rw-shadow-float);
 }
 
@@ -408,6 +409,31 @@ body {
 @utility scrim {
     background-color: var(--color-backdrop);
     backdrop-filter: blur(var(--rw-scrim-blur));
+}
+
+/* Card lift cast from underneath (DESIGN.md "Borders & elevation"). A card's own
+   box-shadow paints with the card, so a card painted later casts onto the one
+   beside it. `lift` puts the drop on a ::before at z-index -1 instead, which lands
+   in the app root's bottom layer (the root is `isolate`): every card's drop sits
+   under every card. Inside it, `shadow-card` keeps only the edge (dark mode's top
+   highlight). The element must be positioned and must not clip (overflow) or start
+   a stacking context (z-index, backdrop-filter, opacity, transform), or the drop
+   is clipped or trapped with it; wrap such a card in a lifted element instead.
+   Any scroller around it still clips the drop, so give the scroller room. */
+@utility lift {
+    --rw-shadow-card: var(--rw-shadow-card-edge);
+    &::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        /* A card joined to the one above it casts for both (the task strip under
+           the page header): it raises its caster's top by that card's height. */
+        top: var(--rw-lift-top, 0);
+        z-index: -1;
+        border-radius: inherit;
+        box-shadow: var(--rw-shadow-card-drop);
+        pointer-events: none;
+    }
 }
 
 /* Glass dialogs (DESIGN.md "Dialogs, drawers, menus"): modals and drawers get the
