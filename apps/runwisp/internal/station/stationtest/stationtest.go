@@ -35,7 +35,7 @@ import (
 const WaitTimeout = 5 * time.Second
 
 // Token is the runner token a Station accepts unless its Token is changed.
-const Token = "rwrun_org1.runner1.c2VjcmV0c2VjcmV0c2VjcmV0c2VjcmV0" //NOSONAR test fixture, not a real secret
+const Token = "rwrun_MPX8b2xsETsph1OP3GOG631DP4W0mvOOxcOlANxujyydLv" //NOSONAR test fixture, not a real secret
 
 // Station is one scripted station. Set its fields before the daemon dials.
 type Station struct {

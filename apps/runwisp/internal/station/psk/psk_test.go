@@ -4,12 +4,15 @@
 package psk
 
 import (
+	"bytes"
 	"crypto/mlkem"
 	"crypto/mlkem/mlkemtest"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"math/big"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -97,15 +100,45 @@ func TestCounter_RejectsReplayAndTampering(t *testing.T) {
 	assert.Error(t, err, "replayed frame")
 }
 
+// token builds a runner token from org digits (1 + index in orgAlphabet,
+// 0 to test a malformed one) and a secret, as Station mints it.
+func token(digits []int64, secret []byte) string {
+	n := new(big.Int)
+	for i := len(digits) - 1; i >= 0; i-- {
+		n.Mul(n, big.NewInt(38)).Add(n, big.NewInt(digits[i]))
+	}
+	return TokenPrefix + n.Lsh(n, 256).Or(n, new(big.Int).SetBytes(secret)).Text(62)
+}
+
+func orgDigits(org string) []int64 {
+	d := make([]int64, len(org))
+	for i := range org {
+		d[i] = int64(strings.IndexByte(orgAlphabet, org[i]) + 1)
+	}
+	return d
+}
+
 func TestTokenOrg(t *testing.T) {
-	for token, want := range map[string]bool{
-		"rwrun_o.r.s":       true,
-		"rwrun_abc":         false,
-		"rwrun_o.r.":        false,
-		"rwrun_o.r.s.extra": false,
-		"other_o.r.s":       false,
+	secret := bytes.Repeat([]byte{0xff}, 32)
+	for _, org := range []string{"a", "org1", "my-company-a1b2", "-0z"} {
+		got, ok := TokenOrg(token(orgDigits(org), secret))
+		assert.True(t, ok, org)
+		assert.Equal(t, org, got)
+	}
+	// A secret with leading zero bytes keeps the org intact.
+	got, ok := TokenOrg(token(orgDigits("acme"), make([]byte, 32)))
+	assert.True(t, ok)
+	assert.Equal(t, "acme", got)
+
+	for name, tok := range map[string]string{
+		"no prefix":      strings.TrimPrefix(token(orgDigits("acme"), secret), TokenPrefix),
+		"not base62":     "rwrun_org1.runner1.secret",
+		"empty":          TokenPrefix,
+		"secret, no org": token(nil, secret),
+		"zero org digit": token([]int64{1, 0, 2}, secret),
+		"negative":       "rwrun_-1",
 	} {
-		_, ok := TokenOrg(token)
-		assert.Equal(t, want, ok, token)
+		_, ok := TokenOrg(tok)
+		assert.False(t, ok, name)
 	}
 }

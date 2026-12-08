@@ -83,7 +83,7 @@ type fakeDaemon struct {
 func (d *fakeDaemon) authenticate(ctx context.Context, token string) error {
 	org, ok := psk.TokenOrg(token)
 	if !ok {
-		return errors.New("--token is not a rwrun_<org>.<runner>.<secret> token")
+		return errors.New("--token is not a runner token (rwrun_...)")
 	}
 	dk, err := mlkem.GenerateKey768()
 	if err != nil {

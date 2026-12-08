@@ -33,9 +33,8 @@ const (
 	authNonceBytes    = 32
 )
 
-// errMalformedToken is a token without the rwrun_<org>.<runner>.<secret>
-// shape. It never authenticates, so the integration stops.
-var errMalformedToken = errors.New("RUNWISP_STATION_TOKEN is not a runner token (rwrun_<org>.<runner>.<secret>); copy it from the runner's page in Station")
+// errMalformedToken is a token psk.TokenOrg can't read. It never authenticates, so the integration stops.
+var errMalformedToken = errors.New("RUNWISP_STATION_TOKEN is not a runner token (rwrun_...); copy it from the runner's page in Station")
 
 // channel is an authenticated connection: every frame is encrypted.
 type channel struct {
