@@ -76,10 +76,13 @@ timezone = "Atlantic/Faroe"      # this task only
 ```
 
 See [`[daemon] timezone`](/configuration/daemon/#timezone) and
-[`timezone`](/configuration/tasks/#timezone). An unknown zone name (a typo, or a
-container image without `tzdata`) stops the config from loading; RunWisp never
-falls back to UTC silently. The TUI start screen and the Web UI connection
-indicator show which zone is in use.
+[`timezone`](/configuration/tasks/#timezone). An unknown zone name stops the
+config from loading; RunWisp never falls back to UTC silently. The TUI start
+screen and the Web UI connection indicator show which zone is in use.
+
+RunWisp reads zone rules from the system `tzdata`, or from a copy built into the
+binary when the system has none. It loads them at start, so after a `tzdata`
+update run `runwisp restart`; `runwisp reload` keeps the rules it already has.
 
 ### Daylight saving time
 

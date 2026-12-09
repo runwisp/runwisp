@@ -229,10 +229,10 @@ If it isn't set, they follow the `TZ` variable, and UTC if `TZ` isn't set
 either. The boot log names the zone in use:
 `scheduler timezone timezone=Europe/Berlin source=system`.
 
-The timezone database is built into the binary, so
-[`[daemon] timezone`](/configuration/daemon/#timezone) works on both bases
-without extra packages. The image also installs `tzdata` for your tasks, so
-`date`, PHP, Python, and similar tools get real zone data.
+The image installs `tzdata`, which RunWisp and your tasks both read, so `date`,
+PHP, Python, and similar tools get real zone data. In an image without
+`tzdata`, RunWisp falls back to a copy built into the binary, which only has the
+zone rules known when that RunWisp version was built.
 
 `TZ` also sets the local time your tasks see. Mounting
 `/etc/localtime:/etc/localtime:ro` changes it for tasks only, not for

@@ -16,7 +16,9 @@ import (
 
 	// Embed the IANA time zone database so [daemon] timezone and per-task
 	// timezone resolve on slim images (Alpine/distroless) without an installed
-	// tzdata package — one binary, zero runtime deps. Costs ~450 KB.
+	// tzdata package: one binary, zero runtime deps. Costs ~450 KB. It is only
+	// a fallback (system zoneinfo wins) and is as old as the Go release that
+	// built the binary; Go does not refresh it in point releases.
 	_ "time/tzdata"
 )
 
