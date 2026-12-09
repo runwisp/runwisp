@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humachi"
@@ -150,7 +151,6 @@ func (srv *Server) humaLogin(ctx context.Context, input *AuthLoginInput) (*AuthL
 		done(loginWrongPassword)
 		return nil, huma.Error401Unauthorized("Invalid password")
 	}
-	srv.recordSignIn(ctx)
 	secure := isSecureCtx(ctx)
 	cookies := []http.Cookie{srv.auth.BuildAuthCookie(token, auth.SessionDuration, secure)}
 	if readOnly {
@@ -160,6 +160,9 @@ func (srv *Server) humaLogin(ctx context.Context, input *AuthLoginInput) (*AuthL
 		done(loginViewer)
 	} else {
 		done(loginSucceeded)
+		// Operator only: the base URL is a daemon-wide setting (notification
+		// links), which a read-only session must not be able to change.
+		srv.recordSignIn(ctx)
 		cookies = append(cookies, srv.auth.BuildDeviceCookie(srv.auth.IssueDeviceToken(), secure))
 	}
 	return &AuthLoginOutput{
@@ -238,13 +241,17 @@ func (srv *Server) humaRedeemLaunchTicket(ctx context.Context, input *LaunchTick
 // form too. A backslash has no legitimate place in the same-origin paths this
 // steers (dashboard routes, the raw-log endpoint), so dropping any that contain
 // one closes the bypass without affecting real callers.
+//
+// Control characters are rejected for the same reason: browsers strip tab and
+// newline from a Location URL, so a decoded "/\t/evil.com" (sent as
+// "/%09/evil.com") would also become "//evil.com".
 func sanitizeLaunchRedirect(target string) string { //NOSONAR: taint sanitized — url.Parse rejects scheme/host, backslashes rejected, only path is returned
 	u, err := url.Parse(target)
 	if err != nil || u.Scheme != "" || u.Host != "" {
 		return "/"
 	}
 	p := u.Path
-	if p == "" || p[0] != '/' || strings.ContainsRune(p, '\\') || (len(p) >= 2 && p[1] == '/') {
+	if p == "" || p[0] != '/' || strings.ContainsRune(p, '\\') || strings.ContainsFunc(p, unicode.IsControl) || (len(p) >= 2 && p[1] == '/') {
 		return "/"
 	}
 	return p

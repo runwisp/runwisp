@@ -96,6 +96,14 @@ func TestSignedInVisit_OnlyWebUISignIn(t *testing.T) {
 		require.Equal(t, http.StatusUnauthorized, signIn(t, s, "wrong", fromBrowser))
 		assert.Empty(t, *seen)
 	})
+	t.Run("viewer login", func(t *testing.T) {
+		s, seen := visitServer(t, func(o *Options) { o.ViewerPassword = "view-only" })
+		require.Equal(t, http.StatusOK, signIn(t, s, "view-only", func(r *http.Request) {
+			r.Host = "evil.example"
+			fromBrowser(r)
+		}))
+		assert.Empty(t, *seen)
+	})
 	t.Run("CLI login without Origin", func(t *testing.T) {
 		s, seen := visitServer(t, nil)
 		require.Equal(t, http.StatusOK, signIn(t, s, "secret", nil))

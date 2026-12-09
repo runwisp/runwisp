@@ -221,6 +221,10 @@ func TestHandleLaunchTicket_RedirectsToSafePath(t *testing.T) {
 		{name: "backslash-scheme-relative-rejected", redirect: "/\\evil.example.com", wantTarget: "/"},
 		{name: "backslash-slash-rejected", redirect: "/\\/evil.example.com", wantTarget: "/"},
 		{name: "encoded-backslash-rejected", redirect: "/%5Cevil.example.com", wantTarget: "/"},
+		// Browsers strip tab/newline from a Location URL, so "/\t/evil" is
+		// "//evil" to them.
+		{name: "encoded-tab-rejected", redirect: "/%09/evil.example.com", wantTarget: "/"},
+		{name: "encoded-newline-rejected", redirect: "/%0A/evil.example.com", wantTarget: "/"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
