@@ -170,12 +170,12 @@
     --rw-shadow-md: 0 1px 2px rgba(16, 41, 43, 0.06), 0 22px 44px -26px rgba(16, 41, 43, 0.4);
     --rw-shadow-lg: 0 1px 2px rgba(16, 41, 43, 0.06), 0 30px 60px -28px rgba(16, 41, 43, 0.45);
     --rw-shadow-xl: 0 1px 2px rgba(16, 41, 43, 0.06), 0 40px 80px -30px rgba(16, 41, 43, 0.5);
-    /* Cards on the page have no border: a wide, faint shadow lifts them off the
+    /* Cards on the page have no border: a short, faint shadow lifts them off the
      * page tone instead. Unlike the scale above it stays on in dark mode. It is
      * an edge (dark mode's top highlight, painted on the card) plus a drop
      * (painted outside it); `lift` casts the drop from under the card. */
     --rw-shadow-card-edge: 0 0 #0000;
-    --rw-shadow-card-drop: 0 1px 2px rgba(16, 41, 43, 0.03), 0 12px 40px -8px rgba(16, 41, 43, 0.1);
+    --rw-shadow-card-drop: 0 1px 2px rgba(16, 41, 43, 0.03), 0 4px 4px rgba(16, 41, 43, 0.05);
     --rw-shadow-card: var(--rw-shadow-card-edge), var(--rw-shadow-card-drop);
     /* Frost bars floating inside a card: no border either, a soft halo with
      * little offset so it rings the bar instead of pooling under it. It reaches
@@ -266,7 +266,7 @@
     --rw-frost-edge: rgb(0 0 0 / 0.08);
     /* Blur radius per glass surface; every one is saturated 1.6x in the utility. */
     --rw-frost-blur: 16px;
-    --rw-frost-raised-blur: 13px;
+    --rw-frost-raised-blur: 8px;
     --rw-frost-sidebar-blur: 6px;
     --rw-glass-blur: 16px;
     /* Every scrim (behind a dialog, a drawer, the mobile sidebar). */

@@ -105,6 +105,10 @@
     // with classic (8px) and overlay (0px) scrollbars alike.
     let pageScroller = $state<HTMLElement | null>(null);
     let pageScrollbar = $state(0);
+    // The header's lift is cast from under the page scroller, so once content
+    // scrolls under the header it covers that drop. The header then takes the
+    // frost bars' `shadow-float` halo, which reads on the white cards under it.
+    let pageScrolled = $state(false);
     $effect(() => {
         const el = pageScroller;
         if (!el) return;
@@ -418,7 +422,9 @@
             class="z-20 col-start-1 row-start-1 lg:mr-(--rw-shell-r) lg:ml-(--rw-shell-l) lg:pt-2"
         >
             <header
-                class="@container relative flex h-[52px] items-center justify-between gap-2 border-b frost px-6 frost-raised group-has-[[data-testid=task-strip]]/main:border-transparent lg:rounded-[3px] lg:border-0 lg:shadow-card-edge lg:group-has-[[data-testid=task-strip]]/main:rounded-b-none"
+                class="@container relative flex h-[52px] items-center justify-between gap-2 border-b frost px-6 frost-raised group-has-[[data-testid=task-strip]]/main:border-transparent lg:rounded-[3px] lg:border-0 lg:group-has-[[data-testid=task-strip]]/main:rounded-b-none {pageScrolled
+                    ? 'lg:shadow-float'
+                    : 'lg:shadow-card-edge'}"
             >
                 <div class="flex min-w-0 items-center gap-3 {taskRow ? 'flex-1' : ''}">
                     <button
@@ -559,6 +565,7 @@
 
         <div
             bind:this={pageScroller}
+            onscroll={(e) => (pageScrolled = e.currentTarget.scrollTop > 0)}
             class="relative col-start-1 row-span-2 row-start-1 overflow-y-auto scroll-smooth p-6 lg:pb-8"
             style:padding-top="{chromeHeight + 24}px"
             style:padding-left="calc(24px + var(--rw-shell-l, 0px))"

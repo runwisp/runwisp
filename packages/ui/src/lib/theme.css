@@ -314,21 +314,29 @@ body {
    `bevel-success-soft-text`, ... take any colour token; pair it with the matching
    `text-*`. Light mode mixes the tint into the raised surface (a see-through tint
    turns murky on the grey sunken areas), lays a faint white sheen that fades top to
-   bottom, and draws the edges like a pane of glass, as dark mode does: a white top
-   edge, a toned bottom edge, only a whisper of a ring at the sides (no outline), and a
-   soft lift of the tone below. Keep the sheen faint; a strong one reads as 2007 gloss.
+   bottom, and embosses the edges: a white top edge over a soft grey inset, a toned
+   bottom edge under a soft white inset (each inset makes its edge stand out,
+   so it reads on a white card too), only a whisper of a ring at the sides (no
+   outline), and a soft lift of the tone below. Keep the sheen and insets faint; a
+   strong one reads as 2007 gloss.
    Dark mode is a see-through tint with a light top edge, a toned bottom edge and no
    drop (dark = no shadow).
-   The edges are background layers, not inset shadows, and everything paints to the
-   border box: most bevels sit on a transparent border, and inset shadows stop at the
-   padding edge, which left a 1px see-through ring between the edges and the drop.
+   The hard edges are inset shadows listed first, so they paint over the soft insets
+   (a background would sit under them). Inset shadows stop at the padding edge, so on a
+   bevel with a 1px transparent `border` the fill would show as a line outside the
+   edges: there a background layer fills the border strip (no inset reaches it) and
+   the edge shadow is 1px shorter, so edges are the same height with or without a
+   border. The fill paints to the border box for the same reason.
    `--rw-bevel-tint` and `--rw-bevel-sheen` are reset here so a hover bevel doesn't
    inherit `bevel-neutral`'s lighter values. */
 @utility bevel-* {
     --rw-bevel: --value(--color-*);
     --rw-bevel-tint: 6%;
-    --rw-bevel-sheen: 0.3;
-    --rw-bevel-top: rgb(255 255 255 / 0.95);
+    --rw-bevel-sheen: 0.15;
+    --rw-bevel-top: rgb(255 255 255 / 0.65);
+    --rw-bevel-top-h: 1.5px;
+    --rw-bevel-bottom-h: 1.5px;
+    --rw-bevel-bw: 0px; /* the bevel's own border, set below; a parent's mustn't leak in */
     --rw-bevel-bottom: color-mix(
         in oklab,
         var(--rw-bevel) calc(12% * var(--rw-bevel-k, 1)),
@@ -340,10 +348,10 @@ body {
         transparent
     );
     background:
-        linear-gradient(var(--rw-bevel-top), var(--rw-bevel-top)) top / 100% 1px no-repeat
-            border-box,
-        linear-gradient(var(--rw-bevel-bottom), var(--rw-bevel-bottom)) bottom / 100% 1px no-repeat
-            border-box,
+        linear-gradient(var(--rw-bevel-top), var(--rw-bevel-top)) top / 100% var(--rw-bevel-bw)
+            no-repeat border-box,
+        linear-gradient(var(--rw-bevel-bottom), var(--rw-bevel-bottom)) bottom / 100%
+            var(--rw-bevel-bw) no-repeat border-box,
         linear-gradient(var(--rw-bevel-side), var(--rw-bevel-side)) left / 1px 100% no-repeat
             border-box,
         linear-gradient(var(--rw-bevel-side), var(--rw-bevel-side)) right / 1px 100% no-repeat
@@ -356,9 +364,15 @@ body {
             )
             border-box;
     box-shadow:
+        inset 0 calc(var(--rw-bevel-top-h) - var(--rw-bevel-bw)) 0 var(--rw-bevel-top),
+        inset 0 calc(var(--rw-bevel-bw) - var(--rw-bevel-bottom-h)) 0 var(--rw-bevel-bottom),
+        inset 0 7px 16px -7px color-mix(in oklab, var(--color-on-surface) 3%, transparent),
+        inset 0 -4px 12px -2px rgb(255 255 255 / 0.4),
         0 -1px 3px var(--rw-bevel-emboss, transparent),
-        0 1px 2px color-mix(in oklab, var(--rw-bevel) 10%, transparent),
-        0 4px 12px -8px color-mix(in oklab, var(--rw-bevel) 26%, transparent);
+        0 4px 13px -5.5px color-mix(in oklab, var(--rw-bevel) 14.5%, transparent);
+    &:where(.border) {
+        --rw-bevel-bw: 1px;
+    }
     @variant dark {
         --rw-bevel-top: rgb(255 255 255 / 0.07);
         --rw-bevel-bottom: color-mix(
@@ -401,7 +415,7 @@ body {
 @utility bevel-neutral {
     @apply bevel-on-surface-muted;
     --rw-bevel-tint: 2%;
-    --rw-bevel-sheen: 0.4;
+    --rw-bevel-sheen: 0.2;
 }
 
 /* The scrim behind a modal, a drawer, the maximized console and the mobile

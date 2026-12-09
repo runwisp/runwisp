@@ -91,6 +91,24 @@ test.describe("dashboard", () => {
         );
     });
 
+    test("header casts its own shadow once the page scrolls under it", async ({
+        authenticatedPage: page,
+    }) => {
+        await page.goto("/");
+        await expect(page.getByRole("heading", { name: "Tasks" })).toBeVisible();
+
+        // At rest the header's lift comes from a backing under the page
+        // scroller; content scrolled under the header covers that, so the
+        // header itself must cast a shadow then.
+        const header = page.locator("main header");
+        const shadow = () => header.evaluate((el) => getComputedStyle(el).boxShadow);
+        const atRest = await shadow();
+        await page.locator("main > div.overflow-y-auto").evaluate((el) => {
+            el.scrollTop = 200;
+        });
+        await expect.poll(shadow).not.toBe(atRest);
+    });
+
     test("displays system stats section", async ({ authenticatedPage: page }) => {
         await page.goto("/");
 
