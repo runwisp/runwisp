@@ -76,8 +76,8 @@ failed 3 times`. Do not set the whole line mono to avoid a nested span.
 - **Cards have no border; everything inside them is hairlines.** Controls, dividers and
   tables use the hairline `border-outline`. A card (`Card`, the shell's cards below, the
   sidebar footer cards) has no border:
-  `shadow-card` (`--rw-shadow-card`), a wide, very faint shadow, lifts it off the page tone.
-  In dark mode it is a faint top highlight over a deep, soft shadow.
+  `shadow-card` (`--rw-shadow-card`) lifts it off the page tone: in light mode a short, faint
+  shadow close under it, in dark mode a faint top highlight over a deep, soft shadow.
 - **A card's shadow never falls on another card, and is never cut off.** Where cards sit
   side by side (the app shell, the run rail and detail panel, the overview grid), each casts
   its drop with `lift` (theme.css): the drop paints on a `::before` in the app root's bottom
@@ -92,8 +92,10 @@ failed 3 times`. Do not set the whole line mono to avoid a nested span.
   The frost bars floating over a list or log inside a card (run header, run list toolbar,
   console status line, find bar) have no border either: `shadow-float`
   (`--rw-shadow-float`) is a soft halo with little offset, so it rings the bar on the card's
-  own white instead of pooling under it like the wider card shadow would. It reaches 8px,
+  own white instead of pooling under it like the card shadow does. It reaches 8px,
   the bars' inset, so the card's edge never cuts it.
+  The page header takes it too once the page scrolls under it, since its lift is cast
+  under the scroller and the cards scrolling past cover it.
 - **App shell is the exception.** No hairlines between sidebar, header and content: the page
   is cards on the page tone (`bg-surface-sunken`). The sidebar sits on the page; from `lg` up
   the header is a `frost frost-raised` card (3px radius) 8px in from the window edges. On a
@@ -225,11 +227,12 @@ bevel-strong` with `text-primary` and semibold text: the same glass as the secon
   (`theme.css`) with the matching text colour: `text-success-soft-text bevel-success-soft-text`,
   neutral states `text-on-surface-muted bevel-neutral`. No `border`, no `bg-*`; the utility
   draws a faint tint under glass, and in both themes it reads as a pane of glass, not an
-  outline. Light mode: tint plus a faint white sheen fading top to bottom, a white top edge, a
-  toned bottom edge, only a whisper of a ring at the sides, and a soft lift of the tone below.
-  Dark mode: flat see-through tint, light top edge, toned bottom edge. Keep the light sheen faint
-  and never add a hard drop shadow or a full-strength ring; the first reads as 2007 gloss, the
-  second as an outline button.
+  outline. Light mode is embossed: tint plus a faint white sheen fading top to bottom, a
+  white top edge over a soft grey inset, a toned bottom edge under a soft white inset (each
+  inset makes its edge stand out, even on a white card), only a whisper of a ring at the sides,
+  and a soft lift of the tone below. Dark mode: flat see-through tint, light top edge, toned
+  bottom edge. Keep the light sheen and insets faint and never add a hard or wide drop shadow or
+  a full-strength ring; the first reads as 2007 gloss, the second as an outline button.
 - **Grey is `bevel-neutral`, never `bevel-on-surface-<x>`.** A grey tint has no hue to carry
   the toned edges, so in light mode it would be all edge. `bevel-neutral` is the same glass over a
   lighter (2%) grey tint.
