@@ -30,7 +30,9 @@ func (b *ImageBuilder) Build(ctx context.Context, ctr *model.ContainerExecution)
 		return "", fmt.Errorf("build context: %w", err)
 	}
 
-	imageTag := "runwisp-task-" + ulid.Make().String()
+	// Image repository names must be lowercase (Docker and Podman both reject
+	// uppercase), and a ULID's Crockford base32 is uppercase.
+	imageTag := "runwisp-task-" + strings.ToLower(ulid.Make().String())
 
 	buildResp, err := b.docker.ImageBuild(ctx, buildCtx, client.ImageBuildOptions{
 		Tags:        []string{imageTag},

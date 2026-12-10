@@ -640,6 +640,26 @@ func TestImageBuilder_Build_MalformedStreamFailsPromptly(t *testing.T) {
 	}
 }
 
+// TestImageBuilder_Build_TagIsLowercase pins that the built image's tag is a
+// valid repository name: Docker and Podman reject uppercase, and the tag embeds
+// a ULID, whose base32 alphabet is uppercase.
+func TestImageBuilder_Build_TagIsLowercase(t *testing.T) {
+	var built []string
+	mock := &mockDockerClient{
+		imageBuildFunc: func(_ context.Context, _ io.Reader, opts client.ImageBuildOptions) (client.ImageBuildResult, error) {
+			built = opts.Tags
+			return client.ImageBuildResult{Body: io.NopCloser(strings.NewReader(`{"stream":"ok"}`))}, nil
+		},
+	}
+	tag, err := (&ImageBuilder{docker: mock}).Build(context.Background(), &model.ContainerExecution{
+		Script:    "echo test",
+		BaseImage: "alpine",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{tag}, built)
+	assert.Regexp(t, `^runwisp-task-[0-9a-z]{26}$`, tag)
+}
+
 // TestStartCleanupUsesDetachedContextOnCtxCancel pins the M7 fix: when a start
 // fails *because* the run ctx was cancelled (a timeout or manager stop), the
 // cleanup must still run — ContainerRemove and ImageRemove must receive a
