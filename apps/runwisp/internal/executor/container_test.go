@@ -44,6 +44,29 @@ func TestValidateVolumeMount_RejectsArbitraryHostPath(t *testing.T) {
 	assert.Contains(t, err.Error(), "not allowed")
 }
 
+// A spec that can't run is refused before the build: a rejected mount used to
+// fail only after a full build, and leaked the built image on every run. A
+// bad port used to panic in network.MustParsePort.
+func TestStartRejectsInvalidSpecBeforeBuilding(t *testing.T) {
+	for name, ctr := range map[string]*model.ContainerExecution{
+		"volume":   {Volumes: []model.VolumeMount{{Host: "/etc", Container: "/etc"}}},
+		"port":     {Ports: []model.PortMapping{{Host: 8080, Container: 70000}}},
+		"protocol": {Ports: []model.PortMapping{{Host: 8080, Container: 80, Protocol: "quic"}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			built := false
+			mock := &mockDockerClient{imageBuildFunc: func(context.Context, io.Reader, client.ImageBuildOptions) (client.ImageBuildResult, error) {
+				built = true
+				return client.ImageBuildResult{Body: io.NopCloser(strings.NewReader(""))}, nil
+			}}
+			ctr.BaseImage = "alpine"
+			_, err := newContainerBackend(mock).Start(context.Background(), &model.Task{}, nil, ctr)
+			require.ErrorContains(t, err, "rejected")
+			assert.False(t, built, "an invalid spec must fail before the image is built")
+		})
+	}
+}
+
 // TestNewContainerBackend_DockerHostUnreachable forces the DOCKER_HOST branch
 // by pointing at a guaranteed-dead socket. tryDockerClient runs but Ping fails
 // so the function surfaces the unreachable error.

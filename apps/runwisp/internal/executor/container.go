@@ -60,6 +60,28 @@ func validateVolumeMount(hostPath string) error {
 	return fmt.Errorf("mounting %q is not allowed; only paths under /tmp or the working directory are permitted", hostPath)
 }
 
+// validateContainerExecution checks what can be checked without the engine:
+// every volume's host path, and every port mapping (an out-of-range port would
+// otherwise panic in network.MustParsePort).
+func validateContainerExecution(ctr *model.ContainerExecution) error {
+	for _, vol := range ctr.Volumes {
+		if err := validateVolumeMount(vol.Host); err != nil {
+			return fmt.Errorf("container volume mount rejected: %w", err)
+		}
+	}
+	for _, p := range ctr.Ports {
+		if p.Container < 1 || p.Container > 65535 || p.Host < 0 || p.Host > 65535 {
+			return fmt.Errorf("container port mapping %d:%d rejected: port out of range", p.Host, p.Container)
+		}
+		switch strings.ToLower(p.Protocol) {
+		case "", "tcp", "udp", "sctp":
+		default:
+			return fmt.Errorf("container port mapping %d:%d rejected: unknown protocol %q", p.Host, p.Container, p.Protocol)
+		}
+	}
+	return nil
+}
+
 // dockerClient abstracts the Docker SDK methods used by ContainerBackend for testability.
 type dockerClient interface {
 	ImageBuild(ctx context.Context, buildContext io.Reader, options client.ImageBuildOptions) (client.ImageBuildResult, error)
@@ -153,19 +175,22 @@ func (b *ContainerBackend) Start(ctx context.Context, task *model.Task, run *mod
 		return nil, fmt.Errorf("ContainerBackend received non-container execution: %s", def.ExecType())
 	}
 
+	// Everything checkable without the engine is checked before the build, so
+	// a spec that can't run fails at once instead of after a full build.
+	if err := validateContainerExecution(ctr); err != nil {
+		return nil, err
+	}
+
 	imageTag, err := b.builder.Build(ctx, ctr)
 	if err != nil {
 		return nil, err
 	}
 
-	for _, vol := range ctr.Volumes {
-		if err := validateVolumeMount(vol.Host); err != nil {
-			return nil, fmt.Errorf("container volume mount rejected: %w", err)
-		}
-	}
-
 	containerID, attachResp, err := b.createAndStartContainer(ctx, imageTag, ctr, task, run)
 	if err != nil {
+		// Detached: a start that failed because ctx was cancelled must still
+		// remove the image.
+		b.builder.Remove(context.WithoutCancel(ctx), imageTag)
 		return nil, err
 	}
 
@@ -302,17 +327,17 @@ func gracefulStopSeconds(d time.Duration) int {
 }
 
 // createAndStartContainer configures, creates, attaches to, and starts the
-// container. On any failure it tears down whatever was created (container,
-// image) so callers see a clean error and no leaked resources. It returns the
-// container ID and the live attach response on success.
+// container. On any failure it removes the container it created; the caller
+// removes the image. It returns the container ID and the live attach response
+// on success.
 func (b *ContainerBackend) createAndStartContainer(ctx context.Context, imageTag string, ctr *model.ContainerExecution, task *model.Task, run *model.Run) (string, client.ContainerAttachResult, error) {
 	containerConfig, hostConfig := b.buildContainerConfig(imageTag, ctr, task, run)
 
 	// Cleanup must run on a context detached from ctx: a start that fails
 	// *because* ctx was cancelled (timeout, manager stop) would otherwise pass
-	// the already-cancelled ctx to ContainerRemove/ImageRemove, which return
-	// immediately and leak the container and image. WithoutCancel keeps ctx's
-	// values but is never cancelled itself.
+	// the already-cancelled ctx to ContainerRemove, which returns immediately
+	// and leaks the container. WithoutCancel keeps ctx's values but is never
+	// cancelled itself.
 	cleanupCtx := context.WithoutCancel(ctx)
 
 	created, err := b.docker.ContainerCreate(ctx, client.ContainerCreateOptions{
@@ -320,7 +345,6 @@ func (b *ContainerBackend) createAndStartContainer(ctx context.Context, imageTag
 		HostConfig: hostConfig,
 	})
 	if err != nil {
-		b.builder.Remove(cleanupCtx, imageTag)
 		return "", client.ContainerAttachResult{}, fmt.Errorf("container create: %w", err)
 	}
 
@@ -334,14 +358,12 @@ func (b *ContainerBackend) createAndStartContainer(ctx context.Context, imageTag
 	})
 	if err != nil {
 		b.removeContainer(cleanupCtx, containerID)
-		b.builder.Remove(cleanupCtx, imageTag)
 		return "", client.ContainerAttachResult{}, fmt.Errorf("container attach: %w", err)
 	}
 
 	if _, err := b.docker.ContainerStart(ctx, containerID, client.ContainerStartOptions{}); err != nil {
 		attachResp.Close()
 		b.removeContainer(cleanupCtx, containerID)
-		b.builder.Remove(cleanupCtx, imageTag)
 		return "", client.ContainerAttachResult{}, fmt.Errorf("container start: %w", err)
 	}
 
