@@ -42,6 +42,10 @@ type Executor interface {
 	SetRunWatcher(watcher RunWatcher)
 	SetRunUpdateCallback(callback func(*model.Run))
 	SetOnProcessStarted(callback func(runID string, proc *Process))
+	// ForgetTask drops what the executor keeps for a task between its runs (a
+	// container task's cached image) once the task is gone for good. It is
+	// best-effort and returns at once; the work happens in the background.
+	ForgetTask(task *model.Task)
 }
 
 type ExecuteResult struct {
@@ -157,7 +161,7 @@ func New(opts Options) *RoutingExecutor {
 	// Availability separately governs what the Station peer may dispatch.
 	backends["http"] = &HTTPBackend{}
 	backends["shell"] = &ShellBackend{}
-	backends["container"] = cmp.Or(opts.Docker, Backend(NewLazyContainerBackend()))
+	backends["container"] = cmp.Or(opts.Docker, Backend(NewLazyContainerBackend(opts.Fingerprint)))
 	backends["compose"] = cmp.Or(opts.Compose, Backend(NewComposeBackend(opts.Fingerprint)))
 	if opts.SDK != nil {
 		backends["sdk"] = opts.SDK
@@ -209,6 +213,34 @@ func (r *RoutingExecutor) SetMinFreeDisk(n int64) {
 
 func (r *RoutingExecutor) Availability() Availability {
 	return r.availability
+}
+
+// forgetter is a backend that keeps something for a task between its runs,
+// which Forget removes.
+type forgetter interface {
+	Forget(ctx context.Context, task *model.Task)
+}
+
+// forgetTimeout bounds one ForgetTask: connecting to the engine, then the
+// removal itself.
+const forgetTimeout = 30 * time.Second
+
+// ForgetTask hands a removed task to its backend, if the backend keeps
+// anything for it.
+func (r *RoutingExecutor) ForgetTask(task *model.Task) {
+	def := task.ResolvedExecutionDef()
+	if def == nil {
+		return
+	}
+	f, ok := r.backends[def.ExecType()].(forgetter)
+	if !ok {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), forgetTimeout)
+		defer cancel()
+		f.Forget(ctx, task)
+	}()
 }
 
 // prober is a backend that can check its engine is reachable before a run.
@@ -516,16 +548,18 @@ func (r *RoutingExecutor) resolveBackend(task *model.Task, run *model.Run, write
 }
 
 func (r *RoutingExecutor) startBackend(ctx context.Context, backend Backend, task *model.Task, run *model.Run, execDef model.ExecutionDef, writer *LogWriter) (*Process, *ExecuteResult) {
-	proc, err := backend.Start(ctx, task, run, execDef)
+	runLog := func(msg string) { r.systemLine(writer, task, run, msg) }
+	proc, err := backend.Start(withRunLog(ctx, runLog), task, run, execDef)
 	if err != nil {
-		errMsg := fmt.Sprintf("failed to start %s execution: %v", execDef.ExecType(), err)
-		r.systemLine(writer, task, run, errMsg)
 		// A run stopped or timed out before its process spawned is stopped or
 		// timed out, not failed: failed is retry-eligible, and a stop must
 		// never race its own re-run.
 		if ctx.Err() != nil {
+			r.systemLine(writer, task, run, fmt.Sprintf("%s execution did not start: %v", execDef.ExecType(), err))
 			return nil, classifyExecuteResult(ctx, "", -1, err)
 		}
+		errMsg := fmt.Sprintf("failed to start %s execution: %v", execDef.ExecType(), err)
+		r.systemLine(writer, task, run, errMsg)
 		result := &ExecuteResult{ExitCode: -1, Error: errors.New(errMsg)}
 		if _, down := errors.AsType[*containerDownError](err); down {
 			result.KillReason = model.ReasonContainerDown
@@ -538,6 +572,25 @@ func (r *RoutingExecutor) startBackend(ctx context.Context, backend Backend, tas
 	return proc, nil
 }
 
+type runLogKey struct{}
+
+// withRunLog carries the run's system-line writer to the backend's Start, so
+// a backend can report progress (an image build) before its process exists.
+// It rides on ctx rather than the Backend signature because only the container
+// backend uses it, and only before Start returns.
+func withRunLog(ctx context.Context, log func(string)) context.Context {
+	return context.WithValue(ctx, runLogKey{}, log)
+}
+
+// runLogFrom returns the run log withRunLog attached to ctx, or a no-op when
+// there is none (a health check probe, a test).
+func runLogFrom(ctx context.Context) func(string) {
+	if log, ok := ctx.Value(runLogKey{}).(func(string)); ok {
+		return log
+	}
+	return func(string) {}
+}
+
 // streamProcessOutput tees both standard streams into the run's log writer
 // and blocks until each goroutine finishes. Panics inside the streamer are
 // logged so one misbehaving backend cannot abort Execute mid-flight.
@@ -545,6 +598,16 @@ func (r *RoutingExecutor) streamProcessOutput(proc *Process, writer *LogWriter, 
 	var wg sync.WaitGroup
 	r.streamOne(&wg, proc.Stdout, writer, task, run, matcher, logutil.StreamStdout)
 	r.streamOne(&wg, proc.Stderr, writer, task, run, matcher, logutil.StreamStderr)
+	if proc.Output != nil {
+		wg.Go(func() {
+			defer func() {
+				if rec := recover(); rec != nil {
+					slog.Error("Recovered from panic in output copy", "task", task.Name, "err", rec)
+				}
+			}()
+			r.copyOutput(proc.Output, writer, task, run, matcher)
+		})
+	}
 	if proc.Notices != nil {
 		for msg := range proc.Notices {
 			r.systemLine(writer, task, run, msg)
@@ -716,6 +779,49 @@ func writeCommittedLines(writer *LogWriter, stream string, texts []string) ([]in
 }
 
 func (r *RoutingExecutor) streamToFile(reader io.Reader, writer *LogWriter, task *model.Task, run *model.Run, matcher *outputMatcher, stream string) {
+	renderer := r.streamRenderer(writer, task, run, matcher, stream)
+	buf := make([]byte, StreamReadBufferSize)
+	for {
+		n, err := reader.Read(buf)
+		if n > 0 {
+			renderer.Write(buf[:n])
+		}
+		if err != nil {
+			if !errors.Is(err, io.EOF) {
+				r.captureStopped(writer, task, run, stream, err)
+			}
+			break
+		}
+	}
+
+	renderer.Close()
+}
+
+// copyOutput renders a Process.Output into the run's log: one renderer per
+// stream, fed from a single goroutine so lines land in the order they came.
+func (r *RoutingExecutor) copyOutput(output func(stdout, stderr io.Writer) error, writer *LogWriter, task *model.Task, run *model.Run, matcher *outputMatcher) {
+	stdout := r.streamRenderer(writer, task, run, matcher, logutil.StreamStdout)
+	stderr := r.streamRenderer(writer, task, run, matcher, logutil.StreamStderr)
+	if err := output(stdout, stderr); err != nil {
+		r.captureStopped(writer, task, run, "output", err)
+	}
+	stdout.Close()
+	stderr.Close()
+}
+
+// captureStopped reports an output stream that ended with an error rather than
+// EOF. A genuine I/O error (disk full, fd closed out from under us, permission
+// revoked mid-run, ...) is not the same as the process's output ending
+// normally: it goes to the daemon log and inline into the run's own log, so the
+// operator can tell the capture was cut short.
+func (r *RoutingExecutor) captureStopped(writer *LogWriter, task *model.Task, run *model.Run, stream string, err error) {
+	slog.Warn("Process output stream ended with a non-EOF error", "stream", stream, "task", task.Name, "err", err)
+	r.systemLine(writer, task, run, fmt.Sprintf("Output capture stopped: %v", err))
+}
+
+// streamRenderer returns the renderer that turns one stream's raw bytes into
+// the run's log lines and live events. The caller closes it at end of stream.
+func (r *RoutingExecutor) streamRenderer(writer *LogWriter, task *model.Task, run *model.Run, matcher *outputMatcher, stream string) *TerminalRenderer {
 	executionID := model.OrDefault(run.ExecutionID, "")
 	nowMs := func() int64 { return r.clock().UnixMilli() }
 
@@ -748,7 +854,7 @@ func (r *RoutingExecutor) streamToFile(reader io.Reader, writer *LogWriter, task
 
 	redact := newSecretRedactor(task.Secrets)
 
-	renderer := NewTerminalRenderer(
+	return NewTerminalRenderer(
 		func(lines []committedLine, frames [][]string) {
 			commitGroup(writer, stream, lines, frames, redact, publishCommitted)
 		},
@@ -757,29 +863,6 @@ func (r *RoutingExecutor) streamToFile(reader io.Reader, writer *LogWriter, task
 		},
 		nowMs,
 	)
-
-	buf := make([]byte, StreamReadBufferSize)
-	for {
-		n, err := reader.Read(buf)
-		if n > 0 {
-			renderer.Write(buf[:n])
-		}
-		if err != nil {
-			if !errors.Is(err, io.EOF) {
-				// A genuine I/O error (disk full, fd closed out from under us,
-				// permission revoked mid-run, ...) is not the same as the
-				// process's output ending normally. Surface it instead of
-				// silently treating it like EOF, both to the daemon log and
-				// inline in the run's own log so the operator can tell the
-				// capture was cut short by a real error.
-				slog.Warn("Process output stream ended with a non-EOF error", "stream", stream, "task", task.Name, "err", err)
-				r.systemLine(writer, task, run, fmt.Sprintf("Output capture stopped: %v", err))
-			}
-			break
-		}
-	}
-
-	renderer.Close()
 }
 
 // systemLine writes a daemon-authored SYSTEM line into the run's log and

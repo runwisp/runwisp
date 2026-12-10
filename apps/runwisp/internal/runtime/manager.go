@@ -415,6 +415,13 @@ func (m *defaultTaskManager) RemoveTask(taskName string) {
 	if !exists {
 		return
 	}
+	// What the executor keeps for the task goes once no run uses it: now, or
+	// when its last draining run retires (reapRetiredTaskState).
+	defer func() {
+		if len(ts.active) == 0 {
+			m.executor.ForgetTask(ts.task)
+		}
+	}()
 	ts.removed = true
 	ts.cancelPendingRetries()
 

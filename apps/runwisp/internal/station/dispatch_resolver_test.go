@@ -487,13 +487,17 @@ func TestBuildDynamicStationTask_AppliesTaskConfig(t *testing.T) {
 	assert.Equal(t, "drop_old", task.LogOnFull)
 }
 
-func TestBuildDynamicStationTask_NilTaskConfigLeavesDefaults(t *testing.T) {
+// An inline task the station sends without options gets the built-ins a
+// config task gets: a stop used to SIGKILL at once because graceful_stop was
+// left nil (read as 0) instead of the documented 5s.
+func TestBuildDynamicStationTask_NilTaskConfigGetsConfigDefaults(t *testing.T) {
 	def := &model.ShellExecution{Script: "echo hi"}
 	task := mustBuildDynamicStationTask(t, protocol.ExecutionDispatch{TaskID: "t", Options: nil}, def)
 	assert.Empty(t, task.Env)
-	assert.Zero(t, task.GracefulStopValue())
-	assert.Zero(t, task.LogMaxSize)
-	assert.Empty(t, task.LogOnFull)
+	assert.Equal(t, config.DefaultGracefulStop, task.GracefulStopValue())
+	assert.Equal(t, config.DefaultStopSignal, task.StopSignal)
+	assert.Positive(t, task.LogMaxSize)
+	assert.Equal(t, model.LogOverflowDropOld, task.LogOnFull)
 }
 
 func TestBuildDynamicStationTask_FailuresReplaceDefault(t *testing.T) {

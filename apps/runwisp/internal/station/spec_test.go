@@ -44,14 +44,17 @@ func TestSpecConversion(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"type":"container","script":"x","dockerfile":"FROM b"}`, string(out))
 
-	// A container spec has exactly one of a Dockerfile and a base image.
-	for _, bad := range []string{
-		`{"type":"container","script":"x"}`,
-		`{"type":"container","script":"x","baseImage":"a","dockerfile":"FROM b"}`,
-		`{"type":"container","script":"x","blocks":[{"label":"l","dockerfile":"RUN a"}],"dockerfile":"FROM b"}`,
+	// A container spec has exactly one of a Dockerfile and a base image, and
+	// the error says which way it's wrong: a spec with neither used to be told
+	// "not both".
+	for bad, want := range map[string]string{
+		`{"type":"container","script":"x"}`:                                                                     "needs a dockerfile or a baseImage",
+		`{"type":"container","script":"x","blocks":[{"label":"l","dockerfile":"RUN a"}]}`:                       "needs a dockerfile or a baseImage",
+		`{"type":"container","script":"x","baseImage":"a","dockerfile":"FROM b"}`:                               "not both",
+		`{"type":"container","script":"x","blocks":[{"label":"l","dockerfile":"RUN a"}],"dockerfile":"FROM b"}`: "not both",
 	} {
 		_, err = parseSpec(json.RawMessage(bad))
-		assert.Error(t, err, bad)
+		assert.ErrorContains(t, err, want, bad)
 	}
 
 	_, err = parseSpec(json.RawMessage(`{"type":"http","method":"GET","url":"https://x","body":{"kind":"xml"}}`))

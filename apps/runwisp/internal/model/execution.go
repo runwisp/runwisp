@@ -102,8 +102,10 @@ func (e *ContainerExecution) BuildDockerfile() string {
 		if !block.Enabled || block.Dockerfile == "" {
 			continue
 		}
+		// The label is a comment: kept to one line, so a newline in it can't
+		// start an instruction.
 		b.WriteString("\n# ")
-		b.WriteString(block.Label)
+		b.WriteString(strings.Join(strings.Fields(block.Label), " "))
 		b.WriteByte('\n')
 		b.WriteString(block.Dockerfile)
 		b.WriteByte('\n')
@@ -111,12 +113,26 @@ func (e *ContainerExecution) BuildDockerfile() string {
 
 	b.WriteString("\nCOPY script.sh /runwisp-script.sh\n")
 	b.WriteString("RUN chmod +x /runwisp-script.sh\n")
-	// -e for the same reason the host shell backend passes it: a multi-line
-	// script whose middle line fails must not exit 0 and be recorded as a
-	// successful run. See executor.shellArgs.
-	b.WriteString("ENTRYPOINT [\"/bin/sh\", \"-e\", \"/runwisp-script.sh\"]\n")
+	if strings.HasPrefix(e.ScriptFile(), "#!") {
+		// The script names its interpreter (#!/bin/bash, #!/usr/bin/env
+		// python3): exec it so the kernel honours that, as running the file
+		// on any host would.
+		b.WriteString("ENTRYPOINT [\"/runwisp-script.sh\"]\n")
+	} else {
+		// -e for the same reason the host shell backend passes it: a
+		// multi-line script whose middle line fails must not exit 0 and be
+		// recorded as a successful run. See executor.shellArgs.
+		b.WriteString("ENTRYPOINT [\"/bin/sh\", \"-e\", \"/runwisp-script.sh\"]\n")
+	}
 
 	return b.String()
+}
+
+// ScriptFile is the script as written to the image: CRLF line endings become
+// LF, since a shell reads the CR as part of each line (X=abc\r) and the
+// kernel as part of the shebang's interpreter path.
+func (e *ContainerExecution) ScriptFile() string {
+	return strings.ReplaceAll(e.Script, "\r\n", "\n")
 }
 
 // --- HTTP execution ---

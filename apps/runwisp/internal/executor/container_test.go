@@ -15,6 +15,7 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -22,6 +23,8 @@ import (
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/events"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/logutil"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -44,12 +47,35 @@ func TestValidateVolumeMount_RejectsArbitraryHostPath(t *testing.T) {
 	assert.Contains(t, err.Error(), "not allowed")
 }
 
+// A spec that can't run is refused before the build: a rejected mount used to
+// fail only after a full build, and leaked the built image on every run. A
+// bad port used to panic in network.MustParsePort.
+func TestStartRejectsInvalidSpecBeforeBuilding(t *testing.T) {
+	for name, ctr := range map[string]*model.ContainerExecution{
+		"volume":   {Volumes: []model.VolumeMount{{Host: "/etc", Container: "/etc"}}},
+		"port":     {Ports: []model.PortMapping{{Host: 8080, Container: 70000}}},
+		"protocol": {Ports: []model.PortMapping{{Host: 8080, Container: 80, Protocol: "quic"}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			built := false
+			mock := &mockDockerClient{imageBuildFunc: func(context.Context, io.Reader, client.ImageBuildOptions) (client.ImageBuildResult, error) {
+				built = true
+				return client.ImageBuildResult{Body: io.NopCloser(strings.NewReader(""))}, nil
+			}}
+			ctr.BaseImage = "alpine"
+			_, err := newContainerBackend(mock, "").Start(context.Background(), &model.Task{}, nil, ctr)
+			require.ErrorContains(t, err, "rejected")
+			assert.False(t, built, "an invalid spec must fail before the image is built")
+		})
+	}
+}
+
 // TestNewContainerBackend_DockerHostUnreachable forces the DOCKER_HOST branch
 // by pointing at a guaranteed-dead socket. tryDockerClient runs but Ping fails
 // so the function surfaces the unreachable error.
 func TestNewContainerBackend_DockerHostUnreachable(t *testing.T) {
 	t.Setenv("DOCKER_HOST", "unix:///dev/null/does-not-exist-runwisp-test.sock")
-	_, err := NewContainerBackend(context.Background())
+	_, err := NewContainerBackend(context.Background(), "")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "docker daemon unreachable")
 }
@@ -73,7 +99,7 @@ func TestNewContainerBackend_NoDockerNoPodmanSurfacesHelpMessage(t *testing.T) {
 	}
 
 	t.Setenv("DOCKER_HOST", "")
-	_, err := NewContainerBackend(context.Background())
+	_, err := NewContainerBackend(context.Background(), "")
 	require.Error(t, err)
 	// Either tryDockerClient's error (default socket) or the fallback help.
 	msg := err.Error()
@@ -94,6 +120,7 @@ type mockDockerClient struct {
 	containerStopFunc   func(ctx context.Context, ctr string, options client.ContainerStopOptions) (client.ContainerStopResult, error)
 	containerKillFunc   func(ctx context.Context, ctr string, options client.ContainerKillOptions) (client.ContainerKillResult, error)
 	containerRemoveFunc func(ctx context.Context, ctr string, options client.ContainerRemoveOptions) (client.ContainerRemoveResult, error)
+	imagePruneFunc      func(ctx context.Context, options client.ImagePruneOptions) (client.ImagePruneResult, error)
 	imageRemoveFunc     func(ctx context.Context, imageRef string, options client.ImageRemoveOptions) (client.ImageRemoveResult, error)
 }
 
@@ -162,6 +189,13 @@ func (m *mockDockerClient) ImageRemove(ctx context.Context, imageRef string, opt
 	return client.ImageRemoveResult{}, nil
 }
 
+func (m *mockDockerClient) ImagePrune(ctx context.Context, options client.ImagePruneOptions) (client.ImagePruneResult, error) {
+	if m.imagePruneFunc != nil {
+		return m.imagePruneFunc(ctx, options)
+	}
+	return client.ImagePruneResult{}, nil
+}
+
 // --- Tests ---
 
 // mockConn implements net.Conn for testing HijackedResponse.
@@ -178,10 +212,14 @@ func (m *mockConn) SetReadDeadline(time.Time) error  { return nil }
 func (m *mockConn) SetWriteDeadline(time.Time) error { return nil }
 
 // dockerStdoutFrame wraps payload in a Docker multiplexed stdout frame (8-byte header).
-func dockerStdoutFrame(payload string) []byte {
+func dockerStdoutFrame(payload string) []byte { return dockerFrame(1, payload) }
+
+// dockerFrame wraps payload in a Docker multiplexed frame for stream (1 stdout,
+// 2 stderr).
+func dockerFrame(stream byte, payload string) []byte {
 	var buf bytes.Buffer
 	header := [8]byte{}
-	header[0] = 1 // stdout stream type
+	header[0] = stream
 	binary.BigEndian.PutUint32(header[4:], uint32(len(payload)))
 	buf.Write(header[:])
 	buf.WriteString(payload)
@@ -229,7 +267,7 @@ func TestBuildContext(t *testing.T) {
 }
 
 func TestBuildContainerConfig(t *testing.T) {
-	b := newContainerBackend(&mockDockerClient{})
+	b := newContainerBackend(&mockDockerClient{}, "")
 	ctr := &model.ContainerExecution{
 		Script:    "echo test",
 		BaseImage: "ubuntu:22.04",
@@ -266,7 +304,7 @@ func TestBuildContainerConfig(t *testing.T) {
 }
 
 func TestBuildContainerConfigEmpty(t *testing.T) {
-	b := newContainerBackend(&mockDockerClient{})
+	b := newContainerBackend(&mockDockerClient{}, "")
 	ctr := &model.ContainerExecution{
 		Script:    "echo test",
 		BaseImage: "alpine",
@@ -292,7 +330,7 @@ func TestBuildContainerConfigEmpty(t *testing.T) {
 // no error, warning, or log, and inconsistently: the same ctr.Env passed
 // through unfiltered whenever the Task had nothing to overlay.
 func TestBuildContainerConfig_CtrEnvNotFilteredAsDaemonEnv(t *testing.T) {
-	b := newContainerBackend(&mockDockerClient{})
+	b := newContainerBackend(&mockDockerClient{}, "")
 	ctr := &model.ContainerExecution{
 		Script:    "echo test",
 		BaseImage: "alpine",
@@ -308,7 +346,7 @@ func TestBuildContainerConfig_CtrEnvNotFilteredAsDaemonEnv(t *testing.T) {
 }
 
 func TestStartRejectsNonContainerExecution(t *testing.T) {
-	b := newContainerBackend(&mockDockerClient{})
+	b := newContainerBackend(&mockDockerClient{}, "")
 	_, err := b.Start(context.Background(), &model.Task{}, nil, &model.ShellExecution{Script: "echo hi"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "non-container execution")
@@ -320,7 +358,7 @@ func TestStartBuildFailure(t *testing.T) {
 			return client.ImageBuildResult{}, fmt.Errorf("build error")
 		},
 	}
-	b := newContainerBackend(mock)
+	b := newContainerBackend(mock, "")
 
 	_, err := b.Start(context.Background(), &model.Task{}, nil, &model.ContainerExecution{
 		Script:    "echo test",
@@ -339,7 +377,7 @@ func TestStartBuildOutputError(t *testing.T) {
 			}, nil
 		},
 	}
-	b := newContainerBackend(mock)
+	b := newContainerBackend(mock, "")
 
 	_, err := b.Start(context.Background(), &model.Task{}, nil, &model.ContainerExecution{
 		Script:    "echo test",
@@ -351,7 +389,6 @@ func TestStartBuildOutputError(t *testing.T) {
 }
 
 func TestStartContainerCreateFailure(t *testing.T) {
-	imageRemoved := false
 	mock := &mockDockerClient{
 		imageBuildFunc: func(ctx context.Context, buildContext io.Reader, options client.ImageBuildOptions) (client.ImageBuildResult, error) {
 			return client.ImageBuildResult{
@@ -361,12 +398,8 @@ func TestStartContainerCreateFailure(t *testing.T) {
 		containerCreateFunc: func(ctx context.Context, options client.ContainerCreateOptions) (client.ContainerCreateResult, error) {
 			return client.ContainerCreateResult{}, fmt.Errorf("create failed")
 		},
-		imageRemoveFunc: func(ctx context.Context, imageRef string, options client.ImageRemoveOptions) (client.ImageRemoveResult, error) {
-			imageRemoved = true
-			return client.ImageRemoveResult{}, nil
-		},
 	}
-	b := newContainerBackend(mock)
+	b := newContainerBackend(mock, "")
 
 	_, err := b.Start(context.Background(), &model.Task{}, nil, &model.ContainerExecution{
 		Script:    "echo test",
@@ -374,12 +407,10 @@ func TestStartContainerCreateFailure(t *testing.T) {
 	})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "container create")
-	assert.True(t, imageRemoved, "image should be cleaned up after create failure")
 }
 
 func TestStartContainerAttachFailure(t *testing.T) {
 	containerRemoved := false
-	imageRemoved := false
 	mock := &mockDockerClient{
 		imageBuildFunc: func(ctx context.Context, buildContext io.Reader, options client.ImageBuildOptions) (client.ImageBuildResult, error) {
 			return client.ImageBuildResult{
@@ -393,12 +424,8 @@ func TestStartContainerAttachFailure(t *testing.T) {
 			containerRemoved = true
 			return client.ContainerRemoveResult{}, nil
 		},
-		imageRemoveFunc: func(ctx context.Context, imageRef string, options client.ImageRemoveOptions) (client.ImageRemoveResult, error) {
-			imageRemoved = true
-			return client.ImageRemoveResult{}, nil
-		},
 	}
-	b := newContainerBackend(mock)
+	b := newContainerBackend(mock, "")
 
 	_, err := b.Start(context.Background(), &model.Task{}, nil, &model.ContainerExecution{
 		Script:    "echo test",
@@ -407,12 +434,31 @@ func TestStartContainerAttachFailure(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "container attach")
 	assert.True(t, containerRemoved, "container should be cleaned up after attach failure")
-	assert.True(t, imageRemoved, "image should be cleaned up after attach failure")
+}
+
+// Podman reports a host port clash only as an opaque attach failure; the
+// error names the port instead.
+func TestStartAttachFailureNamesHostPortInUse(t *testing.T) {
+	ln, err := net.Listen("tcp", ":0")
+	require.NoError(t, err)
+	defer ln.Close()
+	port := ln.Addr().(*net.TCPAddr).Port
+	mock := &mockDockerClient{
+		containerAttachFunc: func(context.Context, string, client.ContainerAttachOptions) (client.ContainerAttachResult, error) {
+			return client.ContainerAttachResult{}, fmt.Errorf("unable to upgrade to tcp, received 500")
+		},
+	}
+
+	_, err = newContainerBackend(mock, "").Start(context.Background(), &model.Task{}, nil, &model.ContainerExecution{
+		BaseImage: "alpine",
+		Ports:     []model.PortMapping{{Host: port, Container: 80}},
+	})
+
+	require.ErrorContains(t, err, fmt.Sprintf("host port %d is already in use", port))
 }
 
 func TestStartContainerStartFailure(t *testing.T) {
 	containerRemoved := false
-	imageRemoved := false
 	mock := &mockDockerClient{
 		imageBuildFunc: func(ctx context.Context, buildContext io.Reader, options client.ImageBuildOptions) (client.ImageBuildResult, error) {
 			return client.ImageBuildResult{
@@ -429,12 +475,8 @@ func TestStartContainerStartFailure(t *testing.T) {
 			containerRemoved = true
 			return client.ContainerRemoveResult{}, nil
 		},
-		imageRemoveFunc: func(ctx context.Context, imageRef string, options client.ImageRemoveOptions) (client.ImageRemoveResult, error) {
-			imageRemoved = true
-			return client.ImageRemoveResult{}, nil
-		},
 	}
-	b := newContainerBackend(mock)
+	b := newContainerBackend(mock, "")
 
 	_, err := b.Start(context.Background(), &model.Task{}, nil, &model.ContainerExecution{
 		Script:    "echo test",
@@ -443,7 +485,6 @@ func TestStartContainerStartFailure(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "container start")
 	assert.True(t, containerRemoved)
-	assert.True(t, imageRemoved)
 }
 
 func TestStartSuccess(t *testing.T) {
@@ -463,7 +504,7 @@ func TestStartSuccess(t *testing.T) {
 			return client.ContainerWaitResult{Result: ch, Error: make(chan error)}
 		},
 	}
-	b := newContainerBackend(mock)
+	b := newContainerBackend(mock, "")
 
 	proc, err := b.Start(context.Background(), &model.Task{}, nil, &model.ContainerExecution{
 		Script:    "echo hello",
@@ -472,9 +513,9 @@ func TestStartSuccess(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, proc)
 
-	output, err := io.ReadAll(proc.Stdout)
-	require.NoError(t, err)
-	assert.Contains(t, string(output), "hello world")
+	var output bytes.Buffer
+	require.NoError(t, proc.Output(&output, io.Discard))
+	assert.Contains(t, output.String(), "hello world")
 
 	exitCode, err := proc.Wait()
 	require.NoError(t, err)
@@ -514,7 +555,7 @@ func TestStartGracefulStopUsesSignalAndTimeout(t *testing.T) {
 			return client.ContainerKillResult{}, nil
 		},
 	}
-	b := newContainerBackend(mock)
+	b := newContainerBackend(mock, "")
 
 	ctx, cancel := context.WithCancel(context.Background())
 	task := &model.Task{StopSignal: "SIGTERM", GracefulStop: durPtr(3 * time.Second)}
@@ -572,7 +613,7 @@ func TestStartWatcherDoesNotGracefulStopAfterCleanSuccess(t *testing.T) {
 				return client.ContainerStopResult{}, nil
 			},
 		}
-		b := newContainerBackend(mock)
+		b := newContainerBackend(mock, "")
 		ctx, cancel := context.WithCancel(context.Background())
 
 		task := &model.Task{StopSignal: "SIGTERM", GracefulStop: durPtr(time.Second)}
@@ -625,7 +666,7 @@ func TestImageBuilder_Build_MalformedStreamFailsPromptly(t *testing.T) {
 		tag, err := builder.Build(context.Background(), &model.ContainerExecution{
 			Script:    "echo test",
 			BaseImage: "alpine",
-		})
+		}, "t")
 		done <- result{tag, err}
 	}()
 
@@ -640,20 +681,58 @@ func TestImageBuilder_Build_MalformedStreamFailsPromptly(t *testing.T) {
 	}
 }
 
+// A task's image keeps one tag across runs, so an unchanged rerun reuses the
+// cached layers, and each build prunes only the dangling images its own label
+// marks: earlier builds of the same task. The tag must be a valid repository
+// name (lowercase).
+func TestStartBuildsUnderTaskTagAndPrunesItsOwnImages(t *testing.T) {
+	var built []client.ImageBuildOptions
+	var pruned []client.Filters
+	var created []string
+	mock := &mockDockerClient{
+		imageBuildFunc: func(_ context.Context, _ io.Reader, opts client.ImageBuildOptions) (client.ImageBuildResult, error) {
+			built = append(built, opts)
+			return client.ImageBuildResult{Body: io.NopCloser(strings.NewReader(`{"stream":"ok"}` + "\n" + `{"aux":{"ID":"sha256:abc"}}`))}, nil
+		},
+		imagePruneFunc: func(_ context.Context, opts client.ImagePruneOptions) (client.ImagePruneResult, error) {
+			pruned = append(pruned, opts.Filters)
+			return client.ImagePruneResult{}, nil
+		},
+		containerCreateFunc: func(_ context.Context, opts client.ContainerCreateOptions) (client.ContainerCreateResult, error) {
+			created = append(created, opts.Config.Image)
+			return client.ContainerCreateResult{ID: "c"}, nil
+		},
+	}
+	b := newContainerBackend(mock, "fp")
+	for _, name := range []string{"backup", "backup", "other"} {
+		proc, err := b.Start(context.Background(), &model.Task{Name: name}, nil, &model.ContainerExecution{BaseImage: "alpine"})
+		require.NoError(t, err)
+		proc.Cleanup()
+	}
+
+	require.Len(t, built, 3)
+	tag := built[0].Tags[0]
+	assert.Regexp(t, `^runwisp-task-[0-9a-f]{20}$`, tag)
+	assert.Equal(t, []string{tag}, built[1].Tags, "a task builds under the same tag every run")
+	assert.NotEqual(t, tag, built[2].Tags[0], "another task gets its own tag")
+	assert.Equal(t, map[string]string{imageLabel: tag}, built[0].Labels)
+	assert.NotEqual(t, tag, imageTag("other-daemon", "backup"), "another daemon's task gets its own tag")
+	assert.Equal(t, make(client.Filters).Add("dangling", "true").Add("label", imageLabel+"="+tag), pruned[0])
+	assert.Equal(t, "sha256:abc", created[0], "the container runs the image built, not whatever the tag names by then")
+}
+
 // TestStartCleanupUsesDetachedContextOnCtxCancel pins the M7 fix: when a start
 // fails *because* the run ctx was cancelled (a timeout or manager stop), the
-// cleanup must still run — ContainerRemove and ImageRemove must receive a
-// context that is NOT cancelled (context.WithoutCancel), or Docker rejects the
-// calls immediately and the container + image leak. We cancel the run ctx, fail
-// ContainerStart, and assert both cleanup calls fired on a live context.
+// cleanup must still run — ContainerRemove must receive a context that is NOT
+// cancelled (context.WithoutCancel), or Docker rejects the call immediately and
+// the container leaks. We cancel the run ctx, fail ContainerStart, and assert
+// the cleanup call fired on a live context.
 func TestStartCleanupUsesDetachedContextOnCtxCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 
 	var (
 		containerRemoveCalled bool
 		containerRemoveCtxErr error
-		imageRemoveCalled     bool
-		imageRemoveCtxErr     error
 	)
 	mock := &mockDockerClient{
 		imageBuildFunc: func(_ context.Context, _ io.Reader, _ client.ImageBuildOptions) (client.ImageBuildResult, error) {
@@ -672,13 +751,8 @@ func TestStartCleanupUsesDetachedContextOnCtxCancel(t *testing.T) {
 			containerRemoveCtxErr = rmCtx.Err()
 			return client.ContainerRemoveResult{}, nil
 		},
-		imageRemoveFunc: func(rmCtx context.Context, _ string, _ client.ImageRemoveOptions) (client.ImageRemoveResult, error) {
-			imageRemoveCalled = true
-			imageRemoveCtxErr = rmCtx.Err()
-			return client.ImageRemoveResult{}, nil
-		},
 	}
-	b := newContainerBackend(mock)
+	b := newContainerBackend(mock, "")
 
 	_, err := b.Start(ctx, &model.Task{}, nil, &model.ContainerExecution{
 		Script:    "echo test",
@@ -688,11 +762,8 @@ func TestStartCleanupUsesDetachedContextOnCtxCancel(t *testing.T) {
 	assert.Contains(t, err.Error(), "container start")
 
 	require.True(t, containerRemoveCalled, "the orphaned container must still be removed")
-	require.True(t, imageRemoveCalled, "the built image must still be removed")
 	assert.NoError(t, containerRemoveCtxErr,
 		"ContainerRemove must run on a detached (non-cancelled) context, else the container leaks")
-	assert.NoError(t, imageRemoveCtxErr,
-		"ImageRemove must run on a detached (non-cancelled) context, else the image leaks")
 }
 
 func TestStartWaitError(t *testing.T) {
@@ -712,7 +783,7 @@ func TestStartWaitError(t *testing.T) {
 			return client.ContainerWaitResult{Result: make(chan container.WaitResponse), Error: errCh}
 		},
 	}
-	b := newContainerBackend(mock)
+	b := newContainerBackend(mock, "")
 
 	proc, err := b.Start(context.Background(), &model.Task{}, nil, &model.ContainerExecution{
 		Script:    "exit 1",
@@ -743,7 +814,7 @@ func TestStartNonZeroExitCode(t *testing.T) {
 			return client.ContainerWaitResult{Result: ch, Error: make(chan error)}
 		},
 	}
-	b := newContainerBackend(mock)
+	b := newContainerBackend(mock, "")
 
 	proc, err := b.Start(context.Background(), &model.Task{}, nil, &model.ContainerExecution{
 		Script:    "exit 42",
@@ -815,7 +886,7 @@ func TestBuildContextWithDockerfileBlocks(t *testing.T) {
 }
 
 func TestBuildContainerConfigPortDefaultProtocol(t *testing.T) {
-	b := newContainerBackend(&mockDockerClient{})
+	b := newContainerBackend(&mockDockerClient{}, "")
 	ctr := &model.ContainerExecution{
 		Script:    "echo test",
 		BaseImage: "alpine",
@@ -832,7 +903,7 @@ func TestBuildContainerConfigPortDefaultProtocol(t *testing.T) {
 }
 
 // TestCleanupBoundedWhenDockerHangs pins the fix for the shutdown-hang bug:
-// Process.Cleanup used to call ContainerRemove/ImageRemove on
+// Process.Cleanup used to call ContainerRemove on
 // context.Background(), so a hung (not merely unreachable) Docker/Podman
 // engine could block the daemon shutdown coordinator's ForceKill goroutine
 // forever. Cleanup must now bound those calls with containerCleanupTimeout,
@@ -859,7 +930,7 @@ func TestCleanupBoundedWhenDockerHangs(t *testing.T) {
 			return client.ContainerRemoveResult{}, ctx.Err()
 		},
 	}
-	b := newContainerBackend(mock)
+	b := newContainerBackend(mock, "")
 
 	proc, err := b.Start(context.Background(), &model.Task{}, nil, &model.ContainerExecution{
 		Script:    "echo test",
@@ -914,7 +985,7 @@ func TestForceKillBoundedWhenDockerHangs(t *testing.T) {
 			return client.ContainerKillResult{}, ctx.Err()
 		},
 	}
-	b := newContainerBackend(mock)
+	b := newContainerBackend(mock, "")
 
 	proc, err := b.Start(context.Background(), &model.Task{}, nil, &model.ContainerExecution{
 		Script:    "echo test",
@@ -966,7 +1037,7 @@ func TestGracefulStopContainerHonoursGracePeriod(t *testing.T) {
 			return client.ContainerStopResult{}, nil
 		},
 	}
-	b := newContainerBackend(mock)
+	b := newContainerBackend(mock, "")
 
 	done := make(chan struct{})
 	go func() {
@@ -1047,7 +1118,7 @@ func TestStartWedgedEngineDoesNotHangRun(t *testing.T) {
 			return client.ContainerKillResult{}, ctx.Err()
 		},
 	}
-	b := newContainerBackend(mock)
+	b := newContainerBackend(mock, "")
 
 	ctx, cancel := context.WithCancel(context.Background())
 	proc, err := b.Start(ctx, &model.Task{}, nil, &model.ContainerExecution{Script: "sleep 100", BaseImage: "alpine"})
@@ -1057,8 +1128,7 @@ func TestStartWedgedEngineDoesNotHangRun(t *testing.T) {
 	// run goroutine blocks first), then Wait, then Cleanup.
 	finished := make(chan struct{})
 	go func() {
-		io.Copy(io.Discard, proc.Stdout)
-		io.Copy(io.Discard, proc.Stderr)
+		_ = proc.Output(io.Discard, io.Discard)
 		proc.Wait()
 		proc.Cleanup()
 		close(finished)
@@ -1081,25 +1151,49 @@ func TestRemoveContainerLogsError(t *testing.T) {
 			return client.ContainerRemoveResult{}, fmt.Errorf("remove failed")
 		},
 	}
-	b := newContainerBackend(mock)
+	b := newContainerBackend(mock, "")
 
 	// Should not panic, should log warning
 	b.removeContainer(context.Background(), "test-id")
 	assert.True(t, called)
 }
 
-func TestRemoveImageLogsError(t *testing.T) {
+// A removed task's cached image goes with it, parent layers included, but
+// never by force: an image a container still uses stays.
+func TestExecutorForgetTaskRemovesContainerImage(t *testing.T) {
+	removed := make(chan client.ImageRemoveOptions, 1)
+	var removedTag string
+	mock := &mockDockerClient{imageRemoveFunc: func(_ context.Context, tag string, opts client.ImageRemoveOptions) (client.ImageRemoveResult, error) {
+		removedTag = tag
+		removed <- opts
+		return client.ImageRemoveResult{}, nil
+	}}
+	e := newTestExecutor(t, Options{Docker: newContainerBackend(mock, "fp")})
+
+	e.ForgetTask(&model.Task{Name: "shell-task", Run: "true"}) // nothing kept, nothing removed
+	e.ForgetTask(&model.Task{Name: "ctr", ExecutionDef: &model.ContainerExecution{BaseImage: "alpine"}})
+
+	select {
+	case opts := <-removed:
+		assert.Equal(t, imageTag("fp", "ctr"), removedTag)
+		assert.Equal(t, client.ImageRemoveOptions{PruneChildren: true}, opts)
+	case <-time.After(2 * time.Second):
+		t.Fatal("the removed container task's image was never removed")
+	}
+}
+
+func TestPruneLogsError(t *testing.T) {
 	called := false
 	mock := &mockDockerClient{
-		imageRemoveFunc: func(ctx context.Context, imageRef string, options client.ImageRemoveOptions) (client.ImageRemoveResult, error) {
+		imagePruneFunc: func(context.Context, client.ImagePruneOptions) (client.ImagePruneResult, error) {
 			called = true
-			return client.ImageRemoveResult{}, fmt.Errorf("remove failed")
+			return client.ImagePruneResult{}, fmt.Errorf("prune failed")
 		},
 	}
 	builder := &ImageBuilder{docker: mock}
 
 	// Should not panic, should log warning
-	builder.Remove(context.Background(), "test-tag")
+	builder.prune(context.Background(), "test-tag")
 	assert.True(t, called)
 }
 
@@ -1122,7 +1216,7 @@ func TestStartBuildOutputMultipleMessages(t *testing.T) {
 			return newHijackedResponse(""), nil
 		},
 	}
-	b := newContainerBackend(mock)
+	b := newContainerBackend(mock, "")
 
 	proc, err := b.Start(context.Background(), &model.Task{}, nil, &model.ContainerExecution{
 		Script:    "echo ok",
@@ -1148,7 +1242,7 @@ func TestStartPassesBuildOptions(t *testing.T) {
 			return newHijackedResponse(""), nil
 		},
 	}
-	b := newContainerBackend(mock)
+	b := newContainerBackend(mock, "")
 
 	proc, err := b.Start(context.Background(), &model.Task{}, nil, &model.ContainerExecution{
 		Script:    "echo test",
@@ -1174,7 +1268,7 @@ func TestContainerAttachOptions(t *testing.T) {
 			return newHijackedResponse(""), nil
 		},
 	}
-	b := newContainerBackend(mock)
+	b := newContainerBackend(mock, "")
 
 	proc, err := b.Start(context.Background(), &model.Task{}, nil, &model.ContainerExecution{
 		Script:    "echo hello",
@@ -1240,7 +1334,7 @@ func TestStartCleanupBuildError(t *testing.T) {
 			return client.ImageBuildResult{Body: errBody}, nil
 		},
 	}
-	b := newContainerBackend(mock)
+	b := newContainerBackend(mock, "")
 
 	_, err := b.Start(context.Background(), &model.Task{}, nil, &model.ContainerExecution{
 		Script:    "echo test",
@@ -1287,4 +1381,42 @@ func TestBuildOutputJSONParsing(t *testing.T) {
 			}
 		}
 	}
+}
+
+// Lines keep the order of the attach stream's frames: split into a stdout and
+// a stderr reader, a loop alternating the two came out grouped by stream.
+func TestExecute_ContainerOutputKeepsStreamOrder(t *testing.T) {
+	var frames, want []byte
+	for i := range 50 {
+		out, errLine := fmt.Sprintf("out%d\n", i), fmt.Sprintf("err%d\n", i)
+		frames = append(frames, dockerFrame(1, out)...)
+		frames = append(frames, dockerFrame(2, errLine)...)
+		want = append(want, out+errLine...)
+	}
+	mock := &mockDockerClient{
+		imageBuildFunc: buildStream(),
+		containerAttachFunc: func(context.Context, string, client.ContainerAttachOptions) (client.ContainerAttachResult, error) {
+			conn := &mockConn{Reader: bytes.NewReader(frames)}
+			return client.ContainerAttachResult{HijackedResponse: client.NewHijackedResponse(conn, "")}, nil
+		},
+	}
+	eb := events.NewEventBus()
+	var got []byte
+	var mu sync.Mutex
+	eb.Subscribe(events.EventLogLine, func(e events.Event) {
+		if line, ok := e.Data.(events.LogLineEvent); ok && line.Stream != logutil.StreamSystem {
+			mu.Lock()
+			got = append(got, line.Text+"\n"...)
+			mu.Unlock()
+		}
+	})
+	e := newTestExecutor(t, Options{EventBus: eb, Docker: newContainerBackend(mock, "")})
+	task := &model.Task{Name: "ctr", ExecutionDef: &model.ContainerExecution{BaseImage: "alpine"}}
+
+	result := e.Execute(context.Background(), task, &model.Run{ID: "run-1"})
+
+	require.NoError(t, result.Error)
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Equal(t, string(want), string(got))
 }

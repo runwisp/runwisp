@@ -6,6 +6,7 @@ package executor
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -25,11 +26,13 @@ var containerConnectTimeout = 10 * time.Second
 type LazyContainerBackend struct {
 	mu      sync.Mutex
 	backend *ContainerBackend
+	scope   string
 }
 
-// NewLazyContainerBackend returns a Backend that connects to Docker on first use.
-func NewLazyContainerBackend() Backend {
-	return &LazyContainerBackend{}
+// NewLazyContainerBackend returns a Backend that connects to Docker on first
+// use. scope is the daemon's fingerprint (see ContainerBackend).
+func NewLazyContainerBackend(scope string) Backend {
+	return &LazyContainerBackend{scope: scope}
 }
 
 func (l *LazyContainerBackend) Start(ctx context.Context, task *model.Task, run *model.Run, def model.ExecutionDef) (*Process, error) {
@@ -38,6 +41,17 @@ func (l *LazyContainerBackend) Start(ctx context.Context, task *model.Task, run 
 		return nil, fmt.Errorf("docker backend unavailable: %w", err)
 	}
 	return b.Start(ctx, task, run, def)
+}
+
+// Forget removes a removed task's cached image (ContainerBackend.Forget),
+// connecting to the engine first if no run has yet.
+func (l *LazyContainerBackend) Forget(ctx context.Context, task *model.Task) {
+	b, err := l.ensureConnected(ctx)
+	if err != nil {
+		slog.Warn("Cannot remove a removed task's image: docker backend unavailable", "task", task.Name, "err", err)
+		return
+	}
+	b.Forget(ctx, task)
 }
 
 // Probe connects to Docker or Podman now, so availability can be reported
@@ -59,7 +73,7 @@ func (l *LazyContainerBackend) ensureConnected(ctx context.Context) (*ContainerB
 	// timeout); the caller's ctx still cancels earlier if the run is stopped.
 	probeCtx, cancel := context.WithTimeout(ctx, containerConnectTimeout)
 	defer cancel()
-	b, err := NewContainerBackend(probeCtx)
+	b, err := NewContainerBackend(probeCtx, l.scope)
 	if err != nil {
 		return nil, err
 	}

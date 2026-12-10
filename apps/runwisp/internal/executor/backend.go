@@ -25,8 +25,14 @@ type Backend interface {
 
 // Process represents a running execution whose output can be streamed.
 type Process struct {
-	Stdout  io.ReadCloser // main output stream
-	Stderr  io.ReadCloser // error stream (nil when not applicable)
+	Stdout io.ReadCloser // main output stream
+	Stderr io.ReadCloser // error stream (nil when not applicable)
+	// Output, when set, takes the place of Stdout and Stderr: the executor
+	// calls it once, and it copies the process's output into the two writers
+	// in the order the process wrote it until the output ends (nil) or fails.
+	// A container's attach stream carries both streams as ordered frames;
+	// split into two readers, their lines raced each other into the log.
+	Output  func(stdout, stderr io.Writer) error
 	Wait    func() (exitCode int, err error)
 	Cleanup func() // optional: clean up temp resources after Wait
 	// ExitHint, when non-nil, is called after a non-zero exit the run did not

@@ -69,16 +69,23 @@ func ApplyDefaults(cfg *Config) {
 	}
 
 	for i := range cfg.Tasks {
-		task := &cfg.Tasks[i]
-
-		if task.Kind.IsService() {
-			applyServiceDefaults(task, cfg.Defaults)
-		} else {
-			applyTaskDefaults(task)
-		}
-		applyInheritedDefaults(task, cfg.Defaults)
-		applyHealthCheckDefaults(task, cfg.Defaults)
+		ApplyUnitDefaults(&cfg.Tasks[i], cfg.Defaults)
 	}
+}
+
+// ApplyUnitDefaults fills one task's or service's omitted fields from d, then
+// from the built-in defaults. ApplyDefaults runs it on every config unit; the
+// station client runs it with an empty Defaults on the units the control plane
+// declares, which have no [defaults] block but must get the same built-ins
+// (graceful_stop, stop_signal, the log cap, ...) a config unit gets.
+func ApplyUnitDefaults(task *model.Task, d Defaults) {
+	if task.Kind.IsService() {
+		applyServiceDefaults(task, d)
+	} else {
+		applyTaskDefaults(task)
+	}
+	applyInheritedDefaults(task, d)
+	applyHealthCheckDefaults(task, d)
 }
 
 // applyInheritedDefaults copies [defaults] values into unit fields that were

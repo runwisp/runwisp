@@ -170,6 +170,7 @@ func buildDynamicStationTask(dispatch protocol.ExecutionDispatch, execDef model.
 	if err := applyRunOptions(task, dispatch.Options); err != nil {
 		return nil, err
 	}
+	config.ApplyUnitDefaults(task, config.Defaults{})
 
 	params, err := dispatchParams(dispatch.Params)
 	if err != nil {

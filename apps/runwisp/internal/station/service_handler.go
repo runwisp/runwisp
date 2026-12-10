@@ -230,6 +230,7 @@ func (h *InboundHandler) buildServiceTask(svc protocol.ServiceApply, taskName st
 	if err := applyRunOptions(task, svc.Options); err != nil {
 		return nil, err
 	}
+	config.ApplyUnitDefaults(task, config.Defaults{})
 	return task, nil
 }
 

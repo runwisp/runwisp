@@ -5,13 +5,17 @@ package executor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"syscall"
 	"time"
 
 	"log/slog"
@@ -31,7 +35,7 @@ var allowedVolumePrefixes = []string{
 }
 
 // containerCleanupTimeout bounds every Docker SDK call issued outside a run's
-// own context: ContainerRemove/ImageRemove from Process.Cleanup, ContainerKill
+// own context: ContainerRemove from Process.Cleanup, ContainerKill
 // from ForceKill, and ContainerStop from the graceful-stop watcher. ForceKill
 // runs under the task manager's lock (see forceKillSurvivors), so a hung
 // Docker/Podman engine would otherwise freeze every task operation, not just
@@ -60,6 +64,28 @@ func validateVolumeMount(hostPath string) error {
 	return fmt.Errorf("mounting %q is not allowed; only paths under /tmp or the working directory are permitted", hostPath)
 }
 
+// validateContainerExecution checks what can be checked without the engine:
+// every volume's host path, and every port mapping (an out-of-range port would
+// otherwise panic in network.MustParsePort).
+func validateContainerExecution(ctr *model.ContainerExecution) error {
+	for _, vol := range ctr.Volumes {
+		if err := validateVolumeMount(vol.Host); err != nil {
+			return fmt.Errorf("container volume mount rejected: %w", err)
+		}
+	}
+	for _, p := range ctr.Ports {
+		if p.Container < 1 || p.Container > 65535 || p.Host < 0 || p.Host > 65535 {
+			return fmt.Errorf("container port mapping %d:%d rejected: port out of range", p.Host, p.Container)
+		}
+		switch strings.ToLower(p.Protocol) {
+		case "", "tcp", "udp", "sctp":
+		default:
+			return fmt.Errorf("container port mapping %d:%d rejected: unknown protocol %q", p.Host, p.Container, p.Protocol)
+		}
+	}
+	return nil
+}
+
 // dockerClient abstracts the Docker SDK methods used by ContainerBackend for testability.
 type dockerClient interface {
 	ImageBuild(ctx context.Context, buildContext io.Reader, options client.ImageBuildOptions) (client.ImageBuildResult, error)
@@ -70,25 +96,29 @@ type dockerClient interface {
 	ContainerStop(ctx context.Context, containerID string, options client.ContainerStopOptions) (client.ContainerStopResult, error)
 	ContainerKill(ctx context.Context, containerID string, options client.ContainerKillOptions) (client.ContainerKillResult, error)
 	ContainerRemove(ctx context.Context, containerID string, options client.ContainerRemoveOptions) (client.ContainerRemoveResult, error)
+	ImagePrune(ctx context.Context, options client.ImagePruneOptions) (client.ImagePruneResult, error)
 	ImageRemove(ctx context.Context, imageRef string, options client.ImageRemoveOptions) (client.ImageRemoveResult, error)
 }
 
 // ContainerBackend executes tasks inside Docker containers using the Docker SDK.
+// scope is the daemon's fingerprint, which keeps its image tags apart from
+// another daemon's on a shared engine.
 type ContainerBackend struct {
 	docker  dockerClient
 	builder *ImageBuilder
+	scope   string
 }
 
 // NewContainerBackend tries the environment-configured host first (DOCKER_HOST),
 // then falls back to well-known socket paths including the Podman Docker-compatible socket.
-func NewContainerBackend(ctx context.Context) (*ContainerBackend, error) {
+func NewContainerBackend(ctx context.Context, scope string) (*ContainerBackend, error) {
 	// If DOCKER_HOST is set, try only that.
 	if os.Getenv("DOCKER_HOST") != "" {
-		return tryDockerClient(ctx)
+		return tryDockerClient(ctx, scope)
 	}
 
 	// Try the default Docker socket first.
-	if cli, err := tryDockerClient(ctx); err == nil {
+	if cli, err := tryDockerClient(ctx, scope); err == nil {
 		return cli, nil
 	}
 
@@ -118,7 +148,7 @@ func NewContainerBackend(ctx context.Context) (*ContainerBackend, error) {
 			lastErr = fmt.Errorf("daemon at %s unreachable: %w", sock, err)
 			continue
 		}
-		return newContainerBackend(cli), nil
+		return newContainerBackend(cli, scope), nil
 	}
 
 	if lastErr != nil {
@@ -128,7 +158,7 @@ func NewContainerBackend(ctx context.Context) (*ContainerBackend, error) {
 }
 
 // tryDockerClient attempts to connect using the default Docker client options.
-func tryDockerClient(ctx context.Context) (*ContainerBackend, error) {
+func tryDockerClient(ctx context.Context, scope string) (*ContainerBackend, error) {
 	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
 	if err != nil {
 		return nil, fmt.Errorf("create docker client: %w", err)
@@ -139,12 +169,12 @@ func tryDockerClient(ctx context.Context) (*ContainerBackend, error) {
 		return nil, fmt.Errorf("docker daemon unreachable: %w", err)
 	}
 
-	return newContainerBackend(cli), nil
+	return newContainerBackend(cli, scope), nil
 }
 
 // newContainerBackend wraps a connected Docker client; the image builder shares it.
-func newContainerBackend(docker dockerClient) *ContainerBackend {
-	return &ContainerBackend{docker: docker, builder: &ImageBuilder{docker: docker}}
+func newContainerBackend(docker dockerClient, scope string) *ContainerBackend {
+	return &ContainerBackend{docker: docker, builder: &ImageBuilder{docker: docker}, scope: scope}
 }
 
 func (b *ContainerBackend) Start(ctx context.Context, task *model.Task, run *model.Run, def model.ExecutionDef) (*Process, error) {
@@ -153,32 +183,40 @@ func (b *ContainerBackend) Start(ctx context.Context, task *model.Task, run *mod
 		return nil, fmt.Errorf("ContainerBackend received non-container execution: %s", def.ExecType())
 	}
 
-	imageTag, err := b.builder.Build(ctx, ctr)
+	// Everything checkable without the engine is checked before the build, so
+	// a spec that can't run fails at once instead of after a full build.
+	if err := validateContainerExecution(ctr); err != nil {
+		return nil, err
+	}
+
+	// The built image is kept after the run, under the task's tag, as the
+	// layer cache for its next run; Build prunes the ones it supersedes.
+	imageID, err := b.builder.Build(ctx, ctr, imageTag(b.scope, task.Name))
 	if err != nil {
 		return nil, err
 	}
 
-	for _, vol := range ctr.Volumes {
-		if err := validateVolumeMount(vol.Host); err != nil {
-			return nil, fmt.Errorf("container volume mount rejected: %w", err)
-		}
-	}
-
-	containerID, attachResp, err := b.createAndStartContainer(ctx, imageTag, ctr, task, run)
+	containerID, attachResp, err := b.createAndStartContainer(ctx, imageID, ctr, task, run)
 	if err != nil {
 		return nil, err
 	}
 
-	stdoutPR, stderrPR := demuxAttachStream(attachResp)
+	// The task's timeout starts now that the container runs: the build before
+	// it is bounded only by a stop (model.Task.WithTimeout leaves a container
+	// run's ctx without a deadline for this). runCtx is what the watcher below
+	// stops the container on; timedOut records that the deadline did it, for
+	// Process.EndReason, since the run's own ctx never sees this one expire.
+	runCtx, cancelTimeout := withTimeoutFromNow(ctx, task)
+	var timedOut atomic.Bool
 
 	// Capture the cleanup budget once: the closures below outlive Start and must
 	// not re-read the package var, which tests mutate.
 	cleanupTimeout := containerCleanupTimeout
 
-	// closeAttach severs our end of the hijacked attach connection, which makes
-	// the StdCopy pump in demuxAttachStream close the stdout/stderr pipes the
-	// executor's stream capture is blocked on. A wedged engine never EOFs that
-	// stream, so without it the run would hang before reaching Process.Wait.
+	// closeAttach severs our end of the hijacked attach connection, which ends
+	// the StdCopy in Process.Output the executor's output capture is blocked
+	// on. A wedged engine never EOFs that stream, so without it the run would
+	// hang before reaching Process.Wait.
 	// Guarded so the give-up path and Cleanup can both call it.
 	var attachOnce sync.Once
 	closeAttach := func() { attachOnce.Do(func() { attachResp.Close() }) }
@@ -212,7 +250,7 @@ func (b *ContainerBackend) Start(ctx context.Context, task *model.Task, run *mod
 
 	go func() {
 		select {
-		case <-ctx.Done():
+		case <-runCtx.Done():
 		case <-done:
 			return
 		}
@@ -223,6 +261,9 @@ func (b *ContainerBackend) Start(ctx context.Context, task *model.Task, run *mod
 		case <-done:
 			return
 		default:
+		}
+		if ctx.Err() == nil {
+			timedOut.Store(true)
 		}
 		// A stop/timeout/shutdown asked the run to end. Run Docker's native
 		// graceful ladder first (stop_signal, then SIGKILL after graceful_stop);
@@ -236,24 +277,48 @@ func (b *ContainerBackend) Start(ctx context.Context, task *model.Task, run *mod
 	}()
 
 	return &Process{
-		Stdout: stdoutPR,
-		Stderr: stderrPR,
+		// Without a TTY, Docker frames each chunk of the attach stream with an
+		// 8-byte header naming its stream, in the order the engine read them.
+		Output: func(stdout, stderr io.Writer) error {
+			_, err := stdcopy.StdCopy(stdout, stderr, attachResp.Reader)
+			return err
+		},
 		Wait: func() (int, error) {
 			code, waitErr := waitFn()
 			closeDone()
 			return code, waitErr
 		},
+		EndReason: func() model.EndReason {
+			if timedOut.Load() {
+				return model.ReasonTimeout
+			}
+			return ""
+		},
 		ForceKill: forceKill,
 		Cleanup: func() {
 			closeDone()
+			cancelTimeout()
 			cancelWait()
 			closeAttach()
 			cleanupCtx, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
 			defer cancel()
 			b.removeContainer(cleanupCtx, containerID)
-			b.builder.Remove(cleanupCtx, imageTag)
 		},
 	}, nil
+}
+
+// Forget removes the image a removed task kept as its layer cache.
+func (b *ContainerBackend) Forget(ctx context.Context, task *model.Task) {
+	b.builder.remove(ctx, imageTag(b.scope, task.Name))
+}
+
+// withTimeoutFromNow bounds ctx by the task's timeout counted from now, or
+// only makes it cancellable when the task has none.
+func withTimeoutFromNow(ctx context.Context, task *model.Task) (context.Context, context.CancelFunc) {
+	if timeout := task.TimeoutValue(); timeout > 0 {
+		return context.WithTimeout(ctx, timeout)
+	}
+	return context.WithCancel(ctx)
 }
 
 // waitClosed reports whether done is closed within d. Used by the container
@@ -302,17 +367,16 @@ func gracefulStopSeconds(d time.Duration) int {
 }
 
 // createAndStartContainer configures, creates, attaches to, and starts the
-// container. On any failure it tears down whatever was created (container,
-// image) so callers see a clean error and no leaked resources. It returns the
-// container ID and the live attach response on success.
-func (b *ContainerBackend) createAndStartContainer(ctx context.Context, imageTag string, ctr *model.ContainerExecution, task *model.Task, run *model.Run) (string, client.ContainerAttachResult, error) {
-	containerConfig, hostConfig := b.buildContainerConfig(imageTag, ctr, task, run)
+// container. On any failure it removes the container it created. It returns
+// the container ID and the live attach response on success.
+func (b *ContainerBackend) createAndStartContainer(ctx context.Context, image string, ctr *model.ContainerExecution, task *model.Task, run *model.Run) (string, client.ContainerAttachResult, error) {
+	containerConfig, hostConfig := b.buildContainerConfig(image, ctr, task, run)
 
 	// Cleanup must run on a context detached from ctx: a start that fails
 	// *because* ctx was cancelled (timeout, manager stop) would otherwise pass
-	// the already-cancelled ctx to ContainerRemove/ImageRemove, which return
-	// immediately and leak the container and image. WithoutCancel keeps ctx's
-	// values but is never cancelled itself.
+	// the already-cancelled ctx to ContainerRemove, which returns immediately
+	// and leaks the container. WithoutCancel keeps ctx's values but is never
+	// cancelled itself.
 	cleanupCtx := context.WithoutCancel(ctx)
 
 	created, err := b.docker.ContainerCreate(ctx, client.ContainerCreateOptions{
@@ -320,7 +384,6 @@ func (b *ContainerBackend) createAndStartContainer(ctx context.Context, imageTag
 		HostConfig: hostConfig,
 	})
 	if err != nil {
-		b.builder.Remove(cleanupCtx, imageTag)
 		return "", client.ContainerAttachResult{}, fmt.Errorf("container create: %w", err)
 	}
 
@@ -334,32 +397,49 @@ func (b *ContainerBackend) createAndStartContainer(ctx context.Context, imageTag
 	})
 	if err != nil {
 		b.removeContainer(cleanupCtx, containerID)
-		b.builder.Remove(cleanupCtx, imageTag)
+		if port, inUse := hostPortInUse(ctr.Ports); inUse {
+			return "", client.ContainerAttachResult{}, fmt.Errorf("container attach: host port %d is already in use: %w", port, err)
+		}
 		return "", client.ContainerAttachResult{}, fmt.Errorf("container attach: %w", err)
 	}
 
 	if _, err := b.docker.ContainerStart(ctx, containerID, client.ContainerStartOptions{}); err != nil {
 		attachResp.Close()
 		b.removeContainer(cleanupCtx, containerID)
-		b.builder.Remove(cleanupCtx, imageTag)
 		return "", client.ContainerAttachResult{}, fmt.Errorf("container start: %w", err)
 	}
 
 	return containerID, attachResp, nil
 }
 
-// demuxAttachStream demultiplexes the Docker attach stream into separate
-// stdout/stderr readers. Without a TTY, Docker frames each chunk with an 8-byte
-// header (stream type + size).
-func demuxAttachStream(attachResp client.ContainerAttachResult) (io.ReadCloser, io.ReadCloser) {
-	stdoutPR, stdoutPW := io.Pipe()
-	stderrPR, stderrPW := io.Pipe()
-	go func() {
-		_, err := stdcopy.StdCopy(stdoutPW, stderrPW, attachResp.Reader)
-		stdoutPW.CloseWithError(err)
-		stderrPW.CloseWithError(err)
-	}()
-	return stdoutPR, stderrPR
+// hostPortInUse returns the first tcp or udp host port in ports that is
+// already bound on this host. Podman reports a host port clash only as a
+// failed attach ("unable to upgrade to tcp, received 500": the client drops
+// the error body), so a failed attach checks for one itself.
+func hostPortInUse(ports []model.PortMapping) (int, bool) {
+	for _, p := range ports {
+		if p.Host == 0 {
+			continue
+		}
+		addr := ":" + strconv.Itoa(p.Host)
+		var err error
+		switch strings.ToLower(p.Protocol) {
+		case "", "tcp":
+			var l net.Listener
+			if l, err = net.Listen("tcp", addr); err == nil {
+				l.Close()
+			}
+		case "udp":
+			var c net.PacketConn
+			if c, err = net.ListenPacket("udp", addr); err == nil {
+				c.Close()
+			}
+		}
+		if errors.Is(err, syscall.EADDRINUSE) {
+			return p.Host, true
+		}
+	}
+	return 0, false
 }
 
 // waitFunc returns the Process.Wait callback that blocks on container exit and
@@ -388,7 +468,7 @@ func (b *ContainerBackend) removeContainer(ctx context.Context, containerID stri
 	}
 }
 
-func (b *ContainerBackend) buildContainerConfig(imageTag string, ctr *model.ContainerExecution, task *model.Task, run *model.Run) (*container.Config, *container.HostConfig) {
+func (b *ContainerBackend) buildContainerConfig(image string, ctr *model.ContainerExecution, task *model.Task, run *model.Run) (*container.Config, *container.HostConfig) {
 	ctrEnv := make(map[string]string, len(ctr.Env))
 	for _, kv := range ctr.Env {
 		ctrEnv[kv.Key] = kv.Value
@@ -436,7 +516,7 @@ func (b *ContainerBackend) buildContainerConfig(imageTag string, ctr *model.Cont
 	}
 
 	containerCfg := &container.Config{
-		Image:        imageTag,
+		Image:        image,
 		Env:          env,
 		ExposedPorts: exposedPorts,
 	}

@@ -279,6 +279,7 @@ func markExitedIfDone(sup *services.Supervisor, task *model.Task, run *model.Run
 func (m *defaultTaskManager) reapRetiredTaskState(task *model.Task, ts *taskState) {
 	if ts.removed && len(ts.active) == 0 {
 		delete(m.removedTasks, task.Name)
+		m.executor.ForgetTask(ts.task)
 	} else if ts.task != nil && ts.task.Ephemeral && len(ts.active) == 0 && len(ts.queue) == 0 {
 		// Ephemeral station-inline tasks are one-shot and never enter the TOML
 		// registry, so reconcile can't remove them. Reap here once the run
