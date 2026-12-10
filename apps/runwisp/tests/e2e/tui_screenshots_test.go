@@ -157,9 +157,16 @@ func selectSidebarItem(t *testing.T, s *tuiSession, name string) {
 	require.FailNowf(t, "could not select sidebar item", "name=%q\nscreen:\n%s", name, s.snapshot())
 }
 
+// Each screen line also carries the right pane, which can show "▸" and task
+// names of its own (the Notifications page does), so only a "▸" that is the
+// line's first glyph counts, and only the label right after it.
 func selectedSidebarRowHas(screen, name string) bool {
 	for _, line := range strings.Split(screen, "\n") {
-		if strings.ContainsRune(line, '▸') && strings.Contains(line, name) {
+		rest, ok := strings.CutPrefix(strings.TrimLeft(line, " "), "▸")
+		if !ok {
+			continue
+		}
+		if fields := strings.Fields(rest); len(fields) > 0 && fields[0] == name {
 			return true
 		}
 	}

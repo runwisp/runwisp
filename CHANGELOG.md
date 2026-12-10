@@ -7,33 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
-
-- The connection to RunWisp Station no longer sends the runner token. The daemon proves it holds the token and then encrypts every message with keys derived from it, so the connection stays private and authenticated even if TLS certificates are forged.
+## [1.13.0] - 2026-12-10
 
 ### Added
 
+- **The TUI gets a dashboard.** Everything the web UI overview shows, now in your terminal: runs hour by hour, CPU and memory, what needs attention, what's running, what's next, and every task. The full run history moves to its own Runs page, and notifications get their own page with an unread count in the sidebar.
+- **Compose tasks run on Podman.** No Docker on the host? `[compose.*]` tasks and imports run with `podman compose`, through either docker-compose or podman-compose.
+- **"The container was down" is its own outcome.** A run whose `compose_service` container isn't running ends as `container_down`, so "nothing ran" stands apart from a failed command. It counts as a failure and is retried like one.
 - `runwisp validate` suggests a `[compose.*]` block when a task's `run` calls `docker compose` itself.
-- **Compose tasks and `[compose.*]` imports work on Podman.** On a host without Docker, RunWisp runs them with `podman compose`, through either docker-compose or podman-compose.
 - The daemon warns at startup when it runs as PID 1 in a container, since it doesn't reap orphaned processes; run the container with `--init`.
-- A run whose `compose_service` container is not running now ends as `container_down`, so you can tell "nothing ran" from a failed command. It counts as a failure and is retried like one.
+- `runwisp demo` shows a progress bar while it seeds its month of history.
 
 ### Changed
 
-- **Shutdown is faster.** Running tasks get their stop signal right away, services stop alongside them (dependents first), and everything shares one `shutdown_timeout`. The default `shutdown_timeout` is now 8s, so a stuck run is killed and recorded before Docker's 10s `docker stop` grace period runs out.
-- Web UI cards drop their borders and sit on a soft shadow instead, in light and dark mode, with their edges and titles lined up across the page.
-- In dark mode the log console and the sidebar cards share the teal of the rest of the page instead of each using a tone of their own.
-- Dialogs, drawers, the page header and the sidebar cards are frosted glass, so what scrolls under them shows through softly blurred, and buttons, chips and list entries read as embossed glass in light mode too.
-- **The TUI gets a dashboard.** The Home page, now called Dashboard, has the same panels as the web UI overview: recent runs hour by hour, system use, what needs attention, what's running, what's next, and every task. The full run history moved to a new Runs page, notifications moved to their own page with an unread count in the sidebar, and CPU and memory moved from Info to the dashboard.
-- `runwisp demo` shows a progress bar while it seeds its month of history.
+- **Shutdown is fast.** Running tasks get their stop signal right away, services stop alongside them (dependents first), and everything shares one `shutdown_timeout`, now 8s by default. A stuck run is killed and recorded before Docker's 10s `docker stop` grace period runs out.
+- **The web UI turns to frosted glass.** Dialogs, drawers, the page header and the sidebar cards blur whatever scrolls under them, and buttons, chips and list entries read as embossed glass in light mode too. Cards trade their borders for a soft shadow, with edges and titles lined up across the page.
+- In dark mode the log console and the sidebar cards share the teal of the rest of the page.
 
 ### Fixed
 
-- Stopping or timing out a task that runs in an existing container now stops the command inside the container, along with everything it started. Before, only the local `docker compose exec` client was stopped and the command kept running.
-- `runwisp demo` seeds its history in seconds again; 1.12.0 took several minutes.
+- Stopping or timing out a task that runs in an existing container now stops the command inside the container, along with everything it started.
+- `runwisp demo` seeds its history in seconds again.
+- The overview's task health ring counts paused and stopped tasks as healthy, so it is full when the count beside it says every task is.
 - Scrolling up from the end of a run's output no longer folds the task strip before unfolding it.
 - On the All Runs list, a retry chip no longer runs under the run's usage meter.
-- The overview's task health ring counts paused and stopped tasks as healthy, so it is full when the count beside it says every task is.
 
 ### Security
 
@@ -1371,7 +1368,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CHAP authentication for the HTTP API.
 - Deterministic human-readable instance fingerprint based on machine-id and working directory.
 
-[Unreleased]: https://github.com/runwisp/runwisp/compare/v1.12.0...main
+[Unreleased]: https://github.com/runwisp/runwisp/compare/v1.13.0...main
+[1.13.0]: https://github.com/runwisp/runwisp/compare/v1.12.0...v1.13.0
 [1.12.0]: https://github.com/runwisp/runwisp/compare/v1.11.0...v1.12.0
 [1.11.0]: https://github.com/runwisp/runwisp/compare/v1.10.0...v1.11.0
 [1.10.0]: https://github.com/runwisp/runwisp/compare/v1.9.3...v1.10.0

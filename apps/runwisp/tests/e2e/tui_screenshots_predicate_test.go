@@ -77,3 +77,32 @@ func TestDashboardPopulatedIgnoresRowsAboveHeader(t *testing.T) {
 		t.Error("dashboardPopulated() = true, want false: ' ago' above the header is not a task row")
 	}
 }
+
+// The right pane shares each screen line with the sidebar, so a task name in
+// the pane (the Notifications page lists them) beside the selected page must
+// not count as that task being selected.
+func TestSelectedSidebarRowHas(t *testing.T) {
+	t.Parallel()
+	screen := `
+ ⟡ RunWisp                    Notifications
+   Dashboard                ▸ ● cache-prewarm-probe timed out    3h ago
+ ▸ Notifications (5)          ● healthcheck-api recovered        4h ago
+     healthcheck-api ✗
+   ▸ reindex-search
+`
+	tests := []struct {
+		name string
+		want bool
+	}{
+		{"Notifications", true},
+		{"reindex-search", true},
+		{"healthcheck-api", false},
+		{"cache-prewarm-probe", false},
+		{"Dashboard", false},
+	}
+	for _, tc := range tests {
+		if got := selectedSidebarRowHas(screen, tc.name); got != tc.want {
+			t.Errorf("selectedSidebarRowHas(%q) = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

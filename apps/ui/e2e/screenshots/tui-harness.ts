@@ -24,6 +24,7 @@ export const ROWS = 40;
 
 export const xtermJs = require.resolve("@xterm/xterm");
 export const xtermCss = join(dirname(xtermJs), "../css/xterm.css");
+const webglJs = require.resolve("@xterm/addon-webgl");
 const fontDir = join(
     dirname(require.resolve("@fontsource-variable/geist-mono/package.json")),
     "files",
@@ -71,10 +72,33 @@ export async function setupTerminalPage(page: Page): Promise<void> {
     await page.addStyleTag({ content: await fontFaceCss() });
     await page.addStyleTag({ content: CHROME_CSS });
     await page.addScriptTag({ path: xtermJs });
+    await page.addScriptTag({ path: webglJs });
+    await page.addScriptTag({ content: `window.openTerminal = ${openTerminal.toString()};` });
 }
 
-// The shared Terminal construction options: DOM renderer (the canvas addon
-// mis-scales under deviceScaleFactor>1, clipping to a quadrant), Geist Mono,
+// Installed on window by setupTerminalPage (page.evaluate callbacks can't reach
+// module scope). Runs in the browser: builds the terminal into #term on the WebGL renderer.
+// The DOM renderer draws box and block characters with the font, whose glyphs
+// don't fill the cell, so borders and chart bars show gaps between rows; WebGL
+// draws them as pixel-exact custom glyphs.
+//
+// Headless Chromium never fires the device-pixel resize observer WebGL sizes
+// its canvas with, so at deviceScaleFactor 2 it draws a 2x scene into a 1x
+// buffer (one magnified quadrant). A resize round-trip after the first frames
+// makes the renderer re-read its dimensions.
+async function openTerminal(options: ITerminalOptions): Promise<import("@xterm/xterm").Terminal> {
+    const term = new window.Terminal(options);
+    const mount = document.getElementById("term");
+    if (!mount) throw new Error("missing #term mount");
+    term.open(mount);
+    term.loadAddon(new window.WebglAddon.WebglAddon());
+    await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
+    term.resize(term.cols + 1, term.rows);
+    term.resize(term.cols - 1, term.rows);
+    return term;
+}
+
+// The shared Terminal construction options: Geist Mono,
 // and the TUI's own dark theme. Truecolor (38;2) in the stream is exact RGB;
 // the theme only colours unpainted cells and the default fg/bg. Plain data, so
 // callers can pass it straight into page.evaluate.
@@ -88,10 +112,12 @@ export const TERMINAL_OPTIONS: ITerminalOptions = {
     theme: { background: "#0d1117", foreground: "#c9d1d9" },
 };
 
-// Both replay specs run window.Terminal (loaded via the xterm.js <script> tag
-// above) inside page.evaluate; declared once here so it applies program-wide.
+// Both replay specs run window.openTerminal (installed by setupTerminalPage)
+// inside page.evaluate; declared once here so it applies program-wide.
 declare global {
     interface Window {
         Terminal: typeof import("@xterm/xterm").Terminal;
+        WebglAddon: typeof import("@xterm/addon-webgl");
+        openTerminal: typeof openTerminal;
     }
 }

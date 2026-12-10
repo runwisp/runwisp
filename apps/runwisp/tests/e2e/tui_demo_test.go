@@ -48,6 +48,7 @@ func TestCaptureTUIDemo(t *testing.T) {
 	dataDir := testutil.ShortTempDir(t)
 	configPath := filepath.Join(dataDir, "runwisp.toml")
 	seedDemoConfig(t, projectDir, binaryPath, configPath, dataDir)
+	speedUpDemoTasks(t, configPath)
 	daemon := startDaemonOn(t, projectDir, binaryPath, configPath, dataDir, reserveTCPPort(t))
 
 	s := startRemoteTUIEnv(t, projectDir, binaryPath, configPath, daemon,
@@ -63,7 +64,10 @@ func TestCaptureTUIDemo(t *testing.T) {
 	s.waitForScreen(t, 10*time.Second, "populated dashboard task list", dashboardPopulated)
 	time.Sleep(300 * time.Millisecond)
 	markTime := s.elapsed()
-	time.Sleep(800 * time.Millisecond)
+	// The clip is 12 fps (one frame per ~83ms), so every visible step below is
+	// paced to hold for at least two frames: keys and wheel notches go out
+	// demoStepGap apart, and each view gets a beat to read before moving on.
+	time.Sleep(1500 * time.Millisecond)
 
 	m := &demoMouse{s: s, col: 90, row: 12}
 
@@ -72,27 +76,27 @@ func TestCaptureTUIDemo(t *testing.T) {
 	m.glideTo(t, 70, 8)
 	m.glideTo(t, 70, 20)
 	m.wheel(t, true, 4)
+	time.Sleep(600 * time.Millisecond)
 	m.wheel(t, false, 4)
-	time.Sleep(300 * time.Millisecond)
+	time.Sleep(600 * time.Millisecond)
 
 	// Failures stay visible: open the Runs page, cycle the status filter to
 	// FAILED (all -> running -> succeeded -> failed), then double-click the top
 	// failed run to show its captured stderr.
 	m.click(t, "Runs", sidebar)
-	time.Sleep(300 * time.Millisecond)
-	s.press(t, keyRight)
-	time.Sleep(300 * time.Millisecond)
-	s.press(t, "f", "f", "f")
+	time.Sleep(900 * time.Millisecond)
+	s.pressEvery(t, demoStepGap, keyRight)
+	s.pressEvery(t, demoStepGap, "f", "f", "f")
 	s.waitForAll(t, 5*time.Second, "FILTER: FAILED")
-	time.Sleep(700 * time.Millisecond)
+	time.Sleep(1000 * time.Millisecond)
 	m.doubleClick(t, "failed", mainPanel)
 	s.waitForAll(t, 10*time.Second, "← Back")
-	time.Sleep(1500 * time.Millisecond)
+	time.Sleep(2500 * time.Millisecond)
 	m.click(t, "← Back", mainPanel)
-	time.Sleep(300 * time.Millisecond)
+	time.Sleep(500 * time.Millisecond)
 	// The status filter sticks across tasks; cycle it back to "all"
 	// (failed -> skipped -> stopped -> all) so later task views show their runs.
-	s.pressEvery(t, 150*time.Millisecond, "f", "f", "f")
+	s.pressEvery(t, demoStepGap, "f", "f", "f")
 	time.Sleep(300 * time.Millisecond)
 
 	// Live in-place redraws: rotate-logs redraws four per-file progress bars
@@ -102,45 +106,46 @@ func TestCaptureTUIDemo(t *testing.T) {
 	s.waitForAll(t, 5*time.Second, "Run Now")
 	m.click(t, "Run Now", mainPanel)
 	confirmRun(t, s, "rotate-logs")
-	s.waitForAll(t, 15*time.Second, "done")
-	time.Sleep(1500 * time.Millisecond)
+	s.waitForAll(t, 15*time.Second, "freed")
+	time.Sleep(2000 * time.Millisecond)
 
 	// Log search over a huge log: each reindex-search run wrote ~30k lines.
 	// Search, jump to a hit, then wheel through the surrounding lines.
 	m.click(t, "← Back", mainPanel)
-	time.Sleep(300 * time.Millisecond)
-	s.press(t, keyLeft)
+	time.Sleep(500 * time.Millisecond)
+	s.pressEvery(t, demoStepGap, keyLeft)
 	jumpToTask(t, s, "rei", "reindex-search")
 	// Right focuses the run list; "/" there searches every run of the task. The
 	// query matches the second-to-last line of each run's log: a hit outside
 	// the loaded tail page would open the run without scrolling to it.
-	s.press(t, keyRight)
+	s.pressEvery(t, demoStepGap, keyRight)
 	time.Sleep(500 * time.Millisecond)
-	s.press(t, "/")
+	s.pressEvery(t, demoStepGap, "/")
 	time.Sleep(400 * time.Millisecond)
-	s.press(t, strings.Split("alias notes", "")...)
-	time.Sleep(300 * time.Millisecond)
-	s.press(t, keyEnter)
+	s.pressEvery(t, demoTypeGap, strings.Split("alias notes", "")...)
+	time.Sleep(400 * time.Millisecond)
+	s.pressEvery(t, demoStepGap, keyEnter)
 	s.waitForAll(t, 30*time.Second, "notes_v5")
-	time.Sleep(1200 * time.Millisecond)
-	s.press(t, keyEnter)
+	time.Sleep(1800 * time.Millisecond)
+	s.pressEvery(t, demoStepGap, keyEnter)
 	s.waitForAll(t, 10*time.Second, "← Back", "[reindex]")
-	time.Sleep(1200 * time.Millisecond)
+	time.Sleep(1500 * time.Millisecond)
 	m.wheel(t, true, 6)
-	m.wheel(t, false, 10)
 	time.Sleep(400 * time.Millisecond)
+	m.wheel(t, false, 10)
+	time.Sleep(800 * time.Millisecond)
 
 	// Finale: a scheduled backup whose run streams coloured SQL, then a live
 	// `\r` progress bar. The whole backup takes 20-35 minutes, so the cast ends
 	// once the bar is on screen.
 	m.click(t, "← Back", mainPanel)
-	time.Sleep(300 * time.Millisecond)
+	time.Sleep(500 * time.Millisecond)
 	m.click(t, "backup-postgres", sidebar)
 	s.waitForAll(t, 5*time.Second, "Run Now")
 	m.click(t, "Run Now", mainPanel)
 	confirmRun(t, s, "backup-postgres")
 	s.waitForAll(t, 60*time.Second, "pg_dump")
-	time.Sleep(1200 * time.Millisecond)
+	time.Sleep(2500 * time.Millisecond)
 
 	entries := s.castSnapshot()
 	require.NotEmpty(t, entries, "captured cast should not be empty")
@@ -174,12 +179,13 @@ func writeCast(t *testing.T, path string, markTime time.Duration, entries []tuiC
 func jumpToTask(t *testing.T, s *tuiSession, query, task string) {
 	t.Helper()
 
-	s.press(t, "/")
+	s.pressEvery(t, demoStepGap, "/")
 	time.Sleep(300 * time.Millisecond)
-	s.press(t, strings.Split(query, "")...)
-	time.Sleep(300 * time.Millisecond)
-	s.press(t, keyEnter)
+	s.pressEvery(t, demoTypeGap, strings.Split(query, "")...)
+	time.Sleep(400 * time.Millisecond)
+	s.pressEvery(t, demoStepGap, keyEnter)
 	s.waitForAll(t, 5*time.Second, task, "Run Now")
+	time.Sleep(800 * time.Millisecond)
 }
 
 // confirmRun answers the "Run now?" dialog with keys (dialogs switch mouse
@@ -189,11 +195,17 @@ func confirmRun(t *testing.T, s *tuiSession, task string) {
 	t.Helper()
 
 	s.waitForAll(t, 5*time.Second, fmt.Sprintf("Run '%s' now?", task))
-	time.Sleep(400 * time.Millisecond)
-	s.press(t, keyRight)
-	time.Sleep(400 * time.Millisecond)
-	s.press(t, keyEnter)
+	time.Sleep(600 * time.Millisecond)
+	s.pressEvery(t, 500*time.Millisecond, keyRight)
+	s.pressEvery(t, demoStepGap, keyEnter)
 }
+
+// Input pacing for the 12 fps clip: a step (key, click, wheel notch) shows for
+// at least two frames; typing is a little quicker, like a person typing.
+const (
+	demoStepGap = 200 * time.Millisecond
+	demoTypeGap = 140 * time.Millisecond
+)
 
 // Column ranges (0-based, half-open) for demoMouse.findCell: the sidebar is
 // uikit.SidebarWidth wide, the main panel is the rest.
@@ -223,14 +235,14 @@ func sgrMouse(code, col, row int, release bool) string {
 func (m *demoMouse) glideTo(t *testing.T, col, row int) {
 	t.Helper()
 
-	const steps = 8
+	const steps = 10
 	seqs := make([]string, 0, steps)
 	for i := 1; i <= steps; i++ {
 		c := m.col + (col-m.col)*i/steps
 		r := m.row + (row-m.row)*i/steps
 		seqs = append(seqs, sgrMouse(35, c, r, false))
 	}
-	m.s.pressEvery(t, 35*time.Millisecond, seqs...)
+	m.s.pressEvery(t, 50*time.Millisecond, seqs...)
 	m.col, m.row = col, row
 }
 
@@ -255,8 +267,8 @@ func (m *demoMouse) click(t *testing.T, text string, cols [2]int) {
 
 	col, row := m.findCell(t, text, cols)
 	m.glideTo(t, col+1, row)
-	time.Sleep(150 * time.Millisecond)
-	m.s.pressEvery(t, 80*time.Millisecond, sgrMouse(0, m.col, m.row, false), sgrMouse(0, m.col, m.row, true))
+	time.Sleep(250 * time.Millisecond)
+	m.s.pressEvery(t, demoStepGap, sgrMouse(0, m.col, m.row, false), sgrMouse(0, m.col, m.row, true))
 }
 
 // doubleClick clicks twice inside the TUI's doubleClickThreshold (400ms).
@@ -265,7 +277,7 @@ func (m *demoMouse) doubleClick(t *testing.T, text string, cols [2]int) {
 
 	col, row := m.findCell(t, text, cols)
 	m.glideTo(t, col+1, row)
-	time.Sleep(150 * time.Millisecond)
+	time.Sleep(250 * time.Millisecond)
 	down, up := sgrMouse(0, m.col, m.row, false), sgrMouse(0, m.col, m.row, true)
 	m.s.pressEvery(t, 50*time.Millisecond, down, up, down, up)
 }
@@ -282,5 +294,32 @@ func (m *demoMouse) wheel(t *testing.T, down bool, n int) {
 	for i := range seqs {
 		seqs[i] = sgrMouse(code, m.col, m.row, false)
 	}
-	m.s.pressEvery(t, 120*time.Millisecond, seqs...)
+	m.s.pressEvery(t, demoStepGap, seqs...)
+}
+
+// speedUpDemoTasks shortens the sleeps in the two tasks the tour runs live.
+// The demo runs them at real speed (rotate-logs: 10-25s between bar steps;
+// backup-postgres: seconds between SQL statements, then a pg_dump bar ticking
+// every 16-30s), so their output would never reach the camera. Only the sleeps
+// change; the output is the same. Same idea as
+// apps/ui/e2e/screenshots/demo-video-setup.ts for the web clip.
+func speedUpDemoTasks(t *testing.T, configPath string) {
+	t.Helper()
+
+	speedups := [][2]string{
+		{`if [ "$remaining" -gt 0 ]; then sleep "$(( 10 + RANDOM % 15 ))"; fi`, `if [ "$remaining" -gt 0 ]; then sleep 0.4; fi`},
+		{"sleep 3.3\n", "sleep 0.8\n"},
+		{`if [ -z "$line" ]; then sleep "$(( 2 + RANDOM % 4 )).$(( RANDOM % 10 ))"; continue; fi`, `if [ -z "$line" ]; then sleep 0.3; continue; fi`},
+		{`if [ "$i" -le 60 ]; then sleep "$pace.$(( RANDOM % 10 ))"; fi`, `if [ "$i" -le 60 ]; then sleep 0.06; fi`},
+	}
+	raw, err := os.ReadFile(configPath)
+	require.NoError(t, err)
+	config := string(raw)
+	for _, sp := range speedups {
+		// Fail loudly when the demo script changes, rather than record a clip
+		// whose progress bars never finish.
+		require.Containsf(t, config, sp[0], "demo config no longer contains %q", sp[0])
+		config = strings.Replace(config, sp[0], sp[1], 1)
+	}
+	require.NoError(t, os.WriteFile(configPath, []byte(config), 0o600))
 }

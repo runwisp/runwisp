@@ -38,10 +38,7 @@ async function renderFrame({ base64, options }: RenderArgs): Promise<void> {
     await document.fonts.load("bold 16px 'Geist Mono Variable'");
     await document.fonts.ready;
 
-    const term = new window.Terminal(options);
-    const mount = document.getElementById("term");
-    if (!mount) throw new Error("missing #term mount");
-    term.open(mount);
+    const term = await window.openTerminal(options);
 
     const binary = atob(base64);
     const bytes = new Uint8Array(binary.length);
