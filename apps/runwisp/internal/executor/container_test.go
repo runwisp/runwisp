@@ -433,6 +433,27 @@ func TestStartContainerAttachFailure(t *testing.T) {
 	assert.True(t, imageRemoved, "image should be cleaned up after attach failure")
 }
 
+// Podman reports a host port clash only as an opaque attach failure; the
+// error names the port instead.
+func TestStartAttachFailureNamesHostPortInUse(t *testing.T) {
+	ln, err := net.Listen("tcp", ":0")
+	require.NoError(t, err)
+	defer ln.Close()
+	port := ln.Addr().(*net.TCPAddr).Port
+	mock := &mockDockerClient{
+		containerAttachFunc: func(context.Context, string, client.ContainerAttachOptions) (client.ContainerAttachResult, error) {
+			return client.ContainerAttachResult{}, fmt.Errorf("unable to upgrade to tcp, received 500")
+		},
+	}
+
+	_, err = newContainerBackend(mock).Start(context.Background(), &model.Task{}, nil, &model.ContainerExecution{
+		BaseImage: "alpine",
+		Ports:     []model.PortMapping{{Host: port, Container: 80}},
+	})
+
+	require.ErrorContains(t, err, fmt.Sprintf("host port %d is already in use", port))
+}
+
 func TestStartContainerStartFailure(t *testing.T) {
 	containerRemoved := false
 	imageRemoved := false

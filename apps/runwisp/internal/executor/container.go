@@ -5,13 +5,16 @@ package executor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"log/slog"
@@ -358,6 +361,9 @@ func (b *ContainerBackend) createAndStartContainer(ctx context.Context, imageTag
 	})
 	if err != nil {
 		b.removeContainer(cleanupCtx, containerID)
+		if port, inUse := hostPortInUse(ctr.Ports); inUse {
+			return "", client.ContainerAttachResult{}, fmt.Errorf("container attach: host port %d is already in use: %w", port, err)
+		}
 		return "", client.ContainerAttachResult{}, fmt.Errorf("container attach: %w", err)
 	}
 
@@ -368,6 +374,36 @@ func (b *ContainerBackend) createAndStartContainer(ctx context.Context, imageTag
 	}
 
 	return containerID, attachResp, nil
+}
+
+// hostPortInUse returns the first tcp or udp host port in ports that is
+// already bound on this host. Podman reports a host port clash only as a
+// failed attach ("unable to upgrade to tcp, received 500": the client drops
+// the error body), so a failed attach checks for one itself.
+func hostPortInUse(ports []model.PortMapping) (int, bool) {
+	for _, p := range ports {
+		if p.Host == 0 {
+			continue
+		}
+		addr := ":" + strconv.Itoa(p.Host)
+		var err error
+		switch strings.ToLower(p.Protocol) {
+		case "", "tcp":
+			var l net.Listener
+			if l, err = net.Listen("tcp", addr); err == nil {
+				l.Close()
+			}
+		case "udp":
+			var c net.PacketConn
+			if c, err = net.ListenPacket("udp", addr); err == nil {
+				c.Close()
+			}
+		}
+		if errors.Is(err, syscall.EADDRINUSE) {
+			return p.Host, true
+		}
+	}
+	return 0, false
 }
 
 // demuxAttachStream demultiplexes the Docker attach stream into separate
