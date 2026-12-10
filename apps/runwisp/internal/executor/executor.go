@@ -516,7 +516,8 @@ func (r *RoutingExecutor) resolveBackend(task *model.Task, run *model.Run, write
 }
 
 func (r *RoutingExecutor) startBackend(ctx context.Context, backend Backend, task *model.Task, run *model.Run, execDef model.ExecutionDef, writer *LogWriter) (*Process, *ExecuteResult) {
-	proc, err := backend.Start(ctx, task, run, execDef)
+	runLog := func(msg string) { r.systemLine(writer, task, run, msg) }
+	proc, err := backend.Start(withRunLog(ctx, runLog), task, run, execDef)
 	if err != nil {
 		errMsg := fmt.Sprintf("failed to start %s execution: %v", execDef.ExecType(), err)
 		r.systemLine(writer, task, run, errMsg)
@@ -536,6 +537,25 @@ func (r *RoutingExecutor) startBackend(ctx context.Context, backend Backend, tas
 		r.systemLine(writer, task, run, proc.Notice)
 	}
 	return proc, nil
+}
+
+type runLogKey struct{}
+
+// withRunLog carries the run's system-line writer to the backend's Start, so
+// a backend can report progress (an image build) before its process exists.
+// It rides on ctx rather than the Backend signature because only the container
+// backend uses it, and only before Start returns.
+func withRunLog(ctx context.Context, log func(string)) context.Context {
+	return context.WithValue(ctx, runLogKey{}, log)
+}
+
+// runLogFrom returns the run log withRunLog attached to ctx, or a no-op when
+// there is none (a health check probe, a test).
+func runLogFrom(ctx context.Context) func(string) {
+	if log, ok := ctx.Value(runLogKey{}).(func(string)); ok {
+		return log
+	}
+	return func(string) {}
 }
 
 // streamProcessOutput tees both standard streams into the run's log writer

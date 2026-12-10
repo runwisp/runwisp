@@ -1,0 +1,75 @@
+// SPDX-FileCopyrightText: PoppyCake, s.r.o.
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package executor
+
+import (
+	"context"
+	"io"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/moby/moby/client"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/events"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// buildStream is a fake build response body made of the given JSON messages.
+func buildStream(msgs ...string) func(context.Context, io.Reader, client.ImageBuildOptions) (client.ImageBuildResult, error) {
+	return func(context.Context, io.Reader, client.ImageBuildOptions) (client.ImageBuildResult, error) {
+		return client.ImageBuildResult{Body: io.NopCloser(strings.NewReader(strings.Join(msgs, "\n")))}, nil
+	}
+}
+
+// The build's output reaches the run log line by line, so a failed build
+// shows the step's own error, not just "exit status 7".
+func TestImageBuilder_Build_StreamsOutputToRunLog(t *testing.T) {
+	mock := &mockDockerClient{imageBuildFunc: buildStream(
+		`{"stream":"STEP 1/2: FROM alpine\n"}`,
+		`{"stream":"ERROR: unable to select packages:\n  nope (no such "}`,
+		`{"stream":"package)\n"}`,
+		`{"stream":"\n"}`,
+		`{"stream":"fetching 10%\rfetching 100%\n"}`,
+		`{"stream":"no newline at the end"}`,
+		`{"error":"building at STEP \"RUN apk add nope\": exit status 1"}`,
+	)}
+	var lines []string
+	ctx := withRunLog(context.Background(), func(s string) { lines = append(lines, s) })
+
+	_, err := (&ImageBuilder{docker: mock}).Build(ctx, &model.ContainerExecution{BaseImage: "alpine"})
+
+	require.ErrorContains(t, err, "exit status 1")
+	assert.Equal(t, []string{
+		"[build] STEP 1/2: FROM alpine",
+		"[build] ERROR: unable to select packages:",
+		"[build]   nope (no such package)",
+		"[build] fetching 100%",
+		"[build] no newline at the end",
+	}, lines)
+}
+
+// The executor hands the backend its run log, so build lines land in the
+// run's log file ahead of the container's own output.
+func TestExecute_ContainerBuildOutputInRunLog(t *testing.T) {
+	mock := &mockDockerClient{
+		imageBuildFunc: buildStream(`{"stream":"STEP 1/4: FROM alpine\n"}`),
+		containerAttachFunc: func(context.Context, string, client.ContainerAttachOptions) (client.ContainerAttachResult, error) {
+			return newHijackedResponse("hello\n"), nil
+		},
+	}
+	eb := events.NewEventBus()
+	getLogPath := captureLogPath(eb)
+	e := newTestExecutor(t, Options{EventBus: eb, Docker: newContainerBackend(mock)})
+	task := &model.Task{Name: "ctr", ExecutionDef: &model.ContainerExecution{BaseImage: "alpine", Script: "echo hello"}}
+
+	result := e.Execute(context.Background(), task, &model.Run{ID: "run-1"})
+
+	require.NoError(t, result.Error)
+	log, err := os.ReadFile(getLogPath())
+	require.NoError(t, err)
+	assert.Contains(t, string(log), "[build] STEP 1/4: FROM alpine")
+	assert.Less(t, strings.Index(string(log), "[build]"), strings.Index(string(log), "hello"))
+}

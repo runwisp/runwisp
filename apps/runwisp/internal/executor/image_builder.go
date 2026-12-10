@@ -43,9 +43,16 @@ func (b *ImageBuilder) Build(ctx context.Context, ctr *model.ContainerExecution)
 		return "", fmt.Errorf("docker build: %w", err)
 	}
 
+	defer buildResp.Body.Close()
+	// The build's own output goes into the run's log as it arrives, so a slow
+	// build shows progress and a failed one shows why (the apk/apt error the
+	// final error message leaves out).
+	out := &buildLog{emit: runLogFrom(ctx)}
+	defer out.flush()
 	decoder := json.NewDecoder(buildResp.Body)
 	type buildMessage struct {
-		Error string `json:"error,omitempty"`
+		Stream string `json:"stream,omitempty"`
+		Error  string `json:"error,omitempty"`
 	}
 	for {
 		var msg buildMessage
@@ -56,17 +63,65 @@ func (b *ImageBuilder) Build(ctx context.Context, ctr *model.ContainerExecution)
 			// A non-EOF decode error means the stream is malformed; the decoder
 			// does not advance past a syntax error, so continuing would busy-loop
 			// forever on the same bytes. Bail out and surface the failure.
-			buildResp.Body.Close()
 			return "", fmt.Errorf("docker build: decode response stream: %w", err)
 		}
+		out.write(msg.Stream)
 		if msg.Error != "" {
-			buildResp.Body.Close()
 			return "", fmt.Errorf("docker build failed: %s", strings.TrimSpace(msg.Error))
 		}
 	}
-	buildResp.Body.Close()
 
 	return imageTag, nil
+}
+
+// buildLogPrefix marks a run log line as image build output.
+const buildLogPrefix = "[build] "
+
+// maxBuildLogLine bounds the unterminated line buildLog holds, so a build
+// step drawing a progress bar with no newline can't grow it without limit.
+const maxBuildLogLine = 64 * 1024
+
+// buildLog splits the build stream, whose chunks need not end on a line
+// boundary, into one run log line per output line.
+type buildLog struct {
+	emit    func(string)
+	partial string
+}
+
+func (l *buildLog) write(chunk string) {
+	s := l.partial + chunk
+	for {
+		i := strings.IndexByte(s, '\n')
+		if i < 0 {
+			break
+		}
+		l.line(s[:i])
+		s = s[i+1:]
+	}
+	l.partial = s
+	if len(l.partial) > maxBuildLogLine {
+		l.flush()
+	}
+}
+
+// flush emits the unterminated rest, if any.
+func (l *buildLog) flush() {
+	if l.partial != "" {
+		l.line(l.partial)
+		l.partial = ""
+	}
+}
+
+// line emits one line as a terminal would show it: a carriage return
+// overwrites what came before it (a progress bar), and a blank line is dropped.
+func (l *buildLog) line(s string) {
+	s = strings.TrimRight(s, "\r")
+	if i := strings.LastIndexByte(s, '\r'); i >= 0 {
+		s = s[i+1:]
+	}
+	if strings.TrimSpace(s) != "" {
+		l.emit(buildLogPrefix + s)
+	}
 }
 
 // Remove deletes a previously built image.
