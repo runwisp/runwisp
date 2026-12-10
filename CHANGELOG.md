@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.13.0] - 2026-12-10
+
 ### Added
 
 - **The TUI gets a dashboard.** Everything the web UI overview shows, now in your terminal: runs hour by hour, CPU and memory, what needs attention, what's running, what's next, and every task. The full run history moves to its own Runs page, and notifications get their own page with an unread count in the sidebar.
@@ -1367,7 +1369,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CHAP authentication for the HTTP API.
 - Deterministic human-readable instance fingerprint based on machine-id and working directory.
 
-[Unreleased]: https://github.com/runwisp/runwisp/compare/v1.12.0...main
+[Unreleased]: https://github.com/runwisp/runwisp/compare/v1.13.0...main
+[1.13.0]: https://github.com/runwisp/runwisp/compare/v1.12.0...v1.13.0
 [1.12.0]: https://github.com/runwisp/runwisp/compare/v1.11.0...v1.12.0
 [1.11.0]: https://github.com/runwisp/runwisp/compare/v1.10.0...v1.11.0
 [1.10.0]: https://github.com/runwisp/runwisp/compare/v1.9.3...v1.10.0
