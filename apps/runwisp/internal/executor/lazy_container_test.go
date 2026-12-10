@@ -22,7 +22,7 @@ import (
 // don't re-attempt the connection.
 
 func TestLazyContainerBackend_NewReturnsBackendImplementation(t *testing.T) {
-	b := NewLazyContainerBackend()
+	b := NewLazyContainerBackend("")
 	require.NotNil(t, b)
 	_, ok := b.(*LazyContainerBackend)
 	assert.True(t, ok, "NewLazyContainerBackend must return *LazyContainerBackend")

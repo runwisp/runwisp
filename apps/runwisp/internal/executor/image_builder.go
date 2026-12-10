@@ -8,6 +8,8 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,7 +19,6 @@ import (
 	"log/slog"
 
 	"github.com/moby/moby/client"
-	"github.com/oklog/ulid/v2"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
 
@@ -26,18 +27,31 @@ type ImageBuilder struct {
 	docker dockerClient
 }
 
-func (b *ImageBuilder) Build(ctx context.Context, ctr *model.ContainerExecution) (string, error) {
+// imageLabel marks every image the daemon builds with its tag, so pruning can
+// tell this daemon's builds of one task from everything else on the engine.
+const imageLabel = "com.runwisp.image"
+
+// imageTag names the image a task's container runs from: one per task and
+// daemon (scope is the daemon's fingerprint), so a rerun of an unchanged
+// script finds every layer cached and a changed script's build takes over the
+// tag from the one before. Hex keeps it lowercase, as repository names must be.
+func imageTag(scope, taskName string) string {
+	sum := sha256.Sum256([]byte(scope + "\x00" + taskName))
+	return "runwisp-task-" + hex.EncodeToString(sum[:10])
+}
+
+// Build builds ctr's image under tag and returns the ID of the image it built,
+// or tag when the engine didn't report one. Callers run the ID: tag may move
+// to a newer build of the task while this run is still starting.
+func (b *ImageBuilder) Build(ctx context.Context, ctr *model.ContainerExecution, tag string) (string, error) {
 	buildCtx, err := BuildContext(ctr)
 	if err != nil {
 		return "", fmt.Errorf("build context: %w", err)
 	}
 
-	// Image repository names must be lowercase (Docker and Podman both reject
-	// uppercase), and a ULID's Crockford base32 is uppercase.
-	imageTag := "runwisp-task-" + strings.ToLower(ulid.Make().String())
-
 	buildResp, err := b.docker.ImageBuild(ctx, buildCtx, client.ImageBuildOptions{
-		Tags:        []string{imageTag},
+		Tags:        []string{tag},
+		Labels:      map[string]string{imageLabel: tag},
 		Remove:      true,
 		ForceRemove: true,
 	})
@@ -53,9 +67,11 @@ func (b *ImageBuilder) Build(ctx context.Context, ctr *model.ContainerExecution)
 	defer out.flush()
 	decoder := json.NewDecoder(buildResp.Body)
 	type buildMessage struct {
-		Stream string `json:"stream,omitempty"`
-		Error  string `json:"error,omitempty"`
+		Stream string          `json:"stream,omitempty"`
+		Error  string          `json:"error,omitempty"`
+		Aux    json.RawMessage `json:"aux,omitempty"`
 	}
+	imageID := tag
 	for {
 		var msg buildMessage
 		if err := decoder.Decode(&msg); err != nil {
@@ -71,9 +87,14 @@ func (b *ImageBuilder) Build(ctx context.Context, ctr *model.ContainerExecution)
 		if msg.Error != "" {
 			return "", fmt.Errorf("docker build failed: %s", strings.TrimSpace(msg.Error))
 		}
+		var aux struct{ ID string }
+		if json.Unmarshal(msg.Aux, &aux) == nil && aux.ID != "" {
+			imageID = aux.ID
+		}
 	}
 
-	return imageTag, nil
+	b.prune(ctx, tag)
+	return imageID, nil
 }
 
 // buildInterrupted explains a build cut short by ctx, where the engine's own
@@ -143,10 +164,16 @@ func (l *buildLog) line(s string) {
 	}
 }
 
-// Remove deletes a previously built image.
-func (b *ImageBuilder) Remove(ctx context.Context, imageTag string) {
-	if _, err := b.docker.ImageRemove(ctx, imageTag, client.ImageRemoveOptions{Force: true}); err != nil {
-		slog.Warn("Failed to remove image", "tag", imageTag, "err", err)
+// prune removes the task's superseded builds. A build that changed the
+// script took the tag from the image before it, leaving that image dangling
+// along with the layers only it used; the label filter keeps the prune to
+// those. An image a running container still uses is skipped by the engine and
+// goes on the task's next build. The image the tag names stays: it is the
+// layer cache for the next unchanged run.
+func (b *ImageBuilder) prune(ctx context.Context, tag string) {
+	filters := make(client.Filters).Add("dangling", "true").Add("label", imageLabel+"="+tag)
+	if _, err := b.docker.ImagePrune(ctx, client.ImagePruneOptions{Filters: filters}); err != nil {
+		slog.Warn("Failed to prune superseded images", "tag", tag, "err", err)
 	}
 }
 

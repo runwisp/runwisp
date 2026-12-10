@@ -25,11 +25,13 @@ var containerConnectTimeout = 10 * time.Second
 type LazyContainerBackend struct {
 	mu      sync.Mutex
 	backend *ContainerBackend
+	scope   string
 }
 
-// NewLazyContainerBackend returns a Backend that connects to Docker on first use.
-func NewLazyContainerBackend() Backend {
-	return &LazyContainerBackend{}
+// NewLazyContainerBackend returns a Backend that connects to Docker on first
+// use. scope is the daemon's fingerprint (see ContainerBackend).
+func NewLazyContainerBackend(scope string) Backend {
+	return &LazyContainerBackend{scope: scope}
 }
 
 func (l *LazyContainerBackend) Start(ctx context.Context, task *model.Task, run *model.Run, def model.ExecutionDef) (*Process, error) {
@@ -59,7 +61,7 @@ func (l *LazyContainerBackend) ensureConnected(ctx context.Context) (*ContainerB
 	// timeout); the caller's ctx still cancels earlier if the run is stopped.
 	probeCtx, cancel := context.WithTimeout(ctx, containerConnectTimeout)
 	defer cancel()
-	b, err := NewContainerBackend(probeCtx)
+	b, err := NewContainerBackend(probeCtx, l.scope)
 	if err != nil {
 		return nil, err
 	}

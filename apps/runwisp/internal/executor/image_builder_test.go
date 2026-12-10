@@ -40,7 +40,7 @@ func TestImageBuilder_Build_StreamsOutputToRunLog(t *testing.T) {
 	var lines []string
 	ctx := withRunLog(context.Background(), func(s string) { lines = append(lines, s) })
 
-	_, err := (&ImageBuilder{docker: mock}).Build(ctx, &model.ContainerExecution{BaseImage: "alpine"})
+	_, err := (&ImageBuilder{docker: mock}).Build(ctx, &model.ContainerExecution{BaseImage: "alpine"}, "t")
 
 	require.ErrorContains(t, err, "exit status 1")
 	assert.Equal(t, []string{
@@ -63,7 +63,7 @@ func TestExecute_ContainerBuildOutputInRunLog(t *testing.T) {
 	}
 	eb := events.NewEventBus()
 	getLogPath := captureLogPath(eb)
-	e := newTestExecutor(t, Options{EventBus: eb, Docker: newContainerBackend(mock)})
+	e := newTestExecutor(t, Options{EventBus: eb, Docker: newContainerBackend(mock, "")})
 	task := &model.Task{Name: "ctr", ExecutionDef: &model.ContainerExecution{BaseImage: "alpine", Script: "echo hello"}}
 
 	result := e.Execute(context.Background(), task, &model.Run{ID: "run-1"})
@@ -94,12 +94,12 @@ func TestImageBuilder_Build_InterruptedSaysWhy(t *testing.T) {
 
 	stopped, stop := context.WithCancel(context.Background())
 	time.AfterFunc(10*time.Millisecond, stop)
-	_, err := builder.Build(stopped, ctr)
+	_, err := builder.Build(stopped, ctr, "t")
 	require.EqualError(t, err, "stopped during the image build")
 
 	timedOut, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
 	defer cancel()
-	_, err = builder.Build(timedOut, ctr)
+	_, err = builder.Build(timedOut, ctr, "t")
 	require.ErrorContains(t, err, "timed out during the image build")
 }
 
@@ -107,7 +107,7 @@ func TestImageBuilder_Build_InterruptedSaysWhy(t *testing.T) {
 func TestExecute_StopDuringBuild(t *testing.T) {
 	eb := events.NewEventBus()
 	getLogPath := captureLogPath(eb)
-	e := newTestExecutor(t, Options{EventBus: eb, Docker: newContainerBackend(&mockDockerClient{imageBuildFunc: blockingBuild})})
+	e := newTestExecutor(t, Options{EventBus: eb, Docker: newContainerBackend(&mockDockerClient{imageBuildFunc: blockingBuild}, "")})
 	task := &model.Task{Name: "ctr", ExecutionDef: &model.ContainerExecution{BaseImage: "alpine"}}
 	ctx, stop := context.WithCancel(context.Background())
 	time.AfterFunc(10*time.Millisecond, stop)
