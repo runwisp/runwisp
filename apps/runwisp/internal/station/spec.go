@@ -30,8 +30,11 @@ func parseSpec(raw json.RawMessage) (model.ExecutionDef, error) {
 		if err := json.Unmarshal(raw, &s); err != nil {
 			return nil, err
 		}
-		if (s.Dockerfile != "") == (s.BaseImage != "" || len(s.Blocks) > 0) {
-			return nil, errors.New("a container spec needs either dockerfile or baseImage (with its blocks), not both")
+		switch {
+		case s.Dockerfile != "" && (s.BaseImage != "" || len(s.Blocks) > 0):
+			return nil, errors.New("a container spec takes either dockerfile or baseImage (with its blocks), not both")
+		case s.Dockerfile == "" && s.BaseImage == "":
+			return nil, errors.New("a container spec needs a dockerfile or a baseImage")
 		}
 		return containerDef(s), nil
 	case "http":
