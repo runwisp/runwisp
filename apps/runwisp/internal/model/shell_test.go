@@ -52,6 +52,19 @@ func TestBuildDockerfile_HonoursShebang(t *testing.T) {
 	assert.Equal(t, "#!/bin/bash\na=(x y)\necho ${a[1]}\n", exec.ScriptFile())
 }
 
+// A block's label becomes a one-line comment: a newline in it used to start
+// a Dockerfile instruction of its own.
+func TestBuildDockerfile_LabelStaysOneComment(t *testing.T) {
+	exec := &ContainerExecution{BaseImage: "alpine:3.22", Blocks: []DockerfileBlock{
+		{Label: "tools\r\nRUN touch /pwned", Dockerfile: "RUN true", Enabled: true},
+	}}
+
+	dockerfile := exec.BuildDockerfile()
+
+	assert.Contains(t, dockerfile, "\n# tools RUN touch /pwned\nRUN true\n")
+	assert.NotContains(t, dockerfile, "\nRUN touch")
+}
+
 // TestBuildDockerfile_RawDockerfileWins documents that an explicit Dockerfile
 // is passed through untouched — including its ENTRYPOINT, so the errexit
 // default above is ours to set only when we generate the file.

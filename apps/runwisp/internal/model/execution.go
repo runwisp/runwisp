@@ -102,8 +102,10 @@ func (e *ContainerExecution) BuildDockerfile() string {
 		if !block.Enabled || block.Dockerfile == "" {
 			continue
 		}
+		// The label is a comment: kept to one line, so a newline in it can't
+		// start an instruction.
 		b.WriteString("\n# ")
-		b.WriteString(block.Label)
+		b.WriteString(strings.Join(strings.Fields(block.Label), " "))
 		b.WriteByte('\n')
 		b.WriteString(block.Dockerfile)
 		b.WriteByte('\n')
