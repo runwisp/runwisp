@@ -16,21 +16,21 @@
 #   q90 with sharp RGB->YUV: its frosted glass carries a noise grain and soft
 #   blur, which lossless can't compress (about 7x the size, 11 MB+), while q90
 #   keeps text indistinguishable from the source.
-#   - <basename>-framed-dark.webp : the dark-theme framed clip, when
-#                       DEMO_COLOR_SCHEME=dark (reads test-results/demo-video-dark
-#                       and encodes only this file).
 #   - <basename>.mp4  : AV1 at 12 fps (faststart), runwisp.com <video> + social.
 #                       Screen-content tuning keeps text sharp at half the size
 #                       of H.264. Skipped when DEMO_SKIP_MP4 is set.
 #   - <basename>.h264.mp4 : H.264 fallback <source> for browsers without AV1
 #                       decode (Safari before M3/A17 Pro).
+#   DEMO_COLOR_SCHEME=dark reads test-results/demo-video-dark and writes the
+#   dark-theme set instead: <basename>-framed-dark.webp, <basename>-dark.mp4 and
+#   <basename>-dark.h264.mp4 (same settings, from the unframed frames).
 #
 # The frames are lossless and captured at 2× device pixels, so this is a single
 # lossy generation (PNG -> WebP/MP4) with a sharp downscale — no VP8 mush.
 #
 # Shared by both showcase clips:
 #   - Web UI (`bun run demo-video`): playwright.demo-video.config.ts +
-#     web-ui.demo-video.ts -> runwisp-demo-framed[-dark].webp + runwisp-demo.mp4.
+#     web-ui.demo-video.ts -> runwisp-demo-framed[-dark].webp + runwisp-demo[-dark][.h264].mp4.
 #   - TUI (`bun run demo-tui`): playwright.tui-demo.config.ts + tui.demo.ts ->
 #     tui-demo.webp (DEMO_REC_SUBDIR/DEMO_OUT_BASENAME/DEMO_SKIP_MP4 below).
 #
@@ -59,7 +59,7 @@
 #   DEMO_REC_SUBDIR       test-results/<subdir> to read   (default demo-video)
 #   DEMO_OUT_BASENAME     output file basename            (default runwisp-demo)
 #   DEMO_SKIP_MP4         set (any value) to skip the MP4 encode
-#   DEMO_COLOR_SCHEME     `dark` encodes only the dark framed WebP
+#   DEMO_COLOR_SCHEME     `dark` encodes the dark framed WebP + dark MP4s
 
 set -euo pipefail
 
@@ -108,8 +108,8 @@ mkdir -p "$out_dir"
 
 webp="$out_dir/${out_basename}.webp"
 framed_webp="$out_dir/${out_basename}-framed${dark:+-dark}.webp"
-mp4="$out_dir/${out_basename}.mp4"
-h264="$out_dir/${out_basename}.h264.mp4"
+mp4="$out_dir/${out_basename}${dark:+-dark}.mp4"
+h264="$out_dir/${out_basename}${dark:+-dark}.h264.mp4"
 
 # The concat demuxer replays each PNG for its recorded duration (variable fps);
 # the fps filter resamples to a constant rate. -safe 0 allows absolute paths.
@@ -159,8 +159,8 @@ encode_mp4() {
         "$out"
 }
 
-if [[ -n "${DEMO_SKIP_MP4:-}" || -n "$dark" ]]; then
-    echo "[encode] skipping MP4 (DEMO_SKIP_MP4 set or dark)"
+if [[ -n "${DEMO_SKIP_MP4:-}" ]]; then
+    echo "[encode] skipping MP4 (DEMO_SKIP_MP4 set)"
 else
     if ! grep -q libaom-av1 <<<"$encoders"; then
         echo "[encode] ERROR: ffmpeg has no libaom-av1 encoder." >&2

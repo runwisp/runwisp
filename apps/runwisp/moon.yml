@@ -194,8 +194,8 @@ tasks:
     # project-graph reason as screenshots/test-e2e. Encoding needs ffmpeg on
     # PATH (or the host's, via flatpak-spawn on Silverblue).
     description: 'Generate the Web UI showcase clip (WebP + MP4) from a demo-seeded daemon.'
-    # Records twice: light (WebP + framed WebP + MP4), then dark (framed WebP
-    # only, the README's <picture> dark source).
+    # Records twice: light, then dark (framed WebP for the README's <picture>
+    # dark source, MP4s for runwisp.com's dark mode).
     script: |
       set -e
       cd ../ui
