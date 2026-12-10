@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/moby/moby/client"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/events"
@@ -72,4 +73,49 @@ func TestExecute_ContainerBuildOutputInRunLog(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(log), "[build] STEP 1/4: FROM alpine")
 	assert.Less(t, strings.Index(string(log), "[build]"), strings.Index(string(log), "hello"))
+}
+
+// blockingBuild is a build whose response stream ends only when ctx does, with
+// the bare context error the engine client reports.
+func blockingBuild(ctx context.Context, _ io.Reader, _ client.ImageBuildOptions) (client.ImageBuildResult, error) {
+	pr, pw := io.Pipe()
+	go func() {
+		<-ctx.Done()
+		pw.CloseWithError(ctx.Err())
+	}()
+	return client.ImageBuildResult{Body: pr}, nil
+}
+
+// A build cut short by a stop or the task timeout says so, instead of
+// "docker build: decode response stream: context canceled".
+func TestImageBuilder_Build_InterruptedSaysWhy(t *testing.T) {
+	builder := &ImageBuilder{docker: &mockDockerClient{imageBuildFunc: blockingBuild}}
+	ctr := &model.ContainerExecution{BaseImage: "alpine"}
+
+	stopped, stop := context.WithCancel(context.Background())
+	time.AfterFunc(10*time.Millisecond, stop)
+	_, err := builder.Build(stopped, ctr)
+	require.EqualError(t, err, "stopped during the image build")
+
+	timedOut, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	defer cancel()
+	_, err = builder.Build(timedOut, ctr)
+	require.ErrorContains(t, err, "timed out during the image build")
+}
+
+// A run stopped mid-build ends stopped, with a line saying it never started.
+func TestExecute_StopDuringBuild(t *testing.T) {
+	eb := events.NewEventBus()
+	getLogPath := captureLogPath(eb)
+	e := newTestExecutor(t, Options{EventBus: eb, Docker: newContainerBackend(&mockDockerClient{imageBuildFunc: blockingBuild})})
+	task := &model.Task{Name: "ctr", ExecutionDef: &model.ContainerExecution{BaseImage: "alpine"}}
+	ctx, stop := context.WithCancel(context.Background())
+	time.AfterFunc(10*time.Millisecond, stop)
+
+	result := e.Execute(ctx, task, &model.Run{ID: "run-1"})
+
+	assert.True(t, result.Stopped)
+	log, err := os.ReadFile(getLogPath())
+	require.NoError(t, err)
+	assert.Contains(t, string(log), "container execution did not start: stopped during the image build")
 }

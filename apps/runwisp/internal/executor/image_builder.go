@@ -6,8 +6,10 @@ package executor
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -40,7 +42,7 @@ func (b *ImageBuilder) Build(ctx context.Context, ctr *model.ContainerExecution)
 		ForceRemove: true,
 	})
 	if err != nil {
-		return "", fmt.Errorf("docker build: %w", err)
+		return "", cmp.Or(buildInterrupted(ctx), fmt.Errorf("docker build: %w", err))
 	}
 
 	defer buildResp.Body.Close()
@@ -63,7 +65,7 @@ func (b *ImageBuilder) Build(ctx context.Context, ctr *model.ContainerExecution)
 			// A non-EOF decode error means the stream is malformed; the decoder
 			// does not advance past a syntax error, so continuing would busy-loop
 			// forever on the same bytes. Bail out and surface the failure.
-			return "", fmt.Errorf("docker build: decode response stream: %w", err)
+			return "", cmp.Or(buildInterrupted(ctx), fmt.Errorf("docker build: decode response stream: %w", err))
 		}
 		out.write(msg.Stream)
 		if msg.Error != "" {
@@ -72,6 +74,23 @@ func (b *ImageBuilder) Build(ctx context.Context, ctr *model.ContainerExecution)
 	}
 
 	return imageTag, nil
+}
+
+// buildInterrupted explains a build cut short by ctx, where the engine's own
+// error says only "context canceled" or "context deadline exceeded"; nil when
+// ctx is still live.
+func buildInterrupted(ctx context.Context) error {
+	switch ctx.Err() {
+	case nil:
+		return nil
+	case context.DeadlineExceeded:
+		// ponytail: the timeout clock starts with the run, so it counts the
+		// build; starting it at container start needs the run manager to arm
+		// it after Backend.Start instead of before.
+		return errors.New("timed out during the image build (the task's timeout counts the build)")
+	default:
+		return errors.New("stopped during the image build")
+	}
 }
 
 // buildLogPrefix marks a run log line as image build output.

@@ -519,14 +519,15 @@ func (r *RoutingExecutor) startBackend(ctx context.Context, backend Backend, tas
 	runLog := func(msg string) { r.systemLine(writer, task, run, msg) }
 	proc, err := backend.Start(withRunLog(ctx, runLog), task, run, execDef)
 	if err != nil {
-		errMsg := fmt.Sprintf("failed to start %s execution: %v", execDef.ExecType(), err)
-		r.systemLine(writer, task, run, errMsg)
 		// A run stopped or timed out before its process spawned is stopped or
 		// timed out, not failed: failed is retry-eligible, and a stop must
 		// never race its own re-run.
 		if ctx.Err() != nil {
+			r.systemLine(writer, task, run, fmt.Sprintf("%s execution did not start: %v", execDef.ExecType(), err))
 			return nil, classifyExecuteResult(ctx, "", -1, err)
 		}
+		errMsg := fmt.Sprintf("failed to start %s execution: %v", execDef.ExecType(), err)
+		r.systemLine(writer, task, run, errMsg)
 		result := &ExecuteResult{ExitCode: -1, Error: errors.New(errMsg)}
 		if _, down := errors.AsType[*containerDownError](err); down {
 			result.KillReason = model.ReasonContainerDown
