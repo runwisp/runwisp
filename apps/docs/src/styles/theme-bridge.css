@@ -202,11 +202,24 @@ h3,
     }
 }
 
-/* The table of contents sits on the page tone beside the page card. */
+/* The table of contents sits on the page tone beside the page card. Sticky
+ * rather than Starlight's fixed, so it stops at the end of the page and leaves
+ * the brand footer below clear. */
 @media (min-width: 72rem) {
     .right-sidebar {
+        position: sticky;
+        top: var(--sl-nav-height);
+        height: calc(100vh - var(--sl-nav-height));
+        padding-top: 0;
         border-inline-start: 0;
     }
+}
+
+/* The brand footer (TwoColumnContent.astro) is page chrome below the cards,
+ * not part of the page: no rule above it, since the card's edge ends the page. */
+footer.rw-ft.rw-docs-footer {
+    margin-top: 0;
+    border-top: 0;
 }
 
 /* Its "On this page" title is a section label: the eyebrow voice. */

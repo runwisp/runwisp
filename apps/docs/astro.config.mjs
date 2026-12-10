@@ -86,8 +86,8 @@ export default defineConfig({
                 // Markdown twin of the page they just fetched as HTML.
                 Head: "./src/components/Head.astro",
                 SocialIcons: "./src/components/SocialIcons.astro",
-                // Starlight's footer + the brand footer shared with runwisp.com.
-                Footer: "./src/components/Footer.astro",
+                // The page columns + the brand footer shared with runwisp.com.
+                TwoColumnContent: "./src/components/TwoColumnContent.astro",
                 SiteTitle: "./src/components/SiteTitle.astro",
             },
             head: [
