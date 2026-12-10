@@ -42,6 +42,10 @@ type Executor interface {
 	SetRunWatcher(watcher RunWatcher)
 	SetRunUpdateCallback(callback func(*model.Run))
 	SetOnProcessStarted(callback func(runID string, proc *Process))
+	// ForgetTask drops what the executor keeps for a task between its runs (a
+	// container task's cached image) once the task is gone for good. It is
+	// best-effort and returns at once; the work happens in the background.
+	ForgetTask(task *model.Task)
 }
 
 type ExecuteResult struct {
@@ -209,6 +213,34 @@ func (r *RoutingExecutor) SetMinFreeDisk(n int64) {
 
 func (r *RoutingExecutor) Availability() Availability {
 	return r.availability
+}
+
+// forgetter is a backend that keeps something for a task between its runs,
+// which Forget removes.
+type forgetter interface {
+	Forget(ctx context.Context, task *model.Task)
+}
+
+// forgetTimeout bounds one ForgetTask: connecting to the engine, then the
+// removal itself.
+const forgetTimeout = 30 * time.Second
+
+// ForgetTask hands a removed task to its backend, if the backend keeps
+// anything for it.
+func (r *RoutingExecutor) ForgetTask(task *model.Task) {
+	def := task.ResolvedExecutionDef()
+	if def == nil {
+		return
+	}
+	f, ok := r.backends[def.ExecType()].(forgetter)
+	if !ok {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), forgetTimeout)
+		defer cancel()
+		f.Forget(ctx, task)
+	}()
 }
 
 // prober is a backend that can check its engine is reachable before a run.

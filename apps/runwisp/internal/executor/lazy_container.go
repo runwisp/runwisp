@@ -6,6 +6,7 @@ package executor
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -40,6 +41,17 @@ func (l *LazyContainerBackend) Start(ctx context.Context, task *model.Task, run 
 		return nil, fmt.Errorf("docker backend unavailable: %w", err)
 	}
 	return b.Start(ctx, task, run, def)
+}
+
+// Forget removes a removed task's cached image (ContainerBackend.Forget),
+// connecting to the engine first if no run has yet.
+func (l *LazyContainerBackend) Forget(ctx context.Context, task *model.Task) {
+	b, err := l.ensureConnected(ctx)
+	if err != nil {
+		slog.Warn("Cannot remove a removed task's image: docker backend unavailable", "task", task.Name, "err", err)
+		return
+	}
+	b.Forget(ctx, task)
 }
 
 // Probe connects to Docker or Podman now, so availability can be reported

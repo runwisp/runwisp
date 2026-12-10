@@ -18,6 +18,7 @@ import (
 
 	"log/slog"
 
+	cerrdefs "github.com/containerd/errdefs"
 	"github.com/moby/moby/client"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
@@ -155,6 +156,16 @@ func (l *buildLog) line(s string) {
 	}
 	if strings.TrimSpace(s) != "" {
 		l.emit(buildLogPrefix + s)
+	}
+}
+
+// remove deletes the image tag names, with the parent layers only it used.
+// Not forced: an image a container still uses stays. An image that was never
+// built (or is already gone) is not an error.
+func (b *ImageBuilder) remove(ctx context.Context, tag string) {
+	_, err := b.docker.ImageRemove(ctx, tag, client.ImageRemoveOptions{PruneChildren: true})
+	if err != nil && !cerrdefs.IsNotFound(err) {
+		slog.Warn("Failed to remove a removed task's image", "tag", tag, "err", err)
 	}
 }
 

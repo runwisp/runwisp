@@ -121,6 +121,7 @@ type mockDockerClient struct {
 	containerKillFunc   func(ctx context.Context, ctr string, options client.ContainerKillOptions) (client.ContainerKillResult, error)
 	containerRemoveFunc func(ctx context.Context, ctr string, options client.ContainerRemoveOptions) (client.ContainerRemoveResult, error)
 	imagePruneFunc      func(ctx context.Context, options client.ImagePruneOptions) (client.ImagePruneResult, error)
+	imageRemoveFunc     func(ctx context.Context, imageRef string, options client.ImageRemoveOptions) (client.ImageRemoveResult, error)
 }
 
 func (m *mockDockerClient) ImageBuild(ctx context.Context, buildContext io.Reader, options client.ImageBuildOptions) (client.ImageBuildResult, error) {
@@ -179,6 +180,13 @@ func (m *mockDockerClient) ContainerRemove(ctx context.Context, ctr string, opti
 		return m.containerRemoveFunc(ctx, ctr, options)
 	}
 	return client.ContainerRemoveResult{}, nil
+}
+
+func (m *mockDockerClient) ImageRemove(ctx context.Context, imageRef string, options client.ImageRemoveOptions) (client.ImageRemoveResult, error) {
+	if m.imageRemoveFunc != nil {
+		return m.imageRemoveFunc(ctx, imageRef, options)
+	}
+	return client.ImageRemoveResult{}, nil
 }
 
 func (m *mockDockerClient) ImagePrune(ctx context.Context, options client.ImagePruneOptions) (client.ImagePruneResult, error) {
@@ -1148,6 +1156,30 @@ func TestRemoveContainerLogsError(t *testing.T) {
 	// Should not panic, should log warning
 	b.removeContainer(context.Background(), "test-id")
 	assert.True(t, called)
+}
+
+// A removed task's cached image goes with it, parent layers included, but
+// never by force: an image a container still uses stays.
+func TestExecutorForgetTaskRemovesContainerImage(t *testing.T) {
+	removed := make(chan client.ImageRemoveOptions, 1)
+	var removedTag string
+	mock := &mockDockerClient{imageRemoveFunc: func(_ context.Context, tag string, opts client.ImageRemoveOptions) (client.ImageRemoveResult, error) {
+		removedTag = tag
+		removed <- opts
+		return client.ImageRemoveResult{}, nil
+	}}
+	e := newTestExecutor(t, Options{Docker: newContainerBackend(mock, "fp")})
+
+	e.ForgetTask(&model.Task{Name: "shell-task", Run: "true"}) // nothing kept, nothing removed
+	e.ForgetTask(&model.Task{Name: "ctr", ExecutionDef: &model.ContainerExecution{BaseImage: "alpine"}})
+
+	select {
+	case opts := <-removed:
+		assert.Equal(t, imageTag("fp", "ctr"), removedTag)
+		assert.Equal(t, client.ImageRemoveOptions{PruneChildren: true}, opts)
+	case <-time.After(2 * time.Second):
+		t.Fatal("the removed container task's image was never removed")
+	}
 }
 
 func TestPruneLogsError(t *testing.T) {

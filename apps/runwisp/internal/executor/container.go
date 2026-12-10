@@ -97,6 +97,7 @@ type dockerClient interface {
 	ContainerKill(ctx context.Context, containerID string, options client.ContainerKillOptions) (client.ContainerKillResult, error)
 	ContainerRemove(ctx context.Context, containerID string, options client.ContainerRemoveOptions) (client.ContainerRemoveResult, error)
 	ImagePrune(ctx context.Context, options client.ImagePruneOptions) (client.ImagePruneResult, error)
+	ImageRemove(ctx context.Context, imageRef string, options client.ImageRemoveOptions) (client.ImageRemoveResult, error)
 }
 
 // ContainerBackend executes tasks inside Docker containers using the Docker SDK.
@@ -304,6 +305,11 @@ func (b *ContainerBackend) Start(ctx context.Context, task *model.Task, run *mod
 			b.removeContainer(cleanupCtx, containerID)
 		},
 	}, nil
+}
+
+// Forget removes the image a removed task kept as its layer cache.
+func (b *ContainerBackend) Forget(ctx context.Context, task *model.Task) {
+	b.builder.remove(ctx, imageTag(b.scope, task.Name))
 }
 
 // withTimeoutFromNow bounds ctx by the task's timeout counted from now, or

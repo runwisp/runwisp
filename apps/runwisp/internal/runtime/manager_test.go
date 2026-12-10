@@ -5,6 +5,7 @@ package runtime
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -1849,6 +1850,64 @@ func TestRemoveTask_InFlightCronRunFinishes(t *testing.T) {
 		_, exists := jm.removedTasks["task1"]
 		return !exists
 	}, 2*time.Second, 5*time.Millisecond, "the last draining run must delete the removed task's bookkeeping")
+}
+
+// forgetRecorder is a GateExecutor that records the tasks it was told to forget.
+type forgetRecorder struct {
+	*testutil.GateExecutor
+	mu     sync.Mutex
+	forgot []string
+}
+
+func (f *forgetRecorder) ForgetTask(task *model.Task) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.forgot = append(f.forgot, task.Name)
+}
+
+func (f *forgetRecorder) forgotten() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.forgot)
+}
+
+// A removed task is forgotten by the executor (a container task's cached image
+// removed) once no run uses it: at once when idle, else when its last run
+// drains. An ephemeral task reaped after its run is not removed, so it keeps
+// what the executor caches for its next dispatch.
+func TestRemoveTask_ForgetsTaskOnceIdle(t *testing.T) {
+	exec := &forgetRecorder{GateExecutor: testutil.NewGateExecutor()}
+	eb := events.NewEventBus()
+	jm := NewTaskManager(exec, eb, time.Now).(*defaultTaskManager)
+	t.Cleanup(jm.Shutdown)
+
+	jm.UpsertTask(testTask("idle", model.PolicySkip, 1))
+	jm.RemoveTask("idle")
+	assert.Equal(t, []string{"idle"}, exec.forgotten())
+
+	jm.UpsertTask(testTask("busy", model.PolicySkip, 1))
+	done := watchCompletions(eb)
+	_, err := jm.TriggerRunWithOptions("busy", TriggerRunOptions{TriggeredBy: model.TriggeredByAPI})
+	require.NoError(t, err)
+	exec.WaitStarted(t)
+	jm.RemoveTask("busy")
+	assert.Equal(t, []string{"idle"}, exec.forgotten(), "a task is not forgotten while its run still uses it")
+	exec.ReleaseAll()
+	done.waitFor(t, 1)
+	assert.Eventually(t, func() bool { return slices.Contains(exec.forgotten(), "busy") }, 2*time.Second, 5*time.Millisecond)
+
+	ephemeral := testTask("station-x", model.PolicyQueue, 1)
+	ephemeral.Ephemeral = true
+	jm.UpsertTask(ephemeral)
+	_, err = jm.TriggerRunWithOptions("station-x", TriggerRunOptions{TriggeredBy: model.TriggeredByAPI})
+	require.NoError(t, err)
+	exec.WaitStarted(t)
+	done.waitFor(t, 2)
+	assert.Eventually(t, func() bool {
+		_, exists := jm.GetTask("station-x")
+		return !exists
+	}, 2*time.Second, 5*time.Millisecond, "the ephemeral task is reaped")
+	assert.NotContains(t, exec.forgotten(), "station-x")
 }
 
 // TestRemoveTask_StopsServiceInstances verifies a removed service is torn down:

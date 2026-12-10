@@ -204,6 +204,7 @@ type NoExecutorHooks struct{}
 func (NoExecutorHooks) SetRunWatcher(executor.RunWatcher)                              {}
 func (NoExecutorHooks) SetRunUpdateCallback(func(*model.Run))                          {}
 func (NoExecutorHooks) SetOnProcessStarted(func(runID string, proc *executor.Process)) {}
+func (NoExecutorHooks) ForgetTask(*model.Task)                                         {}
 
 // MockExecutor is a testify mock for executor.Executor.
 type MockExecutor struct {
