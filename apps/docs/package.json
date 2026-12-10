@@ -9,9 +9,9 @@
     },
     "dependencies": {
         "@astrojs/starlight": "^0.43.2",
-        "@astrojs/svelte": "^9.1.6",
+        "@astrojs/svelte": "^9.1.7",
         "@runwisp/ui": "workspace:*",
-        "astro": "^7.4.14",
+        "astro": "^7.5.0",
         "js-yaml": "^4.3.3",
         "sharp": "^0.35.6",
         "starlight-openapi": "^0.27.2",
