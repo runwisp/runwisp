@@ -142,7 +142,7 @@ func BuildContext(ctr *model.ContainerExecution) (io.Reader, error) {
 		return nil, err
 	}
 
-	if err := addTarFile(tw, "script.sh", []byte(ctr.Script)); err != nil {
+	if err := addTarFile(tw, "script.sh", []byte(ctr.ScriptFile())); err != nil {
 		return nil, err
 	}
 

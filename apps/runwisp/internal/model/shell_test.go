@@ -43,6 +43,15 @@ func TestBuildDockerfile_ArmsErrexit(t *testing.T) {
 	assert.Contains(t, dockerfile, `ENTRYPOINT ["/bin/sh", "-e", "/runwisp-script.sh"]`)
 }
 
+// A script that names its interpreter runs under it (a #!/bin/bash script with
+// arrays used to fail under /bin/sh), also when written with CRLF line endings.
+func TestBuildDockerfile_HonoursShebang(t *testing.T) {
+	exec := &ContainerExecution{BaseImage: "alpine:3.22", Script: "#!/bin/bash\r\na=(x y)\r\necho ${a[1]}\r\n"}
+
+	assert.Contains(t, exec.BuildDockerfile(), `ENTRYPOINT ["/runwisp-script.sh"]`)
+	assert.Equal(t, "#!/bin/bash\na=(x y)\necho ${a[1]}\n", exec.ScriptFile())
+}
+
 // TestBuildDockerfile_RawDockerfileWins documents that an explicit Dockerfile
 // is passed through untouched — including its ENTRYPOINT, so the errexit
 // default above is ours to set only when we generate the file.
