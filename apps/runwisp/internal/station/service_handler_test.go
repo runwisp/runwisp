@@ -286,6 +286,8 @@ func TestHandleServiceApply_NameAndDefaults(t *testing.T) {
 	assert.Equal(t, "Fallback_Svc", task.StationTaskID)
 	assert.Equal(t, 1, task.Instances)
 	assert.Equal(t, "kill", task.LogOnFull)
+	// Options left out get the config built-ins, not an immediate SIGKILL.
+	assert.Equal(t, config.DefaultGracefulStop, task.GracefulStopValue())
 }
 
 // A taskId outside the id grammar is refused, never rewritten into a name.

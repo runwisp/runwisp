@@ -108,9 +108,9 @@ type Task struct {
 	// Task-only; nil and *0 both mean "no warning". Read via WarnAfterValue.
 	WarnAfter *time.Duration `toml:"-" json:"warnAfter,omitempty" doc:"For tasks: send a long_running notification once when a run is still going after this long, without stopping it, in nanoseconds; 0 means no warning"`
 	// GracefulStop of 0 kills immediately, with no grace window. Applies to
-	// tasks and services. Config-loaded tasks always have it resolved; nil only
-	// occurs for tasks built outside config.Load (station dispatch, tests) and is
-	// read as 0 (immediate SIGKILL) via GracefulStopValue.
+	// tasks and services. Config-loaded and station-declared tasks always have it
+	// resolved (config.ApplyUnitDefaults); nil only occurs for tasks built in
+	// tests and is read as 0 (immediate SIGKILL) via GracefulStopValue.
 	GracefulStop  *time.Duration    `toml:"-"                       json:"gracefulStop,omitempty" doc:"Window between the stop signal and SIGKILL when a run is stopped, in nanoseconds; 0 means kill immediately"`
 	StopSignal    string            `toml:"-"                       json:"stopSignal,omitempty" enum:"SIGTERM,SIGINT,SIGQUIT,SIGHUP,SIGKILL,SIGUSR1,SIGUSR2" doc:"Signal sent to stop a run before SIGKILL; defaults to SIGTERM"`
 	Restart       RestartPolicy     `toml:"restart,omitempty"       json:"restart,omitempty" enum:"never,always,on_failure" doc:"For services: whether and when an instance is restarted (defaults to always). Tasks re-run a failed run via retry_* instead."`
