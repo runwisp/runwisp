@@ -2,17 +2,20 @@
 # SPDX-FileCopyrightText: PoppyCake, s.r.o.
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Encodes the committed docs assets from the lossless PNG frames captured by a
-# demo-video-style tour (screencast.ts writes them + a frames.txt concat list):
-#   - <basename>.webp : animated WebP (full color, autoplays + loops inline in
-#                       an <img> on GitHub). Only for clips without a framed
-#                       variant (the TUI clip brings its own terminal window).
+# Encodes the committed docs assets from the PNG frames captured by a demo tour
+# (the Web UI and TUI tours write them + a frames.txt concat list):
+#   - <basename>.webp : animated WebP (autoplays + loops inline in an <img> on
+#                       GitHub). Only for clips without a framed variant (the
+#                       TUI clip brings its own terminal window).
 #   - <basename>-framed.webp : the same clip inside a browser window whose
 #                       address bar follows the page (README hero). Only when
 #                       scripts/frame-demo-video.ts wrote framed/frames.txt.
-#                       Near-lossless at 12 fps: UI footage is flat colour and
-#                       sharp text, which lossy VP8 smears (4:2:0 chroma, DCT
-#                       ringing) and the lossless codec stores cheaply.
+#   Both WebPs are 12 fps. The TUI clip is near-lossless: terminal footage is
+#   flat colour and sharp text, which lossy VP8 smears (4:2:0 chroma, DCT
+#   ringing) and the lossless codec stores cheaply. The Web UI clip is lossy
+#   q90 with sharp RGB->YUV: its frosted glass carries a noise grain and soft
+#   blur, which lossless can't compress (about 7x the size, 11 MB+), while q90
+#   keeps text indistinguishable from the source.
 #   - <basename>-framed-dark.webp : the dark-theme framed clip, when
 #                       DEMO_COLOR_SCHEME=dark (reads test-results/demo-video-dark
 #                       and encodes only this file).
@@ -35,21 +38,19 @@
 # `flatpak-spawn --host` (this dev box is Silverblue, where ffmpeg lives on the
 # host, not in the toolbox).
 #
-# The stock Homebrew `ffmpeg` formula on macOS ships without libwebp at all
-# (no `libwebp_anim` encoder). When that's the case, the plain WebP step falls
-# back to resampling frames to PNGs via ffmpeg and assembling them with
-# `img2webp` (`brew install webp`). The framed WebP always goes through
-# `img2webp`, since ffmpeg has no near-lossless knob. The MP4 step needs
-# libaom-av1 and libx264 (both in Homebrew's and the static Linux ffmpeg).
+# The WebPs go through `img2webp` (apt install webp / brew install webp), since
+# ffmpeg has no near-lossless knob; ffmpeg only resamples the frames to PNGs.
+# The MP4 step needs libaom-av1 and libx264 (both in Homebrew's and the static
+# Linux ffmpeg).
 #
 # Quality knobs (env overrides):
-#   DEMO_VIDEO_FPS        output frame rate               (default 24)
-#   DEMO_VIDEO_WEBP_WIDTH WebP width in px                (default 1120)
-#   DEMO_VIDEO_WEBP_Q     WebP quality 0-100, higher=big  (default 82)
+#   DEMO_VIDEO_WEBP_FPS   WebP frame rate                 (default 12)
+#   DEMO_VIDEO_WEBP_WIDTH plain WebP width in px          (default 1120)
 #   DEMO_VIDEO_FRAMED_WIDTH framed WebP width in px       (default 1000)
-#   DEMO_VIDEO_FRAMED_FPS framed WebP frame rate          (default 12)
-#   DEMO_VIDEO_FRAMED_NEAR_LOSSLESS framed WebP near-lossless
+#   DEMO_VIDEO_WEBP_NEAR_LOSSLESS plain (TUI) WebP near-lossless
 #                         level 0-100, 100=lossless       (default 40)
+#   DEMO_VIDEO_FRAMED_Q   framed (Web UI) WebP lossy
+#                         quality 0-100, higher=bigger    (default 90)
 #   DEMO_VIDEO_MP4_FPS    MP4 frame rate                  (default 12)
 #   DEMO_VIDEO_MP4_WIDTH  AV1 MP4 max width in px         (default 2560)
 #   DEMO_VIDEO_MP4_CRF    AV1 CRF, lower=better/bigger    (default 32)
@@ -71,12 +72,11 @@ frames_list="$rec_dir/frames/frames.txt"
 out_dir="$repo_root/apps/docs/src/assets/screenshots"
 out_basename="${DEMO_OUT_BASENAME:-runwisp-demo}"
 
-fps="${DEMO_VIDEO_FPS:-24}"
+webp_fps="${DEMO_VIDEO_WEBP_FPS:-12}"
 webp_width="${DEMO_VIDEO_WEBP_WIDTH:-1120}"
-webp_q="${DEMO_VIDEO_WEBP_Q:-82}"
 framed_width="${DEMO_VIDEO_FRAMED_WIDTH:-1000}"
-framed_fps="${DEMO_VIDEO_FRAMED_FPS:-12}"
-framed_near_lossless="${DEMO_VIDEO_FRAMED_NEAR_LOSSLESS:-40}"
+near_lossless="${DEMO_VIDEO_WEBP_NEAR_LOSSLESS:-40}"
+framed_q="${DEMO_VIDEO_FRAMED_Q:-90}"
 mp4_fps="${DEMO_VIDEO_MP4_FPS:-12}"
 mp4_width="${DEMO_VIDEO_MP4_WIDTH:-2560}"
 mp4_crf="${DEMO_VIDEO_MP4_CRF:-32}"
@@ -115,50 +115,25 @@ h264="$out_dir/${out_basename}.h264.mp4"
 # the fps filter resamples to a constant rate. -safe 0 allows absolute paths.
 
 # --- animated WebP -----------------------------------------------------------
-# resample_pngs <concat list> <dir> <width> <fps>: constant-rate PNGs for img2webp.
-resample_pngs() {
-    rm -rf "$2" && mkdir -p "$2"
-    ffmpeg -y -f concat -safe 0 -i "$1" \
-        -vf "fps=${4},scale=${3}:-2:flags=lanczos" \
-        "$2/f_%05d.png"
-}
-
-# encode_webp <concat list> <output> <width> <quality> <pixel format>
+# encode_webp <concat list> <output> <width> <img2webp mode args...>:
+# constant-rate PNGs from ffmpeg, assembled by img2webp (keeps the framed
+# clip's alpha corners).
 encode_webp() {
-    local list="$1" out="$2" width="$3" q="$4" pix_fmt="$5"
-    echo "[encode] -> $out (width ${width}, q ${q})"
-    if grep -q libwebp_anim <<<"$encoders"; then
-        ffmpeg -y -f concat -safe 0 -i "$list" \
-            -vf "fps=${fps},scale=${width}:-2:flags=lanczos,format=${pix_fmt}" \
-            -c:v libwebp_anim -loop 0 -q:v "$q" -compression_level 6 -an \
-            "$out"
-    elif command -v img2webp >/dev/null 2>&1; then
-        echo "[encode] ffmpeg has no libwebp_anim encoder — falling back to img2webp"
-        local resampled_dir="$rec_dir/frames-resampled"
-        resample_pngs "$list" "$resampled_dir" "$width" "$fps"
-        local frame_duration_ms
-        frame_duration_ms=$(awk -v fps="$fps" 'BEGIN { printf "%d", 1000 / fps }')
-        img2webp -loop 0 -lossy -q "$q" -m 6 -d "$frame_duration_ms" \
-            "$resampled_dir"/f_*.png -o "$out"
-        rm -rf "$resampled_dir"
-    else
-        echo "[encode] ERROR: ffmpeg has no libwebp_anim encoder and img2webp is not on PATH (brew install webp)." >&2
-        exit 1
-    fi
-}
-
-# encode_framed <concat list> <output>: near-lossless, keeps the alpha corners.
-encode_framed() {
-    echo "[encode] -> $2 (width ${framed_width}, ${framed_fps} fps, near-lossless ${framed_near_lossless})"
+    local list="$1" out="$2" width="$3"
+    shift 3
+    echo "[encode] -> $out (width ${width}, ${webp_fps} fps, $*)"
     if ! command -v img2webp >/dev/null 2>&1; then
         echo "[encode] ERROR: img2webp is not on PATH (apt install webp / brew install webp)." >&2
         exit 1
     fi
-    local resampled_dir="$rec_dir/framed-resampled"
-    resample_pngs "$1" "$resampled_dir" "$framed_width" "$framed_fps"
-    img2webp -loop 0 -near_lossless "$framed_near_lossless" -lossless -m 6 \
-        -d "$(awk -v fps="$framed_fps" 'BEGIN { printf "%d", 1000 / fps }')" \
-        "$resampled_dir"/f_*.png -o "$2"
+    local resampled_dir="$rec_dir/webp-resampled"
+    rm -rf "$resampled_dir" && mkdir -p "$resampled_dir"
+    ffmpeg -y -f concat -safe 0 -i "$list" \
+        -vf "fps=${webp_fps},scale=${width}:-2:flags=lanczos" \
+        "$resampled_dir/f_%05d.png"
+    img2webp -loop 0 "$@" -m 6 \
+        -d "$(awk -v fps="$webp_fps" 'BEGIN { printf "%d", 1000 / fps }')" \
+        "$resampled_dir"/f_*.png -o "$out"
     rm -rf "$resampled_dir"
 }
 
@@ -166,9 +141,9 @@ encode_framed() {
 # else the plain clip.
 framed_list="$rec_dir/framed/frames.txt"
 if [[ -f "$framed_list" ]]; then
-    encode_framed "$framed_list" "$framed_webp"
+    encode_webp "$framed_list" "$framed_webp" "$framed_width" -sharp_yuv -lossy -q "$framed_q"
 else
-    encode_webp "$frames_list" "$webp" "$webp_width" "$webp_q" yuv420p
+    encode_webp "$frames_list" "$webp" "$webp_width" -near_lossless "$near_lossless" -lossless
 fi
 
 # --- MP4 (runwisp.com + social) ---------------------------------------------
