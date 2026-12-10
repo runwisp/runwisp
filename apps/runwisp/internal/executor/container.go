@@ -197,16 +197,14 @@ func (b *ContainerBackend) Start(ctx context.Context, task *model.Task, run *mod
 		return nil, err
 	}
 
-	stdoutPR, stderrPR := demuxAttachStream(attachResp)
-
 	// Capture the cleanup budget once: the closures below outlive Start and must
 	// not re-read the package var, which tests mutate.
 	cleanupTimeout := containerCleanupTimeout
 
-	// closeAttach severs our end of the hijacked attach connection, which makes
-	// the StdCopy pump in demuxAttachStream close the stdout/stderr pipes the
-	// executor's stream capture is blocked on. A wedged engine never EOFs that
-	// stream, so without it the run would hang before reaching Process.Wait.
+	// closeAttach severs our end of the hijacked attach connection, which ends
+	// the StdCopy in Process.Output the executor's output capture is blocked
+	// on. A wedged engine never EOFs that stream, so without it the run would
+	// hang before reaching Process.Wait.
 	// Guarded so the give-up path and Cleanup can both call it.
 	var attachOnce sync.Once
 	closeAttach := func() { attachOnce.Do(func() { attachResp.Close() }) }
@@ -264,8 +262,12 @@ func (b *ContainerBackend) Start(ctx context.Context, task *model.Task, run *mod
 	}()
 
 	return &Process{
-		Stdout: stdoutPR,
-		Stderr: stderrPR,
+		// Without a TTY, Docker frames each chunk of the attach stream with an
+		// 8-byte header naming its stream, in the order the engine read them.
+		Output: func(stdout, stderr io.Writer) error {
+			_, err := stdcopy.StdCopy(stdout, stderr, attachResp.Reader)
+			return err
+		},
 		Wait: func() (int, error) {
 			code, waitErr := waitFn()
 			closeDone()
@@ -404,20 +406,6 @@ func hostPortInUse(ports []model.PortMapping) (int, bool) {
 		}
 	}
 	return 0, false
-}
-
-// demuxAttachStream demultiplexes the Docker attach stream into separate
-// stdout/stderr readers. Without a TTY, Docker frames each chunk with an 8-byte
-// header (stream type + size).
-func demuxAttachStream(attachResp client.ContainerAttachResult) (io.ReadCloser, io.ReadCloser) {
-	stdoutPR, stdoutPW := io.Pipe()
-	stderrPR, stderrPW := io.Pipe()
-	go func() {
-		_, err := stdcopy.StdCopy(stdoutPW, stderrPW, attachResp.Reader)
-		stdoutPW.CloseWithError(err)
-		stderrPW.CloseWithError(err)
-	}()
-	return stdoutPR, stderrPR
 }
 
 // waitFunc returns the Process.Wait callback that blocks on container exit and

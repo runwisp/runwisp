@@ -133,10 +133,10 @@ func NewTerminalRenderer(onCommit func(lines []committedLine, frames [][]string)
 
 // Write feeds a chunk of raw stream bytes. Incomplete escape sequences or UTF-8
 // graphemes at the end of the chunk are buffered and combined with the next
-// chunk.
-func (tr *TerminalRenderer) Write(chunk []byte) {
+// chunk. It never fails; the results make the renderer an io.Writer.
+func (tr *TerminalRenderer) Write(chunk []byte) (int, error) {
 	if len(chunk) == 0 {
-		return
+		return 0, nil
 	}
 	tr.pending = append(tr.pending, chunk...)
 	b := tr.pending
@@ -158,6 +158,7 @@ func (tr *TerminalRenderer) Write(chunk []byte) {
 	}
 	tr.pending = append(tr.pending[:0], b[off:]...)
 	tr.emitProvisional()
+	return len(chunk), nil
 }
 
 // Close flushes the renderer at end of stream: any buffered incomplete bytes

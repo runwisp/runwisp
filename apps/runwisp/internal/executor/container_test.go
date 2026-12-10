@@ -15,6 +15,7 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -22,6 +23,8 @@ import (
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/events"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/logutil"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -201,10 +204,14 @@ func (m *mockConn) SetReadDeadline(time.Time) error  { return nil }
 func (m *mockConn) SetWriteDeadline(time.Time) error { return nil }
 
 // dockerStdoutFrame wraps payload in a Docker multiplexed stdout frame (8-byte header).
-func dockerStdoutFrame(payload string) []byte {
+func dockerStdoutFrame(payload string) []byte { return dockerFrame(1, payload) }
+
+// dockerFrame wraps payload in a Docker multiplexed frame for stream (1 stdout,
+// 2 stderr).
+func dockerFrame(stream byte, payload string) []byte {
 	var buf bytes.Buffer
 	header := [8]byte{}
-	header[0] = 1 // stdout stream type
+	header[0] = stream
 	binary.BigEndian.PutUint32(header[4:], uint32(len(payload)))
 	buf.Write(header[:])
 	buf.WriteString(payload)
@@ -516,9 +523,9 @@ func TestStartSuccess(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, proc)
 
-	output, err := io.ReadAll(proc.Stdout)
-	require.NoError(t, err)
-	assert.Contains(t, string(output), "hello world")
+	var output bytes.Buffer
+	require.NoError(t, proc.Output(&output, io.Discard))
+	assert.Contains(t, output.String(), "hello world")
 
 	exitCode, err := proc.Wait()
 	require.NoError(t, err)
@@ -1121,8 +1128,7 @@ func TestStartWedgedEngineDoesNotHangRun(t *testing.T) {
 	// run goroutine blocks first), then Wait, then Cleanup.
 	finished := make(chan struct{})
 	go func() {
-		io.Copy(io.Discard, proc.Stdout)
-		io.Copy(io.Discard, proc.Stderr)
+		_ = proc.Output(io.Discard, io.Discard)
 		proc.Wait()
 		proc.Cleanup()
 		close(finished)
@@ -1351,4 +1357,42 @@ func TestBuildOutputJSONParsing(t *testing.T) {
 			}
 		}
 	}
+}
+
+// Lines keep the order of the attach stream's frames: split into a stdout and
+// a stderr reader, a loop alternating the two came out grouped by stream.
+func TestExecute_ContainerOutputKeepsStreamOrder(t *testing.T) {
+	var frames, want []byte
+	for i := range 50 {
+		out, errLine := fmt.Sprintf("out%d\n", i), fmt.Sprintf("err%d\n", i)
+		frames = append(frames, dockerFrame(1, out)...)
+		frames = append(frames, dockerFrame(2, errLine)...)
+		want = append(want, out+errLine...)
+	}
+	mock := &mockDockerClient{
+		imageBuildFunc: buildStream(),
+		containerAttachFunc: func(context.Context, string, client.ContainerAttachOptions) (client.ContainerAttachResult, error) {
+			conn := &mockConn{Reader: bytes.NewReader(frames)}
+			return client.ContainerAttachResult{HijackedResponse: client.NewHijackedResponse(conn, "")}, nil
+		},
+	}
+	eb := events.NewEventBus()
+	var got []byte
+	var mu sync.Mutex
+	eb.Subscribe(events.EventLogLine, func(e events.Event) {
+		if line, ok := e.Data.(events.LogLineEvent); ok && line.Stream != logutil.StreamSystem {
+			mu.Lock()
+			got = append(got, line.Text+"\n"...)
+			mu.Unlock()
+		}
+	})
+	e := newTestExecutor(t, Options{EventBus: eb, Docker: newContainerBackend(mock)})
+	task := &model.Task{Name: "ctr", ExecutionDef: &model.ContainerExecution{BaseImage: "alpine"}}
+
+	result := e.Execute(context.Background(), task, &model.Run{ID: "run-1"})
+
+	require.NoError(t, result.Error)
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Equal(t, string(want), string(got))
 }

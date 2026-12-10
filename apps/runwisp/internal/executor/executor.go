@@ -566,6 +566,16 @@ func (r *RoutingExecutor) streamProcessOutput(proc *Process, writer *LogWriter, 
 	var wg sync.WaitGroup
 	r.streamOne(&wg, proc.Stdout, writer, task, run, matcher, logutil.StreamStdout)
 	r.streamOne(&wg, proc.Stderr, writer, task, run, matcher, logutil.StreamStderr)
+	if proc.Output != nil {
+		wg.Go(func() {
+			defer func() {
+				if rec := recover(); rec != nil {
+					slog.Error("Recovered from panic in output copy", "task", task.Name, "err", rec)
+				}
+			}()
+			r.copyOutput(proc.Output, writer, task, run, matcher)
+		})
+	}
 	if proc.Notices != nil {
 		for msg := range proc.Notices {
 			r.systemLine(writer, task, run, msg)
@@ -737,6 +747,49 @@ func writeCommittedLines(writer *LogWriter, stream string, texts []string) ([]in
 }
 
 func (r *RoutingExecutor) streamToFile(reader io.Reader, writer *LogWriter, task *model.Task, run *model.Run, matcher *outputMatcher, stream string) {
+	renderer := r.streamRenderer(writer, task, run, matcher, stream)
+	buf := make([]byte, StreamReadBufferSize)
+	for {
+		n, err := reader.Read(buf)
+		if n > 0 {
+			renderer.Write(buf[:n])
+		}
+		if err != nil {
+			if !errors.Is(err, io.EOF) {
+				r.captureStopped(writer, task, run, stream, err)
+			}
+			break
+		}
+	}
+
+	renderer.Close()
+}
+
+// copyOutput renders a Process.Output into the run's log: one renderer per
+// stream, fed from a single goroutine so lines land in the order they came.
+func (r *RoutingExecutor) copyOutput(output func(stdout, stderr io.Writer) error, writer *LogWriter, task *model.Task, run *model.Run, matcher *outputMatcher) {
+	stdout := r.streamRenderer(writer, task, run, matcher, logutil.StreamStdout)
+	stderr := r.streamRenderer(writer, task, run, matcher, logutil.StreamStderr)
+	if err := output(stdout, stderr); err != nil {
+		r.captureStopped(writer, task, run, "output", err)
+	}
+	stdout.Close()
+	stderr.Close()
+}
+
+// captureStopped reports an output stream that ended with an error rather than
+// EOF. A genuine I/O error (disk full, fd closed out from under us, permission
+// revoked mid-run, ...) is not the same as the process's output ending
+// normally: it goes to the daemon log and inline into the run's own log, so the
+// operator can tell the capture was cut short.
+func (r *RoutingExecutor) captureStopped(writer *LogWriter, task *model.Task, run *model.Run, stream string, err error) {
+	slog.Warn("Process output stream ended with a non-EOF error", "stream", stream, "task", task.Name, "err", err)
+	r.systemLine(writer, task, run, fmt.Sprintf("Output capture stopped: %v", err))
+}
+
+// streamRenderer returns the renderer that turns one stream's raw bytes into
+// the run's log lines and live events. The caller closes it at end of stream.
+func (r *RoutingExecutor) streamRenderer(writer *LogWriter, task *model.Task, run *model.Run, matcher *outputMatcher, stream string) *TerminalRenderer {
 	executionID := model.OrDefault(run.ExecutionID, "")
 	nowMs := func() int64 { return r.clock().UnixMilli() }
 
@@ -769,7 +822,7 @@ func (r *RoutingExecutor) streamToFile(reader io.Reader, writer *LogWriter, task
 
 	redact := newSecretRedactor(task.Secrets)
 
-	renderer := NewTerminalRenderer(
+	return NewTerminalRenderer(
 		func(lines []committedLine, frames [][]string) {
 			commitGroup(writer, stream, lines, frames, redact, publishCommitted)
 		},
@@ -778,29 +831,6 @@ func (r *RoutingExecutor) streamToFile(reader io.Reader, writer *LogWriter, task
 		},
 		nowMs,
 	)
-
-	buf := make([]byte, StreamReadBufferSize)
-	for {
-		n, err := reader.Read(buf)
-		if n > 0 {
-			renderer.Write(buf[:n])
-		}
-		if err != nil {
-			if !errors.Is(err, io.EOF) {
-				// A genuine I/O error (disk full, fd closed out from under us,
-				// permission revoked mid-run, ...) is not the same as the
-				// process's output ending normally. Surface it instead of
-				// silently treating it like EOF, both to the daemon log and
-				// inline in the run's own log so the operator can tell the
-				// capture was cut short by a real error.
-				slog.Warn("Process output stream ended with a non-EOF error", "stream", stream, "task", task.Name, "err", err)
-				r.systemLine(writer, task, run, fmt.Sprintf("Output capture stopped: %v", err))
-			}
-			break
-		}
-	}
-
-	renderer.Close()
 }
 
 // systemLine writes a daemon-authored SYSTEM line into the run's log and
