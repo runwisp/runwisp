@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -199,6 +200,14 @@ func (b *ContainerBackend) Start(ctx context.Context, task *model.Task, run *mod
 		return nil, err
 	}
 
+	// The task's timeout starts now that the container runs: the build before
+	// it is bounded only by a stop (model.Task.WithTimeout leaves a container
+	// run's ctx without a deadline for this). runCtx is what the watcher below
+	// stops the container on; timedOut records that the deadline did it, for
+	// Process.EndReason, since the run's own ctx never sees this one expire.
+	runCtx, cancelTimeout := withTimeoutFromNow(ctx, task)
+	var timedOut atomic.Bool
+
 	// Capture the cleanup budget once: the closures below outlive Start and must
 	// not re-read the package var, which tests mutate.
 	cleanupTimeout := containerCleanupTimeout
@@ -240,7 +249,7 @@ func (b *ContainerBackend) Start(ctx context.Context, task *model.Task, run *mod
 
 	go func() {
 		select {
-		case <-ctx.Done():
+		case <-runCtx.Done():
 		case <-done:
 			return
 		}
@@ -251,6 +260,9 @@ func (b *ContainerBackend) Start(ctx context.Context, task *model.Task, run *mod
 		case <-done:
 			return
 		default:
+		}
+		if ctx.Err() == nil {
+			timedOut.Store(true)
 		}
 		// A stop/timeout/shutdown asked the run to end. Run Docker's native
 		// graceful ladder first (stop_signal, then SIGKILL after graceful_stop);
@@ -275,9 +287,16 @@ func (b *ContainerBackend) Start(ctx context.Context, task *model.Task, run *mod
 			closeDone()
 			return code, waitErr
 		},
+		EndReason: func() model.EndReason {
+			if timedOut.Load() {
+				return model.ReasonTimeout
+			}
+			return ""
+		},
 		ForceKill: forceKill,
 		Cleanup: func() {
 			closeDone()
+			cancelTimeout()
 			cancelWait()
 			closeAttach()
 			cleanupCtx, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
@@ -285,6 +304,15 @@ func (b *ContainerBackend) Start(ctx context.Context, task *model.Task, run *mod
 			b.removeContainer(cleanupCtx, containerID)
 		},
 	}, nil
+}
+
+// withTimeoutFromNow bounds ctx by the task's timeout counted from now, or
+// only makes it cancellable when the task has none.
+func withTimeoutFromNow(ctx context.Context, task *model.Task) (context.Context, context.CancelFunc) {
+	if timeout := task.TimeoutValue(); timeout > 0 {
+		return context.WithTimeout(ctx, timeout)
+	}
+	return context.WithCancel(ctx)
 }
 
 // waitClosed reports whether done is closed within d. Used by the container

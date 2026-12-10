@@ -4,7 +4,9 @@
 package model
 
 import (
+	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 )
@@ -72,4 +74,22 @@ func TestBuildDockerfile_RawDockerfileWins(t *testing.T) {
 	exec := &ContainerExecution{Dockerfile: "FROM scratch\n", BaseImage: "ignored"}
 
 	assert.Equal(t, "FROM scratch\n", exec.BuildDockerfile())
+}
+
+// A container run's timeout starts with its container, which the container
+// backend arms; the run's own ctx carries no deadline through the build.
+func TestWithTimeout_ContainerDefersToBackend(t *testing.T) {
+	timeout := time.Minute
+	shell := &Task{Run: "true", Timeout: &timeout}
+	ctr := &Task{Timeout: &timeout, ExecutionDef: &ContainerExecution{BaseImage: "alpine"}}
+
+	ctx, cancel := shell.WithTimeout(context.Background())
+	defer cancel()
+	_, hasDeadline := ctx.Deadline()
+	assert.True(t, hasDeadline)
+
+	ctx, cancel = ctr.WithTimeout(context.Background())
+	defer cancel()
+	_, hasDeadline = ctx.Deadline()
+	assert.False(t, hasDeadline)
 }

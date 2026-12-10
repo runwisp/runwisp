@@ -98,20 +98,14 @@ func (b *ImageBuilder) Build(ctx context.Context, ctr *model.ContainerExecution,
 }
 
 // buildInterrupted explains a build cut short by ctx, where the engine's own
-// error says only "context canceled" or "context deadline exceeded"; nil when
-// ctx is still live.
+// error says only "context canceled"; nil when ctx is still live. Only a stop
+// (or a policy kill) ends a build early: the task's timeout starts with the
+// container, after the build.
 func buildInterrupted(ctx context.Context) error {
-	switch ctx.Err() {
-	case nil:
+	if ctx.Err() == nil {
 		return nil
-	case context.DeadlineExceeded:
-		// ponytail: the timeout clock starts with the run, so it counts the
-		// build; starting it at container start needs the run manager to arm
-		// it after Backend.Start instead of before.
-		return errors.New("timed out during the image build (the task's timeout counts the build)")
-	default:
-		return errors.New("stopped during the image build")
 	}
+	return errors.New("stopped during the image build")
 }
 
 // buildLogPrefix marks a run log line as image build output.

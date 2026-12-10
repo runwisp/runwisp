@@ -313,8 +313,13 @@ func (t *Task) WarnAfterValue() time.Duration { return OrDefault(t.WarnAfter, 0)
 
 // WithTimeout derives the context one execution of the task runs under: bounded
 // by its timeout when one is set, otherwise only cancellable. The single place
-// `timeout` is enforced, for runs and health-check probes alike.
+// `timeout` is enforced, for runs and health-check probes alike, except a
+// container run's: its clock starts once the container does, not with the
+// image build before it, so the container backend arms it itself.
 func (t *Task) WithTimeout(parent context.Context) (context.Context, context.CancelFunc) {
+	if _, ok := t.ResolvedExecutionDef().(*ContainerExecution); ok {
+		return context.WithCancel(parent)
+	}
 	if timeout := t.TimeoutValue(); timeout > 0 {
 		return context.WithTimeout(parent, timeout)
 	}
