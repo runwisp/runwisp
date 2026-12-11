@@ -2,11 +2,12 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 
 /* Maps Starlight's --sl-* CSS variables onto the RunWisp semantic tokens
- * declared in @runwisp/ui/theme-tokens.css, and applies the "runbook"
- * chrome (mono headings, hairline borders, small radii, soft-teal nav
- * pills). apps/docs consumes theme-tokens.css directly — it does NOT load
- * theme.css (that's the Tailwind entrypoint) — so the mono-heading rule,
- * the small-radius tokens, and the hero gradient are re-declared here.
+ * declared in @runwisp/ui/theme-tokens.css, and applies the web UI's shell
+ * (packages/ui/DESIGN.md): cards on the sunken page tone, mono chrome, 3px
+ * radii, soft bevels for selected and hovered entries. apps/docs consumes
+ * theme-tokens.css directly; it does NOT load theme.css (the Tailwind
+ * entrypoint), so the mono-heading rule and the `bevel-*` utility are
+ * re-declared here as plain CSS.
  *
  * Starlight ships its theme variables inside @layer starlight.base. The
  * neutral-scale flip needs to win the cascade against Starlight's own
@@ -20,11 +21,6 @@
     starlight.components, starlight.utils, runwisp;
 
 :root {
-    /* Small radii live in theme.css (Tailwind @theme), which docs doesn't
-     * import — re-declare the two the chrome below relies on. */
-    --radius-sm: 0.1875rem; /* 3px — controls / pills */
-    --radius-md: 0.1875rem; /* 3px — flat everywhere, the site's tmux-pane look */
-
     /* Accent — wisp teal */
     --sl-color-accent: var(--rw-primary);
     --sl-color-accent-low: var(--rw-primary-soft);
@@ -35,7 +31,7 @@
     --sl-color-text: var(--rw-on-surface);
     --sl-color-text-accent: var(--rw-primary);
     --sl-color-text-invert: var(--rw-on-primary);
-    --sl-color-bg: var(--rw-surface);
+    --sl-color-bg: var(--rw-surface-raised);
     --sl-color-bg-nav: var(--rw-surface-raised);
     --sl-color-bg-sidebar: var(--rw-surface-raised);
     --sl-color-bg-inline-code: var(--rw-surface-sunken);
@@ -119,18 +115,121 @@ h3,
     text-wrap: balance;
 }
 
-/* ─── Chrome depth: hairline borders carry the structure, with the resting
- * --rw-shadow-xs tier under the header and sidebar. Starlight already draws
- * the header bottom / sidebar edge from --sl-color-hairline (= --rw-outline). */
-
-header.header {
-    box-shadow: var(--rw-shadow-xs);
-}
+/* ─── Shell (DESIGN.md "App shell"): from the desktop breakpoint the page is
+ * the sunken tone and the chrome is cards on it, like the web UI: a brand card
+ * over the sidebar and a header card beside it, 8px apart and 8px in from the
+ * window, then the page itself as one card. No hairlines between sidebar,
+ * header and content. The header's two cards (::before / ::after) are frosted
+ * glass, the plain-CSS twin of theme.css `frost frost-sidebar` and `frost
+ * frost-raised` (keep in sync): the page and the nav scroll up under them.
+ * Below the breakpoint Starlight's flat bar and full-width page stay. */
 
 @media (min-width: 50rem) {
-    nav.sidebar .sidebar-pane {
-        box-shadow: var(--rw-shadow-xs);
+    :root {
+        --sl-color-bg: var(--rw-surface-sunken);
+        --sl-color-bg-sidebar: var(--rw-surface-sunken);
     }
+
+    header.header {
+        background-color: transparent;
+        border-bottom: 0;
+        /* Centre the bar's contents in the card (8px from the top, flush below). */
+        padding-block: calc(var(--sl-nav-pad-y) + 0.25rem) calc(var(--sl-nav-pad-y) - 0.25rem);
+        /* The logo lines up 20px in, like the web UI brand; the right group
+         * sits 24px inside the header card. */
+        padding-inline: 1.25rem 2rem;
+    }
+
+    header.header::before,
+    header.header::after {
+        content: "";
+        position: absolute;
+        top: 0.5rem;
+        bottom: 0;
+        z-index: -1;
+        border-radius: 3px;
+        background:
+            var(--rw-frost-grain) 0 0 / 256px,
+            var(--rw-frost-raised-tint);
+        backdrop-filter: blur(var(--rw-frost-raised-blur)) saturate(1.6);
+        box-shadow: var(--rw-shadow-card);
+    }
+
+    header.header::before {
+        backdrop-filter: blur(var(--rw-frost-sidebar-blur)) saturate(1.6);
+        left: 0.5rem;
+        width: calc(var(--sl-sidebar-width) - 1rem);
+    }
+
+    header.header::after {
+        left: var(--sl-sidebar-width);
+        right: 0.5rem;
+    }
+
+    /* No sidebar (404): one header card across. */
+    :root:not([data-has-sidebar]) header.header::before {
+        backdrop-filter: blur(var(--rw-frost-raised-blur)) saturate(1.6);
+        width: auto;
+        right: 0.5rem;
+    }
+    :root:not([data-has-sidebar]) header.header::after {
+        display: none;
+    }
+
+    /* The nav scrolls under the brand card without a visible bar, like the
+     * web UI sidebar. */
+    nav.sidebar .sidebar-pane {
+        inset-block-start: 0;
+        padding-top: var(--sl-nav-height);
+        border-inline-end: 0;
+        scrollbar-width: none;
+    }
+
+    /* The narrow-screen "On this page" bar sits on the page tone too. */
+    mobile-starlight-toc nav {
+        border-top: 0;
+        background-color: var(--rw-surface-sunken);
+    }
+    mobile-starlight-toc summary {
+        border-bottom: 0;
+    }
+
+    .main-pane {
+        margin: 0.5rem 0.5rem 0.5rem 0;
+        border-radius: 3px;
+        background-color: var(--rw-surface-raised);
+        box-shadow: var(--rw-shadow-card);
+    }
+}
+
+/* The table of contents sits on the page tone beside the page card. Sticky
+ * rather than Starlight's fixed, so it stops at the end of the page and leaves
+ * the brand footer below clear. */
+@media (min-width: 72rem) {
+    .right-sidebar {
+        position: sticky;
+        top: var(--sl-nav-height);
+        height: calc(100vh - var(--sl-nav-height));
+        padding-top: 0;
+        border-inline-start: 0;
+    }
+}
+
+/* The brand footer (TwoColumnContent.astro) is page chrome below the cards,
+ * not part of the page: no rule above it, since the card's edge ends the page. */
+footer.rw-ft.rw-docs-footer {
+    margin-top: 0;
+    border-top: 0;
+}
+
+/* Its "On this page" title is a section label: the eyebrow voice. */
+.right-sidebar-panel h2 {
+    font-family: var(--sl-font-mono);
+    font-size: 0.625rem;
+    font-weight: 500;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--rw-on-surface-faint);
 }
 
 /* Site title — same lockup as the web UI nav: wordmark in the brand sans at
@@ -162,91 +261,178 @@ header.header {
     margin-top: 0.2rem;
 }
 
-/* Header padding-inline-start: 20px on desktop to line the logo up at the
- * same offset from the screen edge as the dashboard brand area. */
+mobile-starlight-toc .toggle,
+starlight-menu-button button {
+    border-radius: 3px;
+}
+
+starlight-menu-button button {
+    box-shadow: none;
+}
+
+/* Search field: a 3px hairline well, like the web UI's header search. */
 @media (min-width: 50rem) {
-    header.header {
-        padding-inline-start: 1.25rem;
+    site-search button[data-open-modal] {
+        border-color: var(--rw-outline);
+        border-radius: 3px;
+        background-color: var(--rw-surface-sunken);
+        color: var(--rw-on-surface-muted);
+    }
+    site-search button[data-open-modal]:hover {
+        border-color: var(--rw-outline-hover);
     }
 }
 
-/* ─── Sidebar nav: small-radius pills, sunken hover, soft-teal active.
- * Mirrors the dashboard's active `bg-primary-soft text-primary-soft-text`
- * pill over a muted baseline. */
+/* ─── Focus ring (DESIGN.md "Interaction"): crisp 2px teal, offset 2px. */
+:focus-visible {
+    outline: 2px solid var(--rw-ring);
+    outline-offset: 2px;
+}
+
+/* ─── Bevels: the plain-CSS twin of theme.css `bevel-*` (keep in sync). A
+ * faint tint of a tone under a pane of glass; each target below sets the tone
+ * in --rw-bevel. Light mode is embossed (white top edge, toned bottom edge, a
+ * whisper of a ring at the sides, a soft lift of the tone below); dark mode is
+ * a see-through tint between a light top edge and a toned bottom edge, no drop.
+ * Targets carry no border, so the edges are drawn by the shadows alone. Plain
+ * selector lists (not :is()) so each keeps its own specificity. */
+
+nav.sidebar .sidebar-content a:hover,
+nav.sidebar .sidebar-content a[aria-current="page"],
+.starlight-aside,
+.pagination-links a,
+.sl-link-card,
+starlight-tabs [role="tab"]:hover,
+starlight-tabs [role="tab"][aria-selected="true"],
+.sl-markdown-content:has(> .rw-config-ref) .sl-heading-wrapper.level-h3 + p {
+    --rw-bevel-bottom: color-mix(in oklab, var(--rw-bevel) 12%, transparent);
+    --rw-bevel-side: color-mix(in oklab, var(--rw-bevel) 4%, transparent);
+    border-color: transparent;
+    background:
+        linear-gradient(var(--rw-bevel-side), var(--rw-bevel-side)) left / 1px 100% no-repeat,
+        linear-gradient(var(--rw-bevel-side), var(--rw-bevel-side)) right / 1px 100% no-repeat,
+        linear-gradient(180deg, rgb(255 255 255 / var(--rw-bevel-sheen, 0.15)), transparent),
+        color-mix(in oklab, var(--rw-bevel) var(--rw-bevel-tint, 6%), var(--rw-surface-raised));
+    box-shadow:
+        inset 0 1.5px 0 rgb(255 255 255 / 0.65),
+        inset 0 -1.5px 0 var(--rw-bevel-bottom),
+        inset 0 7px 16px -7px color-mix(in oklab, var(--rw-on-surface) 3%, transparent),
+        inset 0 -4px 12px -2px rgb(255 255 255 / 0.4),
+        0 4px 13px -5.5px color-mix(in oklab, var(--rw-bevel) 14.5%, transparent);
+}
+
+:root[data-theme="dark"] nav.sidebar .sidebar-content a:hover,
+:root[data-theme="dark"] nav.sidebar .sidebar-content a[aria-current="page"],
+:root[data-theme="dark"] .starlight-aside,
+:root[data-theme="dark"] .pagination-links a,
+:root[data-theme="dark"] .sl-link-card,
+:root[data-theme="dark"] starlight-tabs [role="tab"]:hover,
+:root[data-theme="dark"] starlight-tabs [role="tab"][aria-selected="true"],
+:root[data-theme="dark"]
+    .sl-markdown-content:has(> .rw-config-ref)
+    .sl-heading-wrapper.level-h3
+    + p {
+    --rw-bevel-bottom: color-mix(in oklab, var(--rw-bevel) 22%, transparent);
+    background:
+        linear-gradient(rgb(255 255 255 / 0.07), rgb(255 255 255 / 0.07)) top / 100% 1px no-repeat,
+        linear-gradient(var(--rw-bevel-bottom), var(--rw-bevel-bottom)) bottom / 100% 1px no-repeat,
+        color-mix(in oklab, var(--rw-bevel) 9%, transparent);
+    box-shadow: none;
+}
+
+/* Tones. Grey is the neutral bevel: a lighter tint and a touch more sheen. */
+nav.sidebar .sidebar-content a:hover,
+.pagination-links a,
+.sl-link-card,
+starlight-tabs [role="tab"]:hover,
+.sl-markdown-content:has(> .rw-config-ref) .sl-heading-wrapper.level-h3 + p {
+    --rw-bevel: var(--rw-on-surface-muted);
+    --rw-bevel-tint: 2%;
+    --rw-bevel-sheen: 0.2;
+}
+
+nav.sidebar .sidebar-content a[aria-current="page"],
+.pagination-links a:hover,
+.sl-link-card:hover,
+starlight-tabs [role="tab"][aria-selected="true"] {
+    --rw-bevel: var(--rw-primary);
+    --rw-bevel-tint: 6%;
+    --rw-bevel-sheen: 0.15;
+}
+
+/* ─── Sidebar nav: mono entries, muted at rest. Hover is the neutral bevel
+ * with teal text, the current page the primary bevel. Instant, no fades. */
 
 nav.sidebar .sidebar-content a {
     color: var(--rw-on-surface-muted);
-    border-radius: var(--radius-md);
+    border-radius: 3px;
+    font-family: var(--sl-font-mono);
     font-weight: 500;
-    transition:
-        background-color 150ms ease-out,
-        color 150ms ease-out;
 }
 
 nav.sidebar .sidebar-content a:hover,
-nav.sidebar .sidebar-content a:focus {
-    color: var(--rw-on-surface);
-    background-color: var(--rw-surface-sunken);
+nav.sidebar .sidebar-content a:focus-visible {
+    color: var(--rw-primary);
 }
 
 nav.sidebar .sidebar-content a[aria-current="page"],
 nav.sidebar .sidebar-content a[aria-current="page"]:hover,
 nav.sidebar .sidebar-content a[aria-current="page"]:focus {
-    background-color: var(--rw-primary-soft);
     color: var(--rw-primary-soft-text);
-    font-weight: 600;
+    font-weight: 500;
 }
 
-/* Top-level direct links (Welcome, API Reference): same pill, no oversized text. */
+/* Top-level direct links (Welcome, API Reference): same entry, no oversized text. */
 nav.sidebar .sidebar-content a.large {
     font-size: var(--sl-text-sm);
-    font-weight: 500;
-    color: var(--rw-on-surface);
 }
 
-/* Section eyebrows — mono uppercase tracked teal, the runbook "tab" voice. */
+/* Section labels: the web UI sidebar's group header, mono uppercase tracked
+ * in the faint tone. */
 nav.sidebar .sidebar-content .group-label .large {
     font-family: var(--sl-font-mono);
-    font-size: 0.6875rem;
+    font-size: 0.625rem;
     font-weight: 500;
     letter-spacing: 0.16em;
     text-transform: uppercase;
-    color: var(--rw-info);
+    color: var(--rw-on-surface-faint);
 }
 
-/* ─── Small radii + hairline borders on the boxed content surfaces
- * (asides, code frames, cards). The runbook uses 3–4px everywhere; docs
- * doesn't load the Tailwind radius tokens, so pin them locally. */
+nav.sidebar .sidebar-content summary:hover .group-label .large {
+    color: var(--rw-primary);
+}
+
+/* ─── 3px radii on the boxed content surfaces. */
 
 .sl-markdown-content > pre,
-.sl-markdown-content :not(pre) > code,
-.card {
-    border-radius: var(--radius-md);
+.sl-markdown-content :not(pre) > code {
+    border-radius: 3px;
 }
 
-/* Elevation: cards ride the --rw-shadow-sm tier; the Expressive Code frame is a
- * dark terminal island but sits inline in the prose, so it stays on the resting
- * --rw-shadow-xs tier rather than floating (the frame's radius + hairline border come
- * from the always-dark EC theme in astro.config). */
-.card {
-    box-shadow: var(--rw-shadow-sm);
-}
-
+/* The Expressive Code frame is a dark terminal island inline in the prose; its
+ * radius + hairline come from the always-dark EC theme in astro.config. */
 .sl-markdown-content .expressive-code .frame {
     box-shadow: var(--rw-shadow-xs);
 }
 
-/* ─── Callouts (asides): a bordered pane in the runbook language. Neutral
- * hairline all round (colour stays an accent, not the whole box), a heavier
- * inline-start bar in the callout's semantic hue, and a mono uppercase title —
- * the same eyebrow voice as the sidebar group labels. The semantic hue + soft
- * background come from Starlight's own per-variant vars, already re-tinted to
- * the brand palette by the --sl-color-blue/purple/orange/red mappings above. */
+/* ─── Callouts (asides): a bevel in the callout's tone (DESIGN.md "Badges"),
+ * no keyline bar, with a mono uppercase title in the tone's soft text. */
 .starlight-aside {
-    border: 1px solid var(--rw-outline);
-    border-inline-start: 0.25rem solid var(--sl-color-asides-border);
-    border-radius: var(--radius-md);
-    box-shadow: var(--rw-shadow-xs);
+    border: 0;
+    border-radius: 3px;
+}
+
+.starlight-aside--note {
+    --rw-bevel: var(--rw-info-soft-text);
+}
+.starlight-aside--tip {
+    --rw-bevel: var(--rw-primary-soft-text);
+}
+.starlight-aside--caution {
+    --rw-bevel: var(--rw-warning-soft-text);
+}
+.starlight-aside--danger {
+    --rw-bevel: var(--rw-danger-soft-text);
 }
 
 .starlight-aside__title {
@@ -257,10 +443,66 @@ nav.sidebar .sidebar-content .group-label .large {
     text-transform: uppercase;
 }
 
+/* ─── Entries (prev/next, link cards): the neutral bevel that lifts to the
+ * primary one on hover, titled in mono. */
+.pagination-links a,
+.sl-link-card {
+    border: 0;
+    border-radius: 3px;
+}
+
+.pagination-links .link-title,
+.sl-link-card .title {
+    font-family: var(--sl-font-mono);
+    font-weight: 600;
+}
+
+.pagination-links .link-title {
+    font-size: var(--sl-text-lg);
+}
+
+.pagination-links a:hover .link-title,
+.sl-link-card:hover .title {
+    color: var(--rw-primary);
+}
+
+/* ─── Tabs: the web UI tab chips. Flat and muted at rest, the neutral bevel
+ * on hover, the primary bevel on the active tab; no underline track. Labels
+ * stay on one line; Starlight's tablist scrolls if they overflow. */
+starlight-tabs [role="tablist"] {
+    gap: 0.25rem;
+    border-bottom: 0;
+}
+
+starlight-tabs [role="tab"] {
+    height: 2rem;
+    padding-inline: 0.75rem;
+    border-radius: 3px;
+    box-shadow: none;
+    font-family: var(--sl-font-mono);
+    font-size: 0.8125rem;
+    white-space: nowrap;
+    color: var(--rw-on-surface-muted);
+}
+
+starlight-tabs [role="tab"]:hover {
+    color: var(--rw-on-surface);
+}
+
+starlight-tabs [role="tab"][aria-selected="true"] {
+    color: var(--rw-primary);
+    font-weight: 500;
+}
+
+starlight-tabs [role="tab"]:active {
+    translate: 0 1px;
+}
+
 /* ─── Square bullets at every depth — the runbook/terminal voice reads better
  * with a hard teal tick than a soft disc. Tighter indent (half Starlight's 40px
- * default) pulls the list back under the prose. Ordered lists keep their numbers. */
-.sl-markdown-content ul {
+ * default) pulls the list back under the prose. Ordered lists keep their numbers.
+ * Lists with a role (the tabs' tablist) are widgets, not prose. */
+.sl-markdown-content ul:not([role]) {
     list-style-type: square;
     padding-inline-start: 1.25rem;
 }
@@ -324,15 +566,14 @@ a:hover {
 }
 
 /* Meta line (type / default / min / max): the paragraph right after a key
- * wrapper, styled as a compact chip so the signature stands apart from prose. */
+ * wrapper, styled as a neutral bevel chip (see Bevels above) so the
+ * signature stands apart from prose. */
 .sl-markdown-content:has(> .rw-config-ref) .sl-heading-wrapper.level-h3 + p {
     display: inline-block;
     margin-top: 0.6rem;
     padding: 0.35rem 0.7rem;
     font-size: var(--sl-text-sm);
-    background: var(--sl-color-gray-6);
-    border: 1px solid var(--sl-color-gray-5);
-    border-radius: var(--radius-md);
+    border-radius: 3px;
 }
 .sl-markdown-content:has(> .rw-config-ref) .sl-heading-wrapper.level-h3 + p code {
     background: none;
@@ -340,21 +581,4 @@ a:hover {
     /* Accented text that stays legible on the chip in both themes — accent-high
      * (= --rw-primary-active) is too dark to read on the dark meta chip. */
     color: var(--rw-primary-soft-text);
-}
-
-/* ─── Splash hero brand flourish — the teal .rw-text-gradient (docs doesn't
- * load theme.css, so the gradient is inlined here). */
-
-.hero h1 {
-    background: linear-gradient(135deg, var(--rw-color-wisp-600), var(--rw-color-aurora-500));
-    -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent;
-    background-clip: text;
-    color: transparent;
-}
-
-/* ─── Tabs: labels stay on one line; Starlight's tablist scrolls if they overflow. */
-starlight-tabs [role="tab"] {
-    white-space: nowrap;
-    padding-inline: 0.875rem;
 }

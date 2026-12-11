@@ -2,10 +2,11 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Starlight's own footer (edit link, last updated, prev/next), then the brand
-// footer shared with runwisp.com. Links are absolute: they point at the
-// marketing site, which owns the canonical set in its src/lib/site.ts.
-import Default from "@astrojs/starlight/components/Footer.astro";
+// Starlight's page columns (content card + table of contents), then the brand
+// footer shared with runwisp.com below both, on the page tone. Links are
+// absolute: they point at the marketing site, which owns the canonical set in
+// its src/lib/site.ts.
+import Default from "@astrojs/starlight/components/TwoColumnContent.astro";
 import SiteFooter, { type FooterColumn } from "@runwisp/ui/astro/SiteFooter.astro";
 
 const SITE = "https://runwisp.com";
@@ -40,8 +41,11 @@ const columns: FooterColumn[] = [
 ];
 ---
 
-<Default />
-<SiteFooter {columns} homeHref={SITE}>
+<Default>
+    <slot name="right-sidebar" slot="right-sidebar" />
+    <slot />
+</Default>
+<SiteFooter {columns} homeHref={SITE} class="rw-docs-footer">
     <p>The open-source cron replacement and process supervisor with a dashboard built in.</p>
     <Fragment slot="bottom">
         <span>© PoppyCake, s.r.o.</span>
