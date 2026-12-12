@@ -135,6 +135,13 @@ for every task with
 Find out about a typo in a webhook URL now, not during the first real outage.
 See [Testing a channel](/notifications/#testing-a-channel).
 
+### Hear about a daemon that's down
+
+A daemon that has stopped can't send its own alert. Connect it to
+[RunWisp Station](https://runwisp.com/station), or set a
+[`heartbeat_url`](/configuration/daemon/#heartbeat_url). See
+[When RunWisp itself is down](/recipes/healthcheck/#when-runwisp-itself-is-down).
+
 ### Silence expected misses
 
 A task on a laptop that sleeps misses runs on purpose. Take `missed` out of

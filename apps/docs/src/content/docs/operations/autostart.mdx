@@ -173,17 +173,20 @@ that task an [`env_file`](/configuration/tasks/#env_file), or a
 
 ## Running in station mode
 
-To keep a daemon connected to a Station across reboots, install it with
+To keep a daemon connected to a [RunWisp Station](https://runwisp.com/station) across reboots, install it with
 `--station`:
 
 ```bash
-sudo runwisp service install --station --url https://station.example.com --token "$TOKEN"
+sudo RUNWISP_ALLOW=station-defaults runwisp service install --station \
+  --url https://station.example.com --token "$TOKEN"
 ```
 
 The unit runs `runwisp station --no-tui` instead of `runwisp daemon`. Without
 the flags, `--station` reads `RUNWISP_STATION_URL` and `RUNWISP_STATION_TOKEN`
 from your shell. The token goes into the `0600` `runwisp-env.conf` described
-above, never into the unit, so `--print` and `--dry-run` don't show it. Station
+above, never into the unit, so `--print` and `--dry-run` don't show it.
+[`RUNWISP_ALLOW`](/reference/cli/#runwisp-station) goes into the same file,
+like every other `RUNWISP_*` variable. Station
 mode needs that file, so it isn't available for a macOS LaunchAgent.
 
 ## macOS

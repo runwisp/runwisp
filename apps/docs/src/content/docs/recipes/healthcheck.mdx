@@ -88,9 +88,13 @@ keeping its default `["inapp"]`.
 
 ## When RunWisp itself is down
 
-A stopped daemon runs no checks and sends no alerts. To hear about that too,
-set [`heartbeat_url`](/configuration/daemon/#heartbeat_url) to a dead man's
-switch such as healthchecks.io. It alerts you when the daemon's pings stop.
+A stopped daemon runs no checks and sends no alerts, and neither does a server
+that lost power. [RunWisp Station](https://runwisp.com/station) watches your daemons from
+the outside: when one stops answering, it tells you once per outage, and again
+when it's back. See [Installing RunWisp Station](/operations/station/).
+
+Without Station, set [`heartbeat_url`](/configuration/daemon/#heartbeat_url) to
+a dead man's switch service. It alerts you when the daemon's pings stop.
 
 ## Probing internal services
 

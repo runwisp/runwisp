@@ -95,6 +95,7 @@ const SECTIONS: ReadonlyArray<{ label: string; slugs: ReadonlyArray<string> }> =
         slugs: [
             "operations/best-practices",
             "getting-started/docker",
+            "operations/station",
             "operations/autostart",
             "operations/reload",
             "operations/auth",
