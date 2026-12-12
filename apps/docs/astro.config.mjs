@@ -237,6 +237,7 @@ export default defineConfig({
                     items: [
                         { label: "Best practices", slug: "operations/best-practices" },
                         { label: "Running in Docker", slug: "getting-started/docker" },
+                        { label: "RunWisp Station", slug: "operations/station" },
                         { label: "Autostart", slug: "operations/autostart" },
                         { label: "Reload & restart", slug: "operations/reload" },
                         { label: "Authentication", slug: "operations/auth" },

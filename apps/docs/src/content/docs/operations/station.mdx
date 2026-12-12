@@ -1,0 +1,201 @@
+---
+# SPDX-FileCopyrightText: PoppyCake, s.r.o.
+# SPDX-License-Identifier: GPL-3.0-or-later
+title: Installing RunWisp Station
+description: Self-host RunWisp Station with Docker Compose to schedule and watch the tasks of many RunWisp daemons from one dashboard. Setup, first account, TLS, connecting servers, and upgrades.
+head:
+    - tag: title
+      content: "Install RunWisp Station with Docker Compose"
+---
+
+[RunWisp Station](https://runwisp.com/station) is a self-hosted dashboard for many RunWisp daemons. Each
+server runs the daemon, which connects out to the Station, so your servers
+need no open ports or SSH keys. Station tells you when a server stops
+answering, and your team signs in to it once, with single sign-on if you want,
+instead of on every server. One server needs no Station: the daemon has its
+own Web UI and TUI.
+
+This page installs the Station. Using it (runners, tasks, schedules,
+notifications, members) is covered in the
+[Station docs](https://github.com/runwisp/station/tree/main/docs), which every
+Station also serves under **Docs** in its dashboard.
+
+You need Docker with Compose, or Podman with `podman-compose`. The Station
+runs next to its own Postgres; the image is for `amd64` and `arm64`.
+
+## Install with Docker Compose
+
+1. Create a directory and an `.env` with two random secrets:
+
+    ```bash
+    mkdir runwisp-station && cd runwisp-station
+    echo "RUNWISP_AUTH_SECRET_KEY=$(openssl rand -hex 32)" > .env
+    echo "RUNWISP_DB_PASSWORD=$(openssl rand -hex 24)" >> .env
+    ```
+
+    Keep a copy of `.env` with your backups.
+
+2. Save this as `compose.yaml` next to it:
+
+    ```yaml title="compose.yaml"
+    name: runwisp-station
+
+    services:
+        station:
+            image: ghcr.io/runwisp/station:0.1
+            environment:
+                RUNWISP_AUTH_SECRET_KEY: ${RUNWISP_AUTH_SECRET_KEY:?set in .env}
+                RUNWISP_DATABASE_URL: postgres://station:${RUNWISP_DB_PASSWORD}@postgres:5432/station?sslmode=disable
+                RUNWISP_DATA_DIR: /data
+                RUNWISP_METRICS_ADDR: ":9787"
+            ports:
+                - "8787:8787" # dashboard, API, daemon WebSocket
+                - "127.0.0.1:9787:9787" # /healthz, /readyz, /metrics
+            volumes:
+                - station-data:/data # log archives
+            depends_on:
+                postgres:
+                    condition: service_healthy
+            healthcheck:
+                test: ["CMD", "/station", "healthcheck"]
+                interval: 10s
+                timeout: 5s
+                retries: 3
+                start_period: 30s
+            restart: unless-stopped
+
+        postgres:
+            image: docker.io/library/postgres:18
+            environment:
+                POSTGRES_USER: station
+                POSTGRES_PASSWORD: ${RUNWISP_DB_PASSWORD:?set in .env}
+                POSTGRES_DB: station
+                POSTGRES_INITDB_ARGS: "--locale=C --encoding=UTF8"
+            volumes:
+                - postgres-data:/var/lib/postgresql
+            healthcheck:
+                test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "station", "-d", "station"]
+                interval: 5s
+                timeout: 5s
+                retries: 10
+                start_period: 30s
+            stop_grace_period: 30s
+            restart: unless-stopped
+
+    volumes:
+        station-data:
+        postgres-data:
+    ```
+
+    The `0.1` tag follows the latest 0.1.x release. Pin a full version
+    (`ghcr.io/runwisp/station:X.Y.Z`, from
+    [releases](https://github.com/runwisp/station/releases)) to choose when upgrades happen. Postgres
+    needs the `C` locale and UTF-8, which `POSTGRES_INITDB_ARGS` sets.
+
+3. Start it:
+
+    ```bash
+    docker compose up -d
+    ```
+
+    The Station creates its database schema on the first boot.
+
+4. Print the setup link and open it to create the first account:
+
+    ```bash
+    docker compose logs station | grep setup
+    ```
+
+    ```text
+    no account exists yet; open this link to create the first (owner) account url=http://localhost:8787/signup?setup=...
+    ```
+
+    On a remote server, replace `localhost:8787` in the link with the address
+    you reach the Station on. Only this link can create the first account, so
+    a stranger can't claim a Station whose port is open. That account becomes
+    the Station's operator and creates the first organization.
+
+The Station is a single Go binary in a distroless image, running as uid
+`65532`. It keeps everything in Postgres except run logs, which go to the
+`station-data` volume.
+
+## Put TLS in front
+
+A Station reachable from outside your network needs HTTPS. Your team signs in
+to the dashboard over it, and daemons upload run logs to it. The daemon
+connection itself never sends the runner token and is encrypted with keys
+derived from it, but log uploads over plain `http://` are not. Daemons refuse
+an `http://` Station unless you set `RUNWISP_STATION_ALLOW_INSECURE=true` on
+them; keep that for a LAN or a VPN such as Tailscale.
+
+With [Caddy](https://caddyserver.com) on the same host:
+
+```text title="Caddyfile"
+station.example.com {
+	reverse_proxy 127.0.0.1:8787 {
+		flush_interval -1
+	}
+}
+```
+
+Then, in `compose.yaml`, publish the Station on loopback only and tell it to
+trust the proxy's forwarding headers:
+
+```yaml title="compose.yaml"
+services:
+    station:
+        # ...
+        environment:
+            # ...
+            RUNWISP_DASH_URL: https://station.example.com
+            RUNWISP_HTTP_TRUSTED_PROXIES: 172.16.0.0/12
+        ports:
+            - "127.0.0.1:8787:8787"
+            - "127.0.0.1:9787:9787"
+```
+
+`RUNWISP_DASH_URL` is the address used in links in emails and notifications.
+Without it, the Station uses the address its first account last signed in
+through. Run `docker compose up -d` to apply. The Station must sit at the root of its
+domain, not under a path. For nginx or Traefik, see
+[Reverse proxy](https://github.com/runwisp/station/blob/main/docs/reverse-proxy.md)
+in the Station docs.
+
+## Connect your servers
+
+In the dashboard, open **Runners → Connect runner**. It creates a runner, mints
+its token, and shows the command to run on the server with the URL and token
+filled in. The runner turns green once the daemon connects. Station 0.1 needs
+RunWisp 1.13.0 or newer on each server.
+
+On a server that runs Docker, that's the `station` command of the
+`runwisp/runwisp:latest-docker` image; see
+[Connect to RunWisp Station](/getting-started/docker/#connect-to-runwisp-station).
+On a server without Docker, install the daemon and run it as a service with
+[`runwisp service install --station`](/reference/cli/#runwisp-service-install).
+Both take the URL and token as `RUNWISP_STATION_URL` and
+`RUNWISP_STATION_TOKEN` (see [`runwisp station`](/reference/cli/#runwisp-station)).
+
+A daemon with a `runwisp.toml` keeps running its own tasks, and they show up in
+the Station each time it connects.
+
+## Upgrade
+
+```bash
+docker compose pull && docker compose up -d
+```
+
+The Station migrates its database at boot, and daemons reconnect on their own.
+Back up first: see
+[Backups and upgrades](https://github.com/runwisp/station/blob/main/docs/backups.md)
+in the Station docs for what to back up, how to restore, and moving to a newer
+Postgres.
+
+## Settings
+
+The Station reads its settings from environment variables only. Add them under
+the `station` service's `environment:` and run `docker compose up -d`. Email,
+single sign-on, log storage, and the rest are listed in
+[Configuration](https://github.com/runwisp/station/blob/main/docs/configuration.md)
+in the Station docs. To use a Postgres you already run, drop the `postgres`
+service and point `RUNWISP_DATABASE_URL` at your server.
