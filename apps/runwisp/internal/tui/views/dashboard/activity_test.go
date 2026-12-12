@@ -14,10 +14,10 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
 
-// The fetched window ends with the current hour.
+// The fetched window is the 24 whole hours ending with the current one.
 func TestActivityWindowStart(t *testing.T) {
 	got := ActivityWindowStart(time.Date(2026, 12, 4, 14, 37, 12, 0, time.UTC))
-	assert.Equal(t, time.Date(2026, 12, 3, 3, 0, 0, 0, time.UTC), got)
+	assert.Equal(t, time.Date(2026, 12, 3, 15, 0, 0, 0, time.UTC), got)
 }
 
 func TestHours(t *testing.T) {
@@ -72,15 +72,18 @@ func TestBarSegments_SmallFailureStillShows(t *testing.T) {
 	assert.Nil(t, barSegments(Outcomes{}, 5, 4))
 }
 
-// The chart shows as many hours as fit, each bar the same width with a
-// one-cell gap, so the spacing stays even at any width. Squeezing a fixed 24
-// hours into the width made the gaps, or the band before the labels, uneven.
+// The chart always covers the last 24 hours, the Web UI's window: a wider
+// panel widens the bars instead of adding hours, so the title and totals don't
+// change with the terminal. Only a panel too narrow for one-cell bars shows
+// fewer hours.
 func TestChartHours(t *testing.T) {
 	for _, tc := range []struct{ width, hours, barW int }{
-		{30, 13, 1},  // too narrow for 2-cell bars
+		{30, 13, 1},  // too narrow for 24 one-cell bars
+		{52, 24, 1},  // 47 plot cells: 24 bars of 1 + 23 gaps
+		{72, 24, 1},  // Jan's 236-column terminal before the width cap went
 		{76, 24, 2},  // 71 plot cells: 24 bars of 2 + 23 gaps
-		{100, 32, 2}, // a wider panel shows more history
-		{200, 36, 2}, // capped at what was fetched
+		{135, 24, 4}, // a 236-column terminal now
+		{200, 24, 7},
 	} {
 		hours, barW := ChartHours(tc.width, ActivityHours)
 		assert.Equal(t, tc.hours, hours, "width %d", tc.width)
@@ -94,12 +97,12 @@ func TestRenderChartEvenSpacing(t *testing.T) {
 	for i := range all {
 		all[i] = Hour{Start: start.Add(time.Duration(i) * time.Hour), Outcomes: Outcomes{Succeeded: 5}}
 	}
-	for _, width := range []int{40, 60, 77, 90, 101} {
+	for _, width := range []int{40, 60, 77, 90, 101, 135, 200} {
 		n, barW := ChartHours(width, len(all))
 		lines := renderChart(all[len(all)-n:], width, barW, 4, time.UTC)
 		base := strings.TrimSuffix(strings.TrimRight(ansi.Strip(lines[len(lines)-2]), " "), " 0")
 		assert.Equal(t, strings.TrimSuffix(strings.Repeat(strings.Repeat("█", barW)+" ", n), " "), base, "width %d", width)
-		assert.LessOrEqual(t, width-chartScaleW-ansi.StringWidth(base), barW, "width %d: leftover before the labels", width)
+		assert.Less(t, width-chartScaleW-ansi.StringWidth(base), barW+1+len(all), "width %d: leftover after the labels", width)
 	}
 }
 
@@ -122,8 +125,8 @@ func TestRenderChartMarksClearNow(t *testing.T) {
 
 func TestResetRuns(t *testing.T) {
 	var d Dashboard
-	d.SetRuns(nil, []model.Run{{ID: "r1", Status: model.PhaseRunning}}, 1)
+	d.SetRuns([]model.Run{{ID: "r1", Status: model.PhaseRunning}}, 1)
 	d.ResetRuns()
-	d.SetRuns(nil, nil, 0)
+	d.SetRuns(nil, 0)
 	assert.Empty(t, d.running, "a resync snapshot without the run drops it")
 }

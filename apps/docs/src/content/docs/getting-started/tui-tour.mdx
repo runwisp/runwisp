@@ -46,19 +46,23 @@ A mark after a task's name shows its state: `●` running, `✗` last run failed
 - **Password**: shown only when the daemon generated the password.
     <kbd>Enter</kbd> copies it.
 
-Below these rows are the same panels as the Web UI overview. They sit side by
-side on a wide terminal and stack on a narrow one, and the page scrolls, these
-rows included:
+Below these rows are the panels of the Web UI overview. They fill the
+terminal's width, sit side by side on a wide terminal and stack on a narrow
+one, and the page scrolls, these rows included:
 
-- **Recent hours**: runs per hour, colored by outcome, with how many tasks are
-  healthy and the share of runs that succeeded. A wider terminal shows more
-  hours, up to the last 36.
+- **Last 24 hours**: runs per hour, colored by outcome, with how many tasks are
+  healthy and the share of runs that succeeded.
 - **System**: CPU and memory use, with a graph of each.
-- **Needs attention**, **Running now** and **Up next**: tasks whose last run
-  failed, runs in progress, and the next scheduled runs.
-- **Recent activity**: the latest finished runs, and **View all runs**, which
-  opens [Runs](#runs).
+- **Needs attention**: tasks whose last run failed. A task leaves the list once
+  a run succeeds. The bell keeps each failure until you read it, so when no
+  task is failing but some notifications are unread, the panel links to them.
+- **Running now** and **Up next**: runs in progress, and the next scheduled
+  runs.
 - **Tasks**: every task with its schedule, last run and next run.
+
+The three lists show as many entries as the screen has room for. When some
+don't fit, **+N more** opens the rest in the task list, on the matching tab.
+For past runs, open [Runs](#runs).
 
 Move through the rows with <kbd>↑</kbd>/<kbd>↓</kbd>, and press <kbd>Tab</kbd>
 to jump to the next panel. <kbd>Enter</kbd> on a task opens its

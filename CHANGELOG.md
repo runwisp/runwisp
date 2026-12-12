@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The web UI login screen sits on runwisp.com's teal smoke field, which follows your cursor and bursts where you click.
 - With an authenticated `gh` CLI, the TUI's Star button stars RunWisp on GitHub right away and its star turns yellow. If you've already starred it, the button is gone.
 - Quitting `runwisp demo` kills its tasks at once instead of waiting for them to stop, and the demo removes its temp files even when interrupted while seeding. Each new demo also clears out temp dirs that earlier demos left behind.
+- The TUI dashboard uses the whole terminal, and its chart always covers the last 24 hours. Needs attention, Running now and Up next list more when there's room, and **+N more** opens the rest in the task list. Recent activity is gone from the TUI dashboard; Runs has the same runs.
+- When no task is failing but the bell holds unread notifications, Needs attention says so and links to them, in the TUI and the web UI.
 
 ## [1.13.0] - 2026-12-10
 

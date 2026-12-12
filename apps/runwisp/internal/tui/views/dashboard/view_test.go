@@ -5,6 +5,7 @@ package dashboard
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -30,14 +31,14 @@ func fixture() (*Dashboard, Data) {
 	d.SetActivity(act)
 	d.SetStats(&model.SystemStats{CPUUsage: 23, MemUsage: 61, MemUsed: 4e9, MemTotal: 8e9, OS: "linux", Arch: "amd64", Host: "box"})
 	backupRun := model.Run{ID: "01A", TaskName: "backup", Status: model.PhaseEnded, EndReason: &fail, IsFailure: true, ExitCode: 2, StartedAt: &start, EndedAt: &ended, CreatedAt: start}
+	reportRun := model.Run{ID: "01B", TaskName: "report", Status: model.PhaseEnded, EndReason: &ok, StartedAt: &start, EndedAt: &ended, CreatedAt: start}
 	d.SetRuns(
-		[]model.Run{backupRun, {ID: "01B", TaskName: "report", Status: model.PhaseEnded, EndReason: &ok, StartedAt: &start, EndedAt: &ended, CreatedAt: start}},
 		[]model.Run{{ID: "01C", TaskName: "worker", Status: model.PhaseRunning, StartedAt: &start, CreatedAt: start, TriggeredBy: model.TriggeredByService}},
 		1234,
 	)
 	return d, Data{
 		Tasks:            []model.Task{{Name: "backup", Cron: "0 3 * * *"}, {Name: "report", Cron: "*/5 * * * *"}, {Name: "worker", Kind: model.KindService}},
-		LastRuns:         map[string]model.Run{"backup": backupRun},
+		LastRuns:         map[string]model.Run{"backup": backupRun, "report": reportRun},
 		NextRuns:         map[string]time.Time{"backup": *at(300), "report": *at(3)},
 		SchedulingActive: true,
 		Loc:              time.UTC,
@@ -52,9 +53,14 @@ func keyText(s string) tea.KeyPressMsg {
 }
 
 // render returns every line of the dashboard, scrolled to the top, as plain
-// text.
+// text, for a screen too short to leave rows spare.
 func render(d *Dashboard, data Data, w int) []string {
-	d.View(data, "", w, 1000, t0)
+	return renderH(d, data, w, 1)
+}
+
+// renderH is render for a screen h lines tall.
+func renderH(d *Dashboard, data Data, w, h int) []string {
+	d.View(data, "", w, h, t0)
 	out := make([]string, len(d.lines))
 	for i, l := range d.lines {
 		out[i] = ansi.Strip(l)
@@ -83,22 +89,49 @@ func TestView_EveryLineFillsTheWidth(t *testing.T) {
 	}
 }
 
+// Wide, the panels form one three-column grid: the chart across two columns
+// beside System, the triage lists under them with the same column edges.
 func TestView_GridWhenWideStackedWhenNarrow(t *testing.T) {
-	d, data := fixture()
-	wide := render(d, data, 200)
-	assert.Equal(t, lineWith(wide, "Last "), lineWith(wide, "System"), "hero and System side by side")
-	assert.Equal(t, lineWith(wide, "Needs attention"), lineWith(wide, "Recent activity"), "triage and Recent activity side by side")
+	for _, w := range []int{115, 208} {
+		d, data := fixture()
+		wide := render(d, data, w)
+		top, triage := lineWith(wide, "System"), lineWith(wide, "Needs attention")
+		require.Equal(t, lineWith(wide, "Last "), top, "w=%d: hero and System side by side", w)
+		require.Equal(t, triage, lineWith(wide, "Up next"), "w=%d: the triage lists in a row", w)
+		system := []rune(wide[top])
+		upNext := []rune(wide[triage])
+		assert.Equal(t, lastIndex(system, '┌'), lastIndex(upNext, '┌'), "w=%d: System and Up next share a left edge", w)
+		assert.NotContains(t, strings.Join(wide, "\n"), "Recent activity")
+	}
 
+	d, data := fixture()
 	narrow := render(d, data, 80)
 	assert.Less(t, lineWith(narrow, "Last "), lineWith(narrow, "System"))
 	assert.Less(t, lineWith(narrow, "Needs attention"), lineWith(narrow, "Running now"))
-	assert.Less(t, lineWith(narrow, "Running now"), lineWith(narrow, "Recent activity"))
+}
+
+func lastIndex(r []rune, c rune) int {
+	for i := len(r) - 1; i >= 0; i-- {
+		if r[i] == c {
+			return i
+		}
+	}
+	return -1
+}
+
+// The chart always covers a day, whatever the width: Jan's 236-column
+// terminal used to get 22 hours, and the totals changed with the width.
+func TestView_ChartCoversTheLastDay(t *testing.T) {
+	for _, w := range []int{80, 115, 208} {
+		d, data := fixture()
+		assert.GreaterOrEqual(t, lineWith(render(d, data, w), "Last 24 hours"), 0, "w=%d", w)
+	}
 }
 
 func TestView_Panels(t *testing.T) {
 	d, data := fixture()
 	out := strings.Join(render(d, data, 120), "\n")
-	for _, want := range []string{"backup", "exit 2", "worker", "report", "View all runs", "1.2k total", "Up next", "23%", "linux/amd64"} {
+	for _, want := range []string{"backup", "exit 2", "worker", "report", "1.2k all time", "Up next", "23%", "linux/amd64"} {
 		assert.Contains(t, out, want)
 	}
 }
@@ -115,7 +148,7 @@ func TestView_StationModeHidesSchedulingPanels(t *testing.T) {
 
 func TestView_EmptyStates(t *testing.T) {
 	out := strings.Join(render(New(), Data{SchedulingActive: true}, 120), "\n")
-	for _, want := range []string{"All clear", "Nothing is running", "Nothing scheduled", "No recent activity", "No tasks match"} {
+	for _, want := range []string{"All clear", "Nothing is running", "Nothing scheduled", "No tasks match"} {
 		assert.Contains(t, out, want)
 	}
 }
@@ -126,7 +159,7 @@ func TestView_HighLoad(t *testing.T) {
 	assert.Contains(t, strings.Join(render(d, data, 120), "\n"), "High load")
 }
 
-func TestObserveRun_MovesARunFromRunningToRecent(t *testing.T) {
+func TestObserveRun_TracksRunningAndTheTotal(t *testing.T) {
 	d, data := fixture()
 	start := *at(0)
 	run := model.Run{ID: "01D", TaskName: "report", Status: model.PhaseRunning, StartedAt: &start, CreatedAt: start}
@@ -136,17 +169,17 @@ func TestObserveRun_MovesARunFromRunningToRecent(t *testing.T) {
 	run.Status = model.PhaseEnded
 	d.ObserveRun(run, false)
 	assert.Equal(t, []string{"01C"}, ids(d.running))
-	assert.Equal(t, "01D", d.recent[0].ID)
 	assert.Equal(t, int64(1235), d.total, "a created run counts toward the total")
 
-	d.RemoveRun("01D")
-	assert.NotContains(t, ids(d.recent), "01D")
+	d.RemoveRun("01C")
+	assert.Empty(t, d.running)
+	assert.Equal(t, int64(1234), d.total)
 	render(d, data, 120) // still renders after removal
 }
 
 func TestNavigation(t *testing.T) {
 	d, data := fixture()
-	d.View(data, "", 120, 20, t0)
+	d.View(data, "", 120, 10, t0)
 	require.True(t, d.FocusFirst())
 	first, _ := d.Current()
 	assert.Equal(t, Target{Kind: TargetTask, Task: "backup"}.Kind, first.Kind)
@@ -172,15 +205,9 @@ func TestNavigation(t *testing.T) {
 	assert.False(t, d.Move(1))
 }
 
-func TestNavigation_ViewAllRunsAndTabs(t *testing.T) {
+func TestNavigation_Tabs(t *testing.T) {
 	d, data := fixture()
 	d.View(data, "", 120, 100, t0)
-	var kinds []TargetKind
-	for _, tg := range d.targets {
-		kinds = append(kinds, tg.Kind)
-	}
-	assert.Contains(t, kinds, TargetAllRuns)
-	assert.Contains(t, kinds, TargetTab)
 
 	for _, tg := range d.targets {
 		if tg.Kind == TargetTab && tg.Filter == FilterRunning {
@@ -230,35 +257,108 @@ func TestFocusSurvivesARowGoingAway(t *testing.T) {
 	assert.True(t, ok, "focus lands on a neighbour when its row goes away")
 }
 
-func TestView_RecentActivityFillsItsRow(t *testing.T) {
-	d, data := fixture()
-	start, ended := *at(-2), *at(-1)
-	fail, ok := model.ReasonFailed, model.ReasonSuccess
-	var recent []model.Run
-	for i := range 12 {
-		recent = append(recent, model.Run{ID: fmt.Sprintf("02%02d", i), TaskName: fmt.Sprintf("job-%02d", i), Status: model.PhaseEnded, EndReason: &ok, StartedAt: &start, EndedAt: &ended, CreatedAt: start})
+// scheduled adds n scheduled tasks, next due in order, to data.
+func scheduled(data *Data, n int) {
+	for i := range n {
+		name := fmt.Sprintf("job-%02d", i)
+		data.Tasks = append(data.Tasks, model.Task{Name: name, Cron: "0 * * * *"})
+		data.NextRuns[name] = *at(10 + i)
 	}
-	d.SetRuns(recent, nil, 99)
-	// Four failing tasks with long names make Needs attention taller than
-	// Recent activity's own six runs.
-	for i := range 4 {
-		name := fmt.Sprintf("a-failing-task-with-a-long-name-%d", i)
-		data.Tasks = append(data.Tasks, model.Task{Name: name})
-		data.LastRuns[name] = model.Run{ID: fmt.Sprintf("03%d", i), TaskName: name, Status: model.PhaseEnded, EndReason: &fail, IsFailure: true, ExitCode: 1, StartedAt: &start, EndedAt: &ended, CreatedAt: start}
-	}
-	lines := render(d, data, 115)
-	link := lineWith(lines, "View all runs")
-	require.Positive(t, link)
-	assert.Contains(t, lines[link+1], "└", "View all runs is the card's last line")
-	// Only Recent activity's rows end "1m ago".
-	assert.Greater(t, strings.Count(strings.Join(lines[:link], "\n"), "1m ago"), recentActivityLimit, "the taller row is filled with more runs")
 }
 
-func TestView_RecentActivityLinkIsLastWhenEmpty(t *testing.T) {
+func more(d *Dashboard, area string) (Target, bool) {
+	for _, tg := range d.targets {
+		if tg.Kind == TargetMore && tg.area == area {
+			return tg, true
+		}
+	}
+	return Target{}, false
+}
+
+// On a short screen a list keeps to its minimum and ends in "+N more", which
+// opens the rest as the task list in the panel's own order.
+func TestView_UpNextEndsInMoreWhenTheScreenIsFull(t *testing.T) {
 	d, data := fixture()
-	d.SetRuns(nil, nil, 0)
-	lines := render(d, data, 115)
-	link := lineWith(lines, "View all runs")
-	require.Positive(t, link)
-	assert.Contains(t, lines[link+1], "└")
+	scheduled(&data, 15)
+	lines := render(d, data, 208)
+	tg, ok := more(d, "upnext")
+	require.True(t, ok)
+	assert.Equal(t, Target{Kind: TargetMore, Filter: FilterScheduled, Sort: SortNextRun, area: "upnext"}, Target{Kind: tg.Kind, Filter: tg.Filter, Sort: tg.Sort, area: tg.area})
+	// 17 scheduled, one line each on a wide panel: 7 rows and the link.
+	assert.Positive(t, lineWith(lines, "+10 more →"))
+}
+
+// Rows the page would leave empty go to the lists, so a tall terminal shows
+// every task due next and nothing scrolls.
+func TestView_ListsGrowIntoSpareRows(t *testing.T) {
+	d, data := fixture()
+	scheduled(&data, 15)
+	lines := renderH(d, data, 208, 73)
+	_, ok := more(d, "upnext")
+	assert.False(t, ok, "all 17 fit")
+	assert.Positive(t, lineWith(lines, "job-14"))
+	assert.LessOrEqual(t, len(lines), 73, "the page still fits the screen")
+}
+
+// The lists measure the task list at its unfiltered height, so picking a tab
+// or searching never resizes the panels above it.
+func TestView_ListsKeepTheirSizeAcrossTabs(t *testing.T) {
+	d, data := fixture()
+	scheduled(&data, 15)
+	all := renderH(d, data, 208, 40)
+	d.SetFilter(FilterAttention)
+	filtered := renderH(d, data, 208, 40)
+	tasks := lineWith(all, "Tasks")
+	assert.Equal(t, tasks, lineWith(filtered, "Tasks"))
+	assert.Equal(t, all[:tasks], filtered[:tasks])
+}
+
+// A failure the bell still holds unread is why its badge is red while no task
+// is failing: Needs attention says so and links there instead of "All clear".
+func TestView_AttentionPointsAtUnreadNotifications(t *testing.T) {
+	d, data := fixture()
+	delete(data.LastRuns, "backup")
+	out := strings.Join(render(d, data, 120), "\n")
+	assert.Contains(t, out, "All clear")
+
+	data.Unread = 11
+	out = strings.Join(render(d, data, 120), "\n")
+	assert.NotContains(t, out, "All clear")
+	assert.Contains(t, out, "Nothing failing now")
+	assert.Contains(t, out, "11 unread notifications →")
+	assert.True(t, slices.ContainsFunc(d.targets, func(tg Target) bool { return tg.Kind == TargetNotifications }))
+
+	// With a failing task the list says enough; the sidebar has the count.
+	d, data = fixture()
+	data.Unread = 11
+	assert.NotContains(t, strings.Join(render(d, data, 120), "\n"), "unread")
+}
+
+// "+N more" opens the task list on its tab in the panel's order, clears what
+// would hide part of it, and scrolls the list's title to the top.
+func TestShowTasks(t *testing.T) {
+	d, data := fixture()
+	scheduled(&data, 40)
+	d.group, d.query = "Tasks", "zzz"
+	d.View(data, "", 120, 20, t0)
+	d.ShowTasks(FilterScheduled, SortNextRun)
+	d.View(data, "", 120, 20, t0)
+	assert.Equal(t, FilterScheduled, d.filter)
+	assert.Equal(t, SortNextRun, d.sort)
+	assert.Empty(t, d.query)
+	assert.Empty(t, d.group)
+	cur, ok := d.Current()
+	require.True(t, ok)
+	assert.Equal(t, TargetTab, cur.Kind)
+	assert.Equal(t, cur.y-1, d.scroll, "the list's title tops the screen")
+}
+
+// On a wide terminal the task list's columns stay next to the names instead
+// of drifting to the far edge.
+func TestView_TaskColumnsHugTheNames(t *testing.T) {
+	d, data := fixture()
+	lines := render(d, data, 208)
+	head := lines[lineWith(lines, "NAME")]
+	assert.Less(t, strings.Index(head, "SCHEDULE")-strings.Index(head, "NAME"), 20, "%q", head)
+	assert.Equal(t, taskCols{name: 13, last: 14, next: 13}, taskColumns(40, 30), "a narrow list still gives the rest to NAME")
 }

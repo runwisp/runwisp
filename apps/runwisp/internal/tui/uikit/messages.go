@@ -285,10 +285,9 @@ type MetricsHistoryMsg struct {
 	Err     error
 }
 
-// DashboardRunsMsg delivers the dashboard's run lists: the newest runs by
-// start, the running ones, and the count of every run recorded.
+// DashboardRunsMsg delivers the dashboard's running runs and the count of
+// every run recorded.
 type DashboardRunsMsg struct {
-	Recent  []model.Run
 	Running []model.Run
 	Total   int64
 	Err     error

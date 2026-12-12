@@ -195,7 +195,7 @@ func (m Model) handleHomePageClick(x, y int) (tea.Model, tea.Cmd) {
 	} else {
 		// The header strip scrolls with the dashboard: hit-test content lines.
 		cy := y + m.dashboard.Scroll()
-		if cy == home.StarButtonY && home.StarButtonAt(x-m.contentLeft(), m.contentWidth(), m.star) {
+		if cy == home.StarButtonY && home.StarButtonAt(x-m.contentLeft(), m.pageWidth(), m.star) {
 			return m, starCmd(m.star)
 		}
 		if cy == home.NoticesY && home.WarningsNoticeAt(m.info, x-m.contentLeft()) {

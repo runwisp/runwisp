@@ -557,7 +557,7 @@ func handleKeyUpHome(m Model) (Model, tea.Cmd, bool) {
 	case m.homeCursor > 0:
 		m.homeCursor--
 		return m, m.dialogs.SyncMouseState(), true
-	case home.StarButtonFits(m.contentWidth(), m.star):
+	case home.StarButtonFits(m.pageWidth(), m.star):
 		return m, m.focusStar(), true
 	}
 	return m, nil, m.homeCursor == 0

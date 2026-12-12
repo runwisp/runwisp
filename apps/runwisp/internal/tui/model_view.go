@@ -120,7 +120,7 @@ func (m Model) renderMainContent() string {
 		return m.execView.View()
 	}
 	mainW, _ := m.mainSize()
-	panelW := m.contentWidth()
+	panelW := m.pageWidth()
 	var page string
 	switch m.sidebar.ActivePage() {
 	case uikit.PageHome:

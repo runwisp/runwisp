@@ -109,6 +109,26 @@ test.describe("dashboard", () => {
         await expect.poll(shadow).not.toBe(atRest);
     });
 
+    test("needs attention points at unread notifications when nothing is failing", async ({
+        authenticatedPage: page,
+    }) => {
+        // No failed runs, but the bell holds three unread: a failure whose task
+        // has since recovered.
+        await page.route(/\/api\/runs(\?|$)/, async (route) => {
+            await route.fulfill({ json: { items: [], total: 0 } });
+        });
+        await page.route("**/api/notifications/unread-count", async (route) => {
+            await route.fulfill({ json: { count: 3 } });
+        });
+        await page.goto("/");
+
+        const main = page.getByRole("main");
+        await expect(main.getByText("Nothing failing now")).toBeVisible();
+        await expect(main.getByText("Nothing waiting for triage")).toHaveCount(0);
+        await main.getByRole("link", { name: "3 unread notifications" }).click();
+        await expect(page).toHaveURL(/\/notifications$/);
+    });
+
     test("displays system stats section", async ({ authenticatedPage: page }) => {
         await page.goto("/");
 

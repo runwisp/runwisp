@@ -1,11 +1,11 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Package dashboard renders the TUI's Home page: the same overview the Web UI
+// Package dashboard renders the TUI's Home page: the overview the Web UI
 // shows (apps/ui/src/lib/components/dashboard/OverviewPage.svelte), laid out
-// in terminal cells. The pure task and activity logic mirrors the web's
-// overview.ts and overview-activity.ts so both surfaces agree on what needs
-// attention.
+// in terminal cells, without its Recent activity (Runs is one row down the
+// sidebar). The pure task and activity logic mirrors the web's overview.ts
+// and overview-activity.ts so both surfaces agree on what needs attention.
 package dashboard
 
 import (

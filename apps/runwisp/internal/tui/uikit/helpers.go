@@ -18,10 +18,11 @@ import (
 // SidebarWidth is the fixed width of the left sidebar panel in cells.
 const SidebarWidth = 28
 
-// MaxContentWidth bounds the main content panel on wide terminals so the table
-// and header don't stretch edge-to-edge. Any extra width is filled with the
-// app background (pages center in it). It leaves room
-// for Home's widest table (CPU, RAM and OUTPUT included) plus its scrollbar.
+// MaxContentWidth bounds the list and table pages on wide terminals so a
+// table doesn't stretch edge-to-edge. Any extra width is filled with the app
+// background (pages center in it). It leaves room for Home's widest table
+// (CPU, RAM and OUTPUT included) plus its scrollbar. The dashboard, a grid of
+// panels, takes the whole main pane instead.
 const MaxContentWidth = 115
 
 // TitleBandHeight is how many rows TitleBand takes.

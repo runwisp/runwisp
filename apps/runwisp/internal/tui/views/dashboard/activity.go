@@ -14,28 +14,27 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
 )
 
-// ActivityHours is how many hours of activity the dashboard fetches. The
-// chart shows as many of the latest as fit its width (see ChartHours).
-const ActivityHours = 36
+// ActivityHours is how many hours the chart covers: the last 24, as the Web
+// UI's. A fixed day keeps the title and the totals under it the same at any
+// terminal width.
+const ActivityHours = 24
 
-// Chart geometry: bars are chartBarW cells wide with a one-cell gap, or one
-// cell wide when that would leave fewer than chartMinHours. The scale labels
-// follow the last bar; chartScaleW keeps room for any CompactCount.
-const (
-	chartBarW     = 2
-	chartMinHours = 12
-	chartScaleW   = 5
-)
+// chartScaleW keeps room after the last bar for the scale labels, any
+// CompactCount.
+const chartScaleW = 5
 
 // ChartHours is how many hours, and how wide each bar, fit a chart width
-// cells wide, capped at available.
+// cells wide: all available hours, each bar as wide as the plot allows with a
+// one-cell gap after it. Only a plot too narrow for one-cell bars shows
+// fewer, the latest. The pitch is even, so a few cells may be left over to the
+// right of the labels.
 func ChartHours(width, available int) (hours, barW int) {
 	plot := max(width-chartScaleW, 0)
-	barW = chartBarW
-	if (plot+1)/(barW+1) < chartMinHours {
-		barW = 1
+	pitch := (plot + 1) / max(available, 1)
+	if pitch < 2 {
+		return min((plot+1)/2, available), 1
 	}
-	return max(min((plot+1)/(barW+1), available), 0), barW
+	return available, pitch - 1
 }
 
 // ActivityWindowStart is the start of the ActivityHours-long window of whole

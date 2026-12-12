@@ -444,23 +444,37 @@ func TestBuildMainHelpText_HomeCursorOnOpenWebUI(t *testing.T) {
 	}
 }
 
+// List and table pages sit centered at MaxContentWidth; the dashboard, a grid
+// of panels, fills the whole main pane.
 func TestRenderMainContent_PagesCentered(t *testing.T) {
 	m := newTestModel([]model.Task{{Name: "backup"}})
 	m.handleWindowSize(tea.WindowSizeMsg{Width: 200, Height: 30})
 	mainW, _ := m.mainSize()
-	margin := (mainW - uikit.MaxContentWidth) / 2
-	if got := m.contentLeft(); got != uikit.SidebarWidth+margin {
-		t.Fatalf("contentLeft = %d, want %d", got, uikit.SidebarWidth+margin)
+	if !m.onDashboard() {
+		t.Fatal("a fresh model opens on the dashboard")
 	}
+	if got := m.contentLeft(); got != uikit.SidebarWidth {
+		t.Fatalf("dashboard contentLeft = %d, want the sidebar's edge %d", got, uikit.SidebarWidth)
+	}
+	for i, ln := range strings.Split(ansi.Strip(m.renderMainContent()), "\n") {
+		if w := ansi.StringWidth(ln); w != mainW {
+			t.Fatalf("dashboard line %d is %d wide, want %d", i, w, mainW)
+		}
+	}
+
+	margin := (mainW - uikit.MaxContentWidth) / 2
 	pages := []struct {
 		page uikit.Page
 		task string
 	}{
-		{uikit.PageHome, ""}, {uikit.PageHome, "backup"}, {uikit.PageRuns, ""},
+		{uikit.PageHome, "backup"}, {uikit.PageRuns, ""},
 		{uikit.PageNotifications, ""}, {uikit.PageInfo, ""}, {uikit.PageDebug, ""},
 	}
 	for _, p := range pages {
 		m.selectPage(p.page, p.task)
+		if got := m.contentLeft(); got != uikit.SidebarWidth+margin {
+			t.Fatalf("%s %q: contentLeft = %d, want %d", p.page, p.task, got, uikit.SidebarWidth+margin)
+		}
 		for i, ln := range strings.Split(ansi.Strip(m.renderMainContent()), "\n") {
 			if w := ansi.StringWidth(ln); w != mainW {
 				t.Fatalf("%s %q line %d is %d wide, want %d", p.page, p.task, i, w, mainW)

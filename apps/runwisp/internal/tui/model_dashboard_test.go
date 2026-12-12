@@ -69,13 +69,31 @@ func TestDashboard_EnterOnRunningRowOpensTheRun(t *testing.T) {
 	assert.Equal(t, "01R", gm.execView.RunID())
 }
 
-func TestDashboard_ViewAllRunsOpensTheRunsPage(t *testing.T) {
+// "+N more" opens the rest of a panel's list as the dashboard's task list, on
+// the matching tab and in the panel's order.
+func TestDashboard_MoreOpensTheTaskList(t *testing.T) {
 	m := dashboardModel(t)
-	cmd := m.activateDashboardTarget(dashboard.Target{Kind: dashboard.TargetAllRuns})
+	cmd := m.activateDashboardTarget(dashboard.Target{Kind: dashboard.TargetMore, Filter: dashboard.FilterRunning, Sort: dashboard.SortLastActivity})
+	assert.Nil(t, cmd)
+	assert.True(t, m.dashboardFocused(), "the list is on the dashboard itself")
+	tg := current(t, m)
+	assert.Equal(t, dashboard.TargetTab, tg.Kind)
+	assert.Equal(t, dashboard.FilterRunning, tg.Filter)
+	assert.Contains(t, ansi.Strip(m.View().Content), "o last activity")
+}
+
+// When no task is failing but the bell holds unread notifications, Needs
+// attention links there.
+func TestDashboard_UnreadNotificationsLinkOpensNotifications(t *testing.T) {
+	m := dashboardModel(t)
+	delete(m.lastRuns, "backup")
+	m.notifications.SetUnread(3)
+	assert.Contains(t, ansi.Strip(m.View().Content), "3 unread notifications →")
+
+	cmd := m.activateDashboardTarget(dashboard.Target{Kind: dashboard.TargetNotifications})
 	assert.NotNil(t, cmd)
-	assert.Equal(t, uikit.PageRuns, m.sidebar.ActivePage())
-	assert.True(t, m.runListFocused())
-	assert.Contains(t, ansi.Strip(m.View().Content), "Runs  ·  1 total")
+	assert.Equal(t, uikit.PageNotifications, m.sidebar.ActivePage())
+	assert.True(t, m.notificationsFocused())
 }
 
 func TestDashboard_UpFromTheFirstRowReachesTheHeader(t *testing.T) {
@@ -123,7 +141,7 @@ func TestDashboard_RunEventsUpdateThePanels(t *testing.T) {
 	m.observeDashboardRun("run.completed", run)
 	out := ansi.Strip(m.View().Content)
 	assert.Regexp(t, `Running now ─+ 1`, out)
-	assert.Contains(t, out, "2 total")
+	assert.Contains(t, out, "2 all time")
 }
 
 func TestDashboard_ActivityRefetchIsDebounced(t *testing.T) {

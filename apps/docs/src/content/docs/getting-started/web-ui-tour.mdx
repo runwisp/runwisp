@@ -47,12 +47,13 @@ wrong attempts are covered in [Authentication](/operations/auth/).
 - **Stats**: healthy tasks, tasks that need attention, running now, and recent
   success rate. A separate panel shows CPU and memory.
 - **Task overview**: tabs for All, Attention, Running, Scheduled, and Manual,
-  with a sort selector. **Attention** lists everything that isn't healthy. A
+  with a sort selector. **Attention** lists tasks whose last run failed. A
   task with a `held` badge comes from a crontab that cron still runs; see
   [Held jobs](/coming-from/cron/#held-jobs). A task whose schedule you paused
   shows as **Paused**, and a service you stopped shows as **Stopped**.
 - **Recent activity**: the latest runs across all tasks, next to the Needs
-  attention, Running now, and Up next panels.
+  attention, Running now, and Up next panels. When no task is failing but the
+  bell holds unread notifications, Needs attention links to them.
 
 ## All runs (`/runs`)
 

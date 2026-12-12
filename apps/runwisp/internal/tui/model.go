@@ -372,11 +372,22 @@ func (m *Model) contentWidth() int {
 	return min(mainW, uikit.MaxContentWidth)
 }
 
+// pageWidth is the width the active page renders at: the whole main pane for
+// the dashboard, a grid of panels that shows more the wider it gets, and
+// contentWidth for the list and table pages.
+func (m *Model) pageWidth() int {
+	if m.onDashboard() {
+		mainW, _ := m.mainSize()
+		return mainW
+	}
+	return m.contentWidth()
+}
+
 // contentLeft is the screen column where a page starts: pages are centered
 // in the main pane like a web page.
 func (m *Model) contentLeft() int {
 	mainW, _ := m.mainSize()
-	return uikit.SidebarWidth + (mainW-m.contentWidth())/2
+	return uikit.SidebarWidth + (mainW-m.pageWidth())/2
 }
 
 // recalcExecListHeight adjusts the exec list height based on the active view header.
@@ -390,7 +401,7 @@ func (m *Model) recalcExecListHeight() {
 		m.layout.taskH = strings.Count(header, "\n")
 		listH -= m.layout.taskH
 	case m.sidebar.ActivePage() == uikit.PageHome:
-		header, fieldsStartY := home.RenderHeader(m.info, m.hasLaunchTicket(), m.contentWidth(), -1, -1, m.star, false)
+		header, fieldsStartY := home.RenderHeader(m.info, m.hasLaunchTicket(), m.pageWidth(), -1, -1, m.star, false)
 		m.layout.homeH = strings.Count(header, "\n")
 		m.layout.homeFieldsY = fieldsStartY
 		listH -= m.layout.homeH

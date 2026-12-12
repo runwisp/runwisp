@@ -2,6 +2,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 
 <script lang="ts">
+    import { resolve } from "$app/paths";
     import {
         Activity,
         ArrowRight,
@@ -26,7 +27,7 @@
     } from "@runwisp/ui";
     import type { TaskOverview } from "./overview.js";
     import type { Run } from "@runwisp/common";
-    import { systemStore } from "$lib/stores";
+    import { notificationStore, systemStore } from "$lib/stores";
     import {
         formatRunDurationLabel,
         formatTaskLastRunLabel,
@@ -87,7 +88,21 @@
                 attentionTasks.length > 0 ? "danger" : "success",
             )}
 
-            {#if attentionTasks.length === 0}
+            {#if attentionTasks.length === 0 && notificationStore.unread > 0}
+                <!-- The bell keeps a failure until it's read, even once its task
+                     recovered: point there, or the empty card contradicts its badge. -->
+                {@render emptyNote(ShieldCheck, "Nothing failing now", true)}
+                <a
+                    href={resolve("/notifications")}
+                    class="mt-3 inline-flex items-center gap-1 font-mono text-xs font-medium text-on-surface-muted hover:text-primary"
+                >
+                    {notificationStore.unread}
+                    {notificationStore.unread === 1
+                        ? "unread notification"
+                        : "unread notifications"}
+                    <ArrowRight size={12} />
+                </a>
+            {:else if attentionTasks.length === 0}
                 {@render emptyNote(ShieldCheck, "Nothing waiting for triage", true)}
             {:else}
                 <div class="mt-4 space-y-2">

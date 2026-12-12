@@ -16,30 +16,30 @@ import (
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/config"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/textutil"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
 )
 
-// The run lists the model fetches and keeps merged, as the web's overview.
-const (
-	RecentLimit  = 16
-	RunningLimit = 8
-)
+// RunningLimit is how many running runs the model fetches and keeps merged,
+// as the web's overview.
+const RunningLimit = 8
 
 const (
-	attentionLimit      = 4
-	runningLimit        = 4
-	upNextLimit         = 4
-	recentActivityLimit = 6
-	historyLimit        = 120
-	chartHeight         = 4
-	// gridMinWidth is where the panels go side by side, the web's xl grid:
-	// the activity card beside System, the triage lists beside Recent
-	// activity. sideWidth is that right column.
+	// triageMinLines is the fewest body lines a triage list (Needs attention,
+	// Running now, Up next) gets: four two-line cards on a narrow panel, eight
+	// one-line rows on a wide one. Rows the page leaves empty add to it.
+	triageMinLines = 8
+	historyLimit   = 120
+	chartHeight    = 4
+	// gridMinWidth is where the panels form a three-column grid: the activity
+	// chart across two columns beside System, the triage lists under them.
 	gridMinWidth = 110
-	sideWidth    = 38
 	// triageColsMinWidth is where the stacked layout still puts the triage
 	// lists in a row.
 	triageColsMinWidth = 90
+	// tasksChromeLines is the task list's panel around its rows: the borders,
+	// the tabs, the search line and the column heads.
+	tasksChromeLines = 5
 )
 
 // Data is the live task state the model keeps, read on every render.
@@ -52,16 +52,19 @@ type Data struct {
 	SchedulingActive bool
 	StationEnabled   bool
 	Loc              *time.Location
+	// Unread is how many notifications the bell holds unread.
+	Unread int
 }
 
 // TargetKind is what a focusable row opens.
 type TargetKind int
 
 const (
-	TargetTask    TargetKind = iota // a task's page
-	TargetRun                       // a run's log
-	TargetAllRuns                   // the Runs page
-	TargetTab                       // a task-list filter tab
+	TargetTask          TargetKind = iota // a task's page
+	TargetRun                             // a run's log
+	TargetMore                            // the task list on Filter in Sort, behind a panel's "+N more"
+	TargetTab                             // a task-list filter tab
+	TargetNotifications                   // the Notifications page
 )
 
 // Target is one focusable row (or tab) of the dashboard.
@@ -70,6 +73,7 @@ type Target struct {
 	Task   string
 	RunID  string
 	Filter Filter
+	Sort   SortKey
 	area   string // the panel it sits in
 	y      int    // first content line
 	rows   int    // lines it spans
@@ -84,11 +88,11 @@ func (t Target) key() string {
 // It keeps the runs and samples the panels need; the task state comes from
 // the model on every render (Data).
 type Dashboard struct {
-	recent, running []model.Run
-	total           int64
-	activity        *model.RunActivity
-	stats           *model.SystemStats
-	cpu, mem        []float64
+	running  []model.Run
+	total    int64
+	activity *model.RunActivity
+	stats    *model.SystemStats
+	cpu, mem []float64
 
 	query     string
 	searching bool
@@ -116,31 +120,28 @@ type Dashboard struct {
 // New returns an empty dashboard.
 func New() *Dashboard { return &Dashboard{schedulingActive: true} }
 
-// SetRuns folds a fetched snapshot of recent and running runs in.
-func (d *Dashboard) SetRuns(recent, running []model.Run, total int64) {
-	d.recent = MergeRuns(d.recent, recent, RecentLimit, nil)
+// SetRuns folds a fetched snapshot of the running runs in, with the count of
+// every run recorded.
+func (d *Dashboard) SetRuns(running []model.Run, total int64) {
 	d.running = MergeRuns(d.running, running, RunningLimit, IsRunning)
 	d.total = total
 }
 
 // ObserveRun applies a live run event; created counts it into the total.
 func (d *Dashboard) ObserveRun(run model.Run, created bool) {
-	d.recent = MergeRuns(d.recent, []model.Run{run}, RecentLimit, nil)
 	d.running = MergeRuns(d.running, []model.Run{run}, RunningLimit, IsRunning)
 	if created {
 		d.total++
 	}
 }
 
-// ResetRuns forgets the run lists after events were lost (a resync), so the
-// refetch that follows replaces them instead of merging into stale entries.
-func (d *Dashboard) ResetRuns() { d.recent, d.running = nil, nil }
+// ResetRuns forgets the running runs after events were lost (a resync), so
+// the refetch that follows replaces them instead of merging into stale entries.
+func (d *Dashboard) ResetRuns() { d.running = nil }
 
 // RemoveRun drops a deleted run.
 func (d *Dashboard) RemoveRun(id string) {
-	drop := func(r model.Run) bool { return r.ID == id }
-	d.recent = slices.DeleteFunc(d.recent, drop)
-	d.running = slices.DeleteFunc(d.running, drop)
+	d.running = slices.DeleteFunc(d.running, func(r model.Run) bool { return r.ID == id })
 	d.total = max(d.total-1, 0)
 }
 
@@ -354,6 +355,18 @@ func (d *Dashboard) ensureVisible(y int) {
 // SetFilter picks a task-list tab.
 func (d *Dashboard) SetFilter(f Filter) { d.filter = f }
 
+// ShowTasks opens the full list behind a panel's "+N more": the task list on
+// tab f in order s, so it picks up where the panel stopped. The search and
+// group clear, as the panel counts every task, and the tab takes the focus
+// with the list's title scrolled to the top.
+func (d *Dashboard) ShowTasks(f Filter, s SortKey) {
+	d.filter, d.sort, d.query, d.searching, d.group = f, s, "", false, ""
+	if i := d.index(Target{Kind: TargetTab, Filter: f, area: "tasks"}.key()); i >= 0 {
+		d.focus(i)
+		d.scroll = max(d.targets[i].y-1, 0) // View clamps it to the new list
+	}
+}
+
 // CycleFilter steps to the next task-list tab.
 func (d *Dashboard) CycleFilter() {
 	tabs := d.tabs()
@@ -433,7 +446,7 @@ func (d *Dashboard) View(data Data, head string, w, h int, now time.Time) string
 	if !slices.Contains(d.groups, d.group) {
 		d.group = ""
 	}
-	d.render(data, ov, w, now)
+	d.render(data, ov, w, h, now)
 	// The focused row went away (a run finished, the list was filtered):
 	// focus whatever took its place.
 	if d.cursor != "" && d.index(d.cursor) < 0 {
@@ -441,7 +454,7 @@ func (d *Dashboard) View(data Data, head string, w, h int, now time.Time) string
 		if len(d.targets) > 0 {
 			d.cursorIdx = min(d.cursorIdx, len(d.targets)-1)
 			d.cursor = d.targets[d.cursorIdx].key()
-			d.render(data, ov, w, now)
+			d.render(data, ov, w, h, now)
 		}
 	}
 	d.scroll = min(d.scroll, d.maxScroll())
@@ -455,31 +468,54 @@ func (d *Dashboard) View(data Data, head string, w, h int, now time.Time) string
 	return strings.Join(out, "\n")
 }
 
-func (d *Dashboard) render(data Data, ov []TaskOverview, w int, now time.Time) {
-	out := block{lines: slices.Clone(d.head)}
-	triage := []panelFunc{d.attentionPanel(ov, now), d.runningPanel(data, now)}
-	if data.SchedulingActive {
-		triage = append(triage, d.upNextPanel(ov, now))
-	}
-	if w >= gridMinWidth {
-		main := w - sideWidth - 1
-		out.below(boxRow([]panelFunc{d.heroPanel(data, ov, now), d.systemPanel()}, []int{main, sideWidth}))
-		widths := append(splitWidths(main, len(triage)), sideWidth)
-		out.below(boxRow(append(triage, d.recentPanel(data, now)), widths))
-	} else {
-		out.below(boxRow([]panelFunc{d.heroPanel(data, ov, now)}, []int{w}))
-		out.below(boxRow([]panelFunc{d.systemPanel()}, []int{w}))
-		if w >= triageColsMinWidth {
-			out.below(boxRow(triage, splitWidths(w, len(triage))))
-		} else {
-			for _, p := range triage {
-				out.below(boxRow([]panelFunc{p}, []int{w}))
-			}
+// render lays the page out w cells wide for a screen h lines tall.
+func (d *Dashboard) render(data Data, ov []TaskOverview, w, h int, now time.Time) {
+	out := d.renderTop(data, ov, w, triageMinLines, now)
+	// Fill the screen before scrolling: rows the page would leave empty go to
+	// the triage lists, split between them when they stack. The task list
+	// counts at its unfiltered height, so a tab, a search or a group never
+	// resizes the panels above it.
+	if spare := h - len(out.lines) - (tasksChromeLines + max(len(ov), 1)); spare > 0 {
+		if w < triageColsMinWidth {
+			spare /= len(d.triage(data, ov, 0, now))
 		}
-		out.below(boxRow([]panelFunc{d.recentPanel(data, now)}, []int{w}))
+		out = d.renderTop(data, ov, w, triageMinLines+spare, now)
 	}
 	out.below(boxRow([]panelFunc{d.tasksPanel(data, ov, now)}, []int{w}))
 	d.lines, d.targets = out.lines, out.targets
+}
+
+// triage is the row of lists under the chart, each budget body lines at most.
+func (d *Dashboard) triage(data Data, ov []TaskOverview, budget int, now time.Time) []panelFunc {
+	panels := []panelFunc{d.attentionPanel(ov, data.Unread, budget, now), d.runningPanel(data, budget, now)}
+	if data.SchedulingActive {
+		panels = append(panels, d.upNextPanel(ov, budget, now))
+	}
+	return panels
+}
+
+// renderTop renders the head strip and every panel above the task list.
+func (d *Dashboard) renderTop(data Data, ov []TaskOverview, w, budget int, now time.Time) block {
+	out := block{lines: slices.Clone(d.head)}
+	triage := d.triage(data, ov, budget, now)
+	if w >= gridMinWidth {
+		// One three-column grid: the chart across two columns beside System,
+		// the triage lists in a row under them.
+		side := splitWidths(w, 3)[2]
+		out.below(boxRow([]panelFunc{d.heroPanel(data, ov), d.systemPanel()}, []int{w - side - 1, side}))
+		out.below(boxRow(triage, splitWidths(w, len(triage))))
+		return out
+	}
+	out.below(boxRow([]panelFunc{d.heroPanel(data, ov)}, []int{w}))
+	out.below(boxRow([]panelFunc{d.systemPanel()}, []int{w}))
+	if w >= triageColsMinWidth {
+		out.below(boxRow(triage, splitWidths(w, len(triage))))
+		return out
+	}
+	for _, p := range triage {
+		out.below(boxRow([]panelFunc{p}, []int{w}))
+	}
+	return out
 }
 
 // splitWidths splits total cells into n columns one cell apart.
@@ -513,9 +549,6 @@ type panel struct {
 	title, aside string
 	asideColor   color.Color
 	body         block
-	// refill, when set, renders the panel again to fill rows body lines, for a
-	// row whose other panels are taller.
-	refill func(rows int) panel
 }
 
 // panelFunc renders a panel for an inner width.
@@ -529,11 +562,6 @@ func boxRow(fns []panelFunc, widths []int) block {
 	for i, fn := range fns {
 		panels[i] = fn(widths[i] - 4)
 		height = max(height, len(panels[i].body.lines))
-	}
-	for i, p := range panels {
-		if p.refill != nil && len(p.body.lines) < height {
-			panels[i] = p.refill(height)
-		}
 	}
 	var out block
 	out.lines = make([]string, height+2)
@@ -604,6 +632,7 @@ type seg struct {
 }
 
 func muted(s string) seg { return seg{text: s, fg: uikit.ColorTextMuted} }
+func link(s string) seg  { return seg{text: s, fg: uikit.ColorPrimary} }
 func plain(s string) seg { return seg{text: s, fg: uikit.ColorText} }
 
 // line lays left and right out across w cells on bg, cutting the left side
@@ -681,7 +710,7 @@ func text(body *block, inner int, left, right []seg) {
 
 // --- panels ---
 
-func (d *Dashboard) heroPanel(data Data, ov []TaskOverview, now time.Time) panelFunc {
+func (d *Dashboard) heroPanel(data Data, ov []TaskOverview) panelFunc {
 	return func(inner int) panel {
 		var body block
 		hours := Hours(d.activity)
@@ -760,11 +789,35 @@ func (d *Dashboard) systemPanel() panelFunc {
 	}
 }
 
-func (d *Dashboard) attentionPanel(ov []TaskOverview, now time.Time) panelFunc {
+// list adds n items to body while they fit budget lines (an item is a row or
+// a card, so one or two lines). When some don't fit, the last line is a
+// "+N more" row that opens the rest in the task list (more).
+func (d *Dashboard) list(body *block, inner, n, budget int, more Target, add func(i int)) {
+	shown := 0
+	for ; shown < n; shown++ {
+		lines, targets := len(body.lines), len(body.targets)
+		add(shown)
+		limit := budget
+		if shown < n-1 {
+			limit-- // keep a line for "+N more"
+		}
+		if len(body.lines) > limit {
+			body.lines, body.targets = body.lines[:lines], body.targets[:targets]
+			break
+		}
+	}
+	if rest := n - shown; rest > 0 {
+		d.row(body, more, inner, []seg{link(fmt.Sprintf("+%d more →", rest))}, nil)
+	}
+}
+
+func (d *Dashboard) attentionPanel(ov []TaskOverview, unread, budget int, now time.Time) panelFunc {
 	return func(inner int) panel {
 		var body block
 		all := Select(ov, "", FilterAttention, SortPriority)
-		for _, o := range all[:min(len(all), attentionLimit)] {
+		more := Target{Kind: TargetMore, Filter: FilterAttention, Sort: SortPriority, area: "attention"}
+		d.list(&body, inner, len(all), budget, more, func(i int) {
+			o := all[i]
 			var right []seg
 			if run := o.LastRun; run != nil {
 				if run.ExitCode > 0 {
@@ -777,22 +830,29 @@ func (d *Dashboard) attentionPanel(ov []TaskOverview, now time.Time) panelFunc {
 			}
 			d.card(&body, Target{Kind: TargetTask, Task: o.Task.Name, area: "attention"}, inner,
 				[]seg{{text: uikit.MarkFailed.Glyph + " ", fg: uikit.MarkFailed.Color}, plain(o.Task.Name)}, right)
-		}
-		if more := len(all) - attentionLimit; more > 0 {
-			text(&body, inner, []seg{muted(fmt.Sprintf("+%d more", more))}, nil)
-		}
-		if len(all) == 0 {
+		})
+		switch {
+		case len(all) > 0:
+		case unread > 0:
+			// The bell keeps a failure until it's read, even once its task
+			// recovered: point there, or "All clear" contradicts its badge.
+			text(&body, inner, []seg{{text: "✓ ", fg: uikit.ColorSuccess}, muted("Nothing failing now")}, nil)
+			d.row(&body, Target{Kind: TargetNotifications, area: "attention"}, inner,
+				[]seg{link(textutil.Count(unread, "unread notification", "unread notifications") + " →")}, nil)
+		default:
 			text(&body, inner, []seg{{text: "✓ ", fg: uikit.ColorSuccess}, muted("All clear")}, nil)
 		}
 		return panel{title: "Needs attention", aside: countAside(len(all)), asideColor: countColor(len(all), uikit.ColorError), body: body}
 	}
 }
 
-func (d *Dashboard) runningPanel(data Data, now time.Time) panelFunc {
+func (d *Dashboard) runningPanel(data Data, budget int, now time.Time) panelFunc {
 	return func(inner int) panel {
 		var body block
 		runs := SortRunsByStartDesc(d.running)
-		for _, run := range runs[:min(len(runs), runningLimit)] {
+		more := Target{Kind: TargetMore, Filter: FilterRunning, Sort: SortLastActivity, area: "running"}
+		d.list(&body, inner, len(runs), budget, more, func(i int) {
+			run := runs[i]
 			duration := "starting"
 			if run.StartedAt != nil {
 				duration = uikit.FormatElapsed(now.Sub(*run.StartedAt))
@@ -800,7 +860,7 @@ func (d *Dashboard) runningPanel(data Data, now time.Time) panelFunc {
 			d.card(&body, Target{Kind: TargetRun, Task: run.TaskName, RunID: run.ID, area: "running"}, inner,
 				[]seg{{text: uikit.MarkRunning.Glyph + " ", fg: uikit.MarkRunning.Color}, plain(d.runLabel(data, run))},
 				[]seg{muted(strings.TrimSuffix(duration+" · "+string(run.TriggeredBy), " · "))})
-		}
+		})
 		if len(runs) == 0 {
 			text(&body, inner, []seg{muted("Nothing is running")}, nil)
 		}
@@ -808,69 +868,20 @@ func (d *Dashboard) runningPanel(data Data, now time.Time) panelFunc {
 	}
 }
 
-func (d *Dashboard) upNextPanel(ov []TaskOverview, now time.Time) panelFunc {
+func (d *Dashboard) upNextPanel(ov []TaskOverview, budget int, now time.Time) panelFunc {
 	return func(inner int) panel {
 		var body block
 		all := Select(ov, "", FilterScheduled, SortNextRun)
-		for _, o := range all[:min(len(all), upNextLimit)] {
-			d.card(&body, Target{Kind: TargetTask, Task: o.Task.Name, area: "upnext"}, inner,
-				[]seg{plain(o.Task.Name)}, []seg{muted(untilLabel(*o.NextRun, now))})
-		}
-		if more := len(all) - upNextLimit; more > 0 {
-			text(&body, inner, []seg{muted(fmt.Sprintf("+%d more", more))}, nil)
-		}
+		more := Target{Kind: TargetMore, Filter: FilterScheduled, Sort: SortNextRun, area: "upnext"}
+		d.list(&body, inner, len(all), budget, more, func(i int) {
+			d.card(&body, Target{Kind: TargetTask, Task: all[i].Task.Name, area: "upnext"}, inner,
+				[]seg{plain(all[i].Task.Name)}, []seg{muted(untilLabel(*all[i].NextRun, now))})
+		})
 		if len(all) == 0 {
 			text(&body, inner, []seg{muted("Nothing scheduled")}, nil)
 		}
 		return panel{title: "Up next", aside: countAside(len(all)), asideColor: uikit.ColorTextMuted, body: body}
 	}
-}
-
-// recentPanel lists the latest ended runs, recentActivityLimit of them or as
-// many as fit when its row is taller, with "View all runs" on the last line.
-func (d *Dashboard) recentPanel(data Data, now time.Time) panelFunc {
-	return func(inner int) panel {
-		ended := SortRunsByStartDesc(slices.DeleteFunc(slices.Clone(d.recent), func(r model.Run) bool {
-			return r.Status != model.PhaseEnded
-		}))
-		build := func(rows int) panel { return d.recentBody(data, ended, inner, rows, now) }
-		p := build(0)
-		p.refill = build
-		return p
-	}
-}
-
-// recentBody renders Recent activity at its own height (rows 0) or filling
-// rows body lines.
-func (d *Dashboard) recentBody(data Data, ended []model.Run, inner, rows int, now time.Time) panel {
-	var body block
-	limit := recentActivityLimit
-	if rows > 0 {
-		limit = len(ended)
-	}
-	for _, run := range ended[:min(len(ended), limit)] {
-		n, nt := len(body.lines), len(body.targets)
-		when := startTime(run)
-		if run.EndedAt != nil {
-			when = *run.EndedAt
-		}
-		d.card(&body, Target{Kind: TargetRun, Task: run.TaskName, RunID: run.ID, area: "recent"}, inner,
-			[]seg{{text: statusGlyph(run) + " ", fg: uikit.StatusColor(run.DisplayStatus())}, plain(d.runLabel(data, run))},
-			[]seg{muted(uikit.RelativeTime(when, now))})
-		if rows > 0 && len(body.lines) >= rows { // the last line is the link's
-			body.lines, body.targets = body.lines[:n], body.targets[:nt]
-			break
-		}
-	}
-	if len(ended) == 0 {
-		text(&body, inner, []seg{muted("No recent activity")}, nil)
-	}
-	for len(body.lines) < rows-1 {
-		text(&body, inner, nil, nil)
-	}
-	d.row(&body, Target{Kind: TargetAllRuns, area: "recent"}, inner,
-		[]seg{{text: "View all runs →", fg: uikit.ColorPrimary}}, []seg{muted(CompactCount(d.total) + " total")})
-	return panel{title: "Recent activity", body: body}
 }
 
 func (d *Dashboard) tasksPanel(data Data, ov []TaskOverview, now time.Time) panelFunc {
@@ -884,7 +895,7 @@ func (d *Dashboard) tasksPanel(data Data, ov []TaskOverview, now time.Time) pane
 		search, controls := d.taskControls()
 		text(&body, inner, search, controls)
 
-		cols := taskColumns(inner)
+		cols := taskColumns(inner, longestName(ov))
 		text(&body, inner, []seg{muted(cols.cells("  NAME", "SCHEDULE", "LAST RUN", "NEXT RUN"))}, nil)
 		for _, o := range rows {
 			d.taskRow(&body, o, cols, inner, data, now)
@@ -939,7 +950,10 @@ func (d *Dashboard) taskControls() (search, controls []seg) {
 // taskCols are the task list's column widths; schedule is 0 when narrow.
 type taskCols struct{ name, schedule, last, next int }
 
-func taskColumns(inner int) taskCols {
+// taskColumns fits the columns in inner cells. NAME is as wide as the longest
+// name (plus the mark and a gap), so on a wide terminal the other columns stay
+// next to the names instead of drifting to the far edge.
+func taskColumns(inner, longest int) taskCols {
 	c := taskCols{last: 14, next: 13}
 	switch {
 	case inner >= 90: // room for "service · 1 instance"
@@ -947,8 +961,17 @@ func taskColumns(inner int) taskCols {
 	case inner >= 70:
 		c.schedule = 18
 	}
-	c.name = max(inner-c.schedule-c.last-c.next, 8)
+	c.name = max(min(inner-c.schedule-c.last-c.next, max(longest+4, len("  NAME")+2)), 8)
 	return c
+}
+
+// longestName is the widest task name, in cells.
+func longestName(ov []TaskOverview) int {
+	w := 0
+	for _, o := range ov {
+		w = max(w, ansi.StringWidth(o.Task.Name))
+	}
+	return w
 }
 
 func fit(s string, w int) string {
