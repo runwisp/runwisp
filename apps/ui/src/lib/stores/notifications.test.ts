@@ -118,6 +118,7 @@ function setupHarness(opts: { unread?: number; items?: Notification[] }): Harnes
         if (url.endsWith("/api/notifications/read")) {
             return markAllReadGate.then(() => new Response(null, { status: 204 }));
         }
+        if (url.endsWith("/read")) return Promise.resolve(new Response(null, { status: 204 }));
         if (url.includes("/api/notifications")) return Promise.resolve(listResponse());
         return Promise.reject(new Error(`unexpected fetch ${url}`));
     };
@@ -316,6 +317,25 @@ describe("NotificationStore", () => {
             (r) => r.url.endsWith("/api/notifications/read") && r.method === "POST",
         );
         expect(markCall).toBeDefined();
+    });
+
+    it("marks one notification read on markRead(id), leaving the others unread", async () => {
+        const id = "01H000000000000000000ONE001";
+        const other = "01H000000000000000000ONE002";
+        const { store, requests } = setupHarness({
+            items: [makeNotification({ id }), makeNotification({ id: other })],
+            unread: 2,
+        });
+        await store.init();
+        await store.markRead(id);
+        expect(store.unread).toBe(1);
+        expect(store.items.find((n) => n.id === id)?.readAt).not.toBeUndefined();
+        expect(store.items.find((n) => n.id === other)?.readAt).toBeUndefined();
+        expect(
+            requests.some(
+                (r) => r.url.endsWith(`/api/notifications/${id}/read`) && r.method === "POST",
+            ),
+        ).toBe(true);
     });
 
     it("does not sweep a notification created while markAllRead() is still in flight", async () => {

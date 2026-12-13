@@ -53,6 +53,7 @@ func (m *Model) dashboardData() dashboard.Data {
 	return dashboard.Data{
 		Tasks:            m.info.Tasks,
 		LastRuns:         m.lastRuns,
+		LastEnded:        m.lastEnded,
 		NextRuns:         m.nextRuns,
 		Paused:           m.info.PausedTasks,
 		Stopped:          m.info.StoppedServices,
@@ -60,6 +61,7 @@ func (m *Model) dashboardData() dashboard.Data {
 		StationEnabled:   m.info.StationEnabled,
 		Loc:              m.loc,
 		Unread:           unread,
+		Notes:            m.notifications.UnreadItems(),
 	}
 }
 
@@ -85,6 +87,12 @@ func (m *Model) activateDashboardTarget(t dashboard.Target) tea.Cmd {
 	case dashboard.TargetTab:
 		m.dashboard.SetFilter(t.Filter)
 	case dashboard.TargetNotifications:
+		return m.selectPage(uikit.PageNotifications, "")
+	case dashboard.TargetNote:
+		// As on the Notifications page: the run it is about, when it has one.
+		if t.RunID != "" {
+			return m.openRunByID(t.RunID)
+		}
 		return m.selectPage(uikit.PageNotifications, "")
 	}
 	return nil

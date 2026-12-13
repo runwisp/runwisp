@@ -134,8 +134,10 @@ type TaskStateMsg struct {
 	Usage    map[string]model.ResourceUsage
 	Stopped  map[string]bool
 	LastRuns map[string]model.Run
-	Commands map[string]string
-	Err      error
+	// LastEnded is each task's newest ended run (the API's lastEndedRun).
+	LastEnded map[string]model.Run
+	Commands  map[string]string
+	Err       error
 }
 
 // BusyTasksMsg names the tasks with a pending or running run, fetched when

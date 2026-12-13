@@ -14,6 +14,7 @@ import (
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/server"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
@@ -53,6 +54,9 @@ type Panel struct {
 	flashCursorUntil time.Time
 
 	viewport viewport.Model
+	// starts is each row's first line in the list, from the last rebuild:
+	// the selected row is taller, showing its whole body.
+	starts []int
 
 	width int
 }
@@ -180,8 +184,14 @@ func ScheduleFlashClear() tea.Cmd {
 // title band comes first); false when none is there.
 func (p *Panel) SelectAt(y int) bool {
 	line := y - uikit.TitleBandHeight
-	i := (line + p.viewport.YOffset()) / rowHeight
-	if line < 0 || i >= len(p.ordered) {
+	if line < 0 || len(p.ordered) == 0 {
+		return false
+	}
+	i, found := slices.BinarySearch(p.starts, line+p.viewport.YOffset())
+	if !found {
+		i--
+	}
+	if i < 0 || i >= len(p.ordered) || line+p.viewport.YOffset() >= p.rowEnd(i) {
 		return false
 	}
 	p.cursor = i
@@ -318,6 +328,17 @@ func (p *Panel) SetSize(w, h int) {
 	p.ensureCursorVisible()
 }
 
+// UnreadItems are the loaded notifications not read yet, newest first.
+func (p *Panel) UnreadItems() []server.NotificationDTO {
+	var out []server.NotificationDTO
+	for _, id := range p.ordered {
+		if n := p.items[id]; isUnread(n) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
 // Badge is what the sidebar entry shows: the unread count, and the colour of
 // the most severe unread notification (nil when none is unread).
 func (p *Panel) Badge() (unread int, c color.Color) {
@@ -330,7 +351,7 @@ func (p *Panel) Badge() (unread int, c color.Color) {
 			worst = n.Severity
 		}
 	}
-	return p.unread, severityColor(worst)
+	return p.unread, uikit.SeverityColor(worst)
 }
 
 func severityRank(severity string) int {
@@ -364,23 +385,27 @@ func (p *Panel) headerDetail() string {
 
 func (p *Panel) rebuildContent() {
 	w := p.viewport.Width()
-	lines := make([]string, 0, max(len(p.ordered)*rowHeight, p.viewport.Height()))
+	lines := make([]string, 0, max(len(p.ordered)*2, p.viewport.Height()))
 	if len(p.ordered) == 0 {
 		hint := uikit.OnBg(uikit.ColorBg, uikit.ColorTextMuted).
 			Render("  No notifications yet.")
 		lines = append(lines, uikit.PadLine(hint, w, uikit.ColorBg))
 	}
+	p.starts = p.starts[:0]
 	for i, id := range p.ordered {
+		p.starts = append(p.starts, len(lines))
 		lines = append(lines, p.renderRow(p.items[id], i == p.cursor)...)
 	}
+	p.starts = append(p.starts, len(lines)) // where the last row ends
 	for len(lines) < p.viewport.Height() {
 		lines = append(lines, uikit.PadLine("", w, uikit.ColorBg))
 	}
 	p.viewport.SetContent(strings.Join(lines, "\n"))
 }
 
-// renderRow renders a notification as rowHeight lines: the severity dot (unread
-// only), title and age, then the body.
+// renderRow renders a notification: the severity dot (unread only), title and
+// age, then the body on one line, cut to fit; the selected row shows the whole
+// body, wrapped.
 func (p *Panel) renderRow(n server.NotificationDTO, selected bool) []string {
 	w := p.viewport.Width()
 	bg := uikit.ColorBg
@@ -396,19 +421,13 @@ func (p *Panel) renderRow(n server.NotificationDTO, selected bool) []string {
 	}
 	dot := uikit.OnBg(bg, bg).Render(" ")
 	if isUnread(n) {
-		dot = uikit.OnBg(bg, severityColor(n.Severity)).Bold(true).Render("●")
+		dot = uikit.OnBg(bg, uikit.SeverityColor(n.Severity)).Bold(true).Render("●")
 	}
 
-	title := n.Title
-	if title == "" {
-		title = n.Kind
-	}
-	if n.Count > 1 {
-		title = fmt.Sprintf("%s ×%d", title, n.Count)
-	}
+	title := uikit.NotificationTitle(n)
 	when := uikit.RelativeTime(n.LastOccurredAt, time.Now()) + "  "
-	body := strings.Join(strings.Fields(n.Body), " ")
-	if body == "" {
+	body := n.Body
+	if strings.TrimSpace(body) == "" {
 		body = n.TaskName
 	}
 
@@ -420,33 +439,50 @@ func (p *Panel) renderRow(n server.NotificationDTO, selected bool) []string {
 	gap := max(w-lipgloss.Width(left)-lipgloss.Width(when), 0)
 	first := left + uikit.FillBg(gap, bg) + muted.Render(when)
 
-	second := muted.Render(strings.Repeat(" ", textX) + uikit.TruncateToWidth(body, max(w-textX-2, 0)))
-	return []string{uikit.PadLine(first, w, bg), uikit.PadLine(second, w, bg)}
+	textW := max(w-textX-2, 0)
+	bodyLines := []string{uikit.TruncateToWidth(strings.Join(strings.Fields(body), " "), textW)}
+	if selected {
+		bodyLines = wrapBody(body, textW)
+	}
+	out := []string{uikit.PadLine(first, w, bg)}
+	for _, ln := range bodyLines {
+		out = append(out, uikit.PadLine(muted.Render(strings.Repeat(" ", textX)+ln), w, bg))
+	}
+	return out
 }
 
-// rowHeight is how many lines one notification takes.
-const rowHeight = 2
+// wrapBody word-wraps a body to w cells, keeping its line breaks and dropping
+// blank lines.
+func wrapBody(body string, w int) []string {
+	var out []string
+	for _, para := range strings.Split(body, "\n") {
+		if para = strings.Join(strings.Fields(para), " "); para != "" {
+			out = append(out, strings.Split(ansi.Wrap(para, max(w, 1), ""), "\n")...)
+		}
+	}
+	if len(out) == 0 {
+		out = []string{""}
+	}
+	return out
+}
 
+// rowEnd is the line after row i.
+func (p *Panel) rowEnd(i int) int { return p.starts[i+1] }
+
+// ensureCursorVisible scrolls the selected row into view, its top first when
+// it is taller than the list.
 func (p *Panel) ensureCursorVisible() {
+	if p.cursor >= len(p.ordered) || len(p.starts) <= p.cursor+1 {
+		return
+	}
 	top := p.viewport.YOffset()
-	first := p.cursor * rowHeight
-	last := first + rowHeight - 1
-	if first < top {
-		p.viewport.SetYOffset(first)
-	} else if bottom := top + p.viewport.Height() - 1; last > bottom {
+	first, last := p.starts[p.cursor], p.rowEnd(p.cursor)-1
+	if bottom := top + p.viewport.Height() - 1; last > bottom {
 		p.viewport.SetYOffset(last - p.viewport.Height() + 1)
+	}
+	if first < p.viewport.YOffset() {
+		p.viewport.SetYOffset(first)
 	}
 }
 
 func isUnread(n server.NotificationDTO) bool { return n.ReadAt == nil }
-
-func severityColor(severity string) color.Color {
-	switch severity {
-	case "error":
-		return uikit.ColorError
-	case "warn":
-		return uikit.ColorWarning
-	default:
-		return uikit.ColorSuccess
-	}
-}

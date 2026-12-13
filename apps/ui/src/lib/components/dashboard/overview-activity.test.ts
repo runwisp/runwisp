@@ -10,7 +10,7 @@ import {
     sumActivity,
     taskHealthSlices,
 } from "./overview-activity.js";
-import type { TaskOverview } from "./overview.js";
+import type { Run } from "@runwisp/common";
 
 describe("activityWindowStart", () => {
     it("starts on the local hour, hours-1 before the current one", () => {
@@ -45,17 +45,22 @@ describe("successPercent", () => {
 });
 
 describe("taskHealthSlices", () => {
-    it("counts paused and stopped tasks as healthy, like the number beside the ring", () => {
-        const states: TaskOverview["state"][] = [
-            "idle",
-            "scheduled",
-            "running",
-            "attention",
-            "paused",
-            "stopped",
-        ];
-        const tasks = states.map((state) => ({ state }));
-        expect(taskHealthSlices(tasks).map((s) => s.value)).toEqual([5, 1]);
+    it("counts only failing tasks as needing attention, like the number beside the ring", () => {
+        const failed: Run = {
+            id: "r",
+            taskName: "t",
+            createdAt: "2026-01-01T00:00:00Z",
+            status: "ended",
+            triggeredBy: "cron",
+            exitCode: 1,
+            instanceIndex: 0,
+            retryAttempt: 0,
+            isFailure: true,
+        };
+        const tasks = [undefined, undefined, failed, undefined].map((lastFailure) => ({
+            lastFailure,
+        }));
+        expect(taskHealthSlices(tasks).map((s) => s.value)).toEqual([3, 1]);
     });
 });
 

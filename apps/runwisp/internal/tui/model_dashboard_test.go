@@ -4,6 +4,7 @@
 package tui
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/server"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/views/dashboard"
 )
@@ -57,11 +59,24 @@ func TestDashboard_EnterOnAttentionRowOpensTheTask(t *testing.T) {
 	assert.False(t, gm.onDashboard())
 }
 
+// ← from the leftmost panel hands focus to the sidebar.
+func TestDashboard_LeftAtTheEdgeFocusesTheSidebar(t *testing.T) {
+	m := dashboardModel(t)
+	got, _ := m.handleKey(keyMsgSpecial(tea.KeyRight))
+	m = got.(Model)
+	got, _ = m.handleKey(keyMsgSpecial(tea.KeyLeft))
+	m = got.(Model)
+	require.Equal(t, uikit.PanelMain, m.panelFocus, "← first goes back a panel")
+	assert.Equal(t, "backup", current(t, m).Task)
+	got, _ = m.handleKey(keyMsgSpecial(tea.KeyLeft))
+	assert.Equal(t, uikit.PanelSidebar, got.(Model).panelFocus)
+}
+
 func TestDashboard_EnterOnRunningRowOpensTheRun(t *testing.T) {
 	m := dashboardModel(t)
-	got, _ := m.handleKey(keyMsgSpecial(tea.KeyDown))
+	got, _ := m.handleKey(keyMsgSpecial(tea.KeyRight))
 	m = got.(Model)
-	require.Equal(t, "01R", current(t, m).RunID)
+	require.Equal(t, "01R", current(t, m).RunID, "→ moves to Running now beside Needs attention")
 
 	got, _ = m.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	gm := got.(Model)
@@ -96,6 +111,19 @@ func TestDashboard_UnreadNotificationsLinkOpensNotifications(t *testing.T) {
 	assert.True(t, m.notificationsFocused())
 }
 
+// The loaded unread notifications list in Needs attention; one without a run
+// opens the Notifications page.
+func TestDashboard_UnreadNotificationsListInNeedsAttention(t *testing.T) {
+	m := dashboardModel(t)
+	delete(m.lastRuns, "backup")
+	m.notifications.LoadHistorical([]server.NotificationDTO{{ID: "01N", Title: "Disk almost full", Severity: "warn", LastOccurredAt: time.Now()}})
+	m.notifications.SetUnread(1)
+	assert.Contains(t, ansi.Strip(m.View().Content), "● Disk almost full")
+
+	m.activateDashboardTarget(dashboard.Target{Kind: dashboard.TargetNote})
+	assert.Equal(t, uikit.PageNotifications, m.sidebar.ActivePage())
+}
+
 func TestDashboard_UpFromTheFirstRowReachesTheHeader(t *testing.T) {
 	m := dashboardModel(t)
 	got, _ := m.handleKey(keyMsgSpecial(tea.KeyUp))
@@ -128,6 +156,29 @@ func TestDashboard_ClickFocusesThenOpens(t *testing.T) {
 	got, _ = m.handleMouse(click)
 	gm := got.(Model)
 	require.NotNil(t, gm.execView, "a click on the focused row opens it")
+}
+
+// A filter tab is a control, not a row to open: one click applies it.
+func TestDashboard_OneClickAppliesAFilterTab(t *testing.T) {
+	m := dashboardModel(t)
+	content := strings.Split(ansi.Strip(m.View().Content), "\n")
+	y, x := -1, -1
+	for i, l := range content {
+		if j := strings.Index(l, "Running "); j >= 0 && strings.Contains(l, "All ") {
+			y, x = i, ansi.StringWidth(l[:j])
+			break
+		}
+	}
+	require.GreaterOrEqual(t, y, 0, "the filter tabs render")
+	before := regexp.MustCompile(`(\d+) of (\d+) ─`).FindStringSubmatch(ansi.Strip(m.View().Content))
+	require.NotNil(t, before)
+	require.Equal(t, before[1], before[2], "All shows every task")
+
+	got, _ := m.handleMouse(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
+	gm := got.(Model)
+	after := regexp.MustCompile(`(\d+) of (\d+) ─`).FindStringSubmatch(ansi.Strip(gm.View().Content))
+	require.NotNil(t, after)
+	assert.NotEqual(t, after[1], after[2], "one click on Running filters the list")
 }
 
 func TestDashboard_RunEventsUpdateThePanels(t *testing.T) {

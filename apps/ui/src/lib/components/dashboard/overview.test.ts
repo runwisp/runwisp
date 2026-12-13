@@ -4,6 +4,7 @@
 import { describe, expect, it } from "vitest";
 import type { Run, Task } from "@runwisp/common";
 import {
+    attentionNotifications,
     buildTaskOverviews,
     countTaskOverviews,
     filterTaskOverviews,
@@ -195,6 +196,7 @@ describe("filterTaskOverviews", () => {
             task: makeTask(name),
             lastRun: undefined,
             lastStatus: undefined,
+            lastFailure: state === "attention" ? makeRun(name, { isFailure: true }) : undefined,
             state,
             nextRunMs: state === "scheduled" ? Date.now() + 3600000 : undefined,
             isApiOnly: state === "manual",
@@ -374,6 +376,7 @@ describe("filterTaskOverviews sort tie-breaking", () => {
             task: makeTask(name),
             lastRun: undefined,
             lastStatus: undefined,
+            lastFailure: state === "attention" ? makeRun(name, { isFailure: true }) : undefined,
             state,
             nextRunMs: state === "scheduled" ? Date.now() + 3600000 : undefined,
             isApiOnly: state === "manual",
@@ -553,5 +556,64 @@ describe("inTaskGroup", () => {
         );
         expect(countTaskOverviews(inTaskGroup(withFailure, "Backups")).attention).toBe(1);
         expect(countTaskOverviews(inTaskGroup(withFailure, "Tasks")).attention).toBe(0);
+    });
+});
+
+describe("buildTaskOverviews lastFailure", () => {
+    const failed = makeRun("backup-db", {
+        id: "failed",
+        startedAt: "2026-01-01T10:00:00Z",
+        exitCode: 1,
+        isFailure: true,
+    });
+    const rerun = makeRun("backup-db", {
+        id: "rerun",
+        status: "running",
+        startedAt: "2026-01-01T11:00:00Z",
+    });
+
+    it("keeps a task failing while a new run of it is in progress", () => {
+        const tasks = [makeTask("backup-db", { lastEndedRun: failed })];
+        const [overview] = buildTaskOverviews(tasks, [], [rerun]);
+        expect(overview?.state).toBe("running");
+        expect(overview?.lastFailure?.id).toBe("failed");
+        expect(
+            filterTaskOverviews(
+                buildTaskOverviews(tasks, [], [rerun]),
+                "",
+                "attention",
+                "attention",
+            ),
+        ).toHaveLength(1);
+    });
+
+    it("does not count a service that's running again as failing", () => {
+        const tasks = [makeTask("backup-db", { kind: "service", lastEndedRun: failed })];
+        const [overview] = buildTaskOverviews(tasks, [], [rerun]);
+        expect(overview?.lastFailure).toBeUndefined();
+    });
+
+    it("clears once a newer ended run succeeded", () => {
+        const ok = makeRun("backup-db", { id: "ok", startedAt: "2026-01-01T12:00:00Z" });
+        const tasks = [makeTask("backup-db", { lastEndedRun: failed })];
+        const [overview] = buildTaskOverviews(tasks, [ok], []);
+        expect(overview?.lastFailure).toBeUndefined();
+        expect(overview?.state).not.toBe("attention");
+    });
+});
+
+describe("attentionNotifications", () => {
+    const note = (id: string, taskName: string, readAt?: string) => ({ id, taskName, readAt });
+
+    it("lists unread ones, skipping the failing tasks already on screen", () => {
+        const failing = buildTaskOverviews([makeTask("backup-db")], [], []);
+        const notes = [
+            note("1", "backup-db"),
+            note("2", "sync"),
+            note("3", "sync", "2026-01-01T00:00:00Z"),
+            note("4", ""),
+            note("5", "mail"),
+        ];
+        expect(attentionNotifications(notes, failing, 2).map((n) => n.id)).toEqual(["2", "4"]);
     });
 });

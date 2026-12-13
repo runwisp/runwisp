@@ -109,24 +109,59 @@ test.describe("dashboard", () => {
         await expect.poll(shadow).not.toBe(atRest);
     });
 
-    test("needs attention points at unread notifications when nothing is failing", async ({
+    test("needs attention lists unread notifications when nothing is failing", async ({
         authenticatedPage: page,
     }) => {
-        // No failed runs, but the bell holds three unread: a failure whose task
-        // has since recovered.
+        // No failed runs, but the bell holds five unread: failures whose tasks
+        // have since recovered.
         await page.route(/\/api\/runs(\?|$)/, async (route) => {
             await route.fulfill({ json: { items: [], total: 0 } });
         });
+        await page.route(/\/api\/tasks(\?|$)/, async (route) => {
+            const res = await route.fetch();
+            // Drop each task's last ended run, so none reads as failing.
+            const body: { items: Record<string, unknown>[] } = await res.json();
+            const items = body.items.map(({ lastEndedRun: _, ...task }) => task);
+            await route.fulfill({ json: { ...body, items } });
+        });
+        const at = new Date().toISOString();
+        const items = [1, 2, 3, 4, 5].map((i) => ({
+            id: `n${i.toString()}`,
+            fingerprint: `f${i.toString()}`,
+            kind: "run.failed",
+            severity: "error",
+            taskName: `job-${i.toString()}`,
+            title: `job-${i.toString()} failed`,
+            count: 1,
+            createdAt: at,
+            lastOccurredAt: at,
+        }));
+        await page.route(/\/api\/notifications\?/, async (route) => {
+            await route.fulfill({ json: { items } });
+        });
         await page.route("**/api/notifications/unread-count", async (route) => {
-            await route.fulfill({ json: { count: 3 } });
+            await route.fulfill({ json: { count: 5 } });
         });
         await page.goto("/");
 
         const main = page.getByRole("main");
         await expect(main.getByText("Nothing failing now")).toBeVisible();
-        await expect(main.getByText("Nothing waiting for triage")).toHaveCount(0);
-        await main.getByRole("link", { name: "3 unread notifications" }).click();
+        const list = main.getByRole("list", { name: "Unread notifications" });
+        await expect(list.getByTestId("notification-item")).toHaveCount(4);
+        await expect(list.getByText("job-1 failed")).toBeVisible();
+        await main.getByRole("link", { name: "+1 more · View all" }).click();
         await expect(page).toHaveURL(/\/notifications$/);
+
+        // Opening one from the card marks it read.
+        await page.route("**/api/notifications/n1/read", async (route) => {
+            await route.fulfill({ status: 204 });
+        });
+        await page.goto("/");
+        const markRead = page.waitForRequest(
+            (req) => req.method() === "POST" && req.url().endsWith("/api/notifications/n1/read"),
+        );
+        await main.getByRole("link", { name: "job-1 failed" }).click();
+        await markRead;
     });
 
     test("displays system stats section", async ({ authenticatedPage: page }) => {

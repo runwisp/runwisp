@@ -465,6 +465,34 @@ func TestLastRuns(t *testing.T) {
 	assert.Equal(t, newest.ID, got["job"].ID)
 }
 
+// TestLastEndedRuns: while a run is in progress, the run that ended before it
+// is the task's last ended run.
+func TestLastEndedRuns(t *testing.T) {
+	ctx := t.Context()
+	db := setupTestDB(t)
+	defer db.Close()
+
+	at := func(min int) *time.Time {
+		ts := time.Date(2026, 10, 9, 3, min, 0, 0, time.UTC)
+		return &ts
+	}
+	failed := newTerminalRun("job")
+	failed.StartedAt, failed.IsFailure = at(0), true
+	running := newTerminalRun("job")
+	running.StartedAt, running.Status, running.EndReason = at(5), model.PhaseRunning, nil
+	for _, r := range []*model.Run{failed, running} {
+		require.NoError(t, db.CreateRun(ctx, r))
+	}
+
+	last, err := db.LastRuns(ctx, []string{"job"})
+	require.NoError(t, err)
+	assert.Equal(t, running.ID, last["job"].ID)
+	ended, err := db.LastEndedRuns(ctx, []string{"job", "never-ran"})
+	require.NoError(t, err)
+	require.Len(t, ended, 1)
+	assert.Equal(t, failed.ID, ended["job"].ID)
+}
+
 // TestLastRuns_FailedMissedRunCounts: a missed run never starts, but when it is
 // classed as a failure it is the task's last outcome and must not stay hidden
 // behind the run before it. A skipped run that isn't a failure still doesn't

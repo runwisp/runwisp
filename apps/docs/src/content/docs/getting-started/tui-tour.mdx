@@ -28,7 +28,7 @@ shows the keys for whatever is focused.
 
 The sidebar on the left starts with **Dashboard**, **Runs** and
 [**Notifications**](#notifications), followed by your tasks and services (grouped by [`group`](/configuration/tasks/#group)), then **Info**
-and **Debug** at the bottom. `▸` marks what the right pane shows. Moving the
+at the bottom. `▸` marks what the right pane shows. Moving the
 cursor does nothing until you press <kbd>Enter</kbd>.
 
 A mark after a task's name shows its state: `●` running, `✗` last run failed,
@@ -51,11 +51,13 @@ terminal's width, sit side by side on a wide terminal and stack on a narrow
 one, and the page scrolls, these rows included:
 
 - **Last 24 hours**: runs per hour, colored by outcome, with how many tasks are
-  healthy and the share of runs that succeeded.
+  healthy and the share of runs that succeeded. Point the mouse at a bar to see
+  that hour's runs.
 - **System**: CPU and memory use, with a graph of each.
-- **Needs attention**: tasks whose last run failed. A task leaves the list once
-  a run succeeds. The bell keeps each failure until you read it, so when no
-  task is failing but some notifications are unread, the panel links to them.
+- **Needs attention**: tasks whose last run failed, including while a new run of
+  them is in progress. A task leaves the list once a run succeeds. Below them
+  come your unread notifications, since the bell keeps each failure until you
+  read it. <kbd>Enter</kbd> on one opens its run.
 - **Running now** and **Up next**: runs in progress, and the next scheduled
   runs.
 - **Tasks**: every task with its schedule, last run and next run.
@@ -64,9 +66,10 @@ The three lists show as many entries as the screen has room for. When some
 don't fit, **+N more** opens the rest in the task list, on the matching tab.
 For past runs, open [Runs](#runs).
 
-Move through the rows with <kbd>↑</kbd>/<kbd>↓</kbd>, and press <kbd>Tab</kbd>
-to jump to the next panel. <kbd>Enter</kbd> on a task opens its
-[detail](#task-detail); on a run it opens the run. On a task row,
+The arrow keys move to the row above, below or beside the one you're on, and
+
+<kbd>Tab</kbd> jumps to the next panel. <kbd>Enter</kbd> on a task opens its [detail](#task-detail);
+on a run it opens the run. On a task row,
 
 <kbd>r</kbd>, <kbd>p</kbd> and <kbd>i</kbd> work as on the task's own page. In the task list,
 <kbd>f</kbd> picks a filter tab, <kbd>o</kbd> changes the order,
@@ -89,7 +92,9 @@ comes back.
 newest first. Its sidebar entry shows how many are unread, with a dot colored
 by the most severe one. Press <kbd>n</kbd> anywhere to go there.
 
-<kbd>Enter</kbd> opens the notification's run and <kbd>Esc</kbd> comes back.
+The selected notification shows its whole text. <kbd>Enter</kbd> opens its run
+and <kbd>Esc</kbd> comes back.
+
 <kbd>r</kbd> marks one read or unread, and <kbd>a</kbd> marks all read.
 
 ## Task detail
@@ -158,7 +163,9 @@ In the sidebar, a task whose last run failed has a red `✗`. With
 **Info** shows the daemon's version, address and uptime, its configuration,
 each task's resource use, and config warnings.
 
-**Debug** shows the daemon's own log. Reconnect messages appear here when the
+**Debug** shows the daemon's own log. It isn't in the sidebar: press
+
+<kbd>&#96;</kbd> to open it, and again to go back. Reconnect messages appear here when the
 connection drops. The TUI reconnects by itself.
 
 ## Keyboard shortcuts
@@ -168,7 +175,7 @@ connection drops. The TUI reconnects by itself.
 | <kbd>?</kbd>                                        | Show all keys                                                                   |
 | <kbd>q</kbd> / <kbd>Ctrl+C</kbd>                    | Quit                                                                            |
 | <kbd>↑</kbd><kbd>↓</kbd> / <kbd>k</kbd><kbd>j</kbd> | Move                                                                            |
-| <kbd>←</kbd><kbd>→</kbd> / <kbd>h</kbd><kbd>l</kbd> | Switch between sidebar and main pane                                            |
+| <kbd>←</kbd><kbd>→</kbd> / <kbd>h</kbd><kbd>l</kbd> | Switch between sidebar and main pane, or move sideways on the Dashboard         |
 | <kbd>Enter</kbd>                                    | Open, activate, or copy a field                                                 |
 | <kbd>Esc</kbd> / <kbd>⌫</kbd>                       | Back                                                                            |
 | <kbd>/</kbd>                                        | Filter tasks (sidebar), search the Dashboard's tasks, or search the task's logs |
@@ -177,6 +184,7 @@ connection drops. The TUI reconnects by itself.
 | <kbd>p</kbd>                                        | Pause or resume a task's schedule                                               |
 | <kbd>R</kbd>                                        | Reload `runwisp.toml` ([Reload](/operations/reload/))                           |
 | <kbd>n</kbd>                                        | Go to Notifications                                                             |
+| <kbd>&#96;</kbd>                                    | Open or close Debug                                                             |
 | <kbd>Tab</kbd>                                      | Next panel on the Dashboard                                                     |
 | <kbd>o</kbd>                                        | Change the order of runs or of the Dashboard's tasks                            |
 | <kbd>i</kbd>                                        | Task or run details                                                             |

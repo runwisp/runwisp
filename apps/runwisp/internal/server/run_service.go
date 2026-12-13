@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -72,10 +73,10 @@ func (s *runService) ListTasks(ctx context.Context) []model.TaskResponse {
 		return true
 	})
 	usage := s.taskUsage()
-	lastRuns := s.lastRuns(ctx, all)
+	last := s.lastRuns(ctx, all)
 	tasks := make([]model.TaskResponse, 0, len(all))
 	for _, task := range all {
-		tasks = append(tasks, s.toTaskResponse(task, usage, lastRuns))
+		tasks = append(tasks, s.toTaskResponse(task, usage, last))
 	}
 	slices.SortFunc(tasks, func(a, b model.TaskResponse) int { return strings.Compare(a.Name, b.Name) })
 	return tasks
@@ -94,28 +95,54 @@ func noUsage() map[string]model.ResourceUsage { return nil }
 
 func noOutputLines() map[string]int64 { return nil }
 
-// lastRuns looks up each task's last outcome (see RunRepository.LastRuns). A storage error only costs
-// the lastRun field: the task list itself must still load.
-func (s *runService) lastRuns(ctx context.Context, tasks []*model.Task) map[string]model.Run {
+// lastRuns are each task's newest runs, as the task list reports them.
+type lastRuns struct {
+	started, ended map[string]model.Run
+}
+
+// lastRuns looks up each task's last outcome and its last ended run (see
+// RunRepository.LastRuns). A storage error only costs those fields: the task
+// list itself must still load.
+func (s *runService) lastRuns(ctx context.Context, tasks []*model.Task) lastRuns {
 	names := make([]string, len(tasks))
 	for i, task := range tasks {
 		names[i] = task.Name
 	}
-	runs, err := s.db.LastRuns(ctx, names)
+	started, err := s.db.LastRuns(ctx, names)
 	if err != nil {
 		slog.Warn("Failed to load last runs for the task list", "error", err)
-		return nil
+		return lastRuns{}
 	}
-	return runs
+	// Only a task whose last run is still in progress has an older ended one.
+	ended := make(map[string]model.Run, len(started))
+	var inProgress []string
+	for name, run := range started {
+		if run.Status == model.PhaseEnded {
+			ended[name] = run
+		} else {
+			inProgress = append(inProgress, name)
+		}
+	}
+	if len(inProgress) > 0 {
+		older, err := s.db.LastEndedRuns(ctx, inProgress)
+		if err != nil {
+			slog.Warn("Failed to load last ended runs for the task list", "error", err)
+		}
+		maps.Copy(ended, older)
+	}
+	return lastRuns{started: started, ended: ended}
 }
 
-func (s *runService) toTaskResponse(task *model.Task, usage map[string]model.ResourceUsage, lastRuns map[string]model.Run) model.TaskResponse {
+func (s *runService) toTaskResponse(task *model.Task, usage map[string]model.ResourceUsage, last lastRuns) model.TaskResponse {
 	tr := model.TaskResponse{Task: *task, RunCommand: task.Run}
 	if u, ok := usage[task.Name]; ok {
 		tr.Usage = &u
 	}
-	if r, ok := lastRuns[task.Name]; ok {
+	if r, ok := last.started[task.Name]; ok {
 		tr.LastRun = &r
+	}
+	if r, ok := last.ended[task.Name]; ok {
+		tr.LastEndedRun = &r
 	}
 	if task.Cron != "" && s.scheduler != nil {
 		tr.NextRunAt = s.scheduler.GetNextRun(task.Name)

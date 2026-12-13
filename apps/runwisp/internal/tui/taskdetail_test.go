@@ -377,7 +377,7 @@ func TestTaskDetailDialog_Update_ClosesOnKeys(t *testing.T) {
 
 func TestHandleKeyI_OpensInspectorForCursorTask(t *testing.T) {
 	m := newTestModel([]model.Task{{Name: "alpha"}})
-	// Sidebar items: [Dashboard(0), Runs(1), Notifications(2), alpha(3), Info(4), Debug(5)] — put the cursor on alpha.
+	// Sidebar items: [Dashboard(0), Runs(1), Notifications(2), alpha(3), Info(4)] — put the cursor on alpha.
 	selectSidebarItem(&m, 3)
 	// The run command arrives with the /api/tasks poll, not /api/daemon.
 	polled, _ := m.Update(uikit.TaskStateMsg{Commands: map[string]string{"alpha": "./alpha.sh"}})

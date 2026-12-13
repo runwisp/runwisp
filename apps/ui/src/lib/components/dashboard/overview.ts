@@ -13,6 +13,9 @@ export interface TaskOverview {
     task: Task;
     lastRun: Run | undefined;
     lastStatus: RunStatus | undefined;
+    /** The task's newest ended run when it failed, so a task stays failing while a new
+     *  run of it is in progress. A service that's running again is not failing. */
+    lastFailure: Run | undefined;
     state: OverviewTaskState;
     nextRunMs: number | undefined;
     isApiOnly: boolean;
@@ -38,6 +41,10 @@ export function buildTaskOverviews(
 ): TaskOverview[] {
     const recentRunsByTask = buildLatestRunByTask(recentRuns, (run) => toTimestamp(run.createdAt));
     const runningRunsByTask = buildLatestRunByTask(runningRuns, runStartTime);
+    const endedRunsByTask = buildLatestRunByTask(
+        recentRuns.filter((run) => run.status === "ended"),
+        runStartTime,
+    );
 
     return tasks.map((task) => {
         const activeRun = runningRunsByTask.get(task.name);
@@ -46,11 +53,16 @@ export function buildTaskOverviews(
         const nextRunMs = toTimestamp(task.nextRunAt);
         // A service is never API-triggered: its manualTrigger gates stop/start.
         const isApiOnly = !isService(task.kind) && task.manualTrigger && !hasCron(task);
+        const lastEnded = newerRun(task.lastEndedRun, endedRunsByTask.get(task.name));
+        const lastFailure =
+            lastEnded?.isFailure === true && !(activeRun && isService(task.kind))
+                ? lastEnded
+                : undefined;
 
         let state: OverviewTaskState = "idle";
         if (activeRun) {
             state = "running";
-        } else if (lastRun?.isFailure === true) {
+        } else if (lastFailure) {
             state = "attention";
         } else if (isServiceStopped(task)) {
             state = "stopped";
@@ -66,11 +78,25 @@ export function buildTaskOverviews(
             task,
             lastRun,
             lastStatus,
+            lastFailure,
             state,
             nextRunMs,
             isApiOnly,
         };
     });
+}
+
+/**
+ * The unread notifications to list under the failing tasks, newest first: a
+ * listed task's own are skipped, since its card is already on screen.
+ */
+export function attentionNotifications<T extends { taskName: string; readAt?: string | undefined }>(
+    notifications: T[],
+    failing: TaskOverview[],
+    limit: number,
+): T[] {
+    const listed = new Set(failing.map(({ task }) => task.name));
+    return notifications.filter((n) => !n.readAt && !listed.has(n.taskName)).slice(0, limit);
 }
 
 export function countTaskOverviews(taskOverviews: TaskOverview[]): OverviewTaskCounts {
@@ -143,6 +169,15 @@ function runStartTime(run: Run | undefined): number | undefined {
     return toTimestamp(run?.startedAt) ?? toTimestamp(run?.createdAt);
 }
 
+/** The run that started later; either may be missing. */
+function newerRun(left: Run | undefined, right: Run | undefined): Run | undefined {
+    if (!left || !right) return left ?? right;
+    return (runStartTime(right) ?? LOWEST_PRIORITY_TIME) >
+        (runStartTime(left) ?? LOWEST_PRIORITY_TIME)
+        ? right
+        : left;
+}
+
 function buildLatestRunByTask(
     runs: Run[],
     getTimestamp: (run: Run) => number | undefined,
@@ -170,6 +205,8 @@ function matchesFilter(task: TaskOverview, filter: OverviewTaskFilter): boolean 
             return task.nextRunMs !== undefined;
         case "manual":
             return task.isApiOnly && task.nextRunMs === undefined;
+        case "attention":
+            return task.lastFailure !== undefined;
         default:
             return task.state === filter;
     }

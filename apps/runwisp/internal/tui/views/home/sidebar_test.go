@@ -32,8 +32,8 @@ func makeGroupedTasks() []model.Task {
 }
 
 func TestBuildItems_NoTasks(t *testing.T) {
-	items := buildItems(nil)
-	// Dashboard, Runs, Info, Debug
+	items := buildItems(nil, false)
+	// Dashboard, Runs, Notifications, Info
 	require.GreaterOrEqual(t, len(items), 4)
 	assert.Equal(t, "Dashboard", items[0].label)
 	assert.Equal(t, "Runs", items[1].label)
@@ -41,16 +41,15 @@ func TestBuildItems_NoTasks(t *testing.T) {
 
 func TestBuildItems_FlatTasks(t *testing.T) {
 	tasks := makeTasks("alpha", "bravo")
-	items := buildItems(tasks)
+	items := buildItems(tasks, false)
 	labels := make([]string, len(items))
 	for i, item := range items {
 		labels[i] = item.label
 	}
-	assert.Equal(t, []string{"Dashboard", "Runs", "Notifications", "alpha", "bravo", "Info", "Debug"}, labels)
+	assert.Equal(t, []string{"Dashboard", "Runs", "Notifications", "alpha", "bravo", "Info"}, labels, "Debug stays hidden until its key opens it")
 	assert.Contains(t, labels, "alpha")
 	assert.Contains(t, labels, "bravo")
 	assert.Contains(t, labels, "Info")
-	assert.Contains(t, labels, "Debug")
 }
 
 func TestBuildGroupItems(t *testing.T) {
@@ -75,7 +74,7 @@ func TestBuildItems_GroupsSortedByGroupName(t *testing.T) {
 	items := buildItems([]model.Task{
 		{Name: "fail-test", Group: "Tests"},
 		{Name: "rclone", Group: "Backups"},
-	})
+	}, false)
 
 	var headers []string
 	for _, item := range items {

@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"charm.land/lipgloss/v2"
-	"github.com/runwisp/runwisp/apps/runwisp/internal/cronspec"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/textutil"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/keys"
@@ -332,6 +331,7 @@ type TaskHeader struct {
 	Paused  bool                 // an operator paused the cron schedule
 	Stopped bool                 // the service is down until started (TaskResponse.ServiceStopped)
 	Usage   *model.ResourceUsage // live CPU and memory of running processes
+	NextRun *time.Time           // the scheduler's next fire, nil when none
 	Loc     *time.Location
 	Hovered TaskButton
 	// ReadOnly hides every button: the session can't change anything.
@@ -471,7 +471,7 @@ func (h TaskHeader) Render(w int) (out string, btnY int) {
 		schedInfo = "  Service · " + uikit.InstancesLabel(task.Instances)
 	}
 	if !held && !h.Paused && task != nil && !task.Kind.IsService() {
-		if nextRun := NextCronRun(schedule, h.Loc); nextRun != "" {
+		if nextRun := NextRunLabel(h.NextRun, h.Loc); nextRun != "" {
 			schedInfo += "  ·  Next: " + nextRun
 		}
 	}
@@ -503,23 +503,18 @@ func (h TaskHeader) Render(w int) (out string, btnY int) {
 	return b.String(), 1
 }
 
-// NextCronRun parses a cron schedule expression and returns the next run time
-// formatted as "HH:MM:SS (in Xm)" or empty if the schedule is invalid/empty.
-// The schedule is evaluated, and the time shown, in loc (the zone the daemon
-// runs the task in); nil means the process zone.
-func NextCronRun(schedule string, loc *time.Location) string {
-	if schedule == "" {
-		return ""
-	}
-	sched, err := cronspec.NewParser().Parse(schedule)
-	if err != nil {
+// NextRunLabel formats the scheduler's next fire time as "HH:MM:SS (in Xm)",
+// shown in loc (nil means the process zone), or "" when nothing is scheduled.
+// It takes the daemon's own next fire rather than re-deriving it from the
+// schedule: an `@every` interval counts from the last fire, not from now.
+func NextRunLabel(next *time.Time, loc *time.Location) string {
+	if next == nil {
 		return ""
 	}
 	if loc == nil {
 		loc = time.Local
 	}
-	next := sched.Next(time.Now().In(loc))
-	dur := time.Until(next)
+	dur := max(time.Until(*next), 0)
 
 	var relative string
 	switch {

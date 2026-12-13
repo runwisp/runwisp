@@ -44,9 +44,12 @@ func TestHealth(t *testing.T) {
 	for _, s := range []State{StateIdle, StateScheduled, StateRunning, StateAttention, StatePaused, StateStopped} {
 		tasks = append(tasks, TaskOverview{State: s})
 	}
+	tasks[3].Failure = &model.Run{IsFailure: true}
+	// Running again after a failure still needs attention.
+	tasks = append(tasks, TaskOverview{State: StateRunning, Failure: &model.Run{IsFailure: true}})
 	healthy, attention := Health(tasks)
 	assert.Equal(t, 3, healthy)
-	assert.Equal(t, 1, attention)
+	assert.Equal(t, 2, attention)
 }
 
 func TestNiceCeil(t *testing.T) {
@@ -99,10 +102,14 @@ func TestRenderChartEvenSpacing(t *testing.T) {
 	}
 	for _, width := range []int{40, 60, 77, 90, 101, 135, 200} {
 		n, barW := ChartHours(width, len(all))
-		lines := renderChart(all[len(all)-n:], width, barW, 4, time.UTC)
-		base := strings.TrimSuffix(strings.TrimRight(ansi.Strip(lines[len(lines)-2]), " "), " 0")
+		lines, _ := renderChart(all[len(all)-n:], width, barW, 4, -1, time.UTC)
+		row := ansi.Strip(lines[len(lines)-2])
+		base := strings.TrimSuffix(strings.TrimSpace(row), " 0")
 		assert.Equal(t, strings.TrimSuffix(strings.Repeat(strings.Repeat("█", barW)+" ", n), " "), base, "width %d", width)
-		assert.Less(t, width-chartScaleW-ansi.StringWidth(base), barW+1+len(all), "width %d: leftover after the labels", width)
+		// Centered: the margins either side differ by a cell at most.
+		leftPad := ansi.StringWidth(row) - ansi.StringWidth(strings.TrimLeft(row, " "))
+		rightPad := ansi.StringWidth(row) - ansi.StringWidth(strings.TrimRight(row, " "))
+		assert.InDelta(t, leftPad, rightPad, 1, "width %d: %q", width, row)
 	}
 }
 
@@ -116,7 +123,7 @@ func TestRenderChartMarksClearNow(t *testing.T) {
 				all[i] = Hour{Start: start.Add(time.Duration(i) * time.Hour)}
 			}
 			n, barW := ChartHours(width, len(all))
-			lines := renderChart(all[len(all)-n:], width, barW, 2, time.UTC)
+			lines, _ := renderChart(all[len(all)-n:], width, barW, 2, -1, time.UTC)
 			marks := strings.TrimRight(ansi.Strip(lines[len(lines)-1]), " ")
 			assert.True(t, strings.HasSuffix(marks, " now") || marks == "now", "width %d offset %d: %q", width, offset, marks)
 		}

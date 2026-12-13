@@ -117,7 +117,7 @@ func TestScrollWheelDown_OnInfoPageScrollsInfoView(t *testing.T) {
 func TestScrollWheelUp_OnDebugPageScrollsDebugView(t *testing.T) {
 	tasks := []model.Task{{Name: "t1"}}
 	m := newTestModel(tasks)
-	selectSidebarItem(&m, 5) // Debug
+	openDebug(&m)
 	if cmd := m.scrollWheelUp(uikit.SidebarWidth + 5); cmd != nil {
 		t.Fatalf("expected nil cmd on debug page, got %v", cmd)
 	}
@@ -126,7 +126,7 @@ func TestScrollWheelUp_OnDebugPageScrollsDebugView(t *testing.T) {
 func TestScrollWheelDown_OnDebugPageScrollsDebugView(t *testing.T) {
 	tasks := []model.Task{{Name: "t1"}}
 	m := newTestModel(tasks)
-	selectSidebarItem(&m, 5) // Debug
+	openDebug(&m)
 	if cmd := m.scrollWheelDown(uikit.SidebarWidth + 5); cmd != nil {
 		t.Fatalf("expected nil cmd on debug page, got %v", cmd)
 	}

@@ -116,7 +116,7 @@ func TestRenderBody_FullscreenExecViewTrimsTrailingNewline(t *testing.T) {
 func TestRenderMainContent_PageInfoUsesInfoView(t *testing.T) {
 	m := newTestModel([]model.Task{{Name: "t1"}})
 	m.handleWindowSize(tea.WindowSizeMsg{Width: 120, Height: 30})
-	// Sidebar items: [Dashboard(0), Runs(1), Notifications(2), t1(3), Info(4), Debug(5)] — pick Info.
+	// Sidebar items: [Dashboard(0), Runs(1), Notifications(2), t1(3), Info(4)] — pick Info.
 	selectSidebarItem(&m, 4)
 
 	main := m.renderMainContent()
@@ -128,8 +128,7 @@ func TestRenderMainContent_PageInfoUsesInfoView(t *testing.T) {
 func TestRenderMainContent_PageDebugUsesDebugView(t *testing.T) {
 	m := newTestModel([]model.Task{{Name: "t1"}})
 	m.handleWindowSize(tea.WindowSizeMsg{Width: 120, Height: 30})
-	// Item index 3 = Debug.
-	selectSidebarItem(&m, 5)
+	openDebug(&m)
 	m.debugView.AppendLine("hello debug")
 	main := m.renderMainContent()
 	if !strings.Contains(main, "hello debug") {
@@ -242,7 +241,8 @@ func TestRenderMainContent_WithExecViewRoutesToExecView(t *testing.T) {
 }
 
 // TestRenderMainContent_NotificationsPage: notifications have their own page,
-// badged in the sidebar, and no longer sit on the dashboard.
+// badged in the sidebar. (The dashboard lists only the unread ones, in Needs
+// attention.)
 func TestRenderMainContent_NotificationsPage(t *testing.T) {
 	m := newTestModel(nil)
 	m.handleWindowSize(tea.WindowSizeMsg{Width: 120, Height: 30})
@@ -250,9 +250,6 @@ func TestRenderMainContent_NotificationsPage(t *testing.T) {
 	n.Title = "backup failed"
 	m.notifications.Upsert(n)
 	m.notifications.SetUnread(1)
-	if got := ansi.Strip(m.renderMainContent()); strings.Contains(got, "backup failed") {
-		t.Fatalf("the dashboard must not show notifications, got %q", got)
-	}
 	if got := ansi.Strip(m.renderBody()); !strings.Contains(got, "Notifications (1)") {
 		t.Fatalf("expected the sidebar badge, got %q", got)
 	}
@@ -422,8 +419,7 @@ func TestAppendExecViewActionHints_AllActionsAndExtras(t *testing.T) {
 // TestBuildMainHelpText_PageDebug covers the PageDebug branch.
 func TestBuildMainHelpText_PageDebug(t *testing.T) {
 	m := newTestModel(nil)
-	// Without tasks, items are [Home(0), Info(1), Debug(2)]
-	selectSidebarItem(&m, 4) // Debug
+	openDebug(&m)
 	m.focusMainPanel()
 	got := m.buildMainHelpText().String()
 	if !strings.Contains(got, "scroll") {
@@ -483,5 +479,12 @@ func TestRenderMainContent_PagesCentered(t *testing.T) {
 				t.Fatalf("%s %q line %d has content in the left margin: %q", p.page, p.task, i, ln)
 			}
 		}
+	}
+	// Past dashboardMaxWidth the dashboard stops growing and centers.
+	m.selectPage(uikit.PageHome, "")
+	m.handleWindowSize(tea.WindowSizeMsg{Width: 236, Height: 30})
+	mainW, _ = m.mainSize()
+	if got, want := m.contentLeft(), uikit.SidebarWidth+(mainW-dashboardMaxWidth)/2; got != want {
+		t.Fatalf("wide dashboard contentLeft = %d, want %d", got, want)
 	}
 }

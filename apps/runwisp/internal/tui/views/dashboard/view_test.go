@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/server"
 )
 
 // fixture is a dashboard with one failing, one running and one healthy task,
@@ -128,6 +129,24 @@ func TestView_ChartCoversTheLastDay(t *testing.T) {
 	}
 }
 
+// Hovering a bar swaps the chart's footer for that hour; off the bars the
+// footer is the day's facts again.
+func TestView_HoverABarShowsItsHour(t *testing.T) {
+	d, data := fixture()
+	render(d, data, 150)
+	require.Len(t, d.bars, ActivityHours)
+	last := d.bars[len(d.bars)-1] // the current hour: 12:00, i%7 = 23%7 = 2 succeeded
+	d.SetHover(last.x0, last.y-d.scroll)
+	lines := render(d, data, 150)
+	assert.GreaterOrEqual(t, lineWith(lines, "12:00–13:00 · ■ 2 succeeded"), 0, strings.Join(lines, "\n"))
+	assert.Less(t, lineWith(lines, "tasks healthy"), 0)
+
+	d.SetHover(0, 0)
+	lines = render(d, data, 150)
+	assert.Less(t, lineWith(lines, "12:00–13:00"), 0)
+	assert.GreaterOrEqual(t, lineWith(lines, "tasks healthy"), 0)
+}
+
 func TestView_Panels(t *testing.T) {
 	d, data := fixture()
 	out := strings.Join(render(d, data, 120), "\n")
@@ -185,11 +204,12 @@ func TestNavigation(t *testing.T) {
 	assert.Equal(t, Target{Kind: TargetTask, Task: "backup"}.Kind, first.Kind)
 	assert.Equal(t, "backup", first.Task, "the first row is the failing task")
 
-	assert.False(t, d.Move(-1), "can't move above the first row")
-	require.True(t, d.Move(1))
+	assert.False(t, d.MoveDir(DirUp), "can't move above the first row")
+	assert.False(t, d.MoveDir(DirLeft), "nothing left of the first panel")
+	require.True(t, d.MoveDir(DirRight))
 	next, _ := d.Current()
 	assert.Equal(t, TargetRun, next.Kind)
-	assert.Equal(t, "01C", next.RunID)
+	assert.Equal(t, "01C", next.RunID, "→ goes to the panel beside")
 
 	d.NextPanel(1)
 	cur, _ := d.Current()
@@ -202,7 +222,36 @@ func TestNavigation(t *testing.T) {
 	last, _ := d.Current()
 	assert.Equal(t, TargetTask, last.Kind, "the task list ends the page")
 	assert.Positive(t, d.scroll, "focusing the bottom scrolls it into view")
-	assert.False(t, d.Move(1))
+	assert.False(t, d.MoveDir(DirDown))
+}
+
+// ↓ off the end of a panel goes to what sits under it (the task tabs), not
+// into the next panel; ↑ comes back to the panel above.
+func TestNavigation_ArrowsFollowTheLayout(t *testing.T) {
+	d, data := fixture()
+	d.View(data, "", 150, 100, t0)
+	require.True(t, d.FocusFirst())
+	require.True(t, d.MoveDir(DirDown))
+	tab, _ := d.Current()
+	assert.Equal(t, TargetTab, tab.Kind)
+	assert.Equal(t, FilterAll, tab.Filter)
+
+	require.True(t, d.MoveDir(DirRight))
+	right, _ := d.Current()
+	assert.Equal(t, FilterAttention, right.Filter, "→ steps through the tabs")
+
+	require.True(t, d.MoveDir(DirDown))
+	row, _ := d.Current()
+	assert.Equal(t, "tasks", row.area)
+	require.True(t, d.MoveDir(DirDown))
+	below, _ := d.Current()
+	assert.Equal(t, row.y+1, below.y, "↓ in a list steps a row")
+
+	d.FocusFirst()
+	require.True(t, d.MoveDir(DirDown))
+	require.True(t, d.MoveDir(DirUp))
+	back, _ := d.Current()
+	assert.Equal(t, "attention", back.area)
 }
 
 func TestNavigation_Tabs(t *testing.T) {
@@ -328,10 +377,33 @@ func TestView_AttentionPointsAtUnreadNotifications(t *testing.T) {
 	assert.Contains(t, out, "11 unread notifications →")
 	assert.True(t, slices.ContainsFunc(d.targets, func(tg Target) bool { return tg.Kind == TargetNotifications }))
 
-	// With a failing task the list says enough; the sidebar has the count.
-	d, data = fixture()
+}
+
+// Rows Needs attention has spare list the unread notifications, past those
+// about a failing task already listed, then "+N more" to the rest.
+func TestView_AttentionListsUnreadNotifications(t *testing.T) {
+	d, data := fixture()
 	data.Unread = 11
-	assert.NotContains(t, strings.Join(render(d, data, 120), "\n"), "unread")
+	data.Notes = []server.NotificationDTO{
+		{ID: "n3", Title: "backup failed", TaskName: "backup", Severity: "error", LastOccurredAt: *at(-1)},
+		{ID: "n2", Title: "report failed", TaskName: "report", Severity: "error", Count: 2, LastOccurredAt: *at(-30)},
+		{ID: "n1", Title: "Delivery failed", Severity: "warn", RunID: "01Z", LastOccurredAt: *at(-60)},
+	}
+	lines := render(d, data, 120)
+	out := strings.Join(lines, "\n")
+	assert.Contains(t, out, "✗ backup")
+	assert.Contains(t, out, "Unread notifications")
+	assert.Contains(t, out, "● report failed ×2")
+	assert.Contains(t, out, "● Delivery failed")
+	assert.NotContains(t, out, "backup failed", "the failing task is listed already")
+	assert.Contains(t, out, "+9 more →")
+	note := slices.IndexFunc(d.targets, func(tg Target) bool { return tg.Kind == TargetNote && tg.RunID == "01Z" })
+	assert.GreaterOrEqual(t, note, 0, "a notification row opens its run")
+
+	// With none loaded yet, it links to the bell's count.
+	d, data = fixture()
+	data.Unread, data.Notes = 11, data.Notes[:0]
+	assert.Contains(t, strings.Join(render(d, data, 120), "\n"), "11 unread notifications →")
 }
 
 // "+N more" opens the task list on its tab in the panel's order, clears what

@@ -13,7 +13,6 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 // TestRenderHomeHeader_PasswordIsMasked is the regression test for the
@@ -93,56 +92,41 @@ func TestRenderHomeHeader_AuthDisabled(t *testing.T) {
 		"the disabled row must not be focusable/copyable")
 }
 
-// TestNextCronRun_ResultShapes covers every shape NextCronRun can produce:
-// the seconds/minutes/hours buckets via different schedules, the empty-input
-// and invalid-input zero cases, and the documented `HH:MM:SS (in …)` format.
-func TestNextCronRun_ResultShapes(t *testing.T) {
+// TestNextRunLabel_ResultShapes covers the relative buckets, the nil case and
+// the documented `HH:MM:SS (in …)` format.
+func TestNextRunLabel_ResultShapes(t *testing.T) {
+	at := func(d time.Duration) *time.Time {
+		next := time.Now().Add(d)
+		return &next
+	}
 	tests := []struct {
 		name string
-		expr string
-		// empty: assert empty result; otherwise assert non-empty + Contains.
-		empty    bool
-		contains []string
+		next *time.Time
+		want string
 	}{
-		{name: "every-minute-shows-seconds", expr: "* * * * *", contains: []string{"s", " (in "}},
-		{name: "hourly-zero-minute", expr: "0 * * * *", contains: []string{" (in "}},
-		{name: "half-hour-every-2h", expr: "30 */2 * * *", contains: []string{" (in "}},
-		{name: "hourly-shortcut", expr: "@hourly", contains: []string{" (in "}},
-		{name: "weekly-shortcut", expr: "@weekly", contains: []string{" (in "}},
-		{name: "empty-schedule", expr: "", empty: true},
-		{name: "invalid-expression", expr: "not-a-cron-expression", empty: true},
+		{name: "seconds", next: at(30*time.Second + 500*time.Millisecond), want: " (in 30s)"},
+		{name: "minutes", next: at(9*time.Minute + 30*time.Second), want: " (in 9m)"},
+		{name: "hours", next: at(2*time.Hour + 5*time.Minute + 30*time.Second), want: " (in 2h 5m)"},
+		{name: "days", next: at(50*time.Hour + 30*time.Second), want: " (in 2d 2h)"},
+		{name: "overdue-clamps-to-zero", next: at(-time.Minute), want: " (in 0s)"},
 	}
-
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := NextCronRun(tt.expr, nil)
-			if tt.empty {
-				assert.Empty(t, result)
-				return
-			}
-			require.NotEmpty(t, result)
-			for _, sub := range tt.contains {
-				assert.Contains(t, result, sub, "result %q must contain %q", result, sub)
-			}
+			result := NextRunLabel(tt.next, time.UTC)
+			assert.Equal(t, tt.next.UTC().Format("15:04:05")+tt.want, result)
 		})
 	}
+	assert.Empty(t, NextRunLabel(nil, nil), "no scheduled fire, no label")
+}
 
-	t.Run("format-is-HH-MM-SS-followed-by-relative-suffix", func(t *testing.T) {
-		result := NextCronRun("* * * * *", nil)
-		require.NotEmpty(t, result)
-		parts := strings.SplitN(result, " (in ", 2)
-		require.Len(t, parts, 2, "result must contain ' (in ' separator: %s", result)
-		_, err := time.Parse("15:04:05", parts[0])
-		assert.NoError(t, err, "time part %q must be HH:MM:SS", parts[0])
-	})
-
-	t.Run("hourly-shows-seconds-or-minutes", func(t *testing.T) {
-		result := NextCronRun("0 * * * *", nil)
-		require.NotEmpty(t, result)
-		if !strings.Contains(result, "s") && !strings.Contains(result, "m") {
-			t.Fatalf("expected seconds or minutes in hourly cron result, got %q", result)
-		}
-	})
+// The header shows the scheduler's next fire, not one re-derived from the
+// schedule: an @every interval counts from the last fire, so recomputing it
+// from now made "Next" slide forward on every render.
+func TestRenderTaskHeader_ShowsSchedulersNextRun(t *testing.T) {
+	task := &model.Task{Kind: model.KindTask, Cron: "@every 10m"}
+	next := time.Now().Add(3*time.Minute + 30*time.Second)
+	out, _ := TaskHeader{Name: "ping", Task: task, NextRun: &next, Loc: time.UTC}.Render(100)
+	assert.Contains(t, out, "Next: "+next.UTC().Format("15:04:05")+" (in 3m)")
 }
 
 func TestFields_NoPort(t *testing.T) {
@@ -189,7 +173,8 @@ func TestRenderTaskHeader_CronTask(t *testing.T) {
 		Kind: model.KindTask,
 		Cron: "*/5 * * * *",
 	}
-	out, _ := TaskHeader{Name: "my-task", Task: task}.Render(80)
+	next := time.Now().Add(time.Minute)
+	out, _ := TaskHeader{Name: "my-task", Task: task, NextRun: &next}.Render(80)
 	assert.Contains(t, out, "my-task")
 	assert.Contains(t, out, "*/5 * * * *")
 	assert.Contains(t, out, "Next:")
@@ -345,7 +330,8 @@ func TestRenderHeader_NoHeldChipWhenNothingIsHeld(t *testing.T) {
 // RunWisp firing anything, because the scheduler stood down for cron.
 func TestRenderTaskHeader_HeldTaskReplacesNextRunWithTheReason(t *testing.T) {
 	task := &model.Task{Kind: model.KindTask, Cron: "*/5 * * * *", HeldBy: model.HeldByCron}
-	out, _ := TaskHeader{Name: "backup", Task: task}.Render(100)
+	next := time.Now().Add(time.Minute)
+	out, _ := TaskHeader{Name: "backup", Task: task, NextRun: &next}.Render(100)
 	assert.Contains(t, out, "*/5 * * * *", "the schedule is still real and still shown")
 	assert.Contains(t, out, "held")
 	assert.Contains(t, out, "cron still owns this job")
@@ -355,7 +341,8 @@ func TestRenderTaskHeader_HeldTaskReplacesNextRunWithTheReason(t *testing.T) {
 // A paused schedule has no next run; the header says so and names the key.
 func TestRenderTaskHeader_PausedTaskReplacesNextRun(t *testing.T) {
 	task := &model.Task{Kind: model.KindTask, Cron: "*/5 * * * *", ManualTrigger: true}
-	out, _ := TaskHeader{Name: "backup", Task: task, Paused: true}.Render(100)
+	next := time.Now().Add(time.Minute)
+	out, _ := TaskHeader{Name: "backup", Task: task, Paused: true, NextRun: &next}.Render(100)
 	assert.Contains(t, out, "*/5 * * * *")
 	assert.Contains(t, out, "⏸ paused")
 	assert.Contains(t, out, "Resume (p)")
@@ -429,9 +416,10 @@ func TestTaskHeader_ButtonAtMatchesRenderedColumns(t *testing.T) {
 	assert.Equal(t, TaskButtonNone, h.ButtonAt(w-1, w), "the right margin is not a button")
 }
 
-func TestNextCronRun_ShownInGivenZone(t *testing.T) {
+func TestNextRunLabel_ShownInGivenZone(t *testing.T) {
 	loc := time.FixedZone("CEST", 2*3600)
-	result := NextCronRun("15 3 * * *", loc)
+	next := time.Date(2099, 1, 1, 1, 15, 0, 0, time.UTC)
+	result := NextRunLabel(&next, loc)
 	if !strings.HasPrefix(result, "03:15:00 (in ") {
 		t.Fatalf("next run should read 03:15:00 in the task's zone, got %q", result)
 	}

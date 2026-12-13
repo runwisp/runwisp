@@ -16,6 +16,7 @@ import (
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/config"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/server"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/textutil"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
 )
@@ -46,14 +47,17 @@ const (
 type Data struct {
 	Tasks            []model.Task
 	LastRuns         map[string]model.Run
+	LastEnded        map[string]model.Run
 	NextRuns         map[string]time.Time
 	Paused           map[string]time.Time
 	Stopped          map[string]bool
 	SchedulingActive bool
 	StationEnabled   bool
 	Loc              *time.Location
-	// Unread is how many notifications the bell holds unread.
+	// Unread is how many notifications the bell holds unread; Notes are the
+	// loaded ones, newest first.
 	Unread int
+	Notes  []server.NotificationDTO
 }
 
 // TargetKind is what a focusable row opens.
@@ -65,6 +69,8 @@ const (
 	TargetMore                            // the task list on Filter in Sort, behind a panel's "+N more"
 	TargetTab                             // a task-list filter tab
 	TargetNotifications                   // the Notifications page
+	TargetNote                            // a notification: its run, else the Notifications page
+	targetHour                            // a chart bar: hover only, never focused
 )
 
 // Target is one focusable row (or tab) of the dashboard.
@@ -72,8 +78,10 @@ type Target struct {
 	Kind   TargetKind
 	Task   string
 	RunID  string
+	Note   string // a notification's ID
 	Filter Filter
 	Sort   SortKey
+	hour   int    // a chart bar's index into the shown hours
 	area   string // the panel it sits in
 	y      int    // first content line
 	rows   int    // lines it spans
@@ -81,7 +89,7 @@ type Target struct {
 }
 
 func (t Target) key() string {
-	return t.area + "|" + strconv.Itoa(int(t.Kind)) + "|" + t.Task + "|" + t.RunID + "|" + strconv.Itoa(int(t.Filter))
+	return t.area + "|" + strconv.Itoa(int(t.Kind)) + "|" + t.Task + "|" + t.RunID + "|" + t.Note + "|" + strconv.Itoa(int(t.Filter))
 }
 
 // Dashboard is the Home page: the Web UI overview's panels in terminal cells.
@@ -104,6 +112,7 @@ type Dashboard struct {
 	cursor    string // focused target's key, "" when nothing is focused
 	cursorIdx int    // its index, to land nearby when the target goes away
 	hover     string
+	hoverBar  int // the chart bar under the mouse, plus one; 0 for none
 	scroll    int
 	height    int
 
@@ -113,6 +122,7 @@ type Dashboard struct {
 	// From the last render, for keys and the mouse.
 	lines            []string
 	targets          []Target
+	bars             []Target // the chart's bars, for the mouse
 	groups           []string
 	schedulingActive bool
 }
@@ -245,19 +255,59 @@ func (d *Dashboard) FocusLast() {
 	}
 }
 
-// Move steps the focus by delta rows, clamped; false when it can't move
-// (already at that end), so the caller can hand focus on.
-func (d *Dashboard) Move(delta int) bool {
+// Dir is an arrow key's direction.
+type Dir int
+
+const (
+	DirUp Dir = iota
+	DirDown
+	DirLeft
+	DirRight
+)
+
+// MoveDir moves the focus to the row the arrow points at on screen; false
+// when nothing is that way, so the caller can hand focus on. It prefers rows
+// in line with the focused one (the same column going up or down, the same
+// lines going sideways), then the nearest, then the most in line: ↓ off the
+// end of a panel goes to what sits under it, not into the panel beside it.
+func (d *Dashboard) MoveDir(dir Dir) bool {
 	i := d.index(d.cursor)
 	if i < 0 {
 		return d.FocusFirst()
 	}
-	j := min(max(i+delta, 0), len(d.targets)-1)
-	if j == i {
+	cur := d.targets[i]
+	best, bestScore := -1, [3]int{}
+	for j, t := range d.targets {
+		var gap, off int
+		switch dir {
+		case DirDown:
+			gap, off = t.y-(cur.y+cur.rows), spanGap(cur.x0, cur.x1, t.x0, t.x1)
+		case DirUp:
+			gap, off = cur.y-(t.y+t.rows), spanGap(cur.x0, cur.x1, t.x0, t.x1)
+		case DirRight:
+			gap, off = t.x0-cur.x1, spanGap(cur.y, cur.y+cur.rows, t.y, t.y+t.rows)
+		case DirLeft:
+			gap, off = cur.x0-t.x1, spanGap(cur.y, cur.y+cur.rows, t.y, t.y+t.rows)
+		}
+		if gap < 0 {
+			continue // not that way
+		}
+		score := [3]int{min(off, 1), gap, off}
+		if best < 0 || slices.Compare(score[:], bestScore[:]) < 0 {
+			best, bestScore = j, score
+		}
+	}
+	if best < 0 {
 		return false
 	}
-	d.focus(j)
+	d.focus(best)
 	return true
+}
+
+// spanGap is how far apart the spans [a0, a1) and [b0, b1) are, 0 when they
+// overlap.
+func spanGap(a0, a1, b0, b1 int) int {
+	return max(b0-a1+1, a0-b1+1, 0)
 }
 
 // Page moves the focus about a screen up (dir < 0) or down.
@@ -311,19 +361,33 @@ func (d *Dashboard) NextPanel(dir int) {
 func (d *Dashboard) TargetAt(x, y int) (Target, bool) {
 	y += d.scroll
 	for _, t := range d.targets {
-		if y >= t.y && y < t.y+t.rows && x >= t.x0 && x < t.x1 {
+		if t.contains(x, y) {
 			return t, true
 		}
 	}
 	return Target{}, false
 }
 
-// SetHover highlights the target under (x, y); y < 0 clears it.
+// SetHover highlights the target under (x, y), or the chart bar there; y < 0
+// clears it.
 func (d *Dashboard) SetHover(x, y int) {
-	d.hover = ""
-	if t, ok := d.TargetAt(x, y); ok && y >= 0 {
+	d.hover, d.hoverBar = "", 0
+	if y < 0 {
+		return
+	}
+	if t, ok := d.TargetAt(x, y); ok {
 		d.hover = t.key()
 	}
+	y += d.scroll
+	for _, b := range d.bars {
+		if b.contains(x, y) {
+			d.hoverBar = b.hour + 1
+		}
+	}
+}
+
+func (t Target) contains(x, y int) bool {
+	return y >= t.y && y < t.y+t.rows && x >= t.x0 && x < t.x1
 }
 
 // Scroll is how many lines are scrolled off the top.
@@ -439,7 +503,7 @@ func (d *Dashboard) View(data Data, head string, w, h int, now time.Time) string
 		data.Loc = time.Local
 	}
 	ov := Build(Inputs{
-		Tasks: data.Tasks, LastRuns: data.LastRuns, Running: d.running,
+		Tasks: data.Tasks, LastRuns: data.LastRuns, LastEnded: data.LastEnded, Running: d.running,
 		NextRuns: data.NextRuns, Paused: data.Paused, Stopped: data.Stopped,
 	})
 	d.groups = Groups(ov)
@@ -482,12 +546,12 @@ func (d *Dashboard) render(data Data, ov []TaskOverview, w, h int, now time.Time
 		out = d.renderTop(data, ov, w, triageMinLines+spare, now)
 	}
 	out.below(boxRow([]panelFunc{d.tasksPanel(data, ov, now)}, []int{w}))
-	d.lines, d.targets = out.lines, out.targets
+	d.lines, d.targets, d.bars = out.lines, out.targets, out.bars
 }
 
 // triage is the row of lists under the chart, each budget body lines at most.
 func (d *Dashboard) triage(data Data, ov []TaskOverview, budget int, now time.Time) []panelFunc {
-	panels := []panelFunc{d.attentionPanel(ov, data.Unread, budget, now), d.runningPanel(data, budget, now)}
+	panels := []panelFunc{d.attentionPanel(ov, data, budget, now), d.runningPanel(data, budget, now)}
 	if data.SchedulingActive {
 		panels = append(panels, d.upNextPanel(ov, budget, now))
 	}
@@ -529,18 +593,28 @@ func splitWidths(total, n int) []int {
 	return out
 }
 
-// block is rendered lines and the targets on them.
+// block is rendered lines, the targets on them, and the chart's bars (hover
+// zones that never take the focus).
 type block struct {
 	lines   []string
 	targets []Target
+	bars    []Target
 }
 
 func (b *block) below(o block) {
-	for _, t := range o.targets {
-		t.y += len(b.lines)
-		b.targets = append(b.targets, t)
-	}
+	b.targets = append(b.targets, shift(o.targets, 0, len(b.lines))...)
+	b.bars = append(b.bars, shift(o.bars, 0, len(b.lines))...)
 	b.lines = append(b.lines, o.lines...)
+}
+
+// shift moves targets dx cells right and dy lines down.
+func shift(ts []Target, dx, dy int) []Target {
+	out := make([]Target, len(ts))
+	for i, t := range ts {
+		t.x0, t.x1, t.y = t.x0+dx, t.x1+dx, t.y+dy
+		out[i] = t
+	}
+	return out
 }
 
 // panel is a boxed card: a title (and an aside on the right) in its top
@@ -574,11 +648,8 @@ func boxRow(fns []panelFunc, widths []int) block {
 			}
 			out.lines[j] += ln
 		}
-		for _, t := range boxed.targets {
-			t.x0 += x
-			t.x1 += x
-			out.targets = append(out.targets, t)
-		}
+		out.targets = append(out.targets, shift(boxed.targets, x, 0)...)
+		out.bars = append(out.bars, shift(boxed.bars, x, 0)...)
 		x += widths[i] + 1
 	}
 	return out
@@ -617,10 +688,10 @@ func (p panel) box(w, height int) block {
 	}
 	out.lines = append(out.lines, border.Render("└"+strings.Repeat("─", max(w-2, 0))+"┘"))
 	for _, t := range p.body.targets {
-		t.y++
-		t.x0, t.x1 = t.x0+2, min(t.x1, inner)+2
-		out.targets = append(out.targets, t)
+		t.x1 = min(t.x1, inner)
+		out.targets = append(out.targets, shift([]Target{t}, 2, 1)...)
 	}
+	out.bars = shift(p.body.bars, 2, 1)
 	return out
 }
 
@@ -726,13 +797,22 @@ func (d *Dashboard) heroPanel(data Data, ov []TaskOverview) panelFunc {
 			{text: "■ ", fg: colorFailed}, plain(CompactCount(sum.Failed)), muted(" failed  "),
 			{text: "■ ", fg: colorOther}, plain(CompactCount(sum.Other)), muted(" other"),
 		}, nil)
+		hovered := d.hoverBar - 1
+		if hovered >= len(hours) {
+			hovered = -1
+		}
 		switch {
 		case d.activity == nil:
 			text(&body, inner, []seg{muted("Loading activity…")}, nil)
 		case sum.Total() == 0:
 			text(&body, inner, []seg{muted(fmt.Sprintf("No runs in the last %d hours", shown))}, nil)
 		default:
-			body.lines = append(body.lines, renderChart(hours, inner, barW, chartHeight, data.Loc)...)
+			chart, left := renderChart(hours, inner, barW, chartHeight, hovered, data.Loc)
+			for i := range hours {
+				x := left + i*(barW+1)
+				body.bars = append(body.bars, Target{Kind: targetHour, hour: i, area: "chart", y: len(body.lines), rows: len(chart), x0: x, x1: x + barW + 1})
+			}
+			body.lines = append(body.lines, chart...)
 		}
 
 		healthy, attention := Health(ov)
@@ -744,6 +824,9 @@ func (d *Dashboard) heroPanel(data Data, ov []TaskOverview) panelFunc {
 			facts = append(facts, muted(" · "), plain(strconv.Itoa(pct)+"%"), muted(" succeeded"))
 		}
 		facts = append(facts, muted(" · "), plain(CompactCount(d.total)), muted(" all time"))
+		if hovered >= 0 { // the footer tells the hovered bar's hour instead
+			facts = hourDetail(hours[hovered], data.Loc)
+		}
 		text(&body, inner, facts, nil)
 		return panel{title: fmt.Sprintf("Last %d hours", shown), aside: CompactCount(sum.Total()) + " runs", asideColor: uikit.ColorTextMuted, body: body}
 	}
@@ -811,7 +894,10 @@ func (d *Dashboard) list(body *block, inner, n, budget int, more Target, add fun
 	}
 }
 
-func (d *Dashboard) attentionPanel(ov []TaskOverview, unread, budget int, now time.Time) panelFunc {
+// attentionPanel lists the failing tasks, then fills the rows left with the
+// unread notifications about anything else, so the bell's count reads here
+// too.
+func (d *Dashboard) attentionPanel(ov []TaskOverview, data Data, budget int, now time.Time) panelFunc {
 	return func(inner int) panel {
 		var body block
 		all := Select(ov, "", FilterAttention, SortPriority)
@@ -819,7 +905,7 @@ func (d *Dashboard) attentionPanel(ov []TaskOverview, unread, budget int, now ti
 		d.list(&body, inner, len(all), budget, more, func(i int) {
 			o := all[i]
 			var right []seg
-			if run := o.LastRun; run != nil {
+			if run := o.Failure; run != nil {
 				if run.ExitCode > 0 {
 					right = append(right, muted(fmt.Sprintf("exit %d · ", run.ExitCode)))
 				} else {
@@ -833,16 +919,56 @@ func (d *Dashboard) attentionPanel(ov []TaskOverview, unread, budget int, now ti
 		})
 		switch {
 		case len(all) > 0:
-		case unread > 0:
-			// The bell keeps a failure until it's read, even once its task
-			// recovered: point there, or "All clear" contradicts its badge.
+		case data.Unread > 0:
 			text(&body, inner, []seg{{text: "✓ ", fg: uikit.ColorSuccess}, muted("Nothing failing now")}, nil)
-			d.row(&body, Target{Kind: TargetNotifications, area: "attention"}, inner,
-				[]seg{link(textutil.Count(unread, "unread notification", "unread notifications") + " →")}, nil)
 		default:
 			text(&body, inner, []seg{{text: "✓ ", fg: uikit.ColorSuccess}, muted("All clear")}, nil)
 		}
+		d.notes(&body, inner, data, all, budget, now)
 		return panel{title: "Needs attention", aside: countAside(len(all)), asideColor: countColor(len(all), uikit.ColorError), body: body}
+	}
+}
+
+// notes adds the unread notifications to Needs attention while they fit
+// budget, under a heading, skipping those about a task listed above. The bell
+// keeps a failure until it's read, even once its task recovered, so without
+// them the panel would contradict its badge. The rest are a "+N more" that
+// opens the Notifications page.
+func (d *Dashboard) notes(body *block, inner int, data Data, failing []TaskOverview, budget int, now time.Time) {
+	gap := min(len(failing), 1)                // a blank line under the failing tasks
+	rows := budget - len(body.lines) - gap - 1 // under the heading
+	if data.Unread == 0 || rows < 1 {
+		return
+	}
+	var notes []server.NotificationDTO
+	for _, n := range data.Notes {
+		if !slices.ContainsFunc(failing, func(o TaskOverview) bool { return o.Task.Name == n.TaskName }) {
+			notes = append(notes, n)
+		}
+	}
+	shown := min(len(notes), rows)
+	if data.Unread > shown && shown == rows {
+		shown-- // keep a line for "+N more"
+	}
+	if shown == 0 { // none to list here: just the way to them
+		if gap > 0 {
+			text(body, inner, nil, nil)
+		}
+		d.row(body, Target{Kind: TargetNotifications, area: "attention"}, inner,
+			[]seg{link(textutil.Count(data.Unread, "unread notification", "unread notifications") + " →")}, nil)
+		return
+	}
+	if gap > 0 {
+		text(body, inner, nil, nil)
+	}
+	text(body, inner, []seg{muted("Unread notifications")}, nil)
+	for _, n := range notes[:shown] {
+		d.row(body, Target{Kind: TargetNote, Task: n.TaskName, RunID: n.RunID, Note: n.ID, area: "attention"}, inner,
+			[]seg{{text: "● ", fg: uikit.SeverityColor(n.Severity)}, plain(uikit.NotificationTitle(n))},
+			[]seg{muted(uikit.RelativeTime(n.LastOccurredAt, now))})
+	}
+	if rest := data.Unread - shown; rest > 0 {
+		d.row(body, Target{Kind: TargetNotifications, area: "attention"}, inner, []seg{link(fmt.Sprintf("+%d more →", rest))}, nil)
 	}
 }
 

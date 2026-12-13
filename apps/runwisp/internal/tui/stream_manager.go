@@ -305,6 +305,7 @@ func taskStateMsg(tasks []model.TaskResponse) uikit.TaskStateMsg {
 	usage := make(map[string]model.ResourceUsage)
 	stopped := make(map[string]bool)
 	lastRuns := make(map[string]model.Run)
+	lastEnded := make(map[string]model.Run)
 	commands := make(map[string]string)
 	nextRuns := make(map[string]time.Time)
 	for _, t := range tasks {
@@ -317,6 +318,9 @@ func taskStateMsg(tasks []model.TaskResponse) uikit.TaskStateMsg {
 		if t.LastRun != nil {
 			lastRuns[t.Name] = *t.LastRun
 		}
+		if t.LastEndedRun != nil {
+			lastEnded[t.Name] = *t.LastEndedRun
+		}
 		if t.ServiceStopped {
 			stopped[t.Name] = true
 		}
@@ -327,7 +331,7 @@ func taskStateMsg(tasks []model.TaskResponse) uikit.TaskStateMsg {
 			usage[t.Name] = *t.Usage
 		}
 	}
-	return uikit.TaskStateMsg{NextRuns: nextRuns, Paused: paused, Usage: usage, Stopped: stopped, LastRuns: lastRuns, Commands: commands}
+	return uikit.TaskStateMsg{NextRuns: nextRuns, Paused: paused, Usage: usage, Stopped: stopped, LastRuns: lastRuns, LastEnded: lastEnded, Commands: commands}
 }
 
 // SetSchedulePaused pauses (pause=true) or resumes a task's cron schedule.

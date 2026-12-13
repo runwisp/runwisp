@@ -2576,6 +2576,10 @@
             ],
             "type": "string"
           },
+          "lastEndedRun": {
+            "$ref": "#/components/schemas/Run",
+            "description": "The newest run of this task that ended, counted as lastRun is: the same run as lastRun unless that one is still in progress. Absent when none has ended."
+          },
           "lastRun": {
             "$ref": "#/components/schemas/Run",
             "description": "The newest run of this task that started (pending, skipped and missed runs don't count); absent when none has."

@@ -93,6 +93,10 @@ func (s SortKey) String() string {
 type TaskOverview struct {
 	Task    model.Task
 	LastRun *model.Run // the running run, else the newest that started or failed
+	// Failure is the task's last ended run when it failed: the task needs
+	// attention even while a new run is going, unless it is a service that is
+	// running again.
+	Failure *model.Run
 	State   State
 	NextRun *time.Time
 	Paused  bool
@@ -107,14 +111,17 @@ type Inputs struct {
 	Tasks    []model.Task
 	LastRuns map[string]model.Run
 	Running  []model.Run
-	NextRuns map[string]time.Time
-	Paused   map[string]time.Time
-	Stopped  map[string]bool
+	// LastEnded is each task's newest ended run.
+	LastEnded map[string]model.Run
+	NextRuns  map[string]time.Time
+	Paused    map[string]time.Time
+	Stopped   map[string]bool
 }
 
 // Build classifies every task, in the web overview's precedence: running,
 // then a failed last run, then a stopped service, a paused schedule, a next
-// run, manual only.
+// run, manual only. A failed last ended run marks a task as failing on its
+// own, so it stays in Needs attention while its next run goes.
 func Build(in Inputs) []TaskOverview {
 	running := latestByTask(in.Running)
 	out := make([]TaskOverview, 0, len(in.Tasks))
@@ -131,10 +138,14 @@ func Build(in Inputs) []TaskOverview {
 		}
 		// A service is never API-triggered: its manual_trigger gates stop/start.
 		o.APIOnly = !t.Kind.IsService() && t.ManualTrigger && strings.TrimSpace(t.Cron) == ""
+		o.Failure = lastFailure(o.LastRun, in.LastEnded[t.Name])
 		switch {
 		case o.LastRun != nil && o.LastRun.Status == model.PhaseRunning:
 			o.State = StateRunning
-		case o.LastRun != nil && o.LastRun.IsFailure:
+			if t.Kind.IsService() {
+				o.Failure = nil // a service that is running again has recovered
+			}
+		case o.Failure != nil:
 			o.State = StateAttention
 		case o.Stopped:
 			o.State = StateStopped
@@ -150,6 +161,19 @@ func Build(in Inputs) []TaskOverview {
 		out = append(out, o)
 	}
 	return out
+}
+
+// lastFailure is the newer of the two ended runs when it failed: last is the
+// task's newest run (which a live event may have ended after the poll that
+// gave ended), ended the newest ended one.
+func lastFailure(last *model.Run, ended model.Run) *model.Run {
+	if last != nil && last.Status == model.PhaseEnded && last.ID > ended.ID {
+		ended = *last
+	}
+	if ended.ID == "" || !ended.IsFailure {
+		return nil
+	}
+	return &ended
 }
 
 // latestByTask keeps each task's newest run by start time.
@@ -172,7 +196,7 @@ func (o TaskOverview) matches(f Filter) bool {
 	case FilterManual:
 		return o.APIOnly && o.NextRun == nil
 	case FilterAttention:
-		return o.State == StateAttention
+		return o.Failure != nil
 	case FilterRunning:
 		return o.State == StateRunning
 	}

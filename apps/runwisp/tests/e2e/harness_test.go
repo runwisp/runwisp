@@ -120,7 +120,7 @@ func socketClient(t testing.TB, dataDir string) *apiclient.Client {
 func (s *tuiSuite) selectAlphaTask(t *testing.T) string {
 	t.Helper()
 
-	// Sidebar: Dashboard, Runs, Notifications, alpha-stream, bravo-fail, Info, Debug.
+	// Sidebar: Dashboard, Runs, Notifications, alpha-stream, bravo-fail, Info.
 	s.tui.press(t, keyDown, keyDown, keyDown, keyEnter)
 	return s.tui.waitForAll(t, 5*time.Second,
 		"alpha-stream",
@@ -151,12 +151,12 @@ func (s *tuiSuite) selectInfoScreen(t *testing.T) string {
 func (s *tuiSuite) selectDebugScreen(t *testing.T) string {
 	t.Helper()
 
-	// Debug log is the item immediately below Info in the sidebar. We assert
+	// Debug is not in the sidebar; the backtick key opens it. We assert
 	// on a stable INFO-level startup line (rather than e.g. an HTTP access
 	// path) because the headless daemon emits HTTP access at DEBUG by
 	// default — the Debug panel still receives daemon diagnostics at INFO,
 	// which is what "Internal events and diagnostics" promises.
-	s.tui.press(t, keyDown, keyEnter)
+	s.tui.press(t, "`")
 	return s.tui.waitForAll(t, 5*time.Second,
 		"Debug Log",
 		"Internal events and diagnostics",

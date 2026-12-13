@@ -464,8 +464,8 @@ func TestNotificationsPanel_RowShowsBody(t *testing.T) {
 	if ix, bx := strings.Index(lines[band], "backup"), strings.Index(lines[band+1], "exit"); bx < 0 || ansi.StringWidth(lines[band][:ix]) != bx {
 		t.Errorf("the body should line up under the title; got %q / %q", lines[band], lines[band+1])
 	}
-	if !strings.Contains(lines[band+1], "exit code 1 (run 01ABC)") {
-		t.Errorf("second line should hold the body on one line; got %q", lines[band+1])
+	if !strings.Contains(lines[band+1], "exit code 1") || !strings.Contains(lines[band+2], "(run 01ABC)") {
+		t.Errorf("the selected row should show the whole body, its lines kept; got %q / %q", lines[band+1], lines[band+2])
 	}
 	for i, ln := range lines {
 		if w := ansi.StringWidth(ln); w != 80 {
@@ -530,5 +530,39 @@ func TestNotificationsPanel_SelectedNilWhenEmpty(t *testing.T) {
 	p := NewPanel()
 	if got := p.Selected(); got != nil {
 		t.Fatalf("Selected on an empty panel must be nil; got %v", got)
+	}
+}
+
+// Only the selected row shows its whole body, wrapped; the others keep one
+// line. Clicks still find rows under and below the taller one.
+func TestNotificationsPanel_SelectedRowShowsTheWholeBody(t *testing.T) {
+	p := NewPanel()
+	p.SetSize(40, 20)
+	long := strings.Repeat("word ", 20) + "END"
+	older := unreadNotification("01A", "error", time.Now(), "older")
+	older.Body = long
+	newer := unreadNotification("01B", "error", time.Now(), "newer")
+	newer.Body = long
+	p.Upsert(older)
+	p.Upsert(newer)
+	p.CursorToTop() // "newer"
+	view := ansi.Strip(p.View())
+	if strings.Count(view, "END") != 1 {
+		t.Fatalf("only the selected row should reach the body's end; got %q", view)
+	}
+	band := uikit.TitleBandHeight
+	lines := strings.Split(view, "\n")
+	end := band
+	for !strings.Contains(lines[end], "END") {
+		end++
+	}
+	if !strings.Contains(lines[end+1], "older") {
+		t.Fatalf("the next row should follow the expanded body; got %q", lines[end+1])
+	}
+	if !p.SelectAt(band+2) || p.Selected().ID != "01B" {
+		t.Fatal("clicking inside the expanded body should select its row")
+	}
+	if !p.SelectAt(end+1) || p.Selected().ID != "01A" {
+		t.Fatal("clicking the row under the expanded one should select it")
 	}
 }
