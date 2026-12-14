@@ -7,6 +7,7 @@ export type {
   RunActivity,
   paths as APIPaths,
   operations as APIOperations,
+  Schemas as APISchemas,
 } from "./generated/api.js";
 
 import type { components } from "./generated/api.js";

@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+// Must stay first: the browser demo patches fetch before anything captures it.
+import "$lib/demo";
 import type { HandleClientError } from "@sveltejs/kit";
 import { connectionStore } from "$lib/stores/connection.svelte";
 
