@@ -116,18 +116,40 @@ func runDemo(cmd *cobra.Command, f Flags) error {
 		return err
 	}
 
+	f, cleanup, err := prepareDemoDir(cmd, f)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	if err := demoResolvePort(cmd, &f); err != nil {
+		return err
+	}
+
+	mode := modeStandalone
+	if demoFlags.Station {
+		mode = modeStation
+	}
+	return runDaemon(mode, f, demoFlags.NoTUI)
+}
+
+// prepareDemoDir creates the throwaway demo dir, points f at it and seeds it.
+// The returned cleanup removes the dir and releases its lock.
+func prepareDemoDir(cmd *cobra.Command, f Flags) (Flags, func(), error) {
 	tmp, err := os.MkdirTemp("", demoDirPrefix)
 	if err != nil {
-		return fmt.Errorf("create demo temp dir: %w", err)
+		return f, nil, fmt.Errorf("create demo temp dir: %w", err)
 	}
-	defer os.RemoveAll(tmp)
 	// Held for the demo's whole life, so another demo's sweep leaves this dir
 	// alone while it is in use.
 	lock, err := datadir.AcquireDaemonLock(tmp)
 	if err != nil {
-		return err
+		_ = os.RemoveAll(tmp)
+		return f, nil, err
 	}
-	defer lock.Release()
+	cleanup := func() {
+		lock.Release()
+		_ = os.RemoveAll(tmp)
+	}
 	sweepStaleDemoDirs(os.TempDir(), tmp)
 
 	// Redirect every path the daemon and TUI resolve at the throwaway dir.
@@ -139,25 +161,19 @@ func runDemo(cmd *cobra.Command, f Flags) error {
 
 	// Seeding takes seconds and runs before the daemon arms its own signal
 	// handler, so Ctrl+C here must cancel it rather than kill the process and
-	// skip the RemoveAll above.
+	// skip the cleanup.
 	setupCtx, stopSetup := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	err = setupDemoDir(setupCtx, cmd, f)
+	interrupted := setupCtx.Err() != nil // before stopSetup, which cancels the ctx
 	stopSetup()
-	if setupCtx.Err() != nil {
-		return errors.New("demo: interrupted")
+	if interrupted {
+		err = errors.New("demo: interrupted")
 	}
 	if err != nil {
-		return err
+		cleanup()
+		return f, nil, err
 	}
-	if err := demoResolvePort(cmd, &f); err != nil {
-		return err
-	}
-
-	mode := modeStandalone
-	if demoFlags.Station {
-		mode = modeStation
-	}
-	return runDaemon(mode, f, demoFlags.NoTUI)
+	return f, cleanup, nil
 }
 
 // demoDirPrefix names the demo's temp dir under os.TempDir.

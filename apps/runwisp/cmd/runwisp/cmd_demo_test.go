@@ -111,3 +111,17 @@ func TestSweepStaleDemoDirs(t *testing.T) {
 		assert.DirExists(t, kept)
 	}
 }
+
+func TestPrepareDemoDirSeedsAndCleansUp(t *testing.T) {
+	testutil.StubSleep(t)
+
+	f, cleanup, err := prepareDemoDir(demoCmd, Flags{})
+	require.NoError(t, err)
+	assert.True(t, f.Throwaway)
+	assert.FileExists(t, f.CfgFile)
+	assert.FileExists(t, f.DBPath())
+
+	tmp := filepath.Dir(f.CfgFile)
+	cleanup()
+	assert.NoDirExists(t, tmp)
+}
