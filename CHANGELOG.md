@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - A Station runner in Docker boots with quieter logs: no "pass --no-tui" hint, and the generated Web UI password is logged as info, not a warning, while the Web UI only listens inside the container.
+- The web UI login screen sits on runwisp.com's teal smoke field, which follows your cursor and bursts where you click.
 
 ## [1.13.0] - 2026-12-10
 
