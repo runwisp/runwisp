@@ -186,7 +186,7 @@ export function runSummary(runs: Run[]) {
     const failures = runs.filter(isCountedFailure);
     const lastFailure = failures
         .map((r) => r.endedAt ?? "")
-        .sort()
+        .sort((a, b) => a.localeCompare(b))
         .at(-1);
     return {
         total: runs.length,
