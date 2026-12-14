@@ -4,9 +4,11 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/runwisp/runwisp/apps/runwisp/internal/datadir"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -80,4 +82,32 @@ func TestDemoTerminalRejection(t *testing.T) {
 	err := demoTerminalRejection(false, false)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "--no-tui")
+}
+
+// A demo killed without cleanup leaves its temp dir behind; the next demo
+// removes it, but never a dir a running demo (or its daemon) still holds.
+func TestSweepStaleDemoDirs(t *testing.T) {
+	root := t.TempDir()
+	mk := func(name string) string {
+		dir := filepath.Join(root, name)
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, "data"), 0o700))
+		return dir
+	}
+	own, stale, other := mk(demoDirPrefix+"own"), mk(demoDirPrefix+"stale"), mk("unrelated")
+	require.NoError(t, os.WriteFile(datadir.PidFilePath(filepath.Join(stale, "data")), []byte("1\n"), 0o600))
+	live := mk(demoDirPrefix + "live")
+	lock, err := datadir.AcquireDaemonLock(live)
+	require.NoError(t, err)
+	defer lock.Release()
+	daemon := mk(demoDirPrefix + "daemon")
+	daemonLock, err := datadir.AcquireDaemonLock(filepath.Join(daemon, "data"))
+	require.NoError(t, err)
+	defer daemonLock.Release()
+
+	sweepStaleDemoDirs(root, own)
+
+	assert.NoDirExists(t, stale)
+	for _, kept := range []string{own, live, daemon, other} {
+		assert.DirExists(t, kept)
+	}
 }

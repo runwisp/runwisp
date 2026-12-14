@@ -60,6 +60,9 @@ type daemonServices struct {
 	// TaskShutdownTimeout is [daemon] shutdown_timeout, read at shutdown. Atomic
 	// because a reload can change it from another goroutine.
 	TaskShutdownTimeout atomic.Int64
+	// KillOnShutdown skips every graceful stop: shutdown SIGKILLs all runs at
+	// once. Set for `runwisp demo`, whose data is throwaway.
+	KillOnShutdown bool
 	// ServiceLaunchCancel aborts the background depends_on launcher goroutines.
 	// Called at the start of graceful shutdown so a dependent still waiting on a
 	// dependency doesn't start mid-teardown. Services are supervised in both
@@ -188,6 +191,7 @@ func initDaemonServices(ctx context.Context, cfg *daemonConfig, db *storage.SQLi
 		StartServices:       func() { startServiceInstances(launchCtx, taskManager, tasksMap) },
 		UnfinishedRuns:      unfinished,
 		InitWarnings:        initWarnings,
+		KillOnShutdown:      f.Throwaway,
 	}
 	svc.TaskShutdownTimeout.Store(int64(cfg.Config.Daemon.ShutdownTimeout))
 	return svc, nil

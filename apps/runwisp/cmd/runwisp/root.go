@@ -35,6 +35,9 @@ type Flags struct {
 	Port      int
 	// NoHTTP is `daemon --no-http`: serve only the control socket.
 	NoHTTP bool
+	// Throwaway marks the demo's temp instance: shutdown kills every run at
+	// once instead of waiting out graceful stops.
+	Throwaway bool
 
 	// logLevelRaw and logFormatRaw hold the raw CLI flag values; PersistentPreRunE
 	// resolves them (with RUNWISP_LOG_LEVEL / RUNWISP_LOG_FORMAT env fallbacks)

@@ -108,7 +108,12 @@ func Seed(ctx context.Context, db Store, cfg *config.Config, logDir string, now 
 }
 
 func seedWith(ctx context.Context, db Store, cfg *config.Config, logDir string, now time.Time, opts seedOptions) (int, error) {
-	tmp, err := os.MkdirTemp("", "runwisp-demo-seed-")
+	// Scratch lives under logDir, so a demo killed mid-seed leaves it inside
+	// its own temp dir rather than loose in os.TempDir.
+	if err := os.MkdirAll(logDir, 0o700); err != nil {
+		return 0, err
+	}
+	tmp, err := os.MkdirTemp(logDir, ".seed-")
 	if err != nil {
 		return 0, err
 	}

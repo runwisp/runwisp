@@ -217,11 +217,16 @@ func shutdownBudget(taskTimeout time.Duration) time.Duration {
 // deadline, [daemon] shutdown_timeout from the moment shutdown begins: cron
 // runs get their stop signal at once, services stop layer by layer in
 // reverse-dependency order meanwhile, and whatever is still running at the
-// deadline is SIGKILLed. The input layer (HTTP server, station connection)
+// deadline is SIGKILLed (at once with KillOnShutdown). The input layer (HTTP server, station connection)
 // drains alongside under its own short deadline. Both runHeadless and
 // runWithTUI funnel through here.
 func gracefulShutdown(cancelStation context.CancelFunc, stationWG *sync.WaitGroup, svc *daemonServices, srv *server.Server) {
 	taskTimeout := effectiveTaskTimeout(time.Duration(svc.TaskShutdownTimeout.Load()))
+	if svc.KillOnShutdown {
+		// A deadline of now: no service gets its graceful stop, and finishDrain
+		// SIGKILLs every survivor straight away.
+		taskTimeout = 0
+	}
 	deadline := time.Now().Add(taskTimeout)
 
 	cancelStation()
