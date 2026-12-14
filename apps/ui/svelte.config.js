@@ -10,8 +10,9 @@ const config = {
 
     kit: {
         adapter: adapter({
-            pages: "build",
-            assets: "build",
+            // VITE_DEMO builds the static browser demo (src/lib/demo) instead.
+            pages: process.env.VITE_DEMO ? "build-demo" : "build",
+            assets: process.env.VITE_DEMO ? "build-demo" : "build",
             fallback: "index.html",
             precompress: false,
             strict: false,

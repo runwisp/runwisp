@@ -157,9 +157,11 @@ tasks:
     script: 'cd ../ui && playwright test'
     deps:
       - '~:build'
+      - '~:web-demo'
     inputs:
       - '/apps/ui/e2e/**/*'
       - '/apps/ui/playwright.config.ts'
+      - '/apps/ui/scripts/serve-static.ts'
 
   screenshots:
     # Regenerates the docs Web UI *and* TUI screenshots (apps/docs) from a
@@ -233,6 +235,35 @@ tasks:
     options:
       # Writes binary media into apps/docs and drives live runs, not cacheable.
       cache: false
+
+  web-demo:
+    # Builds the static browser demo into apps/ui/build-demo: the Web UI with a
+    # mock daemon in the page (apps/ui/src/lib/demo) serving a snapshot of a
+    # demo-seeded daemon. Deploy the directory to any static host, e.g.
+    # `bunx wrangler pages deploy apps/ui/build-demo`. test-e2e smoke-tests the
+    # result (e2e/web-demo.spec.ts). On runwisp for the same project-graph
+    # reason as test-e2e: the snapshot needs the built binary.
+    description: 'Build the static Web UI demo (mock API in the browser).'
+    script: |
+      set -e
+      cd ../ui
+      { [ -L .svelte-kit ] && rm -f .svelte-kit || true; }
+      rm -rf build-demo
+      VITE_DEMO=1 vite build
+      bun scripts/demo-snapshot.ts
+    deps:
+      - '~:build'
+    # The snapshot comes from the binary, so its sources count too.
+    inputs:
+      - '@group(ui_src)'
+      - '@group(go)'
+      - '@group(embeds)'
+      - '/apps/ui/scripts/demo-snapshot.ts'
+      - '/apps/ui/e2e/screenshots/global-setup.ts'
+    outputs:
+      - '/apps/ui/build-demo'
+    options:
+      mutex: 'svelte-kit-sync'
 
   dev:
     description: 'Build, then run the binary (pass args after --).'

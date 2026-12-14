@@ -5,6 +5,7 @@ import { defineConfig, devices } from "@playwright/test";
 import { runPort } from "./e2e/fixtures/daemon-boot";
 
 const port = await runPort("E2E_PORT");
+const demoPort = await runPort("E2E_DEMO_PORT");
 
 export default defineConfig({
     testDir: "./e2e",
@@ -35,6 +36,13 @@ export default defineConfig({
         screenshot: "only-on-failure",
     },
 
+    // The static browser demo, built into build-demo by runwisp:web-demo.
+    webServer: {
+        command: `bun scripts/serve-static.ts build-demo ${String(demoPort)}`,
+        url: `http://127.0.0.1:${String(demoPort)}/demo-snapshot.json`,
+        reuseExistingServer: false,
+    },
+
     projects: [
         {
             name: "authenticated",
@@ -60,6 +68,11 @@ export default defineConfig({
             testMatch: ["auth.spec.ts"],
             dependencies: ["authenticated"],
             use: { ...devices["Desktop Chrome"] },
+        },
+        {
+            name: "web-demo",
+            testMatch: ["web-demo.spec.ts"],
+            use: { ...devices["Desktop Chrome"], baseURL: `http://127.0.0.1:${String(demoPort)}` },
         },
     ],
 });
