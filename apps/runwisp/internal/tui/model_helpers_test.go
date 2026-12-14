@@ -161,7 +161,7 @@ func TestMainHeaderHeight_Dashboard(t *testing.T) {
 func TestMainHeaderHeight_ActiveTask(t *testing.T) {
 	tasks := []model.Task{{Name: "backup-db"}}
 	m := newTestModel(tasks)
-	// Sidebar items: [Dashboard(0), Runs(1), Notifications(2), backup-db(3), Info(4), Debug(5)]
+	// Sidebar items: [Dashboard(0), Runs(1), Notifications(2), backup-db(3), Info(4)]
 	selectSidebarItem(&m, 3)
 	if m.sidebar.ActiveTask() != "backup-db" {
 		t.Fatalf("expected active task backup-db, got %q", m.sidebar.ActiveTask())

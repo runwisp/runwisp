@@ -4,6 +4,7 @@
 package execlist
 
 import (
+	"image/color"
 	"strings"
 	"testing"
 	"time"
@@ -953,8 +954,7 @@ func TestView_ScopedListLeadsWithStartTime(t *testing.T) {
 	w.SetLocation(time.UTC)
 	w.SetFilter("backup")
 	w.ApplyFetch([]uikit.ExecListItem{{
-		Run:     model.Run{ID: "01JRUNIDXXXXXXXXXXSHORTID", TaskName: "backup", Status: model.PhaseEnded, EndReason: &ok, CreatedAt: started},
-		TimeAgo: "14m ago",
+		Run: model.Run{ID: "01JRUNIDXXXXXXXXXXSHORTID", TaskName: "backup", Status: model.PhaseEnded, EndReason: &ok, CreatedAt: started},
 	}}, 0, 1)
 	l := NewExecList(w)
 	l.SetSize(90, 10)
@@ -1006,7 +1006,7 @@ func TestView_ScopedListShowsRunUsage(t *testing.T) {
 	if out := ansi.Strip(l.View()); strings.Contains(out, "CPU") || strings.Contains(out, "RAM") {
 		t.Errorf("unexpected usage columns on a narrow Home: %q", out)
 	}
-	l.SetSize(120, 10)
+	l.SetSize(130, 10)
 	out = ansi.Strip(l.View())
 	for _, want := range []string{" CPU ", " RAM ", " OUTPUT ", " 2s ", " 20 MB "} {
 		if !strings.Contains(out, want) {
@@ -1077,16 +1077,16 @@ func TestOutputCell_FlagsRunOutsideBand(t *testing.T) {
 }
 
 func TestComputeColWidths_HomeAddsUsageWhenWide(t *testing.T) {
-	cw := computeColWidths(114, 0)
+	cw := computeColWidths(124, 0)
 	if cw.cpu != usageColCap || cw.mem != usageColCap || cw.output != outputColCap || cw.first != taskColIdeal {
-		t.Fatalf("expected CPU, RAM and OUTPUT at their caps at 114 cells, got %+v", cw)
+		t.Fatalf("expected CPU, RAM and OUTPUT at their caps at 124 cells, got %+v", cw)
 	}
-	if got := cw.rowWidth(); got != 114 {
-		t.Fatalf("expected the row to fill 114 cells, got %d", got)
+	if got := cw.rowWidth(); got != 124 {
+		t.Fatalf("expected the row to fill 124 cells, got %d", got)
 	}
 	// One cell narrower, Home is the plain table again.
-	if cw := computeColWidths(113, 0); cw.cpu != 0 || cw.mem != 0 || cw.output != 0 || cw.trigger == 0 {
-		t.Fatalf("expected no usage columns at 113 cells, got %+v", cw)
+	if cw := computeColWidths(123, 0); cw.cpu != 0 || cw.mem != 0 || cw.output != 0 || cw.trigger == 0 {
+		t.Fatalf("expected no usage columns at 123 cells, got %+v", cw)
 	}
 }
 
@@ -1099,17 +1099,17 @@ func TestComputeColWidths_HomeUsageFitsMaxContentWidth(t *testing.T) {
 }
 
 func TestComputeColWidths_ScopedDropsTriggerThenOutputThenUsage(t *testing.T) {
-	if cw := computeColWidths(72, timeColW); cw.cpu == 0 || cw.mem == 0 || cw.output == 0 || cw.trigger == 0 || cw.started != 0 {
-		t.Fatalf("expected every column but STARTED at 72 cells, got %+v", cw)
+	if cw := computeColWidths(83, timeColW); cw.cpu == 0 || cw.mem == 0 || cw.output == 0 || cw.trigger == 0 || cw.started != 0 {
+		t.Fatalf("expected every column but STARTED at 83 cells, got %+v", cw)
 	}
-	if cw := computeColWidths(68, timeColW); cw.trigger != 0 || cw.output == 0 {
-		t.Fatalf("expected only TRIGGER hidden at 68 cells, got %+v", cw)
+	if cw := computeColWidths(79, timeColW); cw.trigger != 0 || cw.output == 0 {
+		t.Fatalf("expected only TRIGGER hidden at 79 cells, got %+v", cw)
 	}
-	if cw := computeColWidths(60, timeColW); cw.output != 0 || cw.mem == 0 {
-		t.Fatalf("expected OUTPUT hidden before RAM at 60 cells, got %+v", cw)
+	if cw := computeColWidths(71, timeColW); cw.output != 0 || cw.mem == 0 {
+		t.Fatalf("expected OUTPUT hidden before RAM at 71 cells, got %+v", cw)
 	}
-	if cw := computeColWidths(52, timeColW); cw.mem != 0 || cw.cpu == 0 {
-		t.Fatalf("expected RAM hidden before CPU at 52 cells, got %+v", cw)
+	if cw := computeColWidths(63, timeColW); cw.mem != 0 || cw.cpu == 0 {
+		t.Fatalf("expected RAM hidden before CPU at 63 cells, got %+v", cw)
 	}
 }
 
@@ -1142,19 +1142,30 @@ func TestLiveCells_RunningShowsLiveUsageAndOutput(t *testing.T) {
 	}
 }
 
-func TestStampCell_DateAndTimeColoredApart(t *testing.T) {
+// A stamp lines its clock and age up under the rows above: the date is
+// right-aligned and in its own colour, the age muted, and a narrow column
+// drops the age first.
+func TestStamp_RenderLinesUpAndNarrows(t *testing.T) {
 	st := uikit.OnBg(uikit.ColorBg, uikit.ColorText)
-	got := stampCell("Jan  2 15:04", 14, st, uikit.ColorTextDim)
-	if want := st.Foreground(uikit.ColorTextDim).Render("Jan  2 ") + st.Render("15:04  "); got != want {
+	dim, muted := color.Color(uikit.ColorTextDim), color.Color(uikit.ColorTextMuted)
+	old := stamp{date: "Dec  2", clock: "23:10", age: "11d ago", dateFg: dim, ageFg: muted}
+	if got, want := old.render(24, st), st.Foreground(dim).Render("Dec  2 ")+st.Render("23:10  ")+st.Foreground(muted).Render("11d ago   "); got != want {
 		t.Errorf("stamp = %q, want %q", got, want)
 	}
-	if got, want := stampCell("5m ago", 14, st, uikit.ColorTextDim), st.Render("5m ago        "); got != want {
-		t.Errorf("relative = %q, want one colour %q", got, want)
+	today := stamp{clock: "14:32", age: "5m ago", dateFg: dim, ageFg: muted}
+	if got := ansi.Strip(today.render(24, st)); got != "       14:32  5m ago    " {
+		t.Errorf("today = %q, want the clock under the clocks above", got)
+	}
+	if got := ansi.Strip(old.render(14, st)); got != "Dec  2 23:10  " {
+		t.Errorf("narrow = %q, want the age dropped", got)
+	}
+	if got := ansi.Strip(old.render(8, st)); got != "23:10   " {
+		t.Errorf("narrower = %q, want only the clock", got)
 	}
 }
 
 func TestComputeColWidths_ScopedWidensGapsEvenly(t *testing.T) {
-	for _, w := range []int{100, 114, 200} {
+	for _, w := range []int{110, 124, 200} {
 		cw := computeColWidths(w, timeColW)
 		if cw.rowWidth() != w {
 			t.Fatalf("w=%d: row = %d cells, want the full width", w, cw.rowWidth())
@@ -1186,6 +1197,32 @@ func TestView_ScopedListShowsEachDateOnce(t *testing.T) {
 	for i, want := range []string{"  Dec  7 12:00 ", "         11:00 ", "  Dec  6 23:00 "} {
 		if !strings.HasPrefix(lines[i+1], want) {
 			t.Errorf("row %d = %q, want prefix %q", i, lines[i+1], want)
+		}
+	}
+}
+
+// The Runs page shows when each run started both ways: the clock, to match
+// other logs, and the age, to tell a fresh run apart. It used to show only
+// the age for the last day.
+func TestView_HomeShowsClockAndAge(t *testing.T) {
+	ok := model.ReasonSuccess
+	recent, old := time.Now().Add(-5*time.Minute).UTC(), time.Now().Add(-30*time.Hour).UTC()
+	w := NewExecWindow(nil)
+	w.SetLocation(time.UTC)
+	w.ApplyFetch([]uikit.ExecListItem{
+		{Run: model.Run{ID: "a", TaskName: "backup", Status: model.PhaseEnded, EndReason: &ok, CreatedAt: recent}},
+		{Run: model.Run{ID: "b", TaskName: "report", Status: model.PhaseEnded, EndReason: &ok, CreatedAt: old}},
+	}, 0, 2)
+	l := NewExecList(w)
+	l.SetSize(120, 10)
+	out := ansi.Strip(l.View())
+	date := " Today "
+	if recent.Day() != time.Now().UTC().Day() {
+		date = recent.Format("Jan _2 ")
+	}
+	for _, want := range []string{date + recent.Format("15:04") + "  5m ago", old.Format("Jan _2 15:04") + "  1d ago"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("expected %q in\n%s", want, out)
 		}
 	}
 }

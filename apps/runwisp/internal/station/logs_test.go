@@ -357,6 +357,9 @@ func TestUpload_ArchiveWaitsForTheRunsUpdateAck(t *testing.T) {
 	log := newRunLog(t, h, "e1")
 	log.write(t, 0, 2, nil)
 	require.NoError(t, h.client.uploader.RegisterDispatch(t.Context(), "e1", false))
+	// A dispatched run is tracked until its finished update is stored, which
+	// keeps the welcome's RetryPending off it; without this the test races it.
+	h.client.tracker.TrackRunning("e1")
 	h.start(t)
 
 	log.finish(h)

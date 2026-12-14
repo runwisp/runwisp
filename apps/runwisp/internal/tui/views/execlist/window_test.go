@@ -683,10 +683,10 @@ func TestFindRun_EmptyWindow(t *testing.T) {
 
 // TestUpdateVisibleTimes covers the three visible-time refresh shapes:
 // fully-overlapping window, partially-overlapping (offset) window, and
-// empty window. Replaces "does not panic" with assertions on the actual
-// TimeAgo side effect on items that fall inside the refreshed range.
+// empty window, asserting that live runs inside the refreshed range get their
+// Duration.
 func TestUpdateVisibleTimes(t *testing.T) {
-	t.Run("full-overlap-sets-time-ago", func(t *testing.T) {
+	t.Run("full-overlap-sets-duration", func(t *testing.T) {
 		w := NewExecWindow(nil)
 		w.ApplyFetch(makeItems(
 			model.Run{ID: "r1", TaskName: "task", Status: model.PhaseRunning},
@@ -696,13 +696,13 @@ func TestUpdateVisibleTimes(t *testing.T) {
 
 		w.UpdateVisibleTimes(0, 3)
 
-		for i := 0; i < 3; i++ {
+		for _, i := range []int{0, 2} {
 			item := w.Item(i)
 			if item == nil {
 				t.Fatalf("expected item at %d", i)
 			}
-			if item.TimeAgo == "" {
-				t.Fatalf("expected TimeAgo populated for item %d after refresh", i)
+			if item.Duration == "" {
+				t.Fatalf("expected Duration populated for live item %d after refresh", i)
 			}
 		}
 	})
@@ -717,9 +717,9 @@ func TestUpdateVisibleTimes(t *testing.T) {
 		// scroll=9 below windowStart=10; scroll+vpH=12 overlaps the window.
 		w.UpdateVisibleTimes(9, 3)
 
-		// Items at indices 10 and 11 should have TimeAgo populated.
-		if got := w.Item(10); got == nil || got.TimeAgo == "" {
-			t.Fatalf("expected item 10 with non-empty TimeAgo after refresh, got %+v", got)
+		// The live item at index 10 should have its Duration populated.
+		if got := w.Item(10); got == nil || got.Duration == "" {
+			t.Fatalf("expected item 10 with non-empty Duration after refresh, got %+v", got)
 		}
 	})
 

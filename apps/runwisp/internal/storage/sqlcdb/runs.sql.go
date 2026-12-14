@@ -155,6 +155,50 @@ func (q *Queries) DeleteRunsByIDs(ctx context.Context, ids []string) error {
 	return err
 }
 
+const getLastEndedRun = `-- name: GetLastEndedRun :one
+SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason, signal FROM runs
+WHERE task_name = ? AND deleted_at IS NULL AND status = 'ended'
+  AND (started_at IS NOT NULL OR is_failure = 1)
+ORDER BY COALESCE(started_at, created_at) DESC, id DESC
+LIMIT 1
+`
+
+// The newest ended run of a task, counted the way GetLastRun counts. It is
+// GetLastRun's run unless that one is still in progress.
+func (q *Queries) GetLastEndedRun(ctx context.Context, taskName string) (Run, error) {
+	row := q.db.QueryRowContext(ctx, getLastEndedRun, taskName)
+	var i Run
+	err := row.Scan(
+		&i.ID,
+		&i.ExecutionID,
+		&i.TaskName,
+		&i.Status,
+		&i.EndReason,
+		&i.ExitCode,
+		&i.StartedAt,
+		&i.EndedAt,
+		&i.TriggeredBy,
+		&i.CreatedAt,
+		&i.RetryAttempt,
+		&i.RetryOfRunID,
+		&i.InstanceIndex,
+		&i.ParamsJson,
+		&i.DeletedAt,
+		&i.IsFailure,
+		&i.PeakMemoryBytes,
+		&i.CpuTimeMs,
+		&i.StdoutLines,
+		&i.StderrLines,
+		&i.Pgid,
+		&i.ProcessStart,
+		&i.PurgePending,
+		&i.StreakID,
+		&i.SkipReason,
+		&i.Signal,
+	)
+	return i, err
+}
+
 const getLastRun = `-- name: GetLastRun :one
 SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason, signal FROM runs
 WHERE task_name = ? AND deleted_at IS NULL

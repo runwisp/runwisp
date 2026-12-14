@@ -38,6 +38,7 @@ var (
 	Quit         = Binding{Keys: "q / ctrl+c", Desc: "quit", Bar: "q/^C quit"}
 	NotifPanel   = Binding{Keys: "n", Desc: "go to notifications", Bar: "n notifications"}
 	Warnings     = Binding{Keys: "w", Desc: "list config warnings (Home)"}
+	Debug        = Binding{Keys: "`", Desc: "open / close the daemon's log (Debug)"}
 	ReloadConfig = Binding{Keys: "R", Desc: "reload runwisp.toml", Bar: "R reload", Writes: true}
 	SearchLogs   = Binding{Keys: "/", Desc: "search logs of the focused task"}
 	// FilterTasks shares `/` with SearchLogs; it applies when the sidebar is
@@ -72,11 +73,11 @@ var (
 // Dashboard keys, active while a dashboard row has focus. f, o and / drive
 // the task list at the bottom of the page.
 var (
-	Panels     = Binding{Keys: "tab / shift+tab", Desc: "next / previous panel", Bar: "tab panels"}
-	TaskFilter = Binding{Keys: "f", Desc: "task list: next tab (all, attention, running...)", Bar: "f filter"}
-	TaskSort   = Binding{Keys: "o", Desc: "task list: sort by priority, last activity, next run, name", Bar: "o sort"}
-	TaskGroup  = Binding{Keys: "t", Desc: "task list: show one group", Bar: "t group"}
-	TaskSearch = Binding{Keys: "/", Desc: "task list: search", Bar: "/ search"}
+	Panels     = Binding{Keys: "tab / shift+tab", Desc: "next / previous dashboard panel", Bar: "tab panels"}
+	TaskFilter = Binding{Keys: "f", Desc: "next tab: all, attention, running...", Bar: "f filter"}
+	TaskSort   = Binding{Keys: "o", Desc: "sort: priority, last activity, next run, name", Bar: "o sort"}
+	TaskGroup  = Binding{Keys: "t", Desc: "show one group", Bar: "t group"}
+	TaskSearch = Binding{Keys: "/", Desc: "search task names", Bar: "/ search"}
 )
 
 // Run-list filter action, active when the executions list is focused.
@@ -104,10 +105,12 @@ var (
 	DownloadDel = Binding{Keys: "d / D", Desc: "download log / delete run", Writes: true}
 	Fullscreen  = Binding{Keys: "f", Desc: "fullscreen logs", Bar: "f fullscreen"}
 	TopEnd      = Binding{Keys: "g / G", Desc: "jump to top / end"}
-	Page        = Binding{Keys: "pgup/pgdn", Desc: "page through logs", Bar: "pgup/pgdn page"}
-	FrameHist   = Binding{Keys: "[ / ] · enter", Desc: "prev/next redraw · view frame history"}
+	Page        = Binding{Keys: "pgup / pgdn", Desc: "page through logs", Bar: "pgup/pgdn page"}
+	FrameHist   = Binding{Keys: "[ / ] · enter", Desc: "previous / next redraw · frame history"}
 	Find        = Binding{Keys: "ctrl+f", Desc: "find in this run's log", Bar: "^F find"}
-	FindStep    = Binding{Keys: "n / N · home / end · pgup / pgdn", Desc: "find: next / previous, first / last, jump 10%"}
+	FindNext    = Binding{Keys: "n / N", Desc: "find: next / previous match"}
+	FindEnds    = Binding{Keys: "home / end", Desc: "find: first / last match"}
+	FindJump    = Binding{Keys: "pgup / pgdn", Desc: "find: jump 10% of the log"}
 	Scroll      = Binding{Bar: "↑↓ scroll"}
 	Pan         = Binding{Bar: "←→ pan"}
 	BackToList  = Binding{Bar: "esc/⌫ back"}
@@ -137,12 +140,12 @@ var (
 // Each row's Keys/Desc come from the bindings above, so the overlay and the
 // contextual bars are guaranteed consistent.
 var OverlaySections = []Section{
-	{Title: "Global", Bindings: []Binding{Help, Quit, NotifPanel, Warnings, ReloadConfig, SearchLogs}},
-	{Title: "Navigate", Bindings: []Binding{Move, SwitchPanel, Open, Back, FilterTasks}},
-	{Title: "Dashboard", Bindings: []Binding{Panels, TaskFilter, TaskSort, TaskGroup, TaskSearch}},
+	{Title: "Global", Bindings: []Binding{Help, Quit, NotifPanel, Warnings, ReloadConfig, SearchLogs, Debug}},
+	{Title: "Navigate", Bindings: []Binding{Move, SwitchPanel, Panels, Open, Back, FilterTasks}},
+	{Title: "Dashboard tasks", Bindings: []Binding{TaskFilter, TaskSort, TaskGroup, TaskSearch}},
 	{Title: "Task", Bindings: []Binding{Run, Stop, Pause, OpenRun, TaskInfo, Undo}},
 	{Title: "Run list", Bindings: []Binding{Filter, Sort, Select, SelectRange, SelectAll, BulkDelete, BulkCancel, BulkRerun, ClearSelect}},
-	{Title: "Exec view", Bindings: []Binding{Retry, DownloadDel, Fullscreen, TopEnd, Page, FrameHist, Find, FindStep}},
+	{Title: "Exec view", Bindings: []Binding{Retry, DownloadDel, Fullscreen, TopEnd, Page, FrameHist, Find, FindNext, FindEnds, FindJump}},
 	{Title: "Run dialog", Bindings: []Binding{FlagToggle, ChooseOpt, IncludeOmit, RunCancel}},
 	{Title: "Notifications", Bindings: []Binding{NotifOpen, NotifRead, NotifReadAll}},
 }

@@ -14,28 +14,27 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
 )
 
-// ActivityHours is how many hours of activity the dashboard fetches. The
-// chart shows as many of the latest as fit its width (see ChartHours).
-const ActivityHours = 36
+// ActivityHours is how many hours the chart covers: the last 24, as the Web
+// UI's. A fixed day keeps the title and the totals under it the same at any
+// terminal width.
+const ActivityHours = 24
 
-// Chart geometry: bars are chartBarW cells wide with a one-cell gap, or one
-// cell wide when that would leave fewer than chartMinHours. The scale labels
-// follow the last bar; chartScaleW keeps room for any CompactCount.
-const (
-	chartBarW     = 2
-	chartMinHours = 12
-	chartScaleW   = 5
-)
+// chartScaleW keeps room after the last bar for the scale labels, any
+// CompactCount.
+const chartScaleW = 5
 
 // ChartHours is how many hours, and how wide each bar, fit a chart width
-// cells wide, capped at available.
+// cells wide: all available hours, each bar as wide as the plot allows with a
+// one-cell gap after it. Only a plot too narrow for one-cell bars shows
+// fewer, the latest. The pitch is even, so a few cells may be left over to the
+// right of the labels.
 func ChartHours(width, available int) (hours, barW int) {
 	plot := max(width-chartScaleW, 0)
-	barW = chartBarW
-	if (plot+1)/(barW+1) < chartMinHours {
-		barW = 1
+	pitch := (plot + 1) / max(available, 1)
+	if pitch < 2 {
+		return min((plot+1)/2, available), 1
 	}
-	return max(min((plot+1)/(barW+1), available), 0), barW
+	return available, pitch - 1
 }
 
 // ActivityWindowStart is the start of the ActivityHours-long window of whole
@@ -129,14 +128,15 @@ func CompactCount(n int64) string {
 	return strconv.FormatInt(n, 10)
 }
 
-// Health splits tasks into healthy (running included), needing attention, and
-// paused or stopped, as the web's health ring.
+// Health splits tasks into healthy (running included), needing attention (a
+// failure, even while running again), and paused or stopped, as the web's
+// health ring.
 func Health(tasks []TaskOverview) (healthy, attention int) {
 	for _, t := range tasks {
-		switch t.State {
-		case StateAttention:
+		switch {
+		case t.Failure != nil:
 			attention++
-		case StatePaused, StateStopped:
+		case t.State == StatePaused || t.State == StateStopped:
 		default:
 			healthy++
 		}
@@ -214,8 +214,10 @@ func barCell(segs []segment, row int, bg color.Color) string {
 
 // renderChart draws the hours as height rows of stacked bars barW cells wide
 // with one-cell gaps, the scale labelled on the right, then a row of hour
-// marks. ChartHours picks how many hours fit width.
-func renderChart(hours []Hour, width, barW, height int, loc *time.Location) []string {
+// marks, all centered in width. ChartHours picks how many hours fit width.
+// The hovered bar (an index into hours, -1 for none) sits on a raised
+// background. left is the first bar's column.
+func renderChart(hours []Hour, width, barW, height, hovered int, loc *time.Location) (lines []string, left int) {
 	bg := uikit.ColorBg
 	muted := uikit.OnBg(bg, uikit.ColorTextMuted)
 	var peak int64
@@ -223,19 +225,25 @@ func renderChart(hours []Hour, width, barW, height int, loc *time.Location) []st
 		peak = max(peak, h.Total())
 	}
 	scaleTop := NiceCeil(peak)
-	plotW := max(width-chartScaleW, 0)
 	pitch := barW + 1
 	colX := func(i int) int { return i * pitch }
 	chartW := max(colX(len(hours))-1, 0)
+	labelW := max(len(CompactCount(scaleTop)), len("0"))
+	left = max((width-chartW-1-labelW)/2, 0)
+	pad := uikit.FillBg(left, bg)
 
-	lines := make([]string, 0, height+1)
+	lines = make([]string, 0, height+1)
 	for r := height - 1; r >= 0; r-- {
 		var b strings.Builder
 		for i, h := range hours {
 			if i > 0 {
 				b.WriteString(uikit.FillBg(1, bg))
 			}
-			b.WriteString(strings.Repeat(barCell(barSegments(h.Outcomes, scaleTop, height), r, bg), barW))
+			barBg := bg
+			if i == hovered {
+				barBg = uikit.ColorBgRaised
+			}
+			b.WriteString(strings.Repeat(barCell(barSegments(h.Outcomes, scaleTop, height), r, barBg), barW))
 		}
 		label := ""
 		switch r {
@@ -244,13 +252,19 @@ func renderChart(hours []Hour, width, barW, height int, loc *time.Location) []st
 		case 0:
 			label = "0"
 		}
-		line := b.String() + muted.Render(" "+label)
+		line := pad + b.String() + muted.Render(" "+label)
 		lines = append(lines, uikit.PadLine(line, width, bg))
 	}
 
-	// Hour marks every six hours at the start of their column, none close
-	// enough to "now" to run into it.
-	marks := []rune(strings.Repeat(" ", plotW))
+	lines = append(lines, uikit.PadLine(pad+muted.Render(hourMarks(hours, pitch, chartW, loc)), width, bg))
+	return lines, left
+}
+
+// hourMarks labels every sixth hour at the start of its column, none close
+// enough to "now" to run into it, with "now" at the right end.
+func hourMarks(hours []Hour, pitch, chartW int, loc *time.Location) string {
+	colX := func(i int) int { return i * pitch }
+	marks := []rune(strings.Repeat(" ", chartW))
 	now := []rune("now")
 	const markW = len("15:04")
 	for i, h := range hours {
@@ -264,6 +278,24 @@ func renderChart(hours []Hour, width, barW, height int, loc *time.Location) []st
 	if chartW >= len(now) {
 		copy(marks[chartW-len(now):], now)
 	}
-	lines = append(lines, uikit.PadLine(muted.Render(string(marks)), width, bg))
-	return lines
+	return string(marks)
+}
+
+// hourDetail describes one bar for the chart's footer: its hour and what ran.
+func hourDetail(h Hour, loc *time.Location) []seg {
+	start := h.Start.In(loc)
+	out := []seg{plain(start.Format("15:04") + "–" + start.Add(time.Hour).Format("15:04"))}
+	if h.Total() == 0 {
+		return append(out, muted(" · no runs"))
+	}
+	for _, p := range []struct {
+		n     int64
+		label string
+		fg    color.Color
+	}{{h.Succeeded, " succeeded", colorSucceeded}, {h.Failed, " failed", colorFailed}, {h.Other, " other", colorOther}} {
+		if p.n > 0 {
+			out = append(out, muted(" · "), seg{text: "■ ", fg: p.fg}, plain(CompactCount(p.n)), muted(p.label))
+		}
+	}
+	return out
 }

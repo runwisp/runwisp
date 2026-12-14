@@ -99,17 +99,15 @@ func NewExecWindow(client *apiclient.Client) *ExecWindow {
 	}
 }
 
-func newExecListItem(run model.Run, loc *time.Location) uikit.ExecListItem {
+func newExecListItem(run model.Run) uikit.ExecListItem {
 	return uikit.ExecListItem{
 		Run:      run,
 		Duration: uikit.FormatDuration(run),
-		TimeAgo:  uikit.FormatTimeAgo(run.CreatedAt, loc),
 	}
 }
 
-func refreshExecListItem(item *uikit.ExecListItem, loc *time.Location) {
+func refreshExecListItem(item *uikit.ExecListItem) {
 	item.Duration = uikit.FormatDuration(item.Run)
-	item.TimeAgo = uikit.FormatTimeAgo(item.Run.CreatedAt, loc)
 }
 
 // SetLocation sets the zone used for the list's absolute time labels (the
@@ -268,7 +266,6 @@ func (w *ExecWindow) FetchAroundCmd(scroll, vpH int) func() (FetchResult, error)
 	filter := w.filterTask
 	statusFilter := statusFilterWire[w.statusFilter]
 	order := sortCycle[w.sort]
-	loc := w.loc
 	gen := w.gen
 	w.mu.Unlock()
 
@@ -300,7 +297,7 @@ func (w *ExecWindow) FetchAroundCmd(scroll, vpH int) func() (FetchResult, error)
 
 		items := make([]uikit.ExecListItem, len(runs))
 		for i, run := range runs {
-			items[i] = newExecListItem(run, loc)
+			items[i] = newExecListItem(run)
 		}
 
 		return FetchResult{Items: items, Offset: offset, Total: int(total), Gen: gen}, nil
@@ -366,7 +363,7 @@ func (w *ExecWindow) UpsertRun(run model.Run) {
 		for i := range w.items {
 			if w.items[i].Run.ID == run.ID {
 				w.items[i].Run = run
-				refreshExecListItem(&w.items[i], w.loc)
+				refreshExecListItem(&w.items[i])
 				return
 			}
 		}
@@ -385,7 +382,7 @@ func (w *ExecWindow) UpsertRun(run model.Run) {
 
 	// New run — prepend when window starts at 0 (i.e. viewing the top).
 	if w.windowStart == 0 {
-		item := newExecListItem(run, w.loc)
+		item := newExecListItem(run)
 		w.items = append([]uikit.ExecListItem{item}, w.items...)
 		w.idSet[run.ID] = struct{}{}
 		if len(w.items) > windowSize+50 {
@@ -425,7 +422,7 @@ func (w *ExecWindow) LatestRunning(taskName string) *model.Run {
 	return nil
 }
 
-// UpdateVisibleTimes refreshes TimeAgo/Duration for items in the viewport.
+// UpdateVisibleTimes refreshes the live runs' Duration in the viewport.
 func (w *ExecWindow) UpdateVisibleTimes(scroll, vpH int) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -439,7 +436,6 @@ func (w *ExecWindow) UpdateVisibleTimes(scroll, vpH int) {
 		if local < 0 || local >= len(w.items) {
 			continue
 		}
-		w.items[local].TimeAgo = uikit.FormatTimeAgo(w.items[local].Run.CreatedAt, w.loc)
 		if !w.items[local].Run.Status.IsTerminal() {
 			w.items[local].Duration = uikit.FormatDuration(w.items[local].Run)
 		}

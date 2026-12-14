@@ -48,6 +48,8 @@ type TaskDetailDialog struct {
 	commandScroll modalScroll
 	// paused reports that an operator paused the task's cron schedule.
 	paused bool
+	// nextRun is the scheduler's next fire, nil when none.
+	nextRun *time.Time
 	// loc is the zone the task's schedule is evaluated and shown in.
 	loc *time.Location
 }
@@ -287,7 +289,7 @@ func (d *TaskDetailDialog) kindRows(add func(label, value string)) {
 	if d.paused {
 		add("Next run", "paused")
 	} else {
-		add("Next run", home.NextCronRun(task.Cron, d.loc))
+		add("Next run", home.NextRunLabel(d.nextRun, d.loc))
 	}
 	if task.MaxConcurrent > 0 {
 		add("Concurrency", fmt.Sprintf("max %d · %s", task.MaxConcurrent, overlapLabel(task.OnOverlap)))
@@ -372,7 +374,7 @@ func (d *TaskDetailDialog) healthRows(row func(label, value string, color color.
 		out = append(out, row("Success rate", rate, uikit.ColorText))
 	}
 	if s.LastFailure != nil {
-		out = append(out, row("Last failure", uikit.FormatTimeAgo(*s.LastFailure, d.loc), uikit.ColorWarning))
+		out = append(out, row("Last failure", uikit.FormatWhen(*s.LastFailure, time.Now(), d.loc), uikit.ColorWarning))
 	} else {
 		out = append(out, row("Last failure", "none", uikit.ColorSuccess))
 	}

@@ -151,6 +151,27 @@ class NotificationStore {
         }
     }
 
+    /** Mark one notification read on the server, and locally. The SSE
+     * update that follows carries the authoritative unread count. */
+    async markRead(id: string): Promise<void> {
+        try {
+            const res = await this.#fetch(`/api/notifications/${encodeURIComponent(id)}/read`, {
+                method: "POST",
+                credentials: "include",
+            });
+            if (!res.ok) throw new Error(`Mark-read returned ${res.status.toString()}`);
+            // Only a row still unread here was flipped by this call; one the
+            // SSE update already stamped has its count applied.
+            const row = this.#items.find((n) => n.id === id);
+            if (!row || !isUnread(row)) return;
+            const now = new Date().toISOString();
+            this.#items = this.#items.map((n) => (n.id === id ? { ...n, readAt: now } : n));
+            this.#unread = Math.max(0, this.#unread - 1);
+        } catch (e) {
+            this.#logger.error("Failed to mark notification read", e);
+        }
+    }
+
     /** Stamp every currently-unread row read on the server, and apply the
      * change locally to the loaded slice. */
     async markAllRead(): Promise<void> {

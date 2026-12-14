@@ -5,7 +5,9 @@
     import { Check, Hash, RotateCw, SlidersHorizontal } from "@lucide/svelte";
     import Popover from "../Popover.svelte";
     import { CopyFeedback } from "../../utils/clipboard.svelte.js";
-    import { formatBytes, formatCalendarDate, formatClockTime } from "../../utils/format.js";
+    import { formatAge, formatBytes, formatClockTime, formatRunDay } from "../../utils/format.js";
+    import { TickingNow } from "../../utils/ticking-now.svelte.js";
+    import TriggerIcon from "./TriggerIcon.svelte";
     import { formatShortId } from "../../utils/id.js";
     import type { ResourceUsage, Run } from "@runwisp/common";
     import {
@@ -18,6 +20,10 @@
     let { run, live }: { run: Run; live: ResourceUsage | undefined } = $props();
 
     const runIdCopy = new CopyFeedback(1200);
+    const clock = new TickingNow();
+    $effect(() => clock.start());
+
+    let startedAt = $derived(run.startedAt ?? run.createdAt);
 
     let startDelay = $derived(runStartDelay(run));
     let retry = $derived(runRetryLabel(run));
@@ -31,16 +37,22 @@
 <div
     class="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[11.5px] text-on-surface-faint tabular-nums"
 >
-    <!-- No hover-for-the-full-timestamp here: the date sits right beside the
-         clock time, so a tooltip could only repeat it. The line wraps at narrow
-         widths instead of dropping the date and hiding it behind a hover. -->
-    <span data-testid="run-started" class="text-on-surface-muted">
-        {run.startedAt ? formatClockTime(run.startedAt) : "—"}
+    <!-- When, as the run lists show it: date and clock, then how long ago. No
+         hover-for-the-full-timestamp: the line wraps at narrow widths instead
+         of hiding the date behind a hover. -->
+    <span data-testid="run-started">
+        {formatRunDay(startedAt, clock.now)}
+        <span class="text-on-surface-muted">
+            {run.startedAt ? formatClockTime(run.startedAt) : "—"}
+        </span>
     </span>
     <span class="text-outline-hover" aria-hidden="true">·</span>
-    <span>{formatCalendarDate(run.startedAt ?? run.createdAt)}</span>
+    <span>{formatAge(startedAt, clock.now)}</span>
     <span class="text-outline-hover" aria-hidden="true">·</span>
-    <span>via {formatTriggeredByLabel(run.triggeredBy).toLowerCase()}</span>
+    <span class="inline-flex items-center gap-1">
+        <TriggerIcon trigger={run.triggeredBy} size={11} />
+        {formatTriggeredByLabel(run.triggeredBy).toLowerCase()}
+    </span>
     {#if startDelay}
         <span class="text-outline-hover" aria-hidden="true">·</span>
         <span

@@ -32,8 +32,8 @@ func makeGroupedTasks() []model.Task {
 }
 
 func TestBuildItems_NoTasks(t *testing.T) {
-	items := buildItems(nil)
-	// Dashboard, Runs, Info, Debug
+	items := buildItems(nil, false)
+	// Dashboard, Runs, Notifications, Info
 	require.GreaterOrEqual(t, len(items), 4)
 	assert.Equal(t, "Dashboard", items[0].label)
 	assert.Equal(t, "Runs", items[1].label)
@@ -41,16 +41,15 @@ func TestBuildItems_NoTasks(t *testing.T) {
 
 func TestBuildItems_FlatTasks(t *testing.T) {
 	tasks := makeTasks("alpha", "bravo")
-	items := buildItems(tasks)
+	items := buildItems(tasks, false)
 	labels := make([]string, len(items))
 	for i, item := range items {
 		labels[i] = item.label
 	}
-	assert.Equal(t, []string{"Dashboard", "Runs", "Notifications", "alpha", "bravo", "Info", "Debug"}, labels)
+	assert.Equal(t, []string{"Dashboard", "Runs", "Notifications", "alpha", "bravo", "Info"}, labels, "Debug stays hidden until its key opens it")
 	assert.Contains(t, labels, "alpha")
 	assert.Contains(t, labels, "bravo")
 	assert.Contains(t, labels, "Info")
-	assert.Contains(t, labels, "Debug")
 }
 
 func TestBuildGroupItems(t *testing.T) {
@@ -75,7 +74,7 @@ func TestBuildItems_GroupsSortedByGroupName(t *testing.T) {
 	items := buildItems([]model.Task{
 		{Name: "fail-test", Group: "Tests"},
 		{Name: "rclone", Group: "Backups"},
-	})
+	}, false)
 
 	var headers []string
 	for _, item := range items {
@@ -430,7 +429,7 @@ func TestSidebar_FilterNarrowsToMatchingTasks(t *testing.T) {
 	assert.True(t, s.Filtering(), "StartFilter enters the sub-mode")
 	assert.Equal(t, "", s.filter)
 
-	s.FilterAppend("alp")
+	typeFilter(&s, "alp")
 	assert.Equal(t, "alp", s.filter)
 
 	// Only the two tasks containing "alp" survive; the cursor lands on a match.
@@ -444,15 +443,22 @@ func TestSidebar_FilterNarrowsToMatchingTasks(t *testing.T) {
 	assert.Contains(t, []string{"alpha", "alpaca"}, s.CursorTaskName())
 
 	// Backspace widens the query back to "al" — still both tasks.
-	s.FilterBackspace()
+	s.FilterKey(tea.KeyPressMsg{Code: tea.KeyBackspace})
 	assert.Equal(t, "al", s.filter)
+	// Terminals that send ^H for backspace arrive as ctrl+h.
+	s.FilterKey(tea.KeyPressMsg{Code: 'h', Mod: tea.ModCtrl})
+	assert.Equal(t, "a", s.filter)
+}
+
+func typeFilter(s *Sidebar, text string) {
+	s.FilterKey(tea.KeyPressMsg{Code: []rune(text)[0], Text: text})
 }
 
 func TestSidebar_ViewRendersFilterLine(t *testing.T) {
 	s := NewSidebar("RunWisp", "0.1.0", "", makeTasks("alpha", "beta"))
 	s.SetSize(24, 20)
 	s.StartFilter()
-	s.FilterAppend("alp")
+	typeFilter(&s, "alp")
 
 	out := s.View()
 	assert.Contains(t, out, "alp", "the filter header echoes the active query")
@@ -462,23 +468,23 @@ func TestSidebar_FilterWithNoMatchesSaysSo(t *testing.T) {
 	s := NewSidebar("RunWisp", "0.1.0", "", makeTasks("alpha", "beta"))
 	s.SetSize(24, 20)
 	s.StartFilter()
-	s.FilterAppend("zzz")
+	typeFilter(&s, "zzz")
 	assert.Contains(t, s.View(), "no matching tasks", "an empty result must not leave the list blank")
 }
 
-func TestSidebar_FilterBackspaceEmptyIsNoOp(t *testing.T) {
+func TestSidebar_FilterBackspaceOnEmptyLeavesTheFilter(t *testing.T) {
 	s := NewSidebar("RunWisp", "0.1.0", "", makeTasks("alpha"))
 	s.SetSize(20, 20)
 	s.StartFilter()
-	s.FilterBackspace() // empty query → nothing to remove
-	assert.Equal(t, "", s.filter)
+	s.FilterKey(tea.KeyPressMsg{Code: tea.KeyBackspace})
+	assert.False(t, s.Filtering(), "backspace with nothing typed closes the filter")
 }
 
 func TestSidebar_StopFilterRestoresFullList(t *testing.T) {
 	s := NewSidebar("RunWisp", "0.1.0", "", makeTasks("alpha", "beta"))
 	s.SetSize(20, 20)
 	s.StartFilter()
-	s.FilterAppend("alp")
+	typeFilter(&s, "alp")
 	require.Less(t, len(s.items), len(s.allItems), "filter narrows the list")
 
 	s.StopFilter()
@@ -491,7 +497,7 @@ func TestSidebar_SelectFilterCursorActivatesAndExits(t *testing.T) {
 	s := NewSidebar("RunWisp", "0.1.0", "", makeTasks("alpha", "beta"))
 	s.SetSize(20, 20)
 	s.StartFilter()
-	s.FilterAppend("beta")
+	typeFilter(&s, "beta")
 	require.Equal(t, "beta", s.CursorTaskName())
 
 	s.SelectFilterCursor()
@@ -503,7 +509,7 @@ func TestSidebar_RebuildPreservesSelectionAndExitsFilter(t *testing.T) {
 	s := NewSidebar("RunWisp", "0.1.0", "", makeTasks("alpha", "beta", "gamma"))
 	s.SetSize(20, 20)
 	s.StartFilter()
-	s.FilterAppend("beta")
+	typeFilter(&s, "beta")
 	s.SelectFilterCursor()
 	require.Equal(t, "beta", s.ActiveTask())
 

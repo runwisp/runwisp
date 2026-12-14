@@ -575,3 +575,21 @@ func TestHTMLTemplates_EscapeLinkURL_RunFailed(t *testing.T) {
 		assert.NotContains(t, string(out.Body), `b="`, name)
 	}
 }
+
+// TestInAppTemplate_LeavesTheRunIDOut: the in-app card already links its run,
+// so the body doesn't repeat the full run ID.
+func TestInAppTemplate_LeavesTheRunIDOut(t *testing.T) {
+	body, err := LoadDefaultTemplate("inapp")
+	require.NoError(t, err)
+	r, err := NewTemplateRenderer("inapp:test", body, DefaultTitle, TemplateContext{})
+	require.NoError(t, err)
+	out, err := r.Render(&notify.Event{
+		Kind:     notify.KindRunFailed,
+		Severity: notify.SevError,
+		TaskName: "t",
+		Reason:   "exit code 1",
+		Run:      &model.Run{ID: "01KRK9SS7MKEWN4F49R30ZM74N", TaskName: "t"},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "exit code 1", string(out.Body))
+}

@@ -29,7 +29,6 @@ func benchModel(nRuns int) Model {
 				CreatedAt: base.Add(-time.Duration(i) * time.Minute),
 			},
 			Duration: "1.2s",
-			TimeAgo:  "3m ago",
 		}
 	}
 	m.execWindow.ApplyFetch(items, 0, nRuns)

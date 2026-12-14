@@ -55,7 +55,6 @@ type TickMsg struct{}
 type ExecListItem struct {
 	Run      model.Run
 	Duration string
-	TimeAgo  string
 }
 
 type DebugLogMsg struct {
@@ -134,8 +133,10 @@ type TaskStateMsg struct {
 	Usage    map[string]model.ResourceUsage
 	Stopped  map[string]bool
 	LastRuns map[string]model.Run
-	Commands map[string]string
-	Err      error
+	// LastEnded is each task's newest ended run (the API's lastEndedRun).
+	LastEnded map[string]model.Run
+	Commands  map[string]string
+	Err       error
 }
 
 // BusyTasksMsg names the tasks with a pending or running run, fetched when
@@ -285,10 +286,9 @@ type MetricsHistoryMsg struct {
 	Err     error
 }
 
-// DashboardRunsMsg delivers the dashboard's run lists: the newest runs by
-// start, the running ones, and the count of every run recorded.
+// DashboardRunsMsg delivers the dashboard's running runs and the count of
+// every run recorded.
 type DashboardRunsMsg struct {
-	Recent  []model.Run
 	Running []model.Run
 	Total   int64
 	Err     error

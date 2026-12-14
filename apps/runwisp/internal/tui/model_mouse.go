@@ -8,6 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/views/dashboard"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/views/execlist"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/views/home"
 )
@@ -195,7 +196,7 @@ func (m Model) handleHomePageClick(x, y int) (tea.Model, tea.Cmd) {
 	} else {
 		// The header strip scrolls with the dashboard: hit-test content lines.
 		cy := y + m.dashboard.Scroll()
-		if cy == home.StarButtonY && home.StarButtonAt(x-m.contentLeft(), m.contentWidth(), m.star) {
+		if cy == home.StarButtonY && home.StarButtonAt(x-m.contentLeft(), m.pageWidth(), m.star) {
 			return m, starCmd(m.star)
 		}
 		if cy == home.NoticesY && home.WarningsNoticeAt(m.info, x-m.contentLeft()) {
@@ -216,13 +217,16 @@ func (m Model) handleHomePageClick(x, y int) (tea.Model, tea.Cmd) {
 }
 
 // handleDashboardClick focuses the dashboard row under the pointer; a click
-// on the row that already has focus, or a double-click, opens it.
+// on the row that already has focus, or a double-click, opens it. Tabs and
+// links act on the first click, since focusing them alone does nothing.
 func (m Model) handleDashboardClick(x, y int) (tea.Model, tea.Cmd) {
 	t, ok := m.dashboard.TargetAt(x-m.contentLeft(), y-m.mainHeaderHeight())
 	if !ok {
 		return m, m.focusMainPanel()
 	}
-	open := m.dashboardFocused() && m.dashboard.IsCurrent(t)
+	open := t.Kind == dashboard.TargetTab || t.Kind == dashboard.TargetMore ||
+		t.Kind == dashboard.TargetNotifications ||
+		m.dashboardFocused() && m.dashboard.IsCurrent(t)
 	focusCmd := m.focusMainPanel()
 	m.dashboard.Select(t)
 	if open || m.detectDoubleClick(y) {

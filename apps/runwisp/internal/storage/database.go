@@ -50,6 +50,8 @@ type RunRepository interface {
 	// LastRuns returns, per task name, the newest run that started or failed
 	// (a missed run classed as a failure). Tasks without one are absent.
 	LastRuns(ctx context.Context, taskNames []string) (map[string]model.Run, error)
+	// LastEndedRuns is LastRuns counting only runs that ended.
+	LastEndedRuns(ctx context.Context, taskNames []string) (map[string]model.Run, error)
 	CountRunsFiltered(ctx context.Context, filter model.RunFilter, collapseSkips bool) (int64, error)
 	QueryRuns(ctx context.Context, q RunQuery) ([]model.Run, error)
 	ListRuns(ctx context.Context, q RunQuery) ([]model.Run, int64, error)
@@ -195,9 +197,17 @@ func (db *SQLiteDatabase) GetRun(ctx context.Context, id string) (*model.Run, er
 // ponytail: one indexed query per task; add a (task_name, started_at) index if
 // a task's retained history gets large enough for the sort to show.
 func (db *SQLiteDatabase) LastRuns(ctx context.Context, taskNames []string) (map[string]model.Run, error) {
+	return db.lastRunsBy(ctx, taskNames, db.q.GetLastRun)
+}
+
+func (db *SQLiteDatabase) LastEndedRuns(ctx context.Context, taskNames []string) (map[string]model.Run, error) {
+	return db.lastRunsBy(ctx, taskNames, db.q.GetLastEndedRun)
+}
+
+func (db *SQLiteDatabase) lastRunsBy(ctx context.Context, taskNames []string, get func(context.Context, string) (sqlcdb.Run, error)) (map[string]model.Run, error) {
 	out := make(map[string]model.Run, len(taskNames))
 	for _, name := range taskNames {
-		row, err := db.q.GetLastRun(ctx, name)
+		row, err := get(ctx, name)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}

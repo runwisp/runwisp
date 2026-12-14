@@ -3,11 +3,11 @@
 
 <script lang="ts">
     import { displayStatus, type Run } from "@runwisp/common";
+    import TriggerIcon from "./TriggerIcon.svelte";
     import { devicePixelRatio } from "svelte/reactivity/window";
     import { RUN_STATUS_CONFIG } from "./status-config.js";
     import { humanizeStatus } from "./run-filters.js";
     import {
-        formatTriggeredByLabel,
         runRetryLabel,
         runRowReadout,
         runExitLabel,
@@ -29,6 +29,7 @@
         formatFullDateTime,
         formatTimeHM,
         formatRunDay,
+        formatAge,
         formatBytes,
         formatDuration,
     } from "../../utils/format.js";
@@ -45,6 +46,7 @@
         usage,
         output,
         durationUsual,
+        now,
         onselect,
         onshiftselect,
     }: {
@@ -67,6 +69,8 @@
         output: OutputScale | undefined;
         /** The task's usual run duration in ms, undefined for none. */
         durationUsual: number | undefined;
+        /** The clock the start's age ("5m ago") counts from. */
+        now: Date;
         onselect: (runId: string) => void;
         /** Shift+click: extend the bulk selection to this row instead of opening it. */
         onshiftselect?: ((runId: string) => void) | undefined;
@@ -76,6 +80,7 @@
     const config = $derived(RUN_STATUS_CONFIG[dstatus]);
     const running = $derived(run.status === "running");
     const startedAt = $derived(run.startedAt ?? run.createdAt);
+    const day = $derived(formatRunDay(startedAt, now));
     const retry = $derived(runRetryLabel(run));
     // A streak of skips shows as one row, "skipped 58×", with its pace as the readout.
     const statusWord = $derived(
@@ -208,21 +213,21 @@
                             {suffix}
                         </span>{/if}
                 </span>
+                <!-- One line whose parts wrap onto a hidden second line when the
+                     row is too narrow, so a part drops whole (retry first, then
+                     the age) instead of being cut. -->
                 <span
-                    class="flex min-w-0 items-center gap-1.5 font-mono text-2xs text-on-surface-faint"
+                    class="flex h-lh min-w-0 flex-wrap items-center gap-x-1.5 overflow-hidden font-mono text-2xs whitespace-nowrap text-on-surface-faint"
                     title={formatFullDateTime(startedAt)}
                 >
-                    <span class="shrink-0 tabular-nums">
-                        {formatRunDay(startedAt)}
+                    <TriggerIcon trigger={run.triggeredBy} />
+                    <span class="tabular-nums">
+                        {day}
                         <span class="text-on-surface-muted">{formatTimeHM(startedAt)}</span>
                     </span>
-                    <span class="shrink-0">· {formatTriggeredByLabel(run.triggeredBy)}</span>
+                    <span>· {formatAge(startedAt, now)}</span>
                     {#if retry}
-                        <span
-                            class="min-w-0 truncate rounded-[3px] bg-surface-sunken px-1 font-mono"
-                        >
-                            {retry}
-                        </span>
+                        <span class="rounded-[3px] bg-surface-sunken px-1">{retry}</span>
                     {/if}
                 </span>
             </span>
@@ -251,23 +256,29 @@
                  inside Tailwind's default 1.5 line box. -->
         <div class="flex items-center gap-[11px] leading-tight">
             {@render dot()}
-            <span class="flex min-w-0 flex-1 items-center gap-1.5 truncate">
-                <span
-                    class="font-mono text-[12.5px] font-semibold tracking-tight text-on-surface tabular-nums"
-                    title={formatFullDateTime(startedAt)}
-                >
-                    <span class="text-on-surface-muted">{formatRunDay(startedAt)}</span>
+            <!-- One line whose parts wrap onto a hidden second line when the
+                 rail is too narrow, so a part drops whole (the status word
+                 first, then the age) instead of being cut. The dot keeps the
+                 status colour. -->
+            <span
+                class="flex h-lh min-w-0 flex-1 flex-wrap items-center gap-x-1.5 overflow-hidden font-mono text-[12.5px] font-semibold tracking-tight whitespace-nowrap tabular-nums"
+                title={formatFullDateTime(startedAt)}
+            >
+                <span class="text-on-surface">
+                    <span class="text-on-surface-muted">{day}</span>
                     {formatTimeHM(startedAt)}
                 </span>
-                <!-- With usage bars a tight rail drops the status word; the dot
-                     keeps its colour. -->
-                <span class="text-on-surface-faint {tight}">·</span>
-                <span class="font-mono text-[12.5px] font-semibold {config.color} {tight}">
-                    {statusWord}
+                <span class="text-2xs font-normal text-on-surface-faint">
+                    {formatAge(startedAt, now)}
+                </span>
+                <!-- With usage bars a tight rail drops the status word. -->
+                <span class={tight}>
+                    <span class="text-on-surface-faint">·</span>
+                    <span class={config.color}>{statusWord}</span>
                 </span>
             </span>
             {#if suffix}
-                <!-- Outside the truncating line so a narrow rail never clips it. -->
+                <!-- Outside the line, so a narrow rail never drops it. -->
                 <span
                     class="shrink-0 rounded-[3px] border border-outline bg-surface-raised px-1 font-mono text-[10.5px] leading-[15px] text-on-surface-muted tabular-nums"
                     title="Instance {suffix.slice(1)}"
@@ -275,6 +286,10 @@
                     {suffix}
                 </span>
             {/if}
+            <!-- Outside the line too, in a fixed slot, so the icons form a column. -->
+            <span class="flex shrink-0 text-on-surface-faint">
+                <TriggerIcon trigger={run.triggeredBy} />
+            </span>
             {@render usageBars()}
             <span
                 class="min-w-[6ch] shrink-0 text-right font-mono text-[11.5px] {READOUT_COLOR[

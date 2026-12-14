@@ -64,17 +64,26 @@ func TestFormatDuration(t *testing.T) {
 	assert.Contains(t, d5, "s")
 }
 
-func TestFormatTimeAgo(t *testing.T) {
-	now := time.Now()
-
-	assert.Equal(t, "just now", FormatTimeAgo(now, nil))
-	assert.Equal(t, "just now", FormatTimeAgo(now.Add(-10*time.Second), nil))
-	assert.Contains(t, FormatTimeAgo(now.Add(-45*time.Second), nil), "s ago")
-	assert.Contains(t, FormatTimeAgo(now.Add(-30*time.Minute), nil), "m ago")
-	assert.Contains(t, FormatTimeAgo(now.Add(-3*time.Hour), nil), "h ago")
-	// Older than 24h → formatted date
-	old := FormatTimeAgo(now.Add(-48*time.Hour), nil)
-	assert.False(t, strings.Contains(old, "ago"), "expected absolute date for 48h, got %q", old)
+// A run's start shows its clock and its age; the date only once it isn't
+// today in the daemon's zone, and a day-old run is "1d ago".
+func TestStampParts(t *testing.T) {
+	cest := time.FixedZone("CEST", 2*3600)
+	now := time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC) // 11:00 CEST
+	for _, tc := range []struct {
+		at               time.Time
+		date, clock, age string
+	}{
+		{now.Add(-5 * time.Minute), "", "10:55", "5m ago"},
+		{now.Add(-10 * time.Hour), "", "01:00", "10h ago"},
+		{now.Add(-12 * time.Hour), "Dec 12", "23:00", "12h ago"},
+		{now.Add(-30 * time.Hour), "Dec 12", "05:00", "1d ago"},
+		{now.Add(-11 * 24 * time.Hour), "Dec  2", "11:00", "11d ago"},
+	} {
+		date, clock, age := StampParts(tc.at, now, cest)
+		assert.Equal(t, []string{tc.date, tc.clock, tc.age}, []string{date, clock, age})
+	}
+	assert.Equal(t, "10:55 · 5m ago", FormatWhen(now.Add(-5*time.Minute), now, cest))
+	assert.Equal(t, "Dec 12 05:00 · 1d ago", FormatWhen(now.Add(-30*time.Hour), now, cest))
 }
 
 func TestFormatTimestamp_UsesGivenZone(t *testing.T) {
@@ -83,12 +92,6 @@ func TestFormatTimestamp_UsesGivenZone(t *testing.T) {
 
 	assert.Equal(t, "2026-10-04 03:15:00", FormatTimestamp(at, cest))
 	assert.Equal(t, "2026-10-04 01:15:00", FormatTimestamp(at, time.UTC))
-}
-
-func TestFormatTimeAgo_AbsoluteInGivenZone(t *testing.T) {
-	cest := time.FixedZone("CEST", 2*3600)
-	at := time.Now().Add(-48 * time.Hour)
-	assert.Equal(t, at.In(cest).Format("Jan _2 15:04"), FormatTimeAgo(at, cest))
 }
 
 func TestResolveLocation(t *testing.T) {
@@ -138,7 +141,7 @@ func TestRelativeTime(t *testing.T) {
 		{90 * time.Second, "1m ago"},
 		{30 * time.Minute, "30m ago"},
 		{2 * time.Hour, "2h ago"},
-		{25 * time.Hour, "yesterday"},
+		{25 * time.Hour, "1d ago"},
 		{5 * 24 * time.Hour, "5d ago"},
 		{45 * 24 * time.Hour, "1mo ago"},
 		{2 * 30 * 24 * time.Hour, "2mo ago"},

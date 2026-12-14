@@ -2070,6 +2070,8 @@ export interface components {
              * @enum {string}
              */
             kind?: "task" | "service";
+            /** @description The newest run of this task that ended, counted as lastRun is: the same run as lastRun unless that one is still in progress. Absent when none has ended. */
+            lastEndedRun?: components["schemas"]["Run"];
             /** @description The newest run of this task that started (pending, skipped and missed runs don't count); absent when none has. */
             lastRun?: components["schemas"]["Run"];
             /**

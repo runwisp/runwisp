@@ -66,6 +66,32 @@ func TestBuild_StatePrecedence(t *testing.T) {
 	}
 }
 
+// A task whose last ended run failed stays in Attention while its next run
+// goes (and shows in Running too), unless it is a service running again.
+func TestBuild_FailingWhileRunning(t *testing.T) {
+	running := model.Run{ID: "02", TaskName: "x", Status: model.PhaseRunning, StartedAt: at(0)}
+	failed := model.Run{ID: "01", TaskName: "x", Status: model.PhaseEnded, IsFailure: true, StartedAt: at(-5)}
+	in := Inputs{Running: []model.Run{running}, LastRuns: map[string]model.Run{"x": running}, LastEnded: map[string]model.Run{"x": failed}}
+
+	in.Tasks = []model.Task{{Name: "x", Cron: "* * * * *"}}
+	o := Build(in)[0]
+	assert.Equal(t, StateRunning, o.State)
+	if assert.NotNil(t, o.Failure) {
+		assert.Equal(t, "01", o.Failure.ID)
+	}
+	assert.True(t, o.matches(FilterAttention))
+	assert.True(t, o.matches(FilterRunning))
+
+	in.Tasks = []model.Task{{Name: "x", Kind: model.KindService}}
+	assert.Nil(t, Build(in)[0].Failure, "a service running again has recovered")
+
+	// A live event ended the run after the poll: the newer outcome wins.
+	ok := running
+	ok.Status = model.PhaseEnded
+	in = Inputs{Tasks: []model.Task{{Name: "x"}}, LastRuns: map[string]model.Run{"x": ok}, LastEnded: map[string]model.Run{"x": failed}}
+	assert.Nil(t, Build(in)[0].Failure)
+}
+
 func TestBuild_NewestRunningRunWins(t *testing.T) {
 	older := model.Run{ID: "a", TaskName: "x", Status: model.PhaseRunning, StartedAt: at(-10)}
 	newer := model.Run{ID: "b", TaskName: "x", Status: model.PhaseRunning, StartedAt: at(-1)}

@@ -1312,3 +1312,28 @@ func TestListTasks_LastRunErrorKeepsList(t *testing.T) {
 	require.Len(t, got, 1)
 	assert.Nil(t, got[0].LastRun)
 }
+
+// A task with a run in progress also reports the run that ended before it, so
+// the overview can keep a failure on screen while the next run goes. Only the
+// tasks with a run in progress are looked up again.
+func TestListTasks_LastEndedRun(t *testing.T) {
+	repo := new(testutil.MockRunRepository)
+	tasks := map[string]*model.Task{"busy": {Name: "busy"}, "idle": {Name: "idle"}}
+	svc := newRunService(repo, nil, runtime.NewTaskRegistry(tasks), nil, events.NewEventBus())
+
+	running := model.Run{ID: "02", TaskName: "busy", Status: model.PhaseRunning}
+	failed := model.Run{ID: "01", TaskName: "busy", Status: model.PhaseEnded, IsFailure: true}
+	done := model.Run{ID: "03", TaskName: "idle", Status: model.PhaseEnded}
+	repo.On("LastRuns", mock.Anything, mock.Anything).Return(map[string]model.Run{"busy": running, "idle": done}, nil)
+	repo.On("LastEndedRuns", mock.Anything, []string{"busy"}).Return(map[string]model.Run{"busy": failed}, nil)
+
+	got := svc.ListTasks(context.Background())
+	require.Len(t, got, 2)
+	busy, idle := got[0], got[1]
+	assert.Equal(t, "02", busy.LastRun.ID)
+	require.NotNil(t, busy.LastEndedRun)
+	assert.Equal(t, "01", busy.LastEndedRun.ID)
+	require.NotNil(t, idle.LastEndedRun)
+	assert.Equal(t, "03", idle.LastEndedRun.ID)
+	repo.AssertExpectations(t)
+}

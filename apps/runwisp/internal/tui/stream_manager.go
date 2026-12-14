@@ -305,6 +305,7 @@ func taskStateMsg(tasks []model.TaskResponse) uikit.TaskStateMsg {
 	usage := make(map[string]model.ResourceUsage)
 	stopped := make(map[string]bool)
 	lastRuns := make(map[string]model.Run)
+	lastEnded := make(map[string]model.Run)
 	commands := make(map[string]string)
 	nextRuns := make(map[string]time.Time)
 	for _, t := range tasks {
@@ -317,6 +318,9 @@ func taskStateMsg(tasks []model.TaskResponse) uikit.TaskStateMsg {
 		if t.LastRun != nil {
 			lastRuns[t.Name] = *t.LastRun
 		}
+		if t.LastEndedRun != nil {
+			lastEnded[t.Name] = *t.LastEndedRun
+		}
 		if t.ServiceStopped {
 			stopped[t.Name] = true
 		}
@@ -327,7 +331,7 @@ func taskStateMsg(tasks []model.TaskResponse) uikit.TaskStateMsg {
 			usage[t.Name] = *t.Usage
 		}
 	}
-	return uikit.TaskStateMsg{NextRuns: nextRuns, Paused: paused, Usage: usage, Stopped: stopped, LastRuns: lastRuns, Commands: commands}
+	return uikit.TaskStateMsg{NextRuns: nextRuns, Paused: paused, Usage: usage, Stopped: stopped, LastRuns: lastRuns, LastEnded: lastEnded, Commands: commands}
 }
 
 // SetSchedulePaused pauses (pause=true) or resumes a task's cron schedule.
@@ -475,23 +479,21 @@ func (sm *StreamManager) bulkAction(verb string, fn func(*apiclient.Client) (int
 	}
 }
 
-// FetchDashboardRuns loads the dashboard's run lists, as the web overview
-// does: the newest runs by start (whose unfiltered total is every run
-// recorded) and the running ones.
+// FetchDashboardRuns loads what the dashboard shows of the run list: the
+// count of every run recorded and the running runs.
 func (sm *StreamManager) FetchDashboardRuns() tea.Cmd {
 	client := sm.client
 	ctx := sm.streamCtx
 	return func() tea.Msg {
-		recent, total, err := client.ListRuns(ctx, apiclient.RunsParams{
-			Limit: dashboard.RecentLimit, SortField: "startedAt", SortDirection: "desc",
-		})
+		// One row is enough: the call is only for the count of every run.
+		_, total, err := client.ListRuns(ctx, apiclient.RunsParams{Limit: 1})
 		if err != nil {
 			return uikit.DashboardRunsMsg{Err: err}
 		}
 		running, _, err := client.ListRuns(ctx, apiclient.RunsParams{
 			Limit: dashboard.RunningLimit, Status: string(model.PhaseRunning), SortField: "startedAt", SortDirection: "desc",
 		})
-		return uikit.DashboardRunsMsg{Recent: recent, Running: running, Total: total, Err: err}
+		return uikit.DashboardRunsMsg{Running: running, Total: total, Err: err}
 	}
 }
 

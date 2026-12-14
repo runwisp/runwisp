@@ -7,6 +7,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/views/dashboard"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/views/execlist"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/views/home"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/views/logfind"
@@ -53,6 +54,7 @@ var globalKeyHandlers = map[string]keyHandlerFn{
 	"]":         handleKeyNextAnchor,
 	"?":         handleKeyHelp,
 	"w":         handleKeyW,
+	"`":         handleKeyDebug,
 }
 
 // handleKey processes keyboard input. Global shortcuts are dispatched through
@@ -190,6 +192,18 @@ func handleKeyN(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 	return m, nil, false
 }
 
+// handleKeyDebug toggles the Debug page, the daemon's own log, which keeps out
+// of the sidebar until it's first opened: it opens Debug, and from Debug goes
+// back to the page it came from.
+func handleKeyDebug(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
+	if m.sidebar.ActivePage() == uikit.PageDebug && m.execView == nil {
+		return m, m.selectPage(m.debugBack.page, m.debugBack.task), true
+	}
+	m.debugBack.page, m.debugBack.task = m.sidebar.ActivePage(), m.sidebar.ActiveTask()
+	m.sidebar.ShowDebug()
+	return m, m.selectPage(uikit.PageDebug, ""), true
+}
+
 // handleKeyA marks every notification read on the Notifications page.
 // Elsewhere it falls through so `a` stays free for sub-components.
 func handleKeyA(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
@@ -258,6 +272,9 @@ func handleKeyLeft(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 }
 
 func handleKeyLeftNoExecView(m Model) (Model, tea.Cmd, bool) {
+	if m.dashboardFocused() && m.dashboard.MoveDir(dashboard.DirLeft) {
+		return m, nil, true
+	}
 	if m.panelFocus == uikit.PanelMain && m.sidebar.ActivePage() == uikit.PageDebug && m.debugView.pane.HScroll > 0 {
 		return m, nil, false
 	}
@@ -272,6 +289,10 @@ func isAtExecViewLeftEdge(ev *execlist.ExecView) bool {
 
 func handleKeyRight(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 	if m.execView == nil {
+		if m.dashboardFocused() {
+			m.dashboard.MoveDir(dashboard.DirRight)
+			return m, nil, true
+		}
 		if m.panelFocus == uikit.PanelMain && m.sidebar.ActivePage() == uikit.PageDebug {
 			return m, nil, false
 		}
@@ -469,6 +490,7 @@ func handleKeyI(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 	d := NewTaskDetailDialog(taskName, task)
 	d.command = m.info.TaskCommands[taskName]
 	d.paused = m.isPaused(taskName)
+	d.nextRun = m.nextRun(taskName)
 	d.loc = m.taskLoc(task)
 	m.dialogs.Show(dlgTaskDetail, d)
 	return m, m.streams.FetchTaskSummary(taskName), true
@@ -547,7 +569,7 @@ func handleKeyUpHome(m Model) (Model, tea.Cmd, bool) {
 	if m.starFocused {
 		return m, nil, true
 	}
-	if m.homeCursor < 0 && m.dashboard.Move(-1) {
+	if m.homeCursor < 0 && m.dashboard.MoveDir(dashboard.DirUp) {
 		return m, nil, true
 	}
 	fields := home.Fields(m.info, m.hasLaunchTicket())
@@ -557,7 +579,7 @@ func handleKeyUpHome(m Model) (Model, tea.Cmd, bool) {
 	case m.homeCursor > 0:
 		m.homeCursor--
 		return m, m.dialogs.SyncMouseState(), true
-	case home.StarButtonFits(m.contentWidth(), m.star):
+	case home.StarButtonFits(m.pageWidth(), m.star):
 		return m, m.focusStar(), true
 	}
 	return m, nil, m.homeCursor == 0
@@ -575,7 +597,7 @@ func handleKeyDown(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 		return handleKeyDownHome(m)
 	}
 	if m.dashboardFocused() {
-		m.dashboard.Move(1)
+		m.dashboard.MoveDir(dashboard.DirDown)
 		return m, nil, true
 	}
 	return m, nil, false
@@ -716,9 +738,6 @@ func (m Model) handleSidebarFilterKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) 
 		prevTask := m.sidebar.ActiveTask()
 		m.sidebar.SelectFilterCursor()
 		return m, m.applySidebarSelectionChange(prevPage, prevTask)
-	case "backspace":
-		m.sidebar.FilterBackspace()
-		return m, nil
 	case "up":
 		m.sidebar.MoveCursor(-1)
 		return m, nil
@@ -732,9 +751,7 @@ func (m Model) handleSidebarFilterKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) 
 		m.sidebar.PageCursor(1)
 		return m, nil
 	}
-	if msg.Text != "" {
-		m.sidebar.FilterAppend(msg.Text)
-	}
+	m.sidebar.FilterKey(msg)
 	return m, nil
 }
 

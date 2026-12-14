@@ -75,6 +75,10 @@ type Sidebar struct {
 	// count, and a dot in the colour of the most severe unread one.
 	notifUnread int
 	notifColor  color.Color
+
+	// debug shows the Debug entry: hidden until the operator opens it with its
+	// key, then kept for the session.
+	debug bool
 }
 
 // versionRow is the fixed screen row of the version line inside the brand block
@@ -83,7 +87,7 @@ type Sidebar struct {
 const versionRow = 2
 
 func NewSidebar(name, version, label string, tasks []model.Task) Sidebar {
-	all := buildItems(tasks)
+	all := buildItems(tasks, false)
 	return Sidebar{
 		name:     name,
 		version:  version,
@@ -100,7 +104,7 @@ func NewSidebar(name, version, label string, tasks []model.Task) Sidebar {
 func (s *Sidebar) Rebuild(tasks []model.Task) {
 	prevPage := s.ActivePage()
 	prevTask := s.ActiveTask()
-	s.allItems = buildItems(tasks)
+	s.allItems = buildItems(tasks, s.debug)
 	s.items = s.allItems
 	s.filtering = false
 	s.filter = ""
@@ -117,7 +121,22 @@ func (s *Sidebar) Rebuild(tasks []model.Task) {
 	s.ensureVisible()
 }
 
-func buildItems(tasks []model.Task) []sidebarItem {
+// ShowDebug adds the Debug entry to the bottom of the list, once.
+func (s *Sidebar) ShowDebug() {
+	if s.debug {
+		return
+	}
+	s.debug = true
+	if s.filtering {
+		s.StopFilter()
+	}
+	s.allItems = append(s.allItems, debugItem)
+	s.items = s.allItems
+}
+
+var debugItem = sidebarItem{label: "Debug", page: uikit.PageDebug, kind: entryPage}
+
+func buildItems(tasks []model.Task, debug bool) []sidebarItem {
 	items := []sidebarItem{
 		{label: "Dashboard", page: uikit.PageHome, kind: entryPage},
 		{label: "Runs", page: uikit.PageRuns, kind: entryPage},
@@ -150,10 +169,10 @@ func buildItems(tasks []model.Task) []sidebarItem {
 		}
 	}
 
-	items = append(items,
-		sidebarItem{label: "Info", page: uikit.PageInfo, kind: entryPage},
-		sidebarItem{label: "Debug", page: uikit.PageDebug, kind: entryPage},
-	)
+	items = append(items, sidebarItem{label: "Info", page: uikit.PageInfo, kind: entryPage})
+	if debug {
+		items = append(items, debugItem)
+	}
 	return items
 }
 
@@ -423,20 +442,17 @@ func (s *Sidebar) StopFilter() {
 	s.ensureVisible()
 }
 
-// FilterAppend adds typed text to the query and re-narrows the list.
-func (s *Sidebar) FilterAppend(text string) {
-	s.filter += text
-	s.applyFilter()
-}
-
-// FilterBackspace removes the last character from the query.
-func (s *Sidebar) FilterBackspace() {
-	if s.filter == "" {
+// FilterKey edits the query with one key and re-narrows the list; backspace
+// on an empty query leaves the filter.
+func (s *Sidebar) FilterKey(msg tea.KeyPressMsg) {
+	if s.filter == "" && uikit.IsBackspace(msg) {
+		s.StopFilter()
 		return
 	}
-	r := []rune(s.filter)
-	s.filter = string(r[:len(r)-1])
-	s.applyFilter()
+	if q, ok := uikit.EditQuery(s.filter, msg); ok {
+		s.filter = q
+		s.applyFilter()
+	}
 }
 
 // SelectFilterCursor activates the item under the cursor and exits filter mode.

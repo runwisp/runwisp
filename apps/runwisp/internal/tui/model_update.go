@@ -130,6 +130,8 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.nextRuns = msg.NextRuns
 			m.lastRuns = lastRuns{}
 			maps.Copy(m.lastRuns, msg.LastRuns)
+			m.lastEnded = lastRuns{}
+			maps.Copy(m.lastEnded, msg.LastEnded)
 			if m.currentRun() != nil {
 				m.execView.SetServiceStopped(msg.Stopped[m.execView.Run.TaskName])
 			}
@@ -941,7 +943,7 @@ func (m *Model) handleSSEEvent(evt apiclient.RunStreamEvent) tea.Cmd {
 	var cmds []tea.Cmd
 	if runEvt.Run != nil {
 		m.execWindow.UpsertRun(*runEvt.Run)
-		m.lastRuns.observe(*runEvt.Run)
+		m.observeLastRuns(*runEvt.Run)
 		cmds = append(cmds, m.observeDashboardRun(evt.Type, *runEvt.Run))
 
 		// Update exec view if watching this run.
@@ -962,6 +964,14 @@ func (m *Model) handleSSEEvent(evt apiclient.RunStreamEvent) tea.Cmd {
 	}
 
 	return tea.Batch(cmds...)
+}
+
+// observeLastRuns keeps each task's newest run, and newest ended run, current.
+func (m *Model) observeLastRuns(run model.Run) {
+	m.lastRuns.observe(run)
+	if run.Status == model.PhaseEnded {
+		m.lastEnded.observe(run)
+	}
 }
 
 // handleSystemSample takes the live CPU and memory use off a system sample, so

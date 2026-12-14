@@ -49,15 +49,19 @@ func (m *Model) notificationsFocused() bool {
 
 // dashboardData is the task state the dashboard reads on each render.
 func (m *Model) dashboardData() dashboard.Data {
+	unread, _ := m.notifications.Badge()
 	return dashboard.Data{
 		Tasks:            m.info.Tasks,
 		LastRuns:         m.lastRuns,
+		LastEnded:        m.lastEnded,
 		NextRuns:         m.nextRuns,
 		Paused:           m.info.PausedTasks,
 		Stopped:          m.info.StoppedServices,
 		SchedulingActive: m.info.SchedulingActive,
 		StationEnabled:   m.info.StationEnabled,
 		Loc:              m.loc,
+		Unread:           unread,
+		Notes:            m.notifications.UnreadItems(),
 	}
 }
 
@@ -78,10 +82,18 @@ func (m *Model) activateDashboardTarget(t dashboard.Target) tea.Cmd {
 		return m.selectPage(uikit.PageHome, t.Task)
 	case dashboard.TargetRun:
 		return m.openRunByID(t.RunID)
-	case dashboard.TargetAllRuns:
-		return m.selectPage(uikit.PageRuns, "")
+	case dashboard.TargetMore:
+		m.dashboard.ShowTasks(t.Filter, t.Sort, t.Shown)
 	case dashboard.TargetTab:
 		m.dashboard.SetFilter(t.Filter)
+	case dashboard.TargetNotifications:
+		return m.selectPage(uikit.PageNotifications, "")
+	case dashboard.TargetNote:
+		// As on the Notifications page: the run it is about, when it has one.
+		if t.RunID != "" {
+			return m.openRunByID(t.RunID)
+		}
+		return m.selectPage(uikit.PageNotifications, "")
 	}
 	return nil
 }
@@ -146,7 +158,7 @@ func (m *Model) handleDashboardMsg(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
 	case uikit.DashboardRunsMsg:
 		if msg.Err == nil {
-			m.dashboard.SetRuns(msg.Recent, msg.Running, msg.Total)
+			m.dashboard.SetRuns(msg.Running, msg.Total)
 		}
 	case uikit.RunActivityMsg:
 		// On error keep the last chart; the next run event or refresh retries.

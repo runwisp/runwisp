@@ -47,12 +47,13 @@ wrong attempts are covered in [Authentication](/operations/auth/).
 - **Stats**: healthy tasks, tasks that need attention, running now, and recent
   success rate. A separate panel shows CPU and memory.
 - **Task overview**: tabs for All, Attention, Running, Scheduled, and Manual,
-  with a sort selector. **Attention** lists everything that isn't healthy. A
+  with a sort selector. **Attention** lists tasks whose last run failed. A
   task with a `held` badge comes from a crontab that cron still runs; see
   [Held jobs](/coming-from/cron/#held-jobs). A task whose schedule you paused
   shows as **Paused**, and a service you stopped shows as **Stopped**.
 - **Recent activity**: the latest runs across all tasks, next to the Needs
-  attention, Running now, and Up next panels.
+  attention, Running now, and Up next panels. Needs attention also lists unread
+  notifications, with a link to the rest.
 
 ## All runs (`/runs`)
 
@@ -158,6 +159,7 @@ Repeats of the same event are grouped into one row, such as "12× in the last
 hour". See [Notifications](/notifications/).
 
 `/notifications` lists all notifications, with **Load more** at the bottom.
+**Show more** under a long notification shows its whole text.
 
 <Screenshot
     name="web-ui-notifications-page"

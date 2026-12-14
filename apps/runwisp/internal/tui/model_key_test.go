@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/server"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
@@ -245,8 +246,7 @@ func TestHandleKeyRight_NoExecViewMainPanelHomePageFocusesMain(t *testing.T) {
 
 func TestHandleKeyRight_NoExecViewMainPanelDebugPageReturnsFalse(t *testing.T) {
 	m := newTestModel(nil)
-	// Navigate to Debug page: no tasks → items are [Home(0), Info(1), Debug(2)]
-	selectSidebarItem(&m, 4)
+	openDebug(&m)
 	if m.sidebar.ActivePage() != uikit.PageDebug {
 		t.Fatalf("expected PageDebug, got %v", m.sidebar.ActivePage())
 	}
@@ -1025,7 +1025,7 @@ func TestDelegateKeyToFocusedView_InfoPage(t *testing.T) {
 func TestDelegateKeyToFocusedView_DebugPage(t *testing.T) {
 	tasks := []model.Task{{Name: "t1"}}
 	m := newTestModel(tasks)
-	selectSidebarItem(&m, 5) // Debug
+	openDebug(&m)
 	m.focusMainPanel()
 	newM, _ := m.delegateKeyToFocusedView(keyMsgSpecial(tea.KeyDown))
 	if _, ok := newM.(Model); !ok {
@@ -1101,7 +1101,7 @@ func TestHandleKeyLeft_ExecViewNotAtLeftEdge(t *testing.T) {
 func TestHandleKeyLeftNoExecView_DebugWithHScroll(t *testing.T) {
 	tasks := []model.Task{{Name: "t1"}}
 	m := newTestModel(tasks)
-	selectSidebarItem(&m, 5) // Debug
+	openDebug(&m)
 	m.focusMainPanel()
 	m.debugView.pane.HScroll = 5
 
@@ -1573,5 +1573,33 @@ func TestHandleLogSearchSelect_JumpsInPlaceIfSameRunOpen(t *testing.T) {
 	}
 	if got.execView.Pane.HighlightLine != 7 {
 		t.Fatalf("expected pane highlight line to be 7, got %d", got.execView.Pane.HighlightLine)
+	}
+}
+
+// openDebug opens the Debug page with its key, as the operator does.
+func openDebug(m *Model) {
+	got, _, _ := handleKeyDebug(*m, keyMsg("`"))
+	*m = got
+}
+
+// The Debug page keeps out of the sidebar until its key opens it; the key then
+// shows its entry and, pressed again, goes back to where it came from.
+func TestHandleKeyDebug_TogglesTheHiddenPage(t *testing.T) {
+	m := newTestModel([]model.Task{{Name: "t1"}})
+	m.handleWindowSize(tea.WindowSizeMsg{Width: 120, Height: 30})
+	if strings.Contains(ansi.Strip(m.sidebar.View()), "Debug") {
+		t.Fatal("Debug should not be in the sidebar until opened")
+	}
+	selectSidebarItem(&m, 1) // Runs
+	openDebug(&m)
+	if m.sidebar.ActivePage() != uikit.PageDebug {
+		t.Fatalf("expected PageDebug, got %v", m.sidebar.ActivePage())
+	}
+	if !strings.Contains(ansi.Strip(m.sidebar.View()), "Debug") {
+		t.Fatal("an opened Debug page shows its sidebar entry")
+	}
+	openDebug(&m)
+	if m.sidebar.ActivePage() != uikit.PageRuns {
+		t.Fatalf("pressing it again goes back to Runs, got %v", m.sidebar.ActivePage())
 	}
 }

@@ -49,6 +49,23 @@ test.describe("notifications", () => {
             .filter({ hasText: "fail-task" })
             .first();
         await expect(item).toBeVisible();
+        await expect(item).toHaveAccessibleName(/\(unread\)$/);
+
+        // Opening it marks it read, which the list shows.
+        const markRead = page.waitForRequest(
+            (req) =>
+                req.method() === "POST" && /\/api\/notifications\/[^/]+\/read$/.test(req.url()),
+        );
+        await item.click();
+        await markRead;
+        await page.goto("/notifications");
+        const row = page
+            .getByRole("main")
+            .getByTestId("notification-item")
+            .filter({ hasText: "fail-task" })
+            .first();
+        await expect(row).toBeVisible();
+        await expect(row).not.toHaveAccessibleName(/\(unread\)$/);
     });
 
     test("repeated failures coalesce into a single row with a count", async ({
@@ -132,5 +149,43 @@ test.describe("notifications", () => {
         await popover(page).getByRole("button", { name: "Mark all read" }).click();
 
         await expect(badge).toBeHidden({ timeout: 5_000 });
+    });
+
+    test("a long notification expands to show its whole text", async ({
+        authenticatedPage: page,
+    }) => {
+        const at = new Date().toISOString();
+        const body = Array.from({ length: 40 }, (_, i) => `line ${i.toString()} of output`).join(
+            "\n",
+        );
+        await page.route(/\/api\/notifications\?/, async (route) => {
+            await route.fulfill({
+                json: {
+                    items: [
+                        {
+                            id: "long",
+                            fingerprint: "long",
+                            kind: "run.failed",
+                            severity: "error",
+                            title: "nightly-report failed",
+                            body,
+                            count: 1,
+                            createdAt: at,
+                            lastOccurredAt: at,
+                        },
+                    ],
+                },
+            });
+        });
+        await page.goto("/notifications");
+
+        const main = page.getByRole("main");
+        const text = main.getByText("line 0 of output");
+        const height = async () => (await text.boundingBox())?.height ?? 0;
+        const clamped = await height();
+        await main.getByRole("button", { name: "Show more" }).click();
+        await expect.poll(height).toBeGreaterThan(clamped * 10);
+        await main.getByRole("button", { name: "Show less" }).click();
+        await expect.poll(height).toBe(clamped);
     });
 });

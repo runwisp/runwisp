@@ -2,6 +2,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 
 <script lang="ts">
+    import { resolve } from "$app/paths";
     import {
         Activity,
         ArrowRight,
@@ -22,14 +23,15 @@
         Badge,
         Card,
         formatTriggeredByLabel,
+        formatRelativeTimeWithAbsolute,
         Heading,
     } from "@runwisp/ui";
-    import type { TaskOverview } from "./overview.js";
-    import type { Run } from "@runwisp/common";
-    import { systemStore } from "$lib/stores";
+    import NotificationItem from "$lib/components/NotificationItem.svelte";
+    import { attentionNotifications, type TaskOverview } from "./overview.js";
+    import { displayStatus, type Run } from "@runwisp/common";
+    import { notificationStore, systemStore } from "$lib/stores";
     import {
         formatRunDurationLabel,
-        formatTaskLastRunLabel,
         formatTaskNextRunLabel,
         failureExitCode,
     } from "./overview-format.js";
@@ -51,6 +53,14 @@
         onRunClick: (taskName: string, runId: string) => void;
         getInstanceCount: (taskName: string) => number;
     } = $props();
+
+    // Up to this many unread notifications follow the failing tasks; the rest
+    // are a "+N more" link to the Notifications page.
+    const NOTE_LIMIT = 4;
+    let notes = $derived(
+        attentionNotifications(notificationStore.items, attentionTasks, NOTE_LIMIT),
+    );
+    let moreNotes = $derived(Math.max(0, notificationStore.unread - notes.length));
 </script>
 
 {#snippet cardHeader(
@@ -88,13 +98,24 @@
             )}
 
             {#if attentionTasks.length === 0}
-                {@render emptyNote(ShieldCheck, "Nothing waiting for triage", true)}
+                <!-- The bell keeps a failure until it's read, even once its task
+                     recovered: the unread ones follow, or the empty card would
+                     contradict the badge. -->
+                {@render emptyNote(
+                    ShieldCheck,
+                    notificationStore.unread > 0
+                        ? "Nothing failing now"
+                        : "Nothing waiting for triage",
+                    true,
+                )}
             {:else}
                 <div class="mt-4 space-y-2">
                     {#each attentionTasks as task (task.task.name)}
-                        {@const statusConfig =
-                            task.lastStatus && RUN_STATUS_CONFIG[task.lastStatus]}
-                        {@const exitCode = failureExitCode(task.lastRun)}
+                        {@const failure = task.lastFailure}
+                        {@const status =
+                            failure && displayStatus(failure.status, failure.endReason)}
+                        {@const statusConfig = status && RUN_STATUS_CONFIG[status]}
+                        {@const exitCode = failureExitCode(failure)}
                         {@const nextLabel = formatTaskNextRunLabel(task, now, systemStore.timezone)}
 
                         <TaskCard accent="danger" onclick={() => onTaskClick(task.task.name)}>
@@ -111,13 +132,18 @@
                                                 tone={statusConfig.badge}
                                                 class="uppercase"
                                             >
-                                                {humanizeStatus(task.lastStatus ?? "")}
+                                                {humanizeStatus(status ?? "")}
                                             </RunStatusBadge>
                                         {/if}
                                     </div>
-                                    <p class="mt-1 text-xs text-on-surface-muted">
-                                        Last run {formatTaskLastRunLabel(task, now)}
-                                    </p>
+                                    {#if failure}
+                                        <p class="mt-1 text-xs text-on-surface-muted">
+                                            Failed {formatRelativeTimeWithAbsolute(
+                                                failure.startedAt ?? failure.createdAt,
+                                                now,
+                                            )}
+                                        </p>
+                                    {/if}
                                 </div>
                                 <ShieldAlert size={14} class="shrink-0 text-danger-soft-text" />
                             </div>
@@ -140,6 +166,30 @@
                         </TaskCard>
                     {/each}
                 </div>
+            {/if}
+
+            {#if notes.length > 0}
+                <div class="mt-4 space-y-2" aria-label="Unread notifications" role="list">
+                    {#each notes as note (note.id)}
+                        <div role="listitem">
+                            <NotificationItem notification={note} compact />
+                        </div>
+                    {/each}
+                </div>
+            {/if}
+            {#if moreNotes > 0}
+                <a
+                    href={resolve("/notifications")}
+                    class="mt-3 inline-flex items-center gap-1 font-mono text-xs font-medium text-on-surface-muted hover:text-primary"
+                >
+                    {#if notes.length > 0}
+                        +{moreNotes} more · View all
+                    {:else}
+                        {moreNotes}
+                        {moreNotes === 1 ? "unread notification" : "unread notifications"}
+                    {/if}
+                    <ArrowRight size={12} />
+                </a>
             {/if}
         </Card>
     </div>

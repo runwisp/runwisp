@@ -89,6 +89,16 @@ type Model struct {
 
 	// lastRuns is each task's newest known run, for the sidebar status marks.
 	lastRuns lastRuns
+	// lastEnded is each task's newest ended run: the dashboard keeps a task
+	// whose last run failed in Needs attention while its next run goes.
+	lastEnded lastRuns
+
+	// debugBack is the page the Debug key came from, so pressing it again
+	// goes back there.
+	debugBack struct {
+		page uikit.Page
+		task string
+	}
 
 	panelFocus uikit.PanelFocus
 	info       uikit.StartupInfo
@@ -179,6 +189,7 @@ func NewModel(cfg TUIConfig) Model {
 	m := Model{
 		sidebar:          sidebar,
 		lastRuns:         lastRuns{},
+		lastEnded:        lastRuns{},
 		execList:         execList,
 		execWindow:       execWindow,
 		infoView:         &infoView,
@@ -372,11 +383,27 @@ func (m *Model) contentWidth() int {
 	return min(mainW, uikit.MaxContentWidth)
 }
 
+// dashboardMaxWidth caps the dashboard: by then its three panel columns are
+// about 59 cells each and the task table hugs its names, so more width would
+// only be empty space inside the panels.
+const dashboardMaxWidth = 180
+
+// pageWidth is the width the active page renders at: the main pane up to
+// dashboardMaxWidth for the dashboard, a grid of panels that shows more the
+// wider it gets, and contentWidth for the list and table pages.
+func (m *Model) pageWidth() int {
+	if m.onDashboard() {
+		mainW, _ := m.mainSize()
+		return min(mainW, dashboardMaxWidth)
+	}
+	return m.contentWidth()
+}
+
 // contentLeft is the screen column where a page starts: pages are centered
 // in the main pane like a web page.
 func (m *Model) contentLeft() int {
 	mainW, _ := m.mainSize()
-	return uikit.SidebarWidth + (mainW-m.contentWidth())/2
+	return uikit.SidebarWidth + (mainW-m.pageWidth())/2
 }
 
 // recalcExecListHeight adjusts the exec list height based on the active view header.
@@ -390,7 +417,7 @@ func (m *Model) recalcExecListHeight() {
 		m.layout.taskH = strings.Count(header, "\n")
 		listH -= m.layout.taskH
 	case m.sidebar.ActivePage() == uikit.PageHome:
-		header, fieldsStartY := home.RenderHeader(m.info, m.hasLaunchTicket(), m.contentWidth(), -1, -1, m.star, false)
+		header, fieldsStartY := home.RenderHeader(m.info, m.hasLaunchTicket(), m.pageWidth(), -1, -1, m.star, false)
 		m.layout.homeH = strings.Count(header, "\n")
 		m.layout.homeFieldsY = fieldsStartY
 		listH -= m.layout.homeH
@@ -438,9 +465,19 @@ func (m *Model) taskHeader(name string) home.TaskHeader {
 		Paused:   m.isPaused(name),
 		Stopped:  m.info.StoppedServices[name],
 		Usage:    m.taskUsage(name),
+		NextRun:  m.nextRun(name),
 		Loc:      m.taskLoc(task),
 		ReadOnly: m.readOnly,
 	}
+}
+
+// nextRun is the scheduler's next fire for the named task, nil when none.
+func (m *Model) nextRun(name string) *time.Time {
+	next, ok := m.nextRuns[name]
+	if !ok {
+		return nil
+	}
+	return &next
 }
 
 // isPaused reports whether an operator paused the named task's cron schedule.

@@ -361,17 +361,12 @@ func (e *ExecList) buildRowText(item *uikit.ExecListItem, rowIdx int, cw colWidt
 	}
 	usual := baselines[item.Run.TaskName]
 	cpu, mem := usageCells(&item.Run, e.liveUsage, usual.usage, isCursor)
-	dateFg := color.Color(uikit.ColorTextDim)
-	if isCursor {
-		dateFg = uikit.ColorText
-	}
-	first := rowStyle.Render(padCell(e.firstCell(item.Run, cw), cw.first))
+	started := e.stamp(item.Run, rowIdx, isCursor)
+	var first string
 	if cw.scoped {
-		stamp := e.firstCell(item.Run, cw)
-		if e.sameDayAsAbove(rowIdx) {
-			stamp = strings.Repeat(" ", stampDateW) + stamp[stampDateW:]
-		}
-		first = stampCell(stamp, cw.first, rowStyle, dateFg)
+		first = started.render(cw.first, rowStyle)
+	} else {
+		first = rowStyle.Render(padCell(e.taskCell(item.Run), cw.first))
 	}
 	trigger := cell{text: string(item.Run.TriggeredBy)}
 	if item.Run.TriggeredBy == model.TriggeredByCron && !isCursor {
@@ -379,13 +374,13 @@ func (e *ExecList) buildRowText(item *uikit.ExecListItem, rowIdx int, cw colWidt
 	}
 	return rowStyle.Render(e.rowPrefix(item.Run.ID)) + first + rowStyle.Render(cw.sep()) +
 		statusCell(item.Run.DisplayStatus(), cw.status, rowStyle, isCursor) +
-		trailingCells(cw, rowStyle, cell{text: e.startedCell(item, cw), date: dateFg}, durationCell(item, usual.duration, isCursor),
+		trailingCells(cw, rowStyle, cell{stamp: &started}, durationCell(item, usual.duration, isCursor),
 			cpu, mem, outputCell(&item.Run, e.liveLines, usual.output, isCursor), trigger)
 }
 
 // sameDayAsAbove reports whether the run on row i started the same day as the
-// one above it, so a list scoped to one task shows each date once. The top
-// visible row always shows its date.
+// one above it, so the list shows each date once. The top visible row always
+// shows its date.
 func (e *ExecList) sameDayAsAbove(i int) bool {
 	if i <= e.Scroll {
 		return false
@@ -501,31 +496,39 @@ func statusGlyph(status string) string {
 	}
 }
 
-// startedCell is the STARTED column value. A scoped list already shows the
-// absolute time up front, so it stays relative here past the first day too.
-func (e *ExecList) startedCell(item *uikit.ExecListItem, cw colWidths) string {
-	if cw.scoped {
-		return uikit.RelativeTime(item.Run.CreatedAt, time.Now())
-	}
-	return item.TimeAgo
+// taskCell is the TASK column value.
+func (e *ExecList) taskCell(run model.Run) string {
+	return model.InstanceLabel(run.TaskName, run.InstanceIndex, e.instances(run.TaskName))
 }
 
-// firstCell is the TASK column value, or the run's start time when the list
-// is scoped to one task (the name would only repeat).
-func (e *ExecList) firstCell(run model.Run, cw colWidths) string {
-	count := 1
-	if e.instanceCount != nil {
-		count = e.instanceCount(run.TaskName)
+func (e *ExecList) instances(task string) int {
+	if e.instanceCount == nil {
+		return 1
 	}
-	if !cw.scoped {
-		return model.InstanceLabel(run.TaskName, run.InstanceIndex, count)
-	}
+	return e.instanceCount(task)
+}
+
+// stamp is row i's start time, with its date on the first row of each day
+// ("Today" for today's). A list scoped to one task leads with it, so it
+// carries the instance number there when the task has several.
+func (e *ExecList) stamp(run model.Run, i int, isCursor bool) stamp {
 	loc := cmp.Or(e.window.Location(), time.Local)
-	started := run.CreatedAt.In(loc).Format("Jan _2 15:04")
-	if count > 1 {
-		started += fmt.Sprintf(" #%d", run.InstanceIndex+1)
+	var s stamp
+	s.date, s.clock, s.age = uikit.StampParts(run.CreatedAt, time.Now(), loc)
+	switch {
+	case e.sameDayAsAbove(i):
+		s.date = ""
+	case s.date == "":
+		s.date = "Today"
 	}
-	return started
+	if task := e.window.CurrentFilter().TaskName; task != "" && e.instances(task) > 1 {
+		s.suffix = fmt.Sprintf(" %-3s", fmt.Sprintf("#%d", run.InstanceIndex+1))
+	}
+	s.dateFg, s.ageFg = color.Color(uikit.ColorTextDim), color.Color(uikit.ColorTextMuted)
+	if isCursor {
+		s.dateFg, s.ageFg = uikit.ColorText, uikit.ColorText
+	}
+	return s
 }
 
 // timeColWidth is the start-time column's width in a list scoped to one task,
@@ -542,27 +545,39 @@ func (e *ExecList) timeColWidth() int {
 	return timeColW
 }
 
-// cell is one trailing column's value; a nil fg keeps the row's colour. A
-// non-nil date colours the date of an absolute stamp (see stampCell).
+// cell is one trailing column's value; a nil fg keeps the row's colour. The
+// STARTED column sets stamp instead of text.
 type cell struct {
-	text string
-	fg   color.Color
-	date color.Color
+	text  string
+	fg    color.Color
+	stamp *stamp
 }
 
-// stampDateW is the width of the date in a "Jan _2 15:04" stamp, separator
-// included.
+// stamp is when a run started, split by uikit.StampParts, with an optional
+// instance number after the clock.
+type stamp struct {
+	date, clock, suffix, age string
+	dateFg, ageFg            color.Color
+}
+
+// stampDateW is the width of the date column, "Jan _2" and a space.
 const stampDateW = len("Jan _2 ")
 
-// stampCell pads s to width in st. When s is a "Jan _2 15:04" stamp its date
-// renders in dateFg, a shade off the time, so the two read apart; relative
-// times ("5m ago") render plain.
-func stampCell(s string, width int, st lipgloss.Style, dateFg color.Color) string {
-	s = padCell(s, width)
-	if len(s) < stampDateW+5 || s[stampDateW+2] != ':' {
-		return st.Render(s)
+// render lays the stamp out width cells wide: the date right-aligned (blank
+// under a row of the same day), so every clock lines up, then
+// the age, muted, lined up too. A column too narrow for the age drops it,
+// then the date.
+func (s stamp) render(width int, st lipgloss.Style) string {
+	date := fmt.Sprintf("%*s ", stampDateW-1, s.date)
+	head := s.clock + s.suffix
+	switch {
+	case width >= stampDateW+len(head)+2+len(s.age):
+		return st.Foreground(s.dateFg).Render(date) + st.Render(head+"  ") +
+			st.Foreground(s.ageFg).Render(padCell(s.age, width-stampDateW-len(head)-2))
+	case width >= stampDateW+len(head):
+		return st.Foreground(s.dateFg).Render(date) + st.Render(padCell(head, width-stampDateW))
 	}
-	return st.Foreground(dateFg).Render(s[:stampDateW]) + st.Render(s[stampDateW:])
+	return st.Render(padCell(head, width))
 }
 
 // trailingCells renders the STARTED, DURATION, CPU, RAM, OUTPUT and TRIGGER cells in
@@ -579,8 +594,8 @@ func trailingCells(cw colWidths, style lipgloss.Style, cells ...cell) string {
 		if cells[i].fg != nil {
 			st = st.Foreground(cells[i].fg)
 		}
-		if cells[i].date != nil {
-			s += st.Render(cw.sep()) + stampCell(cells[i].text, width, st, cells[i].date)
+		if cells[i].stamp != nil {
+			s += st.Render(cw.sep()) + cells[i].stamp.render(width, st)
 			continue
 		}
 		text := cells[i].text

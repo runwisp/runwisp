@@ -39,6 +39,42 @@ test.describe("runs page", () => {
         }
     });
 
+    for (const width of [320, 1280]) {
+        test(`run rows never cut their text at ${String(width)}px`, async ({
+            authenticatedPage: page,
+            daemonState,
+        }) => {
+            await seedEndedRun(page, "fail-task", daemonState.token);
+            // A day on, rows carry a date as well as the clock and age.
+            await page.clock.setFixedTime(Date.now() + 26 * 3_600_000);
+            await page.setViewportSize({ width, height: 640 });
+            for (const path of ["/tasks/fail-task", "/runs"]) {
+                await page.goto(path);
+                const rows = page.getByRole("main").locator("button.btn-scale");
+                await expect(rows.first()).toContainText("1d ago");
+                const cut = await rows.evaluateAll((all) =>
+                    all.flatMap((row) => {
+                        const edge =
+                            row.getBoundingClientRect().right -
+                            parseFloat(getComputedStyle(row).paddingRight) +
+                            0.5;
+                        return [...row.querySelectorAll<HTMLElement>("*")]
+                            .filter((el) => {
+                                const box = el.getBoundingClientRect();
+                                if (box.width === 0) return false;
+                                const clips = getComputedStyle(el).overflowX !== "visible";
+                                return clips
+                                    ? el.scrollWidth > el.clientWidth + 1
+                                    : el.children.length === 0 && box.right > edge;
+                            })
+                            .map((el) => el.textContent.trim());
+                    }),
+                );
+                expect(cut, path).toEqual([]);
+            }
+        });
+    }
+
     test("status filter narrows the list to matching runs", async ({
         authenticatedPage: page,
         daemonState,

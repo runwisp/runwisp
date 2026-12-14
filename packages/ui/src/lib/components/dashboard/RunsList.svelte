@@ -34,6 +34,7 @@
     } from "./run-filters.js";
     import { instanceSuffix, rangeIds, runScalesByTask } from "./run-helpers.js";
     import { formatDateTime } from "../../utils/format.js";
+    import { TickingNow } from "../../utils/ticking-now.svelte.js";
 
     type BulkHandler = (selector: RunSelector, affected: Run[]) => void;
 
@@ -149,6 +150,10 @@
         ro.observe(el);
         return () => ro.disconnect();
     });
+
+    // One clock for every row's age ("5m ago"), so they move on together.
+    const clock = new TickingNow();
+    $effect(() => clock.start());
 
     // Output search filters the rail by what each run printed; the query is the
     // parent's, this component only renders against it.
@@ -376,7 +381,7 @@
     <!-- A borderless rail that fills its column, divided from the detail panel by
      a single right border. -->
     <div
-        class="relative z-[1] flex h-full w-full flex-col overflow-hidden border-b border-outline bg-surface-raised md:w-[300px] md:shrink-0 md:border-r md:border-b-0"
+        class="relative z-[1] flex h-full w-full flex-col overflow-hidden border-b border-outline bg-surface-raised md:w-[312px] md:shrink-0 md:border-r md:border-b-0"
     >
         <div
             bind:clientHeight={chromeHeight}
@@ -637,6 +642,7 @@
         usage={usageBars ? (scale?.usage ?? null) : undefined}
         output={scale?.output}
         durationUsual={scale?.durationUsual}
+        now={clock.now}
         onselect={selectRun}
         onshiftselect={bulkActions ? selectRange : undefined}
     />

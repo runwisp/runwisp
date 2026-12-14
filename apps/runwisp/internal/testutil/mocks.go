@@ -53,6 +53,18 @@ func (m *MockRunRepository) LastRuns(ctx context.Context, taskNames []string) (m
 	return args.Get(0).(map[string]model.Run), args.Error(1)
 }
 
+// LastEndedRuns reports no runs unless the test expects the call, as LastRuns.
+func (m *MockRunRepository) LastEndedRuns(ctx context.Context, taskNames []string) (map[string]model.Run, error) {
+	if !slices.ContainsFunc(m.ExpectedCalls, func(c *mock.Call) bool { return c.Method == "LastEndedRuns" }) {
+		return map[string]model.Run{}, nil
+	}
+	args := m.Called(ctx, taskNames)
+	if args.Get(0) == nil {
+		return nil, args.Error(1)
+	}
+	return args.Get(0).(map[string]model.Run), args.Error(1)
+}
+
 func (m *MockRunRepository) GetRunByExecutionID(ctx context.Context, executionID string) (*model.Run, error) {
 	args := m.Called(ctx, executionID)
 	if args.Get(0) == nil {

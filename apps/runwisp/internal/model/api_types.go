@@ -25,7 +25,7 @@ func CronChangedNotice(files []string, sudo bool) string {
 
 // TaskResponse extends a Task with its live state: the next scheduled run
 // time, when an operator paused the cron schedule (if they did), whether a
-// service is stopped and how its instances are doing, and the newest run.
+// service is stopped and how its instances are doing, and its newest runs.
 // RunCommand is the task's run command, which Task itself keeps out of JSON.
 type TaskResponse struct {
 	Task
@@ -34,6 +34,7 @@ type TaskResponse struct {
 	ServiceStopped bool           `json:"serviceStopped,omitempty" doc:"For services: true while the service is stopped (by an operator, never started because autostart = false, or every instance exited cleanly under a restart policy that won't respawn it) and the daemon will not respawn it until it is started. Absent for running or restarting services and for tasks."`
 	Usage          *ResourceUsage `json:"usage,omitempty" doc:"Live CPU and memory use of the task's running shell runs; absent when none is running or measured."`
 	LastRun        *Run           `json:"lastRun,omitempty" doc:"The newest run of this task that started (pending, skipped and missed runs don't count); absent when none has."`
+	LastEndedRun   *Run           `json:"lastEndedRun,omitempty" doc:"The newest run of this task that ended, counted as lastRun is: the same run as lastRun unless that one is still in progress. Absent when none has ended."`
 	Service        *ServiceStatus `json:"service,omitempty" doc:"For services: the supervisor's view of each instance. Absent for tasks."`
 	RunCommand     string         `json:"run,omitempty" doc:"The run command as written in runwisp.toml; absent for tasks without one (container and compose tasks)."`
 }
