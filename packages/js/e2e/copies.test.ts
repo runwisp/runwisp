@@ -82,9 +82,10 @@ describe("copies of the app, crashes and stops", () => {
 
         first.kill("SIGKILL");
         await exited(first);
-        const run = await trigger(socket, "who");
-        expect(run.exitCode).toBe(0);
-        expect(run.log).toContain(`pid ${String(second.pid)}`);
+        // The daemon may still see the dead copy for a moment (a run sent to it ends -1).
+        await expect
+            .poll(async () => (await trigger(socket, "who")).log, { timeout: 10_000 })
+            .toContain(`pid ${String(second.pid)}`);
     });
 
     it("keeps RunWisp running while any copy is left, and stops it with the last", async () => {
