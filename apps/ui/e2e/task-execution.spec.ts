@@ -120,10 +120,9 @@ test.describe("task execution", () => {
         await expect(runVerdict(page, "succeeded")).toBeVisible({ timeout: 30_000 });
 
         // The run header surfaces how the run was triggered: Run Now in the
-        // Web UI is a "ui" trigger, an icon named for it. The task page's run
-        // rows don't show the trigger, so this is the header's.
+        // Web UI is a "ui" trigger, an icon named for it.
         await expect(
-            page.getByRole("main").getByRole("img", { name: "Started from the UI" }),
+            page.locator('[data-fold="via"]').getByRole("img", { name: "Started from the UI" }),
         ).toBeVisible();
     });
 

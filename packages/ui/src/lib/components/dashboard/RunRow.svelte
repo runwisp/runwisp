@@ -286,6 +286,10 @@
                     {suffix}
                 </span>
             {/if}
+            <!-- Outside the line too, in a fixed slot, so the icons form a column. -->
+            <span class="flex shrink-0 text-on-surface-faint">
+                <TriggerIcon trigger={run.triggeredBy} />
+            </span>
             {@render usageBars()}
             <span
                 class="min-w-[6ch] shrink-0 text-right font-mono text-[11.5px] {READOUT_COLOR[

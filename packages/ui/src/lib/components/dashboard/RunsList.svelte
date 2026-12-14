@@ -381,7 +381,7 @@
     <!-- A borderless rail that fills its column, divided from the detail panel by
      a single right border. -->
     <div
-        class="relative z-[1] flex h-full w-full flex-col overflow-hidden border-b border-outline bg-surface-raised md:w-[300px] md:shrink-0 md:border-r md:border-b-0"
+        class="relative z-[1] flex h-full w-full flex-col overflow-hidden border-b border-outline bg-surface-raised md:w-[312px] md:shrink-0 md:border-r md:border-b-0"
     >
         <div
             bind:clientHeight={chromeHeight}
