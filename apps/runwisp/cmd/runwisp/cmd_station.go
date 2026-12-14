@@ -35,8 +35,10 @@ The local scheduler is not started — task scheduling is managed by the Station
 		if err := resolveStationEnv(stationFlags.EnvFile, cmd.Flags().Changed("env-file"), stationFlags.Token, stationFlags.URL); err != nil {
 			return err
 		}
+		// Without a terminal a station runner is headless by design (Docker,
+		// systemd), so don't let runDaemon log the "pass --no-tui" hint.
 		if noTUI || !isInteractiveTerminal() {
-			return runDaemon(modeStation, flags, noTUI)
+			return runDaemon(modeStation, flags, true)
 		}
 		return runStationInteractive(cmd.Context(), flags)
 	},

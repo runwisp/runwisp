@@ -815,9 +815,9 @@ compose_service = "app"
 `))
 	require.NoError(t, err)
 
-	defer func(orig func() bool) { runningInContainer = orig }(runningInContainer)
-	runningInContainer = func() bool { return false }
+	defer func(orig func() bool) { RunningInContainer = orig }(RunningInContainer)
+	RunningInContainer = func() bool { return false }
 	assert.Len(t, composeOwnProjectWarnings(cfg), 1)
-	runningInContainer = func() bool { return true }
+	RunningInContainer = func() bool { return true }
 	assert.Empty(t, composeOwnProjectWarnings(cfg))
 }
