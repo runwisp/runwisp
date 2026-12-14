@@ -4,6 +4,7 @@
 package uikit
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -29,6 +30,9 @@ func TestNoColorsOutsidePalette(t *testing.T) {
 			return err
 		}
 		src, err := os.ReadFile(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil // a parallel package's temp dir vanished mid-walk
+		}
 		if err != nil {
 			return err
 		}
