@@ -70,6 +70,7 @@ func buildTaskDefinition(t *model.Task, daemonTZ string) (protocol.TaskDefinitio
 		RetryBackoff:  protocol.Backoff(t.RetryBackoff),
 		Params:        taskParams(t.Parameters),
 		Compose:       composeRef(t.Compose),
+		SecretNames:   secretNames(t.Secrets),
 	}
 	// Absent is true; false is what CheckTrigger and ManuallyControllable refuse.
 	if !t.ManualTrigger {
@@ -100,6 +101,15 @@ func runOptions(t *model.Task) *protocol.RunOptions {
 		return nil
 	}
 	return &opts
+}
+
+// secretNames lists the task's secret names, sorted, never their values; nil
+// when it has none, so the field (and the catalog hash) is unchanged then.
+func secretNames(secrets map[string]string) []string {
+	if len(secrets) == 0 {
+		return nil
+	}
+	return slices.Sorted(maps.Keys(secrets))
 }
 
 // applyScheduleFields fills the cron-task fields: the schedule (disabled for

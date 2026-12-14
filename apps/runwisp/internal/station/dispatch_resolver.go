@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -77,10 +78,10 @@ func (h *InboundHandler) resolveDispatchTask(dispatch protocol.ExecutionDispatch
 // written. The station sends back what the sync told it unless it overrode a
 // value; env goes through the same RUNWISP_ALLOW=station-dispatch gate as a
 // service's only when it differs from the TOML's, so that echo never trips
-// it. An invalid list rejects the dispatch here, before a run exists.
+// it, and secrets always do. An invalid list rejects the dispatch here, before a run exists.
 func (h *InboundHandler) configOverlay(task *model.Task, dispatch protocol.ExecutionDispatch) (func(*model.Task), error) {
 	cfg, timeout := dispatch.Options, millisToDuration(dispatch.TimeoutMs)
-	if err := h.checkEnvOverrideAllowed(task, cfg); err != nil {
+	if err := h.checkOverrideAllowed(task, cfg); err != nil {
 		return nil, err
 	}
 	probe := *task
@@ -204,7 +205,7 @@ func dispatchParams(params []protocol.TaskParam) ([]model.TaskParam, error) {
 			return nil, err
 		}
 		if kind == model.ParamEnv {
-			if err := checkStationInputKey(p.Key); err != nil {
+			if err := checkStationEnvKey("input", p.Key); err != nil {
 				return nil, err
 			}
 		}
@@ -282,20 +283,23 @@ var (
 	}
 )
 
-// checkStationInputKey rejects a station input key that isn't a valid
-// environment variable name or that names a reserved variable.
-func checkStationInputKey(key string) error {
+// checkStationEnvKey rejects a station-supplied environment key (what names
+// its kind: an input, a secret) that isn't a valid environment variable name
+// or that names a reserved variable.
+func checkStationEnvKey(what, key string) error {
 	if !config.EnvKeyPattern.MatchString(key) {
-		return newError(protocol.ErrorCodeInvalid, "input %q is not a valid environment variable name", key)
+		return newError(protocol.ErrorCodeInvalid, "%s %q is not a valid environment variable name", what, key)
 	}
 	if slices.Contains(reservedInputEnvKeys, key) || slices.ContainsFunc(reservedInputEnvPrefixes, func(p string) bool { return strings.HasPrefix(key, p) }) {
-		return newError(protocol.ErrorCodeInvalid, "input %q names a reserved environment variable and cannot be set by the station", key)
+		return newError(protocol.ErrorCodeInvalid, "%s %q names a reserved environment variable and cannot be set by the station", what, key)
 	}
 	return nil
 }
 
 // applyRunOptions overlays the optional per-run/per-process knobs the station
-// carries in options (execution:dispatch and service:apply) onto task. Each
+// carries in options (execution:dispatch and service:apply) onto task. Every
+// backend and the log redactor read task.Secrets, so merging options.secrets
+// there is all it takes for them to reach the env and be masked in output. Each
 // field is honored only when set; an omitted/zero value leaves the daemon
 // default in place. failures uses the TOML `failures` grammar resolved against
 // the built-in default; an invalid list rejects the whole message. As in TOML,
@@ -318,6 +322,9 @@ func applyRunOptions(task *model.Task, cfg *protocol.RunOptions) error {
 	if cfg.Env != nil {
 		task.Env = cfg.Env
 	}
+	if err := mergeSecrets(task, cfg.Secrets); err != nil {
+		return err
+	}
 	if cfg.GracefulStopMs != nil {
 		task.GracefulStop = millisToDuration(cfg.GracefulStopMs)
 	}
@@ -330,6 +337,25 @@ func applyRunOptions(task *model.Task, cfg *protocol.RunOptions) error {
 	if cfg.LogOnFull != "" {
 		task.LogOnFull = string(cfg.LogOnFull)
 	}
+	return nil
+}
+
+// mergeSecrets merges the station's secrets over the task's own: a name in
+// both takes the station's value. A fresh map, so the TOML task's map is
+// never written.
+func mergeSecrets(task *model.Task, secrets map[string]string) error {
+	if len(secrets) == 0 {
+		return nil
+	}
+	for name := range secrets {
+		if err := checkStationEnvKey("secret", name); err != nil {
+			return err
+		}
+	}
+	merged := make(map[string]string, len(task.Secrets)+len(secrets))
+	maps.Copy(merged, task.Secrets)
+	maps.Copy(merged, secrets)
+	task.Secrets = merged
 	return nil
 }
 

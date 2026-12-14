@@ -46,7 +46,8 @@ func TestSession_HelloDescribesTheDaemon(t *testing.T) {
 	assert.Equal(t, protocol.FeatureStateUnavailable, hello.Features["exec.container"].State)
 	assert.Equal(t, protocol.FeatureStateUnavailable, hello.Features["agent.restart"].State)
 	assert.Equal(t, protocol.FeatureStateUnavailable, hello.Features["agent.upgrade"].State)
-	assert.Len(t, hello.Features, 7)
+	assert.Equal(t, &protocol.FeatureStatus{State: protocol.FeatureStateAvailable}, hello.Features["exec.secrets"])
+	assert.Len(t, hello.Features, 8)
 }
 
 // Container engines are probed before hello: a host without Docker reports

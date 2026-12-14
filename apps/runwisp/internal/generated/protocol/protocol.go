@@ -75,8 +75,10 @@ type Hello struct {
 	// Optional features this daemon understands, by name, with whether
 	// each can be used right now. A name that's absent is not understood.
 	// v1.0 names: exec.shell, exec.container, exec.compose, exec.http,
-	// exec.config, agent.restart, agent.upgrade. Everything else in this
-	// spec is baseline and has no feature name.
+	// exec.config, agent.restart, agent.upgrade. Added since:
+	// exec.secrets (RunOptions.secrets and `${NAME}` references in an
+	// HTTP spec). Everything else in this spec is baseline and has no
+	// feature name.
 	Features map[string]*FeatureStatus `json:"features"`
 	// Hash of the task catalog the daemon would send in tasks:sync.
 	TasksHash string `json:"tasksHash"`
@@ -378,6 +380,10 @@ type TaskDefinition struct {
 	Service   *ServiceSettings `json:"service,omitzero"`
 	// Set on a task imported from a docker compose file: where it came from, for display.
 	Compose *ComposeRef `json:"compose,omitzero"`
+	// The names of the task's own secrets (runwisp.toml's secrets and
+	// secrets_file, with the defaults that apply), sorted. Never their
+	// values. Absent when it has none.
+	SecretNames []string `json:"secretNames,omitzero"`
 }
 
 // Open. `task` (a cron or one-shot task) or `service`. A station that
@@ -634,6 +640,12 @@ type ComposeSpec struct {
 	Command      string      `json:"command,omitzero"`
 }
 
+// Part of exec.secrets: in url, header values, a json body's text and
+// form field values, `${NAME}` is replaced with the run's value of NAME
+// from its environment (the task's env and secrets, options.env,
+// options.secrets, env params; not the daemon's own environment).
+// `$${` is a literal `${`. A NAME the run doesn't define is left as is.
+// A secret's value prints as `[redacted]` in the run's output.
 type HTTPSpec struct {
 	Type    string     `json:"type"`
 	Method  string     `json:"method"`
@@ -653,7 +665,7 @@ type HTTPBody struct {
 
 // Run the daemon's own task `taskName`. The dispatch's timeoutMs and
 // options apply to this run only; an env that differs from the task's
-// own needs the task's RUNWISP_ALLOW=station-dispatch.
+// own, or any secrets, needs the task's RUNWISP_ALLOW=station-dispatch.
 type ConfigSpec struct {
 	Type     string `json:"type"`
 	TaskName string `json:"taskName"`
@@ -663,6 +675,14 @@ type ConfigSpec struct {
 type RunOptions struct {
 	// Replaces the task's own env, not merged into it; `{}` clears it.
 	Env map[string]string `json:"env,omitzero"`
+	// Feature exec.secrets; a station sends it in `requires` whenever it
+	// sets this. Set into the run's environment like env, merged over
+	// the task's own secrets (a name in both takes this value). Each
+	// value prints as `[redacted]` in the run's output and uploaded
+	// logs. A daemon never sends it (tasks:sync carries secretNames).
+	// On a config spec it needs the task's
+	// RUNWISP_ALLOW=station-dispatch, as a differing env does.
+	Secrets map[string]string `json:"secrets,omitzero"`
 	// SIGTERM to SIGKILL window; 0 = kill at once.
 	GracefulStopMs *int      `json:"gracefulStopMs,omitzero"`
 	LogMaxBytes    int64     `json:"logMaxBytes,omitzero"`
@@ -688,16 +708,17 @@ type RunOptions struct {
 // `stopped`. A refusal leaves no run behind:
 //   - `invalid`: a required field is missing, an executionId or taskId
 //     isn't a StationId, or the spec, params, inputs or options don't
-//     parse or don't fit (an input naming no
-//     param or a reserved environment variable, params with a config
+//     parse or don't fit (an input naming no param or a reserved
+//     environment variable, a secret naming a reserved or invalid
+//     environment variable, params with a config
 //     spec, a failures list that doesn't parse).
 //   - `unsupported`: an unknown spec type or enum value, an unknown end
 //     reason in failures, a `requires` feature the daemon lacks, or a
 //     spec type whose backend this host lacks (no Docker; a config spec
 //     with no runwisp.toml tasks), as its `exec.X` feature shows.
 //   - `forbidden`: local policy: the spec type is off (RUNWISP_ALLOW),
-//     the config spec names a service, or changes its env without
-//     RUNWISP_ALLOW=station-dispatch.
+//     the config spec names a service, or changes its env or sets
+//     secrets without RUNWISP_ALLOW=station-dispatch.
 //   - `not_found`: the config spec names no task of the daemon's config.
 //   - `conflict`: an inline spec's taskId maps onto a runwisp.toml task's
 //     name (`station-<taskId>`).

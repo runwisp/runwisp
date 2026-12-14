@@ -337,19 +337,19 @@ func (h *InboundHandler) mergeServiceApply(task *model.Task, svc protocol.Servic
 	}
 	applyServiceSettings(task, svc)
 
-	if err := h.checkEnvOverrideAllowed(task, svc.Options); err != nil {
+	if err := h.checkOverrideAllowed(task, svc.Options); err != nil {
 		return err
 	}
 	return applyRunOptions(task, svc.Options)
 }
 
-// checkEnvOverrideAllowed puts a peer-supplied env override on the same
-// RUNWISP_ALLOW=station-dispatch surface as a script override. env can change what a
+// checkOverrideAllowed puts a peer-supplied env override, or any secrets, on
+// the same RUNWISP_ALLOW=station-dispatch surface as a script override. env can change what a
 // disk-defined command actually executes (NODE_OPTIONS, GIT_SSH_COMMAND,
 // *_proxy) and it overlays on top of the inherited environment, so a peer must
 // not reshape a TOML service's spawn env without the opt-in.
 //
-// Only env is gated. The instances/restart/log knobs are what the station
+// Only env and secrets are gated. The instances/restart/log knobs are what the station
 // legitimately re-asserts on every reconnect, so gating those would break sync
 // on a dispatch-off daemon.
 //
@@ -360,16 +360,17 @@ func (h *InboundHandler) mergeServiceApply(task *model.Task, svc protocol.Servic
 // to protect was also the one shape that dereferenced nil — a peer-triggerable
 // crash instead of a verdict. A service with no resolvable definition at all
 // can't be checked, so it is refused rather than waved through.
-func (h *InboundHandler) checkEnvOverrideAllowed(task *model.Task, cfg *protocol.RunOptions) error {
+func (h *InboundHandler) checkOverrideAllowed(task *model.Task, cfg *protocol.RunOptions) error {
 	// Only an env that differs from the task's own is an override, so the
 	// station echoing the TOML's env back never trips the gate. An empty env
-	// that clears a non-empty one is an override.
-	if cfg == nil || cfg.Env == nil || maps.Equal(cfg.Env, task.Env) {
+	// that clears a non-empty one is an override. Secrets are never echoed
+	// (tasks:sync carries only their names), so any is an override.
+	if cfg == nil || ((cfg.Env == nil || maps.Equal(cfg.Env, task.Env)) && len(cfg.Secrets) == 0) {
 		return nil
 	}
 	execDef := task.ResolvedExecutionDef()
 	if execDef == nil {
-		return newError(protocol.ErrorCodeUnsupported, "env override for %q not available: it has no resolvable execution definition", task.Name)
+		return newError(protocol.ErrorCodeUnsupported, "env or secrets override for %q not available: it has no resolvable execution definition", task.Name)
 	}
-	return h.checkAvailable(execDef.ExecType(), fmt.Sprintf("env override for %q", task.Name))
+	return h.checkAvailable(execDef.ExecType(), fmt.Sprintf("env or secrets override for %q", task.Name))
 }

@@ -783,3 +783,48 @@ func TestResolveDispatchTask_RejectsUnknownEnums(t *testing.T) {
 		assert.Equal(t, protocol.ErrorCodeUnsupported, se.Code, name)
 	}
 }
+
+// options.secrets merge over a config task's own secrets (the station's value
+// wins a clash) for that run only, and need RUNWISP_ALLOW=station-dispatch:
+// the station never sees the TOML's values, so any secret is an override.
+func TestResolveDispatchTask_ConfigTaskSecrets(t *testing.T) {
+	toml := &model.Task{Name: "mytask", ManualTrigger: true, Run: "echo hi", Secrets: map[string]string{"TOKEN": "toml", "KEEP": "k"}}
+	dispatch := protocol.ExecutionDispatch{Spec: configScript(t, "mytask"), Options: &protocol.RunOptions{
+		Secrets: map[string]string{"TOKEN": "station", "NEW": "n"},
+	}}
+
+	gated := newDispatchHandler(executor.Availability{
+		Config: executor.BackendStatus{Available: true},
+		Shell:  executor.BackendStatus{Available: false, Reason: "dispatch off", Policy: true},
+	}, map[string]*model.Task{"mytask": toml})
+	_, _, err := gated.resolveDispatchTask(dispatch)
+	var ce *StationError
+	require.ErrorAs(t, err, &ce, "secrets on a config task need RUNWISP_ALLOW=station-dispatch")
+	assert.Equal(t, protocol.ErrorCodeForbidden, ce.Code)
+
+	open := newDispatchHandler(executor.Availability{
+		Config: executor.BackendStatus{Available: true},
+		Shell:  executor.BackendStatus{Available: true},
+	}, map[string]*model.Task{"mytask": toml})
+	_, overlay, err := open.resolveDispatchTask(dispatch)
+	require.NoError(t, err)
+	got := (&model.Run{Overlay: overlay}).TaskFor(toml)
+	assert.Equal(t, map[string]string{"TOKEN": "station", "KEEP": "k", "NEW": "n"}, got.Secrets)
+	assert.Equal(t, map[string]string{"TOKEN": "toml", "KEEP": "k"}, toml.Secrets, "the overlay must not touch the TOML task")
+
+	dispatch.Options.Secrets = map[string]string{"LD_PRELOAD": "x"}
+	_, _, err = open.resolveDispatchTask(dispatch)
+	require.ErrorAs(t, err, &ce, "a secret lands in the env, so reserved names are refused like inputs")
+	assert.Equal(t, protocol.ErrorCodeInvalid, ce.Code)
+}
+
+// An inline dispatch's secrets become the run's task secrets, which feed both
+// the process env and the log redactor.
+func TestBuildDynamicStationTask_Secrets(t *testing.T) {
+	task, err := buildDynamicStationTask(protocol.ExecutionDispatch{
+		TaskID:  "job",
+		Options: &protocol.RunOptions{Secrets: map[string]string{"TOKEN": "s3cr3t"}},
+	}, &model.ShellExecution{Script: "echo"})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"TOKEN": "s3cr3t"}, task.Secrets)
+}

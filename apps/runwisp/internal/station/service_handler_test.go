@@ -1037,3 +1037,34 @@ func TestHandleServiceApply_LogUpload(t *testing.T) {
 	require.NoError(t, h.HandleServiceRemove(protocol.ServiceRemove{TaskID: "svc-1"}))
 	assert.Equal(t, protocol.LogUploadNone, h.serviceLogUploadFor(name), "a removed service's last run uploads nothing")
 }
+
+// service:apply's secrets merge over a TOML service's own (the station's
+// value wins), behind the same station-dispatch gate as an env override.
+func TestHandleServiceApply_MergeSecrets(t *testing.T) {
+	service := func() *model.Task {
+		return &model.Task{
+			Name: "web", Kind: model.KindService, ManualTrigger: true, Restart: model.RestartAlways,
+			Instances: 1, MaxConcurrent: 1, Run: "node server.js",
+			Secrets: map[string]string{"DB_PASS": "toml", "KEEP": "k"},
+		}
+	}
+	apply := protocol.ServiceApply{
+		LogUpload: protocol.LogUploadNone,
+		TaskName:  "web",
+		Spec:      json.RawMessage("null"),
+		Options:   &protocol.RunOptions{Secrets: map[string]string{"DB_PASS": "station"}},
+		State:     protocol.DesiredStateStopped,
+	}
+
+	gated := newDispatchHandler(executor.Availability{Shell: executor.BackendStatus{Reason: "station dispatch disabled", Policy: true}}, map[string]*model.Task{"web": service()})
+	var ce *StationError
+	require.ErrorAs(t, gated.HandleServiceApply(apply), &ce)
+	assert.Equal(t, protocol.ErrorCodeForbidden, ce.Code)
+	assert.Empty(t, gated.taskManager.(*fakeTaskRunner).upserted)
+
+	h := newDispatchHandler(shellAvailable(), map[string]*model.Task{"web": service()})
+	require.NoError(t, h.HandleServiceApply(apply))
+	upserted := h.taskManager.(*fakeTaskRunner).upserted
+	require.Len(t, upserted, 1)
+	assert.Equal(t, map[string]string{"DB_PASS": "station", "KEEP": "k"}, upserted[0].Secrets)
+}
