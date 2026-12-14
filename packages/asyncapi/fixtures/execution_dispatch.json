@@ -2,7 +2,8 @@
   "type": "execution:dispatch",
   "id": "s22",
   "requires": [
-    "exec.shell"
+    "exec.shell",
+    "exec.secrets"
   ],
   "data": {
     "executionId": "ex_01JC8Y5T",
@@ -27,6 +28,9 @@
     "options": {
       "env": {
         "PGHOST": "db.internal"
+      },
+      "secrets": {
+        "PGPASSWORD": "hunter2"
       },
       "gracefulStopMs": 5000,
       "failures": [

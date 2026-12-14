@@ -11,8 +11,11 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"strings"
 	"testing"
 
+	"github.com/oklog/ulid/v2"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -553,4 +556,91 @@ func TestHTTPClientCheckRedirect_StopsAfter10(t *testing.T) {
 	err = client.CheckRedirect(req, via)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "stopped after 10 redirects")
+}
+
+// --- ${NAME} references ---
+
+func TestInterpolateEnv(t *testing.T) {
+	env := map[string]string{"TOKEN": "s3cr3t", "EMPTY": ""}
+	for in, want := range map[string]string{
+		"Bearer ${TOKEN}":      "Bearer s3cr3t",
+		"${TOKEN}${TOKEN}":     "s3cr3ts3cr3t",
+		"${UNDEFINED} stays":   "${UNDEFINED} stays",
+		"$${TOKEN} is literal": "${TOKEN} is literal",
+		"$$${TOKEN}":           "$${TOKEN}", // a literal $, then the escape
+		"[${EMPTY}]":           "[]",
+		"$TOKEN ${ TOKEN } ${": "$TOKEN ${ TOKEN } ${",
+		"no refs":              "no refs",
+	} {
+		assert.Equal(t, want, interpolateEnv(in, env), in)
+	}
+}
+
+// roundTripFunc stands in for the network so a test can go through Start
+// (and its URL validation) without dialing anything.
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// A run's env and secrets resolve in the url, headers and json/form body, an
+// undefined name and `$${` stay literal, and the request dump and response
+// that carry the resolved secret print it as [redacted] in the run's log.
+func TestHTTPBackend_ResolvesEnvAndRedactsSecrets(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		body     *model.HTTPBody
+		wantBody string
+	}{
+		{"json", &model.HTTPBody{Kind: "json", JSON: `{"key":"${TOKEN}","keep":"${NOPE}","lit":"$${TOKEN}"}`},
+			`{"key":"s3cr3t","keep":"${NOPE}","lit":"${TOKEN}"}`},
+		{"form", &model.HTTPBody{Kind: "formData", Fields: []model.KeyValue{{Key: "${TOKEN}", Value: "${TOKEN}"}, {Key: "who", Value: "${WHO}"}}},
+			"%24%7BTOKEN%7D=s3cr3t&who=ops"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got *http.Request
+			var gotBody string
+			client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				got = r
+				b, _ := io.ReadAll(r.Body)
+				gotBody = string(b)
+				return &http.Response{
+					StatusCode: 200, Status: "200 OK",
+					Header:  http.Header{"X-Echo": {r.Header.Get("X-Sig")}},
+					Body:    io.NopCloser(strings.NewReader("echo " + gotBody)),
+					Request: r,
+				}, nil
+			})}
+
+			exec := newTestExecutor(t, Options{StationDispatchEnabled: true})
+			exec.backends["http"] = &HTTPBackend{Client: client}
+			getLogPath := captureLogPath(exec.eventBus)
+			task := &model.Task{
+				Name:    "hook",
+				Env:     map[string]string{"WHO": "ops"},
+				Secrets: map[string]string{"TOKEN": "s3cr3t"},
+				ExecutionDef: &model.HTTPExecution{
+					Method:  "POST",
+					URL:     "http://8.8.8.8/hook/${TOKEN}/${WHO}",
+					Headers: []model.KeyValue{{Key: "X-Sig", Value: "sig ${TOKEN}"}, {Key: "X-Keep", Value: "${NOPE}"}},
+					Body:    tc.body,
+				},
+			}
+			result := exec.Execute(context.Background(), task, &model.Run{ID: ulid.Make().String(), Status: model.PhaseRunning})
+			require.NoError(t, result.Error)
+			require.Equal(t, 0, result.ExitCode)
+
+			require.NotNil(t, got)
+			assert.Equal(t, "/hook/s3cr3t/ops", got.URL.Path)
+			assert.Equal(t, "sig s3cr3t", got.Header.Get("X-Sig"))
+			assert.Equal(t, "${NOPE}", got.Header.Get("X-Keep"))
+			assert.Equal(t, tc.wantBody, gotBody)
+
+			log, err := os.ReadFile(getLogPath())
+			require.NoError(t, err)
+			assert.NotContains(t, string(log), "s3cr3t")
+			assert.Contains(t, string(log), "/hook/"+redactMask+"/ops")
+			assert.Contains(t, string(log), "> X-Sig: sig "+redactMask)
+			assert.Contains(t, string(log), "X-Echo: sig "+redactMask)
+		})
+	}
 }

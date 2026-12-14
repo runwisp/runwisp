@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Secrets set in RunWisp Station reach a run's environment like `[tasks.*.secrets]` and print as `[redacted]` in its logs. HTTP tasks from Station can use `${NAME}` to put an env value or secret into the URL, a header or the body.
+
 ## [1.13.0] - 2026-12-10
 
 ### Added

@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -131,13 +132,20 @@ type HTTPBackend struct {
 	Client *http.Client
 }
 
-// Start ignores task/run: an HTTP execution has no argv or environment to carry
-// per-run params into, and this backend isn't built from [tasks.*] TOML (only
-// from station ad-hoc defs, which declare no params), so there is nothing to wire.
-func (b *HTTPBackend) Start(ctx context.Context, _ *model.Task, _ *model.Run, def model.ExecutionDef) (*Process, error) {
+// Start runs def with its `${NAME}` references resolved against the run's
+// env (see interpolateHTTP). The resolved values print in the request dump
+// like any other output, so the executor's redactor masks a secret's value.
+func (b *HTTPBackend) Start(ctx context.Context, task *model.Task, run *model.Run, def model.ExecutionDef) (*Process, error) {
 	httpDef, ok := def.(*model.HTTPExecution)
 	if !ok {
 		return nil, fmt.Errorf("HTTPBackend received non-http execution: %s", def.ExecType())
+	}
+	if task != nil {
+		var params map[string]string
+		if run != nil {
+			params = run.Params
+		}
+		httpDef = interpolateHTTP(httpDef, task.EnvOverlay(params))
 	}
 
 	if httpDef.URL == "" {
@@ -149,6 +157,53 @@ func (b *HTTPBackend) Start(ctx context.Context, _ *model.Task, _ *model.Run, de
 	}
 
 	return b.startProcess(ctx, httpDef), nil
+}
+
+// envRefPattern matches `$${` (an escaped literal `${`) or a `${NAME}` reference.
+var envRefPattern = regexp.MustCompile(`\$\$\{|\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
+
+// interpolateEnv replaces each `${NAME}` in s with env's NAME and each `$${`
+// with `${`. A NAME env doesn't hold stays as written, so text that already
+// contained `${...}` before references existed is unchanged.
+func interpolateEnv(s string, env map[string]string) string {
+	if !strings.Contains(s, "${") {
+		return s
+	}
+	return envRefPattern.ReplaceAllStringFunc(s, func(m string) string {
+		if m == "$${" {
+			return "${"
+		}
+		if v, ok := env[m[2:len(m)-1]]; ok {
+			return v
+		}
+		return m
+	})
+}
+
+// interpolateHTTP returns a copy of def with env references resolved in its
+// URL, header values, JSON body and form field values. Keys stay literal.
+func interpolateHTTP(def *model.HTTPExecution, env map[string]string) *model.HTTPExecution {
+	out := *def
+	out.URL = interpolateEnv(def.URL, env)
+	out.Headers = interpolateValues(def.Headers, env)
+	if def.Body != nil {
+		body := *def.Body
+		body.JSON = interpolateEnv(body.JSON, env)
+		body.Fields = interpolateValues(body.Fields, env)
+		out.Body = &body
+	}
+	return &out
+}
+
+func interpolateValues(in []model.KeyValue, env map[string]string) []model.KeyValue {
+	if in == nil {
+		return nil
+	}
+	out := make([]model.KeyValue, len(in))
+	for i, kv := range in {
+		out[i] = model.KeyValue{Key: kv.Key, Value: interpolateEnv(kv.Value, env)}
+	}
+	return out
 }
 
 // startProcess wires up a pipe, kicks off the execute goroutine, and packages

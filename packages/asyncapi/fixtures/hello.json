@@ -33,6 +33,9 @@
       "agent.upgrade": {
         "state": "disabled",
         "reason": "station upgrades disabled (set RUNWISP_ALLOW=station-upgrade to enable)"
+      },
+      "exec.secrets": {
+        "state": "available"
       }
     },
     "tasksHash": "9b1c4e7f20a3d5c8",

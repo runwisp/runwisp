@@ -55,6 +55,9 @@
             "allowCustom": true,
             "description": "What to dump"
           }
+        ],
+        "secretNames": [
+          "PGPASSWORD"
         ]
       },
       {

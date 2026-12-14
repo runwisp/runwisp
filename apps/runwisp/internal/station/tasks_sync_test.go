@@ -4,6 +4,7 @@
 package station
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -75,4 +76,20 @@ func TestPastBound(t *testing.T) {
 	assert.True(t, pastBound(protocol.TaskDefinition{Description: strings.Repeat("d", maxTaskDescriptionBytes+1)}))
 	assert.True(t, pastBound(protocol.TaskDefinition{Options: &protocol.RunOptions{Env: map[string]string{"K": strings.Repeat("v", maxTaskEnvBytes)}}}))
 	assert.True(t, pastBound(protocol.TaskDefinition{Schedules: make([]protocol.TaskSchedule, maxTaskSchedules+1)}))
+}
+
+// tasks:sync names a task's secrets, sorted, and never sends their values; a
+// task without secrets leaves the field out, so its catalog hash is unchanged.
+func TestBuildTaskDefinition_SecretNames(t *testing.T) {
+	def := syncedDef(t, &model.Task{Name: "t", ManualTrigger: true, Secrets: map[string]string{"B": "bval", "A": "aval"}})
+	assert.Equal(t, []string{"A", "B"}, def.SecretNames)
+	raw, err := json.Marshal(def)
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), "aval")
+	assert.NotContains(t, string(raw), "bval")
+
+	plain := syncedDef(t, &model.Task{Name: "t", ManualTrigger: true})
+	raw, err = json.Marshal(plain)
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), "secretNames")
 }
