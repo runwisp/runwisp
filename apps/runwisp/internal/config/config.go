@@ -358,7 +358,7 @@ func (c *Config) SchedulerLocation() *time.Location {
 // project RunWisp's own container belongs to, so on a host every run fails.
 // `runwisp validate` may run elsewhere than the daemon, so it is a warning.
 func composeOwnProjectWarnings(cfg *Config) []string {
-	if runningInContainer() {
+	if RunningInContainer() {
 		return nil
 	}
 	var warnings []string

@@ -931,9 +931,9 @@ func TestIncludeCron_SameFileThroughSymlinkReadOnce(t *testing.T) {
 // check — proven with a symlinked config, since a real ownership mismatch
 // can't be faked without actually running as root.
 func TestAssertPrivilegedConfigTrust_NonContainerRefusesSymlinkedConfig(t *testing.T) {
-	prev := runningInContainer
-	runningInContainer = func() bool { return false }
-	t.Cleanup(func() { runningInContainer = prev })
+	prev := RunningInContainer
+	RunningInContainer = func() bool { return false }
+	t.Cleanup(func() { RunningInContainer = prev })
 
 	dir := t.TempDir()
 	realPath := filepath.Join(dir, "real.toml")
@@ -956,9 +956,9 @@ func TestAssertPrivilegedConfigTrust_NonContainerRefusesSymlinkedConfig(t *testi
 // check must be skipped even though the daemon is privileged (euid 0) — shown
 // here with a symlinked config, which would otherwise be refused outright.
 func TestAssertPrivilegedConfigTrust_ContainerSkipsTrustCheck(t *testing.T) {
-	prev := runningInContainer
-	runningInContainer = func() bool { return true }
-	t.Cleanup(func() { runningInContainer = prev })
+	prev := RunningInContainer
+	RunningInContainer = func() bool { return true }
+	t.Cleanup(func() { RunningInContainer = prev })
 
 	dir := t.TempDir()
 	realPath := filepath.Join(dir, "real.toml")

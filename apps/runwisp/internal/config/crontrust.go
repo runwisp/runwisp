@@ -47,7 +47,7 @@ func AssertPrivilegedConfigTrust(cfg *Config, rootPath string) error {
 // assertPrivilegedConfigTrust takes euid as a parameter so a test can exercise
 // the root-privileged branch without running as root.
 func assertPrivilegedConfigTrust(cfg *Config, rootPath string, euid int) error {
-	if euid != 0 || runningInContainer() {
+	if euid != 0 || RunningInContainer() {
 		return nil
 	}
 	if err := AssertFileTrusted(rootPath, "the config file"); err != nil {
@@ -59,7 +59,7 @@ func assertPrivilegedConfigTrust(cfg *Config, rootPath string, euid int) error {
 // assertIncludesTrusted is assertPrivilegedConfigTrust for a config with no
 // root file on disk: an app's document still pulls includes from disk.
 func assertIncludesTrusted(cfg *Config, euid int) error {
-	if euid != 0 || runningInContainer() {
+	if euid != 0 || RunningInContainer() {
 		return nil
 	}
 	for _, inc := range cfg.includeFiles {
@@ -70,11 +70,11 @@ func assertIncludesTrusted(cfg *Config, euid int) error {
 	return nil
 }
 
-// runningInContainer reports whether this process is PID 1 under a container
+// RunningInContainer reports whether this process runs under a container
 // runtime. Overridden in tests. /.dockerenv is Docker's own marker, written by
 // the runtime itself regardless of base image; /run/.containerenv is Podman's
 // equivalent.
-var runningInContainer = func() bool {
+var RunningInContainer = func() bool {
 	for _, marker := range [...]string{"/.dockerenv", "/run/.containerenv"} {
 		if _, err := os.Stat(marker); err == nil {
 			return true

@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Secrets set in RunWisp Station reach a run's environment like `[tasks.*.secrets]` and print as `[redacted]` in its logs. HTTP tasks from Station can use `${NAME}` to put an env value or secret into the URL, a header or the body.
 
+### Changed
+
+- A Station runner in Docker boots with quieter logs: no "pass --no-tui" hint, and the generated Web UI password is logged as info, not a warning, while the Web UI only listens inside the container.
+
 ## [1.13.0] - 2026-12-10
 
 ### Added

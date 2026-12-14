@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -27,6 +28,7 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/events"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/heartbeat"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/netguard"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/runlog"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/runtime"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/server"
@@ -365,9 +367,11 @@ func isInteractiveTerminal() bool {
 // that never arrives, indistinguishable from a hang. `--no-tui` (and `runwisp
 // daemon`) already pass headless=true. Returns the effective headless flag and
 // whether the fallback fired, so the caller can log it once routing is set up.
+// In a container headless is the only sensible mode, so the fallback there
+// isn't reported: telling the operator to pass --no-tui would be noise.
 func resolveHeadless(headless bool) (effective, autoDisabled bool) {
 	if !headless && !isInteractiveTerminal() {
-		return true, true
+		return true, !config.RunningInContainer()
 	}
 	return headless, false
 }
@@ -484,14 +488,30 @@ func emitStartupBanner(info uikit.StartupInfo, f Flags) {
 		tui.PrintStartup(info)
 		return
 	}
-	logStartupSummary(info)
+	logStartupSummary(info, webUIReachable(info.ListenURL, f.Host, config.RunningInContainer()))
+}
+
+// webUIReachable reports whether anyone could open the Web UI. A loopback
+// bind inside a container (the station image's default without a password)
+// is closed to everyone but `docker exec`, unless external_url says a proxy
+// in the same network namespace fronts it. On a host, loopback still serves
+// the local browser.
+func webUIReachable(listenURL, bindHost string, inContainer bool) bool {
+	if listenURL == "" {
+		return false
+	}
+	if !inContainer || isNonLoopbackBind(bindHost) {
+		return true
+	}
+	u, err := url.Parse(listenURL)
+	return err != nil || !netguard.IsLoopbackHost(u.Hostname())
 }
 
 // logStartupSummary emits the banner's essential facts as plain slog lines for
 // non-TTY / JSON output, so a headless operator still sees version, paths, task
 // count, and any startup warnings without ANSI escapes in the log stream. The
 // listen URL is reported separately by emitReadiness once the daemon is up.
-func logStartupSummary(info uikit.StartupInfo) {
+func logStartupSummary(info uikit.StartupInfo, webUIReachable bool) {
 	slog.Info("RunWisp starting",
 		"version", info.Version,
 		"config", info.ConfigPath,
@@ -509,9 +529,13 @@ func logStartupSummary(info uikit.StartupInfo) {
 	// The TTY banner and the TUI header both surface the ephemeral password, so
 	// only the headless path — every container, every systemd unit — could
 	// otherwise come up with a login nobody can perform and say nothing about
-	// it in the log.
+	// it in the log. A Web UI nobody can reach makes that Info, not a warning.
 	if info.PasswordEphemeral && !info.AuthDisabled {
-		slog.Warn("no RUNWISP_PASSWORD set, so this boot generated a random Web UI password; print it with `runwisp password`. It changes on every restart and signs out existing sessions",
+		level := slog.LevelWarn
+		if !webUIReachable {
+			level = slog.LevelInfo
+		}
+		slog.Log(context.Background(), level, "no RUNWISP_PASSWORD set, so this boot generated a random Web UI password; print it with `runwisp password`. It changes on every restart and signs out existing sessions",
 			"hint", "runwisp password")
 	}
 	if info.CrashedRuns > 0 {

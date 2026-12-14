@@ -361,12 +361,12 @@ func TestEmitStartupBanner_DoesNotPanic(t *testing.T) {
 // not running, so without this line `docker logs` would never mention that the
 // generated password makes the Web UI unloggable.
 func TestLogStartupSummary_WarnsAboutEphemeralPassword(t *testing.T) {
-	capture := func(info uikit.StartupInfo) string {
+	capture := func(info uikit.StartupInfo, reachable ...bool) string {
 		var buf bytes.Buffer
 		prev := slog.Default()
 		slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
 		defer slog.SetDefault(prev)
-		logStartupSummary(info)
+		logStartupSummary(info, len(reachable) == 0 || reachable[0])
 		return buf.String()
 	}
 
@@ -378,6 +378,33 @@ func TestLogStartupSummary_WarnsAboutEphemeralPassword(t *testing.T) {
 
 	assert.NotContains(t, capture(uikit.StartupInfo{}), "no RUNWISP_PASSWORD set",
 		"an operator-supplied password needs no warning")
+
+	assert.Contains(t, capture(uikit.StartupInfo{PasswordEphemeral: true}), "level=WARN")
+	unreachable := capture(uikit.StartupInfo{PasswordEphemeral: true}, false)
+	assert.Contains(t, unreachable, "no RUNWISP_PASSWORD set")
+	assert.Contains(t, unreachable, "level=INFO", "a Web UI nobody can reach is no reason to warn")
+	assert.NotContains(t, unreachable, "level=WARN")
+}
+
+func TestWebUIReachable(t *testing.T) {
+	cases := []struct {
+		name        string
+		listenURL   string
+		bindHost    string
+		inContainer bool
+		want        bool
+	}{
+		{"web UI off", "", "0.0.0.0", false, false},
+		{"host loopback serves the local browser", "http://127.0.0.1:9477", "127.0.0.1", false, true},
+		{"container loopback", "http://127.0.0.1:9477", "127.0.0.1", true, false},
+		{"container wildcard bind", "http://localhost:9477", "0.0.0.0", true, true},
+		{"container loopback behind external_url", "https://runner.example.com", "127.0.0.1", true, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, webUIReachable(tc.listenURL, tc.bindHost, tc.inContainer))
+		})
+	}
 }
 
 func TestAppendPID1Warning(t *testing.T) {
