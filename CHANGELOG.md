@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A Station runner in Docker boots with quieter logs: no "pass --no-tui" hint, and the generated Web UI password is logged as info, not a warning, while the Web UI only listens inside the container.
 - The web UI login screen sits on runwisp.com's teal smoke field, which follows your cursor and bursts where you click.
+- Quitting `runwisp demo` kills its tasks at once instead of waiting for them to stop, and the demo removes its temp files even when interrupted while seeding. Each new demo also clears out temp dirs that earlier demos left behind.
 
 ## [1.13.0] - 2026-12-10
 

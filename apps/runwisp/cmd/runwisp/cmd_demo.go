@@ -8,8 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -101,7 +103,7 @@ func runDemo(cmd *cobra.Command, f Flags) error {
 		if demoFlags.Station {
 			return errors.New("demo: --seed-only cannot be combined with --station")
 		}
-		return setupDemoDir(cmd, f)
+		return setupDemoDir(context.Background(), cmd, f)
 	}
 
 	// The full demo runs against a throwaway temp dir it deletes on shutdown, so
@@ -114,21 +116,11 @@ func runDemo(cmd *cobra.Command, f Flags) error {
 		return err
 	}
 
-	tmp, err := os.MkdirTemp("", "runwisp-demo-")
+	f, cleanup, err := prepareDemoDir(cmd, f)
 	if err != nil {
-		return fmt.Errorf("create demo temp dir: %w", err)
-	}
-	defer os.RemoveAll(tmp)
-
-	// Redirect every path the daemon and TUI resolve at the throwaway dir.
-	// These mutate a local copy of Flags, never the package global, so demo
-	// runs stay isolated and tests don't have to snapshot/restore state.
-	f.CfgFile = filepath.Join(tmp, "runwisp.toml")
-	f.DataDir = filepath.Join(tmp, "data")
-
-	if err := setupDemoDir(cmd, f); err != nil {
 		return err
 	}
+	defer cleanup()
 	if err := demoResolvePort(cmd, &f); err != nil {
 		return err
 	}
@@ -138,6 +130,69 @@ func runDemo(cmd *cobra.Command, f Flags) error {
 		mode = modeStation
 	}
 	return runDaemon(mode, f, demoFlags.NoTUI)
+}
+
+// prepareDemoDir creates the throwaway demo dir, points f at it and seeds it.
+// The returned cleanup removes the dir and releases its lock.
+func prepareDemoDir(cmd *cobra.Command, f Flags) (Flags, func(), error) {
+	tmp, err := os.MkdirTemp("", demoDirPrefix)
+	if err != nil {
+		return f, nil, fmt.Errorf("create demo temp dir: %w", err)
+	}
+	// Held for the demo's whole life, so another demo's sweep leaves this dir
+	// alone while it is in use.
+	lock, err := datadir.AcquireDaemonLock(tmp)
+	if err != nil {
+		_ = os.RemoveAll(tmp)
+		return f, nil, err
+	}
+	cleanup := func() {
+		lock.Release()
+		_ = os.RemoveAll(tmp)
+	}
+	sweepStaleDemoDirs(os.TempDir(), tmp)
+
+	// Redirect every path the daemon and TUI resolve at the throwaway dir.
+	// These mutate a local copy of Flags, never the package global, so demo
+	// runs stay isolated and tests don't have to snapshot/restore state.
+	f.CfgFile = filepath.Join(tmp, "runwisp.toml")
+	f.DataDir = filepath.Join(tmp, "data")
+	f.Throwaway = true
+
+	// Seeding takes seconds and runs before the daemon arms its own signal
+	// handler, so Ctrl+C here must cancel it rather than kill the process and
+	// skip the cleanup.
+	setupCtx, stopSetup := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err = setupDemoDir(setupCtx, cmd, f)
+	interrupted := setupCtx.Err() != nil // before stopSetup, which cancels the ctx
+	stopSetup()
+	if interrupted {
+		err = errors.New("demo: interrupted")
+	}
+	if err != nil {
+		cleanup()
+		return f, nil, err
+	}
+	return f, cleanup, nil
+}
+
+// demoDirPrefix names the demo's temp dir under os.TempDir.
+const demoDirPrefix = "runwisp-demo-"
+
+// sweepStaleDemoDirs removes demo temp dirs under tmpRoot that a demo killed
+// without cleaning up (SIGKILL, a closed terminal) left behind. A running demo
+// holds the lock on its dir's PID file, and its daemon the one in data/, so a
+// dir with neither held is throwaway. Best effort: errors are ignored.
+func sweepStaleDemoDirs(tmpRoot, own string) {
+	dirs, _ := filepath.Glob(filepath.Join(tmpRoot, demoDirPrefix+"*"))
+	for _, dir := range dirs {
+		if dir == own ||
+			datadir.PidFileLocked(datadir.PidFilePath(dir)) ||
+			datadir.PidFileLocked(datadir.PidFilePath(filepath.Join(dir, "data"))) {
+			continue
+		}
+		_ = os.RemoveAll(dir)
+	}
 }
 
 // demoResolvePort fails fast on a port conflict before spawning a daemon that
@@ -165,7 +220,7 @@ func demoResolvePort(cmd *cobra.Command, f *Flags) error {
 
 // setupDemoDir writes the embedded config, creates the data/log dirs, and either
 // resolves station credentials (--station) or seeds the fake run history.
-func setupDemoDir(cmd *cobra.Command, f Flags) error {
+func setupDemoDir(ctx context.Context, cmd *cobra.Command, f Flags) error {
 	// --seed-only backs the screenshot/video tooling, which wants the demo
 	// config's fictional external_url to show a believable operator domain.
 	// The interactive demo wants "Open Web UI" to reach the real throwaway
@@ -183,12 +238,12 @@ func setupDemoDir(cmd *cobra.Command, f Flags) error {
 	if demoFlags.Station {
 		return resolveStationEnv(demoFlags.EnvFile, cmd.Flags().Changed("env-file"), demoFlags.Token, demoFlags.URL)
 	}
-	return seedDemoHistory(f)
+	return seedDemoHistory(ctx, f)
 }
 
 // seedDemoHistory loads the just-written demo config and populates the database
 // and log directory with believable historical runs.
-func seedDemoHistory(f Flags) error {
+func seedDemoHistory(ctx context.Context, f Flags) error {
 	cfg, err := config.Load(f.CfgFile)
 	if err != nil {
 		return fmt.Errorf("load demo config: %w", err)
@@ -204,7 +259,7 @@ func seedDemoHistory(f Flags) error {
 	if progress == nil {
 		fmt.Fprintln(os.Stderr, label+"...")
 	}
-	n, err := demo.Seed(context.Background(), db, cfg, f.LogDir(), time.Now(), progress)
+	n, err := demo.Seed(ctx, db, cfg, f.LogDir(), time.Now(), progress)
 	if progress != nil {
 		fmt.Fprintln(os.Stderr)
 	}

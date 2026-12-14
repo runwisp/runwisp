@@ -229,6 +229,24 @@ func TestGracefulShutdown_SlowServiceStopStillWaitsForKill(t *testing.T) {
 	}
 }
 
+// TestGracefulShutdown_KillOnShutdownSkipsGracefulStops: the demo's quit used
+// to wait out shutdown_timeout on a service that ignored its stop signal.
+func TestGracefulShutdown_KillOnShutdownSkipsGracefulStops(t *testing.T) {
+	svc := minimalServices(t)
+	stuck := &stuckServiceManager{slowShutdownManager{TaskManager: svc.TaskManager}}
+	svc.TaskManager = stuck
+	svc.Tasks = runtime.NewTaskRegistry(map[string]*model.Task{"web": {Name: "web", Kind: model.KindService}})
+	svc.TaskShutdownTimeout.Store(int64(30 * time.Second))
+	svc.KillOnShutdown = true
+
+	start := time.Now()
+	var stationWG sync.WaitGroup
+	gracefulShutdown(func() {}, &stationWG, svc, nil)
+
+	assert.Less(t, time.Since(start), 2*time.Second)
+	assert.True(t, stuck.finished.Load(), "survivors must still be killed and reaped")
+}
+
 // cronDuringServiceStopManager has a service that takes the whole stop window
 // and records any cron trigger that arrives while it is stopping.
 type cronDuringServiceStopManager struct {

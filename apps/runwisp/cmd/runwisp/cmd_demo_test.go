@@ -4,9 +4,13 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
+	"time"
 
+	"github.com/runwisp/runwisp/apps/runwisp/internal/datadir"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -80,4 +84,71 @@ func TestDemoTerminalRejection(t *testing.T) {
 	err := demoTerminalRejection(false, false)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "--no-tui")
+}
+
+// A demo killed without cleanup leaves its temp dir behind; the next demo
+// removes it, but never a dir a running demo (or its daemon) still holds.
+func TestSweepStaleDemoDirs(t *testing.T) {
+	root := t.TempDir()
+	mk := func(name string) string {
+		dir := filepath.Join(root, name)
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, "data"), 0o700))
+		return dir
+	}
+	own, stale, other := mk(demoDirPrefix+"own"), mk(demoDirPrefix+"stale"), mk("unrelated")
+	require.NoError(t, os.WriteFile(datadir.PidFilePath(filepath.Join(stale, "data")), []byte("1\n"), 0o600))
+	live := mk(demoDirPrefix + "live")
+	lock, err := datadir.AcquireDaemonLock(live)
+	require.NoError(t, err)
+	defer lock.Release()
+	daemon := mk(demoDirPrefix + "daemon")
+	daemonLock, err := datadir.AcquireDaemonLock(filepath.Join(daemon, "data"))
+	require.NoError(t, err)
+	defer daemonLock.Release()
+
+	sweepStaleDemoDirs(root, own)
+
+	assert.NoDirExists(t, stale)
+	for _, kept := range []string{own, live, daemon, other} {
+		assert.DirExists(t, kept)
+	}
+}
+
+func TestPrepareDemoDirSeedsAndCleansUp(t *testing.T) {
+	testutil.StubSleep(t)
+
+	f, cleanup, err := prepareDemoDir(demoCmd, Flags{})
+	require.NoError(t, err)
+	assert.True(t, f.Throwaway)
+	assert.FileExists(t, f.CfgFile)
+	assert.FileExists(t, f.DBPath())
+
+	tmp := filepath.Dir(f.CfgFile)
+	cleanup()
+	assert.NoDirExists(t, tmp)
+}
+
+func TestPrepareDemoDirCleansUpOnSetupError(t *testing.T) {
+	prev := demoFlags
+	demoFlags.Station = true
+	t.Cleanup(func() { demoFlags = prev })
+	t.Setenv("RUNWISP_STATION_TOKEN", "")
+	t.Chdir(t.TempDir()) // no stray .env
+
+	before, _ := filepath.Glob(filepath.Join(os.TempDir(), demoDirPrefix+"*"))
+	_, cleanup, err := prepareDemoDir(demoCmd, Flags{})
+	require.Error(t, err)
+	assert.Nil(t, cleanup)
+	after, _ := filepath.Glob(filepath.Join(os.TempDir(), demoDirPrefix+"*"))
+	assert.Len(t, after, len(before), "failed setup must not leave its temp dir")
+}
+
+func TestPrepareDemoDirInterrupted(t *testing.T) {
+	testutil.StubSleep(t)
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		_ = syscall.Kill(os.Getpid(), syscall.SIGINT)
+	}()
+	_, _, err := prepareDemoDir(demoCmd, Flags{})
+	require.ErrorContains(t, err, "interrupted")
 }
