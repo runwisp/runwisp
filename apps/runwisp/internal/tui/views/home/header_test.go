@@ -35,7 +35,7 @@ func TestRenderHomeHeader_PasswordIsMasked(t *testing.T) {
 		{name: "password-selected", cursor: 1}, // 0 = Web UI, 1 = Password (no launch ticket)
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			header, _ := RenderHeader(info, false, 80, tc.cursor, -1, false)
+			header, _ := RenderHeader(info, false, 80, tc.cursor, -1, StarBrowser, false)
 			assert.NotContains(t, header, secret,
 				"plaintext password must never appear in the rendered home header")
 			assert.Contains(t, header, "Password", "label should still be present")
@@ -52,7 +52,7 @@ func TestRenderHomeHeader_HintWhenPasswordSelected(t *testing.T) {
 		PasswordEphemeral: true,
 		Password:          "anything",
 	}
-	header, _ := RenderHeader(info, false, 80, 1, -1, false)
+	header, _ := RenderHeader(info, false, 80, 1, -1, StarBrowser, false)
 	assert.Contains(t, header, "press Enter to copy",
 		"selected password row should show the copy hint")
 }
@@ -63,7 +63,7 @@ func TestRenderHomeHeader_OmitsPasswordWhenNotEphemeral(t *testing.T) {
 		PasswordEphemeral: false,
 		Password:          "should-be-ignored",
 	}
-	header, _ := RenderHeader(info, false, 80, -1, -1, false)
+	header, _ := RenderHeader(info, false, 80, -1, -1, StarBrowser, false)
 	assert.NotContains(t, header, "Password",
 		"env-var case must not render a Password field at all")
 	assert.NotContains(t, header, "should-be-ignored")
@@ -82,7 +82,7 @@ func TestRenderHomeHeader_AuthDisabled(t *testing.T) {
 		Password:          minted,
 	}
 
-	header, _ := RenderHeader(info, false, 80, -1, -1, false)
+	header, _ := RenderHeader(info, false, 80, -1, -1, StarBrowser, false)
 	assert.Contains(t, header, "disabled (RUNWISP_AUTH=off)")
 	assert.NotContains(t, header, minted,
 		"the internally minted password must never appear when auth is disabled")
@@ -230,7 +230,7 @@ func TestRenderHeader_StationConnected(t *testing.T) {
 		Port:           9477,
 		StationEnabled: true,
 	}
-	header, _ := RenderHeader(info, false, 80, -1, -1, false)
+	header, _ := RenderHeader(info, false, 80, -1, -1, StarBrowser, false)
 	assert.Contains(t, header, "Station connected")
 }
 
@@ -239,13 +239,13 @@ func TestRenderHeader_ConfigStale(t *testing.T) {
 		Port:        9477,
 		ConfigStale: true,
 	}
-	header, _ := RenderHeader(info, false, 80, -1, -1, false)
+	header, _ := RenderHeader(info, false, 80, -1, -1, StarBrowser, false)
 	assert.Contains(t, header, "runwisp.toml changed")
 	assert.Contains(t, header, "press R to reload")
 
 	// `crontab -e` makes the config stale too; say which file it was.
 	info.CronChanged = []string{"/var/spool/cron/crontabs/ops"}
-	header, _ = RenderHeader(info, false, 80, -1, -1, false)
+	header, _ = RenderHeader(info, false, 80, -1, -1, StarBrowser, false)
 	assert.Contains(t, header, "crontab changed")
 	assert.NotContains(t, header, "runwisp.toml")
 }
@@ -257,7 +257,7 @@ func TestRenderHeader_AppConfigNotices(t *testing.T) {
 		ConfigStale:    true,
 		ConfigWarnings: []string{"tasks a, b fire in the same second"},
 	}
-	header, _ := RenderHeader(info, false, 120, -1, -1, false)
+	header, _ := RenderHeader(info, false, 120, -1, -1, StarBrowser, false)
 	assert.Contains(t, header, "1 config warning: press w to view")
 	assert.NotContains(t, header, "runwisp.toml")
 }
@@ -270,7 +270,7 @@ func TestWarningsNoticeAt(t *testing.T) {
 
 	info.ConfigStale = true
 	assert.False(t, WarningsNoticeAt(info, 2), "stale notice comes first")
-	header, _ := RenderHeader(info, false, 200, -1, -1, false)
+	header, _ := RenderHeader(info, false, 200, -1, -1, StarBrowser, false)
 	row := ansi.Strip(strings.Split(header, "\n")[NoticesY])
 	x := lipgloss.Width(row[:strings.Index(row, "\u26a0 2 config")])
 	assert.True(t, WarningsNoticeAt(info, x))
@@ -281,19 +281,19 @@ func TestWarningsNoticeAt(t *testing.T) {
 
 func TestRenderHeader_ConfigFresh_NoNotice(t *testing.T) {
 	info := uikit.StartupInfo{Port: 9477}
-	header, _ := RenderHeader(info, false, 80, -1, -1, false)
+	header, _ := RenderHeader(info, false, 80, -1, -1, StarBrowser, false)
 	assert.NotContains(t, header, "runwisp.toml changed")
 }
 
 func TestRenderHeader_FieldsStartY(t *testing.T) {
 	info := uikit.StartupInfo{Port: 9477}
-	_, fieldsStartY := RenderHeader(info, false, 80, -1, -1, false)
+	_, fieldsStartY := RenderHeader(info, false, 80, -1, -1, StarBrowser, false)
 	assert.True(t, fieldsStartY >= 4, "fieldsStartY should be >= 4, got %d", fieldsStartY)
 }
 
 func TestRenderHeader_Hovered(t *testing.T) {
 	info := uikit.StartupInfo{Port: 9477}
-	header, _ := RenderHeader(info, false, 80, -1, 0, false)
+	header, _ := RenderHeader(info, false, 80, -1, 0, StarBrowser, false)
 	assert.NotEmpty(t, header)
 }
 
@@ -302,14 +302,14 @@ func TestRenderHeader_LaunchTicketRendersOpenWebUIAction(t *testing.T) {
 	// hasLaunchTicket=true puts FieldOpenWebUI first; cursor 0 = selected,
 	// hover 0 = (ignored because selected wins). Exercises renderActionRow's
 	// selected branch.
-	header, _ := RenderHeader(info, true, 80, 0, -1, false)
+	header, _ := RenderHeader(info, true, 80, 0, -1, StarBrowser, false)
 	assert.Contains(t, header, "Open Web UI")
 }
 
 func TestRenderHeader_LaunchTicketHoveredOpenWebUI(t *testing.T) {
 	info := uikit.StartupInfo{Port: 9477}
 	// cursor=-1, hover=0 exercises renderActionRow's hovered (not selected) branch.
-	header, _ := RenderHeader(info, true, 80, -1, 0, false)
+	header, _ := RenderHeader(info, true, 80, -1, 0, StarBrowser, false)
 	assert.Contains(t, header, "Open Web UI")
 }
 
@@ -330,14 +330,14 @@ func TestRenderHeader_ShowsHeldChip(t *testing.T) {
 		Port:  9477,
 		Tasks: []model.Task{{Name: "backup", Cron: "0 3 * * *", HeldBy: model.HeldByCron}},
 	}
-	out, _ := RenderHeader(info, false, 100, -1, -1, false)
+	out, _ := RenderHeader(info, false, 100, -1, -1, StarBrowser, false)
 	assert.Contains(t, out, "1 held by cron")
 	assert.Contains(t, out, "runwisp takeover")
 }
 
 func TestRenderHeader_NoHeldChipWhenNothingIsHeld(t *testing.T) {
 	info := uikit.StartupInfo{Port: 9477, Tasks: []model.Task{{Name: "backup", Cron: "0 3 * * *"}}}
-	out, _ := RenderHeader(info, false, 100, -1, -1, false)
+	out, _ := RenderHeader(info, false, 100, -1, -1, StarBrowser, false)
 	assert.NotContains(t, out, "held by cron")
 }
 
@@ -373,7 +373,7 @@ func TestRenderTaskHeader_ShowsLiveUsage(t *testing.T) {
 
 func TestRenderHeader_ShowsPausedChip(t *testing.T) {
 	info := uikit.StartupInfo{Port: 9477, PausedTasks: map[string]time.Time{"backup": time.Now()}}
-	out, _ := RenderHeader(info, false, 100, -1, -1, false)
+	out, _ := RenderHeader(info, false, 100, -1, -1, StarBrowser, false)
 	assert.Contains(t, out, "1 schedule paused")
 }
 
@@ -439,15 +439,29 @@ func TestNextCronRun_ShownInGivenZone(t *testing.T) {
 
 func TestRenderHeader_StarButton(t *testing.T) {
 	for _, w := range []int{80, 22, 21} {
-		header, _ := RenderHeader(uikit.StartupInfo{Port: 9477}, false, w, -1, -1, false)
+		header, _ := RenderHeader(uikit.StartupInfo{Port: 9477}, false, w, -1, -1, StarBrowser, false)
 		lines := strings.Split(header, "\n")
 		assert.Equal(t, w, lipgloss.Width(lines[StarButtonY]), "width %d", w)
-		from, to, ok := starButtonSpan(w)
+		from, to, ok := starButtonSpan(w, StarBrowser)
 		assert.Equal(t, w >= 22, ok, "width %d", w)
-		assert.Equal(t, ok, strings.Contains(lines[StarButtonY], starButtonLabel), "width %d", w)
-		assert.Equal(t, ok, StarButtonAt(from, w), "width %d", w)
-		assert.False(t, StarButtonAt(to, w), "width %d", w)
+		assert.Equal(t, ok, strings.Contains(lines[StarButtonY], "★ Star"), "width %d", w)
+		assert.Equal(t, ok, StarButtonAt(from, w, StarBrowser), "width %d", w)
+		assert.False(t, StarButtonAt(to, w, StarBrowser), "width %d", w)
 	}
+}
+
+func TestRenderHeader_StarButtonStates(t *testing.T) {
+	info := uikit.StartupInfo{Port: 9477}
+	starred, _ := RenderHeader(info, false, 80, -1, -1, StarStarred, false)
+	line := strings.Split(starred, "\n")[StarButtonY]
+	assert.Equal(t, 80, lipgloss.Width(line))
+	assert.Contains(t, ansi.Strip(line), "★ Starred")
+	assert.True(t, StarButtonAt(80-3, 80, StarStarred))
+
+	hidden, _ := RenderHeader(info, false, 80, -1, -1, StarHidden, false)
+	assert.NotContains(t, strings.Split(hidden, "\n")[StarButtonY], "★")
+	assert.False(t, StarButtonFits(80, StarHidden))
+	assert.False(t, StarButtonAt(80-3, 80, StarHidden))
 }
 
 func TestRenderTaskHeader_NarrowNeverOverflows(t *testing.T) {
@@ -469,10 +483,10 @@ func TestRenderHomeHeader_NoHTTPHidesPassword(t *testing.T) {
 		{AuthDisabled: true, PasswordEphemeral: true, Password: "Kj2x9pQ7mN4vL8rT5wYz1c"},
 	} {
 		assert.Empty(t, Fields(info, true))
-		header, _ := RenderHeader(info, true, 80, -1, -1, false)
+		header, _ := RenderHeader(info, true, 80, -1, -1, StarBrowser, false)
 		assert.NotContains(t, header, "Password")
 		assert.NotContains(t, header, "Web UI")
-		withRows, _ := RenderHeader(uikit.StartupInfo{Port: 9477}, false, 80, -1, -1, false)
+		withRows, _ := RenderHeader(uikit.StartupInfo{Port: 9477}, false, 80, -1, -1, StarBrowser, false)
 		assert.Equal(t, strings.Count(withRows, "\n")-3, strings.Count(header, "\n"),
 			"no rows means no spacer lines around them either")
 	}

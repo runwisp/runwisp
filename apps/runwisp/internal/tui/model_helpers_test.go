@@ -4,6 +4,7 @@
 package tui
 
 import (
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -37,6 +38,7 @@ func TestMain(m *testing.M) {
 		browserOpens = append(browserOpens, url)
 		return nil
 	}
+	runGH = func(...string) (string, error) { return "", errors.New("no gh in tests") }
 	os.Exit(m.Run())
 }
 

@@ -397,7 +397,7 @@ func (m Model) openCursorFrameHistory() (Model, tea.Cmd, bool) {
 
 func handleKeyEnterMainPanel(m Model) (Model, tea.Cmd, bool) {
 	if m.starFocused {
-		return m, func() tea.Msg { return browseMsg(home.RepoURL) }, true
+		return m, starCmd(m.star), true
 	}
 	if m.homeCursor >= 0 {
 		return m, m.activateHomeField(), true
@@ -557,7 +557,7 @@ func handleKeyUpHome(m Model) (Model, tea.Cmd, bool) {
 	case m.homeCursor > 0:
 		m.homeCursor--
 		return m, m.dialogs.SyncMouseState(), true
-	case home.StarButtonFits(m.contentWidth()):
+	case home.StarButtonFits(m.contentWidth(), m.star):
 		return m, m.focusStar(), true
 	}
 	return m, nil, m.homeCursor == 0

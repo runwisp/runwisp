@@ -40,29 +40,62 @@ const RepoURL = "https://github.com/runwisp/runwisp"
 // StarButtonY is the header row holding the star button (the title row).
 const StarButtonY = 1
 
-const starButtonLabel = "★ Star"
+// Star is what the star button knows about the operator's GitHub star.
+type Star int
+
+const (
+	// StarBrowser: no authenticated gh CLI, so the button opens the repo page.
+	StarBrowser Star = iota
+	// StarViaGH: gh is authenticated and the repo is not starred yet, so the
+	// button stars it through gh.
+	StarViaGH
+	// StarStarred: starred from this session; the star turns yellow.
+	StarStarred
+	// StarHidden: already starred when the TUI started; no button at all.
+	StarHidden
+)
+
+func starButtonLabel(star Star) string {
+	if star == StarStarred {
+		return "★ Starred"
+	}
+	return "★ Star"
+}
 
 // starButtonSpan returns the panel columns [from, to) of the star button,
 // right-aligned with a one-column margin like the Run Now button; ok is false
-// when the panel is too narrow to fit it beside the title.
-func starButtonSpan(w int) (from, to int, ok bool) {
+// when the panel is too narrow to fit it beside the title, or it is hidden.
+func starButtonSpan(w int, star Star) (from, to int, ok bool) {
 	to = w - 1
-	from = to - lipgloss.Width(uikit.BtnBackStyle.Render(starButtonLabel))
-	return from, to, from >= 2+lipgloss.Width(title)+2
+	from = to - lipgloss.Width(uikit.BtnBackStyle.Render(starButtonLabel(star)))
+	return from, to, star != StarHidden && from >= 2+lipgloss.Width(title)+2
 }
 
-// StarButtonFits reports whether a header rendered at width w has room for
-// the star button.
-func StarButtonFits(w int) bool {
-	_, _, ok := starButtonSpan(w)
+// StarButtonFits reports whether a header rendered at width w shows the star
+// button.
+func StarButtonFits(w int, star Star) bool {
+	_, _, ok := starButtonSpan(w, star)
 	return ok
 }
 
 // StarButtonAt reports whether panel column x on StarButtonY hits the star
 // button of a header rendered at width w.
-func StarButtonAt(x, w int) bool {
-	from, to, ok := starButtonSpan(w)
+func StarButtonAt(x, w int, star Star) bool {
+	from, to, ok := starButtonSpan(w, star)
 	return ok && x >= from && x < to
+}
+
+// renderStarButton draws the button, with a yellow star once starred.
+func renderStarButton(star Star, highlighted bool) string {
+	style := uikit.BtnBackStyle
+	if highlighted {
+		style = uikit.BtnBackHoverStyle
+	}
+	if star != StarStarred {
+		return style.Render(starButtonLabel(star))
+	}
+	return style.PaddingRight(0).Foreground(uikit.ColorWarning).Render("★") +
+		style.PaddingLeft(0).Render(" Starred")
 }
 
 // NoticesY is the header row holding the notices (stale config, held and
@@ -148,11 +181,11 @@ func Fields(info uikit.StartupInfo, hasLaunchTicket bool) []Field {
 
 // RenderHeader renders the server info section for the Home page.
 // homeCursor is the index into the focusable fields; -1 means none focused.
-// homeHover is the index of the hovered field; -1 means none. starHighlighted
-// lights the star button while it is hovered or focused.
+// homeHover is the index of the hovered field; -1 means none. star is the
+// star button's state; starHighlighted lights it while hovered or focused.
 // Returns the rendered string and the 0-based Y line offset where interactive
 // field rows begin (used for mouse hit-testing).
-func RenderHeader(info uikit.StartupInfo, hasLaunchTicket bool, w, homeCursor, homeHover int, starHighlighted bool) (string, int) {
+func RenderHeader(info uikit.StartupInfo, hasLaunchTicket bool, w, homeCursor, homeHover int, star Star, starHighlighted bool) (string, int) {
 	var b strings.Builder
 	fields := Fields(info, hasLaunchTicket)
 	lineCount := 0
@@ -165,15 +198,11 @@ func RenderHeader(info uikit.StartupInfo, hasLaunchTicket bool, w, homeCursor, h
 		Bold(true).
 		Render("  " + title)
 	muted := uikit.OnBg(uikit.ColorBgLight, uikit.ColorTextMuted)
-	// A quiet star button on the title row: no prompt, no network call, and
-	// dropped when the panel is too narrow to fit it beside the title. ↑ from
-	// the first field focuses it.
-	if from, _, ok := starButtonSpan(w); ok {
-		style := uikit.BtnBackStyle
-		if starHighlighted {
-			style = uikit.BtnBackHoverStyle
-		}
-		title += muted.Render(strings.Repeat(" ", from-lipgloss.Width(title))) + style.Render(starButtonLabel)
+	// A quiet star button on the title row: no prompt, and dropped when the
+	// panel is too narrow to fit it beside the title. ↑ from the first field
+	// focuses it.
+	if from, _, ok := starButtonSpan(w, star); ok {
+		title += muted.Render(strings.Repeat(" ", from-lipgloss.Width(title))) + renderStarButton(star, starHighlighted)
 	}
 	b.WriteString(uikit.PadLine(title, w, uikit.ColorBgLight))
 	b.WriteString("\n")
