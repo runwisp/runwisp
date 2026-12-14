@@ -83,7 +83,7 @@ func (m *Model) activateDashboardTarget(t dashboard.Target) tea.Cmd {
 	case dashboard.TargetRun:
 		return m.openRunByID(t.RunID)
 	case dashboard.TargetMore:
-		m.dashboard.ShowTasks(t.Filter, t.Sort)
+		m.dashboard.ShowTasks(t.Filter, t.Sort, t.Shown)
 	case dashboard.TargetTab:
 		m.dashboard.SetFilter(t.Filter)
 	case dashboard.TargetNotifications:

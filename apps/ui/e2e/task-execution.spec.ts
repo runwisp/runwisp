@@ -119,11 +119,12 @@ test.describe("task execution", () => {
 
         await expect(runVerdict(page, "succeeded")).toBeVisible({ timeout: 30_000 });
 
-        // The run detail panel surfaces how the run was triggered: Run Now via
-        // the Web UI reads as a "ui" trigger ("via ui"). Match the fuller phrase
-        // rather than a bare "ui" substring, which is too short to be a safe
-        // locator on its own.
-        await expect(page.getByText("via ui").first()).toBeVisible();
+        // The run header surfaces how the run was triggered: Run Now in the
+        // Web UI is a "ui" trigger, an icon named for it. The task page's run
+        // rows don't show the trigger, so this is the header's.
+        await expect(
+            page.getByRole("main").getByRole("img", { name: "Started from the UI" }),
+        ).toBeVisible();
     });
 
     test("dashboard activity feed updates after task run", async ({

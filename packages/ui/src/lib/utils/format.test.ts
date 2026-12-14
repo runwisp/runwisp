@@ -3,6 +3,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 import {
+    formatAge,
     formatBytes,
     formatCalendarDate,
     formatClockTime,
@@ -262,17 +263,30 @@ describe("formatDayMonth", () => {
     });
 });
 
+describe("formatAge", () => {
+    const now = new Date("2026-12-04T12:00:00Z");
+    it("counts back in short units, a day-old run in days", () => {
+        expect(formatAge("2026-12-04T11:55:00Z", now)).toBe("5m ago");
+        expect(formatAge("2026-12-03T06:00:00Z", now)).toBe("1d ago");
+        expect(formatAge("2026-11-23T12:00:00Z", now)).toBe("11d ago");
+    });
+});
+
 describe("formatRunDay", () => {
     // Midday UTC keeps the calendar day stable across every timezone.
     const now = new Date("2026-12-04T12:00:00Z");
 
-    it("shows weekday, day and month within a year", () => {
-        const r = formatRunDay("2026-12-04T12:00:00Z", now);
-        expect(r).toMatch(/^\S+ 4 \S+$/);
+    it("names the day for a run from today too", () => {
+        expect(formatRunDay("2026-12-04T11:00:00Z", now)).toMatch(/^4 \S+$/);
+    });
+
+    it("shows day and month within a year", () => {
+        const r = formatRunDay("2026-12-03T12:00:00Z", now);
+        expect(r).toMatch(/^3 \S+$/);
         expect(r).not.toContain("2026");
     });
 
-    it("swaps the weekday for the year once a run is over a year old", () => {
+    it("adds the year once a run is over a year old", () => {
         expect(formatRunDay("2025-11-05T12:00:00Z", now)).toMatch(/^5 \S+ 2025$/);
     });
 
@@ -288,7 +302,7 @@ describe("formatRunDay", () => {
         vi.resetModules();
         try {
             const { formatRunDay: slovakRunDay } = await import("./format.js");
-            expect(slovakRunDay("2026-12-04T12:00:00Z", now)).toBe("Pi 4 Dec");
+            expect(slovakRunDay("2026-12-03T12:00:00Z", now)).toBe("3 Dec");
         } finally {
             vi.unstubAllGlobals();
         }

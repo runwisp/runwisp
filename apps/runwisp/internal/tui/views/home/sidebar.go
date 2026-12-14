@@ -442,20 +442,17 @@ func (s *Sidebar) StopFilter() {
 	s.ensureVisible()
 }
 
-// FilterAppend adds typed text to the query and re-narrows the list.
-func (s *Sidebar) FilterAppend(text string) {
-	s.filter += text
-	s.applyFilter()
-}
-
-// FilterBackspace removes the last character from the query.
-func (s *Sidebar) FilterBackspace() {
-	if s.filter == "" {
+// FilterKey edits the query with one key and re-narrows the list; backspace
+// on an empty query leaves the filter.
+func (s *Sidebar) FilterKey(msg tea.KeyPressMsg) {
+	if s.filter == "" && uikit.IsBackspace(msg) {
+		s.StopFilter()
 		return
 	}
-	r := []rune(s.filter)
-	s.filter = string(r[:len(r)-1])
-	s.applyFilter()
+	if q, ok := uikit.EditQuery(s.filter, msg); ok {
+		s.filter = q
+		s.applyFilter()
+	}
 }
 
 // SelectFilterCursor activates the item under the cursor and exits filter mode.

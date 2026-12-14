@@ -116,6 +116,7 @@ export type { DaemonStats } from "./components/dashboard/types.js";
 export { toast } from "./utils/toast.svelte.js";
 export { extractErrorMessage } from "./utils/error.js";
 export {
+    formatAge,
     formatBytes,
     formatDayMonth,
     formatTimeHM,

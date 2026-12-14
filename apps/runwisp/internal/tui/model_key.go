@@ -738,9 +738,6 @@ func (m Model) handleSidebarFilterKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) 
 		prevTask := m.sidebar.ActiveTask()
 		m.sidebar.SelectFilterCursor()
 		return m, m.applySidebarSelectionChange(prevPage, prevTask)
-	case "backspace":
-		m.sidebar.FilterBackspace()
-		return m, nil
 	case "up":
 		m.sidebar.MoveCursor(-1)
 		return m, nil
@@ -754,9 +751,7 @@ func (m Model) handleSidebarFilterKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) 
 		m.sidebar.PageCursor(1)
 		return m, nil
 	}
-	if msg.Text != "" {
-		m.sidebar.FilterAppend(msg.Text)
-	}
+	m.sidebar.FilterKey(msg)
 	return m, nil
 }
 

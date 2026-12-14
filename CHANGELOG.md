@@ -19,18 +19,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The web UI login screen sits on runwisp.com's teal smoke field, which follows your cursor and bursts where you click.
 - With an authenticated `gh` CLI, the TUI's Star button stars RunWisp on GitHub right away and its star turns yellow. If you've already starred it, the button is gone.
 - Quitting `runwisp demo` kills its tasks at once instead of waiting for them to stop, and the demo removes its temp files even when interrupted while seeding. Each new demo also clears out temp dirs that earlier demos left behind.
-- The TUI dashboard uses the whole terminal, and its chart always covers the last 24 hours. Needs attention, Running now and Up next list more when there's room, and **+N more** opens the rest in the task list. Recent activity is gone from the TUI dashboard; Runs has the same runs. (thanks [@jniggemann](https://github.com/jniggemann))
+- The TUI dashboard uses the whole terminal, and its chart always covers the last 24 hours. Needs attention, Running now and Up next list more when there's room, and **+N more ↓** opens the rest in the task list, on the first task the panel left out. Recent activity is gone from the TUI dashboard; Runs has the same runs. (thanks [@jniggemann](https://github.com/jniggemann))
 - Needs attention lists unread notifications below the failing tasks, with **+N more** for the rest, in the TUI and the web UI.
 - The TUI dashboard stops widening at 180 columns and centers on wider terminals. Pointing at a bar in its chart shows that hour's runs, and the arrow keys move to the row above, below or beside the one you're on.
 - The TUI's Debug page leaves the sidebar and opens with the `` ` `` key.
 - In-app notifications no longer repeat the full run ID in their text; the card already links the run.
 - In the web UI, read notifications are plain rows with a hollow dot, so the unread ones stand out, and opening a notification marks it read.
+- Run lists show when each run started as the date and clock and how long ago, like `Dec 12 23:10  1d ago`, in the TUI and the web UI. The TUI's Runs page used to show only the age for the last day, and its task page and the web UI only the clock. In the web UI, the Runs page and a run's details show what triggered the run as a small icon, and a run's details show how long ago it started. A day-old run or notification now reads `1d ago` instead of `yesterday`.
+- The TUI's keyboard shortcuts help is easier to scan: it is wider, each key sits right next to its description, and keys are bold with their separators dimmed.
 
 ### Fixed
 
 - A task whose last run failed stays in Needs attention while a new run of it is in progress.
 - One click on a TUI dashboard filter tab or **+N more** link acts on it; it used to take two.
 - The TUI shows an `@every` task's real next run; it used to keep sliding forward with the clock.
+- Backspace edits the TUI's task search and sidebar filter in terminals that send it as `^H`, and on an empty search it closes the search.
 
 ## [1.13.0] - 2026-12-10
 

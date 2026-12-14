@@ -55,7 +55,7 @@ func (d *HelpDialog) handleMouse(msg tea.MouseMsg) bool {
 
 func (d *HelpDialog) View(screenWidth, screenHeight int) string {
 	keyColWidth := helpKeyColWidth(d.readOnly)
-	dialogWidth, innerWidth := modalDimensions(screenWidth, 64, 44)
+	dialogWidth, innerWidth := modalDimensions(screenWidth, 72, 44)
 
 	lines := []string{
 		modalEmptyLine(innerWidth),
@@ -117,17 +117,39 @@ func helpKeyColWidth(readOnly bool) int {
 	return w + 4
 }
 
-// helpEntryLines renders one "keys → description" entry with a fixed key
-// column. A description too long for one row wraps under itself (hanging
-// indent), and each wrapped row is its own line so the scroll math counts it.
+// helpEntryLines renders one "keys → description" entry. The keys sit
+// right-aligned against the description, so a short key isn't stranded far
+// from what it does. A description too long for one row wraps under itself
+// (hanging indent), and each wrapped row is its own line so the scroll math
+// counts it.
 func helpEntryLines(b keys.Binding, keyColWidth, innerWidth int) []string {
-	keyCol := uikit.OnBg(uikit.ColorBgLight, uikit.ColorTextBright).
-		Width(keyColWidth).
-		Render("  " + b.Keys)
+	keyCol := lipgloss.NewStyle().
+		Background(uikit.ColorBgLight).
+		Width(keyColWidth-2).
+		Align(lipgloss.Right).
+		Render(helpKeys(b.Keys)) +
+		uikit.OnBg(uikit.ColorBgLight, uikit.ColorText).Render("  ")
 	descWidth := max(innerWidth-keyColWidth, 1)
-	desc := uikit.OnBg(uikit.ColorBgLight, uikit.ColorTextMuted).
+	desc := uikit.OnBg(uikit.ColorBgLight, uikit.ColorText).
 		Width(descWidth).
 		Render(b.Desc)
 	keyCol = lipgloss.NewStyle().Height(lipgloss.Height(desc)).Background(uikit.ColorBgLight).Render(keyCol)
 	return strings.Split(lipgloss.JoinHorizontal(lipgloss.Top, keyCol, desc), "\n")
+}
+
+// helpKeys draws a key combo bright and bold, with its "/" and "·"
+// separators dimmed so the keys themselves stand out.
+func helpKeys(combo string) string {
+	key := uikit.OnBg(uikit.ColorBgLight, uikit.ColorTextBright).Bold(true)
+	sep := uikit.OnBg(uikit.ColorBgLight, uikit.ColorTextDim)
+	space := uikit.OnBg(uikit.ColorBgLight, uikit.ColorText).Render(" ")
+	parts := strings.Split(combo, " ")
+	for i, p := range parts {
+		if p == "/" || p == "·" {
+			parts[i] = sep.Render(p)
+		} else {
+			parts[i] = key.Render(p)
+		}
+	}
+	return strings.Join(parts, space)
 }

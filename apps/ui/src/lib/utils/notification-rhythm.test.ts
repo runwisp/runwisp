@@ -3,7 +3,8 @@
 
 import { describe, expect, it } from "vitest";
 import { z } from "../zod";
-import { phrase, relative, sparkline } from "./notification-rhythm";
+import { formatAge } from "@runwisp/ui";
+import { phrase, sparkline } from "./notification-rhythm";
 import vectorsRaw from "./__rhythm_vectors.json";
 
 const vectorSchema = z.object({
@@ -192,18 +193,18 @@ function ago(ms: number): Date {
     return new Date(NOW.getTime() - ms);
 }
 
-describe("relative", () => {
+describe("formatAge", () => {
     describe("string and Date input handling", () => {
         it.each([
             ["ISO string parses", ago(10 * SECOND).toISOString(), "just now"],
             ["invalid date string", "not-a-date", ""],
             ["empty string", "", ""],
         ])("%s", (_label, input, expected) => {
-            expect(relative(input, NOW)).toBe(expected);
+            expect(formatAge(input, NOW)).toBe(expected);
         });
 
         it("returns empty string for a Date constructed from NaN", () => {
-            expect(relative(new Date(NaN), NOW)).toBe("");
+            expect(formatAge(new Date(NaN), NOW)).toBe("");
         });
     });
 
@@ -218,9 +219,9 @@ describe("relative", () => {
         ["59m ago (high boundary of minutes bucket)", 59 * MINUTE, "59m ago"],
         ["1h ago (low boundary of hours bucket)", HOUR, "1h ago"],
         ["23h ago (high boundary of hours bucket)", 23 * HOUR, "23h ago"],
-        ["1d ago (low boundary of yesterday bucket)", DAY, "yesterday"],
-        ["just under 2d ago (high boundary of yesterday)", 2 * DAY - SECOND, "yesterday"],
-        ["2d ago (low boundary of days bucket)", 2 * DAY, "2d ago"],
+        ["1d ago (low boundary of days bucket)", DAY, "1d ago"],
+        ["just under 2d ago", 2 * DAY - SECOND, "1d ago"],
+        ["2d ago", 2 * DAY, "2d ago"],
         ["29d ago (high boundary of days bucket)", 29 * DAY, "29d ago"],
         ["31d ago (low boundary of months bucket)", 31 * DAY, "1mo ago"],
         ["59d ago (mid months bucket)", 59 * DAY, "1mo ago"],
@@ -231,6 +232,6 @@ describe("relative", () => {
         ["800d ago", 800 * DAY, "2y ago"],
         ["1200d ago", 1200 * DAY, "3y ago"],
     ])("%s", (_label, msAgo, expected) => {
-        expect(relative(ago(msAgo), NOW)).toBe(expected);
+        expect(formatAge(ago(msAgo), NOW)).toBe(expected);
     });
 });

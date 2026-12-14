@@ -39,18 +39,18 @@ const (
 
 	// Caps: longest renderable value + 2 cells of padding. A fixed column never
 	// grows past its cap; on Home the surplus flows to TASK instead.
-	//   STARTED  "Jan _2 15:04"   (12) → 14
+	//   STARTED  "Jan _2 15:04  11mo ago" (22) → 24
 	//   DURATION "9999h59m"       (≈8) → 10
 	//   TRIGGER  "service"/"startup" (7) → 9
 	//   CPU, RAM "12m 30s"/"1023 MB" (7) → 9
 	//   OUTPUT   "1.2k lines"    (10) → 12
-	//   time     "Jan _2 15:04"   (12) → 14, plus " #12" for a multi-instance service
-	startedColCap   = 14
+	//   time     as STARTED, plus " #12" for a multi-instance service
+	startedColCap   = 24
 	durationColCap  = 10
 	triggerColCap   = 9
 	usageColCap     = 9
 	outputColCap    = 12
-	timeColW        = 14
+	timeColW        = 24
 	instanceSuffixW = 4
 
 	// maxColGap caps the extra space between columns in a list scoped to one
@@ -134,7 +134,7 @@ func computeColWidths(contentW, timeW int) colWidths {
 		return cw
 	}
 	// Home: CPU, RAM and OUTPUT join only when every column fits at its cap,
-	// TASK at its ideal: 114 cells, plus the scrollbar, within uikit.MaxContentWidth.
+	// TASK at its ideal: 124 cells, plus the scrollbar, within uikit.MaxContentWidth.
 	wide := colWidths{first: taskColIdeal, status: statusColW, started: startedColCap, duration: durationColCap,
 		cpu: usageColCap, mem: usageColCap, output: outputColCap, trigger: triggerColCap}
 	if spare := contentW - wide.rowWidth(); spare >= 0 {

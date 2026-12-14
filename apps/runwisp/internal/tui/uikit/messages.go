@@ -55,7 +55,6 @@ type TickMsg struct{}
 type ExecListItem struct {
 	Run      model.Run
 	Duration string
-	TimeAgo  string
 }
 
 type DebugLogMsg struct {

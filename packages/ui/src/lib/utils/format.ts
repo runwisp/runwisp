@@ -61,6 +61,37 @@ export function formatRelativeCompact(
     return `${String(Math.floor(hours / 24))}d`;
 }
 
+const AGE_SECOND = 1000;
+const AGE_MINUTE = 60 * AGE_SECOND;
+const AGE_HOUR = 60 * AGE_MINUTE;
+const AGE_DAY = 24 * AGE_HOUR;
+const AGE_MONTH = 30 * AGE_DAY;
+const AGE_YEAR = 365 * AGE_DAY;
+
+/**
+ * How long ago `date` was, short: "just now", "5m ago", "3h ago", "1d ago",
+ * "3d ago", "2mo ago". "" for an invalid date. Mirrors `RelativeTime()` in
+ * `apps/runwisp/internal/tui/uikit/helpers.go`: when changing thresholds here,
+ * update both and apps/ui's __rhythm_vectors.json.
+ */
+export function formatAge(date: Date | string, now: Date = new Date()): string {
+    const t = typeof date === "string" ? new Date(date) : date;
+    if (Number.isNaN(t.getTime())) return "";
+
+    const d = now.getTime() - t.getTime();
+    if (d < 30 * AGE_SECOND) return "just now";
+    if (d < AGE_MINUTE) return `${Math.floor(d / AGE_SECOND).toString()}s ago`;
+    if (d < AGE_HOUR) return `${Math.floor(d / AGE_MINUTE).toString()}m ago`;
+    if (d < AGE_DAY) return `${Math.floor(d / AGE_HOUR).toString()}h ago`;
+    if (d < AGE_MONTH) return `${Math.floor(d / AGE_DAY).toString()}d ago`;
+    if (d < AGE_YEAR) {
+        const months = Math.floor(d / AGE_MONTH);
+        return months <= 1 ? "1mo ago" : `${months.toString()}mo ago`;
+    }
+    const years = Math.floor(d / AGE_YEAR);
+    return years <= 1 ? "1y ago" : `${years.toString()}y ago`;
+}
+
 /** A locale date/time formatter for one fixed option set, built once. */
 function dateFormatter(options: Intl.DateTimeFormatOptions): (date: string | Date) => string {
     const format = new Intl.DateTimeFormat(undefined, options);
@@ -98,31 +129,27 @@ export const formatTimeHM = dateFormatter({ hour: "2-digit", minute: "2-digit", 
 /** Day and month, no year, e.g. "22 Jun". */
 export const formatDayMonth = dateFormatter({ month: "short", day: "numeric" });
 
-const runDayFormat = new Intl.DateTimeFormat(undefined, {
-    weekday: "short",
-    day: "numeric",
-    year: "numeric",
-});
+const runDayFormat = new Intl.DateTimeFormat(undefined, { day: "numeric", year: "numeric" });
 // The month on its own: next to a day, some locales (sk, cs) switch to a number.
 const runMonthFormat = new Intl.DateTimeFormat(undefined, { month: "short" });
 const YEAR_MS = 365 * 86_400_000;
 
 /**
  * The day a run started, in the locale's names but always day before month and
- * capitalized: "Fri 4 Dec" ("Pi 4 Dec" in Slovak), or "4 Dec 2025" once it is
- * over a year old.
+ * capitalized: "4 Dec" (in Slovak too), or "4 Dec 2025" once it is over a year
+ * old.
  */
 export function formatRunDay(date: string | Date, now: Date = new Date()): string {
     const d = new Date(date);
     const parts = runDayFormat.formatToParts(d);
     const part = (type: Intl.DateTimeFormatPartTypes): string =>
         parts.find((p) => p.type === type)?.value ?? "";
-    // Capitalized like a heading even where the locale writes them lower-case ("pi", "dec").
-    const title = (name: string): string => name.charAt(0).toLocaleUpperCase() + name.slice(1);
-    const month = title(runMonthFormat.format(d));
+    const name = runMonthFormat.format(d);
+    // Capitalized like a heading even where the locale writes it lower-case ("dec").
+    const month = name.charAt(0).toLocaleUpperCase() + name.slice(1);
     return now.getTime() - d.getTime() > YEAR_MS
         ? `${part("day")} ${month} ${part("year")}`
-        : `${title(part("weekday"))} ${part("day")} ${month}`;
+        : `${part("day")} ${month}`;
 }
 
 export const formatFullDateTime = dateFormatter({

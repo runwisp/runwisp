@@ -290,6 +290,22 @@ func TestTaskListControls(t *testing.T) {
 	assert.Empty(t, d.query)
 }
 
+func TestTaskSearchBackspace(t *testing.T) {
+	d, _ := fixture()
+	d.StartSearch()
+	for _, r := range "wo" {
+		d.HandleSearchKey(keyText(string(r)))
+	}
+	d.HandleSearchKey(tea.KeyPressMsg{Code: tea.KeyBackspace})
+	assert.Equal(t, "w", d.query)
+	// Terminals that send ^H for backspace arrive as ctrl+h.
+	d.HandleSearchKey(tea.KeyPressMsg{Code: 'h', Mod: tea.ModCtrl})
+	assert.Empty(t, d.query)
+	assert.True(t, d.Searching())
+	d.HandleSearchKey(tea.KeyPressMsg{Code: tea.KeyBackspace})
+	assert.False(t, d.Searching(), "backspace with nothing typed closes the search")
+}
+
 func TestFocusSurvivesARowGoingAway(t *testing.T) {
 	d, data := fixture()
 	d.View(data, "", 120, 100, t0)
@@ -334,7 +350,7 @@ func TestView_UpNextEndsInMoreWhenTheScreenIsFull(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, Target{Kind: TargetMore, Filter: FilterScheduled, Sort: SortNextRun, area: "upnext"}, Target{Kind: tg.Kind, Filter: tg.Filter, Sort: tg.Sort, area: tg.area})
 	// 17 scheduled, one line each on a wide panel: 7 rows and the link.
-	assert.Positive(t, lineWith(lines, "+10 more →"))
+	assert.Positive(t, lineWith(lines, "+10 more ↓"))
 }
 
 // Rows the page would leave empty go to the lists, so a tall terminal shows
@@ -400,6 +416,17 @@ func TestView_AttentionListsUnreadNotifications(t *testing.T) {
 	note := slices.IndexFunc(d.targets, func(tg Target) bool { return tg.Kind == TargetNote && tg.RunID == "01Z" })
 	assert.GreaterOrEqual(t, note, 0, "a notification row opens its run")
 
+	// Nothing failing: a blank line parts the check from the list.
+	notes := data.Notes[2:]
+	d, data = fixture()
+	delete(data.LastRuns, "backup")
+	data.Unread, data.Notes = 1, notes
+	lines = render(d, data, 120)
+	ok := lineWith(lines, "Nothing failing now")
+	require.Positive(t, ok)
+	assert.Empty(t, strings.Trim(strings.SplitN(lines[ok+1], "│", 3)[1], " "), "a blank line under the check")
+	assert.Contains(t, lines[ok+2], "Unread notifications")
+
 	// With none loaded yet, it links to the bell's count.
 	d, data = fixture()
 	data.Unread, data.Notes = 11, data.Notes[:0]
@@ -407,22 +434,41 @@ func TestView_AttentionListsUnreadNotifications(t *testing.T) {
 }
 
 // "+N more" opens the task list on its tab in the panel's order, clears what
-// would hide part of it, and scrolls the list's title to the top.
+// would hide part of it, scrolls the list's title to the top, and focuses the
+// first task the panel had no room for, so the jump is easy to follow.
 func TestShowTasks(t *testing.T) {
 	d, data := fixture()
 	scheduled(&data, 40)
-	d.group, d.query = "Tasks", "zzz"
 	d.View(data, "", 120, 20, t0)
-	d.ShowTasks(FilterScheduled, SortNextRun)
+	i := slices.IndexFunc(d.targets, func(tg Target) bool { return tg.Kind == TargetMore && tg.area == "upnext" })
+	require.GreaterOrEqual(t, i, 0)
+	more := d.targets[i]
+	require.Positive(t, more.Shown)
+	assert.Contains(t, d.lines[more.y], "more ↓", "the link says the rest is below")
+	listed := map[string]bool{}
+	for _, tg := range d.targets {
+		if tg.area == "upnext" && tg.Kind == TargetTask {
+			listed[tg.Task] = true
+		}
+	}
+
+	d.group, d.query = "Tasks", "zzz"
+	d.ShowTasks(more.Filter, more.Sort, more.Shown)
 	d.View(data, "", 120, 20, t0)
 	assert.Equal(t, FilterScheduled, d.filter)
 	assert.Equal(t, SortNextRun, d.sort)
 	assert.Empty(t, d.query)
 	assert.Empty(t, d.group)
+	tab := d.targets[d.index(Target{Kind: TargetTab, Filter: FilterScheduled, area: "tasks"}.key())]
+	assert.Equal(t, tab.y-1, d.scroll, "the list's title tops the screen")
 	cur, ok := d.Current()
 	require.True(t, ok)
-	assert.Equal(t, TargetTab, cur.Kind)
-	assert.Equal(t, cur.y-1, d.scroll, "the list's title tops the screen")
+	assert.Equal(t, TargetTask, cur.Kind)
+	assert.Equal(t, "tasks", cur.area)
+	assert.False(t, listed[cur.Task], "focus lands past what Up next listed: %s", cur.Task)
+	all := Select(Build(Inputs{Tasks: data.Tasks, NextRuns: data.NextRuns}), "", FilterScheduled, SortNextRun)
+	assert.Equal(t, all[more.Shown].Task.Name, cur.Task, "on the first task Up next left out")
+	assert.Less(t, cur.y, d.scroll+20, "and on screen")
 }
 
 // On a wide terminal the task list's columns stay next to the names instead

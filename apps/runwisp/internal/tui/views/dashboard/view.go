@@ -81,6 +81,7 @@ type Target struct {
 	Note   string // a notification's ID
 	Filter Filter
 	Sort   SortKey
+	Shown  int    // for TargetMore: the rows its panel lists before it
 	hour   int    // a chart bar's index into the shown hours
 	area   string // the panel it sits in
 	y      int    // first content line
@@ -111,6 +112,7 @@ type Dashboard struct {
 	focused   bool   // whether the dashboard holds keyboard focus
 	cursor    string // focused target's key, "" when nothing is focused
 	cursorIdx int    // its index, to land nearby when the target goes away
+	reveal    int    // task-list row to focus on the next render, plus one; 0 for none
 	hover     string
 	hoverBar  int // the chart bar under the mouse, plus one; 0 for none
 	scroll    int
@@ -421,13 +423,15 @@ func (d *Dashboard) SetFilter(f Filter) { d.filter = f }
 
 // ShowTasks opens the full list behind a panel's "+N more": the task list on
 // tab f in order s, so it picks up where the panel stopped. The search and
-// group clear, as the panel counts every task, and the tab takes the focus
-// with the list's title scrolled to the top.
-func (d *Dashboard) ShowTasks(f Filter, s SortKey) {
+// group clear, as the panel counts every task. The list's title scrolls to
+// the top, and the focus lands on the first row the panel had no room for
+// (shown), so the eye follows the jump to the rows it asked for.
+func (d *Dashboard) ShowTasks(f Filter, s SortKey, shown int) {
 	d.filter, d.sort, d.query, d.searching, d.group = f, s, "", false, ""
 	if i := d.index(Target{Kind: TargetTab, Filter: f, area: "tasks"}.key()); i >= 0 {
 		d.focus(i)
 		d.scroll = max(d.targets[i].y-1, 0) // View clamps it to the new list
+		d.reveal = shown + 1
 	}
 }
 
@@ -458,21 +462,16 @@ func (d *Dashboard) Searching() bool { return d.searching }
 // StartSearch focuses the task search.
 func (d *Dashboard) StartSearch() { d.searching = true }
 
-// HandleSearchKey edits the task search: esc clears it, enter keeps it.
+// HandleSearchKey edits the task search: esc clears it, enter keeps it, and
+// backspace on an empty search closes it.
 func (d *Dashboard) HandleSearchKey(msg tea.KeyPressMsg) {
-	switch msg.String() {
-	case "esc":
+	switch {
+	case msg.String() == "esc" || d.query == "" && uikit.IsBackspace(msg):
 		d.query, d.searching = "", false
-	case "enter":
+	case msg.String() == "enter":
 		d.searching = false
-	case "backspace":
-		if r := []rune(d.query); len(r) > 0 {
-			d.query = string(r[:len(r)-1])
-		}
 	default:
-		if msg.Text != "" {
-			d.query += msg.Text
-		}
+		d.query, _ = uikit.EditQuery(d.query, msg)
 	}
 }
 
@@ -521,6 +520,10 @@ func (d *Dashboard) View(data Data, head string, w, h int, now time.Time) string
 			d.render(data, ov, w, h, now)
 		}
 	}
+	if d.reveal > 0 {
+		d.revealRow(d.reveal - 1)
+		d.render(data, ov, w, h, now)
+	}
 	d.scroll = min(d.scroll, d.maxScroll())
 
 	lines := d.lines[d.scroll:min(d.scroll+h, len(d.lines))]
@@ -530,6 +533,23 @@ func (d *Dashboard) View(data Data, head string, w, h int, now time.Time) string
 		out[i] = uikit.FillBg(w, uikit.ColorBg)
 	}
 	return strings.Join(out, "\n")
+}
+
+// revealRow focuses the task list's nth row, or its last when it is shorter.
+func (d *Dashboard) revealRow(n int) {
+	d.reveal = 0
+	last := -1
+	for i, t := range d.targets {
+		if t.area == "tasks" && t.Kind == TargetTask {
+			last = i
+			if n--; n < 0 {
+				break
+			}
+		}
+	}
+	if last >= 0 {
+		d.focus(last)
+	}
 }
 
 // render lays the page out w cells wide for a screen h lines tall.
@@ -874,7 +894,7 @@ func (d *Dashboard) systemPanel() panelFunc {
 
 // list adds n items to body while they fit budget lines (an item is a row or
 // a card, so one or two lines). When some don't fit, the last line is a
-// "+N more" row that opens the rest in the task list (more).
+// "+N more ↓" row that opens the rest in the task list below (more).
 func (d *Dashboard) list(body *block, inner, n, budget int, more Target, add func(i int)) {
 	shown := 0
 	for ; shown < n; shown++ {
@@ -890,7 +910,8 @@ func (d *Dashboard) list(body *block, inner, n, budget int, more Target, add fun
 		}
 	}
 	if rest := n - shown; rest > 0 {
-		d.row(body, more, inner, []seg{link(fmt.Sprintf("+%d more →", rest))}, nil)
+		more.Shown = shown
+		d.row(body, more, inner, []seg{link(fmt.Sprintf("+%d more ↓", rest))}, nil)
 	}
 }
 
@@ -935,8 +956,7 @@ func (d *Dashboard) attentionPanel(ov []TaskOverview, data Data, budget int, now
 // them the panel would contradict its badge. The rest are a "+N more" that
 // opens the Notifications page.
 func (d *Dashboard) notes(body *block, inner int, data Data, failing []TaskOverview, budget int, now time.Time) {
-	gap := min(len(failing), 1)                // a blank line under the failing tasks
-	rows := budget - len(body.lines) - gap - 1 // under the heading
+	rows := budget - len(body.lines) - 2 // under the blank line and the heading
 	if data.Unread == 0 || rows < 1 {
 		return
 	}
@@ -950,16 +970,11 @@ func (d *Dashboard) notes(body *block, inner int, data Data, failing []TaskOverv
 	if data.Unread > shown && shown == rows {
 		shown-- // keep a line for "+N more"
 	}
-	if shown == 0 { // none to list here: just the way to them
-		if gap > 0 {
-			text(body, inner, nil, nil)
-		}
+	text(body, inner, nil, nil) // a blank line under what's failing, or "Nothing failing now"
+	if shown == 0 {             // none to list here: just the way to them
 		d.row(body, Target{Kind: TargetNotifications, area: "attention"}, inner,
 			[]seg{link(textutil.Count(data.Unread, "unread notification", "unread notifications") + " →")}, nil)
 		return
-	}
-	if gap > 0 {
-		text(body, inner, nil, nil)
 	}
 	text(body, inner, []seg{muted("Unread notifications")}, nil)
 	for _, n := range notes[:shown] {

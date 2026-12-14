@@ -8,14 +8,17 @@
     import { foldToFit } from "../../actions/fold-to-fit.js";
     import { CopyFeedback } from "../../utils/clipboard.svelte.js";
     import {
+        formatAge,
         formatBytes,
         formatClockTime,
-        formatDayMonth,
         formatFullDateTime,
+        formatRunDay,
     } from "../../utils/format.js";
     import { formatShortId } from "../../utils/id.js";
+    import { TickingNow } from "../../utils/ticking-now.svelte.js";
     import type { ResourceUsage, Run, RunStatus } from "@runwisp/common";
     import { RUN_STATUS_CONFIG } from "./status-config.js";
+    import TriggerIcon from "./TriggerIcon.svelte";
     import {
         formatTriggeredByLabel,
         runRetryLabel,
@@ -64,6 +67,8 @@
     }
 
     const runIdCopy = new CopyFeedback(1200);
+    const clock = new TickingNow();
+    $effect(() => clock.start());
 
     let config = $derived(RUN_STATUS_CONFIG[status]);
     let verdict = $derived(RUN_VERDICTS[status]);
@@ -80,7 +85,7 @@
             list.push({
                 key: "start",
                 label: "Started",
-                value: `${formatDayMonth(started)} ${formatClockTime(started)}`,
+                value: `${formatRunDay(started, clock.now)} ${formatClockTime(started)} · ${formatAge(started, clock.now)}`,
             });
         }
         const delay = runStartDelay(run);
@@ -88,7 +93,7 @@
         list.push({
             key: "via",
             label: "Triggered",
-            value: `via ${formatTriggeredByLabel(run.triggeredBy).toLowerCase()}`,
+            value: formatTriggeredByLabel(run.triggeredBy).toLowerCase(),
         });
         if (runRetryLabel(run)) {
             const of = run.retryOfRunId ? ` of ${formatShortId(run.retryOfRunId)}` : "";
@@ -214,6 +219,10 @@
                         title={formatFullDateTime(run.startedAt)}
                     >
                         {fact.value}
+                    </span>
+                {:else if fact.key === "via"}
+                    <span data-fold="via" class="{FACT} inline-flex items-center gap-1">
+                        <TriggerIcon trigger={run.triggeredBy} size={11} />{fact.value}
                     </span>
                 {:else if fact.key === "params"}
                     <span data-fold="params" class={FACT}>

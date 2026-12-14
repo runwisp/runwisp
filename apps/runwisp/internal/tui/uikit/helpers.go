@@ -6,6 +6,7 @@ package uikit
 import (
 	"fmt"
 	"image/color"
+	"strings"
 	"time"
 
 	"charm.land/bubbles/v2/textinput"
@@ -23,7 +24,7 @@ const SidebarWidth = 28
 // background (pages center in it). It leaves room for Home's widest table
 // (CPU, RAM and OUTPUT included) plus its scrollbar. The dashboard, a grid of
 // panels, takes the whole main pane instead.
-const MaxContentWidth = 115
+const MaxContentWidth = 125
 
 // TitleBandHeight is how many rows TitleBand takes.
 const TitleBandHeight = 3
@@ -152,8 +153,8 @@ func FormatTimestamp(t time.Time, loc *time.Location) string {
 }
 
 // RelativeTime returns a short human string ("just now", "5m ago",
-// "yesterday", "3d ago"). Keep parity with
-// apps/ui/src/lib/utils/notification-rhythm.ts. An unknown (zero) time is "".
+// "1d ago"). Keep parity with
+// formatAge in packages/ui/src/lib/utils/format.ts. An unknown (zero) time is "".
 func RelativeTime(t, now time.Time) string {
 	if t.IsZero() {
 		return ""
@@ -168,8 +169,6 @@ func RelativeTime(t, now time.Time) string {
 		return fmt.Sprintf("%dm ago", int(d.Minutes()))
 	case d < 24*time.Hour:
 		return fmt.Sprintf("%dh ago", int(d.Hours()))
-	case d < 48*time.Hour:
-		return "yesterday"
 	case d < 30*24*time.Hour:
 		return fmt.Sprintf("%dd ago", int(d.Hours()/24))
 	case d < 365*24*time.Hour:
@@ -187,15 +186,24 @@ func RelativeTime(t, now time.Time) string {
 	}
 }
 
-// FormatTimeAgo is RelativeTime up to a day, then the absolute time in loc
-// (nil means the process zone).
-func FormatTimeAgo(t time.Time, loc *time.Location) string {
-	now := time.Now()
-	if now.Sub(t) < 24*time.Hour {
-		return RelativeTime(t, now)
-	}
+// StampParts splits when t happened, as now sees it in loc (nil means the
+// process zone), into the date ("" when it's today), the clock and how long
+// ago: "", "14:32", "5m ago" or "Dec 12", "23:10", "1d ago". The clock is
+// what lines up with other logs, the age is what tells a fresh run apart.
+func StampParts(t, now time.Time, loc *time.Location) (date, clock, age string) {
 	if loc == nil {
 		loc = time.Local
 	}
-	return t.In(loc).Format("Jan _2 15:04")
+	lt, ln := t.In(loc), now.In(loc)
+	if y, m, d := lt.Date(); y != ln.Year() || m != ln.Month() || d != ln.Day() {
+		date = lt.Format("Jan _2")
+	}
+	return date, lt.Format("15:04"), RelativeTime(t, now)
+}
+
+// FormatWhen is StampParts on one line: "14:32 · 5m ago",
+// "Dec 12 23:10 · 1d ago".
+func FormatWhen(t, now time.Time, loc *time.Location) string {
+	date, clock, age := StampParts(t, now, loc)
+	return strings.TrimPrefix(date+" "+clock, " ") + " · " + age
 }
