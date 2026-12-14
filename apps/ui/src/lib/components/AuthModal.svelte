@@ -9,6 +9,7 @@
     import { authStore } from "$lib/stores";
     import { browserAuthEventBus } from "$lib/adapters/browser";
     import { createLogger } from "@runwisp/common";
+    import { ignis } from "$lib/ignis.js";
 
     const logger = createLogger("AuthModal");
 
@@ -112,12 +113,9 @@
         aria-labelledby="auth-title"
     >
         <div class="absolute inset-0 scrim"></div>
-        <!-- Subtle brand glow so the card doesn't read as floating on a void.
-             --rw-primary-soft is teal at low alpha and adapts to both themes. -->
-        <div
-            class="pointer-events-none absolute inset-0"
-            style="background: radial-gradient(55rem 55rem at 50% 26%, var(--rw-primary-soft), transparent 60%);"
-        ></div>
+        <!-- The brand smoke field (same as runwisp.com's hero) so the card
+             doesn't float on a void. The overlay takes its pointer events. -->
+        <canvas class="ignis" aria-hidden="true" {@attach ignis}></canvas>
 
         <div class="relative z-10 flex w-full max-w-sm flex-col rounded-[3px] p-8 glass">
             <div class="flex flex-col items-center gap-3 text-center">
@@ -207,3 +205,15 @@
         </div>
     </div>
 {/if}
+
+<style>
+    .ignis {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        pointer-events: none;
+        color: var(--rw-primary);
+        --ignis-hot: var(--rw-primary-hover);
+    }
+</style>
