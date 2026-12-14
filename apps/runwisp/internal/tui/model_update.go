@@ -155,6 +155,8 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleQuit(msg)
 	case uikit.FlashExpiredMsg:
 		m.handleFlashExpired()
+	case starStateMsg:
+		m.handleStarState(msg)
 	case uikit.OpenBrowserMsg:
 		return m.handleOpenBrowser(msg)
 	case uikit.OpenRunMsg:

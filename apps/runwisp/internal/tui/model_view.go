@@ -150,8 +150,8 @@ func (m Model) renderHomeContent(panelW int) string {
 	}
 	// The header strip scrolls with the dashboard, so hit-test it in content
 	// lines.
-	starHovered := m.mouse.hoverY+m.dashboard.Scroll() == home.StarButtonY && home.StarButtonAt(m.mouse.hoverX-m.contentLeft(), panelW)
-	header, _ := home.RenderHeader(m.info, m.hasLaunchTicket(), panelW, m.homeCursor, m.mouse.homeHover, starHovered || m.starFocused)
+	starHovered := m.mouse.hoverY+m.dashboard.Scroll() == home.StarButtonY && home.StarButtonAt(m.mouse.hoverX-m.contentLeft(), panelW, m.star)
+	header, _ := home.RenderHeader(m.info, m.hasLaunchTicket(), panelW, m.homeCursor, m.mouse.homeHover, m.star, starHovered || m.starFocused)
 	_, mainH := m.mainSize()
 	m.dashboard.SetFocused(m.dashboardFocused())
 	return m.dashboard.View(m.dashboardData(), header, panelW, mainH, time.Now())

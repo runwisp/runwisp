@@ -103,6 +103,8 @@ type Model struct {
 	// starFocused is true while keyboard focus is on the Home title row's
 	// Star button, the stop above the first field; homeCursor is then -1.
 	starFocused bool
+	// star is the Star button's state, settled by the gh check in Init.
+	star home.Star
 	// Cached header geometry, recomputed by recalcExecListHeight.
 	layout headerLayout
 
@@ -218,6 +220,7 @@ func (m Model) Init() tea.Cmd {
 		m.streams.FetchSystemStats(),
 		m.streams.FetchMetricsHistory(),
 		m.tickCmd(),
+		checkStarCmd,
 	}
 	if m.outOfProcess {
 		cmds = append(cmds, m.streams.SubscribeDaemonLogs())
@@ -387,7 +390,7 @@ func (m *Model) recalcExecListHeight() {
 		m.layout.taskH = strings.Count(header, "\n")
 		listH -= m.layout.taskH
 	case m.sidebar.ActivePage() == uikit.PageHome:
-		header, fieldsStartY := home.RenderHeader(m.info, m.hasLaunchTicket(), m.contentWidth(), -1, -1, false)
+		header, fieldsStartY := home.RenderHeader(m.info, m.hasLaunchTicket(), m.contentWidth(), -1, -1, m.star, false)
 		m.layout.homeH = strings.Count(header, "\n")
 		m.layout.homeFieldsY = fieldsStartY
 		listH -= m.layout.homeH
