@@ -530,3 +530,19 @@ func TestSeedDemoConfig(t *testing.T) {
 		t.Errorf("unread notifications = %d (%v), want some", unread, err)
 	}
 }
+
+func TestSeedFailsWhenLogDirIsUnusable(t *testing.T) {
+	cfg := loadConfigTOML(t, syntheticConfig)
+	db, err := storage.New(":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+	blocker := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Seed(context.Background(), db, cfg, filepath.Join(blocker, "logs"), time.Now(), nil); err == nil {
+		t.Fatal("expected error when logDir is under a regular file")
+	}
+}

@@ -6,7 +6,9 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/datadir"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil"
@@ -124,4 +126,29 @@ func TestPrepareDemoDirSeedsAndCleansUp(t *testing.T) {
 	tmp := filepath.Dir(f.CfgFile)
 	cleanup()
 	assert.NoDirExists(t, tmp)
+}
+
+func TestPrepareDemoDirCleansUpOnSetupError(t *testing.T) {
+	prev := demoFlags
+	demoFlags.Station = true
+	t.Cleanup(func() { demoFlags = prev })
+	t.Setenv("RUNWISP_STATION_TOKEN", "")
+	t.Chdir(t.TempDir()) // no stray .env
+
+	before, _ := filepath.Glob(filepath.Join(os.TempDir(), demoDirPrefix+"*"))
+	_, cleanup, err := prepareDemoDir(demoCmd, Flags{})
+	require.Error(t, err)
+	assert.Nil(t, cleanup)
+	after, _ := filepath.Glob(filepath.Join(os.TempDir(), demoDirPrefix+"*"))
+	assert.Len(t, after, len(before), "failed setup must not leave its temp dir")
+}
+
+func TestPrepareDemoDirInterrupted(t *testing.T) {
+	testutil.StubSleep(t)
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		_ = syscall.Kill(os.Getpid(), syscall.SIGINT)
+	}()
+	_, _, err := prepareDemoDir(demoCmd, Flags{})
+	require.ErrorContains(t, err, "interrupted")
 }
