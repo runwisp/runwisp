@@ -18,7 +18,7 @@ test("the static demo works without a daemon", async ({ page }) => {
     await expect(page.getByText("tasks healthy", { exact: true })).toBeVisible();
 
     await page.goto("/runs");
-    await expect(page.getByRole("button", { name: /· Cron Succeeded/ }).first()).toBeVisible();
+    await expect(page.getByRole("button", { name: /Started on schedule/ }).first()).toBeVisible();
 
     await page.goto("/tasks/backup-postgres");
     await page.getByRole("main").getByRole("button", { name: "Run now" }).click();
