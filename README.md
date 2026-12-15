@@ -6,7 +6,7 @@
 
 RunWisp is an open-source, self-hosted cron job manager and process supervisor. It ships as a single Go binary with a built-in web dashboard, terminal UI, and REST API.
 
-[runwisp.com](https://runwisp.com) · [Documentation](https://docs.runwisp.com) · [Install](#install) · [Quick Start](#quick-start) · [Compare](#comparison)
+[runwisp.com](https://runwisp.com) · [Live demo](https://demo.runwisp.com) · [Documentation](https://docs.runwisp.com) · [Install](#install) · [Quick Start](#quick-start) · [Compare](#comparison)
 
 **English** · [Deutsch](README.de.md) · [简体中文](README.zh-CN.md)
 
@@ -23,13 +23,13 @@ RunWisp is an open-source, self-hosted cron job manager and process supervisor. 
 
 RunWisp replaces `crond` and `supervisord` when you want scheduled jobs and long-running services in one place. You describe both in `runwisp.toml`; the daemon runs them in about 30 MB of RAM, without needing Python, Node.js or an external database.
 
-> Want a look first? Run `bunx runwisp demo` to try RunWisp with demo data and nothing to configure.
+> Want a look first? Open the [live demo](https://demo.runwisp.com) to click through the web dashboard in your browser, no install needed. Or run `bunx runwisp demo` for the full thing, terminal UI included, with demo data and nothing to configure.
 
 Every run leaves evidence behind: its exit code, duration, timestamps, and stdout/stderr. You can inspect history, follow logs, and trigger or stop tasks from the web dashboard, terminal UI, or REST API. Task definitions stay on disk in TOML.
 
 <div align="center">
-<picture><source media="(prefers-color-scheme: dark)" srcset="apps/docs/src/assets/screenshots/runwisp-demo-framed-dark.webp"><img alt="RunWisp web dashboard showing a task run, live logs, and failure details" src="apps/docs/src/assets/screenshots/runwisp-demo-framed.webp" width="800"></picture>
-<p><em>Trigger a run, follow its output, and inspect failures from the built-in dashboard.</em></p>
+<a href="https://demo.runwisp.com"><picture><source media="(prefers-color-scheme: dark)" srcset="apps/docs/src/assets/screenshots/runwisp-demo-framed-dark.webp"><img alt="RunWisp web dashboard showing a task run, live logs, and failure details" src="apps/docs/src/assets/screenshots/runwisp-demo-framed.webp" width="800"></picture></a>
+<p><em>Trigger a run, follow its output, and inspect failures from the built-in dashboard. <a href="https://demo.runwisp.com">Try it live</a>.</em></p>
 </div>
 
 ## Install
@@ -180,6 +180,6 @@ Shared libraries under `packages/`, the config JSON Schema and the OpenAPI descr
 
 <div align="center">
 
-[runwisp.com](https://runwisp.com) · [Documentation](https://docs.runwisp.com) · [Releases](https://runwisp.com/releases/) · [Report a bug](https://github.com/runwisp/runwisp/issues)
+[runwisp.com](https://runwisp.com) · [Live demo](https://demo.runwisp.com) · [Documentation](https://docs.runwisp.com) · [Releases](https://runwisp.com/releases/) · [Report a bug](https://github.com/runwisp/runwisp/issues)
 
 </div>

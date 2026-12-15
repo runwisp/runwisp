@@ -23,6 +23,39 @@ of every run. It runs on Linux, macOS, and WSL, on `x86_64` or `arm64`.
         curl -fsSL https://get.runwisp.com | sh
         ```
     </TabItem>
+    <TabItem label="Docker" icon="seti:docker">
+        Add the `runwisp` service to your `compose.yaml`, or save this as a
+        new one:
+
+        ```yaml title="compose.yaml"
+        services:
+            runwisp:
+                image: runwisp/runwisp:1
+                restart: unless-stopped
+                ports:
+                    - "9477:9477"
+                environment:
+                    - RUNWISP_PASSWORD=change-me
+                    - TZ=Europe/Berlin
+                volumes:
+                    - ./runwisp:/etc/runwisp
+                    - runwisp-data:/var/lib/runwisp
+
+        volumes:
+            runwisp-data:
+        ```
+
+        ```bash
+        mkdir runwisp
+        docker compose up -d
+        ```
+
+        The container starts the daemon and writes a starter config to
+        `./runwisp/runwisp.toml`. Open `http://localhost:9477`, log in with
+        the password, and skip to [step 3](#3-run-the-example-task).
+        [Running in Docker](/getting-started/docker/) covers `docker run`,
+        reloading the config, and giving tasks the tools they need.
+    </TabItem>
     <TabItem label="Homebrew" icon="homebrew">
         On macOS or Linux with [Homebrew](https://brew.sh):
 
@@ -80,10 +113,6 @@ of every run. It runs on Linux, macOS, and WSL, on `x86_64` or `arm64`.
         ```
 
         The binary is at `apps/runwisp/runwisp`.
-    </TabItem>
-    <TabItem label="Docker" icon="seti:docker">
-        The container needs a password and two volumes. See
-        [Running in Docker](/getting-started/docker/).
     </TabItem>
 
 </Tabs>
@@ -185,5 +214,6 @@ login off, see [Authentication](/operations/auth/).
 :::tip[See it with history]
 `runwisp demo` starts a throwaway instance with a sample config and hundreds
 of past runs. Its data is deleted when the daemon stops (quit the TUI and
-choose **Shut Down**).
+choose **Shut Down**). To look at the Web UI without installing anything, open
+the [live demo](https://demo.runwisp.com).
 :::

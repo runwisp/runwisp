@@ -16,7 +16,7 @@ the same release binary as the install script and the npm package.
 ```yaml title="compose.yaml"
 services:
     runwisp:
-        image: runwisp/runwisp:latest
+        image: runwisp/runwisp:1
         restart: unless-stopped
         ports:
             - "9477:9477"
@@ -59,7 +59,7 @@ docker run -d --name runwisp \
   -e TZ=Europe/Berlin \
   -v ./runwisp:/etc/runwisp \
   -v runwisp-data:/var/lib/runwisp \
-  runwisp/runwisp:latest
+  runwisp/runwisp:1
 ```
 
 ## Where tasks run
@@ -82,7 +82,7 @@ Change the `runwisp` service in `compose.yaml`:
 ```yaml title="compose.yaml"
 services:
     runwisp:
-        image: runwisp/runwisp:latest-docker
+        image: runwisp/runwisp:1-docker
         # ...
         volumes:
             - /var/run/docker.sock:/var/run/docker.sock
@@ -114,7 +114,7 @@ For a job that belongs to no app (`restic`, `curl` a health URL), extend the
 image:
 
 ```dockerfile
-FROM runwisp/runwisp:latest
+FROM runwisp/runwisp:1
 RUN apk add --no-cache restic curl
 ```
 
@@ -122,7 +122,7 @@ On a `-debian` tag, use `apt-get install`. The entrypoint, healthcheck, and
 environment defaults are kept. To check what an image contains:
 
 ```bash
-docker run --rm --entrypoint sh runwisp/runwisp:latest -c 'command -v pg_dump curl'
+docker run --rm --entrypoint sh runwisp/runwisp:1 -c 'command -v pg_dump curl'
 ```
 
 ## Image variants and tags
@@ -169,7 +169,7 @@ Both checks apply to anything that starts a daemon: `daemon`, `restart`,
 `import`, and `tui` skip them:
 
 ```bash
-docker run --rm -v ./runwisp:/etc/runwisp runwisp/runwisp:latest runwisp validate
+docker run --rm -v ./runwisp:/etc/runwisp runwisp/runwisp:1 runwisp validate
 ```
 
 ## Environment defaults
@@ -295,7 +295,7 @@ and Compose tasks on the host:
 docker run -d --name runwisp --restart=unless-stopped \
   -e RUNWISP_STATION_URL=… -e RUNWISP_STATION_TOKEN=… -e RUNWISP_ALLOW=station-defaults \
   -v /var/run/docker.sock:/var/run/docker.sock -v runwisp-data:/var/lib/runwisp \
-  runwisp/runwisp:latest-docker station
+  runwisp/runwisp:1-docker station
 ```
 
 - The Station shows you the URL and token to paste in.

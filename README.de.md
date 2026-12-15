@@ -6,7 +6,7 @@
 
 RunWisp ist ein quelloffener, selbst gehosteter Cronjob-Manager und Prozess-Supervisor. Er kommt als einzelnes Go-Binary mit eingebautem Web-Dashboard, Terminal-UI und REST-API.
 
-[runwisp.com](https://runwisp.com) · [Dokumentation](https://docs.runwisp.com) · [Installation](#installation) · [Schnellstart](#schnellstart) · [Vergleich](#vergleich)
+[runwisp.com](https://runwisp.com) · [Live-Demo](https://demo.runwisp.com) · [Dokumentation](https://docs.runwisp.com) · [Installation](#installation) · [Schnellstart](#schnellstart) · [Vergleich](#vergleich)
 
 [English](README.md) · **Deutsch** · [简体中文](README.zh-CN.md)
 
@@ -23,13 +23,13 @@ RunWisp ist ein quelloffener, selbst gehosteter Cronjob-Manager und Prozess-Supe
 
 RunWisp ersetzt `crond` und `supervisord`, wenn du geplante Jobs und langlaufende Dienste an einem Ort haben willst. Du beschreibst beides in `runwisp.toml`; der Daemon führt sie mit etwa 30 MB RAM aus, ohne Python, Node.js oder eine externe Datenbank zu brauchen.
 
-> Erst mal reinschauen? Mit `bunx runwisp demo` probierst du RunWisp mit Demodaten aus, ganz ohne Konfiguration.
+> Erst mal reinschauen? In der [Live-Demo](https://demo.runwisp.com) klickst du dich im Browser durch das Web-Dashboard, ganz ohne Installation. Oder du startest mit `bunx runwisp demo` die volle Version samt Terminal-UI, mit Demodaten und ganz ohne Konfiguration.
 
 Jeder Lauf hinterlässt Spuren: Exit-Code, Dauer, Zeitstempel und stdout/stderr. Du kannst den Verlauf ansehen, Logs live verfolgen und Tasks über das Web-Dashboard, die Terminal-UI oder die REST-API starten und stoppen. Die Task-Definitionen bleiben als TOML auf der Platte.
 
 <div align="center">
-<picture><source media="(prefers-color-scheme: dark)" srcset="apps/docs/src/assets/screenshots/runwisp-demo-framed-dark.webp"><img alt="RunWisp-Web-Dashboard mit einem Task-Lauf, Live-Logs und Fehlerdetails" src="apps/docs/src/assets/screenshots/runwisp-demo-framed.webp" width="800"></picture>
-<p><em>Starte einen Lauf, verfolge seine Ausgabe und untersuche Fehler im eingebauten Dashboard.</em></p>
+<a href="https://demo.runwisp.com"><picture><source media="(prefers-color-scheme: dark)" srcset="apps/docs/src/assets/screenshots/runwisp-demo-framed-dark.webp"><img alt="RunWisp-Web-Dashboard mit einem Task-Lauf, Live-Logs und Fehlerdetails" src="apps/docs/src/assets/screenshots/runwisp-demo-framed.webp" width="800"></picture></a>
+<p><em>Starte einen Lauf, verfolge seine Ausgabe und untersuche Fehler im eingebauten Dashboard. <a href="https://demo.runwisp.com">Live ausprobieren</a>.</em></p>
 </div>
 
 ## Installation
@@ -180,6 +180,6 @@ Die gemeinsamen Bibliotheken unter `packages/`, das Konfigurations-JSON-Schema u
 
 <div align="center">
 
-[runwisp.com](https://runwisp.com) · [Dokumentation](https://docs.runwisp.com) · [Releases](https://runwisp.com/releases/) · [Fehler melden](https://github.com/runwisp/runwisp/issues)
+[runwisp.com](https://runwisp.com) · [Live-Demo](https://demo.runwisp.com) · [Dokumentation](https://docs.runwisp.com) · [Releases](https://runwisp.com/releases/) · [Fehler melden](https://github.com/runwisp/runwisp/issues)
 
 </div>

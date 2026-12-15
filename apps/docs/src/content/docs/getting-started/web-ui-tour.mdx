@@ -13,6 +13,10 @@ import Screenshot from "../../../components/Screenshot.astro";
 The Web UI is built into the daemon. Open `http://<host>:<port>` (by default
 `http://localhost:9477`). It updates live as runs happen.
 
+To try it before installing, open the
+[live demo](https://demo.runwisp.com): the same Web UI with demo data, running
+in your browser. Click any screenshot on this page to open that view there.
+
 You can run, stop, and restart tasks and services from it. Everything else is
 read-only: to change what RunWisp runs, edit `runwisp.toml` and
 [reload](/operations/reload/).
@@ -63,6 +67,7 @@ its own task.
 
 <Screenshot
     name="web-ui-runs"
+    demo="/runs"
     alt="All Runs page: flat newest-first table of recent runs across every task with status icons, durations, and timestamps."
 />
 
@@ -116,6 +121,7 @@ log more room. Scroll back up, or reach the top of the log, and it comes back.
 
 <Screenshot
     name="web-ui-task-detail"
+    demo="/tasks/backup-postgres"
     alt="Task detail for a finished run: task strip with Run now, run history list on the side, log viewer occupying most of the pane."
 />
 
@@ -124,6 +130,7 @@ with one field per parameter.
 
 <Screenshot
     name="web-ui-params"
+    demo="/tasks/export-org-data"
     alt="Run Task modal for a parameterised task: text fields, dropdowns, a number input, and a toggle, one control per declared parameter, each with help text underneath."
 />
 
@@ -141,6 +148,7 @@ its exit code, and its duration. Click it to read its output.
 
 <Screenshot
     name="web-ui-task-failed"
+    demo="/runs"
     alt="Task detail for a failed run: red FAILED status pill in the header, exit code next to duration, captured stderr filling the log pane."
 />
 
@@ -163,5 +171,6 @@ hour". See [Notifications](/notifications/).
 
 <Screenshot
     name="web-ui-notifications-page"
+    demo="/notifications"
     alt="The full /notifications page: history across all tasks with the unread count at the top."
 />
