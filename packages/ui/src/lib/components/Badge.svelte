@@ -16,7 +16,7 @@
         dot?: boolean;
         loading?: boolean;
         outline?: boolean;
-        /** Shown in the styled hover tooltip (see {@link Tooltip}). */
+        /** Shown in the styled tooltip on hover, focus or tap (see {@link Tooltip}); makes the badge focusable. */
         tooltip?: string;
         /** Side the tooltip opens on, pick one that has room, e.g. "bottom" near the top of the viewport. */
         tooltipPosition?: TooltipPosition;
@@ -97,7 +97,9 @@
 </script>
 
 {#snippet chip(extraClass: string)}
+    <!-- Focusable when it has a tooltip: focus is how keyboard and touch open it. -->
     <span
+        tabindex={tooltip ? 0 : undefined}
         class="{baseClasses} {outline
             ? variantClasses[variant].outline
             : variantClasses[variant].solid} {sizeClasses[size]} {extraClass}"

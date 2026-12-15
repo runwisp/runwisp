@@ -37,12 +37,11 @@
     }: Props = $props();
 
     const defaultTitle = $derived(
-        title ?? (variant === "disconnected" ? "Connection Lost" : "Something went wrong"),
+        title ?? (variant === "disconnected" ? "Connection lost" : "Something went wrong"),
     );
 
     const IconComponent = $derived(icon ?? (variant === "disconnected" ? WifiOff : TriangleAlert));
 
-    const iconBg = $derived(variant === "disconnected" ? "bg-warning-soft" : "bg-danger-soft");
     const iconColor = $derived(
         variant === "disconnected" ? "text-warning-soft-text" : "text-danger-soft-text",
     );
@@ -52,9 +51,7 @@
     class="flex flex-col items-center justify-center gap-4 rounded-[3px] bg-surface-raised px-6 py-12 text-center shadow-card {className}"
     role="alert"
 >
-    <div class="rounded-full {iconBg} p-3">
-        <IconComponent class="h-8 w-8 {iconColor}" />
-    </div>
+    <IconComponent class="h-8 w-8 {iconColor}" />
 
     <div class="space-y-1">
         <Heading level={3} size="lg">{defaultTitle}</Heading>

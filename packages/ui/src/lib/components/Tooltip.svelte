@@ -38,7 +38,9 @@
     };
 </script>
 
-<!-- Named group: an unnamed `group` would also fire on any ancestor's own
+<!-- Opens on hover and on focus inside the group, so keyboard and touch
+     (a tap focuses a focusable trigger) reach the content too.
+     Named group: an unnamed `group` would also fire on any ancestor's own
      `group-hover` (e.g. a hoverable card row this tooltip sits inside),
      popping every tooltip in that row open at once. -->
 <div class="group/tooltip relative inline-block {className}">
@@ -55,7 +57,8 @@
 			text-xs
 			{wide ? 'w-max max-w-xs whitespace-normal' : 'whitespace-nowrap'}
 			text-on-surface opacity-0 transition-[opacity,visibility]
-			delay-100 duration-0 group-hover/tooltip:visible group-hover/tooltip:opacity-100
+			delay-100 duration-0 group-focus-within/tooltip:visible group-focus-within/tooltip:opacity-100
+			group-hover/tooltip:visible group-hover/tooltip:opacity-100
 		"
         role="tooltip"
     >
