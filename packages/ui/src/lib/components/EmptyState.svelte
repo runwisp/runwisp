@@ -4,11 +4,11 @@
 <script lang="ts">
     import type { Snippet } from "svelte";
     import type { Component } from "svelte";
-    import { Inbox } from "@lucide/svelte";
     import Heading from "./Heading.svelte";
 
     interface Props {
-        title?: string;
+        /** Says what's missing ("No runs yet"). */
+        title: string;
         description?: string | undefined;
         icon?: Component;
         iconSize?: number;
@@ -17,9 +17,9 @@
     }
 
     let {
-        title = "No data",
+        title,
         description,
-        icon = Inbox,
+        icon,
         iconSize = 48,
         actions,
         class: className = "",
@@ -29,9 +29,9 @@
 </script>
 
 <div class="flex flex-col items-center justify-center px-4 py-12 text-center {className}">
-    <div class="mb-4 rounded-full bg-surface-sunken p-4">
-        <Icon size={iconSize} class="text-on-surface-faint" />
-    </div>
+    {#if Icon}
+        <Icon size={iconSize} class="mb-4 text-on-surface-faint" />
+    {/if}
 
     <Heading level={3} size="lg" class="mb-1">{title}</Heading>
 

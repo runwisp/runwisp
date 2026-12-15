@@ -20,6 +20,8 @@
         onClick?: () => void;
         danger?: boolean;
         disabled?: boolean;
+        /** Why a disabled item is disabled, shown under its label (visible on touch and keyboard, unlike `title`). */
+        disabledReason?: string;
         divider?: boolean;
         selected?: boolean;
         title?: string;
@@ -163,7 +165,16 @@
                                 {@const Icon = item.icon}
                                 <Icon size={16} class="opacity-70" />
                             {/if}
-                            {item.label}
+                            {#if item.disabled && item.disabledReason}
+                                <span class="flex min-w-0 flex-col">
+                                    {item.label}
+                                    <span class="font-sans text-xs text-on-surface-faint">
+                                        {item.disabledReason}
+                                    </span>
+                                </span>
+                            {:else}
+                                {item.label}
+                            {/if}
                             {#if item.selected}
                                 <Check size={16} class="ml-auto text-primary" />
                             {/if}
