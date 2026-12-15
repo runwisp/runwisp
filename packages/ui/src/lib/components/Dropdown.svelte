@@ -80,6 +80,7 @@
 
 <div class="dropdown-container relative inline-block {className}">
     <button
+        type="button"
         onclick={(e) => {
             e.stopPropagation();
             open = !open;
@@ -148,6 +149,7 @@
                         </a>
                     {:else}
                         <button
+                            type="button"
                             onclick={() => handleItemClick(item)}
                             disabled={item.disabled}
                             title={item.title}
