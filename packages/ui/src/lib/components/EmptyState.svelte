@@ -33,14 +33,14 @@
         <Icon size={iconSize} class="mb-4 text-on-surface-faint" />
     {/if}
 
-    <Heading level={3} size="lg" class="mb-1">{title}</Heading>
+    <Heading level={3} size="lg">{title}</Heading>
 
     {#if description}
-        <p class="mb-6 max-w-sm text-sm text-on-surface-muted">{description}</p>
+        <p class="mt-1 max-w-sm text-sm text-on-surface-muted">{description}</p>
     {/if}
 
     {#if actions}
-        <div class="flex items-center gap-3">
+        <div class="mt-6 flex items-center gap-3">
             {@render actions()}
         </div>
     {/if}
