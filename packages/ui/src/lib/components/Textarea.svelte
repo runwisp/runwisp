@@ -26,6 +26,10 @@
         ...restProps
     }: Props = $props();
 
+    // Without an id the label isn't tied to the field and it has no name.
+    const generatedId = $props.id();
+    const textareaId = $derived(id ?? generatedId);
+
     const resizeClasses: Record<string, string> = {
         none: "resize-none",
         vertical: "resize-y",
@@ -48,7 +52,7 @@
 
 <div class="space-y-1.5 {className}">
     {#if label}
-        <label class="block font-mono text-xs font-medium text-on-surface-muted" for={id}>
+        <label class="block font-mono text-xs font-medium text-on-surface-muted" for={textareaId}>
             {label}
         </label>
     {/if}
@@ -61,7 +65,7 @@
 					{resizeClasses[resize]}
 				"
             {disabled}
-            {id}
+            id={textareaId}
             bind:value
             {...restProps}></textarea>
 
