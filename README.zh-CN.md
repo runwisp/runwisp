@@ -6,7 +6,7 @@
 
 RunWisp 是一个开源、自托管的 cron 任务管理器和进程守护工具。它以单个 Go 二进制文件发布，内置 Web 控制台、终端界面和 REST API。
 
-[runwisp.com](https://runwisp.com) · [文档](https://docs.runwisp.com) · [安装](#安装) · [快速开始](#快速开始) · [对比](#对比)
+[runwisp.com](https://runwisp.com) · [在线演示](https://demo.runwisp.com) · [文档](https://docs.runwisp.com) · [安装](#安装) · [快速开始](#快速开始) · [对比](#对比)
 
 [English](README.md) · [Deutsch](README.de.md) · **简体中文**
 
@@ -23,13 +23,13 @@ RunWisp 是一个开源、自托管的 cron 任务管理器和进程守护工具
 
 当你想把定时任务和常驻服务放在一处管理时，RunWisp 可以替代 `crond` 和 `supervisord`。两者都写在 `runwisp.toml` 里；守护进程负责运行它们，只占用约 30 MB 内存，不需要 Python、Node.js 或外部数据库。
 
-> 想先看看？运行 `bunx runwisp demo`，用演示数据体验 RunWisp，无需任何配置。
+> 想先看看？打开[在线演示](https://demo.runwisp.com)，直接在浏览器里体验 Web 控制台，无需安装。或者运行 `bunx runwisp demo`，用演示数据体验包括终端界面在内的完整 RunWisp，无需任何配置。
 
 每次运行都会留下记录：退出码、耗时、时间戳以及 stdout/stderr。你可以在 Web 控制台、终端界面或 REST API 中查看历史、实时跟踪日志、触发或停止任务。任务定义始终以 TOML 形式保存在磁盘上。
 
 <div align="center">
-<picture><source media="(prefers-color-scheme: dark)" srcset="apps/docs/src/assets/screenshots/runwisp-demo-framed-dark.webp"><img alt="RunWisp Web 控制台，显示一次任务运行、实时日志和失败详情" src="apps/docs/src/assets/screenshots/runwisp-demo-framed.webp" width="800"></picture>
-<p><em>在内置控制台中触发运行、跟踪输出并排查失败。</em></p>
+<a href="https://demo.runwisp.com"><picture><source media="(prefers-color-scheme: dark)" srcset="apps/docs/src/assets/screenshots/runwisp-demo-framed-dark.webp"><img alt="RunWisp Web 控制台，显示一次任务运行、实时日志和失败详情" src="apps/docs/src/assets/screenshots/runwisp-demo-framed.webp" width="800"></picture></a>
+<p><em>在内置控制台中触发运行、跟踪输出并排查失败。<a href="https://demo.runwisp.com">在线试用</a>。</em></p>
 </div>
 
 ## 安装
@@ -180,6 +180,6 @@ RunWisp 守护进程和 Web 界面采用 GPL-3.0-or-later 许可证。简单来�
 
 <div align="center">
 
-[runwisp.com](https://runwisp.com) · [文档](https://docs.runwisp.com) · [版本发布](https://runwisp.com/releases/) · [报告问题](https://github.com/runwisp/runwisp/issues)
+[runwisp.com](https://runwisp.com) · [在线演示](https://demo.runwisp.com) · [文档](https://docs.runwisp.com) · [版本发布](https://runwisp.com/releases/) · [报告问题](https://github.com/runwisp/runwisp/issues)
 
 </div>
