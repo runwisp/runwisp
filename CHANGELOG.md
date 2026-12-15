@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.14.0] - 2026-12-15
+
 ### Added
 
 - Secrets set in RunWisp Station reach a run's environment like `[tasks.*.secrets]` and print as `[redacted]` in its logs. HTTP tasks from Station can use `${NAME}` to put an env value or secret into the URL, a header or the body.
@@ -1396,7 +1398,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CHAP authentication for the HTTP API.
 - Deterministic human-readable instance fingerprint based on machine-id and working directory.
 
-[Unreleased]: https://github.com/runwisp/runwisp/compare/v1.13.0...main
+[Unreleased]: https://github.com/runwisp/runwisp/compare/v1.14.0...main
+[1.14.0]: https://github.com/runwisp/runwisp/compare/v1.13.0...v1.14.0
 [1.13.0]: https://github.com/runwisp/runwisp/compare/v1.12.0...v1.13.0
 [1.12.0]: https://github.com/runwisp/runwisp/compare/v1.11.0...v1.12.0
 [1.11.0]: https://github.com/runwisp/runwisp/compare/v1.10.0...v1.11.0
