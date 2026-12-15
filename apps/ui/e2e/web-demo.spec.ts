@@ -17,6 +17,10 @@ test("the static demo works without a daemon", async ({ page }) => {
     await page.goto("/");
     await expect(page.getByText("tasks healthy", { exact: true })).toBeVisible();
 
+    const notice = page.getByRole("status").filter({ hasText: "kept in memory only" });
+    await notice.getByRole("button", { name: "Dismiss" }).click();
+    await expect(notice).toHaveCount(0);
+
     await page.goto("/runs");
     await expect(page.getByRole("button", { name: /Started on schedule/ }).first()).toBeVisible();
 

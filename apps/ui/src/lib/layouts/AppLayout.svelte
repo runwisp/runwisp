@@ -24,6 +24,7 @@
     import HeaderSearch from "$lib/components/HeaderSearch.svelte";
     import NotificationBell from "$lib/components/NotificationBell.svelte";
     import StaleConfigBanner from "$lib/components/StaleConfigBanner.svelte";
+    import DemoBanner from "$lib/components/DemoBanner.svelte";
     import { authStore, headerSearchStore, systemStore, taskBarStore } from "$lib/stores";
     import { StoredFlag, StoredSet } from "$lib/utils/stored-flag.svelte";
     import { Badge, ThemeToggle, Logo, Heading, Link } from "@runwisp/ui";
@@ -560,6 +561,7 @@
                 </div>
             </header>
 
+            <DemoBanner />
             <StaleConfigBanner />
         </div>
 
