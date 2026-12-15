@@ -14,7 +14,8 @@
     const sizeClasses = {
         xs: "w-4 h-4",
         sm: "w-5 h-5",
-        md: "w-6 h-6",
+        // md is the nav lockup size: 28px, the website nav's mark.
+        md: "w-7 h-7",
         lg: "w-8 h-8",
         xl: "w-12 h-12",
     };

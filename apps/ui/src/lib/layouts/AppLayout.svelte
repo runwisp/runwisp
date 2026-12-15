@@ -270,19 +270,19 @@
         <div
             class="relative z-10 flex flex-1 [scrollbar-width:none] flex-col overflow-y-auto lg:[--rw-shadow-card:var(--rw-shadow-card-edge)]"
         >
-            <!-- Brand, the same lockup as the website nav: teal mark at 21px,
+            <!-- Brand, the same lockup as the website nav: teal mark at 28px,
              wordmark in the body sans at 700. Brand voice, not chrome, so it
              deliberately stays out of the mono. It is sticky at the top of the
              nav scroller, a frost card level with the page header, so the nav
              scrolls under it. -->
             <div class="sticky top-0 z-10 lg:px-2 lg:pt-2">
                 <div
-                    class="flex h-[52px] items-center gap-[9px] border-b frost px-5 frost-sidebar lg:rounded-[3px] lg:border-0 lg:px-3 lg:shadow-card"
+                    class="flex h-[52px] items-center gap-2 border-b frost px-5 frost-sidebar lg:rounded-[3px] lg:border-0 lg:px-3 lg:shadow-card"
                 >
                     <Logo size="md" />
                     <div class="flex flex-1 flex-col leading-none">
                         <span
-                            class="font-sans text-[18px] font-bold tracking-[-0.02em] text-on-surface"
+                            class="font-sans text-[20px] font-bold tracking-[-0.02em] text-on-surface"
                         >
                             RunWisp
                         </span>

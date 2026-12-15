@@ -34,7 +34,8 @@ the library reads as one system.
 - **Eyebrow / kicker:** mono, ~11.5px, weight 500, letter-spacing `0.16em`, `uppercase`,
   color = `text-info` / teal-bright (`--rw-info` bright variant). This is the tab/label voice.
 - **Brand lockup** (the mark + `RunWisp` wordmark): the one deliberate exception — wordmark is
-  `font-sans` weight 700, `-0.02em`, matching the website nav. Brand voice, not chrome.
+  `font-sans` weight 700, `-0.02em`, 20px beside a 28px mark (`Logo size="md"`), 8px gap, matching
+  the website nav. Brand voice, not chrome.
 
 ### Mono vs sans — the deciding rule
 
