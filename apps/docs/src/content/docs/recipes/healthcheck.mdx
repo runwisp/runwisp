@@ -69,7 +69,7 @@ curl --silent --show-error --fail-with-body \\
 
 For a flaky service where you'd rather look than be messaged, drop the retries
 and [`notify`](/configuration/tasks/#notify). Failures then go only to the bell in the Web UI and TUI, grouped
-into one row with a count and a sparkline:
+into one row with a count:
 
 ```diff
  [tasks.healthcheck-api]

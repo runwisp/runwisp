@@ -125,13 +125,15 @@ test.describe("dashboard", () => {
             await route.fulfill({ json: { ...body, items } });
         });
         const at = new Date().toISOString();
-        const items = [1, 2, 3, 4, 5].map((i) => ({
-            id: `n${i.toString()}`,
-            fingerprint: `f${i.toString()}`,
+        const longName = "nightly-database-backup-verification-eu-west";
+        const names = ["job-1", longName, "job-3", "job-4", "job-5"];
+        const items = names.map((name, i) => ({
+            id: `n${(i + 1).toString()}`,
+            fingerprint: `f${(i + 1).toString()}`,
             kind: "run.failed",
             severity: "error",
-            taskName: `job-${i.toString()}`,
-            title: `job-${i.toString()} failed`,
+            taskName: name,
+            title: `${name} failed`,
             count: 1,
             createdAt: at,
             lastOccurredAt: at,
@@ -147,8 +149,12 @@ test.describe("dashboard", () => {
         const main = page.getByRole("main");
         await expect(main.getByText("Nothing failing now")).toBeVisible();
         const list = main.getByRole("list", { name: "Unread notifications" });
+        await expect(main.getByText("Unread notifications", { exact: true })).toBeVisible();
         await expect(list.getByTestId("notification-item")).toHaveCount(4);
-        await expect(list.getByText("job-1 failed")).toBeVisible();
+        await expect(list.getByRole("link", { name: "job-1 failed" })).toContainText(/failed · /);
+        // A long name wraps in the narrow card instead of being cut off.
+        const longTitle = list.getByText(longName, { exact: true });
+        expect(await longTitle.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
         await main.getByRole("link", { name: "+1 more · View all" }).click();
         await expect(page).toHaveURL(/\/notifications$/);
 
