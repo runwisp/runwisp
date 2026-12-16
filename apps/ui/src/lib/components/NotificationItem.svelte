@@ -3,7 +3,8 @@
 
 <script lang="ts">
     import { resolve } from "$app/paths";
-    import { TickingNow, Heading, Link } from "@runwisp/ui";
+    import { ArrowRight, ArrowUpRight } from "@lucide/svelte";
+    import { TickingNow, Link } from "@runwisp/ui";
     import { phrase } from "$lib/utils/notification-rhythm";
     import NotificationSparkline from "./NotificationSparkline.svelte";
     import { authStore, notificationStore } from "$lib/stores";
@@ -27,8 +28,17 @@
     // Unread is a card with a solid dot; read is a flat row with a hollow dot
     // and a muted title. Opening one marks it read.
     let unread = $derived(!notification.readAt);
-    let label = $derived(`${notification.title || notification.kind}${unread ? " (unread)" : ""}`);
-    let cardClass = $derived(unread ? "bevel-neutral hover:bevel-primary" : "hover:bevel-neutral");
+    let title = $derived(notification.title || notification.kind);
+    // "<task> failed" splits into the task's name and, on the quiet line below
+    // it, what happened. Any other title stays whole, with its task below.
+    let taskName = $derived(notification.taskName ?? "");
+    let split = $derived(title.startsWith(`${taskName} `));
+    let name = $derived(split ? taskName : title);
+    let detail = $derived(split ? title.slice(taskName.length + 1) : taskName);
+    let label = $derived(`${title}${unread ? " (unread)" : ""}`);
+    let cardClass = $derived(
+        unread ? "group bevel-neutral hover:bevel-primary" : "group hover:bevel-neutral",
+    );
     function open(): void {
         if (unread && !authStore.current.readOnly) void notificationStore.markRead(notification.id);
         onclick?.();
@@ -80,17 +90,26 @@
     ></span>
 
     <div class="min-w-0 flex-1 space-y-1">
-        <div class="flex items-baseline justify-between gap-2">
-            <Heading
-                level={3}
-                size="sm"
-                class="truncate hover:text-primary-soft-text {unread
-                    ? ''
-                    : 'text-on-surface-muted!'}"
-            >
-                {notification.title || notification.kind}
-            </Heading>
-            <span class="shrink-0 text-2xs text-on-surface-faint">{rhythm}</span>
+        <p
+            class="font-mono text-sm font-medium wrap-anywhere {unread
+                ? 'text-on-surface'
+                : 'text-on-surface-muted'}"
+        >
+            {name}
+        </p>
+
+        <div class="flex flex-wrap items-center gap-x-2 text-xs text-on-surface-muted">
+            <span class="min-w-0 wrap-anywhere">
+                {#if detail}
+                    <span class={split ? "inline-block first-letter:uppercase" : "font-mono"}>
+                        {detail}
+                    </span> &middot;
+                {/if}
+                {rhythm}
+            </span>
+            {#if !compact && notification.count > 1}
+                <NotificationSparkline occurrences={notification.occurrences} {now} />
+            {/if}
         </div>
 
         {#if !compact && notification.body}
@@ -105,34 +124,21 @@
         {/if}
 
         {#if docsUrl}
-            <span
-                class="inline-flex items-center gap-1 rounded-[3px] px-1.5 py-0.5 font-mono text-2xs font-medium text-primary-soft-text bevel-primary"
-            >
-                Read the docs <span aria-hidden="true">↗</span>
-            </span>
+            <p class="text-xs font-medium text-primary-soft-text">Read the docs</p>
         {/if}
-
-        {#if notification.runId}
-            <span
-                class="inline-flex items-center gap-1 rounded-[3px] px-1.5 py-0.5 font-mono text-2xs font-medium text-primary-soft-text bevel-primary"
-            >
-                View run <span aria-hidden="true">→</span>
-            </span>
-        {/if}
-
-        <div class="flex items-center justify-between gap-2 text-2xs text-on-surface-faint">
-            {#if notification.taskName}
-                <span class="truncate font-mono">{notification.taskName}</span>
-            {:else}
-                <span></span>
-            {/if}
-            <NotificationSparkline
-                occurrences={notification.occurrences}
-                {now}
-                class="text-on-surface-muted"
-            />
-        </div>
     </div>
+
+    {#if taskName}
+        <ArrowRight
+            size={14}
+            class="mt-0.5 shrink-0 text-on-surface-faint group-hover:text-primary"
+        />
+    {:else if docsUrl}
+        <ArrowUpRight
+            size={14}
+            class="mt-0.5 shrink-0 text-on-surface-faint group-hover:text-primary"
+        />
+    {/if}
 {/snippet}
 
 <svelte:window onresize={measure} />

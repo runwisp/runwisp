@@ -3,19 +3,10 @@
 
 <script lang="ts">
     import { resolve } from "$app/paths";
-    import {
-        Activity,
-        ArrowRight,
-        Clock3,
-        RadioTower,
-        ShieldAlert,
-        ShieldCheck,
-    } from "@lucide/svelte";
+    import { Activity, ArrowRight, Bell, Clock3, RadioTower, ShieldCheck } from "@lucide/svelte";
     import type { Component } from "svelte";
-    import RunStatusBadge from "./RunStatusBadge.svelte";
     import TaskBadges from "./TaskBadges.svelte";
     import {
-        RUN_STATUS_CONFIG,
         TaskCard,
         instanceSuffix,
         humanizeStatus,
@@ -23,12 +14,13 @@
         Badge,
         Card,
         formatTriggeredByLabel,
-        formatRelativeTimeWithAbsolute,
+        formatAge,
+        formatRelativeTime,
         Heading,
     } from "@runwisp/ui";
     import NotificationItem from "$lib/components/NotificationItem.svelte";
     import { attentionNotifications, type TaskOverview } from "./overview.js";
-    import { displayStatus, type Run } from "@runwisp/common";
+    import { displayStatus, isService, type Run } from "@runwisp/common";
     import { notificationStore, systemStore } from "$lib/stores";
     import {
         formatRunDurationLabel,
@@ -114,54 +106,46 @@
                         {@const failure = task.lastFailure}
                         {@const status =
                             failure && displayStatus(failure.status, failure.endReason)}
-                        {@const statusConfig = status && RUN_STATUS_CONFIG[status]}
                         {@const exitCode = failureExitCode(failure)}
-                        {@const nextLabel = formatTaskNextRunLabel(task, now, systemStore.timezone)}
 
                         <TaskCard accent="danger" onclick={() => onTaskClick(task.task.name)}>
                             <div class="flex items-start justify-between gap-2">
-                                <div class="min-w-0 flex-1">
-                                    <div class="flex flex-wrap items-center gap-1.5">
-                                        <span
-                                            class="truncate font-mono text-sm font-medium text-on-surface"
-                                        >
-                                            {task.task.name}
-                                        </span>
-                                        {#if statusConfig}
-                                            <RunStatusBadge
-                                                tone={statusConfig.badge}
-                                                class="uppercase"
-                                            >
-                                                {humanizeStatus(status ?? "")}
-                                            </RunStatusBadge>
-                                        {/if}
-                                    </div>
-                                    {#if failure}
-                                        <p class="mt-1 text-xs text-on-surface-muted">
-                                            Failed {formatRelativeTimeWithAbsolute(
+                                <div class="min-w-0 flex-1 space-y-1">
+                                    <p
+                                        class="font-mono text-sm font-medium wrap-anywhere text-on-surface"
+                                    >
+                                        {task.task.name}
+                                    </p>
+                                    {#if failure && status}
+                                        <p class="text-xs text-on-surface-muted">
+                                            <span class="font-medium text-danger-soft-text">
+                                                {humanizeStatus(status)}
+                                            </span>
+                                            {#if exitCode !== undefined}
+                                                &middot; exit {exitCode}
+                                            {/if}
+                                            &middot; {formatAge(
                                                 failure.startedAt ?? failure.createdAt,
                                                 now,
                                             )}
                                         </p>
                                     {/if}
+                                    <!-- Only what changes the triage: when it runs again, or
+                                         that it won't. The clock time is on the task page. -->
+                                    {#if task.task.pausedAt}
+                                        <p class="text-xs text-on-surface-muted">Paused</p>
+                                    {:else if task.nextRunMs !== undefined}
+                                        <p class="text-xs text-on-surface-muted">
+                                            Next {formatRelativeTime(task.nextRunMs, now)}
+                                        </p>
+                                    {:else if isService(task.task.kind) && task.state === "stopped"}
+                                        <p class="text-xs text-on-surface-muted">Stopped</p>
+                                    {/if}
                                 </div>
-                                <ShieldAlert size={14} class="shrink-0 text-danger-soft-text" />
-                            </div>
-
-                            <div
-                                class="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-on-surface-muted"
-                            >
-                                <!-- "Next" only reads right before a time, not "Always on"/"Manual only". -->
-                                <span>
-                                    {task.nextRunMs === undefined || task.task.pausedAt
-                                        ? nextLabel
-                                        : `Next ${nextLabel}`}
-                                </span>
-                                {#if exitCode !== undefined}
-                                    <span class="font-mono text-danger-soft-text tabular-nums">
-                                        Exit {exitCode}
-                                    </span>
-                                {/if}
+                                <ArrowRight
+                                    size={14}
+                                    class="mt-0.5 shrink-0 text-on-surface-faint group-hover:text-danger-soft-text"
+                                />
                             </div>
                         </TaskCard>
                     {/each}
@@ -169,7 +153,14 @@
             {/if}
 
             {#if notes.length > 0}
-                <div class="mt-4 space-y-2" aria-label="Unread notifications" role="list">
+                <p
+                    id="overview-notes-label"
+                    class="mt-5 flex items-center gap-1.5 font-mono text-2xs font-medium tracking-[0.12em] text-on-surface-muted uppercase"
+                >
+                    <Bell size={12} class="shrink-0" />
+                    Unread notifications
+                </p>
+                <div class="mt-2 space-y-2" aria-labelledby="overview-notes-label" role="list">
                     {#each notes as note (note.id)}
                         <div role="listitem">
                             <NotificationItem notification={note} compact />

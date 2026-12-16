@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- In the web UI, notifications show the whole task name, with what happened and when on the line below, in Needs attention, the bell and the Notifications page. Needs attention labels them as unread notifications, apart from the failing tasks.
+- In the web UI, a failing task in Needs attention says what happened, when, and when it runs next in two short lines.
+
 ## [1.14.0] - 2026-12-15
 
 ### Added
