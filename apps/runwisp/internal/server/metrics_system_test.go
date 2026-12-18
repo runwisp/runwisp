@@ -165,6 +165,10 @@ func TestMetricsCollector_MeasuresCPUBetweenSamples(t *testing.T) {
 	mc.measureCPU(&s, now.Add(5*time.Second))
 	assert.Equal(t, 25.0, s.CPUUsage, "5s busy out of 20s of CPU time")
 
+	s = model.MetricsSample{CPUUsage: 50, CPUBusy: 14 * time.Second, CPUTotal: 80 * time.Second}
+	mc.measureCPU(&s, now.Add(10*time.Second))
+	assert.Equal(t, 0.0, s.CPUUsage, "a busy counter that fell is not negative CPU")
+
 	// No CPU counters (macOS): the estimate adds up into a busy time.
 	mc = NewMetricsCollector(4)
 	s = model.MetricsSample{CPUUsage: 50}

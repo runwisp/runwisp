@@ -113,7 +113,10 @@
     let layers = $derived(history ? usageLayers(history, order) : []);
     let cores = $derived(history?.cpuCores ?? 0);
     let memoryTotal = $derived(history?.memoryTotal ?? 0);
-    let at = $derived(hovered ?? times.length - 1);
+    let picked = $derived(
+        hovered !== undefined && hovered >= 0 && hovered < times.length ? hovered : undefined,
+    );
+    let at = $derived(picked ?? times.length - 1);
 
     interface Row {
         name: string;
@@ -165,7 +168,7 @@
     });
 
     let momentLabel = $derived(
-        hovered === undefined ? "" : formatChartTime(times[hovered] ?? 0, frame?.range ?? 0),
+        picked === undefined ? "" : formatChartTime(times[picked] ?? 0, frame?.range ?? 0),
     );
 </script>
 
@@ -182,7 +185,10 @@
                 label="Time range"
                 options={RANGES}
                 value={range}
-                onselect={(ms) => (range = ms)}
+                onselect={(ms) => {
+                    range = ms;
+                    hovered = undefined;
+                }}
             />
             <ChoiceGroup
                 label="Scale"
@@ -264,7 +270,7 @@
                 <thead class="text-[11px] whitespace-nowrap text-on-surface-faint">
                     <tr class="border-b border-outline">
                         <th class="w-full px-4 py-2 text-left font-normal">
-                            {hovered === undefined ? "Latest" : "At " + momentLabel}
+                            {picked === undefined ? "Latest" : "At " + momentLabel}
                         </th>
                         <th class="px-3 py-2 text-right font-normal">CPU</th>
                         <th class="px-3 py-2 text-right font-normal">RAM</th>

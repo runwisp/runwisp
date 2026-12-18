@@ -75,13 +75,13 @@ type ResourceUsage struct {
 	MemoryBytes int64   `json:"memoryBytes" doc:"Resident memory in bytes"`
 }
 
-// UsagePoint is the highest CPU and memory use a run reached within one stretch
-// of its history. Neighbouring points touch (one's endAt is the next one's
-// startAt) unless nothing was measured in between.
+// UsagePoint is the average CPU and the highest memory use a run reached within
+// one stretch of its history. Neighbouring points touch (one's endAt is the
+// next one's startAt) unless nothing was measured in between.
 type UsagePoint struct {
 	StartAt     int64   `json:"startAt" doc:"Unix milliseconds"`
 	EndAt       int64   `json:"endAt" doc:"Unix milliseconds"`
-	CPUPercent  float64 `json:"cpuPercent" doc:"Highest CPU use in percent of one core (200 = two full cores). 0 only when the run used no CPU"`
+	CPUPercent  float64 `json:"cpuPercent" doc:"Average CPU use in percent of one core over its stretch of time (200 = two full cores). 0 only when the run used no CPU"`
 	MemoryBytes int64   `json:"memoryBytes" doc:"Highest resident memory in bytes"`
 }
 
@@ -94,7 +94,7 @@ type UsagePoint struct {
 type UsageChunk struct {
 	Series  string
 	Seq     int
-	StartMs int64 // Unix milliseconds of the first sample's start
+	StartMs int64 // Unix milliseconds of the chunk's first bucket
 	Data    []byte
 }
 

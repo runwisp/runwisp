@@ -315,7 +315,7 @@ type RunSummaryOutput struct {
 // RunActivityInput picks the window of GET /api/runs/activity.
 type RunUsageInput struct {
 	RunIDInput
-	Since time.Time `query:"since" doc:"Leave out what came before this, RFC3339; defaults to the run's start"`
+	Since time.Time `query:"since" doc:"Leave out points ending at or before this, RFC3339; defaults to the run's start"`
 }
 
 type RunUsageOutput struct {

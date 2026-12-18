@@ -132,6 +132,24 @@ func TestHistoryStacksTasksOnTheMachine(t *testing.T) {
 	assert.Equal(t, int64(512<<20), h.Tasks[0].Memory[len(h.Times)-1])
 }
 
+func TestHistoryClampsAHostCounterJump(t *testing.T) {
+	m := newTestMachine(t)
+	m.tick(0, gib, nil)
+	// A /proc/stat read that failed and left the busy counter at 0 makes the
+	// next successful read look like every CPU since boot.
+	m.cpu = 100 * time.Hour
+	m.tick(0, gib, nil)
+	m.tick(0, gib, nil)
+
+	h := m.read(t, 30*time.Second)
+	require.NotEmpty(t, h.Times)
+	var peak float64
+	for _, v := range h.Host.CPU {
+		peak = max(peak, v)
+	}
+	assert.Equal(t, 400.0, peak, "4 cores can use at most 4 s of CPU a second")
+}
+
 func TestHistoryWritesEveryTenMinutesAndExpiresOldChunks(t *testing.T) {
 	m := newTestMachine(t)
 	for range int(30 * time.Minute / (5 * time.Second)) {
@@ -282,4 +300,5 @@ func TestSynthesizeHistoryDecodes(t *testing.T) {
 		assert.Equal(t, taskPrefix+"api", key.series)
 	}
 	assert.NotZero(t, store.bytes(30*60, ""))
+	assert.NotZero(t, store.bytes(5, ""), "the last hour's 5 s length is seeded too")
 }

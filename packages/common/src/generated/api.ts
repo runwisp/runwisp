@@ -2316,7 +2316,7 @@ export interface components {
         UsagePoint: {
             /**
              * Format: double
-             * @description Highest CPU use in percent of one core (200 = two full cores). 0 only when the run used no CPU
+             * @description Average CPU use in percent of one core over its stretch of time (200 = two full cores). 0 only when the run used no CPU
              */
             cpuPercent: number;
             /**
@@ -3983,7 +3983,7 @@ export interface operations {
     getRunUsage: {
         parameters: {
             query?: {
-                /** @description Leave out what came before this, RFC3339; defaults to the run's start */
+                /** @description Leave out points ending at or before this, RFC3339; defaults to the run's start */
                 since?: string;
             };
             header?: never;

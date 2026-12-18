@@ -130,8 +130,14 @@ func (h *History) Record(now time.Time, m Machine, self Reading, tasks map[strin
 		h.nextFlush = now.Add(historyFlushEvery)
 		return false
 	}
-	hostUsed, selfUsed := max(0, m.CPU-h.prevHost), max(0, self.CPU-h.prevSelf)
 	dt := now.Sub(h.lastAt)
+	hostUsed, selfUsed := max(0, m.CPU-h.prevHost), max(0, self.CPU-h.prevSelf)
+	// A counter read that failed once and left prevHost at 0 makes the next
+	// reading look like all the CPU time since boot. More CPU than every core
+	// over dt is impossible, so clamp it.
+	if dt > 0 && m.Cores > 0 {
+		hostUsed = min(hostUsed, dt*time.Duration(m.Cores))
+	}
 	h.prevHost, h.prevSelf, h.lastAt = m.CPU, self.CPU, now
 
 	strained := m.MemoryTotal > 0 && float64(m.Memory) >= strainMemory*float64(m.MemoryTotal) ||
@@ -436,17 +442,15 @@ func cellSeries(cells []cell, idx []int) (s model.UsageSeries, used bool) {
 }
 
 // SynthesizeHistory builds the stored chunks a series would have left from start
-// to end, had each bucket measured what at returns for it. For demo
-// data; key is HostSeries, SelfSeries or a task name.
+// to end, had each bucket measured what at returns for it. For demo data; key
+// is HostSeries, SelfSeries or a task name. The 5 s length is included for the
+// last hour, so a freshly seeded demo shows it at full detail too.
 func SynthesizeHistory(key string, start, end time.Time, at func(from, to time.Time) (cpuPercent float64, memoryBytes int64)) []model.UsageChunk {
 	if key != HostSeries && key != SelfSeries {
 		key = taskPrefix + key
 	}
 	var out []model.UsageChunk
 	for _, t := range tiers {
-		if t.memory {
-			continue
-		}
 		byStart := map[int64]model.UsageChunk{}
 		keep := func(c model.UsageChunk) { byStart[c.StartMs] = c }
 		s := newFixedSeries(key, t.interval, t.span)

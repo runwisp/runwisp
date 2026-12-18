@@ -38,7 +38,7 @@
         ceil?: (peak: number) => number;
         /** Lowest top gridline, so idle noise doesn't fill the plot. */
         minScale?: number;
-        /** Highest top gridline: what the machine has, so the scale never passes it. */
+        /** Highest top gridline: what the machine has, so the scale stays at it unless the data reads above. */
         maxScale?: number;
         /** After the headline value: "of 8 GB". */
         capacity?: string;
@@ -79,10 +79,17 @@
     // What the headline reads: the machine, or with it hidden the stack.
     let shown = $derived(showTotal ? total : (tops.at(-1) ?? []));
     let peak = $derived(Math.max(0, ...shown));
-    let top = $derived(
-        Math.min(maxScale, ceil(Math.max(peak, ...(tops.at(-1) ?? []), minScale, 1))),
+    let top = $derived.by(() => {
+        const highest = Math.max(peak, ...(tops.at(-1) ?? []), 0);
+        const rounded = ceil(Math.max(highest, minScale, 1));
+        // Keep the top at the machine's capacity when it fits, but never clip
+        // a task stack that reads above it (summed RSS double-counts shared pages).
+        return highest > maxScale ? Math.max(rounded, highest) : Math.min(rounded, maxScale);
+    });
+    let picked = $derived(
+        hovered !== undefined && hovered >= 0 && hovered < n ? hovered : undefined,
     );
-    let read = $derived(hovered ?? (n > 0 ? n - 1 : undefined));
+    let read = $derived(picked ?? (n > 0 ? n - 1 : undefined));
 
     const x = (at: number) => (Math.min(1, Math.max(0, (at - from) / span)) * WIDTH).toFixed(1);
     const y = (value: number) => (HEIGHT * (1 - value / top)).toFixed(1);
@@ -142,8 +149,8 @@
         </span>
         {#if capacity && showTotal}<span>{capacity}</span>{/if}
         <span>
-            {#if hovered !== undefined}
-                {when(hovered)}
+            {#if picked !== undefined}
+                {when(picked)}
             {:else if live}
                 latest
             {:else}
@@ -205,11 +212,11 @@
                     {/each}
                 </g>
             </svg>
-            {#if hovered !== undefined}
+            {#if picked !== undefined}
                 <div
                     class="absolute inset-y-0 border-l border-on-surface-muted"
                     style:left="{String(
-                        ((Math.min(Math.max((times[hovered] ?? 0) + step / 2, from), to) - from) /
+                        ((Math.min(Math.max((times[picked] ?? 0) + step / 2, from), to) - from) /
                             span) *
                             100,
                     )}%"
@@ -232,7 +239,7 @@
                 : when(read) + ", " + label + " " + format(shown[read] ?? 0)}
             min="0"
             max={n - 1}
-            bind:value={() => hovered ?? n - 1, (index) => (hovered = index)}
+            bind:value={() => picked ?? n - 1, (index) => (hovered = index)}
             onfocus={() => (hovered = n - 1)}
             onblur={() => (hovered = undefined)}
         />
