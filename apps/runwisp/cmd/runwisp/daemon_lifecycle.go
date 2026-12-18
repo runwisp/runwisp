@@ -343,6 +343,11 @@ func finishDrain(svc *daemonServices, deadline time.Time) {
 	// At least a moment, never 0: ShutdownWithDeadline(0) waits forever, and
 	// the input drain can outlast a short shutdown_timeout.
 	remaining := max(time.Until(deadline), time.Millisecond)
+	// Before the task manager drains its writes: what the machine history still
+	// holds goes in that queue.
+	if svc.UsageHistory != nil {
+		svc.UsageHistory.End()
+	}
 
 	var wg sync.WaitGroup
 	wg.Go(func() { svc.Notify.Stop(ctx) })

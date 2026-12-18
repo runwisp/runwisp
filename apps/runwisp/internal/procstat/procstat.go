@@ -52,7 +52,9 @@ type Sampler struct {
 
 	mu      sync.Mutex
 	flush   func(model.UsageChunk)
-	runs    map[string]*tracked // by run ID
+	runs    map[string]*tracked      // by run ID
+	taskCPU map[string]time.Duration // CPU used per task since TaskReadings
+	urgent  bool
 	running bool
 	wake    chan struct{} // Track nudges a loop sleeping at slowInterval
 }
@@ -78,7 +80,7 @@ func New() *Sampler {
 }
 
 func newSampler(read reader, now func() time.Time, fast time.Duration) *Sampler {
-	return &Sampler{read: read, now: now, fast: fast, runs: make(map[string]*tracked), wake: make(chan struct{}, 1)}
+	return &Sampler{read: read, now: now, fast: fast, runs: make(map[string]*tracked), taskCPU: make(map[string]time.Duration), wake: make(chan struct{}, 1)}
 }
 
 // OnFlush sets where each run's history goes to be stored: fn gets a chunk each
@@ -120,6 +122,36 @@ func (s *Sampler) Track(taskName, runID string, pgid int) (stop func() (peakByte
 		t.series.end(s.flush)
 		return t.peak, true
 	}
+}
+
+// SetUrgent makes every run's history be stored each time a bucket closes, not
+// every flushEvery buckets: while the machine is short of memory or CPU, so what
+// led up to an OOM kill or a hang is kept.
+func (s *Sampler) SetUrgent(urgent bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.urgent = urgent
+}
+
+// TaskReadings returns, per task, the CPU time its runs used since the last
+// call and the memory they hold now. A task appears while it has a run sampled,
+// or used CPU since the last call.
+func (s *Sampler) TaskReadings() map[string]Reading {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make(map[string]Reading, len(s.taskCPU))
+	for task, cpu := range s.taskCPU {
+		out[task] = Reading{CPU: cpu}
+	}
+	clear(s.taskCPU)
+	for _, t := range s.runs {
+		if t.sampled {
+			r := out[t.task]
+			r.RSS += t.rss
+			out[t.task] = r
+		}
+	}
+	return out
 }
 
 // TaskUsage sums the latest reading of every sampled run per task.
@@ -248,16 +280,21 @@ func (s *Sampler) sampleOnce() bool {
 		if !ok {
 			continue
 		}
-		delta, dt := g.CPU-t.prevCPU, now.Sub(t.prevAt)
-		units := cpuUnits(delta, dt)
-		if dt >= minCPUWindow {
-			// A process that exits outside its parent's wait takes its CPU time
-			// out of the live sum, so the delta can go negative.
-			t.cpuPct = max(0, float64(delta)/float64(dt)*100)
+		// A process that exits outside its parent's wait takes its CPU time out
+		// of the live sum, so the delta can go negative. A window too short to
+		// measure is left to the next reading.
+		var used time.Duration
+		if dt := now.Sub(t.prevAt); dt >= minCPUWindow {
+			used = max(0, g.CPU-t.prevCPU)
+			t.cpuPct = float64(used) / float64(dt) * 100
 			t.prevCPU, t.prevAt = g.CPU, now
 		}
+		s.taskCPU[t.task] += used
 		t.sampled = true
-		t.series.add(now, now.Sub(t.started), sample{cpu: units, rss: g.RSS / 1024}, s.flush)
+		t.series.add(now, now.Sub(t.started), used, g.RSS/1024, s.flush)
+		if s.urgent {
+			t.series.store(s.flush)
+		}
 		t.rss = g.RSS
 		t.peak = max(t.peak, g.Peak, g.RSS)
 	}

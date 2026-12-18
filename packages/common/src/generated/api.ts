@@ -637,7 +637,7 @@ export interface paths {
         };
         /**
          * Get a run's CPU and memory history
-         * @description Oldest first. Each point holds the highest readings inside its stretch of time, 2 seconds long in a run's first minute and up to 64 seconds from about 31 minutes on; a long history is merged further, to at most about a thousand points. A gap between two points means nothing was measured there. Empty for a run that was never measured, such as one that ended within a moment or doesn't run as a process on this host.
+         * @description Oldest first. Each point holds the average CPU and the highest memory reading inside its stretch of time, 2 seconds long in a run's first minute and up to 64 seconds from about 31 minutes on; a long history is merged further, to at most about a thousand points. A gap between two points means nothing was measured there. Empty for a run that was never measured, such as one that ended within a moment or doesn't run as a process on this host.
          */
         get: operations["getRunUsage"];
         put?: never;
@@ -674,6 +674,26 @@ export interface paths {
         };
         /** Get historical system metrics */
         get: operations["getMetricsHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/system/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the machine's CPU and memory history, by task
+         * @description The machine's CPU and memory, RunWisp's own and each task's, on one grid of up to about 720 buckets. Buckets are 5 seconds long for a range up to an hour, 15 seconds up to a day, 30 seconds up to 3 days, 15 minutes up to 7 days and 30 minutes beyond, merged further where the range holds more; kept for 30 days. CPU is the average over a bucket in percent of one core, memory the highest reading. Tasks that used nothing in the range are left out.
+         */
+        get: operations["getUsageHistory"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2228,6 +2248,13 @@ export interface components {
             /** @description Resolved working directory for the task's process; empty inherits the daemon's working directory. A literal "~" means the run-as user's home, resolved at run time */
             workingDir?: string;
         };
+        TaskUsageSeries: {
+            /** @description Average CPU per bucket, percent of one core */
+            cpu: number[] | null;
+            /** @description Highest memory per bucket, bytes */
+            memory: number[] | null;
+            name: string;
+        };
         TasksChangedSSEEvent: Record<string, never>;
         TasksResponseBody: {
             /**
@@ -2255,6 +2282,37 @@ export interface components {
             runId: string;
             taskName: string;
         };
+        UsageHistory: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example http://localhost:9477/schemas/UsageHistory.json
+             */
+            readonly $schema?: string;
+            /**
+             * Format: int64
+             * @description CPU cores of the machine; CPU values are in percent of one core
+             */
+            cpuCores: number;
+            /** @description The whole machine */
+            host: components["schemas"]["UsageSeries"];
+            /**
+             * Format: int64
+             * @description Memory of the machine in bytes
+             */
+            memoryTotal: number;
+            /** @description The RunWisp daemon itself */
+            runwisp: components["schemas"]["UsageSeries"];
+            /**
+             * Format: int64
+             * @description Length of each bucket in milliseconds
+             */
+            step: number;
+            /** @description Each task that used CPU or memory in the range; a task's runs summed */
+            tasks: components["schemas"]["TaskUsageSeries"][] | null;
+            /** @description Start of each bucket, Unix milliseconds */
+            times: number[] | null;
+        };
         UsagePoint: {
             /**
              * Format: double
@@ -2276,6 +2334,12 @@ export interface components {
              * @description Unix milliseconds
              */
             startAt: number;
+        };
+        UsageSeries: {
+            /** @description Average CPU per bucket, percent of one core */
+            cpu: number[] | null;
+            /** @description Highest memory per bucket, bytes */
+            memory: number[] | null;
         };
     };
     responses: never;
@@ -3996,6 +4060,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MetricsHistoryBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    getUsageHistory: {
+        parameters: {
+            query?: {
+                /** @description Start of the range, RFC3339; defaults to an hour before until */
+                since?: string;
+                /** @description End of the range, RFC3339; defaults to now */
+                until?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageHistory"];
                 };
             };
             /** @description Error */

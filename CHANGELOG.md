@@ -10,6 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Each `run` task and service keeps its CPU and memory over time. In the web UI, click the CPU and RAM in a run's header to see the chart; `GET /api/runs/{runId}/usage` returns the same history.
+- The web UI's new Resources page charts the machine's CPU and memory over the last hour to 30 days, split by task. Open it from System resources on the dashboard; `GET /api/system/usage` returns the same history.
+
+### Changed
+
+- On Linux, the host CPU on the dashboard, in the TUI and in `runwisp_daemon_cpu_percent` is the CPU actually used, not the load average.
 
 ### Fixed
 

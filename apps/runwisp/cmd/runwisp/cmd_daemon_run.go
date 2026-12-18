@@ -200,6 +200,8 @@ func runDaemon(mode daemonMode, f Flags, headless bool) (err error) {
 		TaskUsage:           svc.Usage.TaskUsage,
 		RunUsage:            svc.Usage.RunUsage,
 		UsageChunks:         svc.UsageChunks,
+		UsageHistory:        svc.ReadUsageHistory,
+		RecordUsage:         svc.RecordUsage,
 		RunOutputLines:      svc.Executor.RunOutputLines,
 		DaemonLogBuffer:     logBuffer,
 		MetricsEnabled:      cfg.Config.Daemon.MetricsEnabled,

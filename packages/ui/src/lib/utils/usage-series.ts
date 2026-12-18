@@ -80,6 +80,6 @@ const HOUR_MS = 3_600_000;
 export function formatChartTime(at: number, spanMs: number): string {
     const date = new Date(at);
     if (spanMs < HOUR_MS) return formatClockTime(date);
-    if (spanMs <= 24 * HOUR_MS) return formatTimeHM(date);
+    if (spanMs < 24 * HOUR_MS) return formatTimeHM(date);
     return formatRunDay(date) + " " + formatTimeHM(date);
 }

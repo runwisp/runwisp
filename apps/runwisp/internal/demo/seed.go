@@ -69,6 +69,7 @@ const (
 type Store interface {
 	storage.RunRepository
 	SaveUsageChunk(ctx context.Context, c model.UsageChunk) error
+	SaveUsageHistory(ctx context.Context, w model.UsageHistoryWrite) error
 	storage.NotificationRepository
 }
 
@@ -82,6 +83,10 @@ type seedOptions struct {
 	fatalService    string // service whose instance 0 has the FATAL incident
 	fatalAgo        time.Duration
 	progress        Progress // nil = no reporting
+	// host is the machine the demo runs on, read once: the seeded machine
+	// history ends where the live one picks up. Without HostMetrics: a made-up
+	// machine.
+	host model.MetricsSample
 }
 
 // Progress is told how far seeding has got (0..1) and how many runs it has
@@ -99,7 +104,7 @@ type Progress func(frac float64, runs int)
 // are then played out per task the way the daemon would have.
 //
 // progress, when non-nil, is called after every run written.
-func Seed(ctx context.Context, db Store, cfg *config.Config, logDir string, now time.Time, progress Progress) (int, error) {
+func Seed(ctx context.Context, db Store, cfg *config.Config, logDir string, now time.Time, host model.MetricsSample, progress Progress) (int, error) {
 	return seedWith(ctx, db, cfg, logDir, now, seedOptions{
 		lookback:        defaultLookback,
 		maxPerScheduled: defaultMaxPerScheduled,
@@ -108,6 +113,7 @@ func Seed(ctx context.Context, db Store, cfg *config.Config, logDir string, now 
 		fatalService:    defaultFatalService,
 		fatalAgo:        defaultFatalAgo,
 		progress:        progress,
+		host:            host,
 	})
 }
 
@@ -211,6 +217,9 @@ func (s *seeder) run(ctx context.Context) (int, error) {
 		})
 	}
 	if err := g.Wait(); err != nil {
+		return 0, err
+	}
+	if err := s.seedMachineHistory(ctx); err != nil {
 		return 0, err
 	}
 	if err := s.replayBell(ctx); err != nil {
@@ -846,16 +855,87 @@ func (s *seeder) persist(ctx context.Context, task *model.Task, run *model.Run, 
 // stable profile from its name (16-255 MB peak, 5-64% of one core) that every
 // run jitters from its start (no rng: units are simulated in parallel).
 func seedUsage(taskName string, start, end time.Time) (peakMemoryBytes, cpuTimeMs *int64) {
+	peak, share := usageProfile(taskName)
+	jitter := int64(uint64(start.UnixNano()) % 40) // 0-39%
+	peak += peak * jitter / 100
+	cpu := end.Sub(start).Milliseconds() * share * (80 + jitter) / 10000
+	return &peak, &cpu
+}
+
+// usageProfile is a task's stable usage from its name: peak memory in bytes and
+// CPU in percent of one core.
+func usageProfile(taskName string) (peak, share int64) {
 	h := fnv.New32a()
 	_, _ = h.Write([]byte(taskName))
 	profile := int64(h.Sum32())
-	jitter := int64(uint64(start.UnixNano()) % 40) // 0-39%
+	return (16 + profile%240) << 20, 5 + (profile>>8)%60
+}
 
-	peak := (16 + profile%240) << 20
-	peak += peak * jitter / 100
-	share := 5 + (profile>>8)%60
-	cpu := end.Sub(start).Milliseconds() * share * (80 + jitter) / 10000
-	return &peak, &cpu
+// seedMachineHistory gives the demo a month of machine history while it was up:
+// each service at its profile with a daily rhythm, the FATAL service's memory
+// creeping up between restarts, RunWisp itself, and the rest of the machine
+// around them.
+func (s *seeder) seedMachineHistory(ctx context.Context) error {
+	type layer struct {
+		key string
+		at  func(time.Time) (float64, int64)
+	}
+	daily := func(t time.Time) float64 { return math.Sin(2 * math.Pi * float64(t.Hour()*60+t.Minute()) / 1440) }
+	var layers []layer
+	var parts []func(time.Time) (float64, int64)
+	for i := range s.cfg.Tasks {
+		task := &s.cfg.Tasks[i]
+		if !task.Kind.IsService() {
+			continue
+		}
+		peak, share := usageProfile(task.Name)
+		n := float64(max(task.Instances, 1))
+		leaks := task.Name == s.opts.fatalService
+		at := func(t time.Time) (float64, int64) {
+			mem := float64(peak) * n * (0.85 + 0.1*daily(t))
+			if leaks {
+				mem *= 1 + float64(t.Unix()%(2*86400))/86400 // doubles over two days, then restarts
+			}
+			return float64(share) * n * (1 + 0.5*daily(t)), int64(mem)
+		}
+		layers = append(layers, layer{task.Name, at})
+		parts = append(parts, at)
+	}
+	self := func(time.Time) (float64, int64) { return 0.8, 46 << 20 }
+	parts = append(parts, self)
+	// The rest of the machine: what the real one uses beyond the layers now,
+	// so the seeded history meets the live one.
+	restCPU, restMem := 40.0, float64(1800<<20)
+	if s.opts.host.HostMetrics {
+		var cpu, mem float64
+		for _, at := range parts {
+			c, m := at(s.now)
+			cpu, mem = cpu+c, mem+float64(m)
+		}
+		restCPU = max(5, s.opts.host.CPUUsage*float64(goruntime.NumCPU())-cpu)
+		restMem = max(200<<20, float64(s.opts.host.MemUsed)-mem)
+	}
+	host := func(t time.Time) (float64, int64) {
+		cpu, mem := restCPU*(1+0.5*daily(t)), restMem*(1+0.1*daily(t))
+		for _, at := range parts {
+			c, m := at(t)
+			cpu, mem = cpu+c, mem+float64(m)
+		}
+		return cpu, int64(mem)
+	}
+	layers = append(layers, layer{procstat.HostSeries, host}, layer{procstat.SelfSeries, self})
+
+	spans := [][2]time.Time{{s.start, s.now}}
+	if !s.down.IsZero() {
+		spans = [][2]time.Time{{s.start, s.down}, {s.up, s.now}}
+	}
+	var chunks []model.UsageChunk
+	for _, l := range layers {
+		for _, span := range spans {
+			chunks = append(chunks, procstat.SynthesizeHistory(l.key, span[0], span[1], l.at)...)
+		}
+	}
+	return s.db.SaveUsageHistory(ctx, model.UsageHistoryWrite{Chunks: chunks})
 }
 
 // seedUsageShape spreads a seeded run's totals over its life: memory fills up to

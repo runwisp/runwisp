@@ -127,11 +127,11 @@ func TestCPUUnitsRoundsUp(t *testing.T) {
 	assert.Equal(t, int64(1), cpuUnits(time.Second, time.Millisecond), "too short to measure a rate")
 }
 
-func TestSeriesKeepsHighestReadingPerBucket(t *testing.T) {
+func TestSeriesAveragesCPUAndKeepsHighestRSSPerBucket(t *testing.T) {
 	r := startTestRun(t)
-	r.tick(500*time.Millisecond, 250*time.Millisecond, 4<<20) // 50%
-	r.tick(time.Second, 0, 9<<20)
-	r.tick(time.Second, 0, 1<<20) // the next bucket
+	r.tick(500*time.Millisecond, 250*time.Millisecond, 4<<20)
+	r.tick(time.Second, 750*time.Millisecond, 9<<20) // 1s of CPU in a 2s bucket
+	r.tick(time.Second, 0, 1<<20)                    // the next bucket
 	r.stop()
 
 	ms := testStart.UnixMilli()
@@ -263,6 +263,17 @@ func TestDecodeVectors(t *testing.T) {
 	}
 }
 
+func TestDownsampleAveragesCPUOverTime(t *testing.T) {
+	points := []model.UsagePoint{
+		{StartAt: 0, EndAt: 1000, CPUPercent: 100},
+		{StartAt: 1000, EndAt: 4000, CPUPercent: 0, MemoryBytes: 5},
+		{StartAt: 4000, EndAt: 8000, CPUPercent: 10},
+	}
+	got := Downsample(points, 2)
+	require.Len(t, got, 2)
+	assert.Equal(t, model.UsagePoint{StartAt: 0, EndAt: 4000, CPUPercent: 25, MemoryBytes: 5}, got[0])
+}
+
 func TestDownsample(t *testing.T) {
 	var points []model.UsagePoint
 	for i := range int64(1000) {
@@ -285,5 +296,26 @@ func TestDownsample(t *testing.T) {
 	assert.Equal(t, int64(999), got[len(got)-1].MemoryBytes)
 	assert.Equal(t, points[999].EndAt, got[len(got)-1].EndAt)
 	assert.Equal(t, int64(1), points[1].MemoryBytes, "the input is left alone")
+	assert.Equal(t, int64(2000), points[0].EndAt, "the input is left alone")
 	assert.Equal(t, points[:3], Downsample(points[:3], 100))
+}
+
+func TestSamplerTaskReadingsHandOutCPUOnce(t *testing.T) {
+	r := startTestRun(t)
+	r.tick(2*time.Second, time.Second, 4<<20)
+	assert.Equal(t, map[string]Reading{"task": {CPU: time.Second, RSS: 4 << 20}}, r.TaskReadings())
+	assert.Equal(t, map[string]Reading{"task": {RSS: 4 << 20}}, r.TaskReadings(),
+		"CPU is handed out once, memory is what the run holds now")
+}
+
+func TestSamplerStoresEveryReadingWhileUrgent(t *testing.T) {
+	r := startTestRun(t)
+	for range 5 {
+		r.tick(2*time.Second, time.Second, 1<<20)
+	}
+	assert.Empty(t, r.rec.chunks, "a calm run keeps its chunk open")
+
+	r.SetUrgent(true)
+	r.tick(2*time.Second, time.Second, 1<<20)
+	assert.NotEmpty(t, r.rec.chunks, "an urgent run stores what it has at once")
 }

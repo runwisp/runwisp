@@ -242,7 +242,8 @@ bevel-strong` with `text-primary` and semibold text: the same glass as the secon
   a plain hairline `border`.
 - Don't add a coloured `border` to a badge; that is the look the bevel replaced.
 - **Selected / active is a `bevel-primary`.** The same treatment marks "this one": the active
-  nav item, the selected run row, the active filter tab, applied filter chips and link chips.
+  nav item, the selected run row, the active filter tab, applied filter chips, link chips and
+  the picked option of a chart's `ChoiceGroup` (time range, scale).
   Drop the element's border colour (`border-transparent`) rather than stacking one on top.
   On a white card (run history) add `bevel-emboss`: a soft grey haze above the white top edge,
   which otherwise vanishes on white. Keep it blurred; a crisp line reads as a border.
@@ -305,7 +306,14 @@ bevel-strong` with `text-primary` and semibold text: the same glass as the secon
   value labelled on the right and start and end times below, one plot per measure, never two
   scales on one. The line breaks where nothing was measured, the peak is always written out, and
   pointing at a moment (or the arrow keys) moves one crosshair through every plot while the
-  headlines read it. Fills use the chart tokens (`chart-good`, `chart-bad`,
+  headlines read it. What a whole is made of over time (the machine's CPU and memory by
+  task) is a `StackedUsageChart`: the same plot with one flush band per part, bottom up, and
+  the whole as a 1.5px `on-surface-muted` line above them, so the space in between is the
+  rest. Parts are told apart by the categorical tokens `chart-1` to `chart-6`, handed out in a
+  fixed order (never by rank, never reused for a status); anything past six folds into one
+  `chart-other` band, and a second grey part is hatched. A table under it names every part
+  and reads the moment pointed at, so no value lives only in a colour.
+  Fills use the chart tokens (`chart-good`, `chart-bad`,
   `chart-other`): primary teal as is, the danger red with its chroma cut (same lightness, not
   washed toward white) and a quiet grey, so failures are still the one red thing without
   shouting. A number turns `danger-soft-text` only when it isn't all good.

@@ -17,10 +17,12 @@ import (
 //
 //	[0x01 version][interval_ms uvarint] then per bucket [ΔCPU zz-varint][ΔRSS zz-varint]
 //
-// up to the end of the data. CPU is in 0.1% of a core, RSS in KiB, each the
-// highest reading inside its bucket and stored as the difference from the bucket
-// before it (from 0 for a chunk's first). Buckets follow one another without
-// gaps from the chunk's start; where nothing was measured, a new chunk starts.
+// up to the end of the data. CPU is the average over the bucket in 0.1% of a
+// core, RSS the highest reading inside it in KiB, each stored as the difference
+// from the bucket before it (from 0 for a chunk's first). Averages add up, so the
+// tasks of the machine history stack to its total. Buckets follow one another
+// without gaps from the chunk's start; where nothing was measured, a new chunk
+// starts.
 //
 // The station stores and decodes the same bytes, so the format is part of its
 // protocol too: packages/asyncapi/asyncapi.yaml, "Usage series".
@@ -39,9 +41,16 @@ const (
 	flushEvery = 10
 )
 
-// sample is one reading, or the highest of a bucket's.
+// sample is one stored bucket.
 type sample struct {
 	cpu int64 // 0.1% of a core
+	rss int64 // KiB
+}
+
+// bucket is a bucket still open: the CPU time used in it so far and the highest
+// RSS read.
+type bucket struct {
+	cpu time.Duration
 	rss int64 // KiB
 }
 
@@ -67,10 +76,12 @@ func intervalFor(age time.Duration) time.Duration {
 	return interval
 }
 
-// series builds one run's history: the chunk being filled and the bucket still
-// open after it.
+// series builds one history: the chunk being filled and the bucket still open
+// after it. A run's buckets start at the run's start and get longer as it ages;
+// a fixed series (the machine history, history.go) has buckets of one length,
+// aligned to multiples of it since the epoch.
 type series struct {
-	runID    string
+	key      string // run ID, or a machine history series
 	seq      int
 	startMs  int64
 	interval time.Duration
@@ -78,21 +89,31 @@ type series struct {
 	buckets  int // closed, in data
 	last     sample
 	unstored int // closed buckets not flushed yet
+	nonzero  bool
 
-	open    sample
+	// fixed only: a chunk never runs over a multiple of span, so storage knows
+	// how far back one can reach; one that is all zeros is never stored.
+	fixed bool
+	span  time.Duration
+
+	open    bucket
 	hasOpen bool
 }
 
 func newSeries(runID string, started time.Time) series {
-	s := series{runID: runID}
+	s := series{key: runID}
 	s.begin(started.UnixMilli(), firstInterval)
 	return s
+}
+
+func newFixedSeries(key string, interval, span time.Duration) series {
+	return series{key: key, fixed: true, interval: interval, span: span}
 }
 
 // begin starts an empty chunk.
 func (s *series) begin(startMs int64, interval time.Duration) {
 	s.startMs, s.interval = startMs, interval
-	s.buckets, s.last = 0, sample{}
+	s.buckets, s.last, s.nonzero = 0, sample{}, false
 	s.data = binary.AppendUvarint([]byte{seriesVersion}, uint64(interval.Milliseconds()))
 }
 
@@ -110,47 +131,78 @@ func Synthesize(runID string, start, end time.Time, at func(age time.Duration) (
 	s := newSeries(runID, start)
 	for age := time.Duration(0); start.Add(age).Before(end); age += intervalFor(age) {
 		cpu, rss := at(age)
-		s.add(start.Add(age), age, sample{cpu: int64(cpu * 10), rss: rss / 1024}, keep)
+		s.add(start.Add(age), age, time.Duration(cpu/100*float64(intervalFor(age))), rss/1024, keep)
 	}
 	s.end(keep)
 	return chunks
 }
 
-// add takes one reading, at a run's age. flush may be nil.
-func (s *series) add(now time.Time, age time.Duration, r sample, flush func(model.UsageChunk)) {
-	nowMs, step := now.UnixMilli(), s.interval.Milliseconds()
+// add takes one reading at a run's age (ignored by a fixed series): the CPU time
+// used since the reading before and the RSS in KiB. flush may be nil.
+func (s *series) add(now time.Time, age, used time.Duration, rss int64, flush func(model.UsageChunk)) {
+	nowMs := now.UnixMilli()
+	next := s.intervalAt(age)
+	if s.data == nil {
+		s.begin(s.align(nowMs, next), next)
+	}
 	// Where the open bucket starts, and how far past it this reading is. The
 	// wall clock can step back, or jump over buckets when the host sleeps.
+	step := s.interval.Milliseconds()
 	openMs := s.startMs + int64(s.buckets)*step
 	since := nowMs - openMs
 	switch {
 	case since >= 0 && since < step:
-		s.open = sample{cpu: max(s.open.cpu, r.cpu), rss: max(s.open.rss, r.rss)}
+		s.open = bucket{cpu: s.open.cpu + used, rss: max(s.open.rss, rss)}
 		s.hasOpen = true
 		return
 	case s.hasOpen && since >= step && since < 2*step:
 		s.close(flush)
-		if next := intervalFor(age); next != s.interval || len(s.data) > maxChunkBytes-2*binary.MaxVarintLen64 {
-			s.seal(openMs+step, next, flush)
+		nextMs := openMs + step
+		if next != s.interval || len(s.data) > maxChunkBytes-2*binary.MaxVarintLen64 || s.fixed && nextMs%s.span.Milliseconds() == 0 {
+			s.seal(nextMs, next, flush)
 		}
 	default:
 		if s.hasOpen {
 			s.close(flush)
 		}
-		s.seal(nowMs, intervalFor(age), flush)
+		s.seal(s.align(nowMs, next), next, flush)
 	}
-	s.open, s.hasOpen = r, true
+	s.open, s.hasOpen = bucket{cpu: used, rss: rss}, true
+}
+
+func (s *series) intervalAt(age time.Duration) time.Duration {
+	if s.fixed {
+		return s.interval
+	}
+	return intervalFor(age)
+}
+
+// align is where a chunk starting at ms begins: there for a run, at the start of
+// the bucket ms falls in for a fixed series.
+func (s *series) align(ms int64, interval time.Duration) int64 {
+	if !s.fixed {
+		return ms
+	}
+	return floorMs(ms, interval.Milliseconds())
+}
+
+// floorMs is ms rounded down to a multiple of step, before the epoch too.
+func floorMs(ms, step int64) int64 {
+	return ms - ((ms%step)+step)%step
 }
 
 // close appends the open bucket to the chunk.
 func (s *series) close(flush func(model.UsageChunk)) {
-	s.data = binary.AppendVarint(s.data, s.open.cpu-s.last.cpu)
-	s.data = binary.AppendVarint(s.data, s.open.rss-s.last.rss)
-	s.last = s.open
-	s.open, s.hasOpen = sample{}, false
+	b := sample{cpu: cpuUnits(s.open.cpu, s.interval), rss: s.open.rss}
+	s.data = binary.AppendVarint(s.data, b.cpu-s.last.cpu)
+	s.data = binary.AppendVarint(s.data, b.rss-s.last.rss)
+	s.last = b
+	s.nonzero = s.nonzero || b != sample{}
+	s.open, s.hasOpen = bucket{}, false
 	s.buckets++
 	s.unstored++
-	if s.unstored >= flushEvery {
+	// A fixed series is stored when its History says so.
+	if !s.fixed && s.unstored >= flushEvery {
 		s.store(flush)
 	}
 }
@@ -177,6 +229,9 @@ func (s *series) store(flush func(model.UsageChunk)) {
 		return
 	}
 	s.unstored = 0
+	if s.fixed && !s.nonzero {
+		return // an idle task: readers take what isn't there as 0
+	}
 	if c, ok := s.chunk(); ok && flush != nil {
 		flush(c)
 	}
@@ -188,7 +243,7 @@ func (s *series) chunk() (c model.UsageChunk, ok bool) {
 	if s.buckets == 0 {
 		return c, false
 	}
-	return model.UsageChunk{RunID: s.runID, Seq: s.seq, StartMs: s.startMs, Data: slices.Clone(s.data)}, true
+	return model.UsageChunk{Series: s.key, Seq: s.seq, StartMs: s.startMs, Data: slices.Clone(s.data)}, true
 }
 
 // Interval is how long a chunk's buckets are; ok is false for data that isn't a
@@ -242,23 +297,24 @@ func header(data []byte) (intervalMs int64, buckets []byte, err error) {
 	return int64(ms), data[1+n:], nil
 }
 
-// Downsample merges neighbouring points, keeping the highest values, until each
-// covers about 1/n of the whole. It never merges across a gap. The result can
-// hold up to about 2n points, plus one per gap.
+// Downsample merges neighbouring points until each covers about 1/n of the
+// whole: CPU averaged over the time merged, memory the highest. It never merges
+// across a gap. The result can hold up to about 2n points, plus one per gap.
 func Downsample(points []model.UsagePoint, n int) []model.UsagePoint {
 	if len(points) <= n {
 		return points
 	}
 	width := (points[len(points)-1].EndAt - points[0].StartAt) / int64(n)
-	out := points[:1:1]
+	out := []model.UsagePoint{points[0]}
 	for _, p := range points[1:] {
 		last := &out[len(out)-1]
 		if p.StartAt != last.EndAt || p.EndAt-last.StartAt > width {
 			out = append(out, p)
 			continue
 		}
+		a, b := float64(last.EndAt-last.StartAt), float64(p.EndAt-p.StartAt)
+		last.CPUPercent = (last.CPUPercent*a + p.CPUPercent*b) / (a + b)
 		last.EndAt = p.EndAt
-		last.CPUPercent = max(last.CPUPercent, p.CPUPercent)
 		last.MemoryBytes = max(last.MemoryBytes, p.MemoryBytes)
 	}
 	return out

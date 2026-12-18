@@ -24,7 +24,8 @@ import (
 // TestResourceUsageLiveAndPersisted runs a shell task and checks both halves of
 // resource usage: the task reports live usage while it runs, and the finished
 // run carries its peak memory, CPU time and the lines it printed per stream. The
-// run's usage history is there meanwhile, after it, and after a restart.
+// run's usage history is there meanwhile, after it, and after a restart, and so
+// is the task's layer of the machine history.
 func TestResourceUsageLiveAndPersisted(t *testing.T) {
 	t.Parallel()
 	const taskName = "usage-task"
@@ -97,14 +98,42 @@ run = "echo hi; echo warn >&2; sleep 4"
 	assert.Positive(t, history[0].CPUPercent, "starting a shell uses some CPU")
 	assert.WithinDuration(t, *run.EndedAt, time.UnixMilli(history[len(history)-1].EndAt), 2*time.Second)
 
+	require.Eventually(t, func() bool { return machineHistoryHas(t, daemon.dataDir, taskName) },
+		15*time.Second, 500*time.Millisecond, "the machine history has the task's layer")
+
 	daemon.stop(t)
 	restarted := startDaemonOn(t, projectDir, binaryPath, configPath, daemon.dataDir, reserveTCPPort(t))
 	socketClient(t, restarted.dataDir)
 	assert.Equal(t, history, runUsageHistory(t, restarted.dataDir, triggered.ID))
+	assert.True(t, machineHistoryHas(t, restarted.dataDir, taskName), "stored at shutdown, read back after the restart")
+}
+
+// machineHistoryHas reports whether the last hour of GET /api/system/usage has
+// a layer for task.
+func machineHistoryHas(t *testing.T, dataDir, task string) bool {
+	t.Helper()
+	var h model.UsageHistory
+	socketGet(t, dataDir, "/api/system/usage", &h)
+	for _, s := range h.Tasks {
+		if s.Name == task {
+			return len(h.Times) > 0
+		}
+	}
+	return false
 }
 
 // runUsageHistory reads GET /api/runs/{runId}/usage over the local socket.
 func runUsageHistory(t *testing.T, dataDir, runID string) []model.UsagePoint {
+	t.Helper()
+	var body struct {
+		Points []model.UsagePoint `json:"points"`
+	}
+	socketGet(t, dataDir, "/api/runs/"+runID+"/usage", &body)
+	return body.Points
+}
+
+// socketGet decodes a GET over the local socket into out.
+func socketGet(t *testing.T, dataDir, path string, out any) {
 	t.Helper()
 	hc := &http.Client{Transport: &http.Transport{
 		DisableKeepAlives: true,
@@ -112,15 +141,11 @@ func runUsageHistory(t *testing.T, dataDir, runID string) []model.UsagePoint {
 			return new(net.Dialer).DialContext(ctx, "unix", filepath.Join(dataDir, "runwisp.sock"))
 		},
 	}}
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://runwisp/api/runs/"+runID+"/usage", nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://runwisp"+path, nil)
 	require.NoError(t, err)
 	resp, err := hc.Do(req)
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	require.Equal(t, http.StatusOK, resp.StatusCode)
-	var body struct {
-		Points []model.UsagePoint `json:"points"`
-	}
-	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
-	return body.Points
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(out))
 }
