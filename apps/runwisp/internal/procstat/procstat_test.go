@@ -31,15 +31,16 @@ func TestSamplerCPUPercentAndPeak(t *testing.T) {
 	s, fr := newTestSampler(clk)
 	stop := s.Track("backup", "run1", 100)
 
+	clk.Advance(2 * time.Second)
 	fr.stats = map[int]groupStat{100: {CPU: time.Second, RSS: 50 << 20, Peak: 80 << 20}}
 	require.True(t, s.sampleOnce())
-	// First reading has no delta: memory only.
-	assert.Equal(t, map[string]model.ResourceUsage{"backup": {CPUPercent: 0, MemoryBytes: 50 << 20}}, s.TaskUsage())
+	// The first reading covers the time since the run started.
+	assert.Equal(t, map[string]model.ResourceUsage{"backup": {CPUPercent: 50, MemoryBytes: 50 << 20}}, s.TaskUsage())
 
 	clk.Advance(2 * time.Second)
-	fr.stats = map[int]groupStat{100: {CPU: 2 * time.Second, RSS: 10 << 20, Peak: 10 << 20}}
+	fr.stats = map[int]groupStat{100: {CPU: 3 * time.Second, RSS: 10 << 20, Peak: 10 << 20}}
 	s.sampleOnce()
-	assert.Equal(t, map[string]model.ResourceUsage{"backup": {CPUPercent: 50, MemoryBytes: 10 << 20}}, s.TaskUsage())
+	assert.Equal(t, map[string]model.ResourceUsage{"backup": {CPUPercent: 100, MemoryBytes: 10 << 20}}, s.TaskUsage())
 
 	peak, ok := stop()
 	assert.True(t, ok)

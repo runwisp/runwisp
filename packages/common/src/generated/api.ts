@@ -628,6 +628,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/runs/{runId}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a run's CPU and memory history
+         * @description Oldest first. Each point holds the highest readings inside its stretch of time, 2 seconds long in a run's first minute and up to 64 seconds from about 31 minutes on; a long history is merged further, to at most about a thousand points. A gap between two points means nothing was measured there. Empty for a run that was never measured, such as one that ended within a moment or doesn't run as a process on this host.
+         */
+        get: operations["getRunUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/system": {
         parameters: {
             query?: never;
@@ -1648,6 +1668,15 @@ export interface components {
             error?: string;
             run: components["schemas"]["Run"];
         };
+        RunUsageBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example http://localhost:9477/schemas/RunUsageBody.json
+             */
+            readonly $schema?: string;
+            points: components["schemas"]["UsagePoint"][] | null;
+        };
         RunsResponseBody: {
             /**
              * Format: uri
@@ -2225,6 +2254,28 @@ export interface components {
         TriggeredRunRef: {
             runId: string;
             taskName: string;
+        };
+        UsagePoint: {
+            /**
+             * Format: double
+             * @description Highest CPU use in percent of one core (200 = two full cores). 0 only when the run used no CPU
+             */
+            cpuPercent: number;
+            /**
+             * Format: int64
+             * @description Unix milliseconds
+             */
+            endAt: number;
+            /**
+             * Format: int64
+             * @description Highest resident memory in bytes
+             */
+            memoryBytes: number;
+            /**
+             * Format: int64
+             * @description Unix milliseconds
+             */
+            startAt: number;
         };
     };
     responses: never;
@@ -3853,6 +3904,41 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    getRunUsage: {
+        parameters: {
+            query?: {
+                /** @description Leave out what came before this, RFC3339; defaults to the run's start */
+                since?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Run ULID */
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunUsageBody"];
+                };
             };
             /** @description Error */
             default: {

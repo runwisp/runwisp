@@ -300,7 +300,12 @@ bevel-strong` with `text-primary` and semibold text: the same glass as the secon
   number and a short label. A live reading over time (CPU, memory) is a `Sparkline` on the
   same unframed plot: dashed hairlines at the top and half, a solid baseline, a 1.5px line
   over an area that fades out toward the baseline, and a dot on the newest value. It only
-  draws samples it has, so a short history starts part way across instead of a flat zero. Fills use the chart tokens (`chart-good`, `chart-bad`,
+  draws samples it has, so a short history starts part way across instead of a flat zero. The
+  history of one thing (a run's CPU and memory) is a `UsageChart`: the same plot with a round top
+  value labelled on the right and start and end times below, one plot per measure, never two
+  scales on one. The line breaks where nothing was measured, the peak is always written out, and
+  pointing at a moment (or the arrow keys) moves one crosshair through every plot while the
+  headlines read it. Fills use the chart tokens (`chart-good`, `chart-bad`,
   `chart-other`): primary teal as is, the danger red with its chroma cut (same lightness, not
   washed toward white) and a quiet grey, so failures are still the one red thing without
   shouting. A number turns `danger-soft-text` only when it isn't all good.

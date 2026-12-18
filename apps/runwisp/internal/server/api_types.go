@@ -313,6 +313,19 @@ type RunSummaryOutput struct {
 }
 
 // RunActivityInput picks the window of GET /api/runs/activity.
+type RunUsageInput struct {
+	RunIDInput
+	Since time.Time `query:"since" doc:"Leave out what came before this, RFC3339; defaults to the run's start"`
+}
+
+type RunUsageOutput struct {
+	Body RunUsageBody
+}
+
+type RunUsageBody struct {
+	Points []model.UsagePoint `json:"points"`
+}
+
 type RunActivityInput struct {
 	Since time.Time `query:"since" doc:"Start of the first hour, RFC3339; defaults to the hour hours-1 before the current one"`
 	Hours int       `query:"hours" minimum:"1" maximum:"168" default:"24" doc:"Number of hourly buckets"`

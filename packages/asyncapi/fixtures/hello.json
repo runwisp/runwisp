@@ -36,6 +36,9 @@
       },
       "exec.secrets": {
         "state": "available"
+      },
+      "usage.series": {
+        "state": "available"
       }
     },
     "tasksHash": "9b1c4e7f20a3d5c8",

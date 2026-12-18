@@ -12,6 +12,8 @@
 package procstat
 
 import (
+	"context"
+	"slices"
 	"sync"
 	"time"
 
@@ -35,6 +37,10 @@ const (
 	// runs still get a memory reading before they exit.
 	youngFor     = 2 * time.Second
 	slowInterval = time.Second
+	// minCPUWindow is the shortest time CPU use is averaged over. Another run's
+	// tick can land right after a run starts, and a few ms of startup work over
+	// 1ms would read as several cores.
+	minCPUWindow = 50 * time.Millisecond
 )
 
 // Sampler samples every tracked run from one goroutine, which runs only while
@@ -45,6 +51,7 @@ type Sampler struct {
 	fast time.Duration
 
 	mu      sync.Mutex
+	flush   func(model.UsageChunk)
 	runs    map[string]*tracked // by run ID
 	running bool
 	wake    chan struct{} // Track nudges a loop sleeping at slowInterval
@@ -57,10 +64,11 @@ type tracked struct {
 
 	sampled bool
 	prevCPU time.Duration
-	prevAt  time.Time
+	prevAt  time.Time // started until the first CPU reading
 	cpuPct  float64
 	rss     int64
 	peak    int64
+	series  series
 }
 
 // New returns a sampler for the current platform. On platforms it cannot
@@ -73,12 +81,23 @@ func newSampler(read reader, now func() time.Time, fast time.Duration) *Sampler 
 	return &Sampler{read: read, now: now, fast: fast, runs: make(map[string]*tracked), wake: make(chan struct{}, 1)}
 }
 
+// OnFlush sets where each run's history goes to be stored: fn gets a chunk each
+// time it has grown by flushEvery samples, is full, or its run ended. Set it
+// before the first Track. fn is called with the sampler locked, so that a
+// chunk's versions arrive in order; it must hand the chunk off, not store it.
+func (s *Sampler) OnFlush(fn func(model.UsageChunk)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.flush = fn
+}
+
 // Track starts sampling the process group pgid for a run. Call stop after the
 // process has been reaped; it returns the highest memory reading seen, and
 // ok=false when the run was never sampled (it exited within the first tick).
 func (s *Sampler) Track(taskName, runID string, pgid int) (stop func() (peakBytes int64, ok bool)) {
 	s.mu.Lock()
-	s.runs[runID] = &tracked{task: taskName, pgid: pgid, started: s.now()}
+	now := s.now()
+	s.runs[runID] = &tracked{task: taskName, pgid: pgid, started: now, prevAt: now, series: newSeries(runID, now)}
 	if !s.running {
 		s.running = true
 		go s.loop()
@@ -98,6 +117,7 @@ func (s *Sampler) Track(taskName, runID string, pgid int) (stop func() (peakByte
 		if t == nil || !t.sampled {
 			return 0, false
 		}
+		t.series.end(s.flush)
 		return t.peak, true
 	}
 }
@@ -130,6 +150,39 @@ func (s *Sampler) RunUsage() map[string]model.ResourceUsage {
 		}
 	}
 	return out
+}
+
+// Chunks returns a run's history: what stored has of it, plus what a running
+// run has added since. It stops at the first chunk stored doesn't have yet (one
+// on its way there), so what it returns only ever grows at the end.
+func (s *Sampler) Chunks(ctx context.Context, runID string, stored func(ctx context.Context, runID string) ([]model.UsageChunk, error)) ([]model.UsageChunk, error) {
+	// The live chunk first: the other way round, one that filled up in between
+	// would be missed.
+	s.mu.Lock()
+	var live model.UsageChunk
+	var isLive bool
+	if t := s.runs[runID]; t != nil {
+		live, isLive = t.series.chunk()
+	}
+	s.mu.Unlock()
+
+	chunks, err := stored(ctx, runID)
+	if err != nil {
+		return nil, err
+	}
+	if isLive {
+		chunks = slices.DeleteFunc(chunks, func(c model.UsageChunk) bool { return c.Seq == live.Seq && len(c.Data) < len(live.Data) })
+		if !slices.ContainsFunc(chunks, func(c model.UsageChunk) bool { return c.Seq == live.Seq }) {
+			chunks = append(chunks, live)
+			slices.SortFunc(chunks, func(a, b model.UsageChunk) int { return a.Seq - b.Seq })
+		}
+	}
+	for i, c := range chunks {
+		if c.Seq != i {
+			return chunks[:i], nil
+		}
+	}
+	return chunks, nil
 }
 
 // loop samples on interval. A Track wake re-evaluates the pending sleep, so a
@@ -195,15 +248,16 @@ func (s *Sampler) sampleOnce() bool {
 		if !ok {
 			continue
 		}
-		if t.sampled {
-			// A reaped child takes its CPU time out of the live sum, so the
-			// delta can go negative; that tick reads as idle.
-			if dt := now.Sub(t.prevAt); dt > 0 {
-				t.cpuPct = max(0, float64(g.CPU-t.prevCPU)/float64(dt)*100)
-			}
+		delta, dt := g.CPU-t.prevCPU, now.Sub(t.prevAt)
+		units := cpuUnits(delta, dt)
+		if dt >= minCPUWindow {
+			// A process that exits outside its parent's wait takes its CPU time
+			// out of the live sum, so the delta can go negative.
+			t.cpuPct = max(0, float64(delta)/float64(dt)*100)
+			t.prevCPU, t.prevAt = g.CPU, now
 		}
 		t.sampled = true
-		t.prevCPU, t.prevAt = g.CPU, now
+		t.series.add(now, now.Sub(t.started), sample{cpu: units, rss: g.RSS / 1024}, s.flush)
 		t.rss = g.RSS
 		t.peak = max(t.peak, g.Peak, g.RSS)
 	}

@@ -93,6 +93,8 @@ func (s *runService) GetTask(ctx context.Context, name string) (*model.TaskRespo
 
 func noUsage() map[string]model.ResourceUsage { return nil }
 
+func noUsageChunks(context.Context, string) ([]model.UsageChunk, error) { return nil, nil }
+
 func noOutputLines() map[string]int64 { return nil }
 
 // lastRuns are each task's newest runs, as the task list reports them.

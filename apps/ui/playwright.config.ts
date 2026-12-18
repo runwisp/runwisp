@@ -55,6 +55,7 @@ export default defineConfig({
                 "theme.spec.ts",
                 "frame-history.spec.ts",
                 "run-motion.spec.ts",
+                "run-usage.spec.ts",
                 "schedule-pause.spec.ts",
                 "task-controls.spec.ts",
                 "task-strip.spec.ts",

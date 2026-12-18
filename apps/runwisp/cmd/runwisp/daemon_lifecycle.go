@@ -72,6 +72,7 @@ func startStationClient(
 			return stationUpgrade(ctx, tag, fatalCh)
 		},
 		CanUpgrade:   func() error { return stationUpgradeBlocker(cfg.Config.Daemon.AllowStationUpgrade) },
+		UsageChunks:  svc.UsageChunks,
 		SystemStats:  srv.SystemStats,
 		InstanceName: srv.InstanceName,
 		Timezone:     srv.Timezone,

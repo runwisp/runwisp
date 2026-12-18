@@ -173,6 +173,7 @@ export class MockDaemon {
                 ([runId]) => this.#deleteRuns(runId ? [runId] : [], noContent),
             ],
             ["POST", re`/api/runs/${id}/stop`, ([runId]) => this.#stopRun(runId)],
+            ["GET", re`/api/runs/${id}/usage`, ([runId], _, url) => this.#usage(runId, url)],
             ["GET", re`/api/runs/${id}/log`, ([runId], _, url) => this.#logPage(runId, url)],
             ["GET", re`/api/runs/${id}/log/raw`, ([runId]) => this.#rawLog(runId)],
             [
@@ -508,6 +509,31 @@ export class MockDaemon {
             return json({ triggered });
         }
         return problem(404, NOT_IN_DEMO);
+    }
+
+    // Memory climbs to the run's peak, CPU moves around its average.
+    #usage(runId: string | undefined, url: URL): Response {
+        return this.#withRun(runId, (run) => {
+            if (!run.startedAt) return json({ points: [] });
+            const start = Date.parse(run.startedAt);
+            const end = run.endedAt ? Date.parse(run.endedAt) : Date.now();
+            const since = Date.parse(url.searchParams.get("since") ?? run.startedAt);
+            const step = Math.max(2_000, Math.ceil((end - start) / 500));
+            const peak = run.peakMemoryBytes ?? 110e6;
+            const average =
+                run.cpuTimeMs === undefined ? 6 : (100 * run.cpuTimeMs) / Math.max(1, end - start);
+            const points = [];
+            for (let at = start, i = 0; at < end; at += step, i++) {
+                const climb = Math.min(1, (at - start + step) / Math.max(step, (end - start) / 5));
+                points.push({
+                    startAt: at,
+                    endAt: Math.min(end, at + step),
+                    cpuPercent: average * (1 + 0.6 * Math.sin(i * 1.7) * Math.cos(i / 3)),
+                    memoryBytes: Math.round(peak * climb * (0.96 + 0.04 * Math.cos(i / 4))),
+                });
+            }
+            return json({ points: points.filter((p) => p.endAt > since) });
+        });
     }
 
     #activity(url: URL): Response {

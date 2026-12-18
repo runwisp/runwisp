@@ -126,3 +126,20 @@ func TestPersistenceCoordinatorShutdownDoesNotCancelAlreadyQueuedTask(t *testing
 		}
 	}
 }
+
+// What Persist enqueues lands in order with the run transitions around it, and
+// works without a run hook.
+func TestPersistenceCoordinatorPersistKeepsOrder(t *testing.T) {
+	pc := NewPersistenceCoordinator(10)
+	defer pc.Shutdown()
+
+	var got []string
+	pc.Persist(func(context.Context) { got = append(got, "write 1") })
+	pc.Flush()
+	pc.BindHook(func(context.Context, *model.Run, bool) { got = append(got, "run") })
+	pc.PersistNew(&model.Run{})
+	pc.Persist(func(context.Context) { got = append(got, "write 2") })
+	pc.Flush()
+
+	assert.Equal(t, []string{"write 1", "run", "write 2"}, got)
+}

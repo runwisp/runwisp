@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"io"
+	"math"
 	"math/rand"
 	"os"
 	"path/filepath"
@@ -29,6 +30,7 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/executor"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/logutil"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/procstat"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/runtime"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/runtime/retry"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/storage"
@@ -62,9 +64,11 @@ const (
 	unboundedRun = 24 * time.Hour
 )
 
-// Store is where Seed writes: run rows and in-app notifications.
+// Store is where Seed writes: run rows, their CPU and memory history, and
+// in-app notifications.
 type Store interface {
 	storage.RunRepository
+	SaveUsageChunk(ctx context.Context, c model.UsageChunk) error
 	storage.NotificationRepository
 }
 
@@ -663,7 +667,15 @@ func (s *seeder) execute(ctx context.Context, task *model.Task, run *model.Run, 
 		adjust(run)
 	}
 	run.PeakMemoryBytes, run.CPUTimeMs = seedUsage(run.TaskName, start, end)
-	return s.persist(ctx, task, run, "")
+	if err := s.persist(ctx, task, run, ""); err != nil {
+		return err
+	}
+	for _, c := range procstat.Synthesize(run.ID, start, end, seedUsageShape(*run.PeakMemoryBytes, *run.CPUTimeMs, start, end)) {
+		if err := s.db.SaveUsageChunk(ctx, c); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // apply writes st's notes to the run's log and kills it with st's reason.
@@ -844,6 +856,21 @@ func seedUsage(taskName string, start, end time.Time) (peakMemoryBytes, cpuTimeM
 	share := 5 + (profile>>8)%60
 	cpu := end.Sub(start).Milliseconds() * share * (80 + jitter) / 10000
 	return &peak, &cpu
+}
+
+// seedUsageShape spreads a seeded run's totals over its life: memory fills up to
+// the peak over the first fifth, then breathes below it while CPU moves around
+// its average.
+func seedUsageShape(peak, cpuMs int64, start, end time.Time) func(age time.Duration) (float64, int64) {
+	length := end.Sub(start)
+	average := float64(cpuMs) / float64(max(1, length.Milliseconds())) * 100
+	phase := float64(start.Unix() % 600)
+	return func(age time.Duration) (float64, int64) {
+		sec := age.Seconds()
+		wave := math.Sin(sec/37+phase) * math.Sin(sec/11+phase) // -1..1
+		filled := min(1, 0.3+0.7*float64(age)/float64(max(1, length/5)))
+		return average * (1 + 0.7*wave), int64(float64(peak) * filled * (0.94 + 0.06*wave))
+	}
 }
 
 // --- params ------------------------------------------------------------------

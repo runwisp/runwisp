@@ -65,6 +65,13 @@ type Run struct {
 	Signal          *int64            `json:"signal"`
 }
 
+type RunUsageChunk struct {
+	RunID   string `json:"run_id"`
+	Seq     int64  `json:"seq"`
+	StartMs int64  `json:"start_ms"`
+	Data    []byte `json:"data"`
+}
+
 type StationOutbox struct {
 	Seq         int64  `json:"seq"`
 	ExecutionID string `json:"execution_id"`
