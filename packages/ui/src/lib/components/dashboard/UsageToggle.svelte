@@ -32,7 +32,7 @@
         aria-expanded={open}
         onclick={() => onToggle()}
         title="{title}. {open ? 'Hide' : 'Show'} the chart."
-        class="inline-flex cursor-pointer items-baseline gap-1 border-b border-dotted border-outline-hover text-on-surface-muted hover:text-primary aria-expanded:text-primary"
+        class="relative inline-flex cursor-pointer items-baseline gap-1 border-b border-dotted border-outline-hover text-on-surface-muted after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-[''] hover:text-primary aria-expanded:text-primary"
     >
         <ChartLine size={11} class="self-center" />{text}
     </button>

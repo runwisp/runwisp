@@ -24,7 +24,7 @@ test("the machine's CPU and memory history opens from the dashboard", async ({
     await expect(page.getByTestId("stacked-usage-memory")).toContainText("(5s)");
     await expect(table).toContainText("At ");
 
-    const tasksOnly = page.getByRole("button", { name: "Tasks only" });
+    const tasksOnly = page.getByRole("button", { name: "Scale to tasks" });
     await tasksOnly.click();
     await expect(tasksOnly).toHaveAttribute("aria-pressed", "true");
 });

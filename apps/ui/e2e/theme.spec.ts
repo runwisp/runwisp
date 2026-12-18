@@ -108,7 +108,7 @@ test.describe("theme switch", () => {
         // both stroke and surface flip together — assert real contrast in both
         // themes, not just that a class is present.
         await page.goto("/");
-        await expect(page.getByRole("heading", { name: "System resources" })).toBeVisible();
+        await expect(page.getByRole("heading", { name: "Resources", exact: true })).toBeVisible();
 
         // The CPU wrapper carries `text-chart-good`; Memory carries `text-info`.
         // `fill="none"` picks the stroke path (vs. the filled area underneath).

@@ -26,7 +26,7 @@
             type="button"
             aria-pressed={value === option.value}
             onclick={() => onselect(option.value)}
-            class="cursor-pointer rounded-[3px] px-2 py-0.5 text-on-surface-muted hover:text-primary aria-pressed:text-primary aria-pressed:bevel-primary"
+            class="min-h-6 cursor-pointer rounded-[3px] px-2 py-0.5 text-on-surface-muted hover:text-primary aria-pressed:text-primary aria-pressed:bevel-primary pointer-coarse:min-h-9 pointer-coarse:px-3"
         >
             {option.label}
         </button>

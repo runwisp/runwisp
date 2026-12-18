@@ -5,7 +5,8 @@
   The machine's CPU and memory over time, split into what uses it: RunWisp, the
   tasks that use the most, the rest of the tasks, and (between the stack and the
   machine's line) everything else on the host. A table under the charts lists
-  every task, reading the moment pointed at.
+  every task, reading the moment pointed at. CPU here is a share of the whole
+  machine, like the dashboard's card, not the API's percent of one core.
 -->
 <script lang="ts">
     import { resolve } from "$app/paths";
@@ -16,6 +17,7 @@
         formatBytes,
         formatChartTime,
         formatCpu,
+        formatTimeHM,
         niceCeilBytes,
         PageHeader,
         restOfSystem,
@@ -36,7 +38,7 @@
     ];
     const SCALES = [
         { label: "Whole machine", value: true },
-        { label: "Tasks only", value: false },
+        { label: "Scale to tasks", value: false },
     ];
     const MIN_REFRESH_MS = 5_000;
     const MAX_REFRESH_MS = 60_000;
@@ -48,6 +50,22 @@
         to: number;
     }
 
+    /** CPU as a share of the whole machine instead of percent of one core. */
+    function machineShare(history: UsageHistory): UsageHistory {
+        const cores = history.cpuCores;
+        if (cores <= 0) return history;
+        const share = <T extends { cpu?: number[] | null }>(series: T): T => ({
+            ...series,
+            cpu: (series.cpu ?? []).map((v) => v / cores),
+        });
+        return {
+            ...history,
+            host: share(history.host),
+            runwisp: share(history.runwisp),
+            tasks: (history.tasks ?? []).map(share),
+        };
+    }
+
     let range = $state(24 * HOUR_MS);
     let loaded = $state.raw<Frame | undefined>(undefined);
     let failed = $state(false);
@@ -57,13 +75,16 @@
 
     $effect(() => {
         const request = range;
+        failed = false;
         let timer: ReturnType<typeof setTimeout> | undefined;
         let stale = false;
         const load = async () => {
             let wait = MAX_REFRESH_MS;
             try {
                 const to = Date.now();
-                const history = await systemApi.getUsageHistory(new Date(to - request));
+                const history = machineShare(
+                    await systemApi.getUsageHistory(new Date(to - request)),
+                );
                 if (stale) return;
                 loaded = { range: request, history, from: to - request, to };
                 failed = false;
@@ -84,18 +105,21 @@
         };
     });
 
-    let history = $derived(loaded?.history);
+    // Another range's frame stays out of sight while the picked one loads.
+    let frame = $derived(loaded?.range === range ? loaded : undefined);
+    let history = $derived(frame?.history);
     let times = $derived(history?.times ?? []);
     let order = $derived(taskStore.items.map((t) => t.name));
     let layers = $derived(history ? usageLayers(history, order) : []);
     let cores = $derived(history?.cpuCores ?? 0);
+    let memoryTotal = $derived(history?.memoryTotal ?? 0);
     let at = $derived(hovered ?? times.length - 1);
 
     interface Row {
         name: string;
         task?: string;
+        swatch: "band" | "hatched" | "line" | "none";
         color: string;
-        hatched: boolean;
         cpu: number[];
         memory: number[];
     }
@@ -105,33 +129,43 @@
         const tasks = (history.tasks ?? []).map((t) => ({
             name: t.name,
             task: t.name,
+            swatch: "band" as const,
             color: colorOf(t.name)?.color ?? "text-chart-other",
-            hatched: false,
             cpu: t.cpu ?? [],
             memory: t.memory ?? [],
         }));
         tasks.sort((a, b) => summarize(b.memory).peak - summarize(a.memory).peak);
+        const runwisp: Row = {
+            name: "RunWisp",
+            swatch: "hatched",
+            color: "text-chart-other",
+            cpu: history.runwisp.cpu ?? [],
+            memory: history.runwisp.memory ?? [],
+        };
+        if (!wholeMachine) return [...tasks, runwisp];
+        // The space between the stack and the machine's line: no band of its own.
         return [
             ...tasks,
-            {
-                name: "RunWisp",
-                color: "text-chart-other",
-                hatched: true,
-                cpu: history.runwisp.cpu ?? [],
-                memory: history.runwisp.memory ?? [],
-            },
+            runwisp,
             {
                 name: "Rest of the system",
+                swatch: "none",
                 color: "",
-                hatched: false,
                 cpu: restOfSystem(history, "cpu"),
                 memory: restOfSystem(history, "memory"),
+            },
+            {
+                name: "Whole machine",
+                swatch: "line",
+                color: "text-on-surface-muted",
+                cpu: history.host.cpu ?? [],
+                memory: history.host.memory ?? [],
             },
         ];
     });
 
     let momentLabel = $derived(
-        hovered === undefined ? "" : formatChartTime(times[hovered] ?? 0, loaded?.range ?? 0),
+        hovered === undefined ? "" : formatChartTime(times[hovered] ?? 0, frame?.range ?? 0),
     );
 </script>
 
@@ -158,12 +192,21 @@
             />
         </div>
 
-        {#if failed && !loaded}
-            <p class="font-mono text-xs text-on-surface-muted">
-                Couldn't load the CPU and memory history
+        {#if failed}
+            <p class="mb-4 font-mono text-xs text-danger-soft-text" role="alert">
+                {#if frame}
+                    Couldn't refresh the CPU and memory history. Showing it up to {formatTimeHM(
+                        new Date(frame.to),
+                    )}, trying again.
+                {:else}
+                    Couldn't load the CPU and memory history, trying again.
+                {/if}
             </p>
-        {:else if !loaded}
-            <p class="font-mono text-xs text-on-surface-faint">Loading…</p>
+        {/if}
+        {#if !frame}
+            {#if !failed}
+                <p class="font-mono text-xs text-on-surface-faint">Loading…</p>
+            {/if}
         {:else if times.length === 0}
             <p class="font-mono text-xs text-on-surface-muted" data-testid="resources-empty">
                 No history in this range yet. RunWisp reads the machine every 5 seconds while it
@@ -176,15 +219,18 @@
                     metric="cpu"
                     {times}
                     step={history.step}
-                    from={loaded.from}
-                    to={loaded.to}
+                    from={frame.from}
+                    to={frame.to}
                     {layers}
                     total={history.host.cpu ?? []}
                     showTotal={wholeMachine}
                     format={formatCpu}
                     minScale={10}
-                    capacity={cores > 0 ? "of " + String(cores * 100) + "%" : ""}
-                    live
+                    maxScale={100}
+                    capacity={cores > 0
+                        ? `of ${String(cores)} ${cores === 1 ? "core" : "cores"}`
+                        : ""}
+                    live={!failed}
                     bind:hovered
                 />
                 <StackedUsageChart
@@ -192,17 +238,17 @@
                     metric="memory"
                     {times}
                     step={history.step}
-                    from={loaded.from}
-                    to={loaded.to}
+                    from={frame.from}
+                    to={frame.to}
                     {layers}
                     total={history.host.memory ?? []}
                     showTotal={wholeMachine}
                     format={formatBytes}
                     ceil={niceCeilBytes}
-                    capacity={history.memoryTotal > 0
-                        ? "of " + formatBytes(history.memoryTotal)
-                        : ""}
-                    live
+                    maxScale={memoryTotal > 0 ? memoryTotal : Infinity}
+                    capacity={memoryTotal > 0 ? "of " + formatBytes(memoryTotal) : ""}
+                    live={!failed}
+                    slider={false}
                     bind:hovered
                 />
             </div>
@@ -211,7 +257,10 @@
 
     {#if history && times.length > 0}
         <Card padding="none">
-            <table class="w-full font-mono text-xs tabular-nums" data-testid="resources-table">
+            <table
+                class="w-full font-mono text-xs whitespace-nowrap tabular-nums"
+                data-testid="resources-table"
+            >
                 <thead class="text-[11px] whitespace-nowrap text-on-surface-faint">
                     <tr class="border-b border-outline">
                         <th class="w-full px-4 py-2 text-left font-normal">
@@ -228,15 +277,23 @@
                 <tbody>
                     {#each rows as row (row.name + (row.task ?? ""))}
                         <tr class="border-b border-outline last:border-b-0">
-                            <td class="max-w-40 truncate px-4 py-1.5 text-on-surface sm:max-w-none">
+                            <td class="max-w-28 truncate px-4 py-1.5 text-on-surface sm:max-w-none">
                                 <span class="flex items-center gap-2">
-                                    {#if row.color}
+                                    {#if row.swatch === "none"}
+                                        <span class="size-2.5 shrink-0" aria-hidden="true"></span>
+                                    {:else}
                                         <svg
                                             class="size-2.5 shrink-0 {row.color}"
                                             viewBox="0 0 10 10"
                                             aria-hidden="true"
                                         >
-                                            {#if row.hatched}
+                                            {#if row.swatch === "line"}
+                                                <path
+                                                    d="M0,5 L10,5"
+                                                    stroke="currentColor"
+                                                    stroke-width="1.5"
+                                                />
+                                            {:else if row.swatch === "hatched"}
                                                 <rect
                                                     width="10"
                                                     height="10"
@@ -258,11 +315,6 @@
                                                 />
                                             {/if}
                                         </svg>
-                                    {:else}
-                                        <span
-                                            class="size-2.5 shrink-0 rounded-[2px] border border-on-surface-muted"
-                                            aria-hidden="true"
-                                        ></span>
                                     {/if}
                                     {#if row.task}
                                         <a

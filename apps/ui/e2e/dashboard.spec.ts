@@ -174,7 +174,7 @@ test.describe("dashboard", () => {
         await page.goto("/");
 
         await expect(page.getByText("Connected")).toBeVisible();
-        await expect(page.getByRole("heading", { name: "System resources" })).toBeVisible();
+        await expect(page.getByRole("heading", { name: "Resources", exact: true })).toBeVisible();
     });
 
     test("recent activity reflects a completed run", async ({

@@ -271,7 +271,7 @@ func TestHistoryOfADayStaysSmall(t *testing.T) {
 
 func TestSynthesizeHistoryDecodes(t *testing.T) {
 	end := testStart.Add(40 * 24 * time.Hour)
-	chunks := SynthesizeHistory("api", testStart, end, func(time.Time) (float64, int64) { return 25, 300 << 20 })
+	chunks := SynthesizeHistory("api", testStart, end, func(_, _ time.Time) (float64, int64) { return 25, 300 << 20 })
 	store := newHistoryStore(t)
 	store.write(model.UsageHistoryWrite{Chunks: chunks})
 	h := NewHistory(nil)

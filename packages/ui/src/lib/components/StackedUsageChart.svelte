@@ -38,9 +38,13 @@
         ceil?: (peak: number) => number;
         /** Lowest top gridline, so idle noise doesn't fill the plot. */
         minScale?: number;
+        /** Highest top gridline: what the machine has, so the scale never passes it. */
+        maxScale?: number;
         /** After the headline value: "of 8 GB". */
         capacity?: string;
         live?: boolean;
+        /** Holds the keyboard slider; off for a chart that shares `hovered` with one that does. */
+        slider?: boolean;
         hovered?: number | undefined;
     }
 
@@ -57,8 +61,10 @@
         format,
         ceil = niceCeil,
         minScale = 0,
+        maxScale = Infinity,
         capacity = "",
         live = false,
+        slider = true,
         hovered = $bindable(),
     }: Props = $props();
 
@@ -73,7 +79,9 @@
     // What the headline reads: the machine, or with it hidden the stack.
     let shown = $derived(showTotal ? total : (tops.at(-1) ?? []));
     let peak = $derived(Math.max(0, ...shown));
-    let top = $derived(ceil(Math.max(peak, ...(tops.at(-1) ?? []), minScale, 1)));
+    let top = $derived(
+        Math.min(maxScale, ceil(Math.max(peak, ...(tops.at(-1) ?? []), minScale, 1))),
+    );
     let read = $derived(hovered ?? (n > 0 ? n - 1 : undefined));
 
     const x = (at: number) => (Math.min(1, Math.max(0, (at - from) / span)) * WIDTH).toFixed(1);
@@ -105,22 +113,35 @@
         hovered = index < 0 ? undefined : index;
     }
 
+    // A mouse reads while it is over the plot. A tap or a drag keeps its moment
+    // (a lifted finger leaves at once) until a tap lands outside every plot.
+    function leave(event: PointerEvent): void {
+        if (event.pointerType === "mouse") hovered = undefined;
+    }
+
+    function tapOutside(event: PointerEvent): void {
+        if (event.target instanceof Element && event.target.closest("[data-usage-plot]")) return;
+        if (event.pointerType !== "mouse") hovered = undefined;
+    }
+
     function when(i: number): string {
         return formatChartTime(times[i] ?? 0, span) + " (" + formatDuration(step) + ")";
     }
 </script>
 
+<svelte:window onpointerdown={tapOutside} />
+
 <div
-    class="font-mono text-[11px] leading-4 text-on-surface-faint tabular-nums"
+    class="group/usage font-mono text-[11px] leading-4 text-on-surface-faint tabular-nums"
     data-testid="stacked-usage-{metric}"
 >
-    <div class="mr-16 mb-1.5 flex items-baseline gap-2 whitespace-nowrap">
+    <div class="mr-16 mb-1.5 flex flex-wrap items-baseline gap-x-2 whitespace-nowrap">
         <span class="text-xs text-on-surface-muted">{label}</span>
         <span class="text-[15px] leading-5 font-semibold text-on-surface">
             {read === undefined ? "" : format(shown[read] ?? 0)}
         </span>
         {#if capacity && showTotal}<span>{capacity}</span>{/if}
-        <span class="min-w-0 truncate">
+        <span>
             {#if hovered !== undefined}
                 {when(hovered)}
             {:else if live}
@@ -134,11 +155,12 @@
     <div class="flex gap-2">
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div
-            class="relative min-w-0 flex-1 touch-pan-y border-b border-outline-hover"
+            class="relative min-w-0 flex-1 touch-pan-y border-b border-outline-hover group-has-[input:focus-visible]/usage:ring-2 group-has-[input:focus-visible]/usage:ring-ring group-has-[input:focus-visible]/usage:ring-offset-2"
             style:height="{String(HEIGHT)}px"
+            data-usage-plot
             onpointermove={pointAt}
             onpointerdown={pointAt}
-            onpointerleave={() => (hovered = undefined)}
+            onpointerleave={leave}
         >
             <div class="absolute inset-x-0 top-0 border-t border-dashed border-outline"></div>
             <div class="absolute inset-x-0 top-1/2 border-t border-dashed border-outline"></div>
@@ -200,12 +222,14 @@
         <span>{formatChartTime(from, span)}</span>
         <span>{formatChartTime(to, span)}</span>
     </div>
-    {#if n > 0}
+    {#if slider && n > 0}
         <input
             type="range"
             class="sr-only"
-            aria-label="Moment in the {label} history"
-            aria-valuetext={read === undefined ? "" : when(read) + ", " + format(shown[read] ?? 0)}
+            aria-label="Moment in the history"
+            aria-valuetext={read === undefined
+                ? ""
+                : when(read) + ", " + label + " " + format(shown[read] ?? 0)}
             min="0"
             max={n - 1}
             bind:value={() => hovered ?? n - 1, (index) => (hovered = index)}
