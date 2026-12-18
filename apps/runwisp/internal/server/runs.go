@@ -55,6 +55,15 @@ func (srv *Server) registerProtectedHumaRoutes(r chi.Router) {
 	}, srv.humaGetSystemStats)
 
 	huma.Register(protectedAPI, huma.Operation{
+		OperationID: "getUsageHistory",
+		Method:      http.MethodGet,
+		Path:        "/api/system/usage",
+		Summary:     "Get the machine's CPU and memory history, by task",
+		Description: "The machine's CPU and memory, RunWisp's own and each task's, on one grid of up to about 720 buckets. Buckets are 5 seconds long for a range up to an hour, 15 seconds up to a day, 30 seconds up to 3 days, 15 minutes up to 7 days and 30 minutes beyond, merged further where the range holds more; kept for 30 days. CPU is the average over a bucket in percent of one core, memory the highest reading. Tasks that used nothing in the range are left out.",
+		Tags:        []string{"System"},
+	}, srv.humaGetUsageHistory)
+
+	huma.Register(protectedAPI, huma.Operation{
 		OperationID: "reload",
 		Method:      http.MethodPost,
 		Path:        "/api/daemon/reload",
@@ -124,7 +133,7 @@ func (srv *Server) registerProtectedHumaRoutes(r chi.Router) {
 		Method:      http.MethodGet,
 		Path:        "/api/runs/{runId}/usage",
 		Summary:     "Get a run's CPU and memory history",
-		Description: "Oldest first. Each point holds the highest readings inside its stretch of time, 2 seconds long in a run's first minute and up to 64 seconds from about 31 minutes on; a long history is merged further, to at most about a thousand points. A gap between two points means nothing was measured there. Empty for a run that was never measured, such as one that ended within a moment or doesn't run as a process on this host.",
+		Description: "Oldest first. Each point holds the average CPU and the highest memory reading inside its stretch of time, 2 seconds long in a run's first minute and up to 64 seconds from about 31 minutes on; a long history is merged further, to at most about a thousand points. A gap between two points means nothing was measured there. Empty for a run that was never measured, such as one that ended within a moment or doesn't run as a process on this host.",
 		Tags:        []string{"Runs"},
 	}, srv.humaGetRunUsage)
 
@@ -447,6 +456,29 @@ func (srv *Server) humaGetRunUsage(ctx context.Context, input *RunUsageInput) (*
 		points = slices.DeleteFunc(points, func(p model.UsagePoint) bool { return p.EndAt <= since })
 	}
 	return &RunUsageOutput{Body: RunUsageBody{Points: procstat.Downsample(points, usagePointsWanted)}}, nil
+}
+
+// maxUsageRange is the longest range the machine history is asked for: what it
+// keeps, and a day of slack.
+const maxUsageRange = 31 * 24 * time.Hour
+
+func (srv *Server) humaGetUsageHistory(ctx context.Context, input *UsageHistoryInput) (*UsageHistoryOutput, error) {
+	until := input.Until
+	if until.IsZero() {
+		until = time.Now()
+	}
+	since := input.Since
+	if since.IsZero() {
+		since = until.Add(-time.Hour)
+	}
+	if !since.Before(until) || until.Sub(since) > maxUsageRange {
+		return nil, huma.Error400BadRequest("since must be before until, at most 31 days apart")
+	}
+	h, err := srv.usageHistory(ctx, since, until)
+	if err != nil {
+		return nil, mapDomainError(ctx, err, "Failed to fetch usage history")
+	}
+	return &UsageHistoryOutput{Body: h}, nil
 }
 
 func (srv *Server) humaDeleteRun(ctx context.Context, input *RunIDInput) (*struct{}, error) {

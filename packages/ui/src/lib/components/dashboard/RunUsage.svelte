@@ -3,6 +3,7 @@
 
 <script lang="ts">
     import type { Run, UsagePoint } from "@runwisp/common";
+    import ChoiceGroup from "../ChoiceGroup.svelte";
     import UsageChart from "../UsageChart.svelte";
     import type { FetchUsageFn } from "./types.js";
 
@@ -88,22 +89,16 @@
     data-testid="run-usage-history"
 >
     {#if ranges.length > 0}
-        <div
-            class="mb-2 -ml-2 flex gap-1 font-mono text-[11px]"
-            role="group"
-            aria-label="Time range"
-        >
-            {#each [...ranges, { label: "All", ms: undefined }] as option (option.label)}
-                <button
-                    type="button"
-                    aria-pressed={shownRange === option.ms}
-                    onclick={() => (range = option.ms)}
-                    class="cursor-pointer rounded-[3px] px-2 py-0.5 text-on-surface-muted hover:text-primary aria-pressed:text-primary aria-pressed:bevel-primary"
-                >
-                    {option.label}
-                </button>
-            {/each}
-        </div>
+        <ChoiceGroup
+            label="Time range"
+            class="mb-2 -ml-2"
+            options={[
+                ...ranges.map((r) => ({ label: r.label, value: r.ms })),
+                { label: "All", value: undefined },
+            ]}
+            value={shownRange}
+            onselect={(ms) => (range = ms)}
+        />
     {/if}
     {#if failed}
         <p class="font-mono text-xs text-on-surface-muted">

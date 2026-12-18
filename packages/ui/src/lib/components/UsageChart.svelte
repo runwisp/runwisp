@@ -106,7 +106,7 @@
         {#each plots as plot (plot.label)}
             {@const read = picked ?? newest}
             <div data-testid="usage-plot-{plot.label.toLowerCase()}">
-                <div class="mr-14 mb-1.5 flex items-baseline gap-2 whitespace-nowrap">
+                <div class="mr-16 mb-1.5 flex items-baseline gap-2 whitespace-nowrap">
                     <span class="text-xs text-on-surface-muted">{plot.label}</span>
                     <span class="text-[15px] leading-5 font-semibold text-on-surface">
                         {read ? plot.format(plot.value(read)) : ""}
@@ -204,9 +204,11 @@
                             {/if}
                         {/if}
                     </div>
-                    <span class="-mt-2 w-12 shrink-0">{plot.format(plot.top)}</span>
+                    <span class="-mt-2 w-14 shrink-0 whitespace-nowrap">
+                        {plot.format(plot.top)}
+                    </span>
                 </div>
-                <div class="mt-1 mr-14 flex justify-between">
+                <div class="mt-1 mr-16 flex justify-between">
                     <span>{formatChartTime(from, span)}</span>
                     <span>{formatChartTime(to, span)}</span>
                 </div>

@@ -91,3 +91,10 @@ type TaskRegistration struct {
 	ResumedAt   *time.Time `json:"resumed_at"`
 	LastRunAt   *time.Time `json:"last_run_at"`
 }
+
+type UsageHistory struct {
+	Series    string `json:"series"`
+	IntervalS int64  `json:"interval_s"`
+	StartMs   int64  `json:"start_ms"`
+	Data      []byte `json:"data"`
+}

@@ -272,6 +272,14 @@ export const systemApi = {
         return unwrap(data);
     },
 
+    // The machine's CPU and memory, and each task's, from since until now.
+    getUsageHistory: async (since: Date) => {
+        const { data } = await apiClient.GET("/api/system/usage", {
+            params: { query: { since: since.toISOString() } },
+        });
+        return unwrap(data);
+    },
+
     getMetricsHistory: async (): Promise<MetricsSample[]> => {
         const { data } = await apiClient.GET("/api/system/metrics");
         return unwrap(data).items ?? [];

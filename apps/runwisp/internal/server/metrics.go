@@ -18,12 +18,19 @@ type MetricsCollector struct {
 	samples []model.MetricsSample
 	maxSize int
 	stop    chan struct{}
+	// prev is the sample before, for CPU use between two; only the collector
+	// goroutine touches it.
+	prev   model.MetricsSample
+	prevAt time.Time
 
 	// onSample, when set, is invoked with each freshly collected sample after it
 	// lands in the ring. It runs on the collector goroutine, so it must not
 	// block; the server uses it to fan the sample out over the event bus. Set
 	// before Start (no synchronization with the collector goroutine otherwise).
 	onSample func(model.MetricsSample)
+	// record, when set, gets each sample after onSample: the machine history.
+	// Same rules as onSample.
+	record func(model.MetricsSample)
 }
 
 // NewMetricsCollector creates a collector that retains up to maxSize samples.
@@ -47,6 +54,16 @@ func (mc *MetricsCollector) Stop() {
 	close(mc.stop)
 }
 
+// Latest returns the newest sample; ok is false before the first.
+func (mc *MetricsCollector) Latest() (s model.MetricsSample, ok bool) {
+	mc.mu.RLock()
+	defer mc.mu.RUnlock()
+	if len(mc.samples) == 0 {
+		return s, false
+	}
+	return mc.samples[len(mc.samples)-1], true
+}
+
 // History returns a copy of all collected samples (oldest first).
 func (mc *MetricsCollector) History() []model.MetricsSample {
 	mc.mu.RLock()
@@ -56,14 +73,22 @@ func (mc *MetricsCollector) History() []model.MetricsSample {
 	return out
 }
 
+// loop collects halfway through each interval of the wall clock (at :02.5,
+// :07.5 and so on for 5s), so every 5-second bucket of the machine history gets
+// exactly one sample, however the clock was stepped or the host slept.
 func (mc *MetricsCollector) loop(interval time.Duration) {
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
 	for {
+		now := time.Now()
+		next := now.Truncate(interval).Add(interval / 2)
+		if !next.After(now) {
+			next = next.Add(interval)
+		}
+		timer := time.NewTimer(time.Until(next))
 		select {
-		case <-ticker.C:
+		case <-timer.C:
 			mc.collect()
 		case <-mc.stop:
+			timer.Stop()
 			return
 		}
 	}
@@ -76,8 +101,10 @@ func round1(x float64) float64 {
 }
 
 func (mc *MetricsCollector) collect() {
-	s := model.MetricsSample{Timestamp: time.Now().Unix()}
+	now := time.Now()
+	s := model.MetricsSample{Timestamp: now.Unix()}
 	populatePlatformSample(&s)
+	mc.measureCPU(&s, now)
 	s.CPUUsage = round1(s.CPUUsage)
 	s.MemUsage = round1(s.MemUsage)
 
@@ -93,20 +120,52 @@ func (mc *MetricsCollector) collect() {
 	if mc.onSample != nil {
 		mc.onSample(s)
 	}
+	if mc.record != nil {
+		mc.record(s)
+	}
 }
 
-// populatePlatformStats fills a one-shot SystemStats snapshot from the same
-// per-OS collector the ring buffer uses, so /api/system and the metrics history
-// never disagree. Platform files supply populatePlatformSample.
-func populatePlatformStats(stats *model.SystemStats) {
+// measureCPU sets CPU use from the change in host CPU time since the sample
+// before, where the platform counts it; elsewhere it adds the estimate up into
+// CPUBusy.
+func (mc *MetricsCollector) measureCPU(s *model.MetricsSample, now time.Time) {
+	prev, prevAt := mc.prev, mc.prevAt
+	switch {
+	case s.CPUTotal > prev.CPUTotal && prev.CPUTotal > 0:
+		s.CPUUsage = min(100, float64(s.CPUBusy-prev.CPUBusy)/float64(s.CPUTotal-prev.CPUTotal)*100)
+	case s.CPUTotal == 0 && !prevAt.IsZero():
+		s.CPUBusy = prev.CPUBusy + time.Duration(s.CPUUsage/100*float64(runtime.NumCPU())*float64(now.Sub(prevAt)))
+	}
+	mc.prev, mc.prevAt = *s, now
+}
+
+// populatePlatformStats fills a SystemStats snapshot from the collector's newest
+// sample, so /api/system and the metrics history never disagree; latest may be
+// nil (no collector), or have none yet, and then one is read here. Platform
+// files supply populatePlatformSample.
+func populatePlatformStats(stats *model.SystemStats, latest func() (model.MetricsSample, bool)) {
 	var s model.MetricsSample
-	populatePlatformSample(&s)
+	ok := false
+	if latest != nil {
+		s, ok = latest()
+	}
+	if !ok {
+		populatePlatformSample(&s)
+	}
 	stats.MemTotal = s.MemTotal
 	stats.MemUsed = s.MemUsed
 	stats.MemUsage = s.MemUsage
 	stats.CPUUsage = s.CPUUsage
 	stats.Load1 = s.Load1
 	stats.HostMetrics = s.HostMetrics
+}
+
+// HostSample reads the host once, the way the metrics collector does (CPU from
+// the load average, as for a first sample).
+func HostSample() model.MetricsSample {
+	var s model.MetricsSample
+	populatePlatformSample(&s)
+	return s
 }
 
 // loadPercent expresses a 1-minute load average as a percentage of the core

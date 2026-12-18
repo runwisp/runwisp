@@ -174,6 +174,7 @@ export class MockDaemon {
             ],
             ["POST", re`/api/runs/${id}/stop`, ([runId]) => this.#stopRun(runId)],
             ["GET", re`/api/runs/${id}/usage`, ([runId], _, url) => this.#usage(runId, url)],
+            ["GET", /^\/api\/system\/usage$/, (_, __, url) => this.#usageHistory(url)],
             ["GET", re`/api/runs/${id}/log`, ([runId], _, url) => this.#logPage(runId, url)],
             ["GET", re`/api/runs/${id}/log/raw`, ([runId]) => this.#rawLog(runId)],
             [
@@ -534,6 +535,43 @@ export class MockDaemon {
             }
             return json({ points: points.filter((p) => p.endAt > since) });
         });
+    }
+
+    // The machine history: every service at a steady profile with a daily
+    // rhythm, RunWisp, and the rest of the machine on top, like the seeded demo.
+    #usageHistory(url: URL): Response {
+        const until = Date.now();
+        const asked = Date.parse(url.searchParams.get("since") ?? "");
+        const since = Number.isNaN(asked) ? until - 3_600_000 : asked;
+        const lengths = [5e3, 15e3, 30e3, 9e5, 18e5];
+        const keeps = [36e5, 864e5, 2592e5, 6048e5, 2592e6];
+        const tier = keeps.findIndex((keep) => until - since <= keep);
+        const interval = lengths[tier < 0 ? 4 : tier] ?? 5e3;
+        const step = interval * Math.ceil((until - since) / interval / 720);
+        const times: number[] = [];
+        for (let at = since - (since % step); at < until - step; at += step) times.push(at);
+        const daily = (at: number) => Math.sin((2 * Math.PI * (at % 864e5)) / 864e5);
+        const services = this.#snapshot.tasks.filter((t) => t.kind === "service");
+        const tasks = services.map((task, i) => ({
+            name: task.name,
+            cpu: times.map((at) => Math.round((8 + 7 * i) * (1 + 0.5 * daily(at)) * 10) / 10),
+            memory: times.map((at) =>
+                Math.round((90 + 60 * i) * 2 ** 20 * (0.9 + 0.1 * daily(at))),
+            ),
+        }));
+        const runwisp = { cpu: times.map(() => 0.8), memory: times.map(() => 46 * 2 ** 20) };
+        const host = {
+            cpu: times.map((at, j) =>
+                tasks.reduce((sum, t) => sum + (t.cpu[j] ?? 0), 40 + 30 * daily(at) + 0.8),
+            ),
+            memory: times.map((at, j) =>
+                tasks.reduce(
+                    (sum, t) => sum + (t.memory[j] ?? 0),
+                    (1800 + 200 * daily(at)) * 2 ** 20 + 46 * 2 ** 20,
+                ),
+            ),
+        };
+        return json({ step, cpuCores: 4, memoryTotal: 8 * 2 ** 30, times, host, runwisp, tasks });
     }
 
     #activity(url: URL): Response {

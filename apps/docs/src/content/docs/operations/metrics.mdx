@@ -86,8 +86,8 @@ time, shown in the run's details in the web UI and the TUI.
 RunWisp keeps the CPU and memory of each measured run over time. In the web UI,
 open a run and click the CPU and RAM in its header to see the chart. `GET /api/runs/{runId}/usage` returns the same history.
 
-A sample holds the highest values since the previous sample, so a short spike
-still shows. Samples get further apart as the run gets older:
+A sample holds the average CPU and the highest memory since the previous
+sample. Samples get further apart as the run gets older:
 
 | Run age         | One sample every |
 | --------------- | ---------------- |
@@ -101,6 +101,39 @@ still shows. Samples get further apart as the run gets older:
 A service that runs around the clock adds about 4 to 8 KB a day to the database.
 The history is deleted [together with its run](/configuration/tasks/#keep_runs). If the daemon is killed, up to the
 last 10 samples of a running task can be missing.
+
+### History of the machine
+
+**since**: `1.15`
+
+RunWisp also keeps the CPU and memory of the whole machine, of RunWisp itself and
+of each task, for 30 days. In the web UI, click **System resources** on the
+dashboard. Each chart stacks RunWisp and the tasks, and the line above them is
+the whole machine, so the space in between is everything else on the host.
+**Tasks only** scales the charts to the tasks. `GET /api/system/usage` returns
+the same history.
+
+Each range has about as many samples as a chart has room for:
+
+| Range         | One sample every |
+| ------------- | ---------------- |
+| Last hour     | 5 s              |
+| Last 24 hours | 15 s             |
+| Last 3 days   | 30 s             |
+| Last 7 days   | 15 min           |
+| Last 30 days  | 30 min           |
+
+A sample holds the average CPU and the highest memory, so on the 7 and 30 day
+ranges a short CPU spike is spread over its sample. The history takes up to about
+60 KB per busy task, and nothing for a task that didn't run.
+
+The history is written every 10 minutes. While the machine uses 90% of its
+memory or 95% of its CPU, and for 10 minutes after, it is written every 5
+seconds, run histories included, so what led up to an out-of-memory kill is
+kept. The last hour's 5-second samples otherwise live in memory: after a
+restart, the last hour shows 15-second samples for the time before it.
+
+On macOS, the machine's CPU is estimated from the load average.
 
 ## Keeping it private
 

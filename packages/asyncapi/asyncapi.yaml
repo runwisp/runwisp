@@ -254,9 +254,9 @@ info:
       memory difference from the bucket before (from 0 for the chunk's
       first), each a zigzag LEB128 varint (Go's `binary.AppendVarint`).
 
-    CPU is in 0.1 % of one core, rounded up: 0 only when the run was idle.
-    Memory is the resident size in KiB. Both are the highest reading inside
-    the bucket, summed over the run's processes. Buckets follow one another
+    CPU is the average over the bucket in 0.1 % of one core, rounded up: 0
+    only when the run was idle. Memory is the highest resident size inside
+    the bucket in KiB. Both are summed over the run's processes. Buckets follow one another
     without gaps from UsageChunk `startAt`. A chunk starting later than the
     one before it ends means nothing was measured in between (the host was
     suspended, say); one starting earlier means the clock was set back.

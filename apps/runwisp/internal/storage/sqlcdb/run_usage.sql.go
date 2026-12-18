@@ -29,6 +29,20 @@ func (q *Queries) DeleteUsageChunksByRunIDs(ctx context.Context, runIds []string
 	return err
 }
 
+const deleteUsageHistoryBefore = `-- name: DeleteUsageHistoryBefore :exec
+DELETE FROM usage_history WHERE interval_s = ? AND start_ms < ?
+`
+
+type DeleteUsageHistoryBeforeParams struct {
+	IntervalS int64 `json:"interval_s"`
+	StartMs   int64 `json:"start_ms"`
+}
+
+func (q *Queries) DeleteUsageHistoryBefore(ctx context.Context, arg DeleteUsageHistoryBeforeParams) error {
+	_, err := q.db.ExecContext(ctx, deleteUsageHistoryBefore, arg.IntervalS, arg.StartMs)
+	return err
+}
+
 const listUsageChunks = `-- name: ListUsageChunks :many
 SELECT run_id, seq, start_ms, data FROM run_usage_chunks
 WHERE run_id = ?
@@ -63,6 +77,46 @@ func (q *Queries) ListUsageChunks(ctx context.Context, runID string) ([]RunUsage
 	return items, nil
 }
 
+const listUsageHistory = `-- name: ListUsageHistory :many
+SELECT series, start_ms, data FROM usage_history
+WHERE interval_s = ? AND start_ms >= ? AND start_ms < ?
+`
+
+type ListUsageHistoryParams struct {
+	IntervalS int64 `json:"interval_s"`
+	StartMs   int64 `json:"start_ms"`
+	StartMs_2 int64 `json:"start_ms_2"`
+}
+
+type ListUsageHistoryRow struct {
+	Series  string `json:"series"`
+	StartMs int64  `json:"start_ms"`
+	Data    []byte `json:"data"`
+}
+
+func (q *Queries) ListUsageHistory(ctx context.Context, arg ListUsageHistoryParams) ([]ListUsageHistoryRow, error) {
+	rows, err := q.db.QueryContext(ctx, listUsageHistory, arg.IntervalS, arg.StartMs, arg.StartMs_2)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListUsageHistoryRow{}
+	for rows.Next() {
+		var i ListUsageHistoryRow
+		if err := rows.Scan(&i.Series, &i.StartMs, &i.Data); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const upsertUsageChunk = `-- name: UpsertUsageChunk :exec
 
 INSERT INTO run_usage_chunks (run_id, seq, start_ms, data)
@@ -83,6 +137,29 @@ func (q *Queries) UpsertUsageChunk(ctx context.Context, arg UpsertUsageChunkPara
 	_, err := q.db.ExecContext(ctx, upsertUsageChunk,
 		arg.RunID,
 		arg.Seq,
+		arg.StartMs,
+		arg.Data,
+	)
+	return err
+}
+
+const upsertUsageHistory = `-- name: UpsertUsageHistory :exec
+INSERT INTO usage_history (series, interval_s, start_ms, data)
+VALUES (?, ?, ?, ?)
+ON CONFLICT (interval_s, start_ms, series) DO UPDATE SET data = excluded.data
+`
+
+type UpsertUsageHistoryParams struct {
+	Series    string `json:"series"`
+	IntervalS int64  `json:"interval_s"`
+	StartMs   int64  `json:"start_ms"`
+	Data      []byte `json:"data"`
+}
+
+func (q *Queries) UpsertUsageHistory(ctx context.Context, arg UpsertUsageHistoryParams) error {
+	_, err := q.db.ExecContext(ctx, upsertUsageHistory,
+		arg.Series,
+		arg.IntervalS,
 		arg.StartMs,
 		arg.Data,
 	)

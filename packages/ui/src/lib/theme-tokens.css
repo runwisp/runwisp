@@ -248,6 +248,16 @@
     --rw-chart-good: var(--rw-primary);
     --rw-chart-bad: oklch(from var(--rw-danger) l calc(c * 0.7) h);
     --rw-chart-other: var(--rw-outline-hover);
+    /* Categorical chart series (DESIGN.md, "Charts show what a number is made
+     * of"): what tells the tasks of a stacked chart apart, handed out in this
+     * order. Checked for colour-blind separation on the card surface of each
+     * theme; never reused for a status. */
+    --rw-chart-1: #257de0;
+    --rw-chart-2: #f47230;
+    --rw-chart-3: #00b894;
+    --rw-chart-4: #f2a600;
+    --rw-chart-5: #ee7fac;
+    --rw-chart-6: #6a4ce2;
     /* Frost (DESIGN.md, `frost`): a 1-bit grain tile over a thin tint, on a
      * saturated blur. The grain's alpha table runs dark specks, none, light
      * specks: light mode is mostly light specks, so the glass reads frosted
@@ -331,6 +341,12 @@
     --rw-info-soft-border: rgba(47, 212, 221, 0.28);
     /* Chart grey: outline-hover is near-invisible on a dark card. */
     --rw-chart-other: var(--rw-on-surface-faint);
+    --rw-chart-1: #338ced;
+    --rw-chart-2: #e76624;
+    --rw-chart-3: #00a888;
+    --rw-chart-4: #d28e05;
+    --rw-chart-5: #e24d8b;
+    --rw-chart-6: #9887ef;
     /* Log console: surfaces and text come from the semantic tokens, as in light
      * mode, so the console is the same teal card as the panes beside it. */
     --rw-con-accent: var(--rw-term-teal);

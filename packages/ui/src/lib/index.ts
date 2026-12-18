@@ -57,7 +57,16 @@ export { default as Progress } from "./components/Progress.svelte";
 export { default as Skeleton } from "./components/Skeleton.svelte";
 export { default as Sparkline } from "./components/Sparkline.svelte";
 export { default as UsageChart } from "./components/UsageChart.svelte";
-export { niceCeil } from "./utils/usage-series.js";
+export { default as StackedUsageChart } from "./components/StackedUsageChart.svelte";
+export { default as ChoiceGroup } from "./components/ChoiceGroup.svelte";
+export { formatChartTime, formatCpu, niceCeil, niceCeilBytes } from "./utils/usage-series.js";
+export {
+    restOfSystem,
+    summarize,
+    usageLayers,
+    type UsageLayer,
+    type UsageMetric,
+} from "./utils/usage-stack.js";
 export { default as StatusDot, type StatusDotTone } from "./components/StatusDot.svelte";
 export { default as StatusIndicator } from "./components/StatusIndicator.svelte";
 export { default as Table } from "./components/Table.svelte";

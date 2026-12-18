@@ -26,6 +26,8 @@ type statsProvider struct {
 	// daemon-wide setting it reports.
 	daemonInfo atomic.Pointer[model.DaemonInfo]
 	startTime  time.Time
+	// latest is the metrics collector's newest sample; nil in tests without one.
+	latest func() (model.MetricsSample, bool)
 }
 
 func newStatsProvider(daemonInfo *model.DaemonInfo, startTime time.Time) *statsProvider {
@@ -55,7 +57,7 @@ func (p *statsProvider) GetSystemStats() model.SystemStats {
 
 	stats.Uptime = formatUptime(time.Since(p.startTime))
 
-	populatePlatformStats(&stats)
+	populatePlatformStats(&stats, p.latest)
 
 	stats.CPUUsage = round1(stats.CPUUsage)
 	stats.MemUsage = round1(stats.MemUsage)

@@ -49,7 +49,8 @@ wrong attempts are covered in [Authentication](/operations/auth/).
 - **Header**: RunWisp version, host, CPU count, uptime, and the instance
   [`name`](/configuration/daemon/#name) or fingerprint.
 - **Stats**: healthy tasks, tasks that need attention, running now, and recent
-  success rate. A separate panel shows CPU and memory.
+  success rate. A separate panel shows CPU and memory; click it to see them over
+  the last hour to 30 days, split by task ([history of the machine](/operations/metrics/#history-of-the-machine)).
 - **Task overview**: tabs for All, Attention, Running, Scheduled, and Manual,
   with a sort selector. **Attention** lists tasks whose last run failed. A
   task with a `held` badge comes from a crontab that cron still runs; see
