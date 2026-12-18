@@ -72,12 +72,35 @@ export them too. Each finished run also records its peak memory and total CPU
 time, shown in the run's details in the web UI and the TUI.
 
 - RunWisp counts every process in the run's process group. A process that leaves
-  the group (for example with `setsid`) is not counted.
+  the group (for example with `setsid` or `timeout`) is not counted.
 - `container`, `compose`, and `http` tasks are not measured; their work runs
   outside the daemon's process tree.
 - Memory is sampled, so a run that finishes in well under a second may have no
   peak memory. Its CPU time is always recorded.
 - The per-task gauges only appear while the task has a running process.
+
+### History of a run
+
+**since**: `1.15`
+
+RunWisp keeps the CPU and memory of each measured run over time. In the web UI,
+open a run and click the CPU and RAM in its header to see the chart. `GET /api/runs/{runId}/usage` returns the same history.
+
+A sample holds the highest values since the previous sample, so a short spike
+still shows. Samples get further apart as the run gets older:
+
+| Run age         | One sample every |
+| --------------- | ---------------- |
+| 0 to 1 min      | 2 s              |
+| 1 to 3 min      | 4 s              |
+| 3 to 7 min      | 8 s              |
+| 7 to 15 min     | 16 s             |
+| 15 to 31 min    | 32 s             |
+| 31 min and over | 64 s             |
+
+A service that runs around the clock adds about 4 to 8 KB a day to the database.
+The history is deleted [together with its run](/configuration/tasks/#keep_runs). If the daemon is killed, up to the
+last 10 samples of a running task can be missing.
 
 ## Keeping it private
 

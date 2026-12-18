@@ -37,6 +37,7 @@ type Querier interface {
 	// Forgets every task that left the config (first-seen time, last run, pause),
 	// so one that comes back starts fresh. Its runs are kept.
 	DeleteTaskRegistrationsExcept(ctx context.Context, keep []string) error
+	DeleteUsageChunksByRunIDs(ctx context.Context, runIds []string) error
 	// SPDX-FileCopyrightText: PoppyCake, s.r.o.
 	// SPDX-License-Identifier: GPL-3.0-or-later
 	// A new row may start paused (autostart = false). An existing row is left
@@ -115,6 +116,7 @@ type Querier interface {
 	ListPausedTaskSchedules(ctx context.Context) ([]ListPausedTaskSchedulesRow, error)
 	ListPendingLogUploads(ctx context.Context) ([]PendingLogUpload, error)
 	ListPendingRetentionDeletes(ctx context.Context) ([]ListPendingRetentionDeletesRow, error)
+	ListUsageChunks(ctx context.Context, runID string) ([]RunUsageChunk, error)
 	MarkAllNotificationsRead(ctx context.Context, readAt *time.Time) error
 	// Boot-time crash recovery marks these orphans is_failure=1 using the default
 	// classification: a task that demoted 'crashed' from its `failures` would
@@ -165,6 +167,9 @@ type Querier interface {
 	// SPDX-FileCopyrightText: PoppyCake, s.r.o.
 	// SPDX-License-Identifier: GPL-3.0-or-later
 	UpsertPendingLogUpload(ctx context.Context, arg UpsertPendingLogUploadParams) error
+	// SPDX-FileCopyrightText: PoppyCake, s.r.o.
+	// SPDX-License-Identifier: GPL-3.0-or-later
+	UpsertUsageChunk(ctx context.Context, arg UpsertUsageChunkParams) error
 }
 
 var _ Querier = (*Queries)(nil)

@@ -75,6 +75,27 @@ type ResourceUsage struct {
 	MemoryBytes int64   `json:"memoryBytes" doc:"Resident memory in bytes"`
 }
 
+// UsagePoint is the highest CPU and memory use a run reached within one stretch
+// of its history. Neighbouring points touch (one's endAt is the next one's
+// startAt) unless nothing was measured in between.
+type UsagePoint struct {
+	StartAt     int64   `json:"startAt" doc:"Unix milliseconds"`
+	EndAt       int64   `json:"endAt" doc:"Unix milliseconds"`
+	CPUPercent  float64 `json:"cpuPercent" doc:"Highest CPU use in percent of one core (200 = two full cores). 0 only when the run used no CPU"`
+	MemoryBytes int64   `json:"memoryBytes" doc:"Highest resident memory in bytes"`
+}
+
+// UsageChunk is one stored piece of a run's CPU and memory history, encoded as
+// internal/procstat/series.go describes. Seq counts a run's chunks from 0. Data
+// only ever grows: a later version of a chunk starts with the earlier one's
+// bytes.
+type UsageChunk struct {
+	RunID   string
+	Seq     int
+	StartMs int64 // Unix milliseconds of the first sample's start
+	Data    []byte
+}
+
 // ReloadResult is the diff produced by an explicit config reload: which tasks
 // were added, removed, or changed relative to the previously-live set. It is
 // the wire shape returned by POST /api/daemon/reload and by `runwisp reload`.

@@ -6,6 +6,7 @@ package server
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -13,7 +14,9 @@ import (
 	"github.com/danielgtaylor/huma/v2/sse"
 	"github.com/go-chi/chi/v5"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/events"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/notify/channel/inapp"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/procstat"
 )
 
 // appStreamPingInterval is how often pumpAppStream sends a keepalive ping
@@ -115,6 +118,15 @@ func (srv *Server) registerProtectedHumaRoutes(r chi.Router) {
 		Summary:     "Get a single run by ID",
 		Tags:        []string{"Runs"},
 	}, srv.humaGetRun)
+
+	huma.Register(protectedAPI, huma.Operation{
+		OperationID: "getRunUsage",
+		Method:      http.MethodGet,
+		Path:        "/api/runs/{runId}/usage",
+		Summary:     "Get a run's CPU and memory history",
+		Description: "Oldest first. Each point holds the highest readings inside its stretch of time, 2 seconds long in a run's first minute and up to 64 seconds from about 31 minutes on; a long history is merged further, to at most about a thousand points. A gap between two points means nothing was measured there. Empty for a run that was never measured, such as one that ended within a moment or doesn't run as a process on this host.",
+		Tags:        []string{"Runs"},
+	}, srv.humaGetRunUsage)
 
 	huma.Register(protectedAPI, runTaskOperation(), srv.humaTriggerRun)
 	huma.Register(protectedAPI, startTaskOperation(), srv.humaStartTask)
@@ -402,6 +414,39 @@ func (srv *Server) humaGetRun(ctx context.Context, input *RunIDInput) (*RunOutpu
 		return nil, mapDomainError(ctx, err, "Failed to fetch run")
 	}
 	return &RunOutput{Body: *run}, nil
+}
+
+// usagePointsWanted is what a long CPU and memory history is merged down to;
+// the response can hold up to about twice as many.
+const usagePointsWanted = 500
+
+func (srv *Server) humaGetRunUsage(ctx context.Context, input *RunUsageInput) (*RunUsageOutput, error) {
+	run, err := srv.runService.GetRun(ctx, input.RunID)
+	if err != nil {
+		return nil, mapDomainError(ctx, err, "Failed to fetch run")
+	}
+	chunks, err := srv.usageChunks(ctx, run.ID)
+	if err != nil {
+		return nil, mapDomainError(ctx, err, "Failed to fetch run usage")
+	}
+	points := []model.UsagePoint{}
+	for _, c := range chunks {
+		p, err := procstat.Decode(c)
+		if err != nil {
+			return nil, mapDomainError(ctx, err, "Failed to read run usage")
+		}
+		points = append(points, p...)
+	}
+	// The last point spans its whole bucket, past the run's end.
+	if n := len(points); n > 0 && run.EndedAt != nil {
+		last := &points[n-1]
+		last.EndAt = max(last.StartAt+1, min(last.EndAt, run.EndedAt.UnixMilli()))
+	}
+	if !input.Since.IsZero() {
+		since := input.Since.UnixMilli()
+		points = slices.DeleteFunc(points, func(p model.UsagePoint) bool { return p.EndAt <= since })
+	}
+	return &RunUsageOutput{Body: RunUsageBody{Points: procstat.Downsample(points, usagePointsWanted)}}, nil
 }
 
 func (srv *Server) humaDeleteRun(ctx context.Context, input *RunIDInput) (*struct{}, error) {

@@ -8,6 +8,7 @@
     import { formatAge, formatBytes, formatClockTime, formatRunDay } from "../../utils/format.js";
     import { TickingNow } from "../../utils/ticking-now.svelte.js";
     import TriggerIcon from "./TriggerIcon.svelte";
+    import UsageToggle from "./UsageToggle.svelte";
     import { formatShortId } from "../../utils/id.js";
     import type { ResourceUsage, Run } from "@runwisp/common";
     import {
@@ -17,7 +18,18 @@
         runUsageLabel,
     } from "./run-helpers.js";
 
-    let { run, live }: { run: Run; live: ResourceUsage | undefined } = $props();
+    let {
+        run,
+        live,
+        usageOpen,
+        onToggleUsage,
+    }: {
+        run: Run;
+        live: ResourceUsage | undefined;
+        usageOpen: boolean;
+        /** Shows or hides the run's CPU and memory chart; unset when there is none. */
+        onToggleUsage: (() => void) | undefined;
+    } = $props();
 
     const runIdCopy = new CopyFeedback(1200);
     const clock = new TickingNow();
@@ -103,19 +115,16 @@
     {/if}
     {#if live}
         <span class="text-outline-hover" aria-hidden="true">·</span>
-        <span
-            data-testid="run-live-usage"
-            class="text-on-surface-muted"
-            title="Live CPU (100% = one core) and memory of the run's processes"
-        >
-            CPU {Math.round(live.cpuPercent)}% · {formatBytes(live.memoryBytes)}
-        </span>
+        <UsageToggle
+            text="CPU {String(Math.round(live.cpuPercent))}% · {formatBytes(live.memoryBytes)}"
+            live
+            open={usageOpen}
+            onToggle={onToggleUsage}
+        />
     {/if}
     {#if usage}
         <span class="text-outline-hover" aria-hidden="true">·</span>
-        <span data-testid="run-usage" title="CPU time and most memory the run's processes used">
-            {usage}
-        </span>
+        <UsageToggle text={usage} live={false} open={usageOpen} onToggle={onToggleUsage} />
     {/if}
     <!-- Run-id chip: click to copy the full ULID. Last, because it is the fact
          you reach for least and the only one you interact with. -->

@@ -320,10 +320,14 @@ func (db *SQLiteDatabase) ListLogSearchRuns(ctx context.Context, task string, li
 // would fail every attempt and never be deleted, so it goes in chunks.
 const deleteRunsChunk = 10000
 
-// DeleteRunsByIDs hard-deletes the given rows in a single transaction. Used by
+// DeleteRunsByIDs hard-deletes the given rows, with their CPU and memory
+// history, in a single transaction. Used by
 // cleanup after removing the owned log files. A no-op for an empty slice.
 func (db *SQLiteDatabase) DeleteRunsByIDs(ctx context.Context, ids []string) error {
 	_, err := inChunkedTx(ctx, db, ids, func(q *sqlcdb.Queries, chunk []string) ([]RunRef, error) {
+		if err := q.DeleteUsageChunksByRunIDs(ctx, chunk); err != nil {
+			return nil, err
+		}
 		return nil, q.DeleteRunsByIDs(ctx, chunk)
 	})
 	return err

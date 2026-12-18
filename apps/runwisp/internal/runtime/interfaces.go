@@ -48,6 +48,7 @@ type TaskManager interface {
 	ListServiceTasks() []*model.Task
 	SetSchedulePaused(fn func(taskName string) bool)
 	BindPersistenceHook(hook RunPersistenceHook)
+	Persist(write func(ctx context.Context))
 	RemoveTask(taskName string)
 	LoadPendingRuns(runs []model.Run) PendingRunsResult
 	RecycleServiceInstances(taskName string) error

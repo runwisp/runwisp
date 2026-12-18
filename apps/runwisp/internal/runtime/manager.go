@@ -189,6 +189,13 @@ func (m *defaultTaskManager) BindPersistenceHook(hook RunPersistenceHook) {
 	m.executor.SetOnProcessStarted(m.registerProcess)
 }
 
+// Persist applies write in order with the run transitions, off the caller's
+// goroutine. Whatever is enqueued before a run ends is stored by the time that
+// run's terminal event is published.
+func (m *defaultTaskManager) Persist(write func(ctx context.Context)) {
+	m.persistence.Persist(write)
+}
+
 // registerProcess stores the executor's ForceKill closure on the matching
 // ActiveRun so the daemon shutdown coordinator can reach it later, and
 // persists the process group the run leads so a daemon booting after a crash

@@ -1836,6 +1836,33 @@
         ],
         "type": "object"
       },
+      "RunUsageBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "http://localhost:9477/schemas/RunUsageBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/UsagePoint"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "points"
+        ],
+        "type": "object"
+      },
       "RunsResponseBody": {
         "additionalProperties": false,
         "properties": {
@@ -2863,6 +2890,38 @@
         "required": [
           "taskName",
           "runId"
+        ],
+        "type": "object"
+      },
+      "UsagePoint": {
+        "additionalProperties": false,
+        "properties": {
+          "cpuPercent": {
+            "description": "Highest CPU use in percent of one core (200 = two full cores). 0 only when the run used no CPU",
+            "format": "double",
+            "type": "number"
+          },
+          "endAt": {
+            "description": "Unix milliseconds",
+            "format": "int64",
+            "type": "integer"
+          },
+          "memoryBytes": {
+            "description": "Highest resident memory in bytes",
+            "format": "int64",
+            "type": "integer"
+          },
+          "startAt": {
+            "description": "Unix milliseconds",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "startAt",
+          "endAt",
+          "cpuPercent",
+          "memoryBytes"
         ],
         "type": "object"
       }
@@ -5713,6 +5772,64 @@
           }
         },
         "summary": "Stop a running task",
+        "tags": [
+          "Runs"
+        ]
+      }
+    },
+    "/api/runs/{runId}/usage": {
+      "get": {
+        "description": "Oldest first. Each point holds the highest readings inside its stretch of time, 2 seconds long in a run's first minute and up to 64 seconds from about 31 minutes on; a long history is merged further, to at most about a thousand points. A gap between two points means nothing was measured there. Empty for a run that was never measured, such as one that ended within a moment or doesn't run as a process on this host.",
+        "operationId": "getRunUsage",
+        "parameters": [
+          {
+            "description": "Run ULID",
+            "in": "path",
+            "name": "runId",
+            "required": true,
+            "schema": {
+              "description": "Run ULID",
+              "maxLength": 26,
+              "minLength": 26,
+              "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Leave out what came before this, RFC3339; defaults to the run's start",
+            "explode": false,
+            "in": "query",
+            "name": "since",
+            "schema": {
+              "description": "Leave out what came before this, RFC3339; defaults to the run's start",
+              "format": "date-time",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunUsageBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Get a run's CPU and memory history",
         "tags": [
           "Runs"
         ]

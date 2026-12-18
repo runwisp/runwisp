@@ -19,6 +19,7 @@
     import type { ResourceUsage, Run, RunStatus } from "@runwisp/common";
     import { RUN_STATUS_CONFIG } from "./status-config.js";
     import TriggerIcon from "./TriggerIcon.svelte";
+    import UsageToggle from "./UsageToggle.svelte";
     import {
         formatTriggeredByLabel,
         runRetryLabel,
@@ -34,6 +35,8 @@
         duration,
         suffix,
         live,
+        usageOpen,
+        onToggleUsage,
         onBack,
         actions,
     }: {
@@ -42,6 +45,9 @@
         duration: string | undefined;
         suffix: string;
         live: ResourceUsage | undefined;
+        usageOpen: boolean;
+        /** Shows or hides the run's CPU and memory chart; unset when there is none. */
+        onToggleUsage: (() => void) | undefined;
         onBack: (() => void) | undefined;
         actions: Snippet;
     } = $props();
@@ -131,6 +137,10 @@
             <dd class="font-mono text-xs font-medium break-all text-on-surface">{value}</dd>
         {/each}
     </dl>
+{/snippet}
+
+{#snippet usageToggle(text: string)}
+    <UsageToggle {text} live={!!live} open={usageOpen} onToggle={onToggleUsage} />
 {/snippet}
 
 {#snippet copyId()}
@@ -238,16 +248,7 @@
                         </Popover>
                     </span>
                 {:else if fact.key === "usage"}
-                    <span
-                        data-fold="usage"
-                        data-testid={live ? "run-live-usage" : "run-usage"}
-                        class="{FACT} text-on-surface-muted"
-                        title={live
-                            ? "Live CPU (100% = one core) and memory of the run's processes"
-                            : "CPU time and most memory the run's processes used"}
-                    >
-                        {fact.value}
-                    </span>
+                    <span data-fold="usage" class={FACT}>{@render usageToggle(fact.value)}</span>
                 {:else if fact.key === "id"}
                     <button
                         type="button"
@@ -291,6 +292,8 @@
                                 <span class="mr-2 break-all">{run.id}</span>{@render copyId()}
                             {:else if fact.key === "params"}
                                 {@render paramList()}
+                            {:else if fact.key === "usage"}
+                                {@render usageToggle(fact.value)}
                             {:else if fact.key === "start" && run.startedAt}
                                 {formatFullDateTime(run.startedAt)}
                             {:else}
