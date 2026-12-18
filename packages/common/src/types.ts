@@ -17,7 +17,7 @@ export type RunSelector = components["schemas"]["RunSelector"];
 /** Live CPU and memory use of a task's running processes. */
 export type ResourceUsage = components["schemas"]["ResourceUsage"];
 
-/** The highest CPU and memory use of a run inside one stretch of time. */
+/** The average CPU and highest memory use of a run inside one stretch of time. */
 export type UsagePoint = components["schemas"]["UsagePoint"];
 export type UsageHistory = components["schemas"]["UsageHistory"];
 

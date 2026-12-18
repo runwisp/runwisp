@@ -42,7 +42,10 @@
     let span = $derived(Math.max(1, to - from));
     let stretches = $derived(usageStretches(points));
     let hovered = $state<number | undefined>(undefined);
-    let picked = $derived(hovered === undefined ? undefined : points[hovered]);
+    let pickedIndex = $derived(
+        hovered !== undefined && hovered >= 0 && hovered < points.length ? hovered : undefined,
+    );
+    let picked = $derived(pickedIndex === undefined ? undefined : points[pickedIndex]);
     let newest = $derived(points.at(-1));
 
     const share = (at: number) => Math.min(1, Math.max(0, (at - from) / span));
@@ -239,7 +242,7 @@
             aria-valuetext={describe(picked ?? newest)}
             min="0"
             max={points.length - 1}
-            bind:value={() => hovered ?? points.length - 1, (index) => (hovered = index)}
+            bind:value={() => pickedIndex ?? points.length - 1, (index) => (hovered = index)}
             onfocus={() => (hovered = points.length - 1)}
             onblur={() => (hovered = undefined)}
         />

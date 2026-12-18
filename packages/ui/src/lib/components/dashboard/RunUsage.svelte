@@ -43,6 +43,7 @@
 
     $effect(() => {
         const request = { runId, running, startedAt, endedAt, range };
+        failed = false;
         let timer: ReturnType<typeof setTimeout> | undefined;
         let stale = false;
         const load = async () => {

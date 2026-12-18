@@ -132,7 +132,7 @@ func (mc *MetricsCollector) measureCPU(s *model.MetricsSample, now time.Time) {
 	prev, prevAt := mc.prev, mc.prevAt
 	switch {
 	case s.CPUTotal > prev.CPUTotal && prev.CPUTotal > 0:
-		s.CPUUsage = min(100, float64(s.CPUBusy-prev.CPUBusy)/float64(s.CPUTotal-prev.CPUTotal)*100)
+		s.CPUUsage = max(0, min(100, float64(s.CPUBusy-prev.CPUBusy)/float64(s.CPUTotal-prev.CPUTotal)*100))
 	case s.CPUTotal == 0 && !prevAt.IsZero():
 		s.CPUBusy = prev.CPUBusy + time.Duration(s.CPUUsage/100*float64(runtime.NumCPU())*float64(now.Sub(prevAt)))
 	}

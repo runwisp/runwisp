@@ -986,7 +986,7 @@ func (s *seeder) taskLoad(task *model.Task) func(from, to time.Time) (float64, i
 		for _, runs := range units {
 			var held int64
 			for _, r := range overlapping(runs, longest, from, to) {
-				c, m := shape(r, from)
+				c, m := shape(r, maxTime(r.start, from))
 				cpu += c * float64(minTime(r.end, to).Sub(maxTime(r.start, from))) / float64(to.Sub(from))
 				held = max(held, int64(m))
 			}

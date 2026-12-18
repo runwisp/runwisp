@@ -98,8 +98,8 @@ sample. Samples get further apart as the run gets older:
 | 15 to 31 min    | 32 s             |
 | 31 min and over | 64 s             |
 
-The chart and the API merge a long run into about 500 points, so a run that
-lasts a day shows one point about every 3 minutes.
+The chart and the API merge a long run down to at most about a thousand points,
+so a run that lasts a day shows one point about every 2 minutes.
 
 A service that runs around the clock adds about 4 to 8 KB a day to the database.
 The history is deleted [together with its run](/configuration/tasks/#keep_runs). If the daemon is killed, up to the
@@ -129,10 +129,9 @@ into about 720 points:
 | Last 30 days  | 30 min       | 1 h                   |
 
 To see the stored detail, ask `GET /api/system/usage` for a shorter range with
-`since` and `until`. A
-point holds the average CPU and the highest memory, so on the longer ranges a
-short CPU spike is spread over its point. The history takes up to about
-60 KB per busy task, and nothing for a task that didn't run.
+`since` and `until`. A point holds the average CPU and the highest memory, so on
+the longer ranges a short CPU spike is spread over its point. The history takes
+up to about 60 KB per busy task, and nothing for a task that didn't run.
 
 The history is written every 10 minutes. While the machine uses 90% of its
 memory or 95% of its CPU, and for 10 minutes after, it is written every 5
