@@ -101,7 +101,7 @@ test("overview, runs, task detail", async ({ authenticatedPage: page, daemonStat
         // Overview (/)
         await page.goto("/");
         await expect(page.getByRole("heading", { name: "Tasks" })).toBeVisible();
-        await expect(page.getByRole("heading", { name: "System resources" })).toBeVisible();
+        await expect(page.getByRole("heading", { name: "Resources", exact: true })).toBeVisible();
         // Wait for the recent-activity feed to populate so the capture isn't
         // taken while /api/runs is mid-retry during the boot burst.
         await expect(page.getByRole("main").getByText(RECENT_TASK).first()).toBeVisible({

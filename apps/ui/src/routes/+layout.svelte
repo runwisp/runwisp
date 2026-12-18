@@ -33,6 +33,7 @@
         // daemon (which serves the chunks) has since gone down.
         void preloadCode("/");
         void preloadCode("/runs");
+        void preloadCode("/resources");
 
         void authStore.load();
 
@@ -62,6 +63,7 @@
         const path = $page.url.pathname;
         if (path === "/") return "overview";
         if (path.startsWith("/runs")) return "runs";
+        if (path.startsWith("/resources")) return "resources";
         if (path.startsWith("/notifications")) return "notifications";
         return "";
     });
@@ -72,7 +74,11 @@
 
     // One title per route, owned here: a <title> in a page's own svelte:head
     // is not restored when navigating away, so the previous page's title stuck.
-    let pageTitle = $derived(activePage === "notifications" ? "Notifications" : activeTaskName);
+    const PAGE_TITLES: Partial<Record<string, string>> = {
+        notifications: "Notifications",
+        resources: "Resources",
+    };
+    let pageTitle = $derived(PAGE_TITLES[activePage] ?? activeTaskName);
 
     let activeTask = $derived(taskStore.items.find((t) => t.name === activeTaskName));
 

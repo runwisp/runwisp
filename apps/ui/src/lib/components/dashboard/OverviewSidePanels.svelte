@@ -15,7 +15,7 @@
         Card,
         formatTriggeredByLabel,
         formatAge,
-        formatRelativeTime,
+        formatFullDateTime,
         Heading,
     } from "@runwisp/ui";
     import NotificationItem from "$lib/components/NotificationItem.svelte";
@@ -107,6 +107,7 @@
                         {@const status =
                             failure && displayStatus(failure.status, failure.endReason)}
                         {@const exitCode = failureExitCode(failure)}
+                        {@const nextLabel = formatTaskNextRunLabel(task, now, systemStore.timezone)}
 
                         <TaskCard accent="danger" onclick={() => onTaskClick(task.task.name)}>
                             <div class="flex items-start justify-between gap-2">
@@ -124,22 +125,29 @@
                                             {#if exitCode !== undefined}
                                                 &middot; exit {exitCode}
                                             {/if}
-                                            &middot; {formatAge(
-                                                failure.startedAt ?? failure.createdAt,
-                                                now,
-                                            )}
+                                            &middot;
+                                            <span
+                                                title={formatFullDateTime(
+                                                    failure.startedAt ?? failure.createdAt,
+                                                )}
+                                            >
+                                                {formatAge(
+                                                    failure.startedAt ?? failure.createdAt,
+                                                    now,
+                                                )}
+                                            </span>
                                         </p>
                                     {/if}
                                     <!-- Only what changes the triage: when it runs again, or
-                                         that it won't. The clock time is on the task page. -->
-                                    {#if task.task.pausedAt}
-                                        <p class="text-xs text-on-surface-muted">Paused</p>
-                                    {:else if task.nextRunMs !== undefined}
+                                         that it won't. A running service says nothing. -->
+                                    {#if !isService(task.task.kind) || task.state === "stopped"}
                                         <p class="text-xs text-on-surface-muted">
-                                            Next {formatRelativeTime(task.nextRunMs, now)}
+                                            {task.nextRunMs !== undefined &&
+                                            !task.task.pausedAt &&
+                                            !isService(task.task.kind)
+                                                ? "Next " + nextLabel
+                                                : nextLabel}
                                         </p>
-                                    {:else if isService(task.task.kind) && task.state === "stopped"}
-                                        <p class="text-xs text-on-surface-muted">Stopped</p>
                                     {/if}
                                 </div>
                                 <ArrowRight

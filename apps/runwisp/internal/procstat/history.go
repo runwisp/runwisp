@@ -436,9 +436,9 @@ func cellSeries(cells []cell, idx []int) (s model.UsageSeries, used bool) {
 }
 
 // SynthesizeHistory builds the stored chunks a series would have left from start
-// to end, had each bucket measured what at returns for its middle. For demo
+// to end, had each bucket measured what at returns for it. For demo
 // data; key is HostSeries, SelfSeries or a task name.
-func SynthesizeHistory(key string, start, end time.Time, at func(t time.Time) (cpuPercent float64, memoryBytes int64)) []model.UsageChunk {
+func SynthesizeHistory(key string, start, end time.Time, at func(from, to time.Time) (cpuPercent float64, memoryBytes int64)) []model.UsageChunk {
 	if key != HostSeries && key != SelfSeries {
 		key = taskPrefix + key
 	}
@@ -457,7 +457,7 @@ func SynthesizeHistory(key string, start, end time.Time, at func(t time.Time) (c
 		from = from.Truncate(t.interval)
 		for b := from; b.Before(end); b = b.Add(t.interval) {
 			mid := b.Add(t.interval / 2)
-			cpu, mem := at(mid)
+			cpu, mem := at(b, b.Add(t.interval))
 			s.add(mid, 0, time.Duration(cpu/100*float64(t.interval)), mem/1024, keep)
 		}
 		s.end(keep)

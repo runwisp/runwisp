@@ -99,19 +99,34 @@
         const index = nearestPoint(points, from + ((event.clientX - box.left) / box.width) * span);
         hovered = index < 0 ? undefined : index;
     }
+
+    // A mouse reads while it is over the plot. A tap or a drag keeps its moment
+    // (a lifted finger leaves at once) until a tap lands outside every plot.
+    function leave(event: PointerEvent): void {
+        if (event.pointerType === "mouse") hovered = undefined;
+    }
+
+    function tapOutside(event: PointerEvent): void {
+        if (event.target instanceof Element && event.target.closest("[data-usage-plot]")) return;
+        if (event.pointerType !== "mouse") hovered = undefined;
+    }
 </script>
 
-<div class="relative font-mono text-[11px] leading-4 text-on-surface-faint tabular-nums">
+<svelte:window onpointerdown={tapOutside} />
+
+<div
+    class="group/usage relative font-mono text-[11px] leading-4 text-on-surface-faint tabular-nums"
+>
     <div class="grid grid-cols-1 gap-x-6 gap-y-3 @xl:grid-cols-2">
         {#each plots as plot (plot.label)}
             {@const read = picked ?? newest}
             <div data-testid="usage-plot-{plot.label.toLowerCase()}">
-                <div class="mr-16 mb-1.5 flex items-baseline gap-2 whitespace-nowrap">
+                <div class="mr-16 mb-1.5 flex flex-wrap items-baseline gap-x-2 whitespace-nowrap">
                     <span class="text-xs text-on-surface-muted">{plot.label}</span>
                     <span class="text-[15px] leading-5 font-semibold text-on-surface">
                         {read ? plot.format(plot.value(read)) : ""}
                     </span>
-                    <span class="min-w-0 truncate">
+                    <span>
                         {#if picked}
                             {when(picked)}
                         {:else if live}
@@ -126,11 +141,12 @@
                     <!-- The range input below is the keyboard way to this readout. -->
                     <!-- svelte-ignore a11y_no_static_element_interactions -->
                     <div
-                        class="relative min-w-0 flex-1 touch-pan-y border-b border-outline-hover {plot.color}"
+                        class="relative min-w-0 flex-1 touch-pan-y border-b border-outline-hover group-has-[input:focus-visible]/usage:ring-2 group-has-[input:focus-visible]/usage:ring-ring group-has-[input:focus-visible]/usage:ring-offset-2 {plot.color}"
                         style:height="{String(HEIGHT)}px"
+                        data-usage-plot
                         onpointermove={pointAt}
                         onpointerdown={pointAt}
-                        onpointerleave={() => (hovered = undefined)}
+                        onpointerleave={leave}
                     >
                         <div
                             class="absolute inset-x-0 top-0 border-t border-dashed border-outline"

@@ -58,7 +58,7 @@
 
 <Card padding="lg">
     <div class="flex items-center justify-between gap-3">
-        <Heading level={2} size="sm">System resources</Heading>
+        <Heading level={2} size="sm">Resources</Heading>
         <Badge variant={stats.cpuUsage >= 85 || stats.memUsage >= 85 ? "warning" : "success"}>
             {stats.cpuUsage >= 85 || stats.memUsage >= 85 ? "High load" : "Steady"}
         </Badge>
@@ -100,7 +100,7 @@
         class="mt-3 inline-flex items-center gap-1 font-mono text-xs font-medium text-on-surface-muted after:absolute after:inset-0 hover:text-primary"
         data-testid="resources-link"
     >
-        History by task
+        CPU and memory history
         <ArrowRight size={12} />
     </a>
 </Card>

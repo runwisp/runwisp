@@ -76,10 +76,10 @@ export function nearestPoint(points: readonly UsagePoint[], at: number): number 
 
 const HOUR_MS = 3_600_000;
 
-/** A moment on a chart that covers `spanMs`, as exact as that span calls for. */
+/** A moment on a chart that covers `spanMs`, as exact as that span calls for: seconds up to an hour. */
 export function formatChartTime(at: number, spanMs: number): string {
     const date = new Date(at);
-    if (spanMs < HOUR_MS) return formatClockTime(date);
+    if (spanMs <= HOUR_MS) return formatClockTime(date);
     if (spanMs < 24 * HOUR_MS) return formatTimeHM(date);
     return formatRunDay(date) + " " + formatTimeHM(date);
 }

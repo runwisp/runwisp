@@ -3,6 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 import {
+    formatChartTime,
     formatCpu,
     nearestPoint,
     niceCeil,
@@ -64,4 +65,12 @@ it("nearestPoint picks by the middle of each point", () => {
     const points = [point(0, 2), point(2, 6), point(10, 14)];
     expect([-5, 2, 3, 8.1, 99].map((at) => nearestPoint(points, at))).toEqual([0, 0, 1, 2, 2]);
     expect(nearestPoint([], 1)).toBe(-1);
+});
+
+describe("formatChartTime", () => {
+    it("keeps seconds on a chart of exactly an hour", () => {
+        const at = new Date(2026, 0, 1, 14, 51, 5).getTime();
+        expect(formatChartTime(at, 3_600_000)).toMatch(/51.05/);
+        expect(formatChartTime(at, 3_600_001)).not.toMatch(/51.05/);
+    });
 });

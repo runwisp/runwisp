@@ -36,7 +36,7 @@ test.describe("authentication", () => {
         await page.getByLabel("Password").fill(daemonState.password);
         await page.getByRole("button", { name: "Login" }).click();
 
-        await expect(page.getByRole("heading", { name: "System resources" })).toBeVisible();
+        await expect(page.getByRole("heading", { name: "Resources", exact: true })).toBeVisible();
 
         await context.close();
     });
