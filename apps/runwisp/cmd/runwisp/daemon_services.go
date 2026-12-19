@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"log/slog"
+	goruntime "runtime"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/apphost"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/autostart"
@@ -41,6 +42,7 @@ type daemonServices struct {
 	Executor         *executor.RoutingExecutor
 	Apps             *apphost.Host
 	Usage            *procstat.Sampler
+	UsageHistory     *procstat.History
 	TaskManager      runtime.TaskManager
 	Tasks            *runtime.TaskRegistry
 	Scheduler        *runtime.Scheduler
@@ -85,6 +87,27 @@ type daemonServices struct {
 	StopStationBridge func()
 }
 
+// UsageChunks returns a run's CPU and memory history, live part included.
+func (svc *daemonServices) UsageChunks(ctx context.Context, runID string) ([]model.UsageChunk, error) {
+	return svc.Usage.Chunks(ctx, runID, svc.DB.UsageChunks)
+}
+
+// RecordUsage adds a metrics sample to the machine history, with RunWisp's own
+// use and each task's, and has the run histories written right away while the
+// machine is strained.
+func (svc *daemonServices) RecordUsage(s model.MetricsSample) {
+	if !s.HostMetrics {
+		return // no host backend: the sample is the daemon's own heap
+	}
+	m := procstat.Machine{CPU: s.CPUBusy, Memory: int64(s.MemUsed), MemoryTotal: int64(s.MemTotal), Cores: goruntime.NumCPU()}
+	svc.Usage.SetUrgent(svc.UsageHistory.Record(time.Now(), m, procstat.Self(), svc.Usage.TaskReadings()))
+}
+
+// ReadUsageHistory returns the machine history from since to until.
+func (svc *daemonServices) ReadUsageHistory(ctx context.Context, since, until time.Time) (model.UsageHistory, error) {
+	return svc.UsageHistory.Read(ctx, since, until, svc.DB.UsageHistory)
+}
+
 // initDaemonServices creates and wires together the core daemon services.
 // db must already be open; initDaemonServices marks crashed runs and then
 // builds all higher-level services on top of it.
@@ -112,6 +135,22 @@ func initDaemonServices(ctx context.Context, cfg *daemonConfig, db *storage.SQLi
 	exec := initExecutor(cfg.Config, eventBus, f.LogDir(), cfg.Fingerprint, usage, apps)
 
 	taskManager, tasksMap := initTaskManager(cfg, db, exec, eventBus)
+	// Usage writes are small, and the last ones come at shutdown, when the
+	// queue cancels its context: a write already started must still finish.
+	usage.OnFlush(func(c model.UsageChunk) {
+		taskManager.Persist(func(ctx context.Context) {
+			if err := db.SaveUsageChunk(context.WithoutCancel(ctx), c); err != nil {
+				logPersistFailure("Failed to store run CPU and memory history", c.Series, err)
+			}
+		})
+	})
+	usageHistory := procstat.NewHistory(func(w model.UsageHistoryWrite) {
+		taskManager.Persist(func(ctx context.Context) {
+			if err := db.SaveUsageHistory(context.WithoutCancel(ctx), w); err != nil {
+				slog.Warn("Failed to store the machine's CPU and memory history", "error", err)
+			}
+		})
+	})
 	apps.ControlServices(taskManager)
 	// Single guarded owner of the live task set. Boot-only helpers below still
 	// read the bare tasksMap (no reload can race them yet); long-lived readers
@@ -173,6 +212,7 @@ func initDaemonServices(ctx context.Context, cfg *daemonConfig, db *storage.SQLi
 		Executor:            exec,
 		Apps:                apps,
 		Usage:               usage,
+		UsageHistory:        usageHistory,
 		TaskManager:         taskManager,
 		Tasks:               tasks,
 		Scheduler:           boot.scheduler,
@@ -327,18 +367,9 @@ func initTaskManager(cfg *daemonConfig, db storage.RunRepository, exec executor.
 		} else {
 			dbErr = db.UpdateRun(ctx, run)
 		}
-		if dbErr == nil {
-			return
+		if dbErr != nil {
+			logPersistFailure("Failed to persist run", run.ID, dbErr)
 		}
-		// During graceful shutdown the persist context is cancelled out from
-		// under in-flight runs — that is expected, not a real persistence
-		// failure. Demote to DEBUG so a clean Ctrl+C doesn't read like a
-		// database fault; genuine DB errors still surface at ERROR.
-		if errors.Is(dbErr, context.Canceled) {
-			slog.Debug("Skipped persisting run during shutdown", "id", run.ID)
-			return
-		}
-		slog.Error("Failed to persist run", "id", run.ID, "err", dbErr)
 	})
 
 	tasksMap := make(map[string]*model.Task)
@@ -349,6 +380,18 @@ func initTaskManager(cfg *daemonConfig, db storage.RunRepository, exec executor.
 	}
 
 	return taskManager, tasksMap
+}
+
+// logPersistFailure reports a failed write about a run. During graceful shutdown
+// the persist context is cancelled out from under in-flight runs, which is
+// expected, not a real persistence failure. Demote to DEBUG so a clean Ctrl+C
+// doesn't read like a database fault; genuine DB errors still surface at ERROR.
+func logPersistFailure(msg, runID string, err error) {
+	if errors.Is(err, context.Canceled) {
+		slog.Debug("Skipped persisting run during shutdown", "id", runID)
+		return
+	}
+	slog.Error(msg, "id", runID, "err", err)
 }
 
 func initRetentionCleaner(cfg *daemonConfig, db storage.RunRepository, tasks *runtime.TaskRegistry, logDir string, eventBus *events.Bus) *runtime.RetentionCleaner {

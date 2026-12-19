@@ -2,6 +2,8 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 
 <script lang="ts">
+    import { resolve } from "$app/paths";
+    import { ArrowRight } from "@lucide/svelte";
     import { formatBytes, Sparkline, Badge, Card, Heading } from "@runwisp/ui";
     import type { MetricsSample } from "$lib/api";
     import type { DaemonStats } from "@runwisp/ui";
@@ -41,7 +43,8 @@
     }
 </script>
 
-<!-- The same plot language as the Runs chart: no frame, dashed hairlines at
+<!-- The whole card opens the history: the link at the bottom stretches over it.
+     The same plot language as the Runs chart: no frame, dashed hairlines at
      the top and half of the 0-100% scale, a solid baseline. -->
 {#snippet plot(data: number[], color: string)}
     <div class="relative border-b border-outline-hover {color}">
@@ -55,7 +58,7 @@
 
 <Card padding="lg">
     <div class="flex items-center justify-between gap-3">
-        <Heading level={2} size="sm">System resources</Heading>
+        <Heading level={2} size="sm">Resources</Heading>
         <Badge variant={stats.cpuUsage >= 85 || stats.memUsage >= 85 ? "warning" : "success"}>
             {stats.cpuUsage >= 85 || stats.memUsage >= 85 ? "High load" : "Steady"}
         </Badge>
@@ -91,4 +94,13 @@
             {@render plot(memData, "text-info")}
         </div>
     </div>
+
+    <a
+        href={resolve("/resources")}
+        class="mt-3 inline-flex items-center gap-1 font-mono text-xs font-medium text-on-surface-muted after:absolute after:inset-0 hover:text-primary"
+        data-testid="resources-link"
+    >
+        CPU and memory history
+        <ArrowRight size={12} />
+    </a>
 </Card>

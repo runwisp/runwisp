@@ -1,0 +1,10 @@
+{
+  "type": "usage:subscribe",
+  "id": "s31",
+  "data": {
+    "executionId": "ex_01JC8Y5T",
+    "chunk": 1,
+    "offset": 12,
+    "follow": true
+  }
+}

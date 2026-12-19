@@ -10,13 +10,15 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
 
 // populatePlatformSample reads real host CPU and memory usage from /proc.
-// Memory used is total minus MemAvailable; CPU is the 1-minute load average
-// expressed as a percentage of the core count, capped at 100.
+// Memory used is total minus MemAvailable. CPU time comes from /proc/stat, which
+// the collector turns into a percentage between two readings; until there are
+// two, CPU is the 1-minute load average over the core count, capped at 100.
 func populatePlatformSample(s *model.MetricsSample) {
 	memTotal, memAvailable := getMemInfo()
 	if memTotal > 0 {
@@ -28,6 +30,36 @@ func populatePlatformSample(s *model.MetricsSample) {
 
 	s.Load1 = getLoadAvg()
 	s.CPUUsage = loadPercent(s.Load1)
+	s.CPUBusy, s.CPUTotal = getCPUTimes()
+}
+
+// clockTick is the unit of /proc/stat: USER_HZ, 100 on every Linux build the
+// daemon runs on.
+const clockTick = 10 * time.Millisecond
+
+// getCPUTimes sums the host's busy and total CPU time from the first line of
+// /proc/stat: user nice system idle iowait irq softirq steal (guest time is
+// already in user and nice).
+func getCPUTimes() (busy, total time.Duration) {
+	data, err := os.ReadFile("/proc/stat")
+	if err != nil {
+		return 0, 0
+	}
+	line, _, _ := strings.Cut(string(data), "\n")
+	fields := strings.Fields(line)
+	if len(fields) < 9 || fields[0] != "cpu" {
+		return 0, 0
+	}
+	var ticks [8]int64
+	for i := range ticks {
+		ticks[i], _ = strconv.ParseInt(fields[i+1], 10, 64)
+	}
+	idle := ticks[3] + ticks[4]
+	all := int64(0)
+	for _, t := range ticks {
+		all += t
+	}
+	return time.Duration(all-idle) * clockTick, time.Duration(all) * clockTick
 }
 
 func getMemInfo() (uint64, uint64) {

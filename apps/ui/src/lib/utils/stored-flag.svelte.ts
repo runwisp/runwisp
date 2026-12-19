@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+/** Whether a run's CPU and memory chart is open, shared by every page that shows a run. */
+export const RUN_USAGE_OPEN_KEY = "runwisp:run-usage-open";
+
 /** A reactive boolean the browser remembers across reloads (a layout choice). */
 export class StoredFlag {
     #value = $state(false);

@@ -7,7 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Each `run` task and service keeps its CPU and memory over time. In the web UI, click the CPU and RAM in a run's header to see the chart; `GET /api/runs/{runId}/usage` returns the same history.
+- The web UI's new Resources page charts the machine's CPU and memory over the last hour to 30 days, split by task. Open it from the sidebar or the dashboard; `GET /api/system/usage` returns the same history.
+
+### Changed
+
+- On Linux, the host CPU on the dashboard, in the TUI and in `runwisp_daemon_cpu_percent` is the CPU actually used, not the load average.
+
 ### Fixed
+
+- Live CPU use counts short-lived child processes and no longer shows light use as 0% on Linux.
 
 - In the web UI, notifications show the whole task name, with what happened and when on the line below, in Needs attention, the bell and the Notifications page. Needs attention labels them as unread notifications, apart from the failing tasks.
 - In the web UI, a failing task in Needs attention says what happened, when, and when it runs next in two short lines.

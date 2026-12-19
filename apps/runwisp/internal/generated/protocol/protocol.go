@@ -15,7 +15,7 @@ type Envelope struct {
 	Type string `json:"type"`
 	// Set on commands only. The receiver answers with one `result` whose replyTo is this id.
 	ID string `json:"id,omitzero"`
-	// Set on `result`, `log:lines` and `log:search:hits`. The command this answers.
+	// Set on `result`, `log:lines`, `log:search:hits` and `usage:chunks`. The command this answers.
 	ReplyTo string `json:"replyTo,omitzero"`
 	// Set on a `result` whose command failed; `data` is then absent.
 	Error *ErrorInfo `json:"error,omitzero"`
@@ -77,8 +77,8 @@ type Hello struct {
 	// v1.0 names: exec.shell, exec.container, exec.compose, exec.http,
 	// exec.config, agent.restart, agent.upgrade. Added since:
 	// exec.secrets (RunOptions.secrets and `${NAME}` references in an
-	// HTTP spec). Everything else in this spec is baseline and has no
-	// feature name.
+	// HTTP spec), usage.series (usage:subscribe). Everything else in
+	// this spec is baseline and has no feature name.
 	Features map[string]*FeatureStatus `json:"features"`
 	// Hash of the task catalog the daemon would send in tasks:sync.
 	TasksHash string `json:"tasksHash"`
@@ -266,8 +266,8 @@ type Ack struct {
 	Seq int64 `json:"seq"`
 }
 
-// Ends a streaming command (log:subscribe, log:search) early. An id that
-// names no running command is ignored.
+// Ends a streaming command (log:subscribe, log:search, usage:subscribe)
+// early. An id that names no running command is ignored.
 type Cancel struct {
 	// The id of the command to end.
 	Command string `json:"command"`
@@ -1110,6 +1110,61 @@ type UploadTarget struct {
 	// Send exactly these headers with the upload.
 	Headers map[string]string `json:"headers,omitzero"`
 	Key     string            `json:"key"`
+}
+
+// Feature usage.series. Streams usage:chunks (replyTo = this command's
+// id) from byte offset of chunk on; 0 and 0 ask for the whole history
+// (see Usage series). With follow, it goes on with each bucket as it
+// closes. Ends with a result (UsageSubscribeResult): when the run
+// finished and everything was sent, without follow once it caught up,
+// or after `cancel`. A run that was never measured sends nothing: one
+// that ended within a moment, or doesn't run as a process on the
+// daemon's host. So does a cursor past what the daemon has, which
+// happens when the daemon was killed before storing what it had sent.
+// executionId is refused as in log:subscribe. The history goes with
+// the run once retention removes it.
+type UsageSubscribe struct {
+	ExecutionID string `json:"executionId"`
+	Chunk       int    `json:"chunk"`
+	Offset      int    `json:"offset"`
+	Follow      bool   `json:"follow"`
+}
+
+// chunk and offset are where the next usage:subscribe goes on from.
+type UsageSubscribeResult struct {
+	Chunk   int                `json:"chunk"`
+	Offset  int                `json:"offset"`
+	Stopped UsageSubscribeStop `json:"stopped"`
+}
+
+// Open. Why a usage:subscribe ended: done (the run finished and
+// everything was sent), caught_up (no follow: everything so far was
+// sent; the run goes on), cancelled. Only done means there is nothing
+// more to read.
+type UsageSubscribeStop string
+
+const (
+	UsageSubscribeStopDone      UsageSubscribeStop = "done"
+	UsageSubscribeStopCaughtUp  UsageSubscribeStop = "caught_up"
+	UsageSubscribeStopCancelled UsageSubscribeStop = "cancelled"
+)
+
+var UsageSubscribeStopValues = []UsageSubscribeStop{UsageSubscribeStopDone, UsageSubscribeStopCaughtUp, UsageSubscribeStopCancelled}
+
+type UsageChunks struct {
+	Chunks []UsageChunk `json:"chunks"`
+}
+
+// Bytes of one chunk. They always end at the end of a bucket.
+type UsageChunk struct {
+	// The chunk's number in the run's history.
+	Chunk int `json:"chunk"`
+	// Unix ms. When the chunk's first bucket starts.
+	StartAt int64 `json:"startAt"`
+	// Where in the chunk data goes.
+	Offset int `json:"offset"`
+	// Base64 (RFC 4648, padded).
+	Data string `json:"data"`
 }
 
 // Idempotent upsert of a service. Re-sent after reconnect. For a

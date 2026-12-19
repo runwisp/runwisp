@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"io"
+	"math"
 	"math/rand"
 	"os"
 	"path/filepath"
@@ -29,6 +30,7 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/executor"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/logutil"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/procstat"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/runtime"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/runtime/retry"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/storage"
@@ -62,9 +64,12 @@ const (
 	unboundedRun = 24 * time.Hour
 )
 
-// Store is where Seed writes: run rows and in-app notifications.
+// Store is where Seed writes: run rows, their CPU and memory history, and
+// in-app notifications.
 type Store interface {
 	storage.RunRepository
+	SaveUsageChunk(ctx context.Context, c model.UsageChunk) error
+	SaveUsageHistory(ctx context.Context, w model.UsageHistoryWrite) error
 	storage.NotificationRepository
 }
 
@@ -78,6 +83,10 @@ type seedOptions struct {
 	fatalService    string // service whose instance 0 has the FATAL incident
 	fatalAgo        time.Duration
 	progress        Progress // nil = no reporting
+	// host is the machine the demo runs on, read once: the seeded machine
+	// history ends where the live one picks up. Without HostMetrics: a made-up
+	// machine.
+	host model.MetricsSample
 }
 
 // Progress is told how far seeding has got (0..1) and how many runs it has
@@ -95,7 +104,7 @@ type Progress func(frac float64, runs int)
 // are then played out per task the way the daemon would have.
 //
 // progress, when non-nil, is called after every run written.
-func Seed(ctx context.Context, db Store, cfg *config.Config, logDir string, now time.Time, progress Progress) (int, error) {
+func Seed(ctx context.Context, db Store, cfg *config.Config, logDir string, now time.Time, host model.MetricsSample, progress Progress) (int, error) {
 	return seedWith(ctx, db, cfg, logDir, now, seedOptions{
 		lookback:        defaultLookback,
 		maxPerScheduled: defaultMaxPerScheduled,
@@ -104,6 +113,7 @@ func Seed(ctx context.Context, db Store, cfg *config.Config, logDir string, now 
 		fatalService:    defaultFatalService,
 		fatalAgo:        defaultFatalAgo,
 		progress:        progress,
+		host:            host,
 	})
 }
 
@@ -150,6 +160,7 @@ type seeder struct {
 	weight  map[unit]float64 // each unit's share of the work: its trigger count
 	done    map[unit]float64 // how far each unit has got, 0..1
 	weights float64          // sum of weight
+	spans   map[unit][]span  // every run written, for the machine history
 }
 
 // unit is one independently simulated task or service instance.
@@ -171,7 +182,7 @@ func (s *seeder) run(ctx context.Context) (int, error) {
 	// weighs as much as the average task.
 	g, gctx := errgroup.WithContext(ctx)
 	sims := map[unit]func() error{}
-	s.weight, s.done = map[unit]float64{}, map[unit]float64{}
+	s.weight, s.done, s.spans = map[unit]float64{}, map[unit]float64{}, map[unit][]span{}
 	var services []unit
 	for i := range s.cfg.Tasks {
 		task := &s.cfg.Tasks[i]
@@ -207,6 +218,9 @@ func (s *seeder) run(ctx context.Context) (int, error) {
 		})
 	}
 	if err := g.Wait(); err != nil {
+		return 0, err
+	}
+	if err := s.seedMachineHistory(ctx); err != nil {
 		return 0, err
 	}
 	if err := s.replayBell(ctx); err != nil {
@@ -663,7 +677,19 @@ func (s *seeder) execute(ctx context.Context, task *model.Task, run *model.Run, 
 		adjust(run)
 	}
 	run.PeakMemoryBytes, run.CPUTimeMs = seedUsage(run.TaskName, start, end)
-	return s.persist(ctx, task, run, "")
+	if err := s.persist(ctx, task, run, ""); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	u := unit{run.TaskName, run.InstanceIndex}
+	s.spans[u] = append(s.spans[u], span{start, end, float64(*run.CPUTimeMs) / float64(max(1, end.Sub(start).Milliseconds())) * 100, *run.PeakMemoryBytes})
+	s.mu.Unlock()
+	for _, c := range procstat.Synthesize(run.ID, start, end, seedUsageShape(*run.PeakMemoryBytes, *run.CPUTimeMs, start, end)) {
+		if err := s.db.SaveUsageChunk(ctx, c); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // apply writes st's notes to the run's log and kills it with st's reason.
@@ -837,13 +863,218 @@ func seedUsage(taskName string, start, end time.Time) (peakMemoryBytes, cpuTimeM
 	h := fnv.New32a()
 	_, _ = h.Write([]byte(taskName))
 	profile := int64(h.Sum32())
+	peak, share := (16+profile%240)<<20, 5+(profile>>8)%60
 	jitter := int64(uint64(start.UnixNano()) % 40) // 0-39%
-
-	peak := (16 + profile%240) << 20
 	peak += peak * jitter / 100
-	share := 5 + (profile>>8)%60
 	cpu := end.Sub(start).Milliseconds() * share * (80 + jitter) / 10000
 	return &peak, &cpu
+}
+
+// span is one seeded run as the machine history sees it.
+type span struct {
+	start, end time.Time
+	cpu        float64 // average, in percent of one core
+	peak       int64
+}
+
+// seedMachineHistory gives the demo a month of machine history while it was up,
+// built from the seeded runs: each task while it ran, services busier in office
+// hours, the FATAL service's memory creeping up until it restarts, RunWisp
+// itself, and the rest of the machine around them.
+func (s *seeder) seedMachineHistory(ctx context.Context) error {
+	type load = func(from, to time.Time) (float64, int64)
+	type layer struct {
+		key string
+		at  load
+	}
+	var layers []layer
+	for i := range s.cfg.Tasks {
+		task := &s.cfg.Tasks[i]
+		if at := s.taskLoad(task); at != nil {
+			layers = append(layers, layer{task.Name, at})
+		}
+	}
+	selfSeed := seedOf(procstat.SelfSeries)
+	self := func(from, _ time.Time) (float64, int64) {
+		return 0.6 * (1 + 0.4*wobble(selfSeed, from, 5*time.Minute)), int64(46 << 20 * (1 + 0.05*wobble(selfSeed, from, 2*time.Hour)))
+	}
+	parts := []load{self}
+	for _, l := range layers {
+		parts = append(parts, l.at)
+	}
+
+	// The rest of the machine: what the real one uses beyond the tasks now, so
+	// the seeded history meets the live one, but never more than a quarter of it.
+	capacity := float64(goruntime.NumCPU()) * 100
+	restCPU, restMem, memTotal := 40.0, float64(1800<<20), int64(math.MaxInt64)
+	if s.opts.host.HostMetrics {
+		var cpu, mem float64
+		for _, at := range parts {
+			c, m := at(s.now.Add(-time.Minute), s.now)
+			cpu, mem = cpu+c, mem+float64(m)
+		}
+		restCPU = min(capacity/4, max(5, s.opts.host.CPUUsage/100*capacity-cpu)) / (0.6 + 0.4*traffic(s.now))
+		restMem = max(200<<20, float64(s.opts.host.MemUsed)-mem)
+		memTotal = int64(s.opts.host.MemTotal)
+	}
+	hostSeed := seedOf(procstat.HostSeries)
+	host := func(from, to time.Time) (float64, int64) {
+		// Now and then something else on the machine takes a good share of it.
+		burst := max(0, wobble(hostSeed+1, from, 40*time.Minute)-0.75) / 0.25 * capacity * 0.3
+		cpu := restCPU*(0.6+0.4*traffic(from))*(1+0.3*wobble(hostSeed, from, 20*time.Minute)) + burst
+		mem := restMem * (1 + 0.04*wobble(hostSeed, from, 6*time.Hour) + 0.01*wobble(hostSeed, from, 10*time.Minute))
+		for _, at := range parts {
+			c, m := at(from, to)
+			cpu, mem = cpu+c, mem+float64(m)
+		}
+		return min(cpu, capacity), min(int64(mem), memTotal)
+	}
+	layers = append(layers, layer{procstat.HostSeries, host}, layer{procstat.SelfSeries, self})
+
+	spans := [][2]time.Time{{s.start, s.now}}
+	if !s.down.IsZero() {
+		spans = [][2]time.Time{{s.start, s.down}, {s.up, s.now}}
+	}
+	var chunks []model.UsageChunk
+	for _, l := range layers {
+		for _, sp := range spans {
+			chunks = append(chunks, procstat.SynthesizeHistory(l.key, sp[0], sp[1], l.at)...)
+		}
+	}
+	return s.db.SaveUsageHistory(ctx, model.UsageHistoryWrite{Chunks: chunks})
+}
+
+// taskLoad is a task's CPU and memory over a bucket from its seeded runs, or nil
+// when it never ran: CPU by how much of the bucket each run covers, memory the
+// most any run held, summed over instances.
+func (s *seeder) taskLoad(task *model.Task) func(from, to time.Time) (float64, int64) {
+	var units [][]span
+	var longest time.Duration
+	for inst := range max(task.Instances, 1) {
+		runs := s.spans[unit{task.Name, inst}]
+		if len(runs) == 0 {
+			continue
+		}
+		slices.SortFunc(runs, func(a, b span) int { return a.start.Compare(b.start) })
+		for _, r := range runs {
+			longest = max(longest, r.end.Sub(r.start))
+		}
+		units = append(units, runs)
+	}
+	if len(units) == 0 {
+		return nil
+	}
+	seed := seedOf(task.Name)
+	service := task.Kind.IsService()
+	leaks := task.Name == s.opts.fatalService
+	// shape is what run r uses at t: a service follows the traffic, and the
+	// FATAL one's memory creeps up until it restarts.
+	shape := func(r span, t time.Time) (cpu, mem float64) {
+		cpu, mem = r.cpu*(1+0.25*wobble(seed, t, 10*time.Minute)), float64(r.peak)
+		if !service {
+			return cpu, mem
+		}
+		mem *= 0.85 + 0.05*wobble(seed, t, 3*time.Hour)
+		if leaks {
+			mem *= min(2.5, 1+t.Sub(r.start).Hours()/48)
+		}
+		return cpu * traffic(t), mem
+	}
+	return func(from, to time.Time) (float64, int64) {
+		var cpu float64
+		var mem int64
+		for _, runs := range units {
+			var held int64
+			for _, r := range overlapping(runs, longest, from, to) {
+				c, m := shape(r, maxTime(r.start, from))
+				cpu += c * float64(minTime(r.end, to).Sub(maxTime(r.start, from))) / float64(to.Sub(from))
+				held = max(held, int64(m))
+			}
+			mem += held
+		}
+		return cpu, mem
+	}
+}
+
+// overlapping is the runs of runs (sorted by start, none longer than longest)
+// that overlap from..to.
+func overlapping(runs []span, longest time.Duration, from, to time.Time) []span {
+	var out []span
+	i, _ := slices.BinarySearchFunc(runs, to, func(r span, t time.Time) int { return r.start.Compare(t) })
+	for j := i - 1; j >= 0 && runs[j].start.After(from.Add(-longest)); j-- {
+		if runs[j].end.After(from) {
+			out = append(out, runs[j])
+		}
+	}
+	return out
+}
+
+func maxTime(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
+}
+
+func minTime(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+	return b
+}
+
+// traffic is how busy the demo's users keep it at t, 0.3 to 1: quiet at night,
+// busy in office hours with a dip at lunch, calmer at weekends.
+func traffic(t time.Time) float64 {
+	h := float64(t.Hour()) + float64(t.Minute())/60
+	day := smoothstep(6.5, 9.5, h) * (1 - smoothstep(17, 23, h)) * (1 - 0.15*smoothstep(11.5, 12.5, h)*(1-smoothstep(12.5, 13.5, h)))
+	if wd := t.Weekday(); wd == time.Saturday || wd == time.Sunday {
+		day *= 0.45
+	}
+	return 0.3 + 0.7*day
+}
+
+func smoothstep(lo, hi, x float64) float64 {
+	f := min(1, max(0, (x-lo)/(hi-lo)))
+	return f * f * (3 - 2*f)
+}
+
+// wobble is smooth noise in -1..1 for seed at t, turning about once a period.
+func wobble(seed uint64, t time.Time, period time.Duration) float64 {
+	x := float64(t.UnixNano()) / float64(period)
+	i := math.Floor(x)
+	f := smoothstep(0, 1, x-i)
+	a, b := hash01(seed, int64(i)), hash01(seed, int64(i)+1)
+	return 2*(a+(b-a)*f) - 1
+}
+
+// hash01 is a fixed pseudo-random number in 0..1 for seed and i (splitmix64).
+func hash01(seed uint64, i int64) float64 {
+	z := seed + uint64(i)*0x9e3779b97f4a7c15
+	z = (z ^ z>>30) * 0xbf58476d1ce4e5b9
+	z = (z ^ z>>27) * 0x94d049bb133111eb
+	return float64((z^z>>31)>>11) / (1 << 53)
+}
+
+func seedOf(name string) uint64 {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(name))
+	return h.Sum64()
+}
+
+// seedUsageShape spreads a seeded run's totals over its life: memory fills up to
+// the peak over the first fifth, then breathes below it while CPU moves around
+// its average.
+func seedUsageShape(peak, cpuMs int64, start, end time.Time) func(age time.Duration) (float64, int64) {
+	length := end.Sub(start)
+	average := float64(cpuMs) / float64(max(1, length.Milliseconds())) * 100
+	phase := float64(start.Unix() % 600)
+	return func(age time.Duration) (float64, int64) {
+		sec := age.Seconds()
+		wave := math.Sin(sec/37+phase) * math.Sin(sec/11+phase) // -1..1
+		filled := min(1, 0.3+0.7*float64(age)/float64(max(1, length/5)))
+		return average * (1 + 0.7*wave), int64(float64(peak) * filled * (0.94 + 0.06*wave))
+	}
 }
 
 // --- params ------------------------------------------------------------------

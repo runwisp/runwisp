@@ -65,6 +65,13 @@ type Run struct {
 	Signal          *int64            `json:"signal"`
 }
 
+type RunUsageChunk struct {
+	RunID   string `json:"run_id"`
+	Seq     int64  `json:"seq"`
+	StartMs int64  `json:"start_ms"`
+	Data    []byte `json:"data"`
+}
+
 type StationOutbox struct {
 	Seq         int64  `json:"seq"`
 	ExecutionID string `json:"execution_id"`
@@ -83,4 +90,11 @@ type TaskRegistration struct {
 	PausedAt    *time.Time `json:"paused_at"`
 	ResumedAt   *time.Time `json:"resumed_at"`
 	LastRunAt   *time.Time `json:"last_run_at"`
+}
+
+type UsageHistory struct {
+	Series    string `json:"series"`
+	IntervalS int64  `json:"interval_s"`
+	StartMs   int64  `json:"start_ms"`
+	Data      []byte `json:"data"`
 }

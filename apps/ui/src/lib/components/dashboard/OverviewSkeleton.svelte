@@ -77,7 +77,7 @@
             <div class="lift relative grid rounded-[3px]">
                 <Card padding="lg">
                     <div class="flex items-center justify-between gap-3">
-                        <Heading level={2} size="sm">System resources</Heading>
+                        <Heading level={2} size="sm">Resources</Heading>
                         {@render bar("h-6 w-16")}
                     </div>
                     <div class="mt-4 space-y-4">

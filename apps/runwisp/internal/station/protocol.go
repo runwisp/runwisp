@@ -38,6 +38,8 @@ const (
 	typeLogLines       = "log:lines"
 	typeLogSearch      = "log:search"
 	typeLogSearchHits  = "log:search:hits"
+	typeUsageSubscribe = "usage:subscribe"
+	typeUsageChunks    = "usage:chunks"
 	typeUploadRequest  = "upload:request"
 	typeServiceApply   = "service:apply"
 	typeServiceControl = "service:control"

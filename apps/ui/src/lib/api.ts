@@ -207,6 +207,17 @@ export const runsApi = {
     // Every run of one skip streak (consecutive skips of a task), newest first.
     getStreak: (streakId: string) => runsApi.getAll({ streakId, limit: 1000 }),
 
+    // A run's CPU and memory history, oldest first; from since on when given.
+    getUsage: async (runId: string, since?: Date) => {
+        const { data } = await apiClient.GET("/api/runs/{runId}/usage", {
+            params: {
+                path: { runId },
+                ...(since ? { query: { since: since.toISOString() } } : {}),
+            },
+        });
+        return unwrap(data).points ?? [];
+    },
+
     // Fetch one run by its (globally unique) ULID, no task name needed. Lets
     // the cross-task /runs view restore a deep-linked run that isn't on the
     // currently loaded page.
@@ -258,6 +269,14 @@ export const systemApi = {
 
     getStats: async () => {
         const { data } = await apiClient.GET("/api/system");
+        return unwrap(data);
+    },
+
+    // The machine's CPU and memory, and each task's, from since until now.
+    getUsageHistory: async (since: Date) => {
+        const { data } = await apiClient.GET("/api/system/usage", {
+            params: { query: { since: since.toISOString() } },
+        });
         return unwrap(data);
     },
 
