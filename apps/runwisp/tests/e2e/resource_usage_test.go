@@ -36,7 +36,7 @@ func TestResourceUsageLiveAndPersisted(t *testing.T) {
 shutdown_timeout = "500ms"
 
 [tasks.%s]
-run = "echo hi; echo warn >&2; sleep 4"
+run = "i=0; while [ $i -lt 200000 ]; do i=$((i+1)); done; echo hi; echo warn >&2; sleep 4"
 `, taskName)
 	require.NoError(t, os.WriteFile(configPath, []byte(body), 0o600))
 
@@ -83,7 +83,7 @@ run = "echo hi; echo warn >&2; sleep 4"
 		if task.Name == taskName {
 			require.NotNil(t, task.LastRun, "the task reports its newest run")
 			assert.Equal(t, triggered.ID, task.LastRun.ID)
-			assert.Equal(t, "echo hi; echo warn >&2; sleep 4", task.RunCommand)
+			assert.Equal(t, "i=0; while [ $i -lt 200000 ]; do i=$((i+1)); done; echo hi; echo warn >&2; sleep 4", task.RunCommand)
 		}
 	}
 
@@ -95,7 +95,7 @@ run = "echo hi; echo warn >&2; sleep 4"
 			assert.Equal(t, history[i-1].EndAt, p.StartAt)
 		}
 	}
-	assert.Positive(t, history[0].CPUPercent, "starting a shell uses some CPU")
+	assert.Positive(t, history[0].CPUPercent, "a busy shell loop uses some CPU")
 	assert.WithinDuration(t, *run.EndedAt, time.UnixMilli(history[len(history)-1].EndAt), 2*time.Second)
 
 	require.Eventually(t, func() bool { return machineHistoryHas(t, daemon.dataDir, taskName) },
