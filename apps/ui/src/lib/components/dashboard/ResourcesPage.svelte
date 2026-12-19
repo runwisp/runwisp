@@ -12,6 +12,7 @@
     import { resolve } from "$app/paths";
     import type { UsageHistory } from "@runwisp/common";
     import {
+        bucketIndexAt,
         Card,
         ChoiceGroup,
         formatBytes,
@@ -69,7 +70,7 @@
     let range = $state(24 * HOUR_MS);
     let loaded = $state.raw<Frame | undefined>(undefined);
     let failed = $state(false);
-    let hovered = $state<number | undefined>(undefined);
+    let hoveredAt = $state<number | undefined>(undefined);
     // Off, the charts scale to the tasks, which a busy machine can dwarf.
     let wholeMachine = $state(true);
 
@@ -109,13 +110,16 @@
     let frame = $derived(loaded?.range === range ? loaded : undefined);
     let history = $derived(frame?.history);
     let times = $derived(history?.times ?? []);
+    let step = $derived(history?.step ?? 0);
     let order = $derived(taskStore.items.map((t) => t.name));
     let layers = $derived(history ? usageLayers(history, order) : []);
     let cores = $derived(history?.cpuCores ?? 0);
     let memoryTotal = $derived(history?.memoryTotal ?? 0);
-    let picked = $derived(
-        hovered !== undefined && hovered >= 0 && hovered < times.length ? hovered : undefined,
-    );
+    let picked = $derived.by(() => {
+        if (hoveredAt === undefined || step <= 0) return undefined;
+        const index = bucketIndexAt(times, step, hoveredAt);
+        return index < 0 ? undefined : index;
+    });
     let at = $derived(picked ?? times.length - 1);
 
     interface Row {
@@ -187,7 +191,7 @@
                 value={range}
                 onselect={(ms) => {
                     range = ms;
-                    hovered = undefined;
+                    hoveredAt = undefined;
                 }}
             />
             <ChoiceGroup
@@ -237,7 +241,7 @@
                         ? `of ${String(cores)} ${cores === 1 ? "core" : "cores"}`
                         : ""}
                     live={!failed}
-                    bind:hovered
+                    bind:hoveredAt
                 />
                 <StackedUsageChart
                     label="RAM"
@@ -255,7 +259,7 @@
                     capacity={memoryTotal > 0 ? "of " + formatBytes(memoryTotal) : ""}
                     live={!failed}
                     slider={false}
-                    bind:hovered
+                    bind:hoveredAt
                 />
             </div>
         {/if}

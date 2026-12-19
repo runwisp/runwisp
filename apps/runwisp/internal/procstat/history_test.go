@@ -132,22 +132,32 @@ func TestHistoryStacksTasksOnTheMachine(t *testing.T) {
 	assert.Equal(t, int64(512<<20), h.Tasks[0].Memory[len(h.Times)-1])
 }
 
-func TestHistoryClampsAHostCounterJump(t *testing.T) {
+func TestHistoryTreatsAHostCounterJumpAsAReset(t *testing.T) {
 	m := newTestMachine(t)
 	m.tick(0, gib, nil)
-	// A /proc/stat read that failed and left the busy counter at 0 makes the
-	// next successful read look like every CPU since boot.
+	// A counter reset, or a first read that failed and left prevHost at 0,
+	// makes the next reading look like all the CPU time since boot.
 	m.cpu = 100 * time.Hour
+	assert.False(t, m.tick(0, gib, nil), "the impossible jump must not look like strain")
+	m.tick(time.Second, gib, nil)
+	m.tick(0, gib, nil)
+
+	h := m.read(t, 10*time.Second)
+	require.NotEmpty(t, h.Times)
+	assert.Equal(t, []float64{0, 20}, h.Host.CPU, "the jump counts as idle; the next tick counts again")
+}
+
+func TestHistoryTreatsASelfCounterJumpAsAReset(t *testing.T) {
+	m := newTestMachine(t)
+	m.tick(0, gib, nil)
+	m.self = 100 * time.Hour
+	m.tick(0, gib, nil)
 	m.tick(0, gib, nil)
 	m.tick(0, gib, nil)
 
-	h := m.read(t, 30*time.Second)
+	h := m.read(t, 10*time.Second)
 	require.NotEmpty(t, h.Times)
-	var peak float64
-	for _, v := range h.Host.CPU {
-		peak = max(peak, v)
-	}
-	assert.Equal(t, 400.0, peak, "4 cores can use at most 4 s of CPU a second")
+	assert.Equal(t, []float64{0, 0.1}, h.RunWisp.CPU)
 }
 
 func TestHistoryWritesEveryTenMinutesAndExpiresOldChunks(t *testing.T) {

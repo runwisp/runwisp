@@ -16,6 +16,7 @@
         nearestPoint,
         niceCeil,
         niceCeilBytes,
+        pointIndexAt,
         stretchLine,
         usageStretches,
     } from "../utils/usage-series.js";
@@ -41,10 +42,12 @@
 
     let span = $derived(Math.max(1, to - from));
     let stretches = $derived(usageStretches(points));
-    let hovered = $state<number | undefined>(undefined);
-    let pickedIndex = $derived(
-        hovered !== undefined && hovered >= 0 && hovered < points.length ? hovered : undefined,
-    );
+    let hoveredAt = $state<number | undefined>(undefined);
+    let pickedIndex = $derived.by(() => {
+        if (hoveredAt === undefined) return undefined;
+        const index = pointIndexAt(points, hoveredAt);
+        return index < 0 ? undefined : index;
+    });
     let picked = $derived(pickedIndex === undefined ? undefined : points[pickedIndex]);
     let newest = $derived(points.at(-1));
 
@@ -100,18 +103,18 @@
     function pointAt(event: PointerEvent & { currentTarget: HTMLElement }): void {
         const box = event.currentTarget.getBoundingClientRect();
         const index = nearestPoint(points, from + ((event.clientX - box.left) / box.width) * span);
-        hovered = index < 0 ? undefined : index;
+        hoveredAt = index < 0 ? undefined : points[index]?.startAt;
     }
 
     // A mouse reads while it is over the plot. A tap or a drag keeps its moment
     // (a lifted finger leaves at once) until a tap lands outside every plot.
     function leave(event: PointerEvent): void {
-        if (event.pointerType === "mouse") hovered = undefined;
+        if (event.pointerType === "mouse") hoveredAt = undefined;
     }
 
     function tapOutside(event: PointerEvent): void {
         if (event.target instanceof Element && event.target.closest("[data-usage-plot]")) return;
-        if (event.pointerType !== "mouse") hovered = undefined;
+        if (event.pointerType !== "mouse") hoveredAt = undefined;
     }
 </script>
 
@@ -242,9 +245,12 @@
             aria-valuetext={describe(picked ?? newest)}
             min="0"
             max={points.length - 1}
-            bind:value={() => pickedIndex ?? points.length - 1, (index) => (hovered = index)}
-            onfocus={() => (hovered = points.length - 1)}
-            onblur={() => (hovered = undefined)}
+            bind:value={
+                () => pickedIndex ?? points.length - 1,
+                (index) => (hoveredAt = points[index]?.startAt)
+            }
+            onfocus={() => (hoveredAt = points.at(-1)?.startAt)}
+            onblur={() => (hoveredAt = undefined)}
         />
     {/if}
 </div>

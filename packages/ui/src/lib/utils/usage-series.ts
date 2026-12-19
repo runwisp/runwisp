@@ -74,6 +74,11 @@ export function nearestPoint(points: readonly UsagePoint[], at: number): number 
     return best;
 }
 
+/** Index of the point whose stretch covers `at`, or -1. */
+export function pointIndexAt(points: readonly UsagePoint[], at: number): number {
+    return points.findIndex((p) => at >= p.startAt && at < p.endAt);
+}
+
 const HOUR_MS = 3_600_000;
 
 /** A moment on a chart that covers `spanMs`, as exact as that span calls for: seconds up to an hour. */

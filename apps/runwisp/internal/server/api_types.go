@@ -312,7 +312,7 @@ type RunSummaryOutput struct {
 	Body model.RunSummary
 }
 
-// RunActivityInput picks the window of GET /api/runs/activity.
+// RunUsageInput picks the window of GET /api/runs/{runId}/usage.
 type RunUsageInput struct {
 	RunIDInput
 	Since time.Time `query:"since" doc:"Leave out points ending at or before this, RFC3339; defaults to the run's start"`

@@ -3,8 +3,11 @@
 
 import { describe, expect, it } from "vitest";
 import type { UsageHistory } from "@runwisp/common";
+import { niceCeil, niceCeilBytes } from "./usage-series.js";
 import {
+    bucketIndexAt,
     bucketStretches,
+    chartTop,
     nearestBucket,
     restOfSystem,
     stackTops,
@@ -81,6 +84,21 @@ describe("stack helpers", () => {
     it("finds the bucket nearest a moment", () => {
         expect(nearestBucket([0, 10, 20], 10, 14)).toBe(1);
         expect(nearestBucket([], 10, 14)).toBe(-1);
+    });
+
+    it("keeps a picked bucket's time when the window moves", () => {
+        const pickedAt = 10;
+        const next = [10, 20, 30];
+        expect(bucketIndexAt(next, 10, pickedAt)).toBe(0);
+        expect(bucketIndexAt(next, 10, 45)).toBe(-1);
+        expect(bucketIndexAt([0, 20], 10, 14)).toBe(-1);
+    });
+
+    it("caps CPU at the machine and lets overlapping memory pass it", () => {
+        const GB = 1024 ** 3;
+        expect(chartTop("cpu", 100.3, 100, niceCeil, 10)).toBe(100);
+        expect(chartTop("memory", 7.9 * GB, 8 * GB, niceCeilBytes)).toBe(8 * GB);
+        expect(chartTop("memory", 9 * GB, 8 * GB, niceCeilBytes)).toBe(10 * GB);
     });
 
     it("leaves the rest of the machine, never below zero", () => {

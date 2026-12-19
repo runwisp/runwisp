@@ -132,11 +132,18 @@ func (h *History) Record(now time.Time, m Machine, self Reading, tasks map[strin
 	}
 	dt := now.Sub(h.lastAt)
 	hostUsed, selfUsed := max(0, m.CPU-h.prevHost), max(0, self.CPU-h.prevSelf)
-	// A counter read that failed once and left prevHost at 0 makes the next
-	// reading look like all the CPU time since boot. More CPU than every core
-	// over dt is impossible, so clamp it.
+	// More CPU than every core over dt is impossible: the counter was reset,
+	// or its first read failed and left prevHost at 0. Count the interval as
+	// idle and adopt the new value, so it neither shows nor triggers strain as
+	// a fake full-load spike.
 	if dt > 0 && m.Cores > 0 {
-		hostUsed = min(hostUsed, dt*time.Duration(m.Cores))
+		limit := dt * time.Duration(m.Cores)
+		if hostUsed > limit {
+			hostUsed = 0
+		}
+		if selfUsed > limit {
+			selfUsed = 0
+		}
 	}
 	h.prevHost, h.prevSelf, h.lastAt = m.CPU, self.CPU, now
 

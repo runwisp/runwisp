@@ -5,14 +5,16 @@
   One measure of the machine over time, stacked by what uses it: a band per
   layer, bottom up, and the machine's total as a line above them, so the space
   between is everything else. The same plot as UsageChart (dashed hairlines at
-  the top and half, a round top value on the right, times below); `hovered` is
-  the bucket pointed at, shared with the other measure's chart.
+  the top and half, a round top value on the right, times below); `hoveredAt` is
+  the start of the bucket pointed at, shared with the other measure's chart.
 -->
 <script lang="ts">
     import { formatDuration } from "../utils/format.js";
     import { formatChartTime, niceCeil } from "../utils/usage-series.js";
     import {
+        bucketIndexAt,
         bucketStretches,
+        chartTop,
         nearestBucket,
         stackTops,
         type UsageLayer,
@@ -38,14 +40,15 @@
         ceil?: (peak: number) => number;
         /** Lowest top gridline, so idle noise doesn't fill the plot. */
         minScale?: number;
-        /** Highest top gridline: what the machine has, so the scale stays at it unless the data reads above. */
+        /** Highest top gridline: what the machine has. Memory may pass it; CPU stays capped. */
         maxScale?: number;
         /** After the headline value: "of 8 GB". */
         capacity?: string;
         live?: boolean;
-        /** Holds the keyboard slider; off for a chart that shares `hovered` with one that does. */
+        /** Holds the keyboard slider; off for a chart that shares `hoveredAt` with one that does. */
         slider?: boolean;
-        hovered?: number | undefined;
+        /** Unix ms of the start of the bucket pointed at. */
+        hoveredAt?: number | undefined;
     }
 
     let {
@@ -65,7 +68,7 @@
         capacity = "",
         live = false,
         slider = true,
-        hovered = $bindable(),
+        hoveredAt = $bindable(),
     }: Props = $props();
 
     const uid = $props.id();
@@ -79,16 +82,13 @@
     // What the headline reads: the machine, or with it hidden the stack.
     let shown = $derived(showTotal ? total : (tops.at(-1) ?? []));
     let peak = $derived(Math.max(0, ...shown));
-    let top = $derived.by(() => {
-        const highest = Math.max(peak, ...(tops.at(-1) ?? []), 0);
-        const rounded = ceil(Math.max(highest, minScale, 1));
-        // Keep the top at the machine's capacity when it fits, but never clip
-        // a task stack that reads above it (summed RSS double-counts shared pages).
-        return highest > maxScale ? Math.max(rounded, highest) : Math.min(rounded, maxScale);
+    let highest = $derived(Math.max(peak, ...(tops.at(-1) ?? []), 0));
+    let top = $derived(chartTop(metric, highest, maxScale, ceil, minScale));
+    let picked = $derived.by(() => {
+        if (hoveredAt === undefined) return undefined;
+        const index = bucketIndexAt(times, step, hoveredAt);
+        return index < 0 ? undefined : index;
     });
-    let picked = $derived(
-        hovered !== undefined && hovered >= 0 && hovered < n ? hovered : undefined,
-    );
     let read = $derived(picked ?? (n > 0 ? n - 1 : undefined));
 
     const x = (at: number) => (Math.min(1, Math.max(0, (at - from) / span)) * WIDTH).toFixed(1);
@@ -117,18 +117,18 @@
             step,
             from + ((event.clientX - box.left) / box.width) * span,
         );
-        hovered = index < 0 ? undefined : index;
+        hoveredAt = index < 0 ? undefined : times[index];
     }
 
     // A mouse reads while it is over the plot. A tap or a drag keeps its moment
     // (a lifted finger leaves at once) until a tap lands outside every plot.
     function leave(event: PointerEvent): void {
-        if (event.pointerType === "mouse") hovered = undefined;
+        if (event.pointerType === "mouse") hoveredAt = undefined;
     }
 
     function tapOutside(event: PointerEvent): void {
         if (event.target instanceof Element && event.target.closest("[data-usage-plot]")) return;
-        if (event.pointerType !== "mouse") hovered = undefined;
+        if (event.pointerType !== "mouse") hoveredAt = undefined;
     }
 
     function when(i: number): string {
@@ -239,9 +239,9 @@
                 : when(read) + ", " + label + " " + format(shown[read] ?? 0)}
             min="0"
             max={n - 1}
-            bind:value={() => picked ?? n - 1, (index) => (hovered = index)}
-            onfocus={() => (hovered = n - 1)}
-            onblur={() => (hovered = undefined)}
+            bind:value={() => picked ?? n - 1, (index) => (hoveredAt = times[index])}
+            onfocus={() => (hoveredAt = times.at(-1))}
+            onblur={() => (hoveredAt = undefined)}
         />
     {/if}
 </div>
