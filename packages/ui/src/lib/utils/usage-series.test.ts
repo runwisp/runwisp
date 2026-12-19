@@ -8,6 +8,7 @@ import {
     nearestPoint,
     niceCeil,
     niceCeilBytes,
+    pointIndexAt,
     stretchLine,
     usageStretches,
 } from "./usage-series.js";
@@ -65,6 +66,16 @@ it("nearestPoint picks by the middle of each point", () => {
     const points = [point(0, 2), point(2, 6), point(10, 14)];
     expect([-5, 2, 3, 8.1, 99].map((at) => nearestPoint(points, at))).toEqual([0, 0, 1, 2, 2]);
     expect(nearestPoint([], 1)).toBe(-1);
+});
+
+describe("pointIndexAt", () => {
+    it("keeps a picked point's time when the points move or merge", () => {
+        const next = [point(0, 4), point(6, 10)];
+        expect(pointIndexAt(next, 2)).toBe(0);
+        expect(pointIndexAt(next, 7)).toBe(1);
+        expect(pointIndexAt(next, 5)).toBe(-1);
+        expect(pointIndexAt([], 1)).toBe(-1);
+    });
 });
 
 describe("formatChartTime", () => {

@@ -156,6 +156,27 @@ export function nearestBucket(times: readonly number[], step: number, at: number
     return best;
 }
 
+/** Index of the bucket whose stretch covers `at`, or -1. */
+export function bucketIndexAt(times: readonly number[], step: number, at: number): number {
+    return times.findIndex((start) => at >= start && at < start + step);
+}
+
+/**
+ * Top gridline of a stacked chart. Memory may pass maxScale because summed RSS
+ * counts shared pages once per task; CPU can only pass it by a rounding error,
+ * so it stays capped.
+ */
+export function chartTop(
+    metric: UsageMetric,
+    highest: number,
+    maxScale: number,
+    ceil: (peak: number) => number,
+    minScale = 0,
+): number {
+    const rounded = ceil(Math.max(highest, minScale, 1));
+    return metric === "memory" && highest > maxScale ? rounded : Math.min(rounded, maxScale);
+}
+
 /** Average and highest of a series. */
 export function summarize(values: readonly number[]): { average: number; peak: number } {
     return { average: average(values), peak: Math.max(0, ...values) };

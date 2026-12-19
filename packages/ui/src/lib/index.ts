@@ -61,6 +61,7 @@ export { default as StackedUsageChart } from "./components/StackedUsageChart.sve
 export { default as ChoiceGroup } from "./components/ChoiceGroup.svelte";
 export { formatChartTime, formatCpu, niceCeil, niceCeilBytes } from "./utils/usage-series.js";
 export {
+    bucketIndexAt,
     restOfSystem,
     summarize,
     usageLayers,
