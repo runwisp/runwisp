@@ -15,10 +15,10 @@ import (
 )
 
 // macOS has no /proc, so memory and CPU come from sysctl plus a mach VM
-// statistics call. Total RAM is hw.memsize; CPU mirrors the Linux path
-// (1-minute load average over core count); used memory is total minus the
-// reclaimable pages (free + inactive) reported by host_statistics64 — the macOS
-// analog of Linux's MemAvailable. golang.org/x/sys/unix exposes the sysctls but
+// statistics call. Total RAM is hw.memsize; CPU is the 1-minute load average
+// over the core count (Linux counts busy time instead); used memory is total
+// minus the reclaimable pages (free + inactive) reported by host_statistics64,
+// the macOS analog of Linux's MemAvailable. golang.org/x/sys/unix exposes the sysctls but
 // not the mach call, so we reach host_statistics64 / mach_host_self through
 // libSystem the same cgo-free way x/sys/unix does internally (works with
 // CGO_ENABLED=0 because darwin always links libSystem dynamically).
@@ -55,6 +55,11 @@ func populatePlatformSample(s *model.MetricsSample) {
 	s.MemUsed = total - available
 	s.MemUsage = float64(s.MemUsed) / float64(total) * 100
 	s.HostMetrics = true
+	// macOS's own verdict: 1 normal, 2 warning, 4 critical.
+	if level, err := unix.SysctlUint32("kern.memorystatus_vm_pressure_level"); err == nil && level > 0 {
+		high := level >= 2
+		s.MemPressure = &high
+	}
 
 	s.Load1 = loadAvg1()
 	s.CPUUsage = loadPercent(s.Load1)

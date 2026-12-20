@@ -16,6 +16,9 @@ type Handler = (params: string[], req: Request, url: URL) => Response | Promise<
 
 const SAMPLE_INTERVAL_MS = 5_000;
 const METRICS_HISTORY = 360;
+const MOCK_CORES = 4;
+const MOCK_MEMORY_TOTAL = 8 * 2 ** 30;
+const MIB = 2 ** 20;
 // A replayed run plays its whole log within this window, however long the
 // original took, so visitors see it finish.
 const MAX_REPLAY_MS = 15_000;
@@ -246,7 +249,7 @@ export class MockDaemon {
         this.#metrics.splice(0, this.#metrics.length - METRICS_HISTORY);
         const running = this.#runs.filter((r) => r.status === "running");
         const usage = () => ({
-            cpuPercent: jitter(6, 8),
+            cpuPercent: jitter(6 / MOCK_CORES, 8 / MOCK_CORES),
             memoryBytes: Math.round(jitter(90e6, 60e6)),
         });
         this.#emit("system", {
@@ -261,15 +264,15 @@ export class MockDaemon {
         for (const task of this.#snapshot.tasks) this.#fireIfDue(task, now);
     }
 
+    // The same machine the Resources page charts, with a little noise on CPU.
     #sample(at: number): MetricsSample {
-        const memTotal = 16 * 1024 ** 3;
-        const memUsage = jitter(38, 4);
+        const machine = this.#machineAt(at);
         return {
             timestamp: Math.floor(at / 1000),
-            cpuUsage: Math.max(1, jitter(14, 12)),
-            memUsage,
-            memUsed: Math.round((memTotal * memUsage) / 100),
-            memTotal,
+            cpuUsage: Math.max(0.5, machine.cpu + jitter(0, 4)),
+            memUsage: (100 * machine.memory) / MOCK_MEMORY_TOTAL,
+            memUsed: machine.memory,
+            memTotal: MOCK_MEMORY_TOTAL,
         };
     }
 
@@ -550,7 +553,9 @@ export class MockDaemon {
             const step = Math.max(2_000, Math.ceil((end - start) / 500));
             const peak = run.peakMemoryBytes ?? 110e6;
             const average =
-                run.cpuTimeMs === undefined ? 6 : (100 * run.cpuTimeMs) / Math.max(1, end - start);
+                run.cpuTimeMs === undefined
+                    ? 6 / MOCK_CORES
+                    : (100 * run.cpuTimeMs) / (Math.max(1, end - start) * MOCK_CORES);
             const points = [];
             for (let at = start, i = 0; at < end; at += step, i++) {
                 const climb = Math.min(1, (at - start + step) / Math.max(step, (end - start) / 5));
@@ -565,11 +570,64 @@ export class MockDaemon {
         });
     }
 
-    // The machine history like the seeded demo's: services busier in office
-    // hours, a few scheduled tasks now and then, RunWisp, and the rest of the
-    // machine on top.
+    // The demo machine's tasks like the seeded demo's: services busier in office
+    // hours, a few scheduled tasks now and then. CPU is a share of the machine.
+    #taskLoads(): { name: string; cpu: (at: number) => number; memory: (at: number) => number }[] {
+        const tenth = (v: number) => Math.round(v * 10) / 10;
+        const services = this.#snapshot.tasks.filter((t) => t.kind === "service");
+        const jobs = this.#snapshot.tasks.filter((t) => t.kind !== "service").slice(0, 4);
+        return [
+            ...services.map((task, i) => ({
+                name: task.name,
+                cpu: (at: number) =>
+                    tenth(
+                        ((8 + 7 * i) / MOCK_CORES) * traffic(at) * (1 + 0.25 * wobble(i, at, 6e5)),
+                    ),
+                memory: (at: number) =>
+                    Math.round((90 + 60 * i) * MIB * (0.9 + 0.05 * wobble(i, at, 1.08e7))),
+            })),
+            // A scheduled task shows up as a short burst whenever it runs.
+            ...jobs.map((task, i) => {
+                const running = (at: number) =>
+                    Math.max(0, wobble(100 + i, at, 18e5) - 0.75) / 0.25;
+                return {
+                    name: task.name,
+                    cpu: (at: number) => tenth(((40 + 25 * i) / MOCK_CORES) * running(at)),
+                    memory: (at: number) =>
+                        running(at) > 0 ? Math.round((120 + 40 * i) * MIB) : 0,
+                };
+            }),
+        ];
+    }
+
+    #runwispAt(at: number): { cpu: number; memory: number } {
+        return {
+            cpu: Math.round((6 / MOCK_CORES) * (1 + 0.4 * wobble(50, at, 3e5)) * 10) / 10,
+            memory: 46 * MIB,
+        };
+    }
+
+    // The whole machine: the tasks, RunWisp and everything else on it.
+    #machineAt(at: number): { cpu: number; memory: number } {
+        const tasks = this.#taskLoads();
+        const cpu = tasks.reduce(
+            (sum, t) => sum + t.cpu(at),
+            (30 / MOCK_CORES) * (0.6 + 0.4 * traffic(at)) * (1 + 0.3 * wobble(60, at, 12e5)) +
+                0.8 / MOCK_CORES,
+        );
+        const memory = tasks.reduce(
+            (sum, t) => sum + t.memory(at),
+            (1800 + 80 * wobble(61, at, 2.16e7)) * MIB + this.#runwispAt(at).memory,
+        );
+        return { cpu: Math.min(100, cpu), memory };
+    }
+
+    // The machine history, bucketed like the daemon's. Tasks that used nothing
+    // in the range are left out, as the daemon does.
     #usageHistory(url: URL): Response {
-        const until = Date.now();
+        const now = Date.now();
+        const askedUntil = Date.parse(url.searchParams.get("until") ?? "");
+        const until = Number.isNaN(askedUntil) ? now : askedUntil;
         const asked = Date.parse(url.searchParams.get("since") ?? "");
         const since = Number.isNaN(asked) ? until - 3_600_000 : asked;
         const lengths = [5e3, 15e3, 30e3, 9e5, 18e5];
@@ -580,57 +638,21 @@ export class MockDaemon {
         const interval = lengths[tier < 0 ? 4 : tier] ?? 5e3;
         const step = interval * Math.max(1, Math.ceil(span / interval / 720));
         const times: number[] = [];
-        for (let at = since - (since % step); at < until - step; at += step) times.push(at);
-        const services = this.#snapshot.tasks.filter((t) => t.kind === "service");
-        const jobs = this.#snapshot.tasks.filter((t) => t.kind !== "service").slice(0, 4);
-        const tasks = [
-            ...services.map((task, i) => ({
-                name: task.name,
-                cpu: times.map(
-                    (at) =>
-                        Math.round(
-                            (8 + 7 * i) * traffic(at) * (1 + 0.25 * wobble(i, at, 6e5)) * 10,
-                        ) / 10,
-                ),
-                memory: times.map((at) =>
-                    Math.round((90 + 60 * i) * 2 ** 20 * (0.9 + 0.05 * wobble(i, at, 1.08e7))),
-                ),
-            })),
-            // A scheduled task shows up as a short burst whenever it runs.
-            ...jobs.map((task, i) => {
-                const running = (at: number) =>
-                    Math.max(0, wobble(100 + i, at, 18e5) - 0.75) / 0.25;
-                return {
-                    name: task.name,
-                    cpu: times.map((at) => Math.round((40 + 25 * i) * running(at) * 10) / 10),
-                    memory: times.map((at) =>
-                        running(at) > 0 ? Math.round((120 + 40 * i) * 2 ** 20) : 0,
-                    ),
-                };
-            }),
-        ];
-        const runwisp = {
-            cpu: times.map((at) => Math.round(6 * (1 + 0.4 * wobble(50, at, 3e5))) / 10),
-            memory: times.map(() => 46 * 2 ** 20),
-        };
-        const host = {
-            cpu: times.map((at, j) =>
-                Math.min(
-                    400,
-                    tasks.reduce(
-                        (sum, t) => sum + (t.cpu[j] ?? 0),
-                        30 * (0.6 + 0.4 * traffic(at)) * (1 + 0.3 * wobble(60, at, 12e5)) + 0.8,
-                    ),
-                ),
-            ),
-            memory: times.map((at, j) =>
-                tasks.reduce(
-                    (sum, t) => sum + (t.memory[j] ?? 0),
-                    (1800 + 80 * wobble(61, at, 2.16e7)) * 2 ** 20 + 46 * 2 ** 20,
-                ),
-            ),
-        };
-        return json({ step, cpuCores: 4, memoryTotal: 8 * 2 ** 30, times, host, runwisp, tasks });
+        const end = Math.min(until, now) - step;
+        for (let at = since - (since % step); at < end; at += step) times.push(at);
+        const tasks = this.#taskLoads()
+            .map((t) => ({ name: t.name, cpu: times.map(t.cpu), memory: times.map(t.memory) }))
+            .filter((t) => t.cpu.some((v) => v > 0) || t.memory.some((v) => v > 0));
+        const runwisp = times.map((at) => this.#runwispAt(at));
+        const machine = times.map((at) => this.#machineAt(at));
+        return json({
+            step,
+            memoryTotal: MOCK_MEMORY_TOTAL,
+            times,
+            host: { cpu: machine.map((m) => m.cpu), memory: machine.map((m) => m.memory) },
+            runwisp: { cpu: runwisp.map((r) => r.cpu), memory: runwisp.map((r) => r.memory) },
+            tasks,
+        });
     }
 
     #activity(url: URL): Response {

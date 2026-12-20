@@ -1071,7 +1071,7 @@
         "additionalProperties": false,
         "properties": {
           "cpuUsage": {
-            "description": "CPU usage percentage (0-100)",
+            "description": "CPU usage as a percentage of the whole machine (0-100; 100 = every core busy)",
             "format": "double",
             "type": "number"
           },
@@ -1393,7 +1393,7 @@
         "additionalProperties": false,
         "properties": {
           "cpuPercent": {
-            "description": "CPU use in percent of one core (200 = two full cores)",
+            "description": "CPU use as a percentage of the whole machine (0-100; 100 = every core busy)",
             "format": "double",
             "type": "number"
           },
@@ -2071,7 +2071,7 @@
             "type": "integer"
           },
           "cpuUsage": {
-            "description": "CPU usage percentage (0-100)",
+            "description": "CPU usage as a percentage of the whole machine (0-100; 100 = every core busy)",
             "format": "double",
             "type": "number"
           },
@@ -2824,7 +2824,7 @@
         "additionalProperties": false,
         "properties": {
           "cpu": {
-            "description": "Average CPU per bucket, percent of one core",
+            "description": "Average CPU per bucket as a percentage of the whole machine (0-100)",
             "items": {
               "format": "double",
               "type": "number"
@@ -2941,11 +2941,6 @@
             "readOnly": true,
             "type": "string"
           },
-          "cpuCores": {
-            "description": "CPU cores of the machine; CPU values are in percent of one core",
-            "format": "int64",
-            "type": "integer"
-          },
           "host": {
             "$ref": "#/components/schemas/UsageSeries",
             "description": "The whole machine"
@@ -2988,7 +2983,6 @@
         },
         "required": [
           "step",
-          "cpuCores",
           "memoryTotal",
           "times",
           "host",
@@ -3001,7 +2995,7 @@
         "additionalProperties": false,
         "properties": {
           "cpuPercent": {
-            "description": "Average CPU use in percent of one core over its stretch of time (200 = two full cores). 0 only when the run used no CPU",
+            "description": "Average CPU use as a percentage of the whole machine over its stretch of time (0-100; 100 = every core busy). 0 only when the run used no CPU",
             "format": "double",
             "type": "number"
           },
@@ -3033,7 +3027,7 @@
         "additionalProperties": false,
         "properties": {
           "cpu": {
-            "description": "Average CPU per bucket, percent of one core",
+            "description": "Average CPU per bucket as a percentage of the whole machine (0-100)",
             "items": {
               "format": "double",
               "type": "number"
@@ -6035,7 +6029,7 @@
     },
     "/api/system/usage": {
       "get": {
-        "description": "The machine's CPU and memory, RunWisp's own and each task's, on one grid of up to about 720 buckets. Buckets are 5 seconds long for a range up to an hour, 15 seconds up to a day, 30 seconds up to 3 days, 15 minutes up to 7 days and 30 minutes beyond, merged further where the range holds more; kept for 30 days. CPU is the average over a bucket in percent of one core, memory the highest reading. Tasks that used nothing in the range are left out.",
+        "description": "The machine's CPU and memory, RunWisp's own and each task's, on one grid of up to about 720 buckets. Buckets are 5 seconds long when since is within the last hour, 15 seconds within the last day, 30 seconds within the last 3 days, 15 minutes within the last 7 days and 30 minutes beyond, merged further where the range holds more; kept for 30 days. CPU is the average over a bucket as a percentage of the whole machine (100 = every core busy), memory the highest reading. Tasks that used nothing in the range are left out.",
         "operationId": "getUsageHistory",
         "parameters": [
           {

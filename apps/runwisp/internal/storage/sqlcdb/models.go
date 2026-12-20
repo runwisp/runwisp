@@ -96,5 +96,6 @@ type UsageHistory struct {
 	Series    string `json:"series"`
 	IntervalS int64  `json:"interval_s"`
 	StartMs   int64  `json:"start_ms"`
+	Seq       int64  `json:"seq"`
 	Data      []byte `json:"data"`
 }

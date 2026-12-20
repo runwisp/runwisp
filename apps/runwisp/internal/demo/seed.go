@@ -68,7 +68,7 @@ const (
 // in-app notifications.
 type Store interface {
 	storage.RunRepository
-	SaveUsageChunk(ctx context.Context, c model.UsageChunk) error
+	SaveUsageChunks(ctx context.Context, chunks []model.UsageChunk) error
 	SaveUsageHistory(ctx context.Context, w model.UsageHistoryWrite) error
 	storage.NotificationRepository
 }
@@ -133,7 +133,7 @@ func seedWith(ctx context.Context, db Store, cfg *config.Config, logDir string, 
 		return 0, fmt.Errorf("create seed fifo: %w", err)
 	}
 
-	s := &seeder{db: db, cfg: cfg, logDir: logDir, now: now, opts: opts, tmp: tmp, fifo: fifo, start: now.Add(-opts.lookback)}
+	s := &seeder{db: db, cfg: cfg, logDir: logDir, now: now, opts: opts, tmp: tmp, fifo: fifo, start: now.Add(-opts.lookback), cores: max(1, goruntime.NumCPU())}
 	if opts.downtimeAgo > 0 {
 		s.down = now.Add(-opts.downtimeAgo)
 		s.up = s.down.Add(opts.downtimeLen)
@@ -153,6 +153,7 @@ type seeder struct {
 	start  time.Time
 	down   time.Time // outage window; zero when there is none
 	up     time.Time
+	cores  int // of this machine, which the seeded CPU is a share of
 
 	mu      sync.Mutex
 	count   int
@@ -682,14 +683,9 @@ func (s *seeder) execute(ctx context.Context, task *model.Task, run *model.Run, 
 	}
 	s.mu.Lock()
 	u := unit{run.TaskName, run.InstanceIndex}
-	s.spans[u] = append(s.spans[u], span{start, end, float64(*run.CPUTimeMs) / float64(max(1, end.Sub(start).Milliseconds())) * 100, *run.PeakMemoryBytes})
+	s.spans[u] = append(s.spans[u], span{start, end, float64(*run.CPUTimeMs) / float64(max(1, end.Sub(start).Milliseconds())) * 100 / float64(s.cores), *run.PeakMemoryBytes})
 	s.mu.Unlock()
-	for _, c := range procstat.Synthesize(run.ID, start, end, seedUsageShape(*run.PeakMemoryBytes, *run.CPUTimeMs, start, end)) {
-		if err := s.db.SaveUsageChunk(ctx, c); err != nil {
-			return err
-		}
-	}
-	return nil
+	return s.db.SaveUsageChunks(ctx, procstat.Synthesize(run.ID, start, end, s.cores, seedUsageShape(*run.PeakMemoryBytes, *run.CPUTimeMs, start, end, s.cores)))
 }
 
 // apply writes st's notes to the run's log and kills it with st's reason.
@@ -873,7 +869,7 @@ func seedUsage(taskName string, start, end time.Time) (peakMemoryBytes, cpuTimeM
 // span is one seeded run as the machine history sees it.
 type span struct {
 	start, end time.Time
-	cpu        float64 // average, in percent of one core
+	cpu        float64 // average, as a percentage of the whole machine
 	peak       int64
 }
 
@@ -896,7 +892,7 @@ func (s *seeder) seedMachineHistory(ctx context.Context) error {
 	}
 	selfSeed := seedOf(procstat.SelfSeries)
 	self := func(from, _ time.Time) (float64, int64) {
-		return 0.6 * (1 + 0.4*wobble(selfSeed, from, 5*time.Minute)), int64(46 << 20 * (1 + 0.05*wobble(selfSeed, from, 2*time.Hour)))
+		return 0.6 / float64(s.cores) * (1 + 0.4*wobble(selfSeed, from, 5*time.Minute)), int64(46 << 20 * (1 + 0.05*wobble(selfSeed, from, 2*time.Hour)))
 	}
 	parts := []load{self}
 	for _, l := range layers {
@@ -905,29 +901,29 @@ func (s *seeder) seedMachineHistory(ctx context.Context) error {
 
 	// The rest of the machine: what the real one uses beyond the tasks now, so
 	// the seeded history meets the live one, but never more than a quarter of it.
-	capacity := float64(goruntime.NumCPU()) * 100
-	restCPU, restMem, memTotal := 40.0, float64(1800<<20), int64(math.MaxInt64)
+	cores := float64(s.cores)
+	restCPU, restMem, memTotal := 40.0/cores, float64(1800<<20), int64(math.MaxInt64)
 	if s.opts.host.HostMetrics {
 		var cpu, mem float64
 		for _, at := range parts {
 			c, m := at(s.now.Add(-time.Minute), s.now)
 			cpu, mem = cpu+c, mem+float64(m)
 		}
-		restCPU = min(capacity/4, max(5, s.opts.host.CPUUsage/100*capacity-cpu)) / (0.6 + 0.4*traffic(s.now))
+		restCPU = min(25, max(5/cores, s.opts.host.CPUUsage-cpu)) / (0.6 + 0.4*traffic(s.now))
 		restMem = max(200<<20, float64(s.opts.host.MemUsed)-mem)
 		memTotal = int64(s.opts.host.MemTotal)
 	}
 	hostSeed := seedOf(procstat.HostSeries)
 	host := func(from, to time.Time) (float64, int64) {
 		// Now and then something else on the machine takes a good share of it.
-		burst := max(0, wobble(hostSeed+1, from, 40*time.Minute)-0.75) / 0.25 * capacity * 0.3
+		burst := max(0, wobble(hostSeed+1, from, 40*time.Minute)-0.75) / 0.25 * 30
 		cpu := restCPU*(0.6+0.4*traffic(from))*(1+0.3*wobble(hostSeed, from, 20*time.Minute)) + burst
 		mem := restMem * (1 + 0.04*wobble(hostSeed, from, 6*time.Hour) + 0.01*wobble(hostSeed, from, 10*time.Minute))
 		for _, at := range parts {
 			c, m := at(from, to)
 			cpu, mem = cpu+c, mem+float64(m)
 		}
-		return min(cpu, capacity), min(int64(mem), memTotal)
+		return min(cpu, 100), min(int64(mem), memTotal)
 	}
 	layers = append(layers, layer{procstat.HostSeries, host}, layer{procstat.SelfSeries, self})
 
@@ -938,7 +934,7 @@ func (s *seeder) seedMachineHistory(ctx context.Context) error {
 	var chunks []model.UsageChunk
 	for _, l := range layers {
 		for _, sp := range spans {
-			chunks = append(chunks, procstat.SynthesizeHistory(l.key, sp[0], sp[1], l.at)...)
+			chunks = append(chunks, procstat.SynthesizeHistory(l.key, sp[0], sp[1], s.cores, l.at)...)
 		}
 	}
 	return s.db.SaveUsageHistory(ctx, model.UsageHistoryWrite{Chunks: chunks})
@@ -1065,9 +1061,9 @@ func seedOf(name string) uint64 {
 // seedUsageShape spreads a seeded run's totals over its life: memory fills up to
 // the peak over the first fifth, then breathes below it while CPU moves around
 // its average.
-func seedUsageShape(peak, cpuMs int64, start, end time.Time) func(age time.Duration) (float64, int64) {
+func seedUsageShape(peak, cpuMs int64, start, end time.Time, cores int) func(age time.Duration) (float64, int64) {
 	length := end.Sub(start)
-	average := float64(cpuMs) / float64(max(1, length.Milliseconds())) * 100
+	average := float64(cpuMs) / float64(max(1, length.Milliseconds())) * 100 / float64(cores)
 	phase := float64(start.Unix() % 600)
 	return func(age time.Duration) (float64, int64) {
 		sec := age.Seconds()

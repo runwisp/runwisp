@@ -24,8 +24,13 @@ func TestHumaGetRunUsage(t *testing.T) {
 	chunks := map[string][]model.UsageChunk{
 		// Two 2 s buckets, then one more after a gap.
 		"ended": {
-			{Seq: 0, StartMs: ms, Data: []byte{1, 0xd0, 0x0f, 20, 8, 0, 8}},
-			{Seq: 1, StartMs: ms + 10_000, Data: []byte{1, 0xd0, 0x0f, 0, 2}},
+			{Seq: 0, StartMs: ms, Data: []byte{2, 0xd0, 0x0f, 1, 20, 8, 0, 8}},
+			{Seq: 1, StartMs: ms + 10_000, Data: []byte{2, 0xd0, 0x0f, 1, 0, 2}},
+		},
+		// A chunk that ends before since isn't decoded: this one would fail.
+		"long": {
+			{Seq: 0, StartMs: ms, Data: []byte{9}},
+			{Seq: 1, StartMs: ms + 10_000, Data: []byte{2, 0xd0, 0x0f, 1, 0, 2}},
 		},
 	}
 	srv, repo, _, _ := setupServerWithOpts(t, func(o *Options) {
@@ -33,6 +38,7 @@ func TestHumaGetRunUsage(t *testing.T) {
 	})
 	ended := start.Add(11 * time.Second)
 	repo.On("GetRun", mock.Anything, "ended").Return(&model.Run{ID: "ended", EndedAt: &ended}, nil)
+	repo.On("GetRun", mock.Anything, "long").Return(&model.Run{ID: "long"}, nil)
 	repo.On("GetRun", mock.Anything, "unmeasured").Return(&model.Run{ID: "unmeasured"}, nil)
 	repo.On("GetRun", mock.Anything, "gone").Return(nil, storage.ErrNotFound)
 
@@ -56,6 +62,10 @@ func TestHumaGetRunUsage(t *testing.T) {
 	got, err = get("ended", start.Add(2*time.Second))
 	require.NoError(t, err)
 	assert.Equal(t, all[1:], got)
+
+	got, err = get("long", start.Add(10*time.Second))
+	require.NoError(t, err)
+	assert.Equal(t, []model.UsagePoint{{StartAt: ms + 10_000, EndAt: ms + 12_000, MemoryBytes: 1024}}, got)
 
 	got, err = get("unmeasured", time.Time{})
 	require.NoError(t, err)

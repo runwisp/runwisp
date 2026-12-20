@@ -26,11 +26,49 @@ func populatePlatformSample(s *model.MetricsSample) {
 		s.MemTotal = memTotal
 		s.MemUsed = memTotal - memAvailable
 		s.MemUsage = float64(s.MemUsed) / float64(s.MemTotal) * 100
+		s.MemPressure = readMemPressure()
 	}
 
 	s.Load1 = getLoadAvg()
 	s.CPUUsage = loadPercent(s.Load1)
 	s.CPUBusy, s.CPUTotal = getCPUTimes()
+}
+
+// memStallLimit is how much of the last 10 s some process spent waiting for
+// memory, in percent, before the machine counts as short of it.
+const memStallLimit = 10.0
+
+// memPressureFiles are where the memory pressure is read, first found wins: the
+// cgroup v2 root as the daemon sees it, which in a container is the container,
+// so its memory limit counts (on a host it is the whole system), then the
+// system's.
+var memPressureFiles = []string{"/sys/fs/cgroup/memory.pressure", "/proc/pressure/memory"}
+
+// readMemPressure is nil on a kernel without PSI, or booted with psi=0.
+func readMemPressure() *bool {
+	for _, name := range memPressureFiles {
+		if data, err := os.ReadFile(name); err == nil {
+			return memPressure(string(data))
+		}
+	}
+	return nil
+}
+
+// memPressure reads the "some avg10" of a PSI memory.pressure file; nil if it
+// isn't there.
+func memPressure(psi string) *bool {
+	line, _, _ := strings.Cut(psi, "\n")
+	fields := strings.Fields(line)
+	if len(fields) < 2 || fields[0] != "some" {
+		return nil
+	}
+	v, ok := strings.CutPrefix(fields[1], "avg10=")
+	stall, err := strconv.ParseFloat(v, 64)
+	if !ok || err != nil {
+		return nil
+	}
+	high := stall >= memStallLimit
+	return &high
 }
 
 // clockTick is the unit of /proc/stat: USER_HZ, 100 on every Linux build the

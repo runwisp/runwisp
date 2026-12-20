@@ -7,6 +7,9 @@ test("the machine's CPU and memory history opens from the dashboard", async ({
     authenticatedPage: page,
 }) => {
     await page.goto("/");
+    await expect(page.getByText("Now", { exact: true }).first()).toBeVisible();
+    await expect(page.getByText("Last 5 minutes", { exact: true })).toBeVisible();
+    await expect(page.getByTestId("resources-link")).toHaveText(/24-hour history/);
     await page.getByTestId("resources-link").click();
     await expect(page).toHaveURL(/\/resources$/);
 

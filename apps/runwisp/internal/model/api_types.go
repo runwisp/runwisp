@@ -71,7 +71,7 @@ type ServiceInstanceStatus struct {
 // ResourceUsage is the live CPU and memory use of a task's running processes,
 // summed over its active runs.
 type ResourceUsage struct {
-	CPUPercent  float64 `json:"cpuPercent" doc:"CPU use in percent of one core (200 = two full cores)"`
+	CPUPercent  float64 `json:"cpuPercent" doc:"CPU use as a percentage of the whole machine (0-100; 100 = every core busy)"`
 	MemoryBytes int64   `json:"memoryBytes" doc:"Resident memory in bytes"`
 }
 
@@ -81,16 +81,17 @@ type ResourceUsage struct {
 type UsagePoint struct {
 	StartAt     int64   `json:"startAt" doc:"Unix milliseconds"`
 	EndAt       int64   `json:"endAt" doc:"Unix milliseconds"`
-	CPUPercent  float64 `json:"cpuPercent" doc:"Average CPU use in percent of one core over its stretch of time (200 = two full cores). 0 only when the run used no CPU"`
+	CPUPercent  float64 `json:"cpuPercent" doc:"Average CPU use as a percentage of the whole machine over its stretch of time (0-100; 100 = every core busy). 0 only when the run used no CPU"`
 	MemoryBytes int64   `json:"memoryBytes" doc:"Highest resident memory in bytes"`
 }
 
 // UsageChunk is one stored piece of a CPU and memory history, encoded as
 // internal/procstat/series.go describes. Series is the run ID for a run's
 // history, where Seq counts its chunks from 0; for the machine history
-// (internal/procstat/history.go) it names the series and Seq is unused. Data
-// only ever grows: a later version of a chunk starts with the earlier one's
-// bytes.
+// (internal/procstat/history.go) it names the series and Seq is the daemon
+// start that wrote the chunk (Unix ms), so chunks from before and after a
+// restart inside one bucket both keep. Data only ever grows: a later version of
+// a chunk starts with the earlier one's bytes.
 type UsageChunk struct {
 	Series  string
 	Seq     int
@@ -110,7 +111,6 @@ type UsageHistoryWrite struct {
 // starting at Times[i]. A gap in Times is a time the daemon wasn't running.
 type UsageHistory struct {
 	Step        int64             `json:"step" doc:"Length of each bucket in milliseconds"`
-	CPUCores    int               `json:"cpuCores" doc:"CPU cores of the machine; CPU values are in percent of one core"`
 	MemoryTotal int64             `json:"memoryTotal" doc:"Memory of the machine in bytes"`
 	Times       []int64           `json:"times" doc:"Start of each bucket, Unix milliseconds"`
 	Host        UsageSeries       `json:"host" doc:"The whole machine"`
@@ -121,7 +121,7 @@ type UsageHistory struct {
 // UsageSeries is one series of a UsageHistory: average CPU and highest memory
 // per bucket.
 type UsageSeries struct {
-	CPU    []float64 `json:"cpu" doc:"Average CPU per bucket, percent of one core"`
+	CPU    []float64 `json:"cpu" doc:"Average CPU per bucket as a percentage of the whole machine (0-100)"`
 	Memory []int64   `json:"memory" doc:"Highest memory per bucket, bytes"`
 }
 
@@ -163,7 +163,7 @@ func (r ReloadResult) IsEmpty() bool {
 
 // SystemStats holds live system resource and identity information.
 type SystemStats struct {
-	CPUUsage float64 `json:"cpuUsage" doc:"CPU usage percentage (0-100)"`
+	CPUUsage float64 `json:"cpuUsage" doc:"CPU usage as a percentage of the whole machine (0-100; 100 = every core busy)"`
 	MemUsage float64 `json:"memUsage" doc:"Memory usage percentage (0-100)"`
 	MemTotal uint64  `json:"memTotal" doc:"Total memory in bytes"`
 	MemUsed  uint64  `json:"memUsed" doc:"Used memory in bytes"`
@@ -186,7 +186,7 @@ type SystemStats struct {
 // deliberately a different, distinctly-named field).
 type MetricsSample struct {
 	Timestamp int64   `json:"timestamp" doc:"Unix timestamp (seconds)"`
-	CPUUsage  float64 `json:"cpuUsage" doc:"CPU usage percentage (0-100)"`
+	CPUUsage  float64 `json:"cpuUsage" doc:"CPU usage as a percentage of the whole machine (0-100; 100 = every core busy)"`
 	MemUsage  float64 `json:"memUsage" doc:"Memory usage percentage (0-100)"`
 	MemUsed   uint64  `json:"memUsed" doc:"Used memory in bytes"`
 	MemTotal  uint64  `json:"memTotal" doc:"Total memory in bytes"`
@@ -202,4 +202,7 @@ type MetricsSample struct {
 	// everywhere.
 	CPUBusy  time.Duration `json:"-"`
 	CPUTotal time.Duration `json:"-"`
+	// MemPressure is whether the kernel reports processes stalling on memory
+	// (Linux PSI, the macOS pressure level); nil where it can't tell.
+	MemPressure *bool `json:"-"`
 }

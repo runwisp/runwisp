@@ -78,7 +78,7 @@ func (q *Queries) ListUsageChunks(ctx context.Context, runID string) ([]RunUsage
 }
 
 const listUsageHistory = `-- name: ListUsageHistory :many
-SELECT series, start_ms, data FROM usage_history
+SELECT series, start_ms, seq, data FROM usage_history
 WHERE interval_s = ? AND start_ms >= ? AND start_ms < ?
 `
 
@@ -91,6 +91,7 @@ type ListUsageHistoryParams struct {
 type ListUsageHistoryRow struct {
 	Series  string `json:"series"`
 	StartMs int64  `json:"start_ms"`
+	Seq     int64  `json:"seq"`
 	Data    []byte `json:"data"`
 }
 
@@ -103,7 +104,12 @@ func (q *Queries) ListUsageHistory(ctx context.Context, arg ListUsageHistoryPara
 	items := []ListUsageHistoryRow{}
 	for rows.Next() {
 		var i ListUsageHistoryRow
-		if err := rows.Scan(&i.Series, &i.StartMs, &i.Data); err != nil {
+		if err := rows.Scan(
+			&i.Series,
+			&i.StartMs,
+			&i.Seq,
+			&i.Data,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -144,15 +150,16 @@ func (q *Queries) UpsertUsageChunk(ctx context.Context, arg UpsertUsageChunkPara
 }
 
 const upsertUsageHistory = `-- name: UpsertUsageHistory :exec
-INSERT INTO usage_history (series, interval_s, start_ms, data)
-VALUES (?, ?, ?, ?)
-ON CONFLICT (interval_s, start_ms, series) DO UPDATE SET data = excluded.data
+INSERT INTO usage_history (series, interval_s, start_ms, seq, data)
+VALUES (?, ?, ?, ?, ?)
+ON CONFLICT (interval_s, start_ms, series, seq) DO UPDATE SET data = excluded.data
 `
 
 type UpsertUsageHistoryParams struct {
 	Series    string `json:"series"`
 	IntervalS int64  `json:"interval_s"`
 	StartMs   int64  `json:"start_ms"`
+	Seq       int64  `json:"seq"`
 	Data      []byte `json:"data"`
 }
 
@@ -161,6 +168,7 @@ func (q *Queries) UpsertUsageHistory(ctx context.Context, arg UpsertUsageHistory
 		arg.Series,
 		arg.IntervalS,
 		arg.StartMs,
+		arg.Seq,
 		arg.Data,
 	)
 	return err

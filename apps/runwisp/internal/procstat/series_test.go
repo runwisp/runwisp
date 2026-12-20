@@ -35,15 +35,17 @@ func newRecorder(t *testing.T) *recorder {
 	return &recorder{t: t, chunks: map[int]model.UsageChunk{}}
 }
 
-func (r *recorder) flush(c model.UsageChunk) {
-	r.flushes++
-	if prev, ok := r.chunks[c.Seq]; ok {
-		require.Greater(r.t, len(c.Data), len(prev.Data))
-		require.Equal(r.t, prev.Data, c.Data[:len(prev.Data)], "bytes already flushed changed")
-		require.Equal(r.t, prev.StartMs, c.StartMs)
+func (r *recorder) flush(chunks []model.UsageChunk) {
+	for _, c := range chunks {
+		r.flushes++
+		if prev, ok := r.chunks[c.Seq]; ok {
+			require.Greater(r.t, len(c.Data), len(prev.Data))
+			require.Equal(r.t, prev.Data, c.Data[:len(prev.Data)], "bytes already flushed changed")
+			require.Equal(r.t, prev.StartMs, c.StartMs)
+		}
+		require.LessOrEqual(r.t, len(c.Data), maxChunkBytes)
+		r.chunks[c.Seq] = c
 	}
-	require.LessOrEqual(r.t, len(c.Data), maxChunkBytes)
-	r.chunks[c.Seq] = c
 }
 
 func (r *recorder) stored(context.Context, string) ([]model.UsageChunk, error) {
@@ -118,13 +120,26 @@ func TestIntervalFor(t *testing.T) {
 }
 
 func TestCPUUnitsRoundsUp(t *testing.T) {
-	assert.Equal(t, int64(0), cpuUnits(0, time.Second))
-	assert.Equal(t, int64(1), cpuUnits(100*time.Microsecond, time.Second), "0.01% is not idle")
-	assert.Equal(t, int64(1), cpuUnits(time.Millisecond, time.Second))
-	assert.Equal(t, int64(2), cpuUnits(time.Millisecond+1, time.Second))
-	assert.Equal(t, int64(4000), cpuUnits(4*time.Second, time.Second))
-	assert.Equal(t, int64(1), cpuUnits(-time.Second, time.Second), "a process that used CPU exited")
-	assert.Equal(t, int64(1), cpuUnits(time.Second, time.Millisecond), "too short to measure a rate")
+	assert.Equal(t, int64(0), cpuUnits(0, time.Second, 1))
+	assert.Equal(t, int64(1), cpuUnits(100*time.Microsecond, time.Second, 1), "0.01% is not idle")
+	assert.Equal(t, int64(1), cpuUnits(time.Millisecond, time.Second, 1))
+	assert.Equal(t, int64(2), cpuUnits(time.Millisecond+1, time.Second, 1))
+	assert.Equal(t, int64(4000), cpuUnits(4*time.Second, time.Second, 4), "four full cores")
+	assert.Equal(t, int64(4000), cpuUnits(9*time.Second, time.Second, 4), "never more than every core")
+	assert.Equal(t, int64(1), cpuUnits(-time.Second, time.Second, 1), "a process that used CPU exited")
+	assert.Equal(t, int64(1), cpuUnits(time.Second, time.Millisecond, 1), "too short to measure a rate")
+}
+
+func TestDecodeIsAShareOfTheWholeMachine(t *testing.T) {
+	s := newFixedSeries("host", time.Second, time.Hour, 64, 0)
+	var chunks []model.UsageChunk
+	keep := func(c model.UsageChunk) { chunks = append(chunks, c) }
+	s.add(testStart, 0, 5*time.Millisecond, 1, keep) // 0.5% of one core
+	s.end(keep)
+	require.Len(t, chunks, 1)
+	points, err := Decode(chunks[0])
+	require.NoError(t, err)
+	assert.InDelta(t, 0.5/64, points[0].CPUPercent, 1e-12, "light use on many cores keeps its detail")
 }
 
 func TestSeriesAveragesCPUAndKeepsHighestRSSPerBucket(t *testing.T) {

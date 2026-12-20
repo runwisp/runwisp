@@ -26,6 +26,7 @@ type historyRow struct {
 	series    string
 	intervalS int64
 	startMs   int64
+	seq       int
 }
 
 func newHistoryStore(t *testing.T) *historyStore {
@@ -37,7 +38,7 @@ func (s *historyStore) write(w model.UsageHistoryWrite) {
 	for _, c := range w.Chunks {
 		interval, ok := Interval(c)
 		require.True(s.t, ok)
-		key := historyRow{c.Series, int64(interval / time.Second), c.StartMs}
+		key := historyRow{c.Series, int64(interval / time.Second), c.StartMs, c.Seq}
 		if prev, ok := s.rows[key]; ok {
 			require.Equal(s.t, prev, c.Data[:len(prev)], "bytes already written changed")
 		}
@@ -57,7 +58,7 @@ func (s *historyStore) read(_ context.Context, intervalS, fromMs, toMs int64) ([
 	var out []model.UsageChunk
 	for key, data := range s.rows {
 		if key.intervalS == intervalS && key.startMs >= fromMs && key.startMs < toMs {
-			out = append(out, model.UsageChunk{Series: key.series, StartMs: key.startMs, Data: data})
+			out = append(out, model.UsageChunk{Series: key.series, Seq: key.seq, StartMs: key.startMs, Data: data})
 		}
 	}
 	return out, nil
@@ -81,6 +82,9 @@ type testMachine struct {
 	now   time.Time
 	cpu   time.Duration
 	self  time.Duration
+	// pressure is the kernel's memory pressure reading; nil leaves it to the
+	// share in use.
+	pressure *bool
 }
 
 const gib = 1 << 30
@@ -97,7 +101,7 @@ func (m *testMachine) tick(busy time.Duration, memory int64, tasks map[string]Re
 	m.now = m.now.Add(5 * time.Second)
 	m.cpu += busy
 	m.self += time.Millisecond
-	return m.Record(m.now, Machine{CPU: m.cpu, Memory: memory, MemoryTotal: 8 * gib, Cores: 4}, Reading{CPU: m.self, RSS: 50 << 20}, tasks)
+	return m.Record(m.now, Machine{CPU: m.cpu, Memory: memory, MemoryTotal: 8 * gib, Cores: 4, Pressure: m.pressure}, Reading{CPU: m.self, RSS: 50 << 20}, tasks)
 }
 
 func (m *testMachine) read(t *testing.T, span time.Duration) model.UsageHistory {
@@ -117,18 +121,17 @@ func TestHistoryStacksTasksOnTheMachine(t *testing.T) {
 	h := m.read(t, 50*time.Second)
 
 	assert.Equal(t, int64(5000), h.Step)
-	assert.Equal(t, 4, h.CPUCores)
 	assert.Equal(t, int64(8*gib), h.MemoryTotal)
 	require.NotEmpty(t, h.Times)
 	for i, at := range h.Times {
 		assert.Zero(t, at%5000, "buckets start on the 5s mark")
-		assert.Equal(t, 200.0, h.Host.CPU[i])
+		assert.Equal(t, 50.0, h.Host.CPU[i], "2 of 4 cores busy")
 		assert.Equal(t, int64(2*gib), h.Host.Memory[i])
 		assert.Equal(t, int64(50<<20), h.RunWisp.Memory[i])
 	}
 	require.Len(t, h.Tasks, 1)
 	assert.Equal(t, "job", h.Tasks[0].Name)
-	assert.Equal(t, 100.0, h.Tasks[0].CPU[len(h.Times)-1])
+	assert.Equal(t, 25.0, h.Tasks[0].CPU[len(h.Times)-1], "1 of 4 cores busy")
 	assert.Equal(t, int64(512<<20), h.Tasks[0].Memory[len(h.Times)-1])
 }
 
@@ -144,7 +147,7 @@ func TestHistoryTreatsAHostCounterJumpAsAReset(t *testing.T) {
 
 	h := m.read(t, 10*time.Second)
 	require.NotEmpty(t, h.Times)
-	assert.Equal(t, []float64{0, 20}, h.Host.CPU, "the jump counts as idle; the next tick counts again")
+	assert.Equal(t, []float64{0, 5}, h.Host.CPU, "the jump counts as idle; the next tick counts again")
 }
 
 func TestHistoryTreatsASelfCounterJumpAsAReset(t *testing.T) {
@@ -157,7 +160,79 @@ func TestHistoryTreatsASelfCounterJumpAsAReset(t *testing.T) {
 
 	h := m.read(t, 10*time.Second)
 	require.NotEmpty(t, h.Times)
-	assert.Equal(t, []float64{0, 0.1}, h.RunWisp.CPU)
+	assert.Equal(t, []float64{0, 0.025}, h.RunWisp.CPU, "1 ms in 5 s rounds up to 0.1% of one core of four")
+}
+
+func TestHistoryTakesTheHostShareFromTheSystemsTotal(t *testing.T) {
+	store := newHistoryStore(t)
+	h := NewHistory(store.write)
+	now := testStart.Add(2500 * time.Millisecond)
+	// This process sees 4 cores (a cpuset) on a machine of 8, 6 of them busy.
+	var busy, total time.Duration
+	for range 4 {
+		h.Record(now, Machine{CPU: busy, CPUTotal: total, Memory: gib, MemoryTotal: 8 * gib, Cores: 4}, Reading{}, nil)
+		now, busy, total = now.Add(5*time.Second), busy+30*time.Second, total+40*time.Second
+	}
+	got, err := h.Read(t.Context(), now.Add(-10*time.Second), now, store.read)
+	require.NoError(t, err)
+	require.NotEmpty(t, got.Times)
+	for _, cpu := range got.Host.CPU {
+		assert.Equal(t, 75.0, cpu, "busy over total, as on the dashboard")
+	}
+}
+
+func TestHistoryAveragesATaskOverTheWholeCell(t *testing.T) {
+	m := newTestMachine(t)
+	// Readings land 2.5 s into each 5 s: the 142nd at 712.5 s, in the last 15 s
+	// bucket of the 2 minute cell from 600 s.
+	for range 141 {
+		m.tick(2*time.Second, gib, nil)
+	}
+	m.tick(7*time.Second, gib, map[string]Reading{"job": {CPU: 5 * time.Second, RSS: 1 << 20}})
+	for range 30 {
+		m.tick(2*time.Second, gib, nil)
+	}
+	h := m.read(t, 24*time.Hour)
+	require.Equal(t, int64(2*60*1000), h.Step)
+	require.Len(t, h.Tasks, 1)
+	var cells int
+	for i, cpu := range h.Tasks[0].CPU {
+		assert.LessOrEqual(t, cpu, h.Host.CPU[i], "a task never stacks above the machine")
+		if cpu > 0 {
+			cells++
+			assert.Equal(t, 1.04, cpu, "5 s of one core over 2 minutes of four")
+		}
+	}
+	assert.Equal(t, 1, cells)
+}
+
+func TestHistoryAddsUpABucketSplitByARestart(t *testing.T) {
+	m := newTestMachine(t)
+	// 20 minutes of a core 40% busy: the 15 minute length's chunk starts at 0
+	// and holds the bucket from 15 minutes in, half done.
+	for m.now.Before(testStart.Add(20 * time.Minute)) {
+		m.tick(2*time.Second, gib, nil)
+	}
+	m.End()
+
+	again := &testMachine{History: NewHistory(m.store.write), store: m.store, now: m.now.Add(10 * time.Second)}
+	again.Record(again.now, Machine{Memory: gib, MemoryTotal: 8 * gib, Cores: 4}, Reading{}, nil)
+	for again.now.Before(testStart.Add(30 * time.Minute)) {
+		again.tick(2*time.Second, gib, nil)
+	}
+	h := again.read(t, 4*24*time.Hour)
+	require.Equal(t, int64(15*60*1000), h.Step)
+	require.Equal(t, []int64{testStart.UnixMilli(), testStart.Add(15 * time.Minute).UnixMilli()}, h.Times)
+	// 178 readings of 2 s in the bucket, over 15 minutes of four cores: 9.89%.
+	assert.InDelta(t, 9.89, h.Host.CPU[1], 0.02, "both halves of the bucket count")
+
+	// Both starts began a 30 minute chunk at 0; each keeps its own.
+	again.End()
+	h = again.read(t, 8*24*time.Hour)
+	require.Equal(t, int64(30*60*1000), h.Step)
+	require.Equal(t, testStart.UnixMilli(), h.Times[0])
+	// 357 readings of 2 s in the bucket, over 30 minutes of four cores: 9.92%.
+	assert.InDelta(t, 9.92, h.Host.CPU[0], 0.02, "a restart inside the bucket keeps what came before it")
 }
 
 func TestHistoryWritesEveryTenMinutesAndExpiresOldChunks(t *testing.T) {
@@ -197,8 +272,18 @@ func TestHistoryWritesEveryBucketWhileStrained(t *testing.T) {
 	for range int(urgentFor / (5 * time.Second)) {
 		m.tick(time.Second, gib, nil)
 	}
-	assert.False(t, m.tick(time.Second, gib, nil), "calm for 10 minutes")
-	assert.True(t, m.tick(20*time.Second, gib, nil), "every core busy")
+	assert.False(t, m.tick(time.Second, gib, nil), "calm for urgentFor")
+	assert.False(t, m.tick(20*time.Second, gib, nil), "every core busy is not strain")
+}
+
+func TestHistoryTakesTheKernelsWordOnMemoryPressure(t *testing.T) {
+	m := newTestMachine(t)
+	calm, stalling := false, true
+
+	m.pressure = &calm
+	assert.False(t, m.tick(time.Second, 7*gib+gib/2, nil), "94% in use without stalls is not strain")
+	m.pressure = &stalling
+	assert.True(t, m.tick(time.Second, gib, nil), "stalls on memory are, however much is in use")
 }
 
 func TestHistoryLeavesIdleTasksOutAndForgetsThem(t *testing.T) {
@@ -237,7 +322,7 @@ func TestHistoryFillsAnHourFromLongerBucketsAfterARestart(t *testing.T) {
 	h := again.read(t, time.Hour)
 	assert.Equal(t, int64(5000), h.Step)
 	assert.Greater(t, len(h.Times), 600, "15s buckets fill the hour before the restart")
-	assert.Equal(t, 80.0, h.Host.CPU[0])
+	assert.Equal(t, 20.0, h.Host.CPU[0])
 	assert.Equal(t, int64(gib), h.Host.Memory[len(h.Times)-1])
 }
 
@@ -299,7 +384,7 @@ func TestHistoryOfADayStaysSmall(t *testing.T) {
 
 func TestSynthesizeHistoryDecodes(t *testing.T) {
 	end := testStart.Add(40 * 24 * time.Hour)
-	chunks := SynthesizeHistory("api", testStart, end, func(_, _ time.Time) (float64, int64) { return 25, 300 << 20 })
+	chunks := SynthesizeHistory("api", testStart, end, 4, func(_, _ time.Time) (float64, int64) { return 25, 300 << 20 })
 	store := newHistoryStore(t)
 	store.write(model.UsageHistoryWrite{Chunks: chunks})
 	h := NewHistory(nil)

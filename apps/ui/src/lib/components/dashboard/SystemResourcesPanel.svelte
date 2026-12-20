@@ -4,16 +4,12 @@
 <script lang="ts">
     import { resolve } from "$app/paths";
     import { ArrowRight } from "@lucide/svelte";
-    import { formatBytes, Sparkline, Badge, Card, Heading } from "@runwisp/ui";
+    import { formatBytes, formatCpu, Card, Heading, Sparkline, type TimedValue } from "@runwisp/ui";
     import type { MetricsSample } from "$lib/api";
     import type { DaemonStats } from "@runwisp/ui";
+    import { chartWindow } from "$lib/utils/metrics-window";
 
-    interface ResourcePoint {
-        cpu: number;
-        mem: number;
-    }
-
-    const CHART_POINTS = 32;
+    const WINDOW_MS = 5 * 60_000;
 
     let {
         stats,
@@ -23,20 +19,20 @@
         metricsHistory?: MetricsSample[];
     } = $props();
 
-    let resourcePoints = $derived(metricsHistory.map(toResourcePoint));
-    let latestSample = $derived(metricsHistory[metricsHistory.length - 1]);
-    // The newest CHART_POINTS samples; a shorter history starts part way
-    // across the chart (Sparkline `capacity`) rather than padded with zeros.
-    let recent = $derived(resourcePoints.slice(-CHART_POINTS));
-    let cpuData = $derived(recent.map((point: ResourcePoint) => point.cpu));
-    let memData = $derived(recent.map((point: ResourcePoint) => point.mem));
-
-    function toResourcePoint(sample: MetricsSample): ResourcePoint {
-        return {
-            cpu: sample.cpuUsage,
-            mem: sample.memUsage,
-        };
-    }
+    let latestSample = $derived(metricsHistory.at(-1));
+    let recent = $derived(chartWindow(metricsHistory, WINDOW_MS));
+    let cpuPoints = $derived<TimedValue[]>(
+        recent.samples.map((sample) => ({
+            at: sample.timestamp * 1000,
+            value: sample.cpuUsage,
+        })),
+    );
+    let memPoints = $derived<TimedValue[]>(
+        recent.samples.map((sample) => ({
+            at: sample.timestamp * 1000,
+            value: sample.memUsage,
+        })),
+    );
 
     function formatUsage(value: number): string {
         return `${Math.round(value)}%`;
@@ -46,39 +42,37 @@
 <!-- The whole card opens the history: the link at the bottom stretches over it.
      The same plot language as the Runs chart: no frame, dashed hairlines at
      the top and half of the 0-100% scale, a solid baseline. -->
-{#snippet plot(data: number[], color: string)}
+{#snippet plot(points: TimedValue[], color: string)}
     <div class="relative border-b border-outline-hover {color}">
         <div class="pointer-events-none absolute inset-0" aria-hidden="true">
             <div class="absolute inset-x-0 top-0 border-t border-dashed border-outline"></div>
             <div class="absolute inset-x-0 top-1/2 border-t border-dashed border-outline"></div>
         </div>
-        <Sparkline {data} capacity={CHART_POINTS} height={44} />
+        <Sparkline {points} from={recent.from} to={recent.to} height={44} />
     </div>
 {/snippet}
 
 <Card padding="lg">
-    <div class="flex items-center justify-between gap-3">
-        <Heading level={2} size="sm">Resources</Heading>
-        <Badge variant={stats.cpuUsage >= 85 || stats.memUsage >= 85 ? "warning" : "success"}>
-            {stats.cpuUsage >= 85 || stats.memUsage >= 85 ? "High load" : "Steady"}
-        </Badge>
-    </div>
+    <Heading level={2} size="sm">Resources</Heading>
 
     <div class="mt-4 space-y-4">
         <div>
-            <div class="mb-1.5 flex items-center justify-between text-sm">
+            <div class="mb-1.5 flex items-baseline justify-between gap-2 text-sm">
                 <span class="font-mono text-xs tracking-wide text-on-surface-muted">CPU</span>
-                <span class="font-mono font-semibold text-on-surface tabular-nums">
-                    {formatUsage(stats.cpuUsage)}
+                <span class="flex items-baseline gap-2 whitespace-nowrap">
+                    <span class="font-mono text-[11px] text-on-surface-faint">Now</span>
+                    <span class="font-mono font-semibold text-on-surface tabular-nums">
+                        {formatCpu(stats.cpuUsage)}
+                    </span>
                 </span>
             </div>
-            {@render plot(cpuData, "text-chart-good")}
+            {@render plot(cpuPoints, "text-chart-good")}
         </div>
 
         <div>
-            <div class="mb-1.5 flex items-baseline justify-between text-sm">
+            <div class="mb-1.5 flex items-baseline justify-between gap-2 text-sm">
                 <span class="font-mono text-xs tracking-wide text-on-surface-muted">Memory</span>
-                <span class="flex items-baseline gap-2">
+                <span class="flex items-baseline gap-2 whitespace-nowrap">
                     {#if latestSample}
                         <span class="font-mono text-xs text-on-surface-faint tabular-nums">
                             {formatBytes(latestSample.memUsed)} / {formatBytes(
@@ -86,21 +80,25 @@
                             )}
                         </span>
                     {/if}
+                    <span class="font-mono text-[11px] text-on-surface-faint">Now</span>
                     <span class="font-mono font-semibold text-on-surface tabular-nums">
                         {formatUsage(stats.memUsage)}
                     </span>
                 </span>
             </div>
-            {@render plot(memData, "text-info")}
+            {@render plot(memPoints, "text-info")}
         </div>
     </div>
 
+    <p class="mt-1.5 font-mono text-[11px] text-on-surface-faint">Last 5 minutes</p>
+
     <a
         href={resolve("/resources")}
-        class="mt-3 inline-flex items-center gap-1 font-mono text-xs font-medium text-on-surface-muted after:absolute after:inset-0 hover:text-primary"
+        aria-label="CPU and memory 24-hour history"
+        class="mt-2 inline-flex items-center gap-1 font-mono text-xs font-medium text-on-surface-muted after:absolute after:inset-0 hover:text-primary"
         data-testid="resources-link"
     >
-        CPU and memory history
+        24-hour history
         <ArrowRight size={12} />
     </a>
 </Card>

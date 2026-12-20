@@ -9,7 +9,6 @@
     import { CopyFeedback } from "../../utils/clipboard.svelte.js";
     import {
         formatAge,
-        formatBytes,
         formatClockTime,
         formatFullDateTime,
         formatRunDay,
@@ -25,6 +24,7 @@
         runRetryLabel,
         runStartDelay,
         runExitLabel,
+        liveUsageLabel,
         runUsageLabel,
         RUN_VERDICTS,
     } from "./run-helpers.js";
@@ -79,11 +79,7 @@
     let config = $derived(RUN_STATUS_CONFIG[status]);
     let verdict = $derived(RUN_VERDICTS[status]);
     let paramEntries = $derived(run.params ? Object.entries(run.params) : []);
-    let usage = $derived(
-        live
-            ? `CPU ${String(Math.round(live.cpuPercent))}% · RAM ${formatBytes(live.memoryBytes)}`
-            : runUsageLabel(run),
-    );
+    let usage = $derived(live ? liveUsageLabel(live) : runUsageLabel(run));
     let facts = $derived.by(() => {
         const list: Fact[] = [];
         const started = run.startedAt;

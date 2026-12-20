@@ -28,14 +28,14 @@ const (
 
 	// historyFlushEvery is how often the stored lengths are written.
 	historyFlushEvery = 10 * time.Minute
-	// While the machine is strained (strainMemory of its memory in use, or
-	// strainCPU of its CPU busy), every closed bucket is written right away, the
-	// in-memory length too, and for urgentFor after: an OOM kill or a hang then
-	// loses seconds, not minutes.
-	// ponytail: fixed thresholds; read /proc/pressure/memory if they fire late.
+	// While the machine is short of memory (Machine.Pressure, or strainMemory of
+	// it in use where the kernel doesn't say), every closed bucket is written
+	// right away, the in-memory length too, and for urgentFor after so a reading
+	// hovering at the line doesn't flap: an OOM kill then loses seconds, not
+	// minutes. A busy CPU kills nothing, and a task that pegs it every few
+	// minutes would keep the writes going for good.
 	strainMemory = 0.9
-	strainCPU    = 0.95
-	urgentFor    = 10 * time.Minute
+	urgentFor    = time.Minute
 	// A task that stopped reading is forgotten once its longest bucket closed.
 	forgetAfter = 31 * time.Minute
 	// maxCells is about how many buckets Read returns.
@@ -65,17 +65,24 @@ type Reading struct {
 }
 
 // Machine is one reading of the whole machine. CPU is its busy time across all
-// cores since some fixed point, so only differences count.
+// cores since some fixed point, so only differences count; CPUTotal, where the
+// system counts it, is all of its CPU time, idle included, since that point.
 type Machine struct {
 	CPU         time.Duration
+	CPUTotal    time.Duration
 	Memory      int64
 	MemoryTotal int64
 	Cores       int
+	// Pressure is the kernel's word on whether processes stall waiting for
+	// memory; nil where it has none. A machine that sits at 95% in use
+	// without stalling isn't about to kill anything.
+	Pressure *bool
 }
 
 type chunkID struct {
 	series  string
 	startMs int64
+	seq     int
 	tier    int
 }
 
@@ -94,7 +101,9 @@ type History struct {
 	ended    bool
 
 	started              bool
+	boot                 int // Seq of every chunk this History writes
 	prevHost, prevSelf   time.Duration
+	prevTotal            time.Duration
 	lastAt               time.Time
 	nextFlush, urgentTil time.Time
 	cores                int
@@ -123,32 +132,37 @@ func (h *History) Record(now time.Time, m Machine, self Reading, tasks map[strin
 	if h.ended {
 		return false
 	}
-	h.cores, h.memoryTotal = m.Cores, m.MemoryTotal
+	h.cores, h.memoryTotal = max(1, m.Cores), m.MemoryTotal
 	if !h.started {
-		h.started = true
-		h.prevHost, h.prevSelf, h.lastAt = m.CPU, self.CPU, now
+		h.started, h.boot = true, int(now.UnixMilli())
+		h.prevHost, h.prevSelf, h.prevTotal, h.lastAt = m.CPU, self.CPU, m.CPUTotal, now
 		h.nextFlush = now.Add(historyFlushEvery)
 		return false
 	}
-	dt := now.Sub(h.lastAt)
+	capacity := now.Sub(h.lastAt) * time.Duration(h.cores)
 	hostUsed, selfUsed := max(0, m.CPU-h.prevHost), max(0, self.CPU-h.prevSelf)
-	// More CPU than every core over dt is impossible: the counter was reset,
-	// or its first read failed and left prevHost at 0. Count the interval as
-	// idle and adopt the new value, so it neither shows nor triggers strain as
-	// a fake full-load spike.
-	if dt > 0 && m.Cores > 0 {
-		limit := dt * time.Duration(m.Cores)
-		if hostUsed > limit {
-			hostUsed = 0
-		}
-		if selfUsed > limit {
-			selfUsed = 0
-		}
+	// Where the system counts its total CPU time, the host's share is busy over
+	// total, like the dashboard's: this process may see fewer cores than the
+	// machine has (a cpuset), and the host's busy time counts them all.
+	if total := m.CPUTotal - h.prevTotal; total > 0 && hostUsed <= total {
+		hostUsed = time.Duration(float64(hostUsed) / float64(total) * float64(capacity))
 	}
-	h.prevHost, h.prevSelf, h.lastAt = m.CPU, self.CPU, now
+	// More CPU than every core over the interval is impossible: the counter
+	// was reset, or its first read failed and left prevHost at 0 (or the clock
+	// stepped back). Count the interval as idle and adopt the new value, so it
+	// doesn't show as a fake full-load spike.
+	if capacity <= 0 || hostUsed > capacity {
+		hostUsed = 0
+	}
+	if capacity <= 0 || selfUsed > capacity {
+		selfUsed = 0
+	}
+	h.prevHost, h.prevSelf, h.prevTotal, h.lastAt = m.CPU, self.CPU, m.CPUTotal, now
 
-	strained := m.MemoryTotal > 0 && float64(m.Memory) >= strainMemory*float64(m.MemoryTotal) ||
-		dt > 0 && m.Cores > 0 && float64(hostUsed) >= strainCPU*float64(dt)*float64(m.Cores)
+	strained := m.MemoryTotal > 0 && float64(m.Memory) >= strainMemory*float64(m.MemoryTotal)
+	if m.Pressure != nil {
+		strained = *m.Pressure
+	}
 	if strained {
 		h.urgentTil = now.Add(urgentFor)
 	}
@@ -221,7 +235,7 @@ func (h *History) add(now time.Time, key string, r Reading) {
 	if list == nil {
 		list = make([]series, len(tiers))
 		for i, t := range tiers {
-			list[i] = newFixedSeries(key, t.interval, t.span)
+			list[i] = newFixedSeries(key, t.interval, t.span, h.cores, h.boot)
 		}
 		h.series[key] = list
 	}
@@ -241,7 +255,7 @@ func (h *History) storeAll() {
 // collect takes a chunk of tier i that is due to be written.
 func (h *History) collect(i int) func(model.UsageChunk) {
 	return func(c model.UsageChunk) {
-		id := chunkID{c.Series, c.StartMs, i}
+		id := chunkID{c.Series, c.StartMs, c.Seq, i}
 		if tiers[i].memory {
 			h.recent[id] = c
 			if !h.urgent {
@@ -281,7 +295,7 @@ type StoredHistory func(ctx context.Context, intervalS, fromMs, toMs int64) ([]m
 // fills in.
 func (h *History) Read(ctx context.Context, since, until time.Time, stored StoredHistory) (model.UsageHistory, error) {
 	h.mu.Lock()
-	cores, total, last := h.cores, h.memoryTotal, h.lastAt
+	total, last := h.memoryTotal, h.lastAt
 	h.mu.Unlock()
 	// A minute of slack: "the last hour" arrives a moment longer than that, and
 	// one cell over maxCells must not double the step. A range that ended a
@@ -309,7 +323,7 @@ func (h *History) Read(ctx context.Context, since, until time.Time, stored Store
 	}
 
 	out := g.result()
-	out.CPUCores, out.MemoryTotal = cores, total
+	out.MemoryTotal = total
 	return out, nil
 }
 
@@ -322,7 +336,7 @@ func (h *History) chunks(ctx context.Context, i int, fromMs, toMs int64, stored 
 	}
 	byID := make(map[chunkID]model.UsageChunk, len(rows))
 	keep := func(c model.UsageChunk) {
-		id := chunkID{c.Series, c.StartMs, i}
+		id := chunkID{c.Series, c.StartMs, c.Seq, i}
 		if c.StartMs < fromMs || c.StartMs >= toMs {
 			return
 		}
@@ -348,43 +362,61 @@ func (h *History) chunks(ctx context.Context, i int, fromMs, toMs int64, stored 
 	return slices.Collect(maps.Values(byID)), nil
 }
 
-// grid adds series up into equal cells: CPU averaged over the time it covers,
-// memory the highest.
+// grid adds series up into equal cells: CPU averaged over the time the host
+// covers, so a task missing from part of a cell was idle there, and memory the
+// highest.
 type grid struct {
 	startMs, endMs, stepMs int64
 	cells                  map[string][]cell
-	covered                []bool // the host has a reading here
-	primary                []bool // ... from the length asked for
+	hostMs                 []float64 // how much of each cell has a host reading
+	primary                []bool    // ... from the length asked for
 }
 
 type cell struct {
-	cpuMs, ms float64 // CPU percent × ms, and the ms it covers
-	mem       int64
+	cpuMs float64 // CPU percent × ms
+	mem   int64
 }
 
 func newGrid(since, until time.Time, step time.Duration) *grid {
 	stepMs := step.Milliseconds()
 	start := floorMs(since.UnixMilli(), stepMs)
 	n := (until.UnixMilli() - start + stepMs - 1) / stepMs
-	return &grid{startMs: start, endMs: start + n*stepMs, stepMs: stepMs, cells: make(map[string][]cell), covered: make([]bool, n), primary: make([]bool, n)}
+	return &grid{startMs: start, endMs: start + n*stepMs, stepMs: stepMs, cells: make(map[string][]cell), hostMs: make([]float64, n), primary: make([]bool, n)}
 }
 
 // fill adds chunks in. The length asked for (primary) goes first; a coarser one
 // only fills cells it left without a host reading.
 func (g *grid) fill(chunks []model.UsageChunk, primary bool) {
 	done := slices.Clone(g.primary)
+	// A bucket can come in two chunks: its halves before and after a restart,
+	// or a task forgotten and back. Their CPU adds up.
+	buckets := make(map[string]map[int64]model.UsagePoint)
 	for _, c := range chunks {
 		points, err := Decode(c)
 		if err != nil {
 			continue // a chunk an older or newer daemon wrote oddly: skip it
 		}
-		cells := g.cells[c.Series]
-		if cells == nil {
-			cells = make([]cell, len(g.covered))
-			g.cells[c.Series] = cells
+		byStart := buckets[c.Series]
+		if byStart == nil {
+			byStart = make(map[int64]model.UsagePoint, len(points))
+			buckets[c.Series] = byStart
 		}
 		for _, p := range points {
-			g.addPoint(cells, p, c.Series == HostSeries, primary, done)
+			if q, ok := byStart[p.StartAt]; ok {
+				p.CPUPercent += q.CPUPercent
+				p.MemoryBytes = max(p.MemoryBytes, q.MemoryBytes)
+			}
+			byStart[p.StartAt] = p
+		}
+	}
+	for key, byStart := range buckets {
+		cells := g.cells[key]
+		if cells == nil {
+			cells = make([]cell, len(g.hostMs))
+			g.cells[key] = cells
+		}
+		for _, p := range byStart {
+			g.addPoint(cells, p, key == HostSeries, primary, done)
 		}
 	}
 }
@@ -398,10 +430,9 @@ func (g *grid) addPoint(cells []cell, p model.UsagePoint, host, primary bool, do
 		if primary || !done[j] {
 			ms := float64(end - at)
 			cells[j].cpuMs += p.CPUPercent * ms
-			cells[j].ms += ms
 			cells[j].mem = max(cells[j].mem, p.MemoryBytes)
 			if host {
-				g.covered[j] = true
+				g.hostMs[j] += ms
 				g.primary[j] = g.primary[j] || primary
 			}
 		}
@@ -412,47 +443,58 @@ func (g *grid) addPoint(cells []cell, p model.UsagePoint, host, primary bool, do
 func (g *grid) result() model.UsageHistory {
 	var idx []int
 	out := model.UsageHistory{Step: g.stepMs, Times: []int64{}, Tasks: []model.TaskUsageSeries{}}
-	for j, ok := range g.covered {
-		if ok {
+	for j, ms := range g.hostMs {
+		if ms > 0 {
 			idx = append(idx, j)
 			out.Times = append(out.Times, g.startMs+int64(j)*g.stepMs)
 		}
 	}
-	out.Host, _ = cellSeries(g.cells[HostSeries], idx)
-	out.RunWisp, _ = cellSeries(g.cells[SelfSeries], idx)
+	out.Host, _ = g.series(HostSeries, idx)
+	out.RunWisp, _ = g.series(SelfSeries, idx)
 	for _, key := range slices.Sorted(maps.Keys(g.cells)) {
 		name, ok := strings.CutPrefix(key, taskPrefix)
 		if !ok {
 			continue
 		}
-		if s, used := cellSeries(g.cells[key], idx); used {
+		if s, used := g.series(key, idx); used {
 			out.Tasks = append(out.Tasks, model.TaskUsageSeries{Name: name, UsageSeries: s})
 		}
 	}
 	return out
 }
 
-// cellSeries reads the cells at idx; used reports whether any of them is non-zero.
-func cellSeries(cells []cell, idx []int) (s model.UsageSeries, used bool) {
+// series reads one series at the cells idx, which the host covers; used reports
+// whether any of them is non-zero.
+func (g *grid) series(key string, idx []int) (s model.UsageSeries, used bool) {
 	s = model.UsageSeries{CPU: make([]float64, len(idx)), Memory: make([]int64, len(idx))}
+	cells := g.cells[key]
 	if cells == nil {
 		return s, false
 	}
 	for k, j := range idx {
-		if c := cells[j]; c.ms > 0 {
-			s.CPU[k] = math.Round(c.cpuMs/c.ms*10) / 10
-			s.Memory[k] = c.mem
-			used = used || s.CPU[k] > 0 || c.mem > 0
-		}
+		c := cells[j]
+		s.CPU[k] = threeDigits(min(100, c.cpuMs/g.hostMs[j]))
+		s.Memory[k] = c.mem
+		used = used || c.cpuMs > 0 || c.mem > 0
 	}
 	return s, used
+}
+
+// threeDigits rounds to 3 significant digits: plenty for a chart, short in
+// JSON, and light use on many cores stays above 0.
+func threeDigits(v float64) float64 {
+	if v == 0 {
+		return 0
+	}
+	scale := math.Pow(10, 2-math.Floor(math.Log10(math.Abs(v))))
+	return math.Round(v*scale) / scale
 }
 
 // SynthesizeHistory builds the stored chunks a series would have left from start
 // to end, had each bucket measured what at returns for it. For demo data; key
 // is HostSeries, SelfSeries or a task name. The 5 s length is included for the
 // last hour, so a freshly seeded demo shows it at full detail too.
-func SynthesizeHistory(key string, start, end time.Time, at func(from, to time.Time) (cpuPercent float64, memoryBytes int64)) []model.UsageChunk {
+func SynthesizeHistory(key string, start, end time.Time, cores int, at func(from, to time.Time) (cpuPercent float64, memoryBytes int64)) []model.UsageChunk {
 	if key != HostSeries && key != SelfSeries {
 		key = taskPrefix + key
 	}
@@ -460,7 +502,7 @@ func SynthesizeHistory(key string, start, end time.Time, at func(from, to time.T
 	for _, t := range tiers {
 		byStart := map[int64]model.UsageChunk{}
 		keep := func(c model.UsageChunk) { byStart[c.StartMs] = c }
-		s := newFixedSeries(key, t.interval, t.span)
+		s := newFixedSeries(key, t.interval, t.span, cores, 0)
 		from := start
 		if kept := end.Add(-t.keep); kept.After(from) {
 			from = kept
@@ -469,7 +511,8 @@ func SynthesizeHistory(key string, start, end time.Time, at func(from, to time.T
 		for b := from; b.Before(end); b = b.Add(t.interval) {
 			mid := b.Add(t.interval / 2)
 			cpu, mem := at(b, b.Add(t.interval))
-			s.add(mid, 0, time.Duration(cpu/100*float64(t.interval)), mem/1024, keep)
+			used := time.Duration(cpu / 100 * float64(t.interval) * float64(max(1, cores)))
+			s.add(mid, 0, used, mem/1024, keep)
 		}
 		s.end(keep)
 		out = append(out, slices.Collect(maps.Values(byStart))...)

@@ -51,17 +51,18 @@
             try {
                 const end = request.endedAt ?? Date.now();
                 const from = Math.max(request.startedAt, end - (request.range ?? Infinity));
-                const points = await fetchUsage(
-                    request.runId,
-                    from > request.startedAt ? new Date(from) : undefined,
-                );
+                // A range counted back from this clock's now ends there too, so
+                // the daemon's clock can't stretch or shrink it; the whole run
+                // ends with its newest point, on the daemon's clock like its start.
+                const ranged = from > request.startedAt;
+                const points = await fetchUsage(request.runId, ranged ? new Date(from) : undefined);
                 if (stale) return;
                 const last = points.at(-1);
                 loaded = {
                     runId: request.runId,
                     points,
                     from,
-                    to: request.endedAt ?? last?.endAt ?? end,
+                    to: request.endedAt ?? (ranged ? end : (last?.endAt ?? end)),
                 };
                 failed = false;
                 wait = last ? last.endAt - last.startAt : MIN_REFRESH_MS;
@@ -102,14 +103,14 @@
         />
     {/if}
     {#if failed}
-        <p class="font-mono text-xs text-on-surface-muted">
-            Couldn't load the CPU and memory history
+        <p class="text-xs text-danger-soft-text" role="alert">
+            Couldn't load the CPU and memory history{running ? ", trying again" : ""}.
         </p>
     {/if}
     {#if frame && frame.points.length > 0}
         <UsageChart points={frame.points} from={frame.from} to={frame.to} live={running} />
     {:else if !failed}
-        <p class="font-mono text-xs text-on-surface-muted">
+        <p class="text-xs text-on-surface-muted">
             {#if !frame}
                 Loading…
             {:else if running}

@@ -37,8 +37,8 @@
 
     const WIDTH = 400;
     const HEIGHT = 56;
-    // Below this the scale stays put, so idle noise doesn't look like work.
-    const MIN_CPU_SCALE = 10;
+    // Below 1% of the machine the scale stays put, so idle noise doesn't look like work.
+    const MIN_CPU_SCALE = 1;
 
     let span = $derived(Math.max(1, to - from));
     let stretches = $derived(usageStretches(points));
@@ -72,7 +72,7 @@
                 value: (p) => p.cpuPercent,
                 format: formatCpu,
                 peak: cpuPeak,
-                top: niceCeil(Math.max(cpuPeak, MIN_CPU_SCALE)),
+                top: Math.min(100, niceCeil(Math.max(cpuPeak, MIN_CPU_SCALE))),
             },
             {
                 label: "RAM",

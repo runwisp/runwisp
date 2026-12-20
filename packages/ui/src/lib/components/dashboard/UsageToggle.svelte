@@ -19,7 +19,7 @@
 
     let title = $derived(
         live
-            ? "Live CPU (100% = one core) and memory of the run's processes"
+            ? "Live CPU (100% = the whole machine) and memory of the run's processes"
             : "CPU time and most memory the run's processes used",
     );
     let testid = $derived(live ? "run-live-usage" : "run-usage");

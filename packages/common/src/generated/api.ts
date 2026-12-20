@@ -691,7 +691,7 @@ export interface paths {
         };
         /**
          * Get the machine's CPU and memory history, by task
-         * @description The machine's CPU and memory, RunWisp's own and each task's, on one grid of up to about 720 buckets. Buckets are 5 seconds long for a range up to an hour, 15 seconds up to a day, 30 seconds up to 3 days, 15 minutes up to 7 days and 30 minutes beyond, merged further where the range holds more; kept for 30 days. CPU is the average over a bucket in percent of one core, memory the highest reading. Tasks that used nothing in the range are left out.
+         * @description The machine's CPU and memory, RunWisp's own and each task's, on one grid of up to about 720 buckets. Buckets are 5 seconds long when since is within the last hour, 15 seconds within the last day, 30 seconds within the last 3 days, 15 minutes within the last 7 days and 30 minutes beyond, merged further where the range holds more; kept for 30 days. CPU is the average over a bucket as a percentage of the whole machine (100 = every core busy), memory the highest reading. Tasks that used nothing in the range are left out.
          */
         get: operations["getUsageHistory"];
         put?: never;
@@ -1341,7 +1341,7 @@ export interface components {
         MetricsSample: {
             /**
              * Format: double
-             * @description CPU usage percentage (0-100)
+             * @description CPU usage as a percentage of the whole machine (0-100; 100 = every core busy)
              */
             cpuUsage: number;
             /**
@@ -1472,7 +1472,7 @@ export interface components {
         ResourceUsage: {
             /**
              * Format: double
-             * @description CPU use in percent of one core (200 = two full cores)
+             * @description CPU use as a percentage of the whole machine (0-100; 100 = every core busy)
              */
             cpuPercent: number;
             /**
@@ -1807,7 +1807,7 @@ export interface components {
             cpuCores: number;
             /**
              * Format: double
-             * @description CPU usage percentage (0-100)
+             * @description CPU usage as a percentage of the whole machine (0-100; 100 = every core busy)
              */
             cpuUsage: number;
             /** @description Hostname */
@@ -2249,7 +2249,7 @@ export interface components {
             workingDir?: string;
         };
         TaskUsageSeries: {
-            /** @description Average CPU per bucket, percent of one core */
+            /** @description Average CPU per bucket as a percentage of the whole machine (0-100) */
             cpu: number[] | null;
             /** @description Highest memory per bucket, bytes */
             memory: number[] | null;
@@ -2289,11 +2289,6 @@ export interface components {
              * @example http://localhost:9477/schemas/UsageHistory.json
              */
             readonly $schema?: string;
-            /**
-             * Format: int64
-             * @description CPU cores of the machine; CPU values are in percent of one core
-             */
-            cpuCores: number;
             /** @description The whole machine */
             host: components["schemas"]["UsageSeries"];
             /**
@@ -2316,7 +2311,7 @@ export interface components {
         UsagePoint: {
             /**
              * Format: double
-             * @description Average CPU use in percent of one core over its stretch of time (200 = two full cores). 0 only when the run used no CPU
+             * @description Average CPU use as a percentage of the whole machine over its stretch of time (0-100; 100 = every core busy). 0 only when the run used no CPU
              */
             cpuPercent: number;
             /**
@@ -2336,7 +2331,7 @@ export interface components {
             startAt: number;
         };
         UsageSeries: {
-            /** @description Average CPU per bucket, percent of one core */
+            /** @description Average CPU per bucket as a percentage of the whole machine (0-100) */
             cpu: number[] | null;
             /** @description Highest memory per bucket, bytes */
             memory: number[] | null;

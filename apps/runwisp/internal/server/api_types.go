@@ -335,6 +335,7 @@ type UsageHistoryOutput struct {
 	Body model.UsageHistory
 }
 
+// RunActivityInput picks the window of GET /api/runs/activity.
 type RunActivityInput struct {
 	Since time.Time `query:"since" doc:"Start of the first hour, RFC3339; defaults to the hour hours-1 before the current one"`
 	Hours int       `query:"hours" minimum:"1" maximum:"168" default:"24" doc:"Number of hourly buckets"`

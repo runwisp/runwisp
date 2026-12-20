@@ -99,7 +99,7 @@ func (svc *daemonServices) RecordUsage(s model.MetricsSample) {
 	if !s.HostMetrics {
 		return // no host backend: the sample is the daemon's own heap
 	}
-	m := procstat.Machine{CPU: s.CPUBusy, Memory: int64(s.MemUsed), MemoryTotal: int64(s.MemTotal), Cores: goruntime.NumCPU()}
+	m := procstat.Machine{CPU: s.CPUBusy, CPUTotal: s.CPUTotal, Memory: int64(s.MemUsed), MemoryTotal: int64(s.MemTotal), Cores: goruntime.NumCPU(), Pressure: s.MemPressure}
 	svc.Usage.SetUrgent(svc.UsageHistory.Record(time.Now(), m, procstat.Self(), svc.Usage.TaskReadings()))
 }
 
@@ -137,10 +137,10 @@ func initDaemonServices(ctx context.Context, cfg *daemonConfig, db *storage.SQLi
 	taskManager, tasksMap := initTaskManager(cfg, db, exec, eventBus)
 	// Usage writes are small, and the last ones come at shutdown, when the
 	// queue cancels its context: a write already started must still finish.
-	usage.OnFlush(func(c model.UsageChunk) {
+	usage.OnFlush(func(chunks []model.UsageChunk) {
 		taskManager.Persist(func(ctx context.Context) {
-			if err := db.SaveUsageChunk(context.WithoutCancel(ctx), c); err != nil {
-				logPersistFailure("Failed to store run CPU and memory history", c.Series, err)
+			if err := db.SaveUsageChunks(context.WithoutCancel(ctx), chunks); err != nil {
+				slog.Warn("Failed to store run CPU and memory history", "error", err)
 			}
 		})
 	})
@@ -367,9 +367,18 @@ func initTaskManager(cfg *daemonConfig, db storage.RunRepository, exec executor.
 		} else {
 			dbErr = db.UpdateRun(ctx, run)
 		}
-		if dbErr != nil {
-			logPersistFailure("Failed to persist run", run.ID, dbErr)
+		if dbErr == nil {
+			return
 		}
+		// During graceful shutdown the persist context is cancelled out from
+		// under in-flight runs — that is expected, not a real persistence
+		// failure. Demote to DEBUG so a clean Ctrl+C doesn't read like a
+		// database fault; genuine DB errors still surface at ERROR.
+		if errors.Is(dbErr, context.Canceled) {
+			slog.Debug("Skipped persisting run during shutdown", "id", run.ID)
+			return
+		}
+		slog.Error("Failed to persist run", "id", run.ID, "err", dbErr)
 	})
 
 	tasksMap := make(map[string]*model.Task)
@@ -380,18 +389,6 @@ func initTaskManager(cfg *daemonConfig, db storage.RunRepository, exec executor.
 	}
 
 	return taskManager, tasksMap
-}
-
-// logPersistFailure reports a failed write about a run. During graceful shutdown
-// the persist context is cancelled out from under in-flight runs, which is
-// expected, not a real persistence failure. Demote to DEBUG so a clean Ctrl+C
-// doesn't read like a database fault; genuine DB errors still surface at ERROR.
-func logPersistFailure(msg, runID string, err error) {
-	if errors.Is(err, context.Canceled) {
-		slog.Debug("Skipped persisting run during shutdown", "id", runID)
-		return
-	}
-	slog.Error(msg, "id", runID, "err", err)
 }
 
 func initRetentionCleaner(cfg *daemonConfig, db storage.RunRepository, tasks *runtime.TaskRegistry, logDir string, eventBus *events.Bus) *runtime.RetentionCleaner {

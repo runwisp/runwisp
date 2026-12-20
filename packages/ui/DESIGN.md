@@ -301,7 +301,8 @@ bevel-strong` with `text-primary` and semibold text: the same glass as the secon
   number and a short label. A live reading over time (CPU, memory) is a `Sparkline` on the
   same unframed plot: dashed hairlines at the top and half, a solid baseline, a 1.5px line
   over an area that fades out toward the baseline, and a dot on the newest value. It only
-  draws samples it has, so a short history starts part way across instead of a flat zero. The
+  draws samples it has, so a short history starts part way across instead of a flat zero; given
+  their times, it places each sample at its time and breaks the line where samples are missing. The
   history of one thing (a run's CPU and memory) is a `UsageChart`: the same plot with a round top
   value labelled on the right and start and end times below, one plot per measure, never two
   scales on one. The line breaks where nothing was measured, the peak is always written out, and

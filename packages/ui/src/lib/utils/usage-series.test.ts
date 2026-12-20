@@ -34,7 +34,14 @@ describe("niceCeil", () => {
 });
 
 it("shows light CPU use instead of rounding it to 0%", () => {
-    expect([0, 0.1, 9.94, 42.4, 380].map(formatCpu)).toEqual(["0%", "0.1%", "9.9%", "42%", "380%"]);
+    expect([0, 0.01, 0.1, 9.94, 42.4, 100].map(formatCpu)).toEqual([
+        "0%",
+        "<0.1%",
+        "0.1%",
+        "9.9%",
+        "42%",
+        "100%",
+    ]);
 });
 
 describe("usageStretches", () => {

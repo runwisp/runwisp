@@ -19,8 +19,8 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/station/stationtest"
 )
 
-// fakeUsage is a run's history that a test grows by hand. Its chunks have 1 ms
-// buckets, so a follow looks again right away.
+// fakeUsage is a run's history that a test grows by hand. Its chunks have a
+// 3-byte header and 1 ms buckets, so a follow looks again right away.
 type fakeUsage struct {
 	mu     sync.Mutex
 	chunks []model.UsageChunk
@@ -31,7 +31,7 @@ func (f *fakeUsage) set(data ...string) {
 	defer f.mu.Unlock()
 	f.chunks = nil
 	for seq, d := range data {
-		f.chunks = append(f.chunks, model.UsageChunk{Seq: seq, StartMs: int64(1000 * seq), Data: append([]byte{1, 1}, d...)})
+		f.chunks = append(f.chunks, model.UsageChunk{Seq: seq, StartMs: int64(1000 * seq), Data: append([]byte{2, 1, 1}, d...)})
 	}
 }
 
@@ -94,11 +94,11 @@ func TestUsageSubscribe_FollowsToTheEndOfTheRun(t *testing.T) {
 	id := st.Command(t, "usage:subscribe", protocol.UsageSubscribe{ExecutionID: "e1", Follow: true})
 	m := &mirror{}
 	m.take(t, st, id)
-	assert.Equal(t, []string{"\x01\x01ab", "\x01\x01cd"}, m.chunks)
+	assert.Equal(t, []string{"\x02\x01\x01ab", "\x02\x01\x01cd"}, m.chunks)
 
 	usage.set("ab", "cdef")
 	m.take(t, st, id)
-	assert.Equal(t, "\x01\x01cdef", m.chunks[1])
+	assert.Equal(t, "\x02\x01\x01cdef", m.chunks[1])
 
 	usage.set("ab", "cdefgh", "ij")
 	for len(m.chunks) < 3 {
@@ -107,19 +107,19 @@ func TestUsageSubscribe_FollowsToTheEndOfTheRun(t *testing.T) {
 	ended := finishedRun("e1", "svc")
 	h.runs.put(ended)
 	publishRun(h.bus, events.EventRunCompleted, ended)
-	assert.Equal(t, protocol.UsageSubscribeResult{Chunk: 2, Offset: 4, Stopped: protocol.UsageSubscribeStopDone}, usageResult(t, st, id))
-	assert.Equal(t, []string{"\x01\x01ab", "\x01\x01cdefgh", "\x01\x01ij"}, m.chunks)
+	assert.Equal(t, protocol.UsageSubscribeResult{Chunk: 2, Offset: 5, Stopped: protocol.UsageSubscribeStopDone}, usageResult(t, st, id))
+	assert.Equal(t, []string{"\x02\x01\x01ab", "\x02\x01\x01cdefgh", "\x02\x01\x01ij"}, m.chunks)
 }
 
 func TestUsageSubscribe_ResumesFromACursor(t *testing.T) {
 	st, _, usage := usageHarness(t, false)
 	usage.set("ab", "cdef", "gh")
 
-	id := st.Command(t, "usage:subscribe", protocol.UsageSubscribe{ExecutionID: "e1", Chunk: 1, Offset: 4})
-	m := &mirror{chunks: []string{"\x01\x01ab", "\x01\x01cd"}}
+	id := st.Command(t, "usage:subscribe", protocol.UsageSubscribe{ExecutionID: "e1", Chunk: 1, Offset: 5})
+	m := &mirror{chunks: []string{"\x02\x01\x01ab", "\x02\x01\x01cd"}}
 	m.take(t, st, id)
-	assert.Equal(t, []string{"\x01\x01ab", "\x01\x01cdef", "\x01\x01gh"}, m.chunks)
-	assert.Equal(t, protocol.UsageSubscribeResult{Chunk: 2, Offset: 4, Stopped: protocol.UsageSubscribeStopCaughtUp}, usageResult(t, st, id))
+	assert.Equal(t, []string{"\x02\x01\x01ab", "\x02\x01\x01cdef", "\x02\x01\x01gh"}, m.chunks)
+	assert.Equal(t, protocol.UsageSubscribeResult{Chunk: 2, Offset: 5, Stopped: protocol.UsageSubscribeStopCaughtUp}, usageResult(t, st, id))
 }
 
 // A killed daemon can have sent more than it stored; the station keeps that.
@@ -139,7 +139,7 @@ func TestUsageSubscribe_Cancel(t *testing.T) {
 	id := st.Command(t, "usage:subscribe", protocol.UsageSubscribe{ExecutionID: "e1", Follow: true})
 	(&mirror{}).take(t, st, id)
 	st.Send(t, "cancel", "", protocol.Cancel{Command: id})
-	assert.Equal(t, protocol.UsageSubscribeResult{Offset: 4, Stopped: protocol.UsageSubscribeStopCancelled}, usageResult(t, st, id))
+	assert.Equal(t, protocol.UsageSubscribeResult{Offset: 5, Stopped: protocol.UsageSubscribeStopCancelled}, usageResult(t, st, id))
 }
 
 func TestUsageSubscribe_Refusals(t *testing.T) {

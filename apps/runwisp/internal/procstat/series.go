@@ -15,19 +15,23 @@ import (
 
 // A run's history is a list of chunks, each a run of equally long buckets:
 //
-//	[0x01 version][interval_ms uvarint] then per bucket [ΔCPU zz-varint][ΔRSS zz-varint]
+//	[0x02 version][interval_ms uvarint][cores uvarint]
+//	then per bucket [ΔCPU zz-varint][ΔRSS zz-varint]
 //
-// up to the end of the data. CPU is the average over the bucket in 0.1% of a
-// core, RSS the highest reading inside it in KiB, each stored as the difference
-// from the bucket before it (from 0 for a chunk's first). Averages add up, so the
-// tasks of the machine history stack to its total. Buckets follow one another
-// without gaps from the chunk's start; where nothing was measured, a new chunk
-// starts.
+// up to the end of the data. CPU is the average over the bucket in 0.1% of one
+// core, which a reader divides by cores for the share of the whole machine;
+// RSS is the highest reading inside it in KiB. Each is stored as the difference
+// from the bucket before it (from 0 for a chunk's first). Averages add up, so
+// the tasks of the machine history stack to its total. Buckets follow one
+// another without gaps from the chunk's start; where nothing was measured, a
+// new chunk starts.
 //
 // The station stores and decodes the same bytes, so the format is part of its
 // protocol too: packages/asyncapi/asyncapi.yaml, "Usage series".
 const (
-	seriesVersion = 1
+	// seriesVersion 1 only ever came from unreleased builds, before the header
+	// carried the core count.
+	seriesVersion = 2
 
 	// Buckets get longer as a run ages: firstInterval for the first 30 of them,
 	// then twice as long for the next 30, and so on up to maxInterval.
@@ -43,7 +47,7 @@ const (
 
 // sample is one stored bucket.
 type sample struct {
-	cpu int64 // 0.1% of a core
+	cpu int64 // 0.1% of one core
 	rss int64 // KiB
 }
 
@@ -54,17 +58,17 @@ type bucket struct {
 	rss int64 // KiB
 }
 
-// cpuUnits is CPU time used over dt in 0.1% of a core, rounded up. Any change
-// counts as at least 1, so 0 always means idle: even a total that fell did so
-// because a process that had used CPU exited.
-func cpuUnits(used, dt time.Duration) int64 {
+// cpuUnits is CPU time used over dt in 0.1% of one core, rounded up and capped
+// at every core busy. Any change counts as at least 1, so 0 always means idle:
+// even a total that fell did so because a process that had used CPU exited.
+func cpuUnits(used, dt time.Duration, cores int) int64 {
 	if used == 0 {
 		return 0
 	}
 	if dt < minCPUWindow {
 		return 1
 	}
-	return max(1, int64((used*1000+dt-1)/dt))
+	return min(1000*int64(cores), max(1, int64((used*1000+dt-1)/dt)))
 }
 
 // intervalFor is how long a bucket starting at a run's age is.
@@ -85,6 +89,7 @@ type series struct {
 	seq      int
 	startMs  int64
 	interval time.Duration
+	cores    int // of the machine, the whole that CPU is a share of
 	data     []byte
 	buckets  int // closed, in data
 	last     sample
@@ -100,14 +105,16 @@ type series struct {
 	hasOpen bool
 }
 
-func newSeries(runID string, started time.Time) series {
-	s := series{key: runID}
+func newSeries(runID string, started time.Time, cores int) series {
+	s := series{key: runID, cores: max(1, cores)}
 	s.begin(started.UnixMilli(), firstInterval)
 	return s
 }
 
-func newFixedSeries(key string, interval, span time.Duration) series {
-	return series{key: key, fixed: true, interval: interval, span: span}
+// newFixedSeries starts a series of the machine history; every chunk it writes
+// has seq as its Seq.
+func newFixedSeries(key string, interval, span time.Duration, cores, seq int) series {
+	return series{key: key, seq: seq, fixed: true, interval: interval, span: span, cores: max(1, cores)}
 }
 
 // begin starts an empty chunk.
@@ -115,11 +122,12 @@ func (s *series) begin(startMs int64, interval time.Duration) {
 	s.startMs, s.interval = startMs, interval
 	s.buckets, s.last, s.nonzero = 0, sample{}, false
 	s.data = binary.AppendUvarint([]byte{seriesVersion}, uint64(interval.Milliseconds()))
+	s.data = binary.AppendUvarint(s.data, uint64(s.cores))
 }
 
 // Synthesize builds the history a run would have left had each of its buckets
 // measured what at returns for that bucket's start. For demo data.
-func Synthesize(runID string, start, end time.Time, at func(age time.Duration) (cpuPercent float64, memoryBytes int64)) []model.UsageChunk {
+func Synthesize(runID string, start, end time.Time, cores int, at func(age time.Duration) (cpuPercent float64, memoryBytes int64)) []model.UsageChunk {
 	var chunks []model.UsageChunk
 	keep := func(c model.UsageChunk) {
 		if n := len(chunks); n > 0 && chunks[n-1].Seq == c.Seq {
@@ -128,10 +136,11 @@ func Synthesize(runID string, start, end time.Time, at func(age time.Duration) (
 		}
 		chunks = append(chunks, c)
 	}
-	s := newSeries(runID, start)
+	s := newSeries(runID, start, cores)
 	for age := time.Duration(0); start.Add(age).Before(end); age += intervalFor(age) {
 		cpu, rss := at(age)
-		s.add(start.Add(age), age, time.Duration(cpu/100*float64(intervalFor(age))), rss/1024, keep)
+		used := time.Duration(cpu / 100 * float64(intervalFor(age)) * float64(max(1, cores)))
+		s.add(start.Add(age), age, used, rss/1024, keep)
 	}
 	s.end(keep)
 	return chunks
@@ -193,7 +202,7 @@ func floorMs(ms, step int64) int64 {
 
 // close appends the open bucket to the chunk.
 func (s *series) close(flush func(model.UsageChunk)) {
-	b := sample{cpu: cpuUnits(s.open.cpu, s.interval), rss: s.open.rss}
+	b := sample{cpu: cpuUnits(s.open.cpu, s.interval, s.cores), rss: s.open.rss}
 	s.data = binary.AppendVarint(s.data, b.cpu-s.last.cpu)
 	s.data = binary.AppendVarint(s.data, b.rss-s.last.rss)
 	s.last = b
@@ -211,7 +220,9 @@ func (s *series) close(flush func(model.UsageChunk)) {
 func (s *series) seal(startMs int64, interval time.Duration, flush func(model.UsageChunk)) {
 	if s.buckets > 0 {
 		s.store(flush)
-		s.seq++
+		if !s.fixed {
+			s.seq++
+		}
 	}
 	s.begin(startMs, interval)
 }
@@ -249,7 +260,7 @@ func (s *series) chunk() (c model.UsageChunk, ok bool) {
 // Interval is how long a chunk's buckets are; ok is false for data that isn't a
 // chunk of a known version.
 func Interval(c model.UsageChunk) (interval time.Duration, ok bool) {
-	ms, _, err := header(c.Data)
+	ms, _, _, err := header(c.Data)
 	return time.Duration(ms) * time.Millisecond, err == nil
 }
 
@@ -257,10 +268,11 @@ var errTruncated = errors.New("usage chunk is cut short")
 
 // Decode returns a chunk's buckets.
 func Decode(c model.UsageChunk) ([]model.UsagePoint, error) {
-	interval, rest, err := header(c.Data)
+	interval, cores, rest, err := header(c.Data)
 	if err != nil {
 		return nil, err
 	}
+	share := 10 * float64(cores) // units per percent of the whole machine
 	var points []model.UsagePoint
 	var last sample
 	at := c.StartMs
@@ -276,25 +288,30 @@ func Decode(c model.UsageChunk) ([]model.UsagePoint, error) {
 		rest = rest[n+m:]
 		last = sample{cpu: last.cpu + cpu, rss: last.rss + rss}
 		end := at + interval
-		points = append(points, model.UsagePoint{StartAt: at, EndAt: end, CPUPercent: float64(last.cpu) / 10, MemoryBytes: last.rss * 1024})
+		points = append(points, model.UsagePoint{StartAt: at, EndAt: end, CPUPercent: float64(last.cpu) / share, MemoryBytes: last.rss * 1024})
 		at = end
 	}
 	return points, nil
 }
 
-// header splits a chunk into its bucket length in ms and its buckets.
-func header(data []byte) (intervalMs int64, buckets []byte, err error) {
+// header splits a chunk into its bucket length in ms, the machine's core count
+// and its buckets.
+func header(data []byte) (intervalMs, cores int64, buckets []byte, err error) {
 	if len(data) == 0 {
-		return 0, nil, errTruncated
+		return 0, 0, nil, errTruncated
 	}
 	if v := data[0]; v != seriesVersion {
-		return 0, nil, fmt.Errorf("usage chunk has unknown version %d", v)
+		return 0, 0, nil, fmt.Errorf("usage chunk has unknown version %d", v)
 	}
 	ms, n := binary.Uvarint(data[1:])
 	if n <= 0 || ms == 0 {
-		return 0, nil, errTruncated
+		return 0, 0, nil, errTruncated
 	}
-	return int64(ms), data[1+n:], nil
+	c, m := binary.Uvarint(data[1+n:])
+	if m <= 0 || c == 0 {
+		return 0, 0, nil, errTruncated
+	}
+	return int64(ms), int64(c), data[1+n+m:], nil
 }
 
 // Downsample merges neighbouring points until each covers about 1/n of the

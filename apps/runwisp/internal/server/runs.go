@@ -59,7 +59,7 @@ func (srv *Server) registerProtectedHumaRoutes(r chi.Router) {
 		Method:      http.MethodGet,
 		Path:        "/api/system/usage",
 		Summary:     "Get the machine's CPU and memory history, by task",
-		Description: "The machine's CPU and memory, RunWisp's own and each task's, on one grid of up to about 720 buckets. Buckets are 5 seconds long for a range up to an hour, 15 seconds up to a day, 30 seconds up to 3 days, 15 minutes up to 7 days and 30 minutes beyond, merged further where the range holds more; kept for 30 days. CPU is the average over a bucket in percent of one core, memory the highest reading. Tasks that used nothing in the range are left out.",
+		Description: "The machine's CPU and memory, RunWisp's own and each task's, on one grid of up to about 720 buckets. Buckets are 5 seconds long when since is within the last hour, 15 seconds within the last day, 30 seconds within the last 3 days, 15 minutes within the last 7 days and 30 minutes beyond, merged further where the range holds more; kept for 30 days. CPU is the average over a bucket as a percentage of the whole machine (100 = every core busy), memory the highest reading. Tasks that used nothing in the range are left out.",
 		Tags:        []string{"System"},
 	}, srv.humaGetUsageHistory)
 
@@ -437,6 +437,11 @@ func (srv *Server) humaGetRunUsage(ctx context.Context, input *RunUsageInput) (*
 	chunks, err := srv.usageChunks(ctx, run.ID)
 	if err != nil {
 		return nil, mapDomainError(ctx, err, "Failed to fetch run usage")
+	}
+	// Chunks come oldest first: one whose successor starts by since ends before
+	// it, so a long-running service's older history isn't decoded at all.
+	for len(chunks) > 1 && !input.Since.IsZero() && chunks[1].StartMs <= input.Since.UnixMilli() {
+		chunks = chunks[1:]
 	}
 	points := []model.UsagePoint{}
 	for _, c := range chunks {

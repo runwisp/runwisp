@@ -5,8 +5,9 @@
   One measure of the machine over time, stacked by what uses it: a band per
   layer, bottom up, and the machine's total as a line above them, so the space
   between is everything else. The same plot as UsageChart (dashed hairlines at
-  the top and half, a round top value on the right, times below); `hoveredAt` is
-  the start of the bucket pointed at, shared with the other measure's chart.
+  the top and half, a round top value on the right, times below). The moment
+  pointed at is the caller's: `hoveredAt` is the start of its bucket, shared
+  with the other measure's chart, and `onpoint` reports a new one.
 -->
 <script lang="ts">
     import { formatDuration } from "../utils/format.js";
@@ -47,8 +48,12 @@
         live?: boolean;
         /** Holds the keyboard slider; off for a chart that shares `hoveredAt` with one that does. */
         slider?: boolean;
+        /** What else the slider reads at a bucket, after this chart's value: the other measure's. */
+        readAlso?: (index: number) => string;
         /** Unix ms of the start of the bucket pointed at. */
         hoveredAt?: number | undefined;
+        /** Called with the start of the bucket this chart points at, or undefined when it lets go. */
+        onpoint: (at: number | undefined) => void;
     }
 
     let {
@@ -68,7 +73,9 @@
         capacity = "",
         live = false,
         slider = true,
-        hoveredAt = $bindable(),
+        readAlso,
+        hoveredAt,
+        onpoint,
     }: Props = $props();
 
     const uid = $props.id();
@@ -90,6 +97,9 @@
         return index < 0 ? undefined : index;
     });
     let read = $derived(picked ?? (n > 0 ? n - 1 : undefined));
+    // The plot stretches the viewBox sideways; the hatch undoes that to stay at 45°.
+    let plotWidth = $state(0);
+    let hatchScale = $derived(plotWidth > 0 ? WIDTH / plotWidth : 1);
 
     const x = (at: number) => (Math.min(1, Math.max(0, (at - from) / span)) * WIDTH).toFixed(1);
     const y = (value: number) => (HEIGHT * (1 - value / top)).toFixed(1);
@@ -117,18 +127,18 @@
             step,
             from + ((event.clientX - box.left) / box.width) * span,
         );
-        hoveredAt = index < 0 ? undefined : times[index];
+        onpoint(index < 0 ? undefined : times[index]);
     }
 
     // A mouse reads while it is over the plot. A tap or a drag keeps its moment
     // (a lifted finger leaves at once) until a tap lands outside every plot.
     function leave(event: PointerEvent): void {
-        if (event.pointerType === "mouse") hoveredAt = undefined;
+        if (event.pointerType === "mouse") onpoint(undefined);
     }
 
     function tapOutside(event: PointerEvent): void {
         if (event.target instanceof Element && event.target.closest("[data-usage-plot]")) return;
-        if (event.pointerType !== "mouse") hoveredAt = undefined;
+        if (event.pointerType !== "mouse") onpoint(undefined);
     }
 
     function when(i: number): string {
@@ -165,6 +175,7 @@
             class="relative min-w-0 flex-1 touch-pan-y border-b border-outline-hover group-has-[input:focus-visible]/usage:ring-2 group-has-[input:focus-visible]/usage:ring-ring group-has-[input:focus-visible]/usage:ring-offset-2"
             style:height="{String(HEIGHT)}px"
             data-usage-plot
+            bind:clientWidth={plotWidth}
             onpointermove={pointAt}
             onpointerdown={pointAt}
             onpointerleave={leave}
@@ -177,24 +188,35 @@
                 class="absolute inset-0 size-full"
                 aria-hidden="true"
             >
-                <defs>
-                    <pattern
-                        id="usage-hatch-{uid}"
-                        width="4"
-                        height="4"
-                        patternUnits="userSpaceOnUse"
-                        patternTransform="rotate(45)"
-                    >
-                        <rect width="4" height="4" fill="currentColor" fill-opacity="0.35" />
-                        <line x1="0" y1="0" x2="0" y2="4" stroke="currentColor" stroke-width="2" />
-                    </pattern>
-                </defs>
                 {#each layers as layer, index (layer.key)}
                     <g class={layer.color}>
+                        {#if layer.hatched}
+                            <!-- Inside the layer's group so currentColor is the layer's colour:
+                                 a pattern takes it from where it sits, not where it's used. -->
+                            <pattern
+                                id="usage-hatch-{uid}-{String(index)}"
+                                width="4"
+                                height="4"
+                                patternUnits="userSpaceOnUse"
+                                patternTransform="scale({String(hatchScale)} 1) rotate(45)"
+                            >
+                                <rect width="4" height="4" class="fill-outline-faint" />
+                                <line
+                                    x1="0"
+                                    y1="0"
+                                    x2="0"
+                                    y2="4"
+                                    stroke="currentColor"
+                                    stroke-width="2"
+                                />
+                            </pattern>
+                        {/if}
                         {#each stretches as [first, last] (first)}
                             <path
                                 d={band(index, first, last)}
-                                fill={layer.hatched ? `url(#usage-hatch-${uid})` : "currentColor"}
+                                fill={layer.hatched
+                                    ? `url(#usage-hatch-${uid}-${String(index)})`
+                                    : "currentColor"}
                             />
                         {/each}
                     </g>
@@ -236,12 +258,14 @@
             aria-label="Moment in the history"
             aria-valuetext={read === undefined
                 ? ""
-                : when(read) + ", " + label + " " + format(shown[read] ?? 0)}
+                : [when(read), label + " " + format(shown[read] ?? 0), readAlso?.(read)]
+                      .filter(Boolean)
+                      .join(", ")}
             min="0"
             max={n - 1}
-            bind:value={() => picked ?? n - 1, (index) => (hoveredAt = times[index])}
-            onfocus={() => (hoveredAt = times.at(-1))}
-            onblur={() => (hoveredAt = undefined)}
+            bind:value={() => picked ?? n - 1, (index) => onpoint(times[index])}
+            onfocus={() => onpoint(times.at(-1))}
+            onblur={() => onpoint(undefined)}
         />
     {/if}
 </div>

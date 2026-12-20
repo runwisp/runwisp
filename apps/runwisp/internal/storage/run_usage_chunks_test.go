@@ -30,11 +30,9 @@ func TestUsageChunksGrowInPlaceAndGoWithTheirRun(t *testing.T) {
 	first := model.UsageChunk{Series: ids[0], Seq: 0, StartMs: 1000, Data: []byte{1, 2}}
 	second := model.UsageChunk{Series: ids[0], Seq: 1, StartMs: 2000, Data: []byte{1, 4}}
 	other := model.UsageChunk{Series: ids[1], Seq: 0, StartMs: 3000, Data: []byte{1, 8}}
-	for _, c := range []model.UsageChunk{second, first, other} {
-		require.NoError(t, db.SaveUsageChunk(ctx, c))
-	}
+	require.NoError(t, db.SaveUsageChunks(ctx, []model.UsageChunk{second, first, other}))
 	first.Data = []byte{1, 2, 3, 4}
-	require.NoError(t, db.SaveUsageChunk(ctx, first))
+	require.NoError(t, db.SaveUsageChunks(ctx, []model.UsageChunk{first}))
 
 	got, err := db.UsageChunks(ctx, ids[0])
 	require.NoError(t, err)
@@ -55,9 +53,10 @@ func TestUsageHistoryIsKeptPerLengthAndExpires(t *testing.T) {
 	require.NoError(t, err)
 	defer db.Close()
 
-	// [version][interval in ms] then the buckets.
+	// [version][interval in ms][cores] then the buckets.
 	chunk := func(series string, interval time.Duration, start int64, buckets ...byte) model.UsageChunk {
-		data := binary.AppendUvarint([]byte{1}, uint64(interval.Milliseconds()))
+		data := binary.AppendUvarint([]byte{2}, uint64(interval.Milliseconds()))
+		data = binary.AppendUvarint(data, 1)
 		return model.UsageChunk{Series: series, StartMs: start, Data: append(data, buckets...)}
 	}
 	require.NoError(t, db.SaveUsageHistory(ctx, model.UsageHistoryWrite{Chunks: []model.UsageChunk{
@@ -73,7 +72,7 @@ func TestUsageHistoryIsKeptPerLengthAndExpires(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 	assert.Equal(t, "task:a", got[0].Series)
-	assert.Len(t, got[0].Data, 7)
+	assert.Len(t, got[0].Data, 8)
 
 	got, err = db.UsageHistory(ctx, 15, 0, 1000)
 	require.NoError(t, err)
@@ -81,4 +80,12 @@ func TestUsageHistoryIsKeptPerLengthAndExpires(t *testing.T) {
 	got, err = db.UsageHistory(ctx, 15, 1000, 1001)
 	require.NoError(t, err)
 	assert.Len(t, got, 1)
+
+	// The same bucket from another daemon start is kept beside it.
+	later := chunk("host", 15*time.Second, 1000, 2, 2)
+	later.Seq = 1
+	require.NoError(t, db.SaveUsageHistory(ctx, model.UsageHistoryWrite{Chunks: []model.UsageChunk{later}}))
+	got, err = db.UsageHistory(ctx, 15, 1000, 1001)
+	require.NoError(t, err)
+	assert.Len(t, got, 2)
 }

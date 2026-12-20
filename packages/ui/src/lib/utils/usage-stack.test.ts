@@ -12,24 +12,30 @@ import {
     restOfSystem,
     stackTops,
     summarize,
+    TaskColorSlots,
     usageLayers,
+    type UsageLayer,
 } from "./usage-stack.js";
 
+/** A task's CPU is a tenth of its size, as a share of the machine; its memory the size. */
 function history(tasks: Record<string, number>): UsageHistory {
     const names = Object.keys(tasks);
     return {
         step: 5000,
-        cpuCores: 4,
         memoryTotal: 1000,
         times: [0, 5000],
-        host: { cpu: [300, 300], memory: [900, 900] },
+        host: { cpu: [40, 40], memory: [900, 900] },
         runwisp: { cpu: [1, 1], memory: [10, 10] },
-        tasks: names.map((name) => ({
-            name,
-            cpu: [tasks[name] ?? 0, tasks[name] ?? 0],
-            memory: [tasks[name] ?? 0, tasks[name] ?? 0],
-        })),
+        tasks: names.map((name) => {
+            const size = tasks[name] ?? 0;
+            return { name, cpu: [size / 10, size / 10], memory: [size, size] };
+        }),
     };
+}
+
+/** Each task layer's colour by its task. */
+function colorsOf(layers: readonly UsageLayer[]): Map<string, string> {
+    return new Map(layers.filter((l) => l.key.startsWith("task:")).map((l) => [l.label, l.color]));
 }
 
 describe("usageLayers", () => {
@@ -51,11 +57,39 @@ describe("usageLayers", () => {
         expect(layers.at(-1)?.memory).toEqual([3, 3]);
     });
 
-    it("keeps a task's colour while the coloured set stays the same", () => {
-        const order = ["x", "y"];
-        const first = usageLayers(history({ x: 10, y: 20 }), order);
-        const second = usageLayers(history({ x: 30, y: 5 }), order);
-        expect(first.map((l) => l.color)).toEqual(second.map((l) => l.color));
+    it("keeps a task's colour while its rank or the task order changes", () => {
+        const slots = new TaskColorSlots();
+        const first = usageLayers(history({ x: 10, y: 20 }), ["x", "y"], slots);
+        const second = usageLayers(history({ x: 30, y: 5 }), ["y", "x"], slots);
+        expect(first[1]?.label).toBe("x");
+        expect(second.map((l) => l.color).sort()).toEqual(first.map((l) => l.color).sort());
+        expect(colorsOf(second).get("x")).toBe(colorsOf(first).get("x"));
+    });
+
+    it("keeps a task's colour when a newcomer enters and another leaves", () => {
+        const slots = new TaskColorSlots();
+        const order = ["a", "b", "c"];
+        const first = colorsOf(usageLayers(history({ a: 10, b: 20 }), order, slots));
+        const second = colorsOf(usageLayers(history({ b: 20, c: 30 }), order, slots));
+        expect(second.get("b")).toBe(first.get("b"));
+        expect(second.get("c")).toBe(first.get("a"));
+        expect(new Set(second.values()).size).toBe(2);
+    });
+
+    it("never recolours a task that stayed on the chart when an old one returns", () => {
+        const colors = new TaskColorSlots();
+        expect(colors.resolve(["a"]).get("a")).toBe("text-chart-1");
+        const stayed = colors.resolve(["b"]).get("b");
+        const back = colors.resolve(["a", "b"]);
+        expect(back.get("b")).toBe(stayed);
+        expect(back.get("a")).not.toBe(stayed);
+    });
+
+    it("hands out only distinct colours for the visible tasks", () => {
+        const h = history({ a: 70, b: 60, c: 50, d: 40, e: 30, f: 20, g: 10 });
+        const colors = colorsOf(usageLayers(h, [], new TaskColorSlots()));
+        expect(colors.size).toBe(6);
+        expect(new Set(colors.values()).size).toBe(6);
     });
 
     it("has no 'other' layer with six tasks or fewer", () => {
@@ -102,7 +136,7 @@ describe("stack helpers", () => {
     });
 
     it("leaves the rest of the machine, never below zero", () => {
-        expect(restOfSystem(history({ a: 100 }), "cpu")).toEqual([199, 199]);
+        expect(restOfSystem(history({ a: 100 }), "cpu")).toEqual([29, 29]);
         expect(restOfSystem(history({ a: 2000 }), "memory")).toEqual([0, 0]);
     });
 

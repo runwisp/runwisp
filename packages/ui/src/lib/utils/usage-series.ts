@@ -18,9 +18,14 @@ export function niceCeilBytes(peak: number): number {
     return niceCeil(peak / unit) * unit;
 }
 
-/** "0%", "0.3%", "42%", "380%": one decimal only where it matters. */
+/**
+ * A share of the whole machine: "0%", "<0.1%", "0.3%", "42%", one decimal only
+ * where it matters. 0% always means idle, so light use never rounds down to it.
+ */
 export function formatCpu(percent: number): string {
-    return (percent < 10 ? String(Math.round(percent * 10) / 10) : percent.toFixed(0)) + "%";
+    if (percent >= 10) return percent.toFixed(0) + "%";
+    const rounded = Math.round(percent * 10) / 10;
+    return percent > 0 && rounded === 0 ? "<0.1%" : String(rounded) + "%";
 }
 
 /** The points without a gap between them, as separate stretches. */

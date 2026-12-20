@@ -272,7 +272,7 @@ func New(opts Options) (*Server, error) {
 	if s.runOutputLines == nil {
 		s.runOutputLines = noOutputLines
 	}
-	s.metrics = NewMetricsCollector(32) // ~2.5 min at 5s intervals; sampling starts in Start()
+	s.metrics = NewMetricsCollector(120) // ~10 min at 5s intervals; sampling starts in Start()
 	s.metrics.record = opts.RecordUsage
 	s.stats.latest = s.metrics.Latest
 	s.daemonLogBuffer = opts.DaemonLogBuffer

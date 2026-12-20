@@ -12,15 +12,26 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/storage/sqlcdb"
 )
 
-// SaveUsageChunk stores a chunk of a run's CPU and memory history, replacing the
-// shorter version of it stored before.
-func (db *SQLiteDatabase) SaveUsageChunk(ctx context.Context, c model.UsageChunk) error {
-	return db.q.UpsertUsageChunk(ctx, sqlcdb.UpsertUsageChunkParams{
-		RunID:   c.Series,
-		Seq:     int64(c.Seq),
-		StartMs: c.StartMs,
-		Data:    c.Data,
-	})
+// SaveUsageChunks stores chunks of runs' CPU and memory history in one
+// transaction, each replacing the shorter version of it stored before.
+func (db *SQLiteDatabase) SaveUsageChunks(ctx context.Context, chunks []model.UsageChunk) error {
+	tx, err := db.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := db.q.WithTx(tx)
+	for _, c := range chunks {
+		if err := q.UpsertUsageChunk(ctx, sqlcdb.UpsertUsageChunkParams{
+			RunID:   c.Series,
+			Seq:     int64(c.Seq),
+			StartMs: c.StartMs,
+			Data:    c.Data,
+		}); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // UsageChunks returns the stored chunks of a run's history, oldest first. A
@@ -55,6 +66,7 @@ func (db *SQLiteDatabase) SaveUsageHistory(ctx context.Context, w model.UsageHis
 			Series:    c.Series,
 			IntervalS: int64(interval / time.Second),
 			StartMs:   c.StartMs,
+			Seq:       int64(c.Seq),
 			Data:      c.Data,
 		}); err != nil {
 			return err
@@ -77,7 +89,7 @@ func (db *SQLiteDatabase) UsageHistory(ctx context.Context, intervalS, fromMs, t
 	}
 	chunks := make([]model.UsageChunk, len(rows))
 	for i, r := range rows {
-		chunks[i] = model.UsageChunk{Series: r.Series, StartMs: r.StartMs, Data: r.Data}
+		chunks[i] = model.UsageChunk{Series: r.Series, Seq: int(r.Seq), StartMs: r.StartMs, Data: r.Data}
 	}
 	return chunks, nil
 }

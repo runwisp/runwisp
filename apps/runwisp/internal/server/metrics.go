@@ -168,8 +168,8 @@ func HostSample() model.MetricsSample {
 	return s
 }
 
-// loadPercent expresses a 1-minute load average as a percentage of the core
-// count, capped at 100: what cpuUsage reports.
+// loadPercent expresses a 1-minute load average as a share of the whole
+// machine, capped at 100: what cpuUsage reports.
 func loadPercent(load1 float64) float64 {
 	return min(load1/float64(runtime.NumCPU())*100, 100)
 }

@@ -108,13 +108,13 @@ info:
     A frame with an `id` is a COMMAND and gets exactly one `result` with
     `replyTo` set to that id (a log subscription first streams `log:lines`
     frames with the same `replyTo`, a log:search `log:search:hits` frames
-    and a usage:subscribe `usage:chunks` frames, before its `result`). A result's `data` is the
-    command's own result (its `...Result` schema; absent when it has none);
-    a failed command's result carries `error` instead. Ids are unique per
-    sender per connection; the daemon refuses a log:subscribe, log:search or
-    usage:subscribe reusing the id of one still running as `invalid`. The station ends a
-    streaming command early with `cancel`; the command still ends with its
-    `result`.
+    and a usage:subscribe `usage:chunks` frames, before its `result`). A
+    result's `data` is the command's own result (its `...Result` schema;
+    absent when it has none); a failed command's result carries `error`
+    instead. Ids are unique per sender per connection; the daemon refuses a
+    log:subscribe, log:search or usage:subscribe reusing the id of one still
+    running as `invalid`. The station ends a streaming command early with
+    `cancel`; the command still ends with its `result`.
 
     ## Session
 
@@ -248,16 +248,19 @@ info:
     A run's CPU and memory history (usage:chunks `data`) is a list of chunks
     numbered from 0, each a run of equally long buckets:
 
-    - byte 0: the version, 1. Refuse any other.
+    - byte 0: the version, 2. Refuse any other.
     - the bucket length in ms, an unsigned LEB128 varint.
+    - the machine's CPU core count, an unsigned LEB128 varint, at least 1.
     - then per bucket, up to the end of the data: the CPU difference and the
       memory difference from the bucket before (from 0 for the chunk's
       first), each a zigzag LEB128 varint (Go's `binary.AppendVarint`).
 
     CPU is the average over the bucket in 0.1 % of one core, rounded up: 0
-    only when the run was idle. Memory is the highest resident size inside
-    the bucket in KiB. Both are summed over the run's processes. Buckets follow one another
-    without gaps from UsageChunk `startAt`. A chunk starting later than the
+    only when the run was idle. Divide it by 10 and by the core count for the
+    share of the whole machine (100 % is every core busy). Memory is the
+    highest resident size inside the bucket in KiB. Both are summed over the
+    run's processes. Buckets follow one another without gaps from UsageChunk
+    `startAt`. A chunk starting later than the
     one before it ends means nothing was measured in between (the host was
     suspended, say); one starting earlier means the clock was set back.
 

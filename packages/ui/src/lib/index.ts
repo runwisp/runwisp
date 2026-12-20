@@ -64,10 +64,12 @@ export {
     bucketIndexAt,
     restOfSystem,
     summarize,
+    TaskColorSlots,
     usageLayers,
     type UsageLayer,
     type UsageMetric,
 } from "./utils/usage-stack.js";
+export type { TimedValue } from "./utils/timed-series.js";
 export { default as StatusDot, type StatusDotTone } from "./components/StatusDot.svelte";
 export { default as StatusIndicator } from "./components/StatusIndicator.svelte";
 export { default as Table } from "./components/Table.svelte";
@@ -117,6 +119,7 @@ export {
     runPhaseOrder,
     formatTriggeredByLabel,
     instanceSuffix,
+    liveUsageLabel,
     runUsageLabel,
     runUsageScale,
     usageLevel,

@@ -5,8 +5,8 @@
   The machine's CPU and memory over time, split into what uses it: RunWisp, the
   tasks that use the most, the rest of the tasks, and (between the stack and the
   machine's line) everything else on the host. A table under the charts lists
-  every task, reading the moment pointed at. CPU here is a share of the whole
-  machine, like the dashboard's card, not the API's percent of one core.
+  every task, reading the moment pointed at. CPU everywhere is a share of the
+  whole machine: 100% is every core busy.
 -->
 <script lang="ts">
     import { resolve } from "$app/paths";
@@ -24,10 +24,13 @@
         restOfSystem,
         StackedUsageChart,
         summarize,
+        TaskColorSlots,
         usageLayers,
+        type UsageMetric,
     } from "@runwisp/ui";
     import { systemApi } from "$lib/api";
     import { taskStore } from "$lib/stores";
+    import { sortResourceRows, type ResourceSort } from "$lib/utils/resource-rows.js";
 
     const HOUR_MS = 3_600_000;
     const RANGES = [
@@ -51,26 +54,13 @@
         to: number;
     }
 
-    /** CPU as a share of the whole machine instead of percent of one core. */
-    function machineShare(history: UsageHistory): UsageHistory {
-        const cores = history.cpuCores;
-        if (cores <= 0) return history;
-        const share = <T extends { cpu?: number[] | null }>(series: T): T => ({
-            ...series,
-            cpu: (series.cpu ?? []).map((v) => v / cores),
-        });
-        return {
-            ...history,
-            host: share(history.host),
-            runwisp: share(history.runwisp),
-            tasks: (history.tasks ?? []).map(share),
-        };
-    }
-
     let range = $state(24 * HOUR_MS);
     let loaded = $state.raw<Frame | undefined>(undefined);
     let failed = $state(false);
+    // The start of the bucket pointed at, read by both charts and the table, and
+    // the chart it was pointed at in, which the table sorts by.
     let hoveredAt = $state<number | undefined>(undefined);
+    let hoveredMetric = $state<UsageMetric>("cpu");
     // Off, the charts scale to the tasks, which a busy machine can dwarf.
     let wholeMachine = $state(true);
 
@@ -82,9 +72,12 @@
         const load = async () => {
             let wait = MAX_REFRESH_MS;
             try {
+                // The axis and the request share one clock, so a daemon whose
+                // clock is off never pushes buckets past the chart's edge.
                 const to = Date.now();
-                const history = machineShare(
-                    await systemApi.getUsageHistory(new Date(to - request)),
+                const history = await systemApi.getUsageHistory(
+                    new Date(to - request),
+                    new Date(to),
                 );
                 if (stale) return;
                 loaded = { range: request, history, from: to - request, to };
@@ -112,8 +105,8 @@
     let times = $derived(history?.times ?? []);
     let step = $derived(history?.step ?? 0);
     let order = $derived(taskStore.items.map((t) => t.name));
-    let layers = $derived(history ? usageLayers(history, order) : []);
-    let cores = $derived(history?.cpuCores ?? 0);
+    const taskColors = new TaskColorSlots();
+    let layers = $derived(history ? usageLayers(history, order, taskColors) : []);
     let memoryTotal = $derived(history?.memoryTotal ?? 0);
     let picked = $derived.by(() => {
         if (hoveredAt === undefined || step <= 0) return undefined;
@@ -121,55 +114,90 @@
         return index < 0 ? undefined : index;
     });
     let at = $derived(picked ?? times.length - 1);
+    let sort = $derived.by((): ResourceSort => {
+        if (picked === undefined) return "average-memory";
+        return { metric: hoveredMetric, index: picked };
+    });
+
+    function pointIn(metric: UsageMetric): (at: number | undefined) => void {
+        return (at) => {
+            hoveredAt = at;
+            hoveredMetric = metric;
+        };
+    }
+
+    /** What a chart's headline reads at a bucket: the machine, or with it hidden the stack. */
+    function shownAt(metric: UsageMetric, index: number): number {
+        if (wholeMachine) return history?.host[metric]?.[index] ?? 0;
+        return layers.reduce((sum, layer) => sum + (layer[metric][index] ?? 0), 0);
+    }
 
     interface Row {
         name: string;
-        task?: string;
+        /** The task the row links to; unset for RunWisp and the machine. */
+        task: string | undefined;
         swatch: "band" | "hatched" | "line" | "none";
         color: string;
         cpu: number[];
         memory: number[];
+        averageCpu: number;
+        peakMemory: number;
     }
-    let rows = $derived.by((): Row[] => {
+    // Built when the history or the scale changes; pointing at a moment only re-sorts them.
+    let unsortedRows = $derived.by((): Row[] => {
         if (!history) return [];
-        const colorOf = (name: string) => layers.find((l) => l.tasks.includes(name));
-        const tasks = (history.tasks ?? []).map((t) => ({
-            name: t.name,
-            task: t.name,
-            swatch: "band" as const,
-            color: colorOf(t.name)?.color ?? "text-chart-other",
-            cpu: t.cpu ?? [],
-            memory: t.memory ?? [],
-        }));
-        tasks.sort((a, b) => summarize(b.memory).peak - summarize(a.memory).peak);
-        const runwisp: Row = {
-            name: "RunWisp",
-            swatch: "hatched",
-            color: "text-chart-other",
-            cpu: history.runwisp.cpu ?? [],
-            memory: history.runwisp.memory ?? [],
-        };
-        if (!wholeMachine) return [...tasks, runwisp];
-        // The space between the stack and the machine's line: no band of its own.
+        const row = (
+            name: string,
+            swatch: Row["swatch"],
+            color: string,
+            cpu: number[],
+            memory: number[],
+            task?: string,
+        ): Row => ({
+            name,
+            task,
+            swatch,
+            color,
+            cpu,
+            memory,
+            averageCpu: summarize(cpu).average,
+            peakMemory: summarize(memory).peak,
+        });
+        const colorOf = (name: string) =>
+            layers.find((l) => l.tasks.includes(name))?.color ?? "text-chart-other";
+        const visible = [
+            ...(history.tasks ?? []).map((t) =>
+                row(t.name, "band", colorOf(t.name), t.cpu ?? [], t.memory ?? [], t.name),
+            ),
+            row(
+                "RunWisp",
+                "hatched",
+                "text-chart-other",
+                history.runwisp.cpu ?? [],
+                history.runwisp.memory ?? [],
+            ),
+        ];
+        if (!wholeMachine) return visible;
         return [
-            ...tasks,
-            runwisp,
-            {
-                name: "Rest of the system",
-                swatch: "none",
-                color: "",
-                cpu: restOfSystem(history, "cpu"),
-                memory: restOfSystem(history, "memory"),
-            },
-            {
-                name: "Whole machine",
-                swatch: "line",
-                color: "text-on-surface-muted",
-                cpu: history.host.cpu ?? [],
-                memory: history.host.memory ?? [],
-            },
+            ...visible,
+            // The space between the stack and the machine's line: no band of its own.
+            row(
+                "Rest of the system",
+                "none",
+                "",
+                restOfSystem(history, "cpu"),
+                restOfSystem(history, "memory"),
+            ),
+            row(
+                "Whole machine",
+                "line",
+                "text-on-surface-muted",
+                history.host.cpu ?? [],
+                history.host.memory ?? [],
+            ),
         ];
     });
+    let rows = $derived(sortResourceRows(unsortedRows, sort));
 
     let momentLabel = $derived(
         picked === undefined ? "" : formatChartTime(times[picked] ?? 0, frame?.range ?? 0),
@@ -203,7 +231,7 @@
         </div>
 
         {#if failed}
-            <p class="mb-4 font-mono text-xs text-danger-soft-text" role="alert">
+            <p class="mb-4 text-xs text-danger-soft-text" role="alert">
                 {#if frame}
                     Couldn't refresh the CPU and memory history. Showing it up to {formatTimeHM(
                         new Date(frame.to),
@@ -215,10 +243,10 @@
         {/if}
         {#if !frame}
             {#if !failed}
-                <p class="font-mono text-xs text-on-surface-faint">Loading…</p>
+                <p class="text-xs text-on-surface-faint">Loading…</p>
             {/if}
         {:else if times.length === 0}
-            <p class="font-mono text-xs text-on-surface-muted" data-testid="resources-empty">
+            <p class="text-xs text-on-surface-muted" data-testid="resources-empty">
                 No history in this range yet. RunWisp reads the machine every 5 seconds while it
                 runs.
             </p>
@@ -235,13 +263,12 @@
                     total={history.host.cpu ?? []}
                     showTotal={wholeMachine}
                     format={formatCpu}
-                    minScale={10}
+                    minScale={wholeMachine ? 10 : 1}
                     maxScale={100}
-                    capacity={cores > 0
-                        ? `of ${String(cores)} ${cores === 1 ? "core" : "cores"}`
-                        : ""}
                     live={!failed}
-                    bind:hoveredAt
+                    readAlso={(i) => "RAM " + formatBytes(shownAt("memory", i))}
+                    {hoveredAt}
+                    onpoint={pointIn("cpu")}
                 />
                 <StackedUsageChart
                     label="RAM"
@@ -259,7 +286,8 @@
                     capacity={memoryTotal > 0 ? "of " + formatBytes(memoryTotal) : ""}
                     live={!failed}
                     slider={false}
-                    bind:hoveredAt
+                    {hoveredAt}
+                    onpoint={pointIn("memory")}
                 />
             </div>
         {/if}
@@ -271,11 +299,13 @@
                 class="w-full font-mono text-xs whitespace-nowrap tabular-nums"
                 data-testid="resources-table"
             >
+                <!-- CPU and RAM read the moment pointed at; avg and peak the whole range. -->
+                <caption class="px-4 pt-2 text-left text-[11px] text-on-surface-faint">
+                    {picked === undefined ? "Latest" : "At " + momentLabel}
+                </caption>
                 <thead class="text-[11px] whitespace-nowrap text-on-surface-faint">
                     <tr class="border-b border-outline">
-                        <th class="w-full px-4 py-2 text-left font-normal">
-                            {picked === undefined ? "Latest" : "At " + momentLabel}
-                        </th>
+                        <th class="w-full px-4 py-2 text-left font-normal">Used by</th>
                         <th class="px-3 py-2 text-right font-normal">CPU</th>
                         <th class="px-3 py-2 text-right font-normal">RAM</th>
                         <th class="hidden px-3 py-2 text-right font-normal sm:table-cell">
@@ -308,8 +338,7 @@
                                                     width="10"
                                                     height="10"
                                                     rx="1.5"
-                                                    fill="currentColor"
-                                                    fill-opacity="0.35"
+                                                    class="fill-outline-faint"
                                                 />
                                                 <path
                                                     d="M0,10 L10,0 M-2,4 L4,-2 M6,12 L12,6"
@@ -349,10 +378,10 @@
                             <td
                                 class="hidden px-3 py-1.5 text-right text-on-surface-muted sm:table-cell"
                             >
-                                {formatCpu(summarize(row.cpu).average)}
+                                {formatCpu(row.averageCpu)}
                             </td>
                             <td class="px-4 py-1.5 text-right text-on-surface-muted">
-                                {formatBytes(summarize(row.memory).peak)}
+                                {formatBytes(row.peakMemory)}
                             </td>
                         </tr>
                     {/each}

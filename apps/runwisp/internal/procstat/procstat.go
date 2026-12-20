@@ -13,6 +13,7 @@ package procstat
 
 import (
 	"context"
+	"runtime"
 	"slices"
 	"sync"
 	"time"
@@ -46,12 +47,13 @@ const (
 // Sampler samples every tracked run from one goroutine, which runs only while
 // at least one run is tracked. All methods are safe for concurrent use.
 type Sampler struct {
-	read reader
-	now  func() time.Time
-	fast time.Duration
+	read  reader
+	now   func() time.Time
+	fast  time.Duration
+	cores int // machine CPU capacity as a share: 100% = all cores busy
 
 	mu      sync.Mutex
-	flush   func(model.UsageChunk)
+	flush   func([]model.UsageChunk)
 	runs    map[string]*tracked      // by run ID
 	taskCPU map[string]time.Duration // CPU used per task since TaskReadings
 	urgent  bool
@@ -76,18 +78,19 @@ type tracked struct {
 // New returns a sampler for the current platform. On platforms it cannot
 // measure, every run reads as unsampled.
 func New() *Sampler {
-	return newSampler(platformReader(), time.Now, fastInterval)
+	return newSampler(platformReader(), time.Now, fastInterval, runtime.NumCPU())
 }
 
-func newSampler(read reader, now func() time.Time, fast time.Duration) *Sampler {
-	return &Sampler{read: read, now: now, fast: fast, runs: make(map[string]*tracked), taskCPU: make(map[string]time.Duration), wake: make(chan struct{}, 1)}
+func newSampler(read reader, now func() time.Time, fast time.Duration, cores int) *Sampler {
+	return &Sampler{read: read, now: now, fast: fast, cores: max(1, cores), runs: make(map[string]*tracked), taskCPU: make(map[string]time.Duration), wake: make(chan struct{}, 1)}
 }
 
-// OnFlush sets where each run's history goes to be stored: fn gets a chunk each
-// time it has grown by flushEvery samples, is full, or its run ended. Set it
-// before the first Track. fn is called with the sampler locked, so that a
-// chunk's versions arrive in order; it must hand the chunk off, not store it.
-func (s *Sampler) OnFlush(fn func(model.UsageChunk)) {
+// OnFlush sets where each run's history goes to be stored: once per sample, fn
+// gets every chunk that has grown by flushEvery buckets, is full, or whose run
+// ended, so they can go in one write. Set it before the first Track. fn is
+// called with the sampler locked, so that a chunk's versions arrive in order;
+// it must hand the chunks off, not store them.
+func (s *Sampler) OnFlush(fn func([]model.UsageChunk)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.flush = fn
@@ -99,7 +102,7 @@ func (s *Sampler) OnFlush(fn func(model.UsageChunk)) {
 func (s *Sampler) Track(taskName, runID string, pgid int) (stop func() (peakBytes int64, ok bool)) {
 	s.mu.Lock()
 	now := s.now()
-	s.runs[runID] = &tracked{task: taskName, pgid: pgid, started: now, prevAt: now, series: newSeries(runID, now)}
+	s.runs[runID] = &tracked{task: taskName, pgid: pgid, started: now, prevAt: now, series: newSeries(runID, now, s.cores)}
 	if !s.running {
 		s.running = true
 		go s.loop()
@@ -119,14 +122,16 @@ func (s *Sampler) Track(taskName, runID string, pgid int) (stop func() (peakByte
 		if t == nil || !t.sampled {
 			return 0, false
 		}
-		t.series.end(s.flush)
+		var due []model.UsageChunk
+		t.series.end(func(c model.UsageChunk) { due = append(due, c) })
+		s.store(due)
 		return t.peak, true
 	}
 }
 
 // SetUrgent makes every run's history be stored each time a bucket closes, not
-// every flushEvery buckets: while the machine is short of memory or CPU, so what
-// led up to an OOM kill or a hang is kept.
+// every flushEvery buckets: while the machine is short of memory, so what led up
+// to an OOM kill is kept.
 func (s *Sampler) SetUrgent(urgent bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -164,7 +169,7 @@ func (s *Sampler) TaskUsage() map[string]model.ResourceUsage {
 			continue
 		}
 		u := out[t.task]
-		u.CPUPercent += t.cpuPct
+		u.CPUPercent = min(100, u.CPUPercent+t.cpuPct)
 		u.MemoryBytes += t.rss
 		out[t.task] = u
 	}
@@ -275,6 +280,8 @@ func (s *Sampler) sampleOnce() bool {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	var due []model.UsageChunk
+	collect := func(c model.UsageChunk) { due = append(due, c) }
 	for _, t := range s.runs {
 		g, ok := stats[t.pgid]
 		if !ok {
@@ -286,17 +293,25 @@ func (s *Sampler) sampleOnce() bool {
 		var used time.Duration
 		if dt := now.Sub(t.prevAt); dt >= minCPUWindow {
 			used = max(0, g.CPU-t.prevCPU)
-			t.cpuPct = float64(used) / float64(dt) * 100
+			t.cpuPct = min(100, float64(used)/(float64(dt)*float64(s.cores))*100)
 			t.prevCPU, t.prevAt = g.CPU, now
 		}
 		s.taskCPU[t.task] += used
 		t.sampled = true
-		t.series.add(now, now.Sub(t.started), used, g.RSS/1024, s.flush)
+		t.series.add(now, now.Sub(t.started), used, g.RSS/1024, collect)
 		if s.urgent {
-			t.series.store(s.flush)
+			t.series.store(collect)
 		}
 		t.rss = g.RSS
 		t.peak = max(t.peak, g.Peak, g.RSS)
 	}
+	s.store(due)
 	return true
+}
+
+// store hands the chunks due off to be stored; s.mu must be held.
+func (s *Sampler) store(due []model.UsageChunk) {
+	if len(due) > 0 && s.flush != nil {
+		s.flush(due)
+	}
 }

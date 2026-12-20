@@ -4,7 +4,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const { api, connection, subscribe } = vi.hoisted(() => {
-    const sample = { at: "2026-10-09T12:00:00Z", cpuUsage: 12, memUsage: 34 };
+    const sample = {
+        timestamp: 100,
+        cpuUsage: 12,
+        memUsage: 34,
+        memUsed: 1,
+        memTotal: 2,
+    };
     const reconnect: (() => void)[] = [];
     return {
         subscribe: vi.fn(() => () => undefined),

@@ -5,7 +5,7 @@
     import { Check, Hash, RotateCw, SlidersHorizontal } from "@lucide/svelte";
     import Popover from "../Popover.svelte";
     import { CopyFeedback } from "../../utils/clipboard.svelte.js";
-    import { formatAge, formatBytes, formatClockTime, formatRunDay } from "../../utils/format.js";
+    import { formatAge, formatClockTime, formatRunDay } from "../../utils/format.js";
     import { TickingNow } from "../../utils/ticking-now.svelte.js";
     import TriggerIcon from "./TriggerIcon.svelte";
     import UsageToggle from "./UsageToggle.svelte";
@@ -15,6 +15,7 @@
         formatTriggeredByLabel,
         runRetryLabel,
         runStartDelay,
+        liveUsageLabel,
         runUsageLabel,
     } from "./run-helpers.js";
 
@@ -115,12 +116,7 @@
     {/if}
     {#if live}
         <span class="text-outline-hover" aria-hidden="true">·</span>
-        <UsageToggle
-            text="CPU {String(Math.round(live.cpuPercent))}% · {formatBytes(live.memoryBytes)}"
-            live
-            open={usageOpen}
-            onToggle={onToggleUsage}
-        />
+        <UsageToggle text={liveUsageLabel(live)} live open={usageOpen} onToggle={onToggleUsage} />
     {/if}
     {#if usage}
         <span class="text-outline-hover" aria-hidden="true">·</span>
