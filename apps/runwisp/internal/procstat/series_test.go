@@ -92,7 +92,7 @@ func startTestRun(t *testing.T) *testRun {
 func (r *testRun) tick(dt, cpu time.Duration, rss int64) {
 	r.clk.Advance(dt)
 	r.cpu += cpu
-	r.fr.stats = map[int]groupStat{1: {CPU: r.cpu, RSS: rss}}
+	r.fr.set(map[int]groupStat{1: {CPU: r.cpu, RSS: rss}})
 	r.sampleOnce()
 }
 
