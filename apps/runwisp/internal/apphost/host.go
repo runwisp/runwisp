@@ -252,6 +252,14 @@ func (h *Host) ExitWhenIdle(idle time.Duration, exit func()) {
 			select {
 			case <-changed:
 			case <-idleC:
+				// An app may have connected as the window ran out; changed
+				// is ready too and select picked this case. Look again.
+				h.mu.Lock()
+				stillIdle := len(h.sessions)+len(h.leaving) == 0
+				h.mu.Unlock()
+				if !stillIdle {
+					continue
+				}
 				exit()
 				return
 			}
