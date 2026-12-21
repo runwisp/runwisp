@@ -245,26 +245,36 @@ func (h *Host) ExitWhenIdle(idle time.Duration, exit func()) {
 				exit()
 				return
 			}
-			var idleC <-chan time.Time // nil, never fires, while an app is connected
-			if connected == 0 {
-				idleC = h.after(idle)
-			}
-			select {
-			case <-changed:
-			case <-idleC:
-				// An app may have connected as the window ran out; changed
-				// is ready too and select picked this case. Look again.
-				h.mu.Lock()
-				stillIdle := len(h.sessions)+len(h.leaving) == 0
-				h.mu.Unlock()
-				if !stillIdle {
-					continue
-				}
+			if h.waitIdle(idle, connected == 0, changed) {
 				exit()
 				return
 			}
 		}
 	}()
+}
+
+// waitIdle blocks until the app set changes or, when none is connected, the
+// idle window runs out; it reports whether the daemon should exit.
+func (h *Host) waitIdle(idle time.Duration, noApps bool, changed <-chan struct{}) bool {
+	var idleC <-chan time.Time // nil, never fires, while an app is connected
+	if noApps {
+		idleC = h.after(idle)
+	}
+	select {
+	case <-changed:
+		return false
+	case <-idleC:
+		// An app may have connected as the window ran out and select picked
+		// this case over changed; look again.
+		return h.idle()
+	}
+}
+
+// idle reports whether no app is connected.
+func (h *Host) idle() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.sessions)+len(h.leaving) == 0
 }
 
 // New returns a Host with no apps connected.
