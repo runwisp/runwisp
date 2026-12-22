@@ -27,7 +27,7 @@ runs:
     # from scratch. Each job caches its own module + build + lint cache and the
     # pinned tools in .bin (sqlc, golangci-lint, govulncheck: about 2 min to
     # compile). restore-keys keeps a stale cache usable after a go.sum bump.
-    - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       if: inputs.go == 'true'
       with:
         go-version-file: go.mod
