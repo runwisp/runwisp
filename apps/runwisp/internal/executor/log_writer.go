@@ -488,8 +488,7 @@ func (w *LogWriter) rewriteContainerForRotation() error {
 	frames := logutil.ReadSidecar(w.mainPath).Frames
 
 	if w.metaFile != nil {
-		w.metaFile.Sync()
-		w.metaFile.Close()
+		_ = w.metaFile.Close() // its contents are truncated below
 		w.metaFile = nil
 	}
 	w.indexStarted = false
@@ -500,17 +499,25 @@ func (w *LogWriter) rewriteContainerForRotation() error {
 	}
 	w.metaFile = f
 
+	var records []byte
+	var errs []error
 	for anchor, fr := range frames {
-		if rec, encErr := logutil.FrameRecord(anchor, fr); encErr == nil {
-			w.metaFile.Write(rec)
+		rec, err := logutil.FrameRecord(anchor, fr)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("encode frame history: %w", err))
+			continue
 		}
+		records = append(records, rec...)
 	}
-	w.metaFile.Write(logutil.MetaRecord(logutil.LogMeta{
+	records = append(records, logutil.MetaRecord(logutil.LogMeta{
 		RotatedLines: w.rotatedLines,
 		RotatedBytes: w.rotatedBytes,
 		PrevStart:    w.prevSegmentStart,
-	}))
-	return nil
+	})...)
+	if _, err := w.metaFile.Write(records); err != nil {
+		errs = append(errs, fmt.Errorf("write sidecar container: %w", err))
+	}
+	return errors.Join(errs...)
 }
 
 func (w *LogWriter) Close() error {
