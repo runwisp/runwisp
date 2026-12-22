@@ -11,16 +11,14 @@ import (
 	"time"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
-	"github.com/runwisp/runwisp/apps/runwisp/internal/storage/sqlcdb"
 )
 
-// The runs list (GET /api/runs) is the one runs read whose WHERE clause is
-// assembled here instead of written out in a sqlc query. The sqlc filter gate
-// (`? IS NULL OR col = ?`, see query/runs_soft_delete.sql) is one static
-// statement for every filter combination, so SQLite plans it once and can
-// never use an index for a filter: on a large history every list or count
-// with a filter walked the whole table. Rendering only the active predicates
-// lets the planner pick the index that fits (migration 0014).
+// Queries that take a model.RunFilter have their WHERE clause assembled here
+// instead of written out in a sqlc query. A static sqlc gate (`? IS NULL OR
+// col = ?`) is one statement for every filter combination, so SQLite plans it
+// once and can never use an index for a filter: on a large history every list
+// or count with a filter walked the whole table. Rendering only the active
+// predicates lets the planner pick the index that fits (migration 0014).
 //
 // Every fragment below is a constant; values only ever travel as bound
 // parameters, so no caller-supplied text reaches the SQL. The list query
@@ -86,11 +84,10 @@ type sqlPart struct {
 }
 
 // runListPredicates is a RunFilter rendered as the predicates it actually
-// sets. They match the same rows as the sqlc selector gate
-// (TestRunListMatchesSelectorGate pins that).
+// sets.
 type runListPredicates struct {
-	// and holds the predicates every row must satisfy, starting with
-	// deleted_at IS NULL.
+	// and holds the predicates every row must satisfy, starting with which
+	// rows are considered at all (deleted_at IS NULL for the list).
 	and []sqlPart
 	// anyOf is the status gate: a row must satisfy at least one. Empty when
 	// no status is filtered.
@@ -111,64 +108,76 @@ func runListWhere(f model.RunFilter, walk bool, sortCol SortColumn, collapseSkip
 		}
 		return name
 	}
-	gate := buildRunFilterArgs(f)
 	p := runListPredicates{and: []sqlPart{{sql: "deleted_at IS NULL"}}}
-	add := func(pred string, vals ...any) {
-		p.and = append(p.and, sqlPart{pred, vals})
-	}
-
-	p.anyOf = statusTerms(gate, col)
-
-	if gate.CreatedAfter != nil {
-		add("created_at >= ?", gate.CreatedAfter)
-	}
-	if gate.CreatedBefore != nil {
-		add("created_at <= ?", gate.CreatedBefore)
-	}
-	if gate.TriggeredByFilter != nil {
-		add(col("triggered_by")+" = ?", gate.TriggeredByFilter)
-	}
-	if gate.ExitCodeMin != nil {
-		add(col("exit_code")+" >= ?", gate.ExitCodeMin)
-	}
-	if gate.ExitCodeMax != nil {
-		add(col("exit_code")+" <= ?", gate.ExitCodeMax)
-	}
-	if gate.RetriesOnly != nil {
-		add(col("retry_attempt") + " > 0")
-	}
-	if gate.TaskNameFilter != nil {
-		add(col("task_name")+" = ?", gate.TaskNameFilter)
-	}
-	if gate.StreakFilter != nil {
-		add("streak_id = ?", gate.StreakFilter)
-	}
-	if gate.SearchFilter != nil {
-		add("(instr(lower(task_name), ?) > 0 OR instr(lower(id), ?) > 0)", gate.SearchTerm, gate.SearchTerm)
-	}
+	p.addFilter(f, col)
 	if collapseSkips {
 		// A streak of skipped runs is listed once, as its newest run that
 		// matches the filter. The inner WHERE is the same filter; its bare
 		// column names bind to r2, the innermost table.
 		inner := runListWhere(f, false, SortColumnDefault, false).where(false)
-		add("(streak_id IS NULL OR id = (SELECT MAX(id) FROM runs r2 WHERE r2.task_name = runs.task_name AND r2.streak_id = runs.streak_id AND "+inner.sql+"))", inner.args...)
+		p.add("(streak_id IS NULL OR id = (SELECT MAX(id) FROM runs r2 WHERE r2.task_name = runs.task_name AND r2.streak_id = runs.streak_id AND "+inner.sql+"))", inner.args...)
 	}
 	return p
 }
 
-// statusTerms renders the status gate as its alternatives. A token matches a
+func (p *runListPredicates) add(pred string, args ...any) {
+	p.and = append(p.and, sqlPart{pred, args})
+}
+
+// addFilter adds the predicates f sets. It is the only place a RunFilter
+// becomes SQL, so the runs list and the bulk actions on "everything matching"
+// always agree. col renders a column name (see runListWhere).
+func (p *runListPredicates) addFilter(f model.RunFilter, col func(string) string) {
+	p.anyOf = statusTerms(f, col)
+	// Times are stored in UTC and compared as text, so the bounds must be too.
+	if f.CreatedAfter != nil {
+		p.add("created_at >= ?", f.CreatedAfter.UTC())
+	}
+	if f.CreatedBefore != nil {
+		p.add("created_at <= ?", f.CreatedBefore.UTC())
+	}
+	if f.TriggeredBy != "" {
+		p.add(col("triggered_by")+" = ?", f.TriggeredBy)
+	}
+	if f.ExitCodeMin != nil {
+		p.add(col("exit_code")+" >= ?", *f.ExitCodeMin)
+	}
+	if f.ExitCodeMax != nil {
+		p.add(col("exit_code")+" <= ?", *f.ExitCodeMax)
+	}
+	if f.RetriesOnly {
+		p.add(col("retry_attempt") + " > 0")
+	}
+	if f.TaskName != "" {
+		p.add(col("task_name")+" = ?", f.TaskName)
+	}
+	if f.StreakID != "" {
+		p.add("streak_id = ?", f.StreakID)
+	}
+	if f.Search != "" {
+		term := searchTerm(f.Search)
+		p.add("(instr(lower(task_name), ?) > 0 OR instr(lower(id), ?) > 0)", term, term)
+	}
+}
+
+// statusTerms renders the status filter as its alternatives. A token matches a
 // run's phase or its end reason; phases and end reasons are disjoint, so each
 // token is tested against the one column it can match, which keeps each
-// alternative on a single index.
-func statusTerms(gate runFilterArgs, col func(string) string) []sqlPart {
+// alternative on a single index. Blank tokens are skipped, and no tokens at
+// all means no status filter.
+func statusTerms(f model.RunFilter, col func(string) string) []sqlPart {
 	var phases, reasons []any
-	if set, ok := gate.StatusSet.(string); ok {
-		for _, tok := range strings.Split(strings.Trim(set, "|"), "|") {
-			if isPhase(tok) {
-				phases = append(phases, tok)
-			} else if tok != "" {
-				reasons = append(reasons, tok)
-			}
+	matchFailure := f.IsFailure
+	for tok := range strings.SplitSeq(f.Status, ",") {
+		tok = strings.TrimSpace(tok)
+		switch {
+		case tok == "":
+		case tok == model.FailureStatusToken:
+			matchFailure = true
+		case isPhase(tok):
+			phases = append(phases, tok)
+		default:
+			reasons = append(reasons, tok)
 		}
 	}
 	var terms []sqlPart
@@ -178,7 +187,7 @@ func statusTerms(gate runFilterArgs, col func(string) string) []sqlPart {
 	if len(reasons) > 0 {
 		terms = append(terms, sqlPart{col("end_reason") + " IN (" + placeholders(len(reasons)) + ")", reasons})
 	}
-	if gate.MatchFailure == 1 {
+	if matchFailure {
 		terms = append(terms, sqlPart{sql: col("is_failure") + " = 1"})
 	}
 	return terms
@@ -295,7 +304,7 @@ func (db *SQLiteDatabase) queryRuns(ctx context.Context, q RunQuery, walk bool) 
 	if err != nil || !q.CollapseSkips {
 		return runs, err
 	}
-	return runs, db.summarizeSkipStreaks(ctx, buildRunFilterArgs(q.Filter), runs)
+	return runs, db.summarizeSkipStreaks(ctx, q.Filter, runs)
 }
 
 // sqliteTimeLayout is how the driver (_time_format=sqlite) writes a time, so
@@ -304,45 +313,43 @@ const sqliteTimeLayout = "2006-01-02 15:04:05.999999999-07:00"
 
 // summarizeSkipStreaks sets SkipStreak on each listed run that stands for a
 // streak of more than one skipped run matching the filter.
-func (db *SQLiteDatabase) summarizeSkipStreaks(ctx context.Context, filter runFilterArgs, runs []model.Run) error {
-	var ids []*string
+func (db *SQLiteDatabase) summarizeSkipStreaks(ctx context.Context, filter model.RunFilter, runs []model.Run) error {
+	var ids []any
 	for _, r := range runs {
 		if r.StreakID != nil {
-			ids = append(ids, r.StreakID)
+			ids = append(ids, *r.StreakID)
 		}
 	}
 	if len(ids) == 0 {
 		return nil
 	}
-	rows, err := db.q.SummarizeSkipStreaks(ctx, sqlcdb.SummarizeSkipStreaksParams{
-		StreakIds:         ids,
-		StatusSet:         filter.StatusSet,
-		MatchFailure:      filter.MatchFailure,
-		CreatedAfter:      filter.CreatedAfter,
-		CreatedBefore:     filter.CreatedBefore,
-		TriggeredByFilter: filter.TriggeredByFilter,
-		ExitCodeMin:       filter.ExitCodeMin,
-		ExitCodeMax:       filter.ExitCodeMax,
-		RetriesOnly:       filter.RetriesOnly,
-		TaskNameFilter:    filter.TaskNameFilter,
-		StreakFilter:      filter.StreakFilter,
-		SearchFilter:      filter.SearchFilter,
-		SearchTerm:        filter.SearchTerm,
-	})
+	where := runListWhere(filter, false, SortColumnDefault, false)
+	where.add("streak_id IN ("+placeholders(len(ids))+")", ids...)
+	w := where.where(false)
+	rows, err := db.db.QueryContext(ctx, "SELECT streak_id, COUNT(*), CAST(MIN(created_at) AS TEXT), CAST(MAX(created_at) AS TEXT) FROM runs WHERE "+w.sql+" GROUP BY streak_id", w.args...) // NOSONAR: constant fragments, values are bound
 	if err != nil {
 		return fmt.Errorf("summarize skip streaks: %w", err)
 	}
-	streaks := make(map[string]*model.SkipStreak, len(rows))
-	for _, row := range rows {
-		if row.StreakID == nil || row.RunCount < 2 {
+	defer rows.Close()
+	streaks := make(map[string]*model.SkipStreak, len(ids))
+	for rows.Next() {
+		var id, firstAt, lastAt string
+		var count int64
+		if err := rows.Scan(&id, &count, &firstAt, &lastAt); err != nil {
+			return fmt.Errorf("summarize skip streaks: %w", err)
+		}
+		if count < 2 {
 			continue
 		}
-		first, err1 := time.Parse(sqliteTimeLayout, row.FirstAt)
-		last, err2 := time.Parse(sqliteTimeLayout, row.LastAt)
+		first, err1 := time.Parse(sqliteTimeLayout, firstAt)
+		last, err2 := time.Parse(sqliteTimeLayout, lastAt)
 		if err := errors.Join(err1, err2); err != nil {
 			return fmt.Errorf("summarize skip streaks: %w", err)
 		}
-		streaks[*row.StreakID] = &model.SkipStreak{Count: row.RunCount, FirstAt: first.UTC(), LastAt: last.UTC()}
+		streaks[id] = &model.SkipStreak{Count: count, FirstAt: first.UTC(), LastAt: last.UTC()}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("summarize skip streaks: %w", err)
 	}
 	for i := range runs {
 		if runs[i].StreakID != nil {

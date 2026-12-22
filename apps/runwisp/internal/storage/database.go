@@ -385,28 +385,14 @@ func runRefsFrom[T ~struct {
 func (db *SQLiteDatabase) SoftDeleteRuns(ctx context.Context, sel model.RunSelector, deletedAt time.Time) ([]RunRef, error) {
 	deletedAt = deletedAt.UTC()
 	if sel.MatchAll {
-		args := buildRunFilterArgs(sel.Filter)
-		rows, err := db.q.SoftDeleteRunsByFilter(ctx, sqlcdb.SoftDeleteRunsByFilterParams{
-			DeletedAt:         &deletedAt,
-			StatusPhase:       model.PhaseEnded,
-			StatusSet:         args.StatusSet,
-			TaskNameFilter:    args.TaskNameFilter,
-			StreakFilter:      args.StreakFilter,
-			SearchFilter:      args.SearchFilter,
-			SearchTerm:        args.SearchTerm,
-			CreatedAfter:      args.CreatedAfter,
-			CreatedBefore:     args.CreatedBefore,
-			TriggeredByFilter: args.TriggeredByFilter,
-			ExitCodeMin:       args.ExitCodeMin,
-			ExitCodeMax:       args.ExitCodeMax,
-			RetriesOnly:       args.RetriesOnly,
-			MatchFailure:      args.MatchFailure,
-			ExceptIds:         exceptIDsForSlice(sel.ExceptIDs),
-		})
+		w, err := matchAllWhere(sel, sqlPart{"deleted_at IS NULL AND purge_pending = 0 AND status = ?", []any{model.PhaseEnded}})
 		if err != nil {
 			return nil, err
 		}
-		return runRefsFrom(rows), nil
+		return db.queryRunRefs(ctx, sqlPart{
+			"UPDATE runs SET deleted_at = ? WHERE " + w.sql + " RETURNING id, task_name, created_at",
+			append([]any{deletedAt}, w.args...),
+		})
 	}
 	return inChunkedTx(ctx, db, sel.IDs, func(q *sqlcdb.Queries, chunk []string) ([]RunRef, error) {
 		rows, err := q.SoftDeleteRunsByIDs(ctx, sqlcdb.SoftDeleteRunsByIDsParams{
@@ -422,30 +408,16 @@ func (db *SQLiteDatabase) SoftDeleteRuns(ctx context.Context, sel model.RunSelec
 // and returns the full restored rows so the caller can re-emit run.updated
 // events that bring the rows back in connected UIs.
 func (db *SQLiteDatabase) RestoreRuns(ctx context.Context, sel model.RunSelector) ([]model.Run, error) {
+	ids := sel.IDs
 	if sel.MatchAll {
-		args := buildRunFilterArgs(sel.Filter)
-		rows, err := db.q.RestoreRunsByFilter(ctx, sqlcdb.RestoreRunsByFilterParams{
-			StatusSet:         args.StatusSet,
-			TaskNameFilter:    args.TaskNameFilter,
-			StreakFilter:      args.StreakFilter,
-			SearchFilter:      args.SearchFilter,
-			SearchTerm:        args.SearchTerm,
-			CreatedAfter:      args.CreatedAfter,
-			CreatedBefore:     args.CreatedBefore,
-			TriggeredByFilter: args.TriggeredByFilter,
-			ExitCodeMin:       args.ExitCodeMin,
-			ExitCodeMax:       args.ExitCodeMax,
-			RetriesOnly:       args.RetriesOnly,
-			MatchFailure:      args.MatchFailure,
-			ExceptIds:         exceptIDsForSlice(sel.ExceptIDs),
-		})
+		refs, err := db.matchAllRefs(ctx, sel, sqlPart{sql: "deleted_at IS NOT NULL AND purge_pending = 0"})
 		if err != nil {
 			return nil, err
 		}
-		return runsFromRows(rows), nil
+		ids = refIDs(refs)
 	}
 	// Chunked like the delete: undoing a select-all delete restores every id.
-	return inChunkedTx(ctx, db, sel.IDs, func(q *sqlcdb.Queries, chunk []string) ([]model.Run, error) {
+	return inChunkedTx(ctx, db, ids, func(q *sqlcdb.Queries, chunk []string) ([]model.Run, error) {
 		rows, err := q.RestoreRunsByIDs(ctx, chunk)
 		return runsFromRows(rows), err
 	})
@@ -456,27 +428,11 @@ func (db *SQLiteDatabase) RestoreRuns(ctx context.Context, sel model.RunSelector
 // cancel/rerun which need IDs to drive per-run actions.
 func (db *SQLiteDatabase) ResolveSelectorIDs(ctx context.Context, sel model.RunSelector, statusFilter string) ([]RunRef, error) {
 	if sel.MatchAll {
-		args := buildRunFilterArgs(sel.Filter)
-		rows, err := db.q.ResolveSelectorIDsByFilter(ctx, sqlcdb.ResolveSelectorIDsByFilterParams{
-			StatusSet:         args.StatusSet,
-			TaskNameFilter:    args.TaskNameFilter,
-			StreakFilter:      args.StreakFilter,
-			SearchFilter:      args.SearchFilter,
-			SearchTerm:        args.SearchTerm,
-			CreatedAfter:      args.CreatedAfter,
-			CreatedBefore:     args.CreatedBefore,
-			TriggeredByFilter: args.TriggeredByFilter,
-			ExitCodeMin:       args.ExitCodeMin,
-			ExitCodeMax:       args.ExitCodeMax,
-			RetriesOnly:       args.RetriesOnly,
-			MatchFailure:      args.MatchFailure,
-			BulkStatusFilter:  nullable(statusFilter),
-			ExceptIds:         exceptIDsForSlice(sel.ExceptIDs),
-		})
-		if err != nil {
-			return nil, err
+		base := sqlPart{sql: "deleted_at IS NULL"}
+		if statusFilter != "" {
+			base = sqlPart{"deleted_at IS NULL AND status = ?", []any{statusFilter}}
 		}
-		return runRefsFrom(rows), nil
+		return db.matchAllRefs(ctx, sel, base)
 	}
 	rows, err := db.q.ResolveSelectorIDsByIDs(ctx, sqlcdb.ResolveSelectorIDsByIDsParams{
 		Ids:              sel.IDs,

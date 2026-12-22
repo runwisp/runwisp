@@ -54,6 +54,7 @@ func seedVariedRuns(t *testing.T, db *SQLiteDatabase, n int) {
 			r.EndReason = &reason
 			if reason == model.ReasonSkipped || reason == model.ReasonMissed {
 				r.StartedAt = nil
+				r.StreakID = new([]string{"streak-a", "streak-b", "streak-c"}[rng.IntN(3)])
 			} else {
 				end := r.StartedAt.Add(time.Duration(rng.IntN(600)) * time.Second)
 				r.EndedAt = &end
@@ -78,49 +79,91 @@ func runListTestFilters() map[string]model.RunFilter {
 	before := time.Date(2026, 1, 1, 5, 0, 0, 0, time.UTC)
 	one, onetwentyfour := 1, 124
 	return map[string]model.RunFilter{
-		"none":                  {},
-		"phase":                 {Status: "running"},
-		"phases":                {Status: "running,pending"},
-		"reason":                {Status: "succeeded"},
-		"phase+reasons":         {Status: "running, timeout,crashed"},
-		"failure token":         {Status: model.FailureStatusToken},
-		"failure token+reason":  {Status: model.FailureStatusToken + ",timeout,succeeded"},
-		"failure+phase+reason":  {Status: "pending,missed", IsFailure: true},
-		"unknown status":        {Status: "nope"},
-		"blank status":          {Status: " , "},
-		"task":                  {TaskName: "sync-1"},
-		"task+status":           {TaskName: "sync-1", Status: "running,failed", IsFailure: true},
-		"trigger":               {TriggeredBy: "ui"},
-		"exit range":            {ExitCodeMin: &one, ExitCodeMax: &onetwentyfour},
-		"retries":               {RetriesOnly: true},
-		"time range":            {CreatedAfter: &after, CreatedBefore: &before},
-		"search task":           {Search: "B_D"},
-		"search id":             {Search: "01k"},
-		"everything":            {Status: "ended,failed", IsFailure: true, TriggeredBy: "cron", ExitCodeMin: &one, CreatedAfter: &after, Search: "s"},
-		"time range+multi stat": {Status: "running,succeeded", CreatedAfter: &after, CreatedBefore: &before},
+		"none":                   {},
+		"phase":                  {Status: "running"},
+		"phases":                 {Status: "running,pending"},
+		"reason":                 {Status: "succeeded"},
+		"phase+reasons":          {Status: "running, timeout,crashed"},
+		"failure token":          {Status: model.FailureStatusToken},
+		"failure token+reason":   {Status: model.FailureStatusToken + ",timeout,succeeded"},
+		"failure+phase+reason":   {Status: "pending,missed", IsFailure: true},
+		"unknown status":         {Status: "nope"},
+		"blank status":           {Status: " , "},
+		"task":                   {TaskName: "sync-1"},
+		"task+status":            {TaskName: "sync-1", Status: "running,failed", IsFailure: true},
+		"trigger":                {TriggeredBy: "ui"},
+		"exit range":             {ExitCodeMin: &one, ExitCodeMax: &onetwentyfour},
+		"retries":                {RetriesOnly: true},
+		"time range":             {CreatedAfter: &after, CreatedBefore: &before},
+		"search task":            {Search: "P_D"},
+		"search id":              {Search: "01k"},
+		"everything":             {Status: "ended,failed", IsFailure: true, TriggeredBy: "cron", ExitCodeMin: &one, CreatedAfter: &after, Search: "s"},
+		"time range, other zone": {CreatedAfter: new(after.In(time.FixedZone("", 7*3600)))},
+		"exit code zero":         {ExitCodeMax: new(int)},
+		"streak":                 {StreakID: "streak-a"},
+		"streak+status":          {StreakID: "streak-b", Status: "missed"},
+		"time range+multi stat":  {Status: "running,succeeded", CreatedAfter: &after, CreatedBefore: &before},
 	}
 }
 
-// TestRunListMatchesSelectorGate pins the runs list's rendered predicates to
-// the sqlc selector gate the bulk actions use: for every filter, both plans
-// (index walk or not) and every sort return exactly the runs the gate
-// resolves, each once, and the count agrees.
-func TestRunListMatchesSelectorGate(t *testing.T) {
+// filterMatches is what a RunFilter means, written without SQL.
+func filterMatches(f model.RunFilter, r model.Run) bool {
+	statusWanted, statusOK := f.IsFailure, f.IsFailure && r.IsFailure
+	for tok := range strings.SplitSeq(f.Status, ",") {
+		tok = strings.TrimSpace(tok)
+		if tok == "" {
+			continue
+		}
+		statusWanted = true
+		statusOK = statusOK || tok == string(r.Status) || (r.EndReason != nil && tok == string(*r.EndReason)) ||
+			(tok == model.FailureStatusToken && r.IsFailure)
+	}
+	search := strings.ToLower(f.Search)
+	return (!statusWanted || statusOK) &&
+		(f.TaskName == "" || f.TaskName == r.TaskName) &&
+		(f.StreakID == "" || (r.StreakID != nil && f.StreakID == *r.StreakID)) &&
+		(f.TriggeredBy == "" || f.TriggeredBy == string(r.TriggeredBy)) &&
+		(f.CreatedAfter == nil || !r.CreatedAt.Before(*f.CreatedAfter)) &&
+		(f.CreatedBefore == nil || !r.CreatedAt.After(*f.CreatedBefore)) &&
+		(f.ExitCodeMin == nil || r.ExitCode >= *f.ExitCodeMin) &&
+		(f.ExitCodeMax == nil || r.ExitCode <= *f.ExitCodeMax) &&
+		(!f.RetriesOnly || r.RetryAttempt > 0) &&
+		(strings.Contains(strings.ToLower(r.TaskName), search) || strings.Contains(strings.ToLower(r.ID), search))
+}
+
+// TestRunFilterMeansTheSameEverywhere checks that the list (every sort, both
+// plans), the count, and the bulk actions on "everything matching" all cover
+// exactly the runs a filter describes, less the ones a bulk action excepts.
+func TestRunFilterMeansTheSameEverywhere(t *testing.T) {
 	ctx := t.Context()
 	db, err := New(":memory:")
 	require.NoError(t, err)
 	defer db.Close()
 	seedVariedRuns(t, db, 600)
+	live, err := db.QueryRuns(ctx, RunQuery{Limit: 1000})
+	require.NoError(t, err)
+
+	idsWhere := func(f model.RunFilter, keep func(model.Run) bool) []string {
+		ids := []string{}
+		for _, r := range live {
+			if filterMatches(f, r) && keep(r) {
+				ids = append(ids, r.ID)
+			}
+		}
+		slices.Sort(ids)
+		return ids
+	}
+	sorted := func(ids []string) []string {
+		slices.Sort(ids)
+		return ids
+	}
 
 	for name, f := range runListTestFilters() {
 		t.Run(name, func(t *testing.T) {
-			refs, err := db.ResolveSelectorIDs(ctx, model.RunSelector{MatchAll: true, Filter: f}, "")
-			require.NoError(t, err)
-			want := []string{}
-			for _, r := range refs {
-				want = append(want, r.ID)
+			want := idsWhere(f, func(model.Run) bool { return true })
+			if name != "unknown status" {
+				require.NotEmpty(t, want, "the filter must match something to prove anything")
 			}
-			slices.Sort(want)
 
 			count, err := db.CountRunsFiltered(ctx, f, false)
 			require.NoError(t, err)
@@ -132,16 +175,49 @@ func TestRunListMatchesSelectorGate(t *testing.T) {
 					q := RunQuery{Filter: f, Limit: 1000, SortField: SortColumn(col), SortDirection: SortDirection(dir)}
 					runs, err := db.queryRuns(ctx, q, walk)
 					require.NoError(t, err)
-					got := make([]string, len(runs))
-					for i, r := range runs {
-						got[i] = r.ID
-					}
-					slices.Sort(got)
-					assert.Equal(t, want, got, "sort %s, walk %v", key, walk)
+					assert.Equal(t, want, sorted(runIDs(runs)), "sort %s, walk %v", key, walk)
 				}
+			}
+
+			sel := model.RunSelector{MatchAll: true, Filter: f, ExceptIDs: want[:min(1, len(want))]}
+			kept := func(r model.Run) bool { return !slices.Contains(sel.ExceptIDs, r.ID) }
+			ended := func(r model.Run) bool { return kept(r) && r.Status == model.PhaseEnded }
+
+			refs, err := db.ResolveSelectorIDs(ctx, sel, "")
+			require.NoError(t, err)
+			assert.Equal(t, idsWhere(f, kept), sorted(refIDs(refs)), "resolve")
+			refs, err = db.ResolveSelectorIDs(ctx, sel, string(model.PhaseEnded))
+			require.NoError(t, err)
+			assert.Equal(t, idsWhere(f, ended), sorted(refIDs(refs)), "resolve ended")
+
+			alreadyDeleted, err := db.matchAllRefs(ctx, sel, sqlPart{sql: "deleted_at IS NOT NULL"})
+			require.NoError(t, err)
+			refs, err = db.SoftDeleteRuns(ctx, sel, time.Now())
+			require.NoError(t, err)
+			assert.Equal(t, idsWhere(f, ended), sorted(refIDs(refs)), "delete")
+
+			restored, err := db.RestoreRuns(ctx, sel)
+			require.NoError(t, err)
+			assert.Equal(t, sorted(append(refIDs(alreadyDeleted), refIDs(refs)...)), sorted(runIDs(restored)), "restore")
+			for _, r := range restored {
+				assert.True(t, filterMatches(f, r), "restored %s", r.ID)
+			}
+
+			// Put the seeded deletions back for the next filter.
+			if len(alreadyDeleted) > 0 {
+				_, err = db.SoftDeleteRuns(ctx, model.RunSelector{IDs: refIDs(alreadyDeleted)}, time.Now())
+				require.NoError(t, err)
 			}
 		})
 	}
+}
+
+func runIDs(runs []model.Run) []string {
+	ids := make([]string, len(runs))
+	for i, r := range runs {
+		ids[i] = r.ID
+	}
+	return ids
 }
 
 // TestListRunsTotal pins ListRuns' total to CountRunsFiltered and its page to
