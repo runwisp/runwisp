@@ -21,7 +21,7 @@ RunWisp 是一个开源、自托管的 cron 任务管理器和进程守护工具
 
 ---
 
-当你想把定时任务和常驻服务放在一处管理时，RunWisp 可以替代 `crond` 和 `supervisord`。两者都写在 `runwisp.toml` 里；守护进程负责运行它们，只占用约 30 MB 内存，不需要 Python、Node.js 或外部数据库。
+当你想把定时任务和常驻服务放在一处管理时，RunWisp 可以替代 `crond` 和 `supervisord`。两者都写在 `runwisp.toml` 里；守护进程空闲时只占用约 14 MB 内存，不需要 Python、Node.js 或外部数据库。
 
 > 想先看看？打开[在线演示](https://demo.runwisp.com)，直接在浏览器里体验 Web 控制台，无需安装。或者运行 `bunx runwisp demo`，用演示数据体验包括终端界面在内的完整 RunWisp，无需任何配置。
 

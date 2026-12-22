@@ -8,10 +8,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/oklog/ulid/v2"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/events"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/logutil"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/storage"
@@ -50,7 +53,7 @@ func TestSoftDeletePurger_DrainOnBoot(t *testing.T) {
 
 	runID, logPath := makeRunWithLog(t, db, logDir, time.Now())
 
-	p := NewSoftDeletePurger(db, logDir)
+	p := NewSoftDeletePurger(db, logDir, events.NewEventBus())
 	p.purge(context.Background(), 0) // simulate boot drain — TTL 0 ⇒ everything goes.
 
 	// Row is hard-deleted.
@@ -70,7 +73,7 @@ func TestSoftDeletePurger_KeepsRunsInsideTTL(t *testing.T) {
 
 	runID, logPath := makeRunWithLog(t, db, logDir, time.Now())
 
-	p := NewSoftDeletePurger(db, logDir)
+	p := NewSoftDeletePurger(db, logDir, events.NewEventBus())
 	p.purge(context.Background(), time.Hour) // TTL way bigger than how long the run has been deleted.
 
 	// Row should still be present (restorable).
@@ -93,7 +96,7 @@ func TestSoftDeletePurger_StartAndStop(t *testing.T) {
 	// reclaims it immediately on Start.
 	runID, logPath := makeRunWithLog(t, db, logDir, time.Now().Add(-time.Hour))
 
-	p := NewSoftDeletePurger(db, logDir)
+	p := NewSoftDeletePurger(db, logDir, events.NewEventBus())
 	p.Start()
 	t.Cleanup(p.Stop)
 
@@ -106,7 +109,7 @@ func TestSoftDeletePurger_StartAndStop(t *testing.T) {
 	// Calling Stop twice (or after a no-Start construct) must be safe.
 	p.Stop()
 
-	other := NewSoftDeletePurger(db, logDir)
+	other := NewSoftDeletePurger(db, logDir, events.NewEventBus())
 	assert.NotPanics(t, func() { other.Stop() })
 }
 
@@ -119,7 +122,7 @@ func TestSoftDeletePurger_RemovesExpiredButKeepsFresh(t *testing.T) {
 	oldID, oldLog := makeRunWithLog(t, db, logDir, time.Now().Add(-time.Hour))
 	freshID, freshLog := makeRunWithLog(t, db, logDir, time.Now())
 
-	p := NewSoftDeletePurger(db, logDir)
+	p := NewSoftDeletePurger(db, logDir, events.NewEventBus())
 	p.purge(context.Background(), time.Minute) // old run is past it; fresh is well inside.
 
 	_, err = db.GetRun(context.Background(), oldID)
@@ -143,7 +146,7 @@ func TestPurgeRetriesFailedRowDeletion(t *testing.T) {
 
 	runID, logPath := makeRunWithLog(t, realDB, logDir, time.Now().Add(-time.Hour))
 	repo := &failingDeleteRepo{RunRepository: realDB, deleteErr: errors.New("delete boom")}
-	p := NewSoftDeletePurger(repo, logDir)
+	p := NewSoftDeletePurger(repo, logDir, events.NewEventBus())
 	p.purge(t.Context(), time.Minute)
 
 	assert.NoFileExists(t, logPath)
@@ -184,9 +187,81 @@ func TestRestoreWinsBeforePurgeClaim(t *testing.T) {
 		require.Len(t, restored, 1)
 	}}
 
-	NewSoftDeletePurger(repo, logDir).purge(t.Context(), time.Minute)
+	NewSoftDeletePurger(repo, logDir, events.NewEventBus()).purge(t.Context(), time.Minute)
 
 	_, err = db.GetRun(t.Context(), runID)
 	require.NoError(t, err)
 	assert.FileExists(t, logPath)
+}
+
+// sweepRecorder stands in for the store: it counts sweeps and hands out pending
+// runs once their undo window is over, until DeleteRunsByIDs accepts them.
+type sweepRecorder struct {
+	storage.RunRepository
+	mu        sync.Mutex
+	sweeps    int
+	pending   []storage.RunRef
+	deletedAt time.Time
+	deleteErr error
+}
+
+func (r *sweepRecorder) ClaimExpiredSoftDeletes(_ context.Context, ttl time.Duration) ([]storage.RunRef, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.sweeps++
+	if time.Since(r.deletedAt) < ttl {
+		return nil, nil
+	}
+	return r.pending, nil
+}
+
+func (r *sweepRecorder) DeleteRunsByIDs(context.Context, []string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.deleteErr == nil {
+		r.pending = nil
+	}
+	return r.deleteErr
+}
+
+func TestSoftDeletePurger_SleepsWhenIdleAndWakesOnDelete(t *testing.T) {
+	logDir := t.TempDir()
+	synctest.Test(t, func(t *testing.T) {
+		repo := &sweepRecorder{}
+		bus := events.NewEventBus()
+		p := NewSoftDeletePurger(repo, logDir, bus)
+		p.Start()
+		defer p.Stop()
+		elapse := func(d time.Duration) {
+			time.Sleep(d)
+			synctest.Wait()
+		}
+
+		elapse(time.Minute)
+		settled := repo.sweeps
+		elapse(30 * time.Minute)
+		assert.Equal(t, settled, repo.sweeps, "an idle purger must leave the database alone")
+
+		repo.mu.Lock()
+		repo.pending = []storage.RunRef{{ID: "run1", TaskName: "task1", CreatedAt: time.Now()}}
+		repo.deletedAt = time.Now()
+		repo.deleteErr = errors.New("disk busy")
+		repo.mu.Unlock()
+		bus.Publish(events.EventRunDeleted, events.RunDeletedEvent{RunID: "run1", TaskName: "task1"})
+		elapse(SoftDeleteTTL - time.Second)
+		assert.Len(t, repo.pending, 1, "the undo window must hold")
+
+		elapse(time.Minute)
+		assert.Len(t, repo.pending, 1)
+		repo.mu.Lock()
+		repo.deleteErr = nil
+		repo.mu.Unlock()
+		elapse(softDeletePurgeInterval)
+		assert.Empty(t, repo.pending, "a failed purge must be retried, not left for the idle sweep")
+
+		elapse(time.Minute)
+		settled = repo.sweeps
+		elapse(30 * time.Minute)
+		assert.Equal(t, settled, repo.sweeps, "the purger must go back to sleep")
+	})
 }

@@ -138,7 +138,7 @@ func minimalServices(t *testing.T) *daemonServices {
 	tasks := runtime.NewTaskRegistry(tasksMap)
 
 	cleaner := initRetentionCleaner(dc, db, tasks, f.LogDir(), bus)
-	purger := runtime.NewSoftDeletePurger(db, f.LogDir())
+	purger := runtime.NewSoftDeletePurger(db, f.LogDir(), bus)
 	purger.Start()
 
 	svc := &daemonServices{

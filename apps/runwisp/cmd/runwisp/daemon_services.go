@@ -187,7 +187,7 @@ func initDaemonServices(ctx context.Context, cfg *daemonConfig, db *storage.SQLi
 
 	retentionCleaner := initRetentionCleaner(cfg, db, tasks, f.LogDir(), eventBus)
 
-	softDeletePurger := runtime.NewSoftDeletePurger(db, f.LogDir())
+	softDeletePurger := runtime.NewSoftDeletePurger(db, f.LogDir(), eventBus)
 	softDeletePurger.Start()
 
 	memoryReclaimer := runtime.NewMemoryReclaimer(db.ShrinkMemory)

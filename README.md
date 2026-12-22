@@ -21,7 +21,7 @@ RunWisp is an open-source, self-hosted cron job manager and process supervisor. 
 
 ---
 
-RunWisp replaces `crond` and `supervisord` when you want scheduled jobs and long-running services in one place. You describe both in `runwisp.toml`; the daemon runs them in about 30 MB of RAM, without needing Python, Node.js or an external database.
+RunWisp replaces `crond` and `supervisord` when you want scheduled jobs and long-running services in one place. You describe both in `runwisp.toml`; the daemon idles at about 14 MB of RAM, without needing Python, Node.js or an external database.
 
 > Want a look first? Open the [live demo](https://demo.runwisp.com) to click through the web dashboard in your browser, no install needed. Or run `bunx runwisp demo` for the full thing, terminal UI included, with demo data and nothing to configure.
 
