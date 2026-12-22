@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -62,6 +63,20 @@ func TestLogWriter_Close_ReportsSyncFailure(t *testing.T) {
 	require.True(t, ok, "expected a joined error, got %T: %v", err, err)
 	assert.GreaterOrEqual(t, len(joined.Unwrap()), 2,
 		"both the Sync and the Close failure on the same file must be reported, not just one")
+}
+
+// A full disk during rotation loses the rotation counts readers number lines
+// by, so it must be reported. /dev/full opens fine and fails every write.
+func TestLogWriter_RotationReportsSidecarWriteFailure(t *testing.T) {
+	const full = "/dev/full"
+	if _, err := os.Stat(full); err != nil {
+		t.Skip("needs /dev/full")
+	}
+	w, err := NewLogWriter(newTestOpts(t.TempDir()))
+	require.NoError(t, err)
+	w.metaPath = full
+
+	assert.ErrorIs(t, w.rewriteContainerForRotation(), syscall.ENOSPC)
 }
 
 func TestLogWriter_DropNewOverflow(t *testing.T) {

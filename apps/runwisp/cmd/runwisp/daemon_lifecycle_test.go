@@ -154,6 +154,17 @@ func minimalServices(t *testing.T) *daemonServices {
 	return svc
 }
 
+// waitDrain runs the worker drain on its own (no input layer), as
+// gracefulShutdown does: signal, stop services, then kill at taskTimeout.
+func waitDrain(svc *daemonServices, taskTimeout time.Duration) {
+	deadline := time.Now().Add(taskTimeout)
+	beginDrain(svc, taskTimeout)
+	ctx, cancel := context.WithDeadline(context.Background(), deadline)
+	stopServiceLayers(ctx, svc)
+	cancel()
+	finishDrain(svc, deadline)
+}
+
 func TestWaitDrain_NilSchedulerAndNotifyReturnsPromptly(t *testing.T) {
 	svc := minimalServices(t)
 

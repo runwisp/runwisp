@@ -208,7 +208,8 @@ func (m Model) handleHomePageClick(x, y int) (tea.Model, tea.Cmd) {
 			return m, starCmd(m.star)
 		}
 		if cy == home.NoticesY && home.WarningsNoticeAt(m.info, x-m.contentLeft()) {
-			return m, m.showConfigWarnings()
+			m.showConfigWarnings()
+			return m, nil
 		}
 		fields := home.Fields(m.info, m.hasLaunchTicket())
 		fieldIdx := cy - m.layout.homeFieldsY

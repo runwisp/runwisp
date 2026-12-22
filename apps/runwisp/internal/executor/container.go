@@ -135,10 +135,7 @@ func NewContainerBackend(ctx context.Context, scope string) (*ContainerBackend, 
 			continue
 		}
 		host := "unix://" + sock
-		cli, err := client.NewClientWithOpts(
-			client.WithHost(host),
-			client.WithAPIVersionNegotiation(),
-		)
+		cli, err := client.New(client.WithHost(host))
 		if err != nil {
 			lastErr = fmt.Errorf("create client for %s: %w", sock, err)
 			continue
@@ -159,7 +156,7 @@ func NewContainerBackend(ctx context.Context, scope string) (*ContainerBackend, 
 
 // tryDockerClient attempts to connect using the default Docker client options.
 func tryDockerClient(ctx context.Context, scope string) (*ContainerBackend, error) {
-	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+	cli, err := client.New(client.FromEnv)
 	if err != nil {
 		return nil, fmt.Errorf("create docker client: %w", err)
 	}

@@ -1441,11 +1441,7 @@ func TestOpenLogSearch_FromExecView(t *testing.T) {
 	ev := execlist.NewExecView(&model.Run{ID: "r1", TaskName: "task-x"})
 	m.execView = &ev
 
-	newM, cmd := m.openLogSearch()
-	if cmd != nil {
-		t.Fatal("expected no cmd from openLogSearch")
-	}
-	got := newM.(Model)
+	got := m.openLogSearch()
 	if got.logSearch == nil {
 		t.Fatal("expected logSearch overlay attached")
 	}
@@ -1459,8 +1455,7 @@ func TestOpenLogSearch_FromSidebar(t *testing.T) {
 	m := newTestModel(tasks)
 	selectSidebarItem(&m, 3)
 
-	newM, _ := m.openLogSearch()
-	got := newM.(Model)
+	got := m.openLogSearch()
 	if got.logSearch == nil || !strings.Contains(got.logSearch.View(80, 24), "Search logs for alpha") {
 		t.Fatalf("expected overlay scoped to alpha, got %#v", got.logSearch)
 	}
@@ -1468,11 +1463,7 @@ func TestOpenLogSearch_FromSidebar(t *testing.T) {
 
 func TestOpenLogSearch_NoTask_NoOverlay(t *testing.T) {
 	m := newTestModel(nil)
-	newM, cmd := m.openLogSearch()
-	if cmd != nil {
-		t.Fatal("expected no cmd when no task")
-	}
-	got := newM.(Model)
+	got := m.openLogSearch()
 	if got.logSearch != nil {
 		t.Fatal("expected no overlay attached when no task is selected")
 	}

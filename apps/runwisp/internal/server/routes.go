@@ -492,7 +492,9 @@ func (srv *Server) setupRoutes() error {
 
 	// Challenge: a plain per-IP request cap against nonce-store flooding.
 	srv.router.Group(func(r chi.Router) {
-		r.Use(httprate.LimitByIP(maxChallengesPerMinute, time.Minute))
+		r.Use(httprate.LimitBy(maxChallengesPerMinute, time.Minute, func(r *http.Request) (string, error) {
+			return failureKey(r), nil
+		}))
 		srv.registerAuthChallengeRoute(r)
 	})
 

@@ -184,7 +184,7 @@ func TestTxn_NewFileGetsTheRequestedMode(t *testing.T) {
 
 	info, err := os.Stat(path)
 	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(DefaultPerm), info.Mode().Perm())
+	assert.Equal(t, DefaultPerm, info.Mode().Perm())
 }
 
 func TestTxn_WriteFailureRollsBackEarlierFiles(t *testing.T) {

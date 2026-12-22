@@ -61,28 +61,6 @@ SELECT * FROM runs WHERE chat_id = ? AND deleted_at IS NULL ORDER BY id;
 -- name: GetRunByExecutionID :one
 SELECT * FROM runs WHERE execution_id = ? AND deleted_at IS NULL LIMIT 1;
 
--- name: SummarizeSkipStreaks :many
--- How many runs of each listed streak match the filters, and when the first
--- and last of them were created: what a collapsed list shows for a streak.
-SELECT streak_id, COUNT(*) AS run_count, CAST(MIN(created_at) AS TEXT) AS first_at, CAST(MAX(created_at) AS TEXT) AS last_at
-FROM runs WHERE deleted_at IS NULL
-  AND ((sqlc.arg(status_set) IS NULL AND sqlc.arg(match_failure) = 0)
-       OR instr(sqlc.arg(status_set), '|' || status || '|') > 0
-       OR (end_reason IS NOT NULL AND instr(sqlc.arg(status_set), '|' || end_reason || '|') > 0)
-       OR (sqlc.arg(match_failure) = 1 AND is_failure = 1))
-  AND (sqlc.arg(created_after) IS NULL OR created_at >= sqlc.arg(created_after))
-  AND (sqlc.arg(created_before) IS NULL OR created_at <= sqlc.arg(created_before))
-  AND (sqlc.arg(triggered_by_filter) IS NULL OR triggered_by = sqlc.arg(triggered_by_filter))
-  AND (sqlc.arg(exit_code_min) IS NULL OR exit_code >= sqlc.arg(exit_code_min))
-  AND (sqlc.arg(exit_code_max) IS NULL OR exit_code <= sqlc.arg(exit_code_max))
-  AND (sqlc.arg(retries_only) IS NULL OR retry_attempt > 0)
-  AND (sqlc.arg(task_name_filter) IS NULL OR task_name = sqlc.arg(task_name_filter))
-  AND (sqlc.arg(streak_filter) IS NULL OR streak_id = sqlc.arg(streak_filter))
-  AND (sqlc.arg(search_filter) IS NULL OR (instr(lower(task_name), sqlc.arg(search_term)) > 0 OR instr(lower(id), sqlc.arg(search_term)) > 0))
-  -- Last: sqlc expands the slice into plain ?, which must follow the numbered params.
-  AND streak_id IN (sqlc.slice('streak_ids'))
-GROUP BY streak_id;
-
 -- name: GetRunSummary :one
 -- 'missed' is counted on its own and deliberately excluded from 'failed':
 -- a missed run never executed, so folding it into the execution-failure

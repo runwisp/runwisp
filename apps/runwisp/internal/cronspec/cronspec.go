@@ -39,7 +39,7 @@ const parseOptions = cron.SecondOptional | cron.Minute | cron.Hour | cron.Dom | 
 
 // NewParser returns a parser for the RunWisp cron grammar.
 func NewParser() cron.ScheduleParser {
-	return specParser{inner: cron.NewParser(parseOptions)}
+	return specParser{inner: cron.MustNewParser(parseOptions)}
 }
 
 // specParser is go-cron's parser plus the rejections, day-of-week wrap and

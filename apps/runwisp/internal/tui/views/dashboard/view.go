@@ -1051,7 +1051,7 @@ func (d *Dashboard) tasksPanel(data Data, ov []TaskOverview, now time.Time) pane
 		cols := taskColumns(inner, longestName(ov))
 		text(&body, inner, []seg{muted(cols.cells("  NAME", "SCHEDULE", "LAST RUN", "NEXT RUN"))}, nil)
 		for _, o := range rows {
-			d.taskRow(&body, o, cols, inner, data, now)
+			d.taskRow(&body, o, cols, inner, now)
 		}
 		if len(rows) == 0 {
 			text(&body, inner, []seg{muted("No tasks match")}, nil)
@@ -1139,7 +1139,7 @@ func (c taskCols) cells(name, schedule, last, next string) string {
 	return fit(name, c.name) + fit(schedule, c.schedule) + fit(last, c.last) + next
 }
 
-func (d *Dashboard) taskRow(body *block, o TaskOverview, c taskCols, inner int, data Data, now time.Time) {
+func (d *Dashboard) taskRow(body *block, o TaskOverview, c taskCols, inner int, now time.Time) {
 	mark, glyph := stateMark(o.State)
 	last, lastColor := "no runs yet", uikit.ColorTextMuted
 	if run := o.LastRun; run != nil {
@@ -1203,16 +1203,6 @@ func untilLabel(t, now time.Time) string {
 		return fmt.Sprintf("in %dh", int(d.Hours()))
 	}
 	return fmt.Sprintf("in %dd", int(d.Hours()/24))
-}
-
-func statusGlyph(run model.Run) string {
-	switch {
-	case run.IsFailure:
-		return "✗"
-	case run.EndReason != nil && *run.EndReason == model.ReasonSuccess:
-		return "✓"
-	}
-	return "■"
 }
 
 // runLabel is a run's task name, with "#N" for one instance of several.

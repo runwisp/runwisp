@@ -4,7 +4,6 @@
 package execlist
 
 import (
-	"image/color"
 	"strings"
 	"testing"
 	"time"
@@ -1147,7 +1146,7 @@ func TestLiveCells_RunningShowsLiveUsageAndOutput(t *testing.T) {
 // drops the age first.
 func TestStamp_RenderLinesUpAndNarrows(t *testing.T) {
 	st := uikit.OnBg(uikit.ColorBg, uikit.ColorText)
-	dim, muted := color.Color(uikit.ColorTextDim), color.Color(uikit.ColorTextMuted)
+	dim, muted := uikit.ColorTextDim, uikit.ColorTextMuted
 	old := stamp{date: "Dec  2", clock: "23:10", age: "11d ago", dateFg: dim, ageFg: muted}
 	if got, want := old.render(24, st), st.Foreground(dim).Render("Dec  2 ")+st.Render("23:10  ")+st.Foreground(muted).Render("11d ago   "); got != want {
 		t.Errorf("stamp = %q, want %q", got, want)
