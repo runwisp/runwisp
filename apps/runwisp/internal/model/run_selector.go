@@ -44,7 +44,7 @@ type RunFilter struct {
 // classified as a failure" (equivalent to IsFailure=true). It rides the comma-
 // separated Status list rather than a separate field so the web UI's "Failed"
 // browse bucket OR-combines with the other status buckets with no special
-// plumbing; buildRunFilterArgs decodes it. Not a real phase or end reason, so it
+// plumbing; the storage filter builder decodes it. Not a real phase or end reason, so it
 // never collides with a status value. Must stay in sync with FAILURE_STATUS_TOKEN
 // in packages/ui/src/lib/components/dashboard/run-filters.ts.
 const FailureStatusToken = "failure"

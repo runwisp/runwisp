@@ -233,7 +233,7 @@ func TestAppStreamHandler_ResyncAfterPingWhenCursorUnsatisfiable(t *testing.T) {
 	require.GreaterOrEqual(t, len(msgs), 2)
 	require.IsType(t, PingEvent{}, msgs[0].Data)
 	require.IsType(t, ResyncEvent{}, msgs[1].Data)
-	require.Zero(t, msgs[1].ID, "resync is outside the event sequence, like ping")
+	require.Empty(t, msgs[1].IDString, "resync is outside the event sequence, like ping")
 }
 
 // Notifications ride the stream without ids or replay, so any resume while

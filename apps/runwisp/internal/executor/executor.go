@@ -161,7 +161,7 @@ func New(opts Options) *RoutingExecutor {
 	// Availability separately governs what the Station peer may dispatch.
 	backends["http"] = &HTTPBackend{}
 	backends["shell"] = &ShellBackend{}
-	backends["container"] = cmp.Or(opts.Docker, Backend(NewLazyContainerBackend(opts.Fingerprint)))
+	backends["container"] = cmp.Or(opts.Docker, NewLazyContainerBackend(opts.Fingerprint))
 	backends["compose"] = cmp.Or(opts.Compose, Backend(NewComposeBackend(opts.Fingerprint)))
 	if opts.SDK != nil {
 		backends["sdk"] = opts.SDK

@@ -82,16 +82,6 @@ func init() {
 	passwordCmd.Flags().Bool("viewer", false, "print the read-only password instead (generated on first use)")
 }
 
-// credentialsFetcher is the slice of apiclient.Client that cmd_password
-// exercises. Splitting it out keeps the unit test isolated from a real socket.
-type credentialsFetcher interface {
-	GetLocalCredentials(ctx context.Context) (*server.LocalCredentialsBody, error)
-}
-
-func runPassword(ctx context.Context, stdout, stderr io.Writer, client credentialsFetcher, socketPath string) int {
-	return runPasswordVia(ctx, stdout, stderr, client.GetLocalCredentials, nil, socketPath, "RUNWISP_PASSWORD", startDaemonHint)
-}
-
 // runPasswordVia prints the password fetch returns (the admin or the read-only
 // one). When the daemon withholds it, saved (if non-nil) may still know it:
 // the password `service install` saved for the system service is RunWisp's,

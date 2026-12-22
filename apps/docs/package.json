@@ -8,14 +8,14 @@
         "build": "bun scripts/sync-openapi.ts && bunx --bun astro build"
     },
     "dependencies": {
-        "@astrojs/starlight": "^0.43.3",
+        "@astrojs/starlight": "^0.43.4",
         "@astrojs/svelte": "^9.1.7",
         "@runwisp/ui": "workspace:*",
-        "astro": "7.5.2",
+        "astro": "7.5.3",
         "js-yaml": "^4.3.3",
         "sharp": "^0.35.6",
         "starlight-openapi": "^0.27.2",
-        "svelte": "^5.61.1"
+        "svelte": "^5.63.0"
     },
     "devDependencies": {
         "@astrojs/check": "^0.9.12",

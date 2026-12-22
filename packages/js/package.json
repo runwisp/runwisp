@@ -100,7 +100,7 @@
         "@runwisp/eslint-config": "workspace:*",
         "@runwisp/typescript-config": "workspace:*",
         "@types/node": "^26.6.5",
-        "astro": "^7.4.0",
+        "astro": "^7.5.3",
         "eslint": "^10.13.0",
         "openapi-typescript": "^7.13.0",
         "reflect-metadata": "^0.2.2",

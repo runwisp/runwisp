@@ -109,7 +109,7 @@ func (s *session) streamRun(ctx context.Context, id string, run *model.Run, from
 	}
 
 	// replay stops short of the end only at the limit or on an error.
-	_, err := sub.replay()
+	err := sub.replay()
 	switch {
 	case err != nil:
 		return sub.fail(err)
@@ -173,7 +173,7 @@ func (sub *logSubscription) tail(ctx context.Context, live <-chan events.LogLine
 			return sub.end(protocol.LogSubscribeStopCancelled), nil
 		case <-finished:
 			// Every line is on disk before the run ends: read to the end.
-			if _, err := sub.replay(); err != nil {
+			if err := sub.replay(); err != nil {
 				return sub.fail(err)
 			}
 			return sub.end(protocol.LogSubscribeStopDone), nil
@@ -217,26 +217,25 @@ func pushEvictingOldest[T any](ch chan T, v T) {
 	}
 }
 
-// replay sends the lines on disk from next on. caughtUp reports it reached
-// the end of what is on disk (rather than stopping at the limit).
-func (sub *logSubscription) replay() (caughtUp bool, err error) {
+// replay sends the lines on disk from next on, up to the limit.
+func (sub *logSubscription) replay() error {
 	for !sub.full() {
 		records, firstAvailable, _, err := logutil.ReadLineRange(sub.path, sub.next, diskReadLines)
 		if err != nil {
-			return false, err
+			return err
 		}
 		if sub.next < firstAvailable {
 			sub.gap(firstAvailable)
 		}
 		before := sub.next
 		if !sub.addRecords(records) {
-			return false, errSessionClosed
+			return errSessionClosed
 		}
 		if sub.next == before {
-			return true, nil
+			return nil
 		}
 	}
-	return false, nil
+	return nil
 }
 
 // addRecords adds the disk records from next on, up to the limit.
@@ -256,7 +255,7 @@ func (sub *logSubscription) addRecords(records []logutil.LogLineRecord) bool {
 // dropped from the live buffer: they are read back from disk first.
 func (sub *logSubscription) addLive(le events.LogLineEvent) bool {
 	if le.LineNum > sub.next {
-		if _, err := sub.replay(); err != nil {
+		if err := sub.replay(); err != nil {
 			return false
 		}
 		if sub.next < le.LineNum && !sub.full() {

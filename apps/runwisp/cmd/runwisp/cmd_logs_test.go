@@ -665,7 +665,7 @@ func TestAttach_FlagReachesEachVerb(t *testing.T) {
 				c.SetContext(cmd.Context())
 				c.SetOut(cmd.OutOrStdout())
 				c.SetErr(cmd.ErrOrStderr())
-				t.Cleanup(func() { c.SetContext(nil); c.SetOut(nil); c.SetErr(nil) })
+				t.Cleanup(func() { c.SetContext(nil); c.SetOut(nil); c.SetErr(nil) }) //nolint:staticcheck // nil makes cobra inherit the context again
 				return c.RunE(c, []string{"fast"})
 			})
 			require.NoError(t, err)

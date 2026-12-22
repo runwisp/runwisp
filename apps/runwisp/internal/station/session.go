@@ -710,20 +710,18 @@ func (s *session) queue(frame []byte, waitWritten bool) error {
 	}
 }
 
-// trySend queues a frame unless the outbound queue is full.
-func (s *session) trySend(typ string, data any) bool {
+// trySend queues a frame, dropping it when the outbound queue is full.
+func (s *session) trySend(typ string, data any) {
 	if s.ctx.Err() != nil {
-		return false
+		return
 	}
 	frame, err := encodeFrame(protocol.Envelope{Type: typ}, data)
 	if err != nil || len(frame) > s.params.maxFrameBytes {
-		return false
+		return
 	}
 	select {
 	case s.out <- outFrame{data: frame}:
-		return true
 	default:
-		return false
 	}
 }
 

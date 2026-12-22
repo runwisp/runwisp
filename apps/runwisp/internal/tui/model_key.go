@@ -113,8 +113,7 @@ func (m Model) handleSlashKey() (tea.Model, tea.Cmd, bool) {
 		return m, nil, true
 	}
 	if m.canOpenLogSearch() {
-		newM, cmd := m.openLogSearch()
-		return newM, cmd, true
+		return m.openLogSearch(), nil, true
 	}
 	return m, nil, false
 }
@@ -177,7 +176,8 @@ func handleKeyHelp(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 // with none to show, it falls through.
 func handleKeyW(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 	if m.execView == nil && m.sidebar.ActivePage() == uikit.PageHome && len(m.info.ConfigWarnings) > 0 {
-		return m, m.showConfigWarnings(), true
+		m.showConfigWarnings()
+		return m, nil, true
 	}
 	return m, nil, false
 }
@@ -642,14 +642,14 @@ func (m Model) focusedTaskName() string {
 
 // openLogSearch creates and attaches the search overlay scoped to whichever
 // task the user is currently focused on.
-func (m Model) openLogSearch() (tea.Model, tea.Cmd) {
+func (m Model) openLogSearch() Model {
 	taskName := m.focusedTaskName()
 	if taskName == "" {
-		return m, nil
+		return m
 	}
 	ls := logsearch.New(m.streams.client, taskName)
 	m.logSearch = &ls
-	return m, nil
+	return m
 }
 
 // runListFocused reports whether the executions list is the active, interactive

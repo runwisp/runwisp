@@ -6,6 +6,7 @@ package server
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -548,7 +549,7 @@ func (srv *Server) appStreamHandler(ctx context.Context, input *AppStreamInput, 
 	}
 
 	for _, e := range replay {
-		if err := send(sse.Message{ID: e.id, Data: toSSEEventData(e.ev)}); err != nil {
+		if err := send(sse.Message{IDString: strconv.Itoa(e.id), Data: toSSEEventData(e.ev)}); err != nil {
 			return
 		}
 	}
@@ -574,7 +575,7 @@ func (srv *Server) pumpAppStream(ctx context.Context, sub *appSub, notifyCh <-ch
 			// reconnects and replays from its last id rather than losing events.
 			return
 		case e := <-sub.ch:
-			if err := send(sse.Message{ID: e.id, Data: toSSEEventData(e.ev)}); err != nil {
+			if err := send(sse.Message{IDString: strconv.Itoa(e.id), Data: toSSEEventData(e.ev)}); err != nil {
 				return
 			}
 		case u, ok := <-notifyCh:

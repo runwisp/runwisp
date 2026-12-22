@@ -803,9 +803,8 @@ func (m *Model) applyDaemonInfo(info model.DaemonInfo) {
 }
 
 // showConfigWarnings opens the modal listing the config warnings in full.
-func (m *Model) showConfigWarnings() tea.Cmd {
+func (m *Model) showConfigWarnings() {
 	m.dialogs.Show(dlgWarnings, &WarningsDialog{warnings: m.info.ConfigWarnings})
-	return nil
 }
 
 // reloadConfig triggers an explicit config reload from inside the TUI. The

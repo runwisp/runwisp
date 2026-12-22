@@ -524,7 +524,7 @@ func (e *ExecList) stamp(run model.Run, i int, isCursor bool) stamp {
 	if task := e.window.CurrentFilter().TaskName; task != "" && e.instances(task) > 1 {
 		s.suffix = fmt.Sprintf(" %-3s", fmt.Sprintf("#%d", run.InstanceIndex+1))
 	}
-	s.dateFg, s.ageFg = color.Color(uikit.ColorTextDim), color.Color(uikit.ColorTextMuted)
+	s.dateFg, s.ageFg = uikit.ColorTextDim, uikit.ColorTextMuted
 	if isCursor {
 		s.dateFg, s.ageFg = uikit.ColorText, uikit.ColorText
 	}

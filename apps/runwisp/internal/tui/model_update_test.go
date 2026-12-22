@@ -319,7 +319,7 @@ func TestInterceptShuttingDownDialog_ShutdownError(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected Model, got %T", next)
 	}
-	if fm.ShutdownErr() != wantErr {
+	if !errors.Is(fm.ShutdownErr(), wantErr) {
 		t.Fatalf("expected ShutdownErr %v, got %v", wantErr, fm.ShutdownErr())
 	}
 }

@@ -4,8 +4,9 @@
 package storage
 
 import (
+	"context"
+	"encoding/json"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
@@ -21,130 +22,77 @@ func nullable(v string) any {
 	return v
 }
 
-// nullableTime / nullableInt map the unset pointer to a nil gate; a present
-// value boxes through unchanged so the comparison predicate applies. Time
-// bounds are normalized to UTC so the SQL gate's plain TEXT comparison
-// (created_at >= ?) lines up with the UTC-normalized values written by
-// converters.go's utcPtr — otherwise a filter bound built with a different
-// offset than the stored row could compare incorrectly even when the two
-// instants are correctly ordered.
-func nullableTime(t *time.Time) any {
-	if t == nil {
-		return nil
-	}
-	return t.UTC()
-}
-
-func nullableInt(n *int) any {
-	if n == nil {
-		return nil
-	}
-	return *n
-}
-
-// nullableBool turns a boolean toggle into a gate: false leaves the gate open
-// (nil), true closes it with a non-nil sentinel so the predicate (which never
-// reads the value) takes effect.
-func nullableBool(b bool) any {
-	if !b {
-		return nil
-	}
-	return 1
-}
-
-// statusSet renders a comma-separated status list into the pipe-delimited
-// haystack the SQL set-membership gate matches against (e.g. |failed|crashed|).
-// Blank tokens and the reserved FailureStatusToken are dropped (the latter is
-// decoded into the separate match_failure gate); an all-blank/empty input
-// returns nil so the gate stays fully open. sawFailure reports whether the
-// failure token was present.
-func statusSet(csv string) (set any, sawFailure bool) {
-	var tokens []string
-	for _, tok := range strings.Split(csv, ",") {
-		switch tok = strings.TrimSpace(tok); tok {
-		case "":
-			// skip blank
-		case model.FailureStatusToken:
-			sawFailure = true
-		default:
-			tokens = append(tokens, tok)
+// matchAllWhere renders the WHERE body of a MatchAll selector over the runs
+// base admits. Its filter predicates are the runs list's own (addFilter), so a
+// bulk action touches exactly what the list showed.
+func matchAllWhere(sel model.RunSelector, base sqlPart) (sqlPart, error) {
+	p := runListPredicates{and: []sqlPart{base}}
+	p.addFilter(sel.Filter, func(name string) string { return name })
+	if len(sel.ExceptIDs) > 0 {
+		// One JSON parameter, so the list can't exceed SQLite's variable limit.
+		except, err := json.Marshal(sel.ExceptIDs)
+		if err != nil {
+			return sqlPart{}, err
 		}
+		p.add("id NOT IN (SELECT value FROM json_each(?))", string(except))
 	}
-	if len(tokens) == 0 {
-		return nil, sawFailure
-	}
-	return "|" + strings.Join(tokens, "|") + "|", sawFailure
+	return p.where(false), nil
 }
 
-// runFilterArgs is the filter-gate parameter set shared by every
-// selector-driven sqlc query and by the runs list (runListWhere).
-type runFilterArgs struct {
-	StatusSet         any
-	TaskNameFilter    any
-	StreakFilter      any
-	SearchFilter      any
-	SearchTerm        string
-	CreatedAfter      any
-	CreatedBefore     any
-	TriggeredByFilter any
-	ExitCodeMin       any
-	ExitCodeMax       any
-	RetriesOnly       any
-	MatchFailure      int64
-}
-
-// buildRunFilterArgs decomposes a RunFilter into runFilterArgs. Each gate holds either nil (gate open, predicate skipped
-// via SQL IS NULL) or a concrete value the gate compares against.
-//
-// StatusSet is the pipe-delimited status haystack (|a|b|) the SQL
-// set-membership gate matches a run's phase OR end reason against, rendered
-// here so the SQL itself never branches per status. MatchFailure is 0 or 1
-// (never nil): the SQL OR-branch `match_failure = 1 AND is_failure = 1` widens
-// the status gate to the run's failure classification, composing with an empty
-// status set (Failed selected alone still filters). The search input is
-// truncated and lowercased into SearchTerm, a literal substring the SQL
-// matches case-insensitively, so `_` (valid in task names) matches itself.
-func buildRunFilterArgs(f model.RunFilter) runFilterArgs {
-	statusSetArg, sawFailure := statusSet(f.Status)
-	var matchFailure int64
-	if f.IsFailure || sawFailure {
-		matchFailure = 1
+// queryRunRefs runs a statement that yields id, task_name and created_at.
+func (db *SQLiteDatabase) queryRunRefs(ctx context.Context, stmt sqlPart) ([]RunRef, error) {
+	rows, err := db.db.QueryContext(ctx, stmt.sql, stmt.args...) // NOSONAR: constant fragments, values are bound
+	if err != nil {
+		return nil, err
 	}
-	args := runFilterArgs{
-		StatusSet:         statusSetArg,
-		TaskNameFilter:    nullable(f.TaskName),
-		StreakFilter:      nullable(f.StreakID),
-		SearchFilter:      nullable(f.Search),
-		CreatedAfter:      nullableTime(f.CreatedAfter),
-		CreatedBefore:     nullableTime(f.CreatedBefore),
-		TriggeredByFilter: nullable(f.TriggeredBy),
-		ExitCodeMin:       nullableInt(f.ExitCodeMin),
-		ExitCodeMax:       nullableInt(f.ExitCodeMax),
-		RetriesOnly:       nullableBool(f.RetriesOnly),
-		MatchFailure:      matchFailure,
-	}
-	if f.Search != "" {
-		s := f.Search
-		if len(s) > maxSearchQueryLength {
-			cut := maxSearchQueryLength
-			for cut > 0 && !utf8.RuneStart(s[cut]) {
-				cut--
-			}
-			s = s[:cut]
+	defer rows.Close()
+	refs := []RunRef{}
+	for rows.Next() {
+		var ref RunRef
+		if err := rows.Scan(&ref.ID, &ref.TaskName, &ref.CreatedAt); err != nil {
+			return nil, err
 		}
-		args.SearchTerm = strings.ToLower(s)
+		refs = append(refs, ref)
 	}
-	return args
+	return refs, rows.Err()
 }
 
-// exceptIDsForSlice prepends a never-matching sentinel to the caller's
-// ExceptIDs so sqlc's slice expansion behaves as "no exclusions" when the
-// list is empty. sqlc.slice on an empty []string renders `NOT IN (NULL)`,
-// which evaluates to NULL for every row — equivalent to "exclude
-// everything", the opposite of the intent. The empty-string sentinel never
-// matches a real ULID (or task name, for ForgetTaskRegistrationsExcept), so
-// the NOT IN then matches all rows; for non-empty ExceptIDs the sentinel is
-// harmless.
+// matchAllRefs lists the runs matchAllWhere covers.
+func (db *SQLiteDatabase) matchAllRefs(ctx context.Context, sel model.RunSelector, base sqlPart) ([]RunRef, error) {
+	w, err := matchAllWhere(sel, base)
+	if err != nil {
+		return nil, err
+	}
+	return db.queryRunRefs(ctx, sqlPart{"SELECT id, task_name, created_at FROM runs WHERE " + w.sql, w.args})
+}
+
+func refIDs(refs []RunRef) []string {
+	ids := make([]string, len(refs))
+	for i, ref := range refs {
+		ids[i] = ref.ID
+	}
+	return ids
+}
+
+// searchTerm is the literal substring a search matches case-insensitively:
+// the input lowercased, cut to maxSearchQueryLength bytes on a rune boundary.
+// `%` and `_` (valid in task names) match themselves.
+func searchTerm(s string) string {
+	if len(s) > maxSearchQueryLength {
+		cut := maxSearchQueryLength
+		for cut > 0 && !utf8.RuneStart(s[cut]) {
+			cut--
+		}
+		s = s[:cut]
+	}
+	return strings.ToLower(s)
+}
+
+// exceptIDsForSlice prepends a never-matching sentinel so sqlc's slice
+// expansion behaves as "no exclusions" when the list is empty. sqlc.slice on an
+// empty []string renders `NOT IN (NULL)`, which evaluates to NULL for every
+// row: "exclude everything", the opposite of the intent. The empty string
+// matches no real id or task name, so with it the NOT IN matches all rows.
 func exceptIDsForSlice(ids []string) []string {
 	out := make([]string, 0, len(ids)+1)
 	out = append(out, "")
