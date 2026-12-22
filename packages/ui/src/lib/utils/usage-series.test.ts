@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
     formatChartTime,
     formatCpu,
-    nearestPoint,
+    nearestIndex,
     niceCeil,
     niceCeilBytes,
     pointIndexAt,
@@ -69,10 +69,11 @@ describe("stretchLine", () => {
     });
 });
 
-it("nearestPoint picks by the middle of each point", () => {
-    const points = [point(0, 2), point(2, 6), point(10, 14)];
-    expect([-5, 2, 3, 8.1, 99].map((at) => nearestPoint(points, at))).toEqual([0, 0, 1, 2, 2]);
-    expect(nearestPoint([], 1)).toBe(-1);
+it("nearestIndex picks the closest moment, the earlier one on a tie", () => {
+    expect([-5, 2.5, 3, 8.1, 99].map((at) => nearestIndex([1, 4, 12], at))).toEqual([
+        0, 0, 1, 2, 2,
+    ]);
+    expect(nearestIndex([], 1)).toBe(-1);
 });
 
 describe("pointIndexAt", () => {

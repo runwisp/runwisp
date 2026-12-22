@@ -55,19 +55,14 @@
 
     /** The line's unbroken stretches, as viewBox coordinates. */
     let stretches = $derived.by((): { x: number; y: number }[][] => {
-        if (!points) {
-            const slots = Math.max(capacity ?? 0, data.length, 2);
-            const offset = slots - data.length;
-            const coords = data.map((v, i) => ({
-                x: ((offset + i) / (slots - 1)) * viewBoxW,
-                y: y(v),
-            }));
-            return coords.length > 0 ? [coords] : [];
-        }
-        const start = from ?? points[0]?.at ?? 0;
-        const span = Math.max(1, (to ?? points.at(-1)?.at ?? start) - start);
-        const x = (at: number) => Math.min(1, Math.max(0, (at - start) / span)) * viewBoxW;
-        return timedStretches(points, gapThreshold(points)).map((stretch) =>
+        // Without times, a value's time is its slot.
+        const slots = Math.max(capacity ?? 0, data.length, 2);
+        const values = points ?? data.map((value, i) => ({ at: slots - data.length + i, value }));
+        const start = points ? (from ?? points[0]?.at ?? 0) : 0;
+        const end = points ? (to ?? points.at(-1)?.at ?? start) : slots - 1;
+        const x = (at: number) =>
+            Math.min(1, Math.max(0, (at - start) / Math.max(1, end - start))) * viewBoxW;
+        return timedStretches(values, gapThreshold(values)).map((stretch) =>
             stretch.map((p) => ({ x: x(p.at), y: y(p.value) })),
         );
     });

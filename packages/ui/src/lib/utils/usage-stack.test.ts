@@ -8,7 +8,6 @@ import {
     bucketIndexAt,
     bucketStretches,
     chartTop,
-    nearestBucket,
     restOfSystem,
     stackTops,
     summarize,
@@ -35,22 +34,24 @@ function history(tasks: Record<string, number>): UsageHistory {
 
 /** Each task layer's colour by its task. */
 function colorsOf(layers: readonly UsageLayer[]): Map<string, string> {
-    return new Map(layers.filter((l) => l.key.startsWith("task:")).map((l) => [l.label, l.color]));
+    return new Map(
+        layers.filter((l) => l.key.startsWith("task:")).map((l) => [l.key.slice(5), l.color]),
+    );
 }
 
 describe("usageLayers", () => {
     it("stacks RunWisp, the biggest tasks in config order, then the rest as one layer", () => {
         const h = history({ a: 1, b: 80, c: 70, d: 60, e: 50, f: 40, g: 30, h: 2 });
         const layers = usageLayers(h, ["h", "g", "f", "e", "d", "c", "b", "a"]);
-        expect(layers.map((l) => l.label)).toEqual([
-            "RunWisp",
-            "g",
-            "f",
-            "e",
-            "d",
-            "c",
-            "b",
-            "2 other tasks",
+        expect(layers.map((l) => l.key)).toEqual([
+            "runwisp",
+            "task:g",
+            "task:f",
+            "task:e",
+            "task:d",
+            "task:c",
+            "task:b",
+            "other",
         ]);
         expect(layers[1]?.color).toBe("text-chart-1");
         expect(layers.at(-1)?.tasks).toEqual(["a", "h"]);
@@ -61,7 +62,7 @@ describe("usageLayers", () => {
         const slots = new TaskColorSlots();
         const first = usageLayers(history({ x: 10, y: 20 }), ["x", "y"], slots);
         const second = usageLayers(history({ x: 30, y: 5 }), ["y", "x"], slots);
-        expect(first[1]?.label).toBe("x");
+        expect(first[1]?.key).toBe("task:x");
         expect(second.map((l) => l.color).sort()).toEqual(first.map((l) => l.color).sort());
         expect(colorsOf(second).get("x")).toBe(colorsOf(first).get("x"));
     });
@@ -113,11 +114,6 @@ describe("stack helpers", () => {
             [5, 5],
         ]);
         expect(bucketStretches([], 5)).toEqual([]);
-    });
-
-    it("finds the bucket nearest a moment", () => {
-        expect(nearestBucket([0, 10, 20], 10, 14)).toBe(1);
-        expect(nearestBucket([], 10, 14)).toBe(-1);
     });
 
     it("keeps a picked bucket's time when the window moves", () => {

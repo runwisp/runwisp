@@ -6,13 +6,11 @@ import { connectionStore } from "$lib/stores/connection.svelte";
 import { appEventStream } from "$lib/stores/app-stream";
 import { createLogger } from "@runwisp/common";
 import { safeParseJSON } from "$lib/utils/parse";
-import { retainRecent } from "$lib/utils/metrics-window";
 import type { ResourceUsage, Task } from "@runwisp/common";
 
-// History kept for the dashboard: seeded from /api/system/metrics, then grown
-// by pushed samples (one every ~5s), pruned by timestamp to well past the
-// five-minute chart so gaps or a slower cadence don't shorten it.
-const METRICS_RETENTION_MS = 10 * 60_000;
+// Live window for the metrics chart: seeded from /api/system/metrics, then
+// grown by pushed samples (one every ~5s). 120 is about 10 minutes.
+const METRICS_HISTORY_LIMIT = 120;
 
 class SystemStore {
     version = $state("—");
@@ -104,7 +102,7 @@ class SystemStore {
             this.uptime = sys.uptime;
             this.cpuUsage = sys.cpuUsage;
             this.memUsage = sys.memUsage;
-            this.metricsHistory = retainRecent(history, METRICS_RETENTION_MS);
+            this.metricsHistory = history;
         } catch {
             // System stats are secondary.
         }
@@ -149,9 +147,8 @@ class SystemStore {
                 const { sample, uptime, tasks, runs } = parsed.data;
                 this.cpuUsage = sample.cpuUsage;
                 this.memUsage = sample.memUsage;
-                this.metricsHistory = retainRecent(
-                    [...this.metricsHistory, sample],
-                    METRICS_RETENTION_MS,
+                this.metricsHistory = [...this.metricsHistory, sample].slice(
+                    -METRICS_HISTORY_LIMIT,
                 );
                 this.uptime = uptime;
                 this.#taskUsage = tasks ?? {};

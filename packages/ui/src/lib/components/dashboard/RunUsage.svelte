@@ -5,6 +5,7 @@
     import type { Run, UsagePoint } from "@runwisp/common";
     import ChoiceGroup from "../ChoiceGroup.svelte";
     import UsageChart from "../UsageChart.svelte";
+    import { poll } from "../../utils/poll.js";
     import type { FetchUsageFn } from "./types.js";
 
     let { run, fetchUsage }: { run: Run; fetchUsage: FetchUsageFn } = $props();
@@ -44,11 +45,8 @@
     $effect(() => {
         const request = { runId, running, startedAt, endedAt, range };
         failed = false;
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        let stale = false;
-        const load = async () => {
-            let wait = MAX_REFRESH_MS;
-            try {
+        return poll(
+            async () => {
                 const end = request.endedAt ?? Date.now();
                 const from = Math.max(request.startedAt, end - (request.range ?? Infinity));
                 // A range counted back from this clock's now ends there too, so
@@ -56,32 +54,22 @@
                 // ends with its newest point, on the daemon's clock like its start.
                 const ranged = from > request.startedAt;
                 const points = await fetchUsage(request.runId, ranged ? new Date(from) : undefined);
-                if (stale) return;
-                const last = points.at(-1);
-                loaded = {
-                    runId: request.runId,
-                    points,
-                    from,
-                    to: request.endedAt ?? (ranged ? end : (last?.endAt ?? end)),
-                };
+                const to = request.endedAt ?? (ranged ? end : (points.at(-1)?.endAt ?? end));
+                return { runId: request.runId, points, from, to };
+            },
+            (frame) => {
+                loaded = frame;
                 failed = false;
-                wait = last ? last.endAt - last.startAt : MIN_REFRESH_MS;
-            } catch {
-                if (stale) return;
+                if (!request.running) return undefined;
+                const last = frame.points.at(-1);
+                const wait = last ? last.endAt - last.startAt : MIN_REFRESH_MS;
+                return Math.min(MAX_REFRESH_MS, Math.max(MIN_REFRESH_MS, wait));
+            },
+            () => {
                 failed = true;
-            }
-            if (request.running) {
-                timer = setTimeout(
-                    () => void load(),
-                    Math.min(MAX_REFRESH_MS, Math.max(MIN_REFRESH_MS, wait)),
-                );
-            }
-        };
-        void load();
-        return () => {
-            stale = true;
-            clearTimeout(timer);
-        };
+                return request.running ? MAX_REFRESH_MS : undefined;
+            },
+        );
     });
 </script>
 

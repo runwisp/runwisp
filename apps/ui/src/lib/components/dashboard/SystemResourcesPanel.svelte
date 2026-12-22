@@ -7,7 +7,6 @@
     import { formatBytes, formatCpu, Card, Heading, Sparkline, type TimedValue } from "@runwisp/ui";
     import type { MetricsSample } from "$lib/api";
     import type { DaemonStats } from "@runwisp/ui";
-    import { chartWindow } from "$lib/utils/metrics-window";
 
     const WINDOW_MS = 5 * 60_000;
 
@@ -20,19 +19,17 @@
     } = $props();
 
     let latestSample = $derived(metricsHistory.at(-1));
-    let recent = $derived(chartWindow(metricsHistory, WINDOW_MS));
-    let cpuPoints = $derived<TimedValue[]>(
-        recent.samples.map((sample) => ({
-            at: sample.timestamp * 1000,
-            value: sample.cpuUsage,
-        })),
-    );
-    let memPoints = $derived<TimedValue[]>(
-        recent.samples.map((sample) => ({
-            at: sample.timestamp * 1000,
-            value: sample.memUsage,
-        })),
-    );
+    // The window ends at the newest sample, by its timestamp.
+    let to = $derived((latestSample?.timestamp ?? 0) * 1000);
+    let from = $derived(to - WINDOW_MS);
+    let cpuPoints = $derived(timed((sample) => sample.cpuUsage));
+    let memPoints = $derived(timed((sample) => sample.memUsage));
+
+    function timed(value: (sample: MetricsSample) => number): TimedValue[] {
+        return metricsHistory
+            .map((sample) => ({ at: sample.timestamp * 1000, value: value(sample) }))
+            .filter(({ at }) => at >= from && at <= to);
+    }
 
     function formatUsage(value: number): string {
         return `${Math.round(value)}%`;
@@ -48,7 +45,7 @@
             <div class="absolute inset-x-0 top-0 border-t border-dashed border-outline"></div>
             <div class="absolute inset-x-0 top-1/2 border-t border-dashed border-outline"></div>
         </div>
-        <Sparkline {points} from={recent.from} to={recent.to} height={44} />
+        <Sparkline {points} {from} {to} height={44} />
     </div>
 {/snippet}
 

@@ -4,23 +4,22 @@
 <!--
   One measure of the machine over time, stacked by what uses it: a band per
   layer, bottom up, and the machine's total as a line above them, so the space
-  between is everything else. The same plot as UsageChart (dashed hairlines at
-  the top and half, a round top value on the right, times below). The moment
-  pointed at is the caller's: `hoveredAt` is the start of its bucket, shared
-  with the other measure's chart, and `onpoint` reports a new one.
+  between is everything else. The moment pointed at is the caller's:
+  `hoveredAt` is the start of its bucket, shared with the other measure's chart,
+  and `onpoint` reports a new one.
 -->
 <script lang="ts">
     import { formatDuration } from "../utils/format.js";
-    import { formatChartTime, niceCeil } from "../utils/usage-series.js";
+    import { formatChartTime, nearestIndex, niceCeil } from "../utils/usage-series.js";
     import {
         bucketIndexAt,
         bucketStretches,
         chartTop,
-        nearestBucket,
         stackTops,
         type UsageLayer,
         type UsageMetric,
     } from "../utils/usage-stack.js";
+    import UsagePlot from "./UsagePlot.svelte";
 
     interface Props {
         label: string;
@@ -120,25 +119,9 @@
         return "M" + upper.join(" L") + " L" + lower.reverse().join(" L") + " Z";
     }
 
-    function pointAt(event: PointerEvent & { currentTarget: HTMLElement }): void {
-        const box = event.currentTarget.getBoundingClientRect();
-        const index = nearestBucket(
-            times,
-            step,
-            from + ((event.clientX - box.left) / box.width) * span,
-        );
-        onpoint(index < 0 ? undefined : times[index]);
-    }
-
-    // A mouse reads while it is over the plot. A tap or a drag keeps its moment
-    // (a lifted finger leaves at once) until a tap lands outside every plot.
-    function leave(event: PointerEvent): void {
-        if (event.pointerType === "mouse") onpoint(undefined);
-    }
-
-    function tapOutside(event: PointerEvent): void {
-        if (event.target instanceof Element && event.target.closest("[data-usage-plot]")) return;
-        if (event.pointerType !== "mouse") onpoint(undefined);
+    function pointAt(at: number | undefined): void {
+        const middles = times.map((t) => t + step / 2);
+        onpoint(at === undefined ? undefined : times[nearestIndex(middles, at)]);
     }
 
     function when(i: number): string {
@@ -146,111 +129,85 @@
     }
 </script>
 
-<svelte:window onpointerdown={tapOutside} />
-
-<div
-    class="group/usage font-mono text-[11px] leading-4 text-on-surface-faint tabular-nums"
-    data-testid="stacked-usage-{metric}"
->
-    <div class="mr-16 mb-1.5 flex flex-wrap items-baseline gap-x-2 whitespace-nowrap">
-        <span class="text-xs text-on-surface-muted">{label}</span>
-        <span class="text-[15px] leading-5 font-semibold text-on-surface">
-            {read === undefined ? "" : format(shown[read] ?? 0)}
-        </span>
-        {#if capacity && showTotal}<span>{capacity}</span>{/if}
-        <span>
-            {#if picked !== undefined}
-                {when(picked)}
-            {:else if live}
-                latest
-            {:else}
-                at the end
-            {/if}
-        </span>
-        <span class="ml-auto">peak {format(peak)}</span>
-    </div>
-    <div class="flex gap-2">
-        <!-- svelte-ignore a11y_no_static_element_interactions -->
-        <div
-            class="relative min-w-0 flex-1 touch-pan-y border-b border-outline-hover group-has-[input:focus-visible]/usage:ring-2 group-has-[input:focus-visible]/usage:ring-ring group-has-[input:focus-visible]/usage:ring-offset-2"
-            style:height="{String(HEIGHT)}px"
-            data-usage-plot
-            bind:clientWidth={plotWidth}
-            onpointermove={pointAt}
-            onpointerdown={pointAt}
-            onpointerleave={leave}
+<div class="group/usage font-mono text-[11px] leading-4 text-on-surface-faint tabular-nums">
+    <UsagePlot
+        testid="stacked-usage-{metric}"
+        {label}
+        value={read === undefined ? "" : format(shown[read] ?? 0)}
+        capacity={showTotal ? capacity : ""}
+        moment={picked === undefined ? undefined : when(picked)}
+        {live}
+        peak={format(peak)}
+        top={format(top)}
+        {from}
+        {to}
+        height={HEIGHT}
+        bind:width={plotWidth}
+        onpoint={pointAt}
+    >
+        <svg
+            viewBox="0 0 {String(WIDTH)} {String(HEIGHT)}"
+            preserveAspectRatio="none"
+            class="absolute inset-0 size-full"
+            aria-hidden="true"
         >
-            <div class="absolute inset-x-0 top-0 border-t border-dashed border-outline"></div>
-            <div class="absolute inset-x-0 top-1/2 border-t border-dashed border-outline"></div>
-            <svg
-                viewBox="0 0 {String(WIDTH)} {String(HEIGHT)}"
-                preserveAspectRatio="none"
-                class="absolute inset-0 size-full"
-                aria-hidden="true"
-            >
-                {#each layers as layer, index (layer.key)}
-                    <g class={layer.color}>
-                        {#if layer.hatched}
-                            <!-- Inside the layer's group so currentColor is the layer's colour:
-                                 a pattern takes it from where it sits, not where it's used. -->
-                            <pattern
-                                id="usage-hatch-{uid}-{String(index)}"
-                                width="4"
-                                height="4"
-                                patternUnits="userSpaceOnUse"
-                                patternTransform="scale({String(hatchScale)} 1) rotate(45)"
-                            >
-                                <rect width="4" height="4" class="fill-outline-faint" />
-                                <line
-                                    x1="0"
-                                    y1="0"
-                                    x2="0"
-                                    y2="4"
-                                    stroke="currentColor"
-                                    stroke-width="2"
-                                />
-                            </pattern>
-                        {/if}
-                        {#each stretches as [first, last] (first)}
-                            <path
-                                d={band(index, first, last)}
-                                fill={layer.hatched
-                                    ? `url(#usage-hatch-${uid}-${String(index)})`
-                                    : "currentColor"}
+            {#each layers as layer, index (layer.key)}
+                <g class={layer.color}>
+                    {#if layer.hatched}
+                        <!-- Inside the layer's group so currentColor is the layer's colour:
+                             a pattern takes it from where it sits, not where it's used. -->
+                        <pattern
+                            id="usage-hatch-{uid}-{String(index)}"
+                            width="4"
+                            height="4"
+                            patternUnits="userSpaceOnUse"
+                            patternTransform="scale({String(hatchScale)} 1) rotate(45)"
+                        >
+                            <rect width="4" height="4" class="fill-outline-faint" />
+                            <line
+                                x1="0"
+                                y1="0"
+                                x2="0"
+                                y2="4"
+                                stroke="currentColor"
+                                stroke-width="2"
                             />
-                        {/each}
-                    </g>
-                {/each}
-                <g class="text-on-surface-muted" class:hidden={!showTotal}>
+                        </pattern>
+                    {/if}
                     {#each stretches as [first, last] (first)}
                         <path
-                            d={"M" + edge(total, first, last).join(" L")}
-                            fill="none"
-                            stroke="currentColor"
-                            stroke-width="1.5"
-                            stroke-linejoin="round"
-                            vector-effect="non-scaling-stroke"
+                            d={band(index, first, last)}
+                            fill={layer.hatched
+                                ? `url(#usage-hatch-${uid}-${String(index)})`
+                                : "currentColor"}
                         />
                     {/each}
                 </g>
-            </svg>
-            {#if picked !== undefined}
-                <div
-                    class="absolute inset-y-0 border-l border-on-surface-muted"
-                    style:left="{String(
-                        ((Math.min(Math.max((times[picked] ?? 0) + step / 2, from), to) - from) /
-                            span) *
-                            100,
-                    )}%"
-                ></div>
-            {/if}
-        </div>
-        <span class="-mt-2 w-14 shrink-0 whitespace-nowrap">{format(top)}</span>
-    </div>
-    <div class="mt-1 mr-16 flex justify-between">
-        <span>{formatChartTime(from, span)}</span>
-        <span>{formatChartTime(to, span)}</span>
-    </div>
+            {/each}
+            <g class="text-on-surface-muted" class:hidden={!showTotal}>
+                {#each stretches as [first, last] (first)}
+                    <path
+                        d={"M" + edge(total, first, last).join(" L")}
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.5"
+                        stroke-linejoin="round"
+                        vector-effect="non-scaling-stroke"
+                    />
+                {/each}
+            </g>
+        </svg>
+        {#if picked !== undefined}
+            <div
+                class="absolute inset-y-0 border-l border-on-surface-muted"
+                style:left="{String(
+                    ((Math.min(Math.max((times[picked] ?? 0) + step / 2, from), to) - from) /
+                        span) *
+                        100,
+                )}%"
+            ></div>
+        {/if}
+    </UsagePlot>
     {#if slider && n > 0}
         <input
             type="range"

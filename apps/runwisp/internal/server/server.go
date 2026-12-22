@@ -142,34 +142,37 @@ type Options struct {
 	SocketPath          string // Unix socket path for local CLI/TUI; empty disables socket listener
 	LogDir              string
 	EventBus            *events.Bus
-	Password            string                                                                        // Authentication password (required even with NoAuth — keeps the cookie/launch-ticket machinery alive)
-	PasswordEphemeral   bool                                                                          // True when the daemon minted Password in memory at boot (no RUNWISP_PASSWORD)
-	ViewerPassword      string                                                                        // Optional read-only password (RUNWISP_VIEWER_PASSWORD); sessions opened with it cannot change anything
-	SessionKey          []byte                                                                        // session-token HMAC key (auth.DeriveSessionKey, in-memory)
-	NoAuth              bool                                                                          // RUNWISP_AUTH=off: serve all /api/* routes over TCP without CHAP or a session token
-	TrustedProxies      []string                                                                      // [daemon] trusted_proxies as config resolved it (RUNWISP_TRUSTED_PROXIES applied)
-	APITokens           []string                                                                      // [daemon] api_tokens: static bearer tokens with operator rights
-	ViewerAPITokens     []string                                                                      // [daemon] viewer_api_tokens: static bearer tokens, read-only
-	OnSignedInVisit     func(baseURL string)                                                          // Called with the validated base URL of each browser password sign-in (optional; never with NoAuth)
-	DetectedExternalURL func() string                                                                 // Per-request Web UI address learned from sign-ins, reported by /api/daemon when external_url is unset (optional)
-	DaemonInfo          *model.DaemonInfo                                                             // Static identity/config info for /api/daemon
-	ConfigStale         func() bool                                                                   // Per-request staleness probe for /api/daemon (optional; nil reports never-stale)
-	ConfigWarnings      func() []string                                                               // Per-request live-config warnings for /api/daemon (optional; nil reports none)
-	CronChanged         func() []string                                                               // Crontabs changed on disk since the config was loaded, for /api/daemon and the bell (optional; nil reports none)
-	UpdateStatus        func() (bool, string)                                                         // Per-request update-availability probe for /api/daemon (optional; nil reports never-available)
-	TaskUsage           func() map[string]model.ResourceUsage                                         // Live CPU/memory per task (optional; nil reports none)
-	RunUsage            func() map[string]model.ResourceUsage                                         // Live CPU/memory per running run, by run ID (optional; nil reports none)
-	UsageChunks         func(ctx context.Context, runID string) ([]model.UsageChunk, error)           // CPU/memory history of a run, empty when it has none (optional)
-	UsageHistory        func(ctx context.Context, since, until time.Time) (model.UsageHistory, error) // the machine's CPU/memory history (optional; nil reports none)
-	RecordUsage         func(model.MetricsSample)                                                     // gets every metrics sample, for the machine history (optional)
-	RunOutputLines      func() map[string]int64                                                       // Lines printed so far per running run, by run ID (optional; nil reports none)
-	DaemonLogBuffer     *DaemonLogBuffer                                                              // Ring buffer for daemon log streaming (optional)
-	MetricsEnabled      bool                                                                          // When false, /metrics is not mounted anywhere
-	MetricsListen       string                                                                        // When non-empty, bind /metrics on a separate listener (e.g. "127.0.0.1:9478")
-	TLSCert             string                                                                        // PEM cert path; when set with TLSKey the main listener serves HTTPS
-	TLSKey              string                                                                        // PEM key path; paired with TLSCert
-	Reload              func() (model.ReloadResult, error)                                            // Reconciles the live task set against runwisp.toml; nil disables POST /api/daemon/reload
-	Apps                http.Handler                                                                  // Serves app connections (sdk units) on the Unix socket only; nil disables GET /api/local/app
+	Password            string                                // Authentication password (required even with NoAuth — keeps the cookie/launch-ticket machinery alive)
+	PasswordEphemeral   bool                                  // True when the daemon minted Password in memory at boot (no RUNWISP_PASSWORD)
+	ViewerPassword      string                                // Optional read-only password (RUNWISP_VIEWER_PASSWORD); sessions opened with it cannot change anything
+	SessionKey          []byte                                // session-token HMAC key (auth.DeriveSessionKey, in-memory)
+	NoAuth              bool                                  // RUNWISP_AUTH=off: serve all /api/* routes over TCP without CHAP or a session token
+	TrustedProxies      []string                              // [daemon] trusted_proxies as config resolved it (RUNWISP_TRUSTED_PROXIES applied)
+	APITokens           []string                              // [daemon] api_tokens: static bearer tokens with operator rights
+	ViewerAPITokens     []string                              // [daemon] viewer_api_tokens: static bearer tokens, read-only
+	OnSignedInVisit     func(baseURL string)                  // Called with the validated base URL of each browser password sign-in (optional; never with NoAuth)
+	DetectedExternalURL func() string                         // Per-request Web UI address learned from sign-ins, reported by /api/daemon when external_url is unset (optional)
+	DaemonInfo          *model.DaemonInfo                     // Static identity/config info for /api/daemon
+	ConfigStale         func() bool                           // Per-request staleness probe for /api/daemon (optional; nil reports never-stale)
+	ConfigWarnings      func() []string                       // Per-request live-config warnings for /api/daemon (optional; nil reports none)
+	CronChanged         func() []string                       // Crontabs changed on disk since the config was loaded, for /api/daemon and the bell (optional; nil reports none)
+	UpdateStatus        func() (bool, string)                 // Per-request update-availability probe for /api/daemon (optional; nil reports never-available)
+	TaskUsage           func() map[string]model.ResourceUsage // Live CPU/memory per task (optional; nil reports none)
+	RunUsage            func() map[string]model.ResourceUsage // Live CPU/memory per running run, by run ID (optional; nil reports none)
+	RunOutputLines      func() map[string]int64               // Lines printed so far per running run, by run ID (optional; nil reports none)
+	DaemonLogBuffer     *DaemonLogBuffer                      // Ring buffer for daemon log streaming (optional)
+	MetricsEnabled      bool                                  // When false, /metrics is not mounted anywhere
+	MetricsListen       string                                // When non-empty, bind /metrics on a separate listener (e.g. "127.0.0.1:9478")
+	TLSCert             string                                // PEM cert path; when set with TLSKey the main listener serves HTTPS
+	TLSKey              string                                // PEM key path; paired with TLSCert
+	Reload              func() (model.ReloadResult, error)    // Reconciles the live task set against runwisp.toml; nil disables POST /api/daemon/reload
+	Apps                http.Handler                          // Serves app connections (sdk units) on the Unix socket only; nil disables GET /api/local/app
+
+	// CPU and memory history, all optional: a run's, the machine's, and what
+	// gets every metrics sample to build the machine's from.
+	UsageChunks  func(ctx context.Context, runID string) ([]model.UsageChunk, error)
+	UsageHistory func(ctx context.Context, since, until time.Time) (model.UsageHistory, error)
+	RecordUsage  func(model.MetricsSample)
 }
 
 func neverStale() bool { return false }

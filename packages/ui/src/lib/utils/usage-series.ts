@@ -65,18 +65,10 @@ export function stretchLine(
     ].join(" L");
 }
 
-/** Index of the point whose middle is nearest to `at`, or -1 without points. */
-export function nearestPoint(points: readonly UsagePoint[], at: number): number {
-    let best = -1;
-    let bestDistance = Infinity;
-    points.forEach((p, i) => {
-        const distance = Math.abs((p.startAt + p.endAt) / 2 - at);
-        if (distance < bestDistance) {
-            best = i;
-            bestDistance = distance;
-        }
-    });
-    return best;
+/** Index of the moment nearest to `at`, or -1 without any. */
+export function nearestIndex(moments: readonly number[], at: number): number {
+    const distances = moments.map((m) => Math.abs(m - at));
+    return distances.indexOf(Math.min(...distances));
 }
 
 /** Index of the point whose stretch covers `at`, or -1. */

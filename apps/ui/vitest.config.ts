@@ -37,6 +37,7 @@ export default defineConfig({
                 "**/packages/ui/src/lib/utils/usage-series.ts",
                 "**/packages/ui/src/lib/utils/usage-stack.ts",
                 "**/packages/ui/src/lib/utils/timed-series.ts",
+                "**/packages/ui/src/lib/utils/poll.ts",
                 "**/packages/ui/src/lib/utils/id.ts",
                 "**/packages/ui/src/lib/components/dashboard/run-helpers.ts",
                 "**/packages/ui/src/lib/components/dashboard/run-filters.ts",

@@ -21,7 +21,6 @@ export type UsageMetric = "cpu" | "memory";
 /** One layer of a stacked chart, a value per bucket of each measure. */
 export interface UsageLayer {
     key: string;
-    label: string;
     /** Tailwind text colour; the plot draws in currentColor. */
     color: string;
     /** Drawn hatched: a second grey that must read apart from the first. */
@@ -110,35 +109,32 @@ export class TaskColorSlots {
 /**
  * The layers of the machine history, bottom up: RunWisp, then the tasks that
  * hold the biggest share of CPU and memory together (in the config's order),
- * then every other task as one grey layer. `slots` keeps a task's colour stable
- * as the chosen set or order changes; without it the chosen tasks take the
- * palette in order.
+ * then every other task as one grey layer. Pass the same `slots` each time to
+ * keep a task's colour as the chosen set or order changes.
  */
 export function usageLayers(
     history: UsageHistory,
     order: readonly string[],
-    slots?: TaskColorSlots,
+    slots = new TaskColorSlots(),
 ): UsageLayer[] {
     const n = history.times?.length ?? 0;
     const tasks = rankedTasks(history);
     const chosen = chooseTasks(tasks, order);
-    const colors = slots?.resolve(chosen.map((t) => t.name));
+    const colors = slots.resolve(chosen.map((t) => t.name));
     const rest = tasks.filter((t) => !chosen.includes(t));
 
     const layers: UsageLayer[] = [
         {
             key: "runwisp",
-            label: "RunWisp",
             color: "text-chart-other",
             hatched: true,
             tasks: [],
             cpu: history.runwisp.cpu ?? [],
             memory: history.runwisp.memory ?? [],
         },
-        ...chosen.map((t, i) => ({
+        ...chosen.map((t) => ({
             key: "task:" + t.name,
-            label: t.name,
-            color: colors?.get(t.name) ?? CHART_SERIES_COLORS[i] ?? "text-chart-other",
+            color: colors.get(t.name) ?? "text-chart-other",
             hatched: false,
             tasks: [t.name],
             cpu: t.cpu,
@@ -148,7 +144,6 @@ export function usageLayers(
     if (rest.length > 0) {
         layers.push({
             key: "other",
-            label: rest.length === 1 ? "1 other task" : String(rest.length) + " other tasks",
             color: "text-chart-other",
             hatched: false,
             tasks: rest.map((t) => t.name),
@@ -191,20 +186,6 @@ export function bucketStretches(times: readonly number[], step: number): [number
         }
     });
     return out;
-}
-
-/** Index of the bucket nearest to `at`, or -1 without buckets. */
-export function nearestBucket(times: readonly number[], step: number, at: number): number {
-    let best = -1;
-    let bestDistance = Infinity;
-    times.forEach((t, i) => {
-        const distance = Math.abs(t + step / 2 - at);
-        if (distance < bestDistance) {
-            best = i;
-            bestDistance = distance;
-        }
-    });
-    return best;
 }
 
 /** Index of the bucket whose stretch covers `at`, or -1. */

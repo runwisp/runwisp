@@ -21,6 +21,7 @@
         formatTimeHM,
         niceCeilBytes,
         PageHeader,
+        poll,
         restOfSystem,
         StackedUsageChart,
         summarize,
@@ -65,38 +66,27 @@
     let wholeMachine = $state(true);
 
     $effect(() => {
-        const request = range;
+        const span = range;
         failed = false;
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        let stale = false;
-        const load = async () => {
-            let wait = MAX_REFRESH_MS;
-            try {
+        return poll(
+            async () => {
                 // The axis and the request share one clock, so a daemon whose
                 // clock is off never pushes buckets past the chart's edge.
                 const to = Date.now();
-                const history = await systemApi.getUsageHistory(
-                    new Date(to - request),
-                    new Date(to),
-                );
-                if (stale) return;
-                loaded = { range: request, history, from: to - request, to };
+                const from = to - span;
+                const history = await systemApi.getUsageHistory(new Date(from), new Date(to));
+                return { range: span, history, from, to };
+            },
+            (frame) => {
+                loaded = frame;
                 failed = false;
-                wait = history.step;
-            } catch {
-                if (stale) return;
+                return Math.min(MAX_REFRESH_MS, Math.max(MIN_REFRESH_MS, frame.history.step));
+            },
+            () => {
                 failed = true;
-            }
-            timer = setTimeout(
-                () => void load(),
-                Math.min(MAX_REFRESH_MS, Math.max(MIN_REFRESH_MS, wait)),
-            );
-        };
-        void load();
-        return () => {
-            stale = true;
-            clearTimeout(timer);
-        };
+                return MAX_REFRESH_MS;
+            },
+        );
     });
 
     // Another range's frame stays out of sight while the picked one loads.
