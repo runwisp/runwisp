@@ -21,6 +21,7 @@
     import { floating, isOutsideClick } from "../actions/floating.js";
     import { portal } from "../actions/portal.js";
     import { trapFocus } from "../actions/focusTrap.js";
+    import { moveFocusIndex } from "./select-keyboard.js";
 
     type SelectSize = "sm" | "md" | "lg";
 
@@ -148,14 +149,12 @@
                 break;
             case "ArrowDown":
                 e.preventDefault();
-                focusedIndex = (focusedIndex + 1) % flattenedVisibleOptions.length;
+                focusedIndex = moveFocusIndex(focusedIndex, 1, flattenedVisibleOptions.length);
                 scrollToOption(focusedIndex);
                 break;
             case "ArrowUp":
                 e.preventDefault();
-                focusedIndex =
-                    (focusedIndex - 1 + flattenedVisibleOptions.length) %
-                    flattenedVisibleOptions.length;
+                focusedIndex = moveFocusIndex(focusedIndex, -1, flattenedVisibleOptions.length);
                 scrollToOption(focusedIndex);
                 break;
             case "Enter":
@@ -292,6 +291,7 @@
                             <input
                                 bind:this={searchInputEl}
                                 bind:value={searchQuery}
+                                oninput={() => (focusedIndex = 0)}
                                 onkeydown={handleKeydown}
                                 placeholder="Search..."
                                 class="

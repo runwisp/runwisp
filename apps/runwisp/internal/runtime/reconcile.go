@@ -250,11 +250,11 @@ func (r *Reconciler) refreshCronHolds(state cronprobe.State) CronHoldChange {
 			continue
 		}
 		// The same sequence applyChanged runs for a schedule change, which is what
-		// this is: anchorNewlySchedulable stamps the catch-up anchor at the moment
+		// this is: trackSchedulable stamps the catch-up anchor at the moment
 		// RunWisp becomes responsible for the ticks, and rescheduleChanged adds or drops the
 		// cron entry according to the new Schedulable().
 		r.publishTask(newTask)
-		r.anchorNewlySchedulable(oldTask, newTask)
+		r.trackSchedulable(oldTask, newTask)
 		if r.scheduler != nil {
 			r.rescheduleChanged(newTask)
 		}
@@ -354,7 +354,7 @@ func (r *Reconciler) applyAdded(task *model.Task) {
 	// Only a schedulable task is registered, as at boot. A held task stamped now
 	// would make the whole hold window look like missed ticks once the hold
 	// lifts, and a cron-less one has no ticks to anchor. Either gets its anchor
-	// when it becomes schedulable (see anchorNewlySchedulable).
+	// when it becomes schedulable (see trackSchedulable).
 	if task.Schedulable() {
 		r.register(task, "added")
 	}
@@ -393,7 +393,7 @@ func (r *Reconciler) applyChanged(change config.TaskChange, oldTask, newTask *mo
 	}
 
 	r.publishTask(newTask)
-	r.anchorNewlySchedulable(oldTask, newTask)
+	r.trackSchedulable(oldTask, newTask)
 
 	if r.scheduler != nil && (change.Has(config.ReasonSchedule) || change.Has(config.ReasonKind)) {
 		r.rescheduleChanged(newTask)
@@ -471,7 +471,7 @@ func (r *Reconciler) rescheduleChanged(newTask *model.Task) {
 	}
 }
 
-// anchorNewlySchedulable stamps the catch-up anchor at the moment a task becomes
+// trackSchedulable stamps the catch-up anchor at the moment a task becomes
 // schedulable (its cron hold lifts, or it gains a cron), because that is the
 // moment RunWisp becomes responsible for its ticks. Without it the task would
 // carry no anchor until the next boot's catch-up pass, and a crash in between
@@ -479,28 +479,43 @@ func (r *Reconciler) rescheduleChanged(newTask *model.Task) {
 // at the *restart*, silently swallowing it. It is also the task's first
 // registration, so an autostart = false task starts paused here.
 //
-// INSERT OR IGNORE, so a task that already has an anchor keeps it.
-func (r *Reconciler) anchorNewlySchedulable(oldTask, newTask *model.Task) {
-	if oldTask.Schedulable() || !newTask.Schedulable() {
-		return
+// The reverse flip marks the registration unscheduled. That mark is what moves
+// the anchor forward once the task is schedulable again, here or at the next
+// boot; otherwise the hold would be counted as missed ticks.
+func (r *Reconciler) trackSchedulable(oldTask, newTask *model.Task) {
+	switch {
+	case oldTask.Schedulable() && !newTask.Schedulable():
+		if err := r.db.MarkTaskUnscheduled(context.Background(), newTask.Name); err != nil {
+			slog.Warn("Failed to mark task as unscheduled", "task", newTask.Name, "err", err)
+		}
+	case !oldTask.Schedulable() && newTask.Schedulable():
+		r.register(newTask, "newly scheduled")
 	}
-	r.register(newTask, "newly scheduled")
 }
 
-// register stamps task's catch-up anchor (a no-op once it has one). The first
-// registration of an autostart = false task also pauses its schedule: the same
-// insert persists the pause, so only the scheduler's in-memory copy is set
-// here, before the caller adds the cron entry. what names the occasion in the
-// failure log.
+// register stamps task's catch-up anchor at now, inserting its registration if
+// needed. An existing row keeps its pause state but has its anchor advanced if
+// the task was marked unscheduled.
+// The first registration of an autostart = false task also pauses its schedule:
+// the same insert persists the pause, so only the scheduler's in-memory copy is
+// set here, before the caller adds the cron entry. what names the occasion in
+// the failure log.
 func (r *Reconciler) register(task *model.Task, what string) {
+	ctx := context.Background()
 	now := r.now()
 	paused := task.StartsPaused()
-	inserted, err := r.db.EnsureTaskRegistered(context.Background(), task.Name, now, paused)
+	inserted, err := r.db.EnsureTaskRegistered(ctx, task.Name, now, paused)
 	if err != nil {
 		slog.Warn("Failed to register "+what+" task for catch-up tracking", "task", task.Name, "err", err)
 		return
 	}
-	if inserted && paused && r.scheduler != nil {
+	if !inserted {
+		if err := r.db.AdvanceTaskRegistrationAnchor(ctx, task.Name, now); err != nil {
+			slog.Warn("Failed to advance catch-up anchor for "+what+" task", "task", task.Name, "err", err)
+		}
+		return
+	}
+	if paused && r.scheduler != nil {
 		r.scheduler.adoptPause(task.Name, now)
 	}
 }

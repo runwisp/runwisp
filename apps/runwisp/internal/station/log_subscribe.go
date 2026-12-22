@@ -60,8 +60,8 @@ func (s *session) streamLog(ctx context.Context, id string, req protocol.LogSubs
 	return s.streamRun(ctx, id, run, req.FromLine, req.Limit, req.Follow)
 }
 
-// track registers command id (a log:subscribe or log:search) so
-// cancel can end it; done unregisters it. An id already running is refused:
+// track registers command id (a log:subscribe, log:search or
+// usage:subscribe) so cancel can end it; done unregisters it. An id already running is refused:
 // it would take over the first one's cancel.
 func (s *session) track(ctx context.Context, id string) (_ context.Context, done func(), err error) {
 	s.mu.Lock()
@@ -101,12 +101,7 @@ func (s *session) streamRun(ctx context.Context, id string, run *model.Run, from
 		defer stop()
 	}
 	// The run may have ended before the subscriptions above existed.
-	ended := run.Status.IsTerminal()
-	if !ended {
-		if fresh, err := s.client.deps.RunRepo.GetRun(ctx, run.ID); err == nil && fresh.Status.IsTerminal() {
-			ended = true
-		}
-	}
+	ended := s.client.runEnded(ctx, run)
 
 	// replay stops short of the end only at the limit or on an error.
 	err := sub.replay()
@@ -134,9 +129,32 @@ func startLine(path string, from int64) int64 {
 	return logutil.ResolveStartLine(from, first, total)
 }
 
+// runEnded reports whether the run ended, by now or when run was read.
+func (client *Client) runEnded(ctx context.Context, run *model.Run) bool {
+	if run.Status.IsTerminal() {
+		return true
+	}
+	fresh, err := client.deps.RunRepo.GetRun(ctx, run.ID)
+	return err == nil && fresh.Status.IsTerminal()
+}
+
 // followRun subscribes to a run's live lines and its end.
 func followRun(bus EventSubscriber, runID string) (<-chan events.LogLineEvent, <-chan struct{}, func()) {
 	live := make(chan events.LogLineEvent, liveLineBuffer)
+	stopLines := bus.Subscribe(events.EventLogLine, func(e events.Event) {
+		if le, ok := e.Data.(events.LogLineEvent); ok && le.RunID == runID {
+			pushEvictingOldest(live, le)
+		}
+	})
+	finished, stopEnd := followEnd(bus, runID)
+	return live, finished, func() {
+		stopLines()
+		stopEnd()
+	}
+}
+
+// followEnd subscribes to a run's end.
+func followEnd(bus EventSubscriber, runID string) (<-chan struct{}, func()) {
 	finished := make(chan struct{}, 1)
 	onEnd := func(e events.Event) {
 		if re, ok := e.Data.(events.RunEvent); ok && re.Run != nil && re.Run.ID == runID {
@@ -146,19 +164,11 @@ func followRun(bus EventSubscriber, runID string) (<-chan events.LogLineEvent, <
 			}
 		}
 	}
-	stops := []func(){
-		bus.Subscribe(events.EventLogLine, func(e events.Event) {
-			if le, ok := e.Data.(events.LogLineEvent); ok && le.RunID == runID {
-				pushEvictingOldest(live, le)
-			}
-		}),
-		bus.Subscribe(events.EventRunCompleted, onEnd),
-		bus.Subscribe(events.EventRunFailed, onEnd),
-	}
-	return live, finished, func() {
-		for _, stop := range stops {
-			stop()
-		}
+	stopCompleted := bus.Subscribe(events.EventRunCompleted, onEnd)
+	stopFailed := bus.Subscribe(events.EventRunFailed, onEnd)
+	return finished, func() {
+		stopCompleted()
+		stopFailed()
 	}
 }
 
@@ -192,8 +202,8 @@ func (sub *logSubscription) tail(ctx context.Context, live <-chan events.LogLine
 	}
 }
 
-// unsubscribe ends the log:subscribe or log:search started by command id, if it
-// still runs.
+// unsubscribe ends the log:subscribe, log:search or usage:subscribe started by
+// command id, if it still runs.
 func (s *session) unsubscribe(id string) {
 	s.mu.Lock()
 	cancel := s.subs[id]

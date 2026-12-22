@@ -2,13 +2,12 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 
 <script lang="ts">
-    import { Card, formatTimeHM } from "@runwisp/ui";
+    import { Card, formatTimeHM, niceCeil } from "@runwisp/ui";
     import type { RunActivity } from "@runwisp/common";
     import { formatCompactCount } from "./overview-format.js";
     import type { TaskOverview } from "./overview.js";
     import {
         activityHours,
-        niceCeil,
         sumActivity,
         successPercent,
         taskHealthSlices,

@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -304,6 +305,24 @@ func TestSafeClientTrustedHostBypassesIPGuard(t *testing.T) {
 	err = put(SafeClient(false, HostPort(&other)), srv.URL)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "non-public")
+}
+
+func TestDialAddressesFallsBackToNextAddress(t *testing.T) {
+	var attempts []string
+	dial := func(_ context.Context, _, addr string) (net.Conn, error) {
+		attempts = append(attempts, addr)
+		if len(attempts) == 1 {
+			return nil, errors.New("unreachable")
+		}
+		server, client := net.Pipe()
+		go func() { _ = server.Close() }()
+		return client, nil
+	}
+
+	conn, err := dialAddresses(context.Background(), dial, "tcp", []string{"2001:db8::1", "93.184.216.34"}, "443")
+	require.NoError(t, err)
+	_ = conn.Close()
+	assert.Equal(t, []string{"[2001:db8::1]:443", "93.184.216.34:443"}, attempts)
 }
 
 func TestHostPortFillsDefaultPort(t *testing.T) {

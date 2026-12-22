@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"reflect"
 	"strings"
 	"time"
 
@@ -176,7 +177,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case uikit.SystemStatsMsg:
 		m.handleSystemStats(msg)
 	case uikit.DaemonInfoMsg:
-		m.handleDaemonInfo(msg)
+		return m, m.handleDaemonInfo(msg)
 	case uikit.ReloadResultMsg:
 		return m.handleReloadResult(msg)
 	case uikit.MetricsHistoryMsg:
@@ -272,7 +273,13 @@ func (m *Model) handleNotificationsLoaded(msg uikit.NotificationsLoadedMsg) {
 		m.debugView.AppendLine("Failed to load notifications: " + msg.Err.Error())
 		return
 	}
-	if m.notifications.LoadHistorical(msg.Items) {
+	changed := false
+	if msg.Resync {
+		changed = m.notifications.SyncHistorical(msg.Items)
+	} else {
+		changed = m.notifications.LoadHistorical(msg.Items)
+	}
+	if changed {
 		m.updateLayout()
 	}
 }
@@ -791,12 +798,24 @@ func (m *Model) handleSystemStats(msg uikit.SystemStatsMsg) {
 
 // handleDaemonInfo refreshes StartupInfo from the periodic /api/daemon poll:
 // the config-stale notice, the service-managed flag (the daemon may be
-// restarted under a service manager mid-session) and the timezone. Errors are
-// ignored: the header just keeps its last known state.
-func (m *Model) handleDaemonInfo(msg uikit.DaemonInfoMsg) {
-	if msg.Err == nil && msg.Info != nil {
-		m.applyDaemonInfo(*msg.Info)
+// restarted under a service manager mid-session) and the timezone. A changed
+// task set (an external reload) rebuilds the sidebar and task list too. Errors
+// are ignored: the header just keeps its last known state.
+func (m *Model) handleDaemonInfo(msg uikit.DaemonInfoMsg) tea.Cmd {
+	if msg.Err != nil || msg.Info == nil {
+		return nil
 	}
+	tasksChanged := len(m.info.Tasks) != len(msg.Info.Tasks) ||
+		!reflect.DeepEqual(m.info.Tasks, msg.Info.Tasks)
+	m.applyDaemonInfo(*msg.Info)
+	if !tasksChanged {
+		return nil
+	}
+	m.info.Tasks = msg.Info.Tasks
+	m.sidebar.Rebuild(msg.Info.Tasks)
+	m.execList.SetFilter(m.sidebar.ActiveTask())
+	m.updateLayout()
+	return m.fetchExecWindow()
 }
 
 // applyDaemonInfo adopts a fresh /api/daemon read, re-basing displayed times
@@ -912,8 +931,10 @@ func (m *Model) maybeLoadOlderLogs() tea.Cmd {
 	)
 }
 
-// handleRunDeleted drops a deleted run from the dashboard and recounts the
-// activity chart.
+// handleRunDeleted drops a deleted run from the dashboard and run list, closes
+// its exec view if open, clears its last-run marks, and recounts the activity
+// chart. The SSE event can come from another client (Web UI or CLI), so the
+// local optimistic delete path isn't the only entry point.
 func (m *Model) handleRunDeleted(evt apiclient.RunStreamEvent) tea.Cmd {
 	var del server.RunDeletedSSEEvent
 	if err := json.Unmarshal(evt.Data, &del); err != nil {
@@ -921,7 +942,22 @@ func (m *Model) handleRunDeleted(evt apiclient.RunStreamEvent) tea.Cmd {
 		return nil
 	}
 	m.dashboard.RemoveRun(del.RunID)
-	return m.scheduleActivityRefetch()
+	m.execWindow.RemoveRun(del.RunID)
+	for task, run := range m.lastRuns {
+		if run.ID == del.RunID {
+			delete(m.lastRuns, task)
+		}
+	}
+	for task, run := range m.lastEnded {
+		if run.ID == del.RunID {
+			delete(m.lastEnded, task)
+		}
+	}
+	cmds := []tea.Cmd{m.scheduleActivityRefetch(), m.streams.FetchTaskState()}
+	if m.viewingRun(del.RunID) {
+		cmds = append(cmds, m.closeExecView())
+	}
+	return tea.Batch(cmds...)
 }
 
 // resyncEventType is the stream's "events were lost" marker (a daemon restart,
@@ -935,6 +971,8 @@ func (m *Model) resync() tea.Cmd {
 		m.streams.FetchDashboardRuns(),
 		m.streams.FetchRunActivity(),
 		m.streams.FetchTaskState(),
+		m.streams.FetchUnreadCount(),
+		m.streams.RefreshNotifications(),
 		m.fetchExecWindow(),
 	)
 }
@@ -946,17 +984,8 @@ func (m *Model) handleSSEEvent(evt apiclient.RunStreamEvent) tea.Cmd {
 	if m.handleNotificationSSEEvent(evt) {
 		return nil
 	}
-	if evt.Type == string(events.EventSystemSample) {
-		m.handleSystemSample(evt)
-		return nil
-	}
-
-	if evt.Type == string(events.EventRunDeleted) {
-		return m.handleRunDeleted(evt)
-	}
-
-	if evt.Type == resyncEventType {
-		return m.resync()
+	if cmd, handled := m.handleNonRunSSEEvent(evt); handled {
+		return cmd
 	}
 
 	var runEvt server.RunEventBody
@@ -1004,6 +1033,24 @@ func (m *Model) updateExecView(run *model.Run) tea.Cmd {
 		cmds = append(cmds, m.execView.Chat.ApplyRun(*run))
 	}
 	return tea.Batch(cmds...)
+}
+
+// handleNonRunSSEEvent handles the stream events that are not run lifecycle
+// payloads. handled is false for a run event, asking the caller to decode it.
+func (m *Model) handleNonRunSSEEvent(evt apiclient.RunStreamEvent) (tea.Cmd, bool) {
+	switch evt.Type {
+	case string(events.EventSystemSample):
+		m.handleSystemSample(evt)
+		return nil, true
+	case string(events.EventRunDeleted):
+		return m.handleRunDeleted(evt), true
+	case string(events.EventTasksChanged):
+		return tea.Batch(m.streams.FetchDaemonInfo(), m.streams.FetchTaskState()), true
+	case resyncEventType:
+		return m.resync(), true
+	default:
+		return nil, false
+	}
 }
 
 // observeLastRuns keeps each task's newest run, and newest ended run, current.

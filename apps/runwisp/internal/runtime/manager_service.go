@@ -5,6 +5,7 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -37,6 +38,9 @@ func (m *defaultTaskManager) StartServiceInstances(taskName string, triggeredBy 
 			TriggeredBy:   triggeredBy,
 			InstanceIndex: &i,
 		}); err != nil {
+			if errors.Is(err, ErrServiceStopped) {
+				return nil
+			}
 			slog.Error("Failed to start service instance", "task", taskName, "instance", i, "err", err)
 		}
 	}
@@ -67,11 +71,12 @@ func (m *defaultTaskManager) StartService(taskName string) error {
 		return err
 	}
 	wasStopped := ts.supervisor.IsStopped()
+	wasDown := wasStopped || ts.supervisor.IsAnyFatal() || ts.supervisor.IsAnyExited()
 	ts.supervisor.MarkRunning()
 	ts.bookkeepingStop = false
 	m.mu.Unlock()
 
-	if wasStopped {
+	if wasDown {
 		m.publishTasksChanged()
 	}
 	return m.StartServiceInstances(taskName, model.TriggeredByAPI)
@@ -101,10 +106,8 @@ func (m *defaultTaskManager) RestartServiceInstances(taskName string) error {
 	}
 	m.mu.Unlock()
 
-	if wasStopped {
-		m.publishTasksChanged()
-	}
 	if wasStopped || hasDeadSlots {
+		m.publishTasksChanged()
 		return m.StartServiceInstances(taskName, model.TriggeredByAPI)
 	}
 	return nil

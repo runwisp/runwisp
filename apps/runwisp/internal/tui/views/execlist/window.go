@@ -5,6 +5,7 @@ package execlist
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"time"
 
@@ -391,6 +392,23 @@ func (w *ExecWindow) UpsertRun(run model.Run) {
 		}
 	}
 	w.totalCount++
+}
+
+// RemoveRun drops a deleted run from the loaded window and count. It is a
+// no-op when the run is not in the window, so an optimistic local delete and
+// the server's run.deleted echo cannot decrement the total twice.
+func (w *ExecWindow) RemoveRun(id string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for i := range w.items {
+		if w.items[i].Run.ID != id {
+			continue
+		}
+		w.items = slices.Delete(w.items, i, i+1)
+		delete(w.idSet, id)
+		w.totalCount = max(w.totalCount-1, 0)
+		return
+	}
 }
 
 // FindRun returns a copy of the run with the given ID if it exists in the window.

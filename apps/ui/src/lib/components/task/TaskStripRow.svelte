@@ -17,7 +17,7 @@
     } from "@lucide/svelte";
     import type { Component } from "svelte";
     import type { ResourceUsage } from "@runwisp/common";
-    import { Button, Dropdown, Popover, foldToFit, formatBytes } from "@runwisp/ui";
+    import { Button, Dropdown, Popover, foldToFit, liveUsageLabel } from "@runwisp/ui";
     import { HELD_BY_CRON_HELP } from "$lib/utils/task";
     import type { StripActionKind, StripText, TaskStripModel } from "$lib/utils/task-strip";
     import TaskStateBadge from "./TaskStateBadge.svelte";
@@ -56,11 +56,7 @@
     // A link that does what the badge does can fold away; one that says
     // something new (how to hand a held job over) stays.
     const sameLink = $derived(!!model.link?.runId && model.link.runId === model.badge.runId);
-    const usageText = $derived(
-        usage
-            ? `CPU ${String(Math.round(usage.cpuPercent))}% · RAM ${formatBytes(usage.memoryBytes)}`
-            : undefined,
-    );
+    const usageText = $derived(usage ? liveUsageLabel(usage) : undefined);
     // The action that never folds: the filled one, else the first.
     const kept = $derived(
         Math.max(
@@ -179,7 +175,7 @@
         <span
             data-fold="usage"
             class="shrink-0 font-mono text-2xs text-on-surface-muted tabular-nums"
-            title="Live CPU (100% = one core) and memory of everything this task is running"
+            title="Live CPU (100% = the whole machine) and memory of everything this task is running"
             data-testid="task-usage"
         >
             {usageText}

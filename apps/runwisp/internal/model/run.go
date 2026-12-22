@@ -379,7 +379,7 @@ func (r *Run) IsRetryable() bool {
 		return false
 	}
 	switch *r.EndReason {
-	case ReasonSuccess, ReasonSkipped, ReasonMissed, ReasonQueueFull:
+	case ReasonSuccess, ReasonSkipped, ReasonDSTSkipped, ReasonMissed, ReasonQueueFull:
 		return false
 	default:
 		return true

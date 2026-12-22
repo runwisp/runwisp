@@ -8,6 +8,7 @@
         ChevronRight,
         RotateCcwClock,
         Eye,
+        Gauge,
         Menu,
         PanelLeftClose,
         PanelLeftOpen,
@@ -38,7 +39,7 @@
         tasksLoading = false,
         children,
     }: {
-        /** "overview", "runs", or "" (task pages are identified by activeTaskName). */
+        /** "overview", "runs", "resources", "notifications", or "" (task pages are identified by activeTaskName). */
         activePage: string;
         /** The task name in the open task page's URL, if any. */
         activeTaskName?: string | undefined;
@@ -312,6 +313,12 @@
                         activePage === "runs",
                         RotateCcwClock,
                         "All Runs",
+                    )}
+                    {@render navLink(
+                        resolve("/resources"),
+                        activePage === "resources",
+                        Gauge,
+                        "Resources",
                     )}
                 </nav>
 

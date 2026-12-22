@@ -568,7 +568,7 @@ func TestSeedFailsWhenLogDirIsUnusable(t *testing.T) {
 	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Seed(context.Background(), db, cfg, filepath.Join(blocker, "logs"), time.Now(), nil); err == nil {
+	if _, err := Seed(context.Background(), db, cfg, filepath.Join(blocker, "logs"), time.Now(), model.MetricsSample{}, nil); err == nil {
 		t.Fatal("expected error when logDir is under a regular file")
 	}
 }

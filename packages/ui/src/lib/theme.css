@@ -221,6 +221,12 @@
     --color-chart-good: var(--rw-chart-good);
     --color-chart-bad: var(--rw-chart-bad);
     --color-chart-other: var(--rw-chart-other);
+    --color-chart-1: var(--rw-chart-1);
+    --color-chart-2: var(--rw-chart-2);
+    --color-chart-3: var(--rw-chart-3);
+    --color-chart-4: var(--rw-chart-4);
+    --color-chart-5: var(--rw-chart-5);
+    --color-chart-6: var(--rw-chart-6);
 
     /* Terminal surface, fixed dark in both themes */
     --color-term: var(--rw-term);

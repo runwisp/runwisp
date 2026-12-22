@@ -26,6 +26,7 @@
     import { createRunSelection } from "$lib/utils/run-selection.svelte";
     import LazyChat from "$lib/components/chat/LazyChat.svelte";
     import { HistoryRail } from "$lib/utils/history-rail.svelte";
+    import { RUN_USAGE_OPEN_KEY, StoredFlag } from "$lib/utils/stored-flag.svelte";
     import ParamForm from "./ParamForm.svelte";
     import { noRunsMessage, taskInstanceCount } from "$lib/utils/task";
 
@@ -56,6 +57,7 @@
         onSelectRun: (runId: string | null) => void;
     } = $props();
 
+    const usageOpen = new StoredFlag(RUN_USAGE_OPEN_KEY);
     const taskIsService = $derived(isService(task.kind));
     const instanceCount = $derived(taskIsService ? taskInstanceCount(task) : 0);
     // The page stays mounted across tasks, so a phone opens each task on its
@@ -209,13 +211,9 @@
             : `Trigger a new run of ${task.name}?`,
     );
 
-    let highlightLine = $state<number | null>(null);
-
-    $effect(() => {
-        if (initialHighlightLine !== null) {
-            highlightLine = initialHighlightLine;
-        }
-    });
+    // The URL owns the highlight: switching runs drops `?line`, so clear the
+    // old line target instead of replaying it on the newly selected run.
+    let highlightLine = $derived(initialHighlightLine);
 
     // Filters are applied server-side, so an empty list under a filter means
     // "no matches", not "never ran": keep the list and its filter on screen.
@@ -338,6 +336,8 @@
                     outputRedirect={task.outputRedirect}
                     getInstanceCount={() => instanceCount}
                     getLiveUsage={(id) => systemStore.runUsage(id)}
+                    fetchUsage={runsApi.getUsage}
+                    bind:usageOpen={usageOpen.current}
                     fetchStreak={runsApi.getStreak}
                     onOpenRun={selection.open}
                     motion={live.source.motion}

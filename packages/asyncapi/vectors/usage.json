@@ -1,0 +1,94 @@
+{
+    "valid": [
+        {
+            "name": "idle, then 0.1% of a core, then all four cores",
+            "startAt": 1767225600000,
+            "data": "AtAPBACAIAIIvj743z8=",
+            "points": [
+                {
+                    "startAt": 1767225600000,
+                    "endAt": 1767225602000,
+                    "cpuPercent": 0.0,
+                    "memoryBytes": 2097152
+                },
+                {
+                    "startAt": 1767225602000,
+                    "endAt": 1767225604000,
+                    "cpuPercent": 0.025,
+                    "memoryBytes": 2101248
+                },
+                {
+                    "startAt": 1767225604000,
+                    "endAt": 1767225606000,
+                    "cpuPercent": 100.0,
+                    "memoryBytes": 536870912
+                }
+            ]
+        },
+        {
+            "name": "falling values in 64 second buckets on two cores",
+            "startAt": 1767225600000,
+            "data": "AoD0AwKgH4CAgAiZH//v/wcAAA==",
+            "points": [
+                {
+                    "startAt": 1767225600000,
+                    "endAt": 1767225664000,
+                    "cpuPercent": 100.0,
+                    "memoryBytes": 8589934592
+                },
+                {
+                    "startAt": 1767225664000,
+                    "endAt": 1767225728000,
+                    "cpuPercent": 0.15,
+                    "memoryBytes": 1048576
+                },
+                {
+                    "startAt": 1767225728000,
+                    "endAt": 1767225792000,
+                    "cpuPercent": 0.15,
+                    "memoryBytes": 1048576
+                }
+            ]
+        },
+        {
+            "name": "a chunk with no buckets yet",
+            "startAt": 1767225600000,
+            "data": "AqAfAQ==",
+            "points": []
+        }
+    ],
+    "invalid": [
+        {
+            "name": "empty",
+            "data": ""
+        },
+        {
+            "name": "unknown version",
+            "data": "AdAPARSgHw=="
+        },
+        {
+            "name": "no interval",
+            "data": "Ag=="
+        },
+        {
+            "name": "an interval of zero",
+            "data": "AgABAgI="
+        },
+        {
+            "name": "no core count",
+            "data": "AtAP"
+        },
+        {
+            "name": "a core count of zero",
+            "data": "AtAPABSgHw=="
+        },
+        {
+            "name": "a bucket without memory",
+            "data": "AtAPARQ="
+        },
+        {
+            "name": "cut inside a number",
+            "data": "AtAPARTQ"
+        }
+    ]
+}

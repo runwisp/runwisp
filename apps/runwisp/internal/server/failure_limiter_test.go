@@ -29,7 +29,10 @@ func (c *slidingCounter) IncrementBy(string, time.Time, int) error {
 func (*slidingCounter) Get(_ string, current, _ time.Time) (int, int, error) {
 	// rate = prev*f + curr, f being the share of the previous window still in play.
 	f := 1 - float64(time.Now().UTC().Sub(current))/float64(tokenFailureWindow)
-	for prev := 0; prev < 1_000_000; prev++ {
+	// prev stays small so the rate barely moves while the clock does: near a
+	// window boundary f is tiny, prev would be huge, and a millisecond between
+	// two reads would push the rate out of the band.
+	for prev := 0; prev < 100; prev++ {
 		for curr := range tokenMaxFailures {
 			if rate := float64(curr) + float64(prev)*f; rate > 19.55 && rate < 19.95 {
 				return curr, prev, nil

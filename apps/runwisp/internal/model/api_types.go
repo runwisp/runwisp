@@ -71,8 +71,64 @@ type ServiceInstanceStatus struct {
 // ResourceUsage is the live CPU and memory use of a task's running processes,
 // summed over its active runs.
 type ResourceUsage struct {
-	CPUPercent  float64 `json:"cpuPercent" doc:"CPU use in percent of one core (200 = two full cores)"`
+	CPUPercent  float64 `json:"cpuPercent" doc:"CPU use as a percentage of the whole machine (0-100; 100 = every core busy)"`
 	MemoryBytes int64   `json:"memoryBytes" doc:"Resident memory in bytes"`
+}
+
+// UsagePoint is the average CPU and the highest memory use a run reached within
+// one stretch of its history. Neighbouring points touch (one's endAt is the
+// next one's startAt) unless nothing was measured in between.
+type UsagePoint struct {
+	StartAt     int64   `json:"startAt" doc:"Unix milliseconds"`
+	EndAt       int64   `json:"endAt" doc:"Unix milliseconds"`
+	CPUPercent  float64 `json:"cpuPercent" doc:"Average CPU use as a percentage of the whole machine over its stretch of time (0-100; 100 = every core busy). 0 only when the run used no CPU"`
+	MemoryBytes int64   `json:"memoryBytes" doc:"Highest resident memory in bytes"`
+}
+
+// UsageChunk is one stored piece of a CPU and memory history, encoded as
+// internal/procstat/series.go describes. Series is the run ID for a run's
+// history, where Seq counts its chunks from 0; for the machine history
+// (internal/procstat/history.go) it names the series and Seq is the daemon
+// start that wrote the chunk (Unix ms), so chunks from before and after a
+// restart inside one bucket both keep. Data only ever grows: a later version of
+// a chunk starts with the earlier one's bytes.
+type UsageChunk struct {
+	Series  string
+	Seq     int
+	StartMs int64 // Unix milliseconds of the chunk's first bucket
+	Data    []byte
+}
+
+// UsageHistoryWrite is one write of the machine history: chunks to store, and
+// per bucket length (seconds) the start before which chunks have expired.
+type UsageHistoryWrite struct {
+	Chunks []UsageChunk
+	Expire map[int64]int64
+}
+
+// UsageHistory is the machine's CPU and memory over a time range, and each
+// task's share of it, on one grid: value i of every series is the bucket
+// starting at Times[i]. A gap in Times is a time the daemon wasn't running.
+type UsageHistory struct {
+	Step        int64             `json:"step" doc:"Length of each bucket in milliseconds"`
+	MemoryTotal int64             `json:"memoryTotal" doc:"Memory of the machine in bytes"`
+	Times       []int64           `json:"times" doc:"Start of each bucket, Unix milliseconds"`
+	Host        UsageSeries       `json:"host" doc:"The whole machine"`
+	RunWisp     UsageSeries       `json:"runwisp" doc:"The RunWisp daemon itself"`
+	Tasks       []TaskUsageSeries `json:"tasks" doc:"Each task that used CPU or memory in the range; a task's runs summed"`
+}
+
+// UsageSeries is one series of a UsageHistory: average CPU and highest memory
+// per bucket.
+type UsageSeries struct {
+	CPU    []float64 `json:"cpu" doc:"Average CPU per bucket as a percentage of the whole machine (0-100)"`
+	Memory []int64   `json:"memory" doc:"Highest memory per bucket, bytes"`
+}
+
+// TaskUsageSeries is a task's series in a UsageHistory.
+type TaskUsageSeries struct {
+	Name string `json:"name"`
+	UsageSeries
 }
 
 // ReloadResult is the diff produced by an explicit config reload: which tasks
@@ -107,7 +163,7 @@ func (r ReloadResult) IsEmpty() bool {
 
 // SystemStats holds live system resource and identity information.
 type SystemStats struct {
-	CPUUsage float64 `json:"cpuUsage" doc:"CPU usage percentage (0-100)"`
+	CPUUsage float64 `json:"cpuUsage" doc:"CPU usage as a percentage of the whole machine (0-100; 100 = every core busy)"`
 	MemUsage float64 `json:"memUsage" doc:"Memory usage percentage (0-100)"`
 	MemTotal uint64  `json:"memTotal" doc:"Total memory in bytes"`
 	MemUsed  uint64  `json:"memUsed" doc:"Used memory in bytes"`
@@ -130,7 +186,7 @@ type SystemStats struct {
 // deliberately a different, distinctly-named field).
 type MetricsSample struct {
 	Timestamp int64   `json:"timestamp" doc:"Unix timestamp (seconds)"`
-	CPUUsage  float64 `json:"cpuUsage" doc:"CPU usage percentage (0-100)"`
+	CPUUsage  float64 `json:"cpuUsage" doc:"CPU usage as a percentage of the whole machine (0-100; 100 = every core busy)"`
 	MemUsage  float64 `json:"memUsage" doc:"Memory usage percentage (0-100)"`
 	MemUsed   uint64  `json:"memUsed" doc:"Used memory in bytes"`
 	MemTotal  uint64  `json:"memTotal" doc:"Total memory in bytes"`
@@ -139,4 +195,14 @@ type MetricsSample struct {
 	// memory fields are then the daemon's own Go heap, and Load1 is 0.
 	Load1       float64 `json:"-"`
 	HostMetrics bool    `json:"-"`
+	// CPUBusy and CPUTotal are the host's busy and total CPU time over all
+	// cores since boot, where the platform counts them (Linux); CPUUsage is then
+	// measured from their change. Elsewhere CPUTotal is 0 and the collector
+	// adds CPUUsage up into CPUBusy, so the machine history has a busy time
+	// everywhere.
+	CPUBusy  time.Duration `json:"-"`
+	CPUTotal time.Duration `json:"-"`
+	// MemPressure is whether the kernel reports processes stalling on memory
+	// (Linux PSI, the macOS pressure level); nil where it can't tell.
+	MemPressure *bool `json:"-"`
 }

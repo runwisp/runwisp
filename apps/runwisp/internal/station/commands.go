@@ -51,8 +51,9 @@ var commands = map[string]command{
 		defer s.rescanServices()
 		return nil, s.client.handler.HandleServiceRemove(rm)
 	}),
-	typeLogSubscribe: handle(true, (*session).streamLog),
-	typeLogSearch:    handle(true, (*session).searchLogs),
+	typeLogSubscribe:   handle(true, (*session).streamLog),
+	typeLogSearch:      handle(true, (*session).searchLogs),
+	typeUsageSubscribe: handle(true, (*session).streamUsage),
 	typeAgentRestart: {run: func(_ context.Context, s *session, _ protocol.Envelope) (any, error) {
 		return s.client.restart()
 	}},

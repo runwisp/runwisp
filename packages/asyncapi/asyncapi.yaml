@@ -107,14 +107,14 @@ info:
     Every frame is an `Envelope`; the message's payload is its `data`.
     A frame with an `id` is a COMMAND and gets exactly one `result` with
     `replyTo` set to that id (a log subscription first streams `log:lines`
-    frames with the same `replyTo`, and a log:search streams
-    `log:search:hits` frames, before its `result`). A result's `data` is the
-    command's own result (its `...Result` schema; absent when it has none);
-    a failed command's result carries `error` instead. Ids are unique per
-    sender per connection; the daemon refuses a log:subscribe or log:search
-    reusing the id of one still running as `invalid`. The station ends a
-    streaming command early with `cancel`; the command still ends with its
-    `result`.
+    frames with the same `replyTo`, a log:search `log:search:hits` frames
+    and a usage:subscribe `usage:chunks` frames, before its `result`). A
+    result's `data` is the command's own result (its `...Result` schema;
+    absent when it has none); a failed command's result carries `error`
+    instead. Ids are unique per sender per connection; the daemon refuses a
+    log:subscribe, log:search or usage:subscribe reusing the id of one still
+    running as `invalid`. The station ends a streaming command early with
+    `cancel`; the command still ends with its `result`.
 
     ## Session
 
@@ -243,6 +243,35 @@ info:
     length. An archive whose table would overflow FEXTRA's 64 KiB has no RB
     subfield and is read whole.
 
+    ## Usage series
+
+    A run's CPU and memory history (usage:chunks `data`) is a list of chunks
+    numbered from 0, each a run of equally long buckets:
+
+    - byte 0: the version, 2. Refuse any other.
+    - the bucket length in ms, an unsigned LEB128 varint.
+    - the machine's CPU core count, an unsigned LEB128 varint, at least 1.
+    - then per bucket, up to the end of the data: the CPU difference and the
+      memory difference from the bucket before (from 0 for the chunk's
+      first), each a zigzag LEB128 varint (Go's `binary.AppendVarint`).
+
+    CPU is the average over the bucket in 0.1 % of one core, rounded up: 0
+    only when the run was idle. Divide it by 10 and by the core count for the
+    share of the whole machine (100 % is every core busy). Memory is the
+    highest resident size inside the bucket in KiB. Both are summed over the
+    run's processes. Buckets follow one another without gaps from UsageChunk
+    `startAt`. A chunk starting later than the
+    one before it ends means nothing was measured in between (the host was
+    suspended, say); one starting earlier means the clock was set back.
+
+    A chunk only ever grows at its end, up to about 3.9 KB, and stops
+    growing once the next one exists. So (chunk, offset) is a lasting
+    cursor: a station can append what it gets to what it has, keep it as is,
+    and later ask for the rest. Today's daemon makes buckets 2 s long in a
+    run's first minute, doubling up to 64 s half an hour in, which comes to
+    4 to 8 KB a day for a service; read the length from each chunk. Worked
+    examples are in vectors/usage.json.
+
 defaultContentType: application/json
 
 channels:
@@ -262,6 +291,7 @@ channels:
           - $ref: "#/components/messages/cancel"
           - $ref: "#/components/messages/logSubscribe"
           - $ref: "#/components/messages/logSearch"
+          - $ref: "#/components/messages/usageSubscribe"
           - $ref: "#/components/messages/serviceApply"
           - $ref: "#/components/messages/serviceControl"
           - $ref: "#/components/messages/serviceRemove"
@@ -285,6 +315,7 @@ channels:
           - $ref: "#/components/messages/executionUpdate"
           - $ref: "#/components/messages/logLines"
           - $ref: "#/components/messages/logSearchHits"
+          - $ref: "#/components/messages/usageChunks"
           - $ref: "#/components/messages/uploadRequest"
           - $ref: "#/components/messages/serviceStatus"
 
@@ -399,6 +430,16 @@ components:
       summary: daemon -> station, command. Signed upload targets.
       payload: { $ref: "#/components/schemas/UploadRequest" }
 
+    # --- usage ---------------------------------------------------------------
+    usageSubscribe:
+      name: usage:subscribe
+      summary: station -> daemon, command. Stream an execution's CPU and memory history. Feature usage.series.
+      payload: { $ref: "#/components/schemas/UsageSubscribe" }
+    usageChunks:
+      name: usage:chunks
+      summary: daemon -> station. History for the subscription named in replyTo.
+      payload: { $ref: "#/components/schemas/UsageChunks" }
+
     # --- services ------------------------------------------------------------
     serviceApply:
       name: service:apply
@@ -435,7 +476,7 @@ components:
         replyTo:
           type: string
           maxLength: 128
-          description: Set on `result`, `log:lines` and `log:search:hits`. The command this answers.
+          description: Set on `result`, `log:lines`, `log:search:hits` and `usage:chunks`. The command this answers.
         error:
           $ref: "#/components/schemas/ErrorInfo"
           description: Set on a `result` whose command failed; `data` is then absent.
@@ -539,8 +580,8 @@ components:
             v1.0 names: exec.shell, exec.container, exec.compose, exec.http,
             exec.config, agent.restart, agent.upgrade. Added since:
             exec.secrets (RunOptions.secrets and `${NAME}` references in an
-            HTTP spec). Everything else in this spec is baseline and has no
-            feature name.
+            HTTP spec), usage.series (usage:subscribe). Everything else in
+            this spec is baseline and has no feature name.
         tasksHash:
           type: string
           maxLength: 128
@@ -768,8 +809,8 @@ components:
     Cancel:
       type: object
       description: |
-        Ends a streaming command (log:subscribe, log:search) early. An id that
-        names no running command is ignored.
+        Ends a streaming command (log:subscribe, log:search, usage:subscribe)
+        early. An id that names no running command is ignored.
       properties:
         command: { type: string, maxLength: 128, description: The id of the command to end. }
       required: [command]
@@ -1717,6 +1758,67 @@ components:
           description: Send exactly these headers with the upload.
         key: { type: string, maxLength: 128 }
       required: [url, method, key]
+
+    # =========================================================================
+    # Usage
+    # =========================================================================
+    UsageSubscribe:
+      type: object
+      description: |
+        Feature usage.series. Streams usage:chunks (replyTo = this command's
+        id) from byte offset of chunk on; 0 and 0 ask for the whole history
+        (see Usage series). With follow, it goes on with each bucket as it
+        closes. Ends with a result (UsageSubscribeResult): when the run
+        finished and everything was sent, without follow once it caught up,
+        or after `cancel`. A run that was never measured sends nothing: one
+        that ended within a moment, or doesn't run as a process on the
+        daemon's host. So does a cursor past what the daemon has, which
+        happens when the daemon was killed before storing what it had sent.
+        executionId is refused as in log:subscribe. The history goes with
+        the run once retention removes it.
+      properties:
+        executionId: { $ref: "#/components/schemas/StationId" }
+        chunk: { type: integer, minimum: 0 }
+        offset: { type: integer, minimum: 0 }
+        follow: { type: boolean }
+      required: [executionId, chunk, offset, follow]
+
+    UsageSubscribeResult:
+      type: object
+      description: chunk and offset are where the next usage:subscribe goes on from.
+      properties:
+        chunk: { type: integer }
+        offset: { type: integer }
+        stopped: { $ref: "#/components/schemas/UsageSubscribeStop" }
+      required: [chunk, offset, stopped]
+
+    UsageSubscribeStop:
+      $id: UsageSubscribeStop
+      type: string
+      description: |
+        Open. Why a usage:subscribe ended: done (the run finished and
+        everything was sent), caught_up (no follow: everything so far was
+        sent; the run goes on), cancelled. Only done means there is nothing
+        more to read.
+      enum: [done, caught_up, cancelled]
+
+    UsageChunks:
+      type: object
+      properties:
+        chunks:
+          type: array
+          items: { $ref: "#/components/schemas/UsageChunk" }
+      required: [chunks]
+
+    UsageChunk:
+      type: object
+      description: Bytes of one chunk. They always end at the end of a bucket.
+      properties:
+        chunk: { type: integer, minimum: 0, description: The chunk's number in the run's history. }
+        startAt: { type: integer, format: int64, description: Unix ms. When the chunk's first bucket starts. }
+        offset: { type: integer, minimum: 0, description: Where in the chunk data goes. }
+        data: { type: string, description: "Base64 (RFC 4648, padded)." }
+      required: [chunk, startAt, offset, data]
 
     # =========================================================================
     # Services

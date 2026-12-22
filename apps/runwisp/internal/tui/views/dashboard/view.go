@@ -882,7 +882,7 @@ func (d *Dashboard) systemPanel() panelFunc {
 		spark := func(history []float64, fg color.Color) {
 			body.lines = append(body.lines, uikit.OnBg(uikit.ColorBgRaised, fg).Render(uikit.Sparkline(history, inner)))
 		}
-		text(&body, inner, []seg{muted("CPU")}, []seg{{text: fmt.Sprintf("%.0f%%", s.CPUUsage), fg: uikit.ColorTextBright, bold: true}})
+		text(&body, inner, []seg{muted("CPU")}, []seg{{text: uikit.FormatCPU(s.CPUUsage), fg: uikit.ColorTextBright, bold: true}})
 		spark(d.cpu, uikit.ColorRunning)
 		text(&body, inner, []seg{muted("Memory")}, []seg{
 			muted(config.FormatByteSize(int64(s.MemUsed)) + " / " + config.FormatByteSize(int64(s.MemTotal)) + "  "),

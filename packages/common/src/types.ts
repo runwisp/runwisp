@@ -23,6 +23,10 @@ export type ChatTurn = components["schemas"]["ChatTurn"];
 export type ChatBlock = components["schemas"]["ChatBlock"];
 export type ChatAnswer = components["schemas"]["AnswerInputBody"]["answer"];
 
+/** The average CPU and highest memory use of a run inside one stretch of time. */
+export type UsagePoint = components["schemas"]["UsagePoint"];
+export type UsageHistory = components["schemas"]["UsageHistory"];
+
 /** A per-execution parameter an operator may supply at manual trigger time. */
 export type TaskParam = components["schemas"]["TaskParam"];
 

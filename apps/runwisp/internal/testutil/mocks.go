@@ -159,6 +159,16 @@ func (m *MockRunRepository) EnsureTaskRegistered(ctx context.Context, taskName s
 	return args.Bool(0), args.Error(1)
 }
 
+func (m *MockRunRepository) MarkTaskUnscheduled(ctx context.Context, taskName string) error {
+	args := m.Called(ctx, taskName)
+	return args.Error(0)
+}
+
+func (m *MockRunRepository) AdvanceTaskRegistrationAnchor(ctx context.Context, taskName string, at time.Time) error {
+	args := m.Called(ctx, taskName, at)
+	return args.Error(0)
+}
+
 func (m *MockRunRepository) GetTaskRegistration(ctx context.Context, taskName string) (*model.TaskRegistration, error) {
 	args := m.Called(ctx, taskName)
 	if args.Get(0) == nil {

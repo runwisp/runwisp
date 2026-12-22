@@ -245,6 +245,22 @@ func (p *Panel) LoadHistorical(items []server.NotificationDTO) bool {
 	return changed
 }
 
+// SyncHistorical refreshes the panel from a server page after a reconnect:
+// unseen rows are inserted and known rows are updated in place, so read state
+// and coalesced counts missed while the stream was down catch up.
+func (p *Panel) SyncHistorical(items []server.NotificationDTO) bool {
+	changed := false
+	for _, n := range items {
+		if n.ID == "" {
+			continue
+		}
+		if p.Upsert(n) {
+			changed = true
+		}
+	}
+	return changed
+}
+
 // RefreshLabels rebuilds the cached viewport content so relative time labels
 // ("5m ago") tick forward without waiting for an SSE event. Cheap: a
 // string-builder pass over the in-memory ordered list.

@@ -55,22 +55,26 @@ export function buildTaskOverviews(
 
     return tasks.map((task) => {
         const activeRun = runningRunsByTask.get(task.name);
-        const lastRun = activeRun ?? recentRunsByTask.get(task.name);
+        // The recent-runs list is capped globally, so a task whose last run is
+        // older than that window is absent from it. Fall back to the task's own
+        // lastRun (the running run may also be outside the running-runs cap).
+        const lastRun = activeRun ?? newerRun(recentRunsByTask.get(task.name), task.lastRun);
         const lastStatus = lastRun ? runStatus(lastRun) : undefined;
         const nextRunMs = toTimestamp(task.nextRunAt);
         // A service is never API-triggered: its manualTrigger gates stop/start.
         const isApiOnly = !isService(task.kind) && task.manualTrigger && !hasCron(task);
+        const running = activeRun !== undefined || lastRun?.status === "running";
         const lastEnded = newerRun(task.lastEndedRun, endedRunsByTask.get(task.name));
         const waiting = waitingRunsByTask.get(task.name);
         const lastFailure =
-            lastEnded?.isFailure === true && !(activeRun && isService(task.kind))
+            lastEnded?.isFailure === true && !(running && isService(task.kind))
                 ? lastEnded
                 : undefined;
 
         let state: OverviewTaskState = "idle";
         if (waiting) {
             state = "attention";
-        } else if (activeRun) {
+        } else if (running) {
             state = "running";
         } else if (lastFailure) {
             state = "attention";

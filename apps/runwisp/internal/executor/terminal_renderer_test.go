@@ -512,6 +512,37 @@ func TestRendererEraseDisplayModes(t *testing.T) {
 	}
 }
 
+func TestRendererClampsHugeCursorCoordinates(t *testing.T) {
+	// A hostile/corrupted escape sequence with a billion-row or billion-column
+	// cursor target must stay bounded instead of allocating until OOM.
+	h := newHarness()
+	h.feed("\x1b[999999999;999999999H", 0)
+	if len(h.tr.rows) > maxRegionRows {
+		t.Fatalf("rows grew past bounded region: %d", len(h.tr.rows))
+	}
+	if h.tr.curCol > maxRowCells {
+		t.Fatalf("column grew past bounded width: %d", h.tr.curCol)
+	}
+	h.feed("X\x1b[?25h", 0)
+	h.tr.Close()
+	total := 0
+	for _, line := range h.committed {
+		total += len(line)
+	}
+	if total > maxRowCells+1 {
+		t.Fatalf("committed output grew unbounded: %d bytes", total)
+	}
+}
+
+func TestRendererTabAtMaxWidthDoesNotLoop(t *testing.T) {
+	h := newHarness()
+	h.feed(strings.Repeat("a", maxRowCells)+"\t", 0)
+	h.tr.Close()
+	if len(h.committed) == 0 {
+		t.Fatal("expected the oversized line to be committed")
+	}
+}
+
 func TestRendererAltScreenEntryResets(t *testing.T) {
 	// Entering the alternate screen (CSI ?1049h) finalizes prior output and starts
 	// a fresh region under a new epoch.

@@ -78,6 +78,27 @@ func TestUpsertByFingerprint_CoalescesWithinWindow(t *testing.T) {
 	assert.Equal(t, second.LastOccurredAt.Unix(), got.Occurrences[0].Unix())
 }
 
+func TestUpsertByFingerprint_CoalesceUpdatesSeverity(t *testing.T) {
+	ctx := t.Context()
+	db := setupNotificationDB(t)
+	now := time.Now().UTC().Truncate(time.Second)
+
+	first := newNotification(now, "fp-sev")
+	_, err := db.UpsertByFingerprint(ctx, first, time.Hour, 10)
+	require.NoError(t, err)
+
+	second := newNotification(now.Add(time.Minute), "fp-sev")
+	second.Severity = "warn"
+	created, err := db.UpsertByFingerprint(ctx, second, time.Hour, 10)
+	require.NoError(t, err)
+	require.False(t, created)
+
+	got, err := db.GetNotificationByID(ctx, first.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "warn", got.Severity, "persisted row matches the newest occurrence's severity")
+	assert.Equal(t, second.Severity, got.Severity, "and the returned notification matches storage")
+}
+
 // On a coalesced update the passed-in notification pointer must carry the
 // FIRST occurrence's created_at, and the row's run_id follows the newest
 // occurrence so "View run" opens the failure the bell text describes.

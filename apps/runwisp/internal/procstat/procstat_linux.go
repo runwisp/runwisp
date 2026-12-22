@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 const fastInterval = 100 * time.Millisecond
@@ -21,15 +23,28 @@ const fastInterval = 100 * time.Millisecond
 const clockTick = 10 * time.Millisecond
 
 func platformReader() reader {
-	return procReader(os.DirFS("/proc"), int64(os.Getpagesize()))
+	return procReader(os.DirFS("/proc"), int64(os.Getpagesize()), processCPUClock)
+}
+
+// processCPUClock reads a process's CPU-time clock, which counts nanoseconds
+// where /proc/<pid>/stat counts 10ms ticks: a process using 0.01% of a core
+// would read as idle in almost every sample. The clock id is the kernel's
+// CPUCLOCK_SCHED encoding of a pid, the one clock_getcpuclockid(3) returns.
+func processCPUClock(pid int) (time.Duration, bool) {
+	var ts unix.Timespec
+	if err := unix.ClockGettime(int32(^pid<<3|2), &ts); err != nil {
+		return 0, false
+	}
+	return time.Duration(ts.Nano()), true
 }
 
 // procReader scans every process in fsys (a /proc root) and sums the ones in a
-// requested process group.
+// requested process group. cpuClock gives a process's precise CPU time; where it
+// can't, the tick count in stat stands in.
 //
 // ponytail: a full /proc scan per tick; walk /proc/<pid>/task/*/children
 // instead if hosts with thousands of processes make it show up.
-func procReader(fsys fs.FS, pageSize int64) reader {
+func procReader(fsys fs.FS, pageSize int64, cpuClock func(pid int) (time.Duration, bool)) reader {
 	return func(pgids map[int]struct{}) map[int]groupStat {
 		out := make(map[int]groupStat)
 		entries, err := fs.ReadDir(fsys, ".")
@@ -37,65 +52,80 @@ func procReader(fsys fs.FS, pageSize int64) reader {
 			return out
 		}
 		for _, e := range entries {
-			name := e.Name()
-			if name[0] < '0' || name[0] > '9' {
+			pid, err := strconv.Atoi(e.Name())
+			if err != nil {
 				continue
 			}
-			pgrp, p, ok := readPid(fsys, name, pageSize)
-			if _, want := pgids[pgrp]; !ok || !want {
+			p, ok := readPid(fsys, e.Name(), pageSize)
+			if _, want := pgids[p.pgrp]; !ok || !want {
 				continue
 			}
-			g := out[pgrp]
-			g.CPU += p.CPU
-			g.RSS += p.RSS
-			g.Peak += p.Peak
-			out[pgrp] = g
+			if own, ok := cpuClock(pid); ok {
+				p.own = own
+			}
+			g := out[p.pgrp]
+			g.CPU += p.own + p.reaped
+			g.RSS += p.rss
+			g.Peak += p.peak
+			out[p.pgrp] = g
 		}
 		return out
 	}
 }
 
-// readPid reads one process. A process can vanish mid-scan; it then reports
-// ok=false and just drops out of this tick.
-func readPid(fsys fs.FS, pid string, pageSize int64) (pgrp int, g groupStat, ok bool) {
-	b, err := fs.ReadFile(fsys, pid+"/stat")
-	if err != nil {
-		return 0, g, false
-	}
-	pgrp, ticks, rssPages, ok := parseStat(b)
-	if !ok {
-		return 0, g, false
-	}
-	g.CPU = time.Duration(ticks) * clockTick
-	g.RSS = rssPages * pageSize
-	g.Peak = g.RSS
-	if hwm, ok := readHWM(fsys, pid); ok {
-		g.Peak = hwm
-	}
-	return pgrp, g, true
+// procStat is one process's reading. Its CPU time comes in two parts: its own,
+// and that of the children it has waited for. Counting the second keeps a
+// group's total from dropping when a short-lived child exits.
+type procStat struct {
+	pgrp        int
+	own, reaped time.Duration
+	rss, peak   int64
 }
 
-// parseStat pulls the process group, utime+stime and rss out of
-// /proc/<pid>/stat. Fields are counted after the last ')' because the command
-// name in between may itself contain spaces and parentheses.
-func parseStat(b []byte) (pgrp int, ticks, rssPages int64, ok bool) {
+// readPid reads one process. A process can vanish mid-scan; it then reports
+// ok=false and just drops out of this tick.
+func readPid(fsys fs.FS, pid string, pageSize int64) (p procStat, ok bool) {
+	b, err := fs.ReadFile(fsys, pid+"/stat")
+	if err != nil {
+		return p, false
+	}
+	p, rssPages, ok := parseStat(b)
+	if !ok {
+		return p, false
+	}
+	p.rss = rssPages * pageSize
+	p.peak = p.rss
+	if hwm, ok := readHWM(fsys, pid); ok {
+		p.peak = hwm
+	}
+	return p, true
+}
+
+// parseStat pulls the process group, CPU times (utime+stime, cutime+cstime) and
+// rss out of /proc/<pid>/stat. Fields are counted after the last ')' because the
+// command name in between may itself contain spaces and parentheses.
+func parseStat(b []byte) (p procStat, rssPages int64, ok bool) {
 	i := bytes.LastIndexByte(b, ')')
 	if i < 0 {
-		return 0, 0, 0, false
+		return p, 0, false
 	}
 	// f[0] is field 3 (state), so field n is f[n-3].
 	f := strings.Fields(string(b[i+1:]))
 	if len(f) < 22 {
-		return 0, 0, 0, false
+		return p, 0, false
 	}
-	pgrp, err1 := strconv.Atoi(f[2])
-	utime, err2 := strconv.ParseInt(f[11], 10, 64)
-	stime, err3 := strconv.ParseInt(f[12], 10, 64)
-	rssPages, err4 := strconv.ParseInt(f[21], 10, 64)
-	if err1 != nil || err2 != nil || err3 != nil || err4 != nil {
-		return 0, 0, 0, false
+	var n [6]int64
+	for k, field := range [...]int{5, 14, 15, 16, 17, 24} {
+		v, err := strconv.ParseInt(f[field-3], 10, 64)
+		if err != nil {
+			return p, 0, false
+		}
+		n[k] = v
 	}
-	return pgrp, utime + stime, rssPages, true
+	p.pgrp = int(n[0])
+	p.own = time.Duration(n[1]+n[2]) * clockTick
+	p.reaped = time.Duration(n[3]+n[4]) * clockTick
+	return p, n[5], true
 }
 
 // readHWM returns the process's resident high-water mark (VmHWM) in bytes.

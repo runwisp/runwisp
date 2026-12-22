@@ -51,6 +51,8 @@ var payloadTypes = map[string]func() any{
 	"log:lines":          func() any { return &protocol.LogLines{} },
 	"log:search":         func() any { return &protocol.LogSearch{} },
 	"log:search:hits":    func() any { return &protocol.LogSearchHits{} },
+	"usage:subscribe":    func() any { return &protocol.UsageSubscribe{} },
+	"usage:chunks":       func() any { return &protocol.UsageChunks{} },
 	"upload:request":     func() any { return &protocol.UploadRequest{} },
 	"service:apply":      func() any { return &protocol.ServiceApply{} },
 	"service:control":    func() any { return &protocol.ServiceControl{} },

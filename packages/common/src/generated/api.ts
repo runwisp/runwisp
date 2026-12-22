@@ -708,6 +708,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/runs/{runId}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a run's CPU and memory history
+         * @description Oldest first. Each point holds the average CPU and the highest memory reading inside its stretch of time, 2 seconds long in a run's first minute and up to 64 seconds from about 31 minutes on; a long history is merged further, to at most about a thousand points. A gap between two points means nothing was measured there. Empty for a run that was never measured, such as one that ended within a moment or doesn't run as a process on this host.
+         */
+        get: operations["getRunUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/system": {
         parameters: {
             query?: never;
@@ -734,6 +754,26 @@ export interface paths {
         };
         /** Get historical system metrics */
         get: operations["getMetricsHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/system/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the machine's CPU and memory history, by task
+         * @description The machine's CPU and memory, RunWisp's own and each task's, on one grid of up to about 720 buckets. Buckets are 5 seconds long when since is within the last hour, 15 seconds within the last day, 30 seconds within the last 3 days, 15 minutes within the last 7 days and 30 minutes beyond, merged further where the range holds more; kept for 30 days. CPU is the average over a bucket as a percentage of the whole machine (100 = every core busy), memory the highest reading. Tasks that used nothing in the range are left out.
+         */
+        get: operations["getUsageHistory"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1493,7 +1533,7 @@ export interface components {
         MetricsSample: {
             /**
              * Format: double
-             * @description CPU usage percentage (0-100)
+             * @description CPU usage as a percentage of the whole machine (0-100; 100 = every core busy)
              */
             cpuUsage: number;
             /**
@@ -1634,7 +1674,7 @@ export interface components {
         ResourceUsage: {
             /**
              * Format: double
-             * @description CPU use in percent of one core (200 = two full cores)
+             * @description CPU use as a percentage of the whole machine (0-100; 100 = every core busy)
              */
             cpuPercent: number;
             /**
@@ -1859,6 +1899,15 @@ export interface components {
             error?: string;
             run: components["schemas"]["Run"];
         };
+        RunUsageBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example http://localhost:9477/schemas/RunUsageBody.json
+             */
+            readonly $schema?: string;
+            points: components["schemas"]["UsagePoint"][] | null;
+        };
         RunsResponseBody: {
             /**
              * Format: uri
@@ -1969,7 +2018,7 @@ export interface components {
             cpuCores: number;
             /**
              * Format: double
-             * @description CPU usage percentage (0-100)
+             * @description CPU usage as a percentage of the whole machine (0-100; 100 = every core busy)
              */
             cpuUsage: number;
             /** @description Hostname */
@@ -2414,6 +2463,13 @@ export interface components {
             /** @description Resolved working directory for the task's process; empty inherits the daemon's working directory. A literal "~" means the run-as user's home, resolved at run time */
             workingDir?: string;
         };
+        TaskUsageSeries: {
+            /** @description Average CPU per bucket as a percentage of the whole machine (0-100) */
+            cpu: number[] | null;
+            /** @description Highest memory per bucket, bytes */
+            memory: number[] | null;
+            name: string;
+        };
         TasksChangedSSEEvent: Record<string, never>;
         TasksResponseBody: {
             /**
@@ -2440,6 +2496,60 @@ export interface components {
         TriggeredRunRef: {
             runId: string;
             taskName: string;
+        };
+        UsageHistory: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example http://localhost:9477/schemas/UsageHistory.json
+             */
+            readonly $schema?: string;
+            /** @description The whole machine */
+            host: components["schemas"]["UsageSeries"];
+            /**
+             * Format: int64
+             * @description Memory of the machine in bytes
+             */
+            memoryTotal: number;
+            /** @description The RunWisp daemon itself */
+            runwisp: components["schemas"]["UsageSeries"];
+            /**
+             * Format: int64
+             * @description Length of each bucket in milliseconds
+             */
+            step: number;
+            /** @description Each task that used CPU or memory in the range; a task's runs summed */
+            tasks: components["schemas"]["TaskUsageSeries"][] | null;
+            /** @description Start of each bucket, Unix milliseconds */
+            times: number[] | null;
+        };
+        UsagePoint: {
+            /**
+             * Format: double
+             * @description Average CPU use as a percentage of the whole machine over its stretch of time (0-100; 100 = every core busy). 0 only when the run used no CPU
+             */
+            cpuPercent: number;
+            /**
+             * Format: int64
+             * @description Unix milliseconds
+             */
+            endAt: number;
+            /**
+             * Format: int64
+             * @description Highest resident memory in bytes
+             */
+            memoryBytes: number;
+            /**
+             * Format: int64
+             * @description Unix milliseconds
+             */
+            startAt: number;
+        };
+        UsageSeries: {
+            /** @description Average CPU per bucket as a percentage of the whole machine (0-100) */
+            cpu: number[] | null;
+            /** @description Highest memory per bucket, bytes */
+            memory: number[] | null;
         };
     };
     responses: never;
@@ -4271,6 +4381,41 @@ export interface operations {
             };
         };
     };
+    getRunUsage: {
+        parameters: {
+            query?: {
+                /** @description Leave out points ending at or before this, RFC3339; defaults to the run's start */
+                since?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Run ULID */
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunUsageBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     getSystemStats: {
         parameters: {
             query?: never;
@@ -4316,6 +4461,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MetricsHistoryBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    getUsageHistory: {
+        parameters: {
+            query?: {
+                /** @description Start of the range, RFC3339; defaults to an hour before until */
+                since?: string;
+                /** @description End of the range, RFC3339; defaults to now */
+                until?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageHistory"];
                 };
             };
             /** @description Error */

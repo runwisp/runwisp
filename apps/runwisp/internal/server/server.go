@@ -78,6 +78,10 @@ type Server struct {
 	updateStatus func() (bool, string)
 	// runUsage reports live CPU/memory per running run.
 	runUsage func() map[string]model.ResourceUsage
+	// usageChunks reads a run's CPU/memory history.
+	usageChunks func(ctx context.Context, runID string) ([]model.UsageChunk, error)
+	// usageHistory reads the machine's CPU/memory history.
+	usageHistory func(ctx context.Context, since, until time.Time) (model.UsageHistory, error)
 	// runOutputLines reports how many lines each running run has printed.
 	runOutputLines func() map[string]int64
 	// configStaleLast tracks the last staleness value broadcast over the event
@@ -167,6 +171,12 @@ type Options struct {
 	TLSKey              string                                // PEM key path; paired with TLSCert
 	Reload              func() (model.ReloadResult, error)    // Reconciles the live task set against runwisp.toml; nil disables POST /api/daemon/reload
 	Apps                http.Handler                          // Serves app connections (sdk units) on the Unix socket only; nil disables GET /api/local/app
+
+	// CPU and memory history, all optional: a run's, the machine's, and what
+	// gets every metrics sample to build the machine's from.
+	UsageChunks  func(ctx context.Context, runID string) ([]model.UsageChunk, error)
+	UsageHistory func(ctx context.Context, since, until time.Time) (model.UsageHistory, error)
+	RecordUsage  func(model.MetricsSample)
 }
 
 func neverStale() bool { return false }
@@ -259,6 +269,14 @@ func New(opts Options) (*Server, error) {
 	if s.runUsage == nil {
 		s.runUsage = noUsage
 	}
+	s.usageChunks = opts.UsageChunks
+	if s.usageChunks == nil {
+		s.usageChunks = noUsageChunks
+	}
+	s.usageHistory = opts.UsageHistory
+	if s.usageHistory == nil {
+		s.usageHistory = noUsageHistory
+	}
 	s.runOutputLines = opts.RunOutputLines
 	if s.runOutputLines == nil {
 		s.runOutputLines = noOutputLines
@@ -266,7 +284,9 @@ func New(opts Options) (*Server, error) {
 	if s.agentChats == nil {
 		s.agentChats = noAgentChats{}
 	}
-	s.metrics = NewMetricsCollector(32) // ~2.5 min at 5s intervals; sampling starts in Start()
+	s.metrics = NewMetricsCollector(120) // ~10 min at 5s intervals; sampling starts in Start()
+	s.metrics.record = opts.RecordUsage
+	s.stats.latest = s.metrics.Latest
 	s.daemonLogBuffer = opts.DaemonLogBuffer
 	s.streams = newStreamLimiter(maxConcurrentStreams, maxStreamsPerIP)
 	s.logins = newLoginThrottle(time.Now)
