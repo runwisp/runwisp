@@ -55,7 +55,7 @@ runs:
 
     # packages/js's e2e runs a TypeScript app fixture with the node on PATH,
     # which needs built-in type stripping (Node 22.18+).
-    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version: '24'
 
@@ -68,7 +68,7 @@ runs:
       run: bun install --frozen-lockfile --ignore-scripts
 
     # packages/php's dev dependencies (Symfony 8) need PHP 8.4+; the runners ship 8.3.
-    - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+    - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
       if: inputs.php == 'true'
       with:
         php-version: '8.5'
