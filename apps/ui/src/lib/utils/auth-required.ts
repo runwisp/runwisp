@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { browser } from "$app/environment";
-import { browserAuthEventBus } from "$lib/adapters/browser";
-import { HTTP_STATUS } from "$lib/config/constants";
-import { authStore } from "$lib/stores/auth.svelte";
+import { browser } from "$app/env";
+import { browserAuthEventBus } from "#lib/adapters/browser.ts";
+import { HTTP_STATUS } from "#lib/config/constants.ts";
+import { authStore } from "#lib/stores/auth.svelte.ts";
 
 /**
  * The one reaction to an expired or rejected session: flip the auth store (the

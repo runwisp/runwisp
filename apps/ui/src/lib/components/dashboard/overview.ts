@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { isService, runStatus, type RunStatus, type Run, type Task } from "@runwisp/common";
-import { hasCron, isServiceStopped, taskGroup } from "$lib/utils/task";
+import { hasCron, isServiceStopped, taskGroup } from "#lib/utils/task.ts";
 
 export type OverviewTaskState =
     "attention" | "running" | "stopped" | "paused" | "scheduled" | "manual" | "idle";

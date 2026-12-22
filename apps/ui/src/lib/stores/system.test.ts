@@ -40,13 +40,13 @@ const { api, connection, subscribe } = vi.hoisted(() => {
     };
 });
 
-vi.mock("$lib/api", () => ({
+vi.mock("#lib/api.ts", () => ({
     systemApi: api,
     systemEventSchema: {},
     configStaleEventSchema: {},
 }));
-vi.mock("$lib/stores/connection.svelte", () => ({ connectionStore: connection }));
-vi.mock("$lib/stores/app-stream", () => ({
+vi.mock("#lib/stores/connection.svelte.ts", () => ({ connectionStore: connection }));
+vi.mock("#lib/stores/app-stream.ts", () => ({
     appEventStream: { subscribe },
 }));
 

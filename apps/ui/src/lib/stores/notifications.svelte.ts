@@ -5,8 +5,8 @@ import { z } from "../zod";
 import type { AppEventStream } from "./event-manager";
 import { appEventStream } from "./app-stream";
 import { createLogger } from "@runwisp/common";
-import { authFetch } from "$lib/utils/auth-required";
-import { safeParseJSON } from "$lib/utils/parse";
+import { authFetch } from "#lib/utils/auth-required.ts";
+import { safeParseJSON } from "#lib/utils/parse.ts";
 import { connectionStore, trackStreamHealth } from "./connection.svelte";
 
 const notificationSchema = z.object({

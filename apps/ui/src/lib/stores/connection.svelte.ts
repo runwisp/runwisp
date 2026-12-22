@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { SvelteSet } from "svelte/reactivity";
-import { systemApi, AuthRequiredError } from "$lib/api";
+import { systemApi, AuthRequiredError } from "#lib/api.ts";
 import { createLogger } from "@runwisp/common";
 import { extractErrorMessage } from "@runwisp/ui";
-import { isRecord } from "$lib/utils/parse";
-import { handleUnauthorized } from "$lib/utils/auth-required";
-import { HTTP_STATUS } from "$lib/config/constants";
+import { isRecord } from "#lib/utils/parse.ts";
+import { handleUnauthorized } from "#lib/utils/auth-required.ts";
+import { HTTP_STATUS } from "#lib/config/constants.ts";
 import type { AppEventStream } from "./event-manager";
 
 export type ConnectionStatus = "connecting" | "connected" | "disconnected" | "stalled";

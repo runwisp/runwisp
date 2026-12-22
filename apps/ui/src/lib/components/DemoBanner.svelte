@@ -3,7 +3,7 @@
 
 <script lang="ts">
     import { X } from "@lucide/svelte";
-    import { DEMO } from "$lib/demo";
+    import { DEMO } from "#lib/demo/index.ts";
 
     // Not remembered on purpose: every visit (and reload) shows it again.
     let dismissed = $state(false);

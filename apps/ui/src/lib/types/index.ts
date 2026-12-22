@@ -10,7 +10,7 @@ import {
     type AuthChallengeBody,
     type AuthStatusBody,
 } from "@runwisp/common";
-import { safeParseJSON } from "$lib/utils/parse";
+import { safeParseJSON } from "#lib/utils/parse.ts";
 
 export interface AuthState {
     required: boolean;

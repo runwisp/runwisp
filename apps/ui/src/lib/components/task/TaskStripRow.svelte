@@ -18,8 +18,8 @@
     import type { Component } from "svelte";
     import type { ResourceUsage } from "@runwisp/common";
     import { Button, Dropdown, Popover, foldToFit, liveUsageLabel } from "@runwisp/ui";
-    import { HELD_BY_CRON_HELP } from "$lib/utils/task";
-    import type { StripActionKind, StripText, TaskStripModel } from "$lib/utils/task-strip";
+    import { HELD_BY_CRON_HELP } from "#lib/utils/task.ts";
+    import type { StripActionKind, StripText, TaskStripModel } from "#lib/utils/task-strip.ts";
     import TaskStateBadge from "./TaskStateBadge.svelte";
 
     let {

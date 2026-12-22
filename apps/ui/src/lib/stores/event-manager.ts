@@ -1,18 +1,18 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { SSE_CONFIG } from "$lib/config/constants";
+import { SSE_CONFIG } from "#lib/config/constants.ts";
 import {
     browserAuthEventSourceFactory,
     type EventSourceFactory,
     type SSEStream,
-} from "$lib/adapters/browser";
-import { type SSEErrorInfo, getMessageEventData } from "$lib/utils/event-source";
+} from "#lib/adapters/browser.ts";
+import { type SSEErrorInfo, getMessageEventData } from "#lib/utils/event-source.ts";
 import { createLogger } from "@runwisp/common";
 import {
     createReconnectingConnection,
     type ReconnectingConnection,
-} from "$lib/utils/sse-reconnect";
+} from "#lib/utils/sse-reconnect.ts";
 import {
     HandlerRegistry,
     Signal,

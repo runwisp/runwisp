@@ -4,16 +4,16 @@
 <script lang="ts">
     import { untrack } from "svelte";
     import { goto } from "$app/navigation";
-    import { page } from "$app/stores";
+    import { page } from "$app/state";
     import { resolve } from "$app/paths";
-    import { OverviewPage, OverviewSkeleton } from "$lib/components/dashboard";
-    import { activityWindowStart } from "$lib/components/dashboard/overview-activity";
+    import { OverviewPage, OverviewSkeleton } from "#lib/components/dashboard/index.ts";
+    import { activityWindowStart } from "#lib/components/dashboard/overview-activity.ts";
     import { RunMotion, type DaemonStats } from "@runwisp/ui";
-    import AsyncDataView from "$lib/components/AsyncDataView.svelte";
-    import { runsApi } from "$lib/api";
-    import { connectionStore, runUpdatesStore, systemStore, taskStore } from "$lib/stores";
-    import { mergeRuns } from "$lib/utils/overview-runs";
-    import { AsyncData } from "$lib/utils/async-data.svelte";
+    import AsyncDataView from "#lib/components/AsyncDataView.svelte";
+    import { runsApi } from "#lib/api.ts";
+    import { connectionStore, runUpdatesStore, systemStore, taskStore } from "#lib/stores/index.ts";
+    import { mergeRuns } from "#lib/utils/overview-runs.ts";
+    import { AsyncData } from "#lib/utils/async-data.svelte.ts";
     import type { Run, RunActivity } from "@runwisp/common";
 
     const RECENT_RUN_LIMIT = 16;
@@ -189,26 +189,25 @@
 
     // The task list's group filter lives in the URL (/?group=Backups), so a
     // reload keeps it and an operator can bookmark their area.
-    let group = $derived($page.url.searchParams.get("group") ?? undefined);
+    let group = $derived(page.url.searchParams.get("group") ?? undefined);
 
     function handleGroupChange(next: string | undefined) {
-        const url = new URL($page.url);
+        const url = new URL(page.url.href);
         if (next) url.searchParams.set("group", next);
         else url.searchParams.delete("group");
         // eslint-disable-next-line svelte/no-navigation-without-resolve
         void goto(`${resolve("/")}${url.search}`, {
-            replaceState: true,
-            keepFocus: true,
-            noScroll: true,
+            replace: true,
+            reset: false,
         });
     }
 
     async function handleTaskClick(taskName: string) {
-        await goto(resolve(`/tasks/${taskName}`));
+        await goto(resolve(`tasks/${taskName}`));
     }
 
     async function handleRunClick(taskName: string, runId: string) {
-        await goto(resolve(`/tasks/${taskName}/${runId}`));
+        await goto(resolve(`tasks/${taskName}/${runId}`));
     }
 </script>
 
@@ -223,7 +222,7 @@
         tasks={taskStore.items}
         {group}
         onGroupChange={handleGroupChange}
-        onViewAllRuns={() => goto(resolve("/runs"))}
+        onViewAllRuns={() => goto(resolve("runs"))}
         onTaskClick={handleTaskClick}
         onRunClick={handleRunClick}
         {motion}

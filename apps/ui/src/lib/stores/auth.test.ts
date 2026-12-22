@@ -5,8 +5,8 @@ import { describe, expect, it, vi } from "vitest";
 
 const { status } = vi.hoisted(() => ({ status: vi.fn() }));
 
-vi.mock("$app/environment", () => ({ browser: true }));
-vi.mock("$lib/api", () => ({ authApi: { status } }));
+vi.mock("$app/env", () => ({ browser: true }));
+vi.mock("#lib/api.ts", () => ({ authApi: { status } }));
 
 const { authStore } = await import("./auth.svelte");
 

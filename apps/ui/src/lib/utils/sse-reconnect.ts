@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type { Logger } from "@runwisp/common";
-import { SSE_CONFIG } from "$lib/config/constants";
-import type { SSEStream } from "$lib/adapters/browser";
-import { type SSEErrorInfo, extractErrorInfo, formatErrorInfo } from "$lib/utils/event-source";
+import { SSE_CONFIG } from "#lib/config/constants.ts";
+import type { SSEStream } from "#lib/adapters/browser.ts";
+import { type SSEErrorInfo, extractErrorInfo, formatErrorInfo } from "#lib/utils/event-source.ts";
 
 interface ReconnectingConnectionOptions {
     /**

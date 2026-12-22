@@ -13,14 +13,13 @@ beforeEach(() => {
 });
 
 describe("navigateToRun", () => {
-    it("navigates to a new target with a history-preserving replaceState", () => {
+    it("navigates to a new target with a history-preserving replace", () => {
         navigateToRun(new URL("https://host/runs"), "/runs/01ABC");
 
         expect(goto).toHaveBeenCalledTimes(1);
         expect(goto).toHaveBeenCalledWith("/runs/01ABC", {
-            replaceState: true,
-            keepFocus: true,
-            noScroll: true,
+            replace: true,
+            reset: false,
         });
     });
 

@@ -16,8 +16,8 @@ const { api, logs } = vi.hoisted(() => ({
     },
 }));
 
-vi.mock("$lib/api", () => ({ tasksApi: api }));
-vi.mock("$lib/logs", () => logs);
+vi.mock("#lib/api.ts", () => ({ tasksApi: api }));
+vi.mock("#lib/logs.ts", () => logs);
 
 const { createLogSession } = await import("./log-session");
 

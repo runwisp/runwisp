@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type { Logger } from "@runwisp/common";
-import type { SSEErrorInfo } from "$lib/utils/event-source";
+import type { SSEErrorInfo } from "#lib/utils/event-source.ts";
 
 // The optional `id` is the SSE event's Last-Event-ID (the server's monotonic
 // sequence). SharedAppStream tracks it to seed a freshly-opened EventSource's

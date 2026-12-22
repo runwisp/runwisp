@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { DEMO } from "$lib/demo";
+import { DEMO } from "#lib/demo/index.ts";
 import { SharedAppStream } from "./shared-app-stream";
 
 /**

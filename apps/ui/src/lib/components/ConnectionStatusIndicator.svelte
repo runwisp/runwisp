@@ -9,9 +9,9 @@
         feedbackStore,
         systemStore,
         type ConnectionStatus,
-    } from "$lib/stores";
-    import { appEventStream } from "$lib/stores/app-stream";
-    import { stalledCopy } from "$lib/utils/connection-copy";
+    } from "#lib/stores/index.ts";
+    import { appEventStream } from "#lib/stores/app-stream.ts";
+    import { stalledCopy } from "#lib/utils/connection-copy.ts";
 
     interface Theme {
         label: string;

@@ -5,8 +5,8 @@
     import type { Snippet } from "svelte";
     import { Skeleton, ErrorState } from "@runwisp/ui";
     import ConnectionLostPanel from "./ConnectionLostPanel.svelte";
-    import { connectionStore } from "$lib/stores";
-    import type { AsyncData } from "$lib/utils/async-data.svelte";
+    import { connectionStore } from "#lib/stores/index.ts";
+    import type { AsyncData } from "#lib/utils/async-data.svelte.ts";
 
     let {
         data,

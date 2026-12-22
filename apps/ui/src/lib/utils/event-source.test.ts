@@ -24,7 +24,7 @@ import {
     extractErrorInfo,
     type SSEErrorInfo,
 } from "./event-source";
-import type { SSEStream } from "$lib/adapters/browser";
+import type { SSEStream } from "#lib/adapters/browser.ts";
 
 // ─── parseErrorInfo ──────────────────────────────────────────────────────────
 

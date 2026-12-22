@@ -264,7 +264,7 @@ func securityHeaders(next http.Handler) http.Handler {
 		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
 		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 		// CSP: script-src and style-src are intentionally NOT set here. The Svelte
-		// dashboard ships a per-page <meta> CSP (hash mode — see svelte.config.js)
+		// dashboard ships a per-page <meta> CSP (hash mode — see apps/ui/vite.config.ts)
 		// that pins script-src to 'self' plus the hashes of SvelteKit's own inline
 		// bootstrap, so no 'unsafe-inline' for scripts is needed and an injected
 		// inline <script> in the page body cannot execute. Setting script-src in

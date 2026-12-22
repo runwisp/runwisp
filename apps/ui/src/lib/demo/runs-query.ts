@@ -5,7 +5,7 @@
 // re-done over an in-memory list for the browser demo.
 
 import type { Run, RunActivity } from "@runwisp/common";
-import { isRecord } from "$lib/utils/parse";
+import { isRecord } from "#lib/utils/parse.ts";
 
 export interface RunFilter {
     status: string | undefined;

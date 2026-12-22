@@ -1,11 +1,16 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { systemApi, systemEventSchema, configStaleEventSchema, type MetricsSample } from "$lib/api";
-import { connectionStore } from "$lib/stores/connection.svelte";
-import { appEventStream } from "$lib/stores/app-stream";
+import {
+    systemApi,
+    systemEventSchema,
+    configStaleEventSchema,
+    type MetricsSample,
+} from "#lib/api.ts";
+import { connectionStore } from "#lib/stores/connection.svelte.ts";
+import { appEventStream } from "#lib/stores/app-stream.ts";
 import { createLogger } from "@runwisp/common";
-import { safeParseJSON } from "$lib/utils/parse";
+import { safeParseJSON } from "#lib/utils/parse.ts";
 import type { ResourceUsage, Task } from "@runwisp/common";
 
 // Live window for the metrics chart: seeded from /api/system/metrics, then

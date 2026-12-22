@@ -5,7 +5,7 @@
     import { resolve } from "$app/paths";
     import { ArrowRight } from "@lucide/svelte";
     import { formatBytes, formatCpu, Card, Heading, Sparkline, type TimedValue } from "@runwisp/ui";
-    import type { MetricsSample } from "$lib/api";
+    import type { MetricsSample } from "#lib/api.ts";
     import type { DaemonStats } from "@runwisp/ui";
 
     const WINDOW_MS = 5 * 60_000;

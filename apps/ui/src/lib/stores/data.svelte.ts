@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { tasksApi } from "$lib/api";
+import { tasksApi } from "#lib/api.ts";
 import { toast } from "@runwisp/ui";
-import { connectionStore } from "$lib/stores/connection.svelte";
+import { connectionStore } from "#lib/stores/connection.svelte.ts";
 import type { Task } from "@runwisp/common";
 
 /** How long refreshSoon waits, so a burst of run events costs one refetch. */

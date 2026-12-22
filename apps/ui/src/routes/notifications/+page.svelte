@@ -4,8 +4,8 @@
 <script lang="ts">
     import { Bell } from "@lucide/svelte";
     import { EmptyState, ErrorState, Link, PageHeader, Skeleton } from "@runwisp/ui";
-    import { authStore, notificationStore } from "$lib/stores";
-    import NotificationItem from "$lib/components/NotificationItem.svelte";
+    import { authStore, notificationStore } from "#lib/stores/index.ts";
+    import NotificationItem from "#lib/components/NotificationItem.svelte";
 
     let items = $derived(notificationStore.items);
     let unread = $derived(notificationStore.unread);

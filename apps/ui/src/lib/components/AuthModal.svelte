@@ -5,11 +5,11 @@
     import { tick } from "svelte";
     import { Button, Input, Logo, Popover } from "@runwisp/ui";
     import { KeyRound, Lock } from "@lucide/svelte";
-    import { authApi, RateLimitedError } from "$lib/api";
-    import { authStore } from "$lib/stores";
-    import { browserAuthEventBus } from "$lib/adapters/browser";
+    import { authApi, RateLimitedError } from "#lib/api.ts";
+    import { authStore } from "#lib/stores/index.ts";
+    import { browserAuthEventBus } from "#lib/adapters/browser.ts";
     import { createLogger } from "@runwisp/common";
-    import { ignis } from "$lib/ignis.js";
+    import { ignis } from "#lib/ignis.js";
 
     const logger = createLogger("AuthModal");
 

@@ -19,8 +19,8 @@ const { api, streams } = vi.hoisted(() => ({
     }>(),
 }));
 
-vi.mock("$lib/api", () => ({ runsApi: api }));
-vi.mock("$lib/adapters/browser", () => ({
+vi.mock("#lib/api.ts", () => ({ runsApi: api }));
+vi.mock("#lib/adapters/browser.ts", () => ({
     browserAuthEventSourceFactory: (url: string) => {
         const listeners = new Map<string, (event: { data: string }) => void>();
         const stream = {

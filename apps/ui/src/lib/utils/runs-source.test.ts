@@ -5,11 +5,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Run } from "@runwisp/common";
 import { FAILURE_STATUS_TOKEN, type RunsListFilters } from "@runwisp/ui";
 
-vi.mock("$lib/api", () => ({
+vi.mock("#lib/api.ts", () => ({
     runsApi: { getAll: vi.fn() },
 }));
 
-import { runsApi } from "$lib/api";
+import { runsApi } from "#lib/api.ts";
 import { createRunsSource, type RunsSource } from "./runs-source.svelte";
 import { makeRun } from "../../../test/fixtures";
 

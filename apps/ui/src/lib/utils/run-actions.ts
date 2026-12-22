@@ -3,7 +3,7 @@
 
 import type { Run, RunSelector } from "@runwisp/common";
 import { toast, extractErrorMessage } from "@runwisp/ui";
-import { runsApi } from "$lib/api";
+import { runsApi } from "#lib/api.ts";
 
 /** Window in which a destructive action's toast offers an Undo. */
 export const UNDO_MS = 5000;

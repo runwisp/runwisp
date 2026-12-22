@@ -18,7 +18,7 @@
         type ActivityCounts,
         type DonutSlice,
     } from "./overview-activity.js";
-    import { systemStore } from "$lib/stores";
+    import { systemStore } from "#lib/stores/index.ts";
 
     // The day at a glance, laid out like a health app's summary: a headline
     // count over a quiet bar chart with its own scale, and beside it two rings,

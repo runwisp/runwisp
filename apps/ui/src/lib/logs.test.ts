@@ -3,8 +3,8 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LogEvent } from "@runwisp/ui";
-import type { SSEStream } from "$lib/adapters/browser";
-import { SSE_CONFIG } from "$lib/config/constants";
+import type { SSEStream } from "#lib/adapters/browser.ts";
+import { SSE_CONFIG } from "#lib/config/constants.ts";
 import { parseLogPage, streamRunLog, type LogPage } from "./logs";
 
 // FakeStream records each opened log stream so a test can push SSE events.
@@ -33,7 +33,7 @@ class FakeStream implements SSEStream {
 
 const { streams } = vi.hoisted(() => ({ streams: new Array<FakeStream>() }));
 
-vi.mock("$lib/adapters/browser", () => ({
+vi.mock("#lib/adapters/browser.ts", () => ({
     browserAuthEventSourceFactory: (url: string) => {
         const stream = new FakeStream(url);
         streams.push(stream);

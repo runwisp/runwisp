@@ -4,9 +4,9 @@
 <script lang="ts">
     import { TriangleAlert, X } from "@lucide/svelte";
     import { toast, extractErrorMessage } from "@runwisp/ui";
-    import { systemStore } from "$lib/stores/system.svelte";
-    import { authStore } from "$lib/stores/auth.svelte";
-    import { systemApi } from "$lib/api";
+    import { systemStore } from "#lib/stores/system.svelte.ts";
+    import { authStore } from "#lib/stores/auth.svelte.ts";
+    import { systemApi } from "#lib/api.ts";
     import { reloadSummary } from "./stale-config-banner.js";
 
     let dismissed = $state(false);

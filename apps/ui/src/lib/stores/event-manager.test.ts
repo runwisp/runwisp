@@ -3,8 +3,8 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EventManager } from "./event-manager";
-import { SSE_CONFIG } from "$lib/config/constants";
-import type { SSEStream } from "$lib/adapters/browser";
+import { SSE_CONFIG } from "#lib/config/constants.ts";
+import type { SSEStream } from "#lib/adapters/browser.ts";
 
 // A fake EventSource that fires nothing on its own, the test decides when
 // `onopen`/`onerror` happen, so we can exercise the "created but never opened"

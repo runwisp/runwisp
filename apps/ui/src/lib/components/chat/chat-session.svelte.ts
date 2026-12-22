@@ -4,12 +4,12 @@
 import type { Chat, ChatAnswer, ChatBlock, ChatTurn, Run } from "@runwisp/common";
 import { createLogger } from "@runwisp/common";
 import { extractErrorMessage, runPhaseOrder, toast } from "@runwisp/ui";
-import { runsApi } from "$lib/api";
-import { browserAuthEventSourceFactory } from "$lib/adapters/browser";
-import { getMessageEventData } from "$lib/utils/event-source";
-import { safeParseJSON } from "$lib/utils/parse";
-import { createReconnectingConnection } from "$lib/utils/sse-reconnect";
-import { z } from "$lib/zod";
+import { runsApi } from "#lib/api.ts";
+import { browserAuthEventSourceFactory } from "#lib/adapters/browser.ts";
+import { getMessageEventData } from "#lib/utils/event-source.ts";
+import { safeParseJSON } from "#lib/utils/parse.ts";
+import { createReconnectingConnection } from "#lib/utils/sse-reconnect.ts";
+import { z } from "#lib/zod.ts";
 import { openQuestion, putBlock } from "./chat-blocks";
 
 const logger = createLogger("Chat");

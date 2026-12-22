@@ -3,10 +3,10 @@
 
 import type { LogEvent } from "@runwisp/ui";
 import { z } from "./zod";
-import { browserAuthEventSourceFactory } from "$lib/adapters/browser";
-import { getMessageEventData } from "$lib/utils/event-source";
-import { safeParseJSON } from "$lib/utils/parse";
-import { createReconnectingConnection } from "$lib/utils/sse-reconnect";
+import { browserAuthEventSourceFactory } from "#lib/adapters/browser.ts";
+import { getMessageEventData } from "#lib/utils/event-source.ts";
+import { safeParseJSON } from "#lib/utils/parse.ts";
+import { createReconnectingConnection } from "#lib/utils/sse-reconnect.ts";
 import { createLogger, type APIOperations } from "@runwisp/common";
 
 const logger = createLogger("LogStreamer");

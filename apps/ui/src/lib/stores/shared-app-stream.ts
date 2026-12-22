@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { parseErrorInfo, type SSEErrorInfo } from "$lib/utils/event-source";
+import { parseErrorInfo, type SSEErrorInfo } from "#lib/utils/event-source.ts";
 import { createLogger } from "@runwisp/common";
-import { isRecord } from "$lib/utils/parse";
+import { isRecord } from "#lib/utils/parse.ts";
 import { EventManager, type AppEventStream } from "./event-manager";
 import {
     HandlerRegistry,

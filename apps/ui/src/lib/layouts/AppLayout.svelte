@@ -19,15 +19,15 @@
     } from "@lucide/svelte";
     import { type Snippet, type Component, flushSync, tick } from "svelte";
     import { resolve } from "$app/paths";
-    import { page } from "$app/stores";
-    import ConnectionStatusIndicator from "$lib/components/ConnectionStatusIndicator.svelte";
-    import FeedbackCard from "$lib/components/FeedbackCard.svelte";
-    import HeaderSearch from "$lib/components/HeaderSearch.svelte";
-    import NotificationBell from "$lib/components/NotificationBell.svelte";
-    import StaleConfigBanner from "$lib/components/StaleConfigBanner.svelte";
-    import DemoBanner from "$lib/components/DemoBanner.svelte";
-    import { authStore, headerSearchStore, systemStore, taskBarStore } from "$lib/stores";
-    import { StoredFlag, StoredSet } from "$lib/utils/stored-flag.svelte";
+    import { page } from "$app/state";
+    import ConnectionStatusIndicator from "#lib/components/ConnectionStatusIndicator.svelte";
+    import FeedbackCard from "#lib/components/FeedbackCard.svelte";
+    import HeaderSearch from "#lib/components/HeaderSearch.svelte";
+    import NotificationBell from "#lib/components/NotificationBell.svelte";
+    import StaleConfigBanner from "#lib/components/StaleConfigBanner.svelte";
+    import DemoBanner from "#lib/components/DemoBanner.svelte";
+    import { authStore, headerSearchStore, systemStore, taskBarStore } from "#lib/stores/index.ts";
+    import { StoredFlag, StoredSet } from "#lib/utils/stored-flag.svelte.ts";
     import { Badge, ThemeToggle, Logo, Heading, Link } from "@runwisp/ui";
     import type { Task } from "@runwisp/common";
 
@@ -130,9 +130,9 @@
     let headerSearch = $state<HeaderSearch | null>(null);
     let firstLink = $state<HTMLElement | null>(null);
 
-    let lastPath = $page.url.pathname;
+    let lastPath = page.url.pathname;
     $effect(() => {
-        const path = $page.url.pathname;
+        const path = page.url.pathname;
         if (path !== lastPath) {
             lastPath = path;
             sidebarOpen = false;
@@ -309,7 +309,7 @@
                         true,
                     )}
                     {@render navLink(
-                        resolve("/runs"),
+                        resolve("runs"),
                         activePage === "runs",
                         RotateCcwClock,
                         "All Runs",
@@ -378,7 +378,7 @@
                         >
                             {#each group.tasks as task (task.name)}
                                 {@render navLink(
-                                    resolve(`/tasks/${task.name}`),
+                                    resolve(`tasks/${task.name}`),
                                     task.name === activeTaskName,
                                     task.icon,
                                     task.name,

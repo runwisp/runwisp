@@ -17,18 +17,18 @@
         AlertDialog,
         TickingNow,
     } from "@runwisp/ui";
-    import { runsApi, tasksApi } from "$lib/api";
-    import TaskStrip from "$lib/components/task/TaskStrip.svelte";
-    import TaskDetailsSheet from "$lib/components/task/TaskDetailsSheet.svelte";
-    import { HeaderFold } from "$lib/utils/header-fold.svelte";
-    import { authStore, headerSearchStore, systemStore } from "$lib/stores";
-    import type { LiveRuns } from "$lib/utils/live-runs.svelte";
-    import { createRunSelection } from "$lib/utils/run-selection.svelte";
-    import LazyChat from "$lib/components/chat/LazyChat.svelte";
-    import { HistoryRail } from "$lib/utils/history-rail.svelte";
-    import { RUN_USAGE_OPEN_KEY, StoredFlag } from "$lib/utils/stored-flag.svelte";
+    import { runsApi, tasksApi } from "#lib/api.ts";
+    import TaskStrip from "#lib/components/task/TaskStrip.svelte";
+    import TaskDetailsSheet from "#lib/components/task/TaskDetailsSheet.svelte";
+    import { HeaderFold } from "#lib/utils/header-fold.svelte.ts";
+    import { authStore, headerSearchStore, systemStore } from "#lib/stores/index.ts";
+    import type { LiveRuns } from "#lib/utils/live-runs.svelte.ts";
+    import { createRunSelection } from "#lib/utils/run-selection.svelte.ts";
+    import LazyChat from "#lib/components/chat/LazyChat.svelte";
+    import { HistoryRail } from "#lib/utils/history-rail.svelte.ts";
+    import { RUN_USAGE_OPEN_KEY, StoredFlag } from "#lib/utils/stored-flag.svelte.ts";
     import ParamForm from "./ParamForm.svelte";
-    import { noRunsMessage, taskInstanceCount } from "$lib/utils/task";
+    import { noRunsMessage, taskInstanceCount } from "#lib/utils/task.ts";
 
     let {
         task,

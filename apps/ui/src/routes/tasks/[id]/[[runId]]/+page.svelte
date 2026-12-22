@@ -2,25 +2,25 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 
 <script lang="ts">
-    import { page } from "$app/stores";
+    import { page } from "$app/state";
     import { resolve } from "$app/paths";
-    import { TaskPage } from "$lib/components/dashboard";
+    import { TaskPage } from "#lib/components/dashboard/index.ts";
     import { toast, extractErrorMessage, ErrorState, RunsList, RunDetailPanel } from "@runwisp/ui";
-    import AsyncDataView from "$lib/components/AsyncDataView.svelte";
-    import { tasksApi } from "$lib/api";
-    import { runUpdatesStore, taskStore } from "$lib/stores";
-    import { AsyncData } from "$lib/utils/async-data.svelte";
-    import { createLiveRuns } from "$lib/utils/live-runs.svelte";
-    import { navigateToRun } from "$lib/utils/run-url";
+    import AsyncDataView from "#lib/components/AsyncDataView.svelte";
+    import { tasksApi } from "#lib/api.ts";
+    import { runUpdatesStore, taskStore } from "#lib/stores/index.ts";
+    import { AsyncData } from "#lib/utils/async-data.svelte.ts";
+    import { createLiveRuns } from "#lib/utils/live-runs.svelte.ts";
+    import { navigateToRun } from "#lib/utils/run-url.ts";
     import { emptyRunFilters, type RunsListFilters } from "@runwisp/ui";
 
-    let taskName = $derived($page.params.id ?? "");
+    let taskName = $derived(page.params.id ?? "");
     // The selected run lives in the path as an optional segment: /tasks/{name}/{runId}.
-    let runIdParam = $derived($page.params.runId ?? null);
+    let runIdParam = $derived(page.params.runId ?? null);
 
     // Deep link to a log line: ?line=N.
     let highlightLine = $derived.by(() => {
-        const v = $page.url.searchParams.get("line");
+        const v = page.url.searchParams.get("line");
         if (!v) return null;
         const n = Number(v);
         return Number.isFinite(n) ? n : null;
@@ -30,8 +30,8 @@
     // permalink; null (e.g. the selected run was deleted) drops back to /tasks/{name}.
     function selectRun(runId: string | null) {
         navigateToRun(
-            $page.url,
-            runId ? resolve(`/tasks/${taskName}/${runId}`) : resolve(`/tasks/${taskName}`),
+            page.url,
+            runId ? resolve(`tasks/${taskName}/${runId}`) : resolve(`tasks/${taskName}`),
         );
     }
 

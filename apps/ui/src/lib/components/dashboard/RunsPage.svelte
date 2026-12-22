@@ -5,14 +5,14 @@
     import { untrack } from "svelte";
     import type { RunsListFilters } from "@runwisp/ui";
     import { RunsList, RunDetailPanel } from "@runwisp/ui";
-    import { runsApi } from "$lib/api";
-    import { authStore, headerSearchStore, systemStore, taskStore } from "$lib/stores";
-    import type { LiveRuns } from "$lib/utils/live-runs.svelte";
-    import { createRunSelection } from "$lib/utils/run-selection.svelte";
-    import LazyChat from "$lib/components/chat/LazyChat.svelte";
-    import { HistoryRail } from "$lib/utils/history-rail.svelte";
-    import { RUN_USAGE_OPEN_KEY, StoredFlag } from "$lib/utils/stored-flag.svelte";
-    import { instanceCountResolver } from "$lib/utils/task";
+    import { runsApi } from "#lib/api.ts";
+    import { authStore, headerSearchStore, systemStore, taskStore } from "#lib/stores/index.ts";
+    import type { LiveRuns } from "#lib/utils/live-runs.svelte.ts";
+    import { createRunSelection } from "#lib/utils/run-selection.svelte.ts";
+    import LazyChat from "#lib/components/chat/LazyChat.svelte";
+    import { HistoryRail } from "#lib/utils/history-rail.svelte.ts";
+    import { RUN_USAGE_OPEN_KEY, StoredFlag } from "#lib/utils/stored-flag.svelte.ts";
+    import { instanceCountResolver } from "#lib/utils/task.ts";
 
     let {
         live,

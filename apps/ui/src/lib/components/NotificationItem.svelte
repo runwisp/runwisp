@@ -5,10 +5,10 @@
     import { resolve } from "$app/paths";
     import { ArrowRight, ArrowUpRight } from "@lucide/svelte";
     import { TickingNow, Link } from "@runwisp/ui";
-    import { phrase } from "$lib/utils/notification-rhythm";
+    import { phrase } from "#lib/utils/notification-rhythm.ts";
     import NotificationSparkline from "./NotificationSparkline.svelte";
-    import { authStore, notificationStore } from "$lib/stores";
-    import type { Notification } from "$lib/stores/notifications.svelte";
+    import { authStore, notificationStore } from "#lib/stores/index.ts";
+    import type { Notification } from "#lib/stores/notifications.svelte.ts";
 
     interface Props {
         notification: Notification;
@@ -149,9 +149,9 @@
         <a
             href={notification.runId
                 ? resolve(
-                      `/tasks/${encodeURIComponent(notification.taskName)}/${encodeURIComponent(notification.runId)}`,
+                      `tasks/${encodeURIComponent(notification.taskName)}/${encodeURIComponent(notification.runId)}`,
                   )
-                : resolve(`/tasks/${encodeURIComponent(notification.taskName)}`)}
+                : resolve(`tasks/${encodeURIComponent(notification.taskName)}`)}
             onclick={open}
             data-testid="notification-item"
             class="flex gap-3 rounded-[3px] border border-transparent p-3 no-underline {cardClass}"

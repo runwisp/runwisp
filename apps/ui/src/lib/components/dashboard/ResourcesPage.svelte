@@ -29,9 +29,9 @@
         usageLayers,
         type UsageMetric,
     } from "@runwisp/ui";
-    import { systemApi } from "$lib/api";
-    import { taskStore } from "$lib/stores";
-    import { sortResourceRows, type ResourceSort } from "$lib/utils/resource-rows.js";
+    import { systemApi } from "#lib/api.ts";
+    import { taskStore } from "#lib/stores/index.ts";
+    import { sortResourceRows, type ResourceSort } from "#lib/utils/resource-rows.ts";
 
     const HOUR_MS = 3_600_000;
     const RANGES = [
@@ -348,7 +348,7 @@
                                     {#if row.task}
                                         <a
                                             class="truncate hover:text-primary"
-                                            href={resolve(`/tasks/${encodeURIComponent(row.task)}`)}
+                                            href={resolve(`tasks/${encodeURIComponent(row.task)}`)}
                                         >
                                             {row.name}
                                         </a>

@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import type { SSEStream } from "$lib/adapters/browser";
-import { isRecord } from "$lib/utils/parse";
+import type { SSEStream } from "#lib/adapters/browser.ts";
+import { isRecord } from "#lib/utils/parse.ts";
 
 export function getMessageEventData(event: Event): string | undefined {
     if (event instanceof MessageEvent && typeof event.data === "string") {

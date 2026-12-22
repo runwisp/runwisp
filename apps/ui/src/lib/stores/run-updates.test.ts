@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { describe, expect, it, vi } from "vitest";
-import { RUN_EVENT_TYPES, type RunUpdateEvent } from "$lib/types";
+import { RUN_EVENT_TYPES, type RunUpdateEvent } from "#lib/types/index.ts";
 
 const { stream, connection } = vi.hoisted(() => {
     const listeners = new Map<string, (data: string) => void>();
