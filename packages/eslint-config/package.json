@@ -26,8 +26,8 @@
         "eslint-config-prettier": "^10.1.8",
         "eslint-plugin-sonarjs": "^4.2.0",
         "eslint-plugin-svelte": "^3.22.0",
-        "globals": "^17.9.0",
+        "globals": "^17.15.1",
         "typescript": "6.0.3",
-        "typescript-eslint": "^8.65.0"
+        "typescript-eslint": "^8.77.0"
     }
 }
