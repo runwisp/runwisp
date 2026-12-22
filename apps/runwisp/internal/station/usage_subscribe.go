@@ -56,7 +56,7 @@ func (s *session) streamUsage(ctx context.Context, id string, req protocol.Usage
 	// Read before the history: a run that ended has all of it stored.
 	ended := s.client.runEnded(ctx, run)
 
-	sub := &usageSubscription{sess: s, replyTo: id, runID: run.ID, chunk: int(req.Chunk), offset: int(req.Offset)}
+	sub := &usageSubscription{sess: s, replyTo: id, runID: run.ID, chunk: req.Chunk, offset: req.Offset}
 	for {
 		wait, err := sub.sendNew(ctx)
 		switch {
