@@ -34,6 +34,7 @@ namespace RunWisp;
  *     shutdown_timeout?: string,
  *     external_url?: string,
  *     check_updates?: bool,
+ *     max_agents?: int,
  *     heartbeat_url?: string,
  *     log_output?: bool,
  *     metrics_enabled?: bool,
@@ -113,6 +114,12 @@ namespace RunWisp;
  *     sdk?: bool,
  *     notify?: list<string>,
  *     params?: list<ParamConfig>,
+ *     agent?: 'claude'|'codex',
+ *     prompt?: string,
+ *     agent_when?: 'success'|'failure'|'always',
+ *     agent_permissions?: 'auto'|'bypass'|'ask'|'deny',
+ *     agent_model?: string,
+ *     agent_effort?: string,
  *     hook_tokens?: list<string|array{
  *         token: string,
  *         allow?: list<'run'|'start'|'stop'|'restart'>,
@@ -259,7 +266,7 @@ namespace RunWisp;
  * }
  * @phpstan-type NotificationRouteConfig array{
  *     match?: array{
- *         kinds?: list<'started'|'succeeded'|'failed'|'timeout'|'crashed'|'log_overflow'|'queue_full'|'stopped'|'daemon_stopped'|'missed'|'unhealthy'|'container_down'|'service.fatal'|'log.disk_pressure'|'long_running'|'recovered'>,
+ *         kinds?: list<'started'|'succeeded'|'failed'|'timeout'|'crashed'|'log_overflow'|'queue_full'|'stopped'|'daemon_stopped'|'missed'|'unhealthy'|'container_down'|'agent_failed'|'needs_input'|'service.fatal'|'log.disk_pressure'|'long_running'|'recovered'>,
  *         failure?: bool,
  *         task?: string,
  *     },

@@ -44,9 +44,9 @@ func TestHealth(t *testing.T) {
 	for _, s := range []State{StateIdle, StateScheduled, StateRunning, StateAttention, StatePaused, StateStopped} {
 		tasks = append(tasks, TaskOverview{State: s})
 	}
-	tasks[3].Failure = &model.Run{IsFailure: true}
+	tasks[3].Attention = &model.Run{IsFailure: true}
 	// Running again after a failure still needs attention.
-	tasks = append(tasks, TaskOverview{State: StateRunning, Failure: &model.Run{IsFailure: true}})
+	tasks = append(tasks, TaskOverview{State: StateRunning, Attention: &model.Run{IsFailure: true}})
 	healthy, attention := Health(tasks)
 	assert.Equal(t, 3, healthy)
 	assert.Equal(t, 2, attention)

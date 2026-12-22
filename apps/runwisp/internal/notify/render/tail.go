@@ -8,7 +8,31 @@ import (
 	"unicode/utf8"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/logutil"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
+
+// maxAnswer caps an agent's answer in a notification. The tightest channel is
+// Pushover, with 1024 characters for the whole message.
+const maxAnswer = 800
+
+// agentAnswer is what the run's agent said last, from the start of it: that is
+// where an answer is, unlike the end of a log. "" when the agent didn't get to
+// one, so the log's tail says why.
+func agentAnswer(logPath string) string {
+	blocks := logutil.ReadChat(logPath)
+	if len(blocks) == 0 {
+		return ""
+	}
+	last := blocks[len(blocks)-1]
+	if last.Kind != model.ChatText || last.Status != model.ChatDone {
+		return ""
+	}
+	text := strings.TrimSpace(last.Text)
+	if len(text) <= maxAnswer {
+		return text
+	}
+	return strings.TrimSpace(strings.ToValidUTF8(text[:maxAnswer], "")) + "…"
+}
 
 // NewOutputTail returns the captured-output tail closure consumed by the
 // notify renderer. It reads the last maxLines from the on-disk log file at

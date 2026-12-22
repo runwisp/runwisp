@@ -23,7 +23,7 @@ type lastRuns map[string]model.Run
 // the known one. Run IDs are monotonic ULIDs, so ID order is creation order, and an
 // update to the same run (running → ended) replaces it.
 func (l lastRuns) observe(run model.Run) {
-	if run.StartedAt == nil && !run.IsFailure {
+	if run.Message != nil || (run.StartedAt == nil && !run.IsFailure) {
 		return
 	}
 	if prev, ok := l[run.TaskName]; ok && prev.ID > run.ID {
@@ -33,13 +33,15 @@ func (l lastRuns) observe(run model.Run) {
 }
 
 // taskMarks picks each task's sidebar status mark, in the web UI overview's
-// precedence: running, then a failed last run, then a stopped service, then a
+// precedence: an agent that waits for an answer, running, then a failed last run, then a stopped service, then a
 // paused schedule.
 func (m *Model) taskMarks() map[string]uikit.TaskMark {
 	marks := make(map[string]uikit.TaskMark, len(m.info.Tasks))
 	for _, t := range m.info.Tasks {
 		last, seen := m.lastRuns[t.Name]
 		switch {
+		case m.dashboard.Waiting(t.Name):
+			marks[t.Name] = uikit.MarkWaiting
 		case m.taskUsage(t.Name) != nil || (seen && last.Status == model.PhaseRunning):
 			marks[t.Name] = uikit.MarkRunning
 		case seen && last.IsFailure:

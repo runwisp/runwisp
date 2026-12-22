@@ -5,8 +5,9 @@
 INSERT INTO runs (id, execution_id, task_name, status, end_reason,
   exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt,
   retry_of_run_id, instance_index, params_json, is_failure, peak_memory_bytes,
-  cpu_time_ms, stdout_lines, stderr_lines, signal, streak_id, skip_reason)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+  cpu_time_ms, stdout_lines, stderr_lines, signal, streak_id, skip_reason,
+  chat_id, agent_session, message)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: UpdateRun :execrows
 UPDATE runs SET execution_id = ?, task_name = ?, status = ?,
@@ -14,7 +15,7 @@ UPDATE runs SET execution_id = ?, task_name = ?, status = ?,
   created_at = ?, retry_attempt = ?, retry_of_run_id = ?, instance_index = ?,
   params_json = ?, is_failure = ?, peak_memory_bytes = ?, cpu_time_ms = ?,
   stdout_lines = ?, stderr_lines = ?, pgid = ?, process_start = ?, signal = ?,
-  streak_id = ?, skip_reason = ?
+  streak_id = ?, skip_reason = ?, chat_id = ?, agent_session = ?, message = ?, waiting_since = ?
 WHERE id = ?;
 
 -- name: GetRun :one
@@ -23,9 +24,10 @@ SELECT * FROM runs WHERE id = ? AND deleted_at IS NULL LIMIT 1;
 -- name: GetLastRun :one
 -- The newest run of a task that started or failed: a missed run counts when
 -- it is classed as a failure, but pending and skipped rows never mask the
--- state of the run before them.
+-- state of the run before them. Neither does a reply to an agent chat (message
+-- IS NOT NULL): talking about a failed backup doesn't make it succeed.
 SELECT * FROM runs
-WHERE task_name = ? AND deleted_at IS NULL
+WHERE task_name = ? AND deleted_at IS NULL AND message IS NULL
   AND (started_at IS NOT NULL OR is_failure = 1)
 ORDER BY COALESCE(started_at, created_at) DESC, id DESC
 LIMIT 1;
@@ -34,7 +36,7 @@ LIMIT 1;
 -- The newest ended run of a task, counted the way GetLastRun counts. It is
 -- GetLastRun's run unless that one is still in progress.
 SELECT * FROM runs
-WHERE task_name = ? AND deleted_at IS NULL AND status = 'ended'
+WHERE task_name = ? AND deleted_at IS NULL AND message IS NULL AND status = 'ended'
   AND (started_at IS NOT NULL OR is_failure = 1)
 ORDER BY COALESCE(started_at, created_at) DESC, id DESC
 LIMIT 1;
@@ -43,7 +45,7 @@ LIMIT 1;
 -- The failure bit of the task's newest ended run other than the given one,
 -- counted the way GetLastRun counts: a missed run only when it is a failure.
 SELECT is_failure FROM runs
-WHERE task_name = ? AND id != ? AND deleted_at IS NULL AND status = 'ended'
+WHERE task_name = ? AND id != ? AND deleted_at IS NULL AND message IS NULL AND status = 'ended'
   AND (started_at IS NOT NULL OR is_failure = 1)
 ORDER BY COALESCE(started_at, created_at) DESC, id DESC
 LIMIT 1;
@@ -51,6 +53,10 @@ LIMIT 1;
 -- name: GetRunsByIDs :many
 -- The rows of one runs-list page, whose ids QueryRuns selects (run_list.go).
 SELECT * FROM runs WHERE id IN (sqlc.slice('ids')) AND deleted_at IS NULL;
+
+-- name: GetChatRuns :many
+-- Every turn of one agent chat, oldest first.
+SELECT * FROM runs WHERE chat_id = ? AND deleted_at IS NULL ORDER BY id;
 
 -- name: GetRunByExecutionID :one
 SELECT * FROM runs WHERE execution_id = ? AND deleted_at IS NULL LIMIT 1;
@@ -84,6 +90,7 @@ GROUP BY streak_id;
 -- 'failed' and last_failure read the persisted is_failure bit (each run's
 -- `failures` policy, resolved at termination) rather than a hardcoded end_reason
 -- set, so this metric can never drift from the rest of the failure readouts.
+-- Replies to an agent chat are talk about a run, not runs of the task.
 SELECT
   CAST(COUNT(*) AS INTEGER) AS total,
   CAST(COALESCE(SUM(CASE WHEN end_reason = 'succeeded' THEN 1 ELSE 0 END), 0) AS INTEGER) AS success,
@@ -92,9 +99,9 @@ SELECT
   CAST(COALESCE(SUM(CASE WHEN end_reason = 'missed' THEN 1 ELSE 0 END), 0) AS INTEGER) AS missed,
   (SELECT ended_at FROM runs
    WHERE is_failure = 1 AND end_reason != 'missed'
-     AND deleted_at IS NULL
+     AND deleted_at IS NULL AND message IS NULL
    ORDER BY ended_at DESC LIMIT 1) AS ended_at
-FROM runs WHERE deleted_at IS NULL;
+FROM runs WHERE deleted_at IS NULL AND message IS NULL;
 
 -- name: GetRunActivity :many
 -- Runs created at or after since, counted per minute (created_at is UTC text,
@@ -106,7 +113,7 @@ SELECT
   CAST(SUM(CASE WHEN is_failure = 1 AND end_reason != 'missed' THEN 1 ELSE 0 END) AS INTEGER) AS failed,
   CAST(COUNT(*) AS INTEGER) AS total
 FROM runs
-WHERE deleted_at IS NULL AND created_at >= sqlc.arg(since)
+WHERE deleted_at IS NULL AND message IS NULL AND created_at >= sqlc.arg(since)
 GROUP BY minute;
 
 -- name: GetRunningRuns :many
@@ -117,7 +124,7 @@ SELECT * FROM runs WHERE status = 'running' AND ended_at IS NULL AND deleted_at 
 -- classification: a task that demoted 'crashed' from its `failures` would
 -- mis-tag its own boot-marked orphans, but that combination is exotic and the
 -- alternative (loading every task's policy in the recovery path) is not worth it.
-UPDATE runs SET status = 'ended', end_reason = 'crashed', ended_at = ?, exit_code = -2, is_failure = 1
+UPDATE runs SET status = 'ended', end_reason = 'crashed', ended_at = ?, exit_code = -2, is_failure = 1, waiting_since = NULL
 WHERE status = 'running' AND ended_at IS NULL AND deleted_at IS NULL;
 
 -- name: GetPendingRuns :many

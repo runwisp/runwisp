@@ -28,6 +28,7 @@ func Subscribe(bus *events.Bus) func() {
 		bus.Subscribe(events.EventRunCompleted, logCompleted),
 		bus.Subscribe(events.EventRunFailed, logFailed),
 		bus.Subscribe(events.EventRunLongRunning, logLongRunning),
+		bus.Subscribe(events.EventRunNeedsInput, logNeedsInput),
 		bus.Subscribe(events.EventLogDiskPressure, logDiskPressure),
 	}
 	return func() {
@@ -116,6 +117,14 @@ func logLongRunning(e events.Event) {
 	}
 	slog.Warn("run still running", "task", run.TaskName, "run", run.ID,
 		"elapsed", elapsedSince(run, e.Timestamp))
+}
+
+func logNeedsInput(e events.Event) {
+	run, ok := runFrom(e)
+	if !ok {
+		return
+	}
+	slog.Warn("agent waits for approval", "task", run.TaskName, "run", run.ID)
 }
 
 func logDiskPressure(e events.Event) {

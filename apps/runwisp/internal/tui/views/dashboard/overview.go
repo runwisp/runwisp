@@ -93,14 +93,15 @@ func (s SortKey) String() string {
 type TaskOverview struct {
 	Task    model.Task
 	LastRun *model.Run // the running run, else the newest that started or failed
-	// Failure is the task's last ended run when it failed: the task needs
-	// attention even while a new run is going, unless it is a service that is
+	// Attention is the run that makes the task need attention: one whose agent
+	// waits for an answer, else the last ended run when it failed. A failure
+	// counts even while a new run is going, unless it is a service that is
 	// running again.
-	Failure *model.Run
-	State   State
-	NextRun *time.Time
-	Paused  bool
-	Stopped bool
+	Attention *model.Run
+	State     State
+	NextRun   *time.Time
+	Paused    bool
+	Stopped   bool
 	// APIOnly: a task with manual_trigger and no cron, only ever run on demand.
 	APIOnly bool
 }
@@ -118,12 +119,15 @@ type Inputs struct {
 	Stopped   map[string]bool
 }
 
-// Build classifies every task, in the web overview's precedence: running,
-// then a failed last run, then a stopped service, a paused schedule, a next
-// run, manual only. A failed last ended run marks a task as failing on its
-// own, so it stays in Needs attention while its next run goes.
+// Build classifies every task, in the web overview's precedence: an agent that
+// waits for an answer, running, then a failed last run, then a stopped service,
+// a paused schedule, a next run, manual only. A failed last ended run marks a
+// task as failing on its own, so it stays in Needs attention while its next run
+// goes.
 func Build(in Inputs) []TaskOverview {
-	running := latestByTask(in.Running)
+	// Talking about a run is not a run of the task: it neither fails nor fixes it.
+	running := latestByTask(in.Running, func(r model.Run) bool { return r.Message == nil })
+	waiting := latestByTask(in.Running, func(r model.Run) bool { return r.WaitingSince != nil })
 	out := make([]TaskOverview, 0, len(in.Tasks))
 	for _, t := range in.Tasks {
 		o := TaskOverview{Task: t, Stopped: t.Kind.IsService() && in.Stopped[t.Name]}
@@ -138,29 +142,37 @@ func Build(in Inputs) []TaskOverview {
 		}
 		// A service is never API-triggered: its manual_trigger gates stop/start.
 		o.APIOnly = !t.Kind.IsService() && t.ManualTrigger && strings.TrimSpace(t.Cron) == ""
-		o.Failure = lastFailure(o.LastRun, in.LastEnded[t.Name])
-		switch {
-		case o.LastRun != nil && o.LastRun.Status == model.PhaseRunning:
-			o.State = StateRunning
-			if t.Kind.IsService() {
-				o.Failure = nil // a service that is running again has recovered
-			}
-		case o.Failure != nil:
-			o.State = StateAttention
-		case o.Stopped:
-			o.State = StateStopped
-		case o.Paused:
-			o.State = StatePaused
-		case o.NextRun != nil:
-			o.State = StateScheduled
-		case o.APIOnly:
-			o.State = StateManual
-		default:
-			o.State = StateIdle
+		o.Attention = lastFailure(o.LastRun, in.LastEnded[t.Name])
+		o.State = o.state()
+		if o.State == StateRunning && t.Kind.IsService() {
+			o.Attention = nil // a service that is running again has recovered
+		}
+		if run, ok := waiting[t.Name]; ok {
+			o.State, o.Attention = StateAttention, &run
 		}
 		out = append(out, o)
 	}
 	return out
+}
+
+// state is the task's state as its other fields have it, the first that holds.
+func (o TaskOverview) state() State {
+	switch {
+	case o.LastRun != nil && o.LastRun.Status == model.PhaseRunning:
+		return StateRunning
+	case o.Attention != nil:
+		return StateAttention
+	case o.Stopped:
+		return StateStopped
+	case o.Paused:
+		return StatePaused
+	case o.NextRun != nil:
+		return StateScheduled
+	case o.APIOnly:
+		return StateManual
+	default:
+		return StateIdle
+	}
 }
 
 // lastFailure is the newer of the two ended runs when it failed: last is the
@@ -176,10 +188,13 @@ func lastFailure(last *model.Run, ended model.Run) *model.Run {
 	return &ended
 }
 
-// latestByTask keeps each task's newest run by start time.
-func latestByTask(runs []model.Run) map[string]model.Run {
+// latestByTask keeps each task's newest run by start time, of those that count.
+func latestByTask(runs []model.Run, counts func(model.Run) bool) map[string]model.Run {
 	out := make(map[string]model.Run, len(runs))
 	for _, r := range runs {
+		if !counts(r) {
+			continue
+		}
 		if prev, ok := out[r.TaskName]; !ok || startTime(r).After(startTime(prev)) {
 			out[r.TaskName] = r
 		}
@@ -196,7 +211,7 @@ func (o TaskOverview) matches(f Filter) bool {
 	case FilterManual:
 		return o.APIOnly && o.NextRun == nil
 	case FilterAttention:
-		return o.Failure != nil
+		return o.Attention != nil
 	case FilterRunning:
 		return o.State == StateRunning
 	}

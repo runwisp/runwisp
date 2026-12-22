@@ -268,12 +268,19 @@ type Daemon struct {
 	// (agent:upgrade). Both come from RUNWISP_ALLOW only (ApplyDaemonEnv).
 	AllowStationDispatch bool
 	AllowStationUpgrade  bool
-	ShutdownTimeout      time.Duration
-	ExternalURL          string
+	// AllowAgentReplies lets a network client reply to an agent chat while
+	// RUNWISP_AUTH=off, where anyone who can reach the port could steer an
+	// agent. From RUNWISP_ALLOW only. With auth on it isn't needed.
+	AllowAgentReplies bool
+	ShutdownTimeout   time.Duration
+	ExternalURL       string
 	// CheckUpdates gates the daemon's outbound poll of concierge.runwisp.com for
 	// a newer release (surfaced as a Web UI / TUI indicator, never auto-applied).
 	// Default true; set false to keep the daemon fully offline.
 	CheckUpdates bool
+	// MaxAgents caps how many agents started by a task may work at once, across
+	// all tasks. Replies to a chat don't wait for a slot.
+	MaxAgents int
 	// HeartbeatURL is a dead man's switch URL (healthchecks.io and the like)
 	// the daemon GETs every minute while it runs, so its silence raises an
 	// alert elsewhere. Empty turns it off. It often embeds a secret token, so

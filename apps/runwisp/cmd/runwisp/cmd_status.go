@@ -203,7 +203,7 @@ func buildStatusDoc(ctx context.Context, client *apiclient.Client) statusJSONDoc
 
 	if tasks, err := client.ListTasks(ctx); err == nil {
 		for _, tr := range tasks {
-			doc.Tasks = append(doc.Tasks, newStatusTaskJSON(tr, lastRunOf(ctx, client, tr.Name)))
+			doc.Tasks = append(doc.Tasks, newStatusTaskJSON(tr, lastRunOf(ctx, client, tr)))
 		}
 	}
 
@@ -211,11 +211,15 @@ func buildStatusDoc(ctx context.Context, client *apiclient.Client) statusJSONDoc
 }
 
 // lastRunOf fetches a task's most recent run (default sort is created_at desc),
-// or nil when the task has never run or the fetch fails.
-func lastRunOf(ctx context.Context, client *apiclient.Client, taskName string) *model.Run {
-	runs, _, err := client.ListRuns(ctx, apiclient.RunsParams{TaskName: taskName, Limit: 1})
+// or nil when the task has never run or the fetch fails. A reply to an agent
+// chat says nothing about the task, so the run before it counts.
+func lastRunOf(ctx context.Context, client *apiclient.Client, task model.TaskResponse) *model.Run {
+	runs, _, err := client.ListRuns(ctx, apiclient.RunsParams{TaskName: task.Name, Limit: 1})
 	if err != nil || len(runs) == 0 {
 		return nil
+	}
+	if runs[0].Message != nil {
+		return task.LastRun
 	}
 	return &runs[0]
 }

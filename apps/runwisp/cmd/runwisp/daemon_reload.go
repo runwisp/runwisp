@@ -122,6 +122,9 @@ func (a *settingsApplier) prepare(old, updated *config.Config) ([]string, func()
 	set(old.Storage.MinFreeSpace != updated.Storage.MinFreeSpace, "storage.min_free_space", func() {
 		a.svc.Executor.SetMinFreeDisk(updated.Storage.MinFreeSpace)
 	})
+	set(old.Daemon.MaxAgents != updated.Daemon.MaxAgents, "daemon.max_agents", func() {
+		a.svc.Executor.SetMaxAgents(updated.Daemon.MaxAgents)
+	})
 	if notifyChanged {
 		keys = append(keys, "notifications")
 	}

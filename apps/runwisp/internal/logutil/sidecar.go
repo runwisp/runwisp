@@ -9,11 +9,13 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+
+	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
 
 // The sidecar container is a single hidden file per run holding everything that
-// is not the log body itself: rotation metadata, the line index and
-// progress-bar frame history, so a plain `ls` of a log directory shows only the
+// is not the log body itself: rotation metadata, the line index, progress-bar
+// frame history and an agent's chat, so a plain `ls` of a log directory shows only the
 // `.log` files.
 //
 // The container is an append-only stream of typed records:
@@ -30,6 +32,7 @@ const (
 	recMeta  byte = 'm' // payload: JSON LogMeta
 	recIndex byte = 'i' // payload: 8-byte LE byte offset (one per LogIndexInterval lines)
 	recFrame byte = 'f' // payload: JSON frameHistoryEntry
+	recChat  byte = 'c' // payload: JSON model.ChatBlock
 )
 
 // sidecarRecordHeaderSize is the fixed per-record header: 1 type byte + a
@@ -50,6 +53,7 @@ type Sidecar struct {
 	Meta   LogMeta
 	Index  []int64              // byte offsets, one per LogIndexInterval lines (current segment)
 	Frames map[int64][][]string // anchor line number -> recorded whole-region frames
+	Chat   []json.RawMessage    // chat blocks as written; see ReadChat
 }
 
 // EncodeSidecarRecord frames one typed record ready to append to the container.
@@ -86,6 +90,34 @@ func FrameRecord(anchor int64, frames [][]string) ([]byte, error) {
 		return nil, err
 	}
 	return EncodeSidecarRecord(recFrame, payload), nil
+}
+
+// ChatRecord encodes one chat block. A later record with the same block ID
+// replaces it.
+func ChatRecord(block model.ChatBlock) ([]byte, error) {
+	payload, err := json.Marshal(block)
+	if err != nil {
+		return nil, err
+	}
+	return RawChatRecord(payload), nil
+}
+
+// RawChatRecord frames a chat block read from Sidecar.Chat, to write it again.
+func RawChatRecord(payload json.RawMessage) []byte {
+	return EncodeSidecarRecord(recChat, payload)
+}
+
+// ReadChat is the agent chat recorded in a run's container, each block in its
+// latest version, in the order the blocks first appeared.
+func ReadChat(logPath string) []model.ChatBlock {
+	var blocks []model.ChatBlock
+	for _, payload := range ReadSidecar(logPath).Chat {
+		var block model.ChatBlock
+		if json.Unmarshal(payload, &block) == nil {
+			blocks = model.PutChatBlock(blocks, block)
+		}
+	}
+	return blocks
 }
 
 // ReadSidecar loads a run's container. A missing file yields a zero-value
@@ -137,5 +169,7 @@ func (sc *Sidecar) apply(typ byte, payload []byte) {
 		if json.Unmarshal(payload, &e) == nil {
 			sc.Frames[e.N] = e.Frames // last record per anchor wins
 		}
+	case recChat:
+		sc.Chat = append(sc.Chat, payload)
 	}
 }

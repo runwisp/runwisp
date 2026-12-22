@@ -40,12 +40,13 @@
         "vitest": "^5.1.2"
     },
     "dependencies": {
-        "@lucide/svelte": "1.93.0",
+        "@lucide/svelte": "1.94.0",
         "@noble/hashes": "^2.5.0",
         "@runwisp/common": "workspace:*",
         "@runwisp/ui": "workspace:*",
         "@types/event-source-polyfill": "^1.0.5",
         "event-source-polyfill": "^1.0.31",
+        "marked": "^18.4.2",
         "openapi-fetch": "^0.17.0",
         "zod": "^4.6.7"
     },

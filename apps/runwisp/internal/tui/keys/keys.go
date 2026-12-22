@@ -120,6 +120,18 @@ var (
 	LogJump     = Binding{Bar: "G end  g top  pgup/pgdn page"}
 )
 
+// Agent-chat actions, in an exec view that shows a chat.
+var (
+	ChatLog   = Binding{Keys: "c", Desc: "switch between the agent chat and the log", Bar: "c log"}
+	LogChat   = Binding{Bar: "c chat"}
+	Reply     = Binding{Keys: "enter", Desc: "reply to the agent · open the picked step", Bar: "enter reply", Writes: true}
+	Steps     = Binding{Keys: "[ / ]", Desc: "previous / next step of the agent", Bar: "[ ] steps"}
+	Approve   = Binding{Keys: "←→ · enter", Desc: "answer the agent's question", Bar: "←→ answer", Writes: true}
+	SignIn    = Binding{Keys: "L", Desc: "sign the agent in, when it isn't", Bar: "L sign in", Writes: true}
+	SendReply = Binding{Keys: "enter", Desc: "send", Bar: "enter send"}
+	NewLine   = Binding{Keys: "shift+enter / ^J", Desc: "new line in a reply", Bar: "shift+enter/^J new line", Writes: true}
+)
+
 // Run Now parameter dialog actions.
 var (
 	FlagToggle  = Binding{Keys: "space / ←→", Desc: "toggle a flag on/off", Writes: true}
@@ -146,6 +158,7 @@ var OverlaySections = []Section{
 	{Title: "Task", Bindings: []Binding{Run, Stop, Pause, OpenRun, TaskInfo, Undo}},
 	{Title: "Run list", Bindings: []Binding{Filter, Sort, Select, SelectRange, SelectAll, BulkDelete, BulkCancel, BulkRerun, ClearSelect}},
 	{Title: "Exec view", Bindings: []Binding{Retry, DownloadDel, Fullscreen, TopEnd, Page, FrameHist, Find, FindNext, FindEnds, FindJump}},
+	{Title: "Agent chat", Bindings: []Binding{ChatLog, Reply, NewLine, Approve, Steps, SignIn}},
 	{Title: "Run dialog", Bindings: []Binding{FlagToggle, ChooseOpt, IncludeOmit, RunCancel}},
 	{Title: "Notifications", Bindings: []Binding{NotifOpen, NotifRead, NotifReadAll}},
 }

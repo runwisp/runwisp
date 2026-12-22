@@ -44,6 +44,7 @@ When in doubt, ask: _"Does this help **one** operator run **their** tasks on **o
 - The daemon runs **with the privilege of whoever started it**, executing **user-authored shell** from TOML. Therefore:
   - TOML is trusted input; the REST API / UI is not. An `--app` config document is trusted like TOML: only the local socket (owner-only perms) accepts it, and only from the app connection.
   - Never execute user-provided strings from HTTP/WS bodies as shell. `run =` comes from disk only.
+  - An agent chat (`internal/agent/`, `internal/server/chat.go`) is the one place HTTP carries free text that can steer a process. It carries only the message, the answer to a question the agent asked itself, or a param the TOML puts into the prompt; which agent, model, folder, account, env and permissions it gets come only from the TOML. Over the network it needs a signed-in operator: with `RUNWISP_AUTH=off`, only `RUNWISP_ALLOW=agent-replies` opens it. RunWisp never reads, stores or asks for the agent's login.
   - Secrets (the password and the session key derived from it) stay in memory or under the data dir (`internal/datadir/`) with restrictive perms; never log them; never transmit them over any outbound integration.
 - CHAP (challenge-response) auth is the login boundary. A signed session token (`internal/server/auth`) is the session. Don't bypass either for "convenience" endpoints. The only sanctioned bypass is the explicit operator opt-in `RUNWISP_AUTH=off`, which disables the boundary wholesale, warns loudly at startup, and is mutually exclusive with `RUNWISP_PASSWORD`.
 
@@ -80,6 +81,7 @@ When in doubt, ask: _"Does this help **one** operator run **their** tasks on **o
   - `internal/server/`: HTTP server (huma), REST routes, CHAP auth, SSE log streaming.
   - `internal/runtime/`: Task scheduler, run manager (concurrency policies, queuing), catchup, retention, retry.
   - `internal/executor/`: Low-level process execution engine (spawn, stdio capture, signal, exit reaping).
+  - `internal/agent/`: Drives the Claude Code and Codex CLIs for one turn over stdin/stdout and folds their events into chat blocks. The process lives only for the turn; `internal/executor/agent.go` starts and ends it.
   - `internal/apphost/`: The SDK app connection (`GET /api/local/app` on the local socket, upgraded to NDJSON). Runs `sdk` units in the connected app as an executor backend, accepts the active app's config document and applies it through the reload path, and stops the daemon once the last app is gone.
   - `internal/notify/`: Notification subsystem. Subscribes to the event bus, evaluates routing rules against per-event predicates, dispatches to channels (in-app, Slack, Telegram) via per-action workers, retries with backoff, coalesces in-app bursts, and emits a `notify_delivery_failed` synthetic event on permanent failure (in-app only — cycle guard). See `channel/`, `coalesce/`, `kinds/`, `render/`, `configload/`.
   - `internal/station/`: Optional outbound control-plane client (see section below).

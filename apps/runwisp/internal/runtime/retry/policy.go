@@ -71,7 +71,12 @@ func ShouldRestart(task *model.Task, run *model.Run) bool {
 // a task-only re-run of a failed run; services re-run via ShouldRestart, and
 // scheduleFollowup consults that first, so a service never reaches here.
 func ShouldRetry(task *model.Task, run *model.Run) bool {
-	if task.RetryAttempts <= 0 || !shouldReRun(task, run) {
+	if task.RetryAttempts <= 0 || !shouldReRun(task, run) || run.IsReply() {
+		return false
+	}
+	// An agent starts only once the command won't be retried, so whatever
+	// failed after that was the agent's: running the command again wouldn't help.
+	if run.ChatID != nil && task.HasCommand() {
 		return false
 	}
 	return run.RetryAttempt < task.RetryAttempts

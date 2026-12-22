@@ -3,7 +3,13 @@
 
 import createClient, { type Middleware } from "openapi-fetch";
 import { z } from "./zod";
-import type { APIPaths, APIOperations, AuthStatusBody, RunSelector } from "@runwisp/common";
+import type {
+    APIPaths,
+    APIOperations,
+    AuthStatusBody,
+    ChatAnswer,
+    RunSelector,
+} from "@runwisp/common";
 import { chapResponse } from "./chap";
 import { HTTP_STATUS } from "./config/constants";
 import { handleUnauthorized } from "./utils/auth-required";
@@ -213,6 +219,32 @@ export const runsApi = {
     getById: async (runId: string) => {
         const { data } = await apiClient.GET("/api/runs/{runId}", {
             params: { path: { runId } },
+        });
+        return unwrap(data);
+    },
+
+    // An agent chat by any of its runs: every turn with what happened in it.
+    getChat: async (runId: string) => {
+        const { data } = await apiClient.GET("/api/runs/{runId}/chat", {
+            params: { path: { runId } },
+        });
+        return unwrap(data);
+    },
+
+    /** Goes on with a chat; the reply is a run of its own. */
+    reply: async (runId: string, message: string) => {
+        const { data } = await apiClient.POST("/api/runs/{runId}/reply", {
+            params: { path: { runId }, query: { via: "ui" } },
+            body: { message },
+        });
+        return unwrap(data);
+    },
+
+    /** Answers the agent's question: the same run when its agent still waits, else a new one. */
+    answer: async (runId: string, blockId: string, answer: ChatAnswer) => {
+        const { data } = await apiClient.POST("/api/runs/{runId}/answer", {
+            params: { path: { runId }, query: { via: "ui" } },
+            body: { blockId, answer },
         });
         return unwrap(data);
     },

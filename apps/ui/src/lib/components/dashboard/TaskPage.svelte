@@ -24,6 +24,7 @@
     import { authStore, headerSearchStore, systemStore } from "$lib/stores";
     import type { LiveRuns } from "$lib/utils/live-runs.svelte";
     import { createRunSelection } from "$lib/utils/run-selection.svelte";
+    import LazyChat from "$lib/components/chat/LazyChat.svelte";
     import { HistoryRail } from "$lib/utils/history-rail.svelte";
     import ParamForm from "./ParamForm.svelte";
     import { noRunsMessage, taskInstanceCount } from "$lib/utils/task";
@@ -233,10 +234,11 @@
 
     // The newest running run, for the strip's "Running" state word.
     // The run list is live; the task's lastRun is only as fresh as the last
-    // task fetch, so it only counts while the list hasn't got that run.
+    // task fetch, so it only counts while the list hasn't got that run. A reply
+    // to an agent chat is not the task running.
     const running = $derived.by(() => {
         const items = live.source.items;
-        const listed = items.find((r) => r.status === "running");
+        const listed = items.find((r) => r.status === "running" && !r.message);
         if (listed) return listed;
         const last = task.lastRun;
         if (last?.status !== "running" || items.some((r) => r.id === last.id)) return undefined;
@@ -342,7 +344,17 @@
                     notFound={selection.deepLinkMissing}
                     loading={(live.loading && live.source.items.length === 0) ||
                         selection.deepLinkPending}
-                />
+                >
+                    {#snippet chat(run, showLog)}
+                        <LazyChat
+                            {run}
+                            runs={live.source.items}
+                            {readOnly}
+                            onShowLog={showLog}
+                            onTurn={selection.open}
+                        />
+                    {/snippet}
+                </RunDetailPanel>
             </div>
         {/if}
     </div>

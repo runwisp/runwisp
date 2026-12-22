@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -150,6 +151,7 @@ type seeder struct {
 	weight  map[unit]float64 // each unit's share of the work: its trigger count
 	done    map[unit]float64 // how far each unit has got, 0..1
 	weights float64          // sum of weight
+	ahead   float64          // sum of done × weight
 }
 
 // unit is one independently simulated task or service instance.
@@ -221,12 +223,13 @@ func (s *seeder) advance(u unit, frac float64) {
 	if s.opts.progress == nil {
 		return
 	}
-	s.done[u] = max(s.done[u], frac)
-	var sum float64
-	for v, d := range s.done {
-		sum += d * s.weight[v]
+	// Added up as it grows: summing the map anew rounds differently each time, so
+	// the total could go back a hair.
+	if gain := frac - s.done[u]; gain > 0 {
+		s.done[u] = frac
+		s.ahead += gain * s.weight[u]
 	}
-	s.opts.progress(sum/s.weights, s.count)
+	s.opts.progress(min(s.ahead/s.weights, 1), s.count)
 }
 
 // rng gives each simulated unit its own source: they run in parallel and a
@@ -317,7 +320,7 @@ func (s *seeder) runWithRetries(ctx context.Context, task *model.Task, tr trigge
 			return time.Time{}, err
 		}
 		if run.EndReason == nil || !retry.ShouldRetry(task, run) { // nil: dropped, still live
-			return *run.EndedAt, nil
+			return *run.EndedAt, s.reply(ctx, task, run, rng)
 		}
 		at := run.EndedAt.Add(retry.ComputeRetryDelay(task, run.RetryAttempt))
 		if !s.running(at) {
@@ -329,6 +332,19 @@ func (s *seeder) runWithRetries(ctx context.Context, task *model.Task, tr trigge
 		next.RetryOfRunID = &run.ID
 		run, start, cut = next, at, stop{}
 	}
+}
+
+// reply continues the chat of an agent's run, as the operator did who read it.
+func (s *seeder) reply(ctx context.Context, task *model.Task, prev *model.Run, rng *rand.Rand) error {
+	at := prev.EndedAt.Add(time.Duration(20+rng.Intn(60)) * time.Minute)
+	if prev.EndReason == nil || prev.AgentSession == nil || !s.running(at) || rng.Intn(3) > 0 {
+		return nil
+	}
+	run := newRun(task, trigger{at: at, by: model.TriggeredByUI}, at)
+	run.ID = newULID(at, rng)
+	run.ChatID, run.AgentSession = prev.ChatID, prev.AgentSession
+	run.Message = new("Can we raise the timeout until that is fixed?")
+	return s.execute(ctx, task, run, s.withShutdown(at, stop{}), nil)
 }
 
 // taskTriggers lists a task's triggers in time order: cron fires (minus the
@@ -637,15 +653,26 @@ func (s *seeder) execute(ctx context.Context, task *model.Task, run *model.Run, 
 		return err
 	}
 	defer os.Remove(clockPath)
+	var last atomic.Int64 // what counts while the script rewrites the file, which empties it first
 	virtual := func() time.Duration {
 		b, _ := os.ReadFile(clockPath)
-		ms, _ := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
-		return time.Duration(ms) * time.Millisecond
+		if ms, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64); err == nil {
+			last.Store(ms)
+		}
+		return time.Duration(last.Load()) * time.Millisecond
 	}
 	clk := func() time.Time { return start.Add(virtual()) }
 
 	exec := executor.New(executor.Options{LogDir: s.logDir, HasLocalTasks: true, Clock: clk})
 	exec.SetRunWatcher(budgetWatcher(st, budget, virtual))
+	exec.SetAgentHooks(executor.AgentHooks{
+		Session: func(_, session string) {
+			if session != "" {
+				run.ChatID, run.AgentSession = new(model.OrDefault(run.ChatID, run.ID)), &session
+			}
+		},
+		Waiting: func(string, string) {},
+	})
 
 	res := exec.Execute(ctx, s.stubbed(task, start, budget, clockPath), run)
 	end := clk()

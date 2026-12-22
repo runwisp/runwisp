@@ -76,6 +76,13 @@ run = "backup.sh --bucket ${BACKUP_BUCKET}"   # the shell expands this
 BACKUP_BUCKET = "s3://prod-backups"
 ```
 
+## `prompt` also takes parameters
+
+In an agent's [`prompt`](/configuration/tasks/#prompt), `${NAME}` can also name
+one of the task's `env` [parameters](/configuration/tasks/#params). It is filled
+in for each run, and wins over a variable of the same name in the daemon's
+environment.
+
 ## What else is not substituted
 
 - **Keys.** Env var names, task names, and compose service names stay as

@@ -47,7 +47,9 @@ try {
     const logs: Record<string, { n: number; frameCount?: number }[]> = {};
     // Redraw history of in-place lines (progress bars), keyed runId/line.
     const frames: Record<string, unknown> = {};
+    const chats: Record<string, unknown> = {};
     for (const run of runs) {
+        if (run.chatId) chats[run.chatId] ??= await get(`/api/runs/${run.id}/chat`);
         if (run.endReason === "skipped") continue;
         const page = await get(`/api/runs/${run.id}/log?from=0&limit=${MAX_LOG_LINES}`);
         logs[run.id] = page.lines ?? [];
@@ -68,8 +70,9 @@ try {
         runs,
         logs,
         frames,
+        chats,
     };
-    await writeFile(OUT, JSON.stringify(snapshot));
+    await writeFile(OUT, JSON.stringify(snapshot).replaceAll(state.dataDir, "/srv/acme-notes"));
     console.log(`[demo-snapshot] ${runs.length} runs → ${OUT}`);
 } finally {
     await globalTeardown();

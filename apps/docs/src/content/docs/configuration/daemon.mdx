@@ -22,6 +22,7 @@ shutdown_timeout = "8s"
 timezone         = "Europe/Bratislava"
 external_url     = "https://runwisp.example.com"
 check_updates    = true
+max_agents       = 2
 heartbeat_url    = "https://ping.example.com/your-check-id"
 log_output       = false
 tls              = "off"
@@ -139,6 +140,18 @@ CI services.
 ```toml title="runwisp.toml"
 [daemon]
 check_updates = false
+```
+
+### `max_agents`
+
+**type**: `integer` **default**: `2` **min**: `1` **since**: `1.15`
+
+How many [AI agents](/recipes/ai-agents/) may work at the same time, across all
+tasks. A run that has to wait says so in its log. Replies to a chat don't wait.
+
+```toml title="runwisp.toml"
+[daemon]
+max_agents = 4
 ```
 
 ### `heartbeat_url`

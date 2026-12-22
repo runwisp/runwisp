@@ -1,0 +1,40 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: PoppyCake, s.r.o.
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Stands in for the Claude Code CLI (first on the e2e daemon's PATH): one turn
+# of its stream-json protocol per start. The message decides what it does:
+# "unlock" makes it ask before a command, "slow" makes it take a moment.
+text() {
+	echo '{"type":"stream_event","event":{"type":"message_start","message":{"id":"m'$$'"}}}'
+	echo '{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"text"}}}'
+	echo '{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"text":"'"$1"'"}}}'
+	echo '{"type":"stream_event","event":{"type":"content_block_stop","index":0}}'
+}
+
+read -r message
+echo '{"type":"system","subtype":"init","session_id":"sess"}'
+answer='**Locked** by a run that died. <b>Not bold</b> [more](javascript:alert(1))'
+case "$message" in
+*slow*)
+	sleep 2
+	answer='Took a while.'
+	;;
+*'what now'*) answer='Run it again.' ;;
+*unlock*)
+	echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t","name":"Bash","input":{"command":"rustic unlock"}}]}}'
+	echo '{"type":"control_request","request_id":"r","request":{"subtype":"can_use_tool","tool_name":"Bash","tool_use_id":"t","input":{"command":"rustic unlock"}}}'
+	read -r decision
+	case "$decision" in
+	*'"allow"'*) failed=false answer='Unlocked.' ;;
+	*) failed=true answer='Left it locked.' ;;
+	esac
+	echo '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t","content":"ok","is_error":'$failed'}]}}'
+	;;
+*)
+	echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t","name":"Bash","input":{"command":"rustic list locks"}}]}}'
+	echo '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t","content":"one lock","is_error":false}]}}'
+	;;
+esac
+text "$answer"
+echo '{"type":"result","is_error":false,"session_id":"sess"}'

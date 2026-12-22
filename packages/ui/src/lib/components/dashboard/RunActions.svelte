@@ -14,6 +14,7 @@
         TextWrap,
         Trash,
     } from "@lucide/svelte";
+    import type { Snippet } from "svelte";
     import AlertDialog from "../AlertDialog.svelte";
     import Dropdown from "../Dropdown.svelte";
     import { ICON_BUTTON, ICON_BUTTON_ON } from "../button-styles.js";
@@ -34,6 +35,9 @@
         onToggleWrap,
         onExpand,
         onFind,
+        view,
+        onView,
+        facts,
     }: {
         runId: string;
         taskName: string;
@@ -51,13 +55,19 @@
         onExpand: () => void;
         // Opens find in this run's log; omitted when the log isn't searchable.
         onFind: (() => void) | undefined;
+        // Which body is open, for a run that has both; undefined when it only
+        // has a log. The console's controls go with the log.
+        view: "chat" | "log" | undefined;
+        onView: (view: "chat" | "log") => void;
+        // The header's facts that didn't fit on its line, atop the ⋯ menu.
+        facts: Snippet | undefined;
     } = $props();
 
     let confirmDeleteOpen = $state(false);
 
     // The rarely used, run-level extras fold into one ⋯ menu.
     let menu = $derived([
-        ...(onFind
+        ...(onFind && view !== "chat"
             ? [{ label: "Find in log", icon: Search, title: "Ctrl+F", onClick: onFind }]
             : []),
         {
@@ -159,26 +169,42 @@
         </button>
     {/if}
     <div class="flex items-center gap-0.5">
-        <button
-            type="button"
-            onclick={onToggleWrap}
-            class="{ICON_BUTTON} p-2 {wrap ? ICON_BUTTON_ON : ''}"
-            title={wrap ? "Unwrap lines" : "Wrap long lines"}
-            aria-pressed={wrap}
-            aria-label="Toggle line wrapping"
-        >
-            <TextWrap size={16} />
-        </button>
-        <button
-            type="button"
-            onclick={onExpand}
-            class="{ICON_BUTTON} p-2"
-            title="Maximize console · F"
-            aria-label="Maximize console"
-        >
-            <Maximize2 size={16} />
-        </button>
-        <Dropdown items={menu} triggerLabel="More run actions">
+        {#if view}
+            {#each [["chat", "Chat"], ["log", "Log"]] as const as [id, label] (id)}
+                <button
+                    type="button"
+                    onclick={() => onView(id)}
+                    class="{ICON_BUTTON} h-8 px-2.5 font-mono text-[13px] leading-5 {view === id
+                        ? ICON_BUTTON_ON
+                        : ''}"
+                    aria-pressed={view === id}
+                >
+                    {label}
+                </button>
+            {/each}
+        {/if}
+        {#if view !== "chat"}
+            <button
+                type="button"
+                onclick={onToggleWrap}
+                class="{ICON_BUTTON} p-2 {wrap ? ICON_BUTTON_ON : ''}"
+                title={wrap ? "Unwrap lines" : "Wrap long lines"}
+                aria-pressed={wrap}
+                aria-label="Toggle line wrapping"
+            >
+                <TextWrap size={16} />
+            </button>
+            <button
+                type="button"
+                onclick={onExpand}
+                class="{ICON_BUTTON} p-2"
+                title="Maximize console · F"
+                aria-label="Maximize console"
+            >
+                <Maximize2 size={16} />
+            </button>
+        {/if}
+        <Dropdown items={menu} header={facts} triggerLabel="More run actions">
             {#snippet trigger()}<Ellipsis size={16} />{/snippet}
         </Dropdown>
     </div>

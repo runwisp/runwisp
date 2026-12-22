@@ -196,7 +196,7 @@ describe("filterTaskOverviews", () => {
             task: makeTask(name),
             lastRun: undefined,
             lastStatus: undefined,
-            lastFailure: state === "attention" ? makeRun(name, { isFailure: true }) : undefined,
+            attention: state === "attention" ? makeRun(name, { isFailure: true }) : undefined,
             state,
             nextRunMs: state === "scheduled" ? Date.now() + 3600000 : undefined,
             isApiOnly: state === "manual",
@@ -376,7 +376,7 @@ describe("filterTaskOverviews sort tie-breaking", () => {
             task: makeTask(name),
             lastRun: undefined,
             lastStatus: undefined,
-            lastFailure: state === "attention" ? makeRun(name, { isFailure: true }) : undefined,
+            attention: state === "attention" ? makeRun(name, { isFailure: true }) : undefined,
             state,
             nextRunMs: state === "scheduled" ? Date.now() + 3600000 : undefined,
             isApiOnly: state === "manual",
@@ -559,7 +559,7 @@ describe("inTaskGroup", () => {
     });
 });
 
-describe("buildTaskOverviews lastFailure", () => {
+describe("buildTaskOverviews attention", () => {
     const failed = makeRun("backup-db", {
         id: "failed",
         startedAt: "2026-01-01T10:00:00Z",
@@ -576,7 +576,7 @@ describe("buildTaskOverviews lastFailure", () => {
         const tasks = [makeTask("backup-db", { lastEndedRun: failed })];
         const [overview] = buildTaskOverviews(tasks, [], [rerun]);
         expect(overview?.state).toBe("running");
-        expect(overview?.lastFailure?.id).toBe("failed");
+        expect(overview?.attention?.id).toBe("failed");
         expect(
             filterTaskOverviews(
                 buildTaskOverviews(tasks, [], [rerun]),
@@ -590,14 +590,14 @@ describe("buildTaskOverviews lastFailure", () => {
     it("does not count a service that's running again as failing", () => {
         const tasks = [makeTask("backup-db", { kind: "service", lastEndedRun: failed })];
         const [overview] = buildTaskOverviews(tasks, [], [rerun]);
-        expect(overview?.lastFailure).toBeUndefined();
+        expect(overview?.attention).toBeUndefined();
     });
 
     it("clears once a newer ended run succeeded", () => {
         const ok = makeRun("backup-db", { id: "ok", startedAt: "2026-01-01T12:00:00Z" });
         const tasks = [makeTask("backup-db", { lastEndedRun: failed })];
         const [overview] = buildTaskOverviews(tasks, [ok], []);
-        expect(overview?.lastFailure).toBeUndefined();
+        expect(overview?.attention).toBeUndefined();
         expect(overview?.state).not.toBe("attention");
     });
 });

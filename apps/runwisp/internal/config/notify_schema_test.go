@@ -105,8 +105,8 @@ notify = ["ops"]
 	assert.Contains(t, synth.NotifierID, "inapp", "per-task sugar must imply inapp by default")
 
 	synthLong := cfg.Notify.Routes[2]
-	assert.Equal(t, []string{"long_running", "recovered"}, synthLong.Kinds)
-	assert.False(t, synthLong.MatchFailure, "long_running and recovered are never failures")
+	assert.Equal(t, []string{"long_running", "needs_input", "recovered"}, synthLong.Kinds)
+	assert.False(t, synthLong.MatchFailure, "none of these is a failure")
 	assert.Equal(t, synth.TaskGlob, synthLong.TaskGlob)
 	assert.Equal(t, synth.NotifierID, synthLong.NotifierID)
 
@@ -117,7 +117,7 @@ notify = ["ops"]
 	assert.Equal(t, []string{"inapp"}, defaultRoute.NotifierID)
 
 	defaultLong := cfg.Notify.Routes[4]
-	assert.Equal(t, []string{"long_running", "recovered"}, defaultLong.Kinds, "the catch-all also sends recoveries")
+	assert.Equal(t, []string{"long_running", "needs_input", "recovered"}, defaultLong.Kinds, "the catch-all also sends recoveries")
 	assert.False(t, defaultLong.MatchFailure)
 	assert.Empty(t, defaultLong.TaskGlob)
 	assert.Equal(t, []string{"inapp"}, defaultLong.NotifierID)

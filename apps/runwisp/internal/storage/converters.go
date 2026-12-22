@@ -41,6 +41,10 @@ func runFromRow(s sqlcdb.Run) model.Run {
 		ProcessStart:    s.ProcessStart,
 		StreakID:        s.StreakID,
 		SkipReason:      s.SkipReason,
+		ChatID:          s.ChatID,
+		AgentSession:    s.AgentSession,
+		Message:         s.Message,
+		WaitingSince:    s.WaitingSince,
 	}
 }
 
@@ -92,6 +96,9 @@ func runToCreateParams(r *model.Run) sqlcdb.CreateRunParams {
 		Signal:          signalColumn(r.Signal),
 		StreakID:        r.StreakID,
 		SkipReason:      r.SkipReason,
+		ChatID:          r.ChatID,
+		AgentSession:    r.AgentSession,
+		Message:         r.Message,
 	}
 }
 
@@ -123,6 +130,10 @@ func runToUpdateParams(r *model.Run) sqlcdb.UpdateRunParams {
 		Signal:          signalColumn(r.Signal),
 		StreakID:        r.StreakID,
 		SkipReason:      r.SkipReason,
+		ChatID:          r.ChatID,
+		AgentSession:    r.AgentSession,
+		Message:         r.Message,
+		WaitingSince:    utcPtr(r.WaitingSince),
 	}
 }
 

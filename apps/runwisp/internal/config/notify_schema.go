@@ -317,14 +317,15 @@ func resolveGlobalNotifiers(raw *[]string) []string {
 
 // alertRoutes is the pair of synthetic routes behind every built-in alert
 // destination: runs the task's `failures` policy classifies as failures, plus
-// the two non-failure alerts, runs still going past `warn_after`
-// (long_running) and a success after a failed run (recovered). One
+// the non-failure alerts: runs still going past `warn_after` (long_running), an
+// agent waiting for approval (needs_input) and a success after a failed run
+// (recovered). One
 // constructor so the catch-all and the per-task `notify` sugar can't drift
 // apart on what they carry.
 func alertRoutes(taskGlob string, notifiers []string) []NotificationRoute {
 	return []NotificationRoute{
 		{MatchFailure: true, TaskGlob: taskGlob, NotifierID: notifiers},
-		{Kinds: []string{kinds.LongRunningKind, kinds.RecoveredKind}, TaskGlob: taskGlob, NotifierID: notifiers},
+		{Kinds: []string{kinds.LongRunningKind, kinds.NeedsInputKind, kinds.RecoveredKind}, TaskGlob: taskGlob, NotifierID: notifiers},
 	}
 }
 
@@ -757,6 +758,16 @@ func validateRoute(idx int, r NotificationRoute, known map[string]struct{}) erro
 	return nil
 }
 
+// matchesTask reports whether the route is for the named task; one without a
+// task glob is for all of them.
+func (r NotificationRoute) matchesTask(name string) bool {
+	if r.TaskGlob == "" {
+		return true
+	}
+	ok, _ := path.Match(r.TaskGlob, name)
+	return ok
+}
+
 // staleRouteWarnings names each [[route]] whose match.task glob matches no task.
 // A task renamed by an import or removed from the file would otherwise leave
 // its routes matching nothing, silently. Runs once every task is in place
@@ -765,10 +776,7 @@ func validateRoute(idx int, r NotificationRoute, known map[string]struct{}) erro
 func staleRouteWarnings(cfg *Config) []string {
 	var out []string
 	for _, r := range cfg.Notify.Routes {
-		if r.TaskGlob == "" || slices.ContainsFunc(cfg.Tasks, func(t model.Task) bool {
-			ok, _ := path.Match(r.TaskGlob, t.Name)
-			return ok
-		}) {
+		if slices.ContainsFunc(cfg.Tasks, func(t model.Task) bool { return r.matchesTask(t.Name) }) || r.TaskGlob == "" {
 			continue
 		}
 		out = append(out, fmt.Sprintf("[[route]] match.task %q matches no task, so it never fires; check the task name", r.TaskGlob))

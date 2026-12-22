@@ -2,6 +2,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
 <script lang="ts">
+    import type { Snippet } from "svelte";
     import { Play, MousePointerClick, ArrowLeft, SearchX } from "@lucide/svelte";
     import EmptyState from "../EmptyState.svelte";
     import LogConsole from "../LogConsole.svelte";
@@ -11,7 +12,7 @@
     import type { LogEvent, LogSlice } from "../../log-console/types.js";
     import type { SearchLogFn } from "../../log-console/log-find.svelte.js";
     import { TickingNow } from "../../utils/ticking-now.svelte.js";
-    import { displayStatus, type ResourceUsage, type Run } from "@runwisp/common";
+    import { runStatus, type ResourceUsage, type Run } from "@runwisp/common";
     import RunActions from "./RunActions.svelte";
     import RunConsoleFrame from "./RunConsoleFrame.svelte";
     import RunFacts from "./RunFacts.svelte";
@@ -47,6 +48,7 @@
         emptyDescription,
         fetchStreak,
         onOpenRun,
+        chat,
     }: {
         run: Run | undefined;
         fetchLogs: (
@@ -119,6 +121,9 @@
         // console, and opens one of them. Both are needed to show it.
         fetchStreak?: (streakId: string) => Promise<{ runs: Run[]; total: number }>;
         onOpenRun?: (run: Run) => void;
+        // Body of a run an AI agent worked in (run.chatId), in place of its log.
+        // The header then switches between the two.
+        chat?: Snippet<[run: Run, showLog: () => void]>;
     } = $props();
 
     function easeInFresh(node: HTMLElement, runId: string) {
@@ -147,11 +152,16 @@
     let chromeHeight = $state(0);
     let consoleMaximized = $state(false);
 
-    let canDelete = $derived.by(() => {
-        if (!run || !onDelete) return false;
-        const status = displayStatus(run.status, run.endReason);
-        return status !== "running" && status !== "pending";
+    // A run with a chat opens on it, unless a search or a link leads to a line of
+    // its log. What is picked by hand holds until another run is opened.
+    let picked = $state<{ runId: string; view: "chat" | "log" } | undefined>();
+    let view = $derived.by(() => {
+        if (!chat || !run?.chatId) return undefined;
+        if (picked?.runId === run.id) return picked.view;
+        return highlightLine !== null || findSeed ? "log" : "chat";
     });
+
+    let canDelete = $derived(!!run && !!onDelete && run.status === "ended");
 
     // Optimistic per-second clock so a live run's "Ran for" duration counts up
     // between SSE events. The interval only runs while the run is in-flight; it
@@ -164,7 +174,7 @@
 </script>
 
 {#if run}
-    {@const status = displayStatus(run.status, run.endReason)}
+    {@const status = runStatus(run)}
     {@const config = RUN_STATUS_CONFIG[status]}
     {@const DetailIcon = config.icon}
     {@const duration = runDuration(
@@ -190,7 +200,7 @@
         style="--rw-glow: {config.tone}"
         style:--rw-console-top="{chromeHeight}px"
     >
-        {#snippet actions()}
+        {#snippet actions(facts: Snippet | undefined)}
             <RunActions
                 runId={run.id}
                 taskName={run.taskName}
@@ -205,6 +215,9 @@
                 onToggleWrap={() => (consoleWrap = !consoleWrap)}
                 onExpand={() => (consoleMaximized = true)}
                 onFind={searchLog ? () => void consoleFrame?.openFind() : undefined}
+                {view}
+                onView={(next) => (picked = { runId: run.id, view: next })}
+                {facts}
             />
         {/snippet}
         <div
@@ -324,7 +337,7 @@
                                 />
                             </div>
 
-                            {@render actions()}
+                            {@render actions(undefined)}
                         </div>
                     </div>
                 </div>
@@ -335,20 +348,24 @@
             {/if}
         </div>
 
-        <RunConsoleFrame
-            bind:this={consoleFrame}
-            bind:wrap={consoleWrap}
-            bind:maximized={consoleMaximized}
-            {run}
-            {suffix}
-            {fetchLogs}
-            {streamLogs}
-            {fetchLineHistory}
-            {searchLog}
-            {findSeed}
-            {highlightLine}
-            {outputRedirect}
-        />
+        {#if chat && view === "chat"}
+            {@render chat(run, () => (picked = { runId: run.id, view: "log" }))}
+        {:else}
+            <RunConsoleFrame
+                bind:this={consoleFrame}
+                bind:wrap={consoleWrap}
+                bind:maximized={consoleMaximized}
+                {run}
+                {suffix}
+                {fetchLogs}
+                {streamLogs}
+                {fetchLineHistory}
+                {searchLog}
+                {findSeed}
+                {highlightLine}
+                {outputRedirect}
+            />
+        {/if}
     </div>
 {:else if loading && !notFound}
     <!-- Loading: the panel's own frame (verdict header over the console) with

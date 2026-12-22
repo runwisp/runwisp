@@ -73,6 +73,11 @@ func (m *MockRunRepository) GetRunByExecutionID(ctx context.Context, executionID
 	return args.Get(0).(*model.Run), args.Error(1)
 }
 
+func (m *MockRunRepository) ChatRuns(ctx context.Context, chatID string) ([]model.Run, error) {
+	args := m.Called(ctx, chatID)
+	return args.Get(0).([]model.Run), args.Error(1)
+}
+
 func (m *MockRunRepository) CountRunsFiltered(ctx context.Context, filter model.RunFilter, collapseSkips bool) (int64, error) {
 	args := m.Called(ctx, filter, collapseSkips)
 	return args.Get(0).(int64), args.Error(1)
@@ -216,6 +221,7 @@ type NoExecutorHooks struct{}
 func (NoExecutorHooks) SetRunWatcher(executor.RunWatcher)                              {}
 func (NoExecutorHooks) SetRunUpdateCallback(func(*model.Run))                          {}
 func (NoExecutorHooks) SetOnProcessStarted(func(runID string, proc *executor.Process)) {}
+func (NoExecutorHooks) SetAgentHooks(executor.AgentHooks)                              {}
 func (NoExecutorHooks) ForgetTask(*model.Task)                                         {}
 
 // MockExecutor is a testify mock for executor.Executor.

@@ -147,6 +147,11 @@ func (d *Dashboard) ObserveRun(run model.Run, created bool) {
 	}
 }
 
+// Waiting reports whether an agent of the task waits for an answer.
+func (d *Dashboard) Waiting(task string) bool {
+	return slices.ContainsFunc(d.running, func(r model.Run) bool { return r.TaskName == task && r.WaitingSince != nil })
+}
+
 // ResetRuns forgets the running runs after events were lost (a resync), so
 // the refetch that follows replaces them instead of merging into stale entries.
 func (d *Dashboard) ResetRuns() { d.running = nil }
@@ -915,7 +920,7 @@ func (d *Dashboard) list(body *block, inner, n, budget int, more Target, add fun
 	}
 }
 
-// attentionPanel lists the failing tasks, then fills the rows left with the
+// attentionPanel lists the tasks that wait for an answer or fail, then fills the rows left with the
 // unread notifications about anything else, so the bell's count reads here
 // too.
 func (d *Dashboard) attentionPanel(ov []TaskOverview, data Data, budget int, now time.Time) panelFunc {
@@ -926,7 +931,14 @@ func (d *Dashboard) attentionPanel(ov []TaskOverview, data Data, budget int, now
 		d.list(&body, inner, len(all), budget, more, func(i int) {
 			o := all[i]
 			var right []seg
-			if run := o.Failure; run != nil {
+			target := Target{Kind: TargetTask, Task: o.Task.Name, area: "attention"}
+			mark := uikit.MarkFailed
+			if run := o.Attention; run != nil {
+				if run.WaitingSince != nil {
+					// Straight to where it can be answered.
+					target.Kind, target.RunID = TargetRun, run.ID
+					mark = uikit.MarkWaiting
+				}
 				if run.ExitCode > 0 {
 					right = append(right, muted(fmt.Sprintf("exit %d · ", run.ExitCode)))
 				} else {
@@ -935,8 +947,8 @@ func (d *Dashboard) attentionPanel(ov []TaskOverview, data Data, budget int, now
 				}
 				right = append(right, muted(uikit.RelativeTime(startTime(*run), now)))
 			}
-			d.card(&body, Target{Kind: TargetTask, Task: o.Task.Name, area: "attention"}, inner,
-				[]seg{{text: uikit.MarkFailed.Glyph + " ", fg: uikit.MarkFailed.Color}, plain(o.Task.Name)}, right)
+			d.card(&body, target, inner,
+				[]seg{{text: mark.Glyph + " ", fg: mark.Color}, plain(o.Task.Name)}, right)
 		})
 		switch {
 		case len(all) > 0:

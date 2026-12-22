@@ -187,6 +187,34 @@ func (s *runService) GetRun(ctx context.Context, runID string) (*model.Run, erro
 	return run, nil
 }
 
+// chatRuns lists every run of the agent chat runID belongs to, oldest first.
+func (s *runService) chatRuns(ctx context.Context, runID string) ([]model.Run, error) {
+	run, err := s.GetRun(ctx, runID)
+	if err != nil {
+		return nil, err
+	}
+	if run.ChatID == nil {
+		return nil, runtime.ErrNoChat
+	}
+	runs, err := s.db.ChatRuns(ctx, *run.ChatID)
+	if err == nil && len(runs) == 0 { // deleted since
+		return nil, ErrRunNotFound
+	}
+	return runs, err
+}
+
+// reply continues a chat from its last turn.
+func (s *runService) reply(last *model.Run, reply model.ChatReply, triggeredBy model.TriggeredBy) (*model.Run, error) {
+	task, exists := s.tasks.Get(last.TaskName)
+	if !exists {
+		return nil, ErrTaskNotFound
+	}
+	if task.CheckTrigger() == model.TriggerBlockedManualDisabled {
+		return nil, ErrManualTriggerDisabled
+	}
+	return s.taskManager.Reply(last, reply, triggeredBy)
+}
+
 // viaToTriggeredBy maps the TriggerRunInput.Via query param to a TriggeredBy
 // value. Empty (the plain-REST-caller default) is model.TriggeredByAPI; huma's
 // enum tag on Via already rejects anything else at the HTTP boundary, so an
@@ -352,8 +380,11 @@ func (s *runService) start(ctx context.Context, task *model.Task, triggeredBy mo
 	// ts.queue, so a queued run mid-handoff to a freed slot can read as idle
 	// for an instant. Worst case here is a redundant queued run in that narrow
 	// window — not worth a dedicated queued-count method for it.
-	if active := s.taskManager.GetActiveRuns(task.Name); len(active) > 0 {
-		return s.waitForRun(ctx, wait, func() (*model.Run, error) { return active[0].Run, nil })
+	for _, active := range s.taskManager.GetActiveRuns(task.Name) {
+		// A reply to an agent chat is not the task running.
+		if !active.Run.IsReply() {
+			return s.waitForRun(ctx, wait, func() (*model.Run, error) { return active.Run, nil })
+		}
 	}
 	return s.trigger(ctx, task, nil, triggeredBy, wait)
 }

@@ -57,8 +57,8 @@ describe("taskHealthSlices", () => {
             retryAttempt: 0,
             isFailure: true,
         };
-        const tasks = [undefined, undefined, failed, undefined].map((lastFailure) => ({
-            lastFailure,
+        const tasks = [undefined, undefined, failed, undefined].map((attention) => ({
+            attention,
         }));
         expect(taskHealthSlices(tasks).map((s) => s.value)).toEqual([3, 1]);
     });

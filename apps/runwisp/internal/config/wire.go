@@ -525,6 +525,17 @@ type taskWire struct {
 	RetryAttempts int                `toml:"retry_attempts,omitempty"`
 	RetryDelay    string             `toml:"retry_delay,omitempty"`
 	RetryBackoff  model.BackoffCurve `toml:"retry_backoff,omitempty"`
+
+	// Agent and the keys after it start an AI agent CLI after the command, or
+	// instead of one. See applyAgent.
+	Agent string `toml:"agent,omitempty"`
+	// Prompt keeps ${NAME} for the task's own env params (expandPrompt):
+	// each run fills those in.
+	Prompt           string `toml:"prompt,omitempty" expand:"-"`
+	AgentWhen        string `toml:"agent_when,omitempty"`
+	AgentPermissions string `toml:"agent_permissions,omitempty"`
+	AgentModel       string `toml:"agent_model,omitempty"`
+	AgentEffort      string `toml:"agent_effort,omitempty"`
 }
 
 func (w *taskWire) toTask(name string) (model.Task, error) {
@@ -570,6 +581,9 @@ func (w *taskWire) toTask(name string) (model.Task, error) {
 	task.RetryAttempts = w.RetryAttempts
 	task.RetryDelay = retryDelay
 	task.RetryBackoff = w.RetryBackoff
+	if err := w.applyAgent(&task); err != nil {
+		return model.Task{}, err
+	}
 	return task, nil
 }
 
@@ -924,6 +938,9 @@ type daemonWire struct {
 	ViewerAPITokens []string `toml:"viewer_api_tokens,omitempty"`
 	Include         []string `toml:"include,omitempty"`
 	IncludeCron     []string `toml:"include_cron,omitempty"`
+	// MaxAgents is a pointer so an explicit 0 is rejected instead of read as
+	// unset.
+	MaxAgents *int `toml:"max_agents,omitempty"`
 	// Timezone is the daemon-wide IANA zone used to evaluate cron expressions
 	// for any task that doesn't pin its own. A reload re-bases the schedules
 	// onto a new zone (Scheduler.SetLocation).
@@ -969,6 +986,9 @@ func (w *daemonWire) toDaemon() (Daemon, error) {
 	if err := validateAPITokens(w.APITokens, w.ViewerAPITokens); err != nil {
 		return Daemon{}, err
 	}
+	if w.MaxAgents != nil && *w.MaxAgents < 1 {
+		return Daemon{}, fmt.Errorf("invalid daemon.max_agents: %d (must be at least 1)", *w.MaxAgents)
+	}
 	checkUpdates := true
 	if w.CheckUpdates != nil {
 		checkUpdates = *w.CheckUpdates
@@ -978,6 +998,7 @@ func (w *daemonWire) toDaemon() (Daemon, error) {
 		ShutdownTimeout: shutdown,
 		ExternalURL:     externalURL,
 		CheckUpdates:    checkUpdates,
+		MaxAgents:       model.OrDefault(w.MaxAgents, 0),
 		HeartbeatURL:    heartbeatURL,
 		LogOutput:       w.LogOutput,
 		MetricsEnabled:  metricsEnabled,

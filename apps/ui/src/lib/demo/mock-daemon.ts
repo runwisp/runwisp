@@ -173,6 +173,7 @@ export class MockDaemon {
                 ([runId]) => this.#deleteRuns(runId ? [runId] : [], noContent),
             ],
             ["POST", re`/api/runs/${id}/stop`, ([runId]) => this.#stopRun(runId)],
+            ["GET", re`/api/runs/${id}/chat`, ([runId]) => this.#chat(runId)],
             ["GET", re`/api/runs/${id}/log`, ([runId], _, url) => this.#logPage(runId, url)],
             ["GET", re`/api/runs/${id}/log/raw`, ([runId]) => this.#rawLog(runId)],
             [
@@ -367,7 +368,8 @@ export class MockDaemon {
                 (r) =>
                     r.taskName === taskName &&
                     r.endReason !== undefined &&
-                    r.endReason !== "skipped",
+                    r.endReason !== "skipped" &&
+                    !r.message,
             )
             .slice(0, 10);
         return recent[Math.floor(Math.random() * recent.length)];
@@ -422,6 +424,7 @@ export class MockDaemon {
                 if (frames) this.#snapshot.frames[`${run.id}/${String(n)}`] = frames;
                 setTimeout(step, jitter(delay, delay));
             } else if (task.kind !== "service") {
+                this.#copyChat(run, template);
                 this.#finish(
                     run,
                     template?.endReason ?? "succeeded",
@@ -431,6 +434,14 @@ export class MockDaemon {
             }
         };
         setTimeout(step, delay);
+    }
+
+    #copyChat(run: Run, template: Run | undefined): void {
+        const chat = this.#snapshot.chats[template?.chatId ?? ""];
+        if (!chat) return;
+        run.chatId = run.id;
+        const blocks = chat.turns?.[0]?.blocks ?? [];
+        this.#snapshot.chats[run.id] = { ...chat, turns: [{ run, blocks }] };
     }
 
     #appendLine(run: Run, line: LogLine): number {
@@ -515,6 +526,14 @@ export class MockDaemon {
         const since = url.searchParams.get("since");
         const start = since ? new Date(since) : new Date(Date.now() - (hours - 1) * 3_600_000);
         return json(runActivity(this.#live(), start, hours));
+    }
+
+    #chat(runId: string | undefined): Response {
+        return this.#withRun(runId, (run) => {
+            const chat = this.#snapshot.chats[run.chatId ?? ""];
+            if (!chat) return problem(404, `run ${run.id} has no chat`);
+            return json({ ...chat, replyBlocked: "Replies are off in the browser demo." });
+        });
     }
 
     // --- logs ------------------------------------------------------------

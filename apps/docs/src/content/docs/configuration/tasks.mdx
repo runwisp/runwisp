@@ -334,7 +334,7 @@ timeout    = "2h"
 
 Extra attempts after the first one fails. A retry happens only when the reason
 is `failed`, `timeout`, `crashed`, `log_overflow`, `start_failed`,
-`unhealthy`, or `container_down`, **and**
+`unhealthy`, `container_down`, or `agent_failed`, **and**
 [`failures`](#failures) counts the run as a failure. A manual stop or a kill ends
 the retries.
 
@@ -424,7 +424,7 @@ It also limits [`retry_attempts`](#retry_attempts) and services'
 
 ### failures
 
-**type**: `string[]` **default**: `["failed", "timeout", "crashed", "log_overflow", "start_failed", "unhealthy", "container_down", "missed"]`
+**type**: `string[]` **default**: `["failed", "timeout", "crashed", "log_overflow", "start_failed", "unhealthy", "container_down", "agent_failed", "missed", "needs_input"]`
 
 Which run outcomes count as a failure.
 
@@ -451,6 +451,8 @@ Possible values:
 - `start_failed`: a service gave up after too many fast restarts (see [`restart_attempts`](/configuration/services/#restart_attempts))
 - `unhealthy`: a service instance was stopped for failing its [`health_check`](/configuration/services/#health_check)
 - `container_down`: nothing ran, because the container a [`compose_mode = "exec"`](#compose_mode) command runs in was not running (since 1.13)
+- `agent_failed`: the command succeeded, but the [`agent`](#agent) after it did not finish (since 1.15)
+- `needs_input`: the agent asked for approval and got no answer in time, see [`agent_permissions`](#agent_permissions) (since 1.15)
 - `missed`: a scheduled firing was skipped while the daemon was down
 - `stopped`: an operator stopped the run
 - `daemon_stopped`: still running when the daemon shut down
@@ -703,6 +705,132 @@ params          = [{ arg = "since", default = "yesterday" }]
 
 :::
 
+## AI agent
+
+For an introduction, see [AI agents](/recipes/ai-agents/).
+
+### agent
+
+**type**: `string` **default**: unset **since**: `1.15`
+
+Starts an AI agent CLI after the command, or instead of one when
+[`run`](#run) isn't set. The run opens as a chat you can reply to.
+
+```toml title="runwisp.toml"
+[tasks.weekly-deps]
+cron   = "0 8 * * 1"
+agent  = "claude"
+prompt = "List outdated dependencies with known security problems."
+```
+
+Possible values:
+
+- `claude`: Claude Code
+- `codex`: Codex
+
+The CLI must be installed and signed in for the account the task runs as. It
+runs with the task's [`working_dir`](#working_dir), [`env`](#env),
+[`secrets`](#secrets), and [`user`](#user).
+
+- [`timeout`](#timeout) covers the command and the agent together. Waiting for
+  [`max_agents`](/configuration/daemon/#max_agents) doesn't count.
+- If the command fails, the run stays failed, whatever the agent says. If the
+  command succeeds and the agent can't finish, the run ends as `agent_failed`.
+- While [`retry_attempts`](#retry_attempts) are left, a failed command is retried
+  without starting the agent.
+- The agent doesn't start after a stop or a timeout.
+- Not combinable with [`sdk`](#sdk).
+
+### prompt
+
+**type**: `string` **required** with [`agent`](#agent), except with `agent_when = "failure"` **since**: `1.15`
+
+What the agent is asked to do. It also gets the command's exit code, duration,
+and the last 32 KB of output.
+
+```toml title="runwisp.toml"
+[tasks.review-pr]
+params = [{ env = "PR", required = true }]
+run    = 'gh pr diff "$PR"'
+agent  = "codex"
+prompt = "Review pull request ${PR}. List real bugs only."
+```
+
+- Takes [`${VAR}` and `${file:path}`](/configuration/substitution/) like any
+  other key, and `${NAME}` for each of the task's [`env` params](#params).
+- With `agent_when = "failure"` it can be left out. The agent is then asked:
+  "This command failed. Find out why and say how to fix it. Don't change
+  anything."
+
+### agent_when
+
+**type**: `string` **default**: `"success"` **since**: `1.15`
+
+Which outcome of the command starts the agent.
+
+```toml title="runwisp.toml"
+[tasks.backup]
+run        = "rustic backup /data"
+agent      = "claude"
+agent_when = "failure"
+```
+
+Possible values:
+
+- `success`: the command exited 0
+- `failure`: [`failures`](#failures) counts it as a failure
+- `always`: either of them
+
+Needs a command to run first.
+
+### agent_permissions
+
+**type**: `string` **default**: `"auto"` **since**: `1.15`
+
+What the agent may do without asking. Applies to replies too.
+
+```toml title="runwisp.toml"
+[tasks.cleanup]
+# ...
+agent             = "claude"
+agent_permissions = "ask"
+notify            = ["slack-ops"]
+```
+
+Possible values:
+
+- `auto`: the CLI's own reviewer allows or refuses each risky action
+- `bypass`: everything is allowed, with no sandbox. Claude Code refuses this as
+  root; set [`user`](#user).
+- `ask`: the agent waits until you approve the action. You are notified at once.
+  After 5 minutes without an answer it is stopped, and the run ends as
+  `needs_input`; a later answer continues it.
+- `deny`: an action that needs approval is refused
+
+### agent_model
+
+**type**: `string` **default**: the CLI's own **since**: `1.15`
+
+The model, passed to the CLI as is.
+
+```toml title="runwisp.toml"
+[tasks.backup]
+# ...
+agent_model = "haiku"
+```
+
+### agent_effort
+
+**type**: `string` **default**: the CLI's own **since**: `1.15`
+
+The reasoning effort, passed to the CLI as is.
+
+```toml title="runwisp.toml"
+[tasks.review-pr]
+# ...
+agent_effort = "high"
+```
+
 ## Notifications
 
 ### notify
@@ -723,4 +851,4 @@ The config fails to load with any of these:
   [`depends_on`](/configuration/services/#depends_on). A task uses
   [`retry_attempts`](#retry_attempts) instead of restarts.
 - A name already used by a `[services.*]` entry.
-- An empty or missing [`run`](#run) (unless [`compose_file`](#compose_file) or [`sdk`](#sdk) is set).
+- An empty or missing [`run`](#run) (unless [`compose_file`](#compose_file), [`sdk`](#sdk), or [`agent`](#agent) is set).

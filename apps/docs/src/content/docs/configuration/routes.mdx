@@ -63,6 +63,8 @@ The outcomes to match. Uses the same names as `failures`:
 - `log_overflow`: stopped by `log_on_full = "kill"`
 - `unhealthy`: a service instance stopped for failing its [`health_check`](/configuration/services/#health_check)
 - `container_down`: nothing ran, because the container a [`compose_mode = "exec"`](/configuration/tasks/#compose_mode) command runs in was not running (since 1.13)
+- `agent_failed`: the command succeeded, but the task's [`agent`](/configuration/tasks/#agent) did not finish (since 1.15)
+- `needs_input`: an agent waits for your approval, see [`agent_permissions`](/configuration/tasks/#agent_permissions). Sent as soon as it asks, so it can't be combined with `match.failure`. Since 1.15.
 - `queue_full`: dropped because [`max_queued`](/configuration/tasks/#max_queued) was reached
 - `stopped`: stopped by an operator or `on_overlap = "kill"`
 - `daemon_stopped`: cut short by daemon shutdown

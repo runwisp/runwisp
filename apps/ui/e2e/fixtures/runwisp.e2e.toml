@@ -106,6 +106,19 @@ run = "true"
 [tasks."twin.task"]
 run = "true"
 
+# AI agents for chat.spec; `claude` is fixtures/bin/claude, not the real one.
+[tasks.agent-task]
+description = "Fails, then has an agent explain why"
+run = "echo locked; exit 11"
+agent = "claude"
+agent_when = "failure"
+
+[tasks.agent-ask-task]
+description = "Its agent asks before it runs a command"
+agent = "claude"
+agent_permissions = "ask"
+prompt = "unlock it"
+
 # Surface failed runs as in-app notifications so the bell + popover have
 # something real to render. No outbound notifiers configured.
 [[route]]

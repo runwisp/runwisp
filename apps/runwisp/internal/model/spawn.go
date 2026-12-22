@@ -28,6 +28,7 @@ type spawnConfig struct {
 	Env          map[string]string
 	Secrets      map[string]string
 	Parameters   []TaskParam
+	Agent        *AgentSpec
 
 	Timeout      *time.Duration
 	GracefulStop *time.Duration
@@ -46,7 +47,7 @@ func (t *Task) spawnConfig() spawnConfig {
 	return spawnConfig{
 		Run: t.Run, ExecutionDef: t.ExecutionDef, Shell: t.Shell, WorkingDir: t.WorkingDir,
 		Umask: t.Umask, RunUser: t.RunUser, EnvBase: t.EnvBase, Env: t.Env, Secrets: t.Secrets,
-		Parameters: t.Parameters, Timeout: t.Timeout, GracefulStop: t.GracefulStop,
+		Parameters: t.Parameters, Agent: t.Agent, Timeout: t.Timeout, GracefulStop: t.GracefulStop,
 		StopSignal: t.StopSignal, LogMaxSize: t.LogMaxSize, LogOnFull: t.LogOnFull,
 		Failures: t.Failures, HealthCheck: t.HealthCheck, Instances: t.Instances,
 	}

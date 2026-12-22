@@ -314,6 +314,7 @@ func initExecutor(cfg *config.Config, eventBus *events.Bus, logDir, fingerprint 
 		Fingerprint:            fingerprint,
 		SDK:                    sdk,
 		MinFreeDisk:            cfg.Storage.MinFreeSpace,
+		MaxAgents:              cfg.Daemon.MaxAgents,
 		Sampler:                sampler,
 	})
 }

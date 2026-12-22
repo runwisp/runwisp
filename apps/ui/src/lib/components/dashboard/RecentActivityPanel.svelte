@@ -17,7 +17,7 @@
         humanizeStatus,
     } from "@runwisp/ui";
     import type { RunMotion } from "@runwisp/ui";
-    import { displayStatus, type Run } from "@runwisp/common";
+    import { runStatus, type Run } from "@runwisp/common";
     import RunStatusBadge from "./RunStatusBadge.svelte";
     import { failureExitCode, formatRunDurationLabel } from "./overview-format.js";
 
@@ -64,7 +64,7 @@
     {:else}
         <div class="-mx-2.5 mt-4 space-y-1.5">
             {#each recentActivity as run (run.id)}
-                {@const status = displayStatus(run.status, run.endReason)}
+                {@const status = runStatus(run)}
                 {@const statusConfig = RUN_STATUS_CONFIG[status]}
                 {@const exitCode = failureExitCode(run)}
                 {@const StatusIcon = statusConfig.icon}

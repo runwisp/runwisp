@@ -22,7 +22,33 @@ import (
 // the real config loader, exactly as the demo command does.
 func loadDemoConfig(t *testing.T) *config.Config {
 	t.Helper()
-	return loadConfigTOML(t, string(ConfigTOML))
+	path := filepath.Join(t.TempDir(), "runwisp.toml")
+	if err := WriteConfig(path, true); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatalf("load config: %v", err)
+	}
+	return cfg
+}
+
+// `demo --seed-only --config ~/runwisp.toml` must not replace ~/bin/claude.
+func TestWriteConfigLeavesARealClaudeAlone(t *testing.T) {
+	dir := t.TempDir()
+	claude := filepath.Join(dir, "bin", "claude")
+	if err := os.Mkdir(filepath.Dir(claude), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(claude, []byte("real"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteConfig(filepath.Join(dir, "runwisp.toml"), true); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(claude); err != nil || string(got) != "real" {
+		t.Fatalf("bin/claude = %q, %v", got, err)
+	}
 }
 
 // loadConfigTOML writes the given TOML to a temp file and loads it through the

@@ -21,6 +21,7 @@ var spawnFields = map[string]bool{
 	"RunUser": true, "EnvBase": true, "Env": true, "Secrets": true, "Parameters": true,
 	"Timeout": true, "GracefulStop": true, "StopSignal": true, "LogMaxSize": true,
 	"LogOnFull": true, "Failures": true, "HealthCheck": true, "Instances": true,
+	"Agent": true,
 
 	// Live: read from the current definition (or only by the scheduler, boot,
 	// retention, notifications and the API), or only metadata.

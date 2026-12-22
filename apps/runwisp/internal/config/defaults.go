@@ -26,7 +26,10 @@ const (
 	DefaultGracefulStop   = 5 * time.Second
 	DefaultRetryDelay     = 5 * time.Second
 	DefaultDaemonShutdown = 8 * time.Second
-	DefaultHealthyAfter   = 60 * time.Second
+	// DefaultMaxAgents keeps a burst of agent tasks from filling a small box:
+	// one agent CLI takes 200 to 400 MB while it works.
+	DefaultMaxAgents    = 2
+	DefaultHealthyAfter = 60 * time.Second
 	// DefaultStartRetries is the number of consecutive fast failures a service
 	// instance may accrue before the supervisor marks it FATAL and stops
 	// restarting it. Applied when neither the service nor [defaults] sets
@@ -55,6 +58,9 @@ func ApplyDefaults(cfg *Config) {
 
 	if cfg.Daemon.ShutdownTimeout == 0 {
 		cfg.Daemon.ShutdownTimeout = DefaultDaemonShutdown
+	}
+	if cfg.Daemon.MaxAgents == 0 {
+		cfg.Daemon.MaxAgents = DefaultMaxAgents
 	}
 	// An unset tls defaults to "off", unless the operator already supplied a
 	// cert/key pair: leave it as "" there so validateTLS can still tell "never

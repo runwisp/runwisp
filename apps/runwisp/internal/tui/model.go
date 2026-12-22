@@ -14,6 +14,7 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/netguard"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/views/chatpane"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/views/dashboard"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/views/execlist"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/views/home"
@@ -56,8 +57,10 @@ type Model struct {
 	execList   execlist.ExecList
 	execWindow *execlist.ExecWindow
 	execView   *execlist.ExecView
-	infoView   *info.InfoView
-	debugView  DebugView
+	// unsentChats are the chats left with a message that isn't sent yet, by ID.
+	unsentChats map[string]*chatpane.Model
+	infoView    *info.InfoView
+	debugView   DebugView
 	// dashboard is the Home page; a pointer so View can record what it drew
 	// (rows for the keys and mouse) across the value-copied model.
 	dashboard *dashboard.Dashboard
@@ -187,6 +190,7 @@ func NewModel(cfg TUIConfig) Model {
 	debugView := NewDebugView()
 
 	m := Model{
+		unsentChats:      make(map[string]*chatpane.Model),
 		sidebar:          sidebar,
 		lastRuns:         lastRuns{},
 		lastEnded:        lastRuns{},
@@ -262,15 +266,18 @@ func (m *Model) openExecView(run *model.Run) tea.Cmd {
 	ev.InstanceCount = m.serviceInstances(run.TaskName)
 	ev.SetServiceStopped(m.info.StoppedServices[run.TaskName])
 	ev.Usage = m.runUsage(run.ID)
+	// A search hit is in the log.
+	ev.ShowLog = m.pendingHighlight != 0 && m.pendingHighlightRun == run.ID
+	ev.HeaderFocus = execlist.HeaderFocusBack
+	old := m.execView
+	m.execView = &ev
+	cmds := []tea.Cmd{m.markRunNotificationsRead(run.ID), m.attachChat(old)}
 	mainW, mainH := m.mainSize()
 	ev.SetSize(mainW, mainH)
 	ev.SetFocused(true)
-	ev.HeaderFocus = execlist.HeaderFocusBack
-	m.execView = &ev
 	m.logFind = nil
 	m.execList.SetFocused(false)
 
-	cmds := []tea.Cmd{m.markRunNotificationsRead(run.ID)}
 	if run.Status != model.PhasePending {
 		// Seed the tail in one page so the viewer paints at the bottom
 		// immediately; the live stream (opened once the page lands) then carries
@@ -328,8 +335,67 @@ func (m *Model) toggleSelectedNotificationRead() tea.Cmd {
 	return m.streams.MarkNotificationUnread(sel.ID)
 }
 
+// attachChat gives the exec view the agent chat its run is a turn of: the one
+// that is open already when the operator only moved on to another turn of it.
+func (m *Model) attachChat(old *execlist.ExecView) tea.Cmd {
+	ev := m.execView
+	if old != nil && old.Chat != nil {
+		if ev.Run.ChatID != nil && *ev.Run.ChatID == old.Chat.ID() {
+			ev.Chat = old.Chat
+			ev.HeaderFocus = execlist.HeaderFocusNone
+			return nil
+		}
+		m.leaveChat(old.Chat)
+	}
+	if ev.Run.ChatID == nil || ev.Chat != nil {
+		return nil
+	}
+	if chat := m.unsentChats[*ev.Run.ChatID]; chat != nil {
+		delete(m.unsentChats, chat.ID())
+		ev.Chat = chat
+		return chat.Reopen(*ev.Run)
+	}
+	ev.Chat = chatpane.New(m.streams.streamCtx, *ev.Run, chatpane.Config{
+		Client:   m.streams.client,
+		ReadOnly: m.readOnly,
+		Loc:      m.loc,
+		Local:    m.streams.client.Local(),
+	})
+	if ev.ShowsChat() {
+		ev.HeaderFocus = execlist.HeaderFocusNone // enter starts a reply at once
+	}
+	return ev.Chat.Load()
+}
+
+// leaveChat closes a chat that is no longer shown, or keeps it going until what
+// the operator wrote in it is sent.
+func (m *Model) leaveChat(chat *chatpane.Model) {
+	if !chat.Unsent() {
+		chat.Close()
+		return
+	}
+	chat.Blur()
+	m.unsentChats[chat.ID()] = chat
+}
+
+// updateUnsentChats gives the chats left behind what they wait for.
+func (m *Model) updateUnsentChats(msg tea.Msg) tea.Cmd {
+	var cmds []tea.Cmd
+	for id, chat := range m.unsentChats {
+		cmds = append(cmds, chat.Update(msg))
+		if !chat.Unsent() {
+			chat.Close()
+			delete(m.unsentChats, id)
+		}
+	}
+	return tea.Batch(cmds...)
+}
+
 func (m *Model) closeExecView() tea.Cmd {
 	m.streams.CancelLogStream()
+	if m.execView != nil && m.execView.Chat != nil {
+		m.leaveChat(m.execView.Chat)
+	}
 	m.execView = nil
 	m.logFind = nil
 	if m.panelFocus == uikit.PanelMain {

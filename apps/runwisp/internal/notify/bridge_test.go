@@ -50,6 +50,30 @@ func TestMapEvent_SkipNeverNotifies(t *testing.T) {
 	}
 }
 
+// TestMapEvent_ReplyOnlyNotifiesItsQuestion: a reply neither fails nor fixes
+// the task, so its end must not page the task's failure routes, nor send its
+// answer to the routes of the task's successes. Its question still alerts.
+func TestMapEvent_ReplyOnlyNotifiesItsQuestion(t *testing.T) {
+	agentFailed := model.ReasonAgentFailed
+	chat, message := "01HCHAT", "and the Redis errors?"
+	run := &model.Run{
+		ID:        "01HREPLY",
+		TaskName:  "backup",
+		Status:    model.PhaseEnded,
+		EndReason: &agentFailed,
+		ExitCode:  -1,
+		IsFailure: true,
+		ChatID:    &chat,
+		Message:   &message,
+	}
+	for _, et := range []events.EventType{events.EventRunStarted, events.EventRunCompleted, events.EventRunFailed} {
+		assert.Nil(t, MapEvent(events.Event{Type: et, Timestamp: time.Now(), Data: events.RunEvent{Run: run}}), et)
+	}
+	got := MapEvent(events.Event{Type: events.EventRunNeedsInput, Timestamp: time.Now(), Data: events.RunEvent{Run: run, Error: "Bash: ls"}})
+	require.NotNil(t, got)
+	assert.Equal(t, KindRunNeedsInput, got.Kind)
+}
+
 // TestMapEvent_LogDiskPressure verifies the new event surface introduced
 // when min_free_space stops honouring per-task log_on_full silently.
 func TestMapEvent_LogDiskPressure(t *testing.T) {

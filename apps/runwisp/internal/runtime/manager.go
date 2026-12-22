@@ -187,6 +187,7 @@ func (m *defaultTaskManager) BindPersistenceHook(hook RunPersistenceHook) {
 	m.persistence.BindHook(hook)
 	m.executor.SetRunUpdateCallback(m.persistence.PersistExisting)
 	m.executor.SetOnProcessStarted(m.registerProcess)
+	m.executor.SetAgentHooks(executor.AgentHooks{Session: m.registerAgentSession, Waiting: m.registerAgentWaiting})
 }
 
 // registerProcess stores the executor's ForceKill closure on the matching

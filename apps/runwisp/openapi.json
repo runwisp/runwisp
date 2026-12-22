@@ -1,6 +1,89 @@
 {
   "components": {
     "schemas": {
+      "AgentSpec": {
+        "additionalProperties": false,
+        "properties": {
+          "effort": {
+            "description": "Reasoning effort passed to the CLI; absent uses the CLI's own default",
+            "type": "string"
+          },
+          "kind": {
+            "description": "The agent CLI that runs",
+            "enum": [
+              "claude",
+              "codex"
+            ],
+            "type": "string"
+          },
+          "model": {
+            "description": "Model passed to the CLI; absent uses the CLI's own default",
+            "type": "string"
+          },
+          "permissions": {
+            "description": "What the agent may do without approval",
+            "enum": [
+              "auto",
+              "bypass",
+              "ask",
+              "deny"
+            ],
+            "type": "string"
+          },
+          "prompt": {
+            "description": "What the agent is asked; ${NAME} stands for the task's env parameter of that name",
+            "type": "string"
+          },
+          "when": {
+            "description": "Which outcome of the task's command starts the agent. Absent when the task has no command.",
+            "enum": [
+              "success",
+              "failure",
+              "always"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "prompt",
+          "permissions"
+        ],
+        "type": "object"
+      },
+      "AnswerInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "http://localhost:9477/schemas/AnswerInputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "answer": {
+            "description": "allow_in_chat also allows the exact same call for the rest of the chat",
+            "enum": [
+              "allow",
+              "allow_in_chat",
+              "deny"
+            ],
+            "type": "string"
+          },
+          "blockId": {
+            "description": "The waiting block's id",
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "blockId",
+          "answer"
+        ],
+        "type": "object"
+      },
       "AuthChallengeBody": {
         "additionalProperties": false,
         "properties": {
@@ -196,6 +279,166 @@
         ],
         "type": "object"
       },
+      "ChatBlock": {
+        "additionalProperties": false,
+        "properties": {
+          "answer": {
+            "description": "The answer given to that call",
+            "enum": [
+              "allow",
+              "allow_in_chat",
+              "deny"
+            ],
+            "type": "string"
+          },
+          "call": {
+            "description": "On a tool block that asked for approval, and on the prompt block of a late answer to one: identifies the exact call",
+            "type": "string"
+          },
+          "code": {
+            "description": "On an error block: the cause, when it is a known one",
+            "enum": [
+              "signed_out",
+              "usage_limit",
+              "not_installed",
+              "expired"
+            ],
+            "type": "string"
+          },
+          "endedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "exitCode": {
+            "description": "On a command block, and on a tool block that ran one: its exit code",
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "description": "Unique within the run; a later block with the same ID replaces this one",
+            "type": "string"
+          },
+          "input": {
+            "description": "On a tool or command block: the command, file or arguments, as one readable string. On a prompt block: everything the agent was sent, when that is more than text.",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "command",
+              "prompt",
+              "text",
+              "thinking",
+              "tool",
+              "error"
+            ],
+            "type": "string"
+          },
+          "output": {
+            "description": "On a tool block: what the tool returned, cut to 16 KB. While it waits for an answer: all of what an edit would change.",
+            "type": "string"
+          },
+          "startedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "status": {
+            "description": "waiting is a tool call that needs an answer from a person",
+            "enum": [
+              "running",
+              "waiting",
+              "done",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "text": {
+            "description": "Markdown for text blocks, plain text for the other kinds",
+            "type": "string"
+          },
+          "tool": {
+            "description": "On a tool block: the tool's name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "status",
+          "startedAt"
+        ],
+        "type": "object"
+      },
+      "ChatBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "http://localhost:9477/schemas/ChatBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "agent": {
+            "description": "The agent that answers a reply; absent when the task no longer has one",
+            "enum": [
+              "claude",
+              "codex"
+            ],
+            "type": "string"
+          },
+          "replyBlocked": {
+            "description": "Why no reply is possible; absent when one is. While a turn is running, only a reason that also stops answering its question: the rest shows once it ends.",
+            "type": "string"
+          },
+          "signInCommand": {
+            "description": "The command that signs the agent's CLI in, when the last turn failed because it isn't",
+            "type": "string"
+          },
+          "turns": {
+            "description": "Every run of the chat, oldest first",
+            "items": {
+              "$ref": "#/components/schemas/ChatTurn"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "turns"
+        ],
+        "type": "object"
+      },
+      "ChatDoneEvent": {
+        "additionalProperties": false,
+        "type": "object"
+      },
+      "ChatTurn": {
+        "additionalProperties": false,
+        "properties": {
+          "blocks": {
+            "description": "What happened in this turn, oldest first",
+            "items": {
+              "$ref": "#/components/schemas/ChatBlock"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "run": {
+            "$ref": "#/components/schemas/Run"
+          }
+        },
+        "required": [
+          "run",
+          "blocks"
+        ],
+        "type": "object"
+      },
       "ConfigStaleSSEEvent": {
         "additionalProperties": false,
         "properties": {
@@ -388,7 +631,9 @@
           "missed",
           "start_failed",
           "unhealthy",
-          "container_down"
+          "container_down",
+          "agent_failed",
+          "needs_input"
         ],
         "type": "string"
       },
@@ -485,6 +730,10 @@
             "readOnly": true,
             "type": "string"
           },
+          "chatId": {
+            "description": "Set when an AI agent worked in this run: the ID of the run that started the chat. Equals the run's own ID unless it is a reply.",
+            "type": "string"
+          },
           "cpuTimeMs": {
             "description": "User plus system CPU time of the run's processes, in milliseconds. Shell runs only; absent when not measured.",
             "format": "int64",
@@ -527,6 +776,10 @@
               "array",
               "null"
             ]
+          },
+          "message": {
+            "description": "On a reply to an agent chat: what the operator wrote. Absent on other runs, also on one that goes on after a late answer.",
+            "type": "string"
           },
           "params": {
             "additionalProperties": {
@@ -596,6 +849,11 @@
               "startup",
               "hook"
             ],
+            "type": "string"
+          },
+          "waitingSince": {
+            "description": "Set while the run's agent waits for a person to allow or refuse something: since when. See the run's chat.",
+            "format": "date-time",
             "type": "string"
           }
         },
@@ -1389,6 +1647,30 @@
         ],
         "type": "object"
       },
+      "ReplyInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "http://localhost:9477/schemas/ReplyInputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "message": {
+            "description": "What to tell the agent",
+            "maxLength": 100000,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "type": "object"
+      },
       "ResourceUsage": {
         "additionalProperties": false,
         "properties": {
@@ -1425,6 +1707,10 @@
             "readOnly": true,
             "type": "string"
           },
+          "chatId": {
+            "description": "Set when an AI agent worked in this run: the ID of the run that started the chat. Equals the run's own ID unless it is a reply.",
+            "type": "string"
+          },
           "cpuTimeMs": {
             "description": "User plus system CPU time of the run's processes, in milliseconds. Shell runs only; absent when not measured.",
             "format": "int64",
@@ -1457,6 +1743,10 @@
           },
           "isFailure": {
             "type": "boolean"
+          },
+          "message": {
+            "description": "On a reply to an agent chat: what the operator wrote. Absent on other runs, also on one that goes on after a late answer.",
+            "type": "string"
           },
           "params": {
             "additionalProperties": {
@@ -1526,6 +1816,11 @@
               "startup",
               "hook"
             ],
+            "type": "string"
+          },
+          "waitingSince": {
+            "description": "Set while the run's agent waits for a person to allow or refuse something: since when. See the run's chat.",
+            "format": "date-time",
             "type": "string"
           }
         },
@@ -2109,6 +2404,10 @@
       "Task": {
         "additionalProperties": false,
         "properties": {
+          "agent": {
+            "$ref": "#/components/schemas/AgentSpec",
+            "description": "The AI agent this task runs; absent when it runs none"
+          },
           "autostart": {
             "description": "For services: whether instances start at boot. False boots in the stopped state until started via API/UI. For cron tasks: false starts the schedule paused when the task is first registered, until it is resumed.",
             "type": "boolean"
@@ -2478,6 +2777,10 @@
             "format": "uri",
             "readOnly": true,
             "type": "string"
+          },
+          "agent": {
+            "$ref": "#/components/schemas/AgentSpec",
+            "description": "The AI agent this task runs; absent when it runs none"
           },
           "autostart": {
             "description": "For services: whether instances start at boot. False boots in the stopped state until started via API/UI. For cron tasks: false starts the schedule paused when the task is first registered, until it is resumed.",
@@ -5217,6 +5520,274 @@
         ]
       }
     },
+    "/api/runs/{runId}/answer": {
+      "post": {
+        "description": "Allows or refuses the tool call an agent with `agent_permissions = \"ask\"` waits on, and returns the run that goes on: this one while the agent is still waiting, else a new one that continues the chat. 409 when the question is not open any more. With `RUNWISP_AUTH=off`, allowed over the network only with `RUNWISP_ALLOW=agent-replies`.",
+        "operationId": "answerChat",
+        "parameters": [
+          {
+            "description": "Run ULID",
+            "in": "path",
+            "name": "runId",
+            "required": true,
+            "schema": {
+              "description": "Run ULID",
+              "maxLength": 26,
+              "minLength": 26,
+              "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Declares the caller for run provenance: 'ui' (Web UI / TUI). Omit for a plain API call.",
+            "explode": false,
+            "in": "query",
+            "name": "via",
+            "schema": {
+              "description": "Declares the caller for run provenance: 'ui' (Web UI / TUI). Omit for a plain API call.",
+              "enum": [
+                "ui",
+                "cli",
+                ""
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnswerInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Run"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Answer an agent's question",
+        "tags": [
+          "Runs"
+        ]
+      }
+    },
+    "/api/runs/{runId}/chat": {
+      "get": {
+        "description": "Every turn of the chat, whichever of its runs is asked for. 404 for a run no agent worked in.",
+        "operationId": "getChat",
+        "parameters": [
+          {
+            "description": "Run ULID",
+            "in": "path",
+            "name": "runId",
+            "required": true,
+            "schema": {
+              "description": "Run ULID",
+              "maxLength": 26,
+              "minLength": 26,
+              "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Get the agent chat a run belongs to",
+        "tags": [
+          "Runs"
+        ]
+      }
+    },
+    "/api/runs/{runId}/chat/stream": {
+      "get": {
+        "description": "Server-Sent Events stream of one turn's chat blocks: first every block so far, then each one again, whole, whenever it changes. A block replaces the earlier one with the same ID. Ends with `done` when the run does.",
+        "operationId": "streamChat",
+        "parameters": [
+          {
+            "description": "Run ULID",
+            "in": "path",
+            "name": "runId",
+            "required": true,
+            "schema": {
+              "description": "Run ULID",
+              "maxLength": 26,
+              "minLength": 26,
+              "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "description": "Each oneOf object in the array represents one possible Server Sent Events (SSE) message, serialized as UTF-8 text according to the SSE specification.",
+                  "items": {
+                    "oneOf": [
+                      {
+                        "properties": {
+                          "data": {
+                            "$ref": "#/components/schemas/ChatBlock"
+                          },
+                          "event": {
+                            "const": "block",
+                            "description": "The event name.",
+                            "type": "string"
+                          },
+                          "id": {
+                            "description": "The event ID.",
+                            "oneOf": [
+                              {
+                                "type": "integer"
+                              },
+                              {
+                                "type": "string"
+                              }
+                            ]
+                          },
+                          "retry": {
+                            "description": "The retry time in milliseconds.",
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "data",
+                          "event"
+                        ],
+                        "title": "Event block",
+                        "type": "object"
+                      },
+                      {
+                        "properties": {
+                          "data": {
+                            "$ref": "#/components/schemas/ChatDoneEvent"
+                          },
+                          "event": {
+                            "const": "done",
+                            "description": "The event name.",
+                            "type": "string"
+                          },
+                          "id": {
+                            "description": "The event ID.",
+                            "oneOf": [
+                              {
+                                "type": "integer"
+                              },
+                              {
+                                "type": "string"
+                              }
+                            ]
+                          },
+                          "retry": {
+                            "description": "The retry time in milliseconds.",
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "data",
+                          "event"
+                        ],
+                        "title": "Event done",
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "title": "Server Sent Events",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Stream a run's agent chat as SSE",
+        "tags": [
+          "Runs"
+        ]
+      }
+    },
     "/api/runs/{runId}/log": {
       "get": {
         "description": "Returns a JSON page of absolute-line-numbered log entries. Use `from` (negative for tail) and `limit` to window the result.",
@@ -5679,6 +6250,78 @@
         ]
       }
     },
+    "/api/runs/{runId}/reply": {
+      "post": {
+        "description": "Continues the chat as a new run that only runs the agent, and returns it. 409 while the chat's last turn is still running. With `RUNWISP_AUTH=off`, allowed over the network only with `RUNWISP_ALLOW=agent-replies`.",
+        "operationId": "replyToChat",
+        "parameters": [
+          {
+            "description": "Run ULID",
+            "in": "path",
+            "name": "runId",
+            "required": true,
+            "schema": {
+              "description": "Run ULID",
+              "maxLength": 26,
+              "minLength": 26,
+              "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Declares the caller for run provenance: 'ui' (Web UI / TUI). Omit for a plain API call.",
+            "explode": false,
+            "in": "query",
+            "name": "via",
+            "schema": {
+              "description": "Declares the caller for run provenance: 'ui' (Web UI / TUI). Omit for a plain API call.",
+              "enum": [
+                "ui",
+                "cli",
+                ""
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReplyInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Run"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Reply to an agent chat",
+        "tags": [
+          "Runs"
+        ]
+      }
+    },
     "/api/runs/{runId}/stop": {
       "post": {
         "operationId": "stopRun",
@@ -6137,7 +6780,7 @@
     },
     "/api/tasks/{taskName}/run": {
       "post": {
-        "description": "Triggers the task and returns the pending run immediately. Pass `wait=true` to instead hold the request open until the run finishes and return it with its exit code and end reason — a one-call alternative to triggering then polling.",
+        "description": "Triggers the task and returns the pending run immediately. Pass `wait=true` to instead hold the request open until the run finishes and return it with its exit code and end reason — a one-call alternative to triggering then polling. With `RUNWISP_AUTH=off`, a parameter that puts free text into an agent's prompt is refused over the network (403) unless `RUNWISP_ALLOW=agent-replies`.",
         "operationId": "runTask",
         "parameters": [
           {
@@ -6213,7 +6856,7 @@
             },
             "description": "Created"
           },
-          "default": {
+          "403": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6221,7 +6864,27 @@
                 }
               }
             },
-            "description": "Error"
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Internal Server Error"
           }
         },
         "summary": "Trigger a new run",

@@ -76,6 +76,7 @@ func TestDemoConfig(t *testing.T) {
 		"group":              func(t *model.Task) bool { return t.Group != "" },
 		"description":        func(t *model.Task) bool { return t.Description != "" },
 		"working_dir":        func(t *model.Task) bool { return shellOf(t).WorkingDir != "" },
+		"agent":              func(t *model.Task) bool { return t.Agent != nil },
 		"multi-hour runtime": func(t *model.Task) bool { return t.Name == "reindex-search" },
 	}
 	for name, has := range features {

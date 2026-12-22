@@ -35,13 +35,14 @@ const (
 )
 
 // Executor runs a task. The run manager also installs its callbacks through
-// the three setters: SetRunWatcher when it is built, the other two when its
+// the setters: SetRunWatcher when it is built, the others when its
 // persistence hook is bound.
 type Executor interface {
 	Execute(ctx context.Context, task *model.Task, run *model.Run) *ExecuteResult
 	SetRunWatcher(watcher RunWatcher)
 	SetRunUpdateCallback(callback func(*model.Run))
 	SetOnProcessStarted(callback func(runID string, proc *Process))
+	SetAgentHooks(hooks AgentHooks)
 	// ForgetTask drops what the executor keeps for a task between its runs (a
 	// container task's cached image) once the task is gone for good. It is
 	// best-effort and returns at once; the work happens in the background.
@@ -76,6 +77,9 @@ type ExecuteResult struct {
 	// SkipReason is why the app skipped the run (Process.SkipReason); empty
 	// unless the run ended skipped and the app said why.
 	SkipReason string
+	// startedAt is when the process started, after a container's build; zero
+	// when it never did.
+	startedAt time.Time
 }
 
 // EndReason maps the raw process outcome to a terminal reason. Exit 0 is the sole
@@ -104,6 +108,8 @@ type RoutingExecutor struct {
 	logDir           string
 	onUpdate         func(*model.Run)
 	onProcessStarted func(runID string, proc *Process)
+	agentHooks       AgentHooks
+	askWait          time.Duration
 	watcher          RunWatcher
 	eventBus         *events.Bus
 	backends         map[string]Backend
@@ -114,6 +120,9 @@ type RoutingExecutor struct {
 	// writers holds each executing run's log writer by run ID, so
 	// RunOutputLines can read how much a live run has printed.
 	writers sync.Map
+	// chats holds the *chatLog of each run whose agent is working, by run ID.
+	chats      sync.Map
+	agentSlots agentSlots
 }
 
 type Options struct {
@@ -130,6 +139,8 @@ type Options struct {
 	// SDK serves sdk units (apps on the local socket); nil outside the daemon.
 	SDK         Backend
 	MinFreeDisk int64 // minimum free disk space in bytes; 0 = disabled
+	// MaxAgents is [daemon] max_agents; 0 means the default.
+	MaxAgents int
 	// Clock is the wall-clock source for captured-output timestamps (system
 	// lines and the per-line timestamp index). nil defaults to time.Now;
 	// the demo seeder injects a backdated clock so historical runs carry
@@ -202,8 +213,15 @@ func New(opts Options) *RoutingExecutor {
 		sampler:      opts.Sampler,
 	}
 	r.minFreeDisk.Store(opts.MinFreeDisk)
+	r.askWait = agentAskWait
+	r.agentHooks = AgentHooks{Session: func(string, string) {}, Waiting: func(string, string) {}}
+	r.agentSlots.limit = cmp.Or(opts.MaxAgents, config.DefaultMaxAgents)
 	return r
 }
+
+// SetMaxAgents changes [daemon] max_agents. Agents already working go on; a
+// higher limit lets waiting ones start at once.
+func (r *RoutingExecutor) SetMaxAgents(n int) { r.agentSlots.setLimit(n) }
 
 // SetMinFreeDisk changes [storage] min_free_space for runs started from now on;
 // a run already writing keeps the threshold it started with.
@@ -283,13 +301,28 @@ func (r *RoutingExecutor) SetOnProcessStarted(callback func(runID string, proc *
 	r.onProcessStarted = callback
 }
 
+// AgentHooks tell the manager what to record on a run whose agent works, which
+// only it may write to.
+type AgentHooks struct {
+	// Session fires when the agent starts, with an empty session, and again once
+	// the CLI has said what its session is called.
+	Session func(runID, session string)
+	// Waiting fires when the agent stops to ask a person about asked, and with ""
+	// when it goes on.
+	Waiting func(runID, asked string)
+}
+
+func (r *RoutingExecutor) SetAgentHooks(hooks AgentHooks) {
+	r.agentHooks = hooks
+}
+
 // SetRunWatcher registers the RunWatcher started alongside every run's
 // process.
 func (r *RoutingExecutor) SetRunWatcher(watcher RunWatcher) {
 	r.watcher = watcher
 }
 
-// Execute resolves the execution backend and runs the task, streaming output.
+// Execute runs the task: its command, its agent, or the one and then the other.
 func (r *RoutingExecutor) Execute(ctx context.Context, task *model.Task, run *model.Run) (result *ExecuteResult) {
 	diskErr := r.checkDisk()
 
@@ -320,12 +353,59 @@ func (r *RoutingExecutor) Execute(ctx context.Context, task *model.Task, run *mo
 		return &ExecuteResult{ExitCode: -1, Error: diskErr}
 	}
 
+	if task.Agent == nil && run.IsReply() {
+		// The agent was taken off the task before a restarted daemon got to it.
+		r.systemLine(writer, task, run, "This task no longer runs an agent, so the reply was not sent.")
+		return &ExecuteResult{ExitCode: -1, KillReason: model.ReasonSkipped}
+	}
+	if task.Agent == nil {
+		return r.runCommand(killer.ctx, killer, task, run, writer)
+	}
+	// The wait for an agent slot between the two parts doesn't count towards the
+	// timeout, so each part is bounded on its own (see Task.WithTimeout).
+	timeout := task.TimeoutValue()
+	defer func() {
+		stdout, stderr := writer.OutputLines()
+		result.StdoutLines, result.StderrLines = new(stdout), new(stderr)
+	}()
+	if !task.HasCommand() || run.IsReply() {
+		return r.runAgent(killer, task, run, writer, nil, timeout)
+	}
+	cmd := &commandOutcome{started: r.clock()}
+	commandTimeout := timeout
+	if _, ok := task.ResolvedExecutionDef().(*model.ContainerExecution); ok {
+		commandTimeout = 0 // its backend times it from when it runs, after the build
+	}
+	ctx, cancel := withTimeout(killer.ctx, commandTimeout)
+	defer cancel()
+	cmd.result = r.runCommand(ctx, killer, task, run, writer)
+	cmd.ended = r.clock()
+	if !cmd.result.startedAt.IsZero() {
+		cmd.started = cmd.result.startedAt
+	}
+	if !agentFollows(task, run, cmd.result) {
+		return cmd.result
+	}
+	if timeout > 0 {
+		timeout = max(timeout-cmd.ended.Sub(cmd.started), time.Nanosecond)
+	}
+	killer.reopen()
+	if r.onProcessStarted != nil {
+		// The command's process is gone, and its ID may soon be someone else's.
+		r.onProcessStarted(run.ID, &Process{ForceKill: func() {}})
+	}
+	return r.runAgent(killer, task, run, writer, cmd, timeout)
+}
+
+// runCommand runs the task's command to its end, streaming its output. ctx is
+// killer's, or one derived from it with a timeout of its own.
+func (r *RoutingExecutor) runCommand(ctx context.Context, killer *runKiller, task *model.Task, run *model.Run, writer *LogWriter) *ExecuteResult {
 	backend, execDef, errResult := r.resolveBackend(task, run, writer)
 	if errResult != nil {
 		return errResult
 	}
 
-	proc, errResult := r.startBackend(killer.ctx, backend, task, run, execDef, writer)
+	proc, errResult := r.startBackend(ctx, backend, task, run, execDef, writer)
 	if errResult != nil {
 		return errResult
 	}
@@ -345,10 +425,11 @@ func (r *RoutingExecutor) Execute(ctx context.Context, task *model.Task, run *mo
 	}
 	// Seal before stopping the watcher: from here the process has exited on
 	// its own terms, and no late kill may relabel how it ended.
-	killReason := sealEndReason(killer, proc)
+	killReason := sealEndReason(ctx, killer, proc)
 	stopWatcher()
 
-	result = classifyExecuteResult(killer.ctx, killReason, exitCode, waitErr)
+	result := classifyExecuteResult(ctx, killReason, exitCode, waitErr)
+	result.startedAt = startedAt
 	if result.KillReason == model.ReasonSkipped && proc.SkipReason != nil {
 		result.SkipReason = proc.SkipReason()
 	}
@@ -635,9 +716,9 @@ func (r *RoutingExecutor) streamOne(wg *sync.WaitGroup, reader io.ReadCloser, wr
 // sealEndReason seals the run's killer and returns the policy kill it
 // recorded, else the backend's own reason (Process.EndReason) when no
 // timeout or stop explains how the run ended.
-func sealEndReason(killer *runKiller, proc *Process) model.EndReason {
+func sealEndReason(ctx context.Context, killer *runKiller, proc *Process) model.EndReason {
 	reason := killer.seal()
-	if reason != "" || killer.ctx.Err() != nil || proc.EndReason == nil {
+	if reason != "" || ctx.Err() != nil || proc.EndReason == nil {
 		return reason
 	}
 	return proc.EndReason()

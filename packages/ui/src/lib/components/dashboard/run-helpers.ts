@@ -27,6 +27,8 @@ export const RUN_VERDICTS: Record<RunStatus, RunVerdict> = {
     pending: { verb: "queued", timed: false },
     missed: { verb: "never ran", timed: false },
     container_down: { verb: "never ran", timed: false },
+    agent_failed: { verb: "agent failed after", timed: true },
+    needs_input: { verb: "needs your approval", timed: false },
     skipped: { verb: "skipped", timed: false },
     dst_skipped: { verb: "skipped", timed: false },
     queue_full: { verb: "skipped", timed: false },

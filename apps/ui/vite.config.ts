@@ -22,6 +22,17 @@ export default defineConfig({
             { find: /^@runwisp\/ui\/(.*)$/, replacement: `${uiLib}/$1` },
         ],
     },
+    // The browser demo's fetch patch must run before any module that captures
+    // fetch, so it can't share a chunk with one (src/lib/demo/index.ts).
+    ...(process.env.VITE_DEMO && {
+        build: {
+            rolldownOptions: {
+                output: {
+                    codeSplitting: { groups: [{ name: "demo", test: /\/src\/lib\/demo\// }] },
+                },
+            },
+        },
+    }),
     server: {
         port: 3000,
         strictPort: false,

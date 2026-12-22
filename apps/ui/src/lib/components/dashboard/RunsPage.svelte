@@ -9,6 +9,7 @@
     import { authStore, headerSearchStore, systemStore, taskStore } from "$lib/stores";
     import type { LiveRuns } from "$lib/utils/live-runs.svelte";
     import { createRunSelection } from "$lib/utils/run-selection.svelte";
+    import LazyChat from "$lib/components/chat/LazyChat.svelte";
     import { HistoryRail } from "$lib/utils/history-rail.svelte";
     import { instanceCountResolver } from "$lib/utils/task";
 
@@ -107,7 +108,17 @@
                     notFound={selection.deepLinkMissing}
                     loading={(live.loading && live.source.items.length === 0) ||
                         selection.deepLinkPending}
-                />
+                >
+                    {#snippet chat(run, showLog)}
+                        <LazyChat
+                            {run}
+                            runs={live.source.items}
+                            readOnly={authStore.current.readOnly}
+                            onShowLog={showLog}
+                            onTurn={selection.open}
+                        />
+                    {/snippet}
+                </RunDetailPanel>
             </div>
         {/if}
     </div>

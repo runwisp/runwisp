@@ -140,6 +140,10 @@ func (c *Client) Token() string {
 	return c.token
 }
 
+// Local reports whether the client talks to the daemon over this machine's
+// Unix socket.
+func (c *Client) Local() bool { return c.local }
+
 // ReadOnly reports whether the session was opened with the read-only password,
 // so the daemon rejects every write. Unix-socket clients hold no token and are
 // never read-only.

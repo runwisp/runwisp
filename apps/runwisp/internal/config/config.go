@@ -116,7 +116,7 @@ func applyTLSEnvOverride(cfg *Config) error {
 }
 
 // ApplyDaemonEnv applies the env settings only the daemon reads:
-// RUNWISP_ALLOW (what a connected station may do here, see applyAllow) and
+// RUNWISP_ALLOW (what a station or a network client may do here, see applyAllow) and
 // RUNWISP_TRUSTED_PROXIES (comma-separated) for [daemon] trusted_proxies. The
 // daemon calls it at boot and on every reload, so a reload sees no change to
 // either while an env var pins it.
@@ -143,15 +143,15 @@ func ApplyDaemonEnv(cfg *Config) error {
 // them with the daemon upgrade; listing the grants pins them instead.
 var stationDefaults = []string{"station-dispatch", "station-upgrade"}
 
-// applyAllow sets the station grants from RUNWISP_ALLOW, a comma-separated
-// list of station-defaults, station-dispatch and station-upgrade. They are
-// env only: the station's connect command sets them, with no runwisp.toml to
-// edit. Unset grants nothing.
+// applyAllow sets the grants from RUNWISP_ALLOW, a comma-separated list of
+// station-defaults, station-dispatch, station-upgrade and agent-replies. They
+// are env only: the station's connect command sets its own, with no
+// runwisp.toml to edit. Unset grants nothing.
 func applyAllow(cfg *Config) error {
 	if os.Getenv("RUNWISP_ALLOW_STATION_DISPATCH") != "" {
 		return fmt.Errorf("RUNWISP_ALLOW_STATION_DISPATCH was replaced by RUNWISP_ALLOW=station-dispatch")
 	}
-	cfg.Daemon.AllowStationDispatch, cfg.Daemon.AllowStationUpgrade = false, false
+	cfg.Daemon.AllowStationDispatch, cfg.Daemon.AllowStationUpgrade, cfg.Daemon.AllowAgentReplies = false, false, false
 	var grants []string
 	for item := range strings.SplitSeq(os.Getenv("RUNWISP_ALLOW"), ",") {
 		switch item = strings.TrimSpace(item); item {
@@ -168,8 +168,10 @@ func applyAllow(cfg *Config) error {
 			cfg.Daemon.AllowStationDispatch = true
 		case "station-upgrade":
 			cfg.Daemon.AllowStationUpgrade = true
+		case "agent-replies":
+			cfg.Daemon.AllowAgentReplies = true
 		default:
-			return fmt.Errorf("invalid RUNWISP_ALLOW item %q: use station-defaults, station-dispatch or station-upgrade", g)
+			return fmt.Errorf("invalid RUNWISP_ALLOW item %q: use station-defaults, station-dispatch, station-upgrade or agent-replies", g)
 		}
 	}
 	return nil
@@ -330,6 +332,8 @@ func homeIsTheRunUsers(task *model.Task) bool {
 func Warnings(cfg *Config) []string {
 	w := append(gracefulStopWarnings(cfg), nonPosixShellWarnings(cfg)...)
 	w = append(w, composeOwnProjectWarnings(cfg)...)
+	w = append(w, agentBypassRootWarnings(cfg, os.Geteuid())...)
+	w = append(w, agentAskWarnings(cfg)...)
 	w = append(w, cfg.composeWarnings...)
 	w = append(w, cfg.scheduleWarnings...)
 	w = append(w, cfg.routeWarnings...)

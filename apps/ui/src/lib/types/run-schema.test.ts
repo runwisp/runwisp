@@ -11,12 +11,12 @@ describe("parseRunUpdate", () => {
     // `T | undefined`, which this project's exactOptionalPropertyTypes then
     // rejects against Run's `field?: T`, so z.custom sidesteps a mismatch
     // that isn't real drift. That means TypeScript won't catch runSchema
-    // falling behind the generated Run type on its own: this fixture is typed
-    // as Run with every optional field populated, so a field added to Run
-    // without a matching runSchema update fails to compile here, and parsing
-    // it confirms the schema still accepts the full shape at runtime.
-    it("accepts every field the generated Run type declares", () => {
-        const run: Run = {
+    // falling behind the generated Run type on its own, and zod drops a key it
+    // doesn't know without a word: this fixture requires every field, so one
+    // added to Run fails to compile here, and comparing what comes out fails
+    // when runSchema doesn't have it. skipStreak is only on listed runs.
+    it("keeps every field the generated Run type declares", () => {
+        const run: Required<Omit<Run, "$schema" | "skipStreak">> = {
             id: "01J0000000000000000000000",
             executionId: "exec-1",
             taskName: "backup-db",
@@ -32,11 +32,20 @@ describe("parseRunUpdate", () => {
             params: { TARGET: "prod" },
             isFailure: false,
             instanceIndex: 0,
+            peakMemoryBytes: 1,
+            cpuTimeMs: 1,
+            stdoutLines: 1,
+            stderrLines: 1,
+            streakId: "01J0000000000000000000002",
+            skipReason: "busy",
+            chatId: "01J0000000000000000000000",
+            message: "go on",
+            waitingSince: "2026-05-05T12:00:00.000Z",
         };
 
         const result = parseRunUpdate("run.created", JSON.stringify({ run }));
 
-        expect(result.success).toBe(true);
+        expect(result).toEqual({ success: true, data: { type: "run.created", data: { run } } });
     });
 
     it("preserves per-run params on a run.created event", () => {

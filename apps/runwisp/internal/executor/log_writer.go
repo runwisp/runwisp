@@ -215,6 +215,23 @@ func (w *LogWriter) WriteFrameHistory(anchor int64, frames [][]string) error {
 	return nil
 }
 
+// WriteChatBlock records the current state of a chat block. It goes on after the
+// log has hit its size limit: a noisy command must not cost the operator the
+// agent's answer. Best-effort, like every sidecar record.
+func (w *LogWriter) WriteChatBlock(block model.ChatBlock) {
+	rec, err := logutil.ChatRecord(block)
+	if err != nil {
+		slog.Warn("Failed to encode chat block", "err", err)
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.diskPressureHit {
+		return
+	}
+	w.appendRecord(rec)
+}
+
 // writeOneLine is the single mutex-guarded write path. Returns the absolute
 // line number assigned (or -1 if the line was dropped, including a genuine
 // write error, which is treated as a drop like disk-pressure and size-overflow
@@ -480,12 +497,12 @@ func (w *LogWriter) rotateTail() error {
 }
 
 // rewriteContainerForRotation truncates the sidecar container and rewrites it
-// with the run-scoped frame history (which spans the whole run) plus a fresh
-// rotation-metadata record. Segment-scoped index records are dropped; the new
+// with the run-scoped frame history and chat (which span the whole run) plus a
+// fresh rotation-metadata record. Segment-scoped index records are dropped; the new
 // segment re-records them lazily. This keeps the container from growing
 // without bound across repeated rotations. Caller must hold mu.
 func (w *LogWriter) rewriteContainerForRotation() error {
-	frames := logutil.ReadSidecar(w.mainPath).Frames
+	old := logutil.ReadSidecar(w.mainPath)
 
 	if w.metaFile != nil {
 		w.metaFile.Sync()
@@ -500,10 +517,13 @@ func (w *LogWriter) rewriteContainerForRotation() error {
 	}
 	w.metaFile = f
 
-	for anchor, fr := range frames {
+	for anchor, fr := range old.Frames {
 		if rec, encErr := logutil.FrameRecord(anchor, fr); encErr == nil {
 			w.metaFile.Write(rec)
 		}
+	}
+	for _, block := range old.Chat {
+		w.metaFile.Write(logutil.RawChatRecord(block))
 	}
 	w.metaFile.Write(logutil.MetaRecord(logutil.LogMeta{
 		RotatedLines: w.rotatedLines,

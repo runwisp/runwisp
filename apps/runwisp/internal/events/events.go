@@ -24,9 +24,11 @@ const (
 	EventRunUpdated      EventType = "run.updated"
 	EventRunDeleted      EventType = "run.deleted"
 	EventRunLongRunning  EventType = "run.long_running"
+	EventRunNeedsInput   EventType = "run.needs_input"
 	EventLogLine         EventType = "log.line"
 	EventLogRegion       EventType = "log.region"
 	EventLogDiskPressure EventType = "log.disk_pressure"
+	EventChatBlock       EventType = "chat.block"
 	EventServiceFatal    EventType = "service.fatal"
 	EventSystemSample    EventType = "system"
 	EventConfigStale     EventType = "config.stale"
@@ -34,8 +36,8 @@ const (
 )
 
 // AllEventTypes lists the run/log lifecycle events SubscribeAll fans out to.
-// EventSystemSample, EventConfigStale and EventTasksChanged are deliberately
-// excluded: they are UI-push events, not lifecycle events, so notify (a SubscribeAll
+// EventSystemSample, EventConfigStale, EventTasksChanged and EventChatBlock are
+// deliberately excluded: they are UI-push events, not lifecycle events, so notify (a SubscribeAll
 // consumer) need not churn on them. Subscribers that want them attach directly
 // with Subscribe(EventSystemSample, …).
 var AllEventTypes = []EventType{
@@ -46,6 +48,7 @@ var AllEventTypes = []EventType{
 	EventRunUpdated,
 	EventRunDeleted,
 	EventRunLongRunning,
+	EventRunNeedsInput,
 	EventLogLine,
 	EventLogRegion,
 	EventLogDiskPressure,
@@ -75,6 +78,7 @@ func (ServiceFatalEvent) eventData()    {}
 func (SystemSampleEvent) eventData()    {}
 func (ConfigStaleEvent) eventData()     {}
 func (TasksChangedEvent) eventData()    {}
+func (ChatBlockEvent) eventData()       {}
 
 // SystemSampleEvent carries a periodic system resource snapshot pushed to live
 // dashboards so they don't poll /api/system. Uptime is formatted server-side
@@ -199,6 +203,13 @@ type LogRegionEvent struct {
 	Stream      string   `json:"stream"`
 	Epoch       int      `json:"epoch"`
 	Rows        []string `json:"rows"`
+}
+
+// ChatBlockEvent carries a block of a live agent chat, whole: it replaces the
+// block with the same ID, so a dropped one repairs itself with the next.
+type ChatBlockEvent struct {
+	RunID string          `json:"runId"`
+	Block model.ChatBlock `json:"block"`
 }
 
 // EventHandler processes events.

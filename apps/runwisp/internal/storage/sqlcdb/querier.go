@@ -43,6 +43,8 @@ type Querier interface {
 	// untouched, so 0 rows affected means the task was already registered.
 	EnsureTaskRegistered(ctx context.Context, arg EnsureTaskRegisteredParams) (int64, error)
 	FirstOutboxSeq(ctx context.Context, executionID string) (int64, error)
+	// Every turn of one agent chat, oldest first.
+	GetChatRuns(ctx context.Context, chatID *string) ([]Run, error)
 	// SPDX-FileCopyrightText: PoppyCake, s.r.o.
 	// SPDX-License-Identifier: GPL-3.0-or-later
 	GetConfigValue(ctx context.Context, key string) (string, error)
@@ -51,7 +53,8 @@ type Querier interface {
 	GetLastEndedRun(ctx context.Context, taskName string) (Run, error)
 	// The newest run of a task that started or failed: a missed run counts when
 	// it is classed as a failure, but pending and skipped rows never mask the
-	// state of the run before them.
+	// state of the run before them. Neither does a reply to an agent chat (message
+	// IS NOT NULL): talking about a failed backup doesn't make it succeed.
 	GetLastRun(ctx context.Context, taskName string) (Run, error)
 	GetNotificationByID(ctx context.Context, id string) (Notification, error)
 	GetPendingRuns(ctx context.Context) ([]Run, error)
@@ -67,6 +70,7 @@ type Querier interface {
 	// 'failed' and last_failure read the persisted is_failure bit (each run's
 	// `failures` policy, resolved at termination) rather than a hardcoded end_reason
 	// set, so this metric can never drift from the rest of the failure readouts.
+	// Replies to an agent chat are talk about a run, not runs of the task.
 	GetRunSummary(ctx context.Context) (GetRunSummaryRow, error)
 	GetRunningRuns(ctx context.Context) ([]Run, error)
 	// The rows of one runs-list page, whose ids QueryRuns selects (run_list.go).
@@ -123,8 +127,8 @@ type Querier interface {
 	MarkCrashedRuns(ctx context.Context, endedAt *time.Time) (int64, error)
 	MarkNotificationRead(ctx context.Context, arg MarkNotificationReadParams) (int64, error)
 	MarkNotificationUnread(ctx context.Context, id string) (int64, error)
-	// When the Nth newest real (not skipped) ended run was created: the oldest one
-	// keep_runs = N + 1 keeps.
+	// When the Nth newest real (not skipped, not a reply) ended run was created:
+	// the oldest one keep_runs = N + 1 keeps.
 	NthNewestRealRunCreatedAt(ctx context.Context, arg NthNewestRealRunCreatedAtParams) (time.Time, error)
 	// Upsert: the registration row normally exists, but a failed registration
 	// write must not make a pause silently disappear. An already-paused task keeps
@@ -155,8 +159,11 @@ type Querier interface {
 	// Count-based retention likewise ranges over ended runs only, so in-flight
 	// runs neither count against the cap nor get purged. Skipped runs (see
 	// model.IsSkipBucket) and real runs are counted apart, so skips never push
-	// real history out.
+	// real history out. Replies to an agent chat (message IS NOT NULL) don't count
+	// at all; see SelectRepliesBefore.
 	SelectOldRunsByCount(ctx context.Context, arg SelectOldRunsByCountParams) ([]Run, error)
+	// Replies to agent chats older than the oldest kept real run.
+	SelectRepliesBefore(ctx context.Context, arg SelectRepliesBeforeParams) ([]Run, error)
 	// Skipped runs older than the oldest kept real run.
 	SelectSkippedRunsBefore(ctx context.Context, arg SelectSkippedRunsBeforeParams) ([]Run, error)
 	SetConfigValue(ctx context.Context, arg SetConfigValueParams) error

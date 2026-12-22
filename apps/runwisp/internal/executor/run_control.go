@@ -89,6 +89,13 @@ func (k *runKiller) seal() model.EndReason {
 	return k.reason
 }
 
+// reopen accepts kills again after seal, for the agent that follows a command.
+func (k *runKiller) reopen() {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.sealed = false
+}
+
 // runControl is the RunControl handed to the RunWatcher of one run.
 type runControl struct {
 	r      *RoutingExecutor

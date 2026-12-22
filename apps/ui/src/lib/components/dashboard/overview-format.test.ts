@@ -46,7 +46,7 @@ function makeOverview(overrides: Partial<TaskOverview> = {}): TaskOverview {
         task: makeTask(),
         lastRun: undefined,
         lastStatus: undefined,
-        lastFailure: undefined,
+        attention: undefined,
         nextRunMs: undefined,
         isApiOnly: false,
         state: "idle",

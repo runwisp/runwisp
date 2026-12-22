@@ -122,6 +122,7 @@ RunWisp can start from the configuration you already have:
 - Standard cron schedules, missed-run handling, retries, timeouts, and `queue`, `skip`, or `kill` overlap policies
 - Long-running services with multiple instances, restart backoff, crash recovery, and graceful shutdown. 500k lines/day, for months without interruption, RunWisp can handle it and stream it to you.
 - Typed parameters for manual runs, passed as arguments or environment variables through UI/API/CLI
+- [Claude Code and Codex](https://docs.runwisp.com/recipes/ai-agents/) as tasks, on a schedule or to explain a failed command, with a chat you can reply to
 
 **Run history and logs**
 

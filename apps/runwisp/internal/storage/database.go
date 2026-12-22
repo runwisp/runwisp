@@ -50,6 +50,8 @@ type RunRepository interface {
 	// LastRuns returns, per task name, the newest run that started or failed
 	// (a missed run classed as a failure). Tasks without one are absent.
 	LastRuns(ctx context.Context, taskNames []string) (map[string]model.Run, error)
+	// ChatRuns lists every turn of an agent chat, oldest first.
+	ChatRuns(ctx context.Context, chatID string) ([]model.Run, error)
 	// LastEndedRuns is LastRuns counting only runs that ended.
 	LastEndedRuns(ctx context.Context, taskNames []string) (map[string]model.Run, error)
 	CountRunsFiltered(ctx context.Context, filter model.RunFilter, collapseSkips bool) (int64, error)
@@ -192,6 +194,14 @@ func (db *SQLiteDatabase) GetRun(ctx context.Context, id string) (*model.Run, er
 		return nil, err
 	}
 	return runPtrFromRow(row), nil
+}
+
+func (db *SQLiteDatabase) ChatRuns(ctx context.Context, chatID string) ([]model.Run, error) {
+	rows, err := db.q.GetChatRuns(ctx, &chatID)
+	if err != nil {
+		return nil, err
+	}
+	return runsFromRows(rows), nil
 }
 
 // ponytail: one indexed query per task; add a (task_name, started_at) index if
@@ -533,6 +543,9 @@ func (db *SQLiteDatabase) SelectOldRuns(ctx context.Context, task *model.Task) (
 		if err := db.collectOldRunsByCount(ctx, uniqueRuns, task.Name, false, *task.KeepRuns); err != nil {
 			return nil, err
 		}
+		if err := db.collectRepliesBeforeOldestKeptRun(ctx, uniqueRuns, task.Name, *task.KeepRuns); err != nil {
+			return nil, err
+		}
 	}
 	switch {
 	case task.KeepSkips != nil:
@@ -582,12 +595,9 @@ func (db *SQLiteDatabase) collectSkipsBeforeOldestKeptRun(ctx context.Context, d
 		// keep_runs = 0 keeps no real run, and its 10 × 0 cap already took every skip.
 		return nil
 	}
-	oldest, err := db.q.NthNewestRealRunCreatedAt(ctx, sqlcdb.NthNewestRealRunCreatedAtParams{TaskName: task, Off: int64(keepRuns - 1)})
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("query oldest kept run for %s: %w", task, err)
+	oldest, ok, err := db.oldestKeptRun(ctx, task, keepRuns)
+	if !ok || err != nil {
+		return err
 	}
 	rows, err := db.q.SelectSkippedRunsBefore(ctx, sqlcdb.SelectSkippedRunsBeforeParams{TaskName: task, Before: oldest, Lim: int64(remaining)})
 	if err != nil {
@@ -595,6 +605,42 @@ func (db *SQLiteDatabase) collectSkipsBeforeOldestKeptRun(ctx context.Context, d
 	}
 	collectRunsByID(dst, rows)
 	return nil
+}
+
+// collectRepliesBeforeOldestKeptRun adds the task's agent chat replies older than
+// the oldest real run keep_runs = keepRuns keeps: like a skip, a reply lives as
+// long as the real runs around it and never pushes one out.
+func (db *SQLiteDatabase) collectRepliesBeforeOldestKeptRun(ctx context.Context, dst map[string]model.Run, task string, keepRuns int) error {
+	remaining := retentionBatchSize - len(dst)
+	if remaining <= 0 {
+		return nil
+	}
+	oldest, ok, err := db.oldestKeptRun(ctx, task, keepRuns)
+	if !ok || err != nil {
+		return err
+	}
+	rows, err := db.q.SelectRepliesBefore(ctx, sqlcdb.SelectRepliesBeforeParams{TaskName: task, Before: oldest, Lim: int64(remaining)})
+	if err != nil {
+		return fmt.Errorf("query chat replies for %s: %w", task, err)
+	}
+	collectRunsByID(dst, rows)
+	return nil
+}
+
+// oldestKeptRun is when the oldest real run that keep_runs = keepRuns keeps was
+// created, or now when it keeps none. ok is false while the task has fewer.
+func (db *SQLiteDatabase) oldestKeptRun(ctx context.Context, task string, keepRuns int) (createdAt time.Time, ok bool, err error) {
+	if keepRuns <= 0 {
+		return time.Now().UTC(), true, nil
+	}
+	createdAt, err = db.q.NthNewestRealRunCreatedAt(ctx, sqlcdb.NthNewestRealRunCreatedAtParams{TaskName: task, Off: int64(keepRuns - 1)})
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, false, nil
+	}
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("query oldest kept run for %s: %w", task, err)
+	}
+	return createdAt, true, nil
 }
 
 func (db *SQLiteDatabase) GetRunningRuns(ctx context.Context) ([]model.Run, error) {

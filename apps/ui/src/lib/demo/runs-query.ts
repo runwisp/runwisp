@@ -180,9 +180,12 @@ function stringList(value: unknown): string[] {
 }
 
 // Missed runs never executed, so they count apart from failures.
+// Replies to an agent chat are not runs of the task, so neither count has them.
+const isTaskRun = (r: Run) => !r.message;
 const isCountedFailure = (r: Run) => r.isFailure && r.endReason !== "missed";
 
-export function runSummary(runs: Run[]) {
+export function runSummary(all: Run[]) {
+    const runs = all.filter(isTaskRun);
     const failures = runs.filter(isCountedFailure);
     const lastFailure = failures
         .map((r) => r.endedAt ?? "")
@@ -201,7 +204,7 @@ export function runSummary(runs: Run[]) {
 export function runActivity(runs: Run[], since: Date, hours: number): RunActivity {
     const start = since.getTime() - (since.getTime() % 60_000);
     const buckets = Array.from({ length: hours }, () => ({ succeeded: 0, failed: 0, other: 0 }));
-    for (const run of runs) {
+    for (const run of runs.filter(isTaskRun)) {
         const bucket = buckets[Math.floor((created(run) - start) / 3_600_000)];
         if (!bucket) continue;
         if (run.endReason === "succeeded") bucket.succeeded++;

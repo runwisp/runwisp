@@ -5,6 +5,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -115,7 +116,11 @@ func (srv *Server) registerProtectedHumaRoutes(r chi.Router) {
 		Tags:        []string{"Runs"},
 	}, srv.humaGetRun)
 
-	huma.Register(protectedAPI, runTaskOperation(), srv.humaTriggerRun)
+	runTask := runTaskOperation()
+	// Only here: a hook token is checked even with RUNWISP_AUTH=off.
+	runTask.Description += " With `RUNWISP_AUTH=off`, a parameter that puts free text into an agent's prompt is refused over the network (403) unless `RUNWISP_ALLOW=agent-replies`."
+	runTask.Errors = append(runTask.Errors, http.StatusForbidden)
+	huma.Register(protectedAPI, runTask, srv.humaTriggerRun)
 	huma.Register(protectedAPI, startTaskOperation(), srv.humaStartTask)
 	huma.Register(protectedAPI, restartTaskOperation(), srv.humaRestartTask)
 	huma.Register(protectedAPI, stopTaskOperation(), srv.humaStopTask)
@@ -155,6 +160,34 @@ func (srv *Server) registerProtectedHumaRoutes(r chi.Router) {
 		Tags:          []string{"Runs"},
 		DefaultStatus: http.StatusNoContent,
 	}, srv.humaStopRun)
+
+	huma.Register(protectedAPI, huma.Operation{
+		OperationID: "getChat",
+		Method:      http.MethodGet,
+		Path:        "/api/runs/{runId}/chat",
+		Summary:     "Get the agent chat a run belongs to",
+		Description: "Every turn of the chat, whichever of its runs is asked for. 404 for a run no agent worked in.",
+		Tags:        []string{"Runs"},
+	}, srv.humaGetChat)
+
+	huma.Register(protectedAPI, huma.Operation{
+		OperationID:   "replyToChat",
+		Method:        http.MethodPost,
+		Path:          "/api/runs/{runId}/reply",
+		Summary:       "Reply to an agent chat",
+		Description:   "Continues the chat as a new run that only runs the agent, and returns it. 409 while the chat's last turn is still running. With `RUNWISP_AUTH=off`, allowed over the network only with `RUNWISP_ALLOW=agent-replies`.",
+		Tags:          []string{"Runs"},
+		DefaultStatus: http.StatusCreated,
+	}, srv.humaReply)
+
+	huma.Register(protectedAPI, huma.Operation{
+		OperationID: "answerChat",
+		Method:      http.MethodPost,
+		Path:        "/api/runs/{runId}/answer",
+		Summary:     "Answer an agent's question",
+		Description: "Allows or refuses the tool call an agent with `agent_permissions = \"ask\"` waits on, and returns the run that goes on: this one while the agent is still waiting, else a new one that continues the chat. 409 when the question is not open any more. With `RUNWISP_AUTH=off`, allowed over the network only with `RUNWISP_ALLOW=agent-replies`.",
+		Tags:        []string{"Runs"},
+	}, srv.humaAnswer)
 
 	huma.Register(protectedAPI, huma.Operation{
 		OperationID: "bulkDeleteRuns",
@@ -249,6 +282,7 @@ func (srv *Server) registerProtectedHumaRoutes(r chi.Router) {
 	srv.registerCreateLaunchTicketRoute(protectedAPI)
 	srv.registerAppStreamSSE(protectedAPI)
 	srv.registerLogSSE(protectedAPI)
+	srv.registerChatSSE(protectedAPI)
 	srv.registerDaemonLogSSE(protectedAPI)
 	srv.registerNotificationsRoutes(protectedAPI)
 }
@@ -350,6 +384,13 @@ func (srv *Server) humaTriggerRun(ctx context.Context, input *TriggerRunInput) (
 	var params map[string]*string
 	if input.Body != nil {
 		params = input.Body.Params
+	}
+	if !srv.repliesAllowed(ctx) {
+		task, _ := srv.tasks.Get(input.TaskName)
+		if param := task.PromptText(params); param != "" {
+			return nil, huma.Error403Forbidden(fmt.Sprintf(
+				"%s goes into the agent's prompt, which network clients can't write while RUNWISP_AUTH=off; set RUNWISP_ALLOW=agent-replies to allow it", param))
+		}
 	}
 	run, err := srv.runService.TriggerRunAndWait(ctx, input.TaskName, params, viaToTriggeredBy(input.Via), input.duration())
 	if err != nil {
