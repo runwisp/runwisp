@@ -65,6 +65,8 @@
     "postcss-selector-parser": "7.1.6",
     "smol-toml": "1.9.0",
     "source-map-js": "1.2.2",
-    "@emnapi/runtime": "1.11.3"
+    "@emnapi/runtime": "1.11.3",
+    "css-what": "8.1.0",
+    "@astrojs/astro2tsx": "0.1.3"
   }
 }

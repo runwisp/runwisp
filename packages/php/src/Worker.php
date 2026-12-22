@@ -322,7 +322,7 @@ final class Worker
         }
         foreach ($reload['ids'] as $id) {
             if ($document === null) {
-                $session->send(['type' => 'reload_error', 'reload' => $id, 'error' => $error ?? '']);
+                $session->send(['type' => 'reload_error', 'reload' => $id, 'error' => $error]);
                 continue;
             }
             // Taken on once RunWisp accepts it: a rejected reload leaves the tasks as they were.
