@@ -15,6 +15,8 @@ import {
     OctagonX,
     HeartCrack,
     Unplug,
+    BotOff,
+    Hand,
 } from "@lucide/svelte";
 import type { Component } from "svelte";
 import type { RunStatus } from "@runwisp/common";
@@ -166,6 +168,18 @@ export const RUN_STATUS_CONFIG: Record<RunStatus, RunStatusConfig> = {
         icon: Unplug,
         description:
             "The container this command runs in was not running, so nothing ran. Usually the stack is down or a deploy is recreating it.",
+    },
+    agent_failed: {
+        ...DANGER,
+        icon: BotOff,
+        description:
+            "The agent could not do its work: not signed in, over its usage limit, or it failed on its own. The command before it, if any, succeeded.",
+    },
+    needs_input: {
+        ...WARNING,
+        icon: Hand,
+        description:
+            "The agent asked for an approval. It waits 5 minutes, then stops; answering later makes it go on.",
     },
     pending: {
         ...NEUTRAL,

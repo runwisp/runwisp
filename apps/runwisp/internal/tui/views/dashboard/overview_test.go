@@ -76,20 +76,20 @@ func TestBuild_FailingWhileRunning(t *testing.T) {
 	in.Tasks = []model.Task{{Name: "x", Cron: "* * * * *"}}
 	o := Build(in)[0]
 	assert.Equal(t, StateRunning, o.State)
-	if assert.NotNil(t, o.Failure) {
-		assert.Equal(t, "01", o.Failure.ID)
+	if assert.NotNil(t, o.Attention) {
+		assert.Equal(t, "01", o.Attention.ID)
 	}
 	assert.True(t, o.matches(FilterAttention))
 	assert.True(t, o.matches(FilterRunning))
 
 	in.Tasks = []model.Task{{Name: "x", Kind: model.KindService}}
-	assert.Nil(t, Build(in)[0].Failure, "a service running again has recovered")
+	assert.Nil(t, Build(in)[0].Attention, "a service running again has recovered")
 
 	// A live event ended the run after the poll: the newer outcome wins.
 	ok := running
 	ok.Status = model.PhaseEnded
 	in = Inputs{Tasks: []model.Task{{Name: "x"}}, LastRuns: map[string]model.Run{"x": ok}, LastEnded: map[string]model.Run{"x": failed}}
-	assert.Nil(t, Build(in)[0].Failure)
+	assert.Nil(t, Build(in)[0].Attention)
 }
 
 func TestBuild_NewestRunningRunWins(t *testing.T) {
@@ -193,4 +193,22 @@ func TestMergeRuns(t *testing.T) {
 		MergeRuns(live, nil, 16, nil)
 		assert.Equal(t, []string{"a", "b"}, ids(live))
 	})
+}
+
+// An agent that waits for an answer puts its task on top; a reply to a chat is
+// no run of the task otherwise.
+func TestBuild_WaitingAgentNeedsAttention(t *testing.T) {
+	in := Inputs{
+		Tasks: []model.Task{{Name: "asks"}, {Name: "talks"}},
+		Running: []model.Run{
+			{ID: "01", TaskName: "asks", Status: model.PhaseRunning, StartedAt: at(-5), WaitingSince: at(-1)},
+			{ID: "02", TaskName: "talks", Status: model.PhaseRunning, StartedAt: at(-5), Message: new("why?")},
+		},
+	}
+	got := Build(in)
+	assert.Equal(t, StateAttention, got[0].State)
+	if assert.NotNil(t, got[0].Attention) {
+		assert.Equal(t, "01", got[0].Attention.ID)
+	}
+	assert.Equal(t, StateIdle, got[1].State)
 }

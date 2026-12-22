@@ -28,6 +28,7 @@ type TaskRunner interface {
 	GetActiveRunCount(taskName string) int
 	GetActiveRuns(taskName string) []*ActiveRun
 	StopTask(taskName string) error
+	Reply(prev *model.Run, reply model.ChatReply, triggeredBy model.TriggeredBy) (*model.Run, error)
 
 	// Service supervision, driven at daemon boot, by REST, and by station.
 	StartServiceInstances(taskName string, triggeredBy model.TriggeredBy) error

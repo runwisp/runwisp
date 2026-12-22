@@ -11,6 +11,9 @@ often keeps its real history. A run counts as skipped when it ended as
 Skipped runs are kept while they're newer than the oldest kept run, and never
 more than 10 × N of them. [`keep_skips`](/configuration/tasks/#keep_skips) replaces that rule.
 
+Replies to an [agent's chat](/recipes/ai-agents/#read-and-reply) don't count
+either. They're kept while they're newer than the oldest kept run.
+
 With neither this nor `keep_for` set, a task keeps every run, so an every-minute
 task grows until you set one. Set it for every task in
 [`[defaults]`](/configuration/defaults/), or cap all logs with

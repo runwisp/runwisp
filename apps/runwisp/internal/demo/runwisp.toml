@@ -475,6 +475,25 @@ printf '  %6s  %s\n' "$(( 900 + RANDOM % 90 ))M" /var/lib/runwisp
 printf '  %6s  %s\n' "$(( 300 + RANDOM % 90 ))M" /var/cache/apt
 '''
 
+[tasks.explain-errors]
+group       = "Maintenance"
+description = "Counts yesterday's app errors, then has Claude find out where the most common one comes from."
+cron        = "0 7 * * 1-5"
+timeout     = "15m"
+agent       = "claude"
+prompt      = "These are yesterday's errors from Acme Notes. Find the cause of the most common one and suggest a fix. Don't change any code."
+# `runwisp demo` points this at a stand-in, so the demo never starts your own
+# Claude. Started by hand, the config finds none.
+env         = { PATH = "/demo-agent:/usr/bin:/bin", HOME = "/demo-agent" }
+run = '''
+echo "[errors] reading api.log and worker.log"
+sleep 2.1
+echo "  21  PdfExportError: renderer timed out after 30s"
+echo "  12  RedisConnectionError: read ECONNRESET"
+echo "   4  StripeWebhookError: signature verification failed"
+echo "[errors] 37 errors, 3 kinds"
+'''
+
 [tasks.vacuum-analyze]
 group          = "Maintenance"
 description    = "Nightly VACUUM ANALYZE of the busiest tables. After downtime it catches up on up to three missed nights."

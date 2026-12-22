@@ -4,12 +4,14 @@
 package execlist
 
 import (
+	"slices"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/views/chatpane"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/views/logpane"
 )
 
@@ -28,6 +30,8 @@ const (
 	HeaderFocusStarted
 	HeaderFocusDuration
 	HeaderFocusParams
+	// HeaderFocusView switches between the chat and the log.
+	HeaderFocusView
 	HeaderFocusID
 	HeaderFocusDelete
 )
@@ -80,8 +84,12 @@ func (l *execHeaderLayout) hitAt(x, y int) HeaderFocusItem {
 }
 
 type ExecView struct {
-	Run            *model.Run
-	Pane           logpane.Pane
+	Run  *model.Run
+	Pane logpane.Pane
+	// Chat is the agent chat the run is a turn of, nil when it has none. It shows
+	// in place of the log unless ShowLog is set.
+	Chat           *chatpane.Model
+	ShowLog        bool
 	focused        bool
 	fullscreen     bool
 	HeaderFocus    HeaderFocusItem
@@ -123,11 +131,25 @@ func NewExecView(run *model.Run) ExecView {
 
 func (v *ExecView) SetSize(w, h int) {
 	v.Pane.SetSize(w, h)
-	if v.fullscreen {
-		v.Pane.SetHeaderHeight(0)
-	} else {
-		v.Pane.SetHeaderHeight(execHeaderHeight)
+	v.Pane.SetHeaderHeight(v.headerHeight())
+	if v.Chat != nil {
+		v.Chat.SetSize(w, h-v.headerHeight())
 	}
+}
+
+func (v *ExecView) headerHeight() int {
+	if v.fullscreen {
+		return 0
+	}
+	return execHeaderHeight
+}
+
+// ShowsChat reports whether the chat is what shows under the header.
+func (v *ExecView) ShowsChat() bool { return v.Chat != nil && !v.ShowLog }
+
+// ChatPos turns a screen position into one in the chat.
+func (v *ExecView) ChatPos(x, y int) (int, int) {
+	return x - uikit.SidebarWidth, y - v.headerHeight()
 }
 
 // ToggleFullscreen flips fullscreen mode. In fullscreen, the header is hidden,
@@ -136,19 +158,24 @@ func (v *ExecView) SetSize(w, h int) {
 func (v *ExecView) ToggleFullscreen() {
 	v.fullscreen = !v.fullscreen
 	v.Pane.SetLineNumbers(!v.fullscreen)
+	v.Pane.SetHeaderHeight(v.headerHeight())
 	if v.fullscreen {
-		v.Pane.SetHeaderHeight(0)
 		v.HeaderFocus = HeaderFocusNone
 		v.HoveredHeader = HeaderFocusNone
 		v.headerLayout.reset()
-	} else {
-		v.Pane.SetHeaderHeight(execHeaderHeight)
 	}
 }
 
-func (v *ExecView) Fullscreen() bool        { return v.fullscreen }
-func (v *ExecView) SetFocused(focused bool) { v.focused = focused }
-func (v *ExecView) MaxHScroll() int         { return v.Pane.MaxHScroll() }
+func (v *ExecView) Fullscreen() bool { return v.fullscreen }
+func (v *ExecView) MaxHScroll() int  { return v.Pane.MaxHScroll() }
+
+func (v *ExecView) SetFocused(focused bool) {
+	v.focused = focused
+	if v.Chat != nil && !focused {
+		v.Chat.Blur()
+	}
+}
+
 func (v *ExecView) HitAt(x, y int) HeaderFocusItem {
 	if v.fullscreen {
 		return HeaderFocusNone
@@ -193,139 +220,104 @@ func (v *ExecView) Update(msg tea.Msg) tea.Cmd {
 // Header focus moves on a two-row grid:
 //
 //	Row 1:  Back .................... ID
-//	Row 2:  Started Duration [Params] ........ [Action] [Delete]
+//	Row 2:  Started Duration [Params] ... [Chat/Log] [Action] [Delete]
 //
-// Params, Action and Delete are optional; navigation skips whichever is
-// absent. Up/Down cross between rows (and into the log pane); Left/Right walk
-// within a row. The buttons are the right end of row 2 (focus-wise, even when
-// a narrow header draws them on the line below) — reachable from row 1 by
-// pressing Down on ID, and from row 2 by walking Right through the meta fields.
+// The bracketed ones are optional. Up/Down cross between rows (and into what is
+// under the header); Left/Right walk within a row. The buttons are the right
+// end of row 2 (focus-wise, even when a narrow header draws them on the line
+// below), reachable from row 1 by pressing Down on ID, and from row 2 by
+// walking Right through the meta fields.
+
+// metaRow lists what row 2 holds right now, left to right.
+func (v *ExecView) metaRow() []HeaderFocusItem {
+	items := []HeaderFocusItem{HeaderFocusStarted, HeaderFocusDuration}
+	if v.hasParams() {
+		items = append(items, HeaderFocusParams)
+	}
+	return append(items, v.buttons()...)
+}
+
+// buttons lists the header's buttons, left to right.
+func (v *ExecView) buttons() []HeaderFocusItem {
+	var items []HeaderFocusItem
+	if v.Chat != nil {
+		items = append(items, HeaderFocusView)
+	}
+	if v.hasActionButton() {
+		items = append(items, HeaderFocusAction)
+	}
+	if v.CanDelete() {
+		items = append(items, HeaderFocusDelete)
+	}
+	return items
+}
 
 func (v *ExecView) handleKeyUp() tea.Cmd {
 	switch v.HeaderFocus {
 	case HeaderFocusBack, HeaderFocusID:
-		return nil
-	case HeaderFocusStarted, HeaderFocusDuration, HeaderFocusParams, HeaderFocusAction, HeaderFocusDelete:
-		v.HeaderFocus = HeaderFocusID
-		return nil
-	default:
-		if v.Pane.Scroll > 0 {
+	case HeaderFocusNone:
+		if v.Pane.Scroll > 0 && !v.ShowsChat() {
 			v.Pane.Scroll--
 			v.Pane.Follow = false
 		} else {
 			v.HeaderFocus = HeaderFocusStarted
 		}
-		return nil
+	default:
+		v.HeaderFocus = HeaderFocusID
 	}
+	return nil
 }
 
 func (v *ExecView) handleKeyDown(key string) tea.Cmd {
 	switch v.HeaderFocus {
 	case HeaderFocusBack:
 		v.HeaderFocus = HeaderFocusStarted
-		return nil
 	case HeaderFocusID:
-		v.HeaderFocus = v.rightmostRow2()
-		return nil
-	case HeaderFocusStarted, HeaderFocusDuration, HeaderFocusParams, HeaderFocusAction, HeaderFocusDelete:
-		v.HeaderFocus = HeaderFocusNone
-		return nil
-	default:
+		row := v.metaRow()
+		v.HeaderFocus = row[len(row)-1]
+	case HeaderFocusNone:
 		v.Pane.HandleKeyScroll(key)
-		return nil
+	default:
+		v.HeaderFocus = HeaderFocusNone
 	}
+	return nil
 }
 
 func (v *ExecView) handleKeyLeft(key string) tea.Cmd {
 	switch v.HeaderFocus {
 	case HeaderFocusID:
 		v.HeaderFocus = HeaderFocusBack
-		return nil
-	case HeaderFocusDelete:
-		if v.hasActionButton() {
-			v.HeaderFocus = HeaderFocusAction
-		} else {
-			v.HeaderFocus = v.lastMetaField()
-		}
-		return nil
-	case HeaderFocusAction:
-		v.HeaderFocus = v.lastMetaField()
-		return nil
-	case HeaderFocusParams:
-		v.HeaderFocus = HeaderFocusDuration
-		return nil
-	case HeaderFocusDuration:
-		v.HeaderFocus = HeaderFocusStarted
-		return nil
-	case HeaderFocusBack, HeaderFocusStarted:
-		return nil
-	default:
+	case HeaderFocusBack:
+	case HeaderFocusNone:
 		v.Pane.HandleKeyScroll(key)
-		return nil
+	default:
+		v.walkMetaRow(-1)
 	}
+	return nil
 }
 
 func (v *ExecView) handleKeyRight(key string) tea.Cmd {
 	switch v.HeaderFocus {
 	case HeaderFocusBack:
 		v.HeaderFocus = HeaderFocusID
-		return nil
-	case HeaderFocusStarted:
-		v.HeaderFocus = HeaderFocusDuration
-		return nil
-	case HeaderFocusDuration:
-		if v.hasParams() {
-			v.HeaderFocus = HeaderFocusParams
-		} else {
-			v.HeaderFocus = v.firstButton(v.HeaderFocus)
-		}
-		return nil
-	case HeaderFocusParams:
-		v.HeaderFocus = v.firstButton(v.HeaderFocus)
-		return nil
-	case HeaderFocusAction:
-		if v.CanDelete() {
-			v.HeaderFocus = HeaderFocusDelete
-		}
-		return nil
-	case HeaderFocusID, HeaderFocusDelete:
-		return nil
-	default:
+	case HeaderFocusID:
+	case HeaderFocusNone:
 		v.Pane.HandleKeyScroll(key)
-		return nil
+	default:
+		v.walkMetaRow(1)
 	}
+	return nil
 }
 
-// rightmostRow2 returns the right-most focusable item on header row 2, used
-// when dropping down from the row-1 ID field. Delete sits at the far right
-// when present, then Action, otherwise the last meta field.
-func (v *ExecView) rightmostRow2() HeaderFocusItem {
-	if v.CanDelete() {
-		return HeaderFocusDelete
+// walkMetaRow moves along row 2, stopping at its ends. A button that went away
+// under the focus (the run ended) counts as the last one.
+func (v *ExecView) walkMetaRow(dir int) {
+	row := v.metaRow()
+	at := slices.Index(row, v.HeaderFocus)
+	if at < 0 {
+		at = len(row)
 	}
-	if v.hasActionButton() {
-		return HeaderFocusAction
-	}
-	return v.lastMetaField()
-}
-
-// lastMetaField is the right-most meta field on row 2 (Params when shown).
-func (v *ExecView) lastMetaField() HeaderFocusItem {
-	if v.hasParams() {
-		return HeaderFocusParams
-	}
-	return HeaderFocusDuration
-}
-
-// firstButton is the left-most header button, or current when there is none.
-func (v *ExecView) firstButton(current HeaderFocusItem) HeaderFocusItem {
-	if v.hasActionButton() {
-		return HeaderFocusAction
-	}
-	if v.CanDelete() {
-		return HeaderFocusDelete
-	}
-	return current
+	v.HeaderFocus = row[min(max(at+dir, 0), len(row)-1)]
 }
 
 func (v *ExecView) Action() Action {

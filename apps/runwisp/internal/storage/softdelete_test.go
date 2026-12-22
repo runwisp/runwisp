@@ -480,7 +480,10 @@ func TestLastEndedRuns(t *testing.T) {
 	failed.StartedAt, failed.IsFailure = at(0), true
 	running := newTerminalRun("job")
 	running.StartedAt, running.Status, running.EndReason = at(5), model.PhaseRunning, nil
-	for _, r := range []*model.Run{failed, running} {
+	// Talking with an agent about the failure doesn't end it.
+	reply := newTerminalRun("job")
+	reply.StartedAt, reply.ChatID, reply.Message = at(6), &failed.ID, new("why?")
+	for _, r := range []*model.Run{failed, running, reply} {
 		require.NoError(t, db.CreateRun(ctx, r))
 	}
 

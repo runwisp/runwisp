@@ -56,6 +56,8 @@ type Server struct {
 	passwordEphemeral bool
 	viewerFromEnv     bool // read-only password was operator-supplied, so it is never disclosed
 	noAuth            bool
+	allowAgentReplies bool
+	agentChats        AgentChats
 	onSignedInVisit   func(baseURL string)
 	detectedURL       func() string
 	// trustedProxies is swapped whole by SetTrustedProxies on a config reload;
@@ -147,6 +149,8 @@ type Options struct {
 	ViewerPassword      string                                // Optional read-only password (RUNWISP_VIEWER_PASSWORD); sessions opened with it cannot change anything
 	SessionKey          []byte                                // session-token HMAC key (auth.DeriveSessionKey, in-memory)
 	NoAuth              bool                                  // RUNWISP_AUTH=off: serve all /api/* routes over TCP without CHAP or a session token
+	AllowAgentReplies   bool                                  // RUNWISP_ALLOW=agent-replies: with NoAuth, let network clients reply to agent chats too
+	AgentChats          AgentChats                            // Chats whose agent is working right now (optional; nil reports none)
 	TrustedProxies      []string                              // [daemon] trusted_proxies as config resolved it (RUNWISP_TRUSTED_PROXIES applied)
 	APITokens           []string                              // [daemon] api_tokens: static bearer tokens with operator rights
 	ViewerAPITokens     []string                              // [daemon] viewer_api_tokens: static bearer tokens, read-only
@@ -215,6 +219,8 @@ func New(opts Options) (*Server, error) {
 		passwordEphemeral: opts.PasswordEphemeral,
 		viewerFromEnv:     opts.ViewerPassword != "",
 		noAuth:            opts.NoAuth,
+		allowAgentReplies: opts.AllowAgentReplies,
+		agentChats:        opts.AgentChats,
 		onSignedInVisit:   opts.OnSignedInVisit,
 		detectedURL:       opts.DetectedExternalURL,
 		metricsEnabled:    opts.MetricsEnabled,
@@ -274,6 +280,9 @@ func New(opts Options) (*Server, error) {
 	s.runOutputLines = opts.RunOutputLines
 	if s.runOutputLines == nil {
 		s.runOutputLines = noOutputLines
+	}
+	if s.agentChats == nil {
+		s.agentChats = noAgentChats{}
 	}
 	s.metrics = NewMetricsCollector(120) // ~10 min at 5s intervals; sampling starts in Start()
 	s.metrics.record = opts.RecordUsage

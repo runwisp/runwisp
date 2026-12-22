@@ -134,7 +134,7 @@ func CompactCount(n int64) string {
 func Health(tasks []TaskOverview) (healthy, attention int) {
 	for _, t := range tasks {
 		switch {
-		case t.Failure != nil:
+		case t.Attention != nil:
 			attention++
 		case t.State == StatePaused || t.State == StateStopped:
 		default:

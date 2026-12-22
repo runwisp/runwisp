@@ -20,7 +20,7 @@
     } from "@runwisp/ui";
     import NotificationItem from "$lib/components/NotificationItem.svelte";
     import { attentionNotifications, type TaskOverview } from "./overview.js";
-    import { displayStatus, isService, type Run } from "@runwisp/common";
+    import { isService, runStatus, type Run } from "@runwisp/common";
     import { notificationStore, systemStore } from "$lib/stores";
     import {
         formatRunDurationLabel,
@@ -103,12 +103,17 @@
             {:else}
                 <div class="mt-4 space-y-2">
                     {#each attentionTasks as task (task.task.name)}
-                        {@const failure = task.lastFailure}
-                        {@const status =
-                            failure && displayStatus(failure.status, failure.endReason)}
+                        {@const failure = task.attention}
+                        {@const status = failure && runStatus(failure)}
                         {@const exitCode = failureExitCode(failure)}
 
-                        <TaskCard accent="danger" onclick={() => onTaskClick(task.task.name)}>
+                        <TaskCard
+                            accent="danger"
+                            onclick={() =>
+                                failure?.waitingSince
+                                    ? onRunClick(task.task.name, failure.id)
+                                    : onTaskClick(task.task.name)}
+                        >
                             <div class="flex items-start justify-between gap-2">
                                 <div class="min-w-0 flex-1 space-y-1">
                                     <p

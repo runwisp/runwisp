@@ -360,3 +360,10 @@ func TestService_RecoveredAfterFailedRun(t *testing.T) {
 func TestService_NoRecoveredWhenPreviousSucceeded(t *testing.T) {
 	assert.Empty(t, runRecoveredService(t, false))
 }
+
+// Talking with an agent about a failed backup doesn't mean the backup works.
+func TestService_ReplyRecoversNothing(t *testing.T) {
+	svc := &Service{prevRunFailed: func(context.Context, string, string) (bool, error) { return true, nil }}
+	reply := &Event{Kind: KindRunSucceeded, TaskName: "task-x", Run: &model.Run{Message: new("why?")}}
+	assert.Nil(t, svc.recovery(context.Background(), reply))
+}

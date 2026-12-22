@@ -29,5 +29,9 @@ test("the static demo works without a daemon", async ({ page }) => {
     await page.getByRole("dialog").getByRole("button", { name: "Run Now" }).click();
     await expect(page.getByText("Stream ended")).toBeVisible({ timeout: 30_000 });
 
+    await page.goto("/tasks/explain-errors");
+    await expect(page.getByText("Replies are off in the browser demo.")).toBeVisible();
+    await expect(page.getByText("Most of these errors are PDF exports").last()).toBeVisible();
+
     expect(problems).toEqual([]);
 });

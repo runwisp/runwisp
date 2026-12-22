@@ -531,6 +531,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/runs/{runId}/answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Answer an agent's question
+         * @description Allows or refuses the tool call an agent with `agent_permissions = "ask"` waits on, and returns the run that goes on: this one while the agent is still waiting, else a new one that continues the chat. 409 when the question is not open any more. With `RUNWISP_AUTH=off`, allowed over the network only with `RUNWISP_ALLOW=agent-replies`.
+         */
+        post: operations["answerChat"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/runs/{runId}/chat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the agent chat a run belongs to
+         * @description Every turn of the chat, whichever of its runs is asked for. 404 for a run no agent worked in.
+         */
+        get: operations["getChat"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/runs/{runId}/chat/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Stream a run's agent chat as SSE
+         * @description Server-Sent Events stream of one turn's chat blocks: first every block so far, then each one again, whole, whenever it changes. A block replaces the earlier one with the same ID. Ends with `done` when the run does.
+         */
+        get: operations["streamChat"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/runs/{runId}/log": {
         parameters: {
             query?: never;
@@ -605,6 +665,26 @@ export interface paths {
         get: operations["streamLog"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/runs/{runId}/reply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reply to an agent chat
+         * @description Continues the chat as a new run that only runs the agent, and returns it. 409 while the chat's last turn is still running. With `RUNWISP_AUTH=off`, allowed over the network only with `RUNWISP_ALLOW=agent-replies`.
+         */
+        post: operations["replyToChat"];
         delete?: never;
         options?: never;
         head?: never;
@@ -827,7 +907,7 @@ export interface paths {
         put?: never;
         /**
          * Trigger a new run
-         * @description Triggers the task and returns the pending run immediately. Pass `wait=true` to instead hold the request open until the run finishes and return it with its exit code and end reason — a one-call alternative to triggering then polling.
+         * @description Triggers the task and returns the pending run immediately. Pass `wait=true` to instead hold the request open until the run finishes and return it with its exit code and end reason — a one-call alternative to triggering then polling. With `RUNWISP_AUTH=off`, a parameter that puts free text into an agent's prompt is refused over the network (403) unless `RUNWISP_ALLOW=agent-replies`.
          */
         post: operations["runTask"];
         delete?: never;
@@ -880,6 +960,44 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AgentSpec: {
+            /** @description Reasoning effort passed to the CLI; absent uses the CLI's own default */
+            effort?: string;
+            /**
+             * @description The agent CLI that runs
+             * @enum {string}
+             */
+            kind: "claude" | "codex";
+            /** @description Model passed to the CLI; absent uses the CLI's own default */
+            model?: string;
+            /**
+             * @description What the agent may do without approval
+             * @enum {string}
+             */
+            permissions: "auto" | "bypass" | "ask" | "deny";
+            /** @description What the agent is asked; ${NAME} stands for the task's env parameter of that name */
+            prompt: string;
+            /**
+             * @description Which outcome of the task's command starts the agent. Absent when the task has no command.
+             * @enum {string}
+             */
+            when?: "success" | "failure" | "always";
+        };
+        AnswerInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example http://localhost:9477/schemas/AnswerInputBody.json
+             */
+            readonly $schema?: string;
+            /**
+             * @description allow_in_chat also allows the exact same call for the rest of the chat
+             * @enum {string}
+             */
+            answer: "allow" | "allow_in_chat" | "deny";
+            /** @description The waiting block's id */
+            blockId: string;
+        };
         AuthChallengeBody: {
             /**
              * Format: uri
@@ -959,6 +1077,71 @@ export interface components {
             available: boolean;
             name: string;
         };
+        ChatBlock: {
+            /**
+             * @description The answer given to that call
+             * @enum {string}
+             */
+            answer?: "allow" | "allow_in_chat" | "deny";
+            /** @description On a tool block that asked for approval, and on the prompt block of a late answer to one: identifies the exact call */
+            call?: string;
+            /**
+             * @description On an error block: the cause, when it is a known one
+             * @enum {string}
+             */
+            code?: "signed_out" | "usage_limit" | "not_installed" | "expired";
+            /** Format: date-time */
+            endedAt?: string;
+            /**
+             * Format: int64
+             * @description On a command block, and on a tool block that ran one: its exit code
+             */
+            exitCode?: number;
+            /** @description Unique within the run; a later block with the same ID replaces this one */
+            id: string;
+            /** @description On a tool or command block: the command, file or arguments, as one readable string. On a prompt block: everything the agent was sent, when that is more than text. */
+            input?: string;
+            /** @enum {string} */
+            kind: "command" | "prompt" | "text" | "thinking" | "tool" | "error";
+            /** @description On a tool block: what the tool returned, cut to 16 KB. While it waits for an answer: all of what an edit would change. */
+            output?: string;
+            /** Format: date-time */
+            startedAt: string;
+            /**
+             * @description waiting is a tool call that needs an answer from a person
+             * @enum {string}
+             */
+            status: "running" | "waiting" | "done" | "failed";
+            /** @description Markdown for text blocks, plain text for the other kinds */
+            text?: string;
+            /** @description On a tool block: the tool's name */
+            tool?: string;
+        };
+        ChatBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example http://localhost:9477/schemas/ChatBody.json
+             */
+            readonly $schema?: string;
+            /**
+             * @description The agent that answers a reply; absent when the task no longer has one
+             * @enum {string}
+             */
+            agent?: "claude" | "codex";
+            /** @description Why no reply is possible; absent when one is. While a turn is running, only a reason that also stops answering its question: the rest shows once it ends. */
+            replyBlocked?: string;
+            /** @description The command that signs the agent's CLI in, when the last turn failed because it isn't */
+            signInCommand?: string;
+            /** @description Every run of the chat, oldest first */
+            turns: components["schemas"]["ChatTurn"][] | null;
+        };
+        ChatDoneEvent: Record<string, never>;
+        ChatTurn: {
+            /** @description What happened in this turn, oldest first */
+            blocks: components["schemas"]["ChatBlock"][] | null;
+            run: components["schemas"]["Run"];
+        };
         ConfigStaleSSEEvent: {
             /** @description True when runwisp.toml changed on disk but isn't applied yet */
             stale: boolean;
@@ -1016,7 +1199,7 @@ export interface components {
          * @description Why a run ended. Set when status=ended.
          * @enum {string}
          */
-        EndReason: "succeeded" | "failed" | "stopped" | "timeout" | "crashed" | "skipped" | "log_overflow" | "queue_full" | "dst_skipped" | "daemon_stopped" | "missed" | "start_failed" | "unhealthy" | "container_down";
+        EndReason: "succeeded" | "failed" | "stopped" | "timeout" | "crashed" | "skipped" | "log_overflow" | "queue_full" | "dst_skipped" | "daemon_stopped" | "missed" | "start_failed" | "unhealthy" | "container_down" | "agent_failed" | "needs_input";
         ErrorDetail: {
             /** @description Where the error occurred, e.g. 'body.items[3].tags' or 'path.thing-id' */
             location?: string;
@@ -1071,6 +1254,8 @@ export interface components {
              * @example http://localhost:9477/schemas/HookRunBody.json
              */
             readonly $schema?: string;
+            /** @description Set when an AI agent worked in this run: the ID of the run that started the chat. Equals the run's own ID unless it is a reply. */
+            chatId?: string;
             /**
              * Format: int64
              * @description User plus system CPU time of the run's processes, in milliseconds. Shell runs only; absent when not measured.
@@ -1090,6 +1275,8 @@ export interface components {
             isFailure: boolean;
             /** @description The last lines of the run's log, ascending by n. Present only with tail > 0. */
             log?: components["schemas"]["LogLineEntry"][] | null;
+            /** @description On a reply to an agent chat: what the operator wrote. Absent on other runs, also on one that goes on after a late answer. */
+            message?: string;
             params?: {
                 [key: string]: string;
             };
@@ -1130,6 +1317,11 @@ export interface components {
              * @enum {string}
              */
             triggeredBy: "cron" | "api" | "ui" | "cli" | "station" | "service" | "startup" | "hook";
+            /**
+             * Format: date-time
+             * @description Set while the run's agent waits for a person to allow or refuse something: since when. See the run's chat.
+             */
+            waitingSince?: string;
         };
         InstanceInfo: {
             /**
@@ -1469,6 +1661,16 @@ export interface components {
             /** @description Why the task is considered changed */
             reasons: string[] | null;
         };
+        ReplyInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example http://localhost:9477/schemas/ReplyInputBody.json
+             */
+            readonly $schema?: string;
+            /** @description What to tell the agent */
+            message: string;
+        };
         ResourceUsage: {
             /**
              * Format: double
@@ -1489,6 +1691,8 @@ export interface components {
              * @example http://localhost:9477/schemas/Run.json
              */
             readonly $schema?: string;
+            /** @description Set when an AI agent worked in this run: the ID of the run that started the chat. Equals the run's own ID unless it is a reply. */
+            chatId?: string;
             /**
              * Format: int64
              * @description User plus system CPU time of the run's processes, in milliseconds. Shell runs only; absent when not measured.
@@ -1506,6 +1710,8 @@ export interface components {
             /** Format: int64 */
             instanceIndex: number;
             isFailure: boolean;
+            /** @description On a reply to an agent chat: what the operator wrote. Absent on other runs, also on one that goes on after a late answer. */
+            message?: string;
             params?: {
                 [key: string]: string;
             };
@@ -1546,6 +1752,11 @@ export interface components {
              * @enum {string}
              */
             triggeredBy: "cron" | "api" | "ui" | "cli" | "station" | "service" | "startup" | "hook";
+            /**
+             * Format: date-time
+             * @description Set while the run's agent waits for a person to allow or refuse something: since when. See the run's chat.
+             */
+            waitingSince?: string;
         };
         RunActivity: {
             /**
@@ -1839,6 +2050,8 @@ export interface components {
             workDir: string;
         };
         Task: {
+            /** @description The AI agent this task runs; absent when it runs none */
+            agent?: components["schemas"]["AgentSpec"];
             /** @description For services: whether instances start at boot. False boots in the stopped state until started via API/UI. For cron tasks: false starts the schedule paused when the task is first registered, until it is resumed. */
             autostart: boolean;
             /**
@@ -2052,6 +2265,8 @@ export interface components {
              * @example http://localhost:9477/schemas/TaskResponse.json
              */
             readonly $schema?: string;
+            /** @description The AI agent this task runs; absent when it runs none */
+            agent?: components["schemas"]["AgentSpec"];
             /** @description For services: whether instances start at boot. False boots in the stopped state until started via API/UI. For cron tasks: false starts the schedule paused when the task is first registered, until it is resumed. */
             autostart: boolean;
             /**
@@ -3720,6 +3935,158 @@ export interface operations {
             };
         };
     };
+    answerChat: {
+        parameters: {
+            query?: {
+                /** @description Declares the caller for run provenance: 'ui' (Web UI / TUI). Omit for a plain API call. */
+                via?: "ui" | "cli" | "";
+            };
+            header?: never;
+            path: {
+                /** @description Run ULID */
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnswerInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Run"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    getChat: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Run ULID */
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    streamChat: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Run ULID */
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": ({
+                        data: components["schemas"]["ChatBlock"];
+                        /**
+                         * @description The event name.
+                         * @constant
+                         */
+                        event: "block";
+                        /** @description The event ID. */
+                        id?: number | string;
+                        /** @description The retry time in milliseconds. */
+                        retry?: number;
+                    } | {
+                        data: components["schemas"]["ChatDoneEvent"];
+                        /**
+                         * @description The event name.
+                         * @constant
+                         */
+                        event: "done";
+                        /** @description The event ID. */
+                        id?: number | string;
+                        /** @description The retry time in milliseconds. */
+                        retry?: number;
+                    })[];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     getLogPage: {
         parameters: {
             query?: {
@@ -3936,6 +4303,45 @@ export interface operations {
             };
             /** @description Service Unavailable */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    replyToChat: {
+        parameters: {
+            query?: {
+                /** @description Declares the caller for run provenance: 'ui' (Web UI / TUI). Omit for a plain API call. */
+                via?: "ui" | "cli" | "";
+            };
+            header?: never;
+            path: {
+                /** @description Run ULID */
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReplyInputBody"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Run"];
+                };
+            };
+            /** @description Error */
+            default: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4339,8 +4745,26 @@ export interface operations {
                     "application/json": components["schemas"]["Run"];
                 };
             };
-            /** @description Error */
-            default: {
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };

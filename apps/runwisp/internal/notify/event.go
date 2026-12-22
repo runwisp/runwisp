@@ -31,6 +31,7 @@ type Kind string
 const (
 	KindRunStarted           Kind = "run.started"
 	KindRunLongRunning       Kind = "run.long_running"
+	KindRunNeedsInput        Kind = "run.needs_input"
 	KindRunSucceeded         Kind = "run.succeeded"
 	KindRunRecovered         Kind = "run.recovered"
 	KindRunFailed            Kind = "run.failed"
@@ -50,6 +51,8 @@ func (k Kind) Title(ev *Event) string {
 		return fmt.Sprintf("%s started", ev.TaskName)
 	case KindRunLongRunning:
 		return fmt.Sprintf("%s still running", ev.TaskName)
+	case KindRunNeedsInput:
+		return fmt.Sprintf("%s needs your approval", ev.TaskName)
 	case KindRunSucceeded:
 		return fmt.Sprintf("%s succeeded", ev.TaskName)
 	case KindRunRecovered:
@@ -102,6 +105,8 @@ func (ev *Event) Outcome() string {
 		return "started"
 	case KindRunLongRunning:
 		return kinds.LongRunningKind
+	case KindRunNeedsInput:
+		return kinds.NeedsInputKind
 	case KindRunRecovered:
 		return kinds.RecoveredKind
 	}

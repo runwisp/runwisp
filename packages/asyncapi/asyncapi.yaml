@@ -1449,6 +1449,8 @@ components:
         - start_failed
         - unhealthy
         - container_down
+        - agent_failed
+        - needs_input
 
     ExecutionUsage:
       type: object

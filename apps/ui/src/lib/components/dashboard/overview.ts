@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { displayStatus, isService, type RunStatus, type Run, type Task } from "@runwisp/common";
+import { isService, runStatus, type RunStatus, type Run, type Task } from "@runwisp/common";
 import { hasCron, isServiceStopped, taskGroup } from "$lib/utils/task";
 
 export type OverviewTaskState =
@@ -13,9 +13,10 @@ export interface TaskOverview {
     task: Task;
     lastRun: Run | undefined;
     lastStatus: RunStatus | undefined;
-    /** The task's newest ended run when it failed, so a task stays failing while a new
+    /** The run that needs a person: one whose agent waits for an approval, else the
+     *  task's newest ended run when it failed, so a task stays failing while a new
      *  run of it is in progress. A service that's running again is not failing. */
-    lastFailure: Run | undefined;
+    attention: Run | undefined;
     state: OverviewTaskState;
     nextRunMs: number | undefined;
     isApiOnly: boolean;
@@ -39,10 +40,16 @@ export function buildTaskOverviews(
     recentRuns: Run[],
     runningRuns: Run[],
 ): TaskOverview[] {
-    const recentRunsByTask = buildLatestRunByTask(recentRuns, (run) => toTimestamp(run.createdAt));
-    const runningRunsByTask = buildLatestRunByTask(runningRuns, runStartTime);
+    // Talking about a run is not a run of the task: it neither fails nor fixes it.
+    const recent = recentRuns.filter(isTaskRun);
+    const recentRunsByTask = buildLatestRunByTask(recent, (run) => toTimestamp(run.createdAt));
+    const runningRunsByTask = buildLatestRunByTask(runningRuns.filter(isTaskRun), runStartTime);
     const endedRunsByTask = buildLatestRunByTask(
-        recentRuns.filter((run) => run.status === "ended"),
+        recent.filter((run) => run.status === "ended"),
+        runStartTime,
+    );
+    const waitingRunsByTask = buildLatestRunByTask(
+        runningRuns.filter((run) => run.waitingSince),
         runStartTime,
     );
 
@@ -52,19 +59,22 @@ export function buildTaskOverviews(
         // older than that window is absent from it. Fall back to the task's own
         // lastRun (the running run may also be outside the running-runs cap).
         const lastRun = activeRun ?? newerRun(recentRunsByTask.get(task.name), task.lastRun);
-        const lastStatus = lastRun ? displayStatus(lastRun.status, lastRun.endReason) : undefined;
+        const lastStatus = lastRun ? runStatus(lastRun) : undefined;
         const nextRunMs = toTimestamp(task.nextRunAt);
         // A service is never API-triggered: its manualTrigger gates stop/start.
         const isApiOnly = !isService(task.kind) && task.manualTrigger && !hasCron(task);
         const running = activeRun !== undefined || lastRun?.status === "running";
         const lastEnded = newerRun(task.lastEndedRun, endedRunsByTask.get(task.name));
+        const waiting = waitingRunsByTask.get(task.name);
         const lastFailure =
             lastEnded?.isFailure === true && !(running && isService(task.kind))
                 ? lastEnded
                 : undefined;
 
         let state: OverviewTaskState = "idle";
-        if (running) {
+        if (waiting) {
+            state = "attention";
+        } else if (running) {
             state = "running";
         } else if (lastFailure) {
             state = "attention";
@@ -82,7 +92,7 @@ export function buildTaskOverviews(
             task,
             lastRun,
             lastStatus,
-            lastFailure,
+            attention: waiting ?? lastFailure,
             state,
             nextRunMs,
             isApiOnly,
@@ -168,6 +178,11 @@ export function sortRunsByStartDesc(runs: Run[]): Run[] {
     );
 }
 
+/** False for a reply to an agent chat, which is a run but not one of the task's work. */
+function isTaskRun(run: Run): boolean {
+    return run.message === undefined;
+}
+
 /** When the run started, falling back to when it was created. */
 function runStartTime(run: Run | undefined): number | undefined {
     return toTimestamp(run?.startedAt) ?? toTimestamp(run?.createdAt);
@@ -210,7 +225,7 @@ function matchesFilter(task: TaskOverview, filter: OverviewTaskFilter): boolean 
         case "manual":
             return task.isApiOnly && task.nextRunMs === undefined;
         case "attention":
-            return task.lastFailure !== undefined;
+            return task.attention !== undefined;
         default:
             return task.state === filter;
     }

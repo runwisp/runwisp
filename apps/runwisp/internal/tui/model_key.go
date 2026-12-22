@@ -50,6 +50,7 @@ var globalKeyHandlers = map[string]keyHandlerFn{
 	"k":         handleKeyUp,
 	"down":      handleKeyDown,
 	"j":         handleKeyDown,
+	"c":         handleKeyC,
 	"[":         handleKeyPrevAnchor,
 	"]":         handleKeyNextAnchor,
 	"?":         handleKeyHelp,
@@ -69,6 +70,11 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.sidebar.Filtering() {
 		return m.handleSidebarFilterKey(msg)
 	}
+	if m.chatFocused() {
+		if cmd, handled := m.execView.Chat.HandleKey(msg); handled {
+			return m, cmd
+		}
+	}
 	if newM, cmd, handled := m.handleFocusedListKey(msg); handled {
 		return newM, cmd
 	}
@@ -84,6 +90,28 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 	}
 	return m.delegateKeyToFocusedView(msg)
+}
+
+// chatFocused reports whether an agent chat takes keys: it shows, and focus is
+// neither in the sidebar nor up in the header.
+func (m *Model) chatFocused() bool {
+	return m.execView != nil && m.execView.ShowsChat() &&
+		m.panelFocus == uikit.PanelMain && m.execView.HeaderFocus == execlist.HeaderFocusNone
+}
+
+// chatWriting reports whether keys type into the chat's reply box.
+func (m *Model) chatWriting() bool { return m.chatFocused() && m.execView.Chat.Writing() }
+
+// handleKeyC switches an open run between its agent chat and its log.
+func handleKeyC(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
+	if m.execView == nil || m.execView.Chat == nil {
+		return m, nil, false
+	}
+	m.execView.ShowLog = !m.execView.ShowLog
+	if m.execView.ShowsChat() {
+		m.setLogFind(nil)
+	}
+	return m, nil, true
 }
 
 // handleFocusedListKey gives the focused dashboard or run list, and `/`, first
@@ -284,7 +312,7 @@ func handleKeyLeftNoExecView(m Model) (Model, tea.Cmd, bool) {
 func isAtExecViewLeftEdge(ev *execlist.ExecView) bool {
 	return ev.HeaderFocus == execlist.HeaderFocusBack ||
 		ev.HeaderFocus == execlist.HeaderFocusStarted ||
-		(ev.HeaderFocus == execlist.HeaderFocusNone && ev.Pane.HScroll <= 0)
+		(ev.HeaderFocus == execlist.HeaderFocusNone && (ev.ShowsChat() || ev.Pane.HScroll <= 0))
 }
 
 func handleKeyRight(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
@@ -357,6 +385,8 @@ func handleKeyEnterHeader(m Model) (Model, tea.Cmd, bool) {
 		return m, m.copyExecField(), true
 	case execlist.HeaderFocusParams:
 		return m, m.showRunParams(), true
+	case execlist.HeaderFocusView:
+		return handleKeyC(m, tea.KeyPressMsg{})
 	}
 	return m, nil, true
 }
@@ -374,6 +404,7 @@ func handleKeyEnterActionButton(m Model) (Model, tea.Cmd, bool) {
 func (m Model) paneAnchorNavActive() bool {
 	return m.execView != nil &&
 		!m.execView.Fullscreen() &&
+		!m.execView.ShowsChat() &&
 		m.panelFocus == uikit.PanelMain &&
 		m.execView.HeaderFocus == execlist.HeaderFocusNone
 }
@@ -778,7 +809,7 @@ func handleKeyPrevMatch(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 // handleKeyFind opens the find bar for the open run, or puts the cursor back
 // in it when a find is already active.
 func handleKeyFind(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
-	if m.execView == nil || m.panelFocus == uikit.PanelSidebar {
+	if m.execView == nil || m.execView.ShowsChat() || m.panelFocus == uikit.PanelSidebar {
 		return m, nil, false
 	}
 	if m.logFind != nil {
@@ -827,6 +858,7 @@ func (m Model) handleLogSearchSelect(msg logsearch.SelectMsg) (tea.Model, tea.Cm
 	m.pendingHighlightRun = msg.RunID
 	if m.currentRun() != nil && m.execView.Run.ID == msg.RunID {
 		// Already open: jump now, or page older lines in towards the hit.
+		m.execView.ShowLog = true
 		return m, m.resolvePendingHighlight(msg.RunID)
 	}
 	return m, m.openRunByID(msg.RunID)

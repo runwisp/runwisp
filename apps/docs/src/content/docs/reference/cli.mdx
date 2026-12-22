@@ -41,19 +41,19 @@ To move the data directory, stop the daemon and move the directory.
 
 Besides the `RUNWISP_*` twins of the global options above:
 
-| Variable                  | Description                                                                                                                                   |
-| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `RUNWISP_PASSWORD`        | The Web UI and REST API password, kept in memory only. Unset: a new one every boot. See [Authentication](/operations/auth/).                  |
-| `RUNWISP_VIEWER_PASSWORD` | Optional second password that signs in read-only. Unset: no read-only access. See [Read-only access](/operations/auth/#read-only-access).     |
-| `RUNWISP_AUTH`            | `off` disables authentication. Can't be combined with `RUNWISP_PASSWORD`. See [Authentication](/operations/auth/#running-without-a-password). |
-| `RUNWISP_URL`             | Remote daemon URL for `run`, `logs`, `list`, `status`, `start`, `stop`, `restart`, and `tui`, same as `--url`.                                |
-| `RUNWISP_HOOK_TOKEN`      | Hook token for `start`, `stop`, and `restart`, same as `--token`. Since 1.8.                                                                  |
-| `RUNWISP_TLS`             | Overrides [`[daemon] tls`](/configuration/daemon/#tls-tls_cert-tls_key) (`auto` or `off`).                                                    |
-| `RUNWISP_TRUSTED_PROXIES` | Comma-separated CIDRs. Overrides [`[daemon] trusted_proxies`](/configuration/daemon/#trusted_proxies).                                        |
-| `RUNWISP_STATION_TOKEN`   | Token for `runwisp station`.                                                                                                                  |
-| `RUNWISP_STATION_URL`     | Control-plane URL for `runwisp station`.                                                                                                      |
-| `RUNWISP_ALLOW`           | What the Station may do on this host. See [`runwisp station`](#runwisp-station).                                                              |
-| `RUNWISP_DEBUG_ADDR`      | Loopback address (like `127.0.0.1:6060`) for Go `pprof` profiles. Non-loopback addresses are refused.                                         |
+| Variable                  | Description                                                                                                                                                                         |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `RUNWISP_PASSWORD`        | The Web UI and REST API password, kept in memory only. Unset: a new one every boot. See [Authentication](/operations/auth/).                                                        |
+| `RUNWISP_VIEWER_PASSWORD` | Optional second password that signs in read-only. Unset: no read-only access. See [Read-only access](/operations/auth/#read-only-access).                                           |
+| `RUNWISP_AUTH`            | `off` disables authentication. Can't be combined with `RUNWISP_PASSWORD`. See [Authentication](/operations/auth/#running-without-a-password).                                       |
+| `RUNWISP_URL`             | Remote daemon URL for `run`, `logs`, `list`, `status`, `start`, `stop`, `restart`, and `tui`, same as `--url`.                                                                      |
+| `RUNWISP_HOOK_TOKEN`      | Hook token for `start`, `stop`, and `restart`, same as `--token`. Since 1.8.                                                                                                        |
+| `RUNWISP_TLS`             | Overrides [`[daemon] tls`](/configuration/daemon/#tls-tls_cert-tls_key) (`auto` or `off`).                                                                                          |
+| `RUNWISP_TRUSTED_PROXIES` | Comma-separated CIDRs. Overrides [`[daemon] trusted_proxies`](/configuration/daemon/#trusted_proxies).                                                                              |
+| `RUNWISP_STATION_TOKEN`   | Token for `runwisp station`.                                                                                                                                                        |
+| `RUNWISP_STATION_URL`     | Control-plane URL for `runwisp station`.                                                                                                                                            |
+| `RUNWISP_ALLOW`           | What the Station may do on this host, see [`runwisp station`](#runwisp-station). `agent-replies` allows [replies without a password](/operations/auth/#running-without-a-password). |
+| `RUNWISP_DEBUG_ADDR`      | Loopback address (like `127.0.0.1:6060`) for Go `pprof` profiles. Non-loopback addresses are refused.                                                                               |
 
 ## Control socket
 

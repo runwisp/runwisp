@@ -22,7 +22,8 @@ func TestLastRuns_KeepsNewestAndTakesUpdates(t *testing.T) {
 	if !l["a"].IsFailure {
 		t.Fatal("an older run must not replace the newest")
 	}
-	l.observe(model.Run{ID: "03", TaskName: "a", Status: model.PhaseEnded}) // skipped: never started
+	l.observe(model.Run{ID: "03", TaskName: "a", Status: model.PhaseEnded})                 // skipped: never started
+	l.observe(model.Run{ID: "03", TaskName: "a", StartedAt: started, Message: new("why?")}) // a chat about it
 	if !l["a"].IsFailure {
 		t.Fatal("a run that never started must not hide the last real one")
 	}

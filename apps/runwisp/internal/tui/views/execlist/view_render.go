@@ -65,9 +65,6 @@ func (v *ExecView) renderActionButton() string {
 }
 
 func (v *ExecView) renderDeleteButton() string {
-	if !v.CanDelete() {
-		return ""
-	}
 	// Quiet at rest so the destructive button isn't the loudest thing in the
 	// header; it turns red once focused or hovered.
 	if v.HoveredHeader == HeaderFocusDelete || v.HeaderFocus == HeaderFocusDelete {
@@ -76,11 +73,26 @@ func (v *ExecView) renderDeleteButton() string {
 	return uikit.BtnBackStyle.Render("Delete (D)")
 }
 
+// renderViewButton switches to what doesn't show now.
+func (v *ExecView) renderViewButton() string {
+	style := uikit.BtnBackStyle
+	if v.HoveredHeader == HeaderFocusView || v.HeaderFocus == HeaderFocusView {
+		style = uikit.BtnBackHoverStyle
+	}
+	if v.ShowsChat() {
+		return style.Render("Log (c)")
+	}
+	return style.Render("Chat (c)")
+}
+
 func (v *ExecView) View() string {
 	var b strings.Builder
 
 	if v.fullscreen {
 		v.headerLayout.reset()
+		if v.ShowsChat() {
+			return v.Chat.View()
+		}
 		v.Pane.RenderLines(&b, false, v.LoadingOlder)
 		return b.String()
 	}
@@ -93,6 +105,10 @@ func (v *ExecView) View() string {
 		b.WriteString("\n")
 	}
 
+	if v.ShowsChat() {
+		b.WriteString(v.Chat.View())
+		return b.String()
+	}
 	v.Pane.RenderLines(&b, v.HeaderFocus != HeaderFocusNone, v.LoadingOlder)
 
 	return b.String()
@@ -232,7 +248,11 @@ func (v *ExecView) renderMetaRow(w int) string {
 	if trigger := metaSep + bgLight.Foreground(uikit.ColorTextMuted).Render(string(v.Run.TriggeredBy)); fits(trigger) {
 		metaLine += trigger
 	}
-	if v.Pane.Follow && (v.Run.Status == model.PhaseRunning || v.Run.Status == model.PhasePending) {
+	following := v.Pane.Follow
+	if v.ShowsChat() {
+		following = v.Chat.Following()
+	}
+	if following && (v.Run.Status == model.PhaseRunning || v.Run.Status == model.PhasePending) {
 		if follow := uikit.OnBg(uikit.ColorBgLight, uikit.ColorSecondary).Bold(true).Render("  ● FOLLOW"); fits(follow) {
 			metaLine += follow
 		}
@@ -241,24 +261,30 @@ func (v *ExecView) renderMetaRow(w int) string {
 	return metaLine
 }
 
-// placeButtons appends the Action/Delete buttons to the meta row, or returns
-// them as row 3 when they don't fit, registering their hit boxes. It returns
-// the final row 2 and row 3.
+// placeButtons appends the buttons to the meta row, or returns them as row 3
+// when they don't fit, registering their hit boxes. It returns the final row 2
+// and row 3.
 func (v *ExecView) placeButtons(metaLine string, w int) (string, string) {
 	// Buttons sit right-aligned on the meta row when they fit beside it,
 	// otherwise on the (otherwise blank) line below, so the header height
 	// never changes and nothing is clipped at narrow widths.
 	bgLight := lipgloss.NewStyle().Background(uikit.ColorBgLight)
-	actionBtn := v.renderActionButton()
-	deleteBtn := v.renderDeleteButton()
-	btns := actionBtn
-	if actionBtn != "" && deleteBtn != "" {
-		btns += bgLight.Render(" ")
-	}
-	btns += deleteBtn
-	if btns == "" {
+	items := v.buttons()
+	if len(items) == 0 {
 		return metaLine, ""
 	}
+	drawn := make([]string, len(items))
+	for i, item := range items {
+		switch item {
+		case HeaderFocusView:
+			drawn[i] = v.renderViewButton()
+		case HeaderFocusAction:
+			drawn[i] = v.renderActionButton()
+		case HeaderFocusDelete:
+			drawn[i] = v.renderDeleteButton()
+		}
+	}
+	btns := strings.Join(drawn, bgLight.Render(" "))
 	btnsW := lipgloss.Width(btns)
 	onMetaRow := lipgloss.Width(metaLine)+2+btnsW+1 <= w
 	base, btnY := metaLine, 2
@@ -266,13 +292,10 @@ func (v *ExecView) placeButtons(metaLine string, w int) (string, string) {
 		base, btnY = "", 3
 	}
 	gap := max(w-lipgloss.Width(base)-btnsW-1, 0)
-	x0 := uikit.SidebarWidth + lipgloss.Width(base) + gap
-	x1 := x0 + btnsW
-	if actionBtn != "" {
-		v.headerLayout.add(HeaderFocusAction, x0, x0+lipgloss.Width(actionBtn), btnY)
-	}
-	if deleteBtn != "" {
-		v.headerLayout.add(HeaderFocusDelete, x1-lipgloss.Width(deleteBtn), x1, btnY)
+	x := uikit.SidebarWidth + lipgloss.Width(base) + gap
+	for i, item := range items {
+		v.headerLayout.add(item, x, x+lipgloss.Width(drawn[i]), btnY)
+		x += lipgloss.Width(drawn[i]) + 1
 	}
 	line := base + bgLight.Render(strings.Repeat(" ", gap)) + btns
 	if onMetaRow {

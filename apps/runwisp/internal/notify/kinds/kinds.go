@@ -28,6 +28,11 @@ const logDiskPressureKind = "log.disk_pressure"
 // keeps going and its eventual outcome is classified on its own.
 const LongRunningKind = "long_running"
 
+// NeedsInputKind is the token for a run whose agent waits for a person to allow
+// something. It fires as soon as the agent stops to ask; the run that then ends
+// as needs_input because nobody answered is not announced again.
+const NeedsInputKind = string(model.ReasonNeedsInput)
+
 // RecoveredKind is the token for a success whose previous run failed. It is
 // sent alongside that run's `succeeded` and is never a failure.
 const RecoveredKind = "recovered"
@@ -65,8 +70,8 @@ const DeliveryFailedKind = "notify.delivery_failed"
 // is unconditionally excluded from failure classification (model.Task's
 // IsFailureReason short-circuits ReasonSuccess), and "log.disk_pressure"
 // events are hardcoded to IsFailure: false in bridge.go's MapEvent, as are
-// "long_running" ones (the run is still going) and "recovered" ones (a copy
-// of a success). Combined
+// "long_running" and "needs_input" ones (the run is still going) and
+// "recovered" ones (a copy of a success). Combined
 // with match.failure = true, any one of these ANDs down to a route that can
 // never fire — see validateRoute.
-var NeverFailureKinds = []string{"started", string(model.ReasonSuccess), logDiskPressureKind, LongRunningKind, RecoveredKind}
+var NeverFailureKinds = []string{"started", string(model.ReasonSuccess), logDiskPressureKind, LongRunningKind, NeedsInputKind, RecoveredKind}

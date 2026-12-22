@@ -41,9 +41,11 @@ func buildTaskDefinition(t *model.Task, daemonTZ string) (protocol.TaskDefinitio
 	if execDef == nil {
 		return protocol.TaskDefinition{}, false
 	}
-	// The spec set has no sdk type: an SDK unit runs in an app on this host,
-	// so it is not part of the station's catalog and is left out of the hash too.
-	if _, isSDK := execDef.(*model.SDKExecution); isSDK {
+	// The spec set has no type for a unit that runs in an app on this host, or
+	// for one that is only an agent, so neither is part of the station's catalog
+	// and both are left out of the hash too.
+	switch execDef.(type) {
+	case *model.SDKExecution, *model.AgentExecution:
 		return protocol.TaskDefinition{}, false
 	}
 	spec, err := marshalSpec(execDef)

@@ -63,6 +63,10 @@ type Run struct {
 	StreakID        *string           `json:"streak_id"`
 	SkipReason      *string           `json:"skip_reason"`
 	Signal          *int64            `json:"signal"`
+	ChatID          *string           `json:"chat_id"`
+	AgentSession    *string           `json:"agent_session"`
+	Message         *string           `json:"message"`
+	WaitingSince    *time.Time        `json:"waiting_since"`
 }
 
 type RunUsageChunk struct {

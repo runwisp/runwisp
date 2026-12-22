@@ -191,6 +191,12 @@ machines where nobody browses the web, or set a password.
 - The daemon prints a warning at startup, the Web UI shows an **Auth disabled**
   badge, and the TUI shows the password as disabled.
 - The control socket works the same as before.
+- Replies to an [agent's chat](/recipes/ai-agents/) are refused over the network,
+  since a reply can make an agent run commands. So is a run whose
+  [parameters](/configuration/tasks/#params) put free text into the agent's
+  prompt; numbers and fixed choices are fine. The TUI on the same machine can
+  still do both. `RUNWISP_ALLOW=agent-replies` allows them for everyone who can
+  reach the port. Since 1.15.
 
 The official Docker image won't start until you choose `RUNWISP_PASSWORD` or
 `RUNWISP_AUTH=off`. For a passwordless local container, publish the port on

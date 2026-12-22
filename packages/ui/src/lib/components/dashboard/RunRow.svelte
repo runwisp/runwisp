@@ -2,7 +2,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
 <script lang="ts">
-    import { displayStatus, type Run } from "@runwisp/common";
+    import { runStatus, type Run } from "@runwisp/common";
     import TriggerIcon from "./TriggerIcon.svelte";
     import { devicePixelRatio } from "svelte/reactivity/window";
     import { RUN_STATUS_CONFIG } from "./status-config.js";
@@ -76,7 +76,7 @@
         onshiftselect?: ((runId: string) => void) | undefined;
     } = $props();
 
-    const dstatus = $derived(displayStatus(run.status, run.endReason));
+    const dstatus = $derived(runStatus(run));
     const config = $derived(RUN_STATUS_CONFIG[dstatus]);
     const running = $derived(run.status === "running");
     const startedAt = $derived(run.startedAt ?? run.createdAt);

@@ -62,6 +62,7 @@ export default defineConfig({
                 "task-strip.spec.ts",
                 "log-find.spec.ts",
                 "task-groups.spec.ts",
+                "chat.spec.ts",
             ],
             use: { ...devices["Desktop Chrome"] },
         },

@@ -14,6 +14,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/logutil"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/notify"
 )
 
 func writeLog(t *testing.T, lines ...string) string {
@@ -80,4 +82,34 @@ func TestOutputTail_ByteCutDoesNotSplitRune(t *testing.T) {
 		assert.True(t, utf8.ValidString(got),
 			"tail must be valid UTF-8 at maxBytes=%d, got %q", budget, got)
 	}
+}
+
+// An agent's notification quotes its answer from the start, also when the run
+// succeeded. Without an answer the log's tail says what went wrong.
+func TestAgentAnswerInNotification(t *testing.T) {
+	chat := "chat"
+	message := func(t *testing.T, kind notify.Kind, run *model.Run, blocks ...model.ChatBlock) any {
+		logPath := makeLogTail(t)
+		var rec []byte
+		for _, b := range blocks {
+			r, err := logutil.ChatRecord(b)
+			require.NoError(t, err)
+			rec = append(rec, r...)
+		}
+		require.NoError(t, os.WriteFile(logutil.MetaPath(logPath), rec, 0o600))
+		ev := &notify.Event{Kind: kind, Timestamp: eventTime(t), TaskName: "t", Run: run, LogPath: logPath}
+		return renderPush(t, "ntfy", TemplateContext{OutputTail: NewOutputTail()}, ev)["message"]
+	}
+	agentRun := &model.Run{ID: "01", TaskName: "t", ChatID: &chat}
+	step := model.ChatBlock{ID: "1", Kind: model.ChatTool, Status: model.ChatDone}
+	answer := model.ChatBlock{ID: "2", Kind: model.ChatText, Status: model.ChatDone, Text: "The disk is full." + strings.Repeat("é", 800)}
+
+	for _, kind := range []notify.Kind{notify.KindRunFailed, notify.KindRunSucceeded} {
+		got := message(t, kind, agentRun, step, answer)
+		assert.Contains(t, got, "The disk is full.é")
+		assert.Contains(t, got, "é…\n")
+		assert.NotContains(t, got, "connection refused")
+	}
+	assert.Contains(t, message(t, notify.KindRunFailed, agentRun, step), "connection refused")
+	assert.NotContains(t, message(t, notify.KindRunSucceeded, &model.Run{ID: "01", TaskName: "t"}), "connection refused")
 }

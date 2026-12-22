@@ -33,8 +33,8 @@ const (
 	usageColMin    = 7 // CPU "12m 30s", RAM "1023 MB"
 	outputColMin   = 7 // "3 lines"
 
-	// statusColW fits the longest uikit.StatusLabel ("queue full", 10) after
-	// its glyph (" ✗ "), plus a cell of padding.
+	// statusColW fits the longest uikit.StatusLabel ("needs input", 11) after
+	// its glyph (" ! ").
 	statusColW = 14
 
 	// Caps: longest renderable value + 2 cells of padding. A fixed column never

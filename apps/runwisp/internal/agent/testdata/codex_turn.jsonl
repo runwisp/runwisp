@@ -1,0 +1,22 @@
+{"id":1,"result":{"platformOs":"linux"}}
+{"id":2,"result":{"thread":{"id":"th-1"}}}
+{"id":3,"result":{"turn":{"id":"tu-1","status":"inProgress"}}}
+{"method":"item/started","params":{"threadId":"th-1","turnId":"tu-1","item":{"type":"userMessage","id":"u1","content":[]}}}
+{"method":"item/started","params":{"threadId":"th-1","turnId":"tu-1","item":{"type":"reasoning","id":"r1","summary":[],"content":[]}}}
+{"method":"item/reasoning/summaryPartAdded","params":{"threadId":"th-1","turnId":"tu-1","itemId":"r1","summaryIndex":0}}
+{"method":"item/reasoning/summaryTextDelta","params":{"threadId":"th-1","turnId":"tu-1","itemId":"r1","delta":"Look first.","summaryIndex":0}}
+{"method":"item/completed","params":{"threadId":"th-1","turnId":"tu-1","item":{"type":"reasoning","id":"r1","summary":["Look first."],"content":[]}}}
+{"method":"item/started","params":{"threadId":"th-1","turnId":"tu-1","item":{"type":"commandExecution","id":"c1","command":"/bin/sh -lc 'ls missing'","status":"inProgress","commandActions":[{"type":"listFiles","command":"ls missing","path":"missing"}],"aggregatedOutput":null,"exitCode":null}}}
+{"method":"item/commandExecution/outputDelta","params":{"threadId":"th-1","turnId":"tu-1","itemId":"c1","delta":"ls: missing: "}}
+{"method":"item/started","params":{"threadId":"th-sub","turnId":"tu-9","item":{"type":"agentMessage","id":"sub","text":"not ours"}}}
+{"method":"item/commandExecution/outputDelta","params":{"threadId":"th-1","turnId":"tu-1","itemId":"c1","delta":"No such file"}}
+{"method":"item/completed","params":{"threadId":"th-1","turnId":"tu-1","item":{"type":"commandExecution","id":"c1","command":"/bin/sh -lc 'ls missing'","status":"failed","commandActions":[{"type":"listFiles","command":"ls missing","path":"missing"}],"aggregatedOutput":"ls: missing: No such file","exitCode":2}}}
+{"method":"item/fileChange/requestApproval","id":7,"params":{"threadId":"th-1","turnId":"tu-1","itemId":"f1"}}
+{"method":"item/completed","params":{"threadId":"th-1","turnId":"tu-1","item":{"type":"fileChange","id":"f1","changes":[{"path":"/w/a.txt","kind":{"type":"add"},"diff":"+hi\n"}],"status":"declined"}}}
+{"method":"item/started","params":{"threadId":"th-1","turnId":"tu-1","item":{"type":"brandNewThing","id":"n1"}}}
+{"method":"item/completed","params":{"threadId":"th-1","turnId":"tu-1","item":{"type":"brandNewThing","id":"n1"}}}
+{"method":"item/started","params":{"threadId":"th-1","turnId":"tu-1","item":{"type":"agentMessage","id":"m1","text":""}}}
+{"method":"item/agentMessage/delta","params":{"threadId":"th-1","turnId":"tu-1","itemId":"m1","delta":"It is "}}
+{"method":"item/agentMessage/delta","params":{"threadId":"th-1","turnId":"tu-1","itemId":"m1","delta":"missing."}}
+{"method":"item/completed","params":{"threadId":"th-1","turnId":"tu-1","item":{"type":"agentMessage","id":"m1","text":"It is missing."}}}
+{"method":"turn/completed","params":{"threadId":"th-1","turn":{"id":"tu-1","status":"completed","error":null}}}

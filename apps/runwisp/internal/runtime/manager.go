@@ -188,6 +188,7 @@ func (m *defaultTaskManager) BindPersistenceHook(hook RunPersistenceHook) {
 	m.persistence.BindHook(hook)
 	m.executor.SetRunUpdateCallback(m.persistence.PersistExisting)
 	m.executor.SetOnProcessStarted(m.registerProcess)
+	m.executor.SetAgentHooks(executor.AgentHooks{Session: m.registerAgentSession, Waiting: m.registerAgentWaiting})
 }
 
 // Persist applies write in order with the run transitions, off the caller's

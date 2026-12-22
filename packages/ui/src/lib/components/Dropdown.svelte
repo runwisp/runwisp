@@ -30,6 +30,8 @@
     interface Props {
         items?: MenuItem[];
         trigger?: Snippet;
+        /** Shown above `items`, divided from them. */
+        header?: Snippet | undefined;
         children?: Snippet;
         align?: "left" | "right";
         triggerLabel?: string;
@@ -41,6 +43,7 @@
     let {
         items = [],
         trigger,
+        header,
         children,
         align = "right",
         triggerLabel = "Options",
@@ -123,6 +126,10 @@
             {#if children}
                 {@render children()}
             {:else}
+                {#if header}
+                    {@render header()}
+                    <Separator class="my-1" />
+                {/if}
                 {#each items as item, idx (idx)}
                     {#if item.divider}
                         <Separator class="my-1" />

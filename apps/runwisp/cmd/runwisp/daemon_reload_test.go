@@ -105,7 +105,7 @@ func TestReloadCoversEveryDaemonKey(t *testing.T) {
 				v.SetBool(true)
 			case reflect.String:
 				v.SetString("x")
-			case reflect.Int64:
+			case reflect.Int, reflect.Int64:
 				v.SetInt(1)
 			case reflect.Slice:
 				v.Set(reflect.Append(v, reflect.ValueOf("x")))

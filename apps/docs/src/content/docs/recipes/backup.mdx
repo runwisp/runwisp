@@ -73,6 +73,21 @@ echo "Wrote $FILE ($(du -h "$FILE" | cut -f1))"
   was unreachable at 02:30. Let the alert fire and look at it. Retries suit
   probes; see [Health checks](/recipes/healthcheck/).
 
+## Have the failure explained
+
+With Claude Code or Codex installed on the host, an agent can look into a failed
+dump before you do:
+
+```toml title="runwisp.toml"
+[tasks.backup-postgres]
+# ...
+agent      = "claude"
+agent_when = "failure"
+```
+
+Its answer ends the `slack-ops` message, and you can reply to it in the Web UI.
+See [AI agents](/recipes/ai-agents/).
+
 ## Copying it off the host
 
 A backup on the same disk dies with the host. Add a copy at the end of [`run`](/configuration/tasks/#run):

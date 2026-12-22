@@ -108,11 +108,11 @@ func (m *defaultTaskManager) exitDefinition(task *model.Task) *model.Task {
 // func once the executor returns: it blocks out an in-flight firing and bars a
 // late one, so the event is published before the run's terminal event or not at
 // all. Measured from the moment the run starts running (queue wait excluded);
-// a retry is a separate run with its own timer. Tasks without `warn_after` get
-// a no-op.
+// a retry is a separate run with its own timer. Tasks without `warn_after`,
+// and replies to an agent chat, get a no-op.
 func (m *defaultTaskManager) armLongRunningWarning(task *model.Task, run *model.Run) (stop func()) {
 	d := task.WarnAfterValue()
-	if d <= 0 {
+	if d <= 0 || run.IsReply() {
 		return func() {}
 	}
 	var mu sync.Mutex

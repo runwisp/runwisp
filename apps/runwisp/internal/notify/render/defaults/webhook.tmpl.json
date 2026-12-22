@@ -1,5 +1,5 @@
 {{- /* Generic webhook notification — clean structured JSON. */ -}}
-{{- $tail := "" -}}{{- if or (eq .Kind "run.failed") (eq .Kind "run.timeout") -}}{{- $tail = outputTail . -}}{{- end -}}
+{{- $tail := "" -}}{{- if showsOutput . -}}{{- $tail = outputTail . -}}{{- end -}}
 {{- $url := "" -}}{{- if eq .Kind "log.disk_pressure" -}}{{- $url = taskURL .TaskName -}}{{- else -}}{{- $url = runURL .Run -}}{{- end -}}
 {
   "kind": "{{ jsonStr (printf "%s" .Kind) }}",

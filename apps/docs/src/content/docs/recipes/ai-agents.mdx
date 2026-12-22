@@ -1,0 +1,214 @@
+---
+# SPDX-FileCopyrightText: PoppyCake, s.r.o.
+# SPDX-License-Identifier: GPL-3.0-or-later
+title: AI agents
+description: Run Claude Code or Codex as a RunWisp task, on a schedule or when a command fails. Read the result as a chat and reply to it.
+head:
+    - tag: title
+      content: "Run Claude Code and Codex on a schedule with RunWisp"
+---
+
+**since**: `1.15`
+
+A task can start Claude Code or Codex, after its command or instead of one. The
+run opens as a chat in the Web UI and the TUI, and you can reply to it.
+
+```toml title="runwisp.toml"
+[tasks.backup]
+cron       = "0 3 * * *"
+run        = "rustic backup /data && rustic check"
+agent      = "claude"          # or "codex"
+agent_when = "failure"
+notify     = ["slack-ops"]
+```
+
+While the backup works, no agent starts. When it fails, Claude gets the
+command's output, finds out why, and says how to fix it. The failure
+notification quotes that answer.
+
+## Set it up
+
+RunWisp starts the CLI that is installed on the machine, with the login it
+already has. It never asks for that login or reads it.
+
+1. Install [Claude Code](https://code.claude.com/docs/en/setup) or
+   [Codex](https://developers.openai.com/codex/cli) for the account your tasks
+   run as. RunWisp looks on the task's `PATH`, then in `~/.local/bin`.
+2. Sign in once as that account:
+
+    ```bash
+    claude auth login
+    codex login
+    ```
+
+3. Add [`agent`](/configuration/tasks/#agent) to a task, then run
+   `runwisp reload`.
+
+If the CLI is signed out later, the run fails as `agent_failed` and its chat
+shows the command that signs it in. In the TUI on the same machine, <kbd>L</kbd>
+runs it for you.
+
+To pay per use with an API key instead, pass it as a secret. For Codex, sign in
+with `codex login --with-api-key`.
+
+```toml title="runwisp.toml"
+[tasks.backup]
+# ...
+secrets = { ANTHROPIC_API_KEY = "${ANTHROPIC_API_KEY}" }
+```
+
+## Check first, then ask
+
+Without `agent_when`, the agent starts only when the command succeeds. So a
+script can decide whether there is anything to do, and its output is what the
+agent works with:
+
+```toml title="runwisp.toml"
+[tasks.review-pr]
+working_dir = "~/code/shop"
+params      = [{ env = "PR", required = true }]
+run         = './scripts/pr-is-ready.sh "$PR" && gh pr diff "$PR"'
+agent       = "codex"
+prompt      = "Review pull request ${PR}. List real bugs only."
+```
+
+- `${PR}` in the [`prompt`](/configuration/tasks/#prompt) is the run's
+  [parameter](/concepts/parameters/).
+- The agent gets the exit code, the duration, and the last 32 KB of output, with
+  your [secrets](/configuration/tasks/#secrets) hidden. If there was more, it
+  also gets the path of the log.
+- A check that often says no would turn runs red. `failures = ["-failed"]` keeps
+  them quiet.
+
+## Ask on a schedule
+
+A task with no [`run`](/configuration/tasks/#run) goes straight to the agent. A
+long prompt can live in its own file:
+
+```toml title="runwisp.toml"
+[tasks.weekly-deps]
+cron        = "0 8 * * 1"
+working_dir = "~/code/shop"
+agent       = "claude"
+prompt      = "${file:prompts/weekly-deps.md}"
+
+# Send the answer to Slack
+[[route]]
+match     = { task = "weekly-deps", kinds = ["succeeded"] }
+notifiers = ["slack-ops"]
+```
+
+A notification about an agent's run quotes its answer, or the start of a long
+one. [`notify`](/configuration/tasks/#notify) covers failed runs, and a
+[`[[route]]`](/configuration/routes/) like this one adds successful ones.
+
+## Read and reply
+
+A finished chat shows the answer first. The steps the agent took are folded into
+one line above it. **Log** (<kbd>c</kbd> in the TUI) shows the same run as plain
+text, which is also what search and downloads use.
+
+Your reply goes on in the same session. It is a run of its own, and it doesn't
+run the command again.
+
+- You can write while the agent works. The message is sent when it finishes. To
+  change its course sooner, stop the run and reply.
+- A reply starts at once. It ignores
+  [`on_overlap`](/configuration/tasks/#on_overlap) and
+  [`max_concurrent`](/configuration/tasks/#max_concurrent), so it never holds up
+  a scheduled run.
+- A reply sends no notifications, unless the agent asks for your approval.
+- A run that was stopped or cut off by a crash can be continued the same way.
+- Claude Code deletes sessions after 30 days. After that, a chat can be read but
+  not continued.
+
+## What it may do
+
+[`agent_permissions`](/configuration/tasks/#agent_permissions) sets this per
+task. With the default, `auto`, the CLI's own reviewer allows or refuses each
+risky action, so a run never waits for you.
+
+:::caution
+An agent reads whatever the command printed and whatever its parameters say. If
+a stranger can write into either (a pull request, a web request in a log), they
+can try to give it instructions. `auto` limits the damage. `bypass` doesn't, so
+keep it to tasks whose input you trust, and give the task its own
+[`user`](/configuration/tasks/#user).
+:::
+
+### Approve each action yourself
+
+```toml title="runwisp.toml"
+[tasks.cleanup]
+cron              = "0 4 * * 0"
+agent             = "claude"
+prompt            = "Find what fills the disk and free at least 20 GB."
+agent_permissions = "ask"
+notify            = ["slack-ops"]
+```
+
+When the agent needs approval, you are notified at once, and the chat shows the
+exact command with **Allow**, **Allow for this chat**, and **Deny**.
+
+Without an answer in 5 minutes, the agent is stopped and the run ends as
+`needs_input`. The question stays open: answer it hours later and the chat goes
+on from there.
+
+## Memory
+
+An agent takes a few hundred megabytes, but only while it works. Its process,
+and everything it started, is gone when the run ends, and a chat waiting for
+your reply is a file on disk.
+
+At most two agents work at the same time; change it with
+[`max_agents`](/configuration/daemon/#max_agents). The others wait, and their
+log says so. A reply to a chat doesn't wait. Set
+[`timeout`](/configuration/tasks/#timeout) so an agent that hangs doesn't keep
+the others waiting.
+
+## In Docker
+
+The RunWisp image has no agent in it. Add one to your own:
+
+```dockerfile title="Dockerfile"
+FROM runwisp/runwisp:1
+ENV CLAUDE_CONFIG_DIR=/root/.claude PATH=/root/.local/bin:$PATH
+RUN apk add --no-cache bash curl \
+ && curl -fsSL https://claude.ai/install.sh | bash
+```
+
+Keep its directory on a volume. The login and the chats live there, not in
+RunWisp's own volume:
+
+```yaml title="compose.yaml"
+services:
+    runwisp:
+        build: .
+        # ...
+        volumes:
+            - claude:/root/.claude
+            # ...
+
+volumes:
+    claude:
+```
+
+Then sign in once:
+
+```bash
+docker compose exec runwisp claude auth login
+```
+
+For Codex, the image differs, the volume goes to `/root/codex`, and the login is
+`codex login --device-auth`:
+
+```dockerfile title="Dockerfile"
+FROM runwisp/runwisp:1
+RUN apk add --no-cache curl \
+ && curl -fsSL https://chatgpt.com/codex/install.sh | sh
+ENV CODEX_HOME=/root/codex PATH=/root/.local/bin:$PATH
+```
+
+The image runs as root, and Claude Code refuses
+`agent_permissions = "bypass"` there. Set
+[`user`](/configuration/tasks/#user) on the task to use it.

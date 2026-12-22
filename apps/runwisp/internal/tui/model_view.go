@@ -170,8 +170,8 @@ func placePanel(block string, left, width int) string {
 }
 
 func (m Model) buildHelpText() helpBar {
-	if m.sidebar.Filtering() {
-		// `?` types into the filter there, so it can't open help.
+	if m.sidebar.Filtering() || m.chatWriting() {
+		// `?` types there, so it can't open help.
 		return m.buildContextHelpText()
 	}
 	return m.buildContextHelpText().add(prioHelp, keys.Help.Bar)
@@ -203,6 +203,18 @@ func (m Model) buildContextHelpText() helpBar {
 
 func (m Model) buildExecViewHelpText() helpBar {
 	var bar helpBar
+	if m.chatFocused() {
+		actions, nav := m.execView.Chat.Hints()
+		bar = bar.add(prioAction, actions...).add(prioNav, nav...)
+		if m.chatWriting() {
+			return bar // every other key types
+		}
+		if m.execView.Fullscreen() {
+			return bar.add(prioNav, keys.ExitFull.Bar).add(prioQuit, keys.Quit.Bar)
+		}
+		bar = bar.add(prioNav, keys.ChatLog.Bar, keys.BackToList.Bar)
+		return m.appendExecViewActionHints(bar).add(prioQuit, keys.Quit.Bar)
+	}
 	if m.execView.Fullscreen() {
 		bar = bar.add(prioNav, keys.ExitFull.Bar, keys.Scroll.Bar)
 		if m.execView.MaxHScroll() > 0 {
@@ -216,7 +228,7 @@ func (m Model) buildExecViewHelpText() helpBar {
 	switch m.execView.HeaderFocus {
 	case execlist.HeaderFocusBack:
 		bar = bar.add(prioAction, "enter back").add(prioNav, headerMove)
-	case execlist.HeaderFocusAction, execlist.HeaderFocusDelete:
+	case execlist.HeaderFocusAction, execlist.HeaderFocusDelete, execlist.HeaderFocusView:
 		bar = bar.add(prioAction, "enter activate").add(prioNav, headerMove)
 	case execlist.HeaderFocusID, execlist.HeaderFocusStarted, execlist.HeaderFocusDuration:
 		bar = bar.add(prioAction, "enter copy").add(prioNav, headerMove)
@@ -228,6 +240,9 @@ func (m Model) buildExecViewHelpText() helpBar {
 			bar = bar.add(prioNav, keys.Pan.Bar)
 		}
 		bar = bar.add(prioNav, keys.LogJump.Bar, keys.Fullscreen.Bar)
+		if m.execView.Chat != nil {
+			bar = bar.add(prioAction, keys.LogChat.Bar)
+		}
 	}
 	return m.appendExecViewActionHints(bar).add(prioQuit, keys.Quit.Bar)
 }

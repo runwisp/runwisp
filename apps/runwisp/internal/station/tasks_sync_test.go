@@ -38,20 +38,21 @@ func TestBuildTaskDefinition_ManualTrigger(t *testing.T) {
 	assert.Equal(t, new(false), syncedDef(t, &model.Task{Name: "s", Kind: model.KindService}).ManualTrigger)
 }
 
-// An SDK unit runs in an app on this host, not a spec the station knows, so it
-// is left out of tasks:sync, and out of the catalog hash with it.
-func TestBuildTaskDefinitions_SkipsSDK(t *testing.T) {
+// A unit that runs in an app on this host, or is only an agent, has no spec the
+// station knows, so it is left out of tasks:sync, and out of the catalog hash with it.
+func TestBuildTaskDefinitions_SkipsUnknownSpecs(t *testing.T) {
 	tasks := map[string]*model.Task{
 		"app":   {Name: "app", ExecutionDef: &model.SDKExecution{}},
+		"agent": {Name: "agent", ExecutionDef: &model.AgentExecution{}},
 		"shell": {Name: "shell", Run: "echo"},
 	}
 	defs := buildTaskDefinitions(tasks, "UTC")
 	require.Len(t, defs, 1)
 	assert.Equal(t, "shell", defs[0].Name)
 
-	withoutSDK := map[string]*model.Task{"shell": tasks["shell"]}
+	known := map[string]*model.Task{"shell": tasks["shell"]}
 	catalog := protocol.TasksSync{Tasks: defs}
-	assert.Equal(t, tasksHash(protocol.TasksSync{Tasks: buildTaskDefinitions(withoutSDK, "UTC")}), tasksHash(catalog))
+	assert.Equal(t, tasksHash(protocol.TasksSync{Tasks: buildTaskDefinitions(known, "UTC")}), tasksHash(catalog))
 }
 
 // A task's own failures are sent as options.failures in TOML grammar; an

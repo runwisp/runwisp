@@ -16,6 +16,11 @@ func TestRun_DisplayStatus_Running(t *testing.T) {
 	assert.Equal(t, "running", r.DisplayStatus())
 }
 
+func TestRun_DisplayStatus_WaitsForAnAnswer(t *testing.T) {
+	r := &Run{Status: PhaseRunning, WaitingSince: new(time.Now())}
+	assert.Equal(t, "needs_input", r.DisplayStatus())
+}
+
 func TestRun_DisplayStatus_EndedSuccess(t *testing.T) {
 	reason := ReasonSuccess
 	r := &Run{Status: PhaseEnded, EndReason: &reason}

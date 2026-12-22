@@ -207,6 +207,22 @@ func TestShouldRetry(t *testing.T) {
 		task := &model.Task{RetryAttempts: 3} // nil Failures.Reasons
 		assert.True(t, ShouldRetry(task, &model.Run{EndReason: &failed}))
 	})
+
+	// An agent follows a command only once it won't be retried, so a timeout or
+	// a dead agent after a command that succeeded must not run the command again.
+	t.Run("a run whose agent worked after its command is not retried", func(t *testing.T) {
+		task := &model.Task{
+			RetryAttempts: 3,
+			ExecutionDef:  &model.ShellExecution{Script: "backup.sh"},
+			Agent:         &model.AgentSpec{Kind: model.AgentClaude},
+		}
+		timeout, agentFailed := model.ReasonTimeout, model.ReasonAgentFailed
+		chat := "01CHAT"
+		assert.False(t, ShouldRetry(task, &model.Run{ID: chat, ChatID: &chat, EndReason: &timeout, ExitCode: -1}))
+		assert.False(t, ShouldRetry(task, &model.Run{ID: chat, ChatID: &chat, EndReason: &agentFailed, ExitCode: -1}))
+		assert.True(t, ShouldRetry(task, &model.Run{EndReason: &failed, ExitCode: 1}),
+			"a command that failed before any agent started is retried")
+	})
 }
 
 func TestComputeRetryDelay(t *testing.T) {

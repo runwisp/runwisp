@@ -25,10 +25,41 @@ import (
 //   - $${ escapes to a literal ${. Any other $ passes through verbatim.
 //   - Struct fields tagged expand:"-" (task/service `run`) are skipped: the
 //     shell expands those at runtime with the full process env.
+//   - A task's `prompt` keeps ${NAME} where the task declares an env parameter
+//     NAME: its value is only known per run.
 //   - Map keys are never substituted, only values.
 func expandConfig(raw *tomlConfig, baseDir string, lookupEnv func(string) (string, bool)) error {
 	e := &expander{baseDir: baseDir, lookupEnv: lookupEnv}
-	return e.walkValue(reflect.ValueOf(raw).Elem(), "")
+	if err := e.walkValue(reflect.ValueOf(raw).Elem(), ""); err != nil {
+		return err
+	}
+	for name, task := range raw.Tasks {
+		if err := e.expandPrompt(task, "tasks."+name+".prompt"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// expandPrompt substitutes in a task's prompt, leaving its env parameters for
+// the run to fill in.
+func (e *expander) expandPrompt(task *taskWire, path string) (err error) {
+	params, unknown := task.envParams(), ""
+	prompt := expander{baseDir: e.baseDir, lookupEnv: func(name string) (string, bool) {
+		if params[name] {
+			return "${" + name + "}", true
+		}
+		value, ok := e.lookupEnv(name)
+		if !ok {
+			unknown = name
+		}
+		return value, ok
+	}}
+	task.Prompt, err = prompt.substitute(task.Prompt, path)
+	if unknown != "" {
+		return fmt.Errorf("%s: ${%s} is neither an env parameter of this task nor a set environment variable", path, unknown)
+	}
+	return err
 }
 
 // withHostname wraps lookupEnv so an unset HOSTNAME falls back to hostname().

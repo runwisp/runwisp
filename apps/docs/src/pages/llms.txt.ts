@@ -58,6 +58,7 @@ const SECTIONS: ReadonlyArray<{ label: string; slugs: ReadonlyArray<string> }> =
             "notifications/providers/webhook",
             "recipes/docker",
             "recipes/remote-trigger",
+            "recipes/ai-agents",
         ],
     },
     { label: "Examples", slugs: ["recipes/backup", "recipes/healthcheck"] },

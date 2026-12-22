@@ -33,18 +33,19 @@ var ErrUnknownEndReason = errors.New("unknown end reason")
 // never in this set.
 var FailedExecutionReasons = []EndReason{
 	ReasonFailed, ReasonTimeout, ReasonCrashed, ReasonLogOverflow, ReasonStartFailed, ReasonUnhealthy, ReasonContainerDown,
+	ReasonAgentFailed,
 }
 
 // DefaultFailureTokens is the built-in `failures` list used when a task (and
-// [defaults]) leave the key unset: every failed-execution reason plus a missed
-// scheduled run. Reason tokens only — no exit ranges or output patterns (the
+// [defaults]) leave the key unset: every failed-execution reason, a missed
+// scheduled run and an agent nobody answered. Reason tokens only — no exit ranges or output patterns (the
 // `failed` reason already covers every non-zero exit by default).
 var DefaultFailureTokens = func() []string {
-	out := make([]string, 0, len(FailedExecutionReasons)+1)
+	out := make([]string, 0, len(FailedExecutionReasons)+2)
 	for _, r := range FailedExecutionReasons {
 		out = append(out, string(r))
 	}
-	return append(out, string(ReasonMissed))
+	return append(out, string(ReasonMissed), string(ReasonNeedsInput))
 }()
 
 // defaultFailureReasons is DefaultFailureTokens parsed once — the single source

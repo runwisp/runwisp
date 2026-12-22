@@ -34,66 +34,27 @@ func (b *ShellBackend) Start(ctx context.Context, task *model.Task, run *model.R
 		return nil, fmt.Errorf("shell execution has an empty script")
 	}
 
-	// Per-execution parameters resolve to an env overlay and argv tokens. The
-	// tokens are shell-quoted and appended to the script so a supplied value can
-	// never break out of its quotes into the shell.
-	var runParams map[string]string
-	if run != nil {
-		runParams = run.Params
-	}
-	paramEnv := model.ParamEnvLayer(task.Parameters, runParams)
 	shellPath := shell.Shell
 	if shellPath == "" {
 		shellPath = model.DefaultShell
 	}
-	script, err := appendArgTokens(shellPath, wrapScriptUmask(shell.Umask, shell.Script), model.ParamArgTokens(task.Parameters, runParams))
+	// Per-execution parameters are an env overlay (resolveHostProcess) and argv
+	// tokens. The tokens are shell-quoted and appended to the script so a supplied
+	// value can never break out of its quotes into the shell.
+	script, err := appendArgTokens(shellPath, wrapScriptUmask(shell.Umask, shell.Script), model.ParamArgTokens(task.Parameters, runParams(run)))
 	if err != nil {
 		return nil, err
 	}
-	// Resolve run-as (user[:group]) at run time. RunUser is read from the task,
-	// never from the execution def, so a station-dispatched ad-hoc run can't pick
-	// a uid — privilege drop is a TOML-only capability.
-	var cred *syscall.Credential
-	var identity []string
-	var ra *runAs
-	if task.RunUser != "" {
-		ra, err = resolveRunAs(task.RunUser)
-		if err != nil {
-			return nil, fmt.Errorf("resolve run-as for task %q: %w", task.Name, err)
-		}
-		if ra != nil {
-			cred = ra.cred
-			identity = ra.identity
-		}
-	}
-
-	// env_base = "clean" replaces the daemon's environment with the minimal set
-	// crond gives a job, so a task imported from a crontab runs under the
-	// environment it was written against rather than whatever the daemon
-	// inherited from its own launcher.
-	clean := shell.EnvBase == model.EnvBaseClean
-	base := os.Environ()
-	if clean {
-		base = cleanEnvBase(shellPath)
-	}
-
-	// Always build cmd.Env through buildProcessEnv, even with no overlays:
-	// leaving it nil would make Go inherit the daemon's env verbatim, including
-	// the RUNWISP_* secrets (password, station token) that buildProcessEnv strips.
-	// The run-as identity (HOME/USER/LOGNAME) seeds beneath the task's own env
-	// so task.Env can still override it.
-	env := buildProcessEnv(append(base, identity...), InstanceIndexEnv(run), task.Env, task.Secrets, paramEnv)
-
-	dir, notice, err := resolveWorkingDir(shell.WorkingDir, ra, task.Source == model.SourceCron, os.Stat)
+	host, err := resolveHostProcess(task, run, shellPath, shell.EnvBase, shell.WorkingDir)
 	if err != nil {
 		return nil, err
 	}
 
 	start := func() (*Process, error) {
 		cmd := exec.CommandContext(ctx, shellPath, shellArgs(shellPath, script)...)
-		cmd.Env = env
-		cmd.Dir = dir
-		return startCmd(cmd, task.GracefulStopValue(), signalFromName(task.StopSignal), cred, "start command")
+		cmd.Env = host.env
+		cmd.Dir = host.dir
+		return startCmd(cmd, task.GracefulStopValue(), signalFromName(task.StopSignal), host.cred, "start command")
 	}
 	proc, err := start()
 	if err != nil {
@@ -102,8 +63,67 @@ func (b *ShellBackend) Start(ctx context.Context, task *model.Task, run *model.R
 	if task.Kind.IsService() {
 		proc = adoptNameConflict(ctx, task, proc, start)
 	}
-	proc.Notice = notice
+	proc.Notice = host.notice
 	return proc, nil
+}
+
+// hostProcess is how a task's processes start on this host: their environment,
+// directory and account. A task's command and its agent share it.
+type hostProcess struct {
+	env  []string
+	dir  string
+	cred *syscall.Credential
+	// notice is a line for the run's log about the directory; see
+	// resolveWorkingDir.
+	notice string
+}
+
+func resolveHostProcess(task *model.Task, run *model.Run, shellPath string, envBase model.EnvBase, workingDir string) (hostProcess, error) {
+	var h hostProcess
+	// Resolve run-as (user[:group]) at run time. RunUser is read from the task,
+	// never from the execution def, so a station-dispatched ad-hoc run can't pick
+	// a uid — privilege drop is a TOML-only capability.
+	var identity []string
+	var ra *runAs
+	if task.RunUser != "" {
+		var err error
+		ra, err = resolveRunAs(task.RunUser)
+		if err != nil {
+			return h, fmt.Errorf("resolve run-as for task %q: %w", task.Name, err)
+		}
+		if ra != nil {
+			h.cred = ra.cred
+			identity = ra.identity
+		}
+	}
+
+	// env_base = "clean" replaces the daemon's environment with the minimal set
+	// crond gives a job, so a task imported from a crontab runs under the
+	// environment it was written against rather than whatever the daemon
+	// inherited from its own launcher.
+	base := os.Environ()
+	if envBase == model.EnvBaseClean {
+		base = cleanEnvBase(shellPath)
+	}
+
+	// Always build the env through buildProcessEnv, even with no overlays:
+	// leaving cmd.Env nil would make Go inherit the daemon's env verbatim,
+	// including the RUNWISP_* secrets (password, station token) that
+	// buildProcessEnv strips. The run-as identity (HOME/USER/LOGNAME) seeds
+	// beneath the task's own env so task.Env can still override it.
+	h.env = buildProcessEnv(append(base, identity...), InstanceIndexEnv(run), task.Env, task.Secrets, model.ParamEnvLayer(task.Parameters, runParams(run)))
+
+	var err error
+	h.dir, h.notice, err = resolveWorkingDir(workingDir, ra, task.Source == model.SourceCron, os.Stat)
+	return h, err
+}
+
+// runParams is the run's parameter values; a probe or a test may have no run.
+func runParams(run *model.Run) map[string]string {
+	if run == nil {
+		return nil
+	}
+	return run.Params
 }
 
 // resolveWorkingDir expands a leading `~` against the run-as user's home.

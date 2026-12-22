@@ -56,7 +56,7 @@ func (s *seeder) replayBell(ctx context.Context) error {
 		}
 		r.clock = b.at
 		r.deliver(ctx, ev)
-		if ev.Run == nil || ev.Kind == notify.KindRunLongRunning || ev.Run.IsSkip() {
+		if ev.Run == nil || ev.Kind == notify.KindRunLongRunning || ev.Kind == notify.KindRunNeedsInput || ev.Run.IsSkip() {
 			continue
 		}
 		// What Service.recovery does live: a success after a failure.

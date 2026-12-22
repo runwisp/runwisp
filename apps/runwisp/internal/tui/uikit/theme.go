@@ -165,9 +165,9 @@ func StatusColor(status string) color.Color {
 		return ColorPending
 	case string(model.ReasonFailed), string(model.ReasonCrashed), string(model.ReasonTimeout),
 		string(model.ReasonStartFailed), string(model.ReasonLogOverflow), string(model.ReasonUnhealthy),
-		string(model.ReasonContainerDown):
+		string(model.ReasonContainerDown), string(model.ReasonAgentFailed):
 		return ColorError
-	case string(model.ReasonStopped), string(model.ReasonMissed):
+	case string(model.ReasonStopped), string(model.ReasonMissed), string(model.ReasonNeedsInput):
 		return ColorWarning
 	default:
 		return ColorTextMuted
@@ -191,6 +191,10 @@ func StatusLabel(status string) string {
 		return "dst skip"
 	case string(model.ReasonDaemonStopped):
 		return "shutdown"
+	case string(model.ReasonAgentFailed):
+		return "agent fail"
+	case string(model.ReasonNeedsInput):
+		return "needs input"
 	default:
 		return status
 	}
@@ -207,12 +211,13 @@ type TaskMark struct {
 // Sidebar task marks, in precedence order (a running task that last failed
 // shows as running), matching the web UI overview's task states.
 var (
+	MarkWaiting = TaskMark{Glyph: "?", Color: ColorWarning, Meaning: "agent asks for your approval"}
 	MarkRunning = TaskMark{Glyph: "●", Color: ColorRunning, Meaning: "task is running"}
 	MarkFailed  = TaskMark{Glyph: "✗", Color: ColorError, Meaning: "last run failed"}
 	MarkStopped = TaskMark{Glyph: "■", Color: ColorTextMuted, Meaning: "service is stopped"}
 	MarkPaused  = TaskMark{Glyph: "‖", Color: ColorWarning, Meaning: "schedule is paused"}
 
-	TaskMarks = []TaskMark{MarkRunning, MarkFailed, MarkStopped, MarkPaused}
+	TaskMarks = []TaskMark{MarkWaiting, MarkRunning, MarkFailed, MarkStopped, MarkPaused}
 )
 
 // StatusStyle returns the badge style for a run's display status.

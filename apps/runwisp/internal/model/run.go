@@ -86,6 +86,17 @@ const (
 	// or a deploy is recreating it). Nothing executed. Treated as a failure by
 	// default; `failures = ["-container_down"]` stops it paging.
 	ReasonContainerDown EndReason = "container_down"
+	// ReasonAgentFailed marks a run whose AI agent could not do its work: it is
+	// signed out, over its usage limit, not installed, or it crashed. The task's
+	// command, if it has one, had succeeded. It is a reason of its own so that
+	// `failures = ["-failed"]`, for a command that often says no, still reports a
+	// dead agent.
+	ReasonAgentFailed EndReason = "agent_failed"
+	// ReasonNeedsInput marks a run whose AI agent asked a person to allow
+	// something and got no answer in time. Answering continues the chat in a new
+	// run. Treated as a failure by default, and never retried: the next attempt
+	// would only ask again.
+	ReasonNeedsInput EndReason = "needs_input"
 )
 
 // AllEndReasons is the canonical, ordered list of end-reason values. The order
@@ -107,6 +118,8 @@ var AllEndReasons = []EndReason{
 	ReasonStartFailed,
 	ReasonUnhealthy,
 	ReasonContainerDown,
+	ReasonAgentFailed,
+	ReasonNeedsInput,
 }
 
 const endReasonSchemaName = "EndReason"
@@ -208,6 +221,21 @@ type Run struct {
 	StreakID *string `json:"streakId,omitempty" doc:"On a skipped run: the ID of the first run in its streak of consecutive skipped runs. Absent on other runs."`
 	// SkipReason is why the app skipped the run, as an SDK reported it.
 	SkipReason *string `json:"skipReason,omitempty" doc:"Why the app skipped the run, as the SDK reported it. Absent when the daemon skipped it."`
+	// ChatID is set once an agent worked in the run: the ID of the run that
+	// started the chat, which is the run itself unless it is a reply.
+	ChatID *string `json:"chatId,omitempty" doc:"Set when an AI agent worked in this run: the ID of the run that started the chat. Equals the run's own ID unless it is a reply."`
+	// AgentSession is the agent CLI's own session ID, which resumes it.
+	AgentSession *string `json:"-"`
+	// Message is what the operator wrote in an agent chat. Such a run is talk
+	// about the task's work, so it says nothing about the task's health. A late
+	// answer to the agent's question has none: it lets the work itself go on.
+	Message *string `json:"message,omitempty" doc:"On a reply to an agent chat: what the operator wrote. Absent on other runs, also on one that goes on after a late answer."`
+	// WaitingSince is when the run's agent stopped to ask a person something,
+	// while it waits for the answer.
+	WaitingSince *time.Time `json:"waitingSince,omitempty" doc:"Set while the run's agent waits for a person to allow or refuse something: since when. See the run's chat."`
+	// Reply is what continues the chat in a reply run. Kept only in memory: an
+	// answer the daemon didn't get to is asked for again.
+	Reply *ChatReply `json:"-"`
 	// SkipStreak summarizes the streak this run stands for in a list that
 	// collapses skips (GET /api/runs?collapseSkips=true). Never stored.
 	SkipStreak *SkipStreak `json:"skipStreak,omitempty" doc:"Set when a collapsed list shows this run for a streak of more than one skipped run."`
@@ -261,60 +289,37 @@ func (r *Run) OutputLines() (total int64, ok bool) {
 	return *r.StdoutLines + *r.StderrLines, true
 }
 
+// clone copies what p points to. nil stays nil.
+func clone[T any](p *T) *T {
+	if p == nil {
+		return nil
+	}
+	return new(*p)
+}
+
 // Copy creates a deep copy of the Run to prevent data races.
 func (r *Run) Copy() *Run {
 	if r == nil {
 		return nil
 	}
 	cpy := *r
-	if r.ExecutionID != nil {
-		eid := *r.ExecutionID
-		cpy.ExecutionID = &eid
-	}
-	if r.EndReason != nil {
-		er := *r.EndReason
-		cpy.EndReason = &er
-	}
-	if r.StartedAt != nil {
-		sa := *r.StartedAt
-		cpy.StartedAt = &sa
-	}
-	if r.EndedAt != nil {
-		ea := *r.EndedAt
-		cpy.EndedAt = &ea
-	}
-	if r.RetryOfRunID != nil {
-		rid := *r.RetryOfRunID
-		cpy.RetryOfRunID = &rid
-	}
-	if r.PeakMemoryBytes != nil {
-		pm := *r.PeakMemoryBytes
-		cpy.PeakMemoryBytes = &pm
-	}
-	if r.CPUTimeMs != nil {
-		ct := *r.CPUTimeMs
-		cpy.CPUTimeMs = &ct
-	}
-	if r.StdoutLines != nil {
-		cpy.StdoutLines = new(*r.StdoutLines)
-	}
-	if r.StderrLines != nil {
-		cpy.StderrLines = new(*r.StderrLines)
-	}
-	if r.StreakID != nil {
-		cpy.StreakID = new(*r.StreakID)
-	}
-	if r.SkipReason != nil {
-		cpy.SkipReason = new(*r.SkipReason)
-	}
-	if r.SkipStreak != nil {
-		cpy.SkipStreak = new(*r.SkipStreak)
-	}
-	if r.Params != nil {
-		params := make(map[string]string, len(r.Params))
-		maps.Copy(params, r.Params)
-		cpy.Params = params
-	}
+	cpy.ExecutionID = clone(r.ExecutionID)
+	cpy.EndReason = clone(r.EndReason)
+	cpy.StartedAt = clone(r.StartedAt)
+	cpy.EndedAt = clone(r.EndedAt)
+	cpy.RetryOfRunID = clone(r.RetryOfRunID)
+	cpy.PeakMemoryBytes = clone(r.PeakMemoryBytes)
+	cpy.CPUTimeMs = clone(r.CPUTimeMs)
+	cpy.StdoutLines = clone(r.StdoutLines)
+	cpy.StderrLines = clone(r.StderrLines)
+	cpy.StreakID = clone(r.StreakID)
+	cpy.SkipReason = clone(r.SkipReason)
+	cpy.ChatID = clone(r.ChatID)
+	cpy.AgentSession = clone(r.AgentSession)
+	cpy.Message = clone(r.Message)
+	cpy.WaitingSince = clone(r.WaitingSince)
+	cpy.SkipStreak = clone(r.SkipStreak)
+	cpy.Params = maps.Clone(r.Params)
 	return &cpy
 }
 
@@ -328,6 +333,7 @@ func (r *Run) End(task *Task, reason EndReason, exitCode int, endedAt time.Time)
 	r.EndReason = &reason
 	r.ExitCode = exitCode
 	r.EndedAt = &endedAt
+	r.WaitingSince = nil
 	if task != nil {
 		r.IsFailure = task.IsFailureReason(reason, exitCode, r.OutputMatched)
 	}
@@ -380,8 +386,16 @@ func (r *Run) IsRetryable() bool {
 	}
 }
 
-// DisplayStatus returns the end reason string when ended, otherwise the phase.
+// IsReply reports a run that continues another run's agent chat. It doesn't run
+// the task's command or count towards its concurrency.
+func (r *Run) IsReply() bool { return r.ChatID != nil && *r.ChatID != r.ID }
+
+// DisplayStatus returns the end reason string when ended, otherwise the phase. A
+// run whose agent waits for an answer reads the same as one that gave up on it.
 func (r *Run) DisplayStatus() string {
+	if r.WaitingSince != nil {
+		return string(ReasonNeedsInput)
+	}
 	if r.Status == PhaseEnded {
 		if r.EndReason != nil {
 			return string(*r.EndReason)

@@ -59,7 +59,7 @@
     const STACK = [OTHER, SUCCEEDED, FAILED];
 
     const healthSlices = $derived(taskHealthSlices(tasks));
-    const attention = $derived(tasks.filter((t) => t.lastFailure).length);
+    const attention = $derived(tasks.filter((t) => t.attention).length);
     const healthy = $derived(tasks.length - attention);
     const success = $derived(successPercent(dayTotals));
 

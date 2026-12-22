@@ -87,6 +87,19 @@ type taskState struct {
 	tailID, tailStreak, joinID, joinStreak string
 }
 
+// running counts the active runs that take one of the task's max_concurrent
+// slots. A reply to an agent chat takes none: it must never hold up the task's
+// own schedule. Caller holds m.mu.
+func (ts *taskState) running() int {
+	n := 0
+	for _, ar := range ts.active {
+		if !ar.Run.IsReply() {
+			n++
+		}
+	}
+	return n
+}
+
 // noteCreated records a new run of the task, so it can continue the skip
 // streak of the run before it. Caller holds m.mu.
 func (ts *taskState) noteCreated(runID string) {
@@ -157,7 +170,7 @@ func (m *defaultTaskManager) evaluateConcurrency(ts *taskState, run *model.Run, 
 	// in the window after a slot frees but before queueProcessLoop re-acquires
 	// the lock, a new trigger would start out of FIFO order.
 	queuePending := ts.task.OnOverlap == model.PolicyQueue && len(ts.queue) > 0
-	if len(ts.active) < concurrencyLimit && !queuePending {
+	if ts.running() < concurrencyLimit && !queuePending {
 		return actionStart, nil
 	}
 
@@ -170,7 +183,7 @@ func (m *defaultTaskManager) evaluateConcurrency(ts *taskState, run *model.Run, 
 		}
 		ts.queue = append(ts.queue, run)
 		ts.cond.Signal()
-		slog.Debug("Task queued", "name", ts.task.Name, "active", len(ts.active), "limit", concurrencyLimit, "queue", len(ts.queue))
+		slog.Debug("Task queued", "name", ts.task.Name, "active", ts.running(), "limit", concurrencyLimit, "queue", len(ts.queue))
 		return actionQueued, nil
 	case model.PolicyKill:
 		m.cancelExcessRuns(ts, concurrencyLimit)
@@ -191,7 +204,7 @@ func (m *defaultTaskManager) evaluateConcurrency(ts *taskState, run *model.Run, 
 func (m *defaultTaskManager) cancelExcessRuns(ts *taskState, concurrencyLimit int) {
 	live := 0
 	for _, ar := range ts.active {
-		if !ar.cancelled {
+		if !ar.cancelled && !ar.Run.IsReply() {
 			live++
 		}
 	}
@@ -200,7 +213,7 @@ func (m *defaultTaskManager) cancelExcessRuns(ts *taskState, concurrencyLimit in
 		if needed <= 0 {
 			break
 		}
-		if ar.cancelled {
+		if ar.cancelled || ar.Run.IsReply() {
 			continue
 		}
 		ar.cancelled = true
@@ -225,7 +238,7 @@ func (m *defaultTaskManager) queueProcessLoop(ts *taskState) {
 	// tell the drain is gone and spawn a fresh loop.
 	defer func() { ts.queueDraining = false }()
 	for {
-		for len(ts.queue) == 0 || len(ts.active) >= ts.task.MaxConcurrentValue() {
+		for len(ts.queue) == 0 || ts.running() >= ts.task.MaxConcurrentValue() {
 			if m.isShutdown.Load() || ts.removed || ts.task.OnOverlap != model.PolicyQueue {
 				return
 			}

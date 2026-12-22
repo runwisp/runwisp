@@ -130,11 +130,18 @@ func runSeverity(kind Kind, isFailure bool) Severity {
 // subsystem ignores (e.g. EventLogLine). Whether the event *pages* and its
 // severity are decided from run.IsFailure, not from the Kind returned here.
 func mapRunEventType(t events.EventType, run *model.Run) (Kind, bool) {
+	// A reply is talk about a run, which neither fails nor fixes the task, and
+	// whoever wrote it reads the answer in the chat. Only a question is news.
+	if run.Message != nil && t != events.EventRunNeedsInput {
+		return "", false
+	}
 	switch t {
 	case events.EventRunStarted:
 		return KindRunStarted, true
 	case events.EventRunLongRunning:
 		return KindRunLongRunning, true
+	case events.EventRunNeedsInput:
+		return KindRunNeedsInput, true
 	case events.EventRunCompleted:
 		return KindRunSucceeded, true
 	case events.EventRunFailed:
@@ -142,7 +149,7 @@ func mapRunEventType(t events.EventType, run *model.Run) (Kind, bool) {
 			return KindRunFailed, true
 		}
 		switch *run.EndReason {
-		case model.ReasonFailed, model.ReasonLogOverflow, model.ReasonUnhealthy, model.ReasonContainerDown:
+		case model.ReasonFailed, model.ReasonLogOverflow, model.ReasonUnhealthy, model.ReasonContainerDown, model.ReasonAgentFailed:
 			return KindRunFailed, true
 		case model.ReasonTimeout:
 			return KindRunTimeout, true
@@ -159,6 +166,10 @@ func mapRunEventType(t events.EventType, run *model.Run) (Kind, bool) {
 			// PolicySkip and the DST fall-back dedup are the scheduler doing
 			// its job, not a failure: never route either through the
 			// notification system. Operators who care read the run history.
+			return "", false
+		case model.ReasonNeedsInput:
+			// Announced when the agent asked, which is when it could be answered
+			// at once.
 			return "", false
 		case model.ReasonStartFailed:
 			// The give-up is announced by the dedicated EventServiceFatal →

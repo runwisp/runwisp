@@ -579,6 +579,7 @@ func restartOnly(d config.Daemon) config.Daemon {
 	d.Name = ""
 	d.ExternalURL = ""
 	d.CheckUpdates = false
+	d.MaxAgents = 0
 	d.HeartbeatURL = ""
 	d.LogOutput = false
 	d.TrustedProxies = nil

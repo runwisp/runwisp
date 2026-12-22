@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import type { APISchemas, Run, Task } from "@runwisp/common";
+import type { APISchemas, Chat, Run, Task } from "@runwisp/common";
 import { isRecord } from "$lib/utils/parse";
 
 export type LogLine = APISchemas["LogLineEntry"];
@@ -19,6 +19,8 @@ export interface Snapshot {
     logs: Record<string, LogLine[]>;
     /** Redraw history of in-place lines, keyed `${runId}/${lineNumber}`. */
     frames: Record<string, string[][]>;
+    /** Agent chats by their ID, which is their first run's. */
+    chats: Record<string, Chat>;
 }
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
@@ -47,7 +49,8 @@ function isSnapshot(value: unknown): value is Snapshot {
         Array.isArray(value.notifications) &&
         Array.isArray(value.runs) &&
         isRecord(value.logs) &&
-        isRecord(value.frames)
+        isRecord(value.frames) &&
+        isRecord(value.chats)
     );
 }
 

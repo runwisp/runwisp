@@ -68,6 +68,12 @@ func (m *mockTaskRunner) StopRunByExecutionID(executionID string, grace time.Dur
 	return args.Error(0)
 }
 
+func (m *mockTaskRunner) Reply(prev *model.Run, reply model.ChatReply, by model.TriggeredBy) (*model.Run, error) {
+	args := m.MethodCalled("Reply", prev, reply, by)
+	run, _ := args.Get(0).(*model.Run)
+	return run, args.Error(1)
+}
+
 func (m *mockTaskRunner) StopTask(taskName string) error {
 	args := m.MethodCalled("StopTask", taskName)
 	return args.Error(0)
@@ -679,11 +685,13 @@ func TestStartTask_TaskTriggersWhenIdle(t *testing.T) {
 	}
 	svc := makeRunService(tasks, repo, runner)
 
-	runner.On("GetActiveRuns", "t").Return(nil)
+	// Someone replying to the agent's chat doesn't make the task busy.
+	runner.On("GetActiveRuns", "t").Return([]*runtime.ActiveRun{{Run: &model.Run{ID: "reply", ChatID: new("first")}}})
 	runner.On("TriggerRunWithOptions", "t", mock.Anything).Return(&model.Run{ID: "r1"}, nil)
 
-	_, err := svc.StartTask(context.Background(), "t", model.TriggeredByAPI, 0)
-	assert.NoError(t, err)
+	run, err := svc.StartTask(context.Background(), "t", model.TriggeredByAPI, 0)
+	require.NoError(t, err)
+	assert.Equal(t, "r1", run.ID)
 	runner.AssertExpectations(t)
 }
 

@@ -95,6 +95,10 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) scrollWheelUp(x int) tea.Cmd {
+	if m.execView != nil && m.execView.ShowsChat() {
+		m.execView.Chat.Wheel(-1)
+		return nil
+	}
 	if m.execView != nil {
 		m.execView.Pane.ScrollUp(3)
 		m.execView.HeaderFocus = execlist.HeaderFocusNone
@@ -125,6 +129,10 @@ func (m *Model) scrollWheelUp(x int) tea.Cmd {
 }
 
 func (m *Model) scrollWheelDown(x int) tea.Cmd {
+	if m.execView != nil && m.execView.ShowsChat() {
+		m.execView.Chat.Wheel(1)
+		return nil
+	}
 	if m.execView != nil {
 		m.execView.Pane.ScrollDown(3)
 		m.execView.HeaderFocus = execlist.HeaderFocusNone
@@ -267,6 +275,10 @@ func (m *Model) updateHoverState(x, y int) {
 	// Exec view button hover — use precise X ranges.
 	if m.execView != nil {
 		m.execView.HoveredHeader = m.execView.HitAt(x, y)
+		if m.execView.ShowsChat() {
+			_, chatY := m.execView.ChatPos(x, y)
+			m.execView.Chat.Hover(chatY)
+		}
 		m.mouse.homeHover = -1
 		return
 	}
@@ -293,6 +305,9 @@ func (m Model) handleExecViewClick(x, y int) (tea.Model, tea.Cmd) {
 	}
 	// Clear keyboard header focus on any click.
 	m.execView.HeaderFocus = execlist.HeaderFocusNone
+	if chatX, chatY := m.execView.ChatPos(x, y); m.execView.ShowsChat() && chatY >= 0 {
+		return m, tea.Batch(m.focusMainPanel(), m.execView.Chat.Click(chatX, chatY))
+	}
 
 	switch m.execView.HitAt(x, y) {
 	case execlist.HeaderFocusBack:
@@ -301,6 +316,9 @@ func (m Model) handleExecViewClick(x, y int) (tea.Model, tea.Cmd) {
 		return m, m.dialogs.CopyToClipboard(m.execView.CopyValueFor(m.execView.HitAt(x, y)))
 	case execlist.HeaderFocusParams:
 		return m, m.showRunParams()
+	case execlist.HeaderFocusView:
+		newM, cmd, _ := handleKeyC(m, tea.KeyPressMsg{})
+		return newM, cmd
 	case execlist.HeaderFocusAction:
 		if ca, ok := actionConfirm(m.execView.Action()); ok {
 			return m, m.confirmAction(ca)

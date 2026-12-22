@@ -3,7 +3,7 @@
 
 <script lang="ts">
     import type { Snippet } from "svelte";
-    import { ArrowLeft, Check, Copy, Ellipsis, SlidersHorizontal } from "@lucide/svelte";
+    import { ArrowLeft, Check, Copy, SlidersHorizontal } from "@lucide/svelte";
     import Popover from "../Popover.svelte";
     import { foldToFit } from "../../actions/fold-to-fit.js";
     import { CopyFeedback } from "../../utils/clipboard.svelte.js";
@@ -49,7 +49,8 @@
         /** Shows or hides the run's CPU and memory chart; unset when there is none. */
         onToggleUsage: (() => void) | undefined;
         onBack: (() => void) | undefined;
-        actions: Snippet;
+        // Gets the facts that didn't fit, to show in its ⋯ menu.
+        actions: Snippet<[Snippet | undefined]>;
     } = $props();
 
     // The facts after the verdict, in reading order. `fold` is the order they
@@ -135,6 +136,27 @@
     </dl>
 {/snippet}
 
+{#snippet foldedList()}
+    <dl class="grid min-w-56 grid-cols-[max-content_1fr] gap-x-4 gap-y-2 px-4 py-2 text-xs">
+        {#each foldedFacts as fact (fact.key)}
+            <dt class="text-on-surface-muted">{fact.label}</dt>
+            <dd class="font-mono text-on-surface">
+                {#if fact.key === "id"}
+                    <span class="mr-2 break-all">{run.id}</span>{@render copyId()}
+                {:else if fact.key === "params"}
+                    {@render paramList()}
+                {:else if fact.key === "usage"}
+                    {@render usageToggle(fact.value)}
+                {:else if fact.key === "start" && run.startedAt}
+                    {formatFullDateTime(run.startedAt)}
+                {:else}
+                    {fact.value}
+                {/if}
+            </dd>
+        {/each}
+    </dl>
+{/snippet}
+
 {#snippet usageToggle(text: string)}
     <UsageToggle {text} live={!!live} open={usageOpen} onToggle={onToggleUsage} />
 {/snippet}
@@ -155,7 +177,7 @@
 {/snippet}
 
 <!-- One line: verdict, then the facts that fit, then the actions. Facts that
-     don't fit fold into ⋯, the ID first. -->
+     don't fit fold into the actions' ⋯ menu, the ID first. -->
 <div
     class="@container relative flex shrink-0 items-center gap-2.5 rounded-[3px] frost py-[7px] pr-3.5 pl-[18px] shadow-float"
     style:--rw-frost-wash={config.alarm}
@@ -268,37 +290,6 @@
     </div>
 
     <div class="flex shrink-0 items-center gap-2">
-        {@render actions()}
-        {#if foldedFacts.length > 0}
-            <Popover placement="bottom-end">
-                {#snippet trigger()}
-                    <span
-                        class="flex cursor-pointer items-center justify-center rounded-[3px] p-2 text-on-surface-muted bevel-neutral hover:text-primary hover:bevel-primary"
-                        title="More about this run"
-                        aria-label="More about this run"
-                    >
-                        <Ellipsis size={16} />
-                    </span>
-                {/snippet}
-                <dl class="grid min-w-56 grid-cols-[max-content_1fr] gap-x-4 gap-y-2 text-xs">
-                    {#each foldedFacts as fact (fact.key)}
-                        <dt class="text-on-surface-muted">{fact.label}</dt>
-                        <dd class="font-mono text-on-surface">
-                            {#if fact.key === "id"}
-                                <span class="mr-2 break-all">{run.id}</span>{@render copyId()}
-                            {:else if fact.key === "params"}
-                                {@render paramList()}
-                            {:else if fact.key === "usage"}
-                                {@render usageToggle(fact.value)}
-                            {:else if fact.key === "start" && run.startedAt}
-                                {formatFullDateTime(run.startedAt)}
-                            {:else}
-                                {fact.value}
-                            {/if}
-                        </dd>
-                    {/each}
-                </dl>
-            </Popover>
-        {/if}
+        {@render actions(foldedFacts.length > 0 ? foldedList : undefined)}
     </div>
 </div>

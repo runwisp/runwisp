@@ -46,6 +46,7 @@
         "@runwisp/ui": "workspace:*",
         "@types/event-source-polyfill": "^1.0.5",
         "event-source-polyfill": "^1.0.31",
+        "marked": "^18.4.4",
         "openapi-fetch": "^0.17.0",
         "zod": "^4.6.7"
     },

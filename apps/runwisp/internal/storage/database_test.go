@@ -178,6 +178,9 @@ func TestRunSummaryGroupsLogOverflowAsFailed(t *testing.T) {
 	startFailedAt := time.Date(2026, 7, 18, 12, 0, 0, 0, time.UTC)
 	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: "wontstart", Status: model.PhaseEnded, EndReason: model.EndReasonPtr(model.ReasonStartFailed), IsFailure: true, EndedAt: &startFailedAt, TriggeredBy: model.TriggeredByAPI}))
 	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: "skipped", Status: model.PhaseEnded, EndReason: model.EndReasonPtr(model.ReasonSkipped), TriggeredBy: model.TriggeredByAPI}))
+	// A failed reply to an agent chat is not a failed run of the task.
+	replyAt := startFailedAt.Add(time.Hour)
+	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: "ok", Status: model.PhaseEnded, EndReason: model.EndReasonPtr(model.ReasonAgentFailed), IsFailure: true, EndedAt: &replyAt, Message: new("why?"), TriggeredBy: model.TriggeredByUI}))
 
 	summary, err := db.GetRunSummary(ctx)
 	require.NoError(t, err)
@@ -210,6 +213,11 @@ func TestRunActivityFoldsMinutesIntoHoursFromSince(t *testing.T) {
 	add(2*time.Hour+15*time.Minute, model.ReasonSuccess, false)
 	add(2*time.Hour+20*time.Minute, model.ReasonMissed, true) // never ran: other, not failed
 	add(3*time.Hour, model.ReasonSuccess, false)              // after the window
+
+	require.NoError(t, db.CreateRun(ctx, &model.Run{
+		ID: ulid.Make().String(), TaskName: "t", Status: model.PhaseEnded, EndReason: model.EndReasonPtr(model.ReasonSuccess),
+		CreatedAt: since, Message: new("a chat reply"), TriggeredBy: model.TriggeredByUI,
+	}))
 
 	activity, err := db.GetRunActivity(ctx, since, 3)
 	require.NoError(t, err)
@@ -405,6 +413,8 @@ func TestMarkCrashedRuns(t *testing.T) {
 
 	run1 := model.Run{ID: ulid.Make().String(), TaskName: "task1", Status: model.PhaseRunning, TriggeredBy: model.TriggeredByAPI}
 	require.NoError(t, db.CreateRun(ctx, &run1))
+	run1.WaitingSince = new(time.Now()) // for an answer to its agent's question
+	require.NoError(t, db.UpdateRun(ctx, &run1))
 
 	run2 := model.Run{ID: ulid.Make().String(), TaskName: "task1", Status: model.PhasePending, TriggeredBy: model.TriggeredByAPI}
 	require.NoError(t, db.CreateRun(ctx, &run2))
@@ -421,6 +431,7 @@ func TestMarkCrashedRuns(t *testing.T) {
 	assert.Equal(t, model.PhaseEnded, r1.Status)
 	assert.Equal(t, model.EndReasonPtr(model.ReasonCrashed), r1.EndReason)
 	assert.Equal(t, -2, r1.ExitCode)
+	assert.Equal(t, "crashed", r1.DisplayStatus())
 
 	r2, _ := db.GetRun(ctx, run2.ID)
 	assert.Equal(t, model.PhasePending, r2.Status)

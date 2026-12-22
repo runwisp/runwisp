@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Tasks can run Claude Code or Codex: set `agent` and `prompt`, on a schedule, after a command that succeeded, or with `agent_when = "failure"` to have a failed command explained. The run opens as a chat in the web UI and the TUI, and you can reply to it. See [AI agents](https://docs.runwisp.com/recipes/ai-agents/).
+- With `agent_permissions = "ask"`, you're notified when an agent needs your approval, and you can allow or deny the action in the chat.
+- At most two agent runs work at the same time, replies aside; `max_agents` under `[daemon]` changes that.
+- With `RUNWISP_AUTH=off`, agent chats can't be replied to over the network unless `RUNWISP_ALLOW=agent-replies` is set.
 - Each `run` task and service keeps its CPU and memory over time. In the web UI, click the CPU and RAM in a run's header to see the chart; `GET /api/runs/{runId}/usage` returns the same history.
 - The web UI's new Resources page charts the machine's CPU and memory over the last hour to 30 days, split by task. Open it from the sidebar or the dashboard; `GET /api/system/usage` returns the same history.
 

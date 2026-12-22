@@ -162,6 +162,7 @@ func commandChanged(oldTask, newTask *model.Task) bool {
 		oldTask.Umask != newTask.Umask ||
 		oldTask.RunUser != newTask.RunUser ||
 		!reflect.DeepEqual(oldTask.ExecutionDef, newTask.ExecutionDef) ||
+		!reflect.DeepEqual(oldTask.Agent, newTask.Agent) ||
 		!reflect.DeepEqual(oldTask.Parameters, newTask.Parameters)
 }
 

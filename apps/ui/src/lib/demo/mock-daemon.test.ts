@@ -23,6 +23,10 @@ const NOT_MOCKED = new Set([
     "POST /api/hooks/tasks/{taskName}/restart",
     "GET /api/local/credentials",
     "POST /api/local/viewer-password",
+    // Replies are off in the demo, and no agent is ever at work.
+    "POST /api/runs/{runId}/reply",
+    "POST /api/runs/{runId}/answer",
+    "GET /api/runs/{runId}/chat/stream",
 ]);
 
 const routes = Object.entries(spec.paths).flatMap(([path, ops]) =>
@@ -43,6 +47,7 @@ describe("demo mock daemon", () => {
             runs: [],
             logs: {},
             frames: {},
+            chats: {},
         };
         daemon = new MockDaemon(parseSnapshot(empty, 0));
     });

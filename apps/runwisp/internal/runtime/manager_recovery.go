@@ -72,6 +72,12 @@ func (m *defaultTaskManager) resumePendingRun(ts *taskState, r *model.Run, resul
 		return r
 	}
 
+	if r.IsReply() {
+		m.startRun(ts.task, r)
+		result.Resumed++
+		return nil
+	}
+
 	if ts.task.OnOverlap == model.PolicyQueue {
 		return m.requeuePendingRun(ts, r, result)
 	}
@@ -93,7 +99,7 @@ func (m *defaultTaskManager) requeuePendingRun(ts *taskState, r *model.Run, resu
 
 func (m *defaultTaskManager) restartOrFailPendingRun(ts *taskState, r *model.Run, result *PendingRunsResult) *model.Run {
 	concurrencyLimit := ts.task.MaxConcurrentValue()
-	if len(ts.active) < concurrencyLimit {
+	if ts.running() < concurrencyLimit {
 		m.startRun(ts.task, r)
 		result.Resumed++
 		return nil

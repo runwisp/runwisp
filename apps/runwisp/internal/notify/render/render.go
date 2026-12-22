@@ -120,12 +120,33 @@ func funcMap(ctx TemplateContext) template.FuncMap {
 			if ctx.OutputTail == nil || ev == nil {
 				return ""
 			}
+			if ranAgent(ev) {
+				if answer := agentAnswer(ev.LogPath); answer != "" {
+					return answer
+				}
+			}
 			return ctx.OutputTail(ev.LogPath, 3, 300)
 		},
+		"showsOutput":  showsOutput,
 		"fingerprint":  func() string { return ctx.Fingerprint },
 		"instanceName": func() string { return cmp.Or(ctx.Name, ctx.Fingerprint) },
 	}
 }
+
+// showsOutput reports whether the built-in messages quote what the run printed:
+// when it failed, and when it was an agent's, whose answer is the point of it.
+func showsOutput(ev *notify.Event) bool {
+	switch ev.Kind {
+	case notify.KindRunFailed, notify.KindRunTimeout:
+		return true
+	case notify.KindRunSucceeded:
+		return ranAgent(ev)
+	default:
+		return false
+	}
+}
+
+func ranAgent(ev *notify.Event) bool { return ev.Run != nil && ev.Run.ChatID != nil }
 
 // jsonEscape returns a JSON-quoted string body (without surrounding quotes)
 // safe for embedding inside a JSON template.
@@ -195,6 +216,8 @@ func statusEmoji(k notify.Kind) string {
 		return "▶️"
 	case notify.KindRunLongRunning:
 		return "⏳"
+	case notify.KindRunNeedsInput:
+		return "🙋"
 	case notify.KindLogDiskPressure:
 		return "💾"
 	case notify.KindNotifyDeliveryFailed:
@@ -228,6 +251,8 @@ func statusVerb(k notify.Kind) string {
 		return "started"
 	case notify.KindRunLongRunning:
 		return "is still running"
+	case notify.KindRunNeedsInput:
+		return "needs your approval"
 	case notify.KindLogDiskPressure:
 		return "log output paused"
 	case notify.KindNotifyDeliveryFailed:
@@ -336,6 +361,8 @@ func kindSentence(e *notify.Event) string {
 		return "Run started."
 	case notify.KindRunLongRunning:
 		return longRunningSentence(e)
+	case notify.KindRunNeedsInput:
+		return "The agent asks to use " + e.Reason
 	case notify.KindLogDiskPressure:
 		return "Disk pressure is high; log capture is paused for this task until disk space is recovered."
 	case notify.KindNotifyDeliveryFailed:
@@ -356,6 +383,8 @@ func failedSentence(e *notify.Event) string {
 			return "Did not run: its container was not running."
 		case model.ReasonLogOverflow:
 			return durationSentence("Killed for exceeding log_max_size", e.Run)
+		case model.ReasonAgentFailed:
+			return durationSentence("The agent failed", e.Run)
 		}
 	}
 	code := "?"

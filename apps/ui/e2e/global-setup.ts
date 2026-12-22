@@ -22,6 +22,8 @@ async function globalSetup(_config: FullConfig): Promise<void> {
     await cp(resolve(__dirname, "fixtures/runwisp.d"), join(dataDir, "runwisp.d"), {
         recursive: true,
     });
+    // First on PATH, so a real agent CLI on this machine is never started.
+    process.env.PATH = `${resolve(__dirname, "fixtures/bin")}:${process.env.PATH ?? ""}`;
     const password = generatePassword();
 
     console.log(`[e2e] Starting daemon: ${binaryPath}`);

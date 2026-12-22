@@ -184,6 +184,7 @@ export default defineConfig({
                         },
                         { label: "Docker tasks", slug: "recipes/docker" },
                         { label: "Remote triggers", slug: "recipes/remote-trigger" },
+                        { label: "AI agents", slug: "recipes/ai-agents" },
                     ],
                 },
                 {

@@ -191,6 +191,10 @@ type Task struct {
 	// serialization.
 	HookTokens []HookToken `toml:"-" json:"-"`
 
+	// Agent is the AI agent that follows the task's command, or is the whole
+	// task when there is no command. Task-only; nil for every other task.
+	Agent *AgentSpec `toml:"-" json:"agent,omitempty" doc:"The AI agent this task runs; absent when it runs none"`
+
 	Run          string          `toml:"run,omitempty" json:"-"`
 	ExecutionDef ExecutionDef    `toml:"-"             json:"-"`
 	Compose      *TaskComposeRef `toml:"-"             json:"compose,omitempty" doc:"Provenance metadata for tasks imported from a docker compose file"`
@@ -315,9 +319,11 @@ func (t *Task) WarnAfterValue() time.Duration { return OrDefault(t.WarnAfter, 0)
 // by its timeout when one is set, otherwise only cancellable. The single place
 // `timeout` is enforced, for runs and health-check probes alike, except a
 // container run's: its clock starts once the container does, not with the
-// image build before it, so the container backend arms it itself.
+// image build before it, so the container backend arms it itself, and an
+// agent task's: the wait for a free agent slot doesn't count, so the executor
+// arms it per stage.
 func (t *Task) WithTimeout(parent context.Context) (context.Context, context.CancelFunc) {
-	if _, ok := t.ResolvedExecutionDef().(*ContainerExecution); ok {
+	if _, ok := t.ResolvedExecutionDef().(*ContainerExecution); ok || t.Agent != nil {
 		return context.WithCancel(parent)
 	}
 	if timeout := t.TimeoutValue(); timeout > 0 {

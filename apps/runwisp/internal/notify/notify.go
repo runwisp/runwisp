@@ -280,10 +280,11 @@ func (s *Service) runDispatch(ctx context.Context) {
 }
 
 // recovery returns the run.recovered copy of a success whose previous run
-// failed, or nil. It is dispatched after the success, so the coalescers have
+// failed, or nil. A reply to an agent chat recovers nothing: the task itself
+// hasn't run again. It is dispatched after the success, so the coalescers have
 // already closed the task's failure groups when it arrives.
 func (s *Service) recovery(ctx context.Context, ev *Event) *Event {
-	if s.prevRunFailed == nil || ev.Kind != KindRunSucceeded || ev.Run == nil {
+	if s.prevRunFailed == nil || ev.Kind != KindRunSucceeded || ev.Run == nil || ev.Run.Message != nil {
 		return nil
 	}
 	failed, err := s.prevRunFailed(ctx, ev.TaskName, ev.Run.ID)

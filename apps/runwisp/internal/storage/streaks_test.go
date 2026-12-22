@@ -211,3 +211,21 @@ func TestCollapseSkips(t *testing.T) {
 	require.NoError(t, err)
 	assert.EqualValues(t, 6, total)
 }
+
+// Talking about a run must not push real history out; a reply goes once the
+// runs around it are gone.
+func TestKeepRunsDoesNotCountReplies(t *testing.T) {
+	db := setupTestDB(t)
+	defer db.Close()
+	ids := addRuns(t, db, "task1", realRun, realRun, realRun, realRun, realRun, realRun)
+	for _, i := range []int{1, 4, 5} { // replies: r R r r R R
+		run, err := db.GetRun(t.Context(), ids[i])
+		require.NoError(t, err)
+		run.Message = new("why?")
+		require.NoError(t, db.UpdateRun(t.Context(), run))
+	}
+
+	got := selectedIDs(t, db, &model.Task{Name: "task1", KeepRuns: intPtr(2)})
+	assert.Equal(t, map[string]bool{ids[0]: true, ids[1]: true}, got)
+	assert.Len(t, selectedIDs(t, db, &model.Task{Name: "task1", KeepRuns: intPtr(0)}), 6)
+}

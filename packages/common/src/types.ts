@@ -10,12 +10,18 @@ export type {
   Schemas as APISchemas,
 } from "./generated/api.js";
 
-import type { components } from "./generated/api.js";
+import type { components, Run } from "./generated/api.js";
 
 export type RunSelector = components["schemas"]["RunSelector"];
 
 /** Live CPU and memory use of a task's running processes. */
 export type ResourceUsage = components["schemas"]["ResourceUsage"];
+
+/** An AI agent's chat: one turn per run, each a list of blocks. */
+export type Chat = components["schemas"]["ChatBody"];
+export type ChatTurn = components["schemas"]["ChatTurn"];
+export type ChatBlock = components["schemas"]["ChatBlock"];
+export type ChatAnswer = components["schemas"]["AnswerInputBody"]["answer"];
 
 /** The average CPU and highest memory use of a run inside one stretch of time. */
 export type UsagePoint = components["schemas"]["UsagePoint"];
@@ -62,6 +68,8 @@ export const END_REASONS = [
   "start_failed",
   "unhealthy",
   "container_down",
+  "agent_failed",
+  "needs_input",
 ] as const satisfies readonly EndReason[];
 
 // Compile-time exhaustiveness: identity-asserts that every EndReason
@@ -93,6 +101,17 @@ export function displayStatus(
     return "ended";
   }
   return phase;
+}
+
+/**
+ * What to show for a run. An agent that waits for an approval is still running,
+ * but what matters about it is the same as once it gave up waiting.
+ */
+export function runStatus(
+  run: Pick<Run, "status" | "endReason" | "waitingSince">,
+): RunStatus {
+  if (run.waitingSince) return "needs_input";
+  return displayStatus(run.status, run.endReason);
 }
 
 export function isService(kind: string | undefined | null): boolean {

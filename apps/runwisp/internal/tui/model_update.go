@@ -19,6 +19,7 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/server"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/textutil"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/views/chatpane"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/views/execlist"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/views/logfind"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/views/logpane"
@@ -147,6 +148,15 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.pendingHighlight = msg.Line + 1
 		m.pendingHighlightRun = msg.RunID
 		return m, m.resolvePendingHighlight(msg.RunID)
+	case chatpane.TurnMsg:
+		return m, m.followTurn(msg)
+	case chatpane.OpenLogMsg:
+		var cmd tea.Cmd
+		if !m.viewingRun(msg.Run.ID) {
+			cmd = m.openExecView(&msg.Run)
+		}
+		m.execView.ShowLog = true
+		return m, cmd
 	case uikit.TickMsg:
 		return m.handleTick()
 	case coalesceFlushMsg:
@@ -177,9 +187,12 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case uikit.TaskSummaryMsg:
 		m.dialogs.ApplyTaskSummary(msg)
 	default:
-		// Async results and cursor blinks for the open log-search overlay and
-		// find bar; they only ever see key presses otherwise.
-		var cmds []tea.Cmd
+		// Async results and cursor blinks for the open log-search overlay, find
+		// bar and chat; they only ever see key presses otherwise.
+		cmds := []tea.Cmd{m.updateUnsentChats(msg)}
+		if m.execView != nil && m.execView.Chat != nil {
+			cmds = append(cmds, m.execView.Chat.Update(msg))
+		}
 		if m.logSearch != nil {
 			newLS, cmd := m.logSearch.Update(msg)
 			m.logSearch = &newLS
@@ -883,6 +896,19 @@ func (m *Model) handleMetricsHistory(msg uikit.MetricsHistoryMsg) {
 	}
 }
 
+// followTurn opens the run an agent chat goes on in. One started elsewhere
+// leaves an operator alone who reads an older turn or the log.
+func (m *Model) followTurn(msg chatpane.TurnMsg) tea.Cmd {
+	ev := m.execView
+	if ev == nil || ev.Chat == nil || ev.Chat.ID() != *msg.Run.ChatID || ev.RunID() == msg.Run.ID {
+		return nil
+	}
+	if msg.After != "" && (ev.RunID() != msg.After || !ev.ShowsChat()) {
+		return nil
+	}
+	return m.openExecView(&msg.Run)
+}
+
 // viewingRun reports whether the active execView is showing the given run ID.
 func (m *Model) viewingRun(runID string) bool {
 	return m.execView != nil && m.execView.RunID() == runID
@@ -968,29 +994,44 @@ func (m *Model) handleSSEEvent(evt apiclient.RunStreamEvent) tea.Cmd {
 		return nil
 	}
 
-	var cmds []tea.Cmd
-	if runEvt.Run != nil {
-		m.execWindow.UpsertRun(*runEvt.Run)
-		m.observeLastRuns(*runEvt.Run)
-		cmds = append(cmds, m.observeDashboardRun(evt.Type, *runEvt.Run))
-
-		// Update exec view if watching this run.
-		if m.execView != nil && m.execView.RunID() == runEvt.Run.ID {
-			prevStatus := m.execView.Run.Status
-			m.execView.Run = runEvt.Run
-			if runEvt.Run.Status == model.PhaseRunning && prevStatus != model.PhaseRunning {
-				cmds = append(cmds, m.streams.StartLogStream(runEvt.Run, -int64(execlist.LogTailLines)))
-			}
-		}
-
-		// Auto-open when a single-instance service starts and user is viewing that task.
-		if m.execView == nil && runEvt.Run.Status == model.PhaseRunning &&
-			m.sidebar.ActiveTask() == runEvt.Run.TaskName &&
-			m.isSingleInstanceService(runEvt.Run.TaskName) {
-			cmds = append(cmds, m.openExecView(runEvt.Run))
-		}
+	if runEvt.Run == nil {
+		return nil
 	}
 
+	run := runEvt.Run
+	m.execWindow.UpsertRun(*run)
+	m.observeLastRuns(*run)
+	cmds := []tea.Cmd{m.observeDashboardRun(evt.Type, *run)}
+	if m.execView != nil {
+		cmds = append(cmds, m.updateExecView(run))
+	} else if run.Status == model.PhaseRunning &&
+		m.sidebar.ActiveTask() == run.TaskName &&
+		m.isSingleInstanceService(run.TaskName) {
+		// Auto-open when a single-instance service starts and user is viewing that task.
+		cmds = append(cmds, m.openExecView(run))
+	}
+	return tea.Batch(cmds...)
+}
+
+// updateExecView takes a run's change into the open run view: the run it shows,
+// or another turn of its chat.
+func (m *Model) updateExecView(run *model.Run) tea.Cmd {
+	var cmds []tea.Cmd
+	if m.execView.RunID() == run.ID {
+		started := run.Status == model.PhaseRunning && m.execView.Run.Status != model.PhaseRunning
+		m.execView.Run = run
+		if started {
+			cmds = append(cmds, m.streams.StartLogStream(run, -int64(execlist.LogTailLines)))
+		}
+		if m.execView.Chat == nil && run.ChatID != nil {
+			// The command is done and its agent started.
+			cmds = append(cmds, m.attachChat(nil))
+			m.updateLayout()
+		}
+	}
+	if m.execView.Chat != nil {
+		cmds = append(cmds, m.execView.Chat.ApplyRun(*run))
+	}
 	return tea.Batch(cmds...)
 }
 

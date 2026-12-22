@@ -57,6 +57,11 @@ const runSchema = z
         cpuTimeMs: z.number().optional(),
         stdoutLines: z.number().optional(),
         stderrLines: z.number().optional(),
+        streakId: z.string().optional(),
+        skipReason: z.string().optional(),
+        chatId: z.string().optional(),
+        message: z.string().optional(),
+        waitingSince: z.string().optional(),
     })
     .pipe(z.custom<Run>());
 

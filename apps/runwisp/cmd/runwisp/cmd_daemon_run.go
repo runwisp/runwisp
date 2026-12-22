@@ -187,6 +187,8 @@ func runDaemon(mode daemonMode, f Flags, headless bool) (err error) {
 		ViewerPassword:      cfg.ViewerPassword,
 		SessionKey:          cfg.SessionKey,
 		NoAuth:              cfg.NoAuth,
+		AllowAgentReplies:   cfg.Config.Daemon.AllowAgentReplies,
+		AgentChats:          svc.Executor,
 		TrustedProxies:      cfg.Config.Daemon.TrustedProxies,
 		APITokens:           cfg.Config.Daemon.APITokens,
 		ViewerAPITokens:     cfg.Config.Daemon.ViewerAPITokens,
