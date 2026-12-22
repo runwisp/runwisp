@@ -298,6 +298,26 @@ func TestNotificationsPanel_BadgeIsServerAuthoritative(t *testing.T) {
 	}
 }
 
+func TestNotificationsPanel_SyncHistoricalUpdatesExistingRows(t *testing.T) {
+	p := NewPanel()
+	now := time.Now()
+	p.LoadHistorical([]server.NotificationDTO{unreadNotification("01A", "error", now, "failed")})
+	p.SetUnread(1)
+
+	if !p.SyncHistorical([]server.NotificationDTO{
+		readNotification("01A", "error", now, "failed"),
+		unreadNotification("01B", "warn", now, "new"),
+	}) {
+		t.Fatal("SyncHistorical should report changed rows")
+	}
+	if got := p.UnreadItems(); len(got) != 1 || got[0].ID != "01B" {
+		t.Fatalf("unread items = %+v, want only 01B", got)
+	}
+	if got := len(p.items); got != 2 {
+		t.Fatalf("total rows = %d, want 2", got)
+	}
+}
+
 func TestNotificationsPanel_LoadHistoricalDoesNotTouchUnread(t *testing.T) {
 	p := NewPanel()
 	now := time.Now()

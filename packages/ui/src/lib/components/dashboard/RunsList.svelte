@@ -66,6 +66,7 @@
         usageBars = false,
         folded = false,
         onToggleFold,
+        onClearFilters,
     }: {
         items: Run[];
         total: number;
@@ -116,6 +117,8 @@
         // run detail the width. Omitted where the screen keeps the list open.
         folded?: boolean;
         onToggleFold?: (() => void) | undefined;
+        /** Called before resetting filters so a parent-owned search box can clear too. */
+        onClearFilters?: (() => void) | undefined;
     } = $props();
 
     const scales = $derived(usageBars ? runScalesByTask(items) : undefined);
@@ -343,6 +346,7 @@
     // An empty list under filters says so, rather than claiming no runs exist.
     const filtered = $derived(activeFilterCount(filters) > 0 || filters.search !== "");
     function clearFilters() {
+        onClearFilters?.();
         filters = {
             ...emptyRunFilters(),
             sortDirection: filters.sortDirection,

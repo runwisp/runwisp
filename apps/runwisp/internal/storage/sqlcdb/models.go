@@ -83,4 +83,5 @@ type TaskRegistration struct {
 	PausedAt    *time.Time `json:"paused_at"`
 	ResumedAt   *time.Time `json:"resumed_at"`
 	LastRunAt   *time.Time `json:"last_run_at"`
+	Unscheduled bool       `json:"unscheduled"`
 }

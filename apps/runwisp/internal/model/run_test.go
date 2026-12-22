@@ -40,6 +40,7 @@ func TestRun_IsRetryable_NeverExecutedReasonsAreExcluded(t *testing.T) {
 	}{
 		{"success is not retryable", ReasonSuccess, false},
 		{"skipped is not retryable", ReasonSkipped, false},
+		{"dst_skipped is not retryable", ReasonDSTSkipped, false},
 		{"missed is not retryable", ReasonMissed, false},
 		{"queue_full is not retryable", ReasonQueueFull, false},
 		{"failed is retryable", ReasonFailed, true},

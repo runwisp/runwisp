@@ -54,7 +54,13 @@ func SnapshotCatchupAnchors(ctx context.Context, db storage.RunRepository, tasks
 		// Skipping a held task also skips EnsureTaskRegistered, so it gets no
 		// first-seen anchor until it becomes schedulable. Anchoring while held
 		// would page the operator for every tick cron ran perfectly well.
+		// One registered before the hold is marked instead, so the boot after the
+		// hold lifts knows to start counting afresh.
 		if !task.Schedulable() {
+			if err := db.MarkTaskUnscheduled(ctx, task.Name); err != nil {
+				slog.Warn("Failed to mark task as unscheduled", "task", task.Name, "err", err)
+				errs++
+			}
 			continue
 		}
 		// Persist first-seen timestamp; INSERT OR IGNORE is a no-op on every
@@ -64,6 +70,11 @@ func SnapshotCatchupAnchors(ctx context.Context, db storage.RunRepository, tasks
 		// that pause in RestorePauses, which runs after this.
 		if _, err := db.EnsureTaskRegistered(ctx, task.Name, now, task.StartsPaused()); err != nil {
 			slog.Warn("Failed to register task for catch-up", "task", task.Name, "err", err)
+			errs++
+			continue
+		}
+		if err := db.AdvanceTaskRegistrationAnchor(ctx, task.Name, now); err != nil {
+			slog.Warn("Failed to advance catch-up anchor", "task", task.Name, "err", err)
 			errs++
 			continue
 		}

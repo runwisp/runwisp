@@ -373,12 +373,14 @@ type NotificationUnreadCountMsg struct {
 	Err   error
 }
 
-// NotificationsLoadedMsg delivers the initial page of notifications fetched
-// at startup so the expanded panel is populated immediately, instead of
-// waiting for a fresh SSE event.
+// NotificationsLoadedMsg delivers a page of notifications fetched at startup
+// so the expanded panel is populated immediately, instead of waiting for a
+// fresh SSE event. Resync marks a reconnect refresh: existing rows are updated
+// from the server too, not just newly seen ones.
 type NotificationsLoadedMsg struct {
-	Items []server.NotificationDTO
-	Err   error
+	Items  []server.NotificationDTO
+	Err    error
+	Resync bool
 }
 
 // NotificationReadStateMsg is the result of a per-notification mark-read or

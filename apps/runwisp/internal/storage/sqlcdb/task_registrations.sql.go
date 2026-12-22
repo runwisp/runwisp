@@ -11,6 +11,25 @@ import (
 	"time"
 )
 
+const advanceTaskRegistrationAnchor = `-- name: AdvanceTaskRegistrationAnchor :exec
+UPDATE task_registrations
+SET first_seen_at = ?1, unscheduled = 0
+WHERE task_name = ?2 AND unscheduled = 1
+`
+
+type AdvanceTaskRegistrationAnchorParams struct {
+	FirstSeenAt time.Time `json:"first_seen_at"`
+	TaskName    string    `json:"task_name"`
+}
+
+// Moves the catch-up anchor of a task marked unscheduled to the moment it
+// became schedulable again. The pause state is untouched. A no-op for a task
+// that was schedulable all along.
+func (q *Queries) AdvanceTaskRegistrationAnchor(ctx context.Context, arg AdvanceTaskRegistrationAnchorParams) error {
+	_, err := q.db.ExecContext(ctx, advanceTaskRegistrationAnchor, arg.FirstSeenAt, arg.TaskName)
+	return err
+}
+
 const bumpTaskLastRun = `-- name: BumpTaskLastRun :exec
 UPDATE task_registrations SET last_run_at = ?1
 WHERE task_name = ?2
@@ -75,7 +94,7 @@ func (q *Queries) EnsureTaskRegistered(ctx context.Context, arg EnsureTaskRegist
 }
 
 const getTaskRegistration = `-- name: GetTaskRegistration :one
-SELECT task_name, first_seen_at, paused_at, resumed_at, last_run_at FROM task_registrations WHERE task_name = ?
+SELECT task_name, first_seen_at, paused_at, resumed_at, last_run_at, unscheduled FROM task_registrations WHERE task_name = ?
 `
 
 func (q *Queries) GetTaskRegistration(ctx context.Context, taskName string) (TaskRegistration, error) {
@@ -87,6 +106,7 @@ func (q *Queries) GetTaskRegistration(ctx context.Context, taskName string) (Tas
 		&i.PausedAt,
 		&i.ResumedAt,
 		&i.LastRunAt,
+		&i.Unscheduled,
 	)
 	return i, err
 }
@@ -121,6 +141,15 @@ func (q *Queries) ListPausedTaskSchedules(ctx context.Context) ([]ListPausedTask
 		return nil, err
 	}
 	return items, nil
+}
+
+const markTaskUnscheduled = `-- name: MarkTaskUnscheduled :exec
+UPDATE task_registrations SET unscheduled = 1 WHERE task_name = ?
+`
+
+func (q *Queries) MarkTaskUnscheduled(ctx context.Context, taskName string) error {
+	_, err := q.db.ExecContext(ctx, markTaskUnscheduled, taskName)
+	return err
 }
 
 const pauseTaskSchedule = `-- name: PauseTaskSchedule :exec

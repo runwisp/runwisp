@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/apiclient"
@@ -1543,5 +1544,69 @@ func TestHandleSSEEvent_ResyncRefetches(t *testing.T) {
 	m := newTestModel(nil)
 	if cmd := m.handleSSEEvent(apiclient.RunStreamEvent{Type: "resync", Data: []byte(`{}`)}); cmd == nil {
 		t.Fatal("expected a refetch command on resync")
+	}
+}
+
+func TestHandleSSEEvent_TasksChangedRefetchesTasks(t *testing.T) {
+	m := newTestModel(nil)
+	if cmd := m.handleSSEEvent(apiclient.RunStreamEvent{Type: "tasks.changed", Data: []byte(`{}`)}); cmd == nil {
+		t.Fatal("expected a refetch command on tasks.changed")
+	}
+}
+
+func TestHandleNotificationsLoaded_ResyncUpdatesExistingRows(t *testing.T) {
+	m := newTestModel(nil)
+	now := time.Now()
+	m.notifications.Upsert(server.NotificationDTO{
+		ID:             "n1",
+		Severity:       "error",
+		Count:          1,
+		LastOccurredAt: now,
+		Title:          "failed",
+	})
+	read := server.NotificationDTO{
+		ID:             "n1",
+		Severity:       "error",
+		Count:          1,
+		LastOccurredAt: now,
+		Title:          "failed",
+		ReadAt:         &now,
+	}
+	m.handleNotificationsLoaded(uikit.NotificationsLoadedMsg{Items: []server.NotificationDTO{read}, Resync: true})
+	if got := m.notifications.UnreadItems(); len(got) != 0 {
+		t.Fatalf("expected resynced row to be read, got %+v", got)
+	}
+}
+
+func TestHandleRunDeleted_RemovesRunEverywhere(t *testing.T) {
+	m := newTestModel(nil)
+	run := model.Run{ID: "r-del", TaskName: "t1", Status: model.PhaseRunning}
+	m.execWindow.UpsertRun(run)
+	ev := execlist.NewExecView(&run)
+	m.execView = &ev
+	m.lastRuns["t1"] = run
+	m.lastEnded["t1"] = run
+
+	cmd := m.handleSSEEvent(apiclient.RunStreamEvent{
+		Type: "run.deleted",
+		Data: []byte(`{"runId":"r-del","taskName":"t1"}`),
+	})
+	if cmd == nil {
+		t.Fatal("expected commands after run.deleted")
+	}
+	if m.execWindow.FindRun("r-del") != nil {
+		t.Fatal("deleted run still in exec window")
+	}
+	if m.execWindow.TotalCount() != 0 {
+		t.Fatalf("exec window total = %d, want 0", m.execWindow.TotalCount())
+	}
+	if m.viewingRun("r-del") {
+		t.Fatal("deleted run exec view should have closed")
+	}
+	if _, ok := m.lastRuns["t1"]; ok {
+		t.Fatal("deleted run still recorded as last run")
+	}
+	if _, ok := m.lastEnded["t1"]; ok {
+		t.Fatal("deleted run still recorded as last ended run")
 	}
 }

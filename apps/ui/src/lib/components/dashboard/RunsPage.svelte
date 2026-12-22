@@ -87,6 +87,7 @@
                     usageBars
                     folded={rail.listFolded}
                     onToggleFold={rail.collapsible ? rail.toggleList : undefined}
+                    onClearFilters={() => headerSearchStore.clear()}
                 />
             </div>
         {/if}

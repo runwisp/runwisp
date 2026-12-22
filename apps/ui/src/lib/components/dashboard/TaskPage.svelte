@@ -208,13 +208,9 @@
             : `Trigger a new run of ${task.name}?`,
     );
 
-    let highlightLine = $state<number | null>(null);
-
-    $effect(() => {
-        if (initialHighlightLine !== null) {
-            highlightLine = initialHighlightLine;
-        }
-    });
+    // The URL owns the highlight: switching runs drops `?line`, so clear the
+    // old line target instead of replaying it on the newly selected run.
+    let highlightLine = $derived(initialHighlightLine);
 
     // Filters are applied server-side, so an empty list under a filter means
     // "no matches", not "never ran": keep the list and its filter on screen.

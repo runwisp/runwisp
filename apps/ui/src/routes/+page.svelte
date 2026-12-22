@@ -11,7 +11,7 @@
     import { RunMotion, type DaemonStats } from "@runwisp/ui";
     import AsyncDataView from "$lib/components/AsyncDataView.svelte";
     import { runsApi } from "$lib/api";
-    import { runUpdatesStore, systemStore, taskStore } from "$lib/stores";
+    import { connectionStore, runUpdatesStore, systemStore, taskStore } from "$lib/stores";
     import { mergeRuns } from "$lib/utils/overview-runs";
     import { AsyncData } from "$lib/utils/async-data.svelte";
     import type { Run, RunActivity } from "@runwisp/common";
@@ -120,6 +120,10 @@
     $effect(() => {
         const unsubscribe = runUpdatesStore.subscribeToUpdates((event) => {
             loadActivitySoon();
+            // Tasks carry nextRunAt and their own lastRun, which the overview
+            // falls back to for runs outside the capped lists below. Any run
+            // event can outdate them. (The layout handles tasks.changed.)
+            taskStore.refreshSoon();
             if (event.type === "run.deleted") {
                 const { runId } = event.data;
                 dashState.recentRuns = dashState.recentRuns.filter((r) => r.id !== runId);
@@ -138,23 +142,22 @@
                 isRunning,
             );
 
-            // A new run means the scheduler advanced that task's nextRunAt,
-            // refetch tasks so "Up next" and next-run columns stay current.
-            // (tasks.changed is already handled by the layout.)
-            // Pointless when the local scheduler is inactive (station mode):
-            // nextRunAt is always empty and that UI is hidden anyway.
-            if (event.type === "run.created") {
-                dashState.totalRuns += 1;
-                if (systemStore.schedulingActive) {
-                    taskStore.refreshSoon();
-                }
-            }
+            if (event.type === "run.created") dashState.totalRuns += 1;
+        });
+
+        // A reconnect/resync refetches the snapshot, but merging it into the
+        // stale lists can never drop runs that ended or were deleted while
+        // events were lost. Clear them so the snapshot replaces the state.
+        const offReconnect = connectionStore.onReconnect(() => {
+            dashState.recentRuns = [];
+            dashState.runningRuns = [];
         });
 
         void pageData.fetch();
 
         return () => {
             unsubscribe();
+            offReconnect();
         };
     });
 

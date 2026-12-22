@@ -38,13 +38,16 @@ const unreadResponseSchema = z.object({
     count: z.number().int().nonnegative(),
 });
 
+// A negative unreadCount is the server's "count query failed" sentinel: the
+// rest of the payload (including the notification row) is still valid, so the
+// schema accepts it and the handlers ignore only the count field.
 const unreadCountChangedSchema = z.object({
-    unreadCount: z.number().int().nonnegative(),
+    unreadCount: z.number().int(),
 });
 
 const streamEnvelopeSchema = z.object({
     notification: notificationSchema,
-    unreadCount: z.number().int().nonnegative(),
+    unreadCount: z.number().int(),
 });
 
 interface NotificationStoreDeps {
@@ -237,7 +240,7 @@ class NotificationStore {
                 return;
             }
             this.#applyUpdate(parsed.data.notification);
-            this.#unread = parsed.data.unreadCount;
+            if (parsed.data.unreadCount >= 0) this.#unread = parsed.data.unreadCount;
         };
         this.#unsubscribes.push(
             this.#events.subscribe("notification.created", onNotification("notification.created")),
@@ -248,7 +251,7 @@ class NotificationStore {
                     this.#logger.warn("Invalid unread-count SSE payload", parsed.error);
                     return;
                 }
-                this.#unread = parsed.data.unreadCount;
+                if (parsed.data.unreadCount >= 0) this.#unread = parsed.data.unreadCount;
             }),
         );
     }

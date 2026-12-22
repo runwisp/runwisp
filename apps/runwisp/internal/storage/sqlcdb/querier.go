@@ -10,6 +10,10 @@ import (
 )
 
 type Querier interface {
+	// Moves the catch-up anchor of a task marked unscheduled to the moment it
+	// became schedulable again. The pause state is untouched. A no-op for a task
+	// that was schedulable all along.
+	AdvanceTaskRegistrationAnchor(ctx context.Context, arg AdvanceTaskRegistrationAnchorParams) error
 	// Only moves forward: a backdated row (a missed tick, a jittered run) must not
 	// pull the anchor back behind a run already recorded.
 	BumpTaskLastRun(ctx context.Context, arg BumpTaskLastRunParams) error
@@ -123,6 +127,7 @@ type Querier interface {
 	MarkCrashedRuns(ctx context.Context, endedAt *time.Time) (int64, error)
 	MarkNotificationRead(ctx context.Context, arg MarkNotificationReadParams) (int64, error)
 	MarkNotificationUnread(ctx context.Context, id string) (int64, error)
+	MarkTaskUnscheduled(ctx context.Context, taskName string) error
 	// When the Nth newest real (not skipped) ended run was created: the oldest one
 	// keep_runs = N + 1 keeps.
 	NthNewestRealRunCreatedAt(ctx context.Context, arg NthNewestRealRunCreatedAtParams) (time.Time, error)

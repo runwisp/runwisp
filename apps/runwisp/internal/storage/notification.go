@@ -147,6 +147,7 @@ func (db *SQLiteDatabase) UpsertByFingerprint(ctx context.Context, n *Notificati
 		Count:           newCount,
 		OccurrencesJson: mergedJSON,
 		LastOccurredAt:  lastOccurredAt,
+		Severity:        n.Severity,
 		Title:           n.Title,
 		Body:            n.Body,
 		RunID:           n.RunID,

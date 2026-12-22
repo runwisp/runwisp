@@ -149,6 +149,34 @@ describe("buildTaskOverviews", () => {
         expect(result.at(0)?.state).toBe("running");
     });
 
+    it("falls back to the task's lastRun when it is older than the recent-runs window", () => {
+        const last = makeRun("nightly", {
+            id: "older",
+            startedAt: "2024-06-01T00:00:00Z",
+            endReason: "failed",
+            isFailure: true,
+            exitCode: 2,
+        });
+        const [overview] = buildTaskOverviews(
+            [makeTask("nightly", { lastRun: last, lastEndedRun: last })],
+            [],
+            [],
+        );
+        expect(overview?.lastRun?.id).toBe("older");
+        expect(overview?.lastStatus).toBe("failed");
+        expect(overview?.state).toBe("attention");
+    });
+
+    it("treats the task's running lastRun as running when the running-runs window omits it", () => {
+        const running = makeRun("slow", {
+            status: "running",
+            startedAt: "2024-06-01T00:00:00Z",
+        });
+        const [overview] = buildTaskOverviews([makeTask("slow", { lastRun: running })], [], []);
+        expect(overview?.state).toBe("running");
+        expect(overview?.lastStatus).toBe("running");
+    });
+
     it("prefers most recent run by timestamp when multiple runs for same task", () => {
         const tasks = [makeTask("backup-db")];
         const older = makeRun("backup-db", {
