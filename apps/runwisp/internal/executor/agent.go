@@ -342,22 +342,22 @@ func (r *RoutingExecutor) commandReport(task *model.Task, run *model.Run, cmd *c
 	return b.String()
 }
 
-// outputTail is the end of a log, whole lines up to max bytes, and whether
+// outputTail is the end of a log, whole lines up to limit bytes, and whether
 // anything before it was left out.
-func outputTail(logPath string, max int) (tail string, cut bool) {
-	// No line is shorter than its newline, so this many always fill max.
-	lines, first, total, err := logutil.ReadLineRange(logPath, -int64(max), int64(max))
+func outputTail(logPath string, limit int) (tail string, cut bool) {
+	// No line is shorter than its newline, so this many always fill limit.
+	lines, first, total, err := logutil.ReadLineRange(logPath, -int64(limit), int64(limit))
 	if err != nil {
 		return "", false
 	}
 	from, size := len(lines), 0
-	for from > 0 && size+len(lines[from-1].Text)+1 <= max {
+	for from > 0 && size+len(lines[from-1].Text)+1 <= limit {
 		from--
 		size += len(lines[from].Text) + 1
 	}
 	if from == len(lines) && from > 0 {
 		last := lines[from-1].Text // one line longer than all the room there is
-		return strings.ToValidUTF8(last[len(last)-max:], ""), true
+		return strings.ToValidUTF8(last[len(last)-limit:], ""), true
 	}
 	var b strings.Builder
 	for _, line := range lines[from:] {

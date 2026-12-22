@@ -547,7 +547,7 @@ func (m *Model) signIn() tea.Cmd {
 	if !m.CanSignIn() {
 		return nil
 	}
-	return tea.ExecProcess(exec.Command("sh", "-c", m.chat.SignInCommand), nil)
+	return tea.ExecProcess(exec.Command("/bin/sh", "-c", m.chat.SignInCommand), nil)
 }
 
 // handleChoiceKey moves between the answers; left of the first one no answer
