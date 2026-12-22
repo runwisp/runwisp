@@ -24,6 +24,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - In the web UI, notifications show the whole task name, with what happened and when on the line below, in Needs attention, the bell and the Notifications page. Needs attention labels them as unread notifications, apart from the failing tasks.
 - In the web UI, a failing task in Needs attention says what happened, when, and when it runs next in two short lines.
 - The daemon logs a warning when it can't save a log's line numbering during rotation, for example on a full disk.
+- The web UI overview shows a task's last run even when it is older than the recent-runs window, and a task with a run in progress shows as running.
+- The TUI no longer offers Retry for a run skipped for daylight saving time.
+- The web UI overview clears runs from the previous connection when it reconnects.
+- **Clear filters** on the web UI Runs page also clears the header search.
+- The TUI picks up changed task definitions after a reload, removes runs deleted by another client from every view including an open run, and refreshes notification read state when the event stream reconnects.
+- When a cron hold lifts or a task gets its schedule back, missed-tick counting starts from that handover instead of an older anchor, so ticks cron already ran are not reported as missed or run again.
+- Stopping a service while it starts or restarts no longer leaves instances running.
+- A coalesced in-app notification takes the severity of its newest occurrence.
+- A task printing an ANSI cursor-move sequence with an enormous coordinate no longer makes the daemon allocate without bound.
 
 ## [1.14.0] - 2026-12-15
 

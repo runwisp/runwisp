@@ -170,6 +170,41 @@ test.describe("dashboard", () => {
         await markRead;
     });
 
+    test("a task whose run ends outside the recent-runs window stops showing as running", async ({
+        authenticatedPage: page,
+        daemonState,
+    }) => {
+        const run = await triggerRunViaAPI(page, "slow-task", daemonState.token);
+
+        // The recent-runs window is full of newer runs of another task, so only
+        // the task's own lastRun knows about the run in progress.
+        const newer = new Date(Date.now() + 3_600_000).toISOString();
+        const items = Array.from({ length: 16 }, (_, i) => ({
+            ...run,
+            id: `newer-${i.toString()}`,
+            taskName: "echo-task",
+            status: "ended",
+            endReason: "succeeded",
+            createdAt: newer,
+            startedAt: newer,
+        }));
+        await page.route(/\/api\/runs(\?|$)/, async (route) => {
+            await route.fulfill({ json: { items, total: items.length } });
+        });
+
+        const streaming = page.waitForResponse((res) => res.url().includes("/api/events/stream"));
+        await page.goto("/");
+        await streaming;
+        const row = page.getByRole("main").getByRole("button", { name: /^slow-task / });
+        await expect(row.getByText("Running", { exact: true }).first()).toBeVisible();
+
+        const stopped = await page.request.post(`/api/runs/${run.id}/stop`, {
+            headers: { Authorization: `Bearer ${daemonState.token}` },
+        });
+        expect(stopped.status()).toBeLessThan(400);
+        await expect(row.getByText("Running", { exact: true })).toHaveCount(0);
+    });
+
     test("displays system stats section", async ({ authenticatedPage: page }) => {
         await page.goto("/");
 

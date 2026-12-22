@@ -146,9 +146,9 @@ func (m *recordingManager) ServiceSnapshot(name string) (model.ServiceSnapshot, 
 }
 
 // applyDiff runs one reconcile's apply step over the two task sets, with no
-// scheduler (the nil checks in apply cover that) and no DB — neither the Changed
-// nor the Restamped path touches storage. It returns the non-fatal notices apply
-// produced (e.g. an autostart flip reload deliberately doesn't act on).
+// scheduler (the nil checks in apply cover that). It returns the non-fatal
+// notices apply produced (e.g. an autostart flip reload deliberately doesn't act
+// on).
 func applyDiff(old, updated map[string]*model.Task) (*recordingManager, *TaskRegistry, config.Diff, []string) {
 	return applyDiffWith(&recordingManager{}, old, updated)
 }
@@ -157,7 +157,7 @@ func applyDiff(old, updated map[string]*model.Task) (*recordingManager, *TaskReg
 // pre-set the service snapshot state the reload warning keys off.
 func applyDiffWith(mgr *recordingManager, old, updated map[string]*model.Task) (*recordingManager, *TaskRegistry, config.Diff, []string) {
 	registry := NewTaskRegistry(old)
-	r := &Reconciler{registry: registry, manager: mgr}
+	r := &Reconciler{registry: registry, manager: mgr, db: newHoldCatchupDB(), now: time.Now}
 
 	diff := config.DiffTasks(old, updated)
 	warnings := r.apply(diff, old, updated)

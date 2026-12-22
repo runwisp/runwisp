@@ -651,14 +651,24 @@ func (sm *StreamManager) FetchUnreadCount() tea.Cmd {
 // notifications. The result seeds the panel so the expanded view isn't empty
 // while the SSE stream waits for new events.
 func (sm *StreamManager) FetchNotifications() tea.Cmd {
+	return sm.fetchNotifications(false)
+}
+
+// RefreshNotifications reloads the most recent page after a reconnect resync,
+// updating rows already in the panel as well as adding missed ones.
+func (sm *StreamManager) RefreshNotifications() tea.Cmd {
+	return sm.fetchNotifications(true)
+}
+
+func (sm *StreamManager) fetchNotifications(resync bool) tea.Cmd {
 	client := sm.client
 	ctx := sm.streamCtx
 	return func() tea.Msg {
 		page, err := client.ListNotifications(ctx, notifications.InitialPageSize, "")
 		if err != nil {
-			return uikit.NotificationsLoadedMsg{Err: err}
+			return uikit.NotificationsLoadedMsg{Err: err, Resync: resync}
 		}
-		return uikit.NotificationsLoadedMsg{Items: page.Items}
+		return uikit.NotificationsLoadedMsg{Items: page.Items, Resync: resync}
 	}
 }
 

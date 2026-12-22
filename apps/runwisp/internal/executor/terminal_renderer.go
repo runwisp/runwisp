@@ -227,7 +227,7 @@ func (tr *TerminalRenderer) handleControl(c byte) {
 			tr.curCol--
 		}
 	case '\t':
-		next := (tr.curCol/8 + 1) * 8
+		next := min((tr.curCol/8+1)*8, maxRowCells)
 		for tr.curCol < next {
 			tr.writeRune(' ')
 		}
@@ -264,7 +264,7 @@ func (tr *TerminalRenderer) handleCSI() {
 	case 'B': // cursor down
 		tr.cursorDown(tr.param(0, 1))
 	case 'C': // cursor forward
-		tr.curCol += tr.param(0, 1)
+		tr.advanceCol(tr.param(0, 1))
 	case 'D': // cursor back
 		tr.curCol -= tr.param(0, 1)
 		if tr.curCol < 0 {
@@ -277,7 +277,7 @@ func (tr *TerminalRenderer) handleCSI() {
 		tr.cursorUp(tr.param(0, 1))
 		tr.curCol = 0
 	case 'G': // cursor horizontal absolute (1-based)
-		tr.curCol = max(0, tr.param(0, 1)-1)
+		tr.curCol = min(max(0, tr.param(0, 1)-1), maxRowCells)
 	case 'H', 'f': // cursor position row;col (1-based)
 		tr.cursorPos(tr.param(0, 1), tr.param(1, 1))
 	case 'J': // erase in display
@@ -334,13 +334,34 @@ func (tr *TerminalRenderer) param(i, def int) int {
 // --- cursor / region operations ---
 
 func (tr *TerminalRenderer) cur() *termRow {
+	if tr.curRow < 0 {
+		tr.curRow = 0
+	}
+	// Clamp here as a backstop for every cursor move: a hostile or corrupted
+	// escape sequence ("CSI 999999999H") must not allocate unbounded rows.
+	if tr.curRow > maxRegionRows {
+		tr.curRow = maxRegionRows
+	}
 	for tr.curRow >= len(tr.rows) {
 		tr.rows = append(tr.rows, &termRow{})
 	}
 	return tr.rows[tr.curRow]
 }
 
+// advanceCol moves the cursor right by n columns, clamped to maxRowCells so a
+// huge CSI C parameter cannot allocate unbounded padding.
+func (tr *TerminalRenderer) advanceCol(n int) {
+	if n > maxRowCells || tr.curCol > maxRowCells-n {
+		tr.curCol = maxRowCells
+		return
+	}
+	tr.curCol += n
+}
+
 func (tr *TerminalRenderer) writeRune(r rune) {
+	if tr.curCol > maxRowCells {
+		tr.curCol = maxRowCells
+	}
 	row := tr.cur()
 	for len(row.cells) < tr.curCol {
 		row.cells = append(row.cells, termCell{r: ' '})
@@ -406,7 +427,11 @@ func (tr *TerminalRenderer) cursorUp(n int) {
 func (tr *TerminalRenderer) cursorDown(n int) {
 	tr.recordRegionFrame()
 	tr.screenLocked = true
-	tr.curRow += n
+	if n > maxRegionRows || tr.curRow > maxRegionRows-n {
+		tr.curRow = maxRegionRows
+	} else {
+		tr.curRow += n
+	}
 	tr.cur()
 	tr.scrollIfNeeded()
 	tr.dirty = true
@@ -415,8 +440,8 @@ func (tr *TerminalRenderer) cursorDown(n int) {
 func (tr *TerminalRenderer) cursorPos(row, col int) {
 	tr.recordRegionFrame()
 	tr.screenLocked = true
-	tr.curRow = max(0, row-1)
-	tr.curCol = max(0, col-1)
+	tr.curRow = min(max(0, row-1), maxRegionRows)
+	tr.curCol = min(max(0, col-1), maxRowCells)
 	tr.cur()
 	tr.scrollIfNeeded()
 	tr.dirty = true

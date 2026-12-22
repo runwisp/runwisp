@@ -8,8 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oklog/ulid/v2"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/config"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/storage"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -28,13 +30,15 @@ import (
 // retroactively charged to RunWisp.
 type holdCatchupDB struct {
 	*testutil.MockRunRepository
-	registered map[string]time.Time
+	registered  map[string]time.Time
+	unscheduled map[string]bool
 }
 
 func newHoldCatchupDB() *holdCatchupDB {
 	return &holdCatchupDB{
 		MockRunRepository: new(testutil.MockRunRepository),
 		registered:        map[string]time.Time{},
+		unscheduled:       map[string]bool{},
 	}
 }
 
@@ -44,6 +48,21 @@ func (d *holdCatchupDB) EnsureTaskRegistered(_ context.Context, name string, fir
 	}
 	d.registered[name] = firstSeen
 	return true, nil
+}
+
+func (d *holdCatchupDB) MarkTaskUnscheduled(_ context.Context, name string) error {
+	if _, ok := d.registered[name]; ok {
+		d.unscheduled[name] = true
+	}
+	return nil
+}
+
+func (d *holdCatchupDB) AdvanceTaskRegistrationAnchor(_ context.Context, name string, at time.Time) error {
+	if d.unscheduled[name] {
+		d.registered[name] = at
+		delete(d.unscheduled, name)
+	}
+	return nil
 }
 
 func (d *holdCatchupDB) ForgetTaskRegistrationsExcept(context.Context, []string) error {
@@ -223,6 +242,111 @@ func TestReconcileRegistersTaskWhenHoldLifts(t *testing.T) {
 		"the cron entry has to exist now, or the handover silently dropped the job")
 	assert.Equal(t, now, db.registered["backup"],
 		"and the catch-up anchor starts at the handover, not at some later restart")
+}
+
+// TestReconcileHoldLiftMovesExistingCatchUpAnchor covers a task that already
+// had a registration row from before it was held by cron. When the hold lifts,
+// the anchor must move to the handover time; otherwise the next boot counts
+// the held window (ticks cron ran fine) as RunWisp's missed ticks.
+func TestReconcileHoldLiftMovesExistingCatchUpAnchor(t *testing.T) {
+	ctx := context.Background()
+	db, err := storage.New(":memory:")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+
+	catchUp := 10
+	free := &model.Task{
+		Name:       "backup",
+		Cron:       "0 * * * *",
+		Run:        "backup.sh",
+		CatchUp:    &catchUp,
+		Source:     model.SourceCron,
+		SourceFile: "/etc/cron.d/backup",
+	}
+	held := *free
+	held.HeldBy = model.HeldByCron
+
+	t0 := time.Date(2026, 7, 30, 0, 0, 0, 0, time.UTC)
+	_, err = db.EnsureTaskRegistered(ctx, "backup", t0, false)
+	require.NoError(t, err)
+	lastRun := t0.Add(time.Hour)
+	require.NoError(t, db.CreateRun(ctx, &model.Run{
+		ID:          ulid.Make().String(),
+		TaskName:    "backup",
+		Status:      model.PhaseEnded,
+		EndReason:   model.EndReasonPtr(model.ReasonSuccess),
+		TriggeredBy: model.TriggeredByCron,
+		CreatedAt:   lastRun,
+	}))
+
+	apply := func(now time.Time, oldTasks, newTasks map[string]*model.Task) {
+		sched := NewScheduler(&fakeTaskRunner{}, oldTasks, time.UTC, nil)
+		_, err := sched.Start()
+		require.NoError(t, err)
+		defer sched.Stop()
+		r := &Reconciler{
+			registry:  NewTaskRegistry(oldTasks),
+			manager:   &recordingManager{},
+			scheduler: sched,
+			db:        db,
+			now:       func() time.Time { return now },
+		}
+		r.apply(config.DiffTasks(oldTasks, newTasks), oldTasks, newTasks)
+	}
+
+	// Cron comes back and owns the task; later it retires again.
+	apply(lastRun.Add(30*time.Minute), taskSet(free), taskSet(&held))
+	handover := time.Date(2026, 7, 30, 4, 30, 0, 0, time.UTC)
+	apply(handover, taskSet(&held), taskSet(free))
+
+	reg, err := db.GetTaskRegistration(ctx, "backup")
+	require.NoError(t, err)
+	require.NotNil(t, reg)
+	assert.True(t, reg.FirstSeenAt.Equal(handover),
+		"anchor = %s, want handover %s", reg.FirstSeenAt, handover)
+
+	// A restart shortly after the handover must not report the held window.
+	restart := handover.Add(10 * time.Minute)
+	result := runCatchUp(ctx, db, map[string]*model.Task{"backup": free}, &fakeTaskRunner{}, restart, time.UTC)
+	assert.Equal(t, 0, result.Triggered, "ticks during the hold are not RunWisp's to catch up")
+	assert.Equal(t, 0, result.Errors)
+}
+
+// TestCatchUpHoldLiftedAcrossRestart covers a hold that lifts while the daemon
+// is down, so no reload sees it. The hold itself can land in a reload or at a
+// boot; either way the ticks cron ran must not be re-run.
+func TestCatchUpHoldLiftedAcrossRestart(t *testing.T) {
+	catchUp := 10
+	free := heldCronTask("backup", "0 * * * *")
+	free.HeldBy = model.HeldByNothing
+	free.CatchUp = &catchUp
+	held := *free
+	held.HeldBy = model.HeldByCron
+	t0 := time.Date(2026, 7, 30, 0, 0, 0, 0, time.UTC)
+
+	for name, landHold := range map[string]func(*holdCatchupDB){
+		"hold lands at boot": func(db *holdCatchupDB) {
+			runCatchUp(t.Context(), db, taskSet(&held), &fakeTaskRunner{}, t0.Add(30*time.Minute), time.UTC)
+		},
+		"hold lands on reload": func(db *holdCatchupDB) {
+			r := &Reconciler{registry: NewTaskRegistry(taskSet(free)), manager: &recordingManager{}, db: db, now: time.Now}
+			r.apply(config.DiffTasks(taskSet(free), taskSet(&held)), taskSet(free), taskSet(&held))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := newHoldCatchupDB()
+			runCatchUp(t.Context(), db, taskSet(free), &fakeTaskRunner{}, t0, time.UTC)
+			landHold(db)
+
+			lifted := t0.Add(5*time.Hour + 30*time.Minute)
+			result := runCatchUp(t.Context(), db, taskSet(free), &fakeTaskRunner{}, lifted, time.UTC)
+			assert.Equal(t, 0, result.Triggered, "cron ran these ticks")
+
+			// Real downtime after the handover still counts.
+			result = runCatchUp(t.Context(), db, taskSet(free), &fakeTaskRunner{}, lifted.Add(2*time.Hour), time.UTC)
+			assert.Equal(t, 2, result.Triggered)
+		})
+	}
 }
 
 // TestReconcileDropsEntryWhenHoldLands is the reverse flip: something brought

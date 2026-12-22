@@ -7,6 +7,17 @@
 INSERT OR IGNORE INTO task_registrations (task_name, first_seen_at, paused_at)
 VALUES (?, ?, ?);
 
+-- name: AdvanceTaskRegistrationAnchor :exec
+-- Moves the catch-up anchor of a task marked unscheduled to the moment it
+-- became schedulable again. The pause state is untouched. A no-op for a task
+-- that was schedulable all along.
+UPDATE task_registrations
+SET first_seen_at = sqlc.arg(first_seen_at), unscheduled = 0
+WHERE task_name = sqlc.arg(task_name) AND unscheduled = 1;
+
+-- name: MarkTaskUnscheduled :exec
+UPDATE task_registrations SET unscheduled = 1 WHERE task_name = ?;
+
 -- name: GetTaskRegistration :one
 SELECT * FROM task_registrations WHERE task_name = ?;
 

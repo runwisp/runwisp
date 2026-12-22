@@ -273,7 +273,7 @@ func (q *Queries) SelectExistingForFingerprint(ctx context.Context, arg SelectEx
 
 const updateNotificationCoalesced = `-- name: UpdateNotificationCoalesced :exec
 UPDATE notifications
-SET count = ?, occurrences_json = ?, last_occurred_at = ?, title = ?, body = ?, run_id = ?, read_at = NULL
+SET count = ?, occurrences_json = ?, last_occurred_at = ?, severity = ?, title = ?, body = ?, run_id = ?, read_at = NULL
 WHERE id = ?
 `
 
@@ -281,6 +281,7 @@ type UpdateNotificationCoalescedParams struct {
 	Count           int       `json:"count"`
 	OccurrencesJson string    `json:"occurrences_json"`
 	LastOccurredAt  time.Time `json:"last_occurred_at"`
+	Severity        string    `json:"severity"`
 	Title           string    `json:"title"`
 	Body            string    `json:"body"`
 	RunID           string    `json:"run_id"`
@@ -292,6 +293,7 @@ func (q *Queries) UpdateNotificationCoalesced(ctx context.Context, arg UpdateNot
 		arg.Count,
 		arg.OccurrencesJson,
 		arg.LastOccurredAt,
+		arg.Severity,
 		arg.Title,
 		arg.Body,
 		arg.RunID,

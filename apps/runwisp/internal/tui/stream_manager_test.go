@@ -376,6 +376,17 @@ func TestStreamManager_FetchNotifications_HappyPath(t *testing.T) {
 	assert.NoError(t, msg.Err)
 }
 
+func TestStreamManager_RefreshNotifications_MarksResync(t *testing.T) {
+	sm := newSMFor(t, newFakeDaemonServer(t))
+
+	cmd := sm.RefreshNotifications()
+	require.NotNil(t, cmd)
+	msg, ok := cmd().(uikit.NotificationsLoadedMsg)
+	require.True(t, ok)
+	assert.NoError(t, msg.Err)
+	assert.True(t, msg.Resync)
+}
+
 func TestStreamManager_MarkNotificationRead_HappyPath(t *testing.T) {
 	sm := newSMFor(t, newFakeDaemonServer(t))
 

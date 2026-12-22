@@ -43,7 +43,8 @@ var allowedVolumePrefixes = []string{
 var containerCleanupTimeout = 10 * time.Second
 
 // validateVolumeMount rejects host paths that are not under an allowed prefix.
-// Symlinks are resolved to prevent bypass via indirection.
+// Symlinks are resolved on both sides to prevent bypass via indirection while
+// still allowing a symlinked /tmp (macOS) or working directory.
 func validateVolumeMount(hostPath string) error {
 	clean := filepath.Clean(hostPath)
 
@@ -54,14 +55,31 @@ func validateVolumeMount(hostPath string) error {
 	}
 
 	cwd, _ := os.Getwd()
-	allowed := append(allowedVolumePrefixes, cwd)
-
+	allowed := append(append([]string(nil), allowedVolumePrefixes...), cwd)
 	for _, prefix := range allowed {
-		if resolved == prefix || strings.HasPrefix(resolved, prefix+"/") {
+		if prefix == "" {
+			continue
+		}
+		cleanPrefix := filepath.Clean(prefix)
+		if pathWithin(resolved, cleanPrefix) {
+			return nil
+		}
+		if realPrefix, err := filepath.EvalSymlinks(cleanPrefix); err == nil &&
+			pathWithin(resolved, realPrefix) {
 			return nil
 		}
 	}
 	return fmt.Errorf("mounting %q is not allowed; only paths under /tmp or the working directory are permitted", hostPath)
+}
+
+// pathWithin reports whether path is prefix itself or below it. The filesystem
+// root never matches: a daemon started by an init system runs with / as its
+// working directory, and that must not make every host path mountable.
+func pathWithin(path, prefix string) bool {
+	if prefix == string(filepath.Separator) {
+		return false
+	}
+	return path == prefix || strings.HasPrefix(path, prefix+string(filepath.Separator))
 }
 
 // validateContainerExecution checks what can be checked without the engine:

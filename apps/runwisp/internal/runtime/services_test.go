@@ -363,6 +363,81 @@ func TestServiceSnapshotNoRestartPending(t *testing.T) {
 	}
 }
 
+func TestStartAndRestartExitedServicePublishTasksChanged(t *testing.T) {
+	jm, exec, eb := newTestManager(t)
+	task := serviceTask("oneshot", 1)
+	task.Restart = model.RestartNever
+	jm.UpsertTask(task)
+
+	var changed atomic.Int32
+	eb.Subscribe(events.EventTasksChanged, func(events.Event) { changed.Add(1) })
+	exec.On("Execute", mock.Anything, task, mock.Anything).
+		Return(&executor.ExecuteResult{ExitCode: 0}, time.Millisecond)
+
+	ended := watchCompletions(eb)
+	require.NoError(t, jm.StartServiceInstances("oneshot", model.TriggeredByService))
+	ended.waitFor(t, 1)
+	snap, ok := jm.ServiceSnapshot("oneshot")
+	require.True(t, ok)
+	require.Equal(t, model.ServiceStopped, snap.State)
+	assert.Zero(t, changed.Load())
+
+	// Start and Restart both revive a service whose slot exited cleanly; each
+	// changes TaskResponse.ServiceStopped back to false, so dashboards must be
+	// told to refetch /api/tasks.
+	require.NoError(t, jm.StartService("oneshot"))
+	ended.waitFor(t, 2)
+	assert.Equal(t, int32(1), changed.Load(), "Start on an exited service publishes tasks.changed")
+
+	snap, ok = jm.ServiceSnapshot("oneshot")
+	require.True(t, ok)
+	require.Equal(t, model.ServiceStopped, snap.State)
+	require.NoError(t, jm.RestartServiceInstances("oneshot"))
+	ended.waitFor(t, 3)
+	assert.Equal(t, int32(2), changed.Load(), "Restart on an exited service publishes tasks.changed")
+}
+
+func TestTriggerRunWithOptionsRefusesStoppedService(t *testing.T) {
+	jm, exec, _ := newTestManager(t)
+	task := serviceTask("svc", 1)
+	jm.UpsertTask(task)
+	require.NoError(t, jm.StopService("svc"))
+
+	_, err := jm.TriggerRunWithOptions("svc", TriggerRunOptions{TriggeredBy: model.TriggeredByAPI})
+	require.ErrorIs(t, err, ErrServiceStopped)
+	exec.AssertNotCalled(t, "Execute", mock.Anything, mock.Anything, mock.Anything)
+}
+
+func TestRecordRunOutcomeConcurrentSnapshot(t *testing.T) {
+	djm, exec, eb := newGatedManager(t)
+	djm.UpsertTask(testTask("race-snap", model.PolicySkip, 1))
+
+	done := watchCompletions(eb)
+	_, err := djm.TriggerRunWithOptions("race-snap", TriggerRunOptions{TriggeredBy: model.TriggeredByAPI})
+	require.NoError(t, err)
+	exec.WaitStarted(t)
+
+	stop := make(chan struct{})
+	snapDone := make(chan struct{})
+	go func() {
+		defer close(snapDone)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				djm.GetActiveRuns("race-snap")
+				djm.ServiceSnapshot("race-snap")
+			}
+		}
+	}()
+
+	exec.ReleaseAll()
+	done.waitFor(t, 1)
+	close(stop)
+	<-snapDone
+}
+
 // TestRetireRunMarksExitedInTheSameLock: the slot's exited flag must be set by
 // the call that frees the slot. Setting it in a second critical section let a
 // Start that reserved the slot in between have its new live run flagged exited.
