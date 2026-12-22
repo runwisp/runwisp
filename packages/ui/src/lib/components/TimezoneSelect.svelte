@@ -95,9 +95,9 @@
             regions[region].push(option);
         }
 
-        const regionalOptions = Object.keys(regions)
-            .sort()
-            .flatMap((region) => regions[region]!.sort((a, b) => a.label.localeCompare(b.label)));
+        const regionalOptions = Object.entries(regions)
+            .sort(([a], [b]) => (a < b ? -1 : 1))
+            .flatMap(([, zones]) => zones.sort((a, b) => a.label.localeCompare(b.label)));
 
         return [...buildFixedOffsetOptions(), ...regionalOptions];
     }

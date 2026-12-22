@@ -349,17 +349,6 @@ func finishDrain(svc *daemonServices, deadline time.Time) {
 	awaitOrLog(ctx, &wg, "drain layer")
 }
 
-// waitDrain runs the worker drain on its own (no input layer), as
-// gracefulShutdown does: signal, stop services, then kill at taskTimeout.
-func waitDrain(svc *daemonServices, taskTimeout time.Duration) {
-	deadline := time.Now().Add(taskTimeout)
-	beginDrain(svc, taskTimeout)
-	ctx, cancel := context.WithDeadline(context.Background(), deadline)
-	stopServiceLayers(ctx, svc)
-	cancel()
-	finishDrain(svc, deadline)
-}
-
 // inflightRunCount sums active runs across all tasks. Cheap enough at shutdown
 // (one short read-locked count per task) to narrate what the drain is waiting
 // on without adding a dedicated counter to the TaskManager interface.

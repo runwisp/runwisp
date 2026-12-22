@@ -93,8 +93,8 @@
         filteredOptions.forEach((opt) => {
             const group = opt.group;
             if (group) {
-                if (!groups[group]) groups[group] = [];
-                groups[group]!.push(opt);
+                groups[group] ??= [];
+                groups[group].push(opt);
             } else {
                 noGroup.push(opt);
             }

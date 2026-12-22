@@ -28,9 +28,8 @@ func modalBodyRows(screenHeight int) int {
 	return screenHeight - modalChromeRows - 2
 }
 
-// handleKey scrolls on the arrow, page and home/end keys, reporting whether
-// it used the key.
-func (s *modalScroll) handleKey(key string) bool {
+// handleKey scrolls on the arrow, page and home/end keys.
+func (s *modalScroll) handleKey(key string) {
 	switch key {
 	case "up", "k":
 		s.scrollBy(-1)
@@ -44,10 +43,7 @@ func (s *modalScroll) handleKey(key string) bool {
 		s.offset = 0
 	case "G", "end":
 		s.offset = s.maxScroll()
-	default:
-		return false
 	}
-	return true
 }
 
 // handleWheel scrolls one row per wheel notch.

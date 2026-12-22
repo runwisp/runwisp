@@ -211,17 +211,17 @@ func (s *Station) authenticate(ctx context.Context, conn *websocket.Conn) (*psk.
 func (s *Station) react(ctx context.Context, conn *websocket.Conn, env protocol.Envelope) bool {
 	switch {
 	case env.Type == "hello" && s.Goodbye != nil:
-		_ = s.write(ctx, conn, "goodbye", "", "", s.Goodbye)
+		_ = s.write(ctx, conn, "goodbye", "", s.Goodbye)
 		_ = conn.Close(websocket.StatusNormalClosure, "")
 		return false
 	case env.Type == "hello":
-		_ = s.write(ctx, conn, "welcome", "", "", s.Welcome)
+		_ = s.write(ctx, conn, "welcome", "", s.Welcome)
 	case env.Type == "ping":
-		_ = s.write(ctx, conn, "pong", "", "", nil)
+		_ = s.write(ctx, conn, "pong", "", nil)
 	case env.Type == "execution:update" && s.AutoAck:
 		var u protocol.ExecutionUpdate
 		_ = json.Unmarshal(env.Data, &u)
-		_ = s.write(ctx, conn, "ack", "", "", protocol.Ack{Seq: u.Seq})
+		_ = s.write(ctx, conn, "ack", "", protocol.Ack{Seq: u.Seq})
 	case env.ID != "":
 		fields, failure := s.result(env)
 		_ = s.writeEnv(ctx, conn, protocol.Envelope{Type: "result", ReplyTo: env.ID, Error: failure}, fields)
@@ -240,8 +240,8 @@ func (s *Station) result(env protocol.Envelope) (any, *protocol.ErrorInfo) {
 	return fields, nil
 }
 
-func (s *Station) write(ctx context.Context, conn *websocket.Conn, typ, id, replyTo string, data any) error {
-	return s.writeEnv(ctx, conn, protocol.Envelope{Type: typ, ID: id, ReplyTo: replyTo}, data)
+func (s *Station) write(ctx context.Context, conn *websocket.Conn, typ, id string, data any) error {
+	return s.writeEnv(ctx, conn, protocol.Envelope{Type: typ, ID: id}, data)
 }
 
 func (s *Station) writeEnv(ctx context.Context, conn *websocket.Conn, env protocol.Envelope, data any) error {
@@ -279,7 +279,7 @@ func (s *Station) Send(t testing.TB, typ, id string, data any) {
 	if conn == nil {
 		t.Fatalf("stationtest: no daemon connected to send %s to", typ)
 	}
-	if err := s.write(t.Context(), conn, typ, id, "", data); err != nil {
+	if err := s.write(t.Context(), conn, typ, id, data); err != nil {
 		t.Fatalf("stationtest: send %s: %v", typ, err)
 	}
 }
