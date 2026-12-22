@@ -4,6 +4,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -171,7 +172,7 @@ func parseHTTPURL(key, raw string) (string, error) {
 	}
 	u, err := url.Parse(trimmed)
 	if err != nil {
-		if ue, ok := err.(*url.Error); ok {
+		if ue, ok := errors.AsType[*url.Error](err); ok {
 			err = ue.Err
 		}
 		return "", fmt.Errorf("invalid %s: %w", key, err)

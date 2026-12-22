@@ -448,9 +448,13 @@ func (scheduler *Scheduler) addTask(task *model.Task) error {
 		return err
 	}
 	fixedInterval := cronspec.IsFixedInterval(schedule)
-	scheduler.entryIDs[taskName] = scheduler.cron.Schedule(zonedSchedule{schedule, loc}, cron.FuncJob(func() {
+	entryID, err := scheduler.cron.ScheduleJob(zonedSchedule{schedule, loc}, cron.FuncJob(func() {
 		scheduler.fireOnce(taskName, loc, fixedInterval)
 	}))
+	if err != nil {
+		return err
+	}
+	scheduler.entryIDs[taskName] = entryID
 	return nil
 }
 

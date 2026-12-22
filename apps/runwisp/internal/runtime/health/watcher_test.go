@@ -146,7 +146,7 @@ func TestWatch_RetryPassRecovers(t *testing.T) {
 }
 
 func TestWatch_TicksDuringAProbeAreSkipped(t *testing.T) {
-	grid, err := cron.NewParser(cron.Second | cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow).Parse("*/10 * * * * *")
+	grid, err := cron.MustNewParser(cron.Second | cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow).Parse("*/10 * * * * *")
 	require.NoError(t, err)
 	h := newHarness(t, true, true)
 	h.schedule = grid

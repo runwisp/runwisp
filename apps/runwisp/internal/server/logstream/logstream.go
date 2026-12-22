@@ -133,7 +133,8 @@ type HumaSender struct {
 }
 
 func (h HumaSender) SendLine(e LineEvent) error {
-	return h.Inner(sse.Message{ID: int(e.N), Data: h.Line(e)})
+	// ID, not IDString: it leaves line 0 without an id, as clients expect.
+	return h.Inner(sse.Message{ID: int(e.N), Data: h.Line(e)}) //nolint:staticcheck // see above
 }
 
 // SendRegion emits a region snapshot WITHOUT an SSE id, so it never becomes a

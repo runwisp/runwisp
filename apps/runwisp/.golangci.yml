@@ -9,6 +9,13 @@
 #   revive    ~ go:S117   (var-naming) + general Go naming/style hygiene
 #   gocritic  ~ godre:S8209 (paramTypeCombine: group consecutive same-type params)
 #
+# Plus correctness linters Sonar has no equivalent for:
+#   unused, unconvert  dead code and no-op conversions
+#   staticcheck        bugs, deprecated APIs and simplifications (no style checks)
+#   errorlint          error comparisons that break once an error is wrapped
+#   exhaustruct_v5     every sqlc *Params literal names all its fields, so a new
+#                      query argument can't silently default to "no filter"
+#
 # Rules with no clean golangci equivalent — godre:S8239/S8242/S8196/S8193 and the
 # TS/JS S77xx family — stay enforced by the SonarCloud scan alone.
 version: "2"
@@ -16,10 +23,21 @@ version: "2"
 linters:
   default: none
   enable:
+    - errorlint
+    - exhaustruct_v5
     - gocognit
     - gocritic
     - revive
+    - staticcheck
+    - unconvert
+    - unused
   settings:
+    exhaustruct_v5:
+      explicit-mode: true
+      enforce-patterns:
+        - '.*/sqlcdb\..*Params$'
+    staticcheck:
+      checks: ['SA*', 'S1*']
     gocognit:
       # Sonar S3776 flags functions scoring above 15; match that.
       min-complexity: 16

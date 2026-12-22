@@ -6,6 +6,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -82,7 +83,7 @@ func TestResolveLogPath_InvalidULIDReturns400(t *testing.T) {
 	srv, _, _ := logsTestServer(t)
 	_, _, err := srv.resolveLogPath(t.Context(), "not-a-ulid")
 	require.Error(t, err)
-	statusErr, ok := err.(huma.StatusError)
+	statusErr, ok := errors.AsType[huma.StatusError](err)
 	require.True(t, ok)
 	assert.Equal(t, http.StatusBadRequest, statusErr.GetStatus())
 }
@@ -91,7 +92,7 @@ func TestResolveLogPath_MissingRunReturns404(t *testing.T) {
 	srv, _, _ := logsTestServer(t)
 	_, _, err := srv.resolveLogPath(t.Context(), ulid.Make().String())
 	require.Error(t, err)
-	statusErr, ok := err.(huma.StatusError)
+	statusErr, ok := errors.AsType[huma.StatusError](err)
 	require.True(t, ok)
 	assert.Equal(t, http.StatusNotFound, statusErr.GetStatus())
 }
@@ -108,7 +109,7 @@ func TestResolveLogPath_StorageErrorReturns500(t *testing.T) {
 
 	_, _, err := srv.resolveLogPath(t.Context(), run.ID)
 	require.Error(t, err)
-	statusErr, ok := err.(huma.StatusError)
+	statusErr, ok := errors.AsType[huma.StatusError](err)
 	require.True(t, ok)
 	assert.Equal(t, http.StatusInternalServerError, statusErr.GetStatus(),
 		"a storage failure must not masquerade as a 404")
@@ -145,7 +146,7 @@ func TestHumaGetLogPage_InvalidULIDReturns400(t *testing.T) {
 		RunID: "not-a-ulid",
 	})
 	require.Error(t, err)
-	statusErr, ok := err.(huma.StatusError)
+	statusErr, ok := errors.AsType[huma.StatusError](err)
 	require.True(t, ok)
 	assert.Equal(t, http.StatusBadRequest, statusErr.GetStatus())
 }
@@ -156,7 +157,7 @@ func TestHumaGetLogPage_RunNotFoundReturns404(t *testing.T) {
 		RunID: ulid.Make().String(),
 	})
 	require.Error(t, err)
-	statusErr, ok := err.(huma.StatusError)
+	statusErr, ok := errors.AsType[huma.StatusError](err)
 	require.True(t, ok)
 	assert.Equal(t, http.StatusNotFound, statusErr.GetStatus())
 }
@@ -252,7 +253,7 @@ func TestHumaGetLogRaw_PropagatesResolveError(t *testing.T) {
 		RunID: "not-a-ulid",
 	})
 	require.Error(t, err)
-	statusErr, ok := err.(huma.StatusError)
+	statusErr, ok := errors.AsType[huma.StatusError](err)
 	require.True(t, ok)
 	assert.Equal(t, http.StatusBadRequest, statusErr.GetStatus())
 }

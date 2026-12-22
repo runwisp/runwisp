@@ -620,11 +620,13 @@ func (db *SQLiteDatabase) GetPendingRuns(ctx context.Context) ([]model.Run, erro
 }
 
 func (db *SQLiteDatabase) EnsureTaskRegistered(ctx context.Context, taskName string, firstSeen time.Time, paused bool) (bool, error) {
-	arg := sqlcdb.EnsureTaskRegisteredParams{TaskName: taskName, FirstSeenAt: firstSeen}
+	var pausedAt *time.Time
 	if paused {
-		arg.PausedAt = &firstSeen
+		pausedAt = &firstSeen
 	}
-	n, err := db.q.EnsureTaskRegistered(ctx, arg)
+	n, err := db.q.EnsureTaskRegistered(ctx, sqlcdb.EnsureTaskRegisteredParams{
+		TaskName: taskName, FirstSeenAt: firstSeen, PausedAt: pausedAt,
+	})
 	return n > 0, err
 }
 
