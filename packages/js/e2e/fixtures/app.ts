@@ -61,8 +61,9 @@ cron.task("rejects", {}, async () => {
     await sleep(60_000);
 });
 
-// Outlives its timeout and graceful_stop, ignoring SIGTERM.
-cron.createTask("0 3 1 1 *", "./stubborn-job.ts", { name: "stubborn-file", executeTimeout: 1000 });
+// Outlives its timeout and graceful_stop, ignoring SIGTERM. The timeout leaves
+// a slow runner time to start the file and install its handler first.
+cron.createTask("0 3 1 1 *", "./stubborn-job.ts", { name: "stubborn-file", executeTimeout: 4000 });
 
 await cron.start();
 process.stdout.write("ready\n");
