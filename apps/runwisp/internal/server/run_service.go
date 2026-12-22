@@ -93,6 +93,12 @@ func (s *runService) GetTask(ctx context.Context, name string) (*model.TaskRespo
 
 func noUsage() map[string]model.ResourceUsage { return nil }
 
+func noUsageChunks(context.Context, string) ([]model.UsageChunk, error) { return nil, nil }
+
+func noUsageHistory(context.Context, time.Time, time.Time) (model.UsageHistory, error) {
+	return model.UsageHistory{Times: []int64{}, Tasks: []model.TaskUsageSeries{}, Host: model.UsageSeries{CPU: []float64{}, Memory: []int64{}}, RunWisp: model.UsageSeries{CPU: []float64{}, Memory: []int64{}}}, nil
+}
+
 func noOutputLines() map[string]int64 { return nil }
 
 // lastRuns are each task's newest runs, as the task list reports them.

@@ -168,12 +168,17 @@ func (m *defaultTaskManager) recordRunOutcome(task *model.Task, run *model.Run, 
 	// Supervisor bookkeeping happens before run.End so a FATAL transition can
 	// rewrite the end reason: RecordExit needs runDuration, and whether the
 	// instance has exhausted its start-retry budget decides the audit row.
-	// OutputMatched goes first: retireRun classifies the exit with it.
+	// OutputMatched goes first: retireRun classifies the exit with it. These
+	// fields are written under the manager lock because GetActiveRuns and
+	// ServiceSnapshot copy the live run under RLock until retireRun removes it
+	// from the active set.
+	m.mu.Lock()
 	run.OutputMatched = result.OutputMatched
 	run.Signal = result.Signal
 	if result.SkipReason != "" {
 		run.SkipReason = &result.SkipReason
 	}
+	m.mu.Unlock()
 	nextRestartAttempt, serviceFatal, fatalAttempts := m.retireRun(task, run, runDuration, outcome.endReason, result.ExitCode)
 
 	if serviceFatal {

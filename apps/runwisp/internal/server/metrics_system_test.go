@@ -11,6 +11,7 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/events"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // TestPopulateFallbackSample asserts populateFallbackSampleFromMemStats sets
@@ -152,4 +153,39 @@ func TestBroadcastSample_CarriesRunUsage(t *testing.T) {
 	srv.broadcastSample(model.MetricsSample{})
 	assert.Equal(t, runs, got.Runs)
 	assert.Equal(t, lines, got.OutputLines)
+}
+
+func TestMetricsCollector_MeasuresCPUBetweenSamples(t *testing.T) {
+	now := time.Now()
+	mc := NewMetricsCollector(4)
+	s := model.MetricsSample{CPUUsage: 50, CPUBusy: 10 * time.Second, CPUTotal: 40 * time.Second}
+	mc.measureCPU(&s, now)
+	assert.Equal(t, 50.0, s.CPUUsage, "the first sample keeps the load estimate")
+	s = model.MetricsSample{CPUUsage: 50, CPUBusy: 15 * time.Second, CPUTotal: 60 * time.Second}
+	mc.measureCPU(&s, now.Add(5*time.Second))
+	assert.Equal(t, 25.0, s.CPUUsage, "5s busy out of 20s of CPU time")
+
+	s = model.MetricsSample{CPUUsage: 50, CPUBusy: 14 * time.Second, CPUTotal: 80 * time.Second}
+	mc.measureCPU(&s, now.Add(10*time.Second))
+	assert.Equal(t, 0.0, s.CPUUsage, "a busy counter that fell is not negative CPU")
+
+	// No CPU counters (macOS): the estimate adds up into a busy time.
+	mc = NewMetricsCollector(4)
+	s = model.MetricsSample{CPUUsage: 50}
+	mc.measureCPU(&s, now)
+	s = model.MetricsSample{CPUUsage: 50}
+	mc.measureCPU(&s, now.Add(2*time.Second))
+	assert.Equal(t, time.Duration(runtime.NumCPU())*time.Second, s.CPUBusy)
+}
+
+func TestGetUsageHistoryRejectsABackwardRange(t *testing.T) {
+	srv := &Server{usageHistory: noUsageHistory}
+	now := time.Now()
+	_, err := srv.humaGetUsageHistory(t.Context(), &UsageHistoryInput{Since: now, Until: now.Add(-time.Hour)})
+	require.Error(t, err)
+	_, err = srv.humaGetUsageHistory(t.Context(), &UsageHistoryInput{Since: now.Add(-40 * 24 * time.Hour), Until: now})
+	require.Error(t, err)
+	out, err := srv.humaGetUsageHistory(t.Context(), &UsageHistoryInput{})
+	require.NoError(t, err)
+	assert.NotNil(t, out.Body.Times)
 }

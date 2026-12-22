@@ -646,6 +646,32 @@ func TestFetchAroundCmd_NilClient_ReturnsNonNil(t *testing.T) {
 	}
 }
 
+func TestRemoveRun_DropsPresentRunAndCountOnce(t *testing.T) {
+	w := NewExecWindow(nil)
+	w.ApplyFetch(makeItems(
+		model.Run{ID: "r1", TaskName: "task"},
+		model.Run{ID: "r2", TaskName: "task"},
+	), 0, 2)
+
+	w.RemoveRun("r1")
+	if w.FindRun("r1") != nil {
+		t.Fatal("removed run still in window")
+	}
+	if w.FindRun("r2") == nil {
+		t.Fatal("other run should remain in window")
+	}
+	if got := w.TotalCount(); got != 1 {
+		t.Fatalf("TotalCount = %d, want 1", got)
+	}
+
+	// The server's run.deleted echo after an optimistic delete sees the run
+	// gone and must not decrement the total again.
+	w.RemoveRun("r1")
+	if got := w.TotalCount(); got != 1 {
+		t.Fatalf("second RemoveRun changed TotalCount to %d, want 1", got)
+	}
+}
+
 func TestFindRun_Found(t *testing.T) {
 	w := NewExecWindow(nil)
 	items := makeItems(

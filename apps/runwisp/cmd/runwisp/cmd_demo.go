@@ -20,6 +20,7 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/config"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/datadir"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/demo"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/server"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/storage"
 )
 
@@ -259,7 +260,8 @@ func seedDemoHistory(ctx context.Context, f Flags) error {
 	if progress == nil {
 		fmt.Fprintln(os.Stderr, label+"...")
 	}
-	n, err := demo.Seed(ctx, db, cfg, f.LogDir(), time.Now(), progress)
+	// The seeded machine history meets the live one: start from this host.
+	n, err := demo.Seed(ctx, db, cfg, f.LogDir(), time.Now(), server.HostSample(), progress)
 	if progress != nil {
 		fmt.Fprintln(os.Stderr)
 	}

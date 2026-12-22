@@ -66,6 +66,14 @@ describe("demo mock daemon", () => {
         expect(text).not.toContain(NOT_IN_DEMO);
     });
 
+    it("charts the last hour in 5-second buckets though the request took a moment", async () => {
+        const since = new Date(Date.now() - 3_600_000).toISOString();
+        const url = new URL(`/api/system/usage?since=${since}`, "http://demo");
+        vi.advanceTimersByTime(50);
+        const res = await daemon.handle(new Request(url), url);
+        expect(await res.json()).toMatchObject({ step: 5_000 });
+    });
+
     it("lists only routes the daemon still has", () => {
         expect([...NOT_MOCKED].filter((r) => !routes.includes(r))).toEqual([]);
     });

@@ -532,10 +532,12 @@ Read (GET):
 /api/daemon                                     daemon info
 /api/system                                     system stats
 /api/system/metrics                             historical system metrics
+/api/system/usage                               machine CPU/memory history by task (since, until ≤ 31 days apart; ~720 buckets, kept 30 days; CPU = % of whole machine)
 /api/daemon/log/stream                          daemon log (SSE)
 /api/tasks                                       list tasks; each carries live state: nextRunAt, pausedAt, usage, lastRun (newest started run), run (command), service (per-instance state, startFails, lastExitCode)
 /api/tasks/{task}                                one task
 /api/runs/{runId}                               one run
+/api/runs/{runId}/usage                         a run's CPU/memory history, oldest first (since; merged to ≤ ~1000 points)
 /api/runs/{runId}/log                           log-lines page
 /api/runs/{runId}/log/raw                       full log download (text/plain)
 /api/runs/{runId}/log/stream                    run log (SSE)

@@ -16,6 +16,9 @@ type Handler = (params: string[], req: Request, url: URL) => Response | Promise<
 
 const SAMPLE_INTERVAL_MS = 5_000;
 const METRICS_HISTORY = 360;
+const MOCK_CORES = 4;
+const MOCK_MEMORY_TOTAL = 8 * 2 ** 30;
+const MIB = 2 ** 20;
 // A replayed run plays its whole log within this window, however long the
 // original took, so visitors see it finish.
 const MAX_REPLAY_MS = 15_000;
@@ -79,6 +82,34 @@ const intParam = (url: URL, key: string, fallback: number) => {
 };
 
 const jitter = (base: number, spread: number) => base + (Math.random() - 0.5) * spread;
+
+const smoothstep = (lo: number, hi: number, x: number) => {
+    const f = Math.min(1, Math.max(0, (x - lo) / (hi - lo)));
+    return f * f * (3 - 2 * f);
+};
+
+/** A fixed pseudo-random number in 0..1 for seed and i. */
+const hash01 = (seed: number, i: number) => {
+    let z = Math.imul(i ^ Math.imul(seed, 0x27d4eb2d), 0x9e3779b1);
+    z = Math.imul(z ^ (z >>> 15), 0x85ebca6b);
+    return ((z ^ (z >>> 13)) >>> 0) / 2 ** 32;
+};
+
+/** Smooth noise in -1..1 for seed at a time, turning about once a period. */
+const wobble = (seed: number, at: number, period: number) => {
+    const x = at / period;
+    const i = Math.floor(x);
+    const a = hash01(seed, i);
+    return 2 * (a + (hash01(seed, i + 1) - a) * smoothstep(0, 1, x - i)) - 1;
+};
+
+/** How busy users keep the demo, 0.3 to 1: quiet at night, busy in office hours, calmer at weekends. */
+const traffic = (at: number) => {
+    const d = new Date(at);
+    const h = d.getHours() + d.getMinutes() / 60;
+    const day = smoothstep(6.5, 9.5, h) * (1 - smoothstep(17, 23, h));
+    return 0.3 + 0.7 * day * (d.getDay() % 6 === 0 ? 0.45 : 1);
+};
 
 /** The detail of the 404 for an /api route the mock doesn't implement. */
 export const NOT_IN_DEMO = "Not available in the browser demo";
@@ -173,6 +204,8 @@ export class MockDaemon {
                 ([runId]) => this.#deleteRuns(runId ? [runId] : [], noContent),
             ],
             ["POST", re`/api/runs/${id}/stop`, ([runId]) => this.#stopRun(runId)],
+            ["GET", re`/api/runs/${id}/usage`, ([runId], _, url) => this.#usage(runId, url)],
+            ["GET", /^\/api\/system\/usage$/, (_, __, url) => this.#usageHistory(url)],
             ["GET", re`/api/runs/${id}/log`, ([runId], _, url) => this.#logPage(runId, url)],
             ["GET", re`/api/runs/${id}/log/raw`, ([runId]) => this.#rawLog(runId)],
             [
@@ -216,7 +249,7 @@ export class MockDaemon {
         this.#metrics.splice(0, this.#metrics.length - METRICS_HISTORY);
         const running = this.#runs.filter((r) => r.status === "running");
         const usage = () => ({
-            cpuPercent: jitter(6, 8),
+            cpuPercent: jitter(6 / MOCK_CORES, 8 / MOCK_CORES),
             memoryBytes: Math.round(jitter(90e6, 60e6)),
         });
         this.#emit("system", {
@@ -231,15 +264,15 @@ export class MockDaemon {
         for (const task of this.#snapshot.tasks) this.#fireIfDue(task, now);
     }
 
+    // The same machine the Resources page charts, with a little noise on CPU.
     #sample(at: number): MetricsSample {
-        const memTotal = 16 * 1024 ** 3;
-        const memUsage = jitter(38, 4);
+        const machine = this.#machineAt(at);
         return {
             timestamp: Math.floor(at / 1000),
-            cpuUsage: Math.max(1, jitter(14, 12)),
-            memUsage,
-            memUsed: Math.round((memTotal * memUsage) / 100),
-            memTotal,
+            cpuUsage: Math.max(0.5, machine.cpu + jitter(0, 4)),
+            memUsage: (100 * machine.memory) / MOCK_MEMORY_TOTAL,
+            memUsed: machine.memory,
+            memTotal: MOCK_MEMORY_TOTAL,
         };
     }
 
@@ -508,6 +541,118 @@ export class MockDaemon {
             return json({ triggered });
         }
         return problem(404, NOT_IN_DEMO);
+    }
+
+    // Memory climbs to the run's peak, CPU moves around its average.
+    #usage(runId: string | undefined, url: URL): Response {
+        return this.#withRun(runId, (run) => {
+            if (!run.startedAt) return json({ points: [] });
+            const start = Date.parse(run.startedAt);
+            const end = run.endedAt ? Date.parse(run.endedAt) : Date.now();
+            const since = Date.parse(url.searchParams.get("since") ?? run.startedAt);
+            const step = Math.max(2_000, Math.ceil((end - start) / 500));
+            const peak = run.peakMemoryBytes ?? 110e6;
+            const average =
+                run.cpuTimeMs === undefined
+                    ? 6 / MOCK_CORES
+                    : (100 * run.cpuTimeMs) / (Math.max(1, end - start) * MOCK_CORES);
+            const points = [];
+            for (let at = start, i = 0; at < end; at += step, i++) {
+                const climb = Math.min(1, (at - start + step) / Math.max(step, (end - start) / 5));
+                points.push({
+                    startAt: at,
+                    endAt: Math.min(end, at + step),
+                    cpuPercent: average * (1 + 0.6 * Math.sin(i * 1.7) * Math.cos(i / 3)),
+                    memoryBytes: Math.round(peak * climb * (0.96 + 0.04 * Math.cos(i / 4))),
+                });
+            }
+            return json({ points: points.filter((p) => p.endAt > since) });
+        });
+    }
+
+    // The demo machine's tasks like the seeded demo's: services busier in office
+    // hours, a few scheduled tasks now and then. CPU is a share of the machine.
+    #taskLoads(): { name: string; cpu: (at: number) => number; memory: (at: number) => number }[] {
+        const tenth = (v: number) => Math.round(v * 10) / 10;
+        const services = this.#snapshot.tasks.filter((t) => t.kind === "service");
+        const jobs = this.#snapshot.tasks.filter((t) => t.kind !== "service").slice(0, 4);
+        return [
+            ...services.map((task, i) => ({
+                name: task.name,
+                cpu: (at: number) =>
+                    tenth(
+                        ((8 + 7 * i) / MOCK_CORES) * traffic(at) * (1 + 0.25 * wobble(i, at, 6e5)),
+                    ),
+                memory: (at: number) =>
+                    Math.round((90 + 60 * i) * MIB * (0.9 + 0.05 * wobble(i, at, 1.08e7))),
+            })),
+            // A scheduled task shows up as a short burst whenever it runs.
+            ...jobs.map((task, i) => {
+                const running = (at: number) =>
+                    Math.max(0, wobble(100 + i, at, 18e5) - 0.75) / 0.25;
+                return {
+                    name: task.name,
+                    cpu: (at: number) => tenth(((40 + 25 * i) / MOCK_CORES) * running(at)),
+                    memory: (at: number) =>
+                        running(at) > 0 ? Math.round((120 + 40 * i) * MIB) : 0,
+                };
+            }),
+        ];
+    }
+
+    #runwispAt(at: number): { cpu: number; memory: number } {
+        return {
+            cpu: Math.round((6 / MOCK_CORES) * (1 + 0.4 * wobble(50, at, 3e5)) * 10) / 10,
+            memory: 46 * MIB,
+        };
+    }
+
+    // The whole machine: the tasks, RunWisp and everything else on it.
+    #machineAt(at: number): { cpu: number; memory: number } {
+        const tasks = this.#taskLoads();
+        const cpu = tasks.reduce(
+            (sum, t) => sum + t.cpu(at),
+            (30 / MOCK_CORES) * (0.6 + 0.4 * traffic(at)) * (1 + 0.3 * wobble(60, at, 12e5)) +
+                0.8 / MOCK_CORES,
+        );
+        const memory = tasks.reduce(
+            (sum, t) => sum + t.memory(at),
+            (1800 + 80 * wobble(61, at, 2.16e7)) * MIB + this.#runwispAt(at).memory,
+        );
+        return { cpu: Math.min(100, cpu), memory };
+    }
+
+    // The machine history, bucketed like the daemon's. Tasks that used nothing
+    // in the range are left out, as the daemon does.
+    #usageHistory(url: URL): Response {
+        const now = Date.now();
+        const askedUntil = Date.parse(url.searchParams.get("until") ?? "");
+        const until = Number.isNaN(askedUntil) ? now : askedUntil;
+        const asked = Date.parse(url.searchParams.get("since") ?? "");
+        const since = Number.isNaN(asked) ? until - 3_600_000 : asked;
+        const lengths = [5e3, 15e3, 30e3, 9e5, 18e5];
+        const keeps = [36e5, 864e5, 2592e5, 6048e5, 2592e6];
+        // A minute of slack like the daemon's: "the last hour" arrives a moment longer.
+        const span = until - since - 6e4;
+        const tier = keeps.findIndex((keep) => span <= keep);
+        const interval = lengths[tier < 0 ? 4 : tier] ?? 5e3;
+        const step = interval * Math.max(1, Math.ceil(span / interval / 720));
+        const times: number[] = [];
+        const end = Math.min(until, now) - step;
+        for (let at = since - (since % step); at < end; at += step) times.push(at);
+        const tasks = this.#taskLoads()
+            .map((t) => ({ name: t.name, cpu: times.map(t.cpu), memory: times.map(t.memory) }))
+            .filter((t) => t.cpu.some((v) => v > 0) || t.memory.some((v) => v > 0));
+        const runwisp = times.map((at) => this.#runwispAt(at));
+        const machine = times.map((at) => this.#machineAt(at));
+        return json({
+            step,
+            memoryTotal: MOCK_MEMORY_TOTAL,
+            times,
+            host: { cpu: machine.map((m) => m.cpu), memory: machine.map((m) => m.memory) },
+            runwisp: { cpu: runwisp.map((r) => r.cpu), memory: runwisp.map((r) => r.memory) },
+            tasks,
+        });
     }
 
     #activity(url: URL): Response {

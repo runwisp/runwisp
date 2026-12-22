@@ -42,6 +42,22 @@ func TestHandleDaemonInfo_UpdatesSidebarUpdateIndicator(t *testing.T) {
 	}
 }
 
+func TestHandleDaemonInfo_AdoptsChangedTaskSet(t *testing.T) {
+	m := newTestModel([]model.Task{{Name: "backup"}})
+	cmd := m.handleDaemonInfo(uikit.DaemonInfoMsg{
+		Info: &model.DaemonInfo{Tasks: []model.Task{{Name: "backup"}, {Name: "report"}}},
+	})
+	if cmd == nil {
+		t.Fatal("expected a list refresh when the task set changes")
+	}
+	if m.taskDisplayByName("report") == nil {
+		t.Fatal("new task was not adopted")
+	}
+	if !m.sidebar.Select(uikit.PageHome, "report") {
+		t.Fatal("sidebar should list the new task after a reload")
+	}
+}
+
 func TestHandleDaemonInfo_ErrorKeepsLastKnownState(t *testing.T) {
 	m := newTestModel(nil)
 	m.info.ConfigStale = true

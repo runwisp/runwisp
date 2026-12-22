@@ -328,8 +328,31 @@ func guardedDial(trustedHost string) func(ctx context.Context, network, addr str
 		if err := checkResolved(ips, trusted); err != nil {
 			return nil, err
 		}
-		return base.DialContext(ctx, network, net.JoinHostPort(ips[0], port))
+		return dialAddresses(ctx, base.DialContext, network, ips, port)
 	}
+}
+
+// dialAddresses tries each validated IP in order so a host with both A and AAAA
+// records still connects when the first is unreachable.
+func dialAddresses(
+	ctx context.Context,
+	dial func(context.Context, string, string) (net.Conn, error),
+	network string,
+	ips []string,
+	port string,
+) (net.Conn, error) {
+	var lastErr error
+	for _, ip := range ips {
+		conn, err := dial(ctx, network, net.JoinHostPort(ip, port))
+		if err == nil {
+			return conn, nil
+		}
+		lastErr = err
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	return nil, lastErr
 }
 
 // checkResolved rejects any non-public address among ips unless the target is

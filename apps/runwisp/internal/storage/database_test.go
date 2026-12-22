@@ -915,6 +915,42 @@ func TestEnsureTaskRegistered(t *testing.T) {
 	assert.True(t, reg.PausedAt.Equal(firstSeen))
 }
 
+func TestAdvanceTaskRegistrationAnchor(t *testing.T) {
+	ctx := t.Context()
+	db := setupTestDB(t)
+	defer db.Close()
+
+	firstSeen := time.Date(2026, 7, 30, 10, 0, 0, 0, time.UTC)
+	_, err := db.EnsureTaskRegistered(ctx, "backup", firstSeen, true)
+	require.NoError(t, err)
+
+	// A task that was schedulable all along keeps its anchor.
+	later := firstSeen.Add(4 * time.Hour)
+	require.NoError(t, db.AdvanceTaskRegistrationAnchor(ctx, "backup", later))
+	reg, err := db.GetTaskRegistration(ctx, "backup")
+	require.NoError(t, err)
+	assert.True(t, reg.FirstSeenAt.Equal(firstSeen))
+
+	require.NoError(t, db.MarkTaskUnscheduled(ctx, "backup"))
+	require.NoError(t, db.AdvanceTaskRegistrationAnchor(ctx, "backup", later))
+	reg, err = db.GetTaskRegistration(ctx, "backup")
+	require.NoError(t, err)
+	require.NotNil(t, reg)
+	assert.True(t, reg.FirstSeenAt.Equal(later), "anchor moves forward to the new time")
+	require.NotNil(t, reg.PausedAt, "pause state is preserved")
+	assert.True(t, reg.PausedAt.Equal(firstSeen))
+
+	// Advancing cleared the mark, so the next boot leaves the anchor alone.
+	require.NoError(t, db.AdvanceTaskRegistrationAnchor(ctx, "backup", later.Add(time.Hour)))
+	reg, err = db.GetTaskRegistration(ctx, "backup")
+	require.NoError(t, err)
+	assert.True(t, reg.FirstSeenAt.Equal(later))
+
+	// Unknown task is a no-op.
+	require.NoError(t, db.MarkTaskUnscheduled(ctx, "missing"))
+	require.NoError(t, db.AdvanceTaskRegistrationAnchor(ctx, "missing", later))
+}
+
 func TestGetTaskRegistration(t *testing.T) {
 	ctx := t.Context()
 	db := setupTestDB(t)

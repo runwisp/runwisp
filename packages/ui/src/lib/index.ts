@@ -56,6 +56,21 @@ export { applyFilters, matchesQuery, resolvePath } from "./utils/filter.js";
 export { default as Progress } from "./components/Progress.svelte";
 export { default as Skeleton } from "./components/Skeleton.svelte";
 export { default as Sparkline } from "./components/Sparkline.svelte";
+export { default as UsageChart } from "./components/UsageChart.svelte";
+export { default as StackedUsageChart } from "./components/StackedUsageChart.svelte";
+export { default as ChoiceGroup } from "./components/ChoiceGroup.svelte";
+export { formatChartTime, formatCpu, niceCeil, niceCeilBytes } from "./utils/usage-series.js";
+export {
+    bucketIndexAt,
+    restOfSystem,
+    summarize,
+    TaskColorSlots,
+    usageLayers,
+    type UsageLayer,
+    type UsageMetric,
+} from "./utils/usage-stack.js";
+export type { TimedValue } from "./utils/timed-series.js";
+export { poll } from "./utils/poll.js";
 export { default as StatusDot, type StatusDotTone } from "./components/StatusDot.svelte";
 export { default as StatusIndicator } from "./components/StatusIndicator.svelte";
 export { default as Table } from "./components/Table.svelte";
@@ -87,7 +102,7 @@ export type { FindPage, FindQuery, SearchLogFn } from "./log-console/log-find.sv
 export { default as RunDetailPanel } from "./components/dashboard/RunDetailPanel.svelte";
 export { default as RunsList } from "./components/dashboard/RunsList.svelte";
 export { default as RunFilterPopover } from "./components/dashboard/RunFilterPopover.svelte";
-export type { RunOutputMatch } from "./components/dashboard/types.js";
+export type { FetchUsageFn, RunOutputMatch } from "./components/dashboard/types.js";
 export {
     activeFilterCount,
     emptyRunFilters,
@@ -105,6 +120,7 @@ export {
     runPhaseOrder,
     formatTriggeredByLabel,
     instanceSuffix,
+    liveUsageLabel,
     runUsageLabel,
     runUsageScale,
     usageLevel,

@@ -13,7 +13,7 @@
         Button,
         TickingNow,
         extractErrorMessage,
-        formatBytes,
+        liveUsageLabel,
         toast,
     } from "@runwisp/ui";
     import { tasksApi } from "$lib/api";
@@ -262,7 +262,7 @@
                         class="font-mono text-2xs whitespace-nowrap tabular-nums"
                         data-testid="task-usage"
                     >
-                        CPU {Math.round(usage.cpuPercent)}% · RAM {formatBytes(usage.memoryBytes)}
+                        {liveUsageLabel(usage)}
                     </span>
                 {/if}
             </p>

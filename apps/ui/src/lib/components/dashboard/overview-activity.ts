@@ -88,11 +88,3 @@ export function outcomeSlices(counts: ActivityCounts): DonutSlice[] {
         { label: "failed", value: counts.failed, color: FAILED_COLOR },
     ];
 }
-
-/** The chart's top gridline: the smallest 1, 2 or 5 × 10ⁿ at or above peak. */
-export function niceCeil(peak: number): number {
-    if (peak <= 1) return 1;
-    const magnitude = 10 ** Math.floor(Math.log10(peak));
-    const step = [1, 2, 5, 10].find((m) => m * magnitude >= peak) ?? 10;
-    return step * magnitude;
-}

@@ -34,10 +34,12 @@ func runCatchUp(ctx context.Context, db storage.RunRepository, tasks map[string]
 }
 
 // newCatchupDB is a mock repository that accepts SnapshotCatchupAnchors'
-// forgetting of removed tasks, which these scenarios don't exercise.
+// bookkeeping of removed and held tasks, which these scenarios don't exercise.
 func newCatchupDB() *testutil.MockRunRepository {
 	db := new(testutil.MockRunRepository)
 	db.On("ForgetTaskRegistrationsExcept", mock.Anything, mock.Anything).Return(nil)
+	db.On("MarkTaskUnscheduled", mock.Anything, mock.Anything).Return(nil)
+	db.On("AdvanceTaskRegistrationAnchor", mock.Anything, mock.Anything, mock.Anything).Return(nil)
 	return db
 }
 

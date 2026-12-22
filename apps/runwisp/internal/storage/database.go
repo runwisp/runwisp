@@ -70,6 +70,13 @@ type RunRepository interface {
 	// makes a new row start with its schedule paused at firstSeen; an existing
 	// row is never touched.
 	EnsureTaskRegistered(ctx context.Context, taskName string, firstSeen time.Time, paused bool) (inserted bool, err error)
+	// MarkTaskUnscheduled records that the task's ticks are not RunWisp's to
+	// fire for now. It is a no-op for an unregistered task.
+	MarkTaskUnscheduled(ctx context.Context, taskName string) error
+	// AdvanceTaskRegistrationAnchor clears that mark and moves the task's
+	// first-seen anchor to at, keeping its pause state. It is a no-op for a
+	// task that isn't marked.
+	AdvanceTaskRegistrationAnchor(ctx context.Context, taskName string, at time.Time) error
 	GetTaskRegistration(ctx context.Context, taskName string) (*model.TaskRegistration, error)
 	// ForgetTaskRegistrationsExcept deletes the registration (first-seen
 	// time, last run, schedule pause) of every task not named in keep, so a
@@ -320,10 +327,14 @@ func (db *SQLiteDatabase) ListLogSearchRuns(ctx context.Context, task string, li
 // would fail every attempt and never be deleted, so it goes in chunks.
 const deleteRunsChunk = 10000
 
-// DeleteRunsByIDs hard-deletes the given rows in a single transaction. Used by
+// DeleteRunsByIDs hard-deletes the given rows, with their CPU and memory
+// history, in a single transaction. Used by
 // cleanup after removing the owned log files. A no-op for an empty slice.
 func (db *SQLiteDatabase) DeleteRunsByIDs(ctx context.Context, ids []string) error {
 	_, err := inChunkedTx(ctx, db, ids, func(q *sqlcdb.Queries, chunk []string) ([]RunRef, error) {
+		if err := q.DeleteUsageChunksByRunIDs(ctx, chunk); err != nil {
+			return nil, err
+		}
 		return nil, q.DeleteRunsByIDs(ctx, chunk)
 	})
 	return err
@@ -584,6 +595,17 @@ func (db *SQLiteDatabase) EnsureTaskRegistered(ctx context.Context, taskName str
 		TaskName: taskName, FirstSeenAt: firstSeen, PausedAt: pausedAt,
 	})
 	return n > 0, err
+}
+
+func (db *SQLiteDatabase) MarkTaskUnscheduled(ctx context.Context, taskName string) error {
+	return db.q.MarkTaskUnscheduled(ctx, taskName)
+}
+
+func (db *SQLiteDatabase) AdvanceTaskRegistrationAnchor(ctx context.Context, taskName string, at time.Time) error {
+	return db.q.AdvanceTaskRegistrationAnchor(ctx, sqlcdb.AdvanceTaskRegistrationAnchorParams{
+		TaskName:    taskName,
+		FirstSeenAt: at,
+	})
 }
 
 func (db *SQLiteDatabase) GetTaskRegistration(ctx context.Context, taskName string) (*model.TaskRegistration, error) {

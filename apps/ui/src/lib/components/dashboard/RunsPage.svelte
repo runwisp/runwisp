@@ -10,6 +10,7 @@
     import type { LiveRuns } from "$lib/utils/live-runs.svelte";
     import { createRunSelection } from "$lib/utils/run-selection.svelte";
     import { HistoryRail } from "$lib/utils/history-rail.svelte";
+    import { RUN_USAGE_OPEN_KEY, StoredFlag } from "$lib/utils/stored-flag.svelte";
     import { instanceCountResolver } from "$lib/utils/task";
 
     let {
@@ -27,6 +28,7 @@
 
     const getInstanceCount = $derived(instanceCountResolver(taskStore.items));
 
+    const usageOpen = new StoredFlag(RUN_USAGE_OPEN_KEY);
     const rail = new HistoryRail(untrack(() => !!initialRunId));
     // `live` and `onSelectRun` are fixed for the page's lifetime.
     // svelte-ignore state_referenced_locally
@@ -87,6 +89,7 @@
                     usageBars
                     folded={rail.listFolded}
                     onToggleFold={rail.collapsible ? rail.toggleList : undefined}
+                    onClearFilters={() => headerSearchStore.clear()}
                 />
             </div>
         {/if}
@@ -101,6 +104,8 @@
                     onBack={rail.phone ? rail.back : undefined}
                     {getInstanceCount}
                     getLiveUsage={(id) => systemStore.runUsage(id)}
+                    fetchUsage={runsApi.getUsage}
+                    bind:usageOpen={usageOpen.current}
                     fetchStreak={runsApi.getStreak}
                     onOpenRun={selection.open}
                     motion={live.source.motion}

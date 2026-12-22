@@ -23,6 +23,7 @@ const (
 	featureAgentRestart = "agent.restart"
 	featureAgentUpgrade = "agent.upgrade"
 	featureExecSecrets  = "exec.secrets"
+	featureUsageSeries  = "usage.series"
 )
 
 // execTypes maps each execution spec type to its feature name.
@@ -43,7 +44,7 @@ func featureForExecType(execType string) (name string, known bool) {
 
 // features reports every optional feature and whether it can be used now.
 func (client *Client) features() map[string]*protocol.FeatureStatus {
-	out := make(map[string]*protocol.FeatureStatus, len(execTypes)+3)
+	out := make(map[string]*protocol.FeatureStatus, len(execTypes)+4)
 	avail := client.handler.liveAvailability()
 	for execType, name := range execTypes {
 		out[name] = backendFeature(avail.ForType(execType))
@@ -51,6 +52,9 @@ func (client *Client) features() map[string]*protocol.FeatureStatus {
 	out[featureAgentRestart] = featureStatus(client.restartBlocker())
 	out[featureAgentUpgrade] = featureStatus(client.upgradeBlocker())
 	out[featureExecSecrets] = featureStatus(nil)
+	if client.deps.UsageChunks != nil {
+		out[featureUsageSeries] = featureStatus(nil)
+	}
 	return out
 }
 

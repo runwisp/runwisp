@@ -312,6 +312,29 @@ type RunSummaryOutput struct {
 	Body model.RunSummary
 }
 
+// RunUsageInput picks the window of GET /api/runs/{runId}/usage.
+type RunUsageInput struct {
+	RunIDInput
+	Since time.Time `query:"since" doc:"Leave out points ending at or before this, RFC3339; defaults to the run's start"`
+}
+
+type RunUsageOutput struct {
+	Body RunUsageBody
+}
+
+type RunUsageBody struct {
+	Points []model.UsagePoint `json:"points"`
+}
+
+type UsageHistoryInput struct {
+	Since time.Time `query:"since" doc:"Start of the range, RFC3339; defaults to an hour before until"`
+	Until time.Time `query:"until" doc:"End of the range, RFC3339; defaults to now"`
+}
+
+type UsageHistoryOutput struct {
+	Body model.UsageHistory
+}
+
 // RunActivityInput picks the window of GET /api/runs/activity.
 type RunActivityInput struct {
 	Since time.Time `query:"since" doc:"Start of the first hour, RFC3339; defaults to the hour hours-1 before the current one"`

@@ -270,6 +270,24 @@ describe("NotificationStore", () => {
         expect(store.unread).toBe(7);
     });
 
+    it("applies a notification update even when the server sends the -1 count sentinel", async () => {
+        const id = "01H000000000000000000SENT1";
+        const { store, es } = setupHarness({ items: [makeNotification({ id })], unread: 3 });
+        await store.init();
+        es.fire("notification.updated", {
+            notification: makeNotification({
+                id,
+                readAt: "2026-05-05T12:05:00.000Z",
+            }),
+            unreadCount: -1,
+        });
+        expect(store.items[0]?.readAt).toBe("2026-05-05T12:05:00.000Z");
+        expect(store.unread).toBe(3);
+
+        es.fire("notification.unreadCountChanged", { unreadCount: -1 });
+        expect(store.unread).toBe(3);
+    });
+
     it("decrements unread when SSE update flips a row from unread to read", async () => {
         const id = "01H000000000000000000UPD01";
         const { store, es } = setupHarness({

@@ -1,8 +1,9 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: Apache-2.0
 
-import type { APIPaths, Run, RunStatus, Trigger } from "@runwisp/common";
+import type { APIPaths, ResourceUsage, Run, RunStatus, Trigger } from "@runwisp/common";
 import { formatBytes, formatDuration } from "../../utils/format.js";
+import { formatCpu } from "../../utils/usage-series.js";
 
 export interface RunVerdict {
     /** Verb phrase for the outcome, ending in its preposition when `timed`. */
@@ -121,6 +122,11 @@ export function runUsageLabel(run: Pick<Run, "peakMemoryBytes" | "cpuTimeMs">): 
     if (run.cpuTimeMs !== undefined) parts.push("CPU " + formatDuration(run.cpuTimeMs));
     if (run.peakMemoryBytes !== undefined) parts.push("RAM " + formatBytes(run.peakMemoryBytes));
     return parts.length > 0 ? parts.join(" · ") : undefined;
+}
+
+/** "CPU 0.4% · RAM 48 MB": what a run or task uses right now, CPU as a share of the machine. */
+export function liveUsageLabel(live: Pick<ResourceUsage, "cpuPercent" | "memoryBytes">): string {
+    return `CPU ${formatCpu(live.cpuPercent)} · RAM ${formatBytes(live.memoryBytes)}`;
 }
 
 /** CPU time (ms) and peak memory (bytes) of one run, or of a task's typical run. */

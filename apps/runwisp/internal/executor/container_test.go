@@ -14,6 +14,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -40,6 +41,34 @@ func TestValidateVolumeMount_AllowsCwd(t *testing.T) {
 	cwd, err := os.Getwd()
 	require.NoError(t, err)
 	require.NoError(t, validateVolumeMount(cwd))
+}
+
+func TestValidateVolumeMount_ResolvesAllowedPrefixSymlinks(t *testing.T) {
+	base := t.TempDir()
+	realTmp := filepath.Join(base, "real-tmp")
+	require.NoError(t, os.MkdirAll(filepath.Join(realTmp, "data"), 0o755))
+	link := filepath.Join(base, "tmp")
+	require.NoError(t, os.Symlink(realTmp, link))
+
+	old := allowedVolumePrefixes
+	allowedVolumePrefixes = []string{link}
+	t.Cleanup(func() { allowedVolumePrefixes = old })
+
+	// Like macOS's /tmp -> /private/tmp: the host path resolves under the real
+	// directory, while the allowed prefix is the symlink spelled in the config.
+	require.NoError(t, validateVolumeMount(filepath.Join(realTmp, "data")))
+}
+
+func TestValidateVolumeMount_RootCwdAllowsNothingExtra(t *testing.T) {
+	t.Chdir("/")
+	require.Error(t, validateVolumeMount("/etc"))
+	require.Error(t, validateVolumeMount("/"))
+	require.NoError(t, validateVolumeMount("/tmp"))
+}
+
+func TestPathWithin(t *testing.T) {
+	assert.False(t, pathWithin("/tmpish", "/tmp"))
+	assert.True(t, pathWithin("/tmp", "/tmp"))
 }
 
 func TestValidateVolumeMount_RejectsArbitraryHostPath(t *testing.T) {

@@ -1,0 +1,20 @@
+{
+  "type": "usage:chunks",
+  "replyTo": "s31",
+  "data": {
+    "chunks": [
+      {
+        "chunk": 1,
+        "startAt": 1767225660000,
+        "offset": 12,
+        "data": "AgAIAA=="
+      },
+      {
+        "chunk": 2,
+        "startAt": 1767225780000,
+        "offset": 0,
+        "data": "AsA+BACAIA=="
+      }
+    ]
+  }
+}

@@ -50,6 +50,7 @@ var ErrShuttingDown = errors.New("task manager is shutting down")
 var (
 	ErrTaskNotFound   = errors.New("task not found")
 	ErrTaskNotService = errors.New("task is not a service")
+	ErrServiceStopped = errors.New("service is stopped")
 )
 
 // TriggerRunOptions customise run creation for non-local invocations.
@@ -187,6 +188,13 @@ func (m *defaultTaskManager) BindPersistenceHook(hook RunPersistenceHook) {
 	m.persistence.BindHook(hook)
 	m.executor.SetRunUpdateCallback(m.persistence.PersistExisting)
 	m.executor.SetOnProcessStarted(m.registerProcess)
+}
+
+// Persist applies write in order with the run transitions, off the caller's
+// goroutine. Whatever is enqueued before a run ends is stored by the time that
+// run's terminal event is published.
+func (m *defaultTaskManager) Persist(write func(ctx context.Context)) {
+	m.persistence.Persist(write)
 }
 
 // registerProcess stores the executor's ForceKill closure on the matching
@@ -536,7 +544,7 @@ func (m *defaultTaskManager) TriggerRunWithOptions(taskName string, options Trig
 	isService := ts.task.Kind.IsService()
 	var instanceIndex int
 	if isService {
-		if instanceIndex, err = ts.supervisor.Reserve(options.InstanceIndex); err != nil {
+		if instanceIndex, err = m.reserveServiceInstanceLocked(taskName, ts, options.InstanceIndex); err != nil {
 			return nil, err
 		}
 	}
@@ -601,6 +609,17 @@ func (m *defaultTaskManager) TriggerRunWithOptions(taskName string, options Trig
 	snapshot := run.Copy()
 	m.startRun(ts.task, run)
 	return snapshot, nil
+}
+
+// reserveServiceInstanceLocked refuses a stopped service and reserves an
+// instance slot. Checked under the same lock as Reserve so an operator
+// StopService that races a Start/Restart/refill cannot leave an uncancelled
+// instance running after the service was marked stopped. Caller holds m.mu.
+func (m *defaultTaskManager) reserveServiceInstanceLocked(taskName string, ts *taskState, requested *int) (int, error) {
+	if ts.supervisor.IsStopped() {
+		return 0, fmt.Errorf("%w: %s", ErrServiceStopped, taskName)
+	}
+	return ts.supervisor.Reserve(requested)
 }
 
 // ScheduleJitteredRun submits a jittered cron fire to the work-conserving gate

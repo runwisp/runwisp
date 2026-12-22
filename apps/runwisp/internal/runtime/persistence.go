@@ -23,6 +23,8 @@ type RunPersistenceHook func(ctx context.Context, run *model.Run, isNew bool)
 type persistTask struct {
 	run   *model.Run
 	isNew bool
+	// write, when non-nil, is a write that isn't a run transition.
+	write func(ctx context.Context)
 	// done, when non-nil, marks a Flush sentinel: the worker closes it instead
 	// of persisting. Because the channel is FIFO and a single worker drains it,
 	// reaching the sentinel proves every earlier task has been applied.
@@ -69,6 +71,12 @@ func (pc *PersistenceCoordinator) PersistExisting(run *model.Run) {
 	if pc.hook != nil {
 		pc.enqueue(persistTask{run: run.Copy(), isNew: false})
 	}
+}
+
+// Persist enqueues a write that isn't a run transition. It is applied after
+// everything enqueued before it, under the same ctx rules as RunPersistenceHook.
+func (pc *PersistenceCoordinator) Persist(write func(ctx context.Context)) {
+	pc.enqueue(persistTask{write: write})
 }
 
 // Flush blocks until every task enqueued before this call has been applied by
@@ -132,11 +140,15 @@ func (pc *PersistenceCoordinator) worker(ctx context.Context) {
 	}
 }
 
-// apply runs one task: a Flush sentinel just gets acknowledged; everything
-// else is persisted via the hook.
+// apply runs one task: a Flush sentinel just gets acknowledged, a Persist write
+// runs as is, and a run transition is persisted via the hook.
 func (pc *PersistenceCoordinator) apply(ctx context.Context, task persistTask) {
 	if task.done != nil {
 		close(task.done)
+		return
+	}
+	if task.write != nil {
+		task.write(ctx)
 		return
 	}
 	pc.hook(ctx, task.run, task.isNew)
