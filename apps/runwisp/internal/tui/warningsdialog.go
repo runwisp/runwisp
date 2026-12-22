@@ -49,7 +49,7 @@ func (d *WarningsDialog) View(screenWidth, screenHeight int) string {
 // warningLines wraps each warning under a ⚠ bullet with a hanging indent,
 // one string per row so the scroll math counts wrapped rows.
 func warningLines(warnings []string, innerWidth int) []string {
-	text := uikit.OnBg(uikit.ColorBgLight, uikit.ColorText).Width(max(innerWidth-2, 1))
+	text := uikit.OnBg(uikit.ColorBgLight, uikit.ColorText).Style().Width(max(innerWidth-2, 1))
 	bullet := uikit.OnBg(uikit.ColorBgLight, uikit.ColorWarning)
 	pad := uikit.OnBg(uikit.ColorBgLight, uikit.ColorText)
 	var lines []string

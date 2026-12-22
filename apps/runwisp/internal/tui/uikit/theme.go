@@ -72,23 +72,12 @@ var (
 )
 
 var (
-	SidebarBrandStyle = lipgloss.NewStyle().
-				Background(ColorBgRaised).
-				Foreground(ColorPrimary).
-				Bold(true)
-	SidebarMarkStyle = lipgloss.NewStyle().
-				Background(ColorBgRaised).
-				Foreground(ColorSecondary).
-				Bold(true)
+	SidebarBrandStyle = OnBg(ColorBgRaised, ColorPrimary).Bold(true)
+	SidebarMarkStyle  = OnBg(ColorBgRaised, ColorSecondary).Bold(true)
 
-	SidebarVersionStyle = lipgloss.NewStyle().
-				Background(ColorBgRaised).
-				Foreground(ColorTextMuted)
+	SidebarVersionStyle = OnBg(ColorBgRaised, ColorTextMuted)
 
-	SidebarFingerprintStyle = lipgloss.NewStyle().
-				Background(ColorBgRaised).
-				Foreground(ColorTextMuted).
-				Italic(true)
+	SidebarFingerprintStyle = OnBg(ColorBgRaised, ColorTextMuted).Italic(true)
 
 	// Sidebar item styles — one per visual state.
 	// States: none, focused, selected, focused+selected, focused+cursor, focused+cursor+selected.
@@ -96,61 +85,36 @@ var (
 	// none: sidebar unfocused, not selected, not under cursor. Dimmer than
 	// focused, but still brighter than the group headers so the hierarchy
 	// doesn't flip when focus moves to the main panel.
-	SidebarItemNoneStyle = lipgloss.NewStyle().
-				Background(ColorBgRaised).
-				Foreground(ColorTextDim)
+	SidebarItemNoneStyle = OnBg(ColorBgRaised, ColorTextDim)
 
 	// focused: sidebar focused, not selected, not under cursor.
-	SidebarItemFocusedStyle = lipgloss.NewStyle().
-				Background(ColorBgRaised).
-				Foreground(ColorText)
+	SidebarItemFocusedStyle = OnBg(ColorBgRaised, ColorText)
 
 	// selected: sidebar unfocused, item is the active selection. Bright text
 	// keeps it readable on the active band; the dim green it used to wear
 	// nearly vanished against it.
-	SidebarItemSelectedStyle = lipgloss.NewStyle().
-					Background(ColorSidebarActive).
-					Foreground(ColorTextBright).
-					Bold(true)
+	SidebarItemSelectedStyle = OnBg(ColorSidebarActive, ColorTextBright).Bold(true)
 
 	// focused+selected: sidebar focused, item selected, cursor elsewhere.
-	SidebarItemFocusedSelectedStyle = lipgloss.NewStyle().
-					Background(ColorSidebarActive).
-					Foreground(ColorPrimary).
-					Bold(true)
+	SidebarItemFocusedSelectedStyle = OnBg(ColorSidebarActive, ColorPrimary).Bold(true)
 
 	// focused+cursor: sidebar focused, cursor on item, not selected.
-	SidebarItemFocusedCursorStyle = lipgloss.NewStyle().
-					Background(ColorSidebarActive).
-					Foreground(ColorTextBright)
+	SidebarItemFocusedCursorStyle = OnBg(ColorSidebarActive, ColorTextBright)
 
 	// focused+cursor+selected: sidebar focused, cursor on item, item is selected.
-	SidebarItemFocusedCursorSelectedStyle = lipgloss.NewStyle().
-						Background(ColorSidebarActive).
-						Foreground(ColorTextBright).
-						Bold(true)
+	SidebarItemFocusedCursorSelectedStyle = OnBg(ColorSidebarActive, ColorTextBright).Bold(true)
 
 	// hovered: mouse pointer is over this item (not selected, not cursor).
-	SidebarItemHoveredStyle = lipgloss.NewStyle().
-				Background(ColorSidebarHover).
-				Foreground(ColorTextBright)
+	SidebarItemHoveredStyle = OnBg(ColorSidebarHover, ColorTextBright)
 
 	// group header: non-selectable label above a group of tasks.
-	SidebarGroupHeaderStyle = lipgloss.NewStyle().
-				Background(ColorBgRaised).
-				Foreground(ColorTextMuted).
-				Bold(true)
+	SidebarGroupHeaderStyle = OnBg(ColorBgRaised, ColorTextMuted).Bold(true)
 )
 
 var (
-	TableHeaderStyle = lipgloss.NewStyle().
-				Background(ColorBgLight).
-				Foreground(ColorTextMuted).
-				Bold(true)
+	TableHeaderStyle = OnBg(ColorBgLight, ColorTextMuted).Bold(true)
 
-	TableFooterStyle = lipgloss.NewStyle().
-				Background(ColorBgLight).
-				Foreground(ColorTextMuted)
+	TableFooterStyle = OnBg(ColorBgLight, ColorTextMuted)
 )
 
 // StatusColor maps a run's display status (phase or end reason) to its

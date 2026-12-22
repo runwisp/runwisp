@@ -13,6 +13,7 @@ import (
 
 	"charm.land/bubbles/v2/textinput"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/config"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/textutil"
@@ -42,9 +43,50 @@ func TitleBand(w int, title, detail string) string {
 	return band + "\n" + PadLine(line, w, ColorBgLight) + "\n" + band
 }
 
-// OnBg is a style that draws fg text on a bg fill.
-func OnBg(bg, fg color.Color) lipgloss.Style {
-	return lipgloss.NewStyle().Background(bg).Foreground(fg)
+// OnBg is an ink that draws fg text on a bg fill.
+func OnBg(bg, fg color.Color) Ink { return Ink{bg: bg, fg: fg} }
+
+// Ink colours runs of text. A page draws hundreds per frame, so it writes the
+// colour codes straight out: the same bytes as lipgloss without its layout
+// passes. Style is the way to padding, width and the rest of the box model.
+type Ink struct {
+	bg, fg       color.Color
+	bold, italic bool
+}
+
+func (k Ink) Foreground(fg color.Color) Ink { k.fg = fg; return k }
+func (k Ink) Bold(on bool) Ink              { k.bold = on; return k }
+func (k Ink) Italic(on bool) Ink            { k.italic = on; return k }
+
+// Style is the ink as a lipgloss style.
+func (k Ink) Style() lipgloss.Style {
+	return lipgloss.NewStyle().Background(k.bg).Foreground(k.fg).Bold(k.bold).Italic(k.italic)
+}
+
+// Render returns text in the ink's colours.
+func (k Ink) Render(text string) string {
+	if strings.ContainsAny(text, "\t\n") {
+		return k.Style().Render(text) // tabs expand, lines pad to one width
+	}
+	return k.sgr().Styled(text)
+}
+
+// sgr is the ink's opening colour codes.
+func (k Ink) sgr() ansi.Style {
+	s := make(ansi.Style, 0, 4)
+	if k.bold {
+		s = s.Bold()
+	}
+	if k.italic {
+		s = s.Italic(true)
+	}
+	if k.fg != nil {
+		s = s.ForegroundColor(k.fg)
+	}
+	if k.bg != nil {
+		s = s.BackgroundColor(k.bg)
+	}
+	return s
 }
 
 // InputStyles dresses a text input in the palette on a bg surface. Left at
@@ -53,10 +95,10 @@ func OnBg(bg, fg color.Color) lipgloss.Style {
 // prompt, text and padding fall back to the terminal background.
 func InputStyles(bg color.Color) textinput.Styles {
 	state := textinput.StyleState{
-		Prompt:      OnBg(bg, ColorTextMuted),
-		Text:        OnBg(bg, ColorText),
-		Placeholder: OnBg(bg, ColorTextMuted),
-		Suggestion:  OnBg(bg, ColorTextMuted),
+		Prompt:      OnBg(bg, ColorTextMuted).Style(),
+		Text:        OnBg(bg, ColorText).Style(),
+		Placeholder: OnBg(bg, ColorTextMuted).Style(),
+		Suggestion:  OnBg(bg, ColorTextMuted).Style(),
 	}
 	styles := textinput.DefaultStyles(true)
 	styles.Focused = state

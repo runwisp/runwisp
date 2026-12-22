@@ -149,7 +149,7 @@ func (d *ConfirmDialog) StartShutdown() tea.Cmd {
 	d.message = "Stopping daemon..."
 	s := spinner.New()
 	s.Spinner = spinner.Dot
-	s.Style = uikit.OnBg(uikit.ColorBgLight, uikit.ColorPrimary)
+	s.Style = uikit.OnBg(uikit.ColorBgLight, uikit.ColorPrimary).Style()
 	d.spinner = s
 	return d.spinnerTick()
 }
@@ -308,7 +308,7 @@ func renderModalBox(screenWidth, screenHeight, dialogWidth int, accent color.Col
 
 func modalSurfaceLine(text string, innerWidth int, fg color.Color, bold bool) string {
 	style := uikit.OnBg(uikit.ColorBgLight, fg).
-		Width(innerWidth).
+		Style().Width(innerWidth).
 		Align(lipgloss.Center)
 	if bold {
 		style = style.Bold(true)
@@ -357,7 +357,7 @@ func modalEmptyLine(innerWidth int) string {
 func modalSectionLine(title string, innerWidth int) string {
 	return uikit.OnBg(uikit.ColorBgLight, uikit.ColorSecondary).
 		Bold(true).
-		Width(innerWidth).
+		Style().Width(innerWidth).
 		Render(title)
 }
 

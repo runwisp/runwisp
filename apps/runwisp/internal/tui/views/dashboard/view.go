@@ -559,7 +559,8 @@ func (d *Dashboard) revealRow(n int) {
 
 // render lays the page out w cells wide for a screen h lines tall.
 func (d *Dashboard) render(data Data, ov []TaskOverview, w, h int, now time.Time) {
-	out := d.renderTop(data, ov, w, triageMinLines, now)
+	top := d.renderTop(data, ov, w)
+	out := d.withTriage(top, data, ov, w, triageMinLines, now)
 	// Fill the screen before scrolling: rows the page would leave empty go to
 	// the triage lists, split between them when they stack. The task list
 	// counts at its unfiltered height, so a tab, a search or a group never
@@ -568,7 +569,7 @@ func (d *Dashboard) render(data Data, ov []TaskOverview, w, h int, now time.Time
 		if w < triageColsMinWidth {
 			spare /= len(d.triage(data, ov, 0, now))
 		}
-		out = d.renderTop(data, ov, w, triageMinLines+spare, now)
+		out = d.withTriage(top, data, ov, w, triageMinLines+spare, now)
 	}
 	out.below(boxRow([]panelFunc{d.tasksPanel(data, ov, now)}, []int{w}))
 	d.lines, d.targets, d.bars = out.lines, out.targets, out.bars
@@ -583,20 +584,25 @@ func (d *Dashboard) triage(data Data, ov []TaskOverview, budget int, now time.Ti
 	return panels
 }
 
-// renderTop renders the head strip and every panel above the task list.
-func (d *Dashboard) renderTop(data Data, ov []TaskOverview, w, budget int, now time.Time) block {
+// renderTop renders the head strip, the activity chart and System.
+func (d *Dashboard) renderTop(data Data, ov []TaskOverview, w int) block {
 	out := block{lines: slices.Clone(d.head)}
-	triage := d.triage(data, ov, budget, now)
 	if w >= gridMinWidth {
 		// One three-column grid: the chart across two columns beside System,
 		// the triage lists in a row under them.
 		side := splitWidths(w, 3)[2]
 		out.below(boxRow([]panelFunc{d.heroPanel(data, ov), d.systemPanel()}, []int{w - side - 1, side}))
-		out.below(boxRow(triage, splitWidths(w, len(triage))))
 		return out
 	}
 	out.below(boxRow([]panelFunc{d.heroPanel(data, ov)}, []int{w}))
 	out.below(boxRow([]panelFunc{d.systemPanel()}, []int{w}))
+	return out
+}
+
+// withTriage is top with the triage lists under it.
+func (d *Dashboard) withTriage(top block, data Data, ov []TaskOverview, w, budget int, now time.Time) block {
+	out := block{lines: slices.Clone(top.lines), targets: slices.Clone(top.targets), bars: slices.Clone(top.bars)}
+	triage := d.triage(data, ov, budget, now)
 	if w >= triageColsMinWidth {
 		out.below(boxRow(triage, splitWidths(w, len(triage))))
 		return out
@@ -689,11 +695,11 @@ func (p panel) box(w, height int) block {
 	if p.aside != "" {
 		aside = " " + p.aside + " "
 	}
-	if ansi.StringWidth(title)+ansi.StringWidth(aside) > w-4 {
+	if uikit.VisibleWidth(title)+uikit.VisibleWidth(aside) > w-4 {
 		aside = ""
 	}
 	title = ansi.Truncate(title, max(w-4, 0), "…")
-	fill := max(w-4-ansi.StringWidth(title)-ansi.StringWidth(aside), 0)
+	fill := max(w-4-uikit.VisibleWidth(title)-uikit.VisibleWidth(aside), 0)
 	top := border.Render("┌─") +
 		uikit.OnBg(bg, uikit.ColorTextBright).Bold(true).Render(title) +
 		border.Render(strings.Repeat("─", fill)) +
@@ -746,11 +752,11 @@ func line(bg color.Color, w int, left, right []seg) string {
 	lw := 0
 	for _, s := range left {
 		text := s.text
-		if sw := ansi.StringWidth(text); lw+sw > room {
+		if sw := uikit.VisibleWidth(text); lw+sw > room {
 			text = ansi.Truncate(text, max(room-lw, 0), "…")
 		}
 		b.WriteString(uikit.OnBg(bg, s.fg).Bold(s.bold).Render(text))
-		lw += ansi.StringWidth(text)
+		lw += uikit.VisibleWidth(text)
 		if lw >= room {
 			break
 		}
@@ -785,7 +791,7 @@ func (d *Dashboard) card(body *block, t Target, inner int, left, right []seg) {
 func segsWidth(ss []seg) int {
 	w := 0
 	for _, s := range ss {
-		w += ansi.StringWidth(s.text)
+		w += uikit.VisibleWidth(s.text)
 	}
 	return w
 }
@@ -1122,7 +1128,7 @@ func taskColumns(inner, longest int) taskCols {
 func longestName(ov []TaskOverview) int {
 	w := 0
 	for _, o := range ov {
-		w = max(w, ansi.StringWidth(o.Task.Name))
+		w = max(w, uikit.VisibleWidth(o.Task.Name))
 	}
 	return w
 }
@@ -1132,7 +1138,7 @@ func fit(s string, w int) string {
 		return ""
 	}
 	s = ansi.Truncate(s, w-1, "…")
-	return s + strings.Repeat(" ", w-ansi.StringWidth(s))
+	return s + strings.Repeat(" ", w-uikit.VisibleWidth(s))
 }
 
 func (c taskCols) cells(name, schedule, last, next string) string {
@@ -1151,7 +1157,7 @@ func (d *Dashboard) taskRow(body *block, o TaskOverview, c taskCols, inner int, 
 	d.row(body, Target{Kind: TargetTask, Task: o.Task.Name, area: "tasks"}, inner, []seg{
 		{text: glyph + " ", fg: mark},
 		plain(fit(o.Task.Name, c.name-2)),
-		muted(fit(uikit.ScheduleLabel(&o.Task), c.schedule)),
+		muted(fit(uikit.ScheduleLabel(o.Task), c.schedule)),
 		{text: fit(last, c.last), fg: lastColor},
 		muted(nextRunLabel(o, now)),
 	}, nil)

@@ -108,15 +108,15 @@ type lineRenderOpts struct {
 	start, end  int
 	w           int
 	padStyle    lipgloss.Style
-	stdoutStyle lipgloss.Style
-	stderrStyle lipgloss.Style
-	systemStyle lipgloss.Style
+	stdoutStyle uikit.Ink
+	stderrStyle uikit.Ink
+	systemStyle uikit.Ink
 	stdoutBase  string
 	stderrBase  string
 	systemBase  string
 }
 
-func styleForStream(stream string, stdout, stderr, system lipgloss.Style) lipgloss.Style {
+func styleForStream(stream string, stdout, stderr, system uikit.Ink) uikit.Ink {
 	switch stream {
 	case "stderr":
 		return stderr
@@ -151,25 +151,17 @@ func (p *Pane) renderLinesWithNumbers(o lineRenderOpts) {
 		textAreaWidth--
 	}
 
-	lineNumStyle := uikit.OnBg(uikit.ColorBg, uikit.ColorTextMuted).
-		Width(lnw + 1)
+	lineNumStyle := uikit.OnBg(uikit.ColorBg, uikit.ColorTextMuted)
 
-	highlightBg := uikit.OnBg(uikit.ColorWarning, uikit.ColorBg).
-		Width(lnw + 1).
-		Bold(true)
+	highlightBg := uikit.OnBg(uikit.ColorWarning, uikit.ColorBg).Bold(true)
 
 	// Anchor lines (a settled progress bar / redraw with rewindable frames) get
 	// a ↻ marker; the selected anchor under the cursor is shown in reverse.
-	anchorGutterStyle := uikit.OnBg(uikit.ColorBg, uikit.ColorSecondary).
-		Width(lnw + 1)
+	anchorGutterStyle := uikit.OnBg(uikit.ColorBg, uikit.ColorSecondary)
 
-	cursorGutterStyle := uikit.OnBg(uikit.ColorSecondary, uikit.ColorBg).
-		Width(lnw + 1).
-		Bold(true)
+	cursorGutterStyle := uikit.OnBg(uikit.ColorSecondary, uikit.ColorBg).Bold(true)
 
-	matchGutterStyle := uikit.OnBg(uikit.ColorBg, uikit.ColorPrimary).
-		Width(lnw + 1).
-		Bold(true)
+	matchGutterStyle := uikit.OnBg(uikit.ColorBg, uikit.ColorPrimary).Bold(true)
 
 	for i := o.start; i < o.end; i++ {
 		absLineNum := p.absoluteLineNumber(i)
@@ -307,7 +299,7 @@ var scrollIndicatorStyle = uikit.OnBg(uikit.ColorBg, uikit.ColorTextMuted)
 // scroll indicator + styled text + optional right scroll indicator. base is the
 // text style's opening SGR, re-asserted after any embedded reset in sliced so
 // captured ANSI output can't bleed the pane background/foreground.
-func composeLineContent(sliced, base string, hasLeftIndicator, clippedRight bool, textStyle lipgloss.Style) string {
+func composeLineContent(sliced, base string, hasLeftIndicator, clippedRight bool, textStyle uikit.Ink) string {
 	sliced = uikit.ReassertResets(sliced, base)
 	var lineContent string
 	if hasLeftIndicator {

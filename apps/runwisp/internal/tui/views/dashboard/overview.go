@@ -91,7 +91,7 @@ func (s SortKey) String() string {
 
 // TaskOverview is one task as the overview sees it.
 type TaskOverview struct {
-	Task    model.Task
+	Task    *model.Task
 	LastRun *model.Run // the running run, else the newest that started or failed
 	// Attention is the run that makes the task need attention: one whose agent
 	// waits for an answer, else the last ended run when it failed. A failure
@@ -129,7 +129,8 @@ func Build(in Inputs) []TaskOverview {
 	running := latestByTask(in.Running, func(r model.Run) bool { return r.Message == nil })
 	waiting := latestByTask(in.Running, func(r model.Run) bool { return r.WaitingSince != nil })
 	out := make([]TaskOverview, 0, len(in.Tasks))
-	for _, t := range in.Tasks {
+	for i := range in.Tasks {
+		t := &in.Tasks[i]
 		o := TaskOverview{Task: t, Stopped: t.Kind.IsService() && in.Stopped[t.Name]}
 		_, o.Paused = in.Paused[t.Name]
 		if run, ok := running[t.Name]; ok {
@@ -245,7 +246,7 @@ func Count(tasks []TaskOverview) Counts {
 
 // TaskGroup is the group a task's sidebar section and filter use: its
 // `group`, else "Tasks" (as the web's taskGroup).
-func TaskGroup(t model.Task) string {
+func TaskGroup(t *model.Task) string {
 	if t.Group == "" {
 		return "Tasks"
 	}

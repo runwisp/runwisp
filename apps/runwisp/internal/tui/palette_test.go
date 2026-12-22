@@ -81,7 +81,7 @@ func TestViews_UseOnlyPaletteColours(t *testing.T) {
 	shutdown.StartShutdown()
 	failed := model.ReasonFailed
 	views := map[string]string{
-		"main":       benchModel(20).View().Content,
+		"main":       benchModel().View().Content,
 		"log search": ls.View(w, h),
 		"confirm":    NewConfirmDialog("Run", "Run it?", nil).View(w, h),
 		"danger":     NewConfirmDialog("Stop", "Stop it?", nil).Danger().View(w, h),

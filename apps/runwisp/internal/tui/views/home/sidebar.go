@@ -11,7 +11,6 @@ import (
 	"unicode"
 
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
 )
@@ -603,7 +602,7 @@ func (s *Sidebar) renderItem(index int) string {
 
 	if item.kind == entryGroupHeader {
 		text := " " + truncateToWidth(oneLine(item.label), max(1, s.width-1))
-		if width := lipgloss.Width(text); width < s.width {
+		if width := uikit.VisibleWidth(text); width < s.width {
 			text += strings.Repeat(" ", s.width-width)
 		}
 		return uikit.SidebarGroupHeaderStyle.Render(text)
@@ -635,7 +634,7 @@ func (s *Sidebar) renderItem(index int) string {
 		markW = 2
 	}
 	text := " " + indicator + truncateToWidth(label, max(1, s.width-4-markW))
-	if width := lipgloss.Width(text); width < s.width-markW {
+	if width := uikit.VisibleWidth(text); width < s.width-markW {
 		text += strings.Repeat(" ", s.width-markW-width)
 	}
 

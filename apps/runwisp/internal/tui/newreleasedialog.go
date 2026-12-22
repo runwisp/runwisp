@@ -87,7 +87,7 @@ func (d *NewReleaseDialog) View(screenWidth, screenHeight int) string {
 	}
 	linkLine := uikit.OnBg(linkBg, linkFg).
 		Bold(d.linkFocused || d.linkHovered).
-		Underline(true).
+		Style().Underline(true).
 		Width(innerWidth).
 		Align(lipgloss.Center).
 		Render(releaseNotesURL)

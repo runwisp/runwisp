@@ -131,7 +131,7 @@ func helpEntryLines(b keys.Binding, keyColWidth, innerWidth int) []string {
 		uikit.OnBg(uikit.ColorBgLight, uikit.ColorText).Render("  ")
 	descWidth := max(innerWidth-keyColWidth, 1)
 	desc := uikit.OnBg(uikit.ColorBgLight, uikit.ColorText).
-		Width(descWidth).
+		Style().Width(descWidth).
 		Render(b.Desc)
 	keyCol = lipgloss.NewStyle().Height(lipgloss.Height(desc)).Background(uikit.ColorBgLight).Render(keyCol)
 	return strings.Split(lipgloss.JoinHorizontal(lipgloss.Top, keyCol, desc), "\n")

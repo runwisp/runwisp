@@ -139,15 +139,15 @@ func New(parent context.Context, run model.Run, cfg Config) *Model {
 }
 
 func inputStyles() textarea.Styles {
-	on := uikit.OnBg(uikit.ColorBgLight, uikit.ColorText)
-	muted := uikit.OnBg(uikit.ColorBgLight, uikit.ColorTextMuted)
+	on := uikit.OnBg(uikit.ColorBgLight, uikit.ColorText).Style()
+	muted := uikit.OnBg(uikit.ColorBgLight, uikit.ColorTextMuted).Style()
 	state := textarea.StyleState{
 		Base: on, Text: on, CursorLine: on, EndOfBuffer: muted, Placeholder: muted, Prompt: muted,
-		Selection: uikit.OnBg(uikit.ColorPrimaryDim, uikit.ColorTextBright),
+		Selection: uikit.OnBg(uikit.ColorPrimaryDim, uikit.ColorTextBright).Style(),
 	}
 	styles := textarea.DefaultStyles(true)
 	styles.Blurred = state
-	state.Prompt = uikit.OnBg(uikit.ColorBgLight, uikit.ColorPrimary).Bold(true)
+	state.Prompt = uikit.OnBg(uikit.ColorBgLight, uikit.ColorPrimary).Bold(true).Style()
 	styles.Focused = state
 	styles.Cursor.Color = uikit.ColorPrimary
 	return styles

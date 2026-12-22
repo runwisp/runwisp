@@ -685,7 +685,7 @@ func visualRows(lines []string) int {
 // the form counterpart to the centered modalSurfaceLine.
 func modalLeftLine(text string, innerWidth int, fg color.Color) string {
 	return uikit.OnBg(uikit.ColorBgLight, fg).
-		Width(innerWidth).
+		Style().Width(innerWidth).
 		Align(lipgloss.Left).
 		Render(text)
 }
@@ -694,7 +694,7 @@ func modalLeftLine(text string, innerWidth int, fg color.Color) string {
 // continues under its own first column instead of the card's left edge.
 func modalIndentedLine(indent int, text string, innerWidth int, fg color.Color) string {
 	return uikit.OnBg(uikit.ColorBgLight, fg).
-		Width(innerWidth).
+		Style().Width(innerWidth).
 		PaddingLeft(indent).
 		Render(text)
 }

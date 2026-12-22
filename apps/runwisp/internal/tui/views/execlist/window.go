@@ -45,6 +45,9 @@ type ExecWindow struct {
 	// stamped with the generation it was issued under, and IsCurrent lets the
 	// caller drop one that lands after the filter moved on.
 	gen uint64
+	// baselines caches Baselines, which every frame reads; nil once the loaded
+	// runs changed.
+	baselines map[string]rowBaselines
 }
 
 // FetchResult is a page loaded by FetchAroundCmd, stamped with the generation
@@ -161,6 +164,7 @@ func (w *ExecWindow) clearLocked() {
 	w.gen++
 	w.loading = false
 	w.items = nil
+	w.baselines = nil
 	w.idSet = make(map[string]struct{})
 	w.windowStart = 0
 	w.totalCount = 0
@@ -319,6 +323,7 @@ func (w *ExecWindow) ApplyFetch(items []uikit.ExecListItem, offset, total int) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.items = items
+	w.baselines = nil
 	w.windowStart = offset
 	w.totalCount = total
 	w.loading = false
@@ -331,13 +336,16 @@ func (w *ExecWindow) ApplyFetch(items []uikit.ExecListItem, offset, total int) {
 // web UI it judges against the runs on hand rather than a server aggregate.
 func (w *ExecWindow) Baselines() map[string]rowBaselines {
 	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.baselines != nil {
+		return w.baselines
+	}
 	byTask := make(map[string][]model.Run)
 	for i := range w.items {
 		run := w.items[i].Run
 		byTask[run.TaskName] = append(byTask[run.TaskName], run)
 	}
-	w.mu.Unlock()
-	out := make(map[string]rowBaselines, len(byTask))
+	w.baselines = make(map[string]rowBaselines, len(byTask))
 	for task, runs := range byTask {
 		var b rowBaselines
 		if d, ok := uikit.UsualDuration(runs); ok {
@@ -349,9 +357,9 @@ func (w *ExecWindow) Baselines() map[string]rowBaselines {
 		if o, ok := uikit.UsualOutput(runs); ok {
 			b.output = &o
 		}
-		out[task] = b
+		w.baselines[task] = b
 	}
-	return out
+	return w.baselines
 }
 
 // UpsertRun handles a real-time SSE event. New runs are prepended.
@@ -359,6 +367,7 @@ func (w *ExecWindow) Baselines() map[string]rowBaselines {
 func (w *ExecWindow) UpsertRun(run model.Run) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.baselines = nil
 
 	if _, exists := w.idSet[run.ID]; exists {
 		for i := range w.items {
@@ -405,6 +414,7 @@ func (w *ExecWindow) RemoveRun(id string) {
 			continue
 		}
 		w.items = slices.Delete(w.items, i, i+1)
+		w.baselines = nil
 		delete(w.idSet, id)
 		w.totalCount = max(w.totalCount-1, 0)
 		return

@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"charm.land/lipgloss/v2"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
 	"github.com/stretchr/testify/assert"
 )
@@ -494,9 +493,9 @@ func TestLogPane_RenderLines_WithoutLineNumbersHScroll(t *testing.T) {
 // ---- styleForStream ----
 
 func TestStyleForStream_AllStreams(t *testing.T) {
-	stdout := lipgloss.NewStyle().Foreground(lipgloss.Color("#ffffff"))
-	stderr := lipgloss.NewStyle().Foreground(lipgloss.Color("#ff0000"))
-	system := lipgloss.NewStyle().Foreground(lipgloss.Color("#aaaaaa"))
+	stdout := uikit.OnBg(uikit.ColorBg, uikit.ColorText)
+	stderr := uikit.OnBg(uikit.ColorBg, uikit.ColorError)
+	system := uikit.OnBg(uikit.ColorBg, uikit.ColorTextMuted)
 
 	assert.Equal(t, stderr, styleForStream("stderr", stdout, stderr, system))
 	assert.Equal(t, system, styleForStream("system", stdout, stderr, system))
@@ -532,27 +531,27 @@ func TestTrimTrailingRuneIfClipped_EmptyClipped(t *testing.T) {
 // ---- composeLineContent ----
 
 func TestComposeLineContent_NoIndicators(t *testing.T) {
-	ts := lipgloss.NewStyle()
+	ts := uikit.Ink{}
 	out := composeLineContent("hello", "", false, false, ts)
 	assert.Contains(t, out, "hello")
 }
 
 func TestComposeLineContent_LeftIndicator(t *testing.T) {
-	ts := lipgloss.NewStyle()
+	ts := uikit.Ink{}
 	out := composeLineContent("world", "", true, false, ts)
 	assert.Contains(t, out, "world")
 	assert.Contains(t, out, "◂")
 }
 
 func TestComposeLineContent_RightIndicator(t *testing.T) {
-	ts := lipgloss.NewStyle()
+	ts := uikit.Ink{}
 	out := composeLineContent("world", "", false, true, ts)
 	assert.Contains(t, out, "world")
 	assert.Contains(t, out, "▸")
 }
 
 func TestComposeLineContent_BothIndicators(t *testing.T) {
-	ts := lipgloss.NewStyle()
+	ts := uikit.Ink{}
 	out := composeLineContent("mid", "", true, true, ts)
 	assert.Contains(t, out, "◂")
 	assert.Contains(t, out, "mid")
@@ -560,7 +559,7 @@ func TestComposeLineContent_BothIndicators(t *testing.T) {
 }
 
 func TestComposeLineContent_ReassertsBaseAfterReset(t *testing.T) {
-	ts := lipgloss.NewStyle()
+	ts := uikit.Ink{}
 	base := "\x1b[48;2;1;2;3m"
 	// A mid-line reset (as captured process output emits) gets the base SGR
 	// re-applied so the pane background can't bleed to the terminal default.

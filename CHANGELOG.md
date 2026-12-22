@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The dashboard's System resources card is now called Resources, shows the last 5 minutes, and drops its High load / Steady badge.
 - On Linux, the host CPU on the dashboard, in the TUI, in `GET /api/system` and in `runwisp_daemon_cpu_percent` is the CPU actually used, not the load average.
 - On Linux, the daemon uses less than half the memory while nothing is running: about 14 MB instead of 35 MB.
+- The TUI draws each frame several times faster, so scrolling, moving the mouse and following a busy log use less CPU.
 
 ### Fixed
 

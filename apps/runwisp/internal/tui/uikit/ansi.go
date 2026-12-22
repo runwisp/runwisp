@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/charmbracelet/x/ansi"
 )
@@ -20,17 +21,22 @@ var trailingEscapes = regexp.MustCompile(`(?:\x1b\[[0-9;:?]*[ -/]*[@-~]|\x1b\][^
 
 // VisibleWidth returns the display width of s in terminal cells, treating ANSI
 // escape sequences as zero-width. Results are identical to ansi.StringWidth, but
-// it fast-paths the hot case — ASCII text with SGR colour codes — instead of
-// running the grapheme-cluster walk unconditionally (that walk dominates the TUI
-// render loop). Any byte ≥ 0x80 (a possible wide/multibyte rune) or a non-CSI
-// escape (OSC, hyperlinks) defers to the accurate path.
+// it fast-paths what nearly every row is made of (ASCII, SGR colour codes and
+// the one-cell symbols in isOneCell) instead of running the grapheme-cluster
+// walk unconditionally, which dominates the TUI render loop. Any other rune or
+// a non-CSI escape (OSC, hyperlinks) defers to the accurate path.
 func VisibleWidth(s string) int {
 	w, i, n := 0, 0, len(s)
 	for i < n {
 		c := s[i]
 		switch {
-		case c >= 0x80:
-			return ansi.StringWidth(s)
+		case c >= utf8.RuneSelf:
+			r, size := utf8.DecodeRuneInString(s[i:])
+			if !isOneCell(r) {
+				return ansi.StringWidth(s)
+			}
+			w++
+			i += size
 		case c == 0x1b:
 			next, ok := skipCSI(s, i)
 			if !ok {
@@ -45,6 +51,20 @@ func VisibleWidth(s string) int {
 		}
 	}
 	return w
+}
+
+// isOneCell reports whether the non-ASCII rune r always takes exactly one cell
+// and never joins its neighbours into a cluster: accented Latin, and the
+// punctuation, arrows, box drawing, blocks and marks the TUI draws with. It
+// may say false for a narrow rune, which only costs speed.
+func isOneCell(r rune) bool {
+	switch {
+	case r < 0x300:
+		return r >= 0xa1 && r != 0xad // soft hyphen
+	case r < 0x2500:
+		return r >= 0x2010 && r <= 0x2027 || r >= 0x2190 && r <= 0x21ff
+	}
+	return r <= 0x25fc || r == '✓' || r == '✗' || r == '★'
 }
 
 // skipCSI advances past the CSI escape sequence starting at s[i] (which must
@@ -188,6 +208,9 @@ func TruncateToWidth(s string, w int) string {
 	if w <= 0 {
 		return ""
 	}
+	if VisibleWidth(s) <= w {
+		return s
+	}
 	return ansi.Truncate(s, w, "…")
 }
 
@@ -208,15 +231,13 @@ func BaseSGR(fg, bg color.Color, italic bool) string {
 // which otherwise clears the pane background/foreground for the rest of the row.
 //
 // ponytail: only bare \x1b[0m / \x1b[m are handled; combined resets like
-// \x1b[0;32m aren't split — extend the replacer if a job emits them.
+// \x1b[0;32m aren't split — split those too if a job emits them.
 func ReassertResets(text, base string) string {
 	if base == "" || !strings.Contains(text, "\x1b[") {
 		return text
 	}
-	return strings.NewReplacer(
-		"\x1b[0m", "\x1b[0m"+base,
-		"\x1b[m", "\x1b[m"+base,
-	).Replace(text)
+	text = strings.ReplaceAll(text, "\x1b[0m", "\x1b[0m"+base)
+	return strings.ReplaceAll(text, "\x1b[m", "\x1b[m"+base)
 }
 
 // SliceLineColumns returns a substring of s starting at column offset `start`
@@ -232,7 +253,10 @@ func SliceLineColumns(s string, start, cols int) (string, bool) {
 		return "", false
 	}
 	s = strings.ReplaceAll(s, "\t", "    ")
-	clipped := ansi.StringWidth(s) > start+cols
+	clipped := VisibleWidth(s) > start+cols
+	if start <= 0 && !clipped {
+		return s, false
+	}
 	out := ansi.Cut(s, start, start+cols)
 	if clipped {
 		out = trailingEscapes.ReplaceAllString(out, "")
@@ -252,12 +276,12 @@ func OverlayAt(base, box string, x, y int) string {
 			break
 		}
 		line := lines[row]
-		lineW := ansi.StringWidth(line)
+		lineW := VisibleWidth(line)
 		left := ansi.Cut(line, 0, x)
 		if gap := x - lineW; gap > 0 {
 			left += strings.Repeat(" ", gap)
 		}
-		right := ansi.Cut(line, x+ansi.StringWidth(boxLine), lineW)
+		right := ansi.Cut(line, x+VisibleWidth(boxLine), lineW)
 		lines[row] = left + "\x1b[0m" + boxLine + "\x1b[0m" + right
 	}
 	return strings.Join(lines, "\n")

@@ -76,7 +76,7 @@ func (v *DebugView) View() string {
 
 	if len(v.pane.Lines) == 0 {
 		emptyMsg := uikit.OnBg(uikit.ColorBg, uikit.ColorTextMuted).
-			PaddingLeft(2).
+			Style().PaddingLeft(2).
 			Render("Waiting for events...")
 		b.WriteString(uikit.PadLine(emptyMsg, w, uikit.ColorBg))
 		b.WriteString("\n")

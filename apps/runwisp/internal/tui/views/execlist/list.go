@@ -13,7 +13,6 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/config"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
@@ -466,10 +465,10 @@ func usageCells(run *model.Run, live map[string]model.ResourceUsage, usual *uiki
 // statusCell is a run's STATUS: a glyph and label filling the column, at the
 // same place for every status. A success is quiet green text; anything else
 // fills the column with its colour, so the runs that need a look stand out.
-func statusCell(status string, width int, rowStyle lipgloss.Style, isCursor bool) string {
+func statusCell(status string, width int, rowStyle uikit.Ink, isCursor bool) string {
 	text := padCell(" "+statusGlyph(status)+" "+uikit.StatusLabel(status), width)
 	if status != string(model.ReasonSuccess) {
-		return lipgloss.NewStyle().Bold(true).Background(uikit.StatusColor(status)).Foreground(uikit.ColorBg).Render(text)
+		return uikit.OnBg(uikit.StatusColor(status), uikit.ColorBg).Bold(true).Render(text)
 	}
 	if !isCursor {
 		rowStyle = rowStyle.Foreground(uikit.ColorSuccess)
@@ -567,7 +566,7 @@ const stampDateW = len("Jan _2 ")
 // under a row of the same day), so every clock lines up, then
 // the age, muted, lined up too. A column too narrow for the age drops it,
 // then the date.
-func (s stamp) render(width int, st lipgloss.Style) string {
+func (s stamp) render(width int, st uikit.Ink) string {
 	date := fmt.Sprintf("%*s ", stampDateW-1, s.date)
 	head := s.clock + s.suffix
 	switch {
@@ -584,7 +583,7 @@ func (s stamp) render(width int, st lipgloss.Style) string {
 // style, each led by its separating space; hidden (zero-width) columns are
 // skipped. The measures (DURATION through OUTPUT) are right-aligned so their
 // units line up.
-func trailingCells(cw colWidths, style lipgloss.Style, cells ...cell) string {
+func trailingCells(cw colWidths, style uikit.Ink, cells ...cell) string {
 	var s string
 	for i, width := range cw.trailing() {
 		if width == 0 {
@@ -675,9 +674,7 @@ func (e *ExecList) renderEmptySection(b *strings.Builder, vpH, w int) {
 	if e.window.HasStatusFilter() {
 		msg = "No runs match this filter."
 	}
-	emptyMsg := uikit.OnBg(uikit.ColorBg, uikit.ColorTextMuted).
-		PaddingLeft(2).
-		Render(msg)
+	emptyMsg := uikit.OnBg(uikit.ColorBg, uikit.ColorTextMuted).Render("  " + msg)
 	b.WriteString(uikit.PadLine(emptyMsg, w, uikit.ColorBg))
 	b.WriteString("\n")
 	for i := 1; i < vpH; i++ {
@@ -703,7 +700,7 @@ func (e *ExecList) View() string {
 
 	sb := scrollbarRender{
 		state: sbState,
-		track: lipgloss.NewStyle().Background(uikit.ColorBg).Foreground(uikit.ColorButtonRaisedHover).Render("│"),
+		track: uikit.OnBg(uikit.ColorBg, uikit.ColorButtonRaisedHover).Render("│"),
 		thumb: uikit.OnBg(uikit.ColorBg, uikit.ColorText).Render("┃"),
 	}
 

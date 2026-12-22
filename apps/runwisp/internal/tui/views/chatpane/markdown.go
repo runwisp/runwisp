@@ -73,7 +73,7 @@ func until(lines []string, start int, stop func(string) bool) int {
 }
 
 // listItem draws an mdItem match: its indent, its mark and its text.
-func listItem(item []string, body lipgloss.Style, w int) []string {
+func listItem(item []string, body uikit.Ink, w int) []string {
 	mark := item[2]
 	if len(mark) == 1 {
 		mark = "•"
@@ -83,9 +83,9 @@ func listItem(item []string, body lipgloss.Style, w int) []string {
 }
 
 // inline styles the spans of one line of Markdown over base.
-func inline(text string, base lipgloss.Style) string {
+func inline(text string, base uikit.Ink) string {
 	var b strings.Builder
-	write := func(style lipgloss.Style, s string) {
+	write := func(style uikit.Ink, s string) {
 		if s != "" {
 			b.WriteString(style.Render(s))
 		}
@@ -131,8 +131,8 @@ func tableLines(head string, rows []string, w int) []string {
 	}
 	t := table.New().Headers(headers...).
 		Border(lipgloss.NormalBorder()).
-		BorderStyle(uikit.OnBg(uikit.ColorBg, uikit.ColorButtonRaised)).
-		StyleFunc(func(int, int) lipgloss.Style { return body.Padding(0, 1) })
+		BorderStyle(uikit.OnBg(uikit.ColorBg, uikit.ColorButtonRaised).Style()).
+		StyleFunc(func(int, int) lipgloss.Style { return body.Style().Padding(0, 1) })
 	for _, r := range rows {
 		row := cells(r)
 		for i := range row {

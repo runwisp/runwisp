@@ -216,7 +216,7 @@ func (v *InfoView) renderTasksSection(w int) []string {
 	}
 	for _, task := range v.info.Tasks {
 		sched := uikit.ScheduleLabel(&task)
-		name := uikit.OnBg(uikit.ColorBg, uikit.ColorTextBright).Bold(true).Width(nameW).Render(task.Name)
+		name := uikit.OnBg(uikit.ColorBg, uikit.ColorTextBright).Bold(true).Style().Width(nameW).Render(task.Name)
 		schedStyle := uikit.OnBg(uikit.ColorBg, uikit.ColorTextMuted).Render(sched)
 		line := bgIndent() + name + bgIndent() + schedStyle
 		if u, ok := v.taskUsage[task.Name]; ok {

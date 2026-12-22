@@ -449,7 +449,7 @@ func paramNames(params []model.TaskParam) []string {
 // can't wrap and break the modal box.
 func taskDetailRow(label, value string, valueColor color.Color, labelCol, innerWidth int) string {
 	labelCell := uikit.OnBg(uikit.ColorBgLight, uikit.ColorTextMuted).
-		Width(labelCol).
+		Style().Width(labelCol).
 		Render(label)
 	value = uikit.TruncateToWidth(value, innerWidth-labelCol)
 	valueCell := uikit.OnBg(uikit.ColorBgLight, valueColor).

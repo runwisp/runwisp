@@ -109,10 +109,20 @@ func (m Model) renderBody() string {
 	}
 	m.sidebar.SetTaskMarks(m.taskMarks())
 	m.sidebar.SetNotifications(m.notifications.Badge())
-	return lipgloss.JoinHorizontal(lipgloss.Top,
-		strings.TrimRight(m.sidebar.View(), "\n"),
-		strings.TrimRight(m.renderMainContent(), "\n"),
-	)
+	return joinColumns(m.sidebar.View(), m.renderMainContent())
+}
+
+// joinColumns puts right beside the sidebar, line by line. Both already pad
+// their lines to their column, so there is nothing to measure.
+func joinColumns(sidebar, right string) string {
+	left := strings.Split(strings.TrimRight(sidebar, "\n"), "\n")
+	for i, ln := range strings.Split(strings.TrimRight(right, "\n"), "\n") {
+		if i == len(left) {
+			left = append(left, uikit.FillBg(uikit.SidebarWidth, uikit.ColorBgRaised))
+		}
+		left[i] += ln
+	}
+	return strings.Join(left, "\n")
 }
 
 func (m Model) renderMainContent() string {

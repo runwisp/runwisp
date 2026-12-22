@@ -97,6 +97,6 @@ func histContentLine(r histRow, innerWidth int) string {
 	// ANSI can't bleed the surface background/foreground.
 	sliced = uikit.ReassertResets(sliced, uikit.BaseSGR(uikit.ColorText, uikit.ColorBgLight, false))
 	return uikit.OnBg(uikit.ColorBgLight, uikit.ColorText).
-		Width(innerWidth).
+		Style().Width(innerWidth).
 		Render(sliced)
 }

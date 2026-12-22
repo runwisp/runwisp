@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/apiclient"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
@@ -777,5 +778,34 @@ func TestBaselines_PerTask(t *testing.T) {
 	// 30s is unusual for the light task even though the heavy one dwarfs it.
 	if c, _ := usageCells(&w.Item(4).Run, nil, got["light"].usage, false); c.fg != uikit.ColorError {
 		t.Errorf("expected a 30s run flagged against its own task's 2s, got %v", c.fg)
+	}
+}
+
+// TestBaselines_FollowTheLoadedRuns checks the cached baselines are dropped by
+// every way the loaded runs change.
+func TestBaselines_FollowTheLoadedRuns(t *testing.T) {
+	ended := func(id string, d time.Duration) model.Run {
+		start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+		end := start.Add(d)
+		return model.Run{ID: id, TaskName: "t", Status: model.PhaseEnded, StartedAt: &start, EndedAt: &end}
+	}
+	w := NewExecWindow(nil)
+	expect := func(after string, want time.Duration) {
+		t.Helper()
+		if got := w.Baselines()["t"].duration; got == nil || *got != want {
+			t.Fatalf("after %s: usual duration %v, want %s", after, got, want)
+		}
+	}
+	w.ApplyFetch([]uikit.ExecListItem{newExecListItem(ended("a", time.Second))}, 0, 1)
+	expect("a fetch", time.Second)
+	w.UpsertRun(ended("b", time.Minute))
+	expect("a new run", time.Minute)
+	w.UpsertRun(ended("b", time.Hour))
+	expect("an updated run", time.Hour)
+	w.RemoveRun("b")
+	expect("a deleted run", time.Second)
+	w.SetFilter("other")
+	if got := w.Baselines(); len(got) != 0 {
+		t.Fatalf("after a filter change: baselines %v, want none", got)
 	}
 }

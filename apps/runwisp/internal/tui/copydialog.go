@@ -35,7 +35,7 @@ func (d *CopyDialog) View(screenWidth, screenHeight int) string {
 	valueBg := uikit.ColorBgRaised
 	valueStr := uikit.OnBg(valueBg, uikit.ColorTextBright).
 		Bold(true).
-		Padding(0, 1).
+		Style().Padding(0, 1).
 		Width(innerWidth).
 		Align(lipgloss.Center).
 		Render(d.value)
