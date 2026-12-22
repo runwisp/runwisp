@@ -7,6 +7,7 @@ import (
 	"context"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -30,6 +31,23 @@ func TestMemoryReclaimer_RunsReclaimAndShrinkOnTick(t *testing.T) {
 		case <-time.After(time.Millisecond):
 		}
 	}
+}
+
+func TestMemoryReclaimer_FirstReclaimDoesNotWaitForInterval(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var reclaims atomic.Int64
+		r := NewMemoryReclaimer(nil)
+		r.reclaim = func() { reclaims.Add(1) }
+		r.interval = time.Hour
+		r.Start()
+		defer r.Stop()
+
+		time.Sleep(firstMemReclaimDelay)
+		synctest.Wait()
+		if got := reclaims.Load(); got != 1 {
+			t.Fatalf("want 1 reclaim after the first delay, got %d", got)
+		}
+	})
 }
 
 func TestMemoryReclaimer_StopEndsLoop(t *testing.T) {
