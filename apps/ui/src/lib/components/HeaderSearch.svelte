@@ -4,7 +4,7 @@
 <script lang="ts">
     import { Search, X, LoaderCircle } from "@lucide/svelte";
     import { Kbd, isTypingTarget } from "@runwisp/ui";
-    import { headerSearchStore } from "$lib/stores";
+    import { headerSearchStore } from "#lib/stores/index.ts";
 
     // Debounce typing before handing the query to the page, so a filter or a
     // log search doesn't fire a request on every keystroke.

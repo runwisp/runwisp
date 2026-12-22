@@ -8,7 +8,7 @@
     // scheduled task while producing no runs at all, which is the one thing
     // RunWisp exists to make impossible. Cron is the only holder the API reports.
     import { Badge } from "@runwisp/ui";
-    import { HELD_BY_CRON_HELP } from "$lib/utils/task";
+    import { HELD_BY_CRON_HELP } from "#lib/utils/task.ts";
 </script>
 
 <Badge variant="warning" size="sm" tooltip={HELD_BY_CRON_HELP}>held</Badge>

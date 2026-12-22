@@ -13,13 +13,13 @@ import { goto } from "$app/navigation";
  *   companion `?line=` deep link survives until the user picks a different run.
  * - Switching runs drops any `?line` highlight, it belongs to the run it
  *   arrived with, and navigating to a query-less path clears it.
- * - `replaceState` so clicking through runs never bloats browser history; the
+ * - `replace` so clicking through runs never bloats browser history; the
  *   address bar still always reflects the current run.
  */
-export function navigateToRun(currentUrl: URL, target: string): void {
+export function navigateToRun(currentUrl: Pick<URL, "pathname">, target: string): void {
     if (target === currentUrl.pathname) return;
     // `target` is always a resolve()d pathname supplied by the caller; the lint
     // rule can't trace that through the parameter, so silence its false positive.
     // eslint-disable-next-line svelte/no-navigation-without-resolve
-    void goto(target, { replaceState: true, keepFocus: true, noScroll: true });
+    void goto(target, { replace: true, reset: false });
 }

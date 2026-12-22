@@ -11,7 +11,7 @@ import { config as baseConfig } from "./base.js";
 /**
  * Creates a shared ESLint config for Svelte packages.
  *
- * @param {{ svelteConfig: unknown, extraIgnores?: string[] }} options
+ * @param {{ svelteConfig?: unknown, extraIgnores?: string[] }} options
  * @returns {import("eslint").Linter.Config[]}
  */
 export function createSvelteConfig({ svelteConfig, extraIgnores = [] }) {

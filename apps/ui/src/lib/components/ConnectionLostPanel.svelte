@@ -4,9 +4,9 @@
 <script lang="ts">
     import { RefreshCw, WifiOff, LoaderCircle, Layers } from "@lucide/svelte";
     import { Button, formatDuration, Heading, Text } from "@runwisp/ui";
-    import { connectionStore } from "$lib/stores";
-    import { appEventStream } from "$lib/stores/app-stream";
-    import { stalledCopy } from "$lib/utils/connection-copy";
+    import { connectionStore } from "#lib/stores/index.ts";
+    import { appEventStream } from "#lib/stores/app-stream.ts";
+    import { stalledCopy } from "#lib/utils/connection-copy.ts";
 
     const c = connectionStore;
     // A stall is not a lost connection: the live stream was opened but isn't

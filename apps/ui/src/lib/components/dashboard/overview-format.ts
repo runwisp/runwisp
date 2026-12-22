@@ -8,7 +8,7 @@ import {
     runDuration,
 } from "@runwisp/ui";
 import type { TaskOverview } from "./overview.js";
-import { formatNextRun, serviceLabel } from "$lib/utils/task";
+import { formatNextRun, serviceLabel } from "#lib/utils/task.ts";
 import { isService, type Run } from "@runwisp/common";
 
 export function pluralize(count: number): string {

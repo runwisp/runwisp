@@ -3,7 +3,7 @@
 
 <script lang="ts">
     import type { Snippet } from "svelte";
-    import { page } from "$app/stores";
+    import { page } from "$app/state";
 
     let { children }: { children: Snippet } = $props();
 </script>
@@ -12,6 +12,6 @@
      definition and per-task state start fresh behind the first-load skeletons,
      instead of showing the previous task's data or an empty "No runs yet". Keyed
      on the task only: selecting a run (the [[runId]] segment) keeps the page. -->
-{#key $page.params.id}
+{#key page.params.id}
     {@render children()}
 {/key}

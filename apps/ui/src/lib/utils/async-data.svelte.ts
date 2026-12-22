@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { toast } from "@runwisp/ui";
-import { connectionStore } from "$lib/stores/connection.svelte";
+import { connectionStore } from "#lib/stores/connection.svelte.ts";
 
 export class AsyncData<T> {
     #data = $state<T | undefined>(undefined);

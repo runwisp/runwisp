@@ -16,12 +16,12 @@
         liveUsageLabel,
         toast,
     } from "@runwisp/ui";
-    import { tasksApi } from "$lib/api";
-    import { authStore, systemStore, taskBarStore, taskStore } from "$lib/stores";
-    import { FOLD_MS, measuredStripDelta, type HeaderFold } from "$lib/utils/header-fold.svelte";
-    import { UNDO_MS } from "$lib/utils/run-actions";
-    import { taskInstanceCount } from "$lib/utils/task";
-    import { taskStrip, type StripActionKind } from "$lib/utils/task-strip";
+    import { tasksApi } from "#lib/api.ts";
+    import { authStore, systemStore, taskBarStore, taskStore } from "#lib/stores/index.ts";
+    import { FOLD_MS, measuredStripDelta, type HeaderFold } from "#lib/utils/header-fold.svelte.ts";
+    import { UNDO_MS } from "#lib/utils/run-actions.ts";
+    import { taskInstanceCount } from "#lib/utils/task.ts";
+    import { taskStrip, type StripActionKind } from "#lib/utils/task-strip.ts";
     import TaskStateBadge from "./TaskStateBadge.svelte";
     import TaskStripRow from "./TaskStripRow.svelte";
 

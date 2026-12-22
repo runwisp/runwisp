@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type { APISchemas, Chat, Run, Task } from "@runwisp/common";
-import { isRecord } from "$lib/utils/parse";
+import { isRecord } from "#lib/utils/parse.ts";
 
 export type LogLine = APISchemas["LogLineEntry"];
 export type Notification = APISchemas["NotificationDTO"];

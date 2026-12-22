@@ -32,7 +32,6 @@ fileGroups:
   ui_src:
     - '/apps/ui/src/**/*'
     - '/apps/ui/static/**/*'
-    - '/apps/ui/svelte.config.js'
     - '/apps/ui/vite.config.ts'
     - '/apps/ui/tsconfig.json'
     - '/apps/ui/package.json'

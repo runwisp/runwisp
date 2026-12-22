@@ -2,16 +2,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { describe, expect, it, vi } from "vitest";
-import type { SSEErrorInfo } from "$lib/utils/event-source";
+import type { SSEErrorInfo } from "#lib/utils/event-source.ts";
 
 const h = vi.hoisted(() => ({ handleUnauthorized: vi.fn() }));
-vi.mock("$lib/utils/auth-required", () => ({
+vi.mock("#lib/utils/auth-required.ts", () => ({
     handleUnauthorized: h.handleUnauthorized,
     authFetch: fetch,
 }));
 
 import { connectionStore, trackStreamHealth } from "./connection.svelte";
-import { AuthRequiredError } from "$lib/api";
+import { AuthRequiredError } from "#lib/api.ts";
 
 // ─── reportFetchError (exercises isConnectionError + formatError) ─────────────
 

@@ -17,11 +17,11 @@
         type OverviewTaskFilter,
         type OverviewTaskSortKey,
     } from "./overview.js";
-    import { instanceCountResolver } from "$lib/utils/task";
+    import { instanceCountResolver } from "#lib/utils/task.ts";
     import { TickingNow, PageContainer, Card } from "@runwisp/ui";
     import type { DaemonStats, RunMotion } from "@runwisp/ui";
     import type { Run, RunActivity, Task } from "@runwisp/common";
-    import { systemStore } from "$lib/stores";
+    import { systemStore } from "#lib/stores/index.ts";
 
     const TASK_FILTERS: { value: OverviewTaskFilter; label: string }[] = [
         { value: "all", label: "All" },

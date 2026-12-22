@@ -4,7 +4,7 @@
 <script lang="ts">
     import { resolve } from "$app/paths";
     import { NotificationBell } from "@runwisp/ui";
-    import { authStore, notificationStore } from "$lib/stores";
+    import { authStore, notificationStore } from "#lib/stores/index.ts";
     import NotificationItem from "./NotificationItem.svelte";
 
     const POPOVER_LIMIT = 10;

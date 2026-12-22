@@ -2,7 +2,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 
 <script lang="ts">
-    import { sparkline } from "$lib/utils/notification-rhythm";
+    import { sparkline } from "#lib/utils/notification-rhythm.ts";
 
     interface Props {
         occurrences: string[];

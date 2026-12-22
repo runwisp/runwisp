@@ -3,7 +3,7 @@
 
 import { describe, expect, it, vi, afterEach } from "vitest";
 import { createLogger } from "@runwisp/common";
-import type { SSEStream } from "$lib/adapters/browser";
+import type { SSEStream } from "#lib/adapters/browser.ts";
 import type { SSEErrorInfo } from "./event-source";
 import { createReconnectingConnection, type ReconnectingConnection } from "./sse-reconnect";
 

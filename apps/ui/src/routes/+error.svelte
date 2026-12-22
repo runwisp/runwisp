@@ -4,8 +4,8 @@
 <script lang="ts">
     import { page } from "$app/state";
     import { ErrorState } from "@runwisp/ui";
-    import ConnectionLostPanel from "$lib/components/ConnectionLostPanel.svelte";
-    import { connectionStore } from "$lib/stores";
+    import ConnectionLostPanel from "#lib/components/ConnectionLostPanel.svelte";
+    import { connectionStore } from "#lib/stores/index.ts";
 
     // If the daemon is unreachable the likely cause is a failed dynamic import
     // on navigation, show the polished disconnect UX rather than a raw 500.

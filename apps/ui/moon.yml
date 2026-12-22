@@ -11,7 +11,6 @@ fileGroups:
     sources:
         - "src/**/*"
         - "static/**/*"
-        - "svelte.config.js"
         - "vite.config.ts"
         - "tsconfig.json"
         - "package.json"

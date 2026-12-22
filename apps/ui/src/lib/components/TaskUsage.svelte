@@ -3,7 +3,7 @@
 
 <script lang="ts">
     import { formatBytes, formatCpu, Tooltip } from "@runwisp/ui";
-    import { systemStore } from "$lib/stores/system.svelte";
+    import { systemStore } from "#lib/stores/system.svelte.ts";
     import type { Task } from "@runwisp/common";
 
     // Live CPU and memory of the task's running shell runs. Renders nothing

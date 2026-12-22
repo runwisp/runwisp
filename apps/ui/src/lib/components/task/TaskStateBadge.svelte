@@ -17,7 +17,7 @@
         RadioTower,
     } from "@lucide/svelte";
     import type { Component } from "svelte";
-    import type { StripBadgeKind, TaskStripModel } from "$lib/utils/task-strip";
+    import type { StripBadgeKind, TaskStripModel } from "#lib/utils/task-strip.ts";
 
     let {
         badge,

@@ -7,7 +7,7 @@
 // samples tick). State lives in this tab only and resets on reload.
 
 import { generateUlid, type Run, type Task } from "@runwisp/common";
-import { isRecord } from "$lib/utils/parse";
+import { isRecord } from "#lib/utils/parse.ts";
 import { listRuns, runActivity, runSummary, selectRuns } from "./runs-query";
 import type { LogLine, MetricsSample, Notification, Snapshot } from "./snapshot";
 

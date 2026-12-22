@@ -7,6 +7,17 @@ import path from "node:path";
 
 export default defineConfig({
     plugins: [
+        {
+            // packages/js tests mock Nuxt's virtual modules ("#imports", "#runwisp/nuxt").
+            // Vite would look any "#" id up in this package's `imports` and fail
+            // before the mock applies.
+            name: "nuxt-virtual-modules",
+            enforce: "pre",
+            resolveId: (id, importer) =>
+                id.startsWith("#") && importer?.includes("/packages/js/src/")
+                    ? `\0${id}`
+                    : undefined,
+        },
         svelte({
             preprocess: vitePreprocess(),
             compilerOptions: { runes: true },
@@ -73,11 +84,7 @@ export default defineConfig({
     },
     resolve: {
         alias: {
-            $lib: path.resolve(import.meta.dirname, "./src/lib"),
-            "$app/environment": path.resolve(
-                import.meta.dirname,
-                "./test/stubs/app-environment.ts",
-            ),
+            "$app/env": path.resolve(import.meta.dirname, "./test/stubs/app-env.ts"),
             "$app/paths": path.resolve(import.meta.dirname, "./test/stubs/app-paths.ts"),
             "$app/navigation": path.resolve(import.meta.dirname, "./test/stubs/app-navigation.ts"),
         },

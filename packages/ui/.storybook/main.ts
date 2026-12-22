@@ -1,4 +1,4 @@
-import type { StorybookConfig } from "@storybook/sveltekit";
+import type { StorybookConfig } from "@storybook/svelte-vite";
 
 import { dirname } from "path";
 
@@ -15,6 +15,6 @@ const config: StorybookConfig = {
         getAbsolutePath("@storybook/addon-a11y"),
         getAbsolutePath("@storybook/addon-docs"),
     ],
-    framework: getAbsolutePath("@storybook/sveltekit"),
+    framework: getAbsolutePath("@storybook/svelte-vite"),
 };
 export default config;

@@ -25,7 +25,7 @@ const toastMocks = vi.hoisted(() => ({
 // Replace the API layer and the toast/error helpers so the orchestration here is
 // tested in isolation: the API calls are spies, and toast side effects are
 // captured rather than rendered.
-vi.mock("$lib/api", () => ({
+vi.mock("#lib/api.ts", () => ({
     runsApi: {
         bulkDelete: vi.fn(),
         bulkRestore: vi.fn(),
@@ -39,7 +39,7 @@ vi.mock("@runwisp/ui", () => ({
         err instanceof Error ? err.message : fallback,
 }));
 
-import { runsApi } from "$lib/api";
+import { runsApi } from "#lib/api.ts";
 import { createRunActions } from "./run-actions";
 import { makeRun } from "../../../test/fixtures";
 

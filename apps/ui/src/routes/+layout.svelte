@@ -3,7 +3,7 @@
 
 <script lang="ts">
     import "../app.css";
-    import { page } from "$app/stores";
+    import { page } from "$app/state";
     import { preloadCode } from "$app/navigation";
     import { untrack } from "svelte";
     import {
@@ -13,12 +13,12 @@
         notificationStore,
         appEventStream,
         connectionStore,
-    } from "$lib/stores";
-    import { systemStore } from "$lib/stores/system.svelte";
-    import AuthModal from "$lib/components/AuthModal.svelte";
-    import AppLayout from "$lib/layouts/AppLayout.svelte";
+    } from "#lib/stores/index.ts";
+    import { systemStore } from "#lib/stores/system.svelte.ts";
+    import AuthModal from "#lib/components/AuthModal.svelte";
+    import AppLayout from "#lib/layouts/AppLayout.svelte";
     import { ToastContainer } from "@runwisp/ui";
-    import { taskGroup, taskIcon } from "$lib/utils/task";
+    import { taskGroup, taskIcon } from "#lib/utils/task.ts";
 
     let { children } = $props();
 
@@ -32,7 +32,7 @@
         // Best-effort: preload route JS so a click still navigates when the
         // daemon (which serves the chunks) has since gone down.
         void preloadCode("/");
-        void preloadCode("/runs");
+        void preloadCode("/runs/[[runId]]");
         void preloadCode("/resources");
 
         void authStore.load();
@@ -60,7 +60,7 @@
     });
 
     let activePage = $derived.by(() => {
-        const path = $page.url.pathname;
+        const path = page.url.pathname;
         if (path === "/") return "overview";
         if (path.startsWith("/runs")) return "runs";
         if (path.startsWith("/resources")) return "resources";
@@ -69,7 +69,7 @@
     });
 
     let activeTaskName = $derived(
-        $page.url.pathname.startsWith("/tasks/") ? $page.params.id : undefined,
+        page.url.pathname.startsWith("/tasks/") ? page.params.id : undefined,
     );
 
     // One title per route, owned here: a <title> in a page's own svelte:head

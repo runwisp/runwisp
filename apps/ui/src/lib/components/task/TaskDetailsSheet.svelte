@@ -6,8 +6,8 @@
     // operator knows what to edit. Read-only: TOML is the source of truth.
     import type { Task } from "@runwisp/common";
     import { Drawer } from "@runwisp/ui";
-    import { taskDetailSections, taskEditHint } from "$lib/utils/task-details";
-    import { systemStore } from "$lib/stores/system.svelte";
+    import { taskDetailSections, taskEditHint } from "#lib/utils/task-details.ts";
+    import { systemStore } from "#lib/stores/system.svelte.ts";
 
     let { task, open = $bindable(false) }: { task: Task; open: boolean } = $props();
 

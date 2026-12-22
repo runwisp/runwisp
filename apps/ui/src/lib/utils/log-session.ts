@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type { FindPage, FindQuery, LogEvent } from "@runwisp/ui";
-import { parseLogPage, streamRunLog, type LogStreamInitialState } from "$lib/logs";
-import { tasksApi } from "$lib/api";
+import { parseLogPage, streamRunLog, type LogStreamInitialState } from "#lib/logs.ts";
+import { tasksApi } from "#lib/api.ts";
 import type { Run } from "@runwisp/common";
 
 /**

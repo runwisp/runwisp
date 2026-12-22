@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { browser } from "$app/environment";
-import { authApi } from "$lib/api";
+import { browser } from "$app/env";
+import { authApi } from "#lib/api.ts";
 import { createLogger } from "@runwisp/common";
-import type { AuthState } from "$lib/types";
+import type { AuthState } from "#lib/types/index.ts";
 
 const logger = createLogger("AuthStore");
 

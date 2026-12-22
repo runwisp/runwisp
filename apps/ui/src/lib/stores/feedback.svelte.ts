@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { browser } from "$app/environment";
-import { parseStoredState, shouldAutoOpen, type StoredState } from "$lib/components/feedback";
+import { browser } from "$app/env";
+import { parseStoredState, shouldAutoOpen, type StoredState } from "#lib/components/feedback.ts";
 
 const FEEDBACK_STORAGE_KEY = "runwisp-feedback";
 

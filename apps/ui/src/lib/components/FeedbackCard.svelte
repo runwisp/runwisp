@@ -5,7 +5,7 @@
     import { Star, Bug, X } from "@lucide/svelte";
     import { slide } from "svelte/transition";
     import { Button, Link, LinkButton, Textarea } from "@runwisp/ui";
-    import { feedbackStore, systemStore } from "$lib/stores";
+    import { feedbackStore, systemStore } from "#lib/stores/index.ts";
     import {
         MIN_UPTIME_MS,
         MOODS,

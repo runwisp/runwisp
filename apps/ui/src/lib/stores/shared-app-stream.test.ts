@@ -4,8 +4,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EventManager } from "./event-manager";
 import { SharedAppStream, type LeaderElector, type SharedBus } from "./shared-app-stream";
-import { SSE_CONFIG } from "$lib/config/constants";
-import type { SSEStream } from "$lib/adapters/browser";
+import { SSE_CONFIG } from "#lib/config/constants.ts";
+import type { SSEStream } from "#lib/adapters/browser.ts";
 
 // ─── fakes ───────────────────────────────────────────────────────────────────
 

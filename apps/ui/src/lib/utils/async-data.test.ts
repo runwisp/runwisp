@@ -3,9 +3,9 @@
 
 import { describe, expect, it, vi } from "vitest";
 
-// Stub $lib/api so importing AsyncData doesn't pull in the REST/SSE modules
+// Stub #lib/api.ts so importing AsyncData doesn't pull in the REST/SSE modules
 // (and their zod schemas), we only need AuthRequiredError's identity.
-vi.mock("$lib/api", () => ({
+vi.mock("#lib/api.ts", () => ({
     AuthRequiredError: class AuthRequiredError extends Error {},
 }));
 

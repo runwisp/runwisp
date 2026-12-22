@@ -4,14 +4,12 @@
 import { createSvelteConfig } from "@runwisp/eslint-config/svelte";
 import { fileURLToPath } from "node:url";
 import { defineConfig, includeIgnoreFile } from "eslint/config";
-import svelteConfig from "./svelte.config.js";
 
 const gitignorePath = fileURLToPath(new URL("./.gitignore", import.meta.url));
 
 export default defineConfig(
     includeIgnoreFile(gitignorePath),
     ...createSvelteConfig({
-        svelteConfig,
         extraIgnores: [
             "**/*.config.*",
             "**/*.cjs",

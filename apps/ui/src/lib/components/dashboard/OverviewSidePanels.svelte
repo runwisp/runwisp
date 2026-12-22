@@ -18,10 +18,10 @@
         formatRelativeTime,
         Heading,
     } from "@runwisp/ui";
-    import NotificationItem from "$lib/components/NotificationItem.svelte";
+    import NotificationItem from "#lib/components/NotificationItem.svelte";
     import { attentionNotifications, type TaskOverview } from "./overview.js";
     import { isService, runStatus, type Run } from "@runwisp/common";
-    import { notificationStore, systemStore } from "$lib/stores";
+    import { notificationStore, systemStore } from "#lib/stores/index.ts";
     import {
         formatRunDurationLabel,
         formatTaskNextRunLabel,

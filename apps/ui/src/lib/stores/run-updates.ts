@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { createLogger } from "@runwisp/common";
-import { RUN_EVENT_TYPES, parseRunUpdate } from "$lib/types";
+import { RUN_EVENT_TYPES, parseRunUpdate } from "#lib/types/index.ts";
 import { appEventStream } from "./app-stream";
 import { connectionStore, trackStreamHealth } from "./connection.svelte";
-import type { RunUpdateEventType, RunUpdateHandler } from "$lib/types";
+import type { RunUpdateEventType, RunUpdateHandler } from "#lib/types/index.ts";
 
 const SOURCE_ID = "run-updates";
 

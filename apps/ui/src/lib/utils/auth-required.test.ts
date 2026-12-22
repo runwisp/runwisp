@@ -8,11 +8,11 @@ const h = vi.hoisted(() => ({
     emitAuthRequired: vi.fn(),
 }));
 
-vi.mock("$app/environment", () => ({ browser: true }));
-vi.mock("$lib/stores/auth.svelte", () => ({
+vi.mock("$app/env", () => ({ browser: true }));
+vi.mock("#lib/stores/auth.svelte.ts", () => ({
     authStore: { markUnauthenticated: h.markUnauthenticated },
 }));
-vi.mock("$lib/adapters/browser", () => ({
+vi.mock("#lib/adapters/browser.ts", () => ({
     browserAuthEventBus: { emitAuthRequired: h.emitAuthRequired },
 }));
 

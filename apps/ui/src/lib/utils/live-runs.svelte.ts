@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { runsApi } from "$lib/api";
-import { runUpdatesStore, connectionStore } from "$lib/stores";
+import { runsApi } from "#lib/api.ts";
+import { runUpdatesStore, connectionStore } from "#lib/stores/index.ts";
 import { createRunsSource } from "./runs-source.svelte";
 import { createLogSession } from "./log-session";
 import { RunDeepLink } from "./run-deep-link.svelte";

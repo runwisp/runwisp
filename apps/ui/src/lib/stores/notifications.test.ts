@@ -5,10 +5,10 @@ import { describe, expect, it, vi } from "vitest";
 import { createNotificationStore, type Notification } from "./notifications.svelte";
 import { EventManager } from "./event-manager";
 import { connectionStore } from "./connection.svelte";
-import type { SSEStream } from "$lib/adapters/browser";
-import { handleUnauthorized } from "$lib/utils/auth-required";
+import type { SSEStream } from "#lib/adapters/browser.ts";
+import { handleUnauthorized } from "#lib/utils/auth-required.ts";
 
-vi.mock("$lib/utils/auth-required", () => ({
+vi.mock("#lib/utils/auth-required.ts", () => ({
     handleUnauthorized: vi.fn(),
     authFetch: vi.fn(),
 }));

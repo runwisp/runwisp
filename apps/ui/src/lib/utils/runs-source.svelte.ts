@@ -13,7 +13,7 @@ import {
     type RunsListFilters,
 } from "@runwisp/ui";
 import { SvelteSet } from "svelte/reactivity";
-import { runsApi } from "$lib/api";
+import { runsApi } from "#lib/api.ts";
 
 const PAGE_SIZE = 50;
 

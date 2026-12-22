@@ -33,8 +33,8 @@
         taskTriggerIsHumanizedCron,
     } from "./overview-format.js";
     import { isService } from "@runwisp/common";
-    import { hasCron, taskIcon, taskTriggerTooltip } from "$lib/utils/task";
-    import { systemStore } from "$lib/stores";
+    import { hasCron, taskIcon, taskTriggerTooltip } from "#lib/utils/task.ts";
+    import { systemStore } from "#lib/stores/index.ts";
 
     type BadgeTone = "default" | "primary" | "success" | "warning" | "danger" | "info";
 
