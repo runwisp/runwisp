@@ -15,6 +15,7 @@ import {
     highlightParts,
     formatTriggeredByLabel,
     runRetryLabel,
+    liveUsageLabel,
     runUsageLabel,
     runUsageScale,
     usageLevel,
@@ -165,6 +166,15 @@ describe("runUsageLabel", () => {
 
     it("shows whichever was measured", () => {
         expect(runUsageLabel({ cpuTimeMs: 0 })).toBe("CPU 0ms");
+    });
+});
+
+describe("liveUsageLabel", () => {
+    it("reads CPU as a share of the machine, light use included", () => {
+        expect(liveUsageLabel({ cpuPercent: 0.4, memoryBytes: 48 * 1024 * 1024 })).toBe(
+            "CPU 0.4% · RAM 48 MB",
+        );
+        expect(liveUsageLabel({ cpuPercent: 0.01, memoryBytes: 0 })).toBe("CPU <0.1% · RAM 0 B");
     });
 });
 

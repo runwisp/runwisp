@@ -17,8 +17,16 @@
     import RunFacts from "./RunFacts.svelte";
     import RunHeaderLine from "./RunHeaderLine.svelte";
     import SkipStreak from "./SkipStreak.svelte";
+    import RunUsage from "./RunUsage.svelte";
+    import type { FetchUsageFn } from "./types.js";
     import { RUN_STATUS_CONFIG } from "./status-config.js";
-    import { runDuration, runExitLabel, RUN_VERDICTS, instanceSuffix } from "./run-helpers.js";
+    import {
+        runDuration,
+        runExitLabel,
+        RUN_VERDICTS,
+        instanceSuffix,
+        runUsageLabel,
+    } from "./run-helpers.js";
 
     let {
         run,
@@ -47,6 +55,8 @@
         emptyDescription,
         fetchStreak,
         onOpenRun,
+        fetchUsage,
+        usageOpen = $bindable(false),
     }: {
         run: Run | undefined;
         fetchLogs: (
@@ -119,6 +129,10 @@
         // console, and opens one of them. Both are needed to show it.
         fetchStreak?: (streakId: string) => Promise<{ runs: Run[]; total: number }>;
         onOpenRun?: (run: Run) => void;
+        // Loads a run's CPU and memory history. When set, a measured run's
+        // usage in the header opens its chart; bind usageOpen to remember that.
+        fetchUsage?: FetchUsageFn;
+        usageOpen?: boolean;
     } = $props();
 
     function easeInFresh(node: HTMLElement, runId: string) {
@@ -147,6 +161,8 @@
     let chromeHeight = $state(0);
     let consoleMaximized = $state(false);
 
+    let onToggleUsage = $derived(fetchUsage ? () => (usageOpen = !usageOpen) : undefined);
+
     let canDelete = $derived.by(() => {
         if (!run || !onDelete) return false;
         const status = displayStatus(run.status, run.endReason);
@@ -173,6 +189,8 @@
     )}
     {@const suffix = instanceSuffix(run.instanceIndex, getInstanceCount(run.taskName))}
     {@const isRunning = run.status === "running"}
+    {@const live = isRunning ? getLiveUsage(run.id) : undefined}
+    {@const measured = live !== undefined || runUsageLabel(run) !== undefined}
     <!-- A code is worth the ink only when it is news: `exit 0` restates
          "succeeded", while a non-zero code is the first thing to triage on. -->
     {@const showCode = status === "failed"}
@@ -217,7 +235,9 @@
                     {status}
                     {duration}
                     {suffix}
-                    live={isRunning ? getLiveUsage(run.id) : undefined}
+                    {live}
+                    {usageOpen}
+                    {onToggleUsage}
                     {onBack}
                     {actions}
                 />
@@ -318,16 +338,17 @@
                                     </h2>
                                 </Tooltip>
 
-                                <RunFacts
-                                    {run}
-                                    live={isRunning ? getLiveUsage(run.id) : undefined}
-                                />
+                                <RunFacts {run} {live} {usageOpen} {onToggleUsage} />
                             </div>
 
                             {@render actions()}
                         </div>
                     </div>
                 </div>
+            {/if}
+
+            {#if fetchUsage && usageOpen && measured}
+                <RunUsage {run} {fetchUsage} />
             {/if}
 
             {#if run.streakId && fetchStreak && onOpenRun}

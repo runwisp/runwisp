@@ -79,6 +79,10 @@ type Dependencies struct {
 	// would upgrade. Advertised as feature agent.upgrade. nil (with Upgrade
 	// nil) means upgrades are unsupported.
 	CanUpgrade func() error
+	// UsageChunks returns a run's CPU and memory history so far, for feature
+	// usage.series. What it returns only grows at the end. nil means the
+	// feature is unsupported.
+	UsageChunks func(ctx context.Context, runID string) ([]model.UsageChunk, error)
 	// SystemStats returns a live host snapshot for agent:stats.
 	SystemStats func() model.SystemStats
 	// InstanceName returns the live [daemon] name, reported in hello.

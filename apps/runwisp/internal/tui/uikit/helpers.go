@@ -6,6 +6,8 @@ package uikit
 import (
 	"fmt"
 	"image/color"
+	"math"
+	"strconv"
 	"strings"
 	"time"
 
@@ -103,9 +105,23 @@ func ShortRunID(id string) string {
 	return "#" + id[max(len(id)-8, 0):]
 }
 
-// FormatUsage renders live usage as "CPU 12% · 48 MB" (100% is one core).
+// FormatUsage renders live usage as "CPU 12% · 48 MB" (100% is the whole machine).
 func FormatUsage(u model.ResourceUsage) string {
-	return fmt.Sprintf("CPU %.0f%% · %s", u.CPUPercent, config.FormatByteSize(u.MemoryBytes))
+	return "CPU " + FormatCPU(u.CPUPercent) + " · " + config.FormatByteSize(u.MemoryBytes)
+}
+
+// FormatCPU renders a CPU share like the web UI: "0%", "<0.1%", "0.3%", "42%".
+// One decimal only below 10%, and light use never reads as idle.
+func FormatCPU(percent float64) string {
+	switch {
+	case percent <= 0:
+		return "0%"
+	case percent < 0.05:
+		return "<0.1%"
+	case percent < 10:
+		return strconv.FormatFloat(math.Round(percent*10)/10, 'f', -1, 64) + "%"
+	}
+	return fmt.Sprintf("%.0f%%", percent)
 }
 
 // ResolveLocation returns the zone for an IANA name (the daemon's resolved

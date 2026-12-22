@@ -4,13 +4,23 @@
 <!--
   A line over a faint area, with a dot on the newest value. With `capacity`
   the samples fill the right-hand end of that many slots, so a short history
-  starts part way across instead of being padded with invented zeros.
+  starts part way across instead of being padded with invented zeros. With
+  `points` instead of `data`, each value sits where its time falls in
+  `from`..`to`, and a gap longer than the samples' own spacing breaks the line.
 -->
 <script lang="ts">
+    import { gapThreshold, timedStretches, type TimedValue } from "../utils/timed-series.js";
+
     interface Props {
-        data: number[];
+        /** Values newest last, one slot each; unused when `points` is set. */
+        data?: number[];
         /** Slots across the width; the data fills the right-hand end, newest last. */
         capacity?: number;
+        /** Values at their times, oldest first; the width is then `from`..`to`. */
+        points?: TimedValue[];
+        /** The time range across the width with `points`, Unix ms; defaults to theirs. */
+        from?: number;
+        to?: number;
         /** The value at the top edge. */
         max?: number;
         color?: string;
@@ -24,8 +34,11 @@
     // text-* class, that's the only way to flip on .dark without burning a
     // hardcoded hex in here.
     let {
-        data,
+        data = [],
         capacity,
+        points,
+        from,
+        to,
         max = 100,
         color = "currentColor",
         fillColor,
@@ -38,27 +51,38 @@
     const uid = $props.id();
     const fadeId = `sparkline-fade-${uid}`;
 
-    let points = $derived.by(() => {
+    const y = (v: number) => height - (Math.min(Math.max(v, 0), max) / max) * height;
+
+    /** The line's unbroken stretches, as viewBox coordinates. */
+    let stretches = $derived.by((): { x: number; y: number }[][] => {
+        // Without times, a value's time is its slot.
         const slots = Math.max(capacity ?? 0, data.length, 2);
-        const offset = slots - data.length;
-        return data.map((v: number, i: number) => ({
-            x: ((offset + i) / (slots - 1)) * viewBoxW,
-            y: height - (Math.min(Math.max(v, 0), max) / max) * height,
-        }));
+        const values = points ?? data.map((value, i) => ({ at: slots - data.length + i, value }));
+        const start = points ? (from ?? points[0]?.at ?? 0) : 0;
+        const end = points ? (to ?? points.at(-1)?.at ?? start) : slots - 1;
+        const x = (at: number) =>
+            Math.min(1, Math.max(0, (at - start) / Math.max(1, end - start))) * viewBoxW;
+        return timedStretches(values, gapThreshold(values)).map((stretch) =>
+            stretch.map((p) => ({ x: x(p.at), y: y(p.value) })),
+        );
     });
 
-    let pathD = $derived(
-        points.map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" "),
+    let paths = $derived(
+        stretches.map((coords) => {
+            const pairs = coords.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`);
+            const first = coords[0];
+            const last = coords.at(-1);
+            // A lone sample is a zero-length segment: its round caps draw a dot.
+            const line = "M" + [...pairs, ...(pairs.length === 1 ? pairs : [])].join(" L");
+            const area =
+                first && last && coords.length >= 2
+                    ? `${line} L${last.x.toFixed(1)},${String(height)} L${first.x.toFixed(1)},${String(height)} Z`
+                    : "";
+            return { line, area };
+        }),
     );
 
-    let fillD = $derived.by(() => {
-        const first = points[0];
-        const last = points.at(-1);
-        if (!first || !last || points.length < 2) return "";
-        return `${pathD} L${last.x.toFixed(1)},${String(height)} L${first.x.toFixed(1)},${String(height)} Z`;
-    });
-
-    let last = $derived(points.at(-1));
+    let last = $derived(stretches.at(-1)?.at(-1));
 
     // Use `fill-opacity` rather than appending "18" to a hex, that trick
     // breaks for `currentColor` / `oklch()` / `var(...)` values.
@@ -75,7 +99,7 @@
         class="absolute inset-0 size-full overflow-visible"
         aria-hidden="true"
     >
-        {#if points.length >= 2}
+        {#if paths.some((p) => p.area)}
             <!-- The area fades out toward the baseline, so where the history
                  starts reads as a soft edge, not a block. -->
             <defs>
@@ -84,9 +108,13 @@
                     <stop offset="1" stop-color={resolvedFill} stop-opacity="0" />
                 </linearGradient>
             </defs>
-            <path d={fillD} fill="url(#{fadeId})" />
+        {/if}
+        {#each paths as path, i (i)}
+            {#if path.area}
+                <path d={path.area} fill="url(#{fadeId})" />
+            {/if}
             <path
-                d={pathD}
+                d={path.line}
                 fill="none"
                 stroke="currentColor"
                 stroke-width="1.5"
@@ -94,7 +122,7 @@
                 stroke-linecap="round"
                 vector-effect="non-scaling-stroke"
             />
-        {/if}
+        {/each}
     </svg>
     {#if last}
         <span

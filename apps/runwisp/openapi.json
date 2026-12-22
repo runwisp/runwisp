@@ -1071,7 +1071,7 @@
         "additionalProperties": false,
         "properties": {
           "cpuUsage": {
-            "description": "CPU usage percentage (0-100)",
+            "description": "CPU usage as a percentage of the whole machine (0-100; 100 = every core busy)",
             "format": "double",
             "type": "number"
           },
@@ -1393,7 +1393,7 @@
         "additionalProperties": false,
         "properties": {
           "cpuPercent": {
-            "description": "CPU use in percent of one core (200 = two full cores)",
+            "description": "CPU use as a percentage of the whole machine (0-100; 100 = every core busy)",
             "format": "double",
             "type": "number"
           },
@@ -1836,6 +1836,33 @@
         ],
         "type": "object"
       },
+      "RunUsageBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "http://localhost:9477/schemas/RunUsageBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/UsagePoint"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "points"
+        ],
+        "type": "object"
+      },
       "RunsResponseBody": {
         "additionalProperties": false,
         "properties": {
@@ -2044,7 +2071,7 @@
             "type": "integer"
           },
           "cpuUsage": {
-            "description": "CPU usage percentage (0-100)",
+            "description": "CPU usage as a percentage of the whole machine (0-100; 100 = every core busy)",
             "format": "double",
             "type": "number"
           },
@@ -2793,6 +2820,42 @@
         ],
         "type": "object"
       },
+      "TaskUsageSeries": {
+        "additionalProperties": false,
+        "properties": {
+          "cpu": {
+            "description": "Average CPU per bucket as a percentage of the whole machine (0-100)",
+            "items": {
+              "format": "double",
+              "type": "number"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "memory": {
+            "description": "Highest memory per bucket, bytes",
+            "items": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "cpu",
+          "memory"
+        ],
+        "type": "object"
+      },
       "TasksChangedSSEEvent": {
         "additionalProperties": false,
         "type": "object"
@@ -2863,6 +2926,132 @@
         "required": [
           "taskName",
           "runId"
+        ],
+        "type": "object"
+      },
+      "UsageHistory": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "http://localhost:9477/schemas/UsageHistory.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "host": {
+            "$ref": "#/components/schemas/UsageSeries",
+            "description": "The whole machine"
+          },
+          "memoryTotal": {
+            "description": "Memory of the machine in bytes",
+            "format": "int64",
+            "type": "integer"
+          },
+          "runwisp": {
+            "$ref": "#/components/schemas/UsageSeries",
+            "description": "The RunWisp daemon itself"
+          },
+          "step": {
+            "description": "Length of each bucket in milliseconds",
+            "format": "int64",
+            "type": "integer"
+          },
+          "tasks": {
+            "description": "Each task that used CPU or memory in the range; a task's runs summed",
+            "items": {
+              "$ref": "#/components/schemas/TaskUsageSeries"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "times": {
+            "description": "Start of each bucket, Unix milliseconds",
+            "items": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "step",
+          "memoryTotal",
+          "times",
+          "host",
+          "runwisp",
+          "tasks"
+        ],
+        "type": "object"
+      },
+      "UsagePoint": {
+        "additionalProperties": false,
+        "properties": {
+          "cpuPercent": {
+            "description": "Average CPU use as a percentage of the whole machine over its stretch of time (0-100; 100 = every core busy). 0 only when the run used no CPU",
+            "format": "double",
+            "type": "number"
+          },
+          "endAt": {
+            "description": "Unix milliseconds",
+            "format": "int64",
+            "type": "integer"
+          },
+          "memoryBytes": {
+            "description": "Highest resident memory in bytes",
+            "format": "int64",
+            "type": "integer"
+          },
+          "startAt": {
+            "description": "Unix milliseconds",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "startAt",
+          "endAt",
+          "cpuPercent",
+          "memoryBytes"
+        ],
+        "type": "object"
+      },
+      "UsageSeries": {
+        "additionalProperties": false,
+        "properties": {
+          "cpu": {
+            "description": "Average CPU per bucket as a percentage of the whole machine (0-100)",
+            "items": {
+              "format": "double",
+              "type": "number"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "memory": {
+            "description": "Highest memory per bucket, bytes",
+            "items": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "cpu",
+          "memory"
         ],
         "type": "object"
       }
@@ -5718,6 +5907,64 @@
         ]
       }
     },
+    "/api/runs/{runId}/usage": {
+      "get": {
+        "description": "Oldest first. Each point holds the average CPU and the highest memory reading inside its stretch of time, 2 seconds long in a run's first minute and up to 64 seconds from about 31 minutes on; a long history is merged further, to at most about a thousand points. A gap between two points means nothing was measured there. Empty for a run that was never measured, such as one that ended within a moment or doesn't run as a process on this host.",
+        "operationId": "getRunUsage",
+        "parameters": [
+          {
+            "description": "Run ULID",
+            "in": "path",
+            "name": "runId",
+            "required": true,
+            "schema": {
+              "description": "Run ULID",
+              "maxLength": 26,
+              "minLength": 26,
+              "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Leave out points ending at or before this, RFC3339; defaults to the run's start",
+            "explode": false,
+            "in": "query",
+            "name": "since",
+            "schema": {
+              "description": "Leave out points ending at or before this, RFC3339; defaults to the run's start",
+              "format": "date-time",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunUsageBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Get a run's CPU and memory history",
+        "tags": [
+          "Runs"
+        ]
+      }
+    },
     "/api/system": {
       "get": {
         "operationId": "getSystemStats",
@@ -5775,6 +6022,62 @@
           }
         },
         "summary": "Get historical system metrics",
+        "tags": [
+          "System"
+        ]
+      }
+    },
+    "/api/system/usage": {
+      "get": {
+        "description": "The machine's CPU and memory, RunWisp's own and each task's, on one grid of up to about 720 buckets. Buckets are 5 seconds long when since is within the last hour, 15 seconds within the last day, 30 seconds within the last 3 days, 15 minutes within the last 7 days and 30 minutes beyond, merged further where the range holds more; kept for 30 days. CPU is the average over a bucket as a percentage of the whole machine (100 = every core busy), memory the highest reading. Tasks that used nothing in the range are left out.",
+        "operationId": "getUsageHistory",
+        "parameters": [
+          {
+            "description": "Start of the range, RFC3339; defaults to an hour before until",
+            "explode": false,
+            "in": "query",
+            "name": "since",
+            "schema": {
+              "description": "Start of the range, RFC3339; defaults to an hour before until",
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "End of the range, RFC3339; defaults to now",
+            "explode": false,
+            "in": "query",
+            "name": "until",
+            "schema": {
+              "description": "End of the range, RFC3339; defaults to now",
+              "format": "date-time",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsageHistory"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Get the machine's CPU and memory history, by task",
         "tags": [
           "System"
         ]

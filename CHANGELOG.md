@@ -7,8 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Each `run` task and service keeps its CPU and memory over time. In the web UI, click the CPU and RAM in a run's header to see the chart; `GET /api/runs/{runId}/usage` returns the same history.
+- The web UI's new Resources page charts the machine's CPU and memory over the last hour to 30 days, split by task. Open it from the sidebar or the dashboard; `GET /api/system/usage` returns the same history.
+
+### Changed
+
+- A task's or run's live CPU in the web UI, the TUI, the REST API (`cpuPercent`) and `runwisp_task_cpu_percent` is a share of the whole machine: 100% means every core is busy, not one core. **Migration**: divide alert thresholds on `runwisp_task_cpu_percent` by the number of cores, and stop dividing `cpuPercent` by it.
+- The dashboard's System resources card is now called Resources, shows the last 5 minutes, and drops its High load / Steady badge.
+- On Linux, the host CPU on the dashboard, in the TUI, in `GET /api/system` and in `runwisp_daemon_cpu_percent` is the CPU actually used, not the load average.
+
 ### Fixed
 
+- On Linux, live CPU use counts short-lived child processes. In the web UI and the TUI, light CPU use no longer reads 0%: below 10% it shows one decimal, and 0% means idle.
 - In the web UI, notifications show the whole task name, with what happened and when on the line below, in Needs attention, the bell and the Notifications page. Needs attention labels them as unread notifications, apart from the failing tasks.
 - In the web UI, a failing task in Needs attention says what happened, when, and when it runs next in two short lines.
 - The daemon logs a warning when it can't save a log's line numbering during rotation, for example on a full disk.

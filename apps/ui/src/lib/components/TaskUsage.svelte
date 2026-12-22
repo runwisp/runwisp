@@ -2,7 +2,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 
 <script lang="ts">
-    import { formatBytes, Tooltip } from "@runwisp/ui";
+    import { formatBytes, formatCpu, Tooltip } from "@runwisp/ui";
     import { systemStore } from "$lib/stores/system.svelte";
     import type { Task } from "@runwisp/common";
 
@@ -14,12 +14,12 @@
 </script>
 
 {#if usage}
-    <Tooltip content="Live CPU (100% = one core) and memory of the running processes">
+    <Tooltip content="Live CPU (100% = the whole machine) and memory of the running processes">
         <span
             class="font-mono text-2xs text-on-surface-muted tabular-nums"
             data-testid="task-usage"
         >
-            {Math.round(usage.cpuPercent)}% · {formatBytes(usage.memoryBytes)}
+            {formatCpu(usage.cpuPercent)} · {formatBytes(usage.memoryBytes)}
         </span>
     </Tooltip>
 {/if}

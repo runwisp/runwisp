@@ -68,3 +68,10 @@ func TestFormatCPUTime(t *testing.T) {
 	assert.Equal(t, "250ms", FormatCPUTime(250))
 	assert.Equal(t, "1m 52s", FormatCPUTime(112_000))
 }
+
+func TestFormatCPU(t *testing.T) {
+	for in, want := range map[float64]string{0: "0%", 0.01: "<0.1%", 0.05: "0.1%", 0.34: "0.3%", 5: "5%", 9.96: "10%", 42.4: "42%", 100: "100%"} {
+		assert.Equal(t, want, FormatCPU(in), "%v", in)
+	}
+	assert.Equal(t, "CPU <0.1% · 1 KB", FormatUsage(model.ResourceUsage{CPUPercent: 0.02, MemoryBytes: 1024}))
+}

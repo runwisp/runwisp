@@ -25,6 +25,7 @@
     import type { LiveRuns } from "$lib/utils/live-runs.svelte";
     import { createRunSelection } from "$lib/utils/run-selection.svelte";
     import { HistoryRail } from "$lib/utils/history-rail.svelte";
+    import { RUN_USAGE_OPEN_KEY, StoredFlag } from "$lib/utils/stored-flag.svelte";
     import ParamForm from "./ParamForm.svelte";
     import { noRunsMessage, taskInstanceCount } from "$lib/utils/task";
 
@@ -55,6 +56,7 @@
         onSelectRun: (runId: string | null) => void;
     } = $props();
 
+    const usageOpen = new StoredFlag(RUN_USAGE_OPEN_KEY);
     const taskIsService = $derived(isService(task.kind));
     const instanceCount = $derived(taskIsService ? taskInstanceCount(task) : 0);
     // The page stays mounted across tasks, so a phone opens each task on its
@@ -336,6 +338,8 @@
                     outputRedirect={task.outputRedirect}
                     getInstanceCount={() => instanceCount}
                     getLiveUsage={(id) => systemStore.runUsage(id)}
+                    fetchUsage={runsApi.getUsage}
+                    bind:usageOpen={usageOpen.current}
                     fetchStreak={runsApi.getStreak}
                     onOpenRun={selection.open}
                     motion={live.source.motion}

@@ -45,7 +45,7 @@ Values are computed on every scrape; there's no cache.
 | `runwisp_runs_total`                          | counter | `status`       | Stored runs by outcome: `success`, `failed`, or `missed`        |
 | `runwisp_runs_last_failure_timestamp_seconds` | gauge   |                | Unix time of the latest failed run; absent if no run has failed |
 | `runwisp_task_active_runs`                    | gauge   | `task`, `kind` | Runs in progress per task; `kind` is `task` or `service`        |
-| `runwisp_task_cpu_percent`                    | gauge   | `task`, `kind` | Live CPU use of a task's running processes; 100 is one core     |
+| `runwisp_task_cpu_percent`                    | gauge   | `task`, `kind` | Live CPU use of a task's running processes; 100 is all cores    |
 | `runwisp_task_memory_bytes`                   | gauge   | `task`, `kind` | Live resident memory of a task's running processes              |
 | `runwisp_daemon_cpu_percent`                  | gauge   |                | Host CPU use as seen by the daemon (0 to 100)                   |
 | `runwisp_daemon_memory_used_bytes`            | gauge   |                | Host memory in use                                              |
@@ -65,19 +65,94 @@ Values are computed on every scrape; there's no cache.
 
 **since**: `1.5`
 
-RunWisp measures the CPU and memory of every [`run`](/configuration/tasks/#run) command while it runs. The
-web UI shows the live values next to each running task. The TUI shows them in
-the task header and in the task list on the Info page. The per-task gauges above
-export them too. Each finished run also records its peak memory and total CPU
-time, shown in the run's details in the web UI and the TUI.
+RunWisp measures the CPU and memory of every [`run`](/configuration/tasks/#run)
+command while it runs. The web UI shows the live values next to each running
+task. The TUI shows them in the task header and in the task list on the Info
+page. The per-task gauges above export them too. Each finished run also records
+its peak memory and total CPU time, shown in the run's details in the web UI and
+the TUI.
+
+Since 1.15, CPU is a share of the whole machine: 100% means every core is busy
+(before, 100% was one core). In the web UI and the TUI, 0% means idle; any use
+shows as at least `<0.1%`.
 
 - RunWisp counts every process in the run's process group. A process that leaves
-  the group (for example with `setsid`) is not counted.
+  the group (for example with `setsid` or `timeout`) is not counted.
 - `container`, `compose`, and `http` tasks are not measured; their work runs
   outside the daemon's process tree.
 - Memory is sampled, so a run that finishes in well under a second may have no
   peak memory. Its CPU time is always recorded.
 - The per-task gauges only appear while the task has a running process.
+
+### History of a run
+
+**since**: `1.15`
+
+RunWisp keeps the CPU and memory of each measured run over time. In the web UI,
+open a run and click the CPU and RAM in its header to see the chart.
+`GET /api/runs/{runId}/usage` returns the same history.
+
+A sample holds the average CPU and the highest memory since the previous
+sample. Samples get further apart as the run gets older:
+
+| Run age         | One sample every |
+| --------------- | ---------------- |
+| 0 to 1 min      | 2 s              |
+| 1 to 3 min      | 4 s              |
+| 3 to 7 min      | 8 s              |
+| 7 to 15 min     | 16 s             |
+| 15 to 31 min    | 32 s             |
+| 31 min and over | 64 s             |
+
+The chart and the API merge a long run down to at most about a thousand points,
+so a run that lasts a day shows one point about every 2 minutes.
+
+A service that runs around the clock adds about 4 to 8 KB a day to the database.
+The history is deleted [together with its run](/configuration/tasks/#keep_runs).
+If the daemon is killed, up to the last 10 samples of a running task can be
+missing.
+
+### History of the machine
+
+**since**: `1.15`
+
+RunWisp also keeps the CPU and memory of the whole machine, of RunWisp itself
+and of each task, for 30 days. In the web UI, open **Resources** in the sidebar.
+Each chart stacks RunWisp and the tasks, and the line above them is the whole
+machine, so the space in between is everything else on the host.
+**Scale to tasks** hides that line and fits the charts to the tasks.
+`GET /api/system/usage` returns the same history.
+
+RunWisp keeps samples at a fixed interval per range, and the chart merges them
+into about 720 points:
+
+| Range         | Kept every | One chart point every |
+| ------------- | ---------- | --------------------- |
+| Last hour     | 5 s        | 5 s                   |
+| Last 24 hours | 15 s       | 2 min                 |
+| Last 3 days   | 30 s       | 6 min                 |
+| Last 7 days   | 15 min     | 15 min                |
+| Last 30 days  | 30 min     | 1 h                   |
+
+To see every kept sample, ask `GET /api/system/usage` for a shorter range with
+`since` and `until`. A point holds the average CPU and the highest memory, so on
+the longer ranges a short CPU spike is spread over its point. The history takes
+up to about 60 KB per busy task, and nothing for a task that didn't run.
+
+The history is written every 10 minutes. While the machine is short of memory,
+and for a minute after, each sample is written as soon as it closes, run
+histories included, so what led up to an out-of-memory kill is kept. Short of
+memory means:
+
+- On Linux: processes spent at least 10% of the last 10 seconds waiting for
+  memory. In a container, its own memory limit counts.
+- On macOS: the system's memory pressure is at warning or above.
+- Where the system reports no memory pressure: 90% of memory is in use.
+
+Otherwise the last hour's 5-second samples live only in memory, so after a
+restart the last hour shows 15-second samples for the time before it.
+
+On macOS, the machine's CPU is estimated from the load average.
 
 ## Keeping it private
 

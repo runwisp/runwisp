@@ -76,10 +76,7 @@
         <div class="flex flex-col gap-5">
             <div class="lift relative grid rounded-[3px]">
                 <Card padding="lg">
-                    <div class="flex items-center justify-between gap-3">
-                        <Heading level={2} size="sm">System resources</Heading>
-                        {@render bar("h-6 w-16")}
-                    </div>
+                    <Heading level={2} size="sm">Resources</Heading>
                     <div class="mt-4 space-y-4">
                         {#each ["CPU", "Memory"] as label (label)}
                             <div>
@@ -91,6 +88,10 @@
                                 {@render bar("h-11 w-full")}
                             </div>
                         {/each}
+                    </div>
+                    <div class="mt-2 space-y-2">
+                        {@render bar("h-2.5 w-24")}
+                        {@render bar("h-3 w-28")}
                     </div>
                 </Card>
             </div>

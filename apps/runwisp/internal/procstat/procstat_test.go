@@ -4,6 +4,7 @@
 package procstat
 
 import (
+	"sync"
 	"testing"
 	"time"
 
@@ -15,15 +16,57 @@ import (
 )
 
 // fakeReader serves whatever the test last put in stats.
-type fakeReader struct{ stats map[int]groupStat }
+// The sampler's background loop reads concurrently with the test, hence the lock.
+type fakeReader struct {
+	mu    sync.Mutex
+	stats map[int]groupStat
+}
 
-func (f *fakeReader) read(map[int]struct{}) map[int]groupStat { return f.stats }
+func (f *fakeReader) read(map[int]struct{}) map[int]groupStat {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.stats
+}
+
+func (f *fakeReader) set(m map[int]groupStat) {
+	f.mu.Lock()
+	f.stats = m
+	f.mu.Unlock()
+}
 
 // newTestSampler parks the background loop on a long sleep so the test drives
 // every sample by hand.
 func newTestSampler(clk *fakeclock.Clock) (*Sampler, *fakeReader) {
 	fr := &fakeReader{}
-	return newSampler(fr.read, clk.Now, time.Hour), fr
+	return newSampler(fr.read, clk.Now, time.Hour, 1), fr
+}
+
+func TestSamplerCPUIsAShareOfTheWholeMachine(t *testing.T) {
+	clk := fakeclock.New(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+	fr := &fakeReader{}
+	s := newSampler(fr.read, clk.Now, time.Hour, 4)
+	rec := newRecorder(t)
+	s.OnFlush(rec.flush)
+	stop := s.Track("backup", "run1", 100)
+
+	// One core busy for 2s on a four-core machine.
+	clk.Advance(2 * time.Second)
+	fr.set(map[int]groupStat{100: {CPU: time.Second, RSS: 50 << 20}})
+	require.True(t, s.sampleOnce())
+	assert.Equal(t, 12.5, s.TaskUsage()["backup"].CPUPercent)
+
+	// The same run now uses two cores for the next 2s.
+	clk.Advance(2 * time.Second)
+	fr.set(map[int]groupStat{100: {CPU: 5 * time.Second, RSS: 50 << 20}})
+	s.sampleOnce()
+	assert.Equal(t, 50.0, s.TaskUsage()["backup"].CPUPercent)
+
+	stop()
+	chunks, err := s.Chunks(t.Context(), "run1", rec.stored)
+	require.NoError(t, err)
+	points := decodeAll(t, chunks)
+	require.NotEmpty(t, points)
+	assert.Equal(t, 12.5, points[0].CPUPercent)
 }
 
 func TestSamplerCPUPercentAndPeak(t *testing.T) {
@@ -31,15 +74,16 @@ func TestSamplerCPUPercentAndPeak(t *testing.T) {
 	s, fr := newTestSampler(clk)
 	stop := s.Track("backup", "run1", 100)
 
-	fr.stats = map[int]groupStat{100: {CPU: time.Second, RSS: 50 << 20, Peak: 80 << 20}}
+	clk.Advance(2 * time.Second)
+	fr.set(map[int]groupStat{100: {CPU: time.Second, RSS: 50 << 20, Peak: 80 << 20}})
 	require.True(t, s.sampleOnce())
-	// First reading has no delta: memory only.
-	assert.Equal(t, map[string]model.ResourceUsage{"backup": {CPUPercent: 0, MemoryBytes: 50 << 20}}, s.TaskUsage())
+	// The first reading covers the time since the run started.
+	assert.Equal(t, map[string]model.ResourceUsage{"backup": {CPUPercent: 50, MemoryBytes: 50 << 20}}, s.TaskUsage())
 
 	clk.Advance(2 * time.Second)
-	fr.stats = map[int]groupStat{100: {CPU: 2 * time.Second, RSS: 10 << 20, Peak: 10 << 20}}
+	fr.set(map[int]groupStat{100: {CPU: 3 * time.Second, RSS: 10 << 20, Peak: 10 << 20}})
 	s.sampleOnce()
-	assert.Equal(t, map[string]model.ResourceUsage{"backup": {CPUPercent: 50, MemoryBytes: 10 << 20}}, s.TaskUsage())
+	assert.Equal(t, map[string]model.ResourceUsage{"backup": {CPUPercent: 100, MemoryBytes: 10 << 20}}, s.TaskUsage())
 
 	peak, ok := stop()
 	assert.True(t, ok)
@@ -54,7 +98,7 @@ func TestSamplerSumsRunsPerTask(t *testing.T) {
 	s.Track("web", "a", 1)
 	s.Track("web", "b", 2)
 	s.Track("idle", "c", 3)
-	fr.stats = map[int]groupStat{1: {RSS: 1}, 2: {RSS: 2}}
+	fr.set(map[int]groupStat{1: {RSS: 1}, 2: {RSS: 2}})
 	s.sampleOnce()
 	assert.Equal(t, map[string]model.ResourceUsage{"web": {MemoryBytes: 3}}, s.TaskUsage(),
 		"a run with no live process is left out")
@@ -70,7 +114,7 @@ func TestSamplerUnsampledRunHasNoPeak(t *testing.T) {
 
 func TestSamplerIntervalIsFastForYoungRuns(t *testing.T) {
 	clk := fakeclock.New(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
-	s := newSampler(func(map[int]struct{}) map[int]groupStat { return nil }, clk.Now, 100*time.Millisecond)
+	s := newSampler(func(map[int]struct{}) map[int]groupStat { return nil }, clk.Now, 100*time.Millisecond, 1)
 	s.Track("t", "r", 1)
 	assert.Equal(t, 100*time.Millisecond, s.interval())
 	clk.Advance(youngFor)
@@ -80,7 +124,7 @@ func TestSamplerIntervalIsFastForYoungRuns(t *testing.T) {
 func TestSamplerSamplesNewRunBesideOldOneWithinFastInterval(t *testing.T) {
 	clk := fakeclock.New(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 	stats := map[int]groupStat{1: {RSS: 1}, 2: {RSS: 2}}
-	s := newSampler(func(map[int]struct{}) map[int]groupStat { return stats }, clk.Now, 20*time.Millisecond)
+	s := newSampler(func(map[int]struct{}) map[int]groupStat { return stats }, clk.Now, 20*time.Millisecond, 1)
 	defer s.Track("svc", "old", 1)()
 	clk.Advance(youngFor)
 	// Let the loop settle into its slow sleep now that "old" is no longer young.

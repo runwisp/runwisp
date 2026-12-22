@@ -45,7 +45,7 @@ test("web ui showcase tour", async ({ authenticatedPage: page }) => {
 
     // ── Beat 1: Overview ─────────────────────────────────────────────────────
     await page.goto("/");
-    await expect(page.getByRole("heading", { name: "System resources" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Resources", exact: true })).toBeVisible();
     const chart = main.getByRole("img", { name: /^Runs per hour/ });
     await expect(chart).toBeVisible({ timeout: 15_000 });
     await cursor.settle();

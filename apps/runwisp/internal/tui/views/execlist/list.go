@@ -445,7 +445,7 @@ func outputCell(run *model.Run, live map[string]int64, band *uikit.OutputBand, i
 // uncolored like its DURATION. The cursor row keeps its own highlight colour.
 func usageCells(run *model.Run, live map[string]model.ResourceUsage, usual *uikit.RunUsage, isCursor bool) (cpu, mem cell) {
 	if l, ok := live[run.ID]; ok && run.Status == model.PhaseRunning {
-		return cell{text: fmt.Sprintf("%.0f%%", l.CPUPercent)}, cell{text: config.FormatByteSize(l.MemoryBytes)}
+		return cell{text: uikit.FormatCPU(l.CPUPercent)}, cell{text: config.FormatByteSize(l.MemoryBytes)}
 	}
 	u, ok := uikit.MeasuredUsage(run)
 	if !ok {
