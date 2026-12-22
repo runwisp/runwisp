@@ -229,7 +229,8 @@ tasks:
       CAST="$(pwd)/.tui-cast.json"
       RUNWISP_TUI_CAST_FILE="$CAST" RUNWISP_TUI_SHOOT_BINARY="$(pwd)/runwisp" go test ./tests/e2e -run '^TestCaptureTUIDemo$' -count=1
       cd ../ui && RUNWISP_TUI_CAST_FILE="$CAST" playwright test --config playwright.tui-demo.config.ts
-      DEMO_REC_SUBDIR=tui-demo DEMO_OUT_BASENAME=tui-demo bash scripts/encode-demo-video.sh
+      # CRF 40 is still near-lossless on terminal text (~54 dB PSNR); 48 starts to tint it.
+      DEMO_VIDEO_MP4_CRF=40 DEMO_REC_SUBDIR=tui-demo DEMO_OUT_BASENAME=tui-demo bash scripts/encode-demo-video.sh
     deps:
       - '~:build'
     options:

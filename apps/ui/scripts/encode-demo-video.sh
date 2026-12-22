@@ -166,8 +166,11 @@ else
         echo "[encode] ERROR: ffmpeg has no libaom-av1 encoder." >&2
         exit 1
     fi
+    # Through -aom-params: ffmpeg's own -tune-content belongs to libvpx, and
+    # libaom ignores it with nothing but a warning.
     encode_mp4 "$mp4_width" "$mp4" \
-        -c:v libaom-av1 -crf "$mp4_crf" -b:v 0 -cpu-used 6 -row-mt 1 -tune-content screen
+        -c:v libaom-av1 -crf "$mp4_crf" -b:v 0 -cpu-used 6 -row-mt 1 \
+        -aom-params tune-content=screen
     encode_mp4 "$h264_width" "$h264" \
         -c:v libx264 -crf "$h264_crf" -preset slow -tune animation
 fi
