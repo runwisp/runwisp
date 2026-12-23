@@ -192,57 +192,6 @@
                 checked={flagChecked(p.key)}
                 onchange={(e) => setFlag(p.key, e.currentTarget.checked)}
             />
-        {:else if p.choices && p.choices.length > 0 && !p.allowCustom}
-            <FormField
-                id={fieldId(p.key)}
-                label={p.key}
-                required={p.required ?? false}
-                description={p.description ?? ""}
-            >
-                <Select
-                    id={fieldId(p.key)}
-                    value={vals[p.key] ?? ""}
-                    options={choiceOptions(p.choices)}
-                    placeholder="Select…"
-                    error={touched[p.key] ? fieldError(p) : ""}
-                    onchange={(v) => {
-                        vals[p.key] = coerceString(v);
-                        touched[p.key] = true;
-                    }}
-                />
-            </FormField>
-        {:else if p.choices && p.choices.length > 0 && p.allowCustom}
-            <FormField
-                id={fieldId(p.key)}
-                label={p.key}
-                required={p.required ?? false}
-                description={p.description ?? ""}
-            >
-                <div class="space-y-2">
-                    <Select
-                        id={fieldId(p.key)}
-                        value={customMode[p.key] ? CUSTOM_OPTION : (vals[p.key] ?? "")}
-                        options={comboOptions(p.choices)}
-                        placeholder="Select…"
-                        error={!customMode[p.key] && touched[p.key] ? fieldError(p) : ""}
-                        onchange={(v) => selectComboOption(p, v)}
-                    />
-                    {#if customMode[p.key]}
-                        <Input
-                            value={vals[p.key] ?? ""}
-                            placeholder="Custom value"
-                            error={touched[p.key] ? fieldError(p) : undefined}
-                            oninput={(e) => {
-                                vals[p.key] = e.currentTarget.value;
-                            }}
-                            onblur={() => {
-                                touched[p.key] = true;
-                            }}
-                        />
-                        {@render includeToggle(p)}
-                    {/if}
-                </div>
-            </FormField>
         {:else}
             <FormField
                 id={fieldId(p.key)}
@@ -250,19 +199,58 @@
                 required={p.required ?? false}
                 description={p.description ?? ""}
             >
-                <Input
-                    id={fieldId(p.key)}
-                    type={p.type === "number" ? "number" : "text"}
-                    value={vals[p.key] ?? ""}
-                    error={touched[p.key] ? fieldError(p) : undefined}
-                    oninput={(e) => {
-                        vals[p.key] = e.currentTarget.value;
-                    }}
-                    onblur={() => {
-                        touched[p.key] = true;
-                    }}
-                />
-                {@render includeToggle(p)}
+                {#if p.choices && p.choices.length > 0 && !p.allowCustom}
+                    <Select
+                        id={fieldId(p.key)}
+                        value={vals[p.key] ?? ""}
+                        options={choiceOptions(p.choices)}
+                        placeholder="Select…"
+                        error={touched[p.key] ? fieldError(p) : ""}
+                        onchange={(v) => {
+                            vals[p.key] = coerceString(v);
+                            touched[p.key] = true;
+                        }}
+                    />
+                {:else if p.choices && p.choices.length > 0}
+                    <div class="space-y-2">
+                        <Select
+                            id={fieldId(p.key)}
+                            value={customMode[p.key] ? CUSTOM_OPTION : (vals[p.key] ?? "")}
+                            options={comboOptions(p.choices)}
+                            placeholder="Select…"
+                            error={!customMode[p.key] && touched[p.key] ? fieldError(p) : ""}
+                            onchange={(v) => selectComboOption(p, v)}
+                        />
+                        {#if customMode[p.key]}
+                            <Input
+                                value={vals[p.key] ?? ""}
+                                placeholder="Custom value"
+                                error={touched[p.key] ? fieldError(p) : undefined}
+                                oninput={(e) => {
+                                    vals[p.key] = e.currentTarget.value;
+                                }}
+                                onblur={() => {
+                                    touched[p.key] = true;
+                                }}
+                            />
+                            {@render includeToggle(p)}
+                        {/if}
+                    </div>
+                {:else}
+                    <Input
+                        id={fieldId(p.key)}
+                        type={p.type === "number" ? "number" : "text"}
+                        value={vals[p.key] ?? ""}
+                        error={touched[p.key] ? fieldError(p) : undefined}
+                        oninput={(e) => {
+                            vals[p.key] = e.currentTarget.value;
+                        }}
+                        onblur={() => {
+                            touched[p.key] = true;
+                        }}
+                    />
+                    {@render includeToggle(p)}
+                {/if}
             </FormField>
         {/if}
     {/each}
