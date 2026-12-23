@@ -193,35 +193,23 @@ func ReadLineRange(logPath string, from, limit int64) (lines []LogLineRecord, fi
 		return nil, firstAvailable, totalLines, nil
 	}
 
-	// Either starting directly in the current segment, or continuing into it
-	// right after the .prev segment ended, which lines up at RotatedLines
-	// (see rotateTail) even when .prev yielded nothing.
-	currentStart := startLine
+	visit := func(n int64, stream string, text []byte) bool {
+		lines = append(lines, LogLineRecord{LineNum: n, Stream: stream, Text: string(text)})
+		return int64(len(lines)) < limit
+	}
 	if prevExists && startLine < meta.RotatedLines {
-		lines, err = readSegmentRange(prevPath, meta.PrevStart, startLine, limit)
-		if err != nil {
+		done, err := scanSegment(context.Background(), prevPath, nil, meta.PrevStart, startLine, nil, visit)
+		if err != nil || done {
 			return lines, firstAvailable, totalLines, err
 		}
-		if int64(len(lines)) >= limit {
-			return lines, firstAvailable, totalLines, nil
-		}
-		currentStart = meta.RotatedLines
 	}
-
-	more, scanErr := readCurrentSegment(file, indices, meta, currentStart, limit-int64(len(lines)))
-	lines = append(lines, more...)
-	return lines, firstAvailable, totalLines, scanErr
-}
-
-// readCurrentSegment reads up to limit lines of the current segment starting at
-// absolute line startLine, seeking through the sidecar index.
-func readCurrentSegment(file *os.File, indices []int64, meta LogMeta, startLine, limit int64) ([]LogLineRecord, error) {
-	startOffset := CalculateLineOffset(file, indices, int(startLine), meta)
-	if _, err := file.Seek(startOffset, io.SeekStart); err != nil {
-		return nil, err
+	// Scan the file already open, rewound after counting its lines: by path, a
+	// rotation since could hand us a newer segment that meta doesn't number.
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return lines, firstAvailable, totalLines, err
 	}
-	scanner := newLineScanner(file, nil)
-	return collectLines(scanner, startLine, limit)
+	_, err = scanFile(context.Background(), file, indices, meta.RotatedLines, startLine, nil, visit)
+	return lines, firstAvailable, totalLines, err
 }
 
 // resolvePrevSegment reports whether logPath has a `.log.prev` segment and
@@ -263,62 +251,6 @@ func ResolveStartLine(from, firstAvailable, totalLines int64) int64 {
 	return start
 }
 
-// collectLines scans up to `limit` lines from scanner, numbering them
-// sequentially from startLineNum. Shared by ReadLineRange's current-segment
-// read and readSegmentRange's `.prev` read.
-func collectLines(scanner *bufio.Scanner, startLineNum, limit int64) ([]LogLineRecord, error) {
-	var lines []LogLineRecord
-	current := startLineNum
-	for scanner.Scan() && int64(len(lines)) < limit {
-		stream, text := ParseStreamPrefix(scanner.Text())
-		lines = append(lines, LogLineRecord{LineNum: current, Stream: stream, Text: text})
-		current++
-	}
-	return lines, scanner.Err()
-}
-
-// readSegmentRange reads up to `limit` lines from a single segment file
-// starting at the absolute line number `startAt`, which must be >=
-// segmentStart (the absolute line number the segment's first line
-// represents). The segment has no byte-offset index of its own (that index is
-// reset on rotation), so the skip is a linear scan — acceptable since this
-// only runs for reads reaching back into `.prev`, not the common current-
-// segment path, which still uses the sidecar index via CalculateLineOffset.
-func readSegmentRange(path string, segmentStart, startAt, limit int64) ([]LogLineRecord, error) {
-	f, start, err := openSegmentAt(path, nil, segmentStart, startAt)
-	if f == nil {
-		return nil, err
-	}
-	defer f.Close()
-	return collectLines(newLineScanner(f, nil), start, limit)
-}
-
-// openSegmentAt opens a segment whose first line is absolute line segmentStart
-// and seeks to absolute line max(line, segmentStart), returned as start.
-// indices is the segment's sidecar index, or nil to skip linearly. A missing
-// segment returns a nil file and nil error.
-func openSegmentAt(path string, indices []int64, segmentStart, line int64) (f *os.File, start int64, err error) {
-	f, err = os.Open(path)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			err = nil
-		}
-		return nil, 0, err
-	}
-	start = max(line, segmentStart)
-	if start > segmentStart {
-		offset, err := calculateLineOffset(f, indices, start-segmentStart)
-		if err == nil || errors.Is(err, io.EOF) {
-			_, err = f.Seek(offset, io.SeekStart)
-		}
-		if err != nil {
-			f.Close()
-			return nil, 0, err
-		}
-	}
-	return f, start, nil
-}
-
 // ScanLines streams a run's surviving lines starting at firstN, in display
 // order. Line numbers are absolute across both segments. A false return from
 // visit stops the scan successfully.
@@ -350,11 +282,23 @@ func ScanLineBytes(ctx context.Context, logPath string, firstN int64, buf []byte
 // scanSegment returns done when visit asked to stop. A missing segment is
 // skipped, since there may be no .prev or the run may have been pruned.
 func scanSegment(ctx context.Context, path string, indices []int64, segmentStart, firstN int64, buf []byte, visit func(n int64, stream string, text []byte) bool) (bool, error) {
-	f, current, err := openSegmentAt(path, indices, segmentStart, firstN)
-	if f == nil {
+	f, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
 		return false, err
 	}
 	defer f.Close()
+	return scanFile(ctx, f, indices, segmentStart, firstN, buf, visit)
+}
+
+// scanFile is scanSegment over an open segment file, read from its start.
+func scanFile(ctx context.Context, f io.ReadSeeker, indices []int64, segmentStart, firstN int64, buf []byte, visit func(n int64, stream string, text []byte) bool) (bool, error) {
+	current, err := seekToLine(f, indices, segmentStart, firstN)
+	if err != nil {
+		return false, err
+	}
 	scanner := newLineScanner(f, buf)
 	for scanner.Scan() {
 		if err := ctx.Err(); err != nil {
@@ -480,9 +424,19 @@ func CalculateTotalLines(rs io.ReadSeeker, indices []int64, fileSize int64, meta
 	return int(meta.RotatedLines) + currentLines, nil
 }
 
-func CalculateLineOffset(rs io.ReadSeeker, indices []int64, line int, meta LogMeta) int64 {
-	offset, _ := calculateLineOffset(rs, indices, max(0, int64(line)-meta.RotatedLines))
-	return offset
+// seekToLine moves f, at the start of a segment whose first line is absolute
+// line segmentStart, to absolute line max(line, segmentStart), returned as
+// start. indices is the segment's sidecar index, or nil to skip linearly.
+func seekToLine(f io.ReadSeeker, indices []int64, segmentStart, line int64) (start int64, err error) {
+	start = max(line, segmentStart)
+	if start == segmentStart {
+		return start, nil
+	}
+	offset, err := calculateLineOffset(f, indices, start-segmentStart)
+	if err == nil || errors.Is(err, io.EOF) {
+		_, err = f.Seek(offset, io.SeekStart)
+	}
+	return start, err
 }
 
 func calculateLineOffset(rs io.ReadSeeker, indices []int64, localLine int64) (int64, error) {

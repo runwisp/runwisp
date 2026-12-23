@@ -219,26 +219,36 @@ func TestScanOffset_CountsUnterminatedLastLine(t *testing.T) {
 	assert.Equal(t, 2, lines)
 }
 
-func TestCalculateLineOffset_NoIndex(t *testing.T) {
+// seekOffset is the byte offset seekToLine leaves f at.
+func seekOffset(t *testing.T, f io.ReadSeeker, indices []int64, segmentStart, line int64) int64 {
+	t.Helper()
+	_, err := seekToLine(f, indices, segmentStart, line)
+	require.NoError(t, err)
+	offset, err := f.Seek(0, io.SeekCurrent)
+	require.NoError(t, err)
+	return offset
+}
+
+func TestSeekToLine_NoIndex(t *testing.T) {
 	f := tempFileWithContent(t, "aaa\nbbb\nccc\n")
 	meta := LogMeta{}
-	offset := CalculateLineOffset(f, nil, 2, meta)
+	offset := seekOffset(t, f, nil, meta.RotatedLines, 2)
 	assert.Equal(t, int64(8), offset) // skip 2 lines: "aaa\n"(4) + "bbb\n"(4) = 8
 }
 
-func TestCalculateLineOffset_WithRotation(t *testing.T) {
+func TestSeekToLine_WithRotation(t *testing.T) {
 	f := tempFileWithContent(t, "ccc\nddd\n")
 	meta := LogMeta{RotatedLines: 5}
 	// Requesting global line 6 → local line 1
-	offset := CalculateLineOffset(f, nil, 6, meta)
+	offset := seekOffset(t, f, nil, meta.RotatedLines, 6)
 	assert.Equal(t, int64(4), offset) // skip "ccc\n"
 }
 
-func TestCalculateLineOffset_BeforeRotation(t *testing.T) {
+func TestSeekToLine_BeforeRotation(t *testing.T) {
 	f := tempFileWithContent(t, "ccc\nddd\n")
 	meta := LogMeta{RotatedLines: 5}
 	// Requesting line 2 (before rotation start) → clamped to local line 0
-	offset := CalculateLineOffset(f, nil, 2, meta)
+	offset := seekOffset(t, f, nil, meta.RotatedLines, 2)
 	assert.Equal(t, int64(0), offset)
 }
 
@@ -361,19 +371,19 @@ func TestStripSystemPrefix_EmptyString(t *testing.T) {
 	assert.False(t, ok)
 }
 
-// --- CalculateLineOffset with indices ---
+// --- seekToLine with indices ---
 
-func TestCalculateLineOffset_WithIndex_FirstChunk(t *testing.T) {
+func TestSeekToLine_WithIndex_FirstChunk(t *testing.T) {
 	// 3 lines of "abc\n" each (4 bytes), index=[0, 8] (every 2 lines)
 	content := "abc\nabc\nabc\n"
 	f := tempFileWithContent(t, content)
 	indices := []int64{0, 8}
 	// Requesting local line 1 (chunk 0, skip 1) → offset 4
-	offset := CalculateLineOffset(f, indices, 1, LogMeta{})
+	offset := seekOffset(t, f, indices, 0, 1)
 	assert.Equal(t, int64(4), offset)
 }
 
-func TestCalculateLineOffset_WithIndex_SecondChunk(t *testing.T) {
+func TestSeekToLine_WithIndex_SecondChunk(t *testing.T) {
 	content := "abc\nabc\nabc\nabc\n"
 	f := tempFileWithContent(t, content)
 	// Each "abc\n" = 4 bytes; index entries every LogIndexInterval lines.
@@ -381,27 +391,27 @@ func TestCalculateLineOffset_WithIndex_SecondChunk(t *testing.T) {
 	indices := []int64{0, 8}
 	// Line 2 → chunkIdx=1 (8/2=4 exceeds but is clamped at len-1=1), base=8, skip=0 → offset 8
 	meta := LogMeta{}
-	offset := CalculateLineOffset(f, indices, 2, meta)
+	offset := seekOffset(t, f, indices, meta.RotatedLines, 2)
 	assert.Equal(t, int64(8), offset)
 }
 
-func TestCalculateLineOffset_ChunkIdxClamped(t *testing.T) {
+func TestSeekToLine_ChunkIdxClamped(t *testing.T) {
 	content := "x\ny\nz\n"
 	f := tempFileWithContent(t, content)
 	// indices has only 1 entry; requesting a line beyond that clamps to last chunk
 	indices := []int64{0}
-	offset := CalculateLineOffset(f, indices, 100, LogMeta{})
+	offset := seekOffset(t, f, indices, 0, 100)
 	// clamped to last index (0), then skip 100 lines from 0 → EOF, returns end of file
 	assert.True(t, offset >= 0)
 }
 
-// --- CalculateLineOffset edge case: RotatedLines exact ---
+// --- seekToLine edge case: RotatedLines exact ---
 
-func TestCalculateLineOffset_RotatedLinesExact(t *testing.T) {
+func TestSeekToLine_RotatedLinesExact(t *testing.T) {
 	// Line requested == RotatedLines → localLine 0, starts at offset 0
 	f := tempFileWithContent(t, "line0\nline1\n")
 	meta := LogMeta{RotatedLines: 3}
-	offset := CalculateLineOffset(f, nil, 3, meta)
+	offset := seekOffset(t, f, nil, meta.RotatedLines, 3)
 	assert.Equal(t, int64(0), offset)
 }
 
