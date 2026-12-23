@@ -63,7 +63,7 @@
     let advancedOpen = $state(false);
     let open = $state(false);
 
-    const count = $derived(activeFilterCount(filters) + (showTask && filters.taskName ? 1 : 0));
+    const count = $derived(activeFilterCount(filters));
 
     const headerClass =
         "font-mono text-xs font-semibold tracking-[0.14em] text-on-surface-muted uppercase";
