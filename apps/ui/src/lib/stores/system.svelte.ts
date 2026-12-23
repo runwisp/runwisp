@@ -52,7 +52,6 @@ class SystemStore {
     #taskUsage = $state<Record<string, ResourceUsage> | null>(null);
     // Live CPU/memory per running run, by run ID, from the same event.
     #runUsage = $state<Record<string, ResourceUsage>>({});
-    // Lines each running run has printed so far, by run ID, from the same event.
 
     #subscribed = false;
     #generation = 0;
