@@ -86,6 +86,20 @@ func TestMapDomainError_OverlapRejections_Return409(t *testing.T) {
 	}
 }
 
+// A request racing a reload, a stop or the daemon's own shutdown is not a
+// server fault either.
+func TestMapDomainError_RuntimeRejections(t *testing.T) {
+	for err, want := range map[error]int{
+		runtime.ErrTaskNotFound:   http.StatusNotFound,
+		runtime.ErrServiceStopped: http.StatusConflict,
+		runtime.ErrShuttingDown:   http.StatusServiceUnavailable,
+	} {
+		result := mapDomainError(context.Background(), fmt.Errorf("wrapped: %w", err), "fallback")
+		require.NotNil(t, result)
+		assert.Equal(t, want, result.GetStatus(), err.Error())
+	}
+}
+
 func TestMapDomainError_ErrNotRunning_Returns400(t *testing.T) {
 	result := mapDomainError(context.Background(), ErrNotRunning, "fallback")
 	require.NotNil(t, result)
