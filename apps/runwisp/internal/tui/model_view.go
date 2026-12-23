@@ -21,7 +21,8 @@ func (m Model) View() tea.View {
 	var v tea.View
 	v.AltScreen = true
 	v.MouseMode = tea.MouseModeAllMotion
-	if m.dialogs.MouseDisabled() {
+	// These show text to select natively, which mouse tracking would block.
+	if m.dialogs.Has(dlgCopy) || m.dialogs.Has(dlgRunParams) || m.isExecFullscreen() {
 		v.MouseMode = tea.MouseModeNone
 	}
 

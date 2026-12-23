@@ -15,7 +15,7 @@ import (
 
 const doubleClickThreshold = 400 * time.Millisecond
 
-func (m *Model) focusSidebar() tea.Cmd {
+func (m *Model) focusSidebar() {
 	m.panelFocus = uikit.PanelSidebar
 	m.sidebar.SetFocused(true)
 	m.execList.SetFocused(false)
@@ -24,10 +24,9 @@ func (m *Model) focusSidebar() tea.Cmd {
 	if m.execView != nil {
 		m.execView.SetFocused(false)
 	}
-	return m.dialogs.SyncMouseState()
 }
 
-func (m *Model) focusMainPanel() tea.Cmd {
+func (m *Model) focusMainPanel() {
 	m.panelFocus = uikit.PanelMain
 	m.sidebar.SetFocused(false)
 	m.homeCursor = -1
@@ -41,10 +40,9 @@ func (m *Model) focusMainPanel() tea.Cmd {
 	if m.execView != nil {
 		m.execView.SetFocused(true)
 	}
-	return m.dialogs.SyncMouseState()
 }
 
-func (m *Model) focusHomeField(index int) tea.Cmd {
+func (m *Model) focusHomeField(index int) {
 	m.panelFocus = uikit.PanelMain
 	m.sidebar.SetFocused(false)
 	m.homeCursor = index
@@ -56,15 +54,13 @@ func (m *Model) focusHomeField(index int) tea.Cmd {
 	if m.execView != nil {
 		m.execView.SetFocused(false)
 	}
-	return m.dialogs.SyncMouseState()
 }
 
 // focusStar moves keyboard focus to the Star button on the Home title row.
-func (m *Model) focusStar() tea.Cmd {
-	cmd := m.focusHomeField(-1)
+func (m *Model) focusStar() {
+	m.focusHomeField(-1)
 	m.starFocused = true
 	m.dashboard.ScrollToTop()
-	return cmd
 }
 
 func (m *Model) applySidebarSelectionChange(prevPage uikit.Page, prevTask string) tea.Cmd {
@@ -72,7 +68,7 @@ func (m *Model) applySidebarSelectionChange(prevPage uikit.Page, prevTask string
 		// Selection didn't move, but if a run's exec log is open, re-selecting the
 		// task closes the log and returns to its detail view.
 		if m.execView != nil {
-			return m.closeExecView()
+			m.closeExecView()
 		}
 		return nil
 	}
@@ -84,12 +80,11 @@ func (m *Model) applySidebarSelectionChange(prevPage uikit.Page, prevTask string
 	m.execList.SetFilter(m.sidebar.ActiveTask())
 	m.recalcExecListHeight()
 
-	cmds := []tea.Cmd{m.dialogs.SyncMouseState(), m.fetchExecWindow()}
+	fetch := m.fetchExecWindow()
 	if m.execView != nil {
-		cmds = append(cmds, m.closeExecView())
+		m.closeExecView()
 	}
-	cmds = append(cmds, m.autoOpenService(m.sidebar.ActiveTask()))
-	return tea.Batch(cmds...)
+	return tea.Batch(fetch, m.autoOpenService(m.sidebar.ActiveTask()))
 }
 
 func (m *Model) mainHeaderHeight() int {
@@ -135,7 +130,7 @@ func (m *Model) showDangerConfirm(title, message string, onConfirm tea.Cmd) tea.
 func (m *Model) activateHeader(item execlist.HeaderFocusItem) tea.Cmd {
 	switch item {
 	case execlist.HeaderFocusBack:
-		return m.closeExecView()
+		m.closeExecView()
 	case execlist.HeaderFocusAction:
 		return m.runExecAction(m.execView.Action())
 	case execlist.HeaderFocusDelete:
@@ -143,7 +138,7 @@ func (m *Model) activateHeader(item execlist.HeaderFocusItem) tea.Cmd {
 	case execlist.HeaderFocusStarted, execlist.HeaderFocusDuration, execlist.HeaderFocusID:
 		return m.copyExecField(item)
 	case execlist.HeaderFocusParams:
-		return m.showRunParams()
+		m.showRunParams()
 	case execlist.HeaderFocusView:
 		m.toggleChatLog()
 	}

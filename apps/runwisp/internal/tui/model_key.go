@@ -79,15 +79,11 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return newM, cmd
 	}
 	if handler, ok := globalKeyHandlers[msg.String()]; ok {
-		newM, extraCmd, handled := handler(m, msg)
+		newM, cmd, handled := handler(m, msg)
 		if handled {
-			return newM, extraCmd
+			return newM, cmd
 		}
 		m = newM
-		if extraCmd != nil {
-			delegatedM, delegatedCmd := newM.delegateKeyToFocusedView(msg)
-			return delegatedM, tea.Batch(extraCmd, delegatedCmd)
-		}
 	}
 	return m.delegateKeyToFocusedView(msg)
 }
@@ -245,7 +241,8 @@ func handleKeyEsc(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 		return handleKeyBackspace(m, msg)
 	}
 	if m.panelFocus == uikit.PanelMain {
-		return m, m.focusSidebar(), true
+		m.focusSidebar()
+		return m, nil, true
 	}
 	return m, nil, false
 }
@@ -255,9 +252,10 @@ func handleKeyBackspace(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 		if m.execView.Fullscreen() {
 			m.execView.ToggleFullscreen()
 			m.updateLayout()
-			return m, m.syncMouseState(), true
+			return m, nil, true
 		}
-		return m, m.closeExecView(), true
+		m.closeExecView()
+		return m, nil, true
 	}
 	return m, nil, false
 }
@@ -270,7 +268,7 @@ func handleKeyF(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 			m.execView.SetFocused(true)
 		}
 		m.updateLayout()
-		return m, m.syncMouseState(), true
+		return m, nil, true
 	}
 	return m, nil, false
 }
@@ -283,7 +281,8 @@ func handleKeyLeft(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 		return m, nil, false
 	}
 	if isAtExecViewLeftEdge(m.execView) {
-		return m, m.focusSidebar(), true
+		m.focusSidebar()
+		return m, nil, true
 	}
 	return m, nil, false
 }
@@ -295,7 +294,8 @@ func handleKeyLeftNoExecView(m Model) (Model, tea.Cmd, bool) {
 	if m.panelFocus == uikit.PanelMain && m.sidebar.ActivePage() == uikit.PageDebug && m.debugView.pane.HScroll > 0 {
 		return m, nil, false
 	}
-	return m, m.focusSidebar(), true
+	m.focusSidebar()
+	return m, nil, true
 }
 
 func isAtExecViewLeftEdge(ev *execlist.ExecView) bool {
@@ -313,13 +313,15 @@ func handleKeyRight(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 		if m.panelFocus == uikit.PanelMain && m.sidebar.ActivePage() == uikit.PageDebug {
 			return m, nil, false
 		}
-		return m, m.focusMainPanel(), true
+		m.focusMainPanel()
+		return m, nil, true
 	}
 	if m.execView.Fullscreen() {
 		return m, nil, false
 	}
 	if m.panelFocus == uikit.PanelSidebar {
-		return m, m.focusMainPanel(), true
+		m.focusMainPanel()
+		return m, nil, true
 	}
 	return m, nil, false
 }
@@ -344,7 +346,8 @@ func handleKeyEnter(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 	}
 	// Sidebar: close any open exec view, then delegate so the sidebar can react.
 	if m.panelFocus == uikit.PanelSidebar && m.execView != nil {
-		return m, m.closeExecView(), false
+		m.closeExecView()
+		return m, nil, false
 	}
 	return m, nil, false
 }
@@ -564,12 +567,14 @@ func handleKeyUpHome(m Model) (Model, tea.Cmd, bool) {
 	fields := home.Fields(m.info, m.hasLaunchTicket())
 	switch {
 	case m.homeCursor < 0 && len(fields) > 0:
-		return m, m.focusHomeField(len(fields) - 1), true
+		m.focusHomeField(len(fields) - 1)
+		return m, nil, true
 	case m.homeCursor > 0:
 		m.homeCursor--
-		return m, m.dialogs.SyncMouseState(), true
+		return m, nil, true
 	case home.StarButtonFits(m.pageWidth(), m.star):
-		return m, m.focusStar(), true
+		m.focusStar()
+		return m, nil, true
 	}
 	return m, nil, m.homeCursor == 0
 }
@@ -603,7 +608,7 @@ func handleKeyDownHome(m Model) (Model, tea.Cmd, bool) {
 		m.homeCursor = -1
 		m.dashboard.FocusFirst()
 	}
-	return m, m.dialogs.SyncMouseState(), true
+	return m, nil, true
 }
 
 // canOpenLogSearch reports whether a `/` key press should open the search

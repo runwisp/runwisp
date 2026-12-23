@@ -233,18 +233,20 @@ func TestHandleHomePageClick_StarButtonOpensRepo(t *testing.T) {
 func TestHandleExecListClick_LocalYNegativeReturnsFocusOnly(t *testing.T) {
 	m := newTestModel(nil)
 	m.layout.homeH = 100 // mainHeaderHeight will exceed y
-	focusCmd := tea.Cmd(func() tea.Msg { return uikit.DebugLogMsg{Message: "focus"} })
-	_, cmd := m.handleExecListClick(0, focusCmd)
-	if cmd == nil {
-		t.Fatal("expected focusCmd to be returned when localY < 0")
+	newM, cmd := m.handleExecListClick(0)
+	if got, ok := newM.(Model); !ok || got.panelFocus != uikit.PanelMain {
+		t.Fatal("expected the main panel focused when localY < 0")
+	}
+	if cmd != nil {
+		t.Fatal("expected no command when localY < 0")
 	}
 }
 
 func TestHandleExecListClick_NoSelectedRunReturnsFocusOnly(t *testing.T) {
 	m := newTestModel(nil)
 	m.layout.homeH = 0
-	_, cmd := m.handleExecListClick(1, nil)
-	// No selected run → just focus cmd (nil here).
+	_, cmd := m.handleExecListClick(1)
+	// No selected run → just focus.
 	if cmd != nil {
 		t.Fatalf("expected nil cmd, got %v", cmd)
 	}

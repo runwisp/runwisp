@@ -389,7 +389,7 @@ func (m *Model) updateUnsentChats(msg tea.Msg) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-func (m *Model) closeExecView() tea.Cmd {
+func (m *Model) closeExecView() {
 	m.streams.CancelLogStream()
 	if m.execView != nil && m.execView.Chat != nil {
 		m.leaveChat(m.execView.Chat)
@@ -399,19 +399,11 @@ func (m *Model) closeExecView() tea.Cmd {
 	if m.panelFocus == uikit.PanelMain {
 		m.execList.SetFocused(true)
 	}
-	return m.syncMouseState()
 }
 
 // isExecFullscreen reports whether the exec view is showing in fullscreen mode.
 func (m *Model) isExecFullscreen() bool {
 	return m.execView != nil && m.execView.Fullscreen()
-}
-
-// syncMouseState refreshes the mouse-hold derived from non-dialog state
-// (currently: fullscreen log) and dispatches any enable/disable command.
-func (m *Model) syncMouseState() tea.Cmd {
-	m.dialogs.SetMouseHold(m.isExecFullscreen())
-	return m.dialogs.SyncMouseState()
 }
 
 // fetchExecWindow is a convenience wrapper for StreamManager.
@@ -671,13 +663,12 @@ func (m *Model) copyExecField(field execlist.HeaderFocusItem) tea.Cmd {
 
 // showRunParams opens the read-only run-params modal for the focused run.
 // No-op when the run has no resolved parameters.
-func (m *Model) showRunParams() tea.Cmd {
+func (m *Model) showRunParams() {
 	if m.currentRun() == nil || len(m.execView.Run.Params) == 0 {
-		return nil
+		return
 	}
 	run := m.execView.Run
 	m.dialogs.Show(dlgRunParams, NewRunParamsDialog(run.TaskName, run.Params))
-	return m.dialogs.SyncMouseState()
 }
 
 // hasLaunchTicket reports whether the one-click browser-open action is available.

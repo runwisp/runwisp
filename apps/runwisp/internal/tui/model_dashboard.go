@@ -72,7 +72,9 @@ func (m *Model) selectPage(page uikit.Page, task string) tea.Cmd {
 	if !m.sidebar.Select(page, task) {
 		return nil
 	}
-	return tea.Batch(m.applySidebarSelectionChange(prevPage, prevTask), m.focusMainPanel())
+	cmd := m.applySidebarSelectionChange(prevPage, prevTask)
+	m.focusMainPanel()
+	return cmd
 }
 
 // activateDashboardTarget opens what a dashboard row points at.

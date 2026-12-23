@@ -238,7 +238,7 @@ func (m Model) interceptActiveDialog(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 			}
 			// In any other dialog, ctrl+c closes it and escalates to the quit confirm.
 			m.dialogs.Dismiss(kind)
-			return m, tea.Batch(m.dialogs.SyncMouseState(), m.requestQuit()), true
+			return m, m.requestQuit(), true
 		case "enter":
 			// Enter on a retry's inspector opens the run it retried.
 			if rd, isRun := d.(*RunDetailDialog); isRun {
@@ -256,7 +256,7 @@ func (m Model) interceptActiveDialog(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 	if closed {
 		m.dialogs.Dismiss(kind)
 	}
-	return m, tea.Batch(cmd, m.dialogs.SyncMouseState()), true
+	return m, cmd, true
 }
 
 func (m *Model) handleNotificationUnreadCount(msg uikit.NotificationUnreadCountMsg) {
@@ -583,11 +583,10 @@ func (m Model) handleTriggerRun(msg uikit.TriggerRunMsg) (tea.Model, tea.Cmd) {
 	m.logActionResult(action, msg.TaskName, msg.Err)
 	if msg.Err != nil {
 		// Concurrency limit or other error — close exec view to show the task list.
-		var closeCmd tea.Cmd
 		if m.execView != nil {
-			closeCmd = m.closeExecView()
+			m.closeExecView()
 		}
-		return m, tea.Batch(closeCmd, m.dialogs.FlashError("Run failed: "+msg.Err.Error(), flashLong))
+		return m, m.dialogs.FlashError("Run failed: "+msg.Err.Error(), flashLong)
 	}
 	if msg.Run != nil {
 		// Run/retry is confirmed up front (no undo toast); just flash the result.
@@ -613,15 +612,13 @@ func (m Model) handleDeleteRun(msg uikit.DeleteRunMsg) (tea.Model, tea.Cmd) {
 	if msg.Err != nil {
 		return m, m.dialogs.FlashError("Delete failed: "+msg.Err.Error(), flashLong)
 	}
-	var cmds []tea.Cmd
 	if m.currentRun() != nil && m.execView.Run.ID == msg.RunID {
-		cmds = append(cmds, m.closeExecView())
+		m.closeExecView()
 	}
-	cmds = append(cmds, m.fetchExecWindow())
+	fetch := m.fetchExecWindow()
 	// Soft delete is reversible — offer an undo that restores the run.
 	undo := m.streams.RestoreRuns(model.RunSelector{IDs: []string{msg.RunID}})
-	cmds = append(cmds, m.dialogs.FlashUndo("Deleted run", undo, flashLong))
-	return m, tea.Batch(cmds...)
+	return m, tea.Batch(fetch, m.dialogs.FlashUndo("Deleted run", undo, flashLong))
 }
 
 // handleBulkAction applies the result of a bulk run operation (or its undo):
@@ -695,11 +692,11 @@ func (m Model) handleRestartService(msg uikit.RestartServiceMsg) (tea.Model, tea
 	// instance when it's already running, else for the parent screen (the SSE
 	// auto-open follows a single-instance service there once it starts).
 	oldID := m.execView.Run.ID
-	cmds := []tea.Cmd{m.closeExecView()}
+	m.closeExecView()
 	if run := m.execWindow.LatestRunning(msg.TaskName); run != nil && run.ID != oldID && m.isSingleInstanceService(msg.TaskName) {
-		cmds = append(cmds, m.openExecView(run))
+		return m, m.openExecView(run)
 	}
-	return m, tea.Batch(cmds...)
+	return m, nil
 }
 
 func (m Model) handleStopService(msg uikit.StopServiceMsg) (tea.Model, tea.Cmd) {
@@ -946,11 +943,10 @@ func (m *Model) handleRunDeleted(evt apiclient.RunStreamEvent) tea.Cmd {
 	isDeleted := func(_ string, run model.Run) bool { return run.ID == del.RunID }
 	maps.DeleteFunc(m.lastRuns, isDeleted)
 	maps.DeleteFunc(m.lastEnded, isDeleted)
-	cmds := []tea.Cmd{m.scheduleActivityRefetch(), m.streams.FetchTaskState()}
 	if m.viewingRun(del.RunID) {
-		cmds = append(cmds, m.closeExecView())
+		m.closeExecView()
 	}
-	return tea.Batch(cmds...)
+	return tea.Batch(m.scheduleActivityRefetch(), m.streams.FetchTaskState())
 }
 
 // resyncEventType is the stream's "events were lost" marker (a daemon restart,

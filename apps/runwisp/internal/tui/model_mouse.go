@@ -76,13 +76,14 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		if m.sidebar.VersionRowAt(y) {
 			m.sidebar.FocusVersion()
 			m.dialogs.Show(dlgNewRelease, NewNewReleaseDialog(m.info.Version, m.sidebar.LatestVersion()))
-			return m, m.focusSidebar()
+			m.focusSidebar()
+			return m, nil
 		}
 		prevPage := m.sidebar.ActivePage()
 		prevTask := m.sidebar.ActiveTask()
 		m.sidebar.HandleClick(y)
-		focusCmd := m.focusSidebar()
-		return m, tea.Batch(focusCmd, m.applySidebarSelectionChange(prevPage, prevTask))
+		m.focusSidebar()
+		return m, m.applySidebarSelectionChange(prevPage, prevTask)
 	}
 
 	return m.handleMainPanelClick(x, y)
@@ -129,7 +130,7 @@ func (m Model) handleMainPanelClick(x, y int) (tea.Model, tea.Cmd) {
 	case uikit.PageHome:
 		return m.handleHomePageClick(x, y)
 	case uikit.PageRuns:
-		return m.handleExecListClick(y, m.focusMainPanel())
+		return m.handleExecListClick(y)
 	case uikit.PageNotifications:
 		return m.handleNotificationsClick(y)
 	}
@@ -139,12 +140,12 @@ func (m Model) handleMainPanelClick(x, y int) (tea.Model, tea.Cmd) {
 // handleNotificationsClick focuses the notification under the pointer; a
 // double-click opens its run.
 func (m Model) handleNotificationsClick(y int) (tea.Model, tea.Cmd) {
-	focusCmd := m.focusMainPanel()
+	m.focusMainPanel()
 	if m.notifications.SelectAt(y) && m.detectDoubleClick(y) {
 		newM, cmd, _ := handleKeyEnterNotifications(m)
-		return newM, tea.Batch(focusCmd, cmd)
+		return newM, cmd
 	}
-	return m, focusCmd
+	return m, nil
 }
 
 func (m Model) handleHomePageClick(x, y int) (tea.Model, tea.Cmd) {
@@ -174,15 +175,15 @@ func (m Model) handleHomePageClick(x, y int) (tea.Model, tea.Cmd) {
 		fields := home.Fields(m.info, m.hasLaunchTicket())
 		fieldIdx := cy - m.layout.homeFieldsY
 		if fieldIdx >= 0 && fieldIdx < len(fields) {
-			focusCmd := m.focusHomeField(fieldIdx)
+			m.focusHomeField(fieldIdx)
 			if m.detectDoubleClick(y) {
 				return m, m.activateHomeField()
 			}
-			return m, focusCmd
+			return m, nil
 		}
 		return m.handleDashboardClick(x, y)
 	}
-	return m.handleExecListClick(y, m.focusMainPanel())
+	return m.handleExecListClick(y)
 }
 
 // handleDashboardClick focuses the dashboard row under the pointer; a click
@@ -191,30 +192,32 @@ func (m Model) handleHomePageClick(x, y int) (tea.Model, tea.Cmd) {
 func (m Model) handleDashboardClick(x, y int) (tea.Model, tea.Cmd) {
 	t, ok := m.dashboard.TargetAt(x-m.contentLeft(), y-m.mainHeaderHeight())
 	if !ok {
-		return m, m.focusMainPanel()
+		m.focusMainPanel()
+		return m, nil
 	}
 	open := t.Kind == dashboard.TargetTab || t.Kind == dashboard.TargetMore ||
 		t.Kind == dashboard.TargetNotifications ||
 		m.dashboardFocused() && m.dashboard.IsCurrent(t)
-	focusCmd := m.focusMainPanel()
+	m.focusMainPanel()
 	m.dashboard.Select(t)
 	if open || m.detectDoubleClick(y) {
-		return m, tea.Batch(focusCmd, m.activateDashboardTarget(t))
+		return m, m.activateDashboardTarget(t)
 	}
-	return m, focusCmd
+	return m, nil
 }
 
-func (m Model) handleExecListClick(y int, focusCmd tea.Cmd) (tea.Model, tea.Cmd) {
+func (m Model) handleExecListClick(y int) (tea.Model, tea.Cmd) {
+	m.focusMainPanel()
 	localY := y - m.mainHeaderHeight()
 	if localY < 0 {
-		return m, focusCmd
+		return m, nil
 	}
 	if m.execList.HandleClick(localY) && m.detectDoubleClick(y) {
 		if run := m.execList.SelectedRun(); run != nil {
-			return m, tea.Batch(focusCmd, m.openExecView(run))
+			return m, m.openExecView(run)
 		}
 	}
-	return m, focusCmd
+	return m, nil
 }
 
 // updateHoverState computes hover highlights for all UI zones based on mouse position.
@@ -266,7 +269,8 @@ func (m Model) handleExecViewClick(x, y int) (tea.Model, tea.Cmd) {
 	// Clear keyboard header focus on any click.
 	m.execView.HeaderFocus = execlist.HeaderFocusNone
 	if chatX, chatY := m.execView.ChatPos(x, y); m.execView.ShowsChat() && chatY >= 0 {
-		return m, tea.Batch(m.focusMainPanel(), m.execView.Chat.Click(chatX, chatY))
+		m.focusMainPanel()
+		return m, m.execView.Chat.Click(chatX, chatY)
 	}
 
 	return m, m.activateHeader(m.execView.HitAt(x, y))

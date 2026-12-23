@@ -34,15 +34,8 @@ func TestModel_Guards(t *testing.T) {
 
 	t.Run("closeExecView is safe with nil execView", func(t *testing.T) {
 		m := newTestModel(nil)
-		// must not panic; syncMouseState may return nil
+		// must not panic
 		m.closeExecView()
-	})
-
-	t.Run("syncMouseState first call with no holds returns nil", func(t *testing.T) {
-		m := newTestModel(nil)
-		if cmd := m.syncMouseState(); cmd != nil {
-			t.Fatalf("expected nil cmd from baseline syncMouseState, got %v", cmd)
-		}
 	})
 
 	t.Run("latestRunningExec on empty window returns nil", func(t *testing.T) {

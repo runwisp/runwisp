@@ -45,7 +45,7 @@ const (
 	flashLong   = 6 * time.Second
 )
 
-// DialogManager owns dialog lifecycle, flash messages, and mouse-state sync.
+// DialogManager owns dialog lifecycle and flash messages.
 type DialogManager struct {
 	open [dialogKinds]dialog
 
@@ -56,21 +56,6 @@ type DialogManager struct {
 	// It rides with the flash so it auto-expires on the same clock; a plain
 	// Flash clears it so a stale undo can never fire after an unrelated message.
 	undoCmd tea.Cmd
-
-	// mouseDisabled tracks whether terminal mouse tracking has been
-	// temporarily disabled (so users can natively select text).
-	mouseDisabled bool
-
-	// mouseHold, when true, keeps mouse tracking disabled even if no dialog
-	// is active. Set by callers (e.g. fullscreen log) that need native
-	// terminal text selection while the TUI keeps running.
-	mouseHold bool
-}
-
-// SetMouseHold marks whether an external caller (outside any dialog) needs
-// the mouse kept disabled for native terminal text selection.
-func (dm *DialogManager) SetMouseHold(hold bool) {
-	dm.mouseHold = hold
 }
 
 // Has reports whether a dialog of the given kind is open.
@@ -146,7 +131,7 @@ func (dm *DialogManager) CopyToClipboard(value string) tea.Cmd {
 		return dm.Flash("Copied", flashBrief)
 	}
 	dm.Show(dlgCopy, NewCopyDialog("Copy", value))
-	return dm.SyncMouseState()
+	return nil
 }
 
 // Flash shows a transient success/info toast. It clears any pending undo so a
@@ -212,28 +197,6 @@ func (dm *DialogManager) FlashActive() (string, bool) {
 // FlashIsError reports whether the current toast is a failure.
 func (dm *DialogManager) FlashIsError() bool {
 	return dm.flashError
-}
-
-// MouseDisabled reports whether terminal mouse tracking is currently
-// disabled. View() reads this to set tea.View.MouseMode, since v2 dropped
-// the imperative enable/disable mouse commands in favor of per-frame state.
-func (dm *DialogManager) MouseDisabled() bool {
-	return dm.mouseDisabled
-}
-
-// SyncMouseState disables terminal mouse tracking while a dialog that shows
-// selectable text is open (copy, run params) or any mouse-hold is active,
-// and re-enables it otherwise. The actual mode switch happens in View() via
-// MouseDisabled; the non-nil return here only signals that a transition
-// occurred, for callers that batch it alongside other commands.
-func (dm *DialogManager) SyncMouseState() tea.Cmd {
-	wantDisabled := dm.Has(dlgCopy) || dm.Has(dlgRunParams) || dm.mouseHold
-
-	if wantDisabled == dm.mouseDisabled {
-		return nil
-	}
-	dm.mouseDisabled = wantDisabled
-	return func() tea.Msg { return nil }
 }
 
 // RenderOverlays renders the highest-precedence open dialog over the base

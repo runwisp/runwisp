@@ -113,6 +113,38 @@ func TestRenderBody_FullscreenExecViewTrimsTrailingNewline(t *testing.T) {
 	}
 }
 
+// Dialogs and logs whose text the operator selects natively turn mouse
+// tracking off for as long as any of them shows.
+func TestView_MouseModeFollowsSelectableText(t *testing.T) {
+	m := newTestModel(nil)
+	assertMouse := func(want tea.MouseMode, when string) {
+		t.Helper()
+		if got := m.View().MouseMode; got != want {
+			t.Fatalf("%s: MouseMode = %v, want %v", when, got, want)
+		}
+	}
+	assertMouse(tea.MouseModeAllMotion, "nothing open")
+
+	m.dialogs.Show(dlgHelp, &HelpDialog{})
+	assertMouse(tea.MouseModeAllMotion, "help open")
+	m.dialogs.Dismiss(dlgHelp)
+
+	m.dialogs.Show(dlgRunParams, NewRunParamsDialog("t1", map[string]string{"k": "v"}))
+	assertMouse(tea.MouseModeNone, "run params open")
+	m.dialogs.Dismiss(dlgRunParams)
+	assertMouse(tea.MouseModeAllMotion, "run params closed")
+
+	m.execView = new(execlist.NewExecView(&model.Run{ID: "r1", TaskName: "t1"}))
+	assertMouse(tea.MouseModeAllMotion, "log open")
+	m.execView.ToggleFullscreen()
+	assertMouse(tea.MouseModeNone, "log fullscreen")
+	m.dialogs.Show(dlgCopy, NewCopyDialog("Test", "val"))
+	m.closeExecView()
+	assertMouse(tea.MouseModeNone, "copy dialog open after the log closed")
+	m.dialogs.Dismiss(dlgCopy)
+	assertMouse(tea.MouseModeAllMotion, "copy dialog closed")
+}
+
 func TestRenderMainContent_PageInfoUsesInfoView(t *testing.T) {
 	m := newTestModel([]model.Task{{Name: "t1"}})
 	m.handleWindowSize(tea.WindowSizeMsg{Width: 120, Height: 30})
