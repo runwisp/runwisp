@@ -376,80 +376,43 @@ func (p *Pane) ScrollDown(n int) {
 }
 
 // HandleKeyScroll handles vertical and horizontal scroll keyboard input.
-func (p *Pane) HandleKeyScroll(key string) bool {
-	if handled, result := p.handleVScrollKey(key); handled {
-		return result
-	}
-	if p.Cfg.HScroll {
-		return p.handleHScrollKey(key)
-	}
-	return false
-}
-
-func (p *Pane) handleVScrollKey(key string) (handled, result bool) {
-	ms := p.maxScroll()
+func (p *Pane) HandleKeyScroll(key string) {
 	switch key {
 	case "up", "k":
-		moved := p.Scroll > 0
 		p.ScrollUp(1)
-		return true, moved
 	case "down", "j":
-		p.scrollDown(ms)
-		return true, true
+		p.ScrollDown(1)
 	case "pgup":
 		p.ScrollUp(p.VisibleLines())
 		p.Follow = false
-		return true, true
 	case "pgdown":
 		p.ScrollDown(p.VisibleLines())
-		return true, true
 	case "g", "home":
 		p.Scroll = 0
 		p.HScroll = 0
 		p.Follow = false
-		return true, true
 	case "G", "end":
-		p.Scroll = ms
+		p.Scroll = p.maxScroll()
 		p.Follow = true
-		return true, true
-	}
-	return false, false
-}
-
-func (p *Pane) scrollDown(ms int) {
-	if p.Scroll < ms {
-		p.Scroll++
-	}
-	if p.Scroll >= ms {
-		p.Follow = true
+	default:
+		if p.Cfg.HScroll {
+			p.handleHScrollKey(key)
+		}
 	}
 }
 
-func (p *Pane) handleHScrollKey(key string) bool {
+func (p *Pane) handleHScrollKey(key string) {
 	switch key {
 	case "left":
-		p.scrollLeft()
-		return true
+		p.HScroll = max(p.HScroll-HScrollStep, 0)
 	case "right":
-		p.scrollRight()
-		return true
+		if maxH := p.MaxHScroll(); p.HScroll < maxH {
+			p.HScroll = min(p.HScroll+HScrollStep, maxH)
+		}
 	case "shift+left":
 		p.HScroll = 0
-		return true
 	case "shift+right":
 		p.HScroll = min(p.HScroll+p.LogContentWidth()/2, p.MaxHScroll())
-		return true
-	}
-	return false
-}
-
-func (p *Pane) scrollLeft() {
-	p.HScroll = max(p.HScroll-HScrollStep, 0)
-}
-
-func (p *Pane) scrollRight() {
-	if maxH := p.MaxHScroll(); p.HScroll < maxH {
-		p.HScroll = min(p.HScroll+HScrollStep, maxH)
 	}
 }
 
@@ -501,11 +464,6 @@ func (p *Pane) NeedsOlder() bool {
 // ever moves up: rotation never brings old lines back.
 func (p *Pane) SetFirstAvailable(n int) {
 	p.FirstAvailable = max(p.FirstAvailable, n)
-}
-
-// FirstLoadedLineNum returns the absolute line number of lines[0].
-func (p *Pane) FirstLoadedLineNum() int {
-	return p.FirstLoadedLine
 }
 
 // absoluteLineNumber returns the absolute (1-based) line number for

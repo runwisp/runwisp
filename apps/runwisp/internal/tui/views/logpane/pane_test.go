@@ -240,12 +240,6 @@ func TestLogPane_ScrollDown_TriggersFollow(t *testing.T) {
 	assert.Equal(t, p.maxScroll(), p.Scroll)
 }
 
-func TestLogPane_FirstLoadedLineNum(t *testing.T) {
-	p := newTestPane(100_000)
-	p.FirstLoadedLine = 42
-	assert.Equal(t, 42, p.FirstLoadedLineNum())
-}
-
 func TestLogPane_HandleKeyScroll_HScroll(t *testing.T) {
 	p := newTestPane(100_000)
 	p.Cfg.HScroll = true
@@ -254,23 +248,19 @@ func TestLogPane_HandleKeyScroll_HScroll(t *testing.T) {
 	p.Scroll = 0
 	p.Follow = false
 
-	consumed := p.HandleKeyScroll("right")
-	assert.True(t, consumed)
+	p.HandleKeyScroll("right")
 	assert.Equal(t, HScrollStep, p.HScroll)
 
-	consumed = p.HandleKeyScroll("left")
-	assert.True(t, consumed)
+	p.HandleKeyScroll("left")
 	assert.Equal(t, 0, p.HScroll)
 
 	// shift+right jumps further
 	p.HScroll = 0
-	consumed = p.HandleKeyScroll("shift+right")
-	assert.True(t, consumed)
+	p.HandleKeyScroll("shift+right")
 	assert.Greater(t, p.HScroll, 0)
 
 	// shift+left resets to 0
-	consumed = p.HandleKeyScroll("shift+left")
-	assert.True(t, consumed)
+	p.HandleKeyScroll("shift+left")
 	assert.Equal(t, 0, p.HScroll)
 }
 
@@ -282,39 +272,41 @@ func TestLogPane_HandleKeyScroll_VerticalKeys(t *testing.T) {
 	p.Scroll = 10
 	p.Follow = false
 
-	assert.True(t, p.HandleKeyScroll("up"))
+	p.HandleKeyScroll("up")
 	assert.Equal(t, 9, p.Scroll)
 
-	assert.True(t, p.HandleKeyScroll("down"))
+	p.HandleKeyScroll("down")
 	assert.Equal(t, 10, p.Scroll)
 
-	assert.True(t, p.HandleKeyScroll("pgup"))
+	p.HandleKeyScroll("pgup")
 	assert.Less(t, p.Scroll, 10)
 
 	p.Scroll = 0
 	p.Follow = false
-	assert.True(t, p.HandleKeyScroll("pgdown"))
+	p.HandleKeyScroll("pgdown")
 	assert.Greater(t, p.Scroll, 0)
 
-	assert.True(t, p.HandleKeyScroll("g"))
+	p.HandleKeyScroll("g")
 	assert.Equal(t, 0, p.Scroll)
 
-	assert.True(t, p.HandleKeyScroll("G"))
+	p.HandleKeyScroll("G")
 	assert.Equal(t, p.maxScroll(), p.Scroll)
 
-	// Unknown key → false
-	assert.False(t, p.HandleKeyScroll("z"))
+	// Unknown key → no change
+	before := p.Scroll
+	p.HandleKeyScroll("z")
+	assert.Equal(t, before, p.Scroll)
 }
 
 func TestLogPane_ScrollLeft_ClampedAtZero(t *testing.T) {
 	p := newTestPane(100_000)
 	p.HScroll = 0
 
-	p.scrollLeft()
+	p.HandleKeyScroll("left")
 	assert.Equal(t, 0, p.HScroll)
 
 	p.HScroll = 4
-	p.scrollLeft()
+	p.HandleKeyScroll("left")
 	assert.Equal(t, 0, p.HScroll) // 4 - 8 clamped to 0
 }
 
@@ -338,7 +330,7 @@ func TestLogPane_MaxScroll_Empty(t *testing.T) {
 	assert.Equal(t, 0, p.maxScroll())
 }
 
-// ---- scrollRight ----
+// ---- right ----
 
 func TestLogPane_ScrollRight_AdvancesHScroll(t *testing.T) {
 	p := newTestPane(100_000)
@@ -346,7 +338,7 @@ func TestLogPane_ScrollRight_AdvancesHScroll(t *testing.T) {
 	p.Scroll = 0
 	p.Follow = false
 
-	p.scrollRight()
+	p.HandleKeyScroll("right")
 	assert.Equal(t, HScrollStep, p.HScroll)
 }
 
@@ -357,7 +349,7 @@ func TestLogPane_ScrollRight_ClampsAtMax(t *testing.T) {
 	p.Follow = false
 	maxH := p.MaxHScroll()
 	p.HScroll = maxH // already at max
-	p.scrollRight()
+	p.HandleKeyScroll("right")
 	assert.Equal(t, maxH, p.HScroll)
 }
 
@@ -636,7 +628,7 @@ func TestLogPane_VisibleLines_AtLeastOne(t *testing.T) {
 	assert.Equal(t, 1, p.VisibleLines())
 }
 
-// ---- scrollDown ----
+// ---- ScrollDown by one ----
 
 func TestLogPane_ScrollDown_AtMax_EnablesFollow(t *testing.T) {
 	p := newTestPane(100_000)
@@ -647,7 +639,7 @@ func TestLogPane_ScrollDown_AtMax_EnablesFollow(t *testing.T) {
 	ms := p.maxScroll()
 	p.Scroll = ms // already at max
 
-	p.scrollDown(ms) // scroll when already at ms → follow should be set
+	p.ScrollDown(1) // scroll when already at ms → follow should be set
 	assert.True(t, p.Follow)
 }
 
@@ -657,10 +649,9 @@ func TestLogPane_ScrollDown_BelowMax_Advances(t *testing.T) {
 		p.AppendLine(int64(i), "stdout", fmt.Sprintf("line %d", i))
 	}
 	p.Follow = false
-	ms := p.maxScroll()
 	p.Scroll = 0
 
-	p.scrollDown(ms)
+	p.ScrollDown(1)
 	assert.Equal(t, 1, p.Scroll)
 }
 
@@ -690,9 +681,13 @@ func TestLogPane_LogContentWidth_WithLineNumbers_Normal(t *testing.T) {
 func TestLogPane_HandleKeyScroll_HScrollDisabled_HKeys_NotConsumed(t *testing.T) {
 	p := newTestPane(100_000)
 	p.Cfg.HScroll = false
+	p.AppendLine(0, "stdout", fmt.Sprintf("%-200s", "x"))
+	p.HScroll = HScrollStep
 
-	assert.False(t, p.HandleKeyScroll("left"))
-	assert.False(t, p.HandleKeyScroll("right"))
+	p.HandleKeyScroll("left")
+	assert.Equal(t, HScrollStep, p.HScroll)
+	p.HandleKeyScroll("right")
+	assert.Equal(t, HScrollStep, p.HScroll)
 }
 
 // ---- AppendLine FirstLoadedLine not reset when already set ----

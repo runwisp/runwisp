@@ -473,7 +473,7 @@ func (m *Model) handleLogOlderLoaded(msg uikit.LogOlderLoadedMsg) tea.Cmd {
 	// requested limit, so the page can run past the lines already loaded. Keep only
 	// the lines below the loaded range, and anchor on the first one returned.
 	older := msg.Lines
-	for len(older) > 0 && older[len(older)-1].N >= int64(m.execView.Pane.FirstLoadedLineNum()) {
+	for len(older) > 0 && older[len(older)-1].N >= int64(m.execView.Pane.FirstLoadedLine) {
 		older = older[:len(older)-1]
 	}
 	if len(older) > 0 {
@@ -923,7 +923,7 @@ func (m *Model) maybeLoadOlderLogs() tea.Cmd {
 	m.execView.LoadingOlder = true
 	return m.streams.FetchOlderLogs(
 		m.execView.Run.ID,
-		int64(m.execView.Pane.FirstLoadedLineNum()),
+		int64(m.execView.Pane.FirstLoadedLine),
 		int64(execlist.LogTailLines),
 	)
 }
