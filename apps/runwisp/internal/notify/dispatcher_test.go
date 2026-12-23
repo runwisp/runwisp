@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -53,41 +54,44 @@ func (a *executeChannel) Execute(ctx context.Context, ev *Event) error {
 func (a *executeChannel) Close(context.Context) error { return nil }
 
 func TestDispatcher_DeliversMatchingActions(t *testing.T) {
-	var (
-		mu      sync.Mutex
-		seen    []*Event
-		channel = &executeChannel{id: "a"}
-	)
-	channel.execFn = func(_ context.Context, ev *Event) error {
+	synctest.Test(t, func(t *testing.T) {
+		var (
+			mu      sync.Mutex
+			seen    []*Event
+			channel = &executeChannel{id: "a"}
+		)
+		channel.execFn = func(_ context.Context, ev *Event) error {
+			mu.Lock()
+			defer mu.Unlock()
+			seen = append(seen, ev)
+			return nil
+		}
+		channels := map[string]Channel{channel.id: channel}
+		router := NewRouter([]Rule{{Match: MatchAll(), ActionIDs: []string{"a"}}}, channels)
+		sink := &recordingFailureSink{}
+		d := newDispatcher(router, channels, 8, time.Now, sink, slog.Default())
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		d.startWorkers(ctx)
+
+		d.dispatch(&Event{Kind: KindRunFailed, Severity: SevError, TaskName: "first"})
+		d.dispatch(&Event{Kind: KindRunSucceeded, Severity: SevInfo, TaskName: "second"})
+
+		synctest.Wait()
+		require.EqualValues(t, 2, channel.hits.Load())
+		d.closeQueues()
+		d.workers.Wait()
+
 		mu.Lock()
 		defer mu.Unlock()
-		seen = append(seen, ev)
-		return nil
-	}
-	channels := map[string]Channel{channel.id: channel}
-	router := NewRouter([]Rule{{Match: MatchAll(), ActionIDs: []string{"a"}}}, channels)
-	sink := &recordingFailureSink{}
-	d := newDispatcher(router, channels, 8, time.Now, sink, slog.Default())
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	d.startWorkers(ctx)
-
-	d.dispatch(&Event{Kind: KindRunFailed, Severity: SevError, TaskName: "first"})
-	d.dispatch(&Event{Kind: KindRunSucceeded, Severity: SevInfo, TaskName: "second"})
-
-	require.Eventually(t, func() bool { return channel.hits.Load() == 2 }, time.Second, 10*time.Millisecond)
-	d.closeQueues()
-	d.workers.Wait()
-
-	mu.Lock()
-	defer mu.Unlock()
-	require.Len(t, seen, 2)
-	assert.Equal(t, KindRunFailed, seen[0].Kind)
-	assert.Equal(t, "first", seen[0].TaskName)
-	assert.Equal(t, KindRunSucceeded, seen[1].Kind)
-	assert.Equal(t, "second", seen[1].TaskName)
-	assert.Empty(t, sink.Captured(), "successful deliveries must not surface a failure")
+		require.Len(t, seen, 2)
+		assert.Equal(t, KindRunFailed, seen[0].Kind)
+		assert.Equal(t, "first", seen[0].TaskName)
+		assert.Equal(t, KindRunSucceeded, seen[1].Kind)
+		assert.Equal(t, "second", seen[1].TaskName)
+		assert.Empty(t, sink.Captured(), "successful deliveries must not surface a failure")
+	})
 }
 
 // resettingChannel is an executeChannel that also records ResetTask calls, in
@@ -144,59 +148,65 @@ func TestDispatcher_SuccessResetsUnroutedResetter(t *testing.T) {
 }
 
 func TestDispatcher_PermanentFailureSurfacedToSink(t *testing.T) {
-	cause := errors.New("503 Service Unavailable (after retries)")
-	a := &executeChannel{
-		id:     "slack:ops",
-		execFn: func(context.Context, *Event) error { return cause },
-	}
-	channels := map[string]Channel{a.id: a}
-	router := NewRouter([]Rule{{Match: MatchAll(), ActionIDs: []string{"slack:ops"}}}, channels)
-	sink := &recordingFailureSink{}
-	d := newDispatcher(router, channels, 8, time.Now, sink, slog.Default())
+	synctest.Test(t, func(t *testing.T) {
+		cause := errors.New("503 Service Unavailable (after retries)")
+		a := &executeChannel{
+			id:     "slack:ops",
+			execFn: func(context.Context, *Event) error { return cause },
+		}
+		channels := map[string]Channel{a.id: a}
+		router := NewRouter([]Rule{{Match: MatchAll(), ActionIDs: []string{"slack:ops"}}}, channels)
+		sink := &recordingFailureSink{}
+		d := newDispatcher(router, channels, 8, time.Now, sink, slog.Default())
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	d.startWorkers(ctx)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		d.startWorkers(ctx)
 
-	d.dispatch(&Event{Kind: KindRunFailed, Severity: SevError, TaskName: "backup-db"})
-	require.Eventually(t, func() bool { return len(sink.Captured()) == 1 }, time.Second, 10*time.Millisecond)
+		d.dispatch(&Event{Kind: KindRunFailed, Severity: SevError, TaskName: "backup-db"})
+		synctest.Wait()
+		require.Len(t, sink.Captured(), 1)
 
-	got := sink.Captured()[0]
-	assert.Equal(t, KindNotifyDeliveryFailed, got.Kind)
-	assert.Equal(t, SevWarn, got.Severity)
-	assert.Equal(t, "backup-db", got.TaskName)
-	assert.Equal(t, cause.Error(), got.Reason)
-	assert.Equal(t, "slack:ops", got.Extra["channel"])
-	assert.Equal(t, "run.failed", got.Extra["original_kind"])
+		got := sink.Captured()[0]
+		assert.Equal(t, KindNotifyDeliveryFailed, got.Kind)
+		assert.Equal(t, SevWarn, got.Severity)
+		assert.Equal(t, "backup-db", got.TaskName)
+		assert.Equal(t, cause.Error(), got.Reason)
+		assert.Equal(t, "slack:ops", got.Extra["channel"])
+		assert.Equal(t, "run.failed", got.Extra["original_kind"])
 
-	d.closeQueues()
-	d.workers.Wait()
+		d.closeQueues()
+		d.workers.Wait()
+	})
 }
 
 func TestDispatcher_ContextCancelDoesNotSurfaceFailure(t *testing.T) {
-	released := make(chan struct{})
-	a := &executeChannel{
-		id: "slow",
-		execFn: func(ctx context.Context, _ *Event) error {
-			<-ctx.Done()
-			close(released)
-			return ctx.Err()
-		},
-	}
-	channels := map[string]Channel{a.id: a}
-	router := NewRouter([]Rule{{Match: MatchAll(), ActionIDs: []string{"slow"}}}, channels)
-	sink := &recordingFailureSink{}
-	d := newDispatcher(router, channels, 4, time.Now, sink, slog.Default())
+	synctest.Test(t, func(t *testing.T) {
+		released := make(chan struct{})
+		a := &executeChannel{
+			id: "slow",
+			execFn: func(ctx context.Context, _ *Event) error {
+				<-ctx.Done()
+				close(released)
+				return ctx.Err()
+			},
+		}
+		channels := map[string]Channel{a.id: a}
+		router := NewRouter([]Rule{{Match: MatchAll(), ActionIDs: []string{"slow"}}}, channels)
+		sink := &recordingFailureSink{}
+		d := newDispatcher(router, channels, 4, time.Now, sink, slog.Default())
 
-	ctx, cancel := context.WithCancel(context.Background())
-	d.startWorkers(ctx)
-	d.dispatch(&Event{Kind: KindRunFailed})
-	require.Eventually(t, func() bool { return a.hits.Load() == 1 }, time.Second, 10*time.Millisecond)
-	cancel()
-	<-released
-	d.closeQueues()
-	d.workers.Wait()
-	assert.Empty(t, sink.Captured(), "ctx cancel must not be surfaced as a delivery failure")
+		ctx, cancel := context.WithCancel(context.Background())
+		d.startWorkers(ctx)
+		d.dispatch(&Event{Kind: KindRunFailed})
+		synctest.Wait()
+		require.EqualValues(t, 1, a.hits.Load())
+		cancel()
+		<-released
+		d.closeQueues()
+		d.workers.Wait()
+		assert.Empty(t, sink.Captured(), "ctx cancel must not be surfaced as a delivery failure")
+	})
 }
 
 // TestDispatcher_RedactErrorPreservesCancelDetection: redacting a secret by
@@ -204,34 +214,37 @@ func TestDispatcher_ContextCancelDoesNotSurfaceFailure(t *testing.T) {
 // context.Canceled) could not see the real cause and a channel interrupted by
 // shutdown would look like a permanent failure. RedactError keeps the chain.
 func TestDispatcher_RedactErrorPreservesCancelDetection(t *testing.T) {
-	wrapped := RedactError(context.Canceled, "super-secret-token")
-	require.True(t, errors.Is(wrapped, context.Canceled),
-		"RedactError must preserve Unwrap() so errors.Is still finds context.Canceled")
+	synctest.Test(t, func(t *testing.T) {
+		wrapped := RedactError(context.Canceled, "super-secret-token")
+		require.True(t, errors.Is(wrapped, context.Canceled),
+			"RedactError must preserve Unwrap() so errors.Is still finds context.Canceled")
 
-	released := make(chan struct{})
-	a := &executeChannel{
-		id: "slack:ops",
-		execFn: func(ctx context.Context, _ *Event) error {
-			<-ctx.Done()
-			close(released)
-			return RedactError(ctx.Err(), "super-secret-token")
-		},
-	}
-	channels := map[string]Channel{a.id: a}
-	router := NewRouter([]Rule{{Match: MatchAll(), ActionIDs: []string{"slack:ops"}}}, channels)
-	sink := &recordingFailureSink{}
-	d := newDispatcher(router, channels, 4, time.Now, sink, slog.Default())
+		released := make(chan struct{})
+		a := &executeChannel{
+			id: "slack:ops",
+			execFn: func(ctx context.Context, _ *Event) error {
+				<-ctx.Done()
+				close(released)
+				return RedactError(ctx.Err(), "super-secret-token")
+			},
+		}
+		channels := map[string]Channel{a.id: a}
+		router := NewRouter([]Rule{{Match: MatchAll(), ActionIDs: []string{"slack:ops"}}}, channels)
+		sink := &recordingFailureSink{}
+		d := newDispatcher(router, channels, 4, time.Now, sink, slog.Default())
 
-	ctx, cancel := context.WithCancel(context.Background())
-	d.startWorkers(ctx)
-	d.dispatch(&Event{Kind: KindRunFailed})
-	require.Eventually(t, func() bool { return a.hits.Load() == 1 }, time.Second, 10*time.Millisecond)
-	cancel()
-	<-released
-	d.closeQueues()
-	d.workers.Wait()
-	assert.Empty(t, sink.Captured(),
-		"a RedactError-wrapped context.Canceled must still be recognized as shutdown, not surfaced as a delivery failure")
+		ctx, cancel := context.WithCancel(context.Background())
+		d.startWorkers(ctx)
+		d.dispatch(&Event{Kind: KindRunFailed})
+		synctest.Wait()
+		require.EqualValues(t, 1, a.hits.Load())
+		cancel()
+		<-released
+		d.closeQueues()
+		d.workers.Wait()
+		assert.Empty(t, sink.Captured(),
+			"a RedactError-wrapped context.Canceled must still be recognized as shutdown, not surfaced as a delivery failure")
+	})
 }
 
 // TestDispatcher_HTTPTimeoutNotMisclassifiedAsShutdown is the regression test
@@ -245,30 +258,33 @@ func TestDispatcher_RedactErrorPreservesCancelDetection(t *testing.T) {
 // is still live here (never cancelled), so this must be treated as a real
 // failure.
 func TestDispatcher_HTTPTimeoutNotMisclassifiedAsShutdown(t *testing.T) {
-	cause := fmt.Errorf("slack:ops: post https://hooks.example/x: %w", context.DeadlineExceeded)
-	a := &executeChannel{
-		id:     "slack:ops",
-		execFn: func(context.Context, *Event) error { return cause },
-	}
-	channels := map[string]Channel{a.id: a}
-	router := NewRouter([]Rule{{Match: MatchAll(), ActionIDs: []string{"slack:ops"}}}, channels)
-	sink := &recordingFailureSink{}
-	d := newDispatcher(router, channels, 8, time.Now, sink, slog.Default())
+	synctest.Test(t, func(t *testing.T) {
+		cause := fmt.Errorf("slack:ops: post https://hooks.example/x: %w", context.DeadlineExceeded)
+		a := &executeChannel{
+			id:     "slack:ops",
+			execFn: func(context.Context, *Event) error { return cause },
+		}
+		channels := map[string]Channel{a.id: a}
+		router := NewRouter([]Rule{{Match: MatchAll(), ActionIDs: []string{"slack:ops"}}}, channels)
+		sink := &recordingFailureSink{}
+		d := newDispatcher(router, channels, 8, time.Now, sink, slog.Default())
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	d.startWorkers(ctx)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		d.startWorkers(ctx)
 
-	d.dispatch(&Event{Kind: KindRunFailed, TaskName: "backup-db"})
-	require.Eventually(t, func() bool { return len(sink.Captured()) == 1 }, time.Second, 10*time.Millisecond,
-		"an HTTP request timeout unrelated to shutdown must surface as a delivery failure")
+		d.dispatch(&Event{Kind: KindRunFailed, TaskName: "backup-db"})
+		synctest.Wait()
+		require.Len(t, sink.Captured(), 1,
+			"an HTTP request timeout unrelated to shutdown must surface as a delivery failure")
 
-	got := sink.Captured()[0]
-	assert.Equal(t, KindNotifyDeliveryFailed, got.Kind)
-	assert.Equal(t, "slack:ops", got.Extra["channel"])
+		got := sink.Captured()[0]
+		assert.Equal(t, KindNotifyDeliveryFailed, got.Kind)
+		assert.Equal(t, "slack:ops", got.Extra["channel"])
 
-	d.closeQueues()
-	d.workers.Wait()
+		d.closeQueues()
+		d.workers.Wait()
+	})
 }
 
 func TestDispatcher_DropsOldestWhenQueueFull(t *testing.T) {
@@ -361,25 +377,27 @@ func TestNewDispatcher_QueueSizeFallback(t *testing.T) {
 }
 
 func TestDispatcher_ExecuteOneWithNilFailures_LogsOnly(t *testing.T) {
-	cause := errors.New("permanent")
-	a := &executeChannel{
-		id:     "noSink",
-		execFn: func(context.Context, *Event) error { return cause },
-	}
-	channels := map[string]Channel{a.id: a}
-	router := NewRouter([]Rule{{Match: MatchAll(), ActionIDs: []string{"noSink"}}}, channels)
-	// nil failures sink: error must be logged, not forwarded
-	d := newDispatcher(router, channels, 8, time.Now, nil, slog.Default())
+	synctest.Test(t, func(t *testing.T) {
+		cause := errors.New("permanent")
+		a := &executeChannel{
+			id:     "noSink",
+			execFn: func(context.Context, *Event) error { return cause },
+		}
+		channels := map[string]Channel{a.id: a}
+		router := NewRouter([]Rule{{Match: MatchAll(), ActionIDs: []string{"noSink"}}}, channels)
+		// nil failures sink: error must be logged, not forwarded
+		d := newDispatcher(router, channels, 8, time.Now, nil, slog.Default())
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	d.startWorkers(ctx)
-	d.dispatch(&Event{Kind: KindRunFailed, Severity: SevError})
-	require.Eventually(t, func() bool { return a.hits.Load() >= 1 }, time.Second, 10*time.Millisecond)
-	d.closeQueues()
-	d.workers.Wait()
-	// No panic, no failure sink to check — just verify the worker ran
-	assert.GreaterOrEqual(t, a.hits.Load(), int64(1))
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		d.startWorkers(ctx)
+		d.dispatch(&Event{Kind: KindRunFailed, Severity: SevError})
+		synctest.Wait()
+		d.closeQueues()
+		d.workers.Wait()
+		// No panic, no failure sink to check — just verify the worker ran
+		assert.GreaterOrEqual(t, a.hits.Load(), int64(1))
+	})
 }
 
 // TestDispatcher_CycleGuard_DeliveryFailedDoesNotReRoute asserts the cycle
@@ -389,53 +407,56 @@ func TestDispatcher_ExecuteOneWithNilFailures_LogsOnly(t *testing.T) {
 // The guard is structural (reportDeliveryFailure → sink.IngestSynthetic,
 // bypassing the router) — this test pins it down with an explicit assertion.
 func TestDispatcher_CycleGuard_DeliveryFailedDoesNotReRoute(t *testing.T) {
-	cause := errors.New("permanent")
-	var (
-		seenMu sync.Mutex
-		seen   []Kind
-	)
-	a := &executeChannel{
-		id: "slack:ops",
-		execFn: func(_ context.Context, ev *Event) error {
-			seenMu.Lock()
-			seen = append(seen, ev.Kind)
-			seenMu.Unlock()
-			return cause
-		},
-	}
-	channels := map[string]Channel{a.id: a}
-	// MatchAll would happily route KindNotifyDeliveryFailed back to "slack:ops"
-	// if the synthetic event ever re-entered dispatch. It must not.
-	router := NewRouter([]Rule{{Match: MatchAll(), ActionIDs: []string{"slack:ops"}}}, channels)
-	sink := &recordingFailureSink{}
-	d := newDispatcher(router, channels, 8, time.Now, sink, slog.Default())
+	synctest.Test(t, func(t *testing.T) {
+		cause := errors.New("permanent")
+		var (
+			seenMu sync.Mutex
+			seen   []Kind
+		)
+		a := &executeChannel{
+			id: "slack:ops",
+			execFn: func(_ context.Context, ev *Event) error {
+				seenMu.Lock()
+				seen = append(seen, ev.Kind)
+				seenMu.Unlock()
+				return cause
+			},
+		}
+		channels := map[string]Channel{a.id: a}
+		// MatchAll would happily route KindNotifyDeliveryFailed back to "slack:ops"
+		// if the synthetic event ever re-entered dispatch. It must not.
+		router := NewRouter([]Rule{{Match: MatchAll(), ActionIDs: []string{"slack:ops"}}}, channels)
+		sink := &recordingFailureSink{}
+		d := newDispatcher(router, channels, 8, time.Now, sink, slog.Default())
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	d.startWorkers(ctx)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		d.startWorkers(ctx)
 
-	d.dispatch(&Event{Kind: KindRunFailed, Severity: SevError, TaskName: "backup-db"})
+		d.dispatch(&Event{Kind: KindRunFailed, Severity: SevError, TaskName: "backup-db"})
 
-	// Wait for the synthetic to surface to the sink (proves the channel
-	// failed and the failure path ran).
-	require.Eventually(t, func() bool { return len(sink.Captured()) == 1 }, time.Second, 10*time.Millisecond)
+		// Wait for the synthetic to surface to the sink (proves the channel
+		// failed and the failure path ran).
+		synctest.Wait()
+		require.Len(t, sink.Captured(), 1)
 
-	d.closeQueues()
-	d.workers.Wait()
+		d.closeQueues()
+		d.workers.Wait()
 
-	syn := sink.Captured()[0]
-	assert.Equal(t, KindNotifyDeliveryFailed, syn.Kind)
-	assert.Equal(t, "slack:ops", syn.Extra["channel"])
+		syn := sink.Captured()[0]
+		assert.Equal(t, KindNotifyDeliveryFailed, syn.Kind)
+		assert.Equal(t, "slack:ops", syn.Extra["channel"])
 
-	// The channel never saw the synthetic. Every Execute call must have been
-	// for the original Kind — KindNotifyDeliveryFailed must NOT appear.
-	seenMu.Lock()
-	defer seenMu.Unlock()
-	require.NotEmpty(t, seen, "channel must have been invoked at least once for the original event")
-	for _, k := range seen {
-		assert.NotEqual(t, KindNotifyDeliveryFailed, k,
-			"cycle guard violated: synthetic delivery-failed event re-entered dispatch")
-	}
+		// The channel never saw the synthetic. Every Execute call must have been
+		// for the original Kind — KindNotifyDeliveryFailed must NOT appear.
+		seenMu.Lock()
+		defer seenMu.Unlock()
+		require.NotEmpty(t, seen, "channel must have been invoked at least once for the original event")
+		for _, k := range seen {
+			assert.NotEqual(t, KindNotifyDeliveryFailed, k,
+				"cycle guard violated: synthetic delivery-failed event re-entered dispatch")
+		}
+	})
 }
 
 func TestDispatcher_UnknownActionID_Skipped(t *testing.T) {

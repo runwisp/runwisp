@@ -136,6 +136,7 @@
                     <div class="min-w-40 flex-1 sm:w-44 sm:flex-none">
                         <Select
                             size="sm"
+                            triggerLabel="Group"
                             value={selectedGroup ?? ALL_GROUPS}
                             options={groupOptions}
                             onchange={pickGroup}
@@ -143,7 +144,12 @@
                     </div>
                 {/if}
                 <div class="min-w-40 flex-1 sm:w-40 sm:flex-none">
-                    <Select size="sm" bind:value={sortBy} options={sortOptions} />
+                    <Select
+                        size="sm"
+                        triggerLabel="Sort by"
+                        bind:value={sortBy}
+                        options={sortOptions}
+                    />
                 </div>
             </div>
         </div>

@@ -7,6 +7,7 @@ import (
 	"context"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/oklog/ulid/v2"
@@ -26,78 +27,77 @@ import (
 // the missed row carrying CreatedAt = latest tick this would re-page on every
 // boot.
 func TestRunMissedTickCatchUp_RecordedRowAnchorsNextRestart(t *testing.T) {
-	db, err := storage.New(":memory:")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = db.Close() })
+	synctest.Test(t, func(t *testing.T) {
+		db, err := storage.New(":memory:")
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = db.Close() })
 
-	eb := events.NewEventBus()
-	jm := NewTaskManager(new(testutil.MockExecutor), eb, time.Now)
+		eb := events.NewEventBus()
+		jm := NewTaskManager(new(testutil.MockExecutor), eb, time.Now)
+		t.Cleanup(jm.Shutdown)
 
-	// Wire the manager's persistence to the real in-memory store so the missed
-	// row that RecordMissedRun creates is queryable by the second catch-up.
-	var persistMu sync.Mutex
-	jm.BindPersistenceHook(func(ctx context.Context, run *model.Run, isNew bool) {
-		persistMu.Lock()
-		defer persistMu.Unlock()
-		if isNew {
-			require.NoError(t, db.CreateRun(ctx, run.Copy()))
-			return
+		// Wire the manager's persistence to the real in-memory store so the missed
+		// row that RecordMissedRun creates is queryable by the second catch-up.
+		var persistMu sync.Mutex
+		jm.BindPersistenceHook(func(ctx context.Context, run *model.Run, isNew bool) {
+			persistMu.Lock()
+			defer persistMu.Unlock()
+			if isNew {
+				require.NoError(t, db.CreateRun(ctx, run.Copy()))
+				return
+			}
+			require.NoError(t, db.UpdateRun(ctx, run.Copy()))
+		})
+
+		// catch_up = 0: detection is independent of the re-run policy, so the
+		// only DB write the catch-up makes is the single missed row — no executor.
+		task := catchupTask(0)
+		jm.UpsertTask(task)
+		tasks := map[string]*model.Task{task.Name: task}
+
+		// Register the task earlier and seed a prior successful run 20 minutes
+		// back, so the registration's last run is a past anchor: at */5 that's
+		// four missed ticks by 10:20.
+		anchor := time.Date(2026, 4, 7, 10, 0, 0, 0, time.UTC)
+		mustRegister(t, db, task.Name, anchor.Add(-time.Hour))
+		require.NoError(t, db.CreateRun(context.Background(), &model.Run{
+			ID:          ulid.Make().String(),
+			TaskName:    task.Name,
+			Status:      model.PhaseEnded,
+			EndReason:   new(model.ReasonSuccess),
+			TriggeredBy: model.TriggeredByCron,
+			CreatedAt:   anchor,
+		}))
+
+		now1 := time.Date(2026, 4, 7, 10, 20, 0, 0, time.UTC)
+		res1 := runCatchUp(context.Background(), db, tasks, jm, now1, time.UTC)
+		assert.Equal(t, 0, res1.Errors)
+		assert.Equal(t, 0, res1.Triggered, "skip re-fires nothing")
+
+		missed := func() int64 {
+			synctest.Wait() // the missed row lands asynchronously
+			s, sErr := db.GetRunSummary(context.Background())
+			require.NoError(t, sErr)
+			return s.Missed
 		}
-		require.NoError(t, db.UpdateRun(ctx, run.Copy()))
+		require.EqualValues(t, 1, missed(), "the first catch-up records exactly one missed row")
+
+		// The missed row must now be the anchor, dated at the latest missed tick.
+		reg, err := db.GetTaskRegistration(context.Background(), task.Name)
+		require.NoError(t, err)
+		require.NotNil(t, reg.LastRunAt)
+		assert.True(t, now1.Equal(*reg.LastRunAt),
+			"missed row anchors at the latest tick: want %s, got %s", now1, *reg.LastRunAt)
+
+		// Second restart two minutes later — still inside the same */5 window, so
+		// there is nothing new to miss.
+		now2 := time.Date(2026, 4, 7, 10, 22, 0, 0, time.UTC)
+		res2 := runCatchUp(context.Background(), db, tasks, jm, now2, time.UTC)
+		assert.Equal(t, 0, res2.Errors)
+		assert.Equal(t, 0, res2.Triggered)
+
+		require.EqualValues(t, 1, missed(), "a restart inside the same tick window must not record a second missed row")
 	})
-
-	// catch_up = 0: detection is independent of the re-run policy, so the
-	// only DB write the catch-up makes is the single missed row — no executor.
-	task := catchupTask(0)
-	jm.UpsertTask(task)
-	tasks := map[string]*model.Task{task.Name: task}
-
-	// Register the task earlier and seed a prior successful run 20 minutes
-	// back, so the registration's last run is a past anchor: at */5 that's
-	// four missed ticks by 10:20.
-	anchor := time.Date(2026, 4, 7, 10, 0, 0, 0, time.UTC)
-	mustRegister(t, db, task.Name, anchor.Add(-time.Hour))
-	require.NoError(t, db.CreateRun(context.Background(), &model.Run{
-		ID:          ulid.Make().String(),
-		TaskName:    task.Name,
-		Status:      model.PhaseEnded,
-		EndReason:   new(model.ReasonSuccess),
-		TriggeredBy: model.TriggeredByCron,
-		CreatedAt:   anchor,
-	}))
-
-	now1 := time.Date(2026, 4, 7, 10, 20, 0, 0, time.UTC)
-	res1 := runCatchUp(context.Background(), db, tasks, jm, now1, time.UTC)
-	assert.Equal(t, 0, res1.Errors)
-	assert.Equal(t, 0, res1.Triggered, "skip re-fires nothing")
-
-	// The missed row lands asynchronously; wait for exactly one to be recorded.
-	require.Eventually(t, func() bool {
-		s, sErr := db.GetRunSummary(context.Background())
-		return sErr == nil && s.Missed == 1
-	}, time.Second, 5*time.Millisecond, "the first catch-up records exactly one missed row")
-
-	// The missed row must now be the anchor, dated at the latest missed tick.
-	reg, err := db.GetTaskRegistration(context.Background(), task.Name)
-	require.NoError(t, err)
-	require.NotNil(t, reg.LastRunAt)
-	assert.True(t, now1.Equal(*reg.LastRunAt),
-		"missed row anchors at the latest tick: want %s, got %s", now1, *reg.LastRunAt)
-
-	// Second restart two minutes later — still inside the same */5 window, so
-	// there is nothing new to miss.
-	now2 := time.Date(2026, 4, 7, 10, 22, 0, 0, time.UTC)
-	res2 := runCatchUp(context.Background(), db, tasks, jm, now2, time.UTC)
-	assert.Equal(t, 0, res2.Errors)
-	assert.Equal(t, 0, res2.Triggered)
-
-	// No second alert: the missed count must stay at one. Give any stray async
-	// write a moment to surface so this isn't a false pass.
-	require.Never(t, func() bool {
-		s, sErr := db.GetRunSummary(context.Background())
-		return sErr == nil && s.Missed != 1
-	}, 100*time.Millisecond, 10*time.Millisecond,
-		"a restart inside the same tick window must not record a second missed row")
 }
 
 // TestSnapshotCatchupAnchors_FreezesBeforeContaminatingWrites is the

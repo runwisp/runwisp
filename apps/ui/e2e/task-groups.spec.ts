@@ -44,7 +44,7 @@ test.describe("task groups", () => {
         await page.goto("/");
         const main = page.getByRole("main");
 
-        await main.getByRole("button", { name: "All groups" }).click();
+        await main.getByRole("button", { name: "Group: All groups" }).click();
         // The option list is portalled out of <main>.
         await page.getByRole("button", { name: /^Tasks \(\d+\)$/ }).click();
         await expect(page).toHaveURL(/\?group=Tasks$/);
@@ -62,7 +62,7 @@ test.describe("task groups", () => {
 
         // The pick survives a reload.
         await page.reload();
-        await expect(main.getByRole("button", { name: /^Tasks \(/ })).toBeVisible();
+        await expect(main.getByRole("button", { name: /^Group: Tasks \(/ })).toBeVisible();
         await expect(tasksList.getByRole("button", { name: /fail-task/ })).toHaveCount(0);
     });
 });

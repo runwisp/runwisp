@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/events"
@@ -104,28 +105,29 @@ func TestServiceInstanceRefillsOnExit(t *testing.T) {
 }
 
 func TestServiceShutdownStopsRestarts(t *testing.T) {
-	djm, exec, eb := newTestManager(t)
-	jm := TaskManager(djm)
+	synctest.Test(t, func(t *testing.T) {
+		djm, exec, eb := newTestManager(t)
+		jm := TaskManager(djm)
 
-	task := serviceTask("svc", 1)
-	jm.UpsertTask(task)
+		task := serviceTask("svc", 1)
+		jm.UpsertTask(task)
 
-	exec.On("Execute", mock.Anything, task, mock.Anything).Return(
-		&executor.ExecuteResult{ExitCode: 1}, 10*time.Millisecond,
-	)
+		exec.On("Execute", mock.Anything, task, mock.Anything).Return(
+			&executor.ExecuteResult{ExitCode: 1}, 10*time.Millisecond,
+		)
 
-	started := watchRuns(eb, events.EventRunStarted)
-	require.NoError(t, jm.StartServiceInstances("svc", model.TriggeredByService))
-	started.waitFor(t, 2) // initial run plus at least one restart
+		started := watchRuns(eb, events.EventRunStarted)
+		require.NoError(t, jm.StartServiceInstances("svc", model.TriggeredByService))
+		started.waitFor(t, 2) // initial run plus at least one restart
 
-	jm.Shutdown()
+		jm.Shutdown()
 
-	// Shutdown waits for every execute/restart goroutine to exit, so no further
-	// start can fire afterwards — the count must hold steady.
-	settled := started.count()
-	require.Never(t, func() bool {
-		return started.count() > settled
-	}, 100*time.Millisecond, 10*time.Millisecond, "no restarts after shutdown")
+		// Shutdown waits for every execute/restart goroutine to exit, so no further
+		// start can fire afterwards — the count must hold steady.
+		settled := started.count()
+		time.Sleep(time.Hour)
+		assert.Equal(t, settled, started.count(), "no restarts after shutdown")
+	})
 }
 
 func TestServiceLoadPendingRunsSkipsServices(t *testing.T) {
@@ -471,89 +473,90 @@ func TestRetireRunMarksExitedInTheSameLock(t *testing.T) {
 // records the give-up as a start_failed run, and fires a single service.fatal
 // event — then an operator restart re-attempts with a fresh budget.
 func TestServiceFatalAfterStartRetries(t *testing.T) {
-	exec := new(testutil.MockExecutor)
-	eb := events.NewEventBus()
-	jm := NewTaskManager(exec, eb, time.Now)
-	defer jm.Shutdown()
+	synctest.Test(t, func(t *testing.T) {
+		exec := new(testutil.MockExecutor)
+		eb := events.NewEventBus()
+		jm := NewTaskManager(exec, eb, time.Now)
+		defer jm.Shutdown()
 
-	var (
-		mu          sync.Mutex
-		fatalEvents []events.ServiceFatalEvent
-		startFailed int
-	)
-	eb.SubscribeAll(func(e events.Event) {
-		mu.Lock()
-		defer mu.Unlock()
-		switch d := e.Data.(type) {
-		case events.ServiceFatalEvent:
-			fatalEvents = append(fatalEvents, d)
-		case events.RunEvent:
-			if d.Run != nil && d.Run.EndReason != nil && *d.Run.EndReason == model.ReasonStartFailed {
-				startFailed++
+		var (
+			mu          sync.Mutex
+			fatalEvents []events.ServiceFatalEvent
+			startFailed int
+		)
+		eb.SubscribeAll(func(e events.Event) {
+			mu.Lock()
+			defer mu.Unlock()
+			switch d := e.Data.(type) {
+			case events.ServiceFatalEvent:
+				fatalEvents = append(fatalEvents, d)
+			case events.RunEvent:
+				if d.Run != nil && d.Run.EndReason != nil && *d.Run.EndReason == model.ReasonStartFailed {
+					startFailed++
+				}
 			}
-		}
-	})
+		})
 
-	task := serviceTask("flapper", 1)
-	task.RestartAttempts = new(2)
-	task.HealthyAfter = new(2 * time.Second) // every quick exit is a "fast failure"
-	task.RestartDelay = new(time.Millisecond)
-	jm.UpsertTask(task)
+		task := serviceTask("flapper", 1)
+		task.RestartAttempts = new(2)
+		task.HealthyAfter = new(2 * time.Second) // every quick exit is a "fast failure"
+		task.RestartDelay = new(time.Millisecond)
+		jm.UpsertTask(task)
 
-	// Each run fails fast, well under healthy_after. Count executions via an
-	// atomic counter: reading testify's exec.Calls slice directly races with the
-	// restart goroutine appending to it inside MethodCalled.
-	var execCalls atomic.Int64
-	exec.On("Execute", mock.Anything, task, mock.Anything).
-		Run(func(mock.Arguments) { execCalls.Add(1) }).
-		Return(&executor.ExecuteResult{ExitCode: 1}, 5*time.Millisecond)
+		// Each run fails fast, well under healthy_after. Count executions via an
+		// atomic counter: reading testify's exec.Calls slice directly races with the
+		// restart goroutine appending to it inside MethodCalled.
+		var execCalls atomic.Int64
+		exec.On("Execute", mock.Anything, task, mock.Anything).
+			Run(func(mock.Arguments) { execCalls.Add(1) }).
+			Return(&executor.ExecuteResult{ExitCode: 1}, 5*time.Millisecond)
 
-	require.NoError(t, jm.StartServiceInstances("flapper", model.TriggeredByService))
+		require.NoError(t, jm.StartServiceInstances("flapper", model.TriggeredByService))
 
-	djm := jm.(*defaultTaskManager)
-	require.Eventually(t, func() bool {
+		time.Sleep(time.Minute)
+		djm := jm.(*defaultTaskManager)
 		djm.mu.RLock()
-		defer djm.mu.RUnlock()
-		return djm.tasks["flapper"].supervisor.IsFatal(0)
-	}, 2*time.Second, 5*time.Millisecond, "service must reach FATAL, not flap forever")
+		fatal := djm.tasks["flapper"].supervisor.IsFatal(0)
+		djm.mu.RUnlock()
+		require.True(t, fatal, "service must reach FATAL, not flap forever")
 
-	djm.mu.RLock()
-	active := len(djm.tasks["flapper"].active)
-	djm.mu.RUnlock()
-	assert.Equal(t, 0, active, "a FATAL service holds no live instances")
+		djm.mu.RLock()
+		active := len(djm.tasks["flapper"].active)
+		djm.mu.RUnlock()
+		assert.Equal(t, 0, active, "a FATAL service holds no live instances")
 
-	// The FATAL state must surface in the station snapshot, not masquerade as
-	// "degraded" (which would tell the station the daemon is still retrying).
-	snap, ok := djm.ServiceSnapshot("flapper")
-	require.True(t, ok)
-	assert.Equal(t, model.ServiceFatal, snap.State)
-	assert.Equal(t, 0, snap.RunningInstances)
-	require.Len(t, snap.Instances, 1)
-	assert.Equal(t, model.ServiceInstanceFatal, snap.Instances[0].State)
-	assert.Equal(t, 3, snap.Instances[0].StartFails, "the UI says how many starts failed")
-	if assert.NotNil(t, snap.Instances[0].LastExitCode) {
-		assert.Equal(t, 1, *snap.Instances[0].LastExitCode, "and with which exit code")
-	}
+		// The FATAL state must surface in the station snapshot, not masquerade as
+		// "degraded" (which would tell the station the daemon is still retrying).
+		snap, ok := djm.ServiceSnapshot("flapper")
+		require.True(t, ok)
+		assert.Equal(t, model.ServiceFatal, snap.State)
+		assert.Equal(t, 0, snap.RunningInstances)
+		require.Len(t, snap.Instances, 1)
+		assert.Equal(t, model.ServiceInstanceFatal, snap.Instances[0].State)
+		assert.Equal(t, 3, snap.Instances[0].StartFails, "the UI says how many starts failed")
+		if assert.NotNil(t, snap.Instances[0].LastExitCode) {
+			assert.Equal(t, 1, *snap.Instances[0].LastExitCode, "and with which exit code")
+		}
 
-	callsAtFatal := execCalls.Load()
-	assert.Equal(t, int64(3), callsAtFatal, "restart_attempts=2 → 3 fast failures, then give up")
-	time.Sleep(150 * time.Millisecond)
-	assert.Equal(t, callsAtFatal, execCalls.Load(), "no restarts after FATAL")
+		callsAtFatal := execCalls.Load()
+		assert.Equal(t, int64(3), callsAtFatal, "restart_attempts=2 → 3 fast failures, then give up")
+		time.Sleep(time.Hour)
+		assert.Equal(t, callsAtFatal, execCalls.Load(), "no restarts after FATAL")
 
-	mu.Lock()
-	require.Len(t, fatalEvents, 1, "exactly one service.fatal event")
-	assert.Equal(t, "flapper", fatalEvents[0].TaskName)
-	assert.Equal(t, 0, fatalEvents[0].InstanceIndex)
-	assert.Equal(t, 3, fatalEvents[0].Attempts)
-	assert.Equal(t, 1, fatalEvents[0].LastExitCode)
-	assert.Equal(t, 1, startFailed, "the give-up is recorded as a start_failed run row")
-	mu.Unlock()
+		mu.Lock()
+		require.Len(t, fatalEvents, 1, "exactly one service.fatal event")
+		assert.Equal(t, "flapper", fatalEvents[0].TaskName)
+		assert.Equal(t, 0, fatalEvents[0].InstanceIndex)
+		assert.Equal(t, 3, fatalEvents[0].Attempts)
+		assert.Equal(t, 1, fatalEvents[0].LastExitCode)
+		assert.Equal(t, 1, startFailed, "the give-up is recorded as a start_failed run row")
+		mu.Unlock()
 
-	// An operator restart clears FATAL and re-attempts with a fresh budget.
-	require.NoError(t, jm.RestartServiceInstances("flapper"))
-	require.Eventually(t, func() bool {
-		return execCalls.Load() > callsAtFatal
-	}, time.Second, 5*time.Millisecond, "restart must re-attempt a FATAL service")
+		// An operator restart clears FATAL and re-attempts with a fresh budget.
+		require.NoError(t, jm.RestartServiceInstances("flapper"))
+		synctest.Wait()
+		assert.Greater(t, execCalls.Load(), callsAtFatal, "restart must re-attempt a FATAL service")
+	})
 }
 
 func TestRestartServiceInstancesRejectsNonService(t *testing.T) {
@@ -576,80 +579,83 @@ func TestRestartServiceInstancesRejectsNonService(t *testing.T) {
 // autostart=true sibling comes up — and that an explicit Restart starts the
 // stopped one on demand.
 func TestAutostartFalseBootsStopped(t *testing.T) {
-	exec := new(testutil.MockExecutor)
-	eb := events.NewEventBus()
-	jm := NewTaskManager(exec, eb, time.Now)
-	defer jm.Shutdown()
+	synctest.Test(t, func(t *testing.T) {
+		exec := new(testutil.MockExecutor)
+		eb := events.NewEventBus()
+		jm := NewTaskManager(exec, eb, time.Now)
+		defer jm.Shutdown()
 
-	manual := serviceTask("manual", 1)
-	manual.Autostart = false
-	auto := serviceTask("auto", 1)
+		manual := serviceTask("manual", 1)
+		manual.Autostart = false
+		auto := serviceTask("auto", 1)
 
-	jm.UpsertTask(manual)
-	jm.UpsertTask(auto)
+		jm.UpsertTask(manual)
+		jm.UpsertTask(auto)
 
-	exec.On("Execute", mock.Anything, manual, mock.Anything).Return(
-		&executor.ExecuteResult{ExitCode: -1, Stopped: true}, 200*time.Millisecond,
-	)
-	exec.On("Execute", mock.Anything, auto, mock.Anything).Return(
-		&executor.ExecuteResult{ExitCode: -1, Stopped: true}, 200*time.Millisecond,
-	)
+		exec.On("Execute", mock.Anything, manual, mock.Anything).Return(
+			&executor.ExecuteResult{ExitCode: -1, Stopped: true}, 200*time.Millisecond,
+		)
+		exec.On("Execute", mock.Anything, auto, mock.Anything).Return(
+			&executor.ExecuteResult{ExitCode: -1, Stopped: true}, 200*time.Millisecond,
+		)
 
-	// Boot: the daemon calls StartServiceInstances for every service.
-	require.NoError(t, jm.StartServiceInstances("manual", model.TriggeredByService))
-	require.NoError(t, jm.StartServiceInstances("auto", model.TriggeredByService))
-	time.Sleep(50 * time.Millisecond)
+		// Boot: the daemon calls StartServiceInstances for every service.
+		require.NoError(t, jm.StartServiceInstances("manual", model.TriggeredByService))
+		require.NoError(t, jm.StartServiceInstances("auto", model.TriggeredByService))
+		synctest.Wait()
 
-	djm := jm.(*defaultTaskManager)
-	djm.mu.RLock()
-	manualActive := len(djm.tasks["manual"].active)
-	autoActive := len(djm.tasks["auto"].active)
-	djm.mu.RUnlock()
-	assert.Equal(t, 0, manualActive, "autostart=false service must not start at boot")
-	assert.Equal(t, 1, autoActive, "autostart=true service starts at boot")
+		djm := jm.(*defaultTaskManager)
+		djm.mu.RLock()
+		manualActive := len(djm.tasks["manual"].active)
+		autoActive := len(djm.tasks["auto"].active)
+		djm.mu.RUnlock()
+		assert.Equal(t, 0, manualActive, "autostart=false service must not start at boot")
+		assert.Equal(t, 1, autoActive, "autostart=true service starts at boot")
 
-	// Operator starts the manual service explicitly.
-	require.NoError(t, jm.RestartServiceInstances("manual"))
-	time.Sleep(50 * time.Millisecond)
+		// Operator starts the manual service explicitly.
+		require.NoError(t, jm.RestartServiceInstances("manual"))
+		synctest.Wait()
 
-	djm.mu.RLock()
-	manualActive = len(djm.tasks["manual"].active)
-	djm.mu.RUnlock()
-	assert.Equal(t, 1, manualActive, "Restart starts an autostart=false service on demand")
+		djm.mu.RLock()
+		manualActive = len(djm.tasks["manual"].active)
+		djm.mu.RUnlock()
+		assert.Equal(t, 1, manualActive, "Restart starts an autostart=false service on demand")
+	})
 }
 
 // TestStopServiceHaltsRestarts verifies that operator-initiated Stop prevents
 // the supervisor from refilling instance slots until Restart is called.
 func TestStopServiceHaltsRestarts(t *testing.T) {
-	djm, _, eb := newGatedManager(t)
-	jm := TaskManager(djm)
+	synctest.Test(t, func(t *testing.T) {
+		djm, _, eb := newGatedManager(t)
+		jm := TaskManager(djm)
 
-	task := serviceTask("svc", 2)
-	jm.UpsertTask(task)
+		task := serviceTask("svc", 2)
+		jm.UpsertTask(task)
 
-	started := watchRuns(eb, events.EventRunStarted)
-	done := watchCompletions(eb)
-	require.NoError(t, jm.StartServiceInstances("svc", model.TriggeredByService))
-	started.waitFor(t, 2)
+		started := watchRuns(eb, events.EventRunStarted)
+		done := watchCompletions(eb)
+		require.NoError(t, jm.StartServiceInstances("svc", model.TriggeredByService))
+		started.waitFor(t, 2)
 
-	require.NoError(t, jm.StopService("svc"))
+		require.NoError(t, jm.StopService("svc"))
 
-	// Stop cancels both instances; once they exit, the supervisor must not
-	// refill them while the stop flag is set.
-	done.waitFor(t, 2)
-	require.Never(t, func() bool {
-		djm.mu.RLock()
-		defer djm.mu.RUnlock()
-		return len(djm.tasks["svc"].active) != 0
-	}, 100*time.Millisecond, 10*time.Millisecond, "no instances should be live after Stop")
+		// Stop cancels both instances; once they exit, the supervisor must not
+		// refill them while the stop flag is set.
+		done.waitFor(t, 2)
+		live := func() int {
+			djm.mu.RLock()
+			defer djm.mu.RUnlock()
+			return len(djm.tasks["svc"].active)
+		}
+		time.Sleep(time.Hour)
+		assert.Zero(t, live(), "no instances should be live after Stop")
 
-	// Restart clears the flag and brings instances back.
-	require.NoError(t, jm.RestartServiceInstances("svc"))
-	require.Eventually(t, func() bool {
-		djm.mu.RLock()
-		defer djm.mu.RUnlock()
-		return len(djm.tasks["svc"].active) == 2
-	}, 2*time.Second, 10*time.Millisecond, "Restart should bring instances back")
+		// Restart clears the flag and brings instances back.
+		require.NoError(t, jm.RestartServiceInstances("svc"))
+		synctest.Wait()
+		assert.Equal(t, 2, live(), "Restart should bring instances back")
+	})
 }
 
 // TestRecycleServiceInstances_LeavesStoppedServiceStopped is the regression
@@ -688,20 +694,22 @@ func TestRecycleServiceInstances_LeavesStoppedServiceStopped(t *testing.T) {
 // a service that never started because Autostart is false must not be
 // force-started just because reload picked up a change to its definition.
 func TestRecycleServiceInstances_LeavesAutostartFalseStopped(t *testing.T) {
-	djm, _, _ := newTestManager(t)
-	jm := TaskManager(djm)
+	synctest.Test(t, func(t *testing.T) {
+		djm, _, _ := newTestManager(t)
+		jm := TaskManager(djm)
 
-	task := serviceTask("manual", 1)
-	task.Autostart = false
-	jm.UpsertTask(task)
+		task := serviceTask("manual", 1)
+		task.Autostart = false
+		jm.UpsertTask(task)
 
-	require.NoError(t, jm.RecycleServiceInstances("manual"))
-	time.Sleep(50 * time.Millisecond)
+		require.NoError(t, jm.RecycleServiceInstances("manual"))
+		synctest.Wait()
 
-	djm.mu.RLock()
-	active := len(djm.tasks["manual"].active)
-	djm.mu.RUnlock()
-	assert.Equal(t, 0, active, "reload must not start an autostart=false service")
+		djm.mu.RLock()
+		active := len(djm.tasks["manual"].active)
+		djm.mu.RUnlock()
+		assert.Equal(t, 0, active, "reload must not start an autostart=false service")
+	})
 }
 
 // TestRecycleServiceInstances_CancelsRunningInstances proves the positive case
@@ -731,54 +739,57 @@ func TestRecycleServiceInstances_CancelsRunningInstances(t *testing.T) {
 // instance already running must be judged by the policy now in force when it
 // exits, not by the one it was spawned under.
 func TestServiceRestartPolicyEditAppliesToRunningInstance(t *testing.T) {
-	djm, exec, eb := newGatedManager(t)
+	synctest.Test(t, func(t *testing.T) {
+		djm, exec, eb := newGatedManager(t)
 
-	task := serviceTask("svc", 1)
-	djm.UpsertTask(task)
+		task := serviceTask("svc", 1)
+		djm.UpsertTask(task)
 
-	started := watchRuns(eb, events.EventRunStarted)
-	done := watchCompletions(eb)
-	require.NoError(t, djm.StartServiceInstances("svc", model.TriggeredByService))
-	started.waitFor(t, 1)
+		started := watchRuns(eb, events.EventRunStarted)
+		done := watchCompletions(eb)
+		require.NoError(t, djm.StartServiceInstances("svc", model.TriggeredByService))
+		started.waitFor(t, 1)
 
-	edited := *task
-	edited.Restart = model.RestartNever
-	djm.UpsertTask(&edited)
+		edited := *task
+		edited.Restart = model.RestartNever
+		djm.UpsertTask(&edited)
 
-	exec.ReleaseAll()
-	done.waitFor(t, 1)
+		exec.ReleaseAll()
+		done.waitFor(t, 1)
 
-	time.Sleep(100 * time.Millisecond)
-	assert.Equal(t, 1, exec.Calls(), "restart = never now in force: the exited instance must stay down")
+		time.Sleep(time.Hour)
+		assert.Equal(t, 1, exec.Calls(), "restart = never now in force: the exited instance must stay down")
+	})
 }
 
 // TestServiceCleanExitBeforeHealthyGoesFatal: a service that daemonizes exits 0
 // at once, and restart = "always" used to bring it back forever with nothing to
 // say why. An exit 0 before healthy_after is a failed start, like a crash.
 func TestServiceCleanExitBeforeHealthyGoesFatal(t *testing.T) {
-	exec := new(testutil.MockExecutor)
-	jm := NewTaskManager(exec, events.NewEventBus(), time.Now)
-	defer jm.Shutdown()
+	synctest.Test(t, func(t *testing.T) {
+		exec := new(testutil.MockExecutor)
+		jm := NewTaskManager(exec, events.NewEventBus(), time.Now)
+		defer jm.Shutdown()
 
-	task := serviceTask("daemonizer", 1)
-	task.RestartAttempts = new(2)
-	task.HealthyAfter = new(2 * time.Second)
-	jm.UpsertTask(task)
+		task := serviceTask("daemonizer", 1)
+		task.RestartAttempts = new(2)
+		task.HealthyAfter = new(2 * time.Second)
+		jm.UpsertTask(task)
 
-	var execCalls atomic.Int64
-	exec.On("Execute", mock.Anything, task, mock.Anything).
-		Run(func(mock.Arguments) { execCalls.Add(1) }).
-		Return(&executor.ExecuteResult{ExitCode: 0}, 5*time.Millisecond)
+		var execCalls atomic.Int64
+		exec.On("Execute", mock.Anything, task, mock.Anything).
+			Run(func(mock.Arguments) { execCalls.Add(1) }).
+			Return(&executor.ExecuteResult{ExitCode: 0}, 5*time.Millisecond)
 
-	require.NoError(t, jm.StartServiceInstances("daemonizer", model.TriggeredByService))
+		require.NoError(t, jm.StartServiceInstances("daemonizer", model.TriggeredByService))
 
-	djm := jm.(*defaultTaskManager)
-	require.Eventually(t, func() bool {
+		time.Sleep(time.Minute)
+		djm := jm.(*defaultTaskManager)
 		djm.mu.RLock()
 		defer djm.mu.RUnlock()
-		return djm.tasks["daemonizer"].supervisor.IsFatal(0)
-	}, 2*time.Second, 5*time.Millisecond, "a service that keeps exiting 0 at once must reach FATAL")
-	assert.Equal(t, int64(3), execCalls.Load())
+		require.True(t, djm.tasks["daemonizer"].supervisor.IsFatal(0), "a service that keeps exiting 0 at once must reach FATAL")
+		assert.Equal(t, int64(3), execCalls.Load())
+	})
 }
 
 // healthy_after = 0 is healthy at once, so quick exits never add up to FATAL. A
@@ -793,29 +804,28 @@ func TestServiceZeroHealthyAfter(t *testing.T) {
 		"never started goes fatal":       {executor.ExecuteResult{ExitCode: -1, Error: errors.New("no such directory")}, true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			exec := new(testutil.MockExecutor)
-			jm := NewTaskManager(exec, events.NewEventBus(), time.Now)
-			defer jm.Shutdown()
-			task := serviceTask("svc", 1)
-			task.RestartAttempts = new(2)
-			task.HealthyAfter = new(time.Duration(0))
-			jm.UpsertTask(task)
+			synctest.Test(t, func(t *testing.T) {
+				exec := new(testutil.MockExecutor)
+				jm := NewTaskManager(exec, events.NewEventBus(), time.Now)
+				defer jm.Shutdown()
+				task := serviceTask("svc", 1)
+				task.RestartAttempts = new(2)
+				task.HealthyAfter = new(time.Duration(0))
+				jm.UpsertTask(task)
 
-			var calls atomic.Int64
-			exec.On("Execute", mock.Anything, task, mock.Anything).
-				Run(func(mock.Arguments) { calls.Add(1) }).
-				Return(&tc.result, time.Millisecond)
-			require.NoError(t, jm.StartServiceInstances("svc", model.TriggeredByService))
+				var calls atomic.Int64
+				exec.On("Execute", mock.Anything, task, mock.Anything).
+					Run(func(mock.Arguments) { calls.Add(1) }).
+					Return(&tc.result, time.Millisecond)
+				require.NoError(t, jm.StartServiceInstances("svc", model.TriggeredByService))
 
-			djm := jm.(*defaultTaskManager)
-			isFatal := func() bool {
+				djm := jm.(*defaultTaskManager)
+				time.Sleep(time.Second)
 				djm.mu.RLock()
 				defer djm.mu.RUnlock()
-				return djm.tasks["svc"].supervisor.IsFatal(0)
-			}
-			require.Eventually(t, func() bool { return isFatal() || calls.Load() >= starts },
-				5*time.Second, 5*time.Millisecond)
-			assert.Equal(t, tc.wantFatal, isFatal())
+				assert.Equal(t, tc.wantFatal, djm.tasks["svc"].supervisor.IsFatal(0))
+				assert.Equal(t, tc.wantFatal, calls.Load() < starts)
+			})
 		})
 	}
 }

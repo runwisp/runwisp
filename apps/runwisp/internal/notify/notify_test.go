@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil/await"
@@ -276,27 +277,29 @@ func TestOnBusEvent_AfterStopDropsWithoutPanic(t *testing.T) {
 // returns rather than leaking. We invoke Stop with a generous deadline and
 // verify it doesn't hit the timeout branch (where ctx is cancelled).
 func TestServiceStop_RetentionTickerExits(t *testing.T) {
-	var ticks atomic.Int32
-	svc := New(Config{
-		Bus:            events.NewEventBus(),
-		RetentionEvery: 10 * time.Millisecond,
-		RetentionFn:    func(context.Context) { ticks.Add(1) },
+	synctest.Test(t, func(t *testing.T) {
+		var ticks atomic.Int32
+		svc := New(Config{
+			Bus:            events.NewEventBus(),
+			RetentionEvery: time.Minute,
+			RetentionFn:    func(context.Context) { ticks.Add(1) },
+		})
+
+		svc.Start(context.Background())
+
+		time.Sleep(time.Hour)
+		require.Positive(t, ticks.Load(), "retention loop should fire while the service is running")
+
+		stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		svc.Stop(stopCtx)
+
+		assert.NoError(t, stopCtx.Err(), "Stop must not consume its own deadline when idle")
+
+		prior := ticks.Load()
+		time.Sleep(time.Hour)
+		assert.Equal(t, prior, ticks.Load(), "retention loop must stop ticking after Stop returns")
 	})
-
-	svc.Start(context.Background())
-
-	require.Eventually(t, func() bool { return ticks.Load() > 0 }, time.Second, 5*time.Millisecond,
-		"retention loop should fire while the service is running")
-
-	stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	svc.Stop(stopCtx)
-
-	assert.NoError(t, stopCtx.Err(), "Stop must not consume its own deadline when idle")
-
-	prior := ticks.Load()
-	time.Sleep(50 * time.Millisecond)
-	assert.Equal(t, prior, ticks.Load(), "retention loop must stop ticking after Stop returns")
 }
 
 // runRecoveredService runs a service that routes failures and recoveries (as

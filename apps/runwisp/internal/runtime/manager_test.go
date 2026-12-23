@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/events"
@@ -481,20 +482,21 @@ func TestReloadDropReAddRevivesQueueTask(t *testing.T) {
 // its way out, or a later revive sees a drain that no longer exists and never
 // respawns it (queued runs then sit forever).
 func TestQueueDrainLoopClearsFlagWhenTaskRemovedBeforeItStarts(t *testing.T) {
-	jm, _, _ := newGatedManager(t)
+	synctest.Test(t, func(t *testing.T) {
+		jm, _, _ := newGatedManager(t)
 
-	jm.mu.Lock() // parks the drain goroutine until the removal below is done
-	jm.upsertTaskLocked(testTask("t", model.PolicyQueue, 1))
-	ts := jm.tasks["t"]
-	ts.removed = true
-	delete(jm.tasks, "t")
-	jm.mu.Unlock()
+		jm.mu.Lock() // parks the drain goroutine until the removal below is done
+		jm.upsertTaskLocked(testTask("t", model.PolicyQueue, 1))
+		ts := jm.tasks["t"]
+		ts.removed = true
+		delete(jm.tasks, "t")
+		jm.mu.Unlock()
 
-	require.Eventually(t, func() bool {
+		synctest.Wait()
 		jm.mu.Lock()
 		defer jm.mu.Unlock()
-		return !ts.queueDraining
-	}, 2*time.Second, time.Millisecond, "the drain loop must clear queueDraining when it exits")
+		require.False(t, ts.queueDraining, "the drain loop must clear queueDraining when it exits")
+	})
 }
 
 // TestUpsertTask_ServiceBackAfterPlainTaskIsRunnable: reload 1 turns a service
@@ -564,27 +566,26 @@ func TestUpsertTask_RevivesServiceStoppedOnlyByRemoval(t *testing.T) {
 // drain goroutine) must be reaped once its run retires, or every distinct
 // dispatched name leaks a goroutine + state for the daemon's lifetime.
 func TestEphemeralTaskReapedAfterRun(t *testing.T) {
-	jm, exec, eb := newTestManager(t)
+	synctest.Test(t, func(t *testing.T) {
+		jm, exec, eb := newTestManager(t)
 
-	task := testTask("station-adhoc", model.PolicyQueue, 1)
-	task.Ephemeral = true
-	jm.UpsertTask(task)
+		task := testTask("station-adhoc", model.PolicyQueue, 1)
+		task.Ephemeral = true
+		jm.UpsertTask(task)
 
-	exec.On("Execute", mock.Anything, mock.Anything, mock.Anything).Return(&executor.ExecuteResult{ExitCode: 0})
+		exec.On("Execute", mock.Anything, mock.Anything, mock.Anything).Return(&executor.ExecuteResult{ExitCode: 0})
 
-	done := watchCompletions(eb)
-	_, err := jm.TriggerRunWithOptions("station-adhoc", TriggerRunOptions{TriggeredBy: model.TriggeredByStation})
-	require.NoError(t, err)
-	done.waitFor(t, 1)
+		done := watchCompletions(eb)
+		_, err := jm.TriggerRunWithOptions("station-adhoc", TriggerRunOptions{TriggeredBy: model.TriggeredByStation})
+		require.NoError(t, err)
+		done.waitFor(t, 1)
 
-	// The reap runs in retireRun, which may land just after the completion event;
-	// poll until the taskState is gone rather than assume synchronous ordering.
-	require.Eventually(t, func() bool {
+		// The reap runs in retireRun, which may land just after the completion event.
+		synctest.Wait()
 		jm.mu.Lock()
 		defer jm.mu.Unlock()
-		_, ok := jm.tasks["station-adhoc"]
-		return !ok
-	}, 2*time.Second, 5*time.Millisecond, "an ephemeral task must be reaped after its run retires")
+		require.NotContains(t, jm.tasks, "station-adhoc", "an ephemeral task must be reaped after its run retires")
+	})
 }
 
 // TestTriggerRunReturnsIndependentSnapshot guards the contract that the run
@@ -785,71 +786,70 @@ func TestTriggerRunScheduledAtBackdatesCreatedAt(t *testing.T) {
 }
 
 func TestRecordMissedRun(t *testing.T) {
-	exec := new(testutil.MockExecutor)
-	eb := events.NewEventBus()
-	jm := NewTaskManager(exec, eb, time.Now)
+	synctest.Test(t, func(t *testing.T) {
+		exec := new(testutil.MockExecutor)
+		eb := events.NewEventBus()
+		jm := NewTaskManager(exec, eb, time.Now)
+		defer jm.Shutdown()
 
-	var mu sync.Mutex
-	persisted := make([]*model.Run, 0, 2)
-	jm.BindPersistenceHook(func(_ context.Context, run *model.Run, _ bool) {
+		var mu sync.Mutex
+		persisted := make([]*model.Run, 0, 2)
+		jm.BindPersistenceHook(func(_ context.Context, run *model.Run, _ bool) {
+			mu.Lock()
+			defer mu.Unlock()
+			persisted = append(persisted, run.Copy())
+		})
+
+		var sawCreated bool
+		var failedErr string
+		var failedReason *model.EndReason
+		eb.Subscribe(events.EventRunCreated, func(e events.Event) {
+			mu.Lock()
+			defer mu.Unlock()
+			sawCreated = true
+			_ = e
+		})
+		eb.Subscribe(events.EventRunFailed, func(e events.Event) {
+			mu.Lock()
+			defer mu.Unlock()
+			re, ok := e.Data.(events.RunEvent)
+			if !ok {
+				return
+			}
+			failedErr = re.Error
+			if re.Run != nil {
+				failedReason = re.Run.EndReason
+			}
+		})
+
+		task := testTask("nightly", model.PolicyQueue, 1)
+		jm.UpsertTask(task)
+
+		scheduledAt := time.Date(2026, 6, 9, 3, 0, 0, 0, time.UTC)
+		const reason = "3 scheduled runs missed since 2026-06-09 03:00 (daemon was down)"
+		require.NoError(t, jm.RecordMissedRun("nightly", scheduledAt, reason))
+
+		// Persistence is drained by an async worker; the event publishes are inline.
+		synctest.Wait()
 		mu.Lock()
 		defer mu.Unlock()
-		persisted = append(persisted, run.Copy())
+		require.Len(t, persisted, 2, "missed run is persisted as create + terminal update")
+
+		final := persisted[len(persisted)-1]
+		assert.Equal(t, model.PhaseEnded, final.Status)
+		require.NotNil(t, final.EndReason)
+		assert.Equal(t, model.ReasonMissed, *final.EndReason)
+		assert.Equal(t, -1, final.ExitCode())
+		assert.Equal(t, model.TriggeredByCron, final.TriggeredBy)
+		assert.True(t, scheduledAt.Equal(final.CreatedAt),
+			"CreatedAt must be the scheduled tick (the next-restart anchor): want %s, got %s", scheduledAt, final.CreatedAt)
+
+		assert.True(t, sawCreated, "RecordMissedRun must publish EventRunCreated")
+		require.NotNil(t, failedReason, "RecordMissedRun must publish EventRunFailed carrying the run")
+		assert.Equal(t, model.ReasonMissed, *failedReason)
+		assert.Equal(t, reason, failedErr,
+			"the human sentence must ride the event as RunEvent.Error so it renders as the notification body")
 	})
-
-	var sawCreated bool
-	var failedErr string
-	var failedReason *model.EndReason
-	eb.Subscribe(events.EventRunCreated, func(e events.Event) {
-		mu.Lock()
-		defer mu.Unlock()
-		sawCreated = true
-		_ = e
-	})
-	eb.Subscribe(events.EventRunFailed, func(e events.Event) {
-		mu.Lock()
-		defer mu.Unlock()
-		re, ok := e.Data.(events.RunEvent)
-		if !ok {
-			return
-		}
-		failedErr = re.Error
-		if re.Run != nil {
-			failedReason = re.Run.EndReason
-		}
-	})
-
-	task := testTask("nightly", model.PolicyQueue, 1)
-	jm.UpsertTask(task)
-
-	scheduledAt := time.Date(2026, 6, 9, 3, 0, 0, 0, time.UTC)
-	const reason = "3 scheduled runs missed since 2026-06-09 03:00 (daemon was down)"
-	require.NoError(t, jm.RecordMissedRun("nightly", scheduledAt, reason))
-
-	// Persistence is drained by an async worker; the event publishes are inline.
-	require.Eventually(t, func() bool {
-		mu.Lock()
-		defer mu.Unlock()
-		return len(persisted) == 2
-	}, time.Second, 5*time.Millisecond, "missed run is persisted as create + terminal update")
-
-	mu.Lock()
-	defer mu.Unlock()
-
-	final := persisted[len(persisted)-1]
-	assert.Equal(t, model.PhaseEnded, final.Status)
-	require.NotNil(t, final.EndReason)
-	assert.Equal(t, model.ReasonMissed, *final.EndReason)
-	assert.Equal(t, -1, final.ExitCode())
-	assert.Equal(t, model.TriggeredByCron, final.TriggeredBy)
-	assert.True(t, scheduledAt.Equal(final.CreatedAt),
-		"CreatedAt must be the scheduled tick (the next-restart anchor): want %s, got %s", scheduledAt, final.CreatedAt)
-
-	assert.True(t, sawCreated, "RecordMissedRun must publish EventRunCreated")
-	require.NotNil(t, failedReason, "RecordMissedRun must publish EventRunFailed carrying the run")
-	assert.Equal(t, model.ReasonMissed, *failedReason)
-	assert.Equal(t, reason, failedErr,
-		"the human sentence must ride the event as RunEvent.Error so it renders as the notification body")
 }
 
 func TestRecordMissedRunUnknownTask(t *testing.T) {
@@ -960,134 +960,134 @@ func TestPersistenceHook(t *testing.T) {
 // of MarkCrashedRuns catching it as crashed. The hook here blocks on a gate
 // so the test can prove ordering deterministically instead of racing timing.
 func TestExecute_ProcessSpawnWaitsForRunningPersist(t *testing.T) {
-	jm, exec, _ := newTestManager(t)
+	synctest.Test(t, func(t *testing.T) {
+		jm, exec, _ := newTestManager(t)
 
-	release := make(chan struct{})
-	persistedRunning := make(chan struct{})
-	jm.BindPersistenceHook(func(_ context.Context, run *model.Run, isNew bool) {
-		if !isNew && run.Status == model.PhaseRunning {
-			close(persistedRunning)
-			<-release
+		release := make(chan struct{})
+		persistedRunning := make(chan struct{})
+		jm.BindPersistenceHook(func(_ context.Context, run *model.Run, isNew bool) {
+			if !isNew && run.Status == model.PhaseRunning {
+				close(persistedRunning)
+				<-release
+			}
+		})
+
+		spawned := make(chan struct{})
+		task := testTask("task1", model.PolicySkip, 1)
+		jm.UpsertTask(task)
+		exec.On("Execute", mock.Anything, task, mock.Anything).
+			Run(func(mock.Arguments) { close(spawned) }).
+			Return(&executor.ExecuteResult{ExitCode: 0})
+
+		_, err := jm.TriggerRunWithOptions("task1", TriggerRunOptions{TriggeredBy: model.TriggeredByAPI})
+		require.NoError(t, err)
+
+		await.Recv(t, persistedRunning, 2*time.Second, "timed out waiting for the running-status persist")
+
+		synctest.Wait()
+		select {
+		case <-spawned:
+			t.Fatal("process spawned before the running status was durably persisted")
+		default:
 		}
+
+		close(release)
+
+		await.Recv(t, spawned, 2*time.Second, "process never spawned after the running status was persisted")
 	})
-
-	spawned := make(chan struct{})
-	task := testTask("task1", model.PolicySkip, 1)
-	jm.UpsertTask(task)
-	exec.On("Execute", mock.Anything, task, mock.Anything).
-		Run(func(mock.Arguments) { close(spawned) }).
-		Return(&executor.ExecuteResult{ExitCode: 0})
-
-	_, err := jm.TriggerRunWithOptions("task1", TriggerRunOptions{TriggeredBy: model.TriggeredByAPI})
-	require.NoError(t, err)
-
-	await.Recv(t, persistedRunning, 2*time.Second, "timed out waiting for the running-status persist")
-
-	select {
-	case <-spawned:
-		t.Fatal("process spawned before the running status was durably persisted")
-	case <-time.After(100 * time.Millisecond):
-	}
-
-	close(release)
-
-	await.Recv(t, spawned, 2*time.Second, "process never spawned after the running status was persisted")
 }
 
 // TestRetryFiresOnFailure exercises the retry path end-to-end: a failed
 // run must trigger a follow-up run with RetryAttempt incremented and
 // RetryOfRunID pointing back at the original.
 func TestRetryFiresOnFailure(t *testing.T) {
-	exec := new(testutil.MockExecutor)
-	eb := events.NewEventBus()
-	jm := NewTaskManager(exec, eb, time.Now)
-	defer jm.Shutdown()
+	synctest.Test(t, func(t *testing.T) {
+		exec := new(testutil.MockExecutor)
+		eb := events.NewEventBus()
+		jm := NewTaskManager(exec, eb, time.Now)
+		defer jm.Shutdown()
 
-	task := &model.Task{
-		Name:          "task1",
-		Run:           "echo hi",
-		MaxConcurrent: 1,
-		OnOverlap:     model.PolicySkip,
-		RetryAttempts: 2,
-		RetryDelay:    new(5 * time.Millisecond),
-	}
-	jm.UpsertTask(task)
-
-	var calls atomic.Int32
-	exec.On("Execute", mock.Anything, task, mock.Anything).Run(func(args mock.Arguments) {
-		calls.Add(1)
-	}).Return(&executor.ExecuteResult{ExitCode: 1})
-
-	var (
-		mu   sync.Mutex
-		runs []*model.Run
-	)
-	jm.BindPersistenceHook(func(_ context.Context, r *model.Run, isNew bool) {
-		if !isNew {
-			return
+		task := &model.Task{
+			Name:          "task1",
+			Run:           "echo hi",
+			MaxConcurrent: 1,
+			OnOverlap:     model.PolicySkip,
+			RetryAttempts: 2,
+			RetryDelay:    new(5 * time.Millisecond),
 		}
+		jm.UpsertTask(task)
+
+		var calls atomic.Int32
+		exec.On("Execute", mock.Anything, task, mock.Anything).Run(func(args mock.Arguments) {
+			calls.Add(1)
+		}).Return(&executor.ExecuteResult{ExitCode: 1})
+
+		var (
+			mu   sync.Mutex
+			runs []*model.Run
+		)
+		jm.BindPersistenceHook(func(_ context.Context, r *model.Run, isNew bool) {
+			if !isNew {
+				return
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			runs = append(runs, r)
+		})
+
+		_, err := jm.TriggerRunWithOptions("task1", TriggerRunOptions{TriggeredBy: model.TriggeredByAPI})
+		require.NoError(t, err)
+
+		// Initial + 2 retries = 3 calls.
+		time.Sleep(time.Hour)
+		assert.Equal(t, int32(3), calls.Load(), "retry must stop at attempt budget")
+
 		mu.Lock()
 		defer mu.Unlock()
-		runs = append(runs, r)
+		require.Len(t, runs, 3, "should have created original + 2 retry runs")
+		assert.Equal(t, 0, runs[0].RetryAttempt)
+		assert.Nil(t, runs[0].RetryOfRunID)
+
+		assert.Equal(t, 1, runs[1].RetryAttempt)
+		require.NotNil(t, runs[1].RetryOfRunID)
+		assert.Equal(t, runs[0].ID, *runs[1].RetryOfRunID)
+
+		assert.Equal(t, 2, runs[2].RetryAttempt)
+		require.NotNil(t, runs[2].RetryOfRunID)
+		assert.Equal(t, runs[1].ID, *runs[2].RetryOfRunID)
 	})
-
-	_, err := jm.TriggerRunWithOptions("task1", TriggerRunOptions{TriggeredBy: model.TriggeredByAPI})
-	require.NoError(t, err)
-
-	// Initial + 2 retries = 3 calls.
-	require.Eventually(t, func() bool {
-		return calls.Load() >= 3
-	}, time.Second, 10*time.Millisecond, "expected 3 executions")
-
-	// Allow any spurious retry to surface, then cap.
-	time.Sleep(50 * time.Millisecond)
-	assert.Equal(t, int32(3), calls.Load(), "retry must stop at attempt budget")
-
-	mu.Lock()
-	defer mu.Unlock()
-	require.Len(t, runs, 3, "should have created original + 2 retry runs")
-	assert.Equal(t, 0, runs[0].RetryAttempt)
-	assert.Nil(t, runs[0].RetryOfRunID)
-
-	assert.Equal(t, 1, runs[1].RetryAttempt)
-	require.NotNil(t, runs[1].RetryOfRunID)
-	assert.Equal(t, runs[0].ID, *runs[1].RetryOfRunID)
-
-	assert.Equal(t, 2, runs[2].RetryAttempt)
-	require.NotNil(t, runs[2].RetryOfRunID)
-	assert.Equal(t, runs[1].ID, *runs[2].RetryOfRunID)
 }
 
 // TestRetrySkippedForStationRun pins the rule that station-triggered runs are
 // retried by the control plane, never by the local daemon.
 func TestRetrySkippedForStationRun(t *testing.T) {
-	exec := new(testutil.MockExecutor)
-	eb := events.NewEventBus()
-	jm := NewTaskManager(exec, eb, time.Now)
-	defer jm.Shutdown()
+	synctest.Test(t, func(t *testing.T) {
+		exec := new(testutil.MockExecutor)
+		eb := events.NewEventBus()
+		jm := NewTaskManager(exec, eb, time.Now)
+		defer jm.Shutdown()
 
-	task := &model.Task{
-		Name:          "task1",
-		Run:           "echo hi",
-		MaxConcurrent: 1,
-		OnOverlap:     model.PolicySkip,
-		RetryAttempts: 3,
-		RetryDelay:    new(5 * time.Millisecond),
-	}
-	jm.UpsertTask(task)
+		task := &model.Task{
+			Name:          "task1",
+			Run:           "echo hi",
+			MaxConcurrent: 1,
+			OnOverlap:     model.PolicySkip,
+			RetryAttempts: 3,
+			RetryDelay:    new(5 * time.Millisecond),
+		}
+		jm.UpsertTask(task)
 
-	var calls atomic.Int32
-	exec.On("Execute", mock.Anything, task, mock.Anything).Run(func(args mock.Arguments) {
-		calls.Add(1)
-	}).Return(&executor.ExecuteResult{ExitCode: 1})
+		var calls atomic.Int32
+		exec.On("Execute", mock.Anything, task, mock.Anything).Run(func(args mock.Arguments) {
+			calls.Add(1)
+		}).Return(&executor.ExecuteResult{ExitCode: 1})
 
-	_, err := jm.TriggerRunWithOptions("task1", TriggerRunOptions{TriggeredBy: model.TriggeredByStation})
-	require.NoError(t, err)
+		_, err := jm.TriggerRunWithOptions("task1", TriggerRunOptions{TriggeredBy: model.TriggeredByStation})
+		require.NoError(t, err)
 
-	// One initial run, then long enough for a retry to fire if it were going
-	// to.
-	time.Sleep(100 * time.Millisecond)
-	assert.Equal(t, int32(1), calls.Load(), "station-triggered runs must not retry locally")
+		time.Sleep(time.Hour)
+		assert.Equal(t, int32(1), calls.Load(), "station-triggered runs must not retry locally")
+	})
 }
 
 // awaitRetryEnds fails the test unless every goroutine the manager tracks (the
@@ -1161,32 +1161,33 @@ func TestRemoveTaskCancelsPendingRetry(t *testing.T) {
 // TestLoadPendingRunsResumed: a pending cron task with a free slot is
 // resumed and starts execution.
 func TestLoadPendingRunsResumed(t *testing.T) {
-	exec := new(testutil.MockExecutor)
-	eb := events.NewEventBus()
-	jm := NewTaskManager(exec, eb, time.Now)
-	defer jm.Shutdown()
+	synctest.Test(t, func(t *testing.T) {
+		exec := new(testutil.MockExecutor)
+		eb := events.NewEventBus()
+		jm := NewTaskManager(exec, eb, time.Now)
+		defer jm.Shutdown()
 
-	task := testTask("task1", model.PolicySkip, 1)
-	jm.UpsertTask(task)
+		task := testTask("task1", model.PolicySkip, 1)
+		jm.UpsertTask(task)
 
-	var calls atomic.Int32
-	exec.On("Execute", mock.Anything, task, mock.Anything).Run(func(args mock.Arguments) {
-		calls.Add(1)
-	}).Return(&executor.ExecuteResult{ExitCode: 0}, 50*time.Millisecond)
+		var calls atomic.Int32
+		exec.On("Execute", mock.Anything, task, mock.Anything).Run(func(args mock.Arguments) {
+			calls.Add(1)
+		}).Return(&executor.ExecuteResult{ExitCode: 0}, 50*time.Millisecond)
 
-	pending := []model.Run{
-		{ID: "01", TaskName: "task1", Status: model.PhasePending},
-	}
-	result := jm.LoadPendingRuns(pending)
+		pending := []model.Run{
+			{ID: "01", TaskName: "task1", Status: model.PhasePending},
+		}
+		result := jm.LoadPendingRuns(pending)
 
-	assert.Equal(t, 1, result.Resumed)
-	assert.Equal(t, 0, result.Queued)
-	assert.Equal(t, 0, result.Failed)
-	assert.Equal(t, 0, result.Skipped)
+		assert.Equal(t, 1, result.Resumed)
+		assert.Equal(t, 0, result.Queued)
+		assert.Equal(t, 0, result.Failed)
+		assert.Equal(t, 0, result.Skipped)
 
-	require.Eventually(t, func() bool {
-		return calls.Load() >= 1
-	}, time.Second, 10*time.Millisecond)
+		synctest.Wait()
+		assert.Equal(t, int32(1), calls.Load())
+	})
 }
 
 // TestLoadPendingRunsQueued: every pending run on a queue-policy task is
@@ -1420,27 +1421,30 @@ func TestStopRunByExecutionID_MatchesActiveRun(t *testing.T) {
 // A run still waiting in the overlap queue is taken out of it and ends
 // stopped: it never starts once the slot frees.
 func TestStopRunByExecutionID_DequeuesQueuedRun(t *testing.T) {
-	jm, exec, eb := newGatedManager(t)
-	jm.UpsertTask(testTask("task1", model.PolicyQueue, 1))
-	failed := watchRuns(eb, events.EventRunFailed)
+	synctest.Test(t, func(t *testing.T) {
+		jm, exec, eb := newGatedManager(t)
+		jm.UpsertTask(testTask("task1", model.PolicyQueue, 1))
+		failed := watchRuns(eb, events.EventRunFailed)
 
-	_, err := jm.TriggerRunWithOptions("task1", TriggerRunOptions{TriggeredBy: model.TriggeredByStation, ExecutionID: "ext-1"})
-	require.NoError(t, err)
-	exec.WaitStarted(t)
-	queued, err := jm.TriggerRunWithOptions("task1", TriggerRunOptions{TriggeredBy: model.TriggeredByStation, ExecutionID: "ext-2"})
-	require.NoError(t, err)
-	require.Equal(t, model.PhasePending, queued.Status)
+		_, err := jm.TriggerRunWithOptions("task1", TriggerRunOptions{TriggeredBy: model.TriggeredByStation, ExecutionID: "ext-1"})
+		require.NoError(t, err)
+		exec.WaitStarted(t)
+		queued, err := jm.TriggerRunWithOptions("task1", TriggerRunOptions{TriggeredBy: model.TriggeredByStation, ExecutionID: "ext-2"})
+		require.NoError(t, err)
+		require.Equal(t, model.PhasePending, queued.Status)
 
-	require.NoError(t, jm.StopRunByExecutionID("ext-2", 0, false))
-	failed.waitFor(t, 1)
-	stopped := failed.snapshot()[0]
-	assert.Equal(t, queued.ID, stopped.ID)
-	require.NotNil(t, stopped.EndReason)
-	assert.Equal(t, model.ReasonStopped, *stopped.EndReason)
+		require.NoError(t, jm.StopRunByExecutionID("ext-2", 0, false))
+		failed.waitFor(t, 1)
+		stopped := failed.snapshot()[0]
+		assert.Equal(t, queued.ID, stopped.ID)
+		require.NotNil(t, stopped.EndReason)
+		assert.Equal(t, model.ReasonStopped, *stopped.EndReason)
 
-	exec.ReleaseAll()
-	require.Eventually(t, func() bool { return jm.GetActiveRunCount("task1") == 0 }, time.Second, time.Millisecond)
-	assert.Equal(t, 1, exec.Calls(), "the stopped run must not start")
+		exec.ReleaseAll()
+		synctest.Wait()
+		assert.Zero(t, jm.GetActiveRunCount("task1"))
+		assert.Equal(t, 1, exec.Calls(), "the stopped run must not start")
+	})
 }
 
 func TestStopService_TaskNotFound(t *testing.T) {
@@ -1606,30 +1610,31 @@ func TestRemoveTask_ExitsQueueLoop(t *testing.T) {
 // a different policy must stop that loop rather than leave it parked forever
 // on cond.Wait(), woken by every retireRun signal but with nothing to drain.
 func TestUpsertTask_PolicyChangeAwayFromQueueExitsQueueLoop(t *testing.T) {
-	jm, _, _ := newTestManager(t)
+	synctest.Test(t, func(t *testing.T) {
+		jm, _, _ := newTestManager(t)
 
-	jm.UpsertTask(testTask("task1", model.PolicyQueue, 1))
-	jm.mu.RLock()
-	require.True(t, jm.tasks["task1"].queueDraining, "the drain loop must be alive under queue policy")
-	jm.mu.RUnlock()
-
-	// Reload flips the policy away from queue without removing the task.
-	jm.UpsertTask(testTask("task1", model.PolicySkip, 1))
-
-	require.Eventually(t, func() bool {
+		jm.UpsertTask(testTask("task1", model.PolicyQueue, 1))
 		jm.mu.RLock()
-		defer jm.mu.RUnlock()
-		return !jm.tasks["task1"].queueDraining
-	}, time.Second, 10*time.Millisecond, "the drain loop must exit once the policy is no longer queue")
+		require.True(t, jm.tasks["task1"].queueDraining, "the drain loop must be alive under queue policy")
+		jm.mu.RUnlock()
 
-	// Confirm it's not just the flag: Shutdown's WaitGroup drain must not block
-	// on a leaked goroutine still parked in cond.Wait().
-	done := make(chan struct{})
-	go func() {
-		jm.Shutdown()
-		close(done)
-	}()
-	await.Recv(t, done, 2*time.Second, "Shutdown blocked — the queue-drain goroutine leaked after a policy change")
+		// Reload flips the policy away from queue without removing the task.
+		jm.UpsertTask(testTask("task1", model.PolicySkip, 1))
+
+		synctest.Wait()
+		jm.mu.RLock()
+		require.False(t, jm.tasks["task1"].queueDraining, "the drain loop must exit once the policy is no longer queue")
+		jm.mu.RUnlock()
+
+		// Confirm it's not just the flag: Shutdown's WaitGroup drain must not block
+		// on a leaked goroutine still parked in cond.Wait().
+		done := make(chan struct{})
+		go func() {
+			jm.Shutdown()
+			close(done)
+		}()
+		await.Recv(t, done, 2*time.Second, "Shutdown blocked — the queue-drain goroutine leaked after a policy change")
+	})
 }
 
 // TestUpsertTask_PolicyChangeAwayFromQueueFinalizesQueuedRuns pins the queue-
@@ -1700,50 +1705,45 @@ func TestUpsertTask_PolicyChangeAwayFromQueueFinalizesQueuedRuns(t *testing.T) {
 // daemon owns this tick now, so RunWisp starting its own run for it would be
 // exactly the double-execution the hold exists to prevent.
 func TestScheduleJitteredRun_HeldTaskFireDroppedNotDoubleRun(t *testing.T) {
-	clk := fakeclock.New(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
-	exec := testutil.NewGateExecutor()
-	eb := events.NewEventBus()
-	jm := NewTaskManager(exec, eb, clk.Now).(*defaultTaskManager)
-	t.Cleanup(jm.Shutdown)
+	synctest.Test(t, func(t *testing.T) {
+		clk := fakeclock.New(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+		exec := testutil.NewGateExecutor()
+		eb := events.NewEventBus()
+		jm := NewTaskManager(exec, eb, clk.Now).(*defaultTaskManager)
+		t.Cleanup(jm.Shutdown)
 
-	jm.UpsertTask(testTask("a", model.PolicySkip, 1))
-	jm.UpsertTask(testTask("b", model.PolicySkip, 1))
+		jm.UpsertTask(testTask("a", model.PolicySkip, 1))
+		jm.UpsertTask(testTask("b", model.PolicySkip, 1))
 
-	created := watchRuns(eb, events.EventRunCreated)
+		created := watchRuns(eb, events.EventRunCreated)
 
-	tick := clk.Now()
-	// "a" fires immediately (the gate starts free) and occupies it.
-	jm.ScheduleJitteredRun("a", tick, tick, time.Hour)
-	exec.WaitStarted(t)
+		tick := clk.Now()
+		// "a" fires immediately (the gate starts free) and occupies it.
+		jm.ScheduleJitteredRun("a", tick, tick, time.Hour)
+		exec.WaitStarted(t)
 
-	// "b" is submitted with a slot far in the future so the congested gate
-	// holds it pending instead of pulling it forward or breaching now.
-	jm.ScheduleJitteredRun("b", tick, tick.Add(time.Hour), time.Hour)
+		// "b" is submitted with a slot far in the future so the congested gate
+		// holds it pending instead of pulling it forward or breaching now.
+		jm.ScheduleJitteredRun("b", tick, tick.Add(time.Hour), time.Hour)
 
-	// A system cron daemon reclaims "b" while its fire still sits in the gate —
-	// this is exactly what refreshCronHolds does to the live task set.
-	held := testTask("b", model.PolicySkip, 1)
-	held.HeldBy = model.HeldByCron
-	jm.UpsertTask(held)
+		// A system cron daemon reclaims "b" while its fire still sits in the gate —
+		// this is exactly what refreshCronHolds does to the live task set.
+		held := testTask("b", model.PolicySkip, 1)
+		held.HeldBy = model.HeldByCron
+		jm.UpsertTask(held)
 
-	baseline := created.count()
+		baseline := created.count()
 
-	// Finishing "a" frees the gate, which pulls "b"'s pending fire forward.
-	exec.ReleaseAll()
+		// Finishing "a" frees the gate, which pulls "b"'s pending fire forward.
+		exec.ReleaseAll()
 
-	// Bounded settle window: without the fix, the gate's synchronous
-	// advance-on-complete would already have started "b" well within this.
-	require.Never(t, func() bool {
+		synctest.Wait()
 		for _, r := range created.snapshot()[baseline:] {
-			if r.TaskName == "b" {
-				return true
-			}
+			assert.NotEqual(t, "b", r.TaskName, "a held task's already-queued jitter fire must not start a new run")
 		}
-		return false
-	}, 300*time.Millisecond, 10*time.Millisecond,
-		"a held task's already-queued jitter fire must not start a new run")
 
-	assert.Equal(t, 1, exec.Calls(), "only 'a' should ever have executed")
+		assert.Equal(t, 1, exec.Calls(), "only 'a' should ever have executed")
+	})
 }
 
 // TestRemoveTask_InFlightCronRunFinishes is the crux of the "reload doesn't
@@ -1755,46 +1755,46 @@ func TestScheduleJitteredRun_HeldTaskFireDroppedNotDoubleRun(t *testing.T) {
 // taskState lives on in removedTasks purely for internal bookkeeping (retire,
 // force-kill, shutdown) until the run retires, then it is deleted from there.
 func TestRemoveTask_InFlightCronRunFinishes(t *testing.T) {
-	jm, exec, eb := newGatedManager(t)
+	synctest.Test(t, func(t *testing.T) {
+		jm, exec, eb := newGatedManager(t)
 
-	jm.UpsertTask(testTask("task1", model.PolicySkip, 1))
+		jm.UpsertTask(testTask("task1", model.PolicySkip, 1))
 
-	done := watchCompletions(eb)
-	_, err := jm.TriggerRunWithOptions("task1", TriggerRunOptions{TriggeredBy: model.TriggeredByAPI})
-	require.NoError(t, err)
-	exec.WaitStarted(t)
+		done := watchCompletions(eb)
+		_, err := jm.TriggerRunWithOptions("task1", TriggerRunOptions{TriggeredBy: model.TriggeredByAPI})
+		require.NoError(t, err)
+		exec.WaitStarted(t)
 
-	// Remove while the run is still gated open.
-	jm.RemoveTask("task1")
+		// Remove while the run is still gated open.
+		jm.RemoveTask("task1")
 
-	jm.mu.RLock()
-	_, stillInLiveRegistry := jm.tasks["task1"]
-	ts, draining := jm.removedTasks["task1"]
-	jm.mu.RUnlock()
-	assert.False(t, stillInLiveRegistry, "a removed task must be unresolvable by name at once, even with a run still in flight")
-	require.True(t, draining, "the in-flight run's taskState must be tracked until it drains")
-	assert.True(t, ts.removed, "the taskState must be latched removed")
+		jm.mu.RLock()
+		_, stillInLiveRegistry := jm.tasks["task1"]
+		ts, draining := jm.removedTasks["task1"]
+		jm.mu.RUnlock()
+		assert.False(t, stillInLiveRegistry, "a removed task must be unresolvable by name at once, even with a run still in flight")
+		require.True(t, draining, "the in-flight run's taskState must be tracked until it drains")
+		assert.True(t, ts.removed, "the taskState must be latched removed")
 
-	// Name-based resolution — including the surface a station peer or a delayed
-	// local restart/retry would use — must refuse the task immediately, not
-	// just once the run has finished, or a well-timed restart/apply during the
-	// drain window could bring a just-removed service back to life.
-	_, found := jm.GetTask("task1")
-	assert.False(t, found, "a removed task must not resolve by name while its old run drains")
-	_, err = jm.TriggerRunWithOptions("task1", TriggerRunOptions{TriggeredBy: model.TriggeredByAPI})
-	assert.Error(t, err, "a removed task must refuse new triggers by name while its old run drains")
+		// Name-based resolution — including the surface a station peer or a delayed
+		// local restart/retry would use — must refuse the task immediately, not
+		// just once the run has finished, or a well-timed restart/apply during the
+		// drain window could bring a just-removed service back to life.
+		_, found := jm.GetTask("task1")
+		assert.False(t, found, "a removed task must not resolve by name while its old run drains")
+		_, err = jm.TriggerRunWithOptions("task1", TriggerRunOptions{TriggeredBy: model.TriggeredByAPI})
+		assert.Error(t, err, "a removed task must refuse new triggers by name while its old run drains")
 
-	// Let the run finish; it must complete (drains under the old definition),
-	// and the taskState must then be deleted from removedTasks.
-	exec.ReleaseAll()
-	done.waitFor(t, 1)
+		// Let the run finish; it must complete (drains under the old definition),
+		// and the taskState must then be deleted from removedTasks.
+		exec.ReleaseAll()
+		done.waitFor(t, 1)
 
-	assert.Eventually(t, func() bool {
+		synctest.Wait()
 		jm.mu.RLock()
 		defer jm.mu.RUnlock()
-		_, exists := jm.removedTasks["task1"]
-		return !exists
-	}, 2*time.Second, 5*time.Millisecond, "the last draining run must delete the removed task's bookkeeping")
+		assert.NotContains(t, jm.removedTasks, "task1", "the last draining run must delete the removed task's bookkeeping")
+	})
 }
 
 // forgetRecorder is a GateExecutor that records the tasks it was told to forget.
@@ -1821,62 +1821,64 @@ func (f *forgetRecorder) forgotten() []string {
 // drains. An ephemeral task reaped after its run is not removed, so it keeps
 // what the executor caches for its next dispatch.
 func TestRemoveTask_ForgetsTaskOnceIdle(t *testing.T) {
-	exec := &forgetRecorder{GateExecutor: testutil.NewGateExecutor()}
-	eb := events.NewEventBus()
-	jm := NewTaskManager(exec, eb, time.Now).(*defaultTaskManager)
-	t.Cleanup(jm.Shutdown)
+	synctest.Test(t, func(t *testing.T) {
+		exec := &forgetRecorder{GateExecutor: testutil.NewGateExecutor()}
+		eb := events.NewEventBus()
+		jm := NewTaskManager(exec, eb, time.Now).(*defaultTaskManager)
+		t.Cleanup(jm.Shutdown)
 
-	jm.UpsertTask(testTask("idle", model.PolicySkip, 1))
-	jm.RemoveTask("idle")
-	assert.Equal(t, []string{"idle"}, exec.forgotten())
+		jm.UpsertTask(testTask("idle", model.PolicySkip, 1))
+		jm.RemoveTask("idle")
+		assert.Equal(t, []string{"idle"}, exec.forgotten())
 
-	jm.UpsertTask(testTask("busy", model.PolicySkip, 1))
-	done := watchCompletions(eb)
-	_, err := jm.TriggerRunWithOptions("busy", TriggerRunOptions{TriggeredBy: model.TriggeredByAPI})
-	require.NoError(t, err)
-	exec.WaitStarted(t)
-	jm.RemoveTask("busy")
-	assert.Equal(t, []string{"idle"}, exec.forgotten(), "a task is not forgotten while its run still uses it")
-	exec.ReleaseAll()
-	done.waitFor(t, 1)
-	assert.Eventually(t, func() bool { return slices.Contains(exec.forgotten(), "busy") }, 2*time.Second, 5*time.Millisecond)
+		jm.UpsertTask(testTask("busy", model.PolicySkip, 1))
+		done := watchCompletions(eb)
+		_, err := jm.TriggerRunWithOptions("busy", TriggerRunOptions{TriggeredBy: model.TriggeredByAPI})
+		require.NoError(t, err)
+		exec.WaitStarted(t)
+		jm.RemoveTask("busy")
+		assert.Equal(t, []string{"idle"}, exec.forgotten(), "a task is not forgotten while its run still uses it")
+		exec.ReleaseAll()
+		done.waitFor(t, 1)
+		synctest.Wait()
+		assert.Contains(t, exec.forgotten(), "busy")
 
-	ephemeral := testTask("station-x", model.PolicyQueue, 1)
-	ephemeral.Ephemeral = true
-	jm.UpsertTask(ephemeral)
-	_, err = jm.TriggerRunWithOptions("station-x", TriggerRunOptions{TriggeredBy: model.TriggeredByAPI})
-	require.NoError(t, err)
-	exec.WaitStarted(t)
-	done.waitFor(t, 2)
-	assert.Eventually(t, func() bool {
+		ephemeral := testTask("station-x", model.PolicyQueue, 1)
+		ephemeral.Ephemeral = true
+		jm.UpsertTask(ephemeral)
+		_, err = jm.TriggerRunWithOptions("station-x", TriggerRunOptions{TriggeredBy: model.TriggeredByAPI})
+		require.NoError(t, err)
+		exec.WaitStarted(t)
+		done.waitFor(t, 2)
+		synctest.Wait()
 		_, exists := jm.GetTask("station-x")
-		return !exists
-	}, 2*time.Second, 5*time.Millisecond, "the ephemeral task is reaped")
-	assert.NotContains(t, exec.forgotten(), "station-x")
+		assert.False(t, exists, "the ephemeral task is reaped")
+		assert.NotContains(t, exec.forgotten(), "station-x")
+	})
 }
 
 // TestRemoveTask_StopsServiceInstances verifies a removed service is torn down:
 // its instances are cancelled and the supervisor won't refill them.
 func TestRemoveTask_StopsServiceInstances(t *testing.T) {
-	djm, _, eb := newGatedManager(t)
-	jm := TaskManager(djm)
+	synctest.Test(t, func(t *testing.T) {
+		djm, _, eb := newGatedManager(t)
+		jm := TaskManager(djm)
 
-	jm.UpsertTask(serviceTask("svc", 2))
+		jm.UpsertTask(serviceTask("svc", 2))
 
-	started := watchRuns(eb, events.EventRunStarted)
-	require.NoError(t, jm.StartServiceInstances("svc", model.TriggeredByService))
-	started.waitFor(t, 2)
+		started := watchRuns(eb, events.EventRunStarted)
+		require.NoError(t, jm.StartServiceInstances("svc", model.TriggeredByService))
+		started.waitFor(t, 2)
 
-	jm.RemoveTask("svc")
+		jm.RemoveTask("svc")
 
-	// Cancelled service instances must not refill, and the task must drain to
-	// deletion rather than linger.
-	assert.Eventually(t, func() bool {
+		// Cancelled service instances must not refill, and the task must drain to
+		// deletion rather than linger.
+		synctest.Wait()
 		djm.mu.RLock()
 		defer djm.mu.RUnlock()
-		_, exists := djm.tasks["svc"]
-		return !exists
-	}, 2*time.Second, 5*time.Millisecond, "a removed service must stop and be deleted")
+		assert.NotContains(t, djm.tasks, "svc", "a removed service must stop and be deleted")
+	})
 }
 
 // TestRemoveTask_RestartCannotResurrectDuringDrain is the regression test for
@@ -1934,46 +1936,48 @@ func TestRemoveTask_RestartCannotResurrectDuringDrain(t *testing.T) {
 // reported exit 0. The hook here writes slowly, standing in for a busy SQLite
 // file on a slow disk; it only widens a window that exists on any disk.
 func TestTerminalEventFollowsPersistedTerminalRow(t *testing.T) {
-	exec := new(testutil.MockExecutor)
-	exec.On("Execute", mock.Anything, mock.Anything, mock.Anything).
-		Return(&executor.ExecuteResult{ExitCode: 7})
+	synctest.Test(t, func(t *testing.T) {
+		exec := new(testutil.MockExecutor)
+		exec.On("Execute", mock.Anything, mock.Anything, mock.Anything).
+			Return(&executor.ExecuteResult{ExitCode: 7})
 
-	eb := events.NewEventBus()
-	jm := NewTaskManager(exec, eb, time.Now)
-	defer jm.Shutdown()
+		eb := events.NewEventBus()
+		jm := NewTaskManager(exec, eb, time.Now)
+		defer jm.Shutdown()
 
-	var mu sync.Mutex
-	stored := map[string]*model.Run{}
-	jm.BindPersistenceHook(func(_ context.Context, run *model.Run, _ bool) {
-		time.Sleep(20 * time.Millisecond)
-		mu.Lock()
-		defer mu.Unlock()
-		stored[run.ID] = run
+		var mu sync.Mutex
+		stored := map[string]*model.Run{}
+		jm.BindPersistenceHook(func(_ context.Context, run *model.Run, _ bool) {
+			time.Sleep(20 * time.Millisecond)
+			mu.Lock()
+			defer mu.Unlock()
+			stored[run.ID] = run
+		})
+
+		// Read storage from inside the terminal-event handler — exactly what the
+		// SSE streamer's `done` makes the exec CLI do.
+		observed := make(chan *model.Run, 1)
+		eb.Subscribe(events.EventRunFailed, func(e events.Event) {
+			re, ok := e.Data.(events.RunEvent)
+			if !ok || re.Run == nil {
+				return
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			observed <- stored[re.Run.ID]
+		})
+
+		jm.UpsertTask(testTask("fastfail", model.PolicySkip, 1))
+		_, err := jm.TriggerRunWithOptions("fastfail", TriggerRunOptions{TriggeredBy: model.TriggeredByAPI})
+		require.NoError(t, err)
+
+		row := await.Recv(t, observed, 3*time.Second, "no terminal event was published")
+		require.NotNil(t, row, "the run must be readable from storage by the time its terminal event fires")
+		assert.Equal(t, model.PhaseEnded, row.Status,
+			"a terminal event must not outrun the terminal row it announces")
+		require.NotNil(t, row.EndReason, "a nil end_reason reads as success and would erase the failure")
+		assert.Equal(t, 7, row.ExitCode())
 	})
-
-	// Read storage from inside the terminal-event handler — exactly what the
-	// SSE streamer's `done` makes the exec CLI do.
-	observed := make(chan *model.Run, 1)
-	eb.Subscribe(events.EventRunFailed, func(e events.Event) {
-		re, ok := e.Data.(events.RunEvent)
-		if !ok || re.Run == nil {
-			return
-		}
-		mu.Lock()
-		defer mu.Unlock()
-		observed <- stored[re.Run.ID]
-	})
-
-	jm.UpsertTask(testTask("fastfail", model.PolicySkip, 1))
-	_, err := jm.TriggerRunWithOptions("fastfail", TriggerRunOptions{TriggeredBy: model.TriggeredByAPI})
-	require.NoError(t, err)
-
-	row := await.Recv(t, observed, 3*time.Second, "no terminal event was published")
-	require.NotNil(t, row, "the run must be readable from storage by the time its terminal event fires")
-	assert.Equal(t, model.PhaseEnded, row.Status,
-		"a terminal event must not outrun the terminal row it announces")
-	require.NotNil(t, row.EndReason, "a nil end_reason reads as success and would erase the failure")
-	assert.Equal(t, 7, row.ExitCode())
 }
 
 // TestServiceStopStatePublishesTasksChanged pins the live signal dashboards
@@ -2014,25 +2018,27 @@ func TestServiceStopStatePublishesTasksChanged(t *testing.T) {
 // was parked on the old limit and nothing woke it, so free slots stayed empty
 // until some running run happened to end.
 func TestReloadRaisingMaxConcurrentDrainsQueue(t *testing.T) {
-	jm, exec, _ := newGatedManager(t)
+	synctest.Test(t, func(t *testing.T) {
+		jm, exec, _ := newGatedManager(t)
 
-	jm.UpsertTask(testTask("task1", model.PolicyQueue, 1))
-	_, err := jm.TriggerRunWithOptions("task1", TriggerRunOptions{TriggeredBy: model.TriggeredByAPI})
-	require.NoError(t, err)
-	exec.WaitStarted(t)
-	for range 2 {
-		queued, err := jm.TriggerRunWithOptions("task1", TriggerRunOptions{TriggeredBy: model.TriggeredByAPI})
+		jm.UpsertTask(testTask("task1", model.PolicyQueue, 1))
+		_, err := jm.TriggerRunWithOptions("task1", TriggerRunOptions{TriggeredBy: model.TriggeredByAPI})
 		require.NoError(t, err)
-		require.Equal(t, model.PhasePending, queued.Status)
-	}
+		exec.WaitStarted(t)
+		for range 2 {
+			queued, err := jm.TriggerRunWithOptions("task1", TriggerRunOptions{TriggeredBy: model.TriggeredByAPI})
+			require.NoError(t, err)
+			require.Equal(t, model.PhasePending, queued.Status)
+		}
 
-	// Let the drain loop settle into its wait on the old limit.
-	time.Sleep(100 * time.Millisecond)
-	jm.UpsertTask(testTask("task1", model.PolicyQueue, 3))
+		// Let the drain loop settle into its wait on the old limit.
+		synctest.Wait()
+		jm.UpsertTask(testTask("task1", model.PolicyQueue, 3))
 
-	exec.WaitStarted(t)
-	exec.WaitStarted(t)
-	assert.Equal(t, 3, jm.GetActiveRunCount("task1"))
+		exec.WaitStarted(t)
+		exec.WaitStarted(t)
+		assert.Equal(t, 3, jm.GetActiveRunCount("task1"))
+	})
 }
 
 // TestTriggerRunOverlay: a run's overlay reaches the executor, also when the
