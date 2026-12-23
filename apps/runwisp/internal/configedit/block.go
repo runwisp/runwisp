@@ -142,19 +142,8 @@ func HasEntries(doc []byte) bool {
 func EntryNames(doc []byte) []string {
 	var names []string
 	for _, ln := range scanTOMLLines(string(doc)) {
-		if !ln.Code {
-			continue
-		}
-		raw, array, ok := tableHeader(ln.Text)
-		if !ok || array {
-			continue
-		}
-		segs, ok := splitDottedKey(raw)
-		if !ok || len(segs) != 2 {
-			continue
-		}
-		if slices.Contains(entryTables, segs[0]) && !slices.Contains(names, segs[1]) {
-			names = append(names, segs[1])
+		if _, name, ok := entryHeader(ln); ok && !slices.Contains(names, name) {
+			names = append(names, name)
 		}
 	}
 	return names
@@ -178,8 +167,8 @@ func findBlock(lines []tomlLine, name string) (blockSpan, error) {
 	header := -1
 	span := blockSpan{name: name}
 	for i, ln := range lines {
-		table, ok := headerEntry(ln, name)
-		if !ok {
+		table, entry, ok := entryHeader(ln)
+		if !ok || entry != name {
 			continue
 		}
 		if header >= 0 {
@@ -196,28 +185,23 @@ func findBlock(lines []tomlLine, name string) (blockSpan, error) {
 	return span, nil
 }
 
-// headerEntry reports whether a line is the top-level header of the named entry,
-// returning which table family it was declared under. A line inside a multi-line
+// entryHeader reports whether a line is an entry's top-level header, returning
+// the table family it was declared under and its name. A line inside a multi-line
 // string is never structure, and an array-of-tables header ([[…]]) is never an
 // entry.
-func headerEntry(ln tomlLine, name string) (table string, ok bool) {
+func entryHeader(ln tomlLine) (table, name string, ok bool) {
 	if !ln.Code {
-		return "", false
+		return "", "", false
 	}
 	raw, array, ok := tableHeader(ln.Text)
 	if !ok || array {
-		return "", false
+		return "", "", false
 	}
 	segs, ok := splitDottedKey(raw)
-	if !ok || len(segs) != 2 || segs[1] != name {
-		return "", false
+	if !ok || len(segs) != 2 || !slices.Contains(entryTables, segs[0]) {
+		return "", "", false
 	}
-	for _, t := range entryTables {
-		if segs[0] == t {
-			return t, true
-		}
-	}
-	return "", false
+	return segs[0], segs[1], true
 }
 
 // leadStart walks back from a header over the comment lines attached to it and
