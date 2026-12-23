@@ -110,7 +110,7 @@ func TestSchedulerDSTWallClockDedup(t *testing.T) {
 	sched.now = func() time.Time { return secondFire }
 	sched.fireOnce("eu-2am", loc, false)
 
-	wm := wallSecond{year: 2026, month: time.October, day: 25, hour: 2, minute: 0, second: 0}
+	wm := time.Date(2026, time.October, 25, 2, 0, 0, 0, time.UTC)
 	fired := sched.firedTicks["eu-2am"]
 	require.NotNil(t, fired)
 	_, ok := fired.ticks[wm]
@@ -147,7 +147,7 @@ func TestSchedulerDSTDifferentMinuteFires(t *testing.T) {
 	sched.now = func() time.Time { return second }
 	sched.fireOnce("eu-mins", loc, false)
 
-	wm := wallSecond{year: 2026, month: time.October, day: 25, hour: 2, minute: 1, second: 0}
+	wm := time.Date(2026, time.October, 25, 2, 1, 0, 0, time.UTC)
 	fired := sched.firedTicks["eu-mins"]
 	require.NotNil(t, fired)
 	_, ok := fired.ticks[wm]
