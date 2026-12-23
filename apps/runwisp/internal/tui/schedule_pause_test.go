@@ -113,6 +113,7 @@ func TestHandleSchedulePause_ErrorShowsDaemonDetail(t *testing.T) {
 	updated, _ := m.handleSchedulePause(uikit.SchedulePauseMsg{TaskName: "held", Paused: true, Err: err})
 	got := updated.(Model)
 	flash, _ := got.dialogs.FlashActive()
+	assert.True(t, got.dialogs.FlashIsError())
 	assert.Equal(t, `Pause failed: task "held" is held by cron`, flash)
 	assert.False(t, got.isPaused("held"))
 	assert.Nil(t, got.dialogs.TakeUndo())

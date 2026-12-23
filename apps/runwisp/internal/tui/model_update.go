@@ -112,7 +112,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case uikit.TriggerRunMsg:
 		return m.handleTriggerRun(msg)
 	case uikit.StopRunMsg:
-		m.handleStopRun(msg)
+		return m, m.handleStopRun(msg)
 	case uikit.RestartServiceMsg:
 		return m.handleRestartService(msg)
 	case uikit.StopServiceMsg:
@@ -600,8 +600,12 @@ func (m Model) handleTriggerRun(msg uikit.TriggerRunMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m *Model) handleStopRun(msg uikit.StopRunMsg) {
+func (m *Model) handleStopRun(msg uikit.StopRunMsg) tea.Cmd {
 	m.logActionResult("Stopped run for", msg.TaskName, msg.Err)
+	if msg.Err != nil {
+		return m.dialogs.FlashError("Stop failed: "+msg.Err.Error(), flashLong)
+	}
+	return nil
 }
 
 func (m Model) handleDeleteRun(msg uikit.DeleteRunMsg) (tea.Model, tea.Cmd) {
@@ -660,7 +664,7 @@ func (m Model) handleSchedulePause(msg uikit.SchedulePauseMsg) (tea.Model, tea.C
 	}
 	m.logActionResult(verb+" schedule of", msg.TaskName, msg.Err)
 	if msg.Err != nil {
-		return m, m.dialogs.Flash(failed+msg.Err.Error(), flashLong)
+		return m, m.dialogs.FlashError(failed+msg.Err.Error(), flashLong)
 	}
 	paused := maps.Clone(m.info.PausedTasks)
 	if paused == nil {

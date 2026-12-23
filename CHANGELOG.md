@@ -44,6 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `runwisp import` and `runwisp service uninstall` leave a config file they can't read alone. Before, undoing a failed change could delete it.
 - Config errors about a service's `timeout`, `restart_delay`, `secrets` and similar keys name the service instead of calling it a task.
 - In the TUI's log search you can type `j` and `k`, and Enter searches again after you switch regex or case.
+- The TUI says so when stopping a run fails, and shows a failed pause or resume as an error.
 
 ## [1.14.0] - 2026-12-15
 

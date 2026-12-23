@@ -1132,6 +1132,14 @@ func TestHandleStopRun_LogsActionResult(t *testing.T) {
 	assert.Equal(t, "Stopped run for t1", lastDebugLine(m))
 }
 
+func TestHandleStopRun_FailureShowsAToast(t *testing.T) {
+	m := newTestModel(nil)
+	m.handleStopRun(uikit.StopRunMsg{TaskName: "t1", Err: errors.New("boom")})
+	flash, _ := m.dialogs.FlashActive()
+	assert.Equal(t, "Stop failed: boom", flash)
+	assert.True(t, m.dialogs.FlashIsError())
+}
+
 // TestHandleRestartService_LeavesDeadInstance is the regression for restarting
 // a stopped service while viewing its old run: the view stayed on the dead run
 // and only flipped the button to "Stop service".
