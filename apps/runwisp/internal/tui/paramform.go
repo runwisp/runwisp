@@ -51,10 +51,10 @@ func (f *paramField) cycleSel(delta int) {
 	f.selIdx = (f.selIdx + delta + n) % n
 }
 
-// comboLabel is the text shown in the selector for a combo's current position:
+// choiceLabel is the text shown in a selector's current position:
 // the custom slot, an explicit "(unset)" for the optional empty slot, or the
 // chosen option verbatim.
-func (f *paramField) comboLabel() string {
+func (f *paramField) choiceLabel() string {
 	if f.onCustom() {
 		return "✎ custom…"
 	}
@@ -224,13 +224,7 @@ func (f *paramField) suppliedValue() *string {
 // where a blank value is ambiguous between "omit" and "empty string". Flags are
 // already a single on/off control; strict selectors omit via their "(unset)" slot.
 func (f *paramField) supportsInclude() bool {
-	if f.param.Kind == model.ParamFlag || f.strict {
-		return false
-	}
-	if f.combo {
-		return f.onCustom()
-	}
-	return true
+	return f.param.Kind != model.ParamFlag && !f.strict && (!f.combo || f.onCustom())
 }
 
 // included reports whether a free-text field's value is sent. The sticky override
@@ -418,20 +412,13 @@ func (d *ParamFormDialog) paramList() []model.TaskParam {
 	return params
 }
 
-// hasCustomRow reports whether field i currently offers a second focus stop: a
-// combo sitting on its custom slot, whose revealed input is independently
-// focusable.
-func (d *ParamFormDialog) hasCustomRow(i int) bool {
-	return d.fields[i].combo && d.fields[i].onCustom()
-}
-
 // focusNext advances one focus stop: from a combo's selector into its revealed
 // custom input, otherwise to the next field's main stop (wrapping).
 func (d *ParamFormDialog) focusNext() {
 	if len(d.fields) == 0 {
 		return
 	}
-	if d.part == focusMain && d.hasCustomRow(d.focus) {
+	if d.part == focusMain && d.fields[d.focus].onCustom() {
 		d.part = focusCustom
 	} else {
 		d.focus = (d.focus + 1) % len(d.fields)
@@ -450,7 +437,7 @@ func (d *ParamFormDialog) focusPrev() {
 		d.part = focusMain
 	} else {
 		d.focus = (d.focus - 1 + len(d.fields)) % len(d.fields)
-		if d.hasCustomRow(d.focus) {
+		if d.fields[d.focus].onCustom() {
 			d.part = focusCustom
 		}
 	}
@@ -586,14 +573,8 @@ func (d *ParamFormDialog) renderField(i, innerWidth int) []string {
 			state = "on"
 		}
 		value = box + " " + state
-	case f.strict:
-		cur := f.opts[f.selIdx]
-		if cur == "" {
-			cur = "(unset)"
-		}
-		value = "‹ " + cur + " ›"
-	case f.combo:
-		value = "‹ " + f.comboLabel() + " ›"
+	case f.strict, f.combo:
+		value = "‹ " + f.choiceLabel() + " ›"
 	default:
 		value = f.input.View()
 	}
