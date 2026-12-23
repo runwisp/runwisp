@@ -74,8 +74,7 @@ func TestPathWithin(t *testing.T) {
 
 func TestValidateVolumeMount_RejectsArbitraryHostPath(t *testing.T) {
 	err := validateVolumeMount("/etc/passwd")
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "not allowed")
+	assert.ErrorContains(t, err, "not allowed")
 }
 
 // A spec that can't run is refused before the build: a rejected mount used to
@@ -107,8 +106,7 @@ func TestStartRejectsInvalidSpecBeforeBuilding(t *testing.T) {
 func TestNewContainerBackend_DockerHostUnreachable(t *testing.T) {
 	t.Setenv("DOCKER_HOST", "unix:///dev/null/does-not-exist-runwisp-test.sock")
 	_, err := NewContainerBackend(context.Background(), "")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "docker daemon unreachable")
+	require.ErrorContains(t, err, "docker daemon unreachable")
 }
 
 // TestNewContainerBackend_NoDockerNoPodmanSurfacesHelpMessage exercises the
@@ -225,6 +223,14 @@ func (m *mockDockerClient) ImagePrune(ctx context.Context, options client.ImageP
 		return m.imagePruneFunc(ctx, options)
 	}
 	return client.ImagePruneResult{}, nil
+}
+
+// startScript starts script in an alpine container on the given client.
+func startScript(mock *mockDockerClient, script string) (*Process, error) {
+	return newContainerBackend(mock, "").Start(context.Background(), &model.Task{}, nil, &model.ContainerExecution{
+		Script:    script,
+		BaseImage: "alpine",
+	})
 }
 
 // --- Tests ---
@@ -379,8 +385,7 @@ func TestBuildContainerConfig_CtrEnvNotFilteredAsDaemonEnv(t *testing.T) {
 func TestStartRejectsNonContainerExecution(t *testing.T) {
 	b := newContainerBackend(&mockDockerClient{}, "")
 	_, err := b.Start(context.Background(), &model.Task{}, nil, &model.ShellExecution{Script: "echo hi"})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "non-container execution")
+	require.ErrorContains(t, err, "non-container execution")
 }
 
 func TestStartBuildFailure(t *testing.T) {
@@ -389,14 +394,8 @@ func TestStartBuildFailure(t *testing.T) {
 			return client.ImageBuildResult{}, fmt.Errorf("build error")
 		},
 	}
-	b := newContainerBackend(mock, "")
-
-	_, err := b.Start(context.Background(), &model.Task{}, nil, &model.ContainerExecution{
-		Script:    "echo test",
-		BaseImage: "alpine",
-	})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "docker build")
+	_, err := startScript(mock, "echo test")
+	require.ErrorContains(t, err, "docker build")
 }
 
 func TestStartBuildOutputError(t *testing.T) {
@@ -408,14 +407,8 @@ func TestStartBuildOutputError(t *testing.T) {
 			}, nil
 		},
 	}
-	b := newContainerBackend(mock, "")
-
-	_, err := b.Start(context.Background(), &model.Task{}, nil, &model.ContainerExecution{
-		Script:    "echo test",
-		BaseImage: "alpine",
-	})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "docker build failed")
+	_, err := startScript(mock, "echo test")
+	require.ErrorContains(t, err, "docker build failed")
 	assert.Contains(t, err.Error(), "COPY failed")
 }
 
@@ -430,14 +423,8 @@ func TestStartContainerCreateFailure(t *testing.T) {
 			return client.ContainerCreateResult{}, fmt.Errorf("create failed")
 		},
 	}
-	b := newContainerBackend(mock, "")
-
-	_, err := b.Start(context.Background(), &model.Task{}, nil, &model.ContainerExecution{
-		Script:    "echo test",
-		BaseImage: "alpine",
-	})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "container create")
+	_, err := startScript(mock, "echo test")
+	require.ErrorContains(t, err, "container create")
 }
 
 func TestStartContainerAttachFailure(t *testing.T) {
@@ -456,14 +443,8 @@ func TestStartContainerAttachFailure(t *testing.T) {
 			return client.ContainerRemoveResult{}, nil
 		},
 	}
-	b := newContainerBackend(mock, "")
-
-	_, err := b.Start(context.Background(), &model.Task{}, nil, &model.ContainerExecution{
-		Script:    "echo test",
-		BaseImage: "alpine",
-	})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "container attach")
+	_, err := startScript(mock, "echo test")
+	require.ErrorContains(t, err, "container attach")
 	assert.True(t, containerRemoved, "container should be cleaned up after attach failure")
 }
 
@@ -504,14 +485,8 @@ func TestStartContainerStartFailure(t *testing.T) {
 			return client.ContainerRemoveResult{}, nil
 		},
 	}
-	b := newContainerBackend(mock, "")
-
-	_, err := b.Start(context.Background(), &model.Task{}, nil, &model.ContainerExecution{
-		Script:    "echo test",
-		BaseImage: "alpine",
-	})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "container start")
+	_, err := startScript(mock, "echo test")
+	require.ErrorContains(t, err, "container start")
 	assert.True(t, containerRemoved)
 }
 
@@ -532,12 +507,7 @@ func TestStartSuccess(t *testing.T) {
 			return client.ContainerWaitResult{Result: ch, Error: make(chan error)}
 		},
 	}
-	b := newContainerBackend(mock, "")
-
-	proc, err := b.Start(context.Background(), &model.Task{}, nil, &model.ContainerExecution{
-		Script:    "echo hello",
-		BaseImage: "alpine",
-	})
+	proc, err := startScript(mock, "echo hello")
 	require.NoError(t, err)
 	require.NotNil(t, proc)
 
@@ -766,8 +736,7 @@ func TestStartCleanupUsesDetachedContextOnCtxCancel(t *testing.T) {
 		Script:    "echo test",
 		BaseImage: "alpine",
 	})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "container start")
+	require.ErrorContains(t, err, "container start")
 
 	require.True(t, containerRemoveCalled, "the orphaned container must still be removed")
 	assert.NoError(t, containerRemoveCtxErr,
@@ -788,12 +757,7 @@ func TestStartWaitError(t *testing.T) {
 			return client.ContainerWaitResult{Result: make(chan container.WaitResponse), Error: errCh}
 		},
 	}
-	b := newContainerBackend(mock, "")
-
-	proc, err := b.Start(context.Background(), &model.Task{}, nil, &model.ContainerExecution{
-		Script:    "exit 1",
-		BaseImage: "alpine",
-	})
+	proc, err := startScript(mock, "exit 1")
 	require.NoError(t, err)
 
 	exitCode, err := proc.Wait()
@@ -816,12 +780,7 @@ func TestStartNonZeroExitCode(t *testing.T) {
 			return client.ContainerWaitResult{Result: ch, Error: make(chan error)}
 		},
 	}
-	b := newContainerBackend(mock, "")
-
-	proc, err := b.Start(context.Background(), &model.Task{}, nil, &model.ContainerExecution{
-		Script:    "exit 42",
-		BaseImage: "alpine",
-	})
+	proc, err := startScript(mock, "exit 42")
 	require.NoError(t, err)
 
 	exitCode, err := proc.Wait()
@@ -926,12 +885,7 @@ func TestCleanupBoundedWhenDockerHangs(t *testing.T) {
 			return client.ContainerRemoveResult{}, ctx.Err()
 		},
 	}
-	b := newContainerBackend(mock, "")
-
-	proc, err := b.Start(context.Background(), &model.Task{}, nil, &model.ContainerExecution{
-		Script:    "echo test",
-		BaseImage: "alpine",
-	})
+	proc, err := startScript(mock, "echo test")
 	require.NoError(t, err)
 
 	done := make(chan struct{})
@@ -971,12 +925,7 @@ func TestForceKillBoundedWhenDockerHangs(t *testing.T) {
 			return client.ContainerKillResult{}, ctx.Err()
 		},
 	}
-	b := newContainerBackend(mock, "")
-
-	proc, err := b.Start(context.Background(), &model.Task{}, nil, &model.ContainerExecution{
-		Script:    "echo test",
-		BaseImage: "alpine",
-	})
+	proc, err := startScript(mock, "echo test")
 	require.NoError(t, err)
 
 	done := make(chan struct{})
@@ -1180,12 +1129,7 @@ func TestStartBuildOutputMultipleMessages(t *testing.T) {
 			}, nil
 		},
 	}
-	b := newContainerBackend(mock, "")
-
-	proc, err := b.Start(context.Background(), &model.Task{}, nil, &model.ContainerExecution{
-		Script:    "echo ok",
-		BaseImage: "alpine",
-	})
+	proc, err := startScript(mock, "echo ok")
 	require.NoError(t, err)
 	require.NotNil(t, proc)
 	proc.Cleanup()
@@ -1203,12 +1147,7 @@ func TestStartPassesBuildOptions(t *testing.T) {
 			}, nil
 		},
 	}
-	b := newContainerBackend(mock, "")
-
-	proc, err := b.Start(context.Background(), &model.Task{}, nil, &model.ContainerExecution{
-		Script:    "echo test",
-		BaseImage: "alpine",
-	})
+	proc, err := startScript(mock, "echo test")
 	require.NoError(t, err)
 	require.Len(t, capturedTags, 1)
 	assert.True(t, strings.HasPrefix(capturedTags[0], "runwisp-task-"))
@@ -1229,12 +1168,7 @@ func TestContainerAttachOptions(t *testing.T) {
 			return newHijackedResponse(""), nil
 		},
 	}
-	b := newContainerBackend(mock, "")
-
-	proc, err := b.Start(context.Background(), &model.Task{}, nil, &model.ContainerExecution{
-		Script:    "echo hello",
-		BaseImage: "alpine",
-	})
+	proc, err := startScript(mock, "echo hello")
 	require.NoError(t, err)
 
 	assert.True(t, capturedOpts.Stream)
@@ -1295,12 +1229,7 @@ func TestStartCleanupBuildError(t *testing.T) {
 			return client.ImageBuildResult{Body: errBody}, nil
 		},
 	}
-	b := newContainerBackend(mock, "")
-
-	_, err := b.Start(context.Background(), &model.Task{}, nil, &model.ContainerExecution{
-		Script:    "echo test",
-		BaseImage: "alpine",
-	})
+	_, err := startScript(mock, "echo test")
 	require.Error(t, err)
 	assert.True(t, bodyClosed, "build response body should be closed on error")
 }

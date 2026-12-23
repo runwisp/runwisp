@@ -133,8 +133,7 @@ func TestNewLogHistoryDialog_NoFramesStillShowsCommitted(t *testing.T) {
 func TestHandleLogLineHistory_OpensViewerWithFrames(t *testing.T) {
 	m := newTestModel(nil)
 	run := &model.Run{ID: "run-1", TaskName: "t1"}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(run))
 
 	m, _ = mustModel(m.handleLogLineHistory(uikit.LogLineHistoryMsg{
 		RunID:     "run-1",
@@ -148,8 +147,7 @@ func TestHandleLogLineHistory_OpensViewerWithFrames(t *testing.T) {
 func TestHandleLogLineHistory_EmptyFramesFlashesNoViewer(t *testing.T) {
 	m := newTestModel(nil)
 	run := &model.Run{ID: "run-1", TaskName: "t1"}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(run))
 
 	m, cmd := mustModel(m.handleLogLineHistory(uikit.LogLineHistoryMsg{RunID: "run-1", Line: 4}))
 	assert.False(t, m.dialogs.Has(dlgLogHistory))
@@ -159,8 +157,7 @@ func TestHandleLogLineHistory_EmptyFramesFlashesNoViewer(t *testing.T) {
 func TestHandleLogLineHistory_ErrorFlashesNoViewer(t *testing.T) {
 	m := newTestModel(nil)
 	run := &model.Run{ID: "run-1", TaskName: "t1"}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(run))
 
 	m, cmd := mustModel(m.handleLogLineHistory(uikit.LogLineHistoryMsg{
 		RunID: "run-1", Line: 4, Err: assertAnError,
@@ -171,9 +168,7 @@ func TestHandleLogLineHistory_ErrorFlashesNoViewer(t *testing.T) {
 
 func TestHandleLogLineHistory_IgnoredWhenNotViewingRun(t *testing.T) {
 	m := newTestModel(nil)
-	run := &model.Run{ID: "run-1", TaskName: "t1"}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(&model.Run{ID: "run-1", TaskName: "t1"}))
 
 	m, _ = mustModel(m.handleLogLineHistory(uikit.LogLineHistoryMsg{
 		RunID: "other", Line: 4, Frames: [][]string{{"a"}},

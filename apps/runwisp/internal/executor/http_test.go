@@ -26,8 +26,7 @@ import (
 func TestValidateHTTPURL_InvalidParse(t *testing.T) {
 	// A null byte makes url.Parse return an error.
 	err := validateHTTPURL("http://example\x00.com")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "invalid URL")
+	require.ErrorContains(t, err, "invalid URL")
 }
 
 func TestValidateHTTPURL_InvalidParseDoesNotEchoURL(t *testing.T) {
@@ -39,15 +38,13 @@ func TestValidateHTTPURL_InvalidParseDoesNotEchoURL(t *testing.T) {
 
 func TestValidateHTTPURL_UnsupportedScheme(t *testing.T) {
 	err := validateHTTPURL("ftp://example.com/file.txt")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "unsupported URL scheme")
+	require.ErrorContains(t, err, "unsupported URL scheme")
 }
 
 func TestValidateHTTPURL_EmptyHostname(t *testing.T) {
 	// "http:///path" has an empty host component.
 	err := validateHTTPURL("http:///path")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "URL must have a hostname")
+	require.ErrorContains(t, err, "URL must have a hostname")
 }
 
 func TestValidateHTTPURL_BlockedMetadataHost(t *testing.T) {
@@ -65,8 +62,7 @@ func TestValidateHTTPURL_BlockedMetadataHost(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			err := validateHTTPURL(tt.url)
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), "blocked")
+			require.ErrorContains(t, err, "blocked")
 		})
 	}
 }
@@ -110,8 +106,7 @@ func TestRejectPrivateIP(t *testing.T) {
 				assert.NoError(t, err)
 				return
 			}
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), tt.wantErr)
+			require.ErrorContains(t, err, tt.wantErr)
 		})
 	}
 }
@@ -172,8 +167,7 @@ func TestBuildBody_KindFormData(t *testing.T) {
 func TestBuildBody_KindUnknown(t *testing.T) {
 	b := &HTTPBackend{}
 	r, ct, err := b.buildBody(&model.HTTPBody{Kind: "xml"})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "unsupported body kind")
+	require.ErrorContains(t, err, "unsupported body kind")
 	assert.Nil(t, r)
 	assert.Empty(t, ct)
 }
@@ -197,36 +191,31 @@ func TestHTTPClient(t *testing.T) {
 func TestStart_NonHTTPExecutionDef(t *testing.T) {
 	b := &HTTPBackend{}
 	_, err := b.Start(context.Background(), nil, nil, &model.ShellExecution{Script: "echo hi"})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "non-http execution")
+	require.ErrorContains(t, err, "non-http execution")
 }
 
 func TestStart_EmptyURL(t *testing.T) {
 	b := &HTTPBackend{}
 	_, err := b.Start(context.Background(), nil, nil, &model.HTTPExecution{Method: "GET", URL: ""})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "HTTP URL is required")
+	require.ErrorContains(t, err, "HTTP URL is required")
 }
 
 func TestStart_UnsupportedScheme(t *testing.T) {
 	b := &HTTPBackend{}
 	_, err := b.Start(context.Background(), nil, nil, &model.HTTPExecution{Method: "GET", URL: "ftp://example.com"})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "unsupported URL scheme")
+	require.ErrorContains(t, err, "unsupported URL scheme")
 }
 
 func TestStart_BlockedPrivateURL(t *testing.T) {
 	b := &HTTPBackend{}
 	_, err := b.Start(context.Background(), nil, nil, &model.HTTPExecution{Method: "GET", URL: "http://127.0.0.1/admin"})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "blocked")
+	require.ErrorContains(t, err, "blocked")
 }
 
 func TestStart_BlockedMetadataURL(t *testing.T) {
 	b := &HTTPBackend{}
 	_, err := b.Start(context.Background(), nil, nil, &model.HTTPExecution{Method: "GET", URL: "http://169.254.169.254/latest"})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "blocked")
+	require.ErrorContains(t, err, "blocked")
 }
 
 // --- HTTPBackend.execute (internal, via direct call from same package) ---
@@ -369,16 +358,14 @@ func TestSsrfSafeDialer_RejectsPrivateIP(t *testing.T) {
 	// Localhost resolves to a loopback address; rejectPrivateIP must block it.
 	d := ssrfSafeDialer()
 	_, err := d(context.Background(), "tcp", "127.0.0.1:1")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "blocked")
+	require.ErrorContains(t, err, "blocked")
 }
 
 func TestSsrfSafeDialer_DnsFailureBubblesUp(t *testing.T) {
 	d := ssrfSafeDialer()
 	// `.invalid` is reserved by RFC 2606 to always fail resolution.
 	_, err := d(context.Background(), "tcp", "nonexistent.invalid:80")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "resolve host")
+	require.ErrorContains(t, err, "resolve host")
 }
 
 func TestDialAny_FallsBackWhenFirstAddressUnreachable(t *testing.T) {
@@ -402,8 +389,7 @@ func TestDialAny_FallsBackWhenFirstAddressUnreachable(t *testing.T) {
 func TestDialAny_AllFailReturnsError(t *testing.T) {
 	dial := func(context.Context, string, string) (net.Conn, error) { return nil, errors.New("refused") }
 	_, err := dialAny(context.Background(), dial, "tcp", []string{"93.184.216.34", "93.184.216.35"}, "80")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "refused")
+	require.ErrorContains(t, err, "refused")
 }
 
 // TestStartProcess_SuccessRunsExecuteAndReturnsExitCode exercises the goroutine
@@ -465,8 +451,7 @@ func TestHTTPClientCheckRedirect_BlocksLoopback(t *testing.T) {
 	req, err := http.NewRequest("GET", "http://127.0.0.1/", nil)
 	require.NoError(t, err)
 	err = client.CheckRedirect(req, nil)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "blocked")
+	require.ErrorContains(t, err, "blocked")
 }
 
 func TestHTTPClientCheckRedirect_StripsCredentialsCrossHost(t *testing.T) {
@@ -554,8 +539,7 @@ func TestHTTPClientCheckRedirect_StopsAfter10(t *testing.T) {
 	req, err := http.NewRequest("GET", "http://example.com/", nil)
 	require.NoError(t, err)
 	err = client.CheckRedirect(req, via)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "stopped after 10 redirects")
+	require.ErrorContains(t, err, "stopped after 10 redirects")
 }
 
 // --- ${NAME} references ---

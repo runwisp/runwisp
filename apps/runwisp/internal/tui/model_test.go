@@ -198,9 +198,7 @@ func TestModel_DownloadExecLog_HappyPath(t *testing.T) {
 	m.info.Port = 9090
 	m.launchTicketFunc = func() (string, error) { return "tkt-dl", nil }
 
-	run := &model.Run{ID: "r-1", TaskName: "task-A"}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(&model.Run{ID: "r-1", TaskName: "task-A"}))
 
 	cmd := m.downloadExecLog()
 	if cmd == nil {
@@ -229,9 +227,7 @@ func TestModel_DownloadExecLog_RunMissingTaskOrIDReturnsNil(t *testing.T) {
 	m := newTestModel(nil)
 	m.launchTicketFunc = func() (string, error) { return "ok", nil }
 
-	run := &model.Run{ID: "", TaskName: ""}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(&model.Run{ID: "", TaskName: ""}))
 	if m.downloadExecLog() != nil {
 		t.Fatal("expected nil for empty TaskName/ID")
 	}
@@ -265,9 +261,7 @@ func TestModel_TickCmd_ReturnsTickMsg(t *testing.T) {
 
 func TestCloseExecView_SetsExecListFocusedWhenPanelMain(t *testing.T) {
 	m := newTestModel(nil)
-	run := &model.Run{ID: "r1", TaskName: "t1"}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(&model.Run{ID: "r1", TaskName: "t1"}))
 	m.panelFocus = uikit.PanelMain
 
 	m.closeExecView()

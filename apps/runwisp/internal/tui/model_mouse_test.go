@@ -51,8 +51,7 @@ func TestMouseHandlers_Guards(t *testing.T) {
 
 	t.Run("handleExecViewClick with nil execView.Run returns nil cmd", func(t *testing.T) {
 		m := newTestModel(nil)
-		ev := execlist.NewExecView(nil)
-		m.execView = &ev
+		m.execView = new(execlist.NewExecView(nil))
 		if _, cmd := m.handleExecViewClick(100, 5); cmd != nil {
 			t.Fatal("expected nil cmd when execView.Run is nil")
 		}
@@ -75,9 +74,7 @@ func TestHandleMouse_MotionUpdatesHoverCoords(t *testing.T) {
 
 func TestScrollWheelUp_WithExecViewScrollsPaneUp(t *testing.T) {
 	m := newTestModel(nil)
-	run := &model.Run{ID: "r1", TaskName: "t1", Status: model.PhaseRunning}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(&model.Run{ID: "r1", TaskName: "t1", Status: model.PhaseRunning}))
 	if cmd := m.scrollWheelUp(100); cmd != nil {
 		t.Fatalf("expected nil cmd, got %v", cmd)
 	}
@@ -88,9 +85,7 @@ func TestScrollWheelUp_WithExecViewScrollsPaneUp(t *testing.T) {
 
 func TestScrollWheelDown_WithExecViewScrollsPaneDown(t *testing.T) {
 	m := newTestModel(nil)
-	run := &model.Run{ID: "r1", TaskName: "t1", Status: model.PhaseRunning}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(&model.Run{ID: "r1", TaskName: "t1", Status: model.PhaseRunning}))
 	if cmd := m.scrollWheelDown(100); cmd != nil {
 		t.Fatalf("expected nil cmd, got %v", cmd)
 	}
@@ -272,9 +267,7 @@ func TestHandleMouse_WheelUpPress(t *testing.T) {
 // the same as the keyboard path.
 func TestHandleMouse_WheelUpToTopLoadsOlderLogs(t *testing.T) {
 	m := newTestModel(nil)
-	run := &model.Run{ID: "r-1", TaskName: "t1", Status: model.PhaseEnded}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(&model.Run{ID: "r-1", TaskName: "t1", Status: model.PhaseEnded}))
 	for n := int64(300); n < 310; n++ {
 		m.execView.Pane.AppendLogLine(n, "stdout", "line", 0)
 	}

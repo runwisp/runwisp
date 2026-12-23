@@ -148,9 +148,7 @@ func TestBuildHelpText_NotificationsPageHint(t *testing.T) {
 
 func TestBuildHelpText_ExecViewHintIncludesQuit(t *testing.T) {
 	m := newTestModel(nil)
-	run := &model.Run{ID: "r1", TaskName: "t1", Status: model.PhaseRunning}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(&model.Run{ID: "r1", TaskName: "t1", Status: model.PhaseRunning}))
 	got := m.buildHelpText().String()
 	if !strings.Contains(got, "q/^C quit") {
 		t.Fatalf("expected quit hint in exec-view help, got: %q", got)
@@ -405,8 +403,7 @@ func TestAppendExecViewActionHints_AllActionsAndExtras(t *testing.T) {
 
 	t.Run("Nil Run returns parts unchanged", func(t *testing.T) {
 		m := newTestModel(nil)
-		ev := execlist.NewExecView(nil)
-		m.execView = &ev
+		m.execView = new(execlist.NewExecView(nil))
 		parts := m.appendExecViewActionHints(helpBar{{"original", prioNav}})
 		if len(parts) != 1 || parts[0].text != "original" {
 			t.Fatalf("expected unchanged parts, got: %v", parts)

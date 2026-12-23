@@ -35,8 +35,7 @@ func runListModel(t *testing.T, ids ...string) Model {
 
 func TestRunListFocused_FalseWhenExecViewOpen(t *testing.T) {
 	m := runListModel(t, "a")
-	ev := execlist.NewExecView(&model.Run{ID: "a", TaskName: "task"})
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(&model.Run{ID: "a", TaskName: "task"}))
 	if m.runListFocused() {
 		t.Fatal("an open exec view must take focus away from the run list")
 	}

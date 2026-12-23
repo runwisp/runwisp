@@ -320,8 +320,7 @@ func TestConfirmHelpers_Guards(t *testing.T) {
 	t.Run("confirmStop with non-running run returns nil", func(t *testing.T) {
 		m := newTestModel(nil)
 		run := &model.Run{ID: "r1", TaskName: "t1", Status: model.PhaseEnded}
-		ev := execlist.NewExecView(run)
-		m.execView = &ev
+		m.execView = new(execlist.NewExecView(run))
 		if m.confirmStop() != nil {
 			t.Fatal("expected nil cmd for non-running run")
 		}
@@ -368,8 +367,7 @@ func TestDeleteCurrentRun_ActsImmediately(t *testing.T) {
 	m := newTestModel(nil)
 	r := model.ReasonSuccess
 	run := &model.Run{ID: "r1", TaskName: "t1", Status: model.PhaseEnded, EndReason: &r}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(run))
 
 	if !m.execView.CanDelete() {
 		t.Fatal("precondition: ended run with EndReason must be deletable")
@@ -386,8 +384,7 @@ func TestDeleteCurrentRun_ActsImmediately(t *testing.T) {
 func TestShowRunParams_OpensDialogWhenRunHasParams(t *testing.T) {
 	m := newTestModel(nil)
 	run := &model.Run{ID: "r1", TaskName: "t1", Status: model.PhaseEnded, Params: map[string]string{"k": "v"}}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(run))
 
 	m.showRunParams()
 	if !m.dialogs.Has(dlgRunParams) {
@@ -398,8 +395,7 @@ func TestShowRunParams_OpensDialogWhenRunHasParams(t *testing.T) {
 func TestShowRunParams_NoopWhenNoParams(t *testing.T) {
 	m := newTestModel(nil)
 	run := &model.Run{ID: "r1", TaskName: "t1", Status: model.PhaseEnded}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(run))
 
 	m.showRunParams()
 	if m.dialogs.Has(dlgRunParams) {
@@ -412,8 +408,7 @@ func TestShowRunParams_NoopWhenNoParams(t *testing.T) {
 func TestDeleteCurrentRun_GuardsAgainstRunning(t *testing.T) {
 	m := newTestModel(nil)
 	run := &model.Run{ID: "r1", TaskName: "t1", Status: model.PhaseRunning}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(run))
 
 	if m.deleteCurrentRun() != nil {
 		t.Fatal("expected nil cmd for running run")
@@ -463,8 +458,7 @@ func TestConfirmAction_DispatchesToEveryAction(t *testing.T) {
 	t.Run("Stop with running exec queues stop dialog", func(t *testing.T) {
 		m := newTestModel(nil)
 		run := &model.Run{ID: "r1", TaskName: "t1", Status: model.PhaseRunning}
-		ev := execlist.NewExecView(run)
-		m.execView = &ev
+		m.execView = new(execlist.NewExecView(run))
 		m.confirmAction(confirmActionStop)
 		if !m.dialogs.Has(dlgConfirm) {
 			t.Fatal("expected Stop to queue a dialog for a running run")
@@ -475,8 +469,7 @@ func TestConfirmAction_DispatchesToEveryAction(t *testing.T) {
 		m := newTestModel(nil)
 		r := model.ReasonFailed
 		run := &model.Run{ID: "r1", TaskName: "t1", Status: model.PhaseEnded, EndReason: &r}
-		ev := execlist.NewExecView(run)
-		m.execView = &ev
+		m.execView = new(execlist.NewExecView(run))
 		if !run.IsRetryable() {
 			t.Skip("precondition: ended run with error reason must be retryable")
 		}
@@ -490,8 +483,7 @@ func TestConfirmAction_DispatchesToEveryAction(t *testing.T) {
 		m := newTestModel(nil)
 		r := model.ReasonSuccess
 		run := &model.Run{ID: "r1", TaskName: "t1", Status: model.PhaseEnded, EndReason: &r}
-		ev := execlist.NewExecView(run)
-		m.execView = &ev
+		m.execView = new(execlist.NewExecView(run))
 		if m.confirmAction(confirmActionDelete) == nil {
 			t.Fatal("expected Delete to return a command for a deletable run")
 		}
@@ -541,9 +533,7 @@ func TestActionConfirm(t *testing.T) {
 // the showConfirmDialog call site is covered.
 func TestConfirmStop_HappyPath(t *testing.T) {
 	m := newTestModel(nil)
-	run := &model.Run{ID: "r1", TaskName: "t1", Status: model.PhaseRunning}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(&model.Run{ID: "r1", TaskName: "t1", Status: model.PhaseRunning}))
 	m.confirmStop()
 	if !m.dialogs.Has(dlgConfirm) {
 		t.Fatal("expected Stop dialog for running execution")
@@ -556,8 +546,7 @@ func TestRetryRun_HappyPath(t *testing.T) {
 	m := newTestModel(nil)
 	r := model.ReasonFailed
 	run := &model.Run{ID: "r1", TaskName: "t1", Status: model.PhaseEnded, EndReason: &r}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(run))
 	m.retryRun()
 	if !m.dialogs.Has(dlgConfirm) {
 		t.Fatal("expected retry to queue a confirm dialog for a retryable run")
@@ -651,9 +640,7 @@ func TestApplySidebarSelectionChange_TaskChangedFiresFetchAndResetsCursor(t *tes
 func TestApplySidebarSelectionChange_WithExecViewClosesIt(t *testing.T) {
 	tasks := []model.Task{{Name: "backup"}}
 	m := newTestModel(tasks)
-	run := &model.Run{ID: "r1", TaskName: "t1"}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(&model.Run{ID: "r1", TaskName: "t1"}))
 
 	prevPage := m.sidebar.ActivePage()
 	prevTask := m.sidebar.ActiveTask()

@@ -18,8 +18,7 @@ import (
 
 // openLog puts m in the log view of run r-1 with lines from..to loaded.
 func openLog(m Model, from, to int64) Model {
-	ev := execlist.NewExecView(&model.Run{ID: "r-1", TaskName: "t1", Status: model.PhaseEnded})
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(&model.Run{ID: "r-1", TaskName: "t1", Status: model.PhaseEnded}))
 	m.panelFocus = uikit.PanelMain
 	updated, _ := m.handleLogTailLoaded(uikit.LogTailLoadedMsg{RunID: "r-1", Lines: contiguousLines(from, to), Finalized: true})
 	return updated.(Model)

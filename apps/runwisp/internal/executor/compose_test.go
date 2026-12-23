@@ -571,15 +571,13 @@ func TestComposeBackend_Start_StackModeNoReclaimOrCleanup(t *testing.T) {
 func TestComposeBackend_Start_RejectsWrongExecutionType(t *testing.T) {
 	b := &ComposeBackend{dockerCmd: "docker"}
 	_, err := b.Start(context.Background(), &model.Task{}, nil, &model.ShellExecution{Script: "noop"})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "non-compose")
+	require.ErrorContains(t, err, "non-compose")
 }
 
 func TestComposeBackend_Start_RejectsEmptyFile(t *testing.T) {
 	b := &ComposeBackend{dockerCmd: "docker"}
 	_, err := b.Start(context.Background(), &model.Task{}, nil, &model.ComposeExecution{Service: "x"})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "file")
+	require.ErrorContains(t, err, "file")
 }
 
 func TestComposeBackend_Start_PropagatesExitCode(t *testing.T) {
@@ -622,8 +620,7 @@ func TestComposeBackend_ProbeNeedsAnEngine(t *testing.T) {
 	b := &ComposeBackend{dockerCmd: "docker"}
 
 	err := b.Probe(t.Context())
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "no Docker or Podman engine reachable")
+	require.ErrorContains(t, err, "no Docker or Podman engine reachable")
 
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "engine"), nil, 0o600))
 	assert.NoError(t, b.Probe(t.Context()))
@@ -743,8 +740,7 @@ func TestComposeBackend_Start_ContextCancelledBeforeStart(t *testing.T) {
 	b := &ComposeBackend{dockerCmd: "docker", avail: true} // the cancelled ctx would fail the probe first
 	ce := &model.ComposeExecution{File: "/tmp/dc.yml", Service: "web", Mode: model.ComposeModeRun}
 	_, err := b.Start(ctx, &model.Task{}, &model.Run{}, ce)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "start docker compose")
+	require.ErrorContains(t, err, "start docker compose")
 }
 
 // TestComposeBackend_ReprobesAfterTransientFailure: a transient first-probe
@@ -785,8 +781,7 @@ func TestComposeBackend_StartReturnsErrorWhenUnavailable(t *testing.T) {
 	b := NewComposeBackend("fp-test")
 	_, err := b.Start(context.Background(), &model.Task{}, &model.Run{},
 		&model.ComposeExecution{File: "/tmp/dc.yml", Service: "web", Mode: model.ComposeModeRun})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "docker compose unavailable")
+	require.ErrorContains(t, err, "docker compose unavailable")
 }
 
 // installDockerShim drops a minimal shell script named `docker` into shimDir,

@@ -21,6 +21,18 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// heartbeatService is a running service as the daemon normalises it.
+func heartbeatService() *model.Task {
+	return &model.Task{
+		Name:          "heartbeat",
+		Kind:          model.KindService,
+		ManualTrigger: true,
+		Restart:       model.RestartAlways,
+		Instances:     1,
+		MaxConcurrent: 1,
+	}
+}
+
 func shellAvailable() executor.Availability {
 	return executor.Availability{Shell: executor.BackendStatus{Available: true}}
 }
@@ -345,17 +357,10 @@ func TestHandleServiceApply_RequiresTaskID(t *testing.T) {
 // the override path never starts the service (control owns running/stopped).
 func TestHandleServiceApply_MergesOntoExistingTOMLService(t *testing.T) {
 	origExec := &model.ShellExecution{Script: "heartbeat.sh"}
-	existing := &model.Task{
-		Name:          "heartbeat",
-		Kind:          model.KindService,
-		ManualTrigger: true,
-		Restart:       model.RestartAlways,
-		Instances:     1,
-		MaxConcurrent: 1,
-		WorkingDir:    "/srv/app",
-		DependsOn:     []string{"pg"},
-		ExecutionDef:  origExec,
-	}
+	existing := heartbeatService()
+	existing.WorkingDir = "/srv/app"
+	existing.DependsOn = []string{"pg"}
+	existing.ExecutionDef = origExec
 	h := newDispatchHandler(shellAvailable(), map[string]*model.Task{"heartbeat": existing})
 	runner := h.taskManager.(*fakeTaskRunner)
 
@@ -384,15 +389,8 @@ func TestHandleServiceApply_MergesOntoExistingTOMLService(t *testing.T) {
 // and would fail every reconnect re-apply).
 func TestHandleServiceApply_MergeKeepsCommandOnNullScript(t *testing.T) {
 	origExec := &model.ShellExecution{Script: "heartbeat.sh"}
-	existing := &model.Task{
-		Name:          "heartbeat",
-		Kind:          model.KindService,
-		ManualTrigger: true,
-		Restart:       model.RestartAlways,
-		Instances:     1,
-		MaxConcurrent: 1,
-		ExecutionDef:  origExec,
-	}
+	existing := heartbeatService()
+	existing.ExecutionDef = origExec
 	h := newDispatchHandler(shellAvailable(), map[string]*model.Task{"heartbeat": existing})
 	runner := h.taskManager.(*fakeTaskRunner)
 
@@ -413,16 +411,9 @@ func TestHandleServiceApply_MergeKeepsCommandOnNullScript(t *testing.T) {
 // When the payload carries a script (the operator overrode the command), the
 // merge replaces the exec def while still preserving the rest of the definition.
 func TestHandleServiceApply_MergeAppliesOverriddenScript(t *testing.T) {
-	existing := &model.Task{
-		Name:          "heartbeat",
-		Kind:          model.KindService,
-		ManualTrigger: true,
-		Restart:       model.RestartAlways,
-		Instances:     1,
-		MaxConcurrent: 1,
-		WorkingDir:    "/srv/app",
-		ExecutionDef:  &model.ShellExecution{Script: "old.sh"},
-	}
+	existing := heartbeatService()
+	existing.WorkingDir = "/srv/app"
+	existing.ExecutionDef = &model.ShellExecution{Script: "old.sh"}
 	h := newDispatchHandler(shellAvailable(), map[string]*model.Task{"heartbeat": existing})
 	runner := h.taskManager.(*fakeTaskRunner)
 
@@ -446,15 +437,8 @@ func TestHandleServiceApply_MergeAppliesOverriddenScript(t *testing.T) {
 // left as they were.
 func TestHandleServiceApply_MergeOverlaysRestartFields(t *testing.T) {
 	backoff := protocol.BackoffExponential
-	existing := &model.Task{
-		Name:          "heartbeat",
-		Kind:          model.KindService,
-		ManualTrigger: true,
-		Restart:       model.RestartAlways,
-		Instances:     1,
-		MaxConcurrent: 1,
-		ExecutionDef:  &model.ShellExecution{Script: "heartbeat.sh"},
-	}
+	existing := heartbeatService()
+	existing.ExecutionDef = &model.ShellExecution{Script: "heartbeat.sh"}
 	h := newDispatchHandler(shellAvailable(), map[string]*model.Task{"heartbeat": existing})
 	runner := h.taskManager.(*fakeTaskRunner)
 
@@ -478,15 +462,8 @@ func TestHandleServiceApply_MergeOverlaysRestartFields(t *testing.T) {
 // error (and propagates out of HandleServiceApply) rather than clobbering the
 // live definition.
 func TestHandleServiceApply_MergeInvalidScriptOverrideRejected(t *testing.T) {
-	existing := &model.Task{
-		Name:          "heartbeat",
-		Kind:          model.KindService,
-		ManualTrigger: true,
-		Restart:       model.RestartAlways,
-		Instances:     1,
-		MaxConcurrent: 1,
-		ExecutionDef:  &model.ShellExecution{Script: "heartbeat.sh"},
-	}
+	existing := heartbeatService()
+	existing.ExecutionDef = &model.ShellExecution{Script: "heartbeat.sh"}
 	h := newDispatchHandler(shellAvailable(), map[string]*model.Task{"heartbeat": existing})
 
 	err := h.HandleServiceApply(protocol.ServiceApply{
@@ -504,15 +481,8 @@ func TestHandleServiceApply_MergeInvalidScriptOverrideRejected(t *testing.T) {
 // A script override whose execution type has no available backend is a conflict
 // on the merge path, mirroring the build path.
 func TestHandleServiceApply_MergeUnavailableBackendRejected(t *testing.T) {
-	existing := &model.Task{
-		Name:          "heartbeat",
-		Kind:          model.KindService,
-		ManualTrigger: true,
-		Restart:       model.RestartAlways,
-		Instances:     1,
-		MaxConcurrent: 1,
-		ExecutionDef:  &model.ShellExecution{Script: "heartbeat.sh"},
-	}
+	existing := heartbeatService()
+	existing.ExecutionDef = &model.ShellExecution{Script: "heartbeat.sh"}
 	h := newDispatchHandler(executor.Availability{}, map[string]*model.Task{"heartbeat": existing})
 
 	err := h.HandleServiceApply(protocol.ServiceApply{
@@ -765,15 +735,8 @@ func TestHandleServiceApply_RejectsInstanceCountAboveCap(t *testing.T) {
 // Regression (Bug 4c): the merge path enforces the same cap and leaves the live
 // definition unchanged when the payload asks for too many instances.
 func TestHandleServiceApply_MergeRejectsInstanceCountAboveCap(t *testing.T) {
-	existing := &model.Task{
-		Name:          "heartbeat",
-		Kind:          model.KindService,
-		ManualTrigger: true,
-		Restart:       model.RestartAlways,
-		Instances:     1,
-		MaxConcurrent: 1,
-		ExecutionDef:  &model.ShellExecution{Script: "heartbeat.sh"},
-	}
+	existing := heartbeatService()
+	existing.ExecutionDef = &model.ShellExecution{Script: "heartbeat.sh"}
 	h := newDispatchHandler(shellAvailable(), map[string]*model.Task{"heartbeat": existing})
 
 	err := h.HandleServiceApply(protocol.ServiceApply{
@@ -916,16 +879,9 @@ func TestHandleServiceControl_ResolvesBareNameAndStationID(t *testing.T) {
 // Each apply starts from the TOML definition, so an override the station
 // stops sending (reset) gives the TOML's command and env back.
 func TestHandleServiceApply_MergeResetsToTOML(t *testing.T) {
-	toml := &model.Task{
-		Name:          "heartbeat",
-		Kind:          model.KindService,
-		ManualTrigger: true,
-		Restart:       model.RestartAlways,
-		Instances:     1,
-		MaxConcurrent: 1,
-		Env:           map[string]string{"A": "1"},
-		ExecutionDef:  &model.ShellExecution{Script: "heartbeat.sh"},
-	}
+	toml := heartbeatService()
+	toml.Env = map[string]string{"A": "1"}
+	toml.ExecutionDef = &model.ShellExecution{Script: "heartbeat.sh"}
 	live := *toml
 	h := newDispatchHandler(shellAvailable(), map[string]*model.Task{"heartbeat": &live})
 	h.localTasks = runtime.NewTaskRegistry(map[string]*model.Task{"heartbeat": toml})

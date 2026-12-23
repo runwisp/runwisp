@@ -52,8 +52,7 @@ func TestResolveRunAs_ExplicitGroupOverridesPrimary(t *testing.T) {
 
 func TestResolveRunAs_UnknownUser(t *testing.T) {
 	_, err := resolveRunAs("runwisp-no-such-user-9d3f")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "unknown user")
+	require.ErrorContains(t, err, "unknown user")
 }
 
 func TestResolveRunAs_UnknownGroup(t *testing.T) {
@@ -61,8 +60,7 @@ func TestResolveRunAs_UnknownGroup(t *testing.T) {
 	require.NoError(t, err)
 
 	_, err = resolveRunAs(cur.Username + ":runwisp-no-such-group-9d3f")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "unknown group")
+	require.ErrorContains(t, err, "unknown group")
 }
 
 func TestResolveRunAs_MalformedSpec(t *testing.T) {
@@ -79,8 +77,7 @@ func TestResolveRunAs_NumericNoAccountNeedsGroup(t *testing.T) {
 	}
 
 	_, err := resolveRunAs(orphan)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "explicit group")
+	require.ErrorContains(t, err, "explicit group")
 
 	ra, err := resolveRunAs(orphan + ":" + orphan)
 	require.NoError(t, err)

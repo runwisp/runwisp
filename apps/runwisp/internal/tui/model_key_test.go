@@ -40,9 +40,7 @@ func TestHandleKeyN_OpensNotificationsPage(t *testing.T) {
 
 func TestHandleKeyN_WithExecViewReturnsFalse(t *testing.T) {
 	m := newTestModel(nil)
-	run := &model.Run{ID: "run1", TaskName: "task1"}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(&model.Run{ID: "run1", TaskName: "task1"}))
 
 	_, _, handled := handleKeyN(m, keyMsg("n"))
 	if handled {
@@ -67,9 +65,7 @@ func TestHandleKeyEsc_NotificationsBackToSidebar(t *testing.T) {
 
 func TestHandleKeyEsc_ExecViewNonFullscreen(t *testing.T) {
 	m := newTestModel(nil)
-	run := &model.Run{ID: "r1", TaskName: "t1"}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(&model.Run{ID: "r1", TaskName: "t1"}))
 
 	newM, _, handled := handleKeyEsc(m, keyMsgSpecial(tea.KeyEsc))
 	if !handled {
@@ -114,9 +110,7 @@ func TestHandleKeyBackspace_NoExecViewReturnsFalse(t *testing.T) {
 
 func TestHandleKeyBackspace_WithExecView(t *testing.T) {
 	m := newTestModel(nil)
-	run := &model.Run{ID: "r1", TaskName: "t1"}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(&model.Run{ID: "r1", TaskName: "t1"}))
 
 	newM, _, handled := handleKeyBackspace(m, keyMsgSpecial(tea.KeyBackspace))
 	if !handled {
@@ -139,9 +133,7 @@ func TestHandleKeyF_NoExecViewReturnsFalse(t *testing.T) {
 
 func TestHandleKeyF_WithExecViewTogglesFullscreen(t *testing.T) {
 	m := newTestModel(nil)
-	run := &model.Run{ID: "r1", TaskName: "t1"}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(&model.Run{ID: "r1", TaskName: "t1"}))
 
 	if m.execView.Fullscreen() {
 		t.Fatal("expected not fullscreen initially")
@@ -274,9 +266,7 @@ func TestHandleKeyRight_ExecViewFullscreenReturnsFalse(t *testing.T) {
 
 func TestHandleKeyRight_ExecViewNonFullscreenSidebarFocuseMain(t *testing.T) {
 	m := newTestModel(nil)
-	run := &model.Run{ID: "r1", TaskName: "t1"}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(&model.Run{ID: "r1", TaskName: "t1"}))
 	// panelFocus is PanelSidebar by default
 
 	newM, _, handled := handleKeyRight(m, keyMsgSpecial(tea.KeyRight))
@@ -290,9 +280,7 @@ func TestHandleKeyRight_ExecViewNonFullscreenSidebarFocuseMain(t *testing.T) {
 
 func TestHandleKeyRight_ExecViewNonFullscreenMainPanelReturnsFalse(t *testing.T) {
 	m := newTestModel(nil)
-	run := &model.Run{ID: "r1", TaskName: "t1"}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(&model.Run{ID: "r1", TaskName: "t1"}))
 	m.panelFocus = uikit.PanelMain
 
 	_, _, handled := handleKeyRight(m, keyMsgSpecial(tea.KeyRight))
@@ -335,9 +323,7 @@ func TestHandleKeyEnter_SidebarVersionFocused_ShowsNewReleaseDialog(t *testing.T
 func TestHandleKeyEnter_SidebarWithExecView(t *testing.T) {
 	m := newTestModel(nil)
 	// panelFocus = PanelSidebar by default
-	run := &model.Run{ID: "r1", TaskName: "t1"}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(&model.Run{ID: "r1", TaskName: "t1"}))
 
 	newM, _, handled := handleKeyEnter(m, keyMsgSpecial(tea.KeyEnter))
 	if handled {
@@ -609,8 +595,7 @@ func TestHandleKeyD_NoExecViewReturnsFalse(t *testing.T) {
 func TestHandleKeyDCapital_DeletableRun_ReturnsHandled(t *testing.T) {
 	m := newTestModel(nil)
 	success := model.ReasonSuccess
-	ev := execlist.NewExecView(&model.Run{ID: "r1", TaskName: "t1", Status: model.PhaseEnded, EndReason: &success})
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(&model.Run{ID: "r1", TaskName: "t1", Status: model.PhaseEnded, EndReason: &success}))
 
 	_, cmd, handled := handleKeyD(m, keyMsg("D"))
 	if !handled {
@@ -623,8 +608,7 @@ func TestHandleKeyDCapital_DeletableRun_ReturnsHandled(t *testing.T) {
 
 func TestHandleKeyDCapital_RunningRun_NoOp(t *testing.T) {
 	m := newTestModel(nil)
-	ev := execlist.NewExecView(&model.Run{ID: "r1", TaskName: "t1", Status: model.PhaseRunning})
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(&model.Run{ID: "r1", TaskName: "t1", Status: model.PhaseRunning}))
 
 	_, cmd, handled := handleKeyD(m, keyMsg("D"))
 	if !handled {
@@ -793,9 +777,7 @@ func TestHandleKeyR_CapitalRReloadsConfig(t *testing.T) {
 func TestHandleKeyR_WithExecViewRetry(t *testing.T) {
 	m := newTestModel(nil)
 	reason := model.ReasonFailed
-	run := &model.Run{ID: "r1", TaskName: "t1", Status: model.PhaseEnded, EndReason: &reason}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(&model.Run{ID: "r1", TaskName: "t1", Status: model.PhaseEnded, EndReason: &reason}))
 	_, _, handled := handleKeyRExecView(m)
 	if !handled {
 		t.Fatal("expected handled=true for execView with retry action")
@@ -1228,8 +1210,7 @@ func TestHandleKeyRExecView_DefaultAction(t *testing.T) {
 	m := newTestModel(nil)
 	// Pending status produces an action like ActionStop or none; in any case
 	// the default branch returns handled=true with nil cmd.
-	ev := execlist.NewExecView(&model.Run{ID: "r-1234567890", TaskName: "t1", Status: model.PhasePending})
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(&model.Run{ID: "r-1234567890", TaskName: "t1", Status: model.PhasePending}))
 	_, _, handled := handleKeyRExecView(m)
 	if !handled {
 		t.Fatal("expected handled=true for default exec view r")
@@ -1253,8 +1234,7 @@ func TestHandleKeyD_FullscreenReturnsFalse(t *testing.T) {
 func TestHandleKeyD_LowerCaseDDownload(t *testing.T) {
 	m := newTestModel(nil)
 	m.launchTicketFunc = func() (string, error) { return "tkt", nil }
-	ev := execlist.NewExecView(&model.Run{ID: "r-1234567890", TaskName: "t1"})
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(&model.Run{ID: "r-1234567890", TaskName: "t1"}))
 
 	_, cmd, handled := handleKeyD(m, keyMsg("d"))
 	if !handled {
@@ -1374,9 +1354,7 @@ func TestHandleKeyUpHome_CursorTopBoundary(t *testing.T) {
 // sidebar can also react to Enter).
 func TestHandleKey_ExtraCmdWithUnhandled(t *testing.T) {
 	m := newTestModel(nil)
-	run := &model.Run{ID: "r-1", TaskName: "t1", Status: model.PhaseRunning}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(&model.Run{ID: "r-1", TaskName: "t1", Status: model.PhaseRunning}))
 	// Toggle fullscreen + sync mouse state so the dialog manager records
 	// mouseDisabled=true; the subsequent closeExecView then emits a non-nil
 	// EnableMouseAllMotion cmd, satisfying `extraCmd != nil`.
@@ -1410,8 +1388,7 @@ func TestCanOpenLogSearch_NoClient(t *testing.T) {
 
 func TestCanOpenLogSearch_ExecViewRun(t *testing.T) {
 	m := newTestModel(nil)
-	ev := execlist.NewExecView(&model.Run{ID: "r1", TaskName: "t1"})
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(&model.Run{ID: "r1", TaskName: "t1"}))
 	if !m.canOpenLogSearch() {
 		t.Fatal("expected true when execView has a run")
 	}
@@ -1438,8 +1415,7 @@ func TestCanOpenLogSearch_NoSelection(t *testing.T) {
 
 func TestOpenLogSearch_FromExecView(t *testing.T) {
 	m := newTestModel(nil)
-	ev := execlist.NewExecView(&model.Run{ID: "r1", TaskName: "task-x"})
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(&model.Run{ID: "r1", TaskName: "task-x"}))
 
 	got := m.openLogSearch()
 	if got.logSearch == nil {
