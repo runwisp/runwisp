@@ -4,6 +4,7 @@
 package uikit
 
 import (
+	"cmp"
 	"fmt"
 	"image/color"
 	"math"
@@ -210,10 +211,7 @@ func InstancesLabel(n int) string {
 // FormatTimestamp renders a timestamp as "2006-01-02 15:04:05" in loc. A nil loc
 // means the process zone.
 func FormatTimestamp(t time.Time, loc *time.Location) string {
-	if loc == nil {
-		loc = time.Local
-	}
-	return t.In(loc).Format("2006-01-02 15:04:05")
+	return t.In(cmp.Or(loc, time.Local)).Format("2006-01-02 15:04:05")
 }
 
 // RelativeTime returns a short human string ("just now", "5m ago",
@@ -255,9 +253,7 @@ func RelativeTime(t, now time.Time) string {
 // ago: "", "14:32", "5m ago" or "Dec 12", "23:10", "1d ago". The clock is
 // what lines up with other logs, the age is what tells a fresh run apart.
 func StampParts(t, now time.Time, loc *time.Location) (date, clock, age string) {
-	if loc == nil {
-		loc = time.Local
-	}
+	loc = cmp.Or(loc, time.Local)
 	lt, ln := t.In(loc), now.In(loc)
 	if y, m, d := lt.Date(); y != ln.Year() || m != ln.Month() || d != ln.Day() {
 		date = lt.Format("Jan _2")

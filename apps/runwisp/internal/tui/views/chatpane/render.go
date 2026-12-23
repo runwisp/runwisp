@@ -4,6 +4,7 @@
 package chatpane
 
 import (
+	"cmp"
 	"fmt"
 	"image/color"
 	"slices"
@@ -488,11 +489,7 @@ func (m *Model) agent() string {
 }
 
 func (m *Model) clock(t time.Time) string {
-	loc := m.cfg.Loc
-	if loc == nil {
-		loc = time.Local
-	}
-	return t.In(loc).Format("15:04")
+	return t.In(cmp.Or(m.cfg.Loc, time.Local)).Format("15:04")
 }
 
 // lastText is the index of the last text block, or -1.

@@ -293,31 +293,20 @@ func Select(tasks []TaskOverview, query string, f Filter, by SortKey) []TaskOver
 }
 
 func comparator(by SortKey) func(a, b TaskOverview) int {
-	byName := func(a, b TaskOverview) int { return cmp.Compare(a.Task.Name, b.Task.Name) }
-	byNext := func(a, b TaskOverview) int { return compareOptional(a.NextRun, b.NextRun, 1) }
-	byLast := func(a, b TaskOverview) int {
-		return compareOptional(lastActivity(a), lastActivity(b), -1)
-	}
-	byState := func(a, b TaskOverview) int { return cmp.Compare(a.State, b.State) }
-	chain := func(cs ...func(a, b TaskOverview) int) func(a, b TaskOverview) int {
-		return func(a, b TaskOverview) int {
-			for _, c := range cs {
-				if r := c(a, b); r != 0 {
-					return r
-				}
-			}
-			return 0
+	return func(a, b TaskOverview) int {
+		byName := cmp.Compare(a.Task.Name, b.Task.Name)
+		byNext := compareOptional(a.NextRun, b.NextRun, 1)
+		byLast := compareOptional(lastActivity(a), lastActivity(b), -1)
+		switch by {
+		case SortName:
+			return byName
+		case SortNextRun:
+			return cmp.Or(byNext, byLast, byName)
+		case SortLastActivity:
+			return cmp.Or(byLast, byNext, byName)
 		}
+		return cmp.Or(cmp.Compare(a.State, b.State), byLast, byNext, byName)
 	}
-	switch by {
-	case SortName:
-		return byName
-	case SortNextRun:
-		return chain(byNext, byLast, byName)
-	case SortLastActivity:
-		return chain(byLast, byNext, byName)
-	}
-	return chain(byState, byLast, byNext, byName)
 }
 
 func lastActivity(o TaskOverview) *time.Time {

@@ -4,6 +4,7 @@
 package dashboard
 
 import (
+	"cmp"
 	"fmt"
 	"image/color"
 	"slices"
@@ -503,9 +504,7 @@ func (d *Dashboard) View(data Data, head string, w, h int, now time.Time) string
 	if !slices.Contains(d.tabs(), d.filter) {
 		d.filter = FilterAll
 	}
-	if data.Loc == nil {
-		data.Loc = time.Local
-	}
+	data.Loc = cmp.Or(data.Loc, time.Local)
 	ov := Build(Inputs{
 		Tasks: data.Tasks, LastRuns: data.LastRuns, LastEnded: data.LastEnded, Running: d.running,
 		NextRuns: data.NextRuns, Paused: data.Paused, Stopped: data.Stopped,

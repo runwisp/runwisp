@@ -38,7 +38,6 @@ type ExecWindow struct {
 	totalCount   int    // server-reported total
 	windowStart  int    // offset of items[0] in the full virtual list
 	items        []uikit.ExecListItem
-	idSet        map[string]struct{} // dedup for SSE upserts
 	loading      bool
 	loc          *time.Location // daemon zone for TimeAgo labels; nil = process zone
 	// gen counts window resets (a task or status filter change). A fetch is
@@ -97,10 +96,7 @@ var sortCycle = []runSort{
 }
 
 func NewExecWindow(client *apiclient.Client) *ExecWindow {
-	return &ExecWindow{
-		client: client,
-		idSet:  make(map[string]struct{}),
-	}
+	return &ExecWindow{client: client}
 }
 
 func newExecListItem(run model.Run) uikit.ExecListItem {
@@ -108,10 +104,6 @@ func newExecListItem(run model.Run) uikit.ExecListItem {
 		Run:      run,
 		Duration: uikit.FormatDuration(run),
 	}
-}
-
-func refreshExecListItem(item *uikit.ExecListItem) {
-	item.Duration = uikit.FormatDuration(item.Run)
 }
 
 // SetLocation sets the zone used for the list's absolute time labels (the
@@ -165,7 +157,6 @@ func (w *ExecWindow) clearLocked() {
 	w.loading = false
 	w.items = nil
 	w.baselines = nil
-	w.idSet = make(map[string]struct{})
 	w.windowStart = 0
 	w.totalCount = 0
 }
@@ -216,12 +207,7 @@ func (w *ExecWindow) StatusFilter() string {
 // next returns the element after cur in cycle, wrapping around. If cur is not in
 // cycle, the first element is returned.
 func next(cycle []string, cur string) string {
-	for i, v := range cycle {
-		if v == cur {
-			return cycle[(i+1)%len(cycle)]
-		}
-	}
-	return cycle[0]
+	return cycle[(slices.Index(cycle, cur)+1)%len(cycle)]
 }
 
 // Item returns the uikit.ExecListItem at virtual index i, or nil if outside the loaded window.
@@ -253,10 +239,7 @@ func (w *ExecWindow) NeedsFetch(scroll, vpH int) bool {
 		return true
 	}
 	// Near the top of the window and the window doesn't start at 0.
-	if scroll <= w.windowStart+fetchAheadMargin && w.windowStart > 0 {
-		return true
-	}
-	return false
+	return scroll <= w.windowStart+fetchAheadMargin && w.windowStart > 0
 }
 
 // FetchAroundCmd returns a tea.Msg-producing function that loads items centered
@@ -287,10 +270,7 @@ func (w *ExecWindow) FetchAroundCmd(scroll, vpH int) func() (FetchResult, error)
 			TaskName:      filter,
 		}
 
-		var runs []model.Run
-		var total int64
-		var err error
-		runs, total, err = w.client.ListRuns(context.Background(), params)
+		runs, total, err := w.client.ListRuns(context.Background(), params)
 		if err != nil {
 			w.mu.Lock()
 			if w.gen == gen {
@@ -327,7 +307,6 @@ func (w *ExecWindow) ApplyFetch(items []uikit.ExecListItem, offset, total int) {
 	w.windowStart = offset
 	w.totalCount = total
 	w.loading = false
-	w.rebuildIDSet()
 }
 
 // Baselines is each task's usual run over the loaded runs, keyed by task name:
@@ -369,14 +348,9 @@ func (w *ExecWindow) UpsertRun(run model.Run) {
 	defer w.mu.Unlock()
 	w.baselines = nil
 
-	if _, exists := w.idSet[run.ID]; exists {
-		for i := range w.items {
-			if w.items[i].Run.ID == run.ID {
-				w.items[i].Run = run
-				refreshExecListItem(&w.items[i])
-				return
-			}
-		}
+	if i := w.indexLocked(run.ID); i >= 0 {
+		w.items[i] = newExecListItem(run)
+		return
 	}
 
 	if w.filterTask != "" && run.TaskName != w.filterTask {
@@ -392,12 +366,9 @@ func (w *ExecWindow) UpsertRun(run model.Run) {
 
 	// New run — prepend when window starts at 0 (i.e. viewing the top).
 	if w.windowStart == 0 {
-		item := newExecListItem(run)
-		w.items = append([]uikit.ExecListItem{item}, w.items...)
-		w.idSet[run.ID] = struct{}{}
+		w.items = append([]uikit.ExecListItem{newExecListItem(run)}, w.items...)
 		if len(w.items) > windowSize+50 {
 			w.items = w.items[:windowSize]
-			w.rebuildIDSet()
 		}
 	}
 	w.totalCount++
@@ -409,32 +380,28 @@ func (w *ExecWindow) UpsertRun(run model.Run) {
 func (w *ExecWindow) RemoveRun(id string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	for i := range w.items {
-		if w.items[i].Run.ID != id {
-			continue
-		}
+	if i := w.indexLocked(id); i >= 0 {
 		w.items = slices.Delete(w.items, i, i+1)
 		w.baselines = nil
-		delete(w.idSet, id)
 		w.totalCount = max(w.totalCount-1, 0)
-		return
 	}
+}
+
+// indexLocked is the position of the run in the loaded window, -1 when it
+// isn't there. The caller must hold w.mu.
+func (w *ExecWindow) indexLocked(id string) int {
+	return slices.IndexFunc(w.items, func(item uikit.ExecListItem) bool { return item.Run.ID == id })
 }
 
 // FindRun returns a copy of the run with the given ID if it exists in the window.
 func (w *ExecWindow) FindRun(id string) *model.Run {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if _, exists := w.idSet[id]; !exists {
+	i := w.indexLocked(id)
+	if i < 0 {
 		return nil
 	}
-	for i := range w.items {
-		if w.items[i].Run.ID == id {
-			run := w.items[i].Run
-			return &run
-		}
-	}
-	return nil
+	return new(w.items[i].Run)
 }
 
 // LatestRunning returns the first running execution for the given task, if in window.
@@ -454,25 +421,10 @@ func (w *ExecWindow) LatestRunning(taskName string) *model.Run {
 func (w *ExecWindow) UpdateVisibleTimes(scroll, vpH int) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	end := scroll + vpH
-	if end > w.windowStart+len(w.items) {
-		end = w.windowStart + len(w.items)
-	}
-	start := max(scroll, w.windowStart)
-	for i := start; i < end; i++ {
-		local := i - w.windowStart
-		if local < 0 || local >= len(w.items) {
-			continue
+	end := min(scroll+vpH-w.windowStart, len(w.items))
+	for i := max(scroll-w.windowStart, 0); i < end; i++ {
+		if item := &w.items[i]; !item.Run.Status.IsTerminal() {
+			item.Duration = uikit.FormatDuration(item.Run)
 		}
-		if !w.items[local].Run.Status.IsTerminal() {
-			w.items[local].Duration = uikit.FormatDuration(w.items[local].Run)
-		}
-	}
-}
-
-func (w *ExecWindow) rebuildIDSet() {
-	w.idSet = make(map[string]struct{}, len(w.items))
-	for i := range w.items {
-		w.idSet[w.items[i].Run.ID] = struct{}{}
 	}
 }

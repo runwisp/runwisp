@@ -85,10 +85,7 @@ func (p *Panel) Upsert(n server.NotificationDTO) bool {
 	p.items[n.ID] = n
 	changed := false
 	if !existed {
-		idx := sort.Search(len(p.ordered), func(i int) bool {
-			return p.ordered[i] < n.ID
-		})
-		p.insertOrdered(idx, n.ID)
+		p.insertOrdered(n.ID)
 		changed = true
 	} else if n.Count != prev.Count ||
 		!prev.LastOccurredAt.Equal(n.LastOccurredAt) ||
@@ -102,11 +99,12 @@ func (p *Panel) Upsert(n server.NotificationDTO) bool {
 	return changed
 }
 
-// insertOrdered splices id into p.ordered at idx and keeps the cursor pinned to
+// insertOrdered splices id into p.ordered, newest first, and keeps the cursor pinned to
 // the same notification: an insert at or above the cursor shifts every tracked
 // row down by one, so the cursor must move with it or actions (open, toggle
 // read) would land on the neighbour that slid under the highlight.
-func (p *Panel) insertOrdered(idx int, id string) {
+func (p *Panel) insertOrdered(id string) {
+	idx := sort.Search(len(p.ordered), func(i int) bool { return p.ordered[i] < id })
 	p.ordered = slices.Insert(p.ordered, idx, id)
 	// The first item lands under the cursor rather than pushing it past the end.
 	if len(p.ordered) > 1 && idx <= p.cursor {
@@ -126,12 +124,7 @@ func (p *Panel) MoveCursor(delta int) bool {
 	if len(p.ordered) == 0 {
 		return false
 	}
-	next := p.cursor + delta
-	if next < 0 {
-		next = 0
-	} else if next >= len(p.ordered) {
-		next = len(p.ordered) - 1
-	}
+	next := min(max(p.cursor+delta, 0), len(p.ordered)-1)
 	if next == p.cursor {
 		return false
 	}
@@ -225,17 +218,11 @@ func (p *Panel) SetUnread(n int) {
 func (p *Panel) LoadHistorical(items []server.NotificationDTO) bool {
 	changed := false
 	for _, n := range items {
-		if n.ID == "" {
-			continue
-		}
-		if _, existed := p.items[n.ID]; existed {
+		if _, existed := p.items[n.ID]; existed || n.ID == "" {
 			continue
 		}
 		p.items[n.ID] = n
-		idx := sort.Search(len(p.ordered), func(i int) bool {
-			return p.ordered[i] < n.ID
-		})
-		p.insertOrdered(idx, n.ID)
+		p.insertOrdered(n.ID)
 		changed = true
 	}
 	if changed {
@@ -251,9 +238,6 @@ func (p *Panel) LoadHistorical(items []server.NotificationDTO) bool {
 func (p *Panel) SyncHistorical(items []server.NotificationDTO) bool {
 	changed := false
 	for _, n := range items {
-		if n.ID == "" {
-			continue
-		}
 		if p.Upsert(n) {
 			changed = true
 		}
