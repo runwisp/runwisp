@@ -290,41 +290,19 @@ func canonicalizeParamDefault(v any) (*string, error) {
 // task-only / service-only fields on top. label ("task" or "service") names
 // the entry kind in error messages.
 func (w *taskServiceWireCore) toTaskCore(name, label string, kind model.TaskKind) (model.Task, error) {
-	manualTrigger := true
-	if w.ManualTrigger != nil {
-		manualTrigger = *w.ManualTrigger
-	}
-	timeout, err := parseDurationPtr(w.Timeout)
+	forTask := fmt.Sprintf(" for task %q", name)
+	forUnit := fmt.Sprintf(" for %s %q", label, name)
+	var err error
+	timeout := parseField(&err, "timeout"+forTask, parseDurationPtr, w.Timeout)
+	gracefulStop := parseField(&err, "graceful_stop"+forTask, parseDurationPtr, w.GracefulStop)
+	keepFor := parseField(&err, "keep_for"+forTask, parseKeepFor, w.KeepFor)
+	keepRuns := parseField(&err, "keep_runs"+forTask, parseKeepRuns, w.KeepRuns)
+	keepSkips := parseField(&err, "keep_skips"+forTask, parseKeepRuns, w.KeepSkips)
+	logMaxSize := parseField(&err, "log_max_size"+forTask, parseLogMaxSize, w.LogMaxSize)
+	umask := parseField(&err, "umask"+forUnit, parseUmask, w.Umask)
+	envBase := parseField(&err, "env_base"+forUnit, parseEnvBase, w.EnvBase)
 	if err != nil {
-		return model.Task{}, fmt.Errorf("invalid timeout for task %q: %w", name, err)
-	}
-	gracefulStop, err := parseDurationPtr(w.GracefulStop)
-	if err != nil {
-		return model.Task{}, fmt.Errorf("invalid graceful_stop for task %q: %w", name, err)
-	}
-	keepFor, err := parseKeepFor(w.KeepFor)
-	if err != nil {
-		return model.Task{}, fmt.Errorf("invalid keep_for for task %q: %w", name, err)
-	}
-	keepRuns, err := parseKeepRuns(w.KeepRuns)
-	if err != nil {
-		return model.Task{}, fmt.Errorf("invalid keep_runs for task %q: %w", name, err)
-	}
-	keepSkips, err := parseKeepRuns(w.KeepSkips)
-	if err != nil {
-		return model.Task{}, fmt.Errorf("invalid keep_skips for task %q: %w", name, err)
-	}
-	logMaxSize, err := parseLogMaxSize(w.LogMaxSize)
-	if err != nil {
-		return model.Task{}, fmt.Errorf("invalid log_max_size for task %q: %w", name, err)
-	}
-	umask, err := parseUmask(w.Umask)
-	if err != nil {
-		return model.Task{}, fmt.Errorf("invalid umask for %s %q: %w", label, name, err)
-	}
-	envBase, err := parseEnvBase(w.EnvBase)
-	if err != nil {
-		return model.Task{}, fmt.Errorf("invalid env_base for %s %q: %w", label, name, err)
+		return model.Task{}, err
 	}
 	// A nil Failures leaves the spec unset so ApplyDefaults inherits [defaults];
 	// a present list is parsed now and resolved against the inherited matcher at
@@ -341,7 +319,7 @@ func (w *taskServiceWireCore) toTaskCore(name, label string, kind model.TaskKind
 		Kind:          kind,
 		Group:         w.Group,
 		Description:   w.Description,
-		ManualTrigger: manualTrigger,
+		ManualTrigger: model.OrDefault(w.ManualTrigger, true),
 		Timeout:       timeout,
 		GracefulStop:  gracefulStop,
 		StopSignal:    w.StopSignal,
@@ -543,17 +521,12 @@ func (w *taskWire) toTask(name string) (model.Task, error) {
 	if err != nil {
 		return model.Task{}, err
 	}
-	retryDelay, err := parseDurationPtr(w.RetryDelay)
+	forTask := fmt.Sprintf(" for task %q", name)
+	retryDelay := parseField(&err, "retry_delay"+forTask, parseDurationPtr, w.RetryDelay)
+	jitter := parseField(&err, "jitter"+forTask, parseDurationPtr, w.Jitter)
+	warnAfter := parseField(&err, "warn_after"+forTask, parseDurationPtr, w.WarnAfter)
 	if err != nil {
-		return model.Task{}, fmt.Errorf("invalid retry_delay for task %q: %w", name, err)
-	}
-	jitter, err := parseDurationPtr(w.Jitter)
-	if err != nil {
-		return model.Task{}, fmt.Errorf("invalid jitter for task %q: %w", name, err)
-	}
-	warnAfter, err := parseDurationPtr(w.WarnAfter)
-	if err != nil {
-		return model.Task{}, fmt.Errorf("invalid warn_after for task %q: %w", name, err)
+		return model.Task{}, err
 	}
 	params, err := toTaskParams(w.Params, name)
 	if err != nil {
@@ -722,15 +695,11 @@ func (w *serviceWire) healthCheckTask(name string) (*model.Task, error) {
 		core.EnvBase = cmp.Or(hc.EnvBase, w.EnvBase)
 		core.User = cmp.Or(hc.User, w.User)
 	}
-	retryAttempts := DefaultHealthCheckRetryAttempts
-	if hc.RetryAttempts != nil {
-		retryAttempts = *hc.RetryAttempts
-	}
 	probe, err := (&taskWire{
 		taskServiceWireCore: core,
 		Cron:                hc.Cron,
 		Timezone:            hc.Timezone,
-		RetryAttempts:       retryAttempts,
+		RetryAttempts:       model.OrDefault(hc.RetryAttempts, DefaultHealthCheckRetryAttempts),
 		RetryDelay:          hc.RetryDelay,
 		RetryBackoff:        hc.RetryBackoff,
 	}).toTask(name + healthCheckSuffix)
@@ -745,22 +714,17 @@ func (w *serviceWire) toTask(name string) (model.Task, error) {
 	if err != nil {
 		return model.Task{}, err
 	}
-	restartDelay, err := parseDurationPtr(w.RestartDelay)
+	forTask := fmt.Sprintf(" for task %q", name)
+	restartDelay := parseField(&err, "restart_delay"+forTask, parseDurationPtr, w.RestartDelay)
+	healthyAfter := parseField(&err, "healthy_after"+forTask, parseDurationPtr, w.HealthyAfter)
 	if err != nil {
-		return model.Task{}, fmt.Errorf("invalid restart_delay for task %q: %w", name, err)
-	}
-	healthyAfter, err := parseDurationPtr(w.HealthyAfter)
-	if err != nil {
-		return model.Task{}, fmt.Errorf("invalid healthy_after for task %q: %w", name, err)
+		return model.Task{}, err
 	}
 	healthCheck, err := w.healthCheckTask(name)
 	if err != nil {
 		return model.Task{}, err
 	}
-	task.Restart = w.Restart
-	if task.Restart == "" {
-		task.Restart = model.RestartAlways
-	}
+	task.Restart = cmp.Or(w.Restart, model.RestartAlways)
 	task.Instances = w.Instances
 	task.RestartDelay = restartDelay
 	task.RestartBackoff = w.RestartBackoff
@@ -806,45 +770,19 @@ type defaultsWire struct {
 }
 
 func (w *defaultsWire) toDefaults() (Defaults, error) {
-	timeout, err := parseDuration(w.Timeout)
+	var err error
+	timeout := parseField(&err, "defaults.timeout", parseDuration, w.Timeout)
+	jitter := parseField(&err, "defaults.jitter", parseDuration, w.Jitter)
+	warnAfter := parseField(&err, "defaults.warn_after", parseDuration, w.WarnAfter)
+	keepFor := parseField(&err, "defaults.keep_for", parseKeepFor, w.KeepFor)
+	keepRuns := parseField(&err, "defaults.keep_runs", parseKeepRuns, w.KeepRuns)
+	keepSkips := parseField(&err, "defaults.keep_skips", parseKeepRuns, w.KeepSkips)
+	logMaxSize := parseField(&err, "defaults.log_max_size", parseLogMaxSize, w.LogMaxSize)
+	healthyAfter := parseField(&err, "defaults.healthy_after", parseDurationPtr, w.HealthyAfter)
+	restartDelay := parseField(&err, "defaults.restart_delay", parseDurationPtr, w.RestartDelay)
+	gracefulStop := parseField(&err, "defaults.graceful_stop", parseDurationPtr, w.GracefulStop)
 	if err != nil {
-		return Defaults{}, fmt.Errorf("invalid defaults.timeout: %w", err)
-	}
-	jitter, err := parseDuration(w.Jitter)
-	if err != nil {
-		return Defaults{}, fmt.Errorf("invalid defaults.jitter: %w", err)
-	}
-	warnAfter, err := parseDuration(w.WarnAfter)
-	if err != nil {
-		return Defaults{}, fmt.Errorf("invalid defaults.warn_after: %w", err)
-	}
-	keepFor, err := parseKeepFor(w.KeepFor)
-	if err != nil {
-		return Defaults{}, fmt.Errorf("invalid defaults.keep_for: %w", err)
-	}
-	keepRuns, err := parseKeepRuns(w.KeepRuns)
-	if err != nil {
-		return Defaults{}, fmt.Errorf("invalid defaults.keep_runs: %w", err)
-	}
-	keepSkips, err := parseKeepRuns(w.KeepSkips)
-	if err != nil {
-		return Defaults{}, fmt.Errorf("invalid defaults.keep_skips: %w", err)
-	}
-	logMaxSize, err := parseLogMaxSize(w.LogMaxSize)
-	if err != nil {
-		return Defaults{}, fmt.Errorf("invalid defaults.log_max_size: %w", err)
-	}
-	healthyAfter, err := parseDurationPtr(w.HealthyAfter)
-	if err != nil {
-		return Defaults{}, fmt.Errorf("invalid defaults.healthy_after: %w", err)
-	}
-	restartDelay, err := parseDurationPtr(w.RestartDelay)
-	if err != nil {
-		return Defaults{}, fmt.Errorf("invalid defaults.restart_delay: %w", err)
-	}
-	gracefulStop, err := parseDurationPtr(w.GracefulStop)
-	if err != nil {
-		return Defaults{}, fmt.Errorf("invalid defaults.graceful_stop: %w", err)
+		return Defaults{}, err
 	}
 	// [defaults] always resolves to a concrete failure classification: the
 	// built-in default, replaced or delta-adjusted by the operator's `failures`
@@ -971,10 +909,6 @@ func (w *daemonWire) toDaemon() (Daemon, error) {
 	if w.MetricsEnabled != nil && !*w.MetricsEnabled && metricsListen != "" {
 		return Daemon{}, fmt.Errorf("invalid [daemon]: metrics_enabled = false cannot be combined with metrics_listen; remove metrics_listen, or drop metrics_enabled to let it stay implied")
 	}
-	metricsEnabled := metricsListen != ""
-	if w.MetricsEnabled != nil {
-		metricsEnabled = *w.MetricsEnabled
-	}
 	tlsMode, err := parseTLSMode(w.TLS)
 	if err != nil {
 		return Daemon{}, err
@@ -989,19 +923,15 @@ func (w *daemonWire) toDaemon() (Daemon, error) {
 	if w.MaxAgents != nil && *w.MaxAgents < 1 {
 		return Daemon{}, fmt.Errorf("invalid daemon.max_agents: %d (must be at least 1)", *w.MaxAgents)
 	}
-	checkUpdates := true
-	if w.CheckUpdates != nil {
-		checkUpdates = *w.CheckUpdates
-	}
 	return Daemon{
 		Name:            strings.TrimSpace(w.Name),
 		ShutdownTimeout: shutdown,
 		ExternalURL:     externalURL,
-		CheckUpdates:    checkUpdates,
+		CheckUpdates:    model.OrDefault(w.CheckUpdates, true),
 		MaxAgents:       model.OrDefault(w.MaxAgents, 0),
 		HeartbeatURL:    heartbeatURL,
 		LogOutput:       w.LogOutput,
-		MetricsEnabled:  metricsEnabled,
+		MetricsEnabled:  model.OrDefault(w.MetricsEnabled, metricsListen != ""),
 		MetricsListen:   metricsListen,
 		TLS:             tlsMode,
 		TLSCert:         strings.TrimSpace(w.TLSCert),

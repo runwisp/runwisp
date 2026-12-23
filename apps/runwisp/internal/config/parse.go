@@ -63,6 +63,17 @@ func parseUmask(raw string) (string, error) {
 	return fmt.Sprintf("%04o", v), nil
 }
 
+// parseField parses one wire field and records the first failure in firstErr as
+// "invalid <what>: ...", so a wire converter reads as one line per key and checks
+// the error once, after its last field.
+func parseField[T, V any](firstErr *error, what string, parse func(T) (V, error), raw T) V {
+	v, err := parse(raw)
+	if err != nil && *firstErr == nil {
+		*firstErr = fmt.Errorf("invalid %s: %w", what, err)
+	}
+	return v
+}
+
 // parseDuration parses a human-readable duration using str2duration, a
 // superset of time.ParseDuration that also accepts day/week suffixes (e.g.
 // "30m", "2h45m", "2d", "1w") — matching what config.schema.json's shared
