@@ -87,32 +87,19 @@ func validateTLS(d *Daemon) error {
 // validate` reports them all in one pass (one entry per offending task, plus
 // each top-level check), joined via errors.Join.
 func Validate(cfg *Config) error {
-	var errs []error
-	if err := validateDefaults(&cfg.Defaults); err != nil {
-		errs = append(errs, err)
-	}
+	errs := []error{validateDefaults(&cfg.Defaults)}
 	if cfg.Daemon.ShutdownTimeout < 0 {
 		errs = append(errs, fmt.Errorf("invalid daemon.shutdown_timeout: must be a positive duration"))
 	}
-	if err := validateTLS(&cfg.Daemon); err != nil {
-		errs = append(errs, err)
-	}
-	if _, err := ResolveTimezone("daemon.timezone", cfg.Scheduler.Timezone); err != nil {
-		errs = append(errs, err)
-	}
+	_, tzErr := ResolveTimezone("daemon.timezone", cfg.Scheduler.Timezone)
+	errs = append(errs, validateTLS(&cfg.Daemon), tzErr)
 
 	seen := make(map[string]struct{}, len(cfg.Tasks))
 	for i := range cfg.Tasks {
-		if err := validateTask(&cfg.Tasks[i], seen); err != nil {
-			errs = append(errs, err)
-		}
+		errs = append(errs, validateTask(&cfg.Tasks[i], seen))
 	}
-	if err := validateServiceDependencies(cfg); err != nil {
-		errs = append(errs, err)
-	}
-	if err := validateNotify(&cfg.Notify); err != nil {
-		errs = append(errs, err)
-	}
+	errs = append(errs, validateServiceDependencies(cfg), validateNotify(&cfg.Notify))
+	// errors.Join drops the nils.
 	return errors.Join(errs...)
 }
 
@@ -226,45 +213,26 @@ func validateTask(task *model.Task, seen map[string]struct{}) error {
 // identity (name shape and uniqueness): a task or service, and a service's
 // health_check probe, which has no registered name of its own.
 func validateUnit(task *model.Task) error {
-	if err := validateTaskCommand(task); err != nil {
-		return err
-	}
-	if err := validateTaskShell(task); err != nil {
-		return err
-	}
-	if err := validateTaskStopSignal(task); err != nil {
-		return err
-	}
-	if err := validateTaskRunUser(task); err != nil {
-		return err
-	}
-	if err := validateTaskLimits(task); err != nil {
-		return err
-	}
-	if err := validateTaskEnums(task); err != nil {
-		return err
-	}
-	if err := validateCatchUpOverlap(task); err != nil {
-		return err
-	}
-	if err := validateTaskEnv(task); err != nil {
-		return err
-	}
-	if err := validateTaskParams(task); err != nil {
-		return err
-	}
-	if err := validateTaskHookTokens(task); err != nil {
-		return err
-	}
-	if task.Kind.IsService() {
-		if err := validateServiceTask(task); err != nil {
+	for _, check := range []func(*model.Task) error{
+		validateTaskCommand,
+		validateTaskShell,
+		validateTaskStopSignal,
+		validateTaskRunUser,
+		validateTaskLimits,
+		validateTaskEnums,
+		validateCatchUpOverlap,
+		validateTaskEnv,
+		validateTaskParams,
+		validateTaskHookTokens,
+		validateServiceTask,
+		validateTaskRetention,
+		validateTaskCron,
+	} {
+		if err := check(task); err != nil {
 			return err
 		}
 	}
-	if err := validateTaskRetention(task); err != nil {
-		return err
-	}
-	return validateTaskCron(task)
+	return nil
 }
 
 // validateTaskCron rejects cron expressions the scheduler would refuse at
@@ -434,16 +402,12 @@ func validateTaskParams(task *model.Task) error {
 // optionalPositionalSeen reports whether an earlier optional positional arg has
 // already appeared, which would make a later required positional ambiguous.
 func validateParamEntry(scope string, p *model.TaskParam, task *model.Task, autoScheduled, optionalPositionalSeen bool) error {
-	if err := validateParamIdentity(scope, p); err != nil {
-		return err
-	}
-	if err := validateParamModifiers(scope, p); err != nil {
-		return err
-	}
-	if err := validateParamDefault(scope, p); err != nil {
-		return err
-	}
-	if err := validateParamEnvCollision(scope, p, task); err != nil {
+	if err := cmp.Or(
+		validateParamIdentity(scope, p),
+		validateParamModifiers(scope, p),
+		validateParamDefault(scope, p),
+		validateParamEnvCollision(scope, p, task),
+	); err != nil {
 		return err
 	}
 	if p.Kind == model.ParamArg && p.Required && optionalPositionalSeen {

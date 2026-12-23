@@ -207,6 +207,9 @@ func validateTaskRetention(task *model.Task) error {
 }
 
 func validateServiceTask(task *model.Task) error {
+	if !task.Kind.IsService() {
+		return nil
+	}
 	if task.Instances < 1 {
 		return fmt.Errorf("invalid instances for service %s: must be >= 1", task.Name)
 	}
