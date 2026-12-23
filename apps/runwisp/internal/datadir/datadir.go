@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"log/slog"
+
+	"github.com/runwisp/runwisp/apps/runwisp/internal/atomicfile"
 )
 
 // EnsureDir creates dir (and parents) with mode 0700 so that secrets stored
@@ -81,46 +83,16 @@ func IgnoreInGit(dir string) error {
 // the shared primitive for any secret-bearing file (PID file, daemon secrets,
 // the CLI's cached session token); callers must EnsureDir the parent first.
 //
-// The write is atomic: data lands in a temp file in the same directory (so
-// the final rename is same-filesystem), is fsync'd, and only then replaces
-// path via os.Rename. A crash (SIGKILL, power loss) at any point before the
-// rename leaves the original file untouched — never a truncated or
-// partially-written secret. os.Rename replacing an existing path never
-// follows a symlink at the destination (unlike open()), so this is at least
-// as safe against the TOCTOU class checkSecretFileTarget guards against.
+// The write is atomic (see atomicfile.Write): a crash (SIGKILL, power loss)
+// leaves the original file untouched, never a truncated or partially-written
+// secret. Its rename never follows a symlink at the destination (unlike
+// open()), so this is at least as safe against the TOCTOU class
+// checkSecretFileTarget guards against.
 func WriteSecretFile(path string, data []byte) error {
 	if err := checkSecretFileTarget(path); err != nil {
 		return err
 	}
-
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	ok := false
-	defer func() {
-		if !ok {
-			_ = os.Remove(tmpPath)
-		}
-	}()
-
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		return err
-	}
-	ok = true
-	return nil
+	return atomicfile.Write(path, data, 0o600)
 }
 
 // checkSecretFileTarget refuses a path that isn't safe to open for a secret

@@ -17,6 +17,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/runwisp/runwisp/apps/runwisp/internal/atomicfile"
 )
 
 // releaseRT fakes GitHub's release endpoints: path → response.
@@ -172,8 +174,8 @@ func TestHelpersRejectBadInput(t *testing.T) {
 	if _, err := extractBinary(empty.Bytes()); err == nil {
 		t.Error("extractBinary: archive without runwisp should error")
 	}
-	if err := replaceFile(filepath.Join(t.TempDir(), "missing", "runwisp"), []byte("x")); err == nil {
-		t.Error("replaceFile: missing directory should error")
+	if err := atomicfile.Write(filepath.Join(t.TempDir(), "missing", "runwisp"), []byte("x"), 0o755); err == nil {
+		t.Error("atomicfile.Write: missing directory should error")
 	}
 }
 
