@@ -471,7 +471,7 @@ func parseComposeServices(services []string) (include, exclude []string, err err
 // service that was actually imported, distinguishing "no such service" from
 // "filtered out by `services`".
 func validateComposeOverridesExist(overrides map[string]*composeServiceOverrideWire, imported, available []string) error {
-	for name := range overrides {
+	for _, name := range slices.Sorted(maps.Keys(overrides)) {
 		if !slices.Contains(imported, name) {
 			if !slices.Contains(available, name) {
 				return fmt.Errorf("override for service %q does not exist in compose file", name)

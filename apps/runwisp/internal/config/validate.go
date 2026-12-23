@@ -367,12 +367,12 @@ func validateTaskEnv(task *model.Task) error {
 	if err := validateEnvMap(scope, task.Env); err != nil {
 		return err
 	}
-	secretScope := fmt.Sprintf("secrets for task %s", task.Name)
+	secretScope := fmt.Sprintf("secrets for %s %s", unitKind(task), task.Name)
 	if err := validateEnvMap(secretScope, task.Secrets); err != nil {
 		return err
 	}
 	if total := len(task.Env) + len(task.Secrets); total > EnvMaxEntries {
-		return fmt.Errorf("invalid env for task %s: %d entries exceeds the cap of %d", task.Name, total, EnvMaxEntries)
+		return fmt.Errorf("invalid env for %s %s: %d entries exceeds the cap of %d", unitKind(task), task.Name, total, EnvMaxEntries)
 	}
 	return nil
 }
@@ -414,7 +414,7 @@ func validateTaskParams(task *model.Task) error {
 	optionalPositionalSeen := false
 	for i := range task.Parameters {
 		p := &task.Parameters[i]
-		scope := fmt.Sprintf("params[%d] (%s) for task %s", i, p.Key, task.Name)
+		scope := fmt.Sprintf("params[%d] (%s) for %s %s", i, p.Key, unitKind(task), task.Name)
 		if _, dup := seen[p.Key]; dup {
 			return fmt.Errorf("invalid %s: duplicate parameter key %q", scope, p.Key)
 		}

@@ -115,19 +115,19 @@ func validateTaskRunUser(task *model.Task) error {
 // restart_attempts is service-only (validated in validateServiceTask); a
 // [tasks.*] that sets it is already rejected at strict decode.
 func validateTaskLimits(task *model.Task) error {
-	forTask := " for task " + task.Name
+	forUnit := " for " + unitKind(task) + " " + task.Name
 	return cmp.Or(
-		checkRange("max_concurrent"+forTask, task.MaxConcurrent, MaxConcurrentCap, "must be a positive integer"),
-		checkRange("max_queued"+forTask, model.OrDefault(task.MaxQueued, 0), MaxQueuedCap, "must be 0 or more"),
-		checkRange("jitter"+forTask, model.OrDefault(task.Jitter, 0), JitterCap, zeroOrPositive),
-		checkRange("retry_attempts"+forTask, task.RetryAttempts, RetryAttemptsCap, "must be non-negative"),
-		checkRange("catch_up"+forTask, model.OrDefault(task.CatchUp, 0), CatchUpCap,
+		checkRange("max_concurrent"+forUnit, task.MaxConcurrent, MaxConcurrentCap, "must be a positive integer"),
+		checkRange("max_queued"+forUnit, model.OrDefault(task.MaxQueued, 0), MaxQueuedCap, "must be 0 or more"),
+		checkRange("jitter"+forUnit, model.OrDefault(task.Jitter, 0), JitterCap, zeroOrPositive),
+		checkRange("retry_attempts"+forUnit, task.RetryAttempts, RetryAttemptsCap, "must be non-negative"),
+		checkRange("catch_up"+forUnit, model.OrDefault(task.CatchUp, 0), CatchUpCap,
 			"must be a non-negative integer (0 skips, 1 re-runs the most recent, N re-runs up to the N most recent)"),
-		checkNotNegative("graceful_stop"+forTask, model.OrDefault(task.GracefulStop, 0)),
-		checkNotNegative("timeout"+forTask, model.OrDefault(task.Timeout, 0)),
-		checkNotNegative("warn_after"+forTask, model.OrDefault(task.WarnAfter, 0)),
-		checkNotNegative("retry_delay"+forTask, model.OrDefault(task.RetryDelay, 0)),
-		checkNotNegative("restart_delay"+forTask, model.OrDefault(task.RestartDelay, 0)),
+		checkNotNegative("graceful_stop"+forUnit, model.OrDefault(task.GracefulStop, 0)),
+		checkNotNegative("timeout"+forUnit, model.OrDefault(task.Timeout, 0)),
+		checkNotNegative("warn_after"+forUnit, model.OrDefault(task.WarnAfter, 0)),
+		checkNotNegative("retry_delay"+forUnit, model.OrDefault(task.RetryDelay, 0)),
+		checkNotNegative("restart_delay"+forUnit, model.OrDefault(task.RestartDelay, 0)),
 	)
 }
 

@@ -299,7 +299,7 @@ func resolveWorkingDirs(cfg *Config, dirs entrySources) error {
 		}
 		resolved, err := resolvePath(dirs.dir(owner), task.WorkingDir)
 		if err != nil {
-			return fmt.Errorf("working_dir for task %q: %w", task.Name, err)
+			return fmt.Errorf("working_dir for %s %q: %w", unitKind(task), task.Name, err)
 		}
 		task.WorkingDir = resolved
 		if ce, ok := task.ExecutionDef.(*model.ComposeExecution); ok {

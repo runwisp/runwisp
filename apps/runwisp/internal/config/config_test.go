@@ -1918,3 +1918,12 @@ run = "echo hi 2>&1"
 	}
 	assert.Equal(t, map[string]string{"backup": "/var/log/backup.log", "plain": ""}, got)
 }
+
+// TestLoad_ServiceErrorsSayService: an error about a [services.*] key must send
+// the operator to that table, not to a task that doesn't exist.
+func TestLoad_ServiceErrorsSayService(t *testing.T) {
+	for _, key := range []string{`timeout = "soon"`, `restart_delay = "soon"`, `graceful_stop = "-1s"`} {
+		_, err := loadTOML(t, "[services.web]\nrun = \"x\"\n"+key+"\n")
+		require.ErrorContains(t, err, "for service")
+	}
+}

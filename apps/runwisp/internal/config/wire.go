@@ -290,15 +290,14 @@ func canonicalizeParamDefault(v any) (*string, error) {
 // task-only / service-only fields on top. label ("task" or "service") names
 // the entry kind in error messages.
 func (w *taskServiceWireCore) toTaskCore(name, label string, kind model.TaskKind) (model.Task, error) {
-	forTask := fmt.Sprintf(" for task %q", name)
 	forUnit := fmt.Sprintf(" for %s %q", label, name)
 	var err error
-	timeout := parseField(&err, "timeout"+forTask, parseDurationPtr, w.Timeout)
-	gracefulStop := parseField(&err, "graceful_stop"+forTask, parseDurationPtr, w.GracefulStop)
-	keepFor := parseField(&err, "keep_for"+forTask, parseKeepFor, w.KeepFor)
-	keepRuns := parseField(&err, "keep_runs"+forTask, parseKeepRuns, w.KeepRuns)
-	keepSkips := parseField(&err, "keep_skips"+forTask, parseKeepRuns, w.KeepSkips)
-	logMaxSize := parseField(&err, "log_max_size"+forTask, parseLogMaxSize, w.LogMaxSize)
+	timeout := parseField(&err, "timeout"+forUnit, parseDurationPtr, w.Timeout)
+	gracefulStop := parseField(&err, "graceful_stop"+forUnit, parseDurationPtr, w.GracefulStop)
+	keepFor := parseField(&err, "keep_for"+forUnit, parseKeepFor, w.KeepFor)
+	keepRuns := parseField(&err, "keep_runs"+forUnit, parseKeepRuns, w.KeepRuns)
+	keepSkips := parseField(&err, "keep_skips"+forUnit, parseKeepRuns, w.KeepSkips)
+	logMaxSize := parseField(&err, "log_max_size"+forUnit, parseLogMaxSize, w.LogMaxSize)
 	umask := parseField(&err, "umask"+forUnit, parseUmask, w.Umask)
 	envBase := parseField(&err, "env_base"+forUnit, parseEnvBase, w.EnvBase)
 	if err != nil {
@@ -714,9 +713,9 @@ func (w *serviceWire) toTask(name string) (model.Task, error) {
 	if err != nil {
 		return model.Task{}, err
 	}
-	forTask := fmt.Sprintf(" for task %q", name)
-	restartDelay := parseField(&err, "restart_delay"+forTask, parseDurationPtr, w.RestartDelay)
-	healthyAfter := parseField(&err, "healthy_after"+forTask, parseDurationPtr, w.HealthyAfter)
+	forService := fmt.Sprintf(" for service %q", name)
+	restartDelay := parseField(&err, "restart_delay"+forService, parseDurationPtr, w.RestartDelay)
+	healthyAfter := parseField(&err, "healthy_after"+forService, parseDurationPtr, w.HealthyAfter)
 	if err != nil {
 		return model.Task{}, err
 	}
