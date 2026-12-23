@@ -7,17 +7,12 @@ package autostart
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"strconv"
 	"strings"
 	"time"
 )
-
-// ErrServiceDidNotStart means a take-over masked cron, saw RunWisp crash on
-// start, and put cron back.
-var ErrServiceDidNotStart = errors.New("autostart: RunWisp crashed on start, so cron was put back")
 
 // startPollAttempts and startPollInterval bound the wait for RunWisp to answer:
 // about 30 seconds, for a slow disk or a big database. A normal start takes one

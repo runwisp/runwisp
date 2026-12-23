@@ -258,6 +258,10 @@ var ErrConflict = errors.New("autostart: unit file is not managed by runwisp —
 // creates one.
 var ErrConfigMissing = errors.New("autostart: runwisp.toml is missing — run `runwisp` interactively to create one first")
 
+// ErrServiceDidNotStart means a take-over masked cron, saw RunWisp crash on
+// start, and put cron back.
+var ErrServiceDidNotStart = errors.New("autostart: RunWisp crashed on start, so cron was put back")
+
 // ErrCronTakeoverUnsupported means TakeOverCron was set on an OS without a
 // systemd cron unit. macOS's cron is SIP-protected, so it can't be masked.
 // internal/cutover blocks this earlier; getting here means a caller bypassed
