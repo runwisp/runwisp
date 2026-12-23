@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 
@@ -108,6 +109,9 @@ func injectFields(body []byte, fields map[string]string) ([]byte, error) {
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(body, &obj); err != nil {
 		return nil, err
+	}
+	if obj == nil {
+		return nil, errors.New("the template rendered null, not a JSON object")
 	}
 	for k, v := range fields {
 		enc, _ := json.Marshal(v)

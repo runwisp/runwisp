@@ -79,6 +79,11 @@ func TestWebhook_FieldsOverrideRenderedKeys(t *testing.T) {
 	assert.Equal(t, "run.failed", payload["kind"], "untouched keys survive")
 }
 
+func TestInjectFields_RejectsNullBody(t *testing.T) {
+	_, err := injectFields([]byte("null"), map[string]string{"task": "x"})
+	require.ErrorContains(t, err, "not a JSON object")
+}
+
 func TestWebhook_CustomHeadersSent(t *testing.T) {
 	var receivedAuth string
 	var receivedCustom string
