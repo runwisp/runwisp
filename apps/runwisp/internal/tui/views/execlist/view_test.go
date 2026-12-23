@@ -10,7 +10,6 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/oklog/ulid/v2"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/views/logpane"
@@ -18,7 +17,9 @@ import (
 
 func newTestRun() *model.Run {
 	return &model.Run{
-		ID:          ulid.Make().String(),
+		// Fixed: the header shows part of the ID, and a random one can spell a
+		// word a test expects to be absent ("RAM").
+		ID:          "01KD5Q8Z3V7Y2N4T6W9X1B5C0E",
 		TaskName:    "test-task",
 		Status:      model.PhaseRunning,
 		TriggeredBy: "ui",

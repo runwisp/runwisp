@@ -6,7 +6,7 @@ layer: 'application'
 
 fileGroups:
   # ensure-ui-dist.sh is sourced by every Go entry-point script.
-  go: ['cmd/**/*.go', 'internal/**/*.go', '/go.mod', '/go.sum', 'scripts/ensure-ui-dist.sh']
+  go: ['cmd/**/*.go', 'internal/**/*.go', 'internal/**/*.s', '/go.mod', '/go.sum', 'scripts/ensure-ui-dist.sh']
   # Non-Go assets compiled into the binary via //go:embed. They are build
   # inputs even though they aren't .go files, so the build cache must key on
   # them — otherwise editing e.g. the demo config leaves a stale binary.
