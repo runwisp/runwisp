@@ -219,10 +219,7 @@ func (b *ComposeBackend) Start(ctx context.Context, task *model.Task, run *model
 		return b.startExec(ctx, task, run, ce)
 	}
 
-	instanceIndex := 0
-	if run != nil {
-		instanceIndex = run.InstanceIndex
-	}
+	instanceIndex, runID := runSlot(run)
 
 	// A service whose container `docker compose up` already runs is attached
 	// to rather than started twice (see attach).
@@ -235,10 +232,6 @@ func (b *ComposeBackend) Start(ctx context.Context, task *model.Task, run *model
 	// kill -9 / restart can't collide with our own orphan. Label-scoped to this
 	// daemon's fingerprint, so a user's unrelated same-named container is never
 	// touched. Stack mode lets compose own container lifecycle, so it is exempt.
-	runID := ""
-	if run != nil {
-		runID = run.ID
-	}
 	containerName := ""
 	var slot *composeSlot
 	if ce.Mode == model.ComposeModeRun {
@@ -260,7 +253,7 @@ func (b *ComposeBackend) Start(ctx context.Context, task *model.Task, run *model
 	// Stack mode forwards env via compose itself, not `-e`, so it's exempt.
 	cmd.Env = append(buildProcessEnv(os.Environ()), podmanComposeQuiet)
 	if ce.Mode != model.ComposeModeStack {
-		cmd.Env = append(cmd.Env, composeEnv(task, run, instanceIndex)...)
+		cmd.Env = append(cmd.Env, composeEnv(task, run)...)
 	}
 
 	proc, err := startCmd(cmd, task.GracefulStopValue(), signalFromName(task.StopSignal), nil, "start docker compose")
@@ -416,7 +409,7 @@ func (b *ComposeBackend) listManagedContainers(ctx context.Context, taskName str
 			"task", taskName, "instance", instanceIndex, "err", err)
 		return nil, err
 	}
-	return parseContainerIDs(out), nil
+	return strings.Fields(string(out)), nil
 }
 
 // removeContainers force-removes the given container IDs in one `docker rm -f`.
@@ -428,18 +421,6 @@ func (b *ComposeBackend) removeContainers(ctx context.Context, ids []string) err
 			"ids", strings.Join(ids, ","), "err", err)
 	}
 	return err
-}
-
-// parseContainerIDs splits `docker ps -aq` output (one ID per line) into a
-// trimmed, empty-free slice.
-func parseContainerIDs(out []byte) []string {
-	var ids []string
-	for _, line := range strings.Split(string(out), "\n") {
-		if id := strings.TrimSpace(line); id != "" {
-			ids = append(ids, id)
-		}
-	}
-	return ids
 }
 
 // buildComposeArgs assembles the argv tail (after the docker binary) for
@@ -506,26 +487,18 @@ func composeProjectArgs(ce *model.ComposeExecution) []string {
 func appendComposeExecArgs(args []string, ce *model.ComposeExecution, task *model.Task, run *model.Run) []string {
 	args = append(args, "exec", "-T")
 
-	instanceIndex := 0
-	if run != nil {
-		instanceIndex = run.InstanceIndex
-	}
-	for _, kv := range composeEnvFlags(task, run, instanceIndex) {
+	for _, kv := range composeEnvFlags(task, run) {
 		args = append(args, "-e", kv)
 	}
 
 	// Arg/option/flag parameters are appended to the script text shell-quoted,
 	// exactly as the host shell backend does it (executor.appendArgTokens), so a
 	// task reads the same whether it runs on the host or inside a container.
-	var runParams map[string]string
-	if run != nil {
-		runParams = run.Params
-	}
 	// composeExecShell is POSIX, so appendArgTokens cannot refuse the tokens.
-	script, _ := appendArgTokens(composeExecShell, ce.Command, model.ParamArgTokens(task.Parameters, runParams))
+	script, _ := appendArgTokens(composeExecShell, ce.Command, model.ParamArgTokens(task.Parameters, runParams(run)))
 
-	if run != nil && run.ID != "" {
-		args = append(args, "-e", runIDEnvKey+"="+run.ID)
+	if _, runID := runSlot(run); runID != "" {
+		args = append(args, "-e", runIDEnvKey+"="+runID)
 	}
 	return append(args, ce.Service, composeExecShell, "-e", "-c", script)
 }
@@ -545,19 +518,12 @@ func appendComposeRunArgs(args []string, ce *model.ComposeExecution, task *model
 	if ce.Pull != "" && ce.Pull != model.ComposePullMissing {
 		args = append(args, "--pull", ce.Pull)
 	}
-	instanceIndex := 0
-	if run != nil {
-		instanceIndex = run.InstanceIndex
-	}
 	args = append(args, "--name", containerName)
-	runID := ""
-	if run != nil {
-		runID = run.ID
-	}
+	instanceIndex, runID := runSlot(run)
 	for _, l := range composeManagedLabels(task.Name, instanceIndex, fingerprint, runID) {
 		args = append(args, "--label", l)
 	}
-	for _, k := range composeEnvFlags(task, run, instanceIndex) {
+	for _, k := range composeEnvFlags(task, run) {
 		args = append(args, "-e", k)
 	}
 	args = append(args, ce.Service)
@@ -566,11 +532,7 @@ func appendComposeRunArgs(args []string, ce *model.ComposeExecution, task *model
 	// first positional after the service as COMMAND, so these tokens replace the
 	// service's compose-declared command (and land as arguments to the image's
 	// ENTRYPOINT when it has one). Documented on the tasks config page.
-	var runParams map[string]string
-	if run != nil {
-		runParams = run.Params
-	}
-	return append(args, model.ParamArgTokens(task.Parameters, runParams)...)
+	return append(args, model.ParamArgTokens(task.Parameters, runParams(run))...)
 }
 
 // appendPodmanComposeRunArgs is appendComposeRunArgs for the podman-compose
@@ -580,17 +542,13 @@ func appendComposeRunArgs(args []string, ce *model.ComposeExecution, task *model
 // option, so it precedes `run`), where `--env KEY` still reads its value from
 // the CLI's environment and keeps it off argv.
 func appendPodmanComposeRunArgs(args []string, ce *model.ComposeExecution, task *model.Task, run *model.Run, fingerprint, containerName string) []string {
-	instanceIndex, runID := 0, ""
-	var runParams map[string]string
-	if run != nil {
-		instanceIndex, runID, runParams = run.InstanceIndex, run.ID, run.Params
-	}
+	instanceIndex, runID := runSlot(run)
 	// podman-compose splits this string with shlex, so each token is quoted.
 	var podmanRun []string
 	for _, l := range composeManagedLabels(task.Name, instanceIndex, fingerprint, runID) {
 		podmanRun = append(podmanRun, "--label", textutil.ShellQuote(l))
 	}
-	for _, k := range composeEnvFlags(task, run, instanceIndex) {
+	for _, k := range composeEnvFlags(task, run) {
 		podmanRun = append(podmanRun, "--env", textutil.ShellQuote(k))
 	}
 	if ce.Pull != "" && ce.Pull != model.ComposePullMissing {
@@ -604,7 +562,7 @@ func appendPodmanComposeRunArgs(args []string, ce *model.ComposeExecution, task 
 		args = append(args, "--no-deps")
 	}
 	args = append(args, "--name", containerName, ce.Service)
-	return append(args, model.ParamArgTokens(task.Parameters, runParams)...)
+	return append(args, model.ParamArgTokens(task.Parameters, runParams(run))...)
 }
 
 // composeManagedLabels returns the ordered ownership labels stamped on every
@@ -646,15 +604,9 @@ func composeContainerName(project, service string, idx int) string {
 // variables, not os.Environ(). Secrets override plain env, and the per-run
 // param env layer is applied last so manual intent wins (collisions are
 // rejected at config load, so order is immaterial in valid configs).
-func composeMergedEnv(task *model.Task, run *model.Run, instanceIndex int) map[string]string {
-	var runParams map[string]string
-	if run != nil {
-		runParams = run.Params
-	}
-	merged := map[string]string{
-		instanceIndexEnvKey: strconv.Itoa(instanceIndex),
-	}
-	maps.Copy(merged, task.EnvOverlay(runParams))
+func composeMergedEnv(task *model.Task, run *model.Run) map[string]string {
+	merged := InstanceIndexEnv(run)
+	maps.Copy(merged, task.EnvOverlay(runParams(run)))
 	return merged
 }
 
@@ -663,16 +615,16 @@ func composeMergedEnv(task *model.Task, run *model.Run, instanceIndex int) map[s
 // form reads each value from the calling process's environment — which Start
 // populates via composeEnv — so secret values never appear on argv (and thus
 // never in `ps` output).
-func composeEnvFlags(task *model.Task, run *model.Run, instanceIndex int) []string {
-	return slices.Sorted(maps.Keys(composeMergedEnv(task, run, instanceIndex)))
+func composeEnvFlags(task *model.Task, run *model.Run) []string {
+	return slices.Sorted(maps.Keys(composeMergedEnv(task, run)))
 }
 
 // composeEnv returns the forwarded variables as deterministically ordered
 // KEY=VALUE pairs, for appending to the docker CLI child process's environment
 // in Start. Pairing with composeEnvFlags' value-less `-e KEY` flags, this is
 // how the actual values reach the container without ever touching argv.
-func composeEnv(task *model.Task, run *model.Run, instanceIndex int) []string {
-	merged := composeMergedEnv(task, run, instanceIndex)
+func composeEnv(task *model.Task, run *model.Run) []string {
+	merged := composeMergedEnv(task, run)
 	keys := slices.Sorted(maps.Keys(merged))
 	out := make([]string, len(keys))
 	for i, k := range keys {

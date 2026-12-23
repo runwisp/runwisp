@@ -43,10 +43,7 @@ func (b *ComposeBackend) startExec(ctx context.Context, task *model.Task, run *m
 	if err := b.checkRunning(ctx, ce); err != nil {
 		return nil, err
 	}
-	instanceIndex, runID := 0, ""
-	if run != nil {
-		instanceIndex, runID = run.InstanceIndex, run.ID
-	}
+	_, runID := runSlot(run)
 
 	// Not cancelled with ctx: a signal to the client never reaches the
 	// command, so the stop ladder below owns stopping the run.
@@ -55,7 +52,7 @@ func (b *ComposeBackend) startExec(ctx context.Context, task *model.Task, run *m
 	// Env as in Start: the daemon's minus its secrets, plus the values for the
 	// value-less `-e KEY` flags.
 	cmd.Env = append(buildProcessEnv(os.Environ()), podmanComposeQuiet)
-	cmd.Env = append(cmd.Env, composeEnv(task, run, instanceIndex)...)
+	cmd.Env = append(cmd.Env, composeEnv(task, run)...)
 
 	proc, err := startCmd(cmd, task.GracefulStopValue(), signalFromName(task.StopSignal), nil, "start docker compose")
 	if err != nil {
@@ -75,7 +72,7 @@ func (b *ComposeBackend) startExec(ctx context.Context, task *model.Task, run *m
 		notices: make(chan string, 4),
 		exited:  make(chan struct{}),
 	}
-	proc.Stdout = &eofReader{ReadCloser: proc.Stdout, done: func() { close(s.exited) }}
+	proc.Stdout = &eofReader{ReadCloser: proc.Stdout, done: sync.OnceFunc(func() { close(s.exited) })}
 	proc.Notices = s.notices
 	proc.ForceKill = func() {
 		_ = s.kill("KILL")
@@ -122,17 +119,16 @@ func notRunningMessage(project string, ce *model.ComposeExecution, dockerCmd str
 		"set that name as the top-level `name:` in the compose file.", ce.Service, project, ce.File, dockerCmd)
 }
 
-// eofReader calls done once its reader ends.
+// eofReader calls done when its reader ends, again on each later read.
 type eofReader struct {
 	io.ReadCloser
-	once sync.Once
 	done func()
 }
 
 func (r *eofReader) Read(p []byte) (int, error) {
 	n, err := r.ReadCloser.Read(p)
 	if err != nil {
-		r.once.Do(r.done)
+		r.done()
 	}
 	return n, err
 }

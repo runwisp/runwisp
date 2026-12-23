@@ -208,7 +208,7 @@ func TestComposeBackend_EnvFlags_DeterministicOrder(t *testing.T) {
 		Env:     map[string]string{"FOO": "1", "BAR": "2"},
 		Secrets: map[string]string{"ZED": "secret"},
 	}
-	flags := composeEnvFlags(task, nil, 0)
+	flags := composeEnvFlags(task, nil)
 	// composeEnvFlags returns NAMES only (values go into the CLI env, not argv);
 	// alphabetical ordering keeps test assertions stable.
 	assert.Equal(t, []string{
@@ -226,11 +226,11 @@ func TestComposeBackend_EnvFlags_SecretOverridesEnv(t *testing.T) {
 	}
 	// composeEnv carries the resolved KEY=VALUE pairs (injected into the CLI
 	// env); it's where the secret-over-env precedence is observable.
-	env := composeEnv(task, nil, 0)
+	env := composeEnv(task, nil)
 	assert.Contains(t, env, "PASSWORD=from-secret")
 	assert.NotContains(t, env, "PASSWORD=plain")
 	// The value-less flags carry only the name.
-	assert.Equal(t, []string{"PASSWORD", "RUNWISP_INSTANCE_INDEX"}, composeEnvFlags(task, nil, 0))
+	assert.Equal(t, []string{"PASSWORD", "RUNWISP_INSTANCE_INDEX"}, composeEnvFlags(task, nil))
 }
 
 func TestComposeContainerName(t *testing.T) {
