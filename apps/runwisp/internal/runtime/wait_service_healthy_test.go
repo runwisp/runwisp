@@ -44,7 +44,7 @@ func TestWaitServiceHealthyTimesOut(t *testing.T) {
 	jm := TaskManager(djm)
 
 	task := serviceTask("svc", 1)
-	task.HealthyAfter = durPtr(time.Hour) // never crosses the bar within the test
+	task.HealthyAfter = new(time.Hour) // never crosses the bar within the test
 	jm.UpsertTask(task)
 
 	started := watchRuns(eb, events.EventRunStarted)
@@ -101,7 +101,7 @@ func TestWaitServiceHealthyGivesUpWhenDown(t *testing.T) {
 
 			task := serviceTask("svc", 2)
 			task.Restart = tc.restart
-			task.RestartAttempts = intPtr(0)
+			task.RestartAttempts = new(0)
 			jm.UpsertTask(task)
 			exec.On("Execute", mock.Anything, task, mock.Anything).
 				Return(&executor.ExecuteResult{ExitCode: tc.exitCode}, time.Millisecond)

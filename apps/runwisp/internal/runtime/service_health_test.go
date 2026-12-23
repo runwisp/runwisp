@@ -140,7 +140,7 @@ func TestServiceHealthCheck_FailingCheckRestartsInstance(t *testing.T) {
 func TestServiceHealthCheck_MissedDeadlineIsAFailedStart(t *testing.T) {
 	djm, _ := newProbeManager(t)
 	task := checkedService(200 * time.Millisecond) // the deadline passes before the first 1s tick
-	task.RestartAttempts = intPtr(0)
+	task.RestartAttempts = new(0)
 	djm.UpsertTask(task)
 
 	require.NoError(t, djm.StartServiceInstances("svc", model.TriggeredByService))

@@ -12,10 +12,6 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// durPtr returns a pointer to d — for building *time.Duration task fields
-// (RestartDelay) in struct literals.
-func durPtr(d time.Duration) *time.Duration { return &d }
-
 func TestIsFailedExecution(t *testing.T) {
 	for _, tc := range []struct {
 		reason model.EndReason
@@ -227,7 +223,7 @@ func TestShouldRetry(t *testing.T) {
 
 func TestComputeRetryDelay(t *testing.T) {
 	t.Run("default backoff returns base delay", func(t *testing.T) {
-		task := &model.Task{RetryDelay: durPtr(2 * time.Second), RetryBackoff: ""}
+		task := &model.Task{RetryDelay: new(2 * time.Second), RetryBackoff: ""}
 		for attempt := 0; attempt < 5; attempt++ {
 			assert.Equalf(t, 2*time.Second, ComputeRetryDelay(task, attempt),
 				"empty backoff should stay constant (attempt %d)", attempt)
@@ -235,7 +231,7 @@ func TestComputeRetryDelay(t *testing.T) {
 	})
 
 	t.Run("unknown backoff treated as default", func(t *testing.T) {
-		task := &model.Task{RetryDelay: durPtr(time.Second), RetryBackoff: "fibonacci"}
+		task := &model.Task{RetryDelay: new(time.Second), RetryBackoff: "fibonacci"}
 		assert.Equal(t, time.Second, ComputeRetryDelay(task, 5))
 	})
 
@@ -245,13 +241,13 @@ func TestComputeRetryDelay(t *testing.T) {
 	})
 
 	t.Run("explicit zero retry_delay is honored (no delay)", func(t *testing.T) {
-		task := &model.Task{RetryDelay: durPtr(0), RetryBackoff: "exponential"}
+		task := &model.Task{RetryDelay: new(time.Duration(0)), RetryBackoff: "exponential"}
 		assert.Equal(t, time.Duration(0), ComputeRetryDelay(task, 0))
 		assert.Equal(t, time.Duration(0), ComputeRetryDelay(task, 5))
 	})
 
 	t.Run("exponential doubles each attempt", func(t *testing.T) {
-		task := &model.Task{RetryDelay: durPtr(time.Second), RetryBackoff: "exponential"}
+		task := &model.Task{RetryDelay: new(time.Second), RetryBackoff: "exponential"}
 		assert.Equal(t, time.Second, ComputeRetryDelay(task, 0))
 		assert.Equal(t, 2*time.Second, ComputeRetryDelay(task, 1))
 		assert.Equal(t, 4*time.Second, ComputeRetryDelay(task, 2))
@@ -259,20 +255,20 @@ func TestComputeRetryDelay(t *testing.T) {
 	})
 
 	t.Run("exponential clamps to five-minute max", func(t *testing.T) {
-		task := &model.Task{RetryDelay: durPtr(time.Second), RetryBackoff: "exponential"}
+		task := &model.Task{RetryDelay: new(time.Second), RetryBackoff: "exponential"}
 		assert.Equal(t, 5*time.Minute, ComputeRetryDelay(task, 30))
 		assert.Equal(t, 5*time.Minute, ComputeRetryDelay(task, 100))
 	})
 
 	t.Run("linear scales with attempt+1", func(t *testing.T) {
-		task := &model.Task{RetryDelay: durPtr(2 * time.Second), RetryBackoff: "linear"}
+		task := &model.Task{RetryDelay: new(2 * time.Second), RetryBackoff: "linear"}
 		assert.Equal(t, 2*time.Second, ComputeRetryDelay(task, 0))
 		assert.Equal(t, 4*time.Second, ComputeRetryDelay(task, 1))
 		assert.Equal(t, 6*time.Second, ComputeRetryDelay(task, 2))
 	})
 
 	t.Run("linear clamps to five-minute max", func(t *testing.T) {
-		task := &model.Task{RetryDelay: durPtr(time.Minute), RetryBackoff: "linear"}
+		task := &model.Task{RetryDelay: new(time.Minute), RetryBackoff: "linear"}
 		assert.Equal(t, 5*time.Minute, ComputeRetryDelay(task, 10))
 	})
 }
@@ -283,7 +279,7 @@ func TestRestartDelay(t *testing.T) {
 
 	t.Run("operator stop refills immediately regardless of backoff", func(t *testing.T) {
 		task := &model.Task{
-			RestartDelay:   durPtr(5 * time.Second),
+			RestartDelay:   new(5 * time.Second),
 			RestartBackoff: model.BackoffExponential,
 		}
 		for attempt := 0; attempt < 5; attempt++ {
@@ -294,7 +290,7 @@ func TestRestartDelay(t *testing.T) {
 
 	t.Run("crash keeps the configured backoff", func(t *testing.T) {
 		task := &model.Task{
-			RestartDelay:   durPtr(time.Second),
+			RestartDelay:   new(time.Second),
 			RestartBackoff: model.BackoffExponential,
 		}
 		assert.Equal(t, computeRestartDelay(task, 2), RestartDelay(task, 2, &crashed))
@@ -305,7 +301,7 @@ func TestRestartDelay(t *testing.T) {
 func TestComputeRestartDelay(t *testing.T) {
 	t.Run("first attempt returns base delay", func(t *testing.T) {
 		task := &model.Task{
-			RestartDelay:   durPtr(time.Second),
+			RestartDelay:   new(time.Second),
 			RestartBackoff: model.BackoffExponential,
 		}
 		assert.Equal(t, time.Second, computeRestartDelay(task, 0))
@@ -313,7 +309,7 @@ func TestComputeRestartDelay(t *testing.T) {
 
 	t.Run("constant backoff stays at base", func(t *testing.T) {
 		task := &model.Task{
-			RestartDelay:   durPtr(500 * time.Millisecond),
+			RestartDelay:   new(500 * time.Millisecond),
 			RestartBackoff: model.BackoffConstant,
 		}
 		for attempt := 0; attempt < 10; attempt++ {
@@ -324,7 +320,7 @@ func TestComputeRestartDelay(t *testing.T) {
 
 	t.Run("empty backoff stays at base", func(t *testing.T) {
 		task := &model.Task{
-			RestartDelay:   durPtr(750 * time.Millisecond),
+			RestartDelay:   new(750 * time.Millisecond),
 			RestartBackoff: "",
 		}
 		assert.Equal(t, 750*time.Millisecond, computeRestartDelay(task, 5))
@@ -332,7 +328,7 @@ func TestComputeRestartDelay(t *testing.T) {
 
 	t.Run("exponential doubles each attempt up to cap", func(t *testing.T) {
 		task := &model.Task{
-			RestartDelay:   durPtr(time.Second),
+			RestartDelay:   new(time.Second),
 			RestartBackoff: model.BackoffExponential,
 		}
 		want := []time.Duration{
@@ -365,7 +361,7 @@ func TestComputeRestartDelay(t *testing.T) {
 	// unset" guard would have clamped it to the cap instead of keeping it zero.
 	t.Run("explicit zero restart delay is preserved through backoff", func(t *testing.T) {
 		task := &model.Task{
-			RestartDelay:   durPtr(0),
+			RestartDelay:   new(time.Duration(0)),
 			RestartBackoff: model.BackoffExponential,
 		}
 		assert.Equal(t, time.Duration(0), computeRestartDelay(task, 0))
@@ -374,7 +370,7 @@ func TestComputeRestartDelay(t *testing.T) {
 
 	t.Run("large attempt clamps to cap", func(t *testing.T) {
 		task := &model.Task{
-			RestartDelay:   durPtr(time.Second),
+			RestartDelay:   new(time.Second),
 			RestartBackoff: model.BackoffExponential,
 		}
 		assert.Equal(t, RestartBackoffCap, computeRestartDelay(task, 100))
@@ -382,7 +378,7 @@ func TestComputeRestartDelay(t *testing.T) {
 
 	t.Run("linear scales with attempt+1", func(t *testing.T) {
 		task := &model.Task{
-			RestartDelay:   durPtr(2 * time.Second),
+			RestartDelay:   new(2 * time.Second),
 			RestartBackoff: model.BackoffLinear,
 		}
 		// delay = base * (attempt+1)
@@ -393,7 +389,7 @@ func TestComputeRestartDelay(t *testing.T) {
 
 	t.Run("linear clamps to cap", func(t *testing.T) {
 		task := &model.Task{
-			RestartDelay:   durPtr(time.Minute),
+			RestartDelay:   new(time.Minute),
 			RestartBackoff: model.BackoffLinear,
 		}
 		assert.Equal(t, RestartBackoffCap, computeRestartDelay(task, 10))

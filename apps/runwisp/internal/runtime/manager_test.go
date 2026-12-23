@@ -29,14 +29,6 @@ func testTask(name string, policy model.ConcurrencyPolicy, limit int) *model.Tas
 	}
 }
 
-// durPtr returns a pointer to d — for building *time.Duration task fields
-// (RestartDelay, HealthyAfter) in struct literals.
-func durPtr(d time.Duration) *time.Duration { return &d }
-
-// intPtr returns a pointer to n — for building *int task fields
-// (RestartAttempts) in struct literals.
-func intPtr(n int) *int { return &n }
-
 func TestUpsertTask(t *testing.T) {
 	exec := new(testutil.MockExecutor)
 	eb := events.NewEventBus()
@@ -212,7 +204,7 @@ func TestPolicyQueueDropsAtCap(t *testing.T) {
 	jm, exec, _ := newGatedManager(t)
 
 	task := testTask("task1", model.PolicyQueue, 1)
-	task.MaxQueued = intPtr(1)
+	task.MaxQueued = new(1)
 	jm.UpsertTask(task)
 
 	first, err := jm.TriggerRunWithOptions("task1", TriggerRunOptions{TriggeredBy: model.TriggeredByAPI})
@@ -242,7 +234,7 @@ func TestPolicyQueueZeroMaxQueuedDropsOverlap(t *testing.T) {
 	jm, exec, _ := newGatedManager(t)
 
 	task := testTask("task1", model.PolicyQueue, 1)
-	task.MaxQueued = intPtr(0)
+	task.MaxQueued = new(0)
 	jm.UpsertTask(task)
 
 	_, err := jm.TriggerRunWithOptions("task1", TriggerRunOptions{TriggeredBy: model.TriggeredByAPI})
@@ -1052,7 +1044,7 @@ func TestRetryFiresOnFailure(t *testing.T) {
 		MaxConcurrent: 1,
 		OnOverlap:     model.PolicySkip,
 		RetryAttempts: 2,
-		RetryDelay:    durPtr(5 * time.Millisecond),
+		RetryDelay:    new(5 * time.Millisecond),
 	}
 	jm.UpsertTask(task)
 
@@ -1115,7 +1107,7 @@ func TestRetrySkippedForStationRun(t *testing.T) {
 		MaxConcurrent: 1,
 		OnOverlap:     model.PolicySkip,
 		RetryAttempts: 3,
-		RetryDelay:    durPtr(5 * time.Millisecond),
+		RetryDelay:    new(5 * time.Millisecond),
 	}
 	jm.UpsertTask(task)
 
@@ -1161,7 +1153,7 @@ func failingRetryTask(t *testing.T, jm *defaultTaskManager, exec *testutil.MockE
 		MaxConcurrent: 1,
 		OnOverlap:     model.PolicySkip,
 		RetryAttempts: 3,
-		RetryDelay:    durPtr(time.Hour),
+		RetryDelay:    new(time.Hour),
 	}
 	jm.UpsertTask(task)
 
@@ -1545,7 +1537,7 @@ func TestListServiceTasks(t *testing.T) {
 		MaxConcurrent:  1,
 		OnOverlap:      model.PolicySkip,
 		Instances:      1,
-		RestartDelay:   durPtr(time.Millisecond),
+		RestartDelay:   new(time.Millisecond),
 		RestartBackoff: model.BackoffConstant,
 	})
 	jm.UpsertTask(&model.Task{Name: "plain", Run: "echo x", MaxConcurrent: 1})
@@ -1577,7 +1569,7 @@ func TestStartServiceInstances_StoppedServiceIsNoop(t *testing.T) {
 		MaxConcurrent:  1,
 		OnOverlap:      model.PolicySkip,
 		Instances:      2,
-		RestartDelay:   durPtr(time.Millisecond),
+		RestartDelay:   new(time.Millisecond),
 		RestartBackoff: model.BackoffConstant,
 	}
 	jm.UpsertTask(task)

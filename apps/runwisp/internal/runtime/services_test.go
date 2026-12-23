@@ -28,14 +28,14 @@ func serviceTask(name string, instances int) *model.Task {
 		OnOverlap:     model.PolicySkip,
 		Instances:     instances,
 		Autostart:     true,
-		RestartDelay:  durPtr(time.Millisecond),
+		RestartDelay:  new(time.Millisecond),
 		// A tiny healthy_after means every test exit clears the healthy bar and
 		// counts as a successful start — these helpers model services that come
 		// up fine and later exit (refill), not ones that fail to start (FATAL).
 		// Tests exercising FATAL or backoff accumulation set HealthyAfter /
 		// RestartAttempts explicitly.
-		HealthyAfter:    durPtr(time.Nanosecond),
-		RestartAttempts: intPtr(3),
+		HealthyAfter:    new(time.Nanosecond),
+		RestartAttempts: new(3),
 		RestartBackoff:  model.BackoffConstant,
 	}
 }
@@ -259,12 +259,12 @@ func TestRestartAttemptsIncrementOnQuickExit(t *testing.T) {
 	jm := TaskManager(djm)
 
 	task := serviceTask("svc", 1)
-	task.RestartDelay = durPtr(30 * time.Millisecond)
+	task.RestartDelay = new(30 * time.Millisecond)
 	// Pin the healthy bar high and the FATAL budget out of reach so every quick
 	// exit stays a "fast failure": the backoff counter (the subject here) climbs
 	// without the instance going FATAL and halting the climb.
-	task.HealthyAfter = durPtr(time.Hour)
-	task.RestartAttempts = intPtr(1_000_000)
+	task.HealthyAfter = new(time.Hour)
+	task.RestartAttempts = new(1_000_000)
 	jm.UpsertTask(task)
 
 	// Each instance run exits quickly with failure; well under the healthy_after
@@ -494,9 +494,9 @@ func TestServiceFatalAfterStartRetries(t *testing.T) {
 	})
 
 	task := serviceTask("flapper", 1)
-	task.RestartAttempts = intPtr(2)
-	task.HealthyAfter = durPtr(2 * time.Second) // every quick exit is a "fast failure"
-	task.RestartDelay = durPtr(time.Millisecond)
+	task.RestartAttempts = new(2)
+	task.HealthyAfter = new(2 * time.Second) // every quick exit is a "fast failure"
+	task.RestartDelay = new(time.Millisecond)
 	jm.UpsertTask(task)
 
 	// Each run fails fast, well under healthy_after. Count executions via an
@@ -761,8 +761,8 @@ func TestServiceCleanExitBeforeHealthyGoesFatal(t *testing.T) {
 	defer jm.Shutdown()
 
 	task := serviceTask("daemonizer", 1)
-	task.RestartAttempts = intPtr(2)
-	task.HealthyAfter = durPtr(2 * time.Second)
+	task.RestartAttempts = new(2)
+	task.HealthyAfter = new(2 * time.Second)
 	jm.UpsertTask(task)
 
 	var execCalls atomic.Int64

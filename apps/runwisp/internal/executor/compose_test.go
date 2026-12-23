@@ -652,7 +652,7 @@ func TestComposeBackend_ProcessGroupSIGTERMReapsChildren(t *testing.T) {
 		"wait\n"
 	installDockerShimScript(t, dir, body)
 
-	task := &model.Task{GracefulStop: durPtr(200 * time.Millisecond)}
+	task := &model.Task{GracefulStop: new(200 * time.Millisecond)}
 	ce := &model.ComposeExecution{File: "/tmp/dc.yml", Service: "web", Mode: model.ComposeModeRun}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -688,7 +688,7 @@ func TestComposeBackend_ImmediateKillWhenGracefulStopZero(t *testing.T) {
 	dir := t.TempDir()
 	installDockerShimScript(t, dir, "#!/bin/sh\n[ \"$1\" = compose ] && [ \"$2\" = version ] && exit 0\n[ \"$1\" = ps ] && exit 0\ntrap '' TERM\nsleep 30\n")
 
-	task := &model.Task{GracefulStop: durPtr(0)}
+	task := &model.Task{GracefulStop: new(time.Duration(0))}
 	ce := &model.ComposeExecution{File: "/tmp/dc.yml", Service: "web", Mode: model.ComposeModeRun}
 
 	ctx, cancel := context.WithCancel(context.Background())

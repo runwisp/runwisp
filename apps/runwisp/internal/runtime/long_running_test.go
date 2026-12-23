@@ -24,7 +24,7 @@ func eventTypeLog(eb *events.Bus) *runWaiter {
 func TestLongRunningWarningFiresOnceBeforeTerminalEvent(t *testing.T) {
 	jm, gate, eb := newGatedManager(t)
 	task := testTask("slow", model.PolicySkip, 1)
-	task.WarnAfter = durPtr(20 * time.Millisecond)
+	task.WarnAfter = new(20 * time.Millisecond)
 	jm.UpsertTask(task)
 
 	var (
@@ -64,9 +64,9 @@ func TestLongRunningWarningFiresOnceBeforeTerminalEvent(t *testing.T) {
 
 func TestLongRunningWarningSilentWhenRunFinishesFirst(t *testing.T) {
 	for name, warn := range map[string]*time.Duration{
-		"threshold not reached": durPtr(time.Hour),
+		"threshold not reached": new(time.Hour),
 		"no warn_after":         nil,
-		"explicit zero":         durPtr(0),
+		"explicit zero":         new(time.Duration(0)),
 	} {
 		t.Run(name, func(t *testing.T) {
 			jm, exec, eb := newTestManager(t)

@@ -85,7 +85,7 @@ func TestShellBackend_NoEnvKeepsInheritedEnv(t *testing.T) {
 	dir := t.TempDir()
 	out := filepath.Join(dir, "env.out")
 
-	task := &model.Task{Name: "inherit", GracefulStop: durPtr(time.Second)}
+	task := &model.Task{Name: "inherit", GracefulStop: new(time.Second)}
 	script := `echo "$RW_TEST_INHERIT" > ` + out
 
 	ctx := context.Background()
@@ -114,7 +114,7 @@ func TestShellBackend_TaskEnvOverlay(t *testing.T) {
 
 	task := &model.Task{
 		Name:         "overlay",
-		GracefulStop: durPtr(time.Second),
+		GracefulStop: new(time.Second),
 		Env: map[string]string{
 			"INLINE":                "from-task",
 			"RUNWISP_TEST_OVERRIDE": "from-task",
@@ -195,7 +195,7 @@ func TestShellBackend_InstanceIndex(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			out := filepath.Join(t.TempDir(), "idx.out")
-			task := &model.Task{Name: "svc", GracefulStop: durPtr(time.Second), Env: tc.env}
+			task := &model.Task{Name: "svc", GracefulStop: new(time.Second), Env: tc.env}
 			run := &model.Run{InstanceIndex: 2}
 
 			proc, err := (&ShellBackend{}).Start(context.Background(), task, run,

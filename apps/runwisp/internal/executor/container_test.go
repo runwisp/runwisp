@@ -158,7 +158,7 @@ func (m *mockDockerClient) ImageBuild(ctx context.Context, buildContext io.Reade
 	if m.imageBuildFunc != nil {
 		return m.imageBuildFunc(ctx, buildContext, options)
 	}
-	return client.ImageBuildResult{Body: io.NopCloser(strings.NewReader(""))}, nil
+	return client.ImageBuildResult{Body: io.NopCloser(strings.NewReader(`{"stream":"ok"}`))}, nil
 }
 
 func (m *mockDockerClient) ContainerCreate(ctx context.Context, options client.ContainerCreateOptions) (client.ContainerCreateResult, error) {
@@ -495,9 +495,6 @@ func TestStartContainerStartFailure(t *testing.T) {
 				Body: io.NopCloser(strings.NewReader(`{"stream":"ok"}`)),
 			}, nil
 		},
-		containerAttachFunc: func(ctx context.Context, ctr string, options client.ContainerAttachOptions) (client.ContainerAttachResult, error) {
-			return newHijackedResponse(""), nil
-		},
 		containerStartFunc: func(ctx context.Context, ctr string, options client.ContainerStartOptions) (client.ContainerStartResult, error) {
 			return client.ContainerStartResult{}, fmt.Errorf("start failed")
 		},
@@ -564,12 +561,6 @@ func TestStartGracefulStopUsesSignalAndTimeout(t *testing.T) {
 	waitCh := make(chan container.WaitResponse, 1)
 
 	mock := &mockDockerClient{
-		imageBuildFunc: func(ctx context.Context, _ io.Reader, _ client.ImageBuildOptions) (client.ImageBuildResult, error) {
-			return client.ImageBuildResult{Body: io.NopCloser(strings.NewReader(`{"stream":"ok"}`))}, nil
-		},
-		containerAttachFunc: func(ctx context.Context, _ string, _ client.ContainerAttachOptions) (client.ContainerAttachResult, error) {
-			return newHijackedResponse(""), nil
-		},
 		containerWaitFunc: func(ctx context.Context, _ string, _ client.ContainerWaitOptions) client.ContainerWaitResult {
 			// The container keeps running until it is signalled — mirror Docker's
 			// native stop by only delivering the exit once ContainerStop fires.
@@ -588,7 +579,7 @@ func TestStartGracefulStopUsesSignalAndTimeout(t *testing.T) {
 	b := newContainerBackend(mock, "")
 
 	ctx, cancel := context.WithCancel(context.Background())
-	task := &model.Task{StopSignal: "SIGTERM", GracefulStop: durPtr(3 * time.Second)}
+	task := &model.Task{StopSignal: "SIGTERM", GracefulStop: new(3 * time.Second)}
 	proc, err := b.Start(ctx, task, nil, &model.ContainerExecution{Script: "sleep 100", BaseImage: "alpine"})
 	require.NoError(t, err)
 
@@ -646,7 +637,7 @@ func TestStartWatcherDoesNotGracefulStopAfterCleanSuccess(t *testing.T) {
 		b := newContainerBackend(mock, "")
 		ctx, cancel := context.WithCancel(context.Background())
 
-		task := &model.Task{StopSignal: "SIGTERM", GracefulStop: durPtr(time.Second)}
+		task := &model.Task{StopSignal: "SIGTERM", GracefulStop: new(time.Second)}
 		proc, err := b.Start(ctx, task, nil, &model.ContainerExecution{Script: "echo hi", BaseImage: "alpine"})
 		require.NoError(t, err)
 
@@ -765,12 +756,6 @@ func TestStartCleanupUsesDetachedContextOnCtxCancel(t *testing.T) {
 		containerRemoveCtxErr error
 	)
 	mock := &mockDockerClient{
-		imageBuildFunc: func(_ context.Context, _ io.Reader, _ client.ImageBuildOptions) (client.ImageBuildResult, error) {
-			return client.ImageBuildResult{Body: io.NopCloser(strings.NewReader(`{"stream":"ok"}`))}, nil
-		},
-		containerAttachFunc: func(_ context.Context, _ string, _ client.ContainerAttachOptions) (client.ContainerAttachResult, error) {
-			return newHijackedResponse(""), nil
-		},
 		containerStartFunc: func(_ context.Context, _ string, _ client.ContainerStartOptions) (client.ContainerStartResult, error) {
 			// The run ctx was cancelled (timeout / manager stop); the start fails.
 			cancel()
@@ -804,9 +789,6 @@ func TestStartWaitError(t *testing.T) {
 				Body: io.NopCloser(strings.NewReader(buildBody)),
 			}, nil
 		},
-		containerAttachFunc: func(ctx context.Context, ctr string, options client.ContainerAttachOptions) (client.ContainerAttachResult, error) {
-			return newHijackedResponse(""), nil
-		},
 		containerWaitFunc: func(ctx context.Context, ctr string, options client.ContainerWaitOptions) client.ContainerWaitResult {
 			errCh := make(chan error, 1)
 			errCh <- fmt.Errorf("container crashed")
@@ -834,9 +816,6 @@ func TestStartNonZeroExitCode(t *testing.T) {
 			return client.ImageBuildResult{
 				Body: io.NopCloser(strings.NewReader(buildBody)),
 			}, nil
-		},
-		containerAttachFunc: func(ctx context.Context, ctr string, options client.ContainerAttachOptions) (client.ContainerAttachResult, error) {
-			return newHijackedResponse(""), nil
 		},
 		containerWaitFunc: func(ctx context.Context, ctr string, options client.ContainerWaitOptions) client.ContainerWaitResult {
 			ch := make(chan container.WaitResponse, 1)
@@ -947,12 +926,6 @@ func TestCleanupBoundedWhenDockerHangs(t *testing.T) {
 
 	removeSawCancellation := make(chan struct{}, 1)
 	mock := &mockDockerClient{
-		imageBuildFunc: func(ctx context.Context, _ io.Reader, _ client.ImageBuildOptions) (client.ImageBuildResult, error) {
-			return client.ImageBuildResult{Body: io.NopCloser(strings.NewReader(`{"stream":"ok"}`))}, nil
-		},
-		containerAttachFunc: func(ctx context.Context, _ string, _ client.ContainerAttachOptions) (client.ContainerAttachResult, error) {
-			return newHijackedResponse(""), nil
-		},
 		containerRemoveFunc: func(ctx context.Context, _ string, _ client.ContainerRemoveOptions) (client.ContainerRemoveResult, error) {
 			// A hung engine: only returns once the caller's context gives up.
 			<-ctx.Done()
@@ -1002,12 +975,6 @@ func TestForceKillBoundedWhenDockerHangs(t *testing.T) {
 
 	killSawCancellation := make(chan struct{}, 1)
 	mock := &mockDockerClient{
-		imageBuildFunc: func(ctx context.Context, _ io.Reader, _ client.ImageBuildOptions) (client.ImageBuildResult, error) {
-			return client.ImageBuildResult{Body: io.NopCloser(strings.NewReader(`{"stream":"ok"}`))}, nil
-		},
-		containerAttachFunc: func(ctx context.Context, _ string, _ client.ContainerAttachOptions) (client.ContainerAttachResult, error) {
-			return newHijackedResponse(""), nil
-		},
 		containerKillFunc: func(ctx context.Context, _ string, _ client.ContainerKillOptions) (client.ContainerKillResult, error) {
 			// A hung engine: only returns once the caller's context gives up.
 			<-ctx.Done()
@@ -1071,7 +1038,7 @@ func TestGracefulStopContainerHonoursGracePeriod(t *testing.T) {
 
 	done := make(chan struct{})
 	go func() {
-		b.gracefulStopContainer("ctr", &model.Task{GracefulStop: durPtr(graceful)}, containerCleanupTimeout)
+		b.gracefulStopContainer("ctr", &model.Task{GracefulStop: new(graceful)}, containerCleanupTimeout)
 		close(done)
 	}()
 
@@ -1121,9 +1088,6 @@ func TestStartWedgedEngineDoesNotHangRun(t *testing.T) {
 	t.Cleanup(func() { containerCleanupTimeout = original })
 
 	mock := &mockDockerClient{
-		imageBuildFunc: func(ctx context.Context, _ io.Reader, _ client.ImageBuildOptions) (client.ImageBuildResult, error) {
-			return client.ImageBuildResult{Body: io.NopCloser(strings.NewReader(`{"stream":"ok"}`))}, nil
-		},
 		containerAttachFunc: func(ctx context.Context, _ string, _ client.ContainerAttachOptions) (client.ContainerAttachResult, error) {
 			return newBlockingHijackedResponse(), nil
 		},
@@ -1242,9 +1206,6 @@ func TestStartBuildOutputMultipleMessages(t *testing.T) {
 				Body: io.NopCloser(strings.NewReader(buildBody)),
 			}, nil
 		},
-		containerAttachFunc: func(ctx context.Context, ctr string, options client.ContainerAttachOptions) (client.ContainerAttachResult, error) {
-			return newHijackedResponse(""), nil
-		},
 	}
 	b := newContainerBackend(mock, "")
 
@@ -1267,9 +1228,6 @@ func TestStartPassesBuildOptions(t *testing.T) {
 			return client.ImageBuildResult{
 				Body: io.NopCloser(strings.NewReader(`{"stream":"ok"}`)),
 			}, nil
-		},
-		containerAttachFunc: func(ctx context.Context, ctr string, options client.ContainerAttachOptions) (client.ContainerAttachResult, error) {
-			return newHijackedResponse(""), nil
 		},
 	}
 	b := newContainerBackend(mock, "")

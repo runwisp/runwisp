@@ -162,7 +162,7 @@ func TestAgentStartsOnlyWhenAsked(t *testing.T) {
 				Agent: &model.AgentSpec{Kind: model.AgentClaude, Prompt: "why?", When: tc.when},
 			}
 			if tc.reason == model.ReasonTimeout {
-				task.Timeout = durPtr(100 * time.Millisecond)
+				task.Timeout = new(100 * time.Millisecond)
 			}
 			f := newAgentFixture(t, task, fakeAnswer)
 			assert.Equal(t, tc.reason, f.execute(task).EndReason())
@@ -220,7 +220,7 @@ func TestAgentLeavesNothingRunning(t *testing.T) {
 
 func TestAgentTimesOutAndStops(t *testing.T) {
 	hang := `read -r line; echo '{"type":"system","subtype":"init","session_id":"s"}'; exec sleep 300`
-	task := &model.Task{Timeout: durPtr(200 * time.Millisecond)}
+	task := &model.Task{Timeout: new(200 * time.Millisecond)}
 	f := newAgentFixture(t, task, hang)
 	assert.Equal(t, model.ReasonTimeout, f.execute(task).EndReason())
 
@@ -247,7 +247,7 @@ func (b slowBuild) Start(context.Context, *model.Task, *model.Run, model.Executi
 // A container's timeout starts once it runs, and an agent after it doesn't
 // change that or pay for the build.
 func TestAgentTimeoutSkipsTheContainerBuild(t *testing.T) {
-	task := &model.Task{Run: "true", Timeout: durPtr(time.Second)}
+	task := &model.Task{Run: "true", Timeout: new(time.Second)}
 	f := newAgentFixture(t, task, fakeAnswer)
 	task.ExecutionDef = &model.ContainerExecution{Script: "true", BaseImage: "alpine"}
 	f.exec = New(Options{LogDir: f.logDir, EventBus: events.NewEventBus(), Docker: slowBuild{1500 * time.Millisecond}})

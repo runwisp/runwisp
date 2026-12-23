@@ -452,7 +452,7 @@ func TestValidate(t *testing.T) {
 					Run:           "echo hello",
 					MaxConcurrent: 1,
 					OnOverlap:     model.PolicyQueue,
-					CatchUp:       intPtr(-1),
+					CatchUp:       new(-1),
 				}},
 			},
 			wantErr: "invalid catch_up",
@@ -465,7 +465,7 @@ func TestValidate(t *testing.T) {
 					Run:           "echo hello",
 					MaxConcurrent: 1,
 					OnOverlap:     model.PolicySkip,
-					CatchUp:       intPtr(5),
+					CatchUp:       new(5),
 				}},
 			},
 			wantErr: "invalid catch_up for task task1",
@@ -478,7 +478,7 @@ func TestValidate(t *testing.T) {
 					Run:           "echo hello",
 					MaxConcurrent: 1,
 					OnOverlap:     model.PolicyKill,
-					CatchUp:       intPtr(5),
+					CatchUp:       new(5),
 				}},
 			},
 			wantErr: "invalid catch_up for task task1",
@@ -515,7 +515,7 @@ func TestValidate(t *testing.T) {
 					Name:          "task1",
 					Run:           "echo hello",
 					MaxConcurrent: 1,
-					MaxQueued:     intPtr(MaxQueuedCap + 1),
+					MaxQueued:     new(MaxQueuedCap + 1),
 					OnOverlap:     model.PolicyQueue,
 				}},
 			},
@@ -542,7 +542,7 @@ func TestValidate(t *testing.T) {
 					Run:           "echo hello",
 					MaxConcurrent: 1,
 					OnOverlap:     model.PolicyQueue,
-					GracefulStop:  durPtr(-time.Second),
+					GracefulStop:  new(-time.Second),
 				}},
 			},
 			wantErr: "graceful_stop",
@@ -555,7 +555,7 @@ func TestValidate(t *testing.T) {
 					Run:           "echo hello",
 					MaxConcurrent: 1,
 					OnOverlap:     model.PolicyQueue,
-					Timeout:       durPtr(-time.Second),
+					Timeout:       new(-time.Second),
 				}},
 			},
 			wantErr: "timeout",
@@ -568,7 +568,7 @@ func TestValidate(t *testing.T) {
 					Run:           "echo hello",
 					MaxConcurrent: 1,
 					OnOverlap:     model.PolicyQueue,
-					RetryDelay:    durPtr(-time.Second),
+					RetryDelay:    new(-time.Second),
 				}},
 			},
 			wantErr: "retry_delay",
@@ -581,7 +581,7 @@ func TestValidate(t *testing.T) {
 					Run:           "echo hello",
 					MaxConcurrent: 1,
 					OnOverlap:     model.PolicyQueue,
-					RestartDelay:  durPtr(-time.Second),
+					RestartDelay:  new(-time.Second),
 				}},
 			},
 			wantErr: "restart_delay",
@@ -615,7 +615,7 @@ func TestApplyDefaults(t *testing.T) {
 			Timeout:    45 * time.Minute,
 			LogMaxSize: 200 * 1024 * 1024,
 			LogOnFull:  "drop_old",
-			KeepRuns:   intPtr(25),
+			KeepRuns:   new(25),
 			KeepFor:    14 * 24 * time.Hour,
 		},
 		Tasks: []model.Task{
@@ -623,12 +623,12 @@ func TestApplyDefaults(t *testing.T) {
 			{
 				Name:          "overrides",
 				Run:           "echo 2",
-				Timeout:       durPtr(10 * time.Minute),
+				Timeout:       new(10 * time.Minute),
 				MaxConcurrent: 5,
 				OnOverlap:     model.PolicySkip,
 				LogMaxSize:    50 * 1024 * 1024,
 				LogOnFull:     "kill",
-				KeepRuns:      intPtr(5),
+				KeepRuns:      new(5),
 			},
 		},
 	}
@@ -1538,7 +1538,7 @@ func TestValidate_MoreCases(t *testing.T) {
 		{
 			name: "negative defaults.keep_runs",
 			cfg: &Config{
-				Defaults: Defaults{KeepRuns: intPtr(-1)},
+				Defaults: Defaults{KeepRuns: new(-1)},
 				Tasks:    []model.Task{testTask("t1")},
 			},
 			wantErr: "defaults.keep_runs",
@@ -1554,7 +1554,7 @@ func TestValidate_MoreCases(t *testing.T) {
 		{
 			name: "negative defaults.healthy_after",
 			cfg: &Config{
-				Defaults: Defaults{HealthyAfter: durPtr(-time.Second)},
+				Defaults: Defaults{HealthyAfter: new(-time.Second)},
 				Tasks:    []model.Task{testTask("t1")},
 			},
 			wantErr: "defaults.healthy_after",
@@ -1590,7 +1590,7 @@ func TestValidate_MoreCases(t *testing.T) {
 					Name:          "t1",
 					Run:           "echo hi",
 					MaxConcurrent: 1,
-					MaxQueued:     intPtr(-1),
+					MaxQueued:     new(-1),
 					OnOverlap:     model.PolicyQueue,
 				}},
 			},
@@ -1617,7 +1617,7 @@ func TestValidate_MoreCases(t *testing.T) {
 					Run:           "echo hi",
 					MaxConcurrent: 1,
 					OnOverlap:     model.PolicyQueue,
-					KeepRuns:      intPtr(-1),
+					KeepRuns:      new(-1),
 				}},
 			},
 			wantErr: "keep_runs",
@@ -1675,7 +1675,7 @@ func TestValidate_MoreCases(t *testing.T) {
 			cfg: &Config{
 				Tasks: []model.Task{func() model.Task {
 					t := serviceTask("svc1")
-					t.HealthyAfter = durPtr(-time.Second)
+					t.HealthyAfter = new(-time.Second)
 					return t
 				}()},
 			},
@@ -1702,7 +1702,7 @@ func TestGracefulStopWarnings(t *testing.T) {
 			Daemon: Daemon{ShutdownTimeout: 0},
 			Tasks:  []model.Task{testTask("t1")},
 		}
-		cfg.Tasks[0].GracefulStop = durPtr(30 * time.Second)
+		cfg.Tasks[0].GracefulStop = new(30 * time.Second)
 		warnings := gracefulStopWarnings(cfg)
 		assert.Nil(t, warnings)
 	})
@@ -1712,7 +1712,7 @@ func TestGracefulStopWarnings(t *testing.T) {
 			Daemon: Daemon{ShutdownTimeout: -time.Second},
 			Tasks:  []model.Task{testTask("t1")},
 		}
-		cfg.Tasks[0].GracefulStop = durPtr(30 * time.Second)
+		cfg.Tasks[0].GracefulStop = new(30 * time.Second)
 		warnings := gracefulStopWarnings(cfg)
 		assert.Nil(t, warnings)
 	})
@@ -1722,7 +1722,7 @@ func TestGracefulStopWarnings(t *testing.T) {
 			Daemon: Daemon{ShutdownTimeout: 10 * time.Second},
 			Tasks:  []model.Task{testTask("t1")},
 		}
-		cfg.Tasks[0].GracefulStop = durPtr(30 * time.Second)
+		cfg.Tasks[0].GracefulStop = new(30 * time.Second)
 		warnings := gracefulStopWarnings(cfg)
 		require.Len(t, warnings, 1)
 		assert.Contains(t, warnings[0], "t1")
@@ -1735,7 +1735,7 @@ func TestGracefulStopWarnings(t *testing.T) {
 			Daemon: Daemon{ShutdownTimeout: 30 * time.Second},
 			Tasks:  []model.Task{testTask("t1")},
 		}
-		cfg.Tasks[0].GracefulStop = durPtr(10 * time.Second)
+		cfg.Tasks[0].GracefulStop = new(10 * time.Second)
 		warnings := gracefulStopWarnings(cfg)
 		assert.Empty(t, warnings)
 	})
@@ -2150,14 +2150,6 @@ max_concurrent = "not-a-number"
 		assert.Contains(t, err.Error(), "failed to parse config file")
 	})
 }
-
-// intPtr returns a pointer to n — for building *int config fields (e.g. keep_runs)
-// in struct literals.
-func intPtr(n int) *int { return &n }
-
-// durPtr returns a pointer to d — for building *time.Duration config fields
-// (e.g. restart_delay, healthy_after) in struct literals.
-func durPtr(d time.Duration) *time.Duration { return &d }
 
 func TestWarnAfterRules(t *testing.T) {
 	t.Run("parses on a task and keeps timeout independent", func(t *testing.T) {
