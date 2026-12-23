@@ -175,13 +175,12 @@ func (s *systemdInstaller) Render(opts InstallOptions) ([]byte, error) {
 	if err := s.requireFingerprint(opts.System); err != nil {
 		return nil, err
 	}
-	resolved := opts
-	maskedUnit, prior, err := s.resolveMaskedCronUnit(context.Background(), opts)
+	var err error
+	opts.maskedCronUnit, opts.cronPriorState, err = s.resolveMaskedCronUnit(context.Background(), opts)
 	if err != nil {
 		return nil, err
 	}
-	resolved.maskedCronUnit, resolved.cronPriorState = maskedUnit, prior
-	return s.renderUnit(resolved)
+	return s.renderUnit(opts)
 }
 
 // ComputePlan implements Installer.
@@ -189,14 +188,12 @@ func (s *systemdInstaller) ComputePlan(ctx context.Context, opts InstallOptions)
 	if err := s.requireFingerprint(opts.System); err != nil {
 		return Plan{}, err
 	}
-	resolved := opts
-	maskedUnit, prior, err := s.resolveMaskedCronUnit(ctx, opts)
+	var err error
+	opts.maskedCronUnit, opts.cronPriorState, err = s.resolveMaskedCronUnit(ctx, opts)
 	if err != nil {
 		return Plan{}, err
 	}
-	resolved.maskedCronUnit, resolved.cronPriorState = maskedUnit, prior
-
-	desired, err := s.renderUnit(resolved)
+	desired, err := s.renderUnit(opts)
 	if err != nil {
 		return Plan{}, err
 	}
@@ -219,9 +216,9 @@ func (s *systemdInstaller) ComputePlan(ctx context.Context, opts InstallOptions)
 	plan.Host = opts.Host
 	plan.Port = opts.Port
 	plan.LingerOn = lingerOn
-	plan.CronUnit = maskedUnit
-	if wantsCronFailsafe(resolved) {
-		failsafe, err := RenderCronFailsafeUnit(CronFailsafeParams{Service: s.serviceName(true), CronUnit: handBackUnits(maskedUnit, prior)})
+	plan.CronUnit = opts.maskedCronUnit
+	if wantsCronFailsafe(opts) {
+		failsafe, err := RenderCronFailsafeUnit(CronFailsafeParams{Service: s.serviceName(true), CronUnit: handBackUnits(opts.maskedCronUnit, opts.cronPriorState)})
 		if err != nil {
 			return Plan{}, err
 		}
@@ -303,29 +300,18 @@ func (s *systemdInstaller) Install(ctx context.Context, opts InstallOptions, out
 		return s.enableIfNotLoaded(ctx, opts.System)
 	}
 
-	if err := s.preflight(ctx, opts); err != nil {
+	if err := requireConfig(s.deps.FS, opts.Config); err != nil {
 		return err
 	}
 
 	if !opts.PreConfirmed {
 		renderInstallBanner(out, plan, opts)
-
-		ok, err := s.deps.Prompter.Confirm("Proceed?", false)
-		if err != nil {
+		if err := confirmProceed(s.deps.Prompter); err != nil {
 			return err
-		}
-		if !ok {
-			return ErrAborted
 		}
 	}
 
 	return s.applyInstall(ctx, plan, opts, out)
-}
-
-// preflight gates the install on a config that exists: a unit pointing at a
-// missing one would boot-loop.
-func (s *systemdInstaller) preflight(_ context.Context, opts InstallOptions) error {
-	return requireConfig(s.deps.FS, opts.Config)
 }
 
 // installBinary copies the invoking binary to where the unit runs it, then
@@ -810,18 +796,8 @@ func (s *systemdInstaller) Uninstall(ctx context.Context, opts UninstallOptions,
 	}
 
 	renderUninstallBanner(out, plan, opts)
-	ok, err := s.deps.Prompter.Confirm("Proceed?", false)
-	if err != nil {
+	if err := confirmUninstall(s.deps.Prompter, opts); err != nil {
 		return err
-	}
-	if !ok {
-		return ErrAborted
-	}
-
-	if opts.Purge {
-		if err := confirmPurge(s.deps.Prompter, opts.DataDir); err != nil {
-			return err
-		}
 	}
 
 	return s.applyUninstall(ctx, plan, opts, out)

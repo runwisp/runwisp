@@ -205,6 +205,23 @@ func requireConfig(fsys FileSystem, path string) error {
 	return nil
 }
 
+// confirmProceed asks before a plan is carried out; a no is ErrAborted.
+func confirmProceed(p Prompter) error {
+	ok, err := p.Confirm("Proceed?", false)
+	if err == nil && !ok {
+		return ErrAborted
+	}
+	return err
+}
+
+// confirmUninstall is confirmProceed, plus the --purge question.
+func confirmUninstall(p Prompter, opts UninstallOptions) error {
+	if err := confirmProceed(p); err != nil || !opts.Purge {
+		return err
+	}
+	return confirmPurge(p, opts.DataDir)
+}
+
 // confirmPurge is the --purge footgun guard: the operator must type the word,
 // and --yes does not answer for them.
 func confirmPurge(p Prompter, dataDir string) error {

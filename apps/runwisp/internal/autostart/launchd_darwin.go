@@ -66,20 +66,23 @@ func (l *launchdInstaller) label() string {
 	return launchdLabelPrefix + "." + l.deps.Fingerprint
 }
 
-// uid is the numeric id of the gui/<uid> launchd domain.
-func (l *launchdInstaller) uid() string { return strconv.Itoa(l.deps.Euid) }
+// domain is the launchd domain of the user's session.
+func (l *launchdInstaller) domain() string { return "gui/" + strconv.Itoa(l.deps.Euid) }
+
+// target names this instance's job for launchctl.
+func (l *launchdInstaller) target() string { return l.domain() + "/" + l.label() }
 
 func (l *launchdInstaller) plistPath() string {
 	return filepath.Join(l.deps.Home, launchdPlistDir, l.label()+".plist")
 }
 
-func (l *launchdInstaller) renderPlist(opts InstallOptions) ([]byte, string, error) {
+// Render returns the rendered plist without touching disk.
+func (l *launchdInstaller) Render(opts InstallOptions) ([]byte, error) {
 	if opts.Station {
-		return nil, "", ErrStationUnsupported
+		return nil, ErrStationUnsupported
 	}
 	binarySHA, _ := fileSHA(opts.Binary)
-	configHash := SettingsHash(opts)
-	body, err := RenderLaunchdPlist(LaunchdParams{
+	return RenderLaunchdPlist(LaunchdParams{
 		Binary:      opts.Binary,
 		Config:      opts.Config,
 		DataDir:     opts.DataDir,
@@ -88,25 +91,18 @@ func (l *launchdInstaller) renderPlist(opts InstallOptions) ([]byte, string, err
 		Home:        l.deps.Home,
 		Path:        envPathDarwin(),
 		LogPath:     datadir.LogPath(opts.DataDir),
-		ConfigHash:  configHash,
+		ConfigHash:  SettingsHash(opts),
 		BinarySHA:   binarySHA,
 		Label:       l.label(),
 		StopTimeout: opts.StopTimeout,
 	})
-	return body, binarySHA, err
-}
-
-// Render returns the rendered plist without touching disk.
-func (l *launchdInstaller) Render(opts InstallOptions) ([]byte, error) {
-	body, _, err := l.renderPlist(opts)
-	return body, err
 }
 
 func (l *launchdInstaller) ComputePlan(_ context.Context, opts InstallOptions) (Plan, error) {
 	if opts.TakeOverCron {
 		return Plan{}, ErrCronTakeoverUnsupported
 	}
-	desired, _, err := l.renderPlist(opts)
+	desired, err := l.Render(opts)
 	if err != nil {
 		return Plan{}, err
 	}
@@ -129,12 +125,11 @@ func (l *launchdInstaller) planSteps(plan Plan) []Step {
 	if plan.Kind == PlanNoop || plan.Kind == PlanConflict {
 		return nil
 	}
-	uid := l.uid()
 	return []Step{
 		{Description: "Write LaunchAgent plist\n       " + plan.UnitPath},
-		{Description: "Run:  launchctl bootout gui/" + uid + "/" + l.label() + " (best effort)"},
-		{Description: "Run:  launchctl bootstrap gui/" + uid + " " + plan.UnitPath},
-		{Description: "Run:  launchctl enable gui/" + uid + "/" + l.label()},
+		{Description: "Run:  launchctl bootout " + l.target() + " (best effort)"},
+		{Description: "Run:  launchctl bootstrap " + l.domain() + " " + plan.UnitPath},
+		{Description: "Run:  launchctl enable " + l.target()},
 	}
 }
 
@@ -156,14 +151,9 @@ func (l *launchdInstaller) Install(ctx context.Context, opts InstallOptions, out
 	}
 
 	renderInstallBanner(out, plan, opts)
-	ok, err := l.deps.Prompter.Confirm("Proceed?", false)
-	if err != nil {
+	if err := confirmProceed(l.deps.Prompter); err != nil {
 		return err
 	}
-	if !ok {
-		return ErrAborted
-	}
-
 	return l.applyInstall(ctx, plan, out)
 }
 
@@ -173,13 +163,12 @@ func (l *launchdInstaller) applyInstall(ctx context.Context, plan Plan, out io.W
 	}
 	fmt.Fprintf(out, "Wrote %s\n", plan.UnitPath)
 
-	uid := l.uid()
 	// bootout is best-effort — silent on first install.
-	_, _, _ = l.deps.Cmd.Run(ctx, "launchctl", "bootout", "gui/"+uid+"/"+l.label())
-	if _, stderr, err := l.deps.Cmd.Run(ctx, "launchctl", "bootstrap", "gui/"+uid, plan.UnitPath); err != nil {
+	_, _, _ = l.deps.Cmd.Run(ctx, "launchctl", "bootout", l.target())
+	if _, stderr, err := l.deps.Cmd.Run(ctx, "launchctl", "bootstrap", l.domain(), plan.UnitPath); err != nil {
 		return fmt.Errorf("launchctl bootstrap: %w: %s", err, string(stderr))
 	}
-	if _, stderr, err := l.deps.Cmd.Run(ctx, "launchctl", "enable", "gui/"+uid+"/"+l.label()); err != nil {
+	if _, stderr, err := l.deps.Cmd.Run(ctx, "launchctl", "enable", l.target()); err != nil {
 		return fmt.Errorf("launchctl enable: %w: %s", err, string(stderr))
 	}
 	fmt.Fprintln(out, "Installed and started. `runwisp service status` to check.")
@@ -194,9 +183,8 @@ func (l *launchdInstaller) computeUninstallPlan(_ context.Context, opts Uninstal
 	}
 	plan.UnitPath = plistPath
 	if plan.Kind == PlanUninstall {
-		uid := l.uid()
 		plan.Steps = []Step{
-			{Description: "Run:  launchctl bootout gui/" + uid + "/" + l.label()},
+			{Description: "Run:  launchctl bootout " + l.target()},
 			{Description: "Remove plist\n       " + plistPath},
 		}
 	}
@@ -217,22 +205,11 @@ func (l *launchdInstaller) Uninstall(ctx context.Context, opts UninstallOptions,
 	}
 
 	renderUninstallBanner(out, plan, opts)
-	ok, err := l.deps.Prompter.Confirm("Proceed?", false)
-	if err != nil {
+	if err := confirmUninstall(l.deps.Prompter, opts); err != nil {
 		return err
 	}
-	if !ok {
-		return ErrAborted
-	}
 
-	if opts.Purge {
-		if err := confirmPurge(l.deps.Prompter, opts.DataDir); err != nil {
-			return err
-		}
-	}
-
-	uid := l.uid()
-	if _, stderr, err := l.deps.Cmd.Run(ctx, "launchctl", "bootout", "gui/"+uid+"/"+l.label()); err != nil {
+	if _, stderr, err := l.deps.Cmd.Run(ctx, "launchctl", "bootout", l.target()); err != nil {
 		fmt.Fprintf(out, "Warning: launchctl bootout: %v %s\n", err, string(stderr))
 	}
 	if err := l.deps.FS.Remove(plan.UnitPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -253,8 +230,7 @@ func (l *launchdInstaller) Uninstall(ctx context.Context, opts UninstallOptions,
 // graceful shutdown exits 0, and KeepAlive{SuccessfulExit:false} does not
 // respawn successful exits, so the job stays down until login or Restart.
 func (l *launchdInstaller) Stop(ctx context.Context, _ InstallOptions) error {
-	uid := l.uid()
-	if _, stderr, err := l.deps.Cmd.Run(ctx, "launchctl", "kill", "SIGTERM", "gui/"+uid+"/"+l.label()); err != nil {
+	if _, stderr, err := l.deps.Cmd.Run(ctx, "launchctl", "kill", "SIGTERM", l.target()); err != nil {
 		return fmt.Errorf("launchctl kill SIGTERM: %w: %s", err, string(stderr))
 	}
 	return nil
@@ -263,8 +239,7 @@ func (l *launchdInstaller) Stop(ctx context.Context, _ InstallOptions) error {
 // Restart implements Installer: kickstart -k kills the running instance (if
 // any) and starts a fresh one.
 func (l *launchdInstaller) Restart(ctx context.Context, _ InstallOptions) error {
-	uid := l.uid()
-	if _, stderr, err := l.deps.Cmd.Run(ctx, "launchctl", "kickstart", "-k", "gui/"+uid+"/"+l.label()); err != nil {
+	if _, stderr, err := l.deps.Cmd.Run(ctx, "launchctl", "kickstart", "-k", l.target()); err != nil {
 		return fmt.Errorf("launchctl kickstart -k: %w: %s", err, string(stderr))
 	}
 	return nil
@@ -306,8 +281,7 @@ func (l *launchdInstaller) Status(ctx context.Context, opts InstallOptions) (Sta
 		st.ExpectedConfigHash = SettingsHash(opts)
 	}
 	st.fillBinary(opts.Binary)
-	uid := l.uid()
-	if stdout, _, err := l.deps.Cmd.Run(ctx, "launchctl", "print", "gui/"+uid+"/"+l.label()); err == nil {
+	if stdout, _, err := l.deps.Cmd.Run(ctx, "launchctl", "print", l.target()); err == nil {
 		body := string(stdout)
 		st.Running = strings.Contains(body, "state = running")
 		st.Autostart = !strings.Contains(body, "disabled = true")
