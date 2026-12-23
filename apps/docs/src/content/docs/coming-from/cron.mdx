@@ -47,28 +47,42 @@ without systemd, [convert by hand](#convert-by-hand).
    the take-over stops and prints the list to paste. The one RunWisp wrote
    itself gets any source a newer RunWisp reads, such as `/etc/anacrontab`.
 2. **Installs the service**: `/etc/systemd/system/runwisp.service`, then
-   `systemctl daemon-reload`. If the binary you ran isn't owned by root, it is
+   `systemctl daemon-reload`. If the binary you ran isn't owned by root, or
+   sits under `/home` or `/root`, it is
    [copied to `/usr/local/bin`](/operations/autostart/) first.
-3. **Stops and masks cron**: stopped first, so nothing runs in between. If
-   anacron is installed (it runs `cron.daily`, `cron.weekly` and `cron.monthly`
-   on Debian, Ubuntu and Fedora), `anacron.timer` and `anacron.service` are
-   stopped and masked with it.
-4. **Starts RunWisp**: `systemctl enable --now runwisp.service`. `@reboot`
-   lines don't run now, because cron already ran them when the machine booted.
-   They run again on the next boot.
+3. **Stops and masks cron**: stopped first, so nothing runs in between. This
+   covers every cron unit on the machine, such as `cron.service`,
+   `crond.service` or systemd-cron's `cron.target`. If anacron has its own units
+   (Debian and Ubuntu), `anacron.timer` and `anacron.service` are stopped and
+   masked too.
+4. **Starts RunWisp**: `systemctl enable --now runwisp.service`, then waits
+   until RunWisp answers. `@reboot` lines don't run now, because cron already
+   ran them when the machine booted. They run again on the next boot.
 
 When it's done, it prints the dashboard address, and the commands for the
 password (`sudo runwisp password`) and for upgrades (`sudo runwisp upgrade`).
 Over SSH it also prints the `ssh -L` command that tunnels the dashboard to your
 own machine.
 
+:::note[`sudo: runwisp: command not found`]
+On RHEL, Rocky, Amazon Linux and openSUSE, sudo doesn't look in
+`/usr/local/bin`. Use the full path there: `sudo /usr/local/bin/runwisp reload`.
+The commands `takeover` prints already have it.
+:::
+
 Cron isn't touched until the config and unit are on disk. If RunWisp fails to
-start, cron is unmasked (and restarted if it was running), and you see the
-error.
+start or crashes right away, cron is unmasked (and restarted if it was running),
+RunWisp is stopped, and you see its last log lines.
+
+If cron runs outside systemd (started by hand or by a control panel), the
+take-over stops before it changes anything, because masking a unit wouldn't stop
+that cron.
 
 Distro lines that do nothing on this machine, such as
 `test -x /usr/sbin/anacron || run-parts …`, are listed as left out instead of
-imported. See [`include_cron`](/configuration/daemon/#include_cron).
+imported. Files and lines cron itself ignores, such as a world-writable file or
+a line for a user that doesn't exist, are listed too, but don't stop the
+take-over. See [`include_cron`](/configuration/daemon/#include_cron).
 
 If a crontab sets `MAILTO`, the plan warns that cron mail stops. Set up
 [notifications](/notifications/) to hear about failures; see
@@ -87,17 +101,27 @@ in the [CLI reference](/reference/cli/#runwisp-takeover).
 ### The prompt
 
 ```
-Found 12 cron jobs on this box:
-  /etc/crontab, /etc/cron.d
+RunWisp is taking over from cron.service.
+
+Found 3 cron jobs on this box:
+  cron-hourly  ← /etc/crontab:18                 run-parts --report /etc/cron.h…
+  sync-app     ← /etc/cron.d/app:2               /opt/app/bin/sync
+  backup-ops   ← /var/spool/cron/crontabs/ops:1  /home/ops/bin/backup.sh
 
  1. Write /etc/runwisp/runwisp.toml
-       reads /etc/crontab, /etc/cron.d live via [daemon] include_cron
+       reads /etc/crontab, /etc/cron.d, ops's crontab
+       live via [daemon] include_cron, so nothing is converted or rewritten and
+       crontab -e keeps working. After an edit, run:
+         sudo runwisp reload
  2. Install RunWisp as a system service and retire cron.service
-       write /etc/systemd/system/runwisp.service
-       systemctl daemon-reload
-       stop cron.service
-       mask cron.service
-       systemctl enable --now runwisp.service
+       Write unit file
+       /etc/systemd/system/runwisp.service
+       Write failsafe unit (starts cron.service again if RunWisp keeps failing)
+       /etc/systemd/system/runwisp-cron-failsafe.service
+       Run:  systemctl daemon-reload
+       Run:  systemctl stop cron.service
+       Run:  systemctl mask cron.service
+       Run:  systemctl enable --now runwisp.service
 
 Resolved settings:
   Binary:    /usr/local/bin/runwisp
@@ -146,7 +170,7 @@ the limit.
 Once RunWisp is fixed, hand the jobs back to it:
 
 ```bash
-sudo systemctl reset-failed runwisp.service && runwisp takeover
+runwisp takeover
 ```
 
 ### Undoing it
@@ -382,6 +406,7 @@ These rules apply to `runwisp import cron` and to jobs read live through
 | `SHELL=/bin/bash`              | [`shell`](/configuration/tasks/#shell)                                                   | Must be an absolute path.                                                                 |
 | `PATH=…`, `TZ=…`, other vars   | [`env`](/configuration/tasks/#env)                                                       | `TZ` is not a schedule zone in cron.                                                      |
 | `CRON_TZ=…`                    | [`timezone`](/configuration/tasks/#timezone)                                             | Only `env` on Debian/Ubuntu. An unknown zone gets a `# TODO`.                             |
+| `0~30 4 * * *`                 | `cron = "17 4 * * *"`                                                                    | RunWisp picks one time in the range and keeps it.                                         |
 | `# comment` above a job        | [`description`](/configuration/tasks/#description)                                       |                                                                                           |
 | `\%` in a command              | a literal `%`                                                                            |                                                                                           |
 | `cmd % input`                  | `run = "cmd"` + a `# TODO`                                                               | See [below](#what-needs-a-human).                                                         |

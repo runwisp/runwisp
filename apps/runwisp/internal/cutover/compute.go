@@ -38,10 +38,11 @@ func (c *Cutover) Compute(ctx context.Context) (Plan, error) {
 	}
 
 	p := Plan{
-		Evidence:  ev,
-		Opts:      c.deps.Opts,
-		MasksCron: ev.CronUnit != "",
-		Blockers:  c.blockers(ev),
+		Evidence:      ev,
+		Opts:          c.deps.Opts,
+		ReloadCommand: c.deps.ReloadCommand,
+		MasksCron:     ev.CronUnit != "",
+		Blockers:      c.blockers(ev),
 	}
 	// Skipped on a blocked plan: it costs systemctl calls nobody needs.
 	if !p.Blocked() {
@@ -126,6 +127,7 @@ func (c *Cutover) probeUnits(ctx context.Context, ev *Evidence) error {
 		return fmt.Errorf("probe the system cron unit: %w", err)
 	}
 	ev.CronUnit, ev.CronActive = unit, active
+	ev.StrayCron = !active && c.deps.StrayCron()
 
 	st, err := c.deps.Installer.Status(ctx, c.deps.Opts)
 	if err != nil {
@@ -134,6 +136,7 @@ func (c *Cutover) probeUnits(ctx context.Context, ev *Evidence) error {
 	// The file alone isn't enough: an install that failed at daemon-reload
 	// leaves a unit systemd never loaded.
 	ev.UnitEnabled, ev.ServiceRunning = st.Installed && st.Autostart, st.Running
+	ev.CronMasked = st.CronMasked
 	return nil
 }
 
@@ -156,6 +159,9 @@ func (c *Cutover) blockers(ev Evidence) []Blocker {
 	}
 	if ev.Scan.Jobs == 0 && len(ev.ReadFiles) == 0 {
 		out = append(out, noCronJobsBlocker(ev))
+	}
+	if ev.StrayCron {
+		out = append(out, strayCronBlocker())
 	}
 	out = append(out, c.configBlockers(ev)...)
 	out = append(out, c.cronSourceBlockers(ev)...)
@@ -203,9 +209,22 @@ func noSystemdBlocker() Blocker {
 			"Set it up by hand instead:\n" +
 			"  1. Read the crontabs with [daemon] include_cron, or convert them with\n" +
 			"     runwisp import cron, in /etc/runwisp/runwisp.toml\n" +
-			"  2. Stop cron: in a container, drop `cron -f` or `crond` from the CMD or entrypoint\n" +
+			"  2. Stop cron: in a container, drop `cron -f` or `crond` from the CMD or entrypoint;\n" +
+			"     with OpenRC, run rc-service crond stop and rc-update del crond\n" +
 			"  3. Start runwisp daemon (the container's CMD)\n\n" +
 			"Docs: https://docs.runwisp.com/coming-from/cron/#in-a-container",
+	}
+}
+
+// strayCronBlocker: cron runs but no unit RunWisp can mask starts it.
+func strayCronBlocker() Blocker {
+	return Blocker{
+		Kind:  BlockerStrayCron,
+		Title: "cron is running, but not from a systemd unit RunWisp knows",
+		Details: "RunWisp retires cron by masking its unit, and it can't do that here. If it went\n" +
+			"ahead, cron and RunWisp would both run your jobs.\n\n" +
+			"See what started it with `systemctl status $(pidof -s cron crond)`, stop it there\n" +
+			"so it doesn't come back at boot, then run takeover again.",
 	}
 }
 
@@ -330,9 +349,11 @@ func (c *Cutover) configSteps(ev Evidence) []Step {
 	switch {
 	case !ev.ConfigExists:
 		return []Step{{Kind: StepWriteConfig, Detail: fmt.Sprintf(
-			"Write %s\n       reads %s live via [daemon] include_cron — nothing is converted or\n"+
-				"       rewritten, and crontab -e keeps working; run sudo runwisp reload after an edit",
-			c.deps.Opts.Config, sources)}}
+			"Write %s\n       reads %s\n"+
+				"       live via [daemon] include_cron, so nothing is converted or rewritten and\n"+
+				"       crontab -e keeps working. After an edit, run:\n"+
+				"         %s",
+			c.deps.Opts.Config, sources, c.deps.ReloadCommand)}}
 	case len(ev.ReadFiles) > 0 && (len(ev.Uncovered) == 0 || ev.CronIncludeDeclared):
 		return []Step{{Kind: StepWireIncludeCron, Satisfied: true, Detail: fmt.Sprintf(
 			"%s already reads %s", c.deps.Opts.Config, sources)}}
@@ -342,15 +363,15 @@ func (c *Cutover) configSteps(ev Evidence) []Step {
 			strings.Join(ev.CronIncludeAdds, ", "), c.deps.Opts.Config, strings.Join(ev.Uncovered, ", "))}}
 	default:
 		return []Step{{Kind: StepWireIncludeCron, Detail: fmt.Sprintf(
-			"Add include_cron to %s\n       so it reads %s — your comments, key order and\n"+
-				"       formatting are left untouched",
+			"Add include_cron to %s\n       so it reads %s.\n"+
+				"       Your comments, key order and formatting stay as they are",
 			c.deps.Opts.Config, sources)}}
 	}
 }
 
 // installStep carries autostart's own Plan. A matching unit only counts as done
-// when cron is retired and the service runs: a cron that came back fires jobs
-// twice, and a stopped service next to a masked cron fires none.
+// when cron is retired (masked, not just stopped) and the service runs: a cron
+// that came back fires jobs twice, and a stopped service fires none.
 func (c *Cutover) installStep(ctx context.Context, p Plan) ([]Step, error) {
 	opts := p.Opts
 	opts.TakeOverCron = p.MasksCron
@@ -366,8 +387,13 @@ func (c *Cutover) installStep(ctx context.Context, p Plan) ([]Step, error) {
 	}
 	// With cron masked, nothing runs the jobs until RunWisp is back.
 	noop := unitPlan.Kind == autostart.PlanNoop && !p.Evidence.CronActive && p.Evidence.UnitEnabled
-	satisfied := noop && (p.Evidence.ServiceRunning || !p.MasksCron)
-	if noop && !satisfied {
+	satisfied := noop && (!p.MasksCron || p.Evidence.ServiceRunning && p.Evidence.CronMasked)
+	switch {
+	case !noop || satisfied:
+	case !p.Evidence.CronMasked:
+		detail = fmt.Sprintf("Mask %s again: it is stopped, but would start at the next\n"+
+			"       boot and run your jobs a second time", unitNames(p.Evidence.CronUnit))
+	default:
 		detail = fmt.Sprintf("Start RunWisp: it is installed but not running, and with %s masked\n"+
 			"       nothing is running your jobs", unitNames(p.Evidence.CronUnit))
 	}
@@ -379,7 +405,9 @@ func (c *Cutover) installStep(ctx context.Context, p Plan) ([]Step, error) {
 		Install:   unitPlan,
 	})
 
-	if p.Evidence.DaemonRunning {
+	// With everything else in place, the running daemon already reads the crontabs
+	// and lifts the hold by itself once cron is gone.
+	if p.Evidence.DaemonRunning && slices.ContainsFunc(steps, func(s Step) bool { return !s.Satisfied }) {
 		steps = append(steps, Step{
 			Kind:   StepReloadRunningDaemon,
 			Detail: "Reload the running daemon, so the jobs it was holding become its own",

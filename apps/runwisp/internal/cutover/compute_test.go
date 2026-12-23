@@ -582,3 +582,44 @@ func TestCompute_UnitFileSystemdNeverLoadedIsNotSatisfied(t *testing.T) {
 	assert.True(t, p.pending(StepInstallService))
 	assert.False(t, p.NothingToDo())
 }
+
+// A re-run of a finished take-over has nothing to do, so a provisioning script
+// can run it again. It used to reload the daemon and print the whole result each
+// time, because the running service counted as a daemon left to reload.
+func TestCompute_FinishedTakeoverHasNothingToDo(t *testing.T) {
+	fx := fixture{
+		config: "[daemon]\ninclude_cron = [\"crontabs/*\"]\n", crontabs: map[string]string{"backup": "0 3 * * * /usr/bin/backup\n"},
+		cronUnit: "cron.service", unitInstalled: true, daemonRunning: true,
+	}
+	c, _, _ := fx.build(t)
+	plan, err := c.Compute(t.Context())
+	require.NoError(t, err)
+	assert.True(t, plan.NothingToDo(), "%+v", plan.Steps)
+
+	fx.cronUnmasked = true
+	c, _, _ = fx.build(t)
+	plan, err = c.Compute(t.Context())
+	require.NoError(t, err)
+	assert.False(t, plan.NothingToDo(), "a stopped cron that isn't masked is back at the next boot")
+	s, _ := plan.step(StepInstallService)
+	assert.Contains(t, s.Detail, "Mask cron.service again")
+}
+
+// With a cron no unit accounts for, the take-over said "nothing to mask" and went
+// ahead, and both schedulers ran every job.
+func TestCompute_StrayCronBlocks(t *testing.T) {
+	for _, unit := range []string{"", "cron.service"} {
+		c, _, _ := fixture{
+			crontabs: map[string]string{"backup": "0 3 * * * /usr/bin/backup\n"}, cronUnit: unit, strayCron: true,
+		}.build(t)
+		plan, err := c.Compute(t.Context())
+		require.NoError(t, err)
+		assert.Equal(t, []BlockerKind{BlockerStrayCron}, blockerKinds(plan), unit)
+	}
+	c, _, _ := fixture{
+		crontabs: map[string]string{"backup": "0 3 * * * /usr/bin/backup\n"}, cronUnit: "cron.service", cronActive: true, strayCron: true,
+	}.build(t)
+	plan, err := c.Compute(t.Context())
+	require.NoError(t, err)
+	assert.False(t, plan.Blocked(), "the unit's own cron has a pidfile too")
+}

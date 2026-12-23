@@ -184,9 +184,13 @@ func (s *systemdInstaller) ComputePlan(ctx context.Context, opts InstallOptions)
 	plan.Host = opts.Host
 	plan.Port = opts.Port
 	plan.LingerOn = lingerOn
-	plan.CronUnit = opts.maskedCronUnit
+	plan.CronUnit, plan.cronPrior = opts.maskedCronUnit, opts.cronPriorState
 	if wantsCronFailsafe(opts) {
-		failsafe, err := RenderCronFailsafeUnit(CronFailsafeParams{Service: s.serviceName(true), CronUnit: handBackUnits(opts.maskedCronUnit, opts.cronPriorState)})
+		failsafe, err := RenderCronFailsafeUnit(CronFailsafeParams{
+			Service:    s.serviceName(true),
+			CronUnit:   handBackUnits(opts.maskedCronUnit, opts.cronPriorState),
+			StartUnits: failsafeStartUnits(opts.maskedCronUnit, opts.cronPriorState),
+		})
 		if err != nil {
 			return Plan{}, err
 		}
@@ -291,9 +295,9 @@ func installBinary(opts InstallOptions, out io.Writer) error {
 	}
 	if owner, ok := sudoOwnerFromEnv(); ok && opts.CopyBinaryFrom != "" {
 		if linked, err := linkUserCopy(opts.CopyBinaryFrom, opts.Binary, owner); err != nil {
-			fmt.Fprintf(out, "Note: could not link %s to %s (%v). Run 'sudo runwisp upgrade' to upgrade the service.\n", opts.CopyBinaryFrom, opts.Binary, err)
+			fmt.Fprintf(out, "Note: could not link %s to %s (%v). Run 'sudo %s upgrade' to upgrade the service.\n", opts.CopyBinaryFrom, opts.Binary, err, opts.Binary)
 		} else if linked {
-			fmt.Fprintf(out, "Replaced %s with a link to %s, so `runwisp` and `sudo runwisp` run the same binary\n", opts.CopyBinaryFrom, opts.Binary)
+			fmt.Fprintf(out, "Replaced %s with a link to %s, so `runwisp` and the service run the same binary\n", opts.CopyBinaryFrom, opts.Binary)
 		}
 	}
 	return nil
@@ -331,21 +335,8 @@ func (s *systemdInstaller) applyInstall(ctx context.Context, plan Plan, opts Ins
 		return err
 	}
 
-	if err := s.runEnableNow(ctx, opts.System); err != nil {
-		s.rollbackCronTakeover(ctx, opts, plan, cronPrior, out)
+	if err := s.startService(ctx, opts, plan, cronPrior, out); err != nil {
 		return err
-	}
-
-	// `enable --now` returns once a Type=simple process is forked, so the
-	// daemon may already be crash-looping. The install itself succeeded and
-	// Restart=on-failure may still bring it up, so this only warns.
-	if s.awaitActiveAfterInstall(ctx, opts.System, s.serviceName(opts.System)) {
-		fmt.Fprintln(out, "Installed and started. `runwisp service status` to check.")
-	} else {
-		fmt.Fprintln(out, "Installed and enabled, but the service is not active yet.")
-		fmt.Fprintln(out, "It may still be starting, or it's already crash-looping — check:")
-		fmt.Fprintf(out, "  %s\n", logsHint(opts.System, s.serviceName(opts.System)))
-		fmt.Fprintln(out, "  runwisp service status")
 	}
 
 	if s.deps.WSL {
@@ -370,7 +361,7 @@ func (s *systemdInstaller) takeOverCronIfRequested(ctx context.Context, opts Ins
 	if !opts.TakeOverCron {
 		return "", nil
 	}
-	cronPrior, stopped, err := s.stopAndMaskCron(ctx, plan.CronUnit, out)
+	cronPrior, stopped, err := s.stopAndMaskCron(ctx, plan.CronUnit, plan.cronPrior, out)
 	if err != nil {
 		if stopped {
 			s.rollbackCronTakeover(ctx, opts, plan, cronPrior, out)
@@ -430,28 +421,6 @@ func (s *systemdInstaller) runEnableNow(ctx context.Context, systemWide bool) er
 		return fmt.Errorf("%s: %w: %s", systemctlCommandLine(systemWide, unprivileged, "enable", "--now"), err, string(stderr))
 	}
 	return nil
-}
-
-// Long enough to catch a unit that crash-loops at once, short enough not to
-// slow down a normal install.
-const (
-	installActivePollAttempts = 5
-	installActivePollInterval = 400 * time.Millisecond
-)
-
-// awaitActiveAfterInstall polls `is-active` a bounded number of times, to tell
-// a real startup from an immediate crash loop.
-func (s *systemdInstaller) awaitActiveAfterInstall(ctx context.Context, systemWide bool, name string) bool {
-	for attempt := 0; ; attempt++ {
-		if stdout, _, err := s.querySystemctl(ctx, systemWide, "is-active", name); err == nil &&
-			strings.TrimSpace(string(stdout)) == "active" {
-			return true
-		}
-		if attempt == installActivePollAttempts-1 || ctx.Err() != nil {
-			return false
-		}
-		s.deps.Sleep(installActivePollInterval)
-	}
 }
 
 // Stop stops the unit without disabling it.
@@ -535,7 +504,7 @@ func (s *systemdInstaller) savePassword(opts InstallOptions, out io.Writer) erro
 	}
 	fmt.Fprintf(out, "Generated a Web UI password and saved it to %s (0600):\n\n    %s\n\n", path, opts.Password)
 	if opts.System {
-		fmt.Fprintln(out, "Print it again with: sudo runwisp password")
+		fmt.Fprintf(out, "Print it again with: sudo %s password\n", opts.Binary)
 	}
 	fmt.Fprintf(out, "To rotate it, change RUNWISP_PASSWORD in that file and run: %s\n", restart)
 	return nil
@@ -808,13 +777,13 @@ func (s *systemdInstaller) populateUnitStatus(ctx context.Context, opts InstallO
 	st.CronUnit = parsed.maskedCron
 	st.CronMasked = true
 	for _, unit := range strings.Fields(parsed.maskedCron) {
-		_, activeState, unitFileState, err := s.probeCronUnit(ctx, unit)
+		cron, err := s.probeCronUnit(ctx, unit)
 		if err != nil {
 			st.CronMasked = false
 			continue
 		}
-		st.CronMasked = st.CronMasked && unitFileState == "masked"
-		st.CronActive = st.CronActive || activeState == "active"
+		st.CronMasked = st.CronMasked && cron.file == "masked"
+		st.CronActive = st.CronActive || cron.active == "active"
 	}
 }
 

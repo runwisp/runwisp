@@ -100,7 +100,7 @@ func TestRender_NoCronUnitSaysThereIsNothingToMask(t *testing.T) {
 
 	_, text := render(t, c)
 
-	assert.Contains(t, text, "Nothing to mask")
+	assert.Contains(t, text, "nothing to mask")
 	assert.NotContains(t, text, "Nothing is destructive until")
 }
 

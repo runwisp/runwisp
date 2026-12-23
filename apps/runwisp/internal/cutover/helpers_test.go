@@ -53,6 +53,10 @@ type fixture struct {
 	// unitDisabled reports a matching unit file that systemd has not loaded and
 	// enabled: what a takeover that died at `systemctl daemon-reload` leaves.
 	unitDisabled bool
+	// cronUnmasked describes a cron that is stopped but not masked any more.
+	cronUnmasked bool
+	// strayCron is a cron process no unit accounts for.
+	strayCron bool
 	// noSystemd describes a box where systemd is not PID 1, as in a container.
 	noSystemd bool
 
@@ -88,9 +92,11 @@ func (fx fixture) build(t *testing.T) (*Cutover, *autostartfake.Installer, strin
 		CronUnit:   fx.cronUnit,
 		CronActive: fx.cronActive,
 		Stat: autostart.Status{
-			Installed: fx.unitInstalled,
-			Autostart: fx.unitInstalled && !fx.unitDisabled,
-			Running:   fx.unitInstalled && !fx.serviceStopped && !fx.unitDisabled,
+			Installed:  fx.unitInstalled,
+			Autostart:  fx.unitInstalled && !fx.unitDisabled,
+			Running:    fx.unitInstalled && !fx.serviceStopped && !fx.unitDisabled,
+			CronUnit:   fx.cronUnit,
+			CronMasked: fx.unitInstalled && !fx.cronActive && !fx.cronUnmasked,
 		},
 		Plan: unitPlan,
 	}
@@ -133,6 +139,7 @@ func (fx fixture) build(t *testing.T) (*Cutover, *autostartfake.Installer, strin
 			return writeWired(path, patterns)
 		},
 		SystemdBooted:        func() bool { return !fx.noSystemd },
+		StrayCron:            func() bool { return fx.strayCron },
 		AllowSkippedCronJobs: fx.allowSkipped,
 		BinaryProblem:        fx.binaryProblem,
 	})

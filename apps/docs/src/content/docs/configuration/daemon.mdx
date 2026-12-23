@@ -416,9 +416,9 @@ A glob picks only the files cron would read:
 - Directories and dotfiles (Debian's `.placeholder`) are passed over without a
   warning.
 - A path you name exactly is always read, whatever its name.
-- A symlink is not followed, even though cron may run it. It is reported as a
-  job that is not running, and `runwisp takeover` stops until you replace it
-  with the file it points to.
+- **Symlinks:** in `cron.d`, a symlink that root owns is followed, and the
+  file it points to has to pass the same checks. In a spool directory a symlink
+  is never followed.
 - Skipped files are reported with the reason.
 - A spool directory the daemon can't read (Debian ships
   `/var/spool/cron/crontabs` as `1730 root:crontab`) is reported, because cron
@@ -433,10 +433,7 @@ A glob picks only the files cron would read:
 - **An unreadable file is skipped; other files still load.** (For example: a
   spool file for a deleted user, wrong file mode.) It is a config error only when
   every matched file fails.
-- **NSS/LDAP/SSSD users are not visible** to the default release build
-  (`CGO_ENABLED=0`, reads only `/etc/passwd`), so their jobs are skipped. Check
-  with `getent passwd <name>`. A CGO build, or adding the user to `/etc/passwd`,
-  fixes it.
+- **LDAP and SSSD users work** if `getent passwd <name>` finds them.
 - **`MAILTO=` is reported, not used.** RunWisp keeps the output and notifies on
   failure instead. A [`sendmail` notifier](/notifications/providers/sendmail/)
   replaces cron mail and removes the warning. A `SHELL=` that isn't an absolute
@@ -461,10 +458,14 @@ A glob picks only the files cron would read:
   distro lines such as `test -x /usr/sbin/anacron || run-parts …` or
   `test -e /run/systemd/system || …` are not imported when their own test
   shows they would skip. `runwisp import cron` and `runwisp takeover` list
-  them. `runwisp reload` imports them again once that changes.
+  them. `runwisp reload` imports them again once that changes. A date that never
+  comes, such as `0 0 31 2 *`, is left out the same way.
 - **Files anyone could edit are refused.** A group- or world-writable crontab,
-  or one with an unrelated owner, fails the whole load. Spool directories are
-  the exception: they are group-writable and sticky by design.
+  or one with an unrelated owner, is skipped, as cron does. Spool directories
+  are the exception: they are group-writable and sticky by design.
+- **Random times are picked once.** For `0~30 4 * * *`, cron picks a new minute
+  each time it loads the file. RunWisp picks one per host and keeps it across
+  reloads.
 - **No `${...}` substitution** in cron files.
   `0 3 * * * dump.sh ${DB}` reaches the shell as written.
 - **A file can't match both `include` and `include_cron`.** That is an error.
@@ -474,7 +475,9 @@ A glob picks only the files cron would read:
   its delay in minutes: daily, on Mondays for a 7-day period, on the 1st for
   `@monthly`. It gets `catch_up = 1`, so a machine that was off runs it once
   when it is back, like anacron. `RANDOM_DELAY` is not used. The jobs are held
-  while anacron runs.
+  while anacron runs. Where `/etc/cron.hourly/0anacron` starts anacron (Fedora,
+  RHEL, Amazon Linux, Arch), RunWisp leaves that script out of the hourly job so
+  nothing runs twice.
 
 Otherwise a cron task is a normal task: `[defaults]` applies, notifications
 fire, `runwisp run` starts it, and reload treats it like any other task.

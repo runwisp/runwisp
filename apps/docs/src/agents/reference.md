@@ -52,16 +52,17 @@ include_cron:         []string    — glob(s) of REAL crontabs read as live task
                                     = per-user spool, jobs run
                                     as <u> taken from the FILENAME (requires a root daemon unless <u> IS the
                                     daemon's account; the file must also be owned by <u>, which is what makes the
-                                    filename safe to trust); any other path = `crontab -l` dump, runs as the daemon.
+                                    filename safe to trust; LDAP/SSSD accounts resolve through getent/id); any other path = `crontab -l` dump, runs as the daemon.
                                     Glob hits are filtered to what crond itself reads, and the rule depends on
                                     the dir: in /etc/cron.d-style dirs, regular files named [A-Za-z0-9_-]+ only, so
-                                    *.dpkg-old / *.disabled / README / subdirs are skipped and reported (a symlink
-                                    is never followed: reported as skipped, and `takeover` blocks on it); in a spool
+                                    *.dpkg-old / *.disabled / README / subdirs are skipped and reported (a root-owned
+                                    symlink to a file is followed, each link checked); in a spool
                                     dir, any plausible account name (letters, digits, - _ . $) EXCEPT tmp.* (the
                                     temp file `crontab -e` writes). A LITERAL path (no glob metachars) is never
                                     filtered.
-                                    Hard errors: unreadable file, a file also matched by [daemon].include,
-                                    world-writable file/dir, group-writable file (or non-sticky dir — a sticky
+                                    Refused files are skipped and reported; a hard error only when no file loads
+                                    and cron itself would have read one of them. A file also matched by
+                                    [daemon].include is always an error. Refused: unreadable file, world-writable file/dir, group-writable file (or non-sticky dir — a sticky
                                     group-writable dir is accepted, that's what a real cron spool is), owner
                                     neither root nor the daemon's euid nor the run-as account, unresolvable run-as
                                     account, spool file the daemon can't become. A job RunWisp can't reproduce is
@@ -87,7 +88,10 @@ include_cron:         []string    — glob(s) of REAL crontabs read as live task
                                     Guard lines whose own `test -x|-e|-d|-f /abs ||` or `if [ … ] && …; then`
                                     test says they skip on THIS host (e.g. `test -x /usr/sbin/anacron || …`,
                                     `test -e /run/systemd/system || …`) are left out, not skipped-as-error:
-                                    note kind noop-here, listed by import/takeover, no boot warning.
+                                    note kind noop-here, listed by import/takeover, no boot warning. Same for a date
+                                    that never comes (`0 0 31 2 *`). A random range (`0~30 4 * * *`) becomes one
+                                    time hashed from hostname + line, stable across reloads. With /etc/anacrontab
+                                    read too, a `run-parts /etc/cron.hourly` job skips 0anacron (it starts anacron).
                                     Names: `run-parts DIR` -> basename of DIR with dots as '-' (cron-daily);
                                     `invoke-rc.d X` / `service X` -> X; `php[N.N] artisan|bin/console|spark
                                     SUB` -> SUB with ':' as '-' (payments-reconcile); shell keywords
@@ -96,12 +100,12 @@ include_cron:         []string    — glob(s) of REAL crontabs read as live task
                                     Tasks report "source": "cron" + "source_file" in list/status --json;
                                     `runwisp promote` graduates them.
                                     HELD GATE: while a system cron daemon is live (systemctl is-active OR
-                                    is-enabled on cron.service/crond.service/cronie.service, else a live pidfile
-                                    naming a process that is actually alive), every task
+                                    is-enabled on cron/crond/cronie/vixie-cron/dcron.service or systemd-cron's
+                                    cron.target, else a live pidfile naming a running cron/crond process), every task
                                     whose source_file is a path cron itself reads (/etc/crontab, **/cron.d/*,
                                     /var/spool/cron[/crontabs]/*, /etc/crontabs/*) is HELD (so are /etc/anacrontab tasks
-                                    while anacron.timer/anacron.service is active or enabled; without systemd,
-                                    while cron is live). HELD means: loaded, listed, schedule shown, but
+                                    while anacron.timer/anacron.service is active or enabled; without systemd, or
+                                    where /etc/cron.hourly/0anacron exists, while cron is live). HELD means: loaded, listed, schedule shown, but
                                     NOT registered with the scheduler — no cron firing, no jitter plan, no
                                     catch-up, no run_on_start/@reboot, no missed-run rows, no FirstSeenAt anchor.
                                     Reported as "held_by": "cron" on each task in list/status --json and
@@ -493,11 +497,13 @@ runwisp takeover             — retire cron in one step; --dry-run --force -y -
                                `sudo <abs binary> takeover <args>`, forwarding non-secret RUNWISP_* settings.
                                Without sudo on PATH it only reports "needs root". Ends by printing the dashboard
                                URL, an `ssh -L` tunnel line when run over SSH (SSH_CONNECTION is forwarded through
-                               sudo), `sudo runwisp password` and `sudo runwisp upgrade`.
+                               sudo), `sudo runwisp password` and `sudo runwisp upgrade` (with the full path
+                               where sudo's PATH lacks /usr/local/bin: RHEL family, openSUSE).
                              — when cron was running, tasks from @reboot lines (run_on_start="boot") are marked as
                                already run for the current boot, so the first start doesn't fire them twice.
-                             — a failed start restores cron to its pre-take-over state rather than leaving no
-                               scheduler. Later crash loops: unit has StartLimitBurst=5/300s + OnFailure=
+                             — waits up to ~30s until the started service answers. A failed start or a crash
+                               prints the last log lines, stops RunWisp, restores cron to its pre-take-over
+                               state and exits non-zero. Later crash loops: unit has StartLimitBurst=5/300s + OnFailure=
                                runwisp-cron-failsafe.service, which unmasks+starts cron only when runwisp.service
                                is "failed" and Result != timeout (so stop never triggers it). Uninstall restores
                                the recorded `# runwisp-cron-prior-state:` (masked stays masked, stopped stays stopped).
@@ -511,8 +517,9 @@ runwisp takeover             — retire cron in one step; --dry-run --force -y -
                              — blocked by (all reported at once, nothing written): not Linux/systemd; not root;
                                no cron jobs on the box; the config does not load; the config is not trusted for a
                                system-wide install; an operator-maintained include_cron that misses crontabs
-                               (never rewritten — it prints the array to paste); a cron source that failed to
-                               load (--allow-skipped-cron-jobs overrides only this one).
+                               (never rewritten — it prints the array to paste); a cron daemon running outside
+                               systemd; a cron source that failed to load (--allow-skipped-cron-jobs overrides
+                               only this one). Files and lines cron itself ignores are listed, never blocking.
                              — a port held by RunWisp's OWN service is not a conflict (that daemon is the one being
                                handed the jobs); a hand-started daemon on that data dir must be stopped first.
                              — re-running it repairs a cron that came back: unit already installed -> re-mask only.

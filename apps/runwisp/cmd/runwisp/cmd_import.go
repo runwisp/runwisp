@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/runwisp/runwisp/apps/runwisp/internal/account"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/autostart"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/config"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/configedit"
@@ -439,13 +440,14 @@ func resolveImportSource(args []string, stdin *os.File, what string) (string, er
 func resolveCronOptions(source string, systemFlag, systemSet bool) importer.CronOptions {
 	opts := importer.CronOptions{}
 	if source != "" && source != "-" {
-		opts.UserExists = importer.SystemUserExists
+		opts.UserExists = account.Exists
 	}
 	// Only a file this host's cron reads takes its CRON_TZ semantics and has its
 	// distro guards answered by this host's files.
 	if importer.CronOwnsPath(source) {
 		opts.Flavor = hostCronFlavor()
 		opts.HostStat = os.Stat
+		opts.Seed, _ = os.Hostname() // the times include_cron picks for this host
 	}
 	// A spool crontab's owner is its file name, so the imported job runs as the
 	// account cron ran it as.

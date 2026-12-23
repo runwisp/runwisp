@@ -41,13 +41,14 @@ func CronOwnsPath(path string) bool {
 	return IsSpoolCrontabDir(filepath.Dir(clean))
 }
 
-// CronUnits are the systemd units cron ships under: cron.service on Debian and
-// Ubuntu, crond.service on RHEL and Fedora, cronie.service on some derivatives.
+// CronUnits are the systemd units cron ships under across distros. systemd-cron
+// has no daemon, hence its target and path units.
 //
 // One list, because internal/config probes it to hold jobs and internal/autostart
-// to pick the unit to mask. If they disagreed, jobs would fire twice.
+// to pick the units to mask. If they disagreed, jobs would fire twice.
 func CronUnits() []string {
-	return []string{"cron.service", "crond.service", "cronie.service"}
+	return []string{"cron.service", "crond.service", "cronie.service", "vixie-cron.service", "dcron.service",
+		"cron.target", "cron-update.path"}
 }
 
 // UserSpoolDirs are the per-user cron spool directories of every supported OS and

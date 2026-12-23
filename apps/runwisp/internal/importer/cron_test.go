@@ -4,14 +4,19 @@
 package importer
 
 import (
+	"errors"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
 
 	"github.com/pelletier/go-toml/v2"
 
+	"github.com/runwisp/runwisp/apps/runwisp/internal/cronspec"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
 
@@ -919,20 +924,116 @@ func TestCronSystemUserColumnMustNameARealAccount(t *testing.T) {
 	mustContain(t, note.Message, "no account on this machine")
 }
 
-// TestCronSystemUserColumnSuspectNoteNamesTheNSSCaveat: the note used to claim
-// "crond skips it too," which is only true when both schedulers see the same
-// account database. A RunWisp binary built with CGO_ENABLED=0 (the default
-// release build) resolves os/user through /etc/passwd alone, so on an
-// NSS/LDAP/SSSD box it can decline a line that a dynamically-linked crond runs
-// just fine — the opposite of what the old wording promised.
-func TestCronSystemUserColumnSuspectNoteNamesTheNSSCaveat(t *testing.T) {
-	exists := func(name string) bool { return name == "deploy" }
-	res := parseCron(t, "* * * * * echo \"hi\"\n", CronOptions{System: true, UserExists: exists})
+// An account database can hold names the shape sniff refuses, such as a
+// directory account with a dot. Being an account settles it.
+func TestCronSystemUserColumnAccountWithADot(t *testing.T) {
+	exists := func(name string) bool { return name == "jane.doe" }
+	res := parseCron(t, "0 3 * * * jane.doe /usr/local/bin/backup.sh\n", CronOptions{System: true, UserExists: exists})
+	mustContain(t, res.TOML(), `user = "jane.doe"`)
+}
 
-	note := findNote(t, res, NoteUserColumnSuspect)
-	mustNotContain(t, note.Message, "crond skips it too")
-	mustContain(t, note.Message, "CGO_ENABLED=0")
-	mustContain(t, note.Message, "NSS")
+// openSUSE's stock /etc/crontab starts its job line with `-`, cronie's "don't
+// log this job".
+func TestCronLeadingDashIsNotPartOfTheSchedule(t *testing.T) {
+	res := parseCron(t, "-*/15 * * * *   root  test -x /usr/lib/cron/run-crons && /usr/lib/cron/run-crons >/dev/null 2>&1\n",
+		CronOptions{System: true})
+	mustContain(t, res.TOML(), `cron = "*/15 * * * *"`)
+	mustContain(t, res.TOML(), `user = "root"`)
+	if blocked := res.Tally().Blocked; blocked != 0 {
+		t.Errorf("blocked = %d, want 0", blocked)
+	}
+}
+
+// cronie and Debian 13's cron take a random time from a `~` range. RunWisp has
+// to pick one that stays put across reloads and differs between hosts.
+func TestCronRandomRangePicksOneStableTime(t *testing.T) {
+	const line = "0~59 3 * * * /usr/local/bin/renew\n"
+	cronOf := func(seed string) string {
+		res := parseCron(t, line, CronOptions{Seed: seed})
+		findNote(t, res, NoteRandomTimePicked)
+		if !res.Items()[0].LiveEligible() {
+			t.Fatalf("job is not live: %+v", res.Items()[0])
+		}
+		return res.Items()[0].Schedule
+	}
+	if a, b := cronOf("web-1"), cronOf("web-1"); a != b {
+		t.Errorf("the same host picked %q, then %q", a, b)
+	}
+	seen := map[string]bool{}
+	for _, host := range []string{"web-1", "web-2", "web-3", "web-4", "web-5"} {
+		seen[cronOf(host)] = true
+	}
+	if len(seen) < 2 {
+		t.Errorf("five hosts all picked %v", seen)
+	}
+}
+
+func TestPickRandomTimesStaysInRange(t *testing.T) {
+	for i := range 500 {
+		got := pickRandomTimes("5~7 ~ 1,30~ * 1-5", strconv.Itoa(i))
+		if err := cronspec.Validate(got, ""); err != nil {
+			t.Fatalf("%q: %v", got, err)
+		}
+		if minute := strings.Fields(got)[0]; minute < "5" || minute > "7" || len(minute) != 1 {
+			t.Fatalf("minute %q is outside 5~7", minute)
+		}
+	}
+	for _, bad := range []string{"7~5 * * * *", "a~b * * * *", "* * * * *"} {
+		if got := pickRandomTimes(bad, "x"); got != bad {
+			t.Errorf("pickRandomTimes(%q) = %q, want it unchanged", bad, got)
+		}
+	}
+}
+
+// `0 0 31 2 *` is how some crontabs switch a job off: cron takes it and never
+// runs it, so on this host's own crontab it is nothing to fix.
+func TestCronJobThatNeverFiresIsLeftOut(t *testing.T) {
+	res := parseCron(t, "0 0 31 2 * /usr/local/bin/off\n", CronOptions{HostStat: hostStat(nil)})
+	if why := res.Items()[0].NoopHere(); why == "" {
+		t.Errorf("want the job left out, got %+v", res.Items()[0])
+	}
+}
+
+// Fedora, RHEL, Amazon Linux and Arch start anacron from /etc/cron.hourly. With
+// /etc/anacrontab read as well, running that script would run every daily job
+// twice.
+func TestCronHourlySkipsTheAnacronStarter(t *testing.T) {
+	const line = "01 * * * * root run-parts /etc/cron.hourly\n"
+	res := parseCron(t, line, CronOptions{System: true, SkipHourlyAnacron: true})
+	mustContain(t, res.TOML(), "[tasks.cron-hourly]")
+	mustContain(t, res.TOML(), "run-parts --test /etc/cron.hourly")
+	mustContain(t, res.TOML(), HourlyAnacronPath)
+
+	mustContain(t, parseCron(t, line, CronOptions{System: true}).TOML(), `run = "run-parts /etc/cron.hourly"`)
+	other := parseCron(t, "1 1 * * * root run-parts /etc/cron.daily\n", CronOptions{System: true, SkipHourlyAnacron: true})
+	mustContain(t, other.TOML(), `run = "run-parts /etc/cron.daily"`)
+}
+
+// The rewritten command, against a run-parts that lists its scripts, runs the
+// others and reports a failure among them.
+func TestWithoutHourlyAnacronCommandRuns(t *testing.T) {
+	dir := t.TempDir()
+	runParts, ran := filepath.Join(dir, "run-parts"), filepath.Join(dir, "ran")
+	job := filepath.Join(dir, "job")
+	script := func(path, body string) {
+		if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script(job, "echo x >> "+ran+"; exit 3")
+	script(runParts, "echo "+HourlyAnacronPath+"; echo "+job+"; echo "+job)
+
+	cmd, ok := withoutHourlyAnacron(runParts + " --report /etc/cron.hourly")
+	if !ok {
+		t.Fatal("not recognized")
+	}
+	err := exec.Command("/bin/sh", "-c", cmd).Run()
+	if exit, ok := errors.AsType[*exec.ExitError](err); !ok || exit.ExitCode() != 3 {
+		t.Errorf("exit = %v, want the failing job's 3", err)
+	}
+	if got, _ := os.ReadFile(ran); string(got) != "x\nx\n" {
+		t.Errorf("ran %q, want the job twice and no anacron", got)
+	}
 }
 
 // TestCronSystemUserColumnAccountCheckAcceptsRealUsers is the other side: a line

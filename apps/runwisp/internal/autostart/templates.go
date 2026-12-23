@@ -49,6 +49,8 @@ type SystemdParams struct {
 type CronFailsafeParams struct {
 	Service  string
 	CronUnit string
+	// StartUnits is the part of CronUnit to start again (see failsafeStartUnits).
+	StartUnits string
 }
 
 type LaunchdParams struct {
@@ -85,7 +87,7 @@ func RenderSystemdUnit(p SystemdParams) ([]byte, error) {
 // RenderCronFailsafeUnit renders the failsafe unit. Both names come from this
 // package, never from an operator, so they are interpolated as-is.
 func RenderCronFailsafeUnit(p CronFailsafeParams) ([]byte, error) {
-	if err := rejectControlChars(map[string]string{"Service": p.Service, "CronUnit": p.CronUnit}); err != nil {
+	if err := rejectControlChars(map[string]string{"Service": p.Service, "CronUnit": p.CronUnit, "StartUnits": p.StartUnits}); err != nil {
 		return nil, err
 	}
 	return renderTemplate("templates/runwisp-cron-failsafe.service.tmpl", p)

@@ -121,5 +121,6 @@ include_cron = ["cron.d/*"]
 
 	validate, err := runCLI(t, "validate", "--config", configPath)
 	require.NoError(t, err, "one bad line still validates: %s", validate)
-	assert.Contains(t, validate, "not running")
+	assert.Contains(t, validate, "resolves to no account on this machine")
+	assert.Contains(t, validate, "cron ignores this line for the same reason")
 }

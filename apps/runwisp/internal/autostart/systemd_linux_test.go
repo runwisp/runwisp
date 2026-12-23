@@ -144,8 +144,8 @@ func TestSystemdInstall_HappyPath(t *testing.T) {
 	expectSystemctl(cmd, "--user", "daemon-reload")
 	cmd.Expect("sudo", []string{"loginctl", "enable-linger", "alice"}, nil, nil, nil)
 	expectSystemctl(cmd, "--user", "enable", "--now", "runwisp-bright-falcon.service")
-	// applyInstall polls is-active once the unit reports active promptly.
-	cmd.Expect("systemctl", []string{"--user", "is-active", "runwisp-bright-falcon.service"}, []byte("active\n"), nil, nil)
+	cmd.Expect("systemctl", []string{"--user", "show", "-p", "ActiveState,SubState,NRestarts,MainPID", "runwisp-bright-falcon.service"},
+		[]byte("ActiveState=active\nSubState=running\n"), nil, nil)
 
 	// `preflight` checks config exists.
 	require.NoError(t, fs.WriteFile(opts.Config, []byte("[scheduler]\n"), 0644))
@@ -164,8 +164,7 @@ func TestSystemdInstall_HappyPath(t *testing.T) {
 
 // TestSystemdInstall_CrashLoopWarnsInsteadOfClaimingSuccess covers the
 // Type=simple gap: `enable --now` returns as soon as the process forks, so a
-// unit that's already crash-looping (is-active never reports "active" within
-// the poll window) must not be reported as a plain success.
+// unit that's already crash-looping must not be reported as a plain success.
 func TestSystemdInstall_CrashLoopWarnsInsteadOfClaimingSuccess(t *testing.T) {
 	inst, fs, cmd, prompter, binary := newFakeInstaller(t, false)
 	opts := defaultInstallOpts(binary)
@@ -176,10 +175,8 @@ func TestSystemdInstall_CrashLoopWarnsInsteadOfClaimingSuccess(t *testing.T) {
 	expectSystemctl(cmd, "--user", "daemon-reload")
 	cmd.Expect("sudo", []string{"loginctl", "enable-linger", "alice"}, nil, nil, nil)
 	expectSystemctl(cmd, "--user", "enable", "--now", "runwisp-bright-falcon.service")
-	// Every poll attempt reports the unit already failed.
-	for i := 0; i < installActivePollAttempts; i++ {
-		cmd.Expect("systemctl", []string{"--user", "is-active", "runwisp-bright-falcon.service"}, []byte("failed\n"), nil, nil)
-	}
+	cmd.Expect("systemctl", []string{"--user", "show", "-p", "ActiveState,SubState,NRestarts,MainPID", "runwisp-bright-falcon.service"},
+		[]byte("ActiveState=activating\nSubState=auto-restart\n"), nil, nil)
 
 	require.NoError(t, fs.WriteFile(opts.Config, []byte("[scheduler]\n"), 0644))
 
@@ -188,10 +185,10 @@ func TestSystemdInstall_CrashLoopWarnsInsteadOfClaimingSuccess(t *testing.T) {
 	// The install steps themselves all genuinely succeeded; this is a
 	// warning, not a hard failure of the Install call.
 	require.NoError(t, err)
-	assert.Equal(t, 0, cmd.Remaining(), "every scripted poll attempt must have been consumed")
+	assert.Equal(t, 0, cmd.Remaining(), "every scripted call must have been consumed")
 
 	assert.NotContains(t, out.String(), "Installed and started.")
-	assert.Contains(t, out.String(), "not active yet")
+	assert.Contains(t, out.String(), "not up yet")
 	assert.Contains(t, out.String(), "journalctl --user -u runwisp-bright-falcon.service")
 	assert.Contains(t, out.String(), "runwisp service status")
 }
@@ -828,7 +825,7 @@ func TestSystemdInstall_SavesPasswordBeforeFirstStart(t *testing.T) {
 
 	expectSystemctl(cmd, "daemon-reload")
 	expectSystemctl(cmd, "enable", "--now", "runwisp.service")
-	cmd.Expect("systemctl", []string{"is-active", "runwisp.service"}, []byte("active\n"), nil, nil)
+	expectServiceRun(cmd, "ActiveState=active\n")
 	out := &bytes.Buffer{}
 	require.NoError(t, inst.Install(context.Background(), opts, out))
 	assert.True(t, savedAtEnable, "the password is on disk before the unit first starts")
@@ -850,7 +847,7 @@ func TestSystemdInstall_SavesPasswordBeforeFirstStart(t *testing.T) {
 	pw, ok := DropInValue(body, "RUNWISP_PASSWORD")
 	assert.True(t, ok)
 	assert.Equal(t, opts.Password, pw, "DropInValue reads back what was written")
-	assert.Contains(t, out.String(), "sudo runwisp password")
+	assert.Contains(t, out.String(), "sudo "+binary+" password")
 
 	// A re-install never rotates a saved password.
 	require.NoError(t, inst.savePassword(InstallOptions{System: true, Password: "different"}, &bytes.Buffer{}))

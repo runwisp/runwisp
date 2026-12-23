@@ -48,6 +48,9 @@ type CronScan struct {
 	// Blocked has one reason per crontab RunWisp refused outright (untrusted,
 	// or owned by an account it can't become).
 	Blocked []string
+	// CronRefuses has one reason per crontab or line that cron itself ignores.
+	// Nothing that ran is lost, but its author probably thinks it runs.
+	CronRefuses []string
 	// Skipped has one reason per job that would not run in a crontab RunWisp
 	// did read, plus the glob hits it passed over that crond would have run.
 	Skipped []string
@@ -95,32 +98,52 @@ func ScanCronSources(patterns []string, cfgPath string) CronScan {
 	scan.Skipped = appendSkipped(scan.Skipped, ignored)
 
 	owned := importer.Owned{}
+	skipAnacron := startsAnacronHourly(matched)
 	for _, path := range matched {
-		res, err := parseCronSource(path, owned)
+		res, err := parseCronSource(path, owned, skipAnacron)
 		if err != nil {
-			// Worded by the same CronFinding a loaded config reports.
-			scan.Blocked = append(scan.Blocked, CronFinding{
-				File: path, Source: filepath.Base(path), Reason: err.Error(), Skipped: true,
-			}.String())
+			scan.addRefusal(path, err)
 			continue
 		}
 		scan.Files = append(scan.Files, path)
 		claimOwned(owned, res)
-		findings := findingsFrom(res, path)
-		scan.Skipped = appendSkipped(scan.Skipped, findings)
-		if slices.ContainsFunc(findings, func(f CronFinding) bool { return f.kind == importer.NoteCronTZIgnored }) {
-			scan.CronTZIgnored = append(scan.CronTZIgnored, path)
-		}
+		scan.addFindings(findingsFrom(res, path), path)
 		scan.Mails = scan.Mails || res.CronMails()
 		scan.countJobs(res, path)
 	}
 	return scan
 }
 
+// addRefusal files a crontab RunWisp would not read, worded like the CronFinding
+// a loaded config reports.
+func (scan *CronScan) addRefusal(path string, err error) {
+	if f := refusalFinding(path, err); f.Skipped {
+		scan.Blocked = append(scan.Blocked, f.String())
+	} else {
+		scan.CronRefuses = append(scan.CronRefuses, f.String())
+	}
+}
+
+// addFindings files what one read crontab had to say.
+func (scan *CronScan) addFindings(findings []CronFinding, path string) {
+	scan.Skipped = appendSkipped(scan.Skipped, findings)
+	for _, f := range findings {
+		if f.kind == importer.NoteUserColumnSuspect && !f.Skipped {
+			scan.CronRefuses = append(scan.CronRefuses, f.String())
+		}
+	}
+	if slices.ContainsFunc(findings, func(f CronFinding) bool { return f.kind == importer.NoteCronTZIgnored }) {
+		scan.CronTZIgnored = append(scan.CronTZIgnored, path)
+	}
+}
+
 func (scan *CronScan) countJobs(res *importer.Result, path string) {
 	for _, it := range res.Items() {
 		if why := it.NoopHere(); why != "" {
 			scan.Noop = append(scan.Noop, fmt.Sprintf("%s:%d: %s", path, res.ListLine(it.Line), why))
+			continue
+		}
+		if slices.ContainsFunc(it.Notes, func(n importer.Note) bool { return cronRefusesLine(n, path) }) {
 			continue
 		}
 		scan.Jobs++

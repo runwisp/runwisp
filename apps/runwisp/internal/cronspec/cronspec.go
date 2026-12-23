@@ -236,6 +236,18 @@ func fieldsAfterTZ(spec string) []string {
 	return fields
 }
 
+// NeverFires reports a well-formed five-field spec naming a day none of its
+// months has, like "0 0 31 2 *". cron accepts it, so some crontabs use it to
+// switch a job off.
+func NeverFires(spec string) bool {
+	if len(strings.Fields(spec)) != 5 || Validate(spec, "") == nil {
+		return false
+	}
+	anyDay, anyMonth := strings.Fields(spec), strings.Fields(spec)
+	anyDay[2], anyMonth[3] = "*", "*"
+	return Validate(strings.Join(anyDay, " "), "") == nil && Validate(strings.Join(anyMonth, " "), "") == nil
+}
+
 // Validate parses spec exactly as the scheduler will at boot, with timezone as
 // its CRON_TZ= prefix.
 func Validate(spec, timezone string) error {

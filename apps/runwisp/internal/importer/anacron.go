@@ -151,3 +151,29 @@ func anacronStartHour(data string) int {
 	}
 	return anacronDefaultHour
 }
+
+// HourlyAnacronPath is how cronie starts anacron on Fedora, RHEL and its
+// rebuilds, Amazon Linux and Arch: cron runs /etc/cron.hourly every hour, and
+// this script in it runs `anacron -s`. Those distros have no anacron unit.
+const HourlyAnacronPath = "/etc/cron.hourly/0anacron"
+
+// withoutHourlyAnacron rewrites `run-parts /etc/cron.hourly` to run the same
+// scripts without HourlyAnacronPath. ok is false for any other command.
+//
+// The script would start anacron, and anacron would run every job in
+// /etc/anacrontab a second time. `run-parts --test` lists what it would run, on
+// both the shell run-parts of the Red Hat family and the C one elsewhere.
+func withoutHourlyAnacron(command string) (rewritten string, ok bool) {
+	fields := strings.Fields(command)
+	if len(fields) < 2 || filepath.Base(fields[0]) != "run-parts" ||
+		filepath.Clean(fields[len(fields)-1]) != filepath.Dir(HourlyAnacronPath) {
+		return "", false
+	}
+	for _, flag := range fields[1 : len(fields)-1] {
+		if !strings.HasPrefix(flag, "-") {
+			return "", false
+		}
+	}
+	return "rc=0; for job in $(" + fields[0] + " --test " + filepath.Dir(HourlyAnacronPath) + "); do " +
+		"[ \"$job\" = " + HourlyAnacronPath + " ] || \"$job\" || rc=$?; done; exit $rc", true
+}

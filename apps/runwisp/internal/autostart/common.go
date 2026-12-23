@@ -9,11 +9,11 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
 
+	"github.com/runwisp/runwisp/apps/runwisp/internal/account"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/atomicfile"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/netguard"
 )
@@ -127,7 +127,7 @@ func sudoOwnerFromEnv() (sudoOwner, bool) {
 	if name == "" || name == "root" || uidErr != nil || gidErr != nil {
 		return sudoOwner{}, false
 	}
-	u, err := user.Lookup(name)
+	u, err := account.Lookup(name)
 	if err != nil || u.HomeDir == "" {
 		return sudoOwner{}, false
 	}

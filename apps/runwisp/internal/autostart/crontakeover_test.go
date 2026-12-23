@@ -31,9 +31,21 @@ func systemInstallOpts(binary string) InstallOptions {
 	return opts
 }
 
-// expectUnitProbe scripts one `systemctl show` probe of unit.
+// expectUnitProbe scripts one `systemctl show` probe of unit, answering with its
+// load, active and unit file state.
 func expectUnitProbe(cmd *FakeRunner, unit, answer string) {
-	cmd.Expect("systemctl", []string{"show", "-p", "LoadState,ActiveState,UnitFileState", "--value", unit},
+	expectAliasProbe(cmd, unit, unit, answer)
+}
+
+// expectAliasProbe is expectUnitProbe for a name systemd resolves to unit id.
+func expectAliasProbe(cmd *FakeRunner, name, id, answer string) {
+	cmd.Expect("systemctl", []string{"show", "-p", cronUnitProps, "--value", name},
+		[]byte(id+"\n"+answer), nil, nil)
+}
+
+// expectServiceRun scripts one look at the started runwisp.service.
+func expectServiceRun(cmd *FakeRunner, answer string) {
+	cmd.Expect("systemctl", []string{"show", "-p", "ActiveState,SubState,NRestarts,MainPID", "runwisp.service"},
 		[]byte(answer), nil, nil)
 }
 
@@ -286,7 +298,7 @@ func TestApplyInstall_TakeOverCron_NoRollbackOnProbeFailure(t *testing.T) {
 
 	expectUnitProbe(cmd, "cron.service", "loaded\nactive\nenabled\n")
 	expectSystemctl(cmd, "daemon-reload")
-	cmd.Expect("systemctl", []string{"show", "-p", "LoadState,ActiveState,UnitFileState", "--value", "cron.service"},
+	cmd.Expect("systemctl", []string{"show", "-p", cronUnitProps, "--value", "cron.service"},
 		nil, []byte("connection refused"), assertErrFake("probe failed"))
 
 	out := &bytes.Buffer{}
@@ -403,7 +415,7 @@ func TestInstall_NoopReassertNoRollbackOnProbeFailure(t *testing.T) {
 	for range 2 {
 		expectUnitProbe(cmd, "cron.service", "loaded\nactive\nenabled\n")
 	}
-	cmd.Expect("systemctl", []string{"show", "-p", "LoadState,ActiveState,UnitFileState", "--value", "cron.service"},
+	cmd.Expect("systemctl", []string{"show", "-p", cronUnitProps, "--value", "cron.service"},
 		nil, []byte("connection refused"), assertErrFake("probe failed"))
 
 	out := &bytes.Buffer{}
@@ -658,8 +670,6 @@ func TestRender_TakeOverCron_IncludesMarker(t *testing.T) {
 	assert.Contains(t, string(body), "# runwisp-masked-cron: cron.service")
 }
 
-const cronShowState = "show -p LoadState,ActiveState,UnitFileState --value cron.service"
-
 // installTakeover runs a take-over install that succeeds, with cron probed as
 // "<ActiveState>\n<UnitFileState>" before RunWisp touched it.
 func installTakeover(t *testing.T, inst *systemdInstaller, fs *autostarttest.FakeFS, cmd *FakeRunner, prompter *autostarttest.ScriptedPrompter, opts InstallOptions, cronState string) {
@@ -668,7 +678,7 @@ func installTakeover(t *testing.T, inst *systemdInstaller, fs *autostarttest.Fak
 	prompter.YesNo = []bool{true}
 	require.NoError(t, fs.WriteFile(opts.Config, []byte("[scheduler]\n"), 0644))
 	for range 2 { // discovery, then stopAndMaskCron's re-probe
-		cmd.Expect("systemctl", strings.Fields(cronShowState), []byte("loaded\n"+cronState+"\n"), nil, nil)
+		expectUnitProbe(cmd, "cron.service", "loaded\n"+cronState+"\n")
 	}
 	expectSystemctl(cmd, "daemon-reload")
 	expectSystemctl(cmd, "stop", "cron.service")
@@ -738,7 +748,7 @@ func TestTakeover_UninstallRestartsCronThatWasRunning(t *testing.T) {
 func TestTakeover_RollbackLeavesOperatorMaskedCronMasked(t *testing.T) {
 	inst, _, cmd, opts := newTakeOverInstaller(t)
 	for range 2 {
-		cmd.Expect("systemctl", strings.Fields(cronShowState), []byte("loaded\ninactive\nmasked\n"), nil, nil)
+		expectUnitProbe(cmd, "cron.service", "loaded\ninactive\nmasked\n")
 	}
 	expectSystemctl(cmd, "daemon-reload")
 	expectSystemctl(cmd, "stop", "cron.service")
@@ -758,7 +768,7 @@ func TestTakeover_RerunKeepsTheOriginalCronState(t *testing.T) {
 	installTakeover(t, inst, fs, cmd, prompter, opts, "active\nenabled")
 
 	for range 2 { // discovery, then the reassert probe: still retired
-		cmd.Expect("systemctl", strings.Fields(cronShowState), []byte("loaded\ninactive\nmasked\n"), nil, nil)
+		expectUnitProbe(cmd, "cron.service", "loaded\ninactive\nmasked\n")
 	}
 	expectSystemctl(cmd, "enable", "--now", "runwisp.service") // cron stays retired, RunWisp is started
 	opts.TakeOverCron = true
@@ -933,4 +943,115 @@ func TestRestoreCron_EachUnitBackToItsOwnState(t *testing.T) {
 		"cron.service anacron.timer anacron.service", "active masked inactive", out))
 	assert.Zero(t, cmd.Remaining())
 	assert.Contains(t, out.String(), "Leaving anacron.timer masked")
+}
+
+// A box can run two crons (Debian's cron with a leftover cronie, say), and one
+// left running would keep firing the crontabs RunWisp now reads. An alias is the
+// same unit again, and systemctl can only mask it under its own name.
+func TestDiscoverCronUnits_RetiresEveryCronOnce(t *testing.T) {
+	inst, _, cmd, _, _ := newFakeInstaller(t, false)
+	expectAliasProbe(cmd, "cron.service", "crond.service", "loaded\ninactive\nenabled\n")
+	expectUnitProbe(cmd, "crond.service", "loaded\ninactive\nenabled\n")
+	expectUnitProbe(cmd, "cron.target", "loaded\nactive\nenabled\n")
+
+	units, priors, active, err := inst.discoverCronUnits(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, "crond.service cron.target", units)
+	assert.Equal(t, "inactive active", priors)
+	assert.True(t, active, "systemd-cron's cron.target runs the jobs")
+}
+
+func TestFailsafeStartsOnlyWhatRanBefore(t *testing.T) {
+	assert.Equal(t, "cron.service anacron.timer",
+		failsafeStartUnits("cron.service anacron.timer anacron.service", "active active inactive"))
+	assert.Equal(t, "cron.service", failsafeStartUnits("cron.service", "inactive"), "some scheduler has to come back")
+	assert.Equal(t, "cron.service", failsafeStartUnits("cron.service", ""))
+}
+
+// `enable --now` succeeds for a daemon that crashes a moment later. The take-over
+// said "Installed and started" and left cron masked until the failsafe ran.
+func TestApplyInstall_TakeOverCron_CrashOnStartPutsCronBack(t *testing.T) {
+	for name, state := range map[string]string{
+		"waiting to restart": "ActiveState=activating\nSubState=auto-restart\nNRestarts=0\nMainPID=0\n",
+		"between crashes":    "MainPID=42\nNRestarts=1\nActiveState=active\nSubState=running\n",
+		"gave up":            "ActiveState=failed\nSubState=failed\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			inst, _, cmd, opts := newTakeOverInstaller(t)
+			opts.Ready = func(context.Context, int) bool { return false }
+			for range 2 {
+				expectUnitProbe(cmd, "cron.service", "loaded\nactive\nenabled\n")
+			}
+			expectSystemctl(cmd, "daemon-reload")
+			expectSystemctl(cmd, "stop", "cron.service")
+			expectSystemctl(cmd, "mask", "cron.service")
+			expectSystemctl(cmd, "enable", "--now", "runwisp.service")
+			expectServiceRun(cmd, "ActiveState=active\nSubState=running\nNRestarts=0\nMainPID=41\n")
+			expectServiceRun(cmd, state)
+			cmd.Expect("journalctl", []string{"-u", "runwisp.service", "-n", "15", "--no-pager", "-o", "cat"},
+				[]byte("open data dir: not a directory\n"), nil, nil)
+			expectSystemctl(cmd, "disable", "--now", "runwisp.service")
+			expectSystemctl(cmd, "unmask", "cron.service")
+			expectSystemctl(cmd, "start", "cron.service")
+
+			out := &bytes.Buffer{}
+			require.ErrorIs(t, inst.Install(context.Background(), opts, out), ErrServiceDidNotStart)
+			assert.Zero(t, cmd.Remaining())
+			assert.Contains(t, out.String(), "  open data dir: not a directory\n")
+			assert.NotContains(t, out.String(), "Installed and started")
+		})
+	}
+}
+
+// A slow start is not a crash: cron stays retired, and the failsafe covers the rest.
+func TestApplyInstall_TakeOverCron_WaitsForReady(t *testing.T) {
+	inst, _, cmd, opts := newTakeOverInstaller(t)
+	var asked []int
+	opts.Ready = func(_ context.Context, pid int) bool {
+		asked = append(asked, pid)
+		return len(asked) == 3
+	}
+	for range 2 {
+		expectUnitProbe(cmd, "cron.service", "loaded\nactive\nenabled\n")
+	}
+	expectSystemctl(cmd, "daemon-reload")
+	expectSystemctl(cmd, "stop", "cron.service")
+	expectSystemctl(cmd, "mask", "cron.service")
+	expectSystemctl(cmd, "enable", "--now", "runwisp.service")
+	for range 3 {
+		expectServiceRun(cmd, "ActiveState=active\nSubState=running\nNRestarts=0\nMainPID=41\n")
+	}
+
+	out := &bytes.Buffer{}
+	require.NoError(t, inst.Install(context.Background(), opts, out))
+	assert.Zero(t, cmd.Remaining())
+	assert.Equal(t, []int{41, 41, 41}, asked)
+	assert.Contains(t, out.String(), "Installed and started")
+}
+
+// A re-run finds cron masked by the first take-over. When RunWisp then crashes,
+// that mask is RunWisp's to lift, or the box is left with no scheduler.
+func TestTakeover_RerunCrashLiftsTheEarlierMask(t *testing.T) {
+	inst, fs, cmd, prompter, binary := newFakeInstaller(t, false)
+	inst.deps.Euid = 0
+	opts := systemInstallOpts(binary)
+	installTakeover(t, inst, fs, cmd, prompter, opts, "active\nenabled")
+
+	opts.TakeOverCron = true
+	opts.PreConfirmed = true
+	opts.Port++ // drift, so this is an update and not a no-op
+	for range 2 {
+		expectUnitProbe(cmd, "cron.service", "loaded\ninactive\nmasked\n")
+	}
+	expectSystemctl(cmd, "daemon-reload")
+	expectSystemctl(cmd, "stop", "cron.service")
+	expectSystemctl(cmd, "mask", "cron.service")
+	expectSystemctl(cmd, "enable", "--now", "runwisp.service")
+	expectServiceRun(cmd, "ActiveState=failed\n")
+	expectSystemctl(cmd, "disable", "--now", "runwisp.service")
+	expectSystemctl(cmd, "unmask", "cron.service")
+	expectSystemctl(cmd, "start", "cron.service")
+
+	require.ErrorIs(t, inst.Install(context.Background(), opts, &bytes.Buffer{}), ErrServiceDidNotStart)
+	assert.Zero(t, cmd.Remaining())
 }

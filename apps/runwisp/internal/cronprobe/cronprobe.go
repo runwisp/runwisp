@@ -34,6 +34,10 @@ type State struct {
 // so tests can describe another machine; never assigned outside tests.
 var PidFiles = []string{"/run/crond.pid", "/run/cron.pid", "/var/run/crond.pid", "/var/run/cron.pid"}
 
+// hourlyAnacronPath is the script that starts anacron from cron on RHEL, Fedora
+// and Arch.
+var hourlyAnacronPath = importer.HourlyAnacronPath
+
 // SystemdBootedDir exists when systemd is PID 1, the check sd_booted(3) makes.
 var SystemdBootedDir = "/run/systemd/system"
 
@@ -54,7 +58,7 @@ var ServiceProbe = systemctlState
 func Probe() State {
 	cron, ok := serviceState(importer.CronUnits())
 	if !ok {
-		if pidRunning() {
+		if len(livePids()) > 0 {
 			cron = State{Live: true, State: "looks like it's running (a live pidfile was found)"}
 		}
 		// Without systemd, anacron only runs from cron's own schedule
@@ -62,10 +66,25 @@ func Probe() State {
 		cron.AnacronLive, cron.AnacronState = cron.Live, cron.State
 		return cron
 	}
+	if !cron.Live && StrayCron() {
+		cron = State{Live: true, State: "is running, though not as a systemd unit RunWisp knows"}
+	}
 	if anacron, _ := serviceState(importer.AnacronUnits()); anacron.Live {
 		cron.AnacronLive, cron.AnacronState = true, "(anacron) "+anacron.State
+	} else if _, err := os.Stat(hourlyAnacronPath); err == nil && cron.Live {
+		cron.AnacronLive, cron.AnacronState = true, "(anacron) "+cron.State
 	}
 	return cron
+}
+
+// StrayCron reports a running cron that the init system doesn't know. It checks
+// the name, as a stale pidfile's pid may now belong to another process.
+func StrayCron() bool {
+	return slices.ContainsFunc(livePids(), func(pid int) bool {
+		comm, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/comm")
+		name := strings.TrimSpace(string(comm))
+		return err == nil && (name == "cron" || name == "crond")
+	})
 }
 
 // serviceState has ok false when the init system couldn't answer.
@@ -110,9 +129,10 @@ func anyStateIs(systemctlPath, query string, units []string, want string) bool {
 	return slices.Contains(strings.Fields(string(out)), want)
 }
 
-// pidRunning is the fallback without systemctl. It checks that the pid is a live
-// process: a crashed crond or an image build leaves stale pid files behind.
-func pidRunning() bool {
+// livePids returns the pids in the pid files that are live processes: a crashed
+// crond or an image build leaves stale files behind.
+func livePids() []int {
+	var pids []int
 	for _, path := range PidFiles {
 		data, err := os.ReadFile(path)
 		if err != nil {
@@ -123,8 +143,8 @@ func pidRunning() bool {
 			continue
 		}
 		if datadir.ProcessAlive(pid) {
-			return true
+			pids = append(pids, pid)
 		}
 	}
-	return false
+	return pids
 }

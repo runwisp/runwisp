@@ -11,8 +11,10 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
+	"github.com/runwisp/runwisp/apps/runwisp/internal/apiclient"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/autostart"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/config"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/datadir"
@@ -400,7 +402,22 @@ func unitOptions(f Flags, binary string, systemWide bool) autostart.InstallOptio
 		Port:        f.Port,
 		System:      systemWide,
 		StopTimeout: stopWaitTimeout(f.CfgFile),
+		Ready: func(ctx context.Context, mainPID int) bool {
+			return serviceAnswers(ctx, f, mainPID)
+		},
 	}
+}
+
+// serviceAnswers reports whether the daemon on f's data dir is mainPID and its
+// API is up; the pid tells it from another daemon on the same dir. --socket is
+// tried too, as the service can inherit RUNWISP_SOCKET.
+func serviceAnswers(ctx context.Context, f Flags, mainPID int) bool {
+	if pid, err := datadir.ReadPidFile(f.DataDir); err != nil || pid != mainPID {
+		return false
+	}
+	return slices.ContainsFunc([]string{datadir.SocketPath(f.DataDir), daemonSocketPath(f)}, func(path string) bool {
+		return apiclient.NewUnix(path).HealthCheck(ctx) == nil
+	})
 }
 
 // resolveServiceOptionsTolerant returns a refused binary path as binaryErr, next
@@ -436,17 +453,22 @@ func resolveServiceOptionsTolerant(cmd *cobra.Command, deps autostart.Deps, f Fl
 }
 
 // systemBinaryPath is where a system install keeps its root-owned copy of the
-// binary. It is on sudo's secure_path, so `sudo runwisp upgrade` finds it.
+// binary. Not every sudo looks there (see sudoFinds), so hints name it in full
+// where it matters.
 const systemBinaryPath = "/usr/local/bin/runwisp"
 
 // useRootOwnedBinary points a system unit at a root-owned copy when the binary
-// isn't root's. Otherwise whoever owns ~/.local/bin/runwisp would get root at
-// the next restart.
+// isn't root's: otherwise its owner would get root at the next restart. One in a
+// home directory is copied regardless, as SELinux lets no service run it.
 func useRootOwnedBinary(opts *autostart.InstallOptions) {
-	if config.AssertFileTrusted(opts.Binary, "the runwisp binary") == nil {
+	if !inHomeDir(opts.Binary) && config.AssertFileTrusted(opts.Binary, "the runwisp binary") == nil {
 		return
 	}
 	opts.CopyBinaryFrom, opts.Binary = opts.Binary, systemBinaryPath
+}
+
+func inHomeDir(path string) bool {
+	return strings.HasPrefix(path, "/root/") || strings.HasPrefix(path, "/home/")
 }
 
 // resolveUnitBinary resolves the durable binary path to bake into the unit. A

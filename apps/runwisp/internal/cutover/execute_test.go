@@ -422,3 +422,17 @@ func TestExecute_ScaffoldThatDoesNotLoadIsRemovedBeforeAnythingIsMasked(t *testi
 	assert.Empty(t, inst.Calls, "nothing may be installed or masked")
 	assert.NoFileExists(t, cfgPath)
 }
+
+func TestExecute_CrashOnStartSaysCronIsBack(t *testing.T) {
+	c, inst, _ := fixture{
+		crontabs: map[string]string{"backup": "0 3 * * * /usr/bin/backup\n"}, cronUnit: "cron.service", cronActive: true,
+	}.build(t)
+	plan, err := c.Compute(t.Context())
+	require.NoError(t, err)
+	inst.InstallErr = autostart.ErrServiceDidNotStart
+
+	_, err = c.Execute(t.Context(), plan, &bytes.Buffer{})
+	var ue *UserError
+	require.ErrorAs(t, err, &ue)
+	assert.Contains(t, ue.Title, "cron was put back")
+}

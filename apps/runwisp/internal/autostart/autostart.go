@@ -89,8 +89,8 @@ type Plan struct {
 	// when RunWisp keeps failing. Empty when there is no cron to hand back to.
 	CronFailsafe string
 
-	// cronPrior is, on an uninstall plan, the state to restore CronUnit to
-	// (a cronPrior* value; empty for a unit that predates the marker).
+	// cronPrior is the state to restore CronUnit to when the take-over is undone
+	// (a cronPrior* value per unit; empty for a unit file that predates the marker).
 	cronPrior string
 }
 
@@ -126,6 +126,11 @@ type InstallOptions struct {
 	// PreConfirmed says the caller already showed the full plan and took the
 	// operator's consent, so Install skips its own banner and prompt.
 	PreConfirmed bool
+
+	// Ready reports whether the daemon systemd runs as mainPID answers, so Install
+	// can tell a working start from a process about to crash. Nil settles for an
+	// active unit. launchd ignores it.
+	Ready func(ctx context.Context, mainPID int) bool
 
 	// maskedCronUnit is unexported so a marker only ever comes from
 	// ComputePlan's discovery or an existing unit, never from a caller.
@@ -252,6 +257,10 @@ var ErrConflict = errors.New("autostart: unit file is not managed by runwisp —
 // ErrConfigMissing means runwisp.toml does not exist; `service install` never
 // creates one.
 var ErrConfigMissing = errors.New("autostart: runwisp.toml is missing — run `runwisp` interactively to create one first")
+
+// ErrServiceDidNotStart means a take-over masked cron, saw RunWisp crash on
+// start, and put cron back.
+var ErrServiceDidNotStart = errors.New("autostart: RunWisp crashed on start, so cron was put back")
 
 // ErrCronTakeoverUnsupported means TakeOverCron was set on an OS without a
 // systemd cron unit. macOS's cron is SIP-protected, so it can't be masked.

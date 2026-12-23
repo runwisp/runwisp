@@ -283,6 +283,7 @@ func stubFirstRunOffer(t *testing.T, inst *autostartfake.Installer) {
 			},
 			GOOS:          "linux",
 			SystemdBooted: func() bool { return true },
+			StrayCron:     func() bool { return false },
 			Scan: func(_ []string, cfgPath string) config.CronScan {
 				return config.ScanCronSources([]string{filepath.Join(crontabs, "*")}, cfgPath)
 			},
