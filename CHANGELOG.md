@@ -35,9 +35,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The TUI no longer offers Retry for a run skipped for daylight saving time.
 - The web UI overview clears runs from the previous connection when it reconnects.
 - **Clear filters** on the web UI Runs page also clears the header search.
-- The TUI picks up changed task definitions after a reload, removes runs deleted by another client from every view including an open run, and refreshes notification read state when the event stream reconnects.
+- The TUI picks up changed task definitions after a reload, including on the Info page, removes runs deleted by another client from every view including an open run, and refreshes notification read state when the event stream reconnects.
 - When a cron hold lifts or a task gets its schedule back, missed-tick counting starts from that handover instead of an older anchor, so ticks cron already ran are not reported as missed or run again.
 - Stopping a service while it starts or restarts no longer leaves instances running.
+- After `runwisp` takes over from cron on first run, an error left in an old `daemon.log` no longer makes the new daemon look like it failed to start.
 - A coalesced in-app notification takes the severity of its newest occurrence.
 - A task printing an ANSI cursor-move sequence with an enormous coordinate no longer makes the daemon allocate without bound.
 - The web UI login screen says what went wrong when it can't reach the daemon, instead of calling the password invalid.
