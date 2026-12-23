@@ -139,10 +139,10 @@ func (t *tomlConfig) applyNotifyDurations(out *NotifyConfig) error {
 // ID-shape rules (non-empty, not the reserved "inapp", no inline override
 // separator) are enforced here so the rest of the pipeline can trust the
 // result.
-func buildNotifierSpecs(notifiers map[string]*notifierWire, out *NotifyConfig) error {
+func buildNotifierSpecs(notifiers map[string]*NotifierSpec, out *NotifyConfig) error {
 	for _, id := range slices.Sorted(maps.Keys(notifiers)) {
 		n := notifiers[id]
-		spec := NotifierSpec(*n)
+		spec := *n
 		spec.ID = id
 		spec.Type = strings.TrimSpace(n.Type)
 		if spec.ID == "" {
@@ -399,12 +399,12 @@ func validateNotifierSpecs(specs []NotifierSpec) (map[string]struct{}, error) {
 }
 
 // validateNotifierFieldsForType rejects a type-specific field set on a notifier
-// whose declared type does not use it. The flat notifierWire unions every
+// whose declared type does not use it. The flat NotifierSpec unions every
 // provider's fields, so DisallowUnknownFields can't catch a field carried over
 // from another type (e.g. an SMTP block retyped to slack with host/port left
 // behind); this restores that strictness. Skipped for an unknown type, which
 // requireOneOf reports on its own. template_path is common to all types.
-func validateNotifierFieldsForType(id, typ string, n *notifierWire) error {
+func validateNotifierFieldsForType(id, typ string, n *NotifierSpec) error {
 	if !slices.Contains(allowedNotifierTypes, typ) {
 		return nil
 	}

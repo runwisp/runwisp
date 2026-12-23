@@ -28,7 +28,7 @@ type tomlConfig struct {
 	Compose  map[string]map[string]any `toml:"compose,omitempty"`
 	Notify   notifyWire                `toml:"notify,omitempty"`
 
-	Notifiers map[string]*notifierWire `toml:"notifiers,omitempty"`
+	Notifiers map[string]*NotifierSpec `toml:"notifiers,omitempty"`
 	Routes    []routeWire              `toml:"route,omitempty"`
 }
 
@@ -973,44 +973,6 @@ type notifyWire struct {
 	KeepFor           string    `toml:"keep_for,omitempty"`
 	CoalesceWindow    string    `toml:"coalesce_window,omitempty"`
 	CoalesceLimit     int       `toml:"coalesce_limit,omitempty"`
-}
-
-// notifierWire is one [notifiers.<id>] block, keyed by its id. Secret-bearing
-// values arrive final: operators use ${VAR} / ${file:...} substitution for
-// indirection. The fields match NotifierSpec one for one, so the two convert.
-type notifierWire struct {
-	ID   string `toml:"-"`
-	Type string `toml:"type"`
-
-	WebhookURL   string `toml:"webhook_url,omitempty"`
-	SlackChannel string `toml:"channel,omitempty"`
-
-	BotToken  string `toml:"bot_token,omitempty"`
-	ChatID    string `toml:"chat_id,omitempty"`
-	ParseMode string `toml:"parse_mode,omitempty"`
-
-	Host          string   `toml:"host,omitempty"`
-	Port          int      `toml:"port,omitempty"`
-	TLSMode       string   `toml:"tls_mode,omitempty"`
-	TLSSkipVerify bool     `toml:"tls_skip_verify,omitempty"`
-	Username      string   `toml:"username,omitempty"`
-	Password      string   `toml:"password,omitempty"`
-	From          string   `toml:"from,omitempty"`
-	ReplyTo       string   `toml:"reply_to,omitempty"`
-	Recipients    []string `toml:"to,omitempty"`
-	CC            []string `toml:"cc,omitempty"`
-	BCC           []string `toml:"bcc,omitempty"`
-
-	SendmailPath string `toml:"sendmail_path,omitempty"`
-
-	URL     string            `toml:"url,omitempty"`
-	Headers map[string]string `toml:"headers,omitempty"`
-
-	Topic string `toml:"topic,omitempty"`
-	Token string `toml:"token,omitempty"`
-	User  string `toml:"user,omitempty"`
-
-	TemplatePath string `toml:"template_path,omitempty"`
 }
 
 // routeWire is one [[route]] block before validation.

@@ -180,50 +180,50 @@ type NotifyConfig struct {
 	CoalesceLimit  int
 }
 
-// NotifierSpec is one [notifiers.<id>] block, post-decode. Secret-bearing fields
+// NotifierSpec is one [notifiers.<id>] block, keyed by its id. Secret-bearing fields
 // (webhook_url, bot_token, password) hold their final values already — the
 // ${VAR} / ${file:...} substitution pass resolved any indirection at decode
 // time.
 type NotifierSpec struct {
-	ID   string
-	Type string
+	ID   string `toml:"-"`
+	Type string `toml:"type"`
 
 	// Slack-specific
-	WebhookURL   string
-	SlackChannel string
+	WebhookURL   string `toml:"webhook_url,omitempty"`
+	SlackChannel string `toml:"channel,omitempty"`
 
 	// Telegram-specific
-	BotToken  string
-	ChatID    string
-	ParseMode string
+	BotToken  string `toml:"bot_token,omitempty"`
+	ChatID    string `toml:"chat_id,omitempty"`
+	ParseMode string `toml:"parse_mode,omitempty"`
 
 	// SMTP-specific
-	Host          string
-	Port          int
-	TLSMode       string // "starttls" | "implicit" | "off" | "" (port-derived)
-	TLSSkipVerify bool
-	Username      string
-	Password      string
-	From          string
-	ReplyTo       string
-	Recipients    []string // To:
-	CC            []string
-	BCC           []string
+	Host          string   `toml:"host,omitempty"`
+	Port          int      `toml:"port,omitempty"`
+	TLSMode       string   `toml:"tls_mode,omitempty"` // "starttls" | "implicit" | "off" | "" (port-derived)
+	TLSSkipVerify bool     `toml:"tls_skip_verify,omitempty"`
+	Username      string   `toml:"username,omitempty"`
+	Password      string   `toml:"password,omitempty"`
+	From          string   `toml:"from,omitempty"`
+	ReplyTo       string   `toml:"reply_to,omitempty"`
+	Recipients    []string `toml:"to,omitempty"`
+	CC            []string `toml:"cc,omitempty"`
+	BCC           []string `toml:"bcc,omitempty"`
 
 	// sendmail-specific: an explicit MTA binary, empty meaning "find the system
 	// one". Addressing (From/Recipients/CC/BCC) is shared with SMTP.
-	SendmailPath string
+	SendmailPath string `toml:"sendmail_path,omitempty"`
 
 	// Webhook-specific (URL is also the ntfy/gotify server base)
-	URL     string
-	Headers map[string]string
+	URL     string            `toml:"url,omitempty"`
+	Headers map[string]string `toml:"headers,omitempty"`
 
 	// Push-specific (ntfy, gotify, pushover)
-	Topic string // ntfy
-	Token string // ntfy access token, gotify/pushover application token
-	User  string // pushover user or group key
+	Topic string `toml:"topic,omitempty"` // ntfy
+	Token string `toml:"token,omitempty"` // ntfy access token, gotify/pushover application token
+	User  string `toml:"user,omitempty"`  // pushover user or group key
 
-	TemplatePath string
+	TemplatePath string `toml:"template_path,omitempty"`
 }
 
 // NotificationRoute pairs a predicate description with target action IDs.
