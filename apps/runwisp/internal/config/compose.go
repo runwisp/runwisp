@@ -84,12 +84,12 @@ func expandComposeBlocks(cfg *Config, dirs entrySources) error {
 		existingNames[cfg.Tasks[i].Name] = struct{}{}
 	}
 
-	var notify []composeNotifySugar
+	routes := len(cfg.Notify.Routes)
 	for _, alias := range slices.Sorted(maps.Keys(blocks)) {
 		if err := model.ValidateTaskName(alias); err != nil {
 			return fmt.Errorf("invalid compose alias %q: %w", alias, err)
 		}
-		newTasks, newNotify, warnings, err := expandComposeAlias(alias, blocks[alias], dirs.dir(alias), existingNames)
+		newTasks, warnings, err := expandComposeAlias(alias, blocks[alias], dirs.dir(alias), existingNames, &cfg.Notify)
 		if err != nil {
 			return fmt.Errorf("compose.%s: %w", alias, err)
 		}
@@ -97,37 +97,16 @@ func expandComposeBlocks(cfg *Config, dirs entrySources) error {
 			existingNames[newTasks[i].Name] = struct{}{}
 		}
 		cfg.Tasks = append(cfg.Tasks, newTasks...)
-		notify = append(notify, newNotify...)
 		cfg.composeWarnings = append(cfg.composeWarnings, warnings...)
 	}
 
-	// Compose blocks expand after toNotifyConfig has already built cfg.Notify,
-	// so their per-service `notify` sugar desugars into synthetic routes on
-	// the finished config rather than through desugar{Task,Service}Notify.
-	return appendComposeNotify(&cfg.Notify, notify)
-}
-
-// composeNotifySugar carries one imported service's `notify` selections, keyed
-// by the generated task name, from expansion to the notify-route desugaring step.
-type composeNotifySugar struct {
-	taskName string
-	notify   []string
-}
-
-// appendComposeNotify turns collected compose per-service notify sugar into
-// synthetic routes on an already-built NotifyConfig, then resolves any inline
-// "<id>:<override>" tokens the new routes introduced. This mirrors what
-// toNotifyConfig does for [services.*], but runs late because compose expansion
-// happens after it. expandInlineTokens is idempotent, so re-running it over the
-// full route set only resolves the tokens compose just added.
-func appendComposeNotify(out *NotifyConfig, sugar []composeNotifySugar) error {
-	if len(sugar) == 0 {
+	if len(cfg.Notify.Routes) == routes {
 		return nil
 	}
-	for _, s := range sugar {
-		appendNotifyRoute(out, s.taskName, s.notify)
-	}
-	return expandInlineTokens(out)
+	// Compose blocks expand after toNotifyConfig has already built cfg.Notify,
+	// so inline "<id>:<override>" tokens in their `notify` lists still need
+	// resolving. expandInlineTokens is idempotent for the routes already there.
+	return expandInlineTokens(&cfg.Notify)
 }
 
 // composeBlockWire is the TOML-decodable form of the scalar/array keys in a
@@ -188,25 +167,25 @@ type composeServiceOverrideWire struct {
 	Failures []string `toml:"failures,omitempty"`
 }
 
-func expandComposeAlias(alias string, raw map[string]any, baseDir string, existingNames map[string]struct{}) ([]model.Task, []composeNotifySugar, []string, error) {
+func expandComposeAlias(alias string, raw map[string]any, baseDir string, existingNames map[string]struct{}, notify *NotifyConfig) ([]model.Task, []string, error) {
 	block, err := parseComposeBlock(alias, raw)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, err
 	}
 
 	resolvedFile, err := resolveComposeFile(block.File, baseDir)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, err
 	}
 	block.File = resolvedFile
 
 	if err := resolveComposeBlockPaths(block, baseDir, resolvedFile); err != nil {
-		return nil, nil, nil, err
+		return nil, nil, err
 	}
 
 	project, err := composespec.Load(resolvedFile, block.Profiles, block.EnvFile)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, err
 	}
 	// Unset means the file's own project (COMPOSE_PROJECT_NAME, its top-level
 	// `name:`, or its directory), so the imported services join the stack that
@@ -216,10 +195,9 @@ func expandComposeAlias(alias string, raw map[string]any, baseDir string, existi
 	}
 
 	if block.Import == composeImportStack {
-		tasks, warnings, err := expandComposeStack(block, project, existingNames)
-		return tasks, nil, warnings, err
+		return expandComposeStack(block, project, existingNames)
 	}
-	return expandComposeServices(block, project, existingNames)
+	return expandComposeServices(block, project, existingNames, notify)
 }
 
 // resolveComposeBlockPaths absolutizes the block's working_dir (defaulting to
@@ -357,57 +335,42 @@ func strictRedecode[T any](raw map[string]any) (*T, error) {
 	return w, nil
 }
 
-func expandComposeServices(block *composeBlock, project *composespec.Project, existingNames map[string]struct{}) ([]model.Task, []composeNotifySugar, []string, error) {
+func expandComposeServices(block *composeBlock, project *composespec.Project, existingNames map[string]struct{}, notify *NotifyConfig) ([]model.Task, []string, error) {
 	available := project.ServiceNames()
 	imported, err := selectImportedComposeServices(block, available)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, err
 	}
 	if err := validateComposeOverridesExist(block.Overrides, imported, available); err != nil {
-		return nil, nil, nil, err
+		return nil, nil, err
 	}
 
 	tasks := make([]model.Task, 0, len(imported))
-	var notify []composeNotifySugar
 	var warnings []string
 	for _, svcName := range imported {
 		svc := project.Service(svcName)
 		taskName := applyNameFormat(block.NameFormat, block.Alias, svcName)
 		if err := model.ValidateTaskName(taskName); err != nil {
-			return nil, nil, nil, fmt.Errorf("name_format %q produced invalid task name %q: %w", block.NameFormat, taskName, err)
+			return nil, nil, fmt.Errorf("name_format %q produced invalid task name %q: %w", block.NameFormat, taskName, err)
 		}
 		if _, dup := existingNames[taskName]; dup {
-			return nil, nil, nil, fmt.Errorf("name %q (from compose service %q) collides with an existing task or service", taskName, svcName)
+			return nil, nil, fmt.Errorf("name %q (from compose service %q) collides with an existing task or service", taskName, svcName)
 		}
 
 		task, err := buildComposeServiceTask(block, svc, svcName, taskName)
 		if err != nil {
-			return nil, nil, nil, err
+			return nil, nil, err
 		}
 		tasks = append(tasks, task)
-		if s, ok := composeServiceNotify(block.Defaults, taskName); ok {
-			notify = append(notify, s)
-		}
-		if s, ok := composeServiceNotify(block.Overrides[svcName], taskName); ok {
-			notify = append(notify, s)
+		for _, w := range []*composeServiceOverrideWire{block.Defaults, block.Overrides[svcName]} {
+			if w != nil {
+				appendNotifyRoute(notify, taskName, w.Notify)
+			}
 		}
 		warnings = append(warnings, composeServiceWarnings(taskName, svc)...)
 		existingNames[taskName] = struct{}{}
 	}
-	return tasks, notify, warnings, nil
-}
-
-// composeServiceNotify extracts a service override's `notify` selection into
-// notify sugar keyed by the generated task name. Reports ok=false when the
-// override is absent or declares no notifiers, so the caller adds no route.
-func composeServiceNotify(w *composeServiceOverrideWire, taskName string) (composeNotifySugar, bool) {
-	if w == nil || len(w.Notify) == 0 {
-		return composeNotifySugar{}, false
-	}
-	return composeNotifySugar{
-		taskName: taskName,
-		notify:   w.Notify,
-	}, true
+	return tasks, warnings, nil
 }
 
 // selectImportedComposeServices rejects service names colliding with a reserved
