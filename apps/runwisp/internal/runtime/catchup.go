@@ -22,7 +22,6 @@ import (
 // CatchUpResult summarises missed-tick catch-up actions taken at startup.
 type CatchUpResult struct {
 	Triggered int
-	Skipped   int
 	Errors    int
 }
 
