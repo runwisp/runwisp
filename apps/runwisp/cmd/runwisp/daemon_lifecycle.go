@@ -537,24 +537,6 @@ func runWithTUI(rt *daemonRuntime, info uikit.StartupInfo, f Flags) error {
 		}
 	}
 
-	if rt.debugWriter != nil {
-		// Route slog into the TUI debug panel and the ring buffer (so remote
-		// TUI clients see the same lines): plain text, no timestamps, and the
-		// lipgloss color profile is left untouched (the TUI owns the screen).
-		// The panel is named "Debug" and described as "Internal events and
-		// diagnostics" — operators who open it want full verbosity, including
-		// the HTTP access lines that the headless stream demotes to DEBUG.
-		// So pin the slog level to DEBUG here regardless of --log-level; the
-		// flag still governs the headless / JSON output, which is the
-		// public-facing surface.
-		configureLogs(clilog.Options{
-			Level:   slog.LevelDebug,
-			Format:  clilog.FormatText,
-			Output:  io.MultiWriter(rt.debugWriter, rt.logBuffer),
-			TUIMode: true,
-		})
-	}
-
 	// The quit dialog's spinner runs the shutdown; a force quit (ctrl+c, a
 	// killed TUI) skips it, so it runs here after the TUI is gone. Once makes
 	// the second call wait for the first instead of shutting down twice.

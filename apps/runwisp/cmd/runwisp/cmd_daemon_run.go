@@ -421,6 +421,13 @@ func configureBootLogRouting(logBuffer *server.DaemonLogBuffer, f Flags, headles
 	// DebugLogWriter buffers up to 256 lines until SetProgram is called, then
 	// flushes them. The fancy startup banner still prints to stderr via
 	// tui.PrintStartup; this only redirects the slog stream.
+	//
+	// The panel is described as "Internal events and diagnostics": operators who
+	// open it want full verbosity, including the HTTP access lines that the
+	// headless stream demotes to DEBUG. So the level is pinned to DEBUG whatever
+	// --log-level says; the flag still governs the headless / JSON output. Plain
+	// text without timestamps, and the lipgloss color profile is left untouched
+	// (the TUI owns the screen).
 	debugWriter := tui.NewDebugLogWriter()
 	configureLogs(clilog.Options{
 		Level:   slog.LevelDebug,
