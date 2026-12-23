@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil/await"
 )
 
 type stubRT struct {
@@ -196,11 +198,7 @@ func TestSetEnabledFalseCancelsInFlightCheck(t *testing.T) {
 
 	<-started
 	c.SetEnabled(false)
-	select {
-	case <-cancelled:
-	case <-time.After(time.Second):
-		t.Fatal("disabling the checker left the in-flight request running")
-	}
+	await.Recv(t, cancelled, time.Second, "disabling the checker left the in-flight request running")
 }
 
 // TestSetEnabledTogglesARunningChecker covers a reload flipping check_updates:

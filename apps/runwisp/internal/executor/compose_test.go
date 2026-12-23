@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil/await"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -428,11 +429,7 @@ func TestComposeBackend_CleanupBoundedWhenDockerHangs(t *testing.T) {
 		close(done)
 	}()
 
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("Cleanup blocked on a hung `docker rm -f` — the bounded context did not fire")
-	}
+	await.Recv(t, done, 5*time.Second, "Cleanup blocked on a hung `docker rm -f` — the bounded context did not fire")
 }
 
 // TestComposeBackend_StartReclaimBoundedWhenDockerHangs is the start-side twin
@@ -460,11 +457,7 @@ func TestComposeBackend_StartReclaimBoundedWhenDockerHangs(t *testing.T) {
 		}
 	}()
 
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("Start blocked on a hung `docker ps` reclaim")
-	}
+	await.Recv(t, done, 5*time.Second, "Start blocked on a hung `docker ps` reclaim")
 }
 
 // TestComposeBackend_OverlappingRunsKeepTheirOwnContainer: a second run of the
@@ -703,11 +696,7 @@ func TestComposeBackend_ImmediateKillWhenGracefulStopZero(t *testing.T) {
 
 	done := make(chan struct{})
 	go func() { proc.Wait(); close(done) }()
-	select {
-	case <-done:
-	case <-time.After(time.Second):
-		t.Fatal("graceful_stop=0 must SIGKILL immediately, not wait out the sleep")
-	}
+	await.Recv(t, done, time.Second, "graceful_stop=0 must SIGKILL immediately, not wait out the sleep")
 }
 
 // TestComposeBackend_WorkingDirPropagates confirms ce.WorkingDir becomes the

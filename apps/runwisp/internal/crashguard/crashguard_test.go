@@ -10,6 +10,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil/await"
 )
 
 // TestGuardRecoversAndSignals verifies a panic in a Guard-protected goroutine is
@@ -26,12 +28,8 @@ func TestGuardRecoversAndSignals(t *testing.T) {
 		panic("boom")
 	}()
 
-	select {
-	case <-sigCh:
-		// Recovered and signalled: the goroutine did not crash the process.
-	case <-time.After(5 * time.Second):
-		t.Fatal("Guard did not self-signal SIGTERM after a panic")
-	}
+	await.Recv(t, sigCh, 5*time.Second, "Guard did not self-signal SIGTERM after a panic")
+	// Recovered and signalled: the goroutine did not crash the process.
 	// The daemon exits non-zero off this latch; without it a panic shut the
 	// daemon down with exit 0, so systemd's Restart=on-failure never fired.
 	if err := Panicked(); err == nil || !strings.Contains(err.Error(), "boom") {

@@ -28,6 +28,7 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/events"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/logutil"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil/await"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -585,14 +586,10 @@ func TestStartGracefulStopUsesSignalAndTimeout(t *testing.T) {
 
 	cancel() // a stop/timeout cancels the run ctx
 
-	select {
-	case opts := <-stopped:
-		assert.Equal(t, "SIGTERM", opts.Signal, "the configured stop_signal must be sent")
-		require.NotNil(t, opts.Timeout)
-		assert.Equal(t, 3, *opts.Timeout, "graceful_stop must map to Docker's whole-second stop timeout")
-	case <-time.After(2 * time.Second):
-		t.Fatal("ctx cancellation did not trigger a graceful ContainerStop")
-	}
+	opts := await.Recv(t, stopped, 2*time.Second, "ctx cancellation did not trigger a graceful ContainerStop")
+	assert.Equal(t, "SIGTERM", opts.Signal, "the configured stop_signal must be sent")
+	require.NotNil(t, opts.Timeout)
+	assert.Equal(t, 3, *opts.Timeout, "graceful_stop must map to Docker's whole-second stop timeout")
 
 	code, waitErr := proc.Wait()
 	require.NoError(t, waitErr)
@@ -691,15 +688,11 @@ func TestImageBuilder_Build_MalformedStreamFailsPromptly(t *testing.T) {
 		done <- result{tag, err}
 	}()
 
-	select {
-	case r := <-done:
-		require.Error(t, r.err, "a malformed build stream must surface as an error, not spin forever")
-		assert.Contains(t, r.err.Error(), "decode response stream")
-		assert.Empty(t, r.tag, "no image tag must be returned on a decode failure")
-		assert.True(t, bodyClosed, "the build response body must be closed on the decode-error path")
-	case <-time.After(5 * time.Second):
-		t.Fatal("Build did not return on a malformed stream — the busy-loop regressed")
-	}
+	r := await.Recv(t, done, 5*time.Second, "Build did not return on a malformed stream — the busy-loop regressed")
+	require.Error(t, r.err, "a malformed build stream must surface as an error, not spin forever")
+	assert.Contains(t, r.err.Error(), "decode response stream")
+	assert.Empty(t, r.tag, "no image tag must be returned on a decode failure")
+	assert.True(t, bodyClosed, "the build response body must be closed on the decode-error path")
 }
 
 // A task's image keeps one tag across runs, so an unchanged rerun reuses the
@@ -947,11 +940,7 @@ func TestCleanupBoundedWhenDockerHangs(t *testing.T) {
 		close(done)
 	}()
 
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("Cleanup blocked forever against a hung Docker client — the bounded context did not fire")
-	}
+	await.Recv(t, done, 2*time.Second, "Cleanup blocked forever against a hung Docker client — the bounded context did not fire")
 
 	select {
 	case <-removeSawCancellation:
@@ -996,11 +985,7 @@ func TestForceKillBoundedWhenDockerHangs(t *testing.T) {
 		close(done)
 	}()
 
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("ForceKill blocked forever against a hung Docker client — the bounded context did not fire")
-	}
+	await.Recv(t, done, 2*time.Second, "ForceKill blocked forever against a hung Docker client — the bounded context did not fire")
 
 	select {
 	case <-killSawCancellation:
@@ -1042,11 +1027,7 @@ func TestGracefulStopContainerHonoursGracePeriod(t *testing.T) {
 		close(done)
 	}()
 
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("gracefulStopContainer never returned")
-	}
+	await.Recv(t, done, 2*time.Second, "gracefulStopContainer never returned")
 
 	require.True(t, <-stillWaitingAtGrace,
 		"the bounding context must not fire before the configured graceful_stop window elapses")
@@ -1130,11 +1111,7 @@ func TestStartWedgedEngineDoesNotHangRun(t *testing.T) {
 
 	cancel() // a stop/timeout cancels the run ctx
 
-	select {
-	case <-finished:
-	case <-time.After(3 * time.Second):
-		t.Fatal("a wedged engine froze the run: stream+wait never finalized after the run ctx was cancelled")
-	}
+	await.Recv(t, finished, 3*time.Second, "a wedged engine froze the run: stream+wait never finalized after the run ctx was cancelled")
 }
 
 func TestRemoveContainerLogsError(t *testing.T) {
@@ -1167,13 +1144,9 @@ func TestExecutorForgetTaskRemovesContainerImage(t *testing.T) {
 	e.ForgetTask(&model.Task{Name: "shell-task", Run: "true"}) // nothing kept, nothing removed
 	e.ForgetTask(&model.Task{Name: "ctr", ExecutionDef: &model.ContainerExecution{BaseImage: "alpine"}})
 
-	select {
-	case opts := <-removed:
-		assert.Equal(t, imageTag("fp", "ctr"), removedTag)
-		assert.Equal(t, client.ImageRemoveOptions{PruneChildren: true}, opts)
-	case <-time.After(2 * time.Second):
-		t.Fatal("the removed container task's image was never removed")
-	}
+	opts := await.Recv(t, removed, 2*time.Second, "the removed container task's image was never removed")
+	assert.Equal(t, imageTag("fp", "ctr"), removedTag)
+	assert.Equal(t, client.ImageRemoveOptions{PruneChildren: true}, opts)
 }
 
 func TestPruneLogsError(t *testing.T) {

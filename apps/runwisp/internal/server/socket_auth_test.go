@@ -22,6 +22,7 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/server/auth"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/storage"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil/await"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -155,11 +156,7 @@ func TestServer_ReadySignalsAfterListenersBound(t *testing.T) {
 	errCh := make(chan error, 1)
 	go func() { errCh <- s.Start() }()
 
-	select {
-	case <-s.Ready():
-	case <-time.After(3 * time.Second):
-		t.Fatal("Ready() did not close after Start()")
-	}
+	await.Recv(t, s.Ready(), 3*time.Second, "Ready() did not close after Start()")
 
 	// Once Ready is closed the socket must actually accept connections.
 	requireSocketReady(t, s.socketPath, 2*time.Second)
@@ -179,11 +176,7 @@ func TestServer_NoHTTPServesOnlyTheSocket(t *testing.T) {
 
 	errCh := make(chan error, 1)
 	go func() { errCh <- s.Start() }()
-	select {
-	case <-s.Ready():
-	case <-time.After(3 * time.Second):
-		t.Fatal("Ready() did not close after Start()")
-	}
+	await.Recv(t, s.Ready(), 3*time.Second, "Ready() did not close after Start()")
 	requireSocketReady(t, s.socketPath, 2*time.Second)
 
 	conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", s.port), 500*time.Millisecond)

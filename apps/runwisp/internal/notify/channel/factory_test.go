@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil/await"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -193,11 +194,7 @@ func TestBuild_SmtpPropagatesBackoff(t *testing.T) {
 		})
 	}()
 
-	select {
-	case <-done:
-	case <-time.After(1500 * time.Millisecond):
-		t.Fatal("smtp channel ignored spec.Backoff and is still retrying under the default 5-minute budget")
-	}
+	await.Recv(t, done, 1500*time.Millisecond, "smtp channel ignored spec.Backoff and is still retrying under the default 5-minute budget")
 }
 
 func TestBuild_TemplateOverridesDefault(t *testing.T) {

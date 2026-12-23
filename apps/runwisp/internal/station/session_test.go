@@ -20,6 +20,7 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/runtime"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/station/psk"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/station/stationtest"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil/await"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -338,14 +339,10 @@ func TestGoodbye_NoRetryStopsTheIntegration(t *testing.T) {
 	h.client.StartBridge(t.Context())
 	done := make(chan error, 1)
 	go func() { done <- h.client.Run(t.Context()) }()
-	select {
-	case err := <-done:
-		g, ok := errors.AsType[*goodbyeError](err)
-		require.True(t, ok, "Run returns the goodbye: %v", err)
-		assert.Equal(t, protocol.GoodbyeCodeRevoked, g.Code)
-	case <-time.After(stationtest.WaitTimeout):
-		t.Fatal("Run kept going after goodbye{retry:false}")
-	}
+	err := await.Recv(t, done, stationtest.WaitTimeout, "Run kept going after goodbye{retry:false}")
+	g, ok := errors.AsType[*goodbyeError](err)
+	require.True(t, ok, "Run returns the goodbye: %v", err)
+	assert.Equal(t, protocol.GoodbyeCodeRevoked, g.Code)
 	// The station records hello after reacting to it: wait for the record.
 	st.Wait(t, "hello", nil)
 	assert.Equal(t, 1, st.Count("hello"), "no reconnect")
@@ -402,11 +399,7 @@ func TestAgentRestart_ReplyThenRestart(t *testing.T) {
 	allowed.Store(true)
 	id = st.Command(t, "agent:restart", struct{}{}, "agent.restart")
 	assert.True(t, st.Result(t, id, nil).Ok)
-	select {
-	case <-restarted:
-	case <-time.After(stationtest.WaitTimeout):
-		t.Fatal("no restart after the ok")
-	}
+	await.Recv(t, restarted, stationtest.WaitTimeout, "no restart after the ok")
 }
 
 func TestAgentUpgrade(t *testing.T) {
@@ -446,11 +439,7 @@ func TestAgentUpgrade(t *testing.T) {
 
 	id = st.Command(t, "agent:upgrade", protocol.AgentUpgrade{Version: "1.3.0"}, "agent.upgrade")
 	assert.True(t, st.Result(t, id, nil).Ok)
-	select {
-	case <-restarted:
-	case <-time.After(stationtest.WaitTimeout):
-		t.Fatal("no restart after the upgrade")
-	}
+	await.Recv(t, restarted, stationtest.WaitTimeout, "no restart after the upgrade")
 	assert.Equal(t, "v1.3.0", <-installed)
 }
 

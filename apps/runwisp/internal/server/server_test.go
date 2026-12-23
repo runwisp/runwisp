@@ -29,6 +29,7 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/server/auth"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/storage"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil/await"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -176,11 +177,7 @@ func TestTriggerRun(t *testing.T) {
 	run := decodeBody[model.Run](t, w)
 	assert.Equal(t, "task1", run.TaskName)
 
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("triggered run never completed")
-	}
+	await.Recv(t, done, 2*time.Second, "triggered run never completed")
 	exec.AssertExpectations(t)
 }
 

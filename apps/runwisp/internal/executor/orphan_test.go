@@ -12,6 +12,7 @@ import (
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/bootid"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil/await"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -40,11 +41,7 @@ func stopTask(grace time.Duration) *model.Task {
 
 func waitExited(t *testing.T, done <-chan struct{}) {
 	t.Helper()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("orphaned group should be stopped")
-	}
+	await.Recv(t, done, 5*time.Second, "orphaned group should be stopped")
 }
 
 // A job that handles the stop signal gets to exit on its own, well before the

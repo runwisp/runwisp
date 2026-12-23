@@ -20,6 +20,7 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/events"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/runtime"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil/await"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -114,11 +115,7 @@ func TestStartStationClient_DisabledReturnsZeroWG(t *testing.T) {
 	// wg should be at zero; Wait should return immediately.
 	done := make(chan struct{})
 	go func() { wg.Wait(); close(done) }()
-	select {
-	case <-done:
-	case <-time.After(100 * time.Millisecond):
-		t.Fatal("expected wg.Wait() to return immediately with disabled station")
-	}
+	await.Recv(t, done, 100*time.Millisecond, "expected wg.Wait() to return immediately with disabled station")
 	cancelStation()
 }
 
@@ -383,13 +380,9 @@ func TestRunHeadless_ExitsOnSignal(t *testing.T) {
 		t.Fatalf("send SIGTERM: %v", err)
 	}
 
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatalf("runHeadless returned err: %v", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("runHeadless did not return after SIGTERM")
+	err := await.Recv(t, done, 5*time.Second, "runHeadless did not return after SIGTERM")
+	if err != nil {
+		t.Fatalf("runHeadless returned err: %v", err)
 	}
 
 	// Recreate ignored tasks aren't necessary; svc was minimalServices and

@@ -19,6 +19,7 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/apiclient"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/server"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil/await"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -484,12 +485,8 @@ func TestLogs_FollowPicksUpNewRuns(t *testing.T) {
 	assert.Equal(t, "first\nsecond\n", out.String(), "a new run streams from its first line; other tasks stay out")
 
 	cancel()
-	select {
-	case err := <-errCh:
-		require.NoError(t, err, "Ctrl+C ends a follow cleanly")
-	case <-time.After(5 * time.Second):
-		t.Fatal("follow did not stop on cancel")
-	}
+	err := await.Recv(t, errCh, 5*time.Second, "follow did not stop on cancel")
+	require.NoError(t, err, "Ctrl+C ends a follow cleanly")
 }
 
 // attachAgainst runs `runwisp <verb> --attach args...` against d until the
@@ -526,11 +523,7 @@ func runAttached(t *testing.T, d *fakeLogDaemon, slogBuf *syncBuffer, until []st
 		return true
 	}, 5*time.Second, 10*time.Millisecond, "logs so far: %s", slogBuf.String())
 	cancel()
-	select {
-	case err = <-errCh:
-	case <-time.After(5 * time.Second):
-		t.Fatal("attach did not stop on Ctrl+C")
-	}
+	err = await.Recv(t, errCh, 5*time.Second, "attach did not stop on Ctrl+C")
 	return out.String(), err
 }
 

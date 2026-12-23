@@ -11,6 +11,7 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/events"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/executor"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil/await"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -48,11 +49,7 @@ func TestLongRunningWarningFiresOnceBeforeTerminalEvent(t *testing.T) {
 	require.NoError(t, err)
 	gate.WaitStarted(t)
 
-	select {
-	case <-long:
-	case <-time.After(2 * time.Second):
-		t.Fatal("no long_running event while the run was still in flight")
-	}
+	await.Recv(t, long, 2*time.Second, "no long_running event while the run was still in flight")
 	gate.ReleaseAll()
 	done.waitFor(t, 1)
 

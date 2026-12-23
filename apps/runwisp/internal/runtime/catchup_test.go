@@ -7,6 +7,7 @@ import (
 	"context"
 	"testing"
 	"time"
+
 	// Embed the zoneinfo database into the test binary so LoadLocation of a
 	// named zone (America/New_York, below) does not depend on the host's system
 	// tzdata — keeping the timezone catch-up test hermetic per the repo's
@@ -19,6 +20,7 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/storage"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil/await"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -711,10 +713,6 @@ func TestCountMissedTicks_StopsOnZeroNext(t *testing.T) {
 		got, _, _ := countMissedTicks(cron.TriggeredSchedule{}, lastRun, lastRun.Add(time.Hour), 1000)
 		done <- got
 	}()
-	select {
-	case got := <-done:
-		assert.Equal(t, 0, got)
-	case <-time.After(5 * time.Second):
-		t.Fatal("countMissedTicks did not return for a schedule that never fires")
-	}
+	got := await.Recv(t, done, 5*time.Second, "countMissedTicks did not return for a schedule that never fires")
+	assert.Equal(t, 0, got)
 }

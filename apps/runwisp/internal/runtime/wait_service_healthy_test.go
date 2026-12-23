@@ -13,6 +13,7 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/executor"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil/await"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil/fakeclock"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -113,13 +114,9 @@ func TestWaitServiceHealthyGivesUpWhenDown(t *testing.T) {
 			// No deadline: without the early give-up this would block forever.
 			done := make(chan error, 1)
 			go func() { done <- jm.WaitServiceHealthy(context.Background(), "svc") }()
-			select {
-			case err := <-done:
-				require.Error(t, err)
-				assert.Contains(t, err.Error(), "down")
-			case <-time.After(5 * time.Second):
-				t.Fatal("WaitServiceHealthy kept waiting on a service that will never come up")
-			}
+			err := await.Recv(t, done, 5*time.Second, "WaitServiceHealthy kept waiting on a service that will never come up")
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "down")
 		})
 	}
 }

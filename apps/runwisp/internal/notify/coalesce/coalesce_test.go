@@ -17,6 +17,7 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/notify"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/notify/testutil"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil/await"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil/fakeclock"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -439,11 +440,7 @@ func TestCoalesce_CloseWaitsForSlowInFlightSummary(t *testing.T) {
 	}
 
 	close(inner.release)
-	select {
-	case <-closeReturned:
-	case <-time.After(time.Second):
-		t.Fatal("Close never returned after the in-flight Execute finished")
-	}
+	await.Recv(t, closeReturned, time.Second, "Close never returned after the in-flight Execute finished")
 
 	assert.Len(t, inner.Received(), 2, "first forwarded delivery + window-close summary must both have completed before Close returned")
 	assert.True(t, inner.Closed(), "inner.Close must run only after the summary Execute finished")
@@ -527,11 +524,7 @@ func stopWithin(t *testing.T, svc *notify.Service) {
 		svc.Stop(stopCtx)
 		close(done)
 	}()
-	select {
-	case <-done:
-	case <-time.After(10 * time.Second):
-		t.Fatal("shutdown waited out the summary's retry backoff")
-	}
+	await.Recv(t, done, 10*time.Second, "shutdown waited out the summary's retry backoff")
 	assert.Less(t, time.Since(start), time.Second, "shutdown must not wait out the summary's retry backoff")
 }
 
@@ -558,11 +551,7 @@ func TestCoalesce_ShutdownCutsWindowCloseRetries(t *testing.T) {
 	svc, mt := startCoalescedService(t, inner, sink)
 
 	mt.FireAll()
-	select {
-	case <-inner.attempts:
-	case <-time.After(2 * time.Second):
-		t.Fatal("the window-close summary was never attempted")
-	}
+	await.Recv(t, inner.attempts, 2*time.Second, "the window-close summary was never attempted")
 
 	stopWithin(t, svc)
 
@@ -596,11 +585,7 @@ func TestCoalesce_StopDeadlineIsNotADeliveryFailure(t *testing.T) {
 	svc, mt := startCoalescedService(t, inner, sink)
 
 	mt.FireAll()
-	select {
-	case <-inner.attempts:
-	case <-time.After(2 * time.Second):
-		t.Fatal("the window-close summary was never attempted")
-	}
+	await.Recv(t, inner.attempts, 2*time.Second, "the window-close summary was never attempted")
 
 	stopCtx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()

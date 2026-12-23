@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil/await"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -50,12 +51,8 @@ func TestOpenBrowser_UnsupportedPlatformErrors(t *testing.T) {
 func TestStartReaped_WaitsForTheOpener(t *testing.T) {
 	done, err := startReaped(exec.Command("true"))
 	require.NoError(t, err)
-	select {
-	case err := <-done:
-		assert.NoError(t, err)
-	case <-time.After(5 * time.Second):
-		t.Fatal("the started process was never waited on")
-	}
+	err = await.Recv(t, done, 5*time.Second, "the started process was never waited on")
+	assert.NoError(t, err)
 
 	_, err = startReaped(exec.Command("/nonexistent/opener"))
 	assert.Error(t, err)

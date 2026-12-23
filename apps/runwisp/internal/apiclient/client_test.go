@@ -17,6 +17,7 @@ import (
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/server"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil/await"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -618,13 +619,9 @@ func TestHealthCheck_CancelledByContext(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	cancel()
 
-	select {
-	case err := <-done:
-		assert.Error(t, err)
-		assert.ErrorIs(t, err, context.Canceled)
-	case <-time.After(2 * time.Second):
-		t.Fatal("HealthCheck did not return promptly after its context was cancelled")
-	}
+	err := await.Recv(t, done, 2*time.Second, "HealthCheck did not return promptly after its context was cancelled")
+	assert.Error(t, err)
+	assert.ErrorIs(t, err, context.Canceled)
 }
 
 // A rejected reload printed `API error 400: {"title":"Bad Request",...}`. The

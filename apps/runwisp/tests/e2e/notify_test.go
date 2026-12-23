@@ -24,6 +24,7 @@ import (
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/apiclient"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/server"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil/await"
 	"github.com/stretchr/testify/require"
 )
 
@@ -165,11 +166,7 @@ notifiers = ["hook"]
 	require.NoError(t, err)
 
 	var req capturedRequest
-	select {
-	case req = <-received:
-	case <-time.After(10 * time.Second):
-		t.Fatal("webhook never received a request within 10s")
-	}
+	req = await.Recv(t, received, 10*time.Second, "webhook never received a request within 10s")
 
 	require.Equal(t, http.MethodPost, req.method)
 	require.Equal(t, "application/json", req.contentType)

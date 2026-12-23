@@ -14,6 +14,7 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/generated/protocol"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/station/stationtest"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil/await"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -128,10 +129,6 @@ func TestSession_WelcomeReportsRunnerID(t *testing.T) {
 
 	st.Welcome.RunnerID = "runner-2"
 	st.Drop()
-	select {
-	case id := <-ids:
-		assert.Equal(t, "runner-2", id)
-	case <-time.After(stationtest.WaitTimeout):
-		t.Fatal("no welcome after reconnect")
-	}
+	id := await.Recv(t, ids, stationtest.WaitTimeout, "no welcome after reconnect")
+	assert.Equal(t, "runner-2", id)
 }
