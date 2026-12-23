@@ -35,30 +35,26 @@ func (v *ExecView) renderMetaField(label, value string, focus HeaderFocusItem) s
 	return labelStyle.Render(label+" ") + valueStyle.Render(value)
 }
 
-func (v *ExecView) renderBackButton() string {
-	style := uikit.BtnBackStyle
-	if v.HoveredHeader == HeaderFocusBack || v.HeaderFocus == HeaderFocusBack {
-		style = uikit.BtnBackHoverStyle
+// renderButton draws a header button in hover while it is hovered or focused.
+func (v *ExecView) renderButton(item HeaderFocusItem, base, hover lipgloss.Style, label string) string {
+	if v.HoveredHeader == item || v.HeaderFocus == item {
+		return hover.Render(label)
 	}
-	return style.Render("← Back")
+	return base.Render(label)
+}
+
+func (v *ExecView) renderBackButton() string {
+	return v.renderButton(HeaderFocusBack, uikit.BtnBackStyle, uikit.BtnBackHoverStyle, "← Back")
 }
 
 func (v *ExecView) renderActionButton() string {
-	actionHovered := v.HoveredHeader == HeaderFocusAction || v.HeaderFocus == HeaderFocusAction
-	btn := func(base, hover lipgloss.Style, label string) string {
-		if actionHovered {
-			return hover.Render(label)
-		}
-		return base.Render(label)
-	}
-
 	switch v.Action() {
 	case ActionStop, ActionStopService:
-		return btn(uikit.BtnStopStyle, uikit.BtnStopHoverStyle, "■ Stop (s)")
+		return v.renderButton(HeaderFocusAction, uikit.BtnStopStyle, uikit.BtnStopHoverStyle, "■ Stop (s)")
 	case ActionRetry:
-		return btn(uikit.BtnRetryStyle, uikit.BtnRetryHoverStyle, "↻ Retry (r)")
+		return v.renderButton(HeaderFocusAction, uikit.BtnRetryStyle, uikit.BtnRetryHoverStyle, "↻ Retry (r)")
 	case ActionRestartService:
-		return btn(uikit.BtnRetryStyle, uikit.BtnRetryHoverStyle, "↻ Restart (r)")
+		return v.renderButton(HeaderFocusAction, uikit.BtnRetryStyle, uikit.BtnRetryHoverStyle, "↻ Restart (r)")
 	default:
 		return ""
 	}
@@ -67,22 +63,16 @@ func (v *ExecView) renderActionButton() string {
 func (v *ExecView) renderDeleteButton() string {
 	// Quiet at rest so the destructive button isn't the loudest thing in the
 	// header; it turns red once focused or hovered.
-	if v.HoveredHeader == HeaderFocusDelete || v.HeaderFocus == HeaderFocusDelete {
-		return uikit.BtnStopStyle.Render("Delete (D)")
-	}
-	return uikit.BtnBackStyle.Render("Delete (D)")
+	return v.renderButton(HeaderFocusDelete, uikit.BtnBackStyle, uikit.BtnStopStyle, "Delete (D)")
 }
 
 // renderViewButton switches to what doesn't show now.
 func (v *ExecView) renderViewButton() string {
-	style := uikit.BtnBackStyle
-	if v.HoveredHeader == HeaderFocusView || v.HeaderFocus == HeaderFocusView {
-		style = uikit.BtnBackHoverStyle
-	}
+	label := "Chat (c)"
 	if v.ShowsChat() {
-		return style.Render("Log (c)")
+		label = "Log (c)"
 	}
-	return style.Render("Chat (c)")
+	return v.renderButton(HeaderFocusView, uikit.BtnBackStyle, uikit.BtnBackHoverStyle, label)
 }
 
 func (v *ExecView) View() string {
