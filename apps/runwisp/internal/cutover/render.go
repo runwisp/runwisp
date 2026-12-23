@@ -264,13 +264,8 @@ func DescribeSources(files []string) []string {
 
 // JoinSources renders DescribeSources' output for prose.
 func JoinSources(sources []string) string {
-	switch len(sources) {
-	case 0:
+	if len(sources) == 0 {
 		return "your crontabs"
-	case 1:
-		return sources[0]
-	default:
-		return fmt.Sprintf("%s and %s",
-			strings.Join(sources[:len(sources)-1], ", "), sources[len(sources)-1])
 	}
+	return textutil.JoinAnd(sources)
 }

@@ -495,9 +495,6 @@ func (rt *daemonRuntime) panicCause() error {
 // means the shutdown was triggered by a genuine external signal, not a
 // self-signalled server failure.
 func readFatal(ch <-chan error) error {
-	if ch == nil {
-		return nil
-	}
 	select {
 	case err := <-ch:
 		return err
