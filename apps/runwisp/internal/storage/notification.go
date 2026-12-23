@@ -82,92 +82,77 @@ func (db *SQLiteDatabase) UpsertByFingerprint(ctx context.Context, n *Notificati
 		return false, errors.New("notification is nil")
 	}
 
-	tx, err := db.db.BeginTx(ctx, nil)
-	if err != nil {
-		return false, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	qtx := db.q.WithTx(tx)
-
 	// Rows are compared as TEXT, so every stored and bound timestamp is UTC
 	// (see utcPtr): the daemon hands in time.Now() in the host's zone.
-	createdAt := n.CreatedAt.UTC()
 	lastOccurredAt := n.LastOccurredAt.UTC()
-	cutoff := lastOccurredAt.Add(-window)
-	existing, err := qtx.SelectExistingForFingerprint(ctx, sqlcdb.SelectExistingForFingerprintParams{
-		Fingerprint:    n.Fingerprint,
-		LastOccurredAt: cutoff,
-	})
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		occJSON, err := encodeOccurrences(n.Occurrences)
-		if err != nil {
-			return false, err
+	created := false
+	stored := *n
+	stored.ReadAt = nil
+	err := db.inTx(ctx, func(q *sqlcdb.Queries) error {
+		existing, err := q.SelectExistingForFingerprint(ctx, sqlcdb.SelectExistingForFingerprintParams{
+			Fingerprint:    n.Fingerprint,
+			LastOccurredAt: lastOccurredAt.Add(-window),
+		})
+		if errors.Is(err, sql.ErrNoRows) {
+			created = true
+			occJSON, err := encodeOccurrences(n.Occurrences)
+			if err != nil {
+				return err
+			}
+			return q.InsertNotification(ctx, sqlcdb.InsertNotificationParams{
+				ID:              n.ID,
+				Fingerprint:     n.Fingerprint,
+				Kind:            n.Kind,
+				Severity:        n.Severity,
+				TaskName:        n.TaskName,
+				RunID:           n.RunID,
+				Title:           n.Title,
+				Body:            n.Body,
+				Count:           n.Count,
+				OccurrencesJson: occJSON,
+				CreatedAt:       n.CreatedAt.UTC(),
+				LastOccurredAt:  lastOccurredAt,
+			})
 		}
-		if err := qtx.InsertNotification(ctx, sqlcdb.InsertNotificationParams{
-			ID:              n.ID,
-			Fingerprint:     n.Fingerprint,
-			Kind:            n.Kind,
+		if err != nil {
+			return err
+		}
+
+		prev, err := decodeOccurrences(existing.OccurrencesJson)
+		if err != nil {
+			return fmt.Errorf("decode existing occurrences: %w", err)
+		}
+		merged := append([]time.Time{n.LastOccurredAt}, prev...)
+		if ringSize > 0 && len(merged) > ringSize {
+			merged = merged[:ringSize]
+		}
+		mergedJSON, err := encodeOccurrences(merged)
+		if err != nil {
+			return err
+		}
+		stored.ID = existing.ID
+		stored.Count = existing.Count + 1
+		stored.Occurrences = merged
+		// Carry the persisted first-seen timestamp so callers (e.g. the in-app
+		// coalescer's SSE payload) match what a later read of the row returns.
+		// run_id follows the newest occurrence, like title and body.
+		stored.CreatedAt = existing.CreatedAt
+		return q.UpdateNotificationCoalesced(ctx, sqlcdb.UpdateNotificationCoalescedParams{
+			Count:           stored.Count,
+			OccurrencesJson: mergedJSON,
+			LastOccurredAt:  lastOccurredAt,
 			Severity:        n.Severity,
-			TaskName:        n.TaskName,
-			RunID:           n.RunID,
 			Title:           n.Title,
 			Body:            n.Body,
-			Count:           n.Count,
-			OccurrencesJson: occJSON,
-			CreatedAt:       createdAt,
-			LastOccurredAt:  lastOccurredAt,
-		}); err != nil {
-			return false, err
-		}
-		if err := tx.Commit(); err != nil {
-			return false, err
-		}
-		n.ReadAt = nil
-		return true, nil
-	case err != nil:
-		return false, err
-	}
-
-	prev, err := decodeOccurrences(existing.OccurrencesJson)
-	if err != nil {
-		return false, fmt.Errorf("decode existing occurrences: %w", err)
-	}
-	merged := append([]time.Time{n.LastOccurredAt}, prev...)
-	if ringSize > 0 && len(merged) > ringSize {
-		merged = merged[:ringSize]
-	}
-	mergedJSON, err := encodeOccurrences(merged)
+			RunID:           n.RunID,
+			ID:              existing.ID,
+		})
+	})
 	if err != nil {
 		return false, err
 	}
-
-	newCount := existing.Count + 1
-	if err := qtx.UpdateNotificationCoalesced(ctx, sqlcdb.UpdateNotificationCoalescedParams{
-		Count:           newCount,
-		OccurrencesJson: mergedJSON,
-		LastOccurredAt:  lastOccurredAt,
-		Severity:        n.Severity,
-		Title:           n.Title,
-		Body:            n.Body,
-		RunID:           n.RunID,
-		ID:              existing.ID,
-	}); err != nil {
-		return false, err
-	}
-	if err := tx.Commit(); err != nil {
-		return false, err
-	}
-
-	n.ID = existing.ID
-	n.Count = newCount
-	n.Occurrences = merged
-	// Carry the persisted first-seen timestamp so callers (e.g. the in-app
-	// coalescer's SSE payload) match what a later read of the row returns.
-	// run_id follows the newest occurrence, like title and body.
-	n.CreatedAt = existing.CreatedAt
-	n.ReadAt = nil
-	return false, nil
+	*n = stored
+	return created, nil
 }
 
 // ListNotifications returns the most recent notifications ordered by id DESC
