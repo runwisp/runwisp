@@ -30,7 +30,6 @@ func newTerminalRun(taskName string) *model.Run {
 func TestSoftDeleteRunsByIDsBeyondSQLiteVariableLimit(t *testing.T) {
 	ctx := t.Context()
 	db := setupTestDB(t)
-	defer db.Close()
 
 	first, last := newTerminalRun("task1"), newTerminalRun("task1")
 	require.NoError(t, db.CreateRun(ctx, first))
@@ -51,7 +50,6 @@ func TestSoftDeleteRunsByIDsBeyondSQLiteVariableLimit(t *testing.T) {
 func TestSoftDeleteHidesRunFromReads(t *testing.T) {
 	ctx := t.Context()
 	db := setupTestDB(t)
-	defer db.Close()
 
 	r1 := newTerminalRun("task1")
 	r2 := newTerminalRun("task1")
@@ -88,23 +86,10 @@ func TestSoftDeleteHidesRunFromReads(t *testing.T) {
 func TestSoftDeleteSkipsActiveRuns(t *testing.T) {
 	ctx := t.Context()
 	db := setupTestDB(t)
-	defer db.Close()
 
 	terminal := newTerminalRun("task1")
-	running := &model.Run{
-		ID:          ulid.Make().String(),
-		TaskName:    "task1",
-		Status:      model.PhaseRunning,
-		TriggeredBy: model.TriggeredByAPI,
-		CreatedAt:   time.Now(),
-	}
-	pending := &model.Run{
-		ID:          ulid.Make().String(),
-		TaskName:    "task1",
-		Status:      model.PhasePending,
-		TriggeredBy: model.TriggeredByAPI,
-		CreatedAt:   time.Now(),
-	}
+	running := newRun("task1", model.PhaseRunning)
+	pending := newRun("task1", model.PhasePending)
 	require.NoError(t, db.CreateRun(ctx, terminal))
 	require.NoError(t, db.CreateRun(ctx, running))
 	require.NoError(t, db.CreateRun(ctx, pending))
@@ -127,7 +112,6 @@ func TestSoftDeleteSkipsActiveRuns(t *testing.T) {
 func TestRestoreRunsReversesSoftDelete(t *testing.T) {
 	ctx := t.Context()
 	db := setupTestDB(t)
-	defer db.Close()
 
 	r := newTerminalRun("task1")
 	require.NoError(t, db.CreateRun(ctx, r))
@@ -152,7 +136,6 @@ func TestRestoreRunsReversesSoftDelete(t *testing.T) {
 func TestClaimExpiredSoftDeletesThenDeleteHardDeletesPastTTL(t *testing.T) {
 	ctx := t.Context()
 	db := setupTestDB(t)
-	defer db.Close()
 
 	old := newTerminalRun("task1")
 	fresh := newTerminalRun("task1")
@@ -198,7 +181,6 @@ func TestClaimExpiredSoftDeletesThenDeleteHardDeletesPastTTL(t *testing.T) {
 func TestRestoreRunsMatchAllReversesSoftDelete(t *testing.T) {
 	ctx := t.Context()
 	db := setupTestDB(t)
-	defer db.Close()
 
 	r1 := newTerminalRun("task1")
 	r2 := newTerminalRun("task1")
@@ -228,7 +210,6 @@ func TestRestoreRunsMatchAllReversesSoftDelete(t *testing.T) {
 func TestRestoreRunsMatchAllReturnsOnlyRestoredRows(t *testing.T) {
 	ctx := t.Context()
 	db := setupTestDB(t)
-	defer db.Close()
 
 	// One soft-deleted run and several live runs, all matching the filter.
 	deleted := newTerminalRun("task1")
@@ -258,7 +239,6 @@ func TestRestoreRunsMatchAllReturnsOnlyRestoredRows(t *testing.T) {
 func TestPurgeAllOnBoot(t *testing.T) {
 	ctx := t.Context()
 	db := setupTestDB(t)
-	defer db.Close()
 
 	r := newTerminalRun("task1")
 	require.NoError(t, db.CreateRun(ctx, r))
@@ -281,16 +261,9 @@ func TestPurgeAllOnBoot(t *testing.T) {
 func TestResolveSelectorIDsHonorsStatusFilter(t *testing.T) {
 	ctx := t.Context()
 	db := setupTestDB(t)
-	defer db.Close()
 
 	terminal := newTerminalRun("task1")
-	running := &model.Run{
-		ID:          ulid.Make().String(),
-		TaskName:    "task1",
-		Status:      model.PhaseRunning,
-		TriggeredBy: model.TriggeredByAPI,
-		CreatedAt:   time.Now(),
-	}
+	running := newRun("task1", model.PhaseRunning)
 	other := newTerminalRun("task2")
 	require.NoError(t, db.CreateRun(ctx, terminal))
 	require.NoError(t, db.CreateRun(ctx, running))
@@ -328,16 +301,9 @@ func TestResolveSelectorIDsHonorsStatusFilter(t *testing.T) {
 func TestResolveSelectorIDsByExplicitIDs(t *testing.T) {
 	ctx := t.Context()
 	db := setupTestDB(t)
-	defer db.Close()
 
 	terminal := newTerminalRun("task1")
-	running := &model.Run{
-		ID:          ulid.Make().String(),
-		TaskName:    "task1",
-		Status:      model.PhaseRunning,
-		TriggeredBy: model.TriggeredByAPI,
-		CreatedAt:   time.Now(),
-	}
+	running := newRun("task1", model.PhaseRunning)
 	require.NoError(t, db.CreateRun(ctx, terminal))
 	require.NoError(t, db.CreateRun(ctx, running))
 
@@ -373,7 +339,6 @@ func TestResolveSelectorIDsByExplicitIDs(t *testing.T) {
 func TestSelectorMatchAllRespectsExceptIDs(t *testing.T) {
 	ctx := t.Context()
 	db := setupTestDB(t)
-	defer db.Close()
 
 	keep := newTerminalRun("task1")
 	skip := newTerminalRun("task1")
@@ -404,7 +369,6 @@ func TestSelectorMatchAllRespectsExceptIDs(t *testing.T) {
 func TestSelectorMatchAllNewGateWithExceptIDs(t *testing.T) {
 	ctx := t.Context()
 	db := setupTestDB(t)
-	defer db.Close()
 
 	apiKeep := newTerminalRun("task1")
 	apiSkip := newTerminalRun("task1")
@@ -438,7 +402,6 @@ func TestSelectorMatchAllNewGateWithExceptIDs(t *testing.T) {
 func TestLastRuns(t *testing.T) {
 	ctx := t.Context()
 	db := setupTestDB(t)
-	defer db.Close()
 
 	at := func(min int) *time.Time {
 		ts := time.Date(2026, 10, 9, 3, min, 0, 0, time.UTC)
@@ -470,7 +433,6 @@ func TestLastRuns(t *testing.T) {
 func TestLastEndedRuns(t *testing.T) {
 	ctx := t.Context()
 	db := setupTestDB(t)
-	defer db.Close()
 
 	at := func(min int) *time.Time {
 		ts := time.Date(2026, 10, 9, 3, min, 0, 0, time.UTC)
@@ -503,7 +465,6 @@ func TestLastEndedRuns(t *testing.T) {
 func TestLastRuns_FailedMissedRunCounts(t *testing.T) {
 	ctx := t.Context()
 	db := setupTestDB(t)
-	defer db.Close()
 
 	at := func(min int) time.Time { return time.Date(2026, 10, 9, 3, min, 0, 0, time.UTC) }
 	ok := newTerminalRun("job")
@@ -526,9 +487,7 @@ func TestLastRuns_FailedMissedRunCounts(t *testing.T) {
 // isn't a failure are all looked past.
 func TestPreviousRunFailed(t *testing.T) {
 	ctx := t.Context()
-	db, err := New(":memory:")
-	require.NoError(t, err)
-	defer db.Close()
+	db := setupTestDB(t)
 
 	at := func(min int) time.Time { return time.Date(2026, 10, 9, 3, min, 0, 0, time.UTC) }
 	failed := newTerminalRun("job")
@@ -544,7 +503,7 @@ func TestPreviousRunFailed(t *testing.T) {
 	for _, r := range []*model.Run{failed, skipped, deleted, running, current} {
 		require.NoError(t, db.CreateRun(ctx, r))
 	}
-	_, err = db.SoftDeleteRuns(ctx, model.RunSelector{IDs: []string{deleted.ID}}, time.Now())
+	_, err := db.SoftDeleteRuns(ctx, model.RunSelector{IDs: []string{deleted.ID}}, time.Now())
 	require.NoError(t, err)
 
 	got, err := db.PreviousRunFailed(ctx, "job", current.ID)

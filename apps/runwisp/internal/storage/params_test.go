@@ -16,7 +16,6 @@ import (
 func TestRun_ParamsRoundTrip(t *testing.T) {
 	ctx := t.Context()
 	db := setupTestDB(t)
-	defer db.Close()
 
 	run := &model.Run{
 		ID:          ulid.Make().String(),
@@ -36,15 +35,8 @@ func TestRun_ParamsRoundTrip(t *testing.T) {
 func TestRun_NoParamsStaysNil(t *testing.T) {
 	ctx := t.Context()
 	db := setupTestDB(t)
-	defer db.Close()
 
-	run := &model.Run{
-		ID:          ulid.Make().String(),
-		TaskName:    "plain",
-		Status:      model.PhasePending,
-		TriggeredBy: model.TriggeredByAPI,
-		CreatedAt:   time.Now(),
-	}
+	run := newRun("plain", model.PhasePending)
 	require.NoError(t, db.CreateRun(ctx, run))
 
 	fetched, err := db.GetRun(ctx, run.ID)

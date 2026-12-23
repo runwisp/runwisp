@@ -83,7 +83,6 @@ var (
 // the newest real runs. Skips older than the oldest kept real run go.
 func TestKeepRunsCountsRealRunsOnly(t *testing.T) {
 	db := setupTestDB(t)
-	defer db.Close()
 	// r s s r s s r s s r s s r s s
 	var history []streakRun
 	for range 5 {
@@ -91,7 +90,7 @@ func TestKeepRunsCountsRealRunsOnly(t *testing.T) {
 	}
 	ids := addRuns(t, db, "task1", history...)
 
-	got := selectedIDs(t, db, &model.Task{Name: "task1", KeepRuns: intPtr(2)})
+	got := selectedIDs(t, db, &model.Task{Name: "task1", KeepRuns: new(2)})
 
 	var want []string
 	want = append(want, ids[0], ids[3], ids[6])                         // real runs past the newest two
@@ -106,14 +105,13 @@ func TestKeepRunsCountsRealRunsOnly(t *testing.T) {
 // A task that only skips keeps 10 × keep_runs of them.
 func TestKeepRunsCapsSkipsOfAStuckTask(t *testing.T) {
 	db := setupTestDB(t)
-	defer db.Close()
 	history := []streakRun{realRun}
 	for range 50 {
 		history = append(history, skipRun)
 	}
 	ids := addRuns(t, db, "task1", history...)
 
-	got := selectedIDs(t, db, &model.Task{Name: "task1", KeepRuns: intPtr(2)})
+	got := selectedIDs(t, db, &model.Task{Name: "task1", KeepRuns: new(2)})
 
 	assert.Len(t, got, 30)
 	assert.False(t, got[ids[0]], "the only real run stays")
@@ -123,38 +121,35 @@ func TestKeepRunsCapsSkipsOfAStuckTask(t *testing.T) {
 
 func TestKeepSkipsReplacesTheDefault(t *testing.T) {
 	db := setupTestDB(t)
-	defer db.Close()
 	var history []streakRun
 	for range 5 {
 		history = append(history, realRun, skipRun, skipRun)
 	}
 	ids := addRuns(t, db, "task1", history...)
 
-	got := selectedIDs(t, db, &model.Task{Name: "task1", KeepRuns: intPtr(2), KeepSkips: intPtr(3)})
+	got := selectedIDs(t, db, &model.Task{Name: "task1", KeepRuns: new(2), KeepSkips: new(3)})
 	assert.Len(t, got, 3+7)
 	for _, id := range []string{ids[11], ids[13], ids[14]} {
 		assert.False(t, got[id], "the newest 3 skips stay")
 	}
 
 	// keep_skips alone leaves real runs alone.
-	got = selectedIDs(t, db, &model.Task{Name: "task1", KeepSkips: intPtr(0)})
+	got = selectedIDs(t, db, &model.Task{Name: "task1", KeepSkips: new(0)})
 	assert.Len(t, got, 10)
 }
 
 // A skip the task counts as a failure is a real run: it stays visible.
 func TestFailedSkipCountsAsARealRun(t *testing.T) {
 	db := setupTestDB(t)
-	defer db.Close()
 	ids := addRuns(t, db, "task1", realRun, streakRun{skip: true, failure: true}, realRun)
 
-	got := selectedIDs(t, db, &model.Task{Name: "task1", KeepRuns: intPtr(2)})
+	got := selectedIDs(t, db, &model.Task{Name: "task1", KeepRuns: new(2)})
 	assert.Equal(t, map[string]bool{ids[0]: true}, got)
 }
 
 func TestCollapseSkips(t *testing.T) {
 	ctx := t.Context()
 	db := setupTestDB(t)
-	defer db.Close()
 	// r0, then s1..s3 in one streak, r4, s5 alone.
 	ids := addRuns(t, db, "task1", realRun,
 		streakRun{skip: true, streak: "self"}, streakRun{skip: true, streak: "#1"}, streakRun{skip: true, streak: "#1"},
@@ -216,7 +211,6 @@ func TestCollapseSkips(t *testing.T) {
 // runs around it are gone.
 func TestKeepRunsDoesNotCountReplies(t *testing.T) {
 	db := setupTestDB(t)
-	defer db.Close()
 	ids := addRuns(t, db, "task1", realRun, realRun, realRun, realRun, realRun, realRun)
 	for _, i := range []int{1, 4, 5} { // replies: r R r r R R
 		run, err := db.GetRun(t.Context(), ids[i])
@@ -225,7 +219,7 @@ func TestKeepRunsDoesNotCountReplies(t *testing.T) {
 		require.NoError(t, db.UpdateRun(t.Context(), run))
 	}
 
-	got := selectedIDs(t, db, &model.Task{Name: "task1", KeepRuns: intPtr(2)})
+	got := selectedIDs(t, db, &model.Task{Name: "task1", KeepRuns: new(2)})
 	assert.Equal(t, map[string]bool{ids[0]: true, ids[1]: true}, got)
-	assert.Len(t, selectedIDs(t, db, &model.Task{Name: "task1", KeepRuns: intPtr(0)}), 6)
+	assert.Len(t, selectedIDs(t, db, &model.Task{Name: "task1", KeepRuns: new(0)}), 6)
 }

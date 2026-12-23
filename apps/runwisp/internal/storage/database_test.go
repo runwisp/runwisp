@@ -16,24 +16,29 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func setupTestDB(t *testing.T) RunRepository {
+func setupTestDB(t testing.TB) *SQLiteDatabase {
+	t.Helper()
 	db, err := New(":memory:")
 	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
 	return db
+}
+
+func newRun(taskName string, phase model.RunPhase) *model.Run {
+	return &model.Run{
+		ID:          ulid.Make().String(),
+		TaskName:    taskName,
+		Status:      phase,
+		TriggeredBy: model.TriggeredByAPI,
+		CreatedAt:   time.Now(),
+	}
 }
 
 func TestCreateAndGetRun(t *testing.T) {
 	ctx := t.Context()
 	db := setupTestDB(t)
-	defer db.Close()
 
-	run := &model.Run{
-		ID:          ulid.Make().String(),
-		TaskName:    "test-task",
-		Status:      model.PhasePending,
-		TriggeredBy: model.TriggeredByAPI,
-		CreatedAt:   time.Now(),
-	}
+	run := newRun("test-task", model.PhasePending)
 
 	err := db.CreateRun(ctx, run)
 	require.NoError(t, err)
@@ -47,15 +52,8 @@ func TestCreateAndGetRun(t *testing.T) {
 func TestUpdateRun(t *testing.T) {
 	ctx := t.Context()
 	db := setupTestDB(t)
-	defer db.Close()
 
-	run := &model.Run{
-		ID:          ulid.Make().String(),
-		TaskName:    "test-task",
-		Status:      model.PhasePending,
-		TriggeredBy: model.TriggeredByAPI,
-		CreatedAt:   time.Now(),
-	}
+	run := newRun("test-task", model.PhasePending)
 	require.NoError(t, db.CreateRun(ctx, run))
 
 	run.Status = model.PhaseRunning
@@ -77,15 +75,8 @@ func TestUpdateRun(t *testing.T) {
 func TestUpdateRun_MissingRowReturnsErrNotFound(t *testing.T) {
 	ctx := t.Context()
 	db := setupTestDB(t)
-	defer db.Close()
 
-	run := &model.Run{
-		ID:          ulid.Make().String(),
-		TaskName:    "test-task",
-		Status:      model.PhaseRunning,
-		TriggeredBy: model.TriggeredByAPI,
-		CreatedAt:   time.Now(),
-	}
+	run := newRun("test-task", model.PhaseRunning)
 
 	err := db.UpdateRun(ctx, run)
 	require.ErrorIs(t, err, ErrNotFound)
@@ -94,7 +85,6 @@ func TestUpdateRun_MissingRowReturnsErrNotFound(t *testing.T) {
 func TestCountRunsFiltered(t *testing.T) {
 	ctx := t.Context()
 	db := setupTestDB(t)
-	defer db.Close()
 
 	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: "task1", Status: model.PhasePending, TriggeredBy: model.TriggeredByAPI}))
 	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: "task1", Status: model.PhaseEnded, EndReason: model.EndReasonPtr(model.ReasonSuccess), TriggeredBy: model.TriggeredByAPI}))
@@ -131,7 +121,6 @@ func TestCountRunsFiltered(t *testing.T) {
 func TestFilterByFailureClassification(t *testing.T) {
 	ctx := t.Context()
 	db := setupTestDB(t)
-	defer db.Close()
 
 	// A promoted stopped (is_failure=1) and a demoted timeout (is_failure=0):
 	// the point of the filter is that classification, not end reason, decides.
@@ -165,7 +154,6 @@ func TestFilterByFailureClassification(t *testing.T) {
 func TestRunSummaryGroupsLogOverflowAsFailed(t *testing.T) {
 	ctx := t.Context()
 	db := setupTestDB(t)
-	defer db.Close()
 
 	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: "ok", Status: model.PhaseEnded, EndReason: model.EndReasonPtr(model.ReasonSuccess), TriggeredBy: model.TriggeredByAPI}))
 	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: "bad", Status: model.PhaseEnded, EndReason: model.EndReasonPtr(model.ReasonFailed), IsFailure: true, TriggeredBy: model.TriggeredByAPI}))
@@ -195,7 +183,6 @@ func TestRunSummaryGroupsLogOverflowAsFailed(t *testing.T) {
 func TestRunActivityFoldsMinutesIntoHoursFromSince(t *testing.T) {
 	ctx := t.Context()
 	db := setupTestDB(t)
-	defer db.Close()
 
 	// A half-hour since, like a viewer's local hour in UTC+5:30.
 	since := time.Date(2026, 7, 18, 9, 30, 0, 0, time.UTC)
@@ -232,7 +219,6 @@ func TestRunActivityFoldsMinutesIntoHoursFromSince(t *testing.T) {
 func TestQueryRunsByTask(t *testing.T) {
 	ctx := t.Context()
 	db := setupTestDB(t)
-	defer db.Close()
 
 	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: "task1", Status: model.PhasePending, TriggeredBy: model.TriggeredByAPI}))
 	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: "task1", Status: model.PhaseEnded, EndReason: model.EndReasonPtr(model.ReasonSuccess), TriggeredBy: model.TriggeredByAPI}))
@@ -251,7 +237,6 @@ func TestQueryRunsByTask(t *testing.T) {
 func TestQueryAllRuns(t *testing.T) {
 	ctx := t.Context()
 	db := setupTestDB(t)
-	defer db.Close()
 
 	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: "task1", Status: model.PhasePending, TriggeredBy: model.TriggeredByAPI}))
 	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: "task2", Status: model.PhaseEnded, EndReason: model.EndReasonPtr(model.ReasonSuccess), TriggeredBy: model.TriggeredByAPI}))
@@ -269,7 +254,6 @@ func TestQueryAllRuns(t *testing.T) {
 func TestDeleteOldRuns(t *testing.T) {
 	ctx := t.Context()
 	db := setupTestDB(t)
-	defer db.Close()
 
 	now := time.Now()
 	old := now.Add(-25 * time.Hour)
@@ -313,7 +297,6 @@ func TestDeleteOldRuns(t *testing.T) {
 func TestDeleteOldRunsSkipsNonTerminal(t *testing.T) {
 	ctx := t.Context()
 	db := setupTestDB(t)
-	defer db.Close()
 
 	old := time.Now().Add(-25 * time.Hour)
 
@@ -343,7 +326,6 @@ func TestDeleteOldRunsSkipsNonTerminal(t *testing.T) {
 func TestDeleteOldRunsByCount(t *testing.T) {
 	ctx := t.Context()
 	db := setupTestDB(t)
-	defer db.Close()
 
 	for i := 0; i < 3; i++ {
 		require.NoError(t, db.CreateRun(ctx, &model.Run{
@@ -358,7 +340,7 @@ func TestDeleteOldRunsByCount(t *testing.T) {
 
 	task := &model.Task{
 		Name:     "task1",
-		KeepRuns: intPtr(2),
+		KeepRuns: new(2),
 	}
 
 	selected, err := db.SelectOldRuns(ctx, task)
@@ -387,7 +369,6 @@ func TestDeleteOldRunsByCount(t *testing.T) {
 func TestDeleteRunsByIDsBeyondSQLiteVariableLimit(t *testing.T) {
 	ctx := t.Context()
 	db := setupTestDB(t)
-	defer db.Close()
 
 	var ids []string
 	for range 3 {
@@ -409,7 +390,6 @@ func TestDeleteRunsByIDsBeyondSQLiteVariableLimit(t *testing.T) {
 func TestMarkCrashedRuns(t *testing.T) {
 	ctx := t.Context()
 	db := setupTestDB(t)
-	defer db.Close()
 
 	run1 := model.Run{ID: ulid.Make().String(), TaskName: "task1", Status: model.PhaseRunning, TriggeredBy: model.TriggeredByAPI}
 	require.NoError(t, db.CreateRun(ctx, &run1))
@@ -444,7 +424,6 @@ func TestMarkCrashedRuns(t *testing.T) {
 func TestSearchAndSort(t *testing.T) {
 	ctx := t.Context()
 	db := setupTestDB(t)
-	defer db.Close()
 
 	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: "alpha", Status: model.PhaseEnded, EndReason: model.EndReasonPtr(model.ReasonSuccess), TriggeredBy: model.TriggeredByAPI}))
 	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: "beta", Status: model.PhaseEnded, EndReason: model.EndReasonPtr(model.ReasonFailed), TriggeredBy: model.TriggeredByAPI}))
@@ -473,7 +452,6 @@ func TestSearchAndSort(t *testing.T) {
 func TestSearchMatchesLikeMetacharactersLiterally(t *testing.T) {
 	ctx := t.Context()
 	db := setupTestDB(t)
-	defer db.Close()
 
 	for _, name := range []string{"db_backup", "dbxbackup", "dbbackup"} {
 		require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: name, Status: model.PhaseEnded, EndReason: model.EndReasonPtr(model.ReasonSuccess), TriggeredBy: model.TriggeredByAPI}))
@@ -496,7 +474,6 @@ func TestSearchMatchesLikeMetacharactersLiterally(t *testing.T) {
 func TestQueryRunsAllSortVariants(t *testing.T) {
 	ctx := t.Context()
 	db := setupTestDB(t)
-	defer db.Close()
 
 	base := time.Date(2025, 1, 1, 12, 0, 0, 0, time.UTC)
 	mk := func(id string, name string, status model.RunPhase, exit int, startOffset, durSec int) *model.Run {
@@ -588,7 +565,6 @@ func TestQueryRunsAllSortVariants(t *testing.T) {
 func TestQueryRunsDurationTiesNewestFirst(t *testing.T) {
 	ctx := t.Context()
 	db := setupTestDB(t)
-	defer db.Close()
 
 	base := time.Date(2025, 1, 1, 12, 0, 0, 0, time.UTC)
 	ids := []string{"01J000000000000000000000A1", "01J000000000000000000000B2", "01J000000000000000000000C3"}
@@ -621,7 +597,6 @@ func TestQueryRunsDurationTiesNewestFirst(t *testing.T) {
 func TestQueryRunsFiltersAndPagination(t *testing.T) {
 	ctx := t.Context()
 	db := setupTestDB(t)
-	defer db.Close()
 
 	now := time.Now()
 	mk := func(id, name string, status model.RunPhase, reason *model.EndReason) *model.Run {
@@ -700,7 +675,6 @@ func TestQueryRunsFiltersAndPagination(t *testing.T) {
 func TestQueryRunsNewGates(t *testing.T) {
 	ctx := t.Context()
 	db := setupTestDB(t)
-	defer db.Close()
 
 	base := time.Date(2025, 3, 1, 12, 0, 0, 0, time.UTC)
 	mk := func(name string, trig model.TriggeredBy, exit, retry, minOffset int) *model.Run {
@@ -751,12 +725,12 @@ func TestQueryRunsNewGates(t *testing.T) {
 
 	// Exit codes present: 0 (cron-zero), 137 (api-137), 1 (api-retry), -2 (station-neg).
 	// Exact code = an inclusive [n, n] range.
-	assert.Equal(t, int64(1), count(model.RunFilter{ExitCodeMin: intPtr(137), ExitCodeMax: intPtr(137)}))
-	assert.Equal(t, int64(1), count(model.RunFilter{ExitCodeMin: intPtr(-2), ExitCodeMax: intPtr(-2)}), "negative exit codes round-trip")
-	assert.Equal(t, int64(1), count(model.RunFilter{ExitCodeMin: intPtr(0), ExitCodeMax: intPtr(0)}), "exact 0 is distinct from a range")
-	assert.Equal(t, int64(2), count(model.RunFilter{ExitCodeMin: intPtr(1)}), ">=1 keeps 137 and 1")
-	assert.Equal(t, int64(2), count(model.RunFilter{ExitCodeMin: intPtr(1), ExitCodeMax: intPtr(200)}), "1..200 keeps 137 and 1")
-	assert.Equal(t, int64(3), count(model.RunFilter{ExitCodeMax: intPtr(1)}), "<=1 keeps 0, 1, -2")
+	assert.Equal(t, int64(1), count(model.RunFilter{ExitCodeMin: new(137), ExitCodeMax: new(137)}))
+	assert.Equal(t, int64(1), count(model.RunFilter{ExitCodeMin: new(-2), ExitCodeMax: new(-2)}), "negative exit codes round-trip")
+	assert.Equal(t, int64(1), count(model.RunFilter{ExitCodeMin: new(0), ExitCodeMax: new(0)}), "exact 0 is distinct from a range")
+	assert.Equal(t, int64(2), count(model.RunFilter{ExitCodeMin: new(1)}), ">=1 keeps 137 and 1")
+	assert.Equal(t, int64(2), count(model.RunFilter{ExitCodeMin: new(1), ExitCodeMax: new(200)}), "1..200 keeps 137 and 1")
+	assert.Equal(t, int64(3), count(model.RunFilter{ExitCodeMax: new(1)}), "<=1 keeps 0, 1, -2")
 
 	assert.Equal(t, int64(1), count(model.RunFilter{RetriesOnly: true}), "only api-retry")
 
@@ -785,7 +759,6 @@ func TestQueryRunsNewGates(t *testing.T) {
 func TestListRuns_CreatedAfterFilterAcrossTimezoneOffsets(t *testing.T) {
 	ctx := t.Context()
 	db := setupTestDB(t)
-	defer db.Close()
 
 	est := time.FixedZone("EST", -4*60*60)
 	// Wall clock 2026-09-18 20:00:00-04:00 == 2026-09-19T00:00:00Z.
@@ -817,20 +790,9 @@ func TestListRuns_CreatedAfterFilterAcrossTimezoneOffsets(t *testing.T) {
 	assert.Equal(t, run.ID, runs[0].ID)
 }
 
-func intPtr(n int) *int { return &n }
-
-// setupFullTestDB returns the full Database interface (includes PendingLogUploadRepository).
-func setupFullTestDB(t *testing.T) *SQLiteDatabase {
-	t.Helper()
-	db, err := New(":memory:")
-	require.NoError(t, err)
-	return db
-}
-
 func TestGetRunByExecutionID(t *testing.T) {
 	ctx := t.Context()
 	db := setupTestDB(t)
-	defer db.Close()
 
 	extID := "ext-exec-abc123"
 	run := &model.Run{
@@ -861,7 +823,6 @@ func TestGetRunByExecutionID(t *testing.T) {
 func TestForgetTaskRegistrationsExcept(t *testing.T) {
 	ctx := t.Context()
 	db := setupTestDB(t)
-	defer db.Close()
 
 	at := time.Date(2026, 4, 7, 10, 0, 0, 0, time.UTC)
 	for _, name := range []string{"kept", "gone"} {
@@ -893,7 +854,6 @@ func TestForgetTaskRegistrationsExcept(t *testing.T) {
 func TestEnsureTaskRegistered(t *testing.T) {
 	ctx := t.Context()
 	db := setupTestDB(t)
-	defer db.Close()
 
 	firstSeen := time.Now().Truncate(time.Second)
 
@@ -929,7 +889,6 @@ func TestEnsureTaskRegistered(t *testing.T) {
 func TestAdvanceTaskRegistrationAnchor(t *testing.T) {
 	ctx := t.Context()
 	db := setupTestDB(t)
-	defer db.Close()
 
 	firstSeen := time.Date(2026, 7, 30, 10, 0, 0, 0, time.UTC)
 	_, err := db.EnsureTaskRegistered(ctx, "backup", firstSeen, true)
@@ -965,7 +924,6 @@ func TestAdvanceTaskRegistrationAnchor(t *testing.T) {
 func TestGetTaskRegistration(t *testing.T) {
 	ctx := t.Context()
 	db := setupTestDB(t)
-	defer db.Close()
 
 	// Non-existent task returns nil, nil.
 	reg, err := db.GetTaskRegistration(ctx, "not-registered")
@@ -986,8 +944,7 @@ func TestGetTaskRegistration(t *testing.T) {
 
 func TestTaskSchedulePause(t *testing.T) {
 	ctx := t.Context()
-	db := setupFullTestDB(t)
-	defer db.Close()
+	db := setupTestDB(t)
 
 	at := time.Date(2026, 9, 29, 14, 0, 0, 0, time.UTC)
 
@@ -1034,8 +991,7 @@ func TestTaskSchedulePause(t *testing.T) {
 
 func TestUpsertPendingLogUpload(t *testing.T) {
 	ctx := t.Context()
-	db := setupFullTestDB(t)
-	defer db.Close()
+	db := setupTestDB(t)
 
 	rec := model.PendingLogUpload{ExecutionID: "exec-upsert-1", InsertedAt: 1234567890}
 
@@ -1053,8 +1009,7 @@ func TestUpsertPendingLogUpload(t *testing.T) {
 
 func TestDeletePendingLogUpload(t *testing.T) {
 	ctx := t.Context()
-	db := setupFullTestDB(t)
-	defer db.Close()
+	db := setupTestDB(t)
 
 	rec := model.PendingLogUpload{ExecutionID: "exec-delete-1", InsertedAt: 111}
 	require.NoError(t, db.UpsertPendingLogUpload(ctx, rec))
@@ -1071,8 +1026,7 @@ func TestDeletePendingLogUpload(t *testing.T) {
 
 func TestListPendingLogUploads(t *testing.T) {
 	ctx := t.Context()
-	db := setupFullTestDB(t)
-	defer db.Close()
+	db := setupTestDB(t)
 
 	// Empty table returns nil/empty slice.
 	uploads, err := db.ListPendingLogUploads(ctx)
@@ -1095,7 +1049,6 @@ func TestListPendingLogUploads(t *testing.T) {
 func TestGetPendingRuns_EmptyDatabase(t *testing.T) {
 	ctx := t.Context()
 	db := setupTestDB(t)
-	defer db.Close()
 
 	runs, err := db.GetPendingRuns(ctx)
 	require.NoError(t, err)
@@ -1105,7 +1058,6 @@ func TestGetPendingRuns_EmptyDatabase(t *testing.T) {
 func TestGetPendingRuns_ReturnsOnlyPendingOrderedByCreatedAt(t *testing.T) {
 	ctx := t.Context()
 	db := setupTestDB(t)
-	defer db.Close()
 
 	now := time.Now()
 	for i, p := range []struct {
@@ -1134,8 +1086,7 @@ func TestGetPendingRuns_ReturnsOnlyPendingOrderedByCreatedAt(t *testing.T) {
 
 func TestGetConfigValue_MissingKeyReturnsFalse(t *testing.T) {
 	ctx := t.Context()
-	db := setupFullTestDB(t)
-	defer db.Close()
+	db := setupTestDB(t)
 
 	val, ok, err := db.GetConfigValue(ctx, "nonexistent")
 	require.NoError(t, err)
@@ -1145,8 +1096,7 @@ func TestGetConfigValue_MissingKeyReturnsFalse(t *testing.T) {
 
 func TestSetConfigValue_RoundTrips(t *testing.T) {
 	ctx := t.Context()
-	db := setupFullTestDB(t)
-	defer db.Close()
+	db := setupTestDB(t)
 
 	require.NoError(t, db.SetConfigValue(ctx, "fingerprint", "abc-123"))
 	val, ok, err := db.GetConfigValue(ctx, "fingerprint")
@@ -1157,8 +1107,7 @@ func TestSetConfigValue_RoundTrips(t *testing.T) {
 
 func TestSetConfigValue_UpsertsOnConflict(t *testing.T) {
 	ctx := t.Context()
-	db := setupFullTestDB(t)
-	defer db.Close()
+	db := setupTestDB(t)
 
 	require.NoError(t, db.SetConfigValue(ctx, "k", "first"))
 	require.NoError(t, db.SetConfigValue(ctx, "k", "second"))
@@ -1175,16 +1124,10 @@ func TestSetConfigValue_UpsertsOnConflict(t *testing.T) {
 // error rather than panic or return zero values silently.
 func TestSQLiteDatabase_ErrorPathsAfterClose(t *testing.T) {
 	ctx := t.Context()
-	db := setupFullTestDB(t)
+	db := setupTestDB(t)
 	require.NoError(t, db.Close())
 
-	run := &model.Run{
-		ID:          ulid.Make().String(),
-		TaskName:    "t",
-		Status:      model.PhaseRunning,
-		TriggeredBy: model.TriggeredByAPI,
-		CreatedAt:   time.Now(),
-	}
+	run := newRun("t", model.PhaseRunning)
 
 	assert.Error(t, db.CreateRun(ctx, run))
 	assert.Error(t, db.UpdateRun(ctx, run))
@@ -1212,7 +1155,7 @@ func TestSQLiteDatabase_ErrorPathsAfterClose(t *testing.T) {
 	_, err = db.SelectOldRuns(ctx, &model.Task{Name: "t", KeepFor: 24 * time.Hour})
 	assert.Error(t, err)
 
-	_, err = db.SelectOldRuns(ctx, &model.Task{Name: "t", KeepRuns: intPtr(5)})
+	_, err = db.SelectOldRuns(ctx, &model.Task{Name: "t", KeepRuns: new(5)})
 	assert.Error(t, err)
 
 	assert.Error(t, db.DeleteRunsByIDs(ctx, []string{"x"}))
@@ -1325,7 +1268,6 @@ func TestSelectOldRunsByAgeOrdersOldestFirst(t *testing.T) {
 func TestCreateRun_RejectsDuplicateLiveExecutionID(t *testing.T) {
 	ctx := t.Context()
 	db := setupTestDB(t)
-	defer db.Close()
 
 	eid := "01EXEC0000000000000000000"
 	mk := func() *model.Run {

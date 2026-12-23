@@ -136,9 +136,7 @@ func filterMatches(f model.RunFilter, r model.Run) bool {
 // exactly the runs a filter describes, less the ones a bulk action excepts.
 func TestRunFilterMeansTheSameEverywhere(t *testing.T) {
 	ctx := t.Context()
-	db, err := New(":memory:")
-	require.NoError(t, err)
-	defer db.Close()
+	db := setupTestDB(t)
 	seedVariedRuns(t, db, 600)
 	live, err := db.QueryRuns(ctx, RunQuery{Limit: 1000})
 	require.NoError(t, err)
@@ -224,9 +222,7 @@ func runIDs(runs []model.Run) []string {
 // the requested window.
 func TestListRunsTotal(t *testing.T) {
 	ctx := t.Context()
-	db, err := New(":memory:")
-	require.NoError(t, err)
-	defer db.Close()
+	db := setupTestDB(t)
 	seedVariedRuns(t, db, 200)
 
 	for name, f := range runListTestFilters() {
@@ -246,9 +242,7 @@ func TestListRunsTotal(t *testing.T) {
 // rather than scan for them. Either mistake costs seconds at millions of
 // rows and nothing at test size, so the plan is what's asserted.
 func TestRunListPlansUseIndexes(t *testing.T) {
-	db, err := New(":memory:")
-	require.NoError(t, err)
-	defer db.Close()
+	db := setupTestDB(t)
 
 	plan := func(t *testing.T, query sqlPart) string {
 		t.Helper()

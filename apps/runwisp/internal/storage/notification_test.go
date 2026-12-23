@@ -12,14 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func setupNotificationDB(t *testing.T) *SQLiteDatabase {
-	t.Helper()
-	db, err := New(":memory:")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = db.Close() })
-	return db
-}
-
 func newNotification(now time.Time, fp string) *Notification {
 	return &Notification{
 		ID:             ulid.Make().String(),
@@ -38,7 +30,7 @@ func newNotification(now time.Time, fp string) *Notification {
 
 func TestUpsertByFingerprint_InsertsFreshRow(t *testing.T) {
 	ctx := t.Context()
-	db := setupNotificationDB(t)
+	db := setupTestDB(t)
 	now := time.Now().UTC().Truncate(time.Second)
 
 	n := newNotification(now, "fp-1")
@@ -55,7 +47,7 @@ func TestUpsertByFingerprint_InsertsFreshRow(t *testing.T) {
 
 func TestUpsertByFingerprint_CoalescesWithinWindow(t *testing.T) {
 	ctx := t.Context()
-	db := setupNotificationDB(t)
+	db := setupTestDB(t)
 	now := time.Now().UTC().Truncate(time.Second)
 
 	first := newNotification(now, "fp-2")
@@ -80,7 +72,7 @@ func TestUpsertByFingerprint_CoalescesWithinWindow(t *testing.T) {
 
 func TestUpsertByFingerprint_CoalesceUpdatesSeverity(t *testing.T) {
 	ctx := t.Context()
-	db := setupNotificationDB(t)
+	db := setupTestDB(t)
 	now := time.Now().UTC().Truncate(time.Second)
 
 	first := newNotification(now, "fp-sev")
@@ -104,7 +96,7 @@ func TestUpsertByFingerprint_CoalesceUpdatesSeverity(t *testing.T) {
 // occurrence so "View run" opens the failure the bell text describes.
 func TestUpsertByFingerprint_CoalesceKeepsFirstCreatedAtAndNewestRun(t *testing.T) {
 	ctx := t.Context()
-	db := setupNotificationDB(t)
+	db := setupTestDB(t)
 	now := time.Now().UTC().Truncate(time.Second)
 
 	first := newNotification(now, "fp-meta")
@@ -129,7 +121,7 @@ func TestUpsertByFingerprint_CoalesceKeepsFirstCreatedAtAndNewestRun(t *testing.
 
 func TestUpsertByFingerprint_InsertsAfterWindowExpires(t *testing.T) {
 	ctx := t.Context()
-	db := setupNotificationDB(t)
+	db := setupTestDB(t)
 	old := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Second)
 
 	first := newNotification(old, "fp-3")
@@ -149,7 +141,7 @@ func TestUpsertByFingerprint_InsertsAfterWindowExpires(t *testing.T) {
 
 func TestListNotifications_PaginationByULIDCursor(t *testing.T) {
 	ctx := t.Context()
-	db := setupNotificationDB(t)
+	db := setupTestDB(t)
 	now := time.Now().UTC().Truncate(time.Second)
 
 	const total = 5
@@ -177,7 +169,7 @@ func TestListNotifications_PaginationByULIDCursor(t *testing.T) {
 
 func TestPruneByCount(t *testing.T) {
 	ctx := t.Context()
-	db := setupNotificationDB(t)
+	db := setupTestDB(t)
 	now := time.Now().UTC().Truncate(time.Second)
 
 	for i := 0; i < 10; i++ {
@@ -198,7 +190,7 @@ func TestPruneByCount(t *testing.T) {
 
 func TestPruneByCount_KeepLEZeroIsNoop(t *testing.T) {
 	ctx := t.Context()
-	db := setupNotificationDB(t)
+	db := setupTestDB(t)
 	now := time.Now().UTC().Truncate(time.Second)
 	_, err := db.UpsertByFingerprint(ctx, newNotification(now, "fp-1"), time.Hour, 10)
 	require.NoError(t, err)
@@ -214,7 +206,7 @@ func TestPruneByCount_KeepLEZeroIsNoop(t *testing.T) {
 
 func TestPruneByAge_OlderThanLEZeroIsNoop(t *testing.T) {
 	ctx := t.Context()
-	db := setupNotificationDB(t)
+	db := setupTestDB(t)
 	now := time.Now().UTC().Truncate(time.Second)
 	_, err := db.UpsertByFingerprint(ctx, newNotification(now, "fp-1"), time.Hour, 10)
 	require.NoError(t, err)
@@ -226,14 +218,14 @@ func TestPruneByAge_OlderThanLEZeroIsNoop(t *testing.T) {
 
 func TestGetNotificationByID_NotFoundReturnsErrNotFound(t *testing.T) {
 	ctx := t.Context()
-	db := setupNotificationDB(t)
+	db := setupTestDB(t)
 	_, err := db.GetNotificationByID(ctx, ulid.Make().String())
 	require.ErrorIs(t, err, ErrNotFound)
 }
 
 func TestPruneByAge(t *testing.T) {
 	ctx := t.Context()
-	db := setupNotificationDB(t)
+	db := setupTestDB(t)
 
 	old := time.Now().UTC().Add(-48 * time.Hour).Truncate(time.Second)
 	n1 := newNotification(old, "fp-old")
@@ -257,7 +249,7 @@ func TestPruneByAge(t *testing.T) {
 
 func TestMarkNotificationRead_Stamps(t *testing.T) {
 	ctx := t.Context()
-	db := setupNotificationDB(t)
+	db := setupTestDB(t)
 	now := time.Now().UTC().Truncate(time.Second)
 
 	n := newNotification(now, "fp-read-1")
@@ -273,14 +265,14 @@ func TestMarkNotificationRead_Stamps(t *testing.T) {
 
 func TestMarkNotificationRead_NotFound(t *testing.T) {
 	ctx := t.Context()
-	db := setupNotificationDB(t)
+	db := setupTestDB(t)
 	_, err := db.MarkNotificationRead(ctx, "does-not-exist", time.Now())
 	assert.ErrorIs(t, err, ErrNotFound)
 }
 
 func TestMarkNotificationUnread_ClearsReadAt(t *testing.T) {
 	ctx := t.Context()
-	db := setupNotificationDB(t)
+	db := setupTestDB(t)
 	now := time.Now().UTC().Truncate(time.Second)
 
 	n := newNotification(now, "fp-unread")
@@ -296,7 +288,7 @@ func TestMarkNotificationUnread_ClearsReadAt(t *testing.T) {
 
 func TestMarkAllNotificationsRead_StampsOnlyUnread(t *testing.T) {
 	ctx := t.Context()
-	db := setupNotificationDB(t)
+	db := setupTestDB(t)
 	now := time.Now().UTC().Truncate(time.Second)
 
 	a := newNotification(now, "fp-a")
@@ -326,7 +318,7 @@ func TestMarkAllNotificationsRead_StampsOnlyUnread(t *testing.T) {
 
 func TestCountUnreadNotifications(t *testing.T) {
 	ctx := t.Context()
-	db := setupNotificationDB(t)
+	db := setupTestDB(t)
 	now := time.Now().UTC().Truncate(time.Second)
 
 	a := newNotification(now, "fp-a")
@@ -388,7 +380,7 @@ func TestDecodeOccurrences_InvalidJSON(t *testing.T) {
 
 func TestUpsertByFingerprint_CoalesceClearsReadAt(t *testing.T) {
 	ctx := t.Context()
-	db := setupNotificationDB(t)
+	db := setupTestDB(t)
 	now := time.Now().UTC().Truncate(time.Second)
 
 	first := newNotification(now, "fp-coalesce")
@@ -415,7 +407,7 @@ func TestPruneByAge_ComparesInstantsAcrossZones(t *testing.T) {
 	east := time.FixedZone("east", 8*3600)
 
 	t.Run("keeps a recent row stamped west of UTC", func(t *testing.T) {
-		db := setupNotificationDB(t)
+		db := setupTestDB(t)
 		n := newNotification(time.Now().Add(-30*time.Minute).In(west), "fp-west")
 		_, err := db.UpsertByFingerprint(ctx, n, time.Hour, 10)
 		require.NoError(t, err)
@@ -426,7 +418,7 @@ func TestPruneByAge_ComparesInstantsAcrossZones(t *testing.T) {
 	})
 
 	t.Run("drops an old row stamped east of UTC", func(t *testing.T) {
-		db := setupNotificationDB(t)
+		db := setupTestDB(t)
 		n := newNotification(time.Now().Add(-2*time.Hour).In(east), "fp-east")
 		_, err := db.UpsertByFingerprint(ctx, n, time.Hour, 10)
 		require.NoError(t, err)
