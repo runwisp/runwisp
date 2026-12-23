@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	stdruntime "runtime"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -261,8 +260,7 @@ func runDaemon(mode daemonMode, f Flags, headless bool) (err error) {
 	// so the value is visible by the time the signal handler reads it.
 	fatalCh := make(chan error, 1)
 
-	// Station client is only started in station mode; standalone gets no-ops.
-	cancelStation, stationWG := startStationIfEnabled(mode, cfg, svc, srv, fatalCh)
+	cancelStation, stationWG := startStationClient(context.Background(), cfg, svc, srv, fatalCh)
 	defer cancelStation()
 	// After the station bridge subscribed, so it reports every service run.
 	svc.StartServices()
@@ -436,16 +434,6 @@ func configureBootLogRouting(logBuffer *server.DaemonLogBuffer, f Flags, headles
 		TUIMode: true,
 	})
 	return debugWriter
-}
-
-// startStationIfEnabled spins up the station client when running in station mode and
-// returns the cancel/wait pair the shutdown path needs. Standalone gets a
-// no-op cancel and empty WaitGroup so callers can defer/wait unconditionally.
-func startStationIfEnabled(mode daemonMode, cfg *daemonConfig, svc *daemonServices, srv *server.Server, fatalCh chan<- error) (context.CancelFunc, *sync.WaitGroup) {
-	if mode == modeStation {
-		return startStationClient(context.Background(), cfg, svc, srv, fatalCh)
-	}
-	return func() {}, &sync.WaitGroup{}
 }
 
 // superviseServerStart runs srv.Start in this goroutine and, on failure, hands

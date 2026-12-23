@@ -34,7 +34,7 @@ import (
 )
 
 // startStationClient creates and runs the station client in a background goroutine.
-// Only called in station mode — the scheduler is nil, so no local scheduler teardown.
+// Does nothing when the config leaves it off, as it always is outside station mode.
 func startStationClient(
 	ctx context.Context,
 	cfg *daemonConfig,
