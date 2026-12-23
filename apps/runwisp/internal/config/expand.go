@@ -81,8 +81,8 @@ type expander struct {
 	lookupEnv func(string) (string, bool)
 }
 
-// walkValue dispatches on kind. String values must be addressable here; map
-// values (not addressable) are handled by walkMap / expandAny instead.
+// walkValue dispatches on kind. v must be settable; map and interface values
+// aren't, so those go through walkCopy.
 func (e *expander) walkValue(v reflect.Value, path string) error {
 	switch v.Kind() {
 	case reflect.String:
@@ -91,9 +91,18 @@ func (e *expander) walkValue(v reflect.Value, path string) error {
 			return err
 		}
 		v.SetString(s)
-	case reflect.Pointer, reflect.Interface:
+	case reflect.Pointer:
 		if !v.IsNil() {
 			return e.walkValue(v.Elem(), path)
+		}
+	case reflect.Interface:
+		// Free-form [compose.<alias>] blocks decode to map[string]any.
+		if !v.IsNil() {
+			elem, err := e.walkCopy(v.Elem(), path)
+			if err != nil {
+				return err
+			}
+			v.Set(elem)
 		}
 	case reflect.Struct:
 		return e.walkStruct(v, path)
@@ -144,60 +153,20 @@ func (e *expander) walkStruct(v reflect.Value, path string) error {
 // names, task names, and compose service names stay literal.
 func (e *expander) walkMap(m reflect.Value, path string) error {
 	for _, key := range m.MapKeys() {
-		val := m.MapIndex(key)
-		keyPath := joinPath(path, fmt.Sprintf("%v", key.Interface()))
-		switch val.Kind() {
-		case reflect.String:
-			s, err := e.substitute(val.String(), keyPath)
-			if err != nil {
-				return err
-			}
-			m.SetMapIndex(key, reflect.ValueOf(s).Convert(val.Type()))
-		case reflect.Interface:
-			// Free-form [compose.<alias>] blocks decode to map[string]any.
-			expanded, err := e.expandAny(val.Interface(), keyPath)
-			if err != nil {
-				return err
-			}
-			m.SetMapIndex(key, reflect.ValueOf(expanded))
-		default:
-			// Pointer / map / slice values mutate through their references.
-			if err := e.walkValue(val, keyPath); err != nil {
-				return err
-			}
+		val, err := e.walkCopy(m.MapIndex(key), joinPath(path, fmt.Sprintf("%v", key.Interface())))
+		if err != nil {
+			return err
 		}
+		m.SetMapIndex(key, val)
 	}
 	return nil
 }
 
-// expandAny handles the dynamically-typed values inside [compose.<alias>]
-// blocks: strings substitute, containers recurse, everything else (bool,
-// numbers) passes through untouched.
-func (e *expander) expandAny(v any, path string) (any, error) {
-	switch t := v.(type) {
-	case string:
-		return e.substitute(t, path)
-	case map[string]any:
-		for k, val := range t {
-			expanded, err := e.expandAny(val, joinPath(path, k))
-			if err != nil {
-				return nil, err
-			}
-			t[k] = expanded
-		}
-		return t, nil
-	case []any:
-		for i, val := range t {
-			expanded, err := e.expandAny(val, fmt.Sprintf("%s[%d]", path, i))
-			if err != nil {
-				return nil, err
-			}
-			t[i] = expanded
-		}
-		return t, nil
-	default:
-		return v, nil
-	}
+// walkCopy returns a settable copy of v with its strings substituted.
+func (e *expander) walkCopy(v reflect.Value, path string) (reflect.Value, error) {
+	c := reflect.New(v.Type()).Elem()
+	c.Set(v)
+	return c, e.walkValue(c, path)
 }
 
 // substitute applies ${...} substitution to a single string with one
