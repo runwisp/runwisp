@@ -254,7 +254,7 @@ describe("createRunsSource SSE filter parity (matchesFilters)", () => {
 
     it("matches an ended run by its end reason, not its phase", async () => {
         // Regression: the filter set holds display statuses ("failed"), but the
-        // run's phase is "ended", matching must consult displayStatus.
+        // run's phase is "ended", so matching must look at the end reason too.
         const src = await loadedWith({ statuses: ["failed"] });
         src.upsert(makeRun("a", { status: "ended", endReason: "failed" }));
         src.upsert(makeRun("b", { status: "ended", endReason: "succeeded" }));
@@ -262,8 +262,8 @@ describe("createRunsSource SSE filter parity (matchesFilters)", () => {
     });
 
     it("matches an active run by its phase", async () => {
-        // displayStatus returns the phase for any non-ended run (ignoring the
-        // end reason), so the "running" filter matches on phase alone.
+        // A run gets its end reason only when it ends, so the "running" filter
+        // matches on phase alone.
         const src = await loadedWith({ statuses: ["running"] });
         src.upsert(makeRun("a", { status: "running" }));
         src.upsert(makeRun("b", { status: "ended", endReason: "succeeded" }));
