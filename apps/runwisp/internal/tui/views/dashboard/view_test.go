@@ -31,7 +31,7 @@ func fixture() (*Dashboard, Data) {
 	}
 	d.SetActivity(act)
 	d.SetStats(&model.SystemStats{CPUUsage: 23, MemUsage: 61, MemUsed: 4e9, MemTotal: 8e9, OS: "linux", Arch: "amd64", Host: "box"})
-	backupRun := model.Run{ID: "01A", TaskName: "backup", Status: model.PhaseEnded, EndReason: &fail, IsFailure: true, ExitCode: 2, StartedAt: &start, EndedAt: &ended, CreatedAt: start}
+	backupRun := model.Run{ID: "01A", TaskName: "backup", Status: model.PhaseEnded, EndReason: &fail, IsFailure: true, Exit: new(2), StartedAt: &start, EndedAt: &ended, CreatedAt: start}
 	reportRun := model.Run{ID: "01B", TaskName: "report", Status: model.PhaseEnded, EndReason: &ok, StartedAt: &start, EndedAt: &ended, CreatedAt: start}
 	d.SetRuns(
 		[]model.Run{{ID: "01C", TaskName: "worker", Status: model.PhaseRunning, StartedAt: &start, CreatedAt: start, TriggeredBy: model.TriggeredByService}},

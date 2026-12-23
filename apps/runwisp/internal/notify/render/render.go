@@ -309,7 +309,7 @@ func failedSentence(e *notify.Event) string {
 	}
 	code := "?"
 	if e.Run != nil {
-		code = fmt.Sprintf("%d", e.Run.ExitCode)
+		code = fmt.Sprintf("%d", e.Run.ExitCode())
 	}
 	return durationSentence("Exited with code "+code, e.Run)
 }

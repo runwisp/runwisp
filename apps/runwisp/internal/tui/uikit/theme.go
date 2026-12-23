@@ -113,7 +113,7 @@ func StatusColor(status string) color.Color {
 func StatusLabel(status string) string {
 	switch status {
 	case string(model.ReasonSuccess):
-		return "success"
+		return "succeeded"
 	case string(model.ReasonLogOverflow):
 		return "log full"
 	case string(model.ReasonStartFailed):

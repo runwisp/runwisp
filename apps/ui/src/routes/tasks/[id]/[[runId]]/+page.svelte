@@ -5,7 +5,14 @@
     import { page } from "$app/state";
     import { resolve } from "$app/paths";
     import { TaskPage } from "#lib/components/dashboard/index.ts";
-    import { toast, extractErrorMessage, ErrorState, RunsList, RunDetailPanel } from "@runwisp/ui";
+    import {
+        toast,
+        extractErrorMessage,
+        ErrorState,
+        Link,
+        RunsList,
+        RunDetailPanel,
+    } from "@runwisp/ui";
     import AsyncDataView from "#lib/components/AsyncDataView.svelte";
     import { tasksApi } from "#lib/api.ts";
     import { runUpdatesStore, taskStore } from "#lib/stores/index.ts";
@@ -130,6 +137,10 @@
             onSelectRun={selectRun}
         />
     {:else}
-        <ErrorState message={'No task named "' + taskName + '" found.'} />
+        <ErrorState title="Task not found" message={'No task is named "' + taskName + '".'}>
+            {#snippet actions()}
+                <Link href={resolve("/")} variant="primary">Back to Overview</Link>
+            {/snippet}
+        </ErrorState>
     {/if}
 </AsyncDataView>

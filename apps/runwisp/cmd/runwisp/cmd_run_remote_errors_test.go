@@ -169,7 +169,7 @@ func TestFollowRun_PollsWhenStreamEndsWithoutDone(t *testing.T) {
 		case strings.Contains(r.URL.Path, "/runs/"):
 			_ = json.NewEncoder(w).Encode(model.Run{
 				ID: "run-1", TaskName: "backup", Status: model.PhaseEnded,
-				EndReason: &reason, ExitCode: 4,
+				EndReason: &reason, Exit: new(4),
 			})
 		default:
 			http.NotFound(w, r)
@@ -220,7 +220,7 @@ func TestFollowRun_ReconnectsAndPrintsTailWhenStreamDropsWithoutDone(t *testing.
 		case strings.Contains(r.URL.Path, "/runs/"):
 			_ = json.NewEncoder(w).Encode(model.Run{
 				ID: "run-1", TaskName: "backup", Status: model.PhaseEnded,
-				EndReason: &reason, ExitCode: 0,
+				EndReason: &reason, Exit: new(0),
 			})
 		default:
 			http.NotFound(w, r)

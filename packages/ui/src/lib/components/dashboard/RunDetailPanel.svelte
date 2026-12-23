@@ -190,22 +190,21 @@
 </script>
 
 {#if run}
-    {@const status = runStatus(run)}
-    {@const config = RUN_STATUS_CONFIG[status]}
-    {@const DetailIcon = config.icon}
-    {@const duration = runDuration(
-        run,
-        run.status === "running" ? durationTicker.now.getTime() : undefined,
+    {const status = $derived(runStatus(run))}
+    {const config = $derived(RUN_STATUS_CONFIG[status])}
+    {const DetailIcon = $derived(config.icon)}
+    {const duration = $derived(
+        runDuration(run, run.status === "running" ? durationTicker.now.getTime() : undefined),
     )}
-    {@const suffix = instanceSuffix(run.instanceIndex, getInstanceCount(run.taskName))}
-    {@const isRunning = run.status === "running"}
-    {@const live = isRunning ? getLiveUsage(run.id) : undefined}
-    {@const measured = live !== undefined || runUsageLabel(run) !== undefined}
+    {const suffix = $derived(instanceSuffix(run.instanceIndex, getInstanceCount(run.taskName)))}
+    {const isRunning = $derived(run.status === "running")}
+    {const live = $derived(isRunning ? getLiveUsage(run.id) : undefined)}
+    {const measured = $derived(live !== undefined || runUsageLabel(run) !== undefined)}
     <!-- A code is worth the ink only when it is news: `exit 0` restates
          "succeeded", while a non-zero code is the first thing to triage on. -->
-    {@const showCode = status === "failed"}
-    {@const verdict = RUN_VERDICTS[status]}
-    {@const alarm = config.alarm}
+    {const showCode = $derived(status === "failed")}
+    {const verdict = $derived(RUN_VERDICTS[status])}
+    {const alarm = $derived(config.alarm)}
     <!-- The panel: its outcome glows out of the card's left edge in the status
          colour, pulsing while the run is live. The header floats over the
          console as a frosted card and the log scrolls up under it, so the

@@ -31,7 +31,7 @@ func sampleRun(reason model.EndReason, exit int) *model.Run {
 	return &model.Run{
 		ID:        "01HABCRUNID",
 		TaskName:  "backup",
-		ExitCode:  exit,
+		Exit:      new(exit),
 		EndReason: new(reason),
 		StartedAt: &start,
 		EndedAt:   &end,

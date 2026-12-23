@@ -90,7 +90,7 @@
                     disabled={tab.disabled}
                 >
                     {#if tab.icon}
-                        {@const Icon = tab.icon}
+                        {const Icon = $derived(tab.icon)}
                         <Icon
                             size={15}
                             class={activeTab === tab.id ? "text-primary" : "text-on-surface-faint"}

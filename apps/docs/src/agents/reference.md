@@ -349,7 +349,7 @@ runwisp daemon               — start headless daemon (no TUI); --app reads the
 runwisp tui                  — attach a TUI to a running daemon
 runwisp validate             — validate runwisp.toml without starting anything; --json for the structured document (see above); --app validates a JSON document on stdin;
                                --explain adds each schedule in words + next 3 firings (zone-aware, DST marked; `schedules` in --json)
-runwisp list                 — list configured tasks and schedules; --json for a machine-readable document; services show their live state (`state` in --json) when a local daemon answers;
+runwisp list                 — list configured tasks and schedules; --json for a machine-readable document; when a local daemon answers, services show their live state (`state` in --json) and tasks their next run or "paused" (`nextRunAt`, `pausedAt`);
                                --url (env RUNWISP_URL) + --password list a remote daemon's tasks instead of the local runwisp.toml
 runwisp status               — is the daemon alive?; --json for daemon health + every task's last run (+ pausedAt when its schedule is paused) + externalUrl/externalUrlSource (config|detected); human output lists paused schedules, FATAL services and the Web UI address; --url/--password check a remote daemon; --json carries each service's `service` state
 runwisp run <task>          — run a task and stream output;  --daemon (via running daemon) | --standalone (in-process), mutually exclusive
@@ -358,7 +358,7 @@ runwisp run <task>          — run a task and stream output;  --daemon (via run
                              — --json prints the outcome as one JSON document on stdout once the run ends; log lines go to stderr instead
                              — --url (env RUNWISP_URL) dispatches to a remote daemon over HTTP; --password (env RUNWISP_PASSWORD) authenticates it;
                                --detach prints the run ID and exits without following the log stream (--url only)
-runwisp reload               — re-read runwisp.toml + reconcile live (== SIGHUP); validate-first, no run_on_start/catch-up
+runwisp reload               — re-read runwisp.toml + reconcile live (== SIGHUP); validate-first, no run_on_start/catch-up; exit 1 when rejected or no daemon runs
                              — prints the diff, then the newly-live config's warnings on `!` lines
                                (ReloadResult.warnings). Same set as boot / `validate` / status /
                                GET /api/daemon's config_warnings, re-derived per request so a reload's
@@ -549,14 +549,14 @@ Read (GET):
 /api/daemon/log/stream                          daemon log (SSE)
 /api/tasks                                       list tasks; each carries live state: nextRunAt, pausedAt, usage, lastRun (newest started run), run (command), service (per-instance state, startFails, lastExitCode)
 /api/tasks/{task}                                one task
-/api/runs/{runId}                               one run
+/api/runs/{runId}                               one run (exitCode is absent until it has ended)
 /api/runs/{runId}/usage                         a run's CPU/memory history, oldest first (since; merged to ≤ ~1000 points)
 /api/runs/{runId}/log                           log-lines page
 /api/runs/{runId}/chat                          agent chat the run belongs to: every turn with its blocks (since 1.15)
 /api/runs/{runId}/chat/stream                   one turn's chat blocks, live (SSE; since 1.15)
 /api/runs/{runId}/log/raw                       full log download (text/plain)
 /api/runs/{runId}/log/stream                    run log (SSE)
-/api/tasks/{task}/log/search                     search log lines across runs
+/api/tasks/{task}/log/search                     search log lines across runs (cursor-paged, newest run first; firstPerRun=true returns one hit per run)
 /api/runs                                        list runs; filter with query params (taskName, status, triggeredBy, …), no separate per-task route
 /api/runs/summary                               aggregate run stats
 /api/runs/activity                              runs per hour by outcome (since, hours ≤ 168)

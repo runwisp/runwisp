@@ -163,8 +163,9 @@ in pages.
     </TabItem>
     <TabItem label="REST API" icon="cloud-download">
         `GET /api/tasks/{taskName}/log/search?q=...`. Optional: `regex=true` (RE2
-        syntax), `case=true`, `runId=<id>` for one run, `limit` (1 to 1000,
-        default 200), and `cursor` with the `nextCursor` from the previous page.
+        syntax), `case=true`, `runId=<id>` for one run, `firstPerRun=true` for one
+        match per run (since 1.15), `limit` (1 to 1000, default 200), and `cursor`
+        with the `nextCursor` from the previous page.
     </TabItem>
 
 </Tabs>

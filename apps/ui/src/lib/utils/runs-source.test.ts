@@ -71,6 +71,22 @@ describe("createRunsSource", () => {
         expect(src.loading).toBe(false);
     });
 
+    it("retry() fetches again after a failed load and clears the error", async () => {
+        const src = createRunsSource();
+        vi.mocked(runsApi.getAll).mockRejectedValueOnce(new Error("offline"));
+        src.setFilters(baseFilters());
+        await vi.waitFor(() => {
+            expect(src.error).not.toBeNull();
+        });
+
+        vi.mocked(runsApi.getAll).mockResolvedValue({ runs: [makeRun("a")], total: 1 });
+        src.retry();
+        await vi.waitFor(() => {
+            expect(src.items).toHaveLength(1);
+        });
+        expect(src.error).toBeNull();
+    });
+
     it("refresh() re-fetches the first page with the current filters", async () => {
         const src = createRunsSource();
         vi.mocked(runsApi.getAll).mockResolvedValue({ runs: [makeRun("a")], total: 1 });

@@ -133,7 +133,7 @@ func TestPolicySkip(t *testing.T) {
 	assert.Equal(t, "task already running, skipping (policy: skip)", err.Error())
 	assert.Equal(t, model.PhaseEnded, run2.Status)
 	assert.Equal(t, new(model.ReasonSkipped), run2.EndReason)
-	assert.Equal(t, -1, run2.ExitCode)
+	assert.Equal(t, -1, run2.ExitCode())
 	assert.False(t, run2.IsRetryable(), "skipped runs must not be flagged as retryable")
 }
 
@@ -840,7 +840,7 @@ func TestRecordMissedRun(t *testing.T) {
 	assert.Equal(t, model.PhaseEnded, final.Status)
 	require.NotNil(t, final.EndReason)
 	assert.Equal(t, model.ReasonMissed, *final.EndReason)
-	assert.Equal(t, -1, final.ExitCode)
+	assert.Equal(t, -1, final.ExitCode())
 	assert.Equal(t, model.TriggeredByCron, final.TriggeredBy)
 	assert.True(t, scheduledAt.Equal(final.CreatedAt),
 		"CreatedAt must be the scheduled tick (the next-restart anchor): want %s, got %s", scheduledAt, final.CreatedAt)
@@ -1973,7 +1973,7 @@ func TestTerminalEventFollowsPersistedTerminalRow(t *testing.T) {
 	assert.Equal(t, model.PhaseEnded, row.Status,
 		"a terminal event must not outrun the terminal row it announces")
 	require.NotNil(t, row.EndReason, "a nil end_reason reads as success and would erase the failure")
-	assert.Equal(t, 7, row.ExitCode)
+	assert.Equal(t, 7, row.ExitCode())
 }
 
 // TestServiceStopStatePublishesTasksChanged pins the live signal dashboards

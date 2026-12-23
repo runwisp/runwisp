@@ -103,6 +103,30 @@ func unknownKeyInfo(key toml.Key) (segment string, candidates []string, ok bool)
 	return "", nil, false
 }
 
+// typeAt is the config type a key path leads to, without pointers, or nil when
+// the path leaves the schema.
+func typeAt(key toml.Key) reflect.Type {
+	current := reflect.TypeFor[tomlConfig]()
+	for _, seg := range key {
+		switch parent := unwrap(current); parent.Kind() {
+		case reflect.Struct:
+			field, found := fieldByTag(parent, seg)
+			if !found {
+				return nil
+			}
+			current = field
+		case reflect.Map:
+			current = parent.Elem()
+		default:
+			return nil
+		}
+	}
+	for current.Kind() == reflect.Pointer {
+		current = current.Elem()
+	}
+	return current
+}
+
 // unwrap strips pointers and slices; [[route]] paths carry no index segment.
 func unwrap(t reflect.Type) reflect.Type {
 	for t.Kind() == reflect.Pointer || t.Kind() == reflect.Slice {

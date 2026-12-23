@@ -48,14 +48,14 @@
             class="
 				peer {sizeClasses[size].box}
 				cursor-pointer appearance-none rounded-[3px]
-				border border-outline
+				border border-on-surface-faint
 				bg-surface-raised checked:border-primary
-				checked:bg-primary indeterminate:border-primary indeterminate:bg-primary hover:border-outline-hover
+				checked:bg-primary indeterminate:border-primary indeterminate:bg-primary hover:border-on-surface-muted
 				checked:hover:border-primary-hover checked:hover:bg-primary-hover
 				indeterminate:hover:border-primary-hover indeterminate:hover:bg-primary-hover
 				focus:outline-none focus-visible:ring-2 focus-visible:ring-ring
 				focus-visible:ring-offset-2
-				disabled:cursor-not-allowed disabled:hover:border-outline
+				disabled:cursor-not-allowed disabled:hover:border-on-surface-faint
 				disabled:checked:hover:bg-primary
 			"
             {...restProps}

@@ -343,9 +343,9 @@
 </div>
 
 {#snippet OptionItem(option: SelectOption)}
-    {@const index = flattenedVisibleOptions.indexOf(option)}
-    {@const active = index === focusedIndex}
-    {@const selected = option.value === value}
+    {const index = $derived(flattenedVisibleOptions.indexOf(option))}
+    {const active = $derived(index === focusedIndex)}
+    {const selected = $derived(option.value === value)}
     <button
         type="button"
         onclick={() => select(option)}

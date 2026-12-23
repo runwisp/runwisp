@@ -269,7 +269,7 @@ func TestScanPending_SharedBudgetSkipsLaterRuns(t *testing.T) {
 		pending[i] = RunRef{ID: fmt.Sprintf("R%d", i), LogPath: path, CreatedAt: time.Unix(int64(i), 0)}
 	}
 
-	results, _, err := scanPending(context.Background(), pending, factory, maxHits, 0)
+	results, _, err := scanPending(context.Background(), pending, factory, maxHits, false, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -365,5 +365,38 @@ func TestScanRun_MatchesTextSplitByColourCodes(t *testing.T) {
 	}
 	if hits[0].Text != "\x1b[31merror\x1b[0m: boom" {
 		t.Fatalf("hit text should keep its colour codes, got %q", hits[0].Text)
+	}
+}
+
+// One chatty run used to fill a whole page, hiding the older runs that matched.
+func TestScanTask_FirstPerRun(t *testing.T) {
+	dir := t.TempDir()
+	runs := make([]RunRef, 6)
+	for i := range runs {
+		runs[i] = RunRef{ID: fmt.Sprintf("run-%d", i), LogPath: filepath.Join(dir, fmt.Sprintf("%d.log", i))}
+		writeLog(t, runs[i].LogPath, "quiet", "foo", "foo", "foo")
+	}
+	factory := func() Matcher { m, _ := NewMatcher("foo", false, false); return m }
+
+	var got []string
+	after := ""
+	for range runs {
+		hits, cursor, _, err := ScanTask(context.Background(), runs, factory, ScanOpts{MaxHits: 4, FirstPerRun: true}, after, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, h := range hits {
+			if h.N != 1 {
+				t.Errorf("%s: want its first match (line 1), got %d", h.RunID, h.N)
+			}
+			got = append(got, h.RunID)
+		}
+		if cursor == nil {
+			break
+		}
+		after = cursor.RunID
+	}
+	if want := []string{"run-0", "run-1", "run-2", "run-3", "run-4", "run-5"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("want each run once %v, got %v", want, got)
 	}
 }

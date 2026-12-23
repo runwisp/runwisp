@@ -80,9 +80,9 @@ func TestShouldRestart(t *testing.T) {
 				ExitRanges: [][2]int{{1, 23}},
 			},
 		}
-		assert.False(t, ShouldRestart(task, &model.Run{EndReason: &failed, ExitCode: 42}),
+		assert.False(t, ShouldRestart(task, &model.Run{EndReason: &failed, Exit: new(42)}),
 			"exit 42 is outside the configured failure range")
-		assert.True(t, ShouldRestart(task, &model.Run{EndReason: &failed, ExitCode: 7}))
+		assert.True(t, ShouldRestart(task, &model.Run{EndReason: &failed, Exit: new(7)}))
 	})
 
 	t.Run("on_failure narrows when failures drops a reason", func(t *testing.T) {
@@ -159,9 +159,9 @@ func TestShouldRetry(t *testing.T) {
 				ExitRanges: [][2]int{{1, 23}},
 			},
 		}
-		assert.False(t, ShouldRetry(task, &model.Run{EndReason: &failed, ExitCode: 42}),
+		assert.False(t, ShouldRetry(task, &model.Run{EndReason: &failed, Exit: new(42)}),
 			"exit 42 is outside the configured failure range")
-		assert.True(t, ShouldRetry(task, &model.Run{EndReason: &failed, ExitCode: 7}))
+		assert.True(t, ShouldRetry(task, &model.Run{EndReason: &failed, Exit: new(7)}))
 	})
 
 	t.Run("retry narrows when failures drops a reason", func(t *testing.T) {
@@ -196,7 +196,7 @@ func TestShouldRetry(t *testing.T) {
 			},
 		}
 		assert.True(t, ShouldRetry(task, &model.Run{EndReason: &failed, OutputMatched: true}))
-		assert.False(t, ShouldRetry(task, &model.Run{EndReason: &failed, ExitCode: 1}))
+		assert.False(t, ShouldRetry(task, &model.Run{EndReason: &failed, Exit: new(1)}))
 	})
 
 	t.Run("retry with unconfigured failures behaves as before", func(t *testing.T) {
@@ -214,9 +214,9 @@ func TestShouldRetry(t *testing.T) {
 		}
 		timeout, agentFailed := model.ReasonTimeout, model.ReasonAgentFailed
 		chat := "01CHAT"
-		assert.False(t, ShouldRetry(task, &model.Run{ID: chat, ChatID: &chat, EndReason: &timeout, ExitCode: -1}))
-		assert.False(t, ShouldRetry(task, &model.Run{ID: chat, ChatID: &chat, EndReason: &agentFailed, ExitCode: -1}))
-		assert.True(t, ShouldRetry(task, &model.Run{EndReason: &failed, ExitCode: 1}),
+		assert.False(t, ShouldRetry(task, &model.Run{ID: chat, ChatID: &chat, EndReason: &timeout, Exit: new(-1)}))
+		assert.False(t, ShouldRetry(task, &model.Run{ID: chat, ChatID: &chat, EndReason: &agentFailed, Exit: new(-1)}))
+		assert.True(t, ShouldRetry(task, &model.Run{EndReason: &failed, Exit: new(1)}),
 			"a command that failed before any agent started is retried")
 	})
 }

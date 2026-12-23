@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Chat with your agents.** An agent's run opens as a chat you can reply to, in the web UI and the TUI. With `agent_permissions = "ask"`, you're notified when it needs your approval, and you allow or deny the action in the chat.
 - **CPU and memory history.** The web UI's new Resources page charts the machine over the last hour to 30 days, split by task. Each `run` task and service keeps its own history too: click the CPU and RAM in a run's header. `GET /api/system/usage` and `GET /api/runs/{runId}/usage` return the same data.
 - At most two agent runs work at the same time, replies aside; `max_agents` under `[daemon]` changes that. With `RUNWISP_AUTH=off`, replying over the network needs `RUNWISP_ALLOW=agent-replies`.
+- `runwisp list` shows when each task runs next, or that it is paused (`nextRunAt` and `pausedAt` in `--json`), while a daemon runs.
 
 ### Changed
 
@@ -21,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **CPU use is a share of the whole machine.** 100% means every core is busy, not one core, for tasks and runs in the web UI, the TUI, the REST API (`cpuPercent`) and `runwisp_task_cpu_percent`.
   Migration: divide alert thresholds on `runwisp_task_cpu_percent` by the number of cores, and stop dividing `cpuPercent` by it.
 - On Linux, the host CPU in the web UI, the TUI, `GET /api/system` and `runwisp_daemon_cpu_percent` is the CPU actually used, not the load average.
+- `runwisp reload` exits with an error when no daemon is running.
+- `exitCode` is left out of the REST API and `--json` output until a run has ended. It used to be `0`.
+- The overview in the web UI and the TUI counts paused and stopped tasks apart from healthy ones.
 - A `cron` range that starts with `*` or `?` (such as `*-5`) is rejected.
 
 ### Fixed
@@ -34,6 +38,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The web UI overview shows a task's last run however old it is, and a task with a run in progress as running.
 - The TUI keeps up with reloaded task definitions, runs deleted elsewhere and notifications read elsewhere.
 - In the TUI's log search you can type `j` and `k`, and a failed stop, pause or resume shows as an error.
+- The web UI's search in run output finds matches in all of a task's runs, however old, and says when a search failed.
+- The overview counts every failing task and running run, not only the ones it lists.
+- A run that was missed or skipped says why it never ran, instead of "Starting" or an empty log.
+- A next run names its time zone only when its clock differs from yours, and a service that has been up for long is no longer marked as unusually slow.
+- `runwisp stop`, `pause` and `resume` say when there was nothing to do, and piped `runwisp list` prints whole descriptions.
+- A value of the wrong type in `runwisp.toml` is reported with its key, its line and what belongs there, such as `timeout must be a string with a unit, like "30s", not an integer`.
+- Commands that need a daemon or a config file all say the same thing when it is missing.
 - Clearer errors for a bad `cron` expression, a wrong service key and a login while the daemon is unreachable. The REST API answers 404, 409 or 503 instead of 500 for a removed task, a stopped service or a daemon that is shutting down.
 - Cursor-move sequences with enormous coordinates in a task's output no longer grow the daemon's memory without bound.
 - `runwisp takeover` waits until RunWisp answers. If RunWisp crashes on start, it shows the last log lines, puts cron back and exits with an error.

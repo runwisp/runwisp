@@ -262,7 +262,7 @@
                 <TaskStateBadge badge={model.badge} size="md" class="mr-1.5" {onOpenRun} />
                 {model.sentence.map((p) => p.text).join("")}
                 {#if model.link?.runId}
-                    {@const runId = model.link.runId}
+                    {const runId = $derived(model.link.runId)}
                     <button
                         type="button"
                         class="text-primary underline underline-offset-2"
@@ -345,7 +345,7 @@
 {/snippet}
 
 {#each SERVICE_DIALOGS as action (action)}
-    {@const { verb, icon } = SERVICE_ACTIONS[action]}
+    {const { verb, icon } = $derived(SERVICE_ACTIONS[action])}
     <AlertDialog
         bind:open={confirmOpen[action]}
         title="{verb} Service"

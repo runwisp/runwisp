@@ -19,7 +19,7 @@ func runFromRow(s sqlcdb.Run) model.Run {
 		TaskName:      s.TaskName,
 		Status:        s.Status,
 		EndReason:     s.EndReason,
-		ExitCode:      s.ExitCode,
+		Exit:          exitFromRow(s),
 		Signal:        int(model.OrDefault(s.Signal, 0)),
 		StartedAt:     s.StartedAt,
 		EndedAt:       s.EndedAt,
@@ -46,6 +46,15 @@ func runFromRow(s sqlcdb.Run) model.Run {
 	}
 }
 
+// exitFromRow is nil for a run in progress, whose column still holds the
+// default 0.
+func exitFromRow(s sqlcdb.Run) *int {
+	if s.Status != model.PhaseEnded {
+		return nil
+	}
+	return &s.ExitCode
+}
+
 func runPtrFromRow(s sqlcdb.Run) *model.Run {
 	r := runFromRow(s)
 	return &r
@@ -66,7 +75,7 @@ func runToCreateParams(r *model.Run) sqlcdb.CreateRunParams {
 		TaskName:      r.TaskName,
 		Status:        r.Status,
 		EndReason:     r.EndReason,
-		ExitCode:      r.ExitCode,
+		ExitCode:      r.ExitCode(),
 		StartedAt:     utcPtr(r.StartedAt),
 		EndedAt:       utcPtr(r.EndedAt),
 		TriggeredBy:   r.TriggeredBy,
@@ -96,7 +105,7 @@ func runToUpdateParams(r *model.Run) sqlcdb.UpdateRunParams {
 		TaskName:      r.TaskName,
 		Status:        r.Status,
 		EndReason:     r.EndReason,
-		ExitCode:      r.ExitCode,
+		ExitCode:      r.ExitCode(),
 		StartedAt:     utcPtr(r.StartedAt),
 		EndedAt:       utcPtr(r.EndedAt),
 		TriggeredBy:   r.TriggeredBy,

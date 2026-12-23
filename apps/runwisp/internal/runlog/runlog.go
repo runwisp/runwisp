@@ -52,7 +52,7 @@ func logCompleted(e events.Event) {
 func logSucceeded(run *model.Run) {
 	slog.Info("run succeeded",
 		"task", run.TaskName, "run", run.ID,
-		"exit", run.ExitCode, "dur", runDuration(run))
+		"exit", run.ExitCode(), "dur", runDuration(run))
 }
 
 func logFailed(e events.Event) {
@@ -73,8 +73,8 @@ func logFailed(e events.Event) {
 }
 
 func logEnd(level slog.Level, msg string, run *model.Run) {
-	args := []any{"task", run.TaskName, "run", run.ID, "exit", run.ExitCode}
-	if run.ExitCode == exitCommandNotFound {
+	args := []any{"task", run.TaskName, "run", run.ID, "exit", run.ExitCode()}
+	if run.ExitCode() == exitCommandNotFound {
 		args = append(args, "hint", "command not found")
 	}
 	args = append(args, "reason", reasonString(run), "dur", runDuration(run))

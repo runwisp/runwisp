@@ -21,7 +21,7 @@
     aria-live="polite"
 >
     {#each toast.items as toastItem (toastItem.id)}
-        {@const { icon: Icon, color } = TYPES[toastItem.type]}
+        {const { icon: Icon, color } = $derived(TYPES[toastItem.type])}
         <div
             in:fly={{ y: 20, duration: 300 }}
             out:fade={{ duration: 200 }}
@@ -31,7 +31,7 @@
             <Icon class="mt-0.5 h-5 w-5 flex-shrink-0 {color}" aria-hidden="true" />
             <p class="flex-1 text-sm font-medium">{toastItem.message}</p>
             {#if toastItem.action}
-                {@const action = toastItem.action}
+                {const action = $derived(toastItem.action)}
                 <button
                     onclick={() => {
                         action.onClick();

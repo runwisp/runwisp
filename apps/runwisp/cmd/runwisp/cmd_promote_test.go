@@ -113,6 +113,13 @@ func TestPromoteCmd_MovesOneTask(t *testing.T) {
 	assert.True(t, loadedTask(t, cfg, "worker").Source == model.SourceStaged)
 }
 
+// The move is already written, so a daemon that isn't there fails nothing.
+func TestPromoteCmd_ReloadWithoutDaemonSucceeds(t *testing.T) {
+	stdout, err := promote(t, promoteFixture(t), []string{"backup"}, promoteOpts{reload: true})
+	require.NoError(t, err)
+	assert.Contains(t, stdout, "nothing to reload")
+}
+
 func TestPromoteCmd_All(t *testing.T) {
 	cfgPath := promoteFixture(t)
 	stagingPath := config.StagingFilePath(filepath.Dir(cfgPath))

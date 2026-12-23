@@ -38,7 +38,7 @@
                         class="flex items-center gap-1.5 text-on-surface-muted hover:text-primary"
                     >
                         {#if item.icon}
-                            {@const Icon = item.icon}
+                            {const Icon = $derived(item.icon)}
                             <Icon size={14} />
                         {/if}
                         <span>{item.label}</span>
@@ -46,7 +46,7 @@
                 {:else}
                     <span class="flex items-center gap-1.5 text-on-surface">
                         {#if item.icon}
-                            {@const Icon = item.icon}
+                            {const Icon = $derived(item.icon)}
                             <Icon size={14} />
                         {/if}
                         <span>{item.label}</span>

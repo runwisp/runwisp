@@ -70,7 +70,7 @@
         {#if icon}
             {@render icon()}
         {:else}
-            {@const IconComponent = config.icon}
+            {const IconComponent = $derived(config.icon)}
             <IconComponent size={20} class={config.iconColor} />
         {/if}
     </div>

@@ -93,7 +93,7 @@ func TestViews_UseOnlyPaletteColours(t *testing.T) {
 		"help":        (&HelpDialog{}).View(w, h),
 		"new release": NewNewReleaseDialog("1.0.0", "1.1.0").View(w, h),
 		"run detail": NewRunDetailDialog(&model.Run{
-			ID: "01J000000000000000000000AB", TaskName: "backup", Status: model.PhaseEnded, EndReason: &failed, ExitCode: 1,
+			ID: "01J000000000000000000000AB", TaskName: "backup", Status: model.PhaseEnded, EndReason: &failed, Exit: new(1),
 		}, false, 1).View(w, h),
 	}
 	for name, out := range views {

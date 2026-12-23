@@ -54,6 +54,9 @@
         // finished run with an empty log says where it went instead of only
         // "The run ended without printing anything."
         outputRedirect?: string | undefined;
+        // Replaces "The run ended without printing anything." for a run that
+        // never had the chance to print.
+        emptyText?: string | undefined;
         // Wrap long lines instead of horizontally scrolling them. When on, each
         // rendered row's height becomes a multiple of `lineHeight` (one per
         // wrapped visual row), so the virtualizer switches from the fixed-height
@@ -80,6 +83,7 @@
         loading = false,
         unavailable = false,
         outputRedirect,
+        emptyText,
         wrap = $bindable(false),
         startAtTop = false,
         find,
@@ -604,7 +608,7 @@
                 {/if}
 
                 {#each renderedLines as line (line.num)}
-                    {@const isAnchor = canExpand && line.frameCount > 0}
+                    {const isAnchor = $derived(canExpand && line.frameCount > 0)}
                     <div
                         class="log-line absolute right-0 left-0 flex {wrap
                             ? 'items-start'
@@ -749,7 +753,9 @@
                             {:else if cache.finished}
                                 <div class="mb-1 text-lg">No output</div>
                                 <div class="text-sm text-[var(--rw-con-gutter)]">
-                                    {redirectHint ?? "The run ended without printing anything."}
+                                    {emptyText ??
+                                        redirectHint ??
+                                        "The run ended without printing anything."}
                                 </div>
                             {:else}
                                 <div class="mb-1 text-lg">No output yet</div>

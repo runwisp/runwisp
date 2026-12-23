@@ -67,7 +67,7 @@
         stopped: { label: "Stopped", badge: "warning" },
         paused: { label: "Paused", badge: "warning" },
         scheduled: { label: "Scheduled", badge: "info" },
-        manual: { label: "Manual only", badge: "warning" },
+        manual: { label: "Manual", badge: "default" },
         idle: { label: "Idle", badge: "default" },
     };
 
@@ -224,12 +224,12 @@
     {:else}
         <div class="space-y-2">
             {#each filteredTasks as task (task.task.name)}
-                {@const taskState = TASK_STATE_CONFIG[task.state]}
-                {@const lastStatusConfig = task.lastStatus
-                    ? RUN_STATUS_CONFIG[task.lastStatus]
-                    : undefined}
-                {@const TaskIcon = taskIcon(task.task)}
-                {@const exitCode = failureExitCode(task.lastRun)}
+                {const taskState = $derived(TASK_STATE_CONFIG[task.state])}
+                {const lastStatusConfig = $derived(
+                    task.lastStatus ? RUN_STATUS_CONFIG[task.lastStatus] : undefined,
+                )}
+                {const TaskIcon = $derived(taskIcon(task.task))}
+                {const exitCode = $derived(failureExitCode(task.lastRun))}
 
                 <button
                     class={[

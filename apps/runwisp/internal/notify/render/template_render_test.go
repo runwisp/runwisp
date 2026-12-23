@@ -74,7 +74,7 @@ func TestTelegram_RunFailed_WithURLAndTail(t *testing.T) {
 	run := &model.Run{
 		ID:          "01KRK9SS7MKEWN4F49R30ZM74N",
 		TaskName:    "telegram-test-fail",
-		ExitCode:    1,
+		Exit:        new(1),
 		StartedAt:   &start,
 		EndedAt:     &end,
 		TriggeredBy: model.TriggeredByAPI,
@@ -112,7 +112,7 @@ func TestTelegram_RunFailed_NoURL_NoTail(t *testing.T) {
 	run := &model.Run{
 		ID:          "01KRK9SS7MKEWN4F49R30ZM74N",
 		TaskName:    "telegram-test-fail",
-		ExitCode:    1,
+		Exit:        new(1),
 		StartedAt:   &start,
 		EndedAt:     &end,
 		TriggeredBy: model.TriggeredByAPI,
@@ -257,7 +257,7 @@ func TestSlack_RunFailed_WithURLAndTail(t *testing.T) {
 	run := &model.Run{
 		ID:          "01KRK9",
 		TaskName:    "tg-fail",
-		ExitCode:    1,
+		Exit:        new(1),
 		StartedAt:   &start,
 		EndedAt:     &end,
 		TriggeredBy: model.TriggeredByAPI,
@@ -317,7 +317,7 @@ func TestFooter_NamePreferredOverFingerprint(t *testing.T) {
 func TestSlack_RunFailed_NoURL(t *testing.T) {
 	start := eventTime(t)
 	end := start.Add(300 * time.Millisecond)
-	run := &model.Run{ID: "01KRK9", TaskName: "tg-fail", ExitCode: 1, StartedAt: &start, EndedAt: &end, TriggeredBy: model.TriggeredByAPI}
+	run := &model.Run{ID: "01KRK9", TaskName: "tg-fail", Exit: new(1), StartedAt: &start, EndedAt: &end, TriggeredBy: model.TriggeredByAPI}
 	ev := &notify.Event{Kind: notify.KindRunFailed, Severity: notify.SevError, Timestamp: start, TaskName: "tg-fail", Run: run}
 	got := renderSlack(t, TemplateContext{Fingerprint: "fp"}, ev)
 	var parsed map[string]any
@@ -363,7 +363,7 @@ func TestDiscord_RunFailed_WithURLAndTail(t *testing.T) {
 	run := &model.Run{
 		ID:          "01KRK9",
 		TaskName:    "dc-fail",
-		ExitCode:    1,
+		Exit:        new(1),
 		StartedAt:   &start,
 		EndedAt:     &end,
 		TriggeredBy: model.TriggeredByAPI,
@@ -401,7 +401,7 @@ func TestDiscord_RunFailed_WithURLAndTail(t *testing.T) {
 func TestDiscord_RunFailed_NoURL_NoTail(t *testing.T) {
 	start := eventTime(t)
 	end := start.Add(300 * time.Millisecond)
-	run := &model.Run{ID: "01KRK9", TaskName: "dc-fail", ExitCode: 1, StartedAt: &start, EndedAt: &end, TriggeredBy: model.TriggeredByAPI}
+	run := &model.Run{ID: "01KRK9", TaskName: "dc-fail", Exit: new(1), StartedAt: &start, EndedAt: &end, TriggeredBy: model.TriggeredByAPI}
 	ev := &notify.Event{Kind: notify.KindRunFailed, Severity: notify.SevError, Timestamp: start, TaskName: "dc-fail", Run: run}
 	got := renderDiscord(t, TemplateContext{Fingerprint: "fp"}, ev)
 	var parsed discordPayload
@@ -500,7 +500,7 @@ func TestSlack_EscapesTailAndCannotBreakCodeBlock(t *testing.T) {
 		Severity:  notify.SevError,
 		Timestamp: start,
 		TaskName:  "t",
-		Run:       &model.Run{ID: "R", TaskName: "t", ExitCode: 1, StartedAt: &start, TriggeredBy: model.TriggeredByAPI},
+		Run:       &model.Run{ID: "R", TaskName: "t", Exit: new(1), StartedAt: &start, TriggeredBy: model.TriggeredByAPI},
 	}
 	ctx := TemplateContext{OutputTail: func(string, int, int) string { return "``` <!channel> a&b ````" }}
 	got := renderSlack(t, ctx, ev)
@@ -560,7 +560,7 @@ func TestHTMLTemplates_EscapeLinkURL_RunFailed(t *testing.T) {
 		Severity:  notify.SevError,
 		Timestamp: start,
 		TaskName:  "t",
-		Run:       &model.Run{ID: "01KRK9SS7MKEWN4F49R30ZM74N", TaskName: "t", ExitCode: 1, StartedAt: &start},
+		Run:       &model.Run{ID: "01KRK9SS7MKEWN4F49R30ZM74N", TaskName: "t", Exit: new(1), StartedAt: &start},
 	}
 	ctx := TemplateContext{ExternalURL: func() string { return `https://e.example/?a=1&b="><img src=x>` }}
 	for _, name := range []string{"telegram", "smtp"} {
@@ -592,4 +592,15 @@ func TestInAppTemplate_LeavesTheRunIDOut(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Equal(t, "exit code 1", string(out.Body))
+}
+
+func TestTemplate_CanCompareTheExitCode(t *testing.T) {
+	r, err := NewTemplateRenderer("custom", `{{if eq .Run.ExitCode 3}}bad disk{{else}}exit {{.Run.ExitCode}}{{end}}`,
+		func(*notify.Event) string { return "" }, TemplateContext{})
+	require.NoError(t, err)
+	for exit, want := range map[int]string{3: "bad disk", 0: "exit 0"} {
+		msg, err := r.Render(&notify.Event{Kind: notify.KindRunFailed, Run: &model.Run{Exit: new(exit)}})
+		require.NoError(t, err)
+		assert.Contains(t, string(msg.Body), want)
+	}
 }

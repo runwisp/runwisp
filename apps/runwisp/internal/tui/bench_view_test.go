@@ -37,7 +37,7 @@ func benchModel() Model {
 			CreatedAt: start, StartedAt: &start, EndedAt: &end, TriggeredBy: model.TriggeredByCron, CPUTimeMs: &cpu, PeakMemoryBytes: &mem,
 		}
 		if i%9 == 0 {
-			run.EndReason, run.IsFailure, run.ExitCode = &failed, true, 2
+			run.EndReason, run.IsFailure, run.Exit = &failed, true, new(2)
 		}
 		items[i] = uikit.ExecListItem{Run: run, Duration: uikit.FormatDuration(run)}
 		m.observeLastRuns(run)

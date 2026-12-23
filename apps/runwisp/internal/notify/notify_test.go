@@ -26,7 +26,7 @@ func failedRunEvent() events.Event {
 		TaskName:  "task-x",
 		Status:    model.PhaseEnded,
 		EndReason: &reason,
-		ExitCode:  1,
+		Exit:      new(1),
 	}
 	return events.Event{
 		Type:      events.EventRunFailed,
@@ -42,7 +42,7 @@ func missedRunEvent(taskName string) events.Event {
 		TaskName:  taskName,
 		Status:    model.PhaseEnded,
 		EndReason: &reason,
-		ExitCode:  -1,
+		Exit:      new(-1),
 	}
 	return events.Event{
 		Type:      events.EventRunFailed,

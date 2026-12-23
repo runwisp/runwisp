@@ -117,10 +117,7 @@ func restartDaemon(cmd *cobra.Command, f Flags, local bool) error {
 	installer, opts, st, ok := serviceState(cmd, f, local)
 	delegate := ok && shouldDelegateRestart(st)
 	if !delegate && !running {
-		return &userFacingError{
-			title:   "no daemon is running here",
-			details: "Start one with `runwisp` (with the TUI) or `runwisp daemon`, or install it as a service with `runwisp service install`.",
-		}
+		return noDaemonError(f)
 	}
 	cfgPath := runningConfigPath(info, f)
 	if err := validateRestartConfig(cfgPath); err != nil {

@@ -93,7 +93,7 @@ type lastRunJSON struct {
 	ID          string     `json:"id"`
 	Status      string     `json:"status"`
 	EndReason   *string    `json:"endReason,omitempty"`
-	ExitCode    int        `json:"exitCode"`
+	ExitCode    *int       `json:"exitCode,omitempty"`
 	TriggeredBy string     `json:"triggeredBy"`
 	StartedAt   *time.Time `json:"startedAt,omitempty"`
 	EndedAt     *time.Time `json:"endedAt,omitempty"`
@@ -156,7 +156,7 @@ func newLastRunJSON(r *model.Run) lastRunJSON {
 	lr := lastRunJSON{
 		ID:          r.ID,
 		Status:      string(r.Status),
-		ExitCode:    r.ExitCode,
+		ExitCode:    r.Exit,
 		TriggeredBy: string(r.TriggeredBy),
 		StartedAt:   r.StartedAt,
 		EndedAt:     r.EndedAt,
@@ -182,7 +182,7 @@ type runJSONDoc struct {
 	RunID     string  `json:"runId,omitempty"`
 	Status    string  `json:"status,omitempty"`
 	EndReason *string `json:"endReason,omitempty"`
-	// ExitCode is a pointer so the error document omits it instead of claiming 0.
+	// ExitCode is absent in the error document and until the run has ended.
 	ExitCode    *int       `json:"exitCode,omitempty"`
 	TriggeredBy string     `json:"triggeredBy,omitempty"`
 	StartedAt   *time.Time `json:"startedAt,omitempty"`
@@ -202,13 +202,12 @@ func newExecErrorJSONDoc(taskName string, err error) runJSONDoc {
 }
 
 func newExecJSONDoc(taskName string, r *model.Run) runJSONDoc {
-	exitCode := r.ExitCode
 	doc := runJSONDoc{
 		SchemaVersion: jsonSchemaVersion,
 		Task:          taskName,
 		RunID:         r.ID,
 		Status:        string(r.Status),
-		ExitCode:      &exitCode,
+		ExitCode:      r.Exit,
 		TriggeredBy:   string(r.TriggeredBy),
 		StartedAt:     r.StartedAt,
 		EndedAt:       r.EndedAt,
@@ -243,6 +242,9 @@ type listTaskJSON struct {
 	Description   string  `json:"description,omitempty"`
 	// State is omitted for tasks and when no daemon answered.
 	State string `json:"state,omitempty"`
+	// NextRunAt and PausedAt need a daemon too.
+	NextRunAt *time.Time `json:"nextRunAt,omitempty"`
+	PausedAt  *time.Time `json:"pausedAt,omitempty"`
 }
 
 func newListTaskJSON(tr model.TaskResponse) listTaskJSON {
@@ -256,6 +258,8 @@ func newListTaskJSON(tr model.TaskResponse) listTaskJSON {
 		HeldBy:        string(t.HeldBy),
 		Description:   t.Description,
 		ManualTrigger: t.ManualTrigger,
+		NextRunAt:     tr.NextRunAt,
+		PausedAt:      tr.PausedAt,
 	}
 	if t.Kind.IsService() {
 		lt.Instances = t.Instances

@@ -100,7 +100,7 @@ func TestExecutionUpdate_FinishedCarriesOutcome(t *testing.T) {
 	started := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	ended := started.Add(time.Minute)
 	reason := model.ReasonTimeout
-	run := &model.Run{ExecutionID: new("e1"), Status: model.PhaseEnded, EndReason: &reason, IsFailure: true, ExitCode: -1, StartedAt: &started, EndedAt: &ended}
+	run := &model.Run{ExecutionID: new("e1"), Status: model.PhaseEnded, EndReason: &reason, IsFailure: true, Exit: new(-1), StartedAt: &started, EndedAt: &ended}
 
 	u := executionUpdate(run)
 	require.NotNil(t, u)
@@ -111,11 +111,11 @@ func TestExecutionUpdate_FinishedCarriesOutcome(t *testing.T) {
 	assert.Empty(t, u.Signal)
 	assert.Equal(t, ended.UnixMilli(), u.FinishedAt)
 
-	run.ExitCode = 3
+	run.Exit = new(3)
 	assert.Equal(t, new(3), executionUpdate(run).ExitCode)
 
 	// A process a signal killed has the signal and no exit code.
-	run.ExitCode, run.Signal = -1, 15
+	run.Exit, run.Signal = new(-1), 15
 	u = executionUpdate(run)
 	assert.Nil(t, u.ExitCode)
 	assert.Equal(t, "SIGTERM", u.Signal, "the signal goes out by name, numbers differ between platforms")

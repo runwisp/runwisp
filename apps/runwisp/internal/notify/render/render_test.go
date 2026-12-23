@@ -91,14 +91,14 @@ func TestRunDuration(t *testing.T) {
 func TestEventSentence(t *testing.T) {
 	start := time.Date(2026, 5, 14, 17, 11, 0, 0, time.UTC)
 	end := start.Add(300 * time.Millisecond)
-	withDur := &model.Run{StartedAt: &start, EndedAt: &end, ExitCode: 1}
-	noDur := &model.Run{ExitCode: 2}
+	withDur := &model.Run{StartedAt: &start, EndedAt: &end, Exit: new(1)}
+	noDur := &model.Run{Exit: new(2)}
 	daemonStoppedReason := model.ReasonDaemonStopped
 	daemonStopped := &model.Run{StartedAt: &start, EndedAt: &end, EndReason: &daemonStoppedReason}
 	unhealthyReason := model.ReasonUnhealthy
-	unhealthy := &model.Run{StartedAt: &start, EndedAt: &end, ExitCode: -1, EndReason: &unhealthyReason}
+	unhealthy := &model.Run{StartedAt: &start, EndedAt: &end, Exit: new(-1), EndReason: &unhealthyReason}
 	overflowReason := model.ReasonLogOverflow
-	overflow := &model.Run{ExitCode: -1, EndReason: &overflowReason}
+	overflow := &model.Run{Exit: new(-1), EndReason: &overflowReason}
 
 	cases := []struct {
 		name string

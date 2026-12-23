@@ -16,6 +16,7 @@ import {
     formatRelativeTime,
     formatRelativeTimeWithAbsolute,
     formatTimeHM,
+    sameClock,
 } from "./format.js";
 
 // The clock/date helpers below delegate to toLocaleTimeString / toLocaleDateString,
@@ -87,6 +88,18 @@ describe("formatDuration", () => {
     });
     it("returns hours only when remM = 0", () => {
         expect(formatDuration(2 * 3_600_000)).toBe("2h");
+    });
+});
+
+describe("sameClock", () => {
+    const winter = new Date("2026-12-01T12:00:00Z");
+    it("compares what the clocks show, not the zone names", () => {
+        expect(sameClock(winter, "Europe/Bratislava", "Europe/Prague")).toBe(true);
+        expect(sameClock(winter, "Europe/Bratislava", "UTC")).toBe(false);
+    });
+    it("answers for the given instant", () => {
+        expect(sameClock(winter, "Europe/London", "UTC")).toBe(true);
+        expect(sameClock(new Date("2026-07-01T12:00:00Z"), "Europe/London", "UTC")).toBe(false);
     });
 });
 

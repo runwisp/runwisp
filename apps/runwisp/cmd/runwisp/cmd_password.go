@@ -67,7 +67,7 @@ generated for the system service: 'sudo runwisp password' prints it.`,
 		if viewer, _ := cmd.Flags().GetBool("viewer"); viewer {
 			fetch, envVar, saved = client.MintViewerPassword, "RUNWISP_VIEWER_PASSWORD", nil
 		}
-		code := runPasswordVia(cmd.Context(), os.Stdout, os.Stderr, fetch, saved, socketPath, envVar, daemonNotRunningHint(flags))
+		code := runPasswordVia(cmd.Context(), os.Stdout, os.Stderr, fetch, saved, socketPath, envVar, noDaemonTitle(flags), daemonNotRunningHint(flags))
 		if code != passwordExitOK {
 			os.Exit(code)
 		}
@@ -82,7 +82,7 @@ func init() {
 // runPasswordVia prints the password fetch returns. When the daemon withholds
 // it, saved (if non-nil) may know the one `service install` saved. envVar names
 // the variable that would have supplied it, for the refusal message.
-func runPasswordVia(ctx context.Context, stdout, stderr io.Writer, fetch func(context.Context) (*server.LocalCredentialsBody, error), saved func() (string, bool), socketPath, envVar, notRunningHint string) int {
+func runPasswordVia(ctx context.Context, stdout, stderr io.Writer, fetch func(context.Context) (*server.LocalCredentialsBody, error), saved func() (string, bool), socketPath, envVar, notRunningTitle, notRunningHint string) int {
 	creds, err := fetch(ctx)
 	if err == nil {
 		fmt.Fprintln(stdout, creds.Password)
@@ -114,15 +114,15 @@ func runPasswordVia(ctx context.Context, stdout, stderr io.Writer, fetch func(co
 	}
 	if errors.Is(err, fs.ErrPermission) {
 		renderError(stderr,
-			fmt.Sprintf("cannot open the daemon socket at %s: %v", socketPath, err),
+			"cannot open the daemon's socket at "+socketPath,
 			"The daemon is running, but "+otherUserHint(socketOwner(socketPath), os.Args[1:])+".",
 			"")
 		return passwordExitUnreachable
 	}
 	if isTransportError(err) {
 		renderError(stderr,
-			fmt.Sprintf("daemon not running at %s: %v", socketPath, err),
-			fmt.Sprintf("The ephemeral password only exists while a daemon is up — %s.", notRunningHint),
+			notRunningTitle,
+			"The ephemeral password only exists while a daemon is up. "+sentence(notRunningHint),
 			"")
 		return passwordExitUnreachable
 	}

@@ -75,7 +75,7 @@ func (s *remoteDaemonStub) handler(t *testing.T) http.HandlerFunc {
 				TaskName:  "backup",
 				Status:    model.PhaseEnded,
 				EndReason: &reason,
-				ExitCode:  s.exitCode,
+				Exit:      new(s.exitCode),
 			})
 
 		default:

@@ -66,6 +66,22 @@ func init() {
 	demoCmd.Flags().BoolVar(&demoFlags.SeedOnly, "seed-only", false, "write the demo config to --config and seed --data, then exit without starting a daemon or TUI (for tooling that boots its own daemon)")
 }
 
+// hideDemoPathFlags drops --config and --data from demo's help: they only work
+// with --seed-only, whose own text names them. The flags belong to the root, so
+// they are hidden just while the help renders.
+func hideDemoPathFlags(demo *cobra.Command) {
+	help := demo.HelpFunc()
+	demo.SetHelpFunc(func(cmd *cobra.Command, args []string) {
+		for _, name := range []string{"config", "data"} {
+			if flag := cmd.Flag(name); flag != nil {
+				flag.Hidden = true
+				defer func() { flag.Hidden = false }()
+			}
+		}
+		help(cmd, args)
+	})
+}
+
 // demoPathFlagsRejection is the full demo's error for a --config or --data it
 // can't honor, since it runs in a throwaway temp dir.
 func demoPathFlagsRejection(configChanged, dataChanged bool) error {

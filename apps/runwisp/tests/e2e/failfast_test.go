@@ -60,7 +60,7 @@ echo after
 		waitForRunCount(t, client, "failfast", 1, 10*time.Second)
 
 		run := waitForEndedRun(t, client, "failfast")
-		assert.Equal(t, 127, run.ExitCode, "the run carries the failing command's exit code")
+		assert.Equal(t, 127, run.ExitCode(), "the run carries the failing command's exit code")
 		require.NotNil(t, run.EndReason)
 		assert.Equal(t, model.ReasonFailed, *run.EndReason)
 
@@ -77,7 +77,7 @@ echo after
 		waitForRunCount(t, client, "optout", 1, 10*time.Second)
 
 		run := waitForEndedRun(t, client, "optout")
-		assert.Equal(t, 0, run.ExitCode, "set +e restores continue-on-error")
+		assert.Equal(t, 0, run.ExitCode(), "set +e restores continue-on-error")
 
 		logBody, err := client.GetLogPage(t.Context(), run.ID, 0, 100)
 		require.NoError(t, err)

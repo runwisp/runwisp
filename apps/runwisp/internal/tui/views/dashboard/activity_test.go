@@ -47,9 +47,10 @@ func TestHealth(t *testing.T) {
 	tasks[3].Attention = &model.Run{IsFailure: true}
 	// Running again after a failure still needs attention.
 	tasks = append(tasks, TaskOverview{State: StateRunning, Attention: &model.Run{IsFailure: true}})
-	healthy, attention := Health(tasks)
+	healthy, attention, idle := Health(tasks)
 	assert.Equal(t, 3, healthy)
 	assert.Equal(t, 2, attention)
+	assert.Equal(t, 2, idle, "paused and stopped")
 }
 
 func TestNiceCeil(t *testing.T) {

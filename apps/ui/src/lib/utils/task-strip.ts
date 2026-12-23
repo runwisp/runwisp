@@ -195,7 +195,7 @@ function cronStrip({
 
 function manualStrip({ task }: TaskStripInput): TaskStripModel {
     return {
-        badge: failedBadge(task) ?? { text: "Manual only", kind: "manual" },
+        badge: failedBadge(task) ?? { text: "Manual", kind: "manual" },
         sentence: [
             t("Runs only when triggered: here, "),
             { text: "runwisp run", mono: true },

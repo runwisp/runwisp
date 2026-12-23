@@ -112,7 +112,7 @@
 >
     <div class="grid grid-cols-1 gap-x-6 gap-y-3 @xl:grid-cols-2">
         {#each plots as plot (plot.label)}
-            {@const read = picked ?? newest}
+            {const read = $derived(picked ?? newest)}
             <UsagePlot
                 testid="usage-plot-{plot.label.toLowerCase()}"
                 class={plot.color}
@@ -147,13 +147,15 @@
                         </linearGradient>
                     </defs>
                     {#each stretches as stretch (stretch[0]?.startAt)}
-                        {@const line = stretchLine(
-                            stretch,
-                            (at) => share(at) * WIDTH,
-                            (p) => height(plot, p),
+                        {const line = $derived(
+                            stretchLine(
+                                stretch,
+                                (at) => share(at) * WIDTH,
+                                (p) => height(plot, p),
+                            ),
                         )}
-                        {@const start = share(stretch[0]?.startAt ?? from) * WIDTH}
-                        {@const end = share(stretch.at(-1)?.endAt ?? to) * WIDTH}
+                        {const start = $derived(share(stretch[0]?.startAt ?? from) * WIDTH)}
+                        {const end = $derived(share(stretch.at(-1)?.endAt ?? to) * WIDTH)}
                         <path
                             d="M{String(start)},{String(HEIGHT)} L{line} L{String(end)},{String(
                                 HEIGHT,
@@ -178,8 +180,8 @@
                     ></div>
                 {/if}
                 {#if picked ?? (live && newest)}
-                    {@const at = picked ? middle(picked) : (newest?.endAt ?? to)}
-                    {@const p = picked ?? newest}
+                    {const at = $derived(picked ? middle(picked) : (newest?.endAt ?? to))}
+                    {const p = $derived(picked ?? newest)}
                     {#if p}
                         <span
                             class="absolute size-[7px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-current ring-2 ring-surface-raised"

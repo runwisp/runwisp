@@ -162,7 +162,7 @@
             <span class={headerClass}>Status</span>
             <div class="grid grid-cols-2 gap-x-3 gap-y-1.5">
                 {#each STATUS_BUCKETS as bucket (bucket.key)}
-                    {@const state = bucketState(filters.statuses, bucket)}
+                    {const state = $derived(bucketState(filters.statuses, bucket))}
                     <label class="flex cursor-pointer items-center gap-2">
                         <input
                             type="checkbox"

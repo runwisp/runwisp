@@ -23,7 +23,7 @@ func endedRun() *model.Run {
 		TaskName:     "backup-db",
 		Status:       model.PhaseEnded,
 		EndReason:    new(model.ReasonFailed),
-		ExitCode:     7,
+		Exit:         new(7),
 		TriggeredBy:  model.TriggeredByCron,
 		RetryAttempt: 1,
 		RetryOfRunID: &parent,
@@ -96,7 +96,7 @@ func TestRunDetailDialog_View_SuccessServiceInstance(t *testing.T) {
 		TaskName:      "web",
 		Status:        model.PhaseEnded,
 		EndReason:     new(model.ReasonSuccess),
-		ExitCode:      0,
+		Exit:          new(0),
 		TriggeredBy:   model.TriggeredByAPI,
 		InstanceIndex: 1,
 		StartedAt:     &start,
@@ -107,7 +107,7 @@ func TestRunDetailDialog_View_SuccessServiceInstance(t *testing.T) {
 	d := NewRunDetailDialog(run, true, 3)
 	out := d.View(80, 30)
 
-	for _, want := range []string{"web #2", "success", "Exit code", "0", "Instance", "Started", "Ended", "Params"} {
+	for _, want := range []string{"web #2", "succeeded", "Exit code", "0", "Instance", "Started", "Ended", "Params"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("success service run view missing %q\n%s", want, out)
 		}
@@ -233,7 +233,7 @@ func TestRunDetailDialog_View_RedirectedOutput(t *testing.T) {
 // has no exit code to show, only the fact.
 func TestRunDetailDialog_View_DidNotStart(t *testing.T) {
 	run := endedRun()
-	run.ExitCode = -1
+	run.Exit = new(-1)
 	run.StdoutLines, run.StderrLines = nil, nil
 	out := NewRunDetailDialog(run, false, 1).View(80, 34)
 	if !strings.Contains(out, "didn't start") || strings.Contains(out, "-1") {

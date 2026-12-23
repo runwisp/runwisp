@@ -33,6 +33,7 @@ type LogSearchInput struct {
 	Q             string `query:"q" minLength:"1" maxLength:"1024" doc:"Substring (or regex when regex=true) to search for"`
 	Regex         bool   `query:"regex" doc:"Treat q as an RE2 regular expression"`
 	CaseSensitive bool   `query:"case" doc:"Match case-sensitively (default is case-insensitive)"`
+	FirstPerRun   bool   `query:"firstPerRun" doc:"Return only the first matching line of each run, to find which runs match"`
 	Limit         int    `query:"limit" minimum:"1" maximum:"1000" doc:"Max hits returned (default 200)"`
 	Cursor        string `query:"cursor" doc:"Opaque continuation token returned by a previous call"`
 }
@@ -98,7 +99,7 @@ func (srv *Server) humaSearchLogs(ctx context.Context, input *LogSearchInput) (*
 		})
 	}
 
-	hits, scanCursor, scanned, err := logsearch.ScanTask(ctx, runs, matcherFactory, logsearch.ScanOpts{MaxHits: input.Limit}, resumeRunID, firstN)
+	hits, scanCursor, scanned, err := logsearch.ScanTask(ctx, runs, matcherFactory, logsearch.ScanOpts{MaxHits: input.Limit, FirstPerRun: input.FirstPerRun}, resumeRunID, firstN)
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			// The client went away mid-scan, so there is nothing to log.

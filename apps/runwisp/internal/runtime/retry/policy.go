@@ -28,7 +28,7 @@ func IsFailedExecution(reason model.EndReason) bool {
 func shouldReRun(task *model.Task, run *model.Run) bool {
 	return run.EndReason != nil &&
 		IsFailedExecution(*run.EndReason) &&
-		task.IsFailureReason(*run.EndReason, run.ExitCode, run.OutputMatched)
+		task.IsFailureReason(*run.EndReason, run.ExitCode(), run.OutputMatched)
 }
 
 func ShouldRestart(task *model.Task, run *model.Run) bool {

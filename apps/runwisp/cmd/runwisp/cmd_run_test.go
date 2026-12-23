@@ -30,19 +30,19 @@ func TestExitCodeFromRun_Nil(t *testing.T) {
 
 func TestExitCodeFromRun_Success(t *testing.T) {
 	r := model.ReasonSuccess
-	run := &model.Run{ExitCode: 0, EndReason: &r}
+	run := &model.Run{Exit: new(0), EndReason: &r}
 	assert.Equal(t, 0, exitCodeFromRun(run))
 }
 
 func TestExitCodeFromRun_FailedPropagatesExitCode(t *testing.T) {
 	r := model.ReasonFailed
-	run := &model.Run{ExitCode: 42, EndReason: &r}
+	run := &model.Run{Exit: new(42), EndReason: &r}
 	assert.Equal(t, 42, exitCodeFromRun(run))
 }
 
 func TestExitCodeFromRun_FailedWithZeroExitCodeIsNonZero(t *testing.T) {
 	for _, r := range []model.EndReason{model.ReasonFailed, model.ReasonTimeout, model.ReasonStopped} {
-		run := &model.Run{ExitCode: 0, EndReason: &r}
+		run := &model.Run{Exit: new(0), EndReason: &r}
 		assert.Equal(t, 1, exitCodeFromRun(run), string(r))
 	}
 }
@@ -51,13 +51,13 @@ func TestExitCodeFromRun_FailedWithZeroExitCodeIsNonZero(t *testing.T) {
 // which os.Exit would turn into 255.
 func TestExitCodeFromRun_NegativeExitCodeIsOne(t *testing.T) {
 	for _, r := range []model.EndReason{model.ReasonSkipped, model.ReasonQueueFull} {
-		run := &model.Run{ExitCode: -1, EndReason: &r}
+		run := &model.Run{Exit: new(-1), EndReason: &r}
 		assert.Equal(t, 1, exitCodeFromRun(run), string(r))
 	}
 }
 
 func TestExitCodeFromRun_NoEndReason(t *testing.T) {
-	run := &model.Run{ExitCode: 99, EndReason: nil}
+	run := &model.Run{Exit: new(99), EndReason: nil}
 	assert.Equal(t, 0, exitCodeFromRun(run))
 }
 
@@ -181,7 +181,7 @@ func TestRunExec_DaemonFlagRequiresDaemon(t *testing.T) {
 
 	exitCode, err := runExec(t.Context(), "anything", Flags{DataDir: t.TempDir()})
 	assert.Equal(t, 0, exitCode)
-	require.ErrorContains(t, err, "--daemon was set")
+	require.ErrorContains(t, err, "no daemon is running")
 }
 
 func TestRunExec_StandaloneFlagForbidsDaemon(t *testing.T) {
@@ -309,7 +309,7 @@ func TestRunExecViaDaemon_DaemonUnreachable(t *testing.T) {
 	// No socket created — apiclient.NewUnix will fail HealthCheck.
 	exitCode, err := runExecViaDaemon(t.Context(), "anything", Flags{DataDir: t.TempDir()}, nil, false)
 	assert.Equal(t, 0, exitCode)
-	require.ErrorContains(t, err, "daemon is not reachable")
+	require.ErrorContains(t, err, "no daemon is running")
 }
 
 func TestRunExecStandalone_HappyPath_EchoTaskExitsZero(t *testing.T) {
@@ -448,7 +448,7 @@ func TestRunOutcomeLogSaysHowTheRunEnded(t *testing.T) {
 	start := time.Unix(100, 0)
 	end := start.Add(6 * time.Second)
 	reason := model.ReasonTimeout
-	level, msg, args := runOutcomeLog("backup", &model.Run{EndReason: &reason, IsFailure: true, ExitCode: -1, StartedAt: &start, EndedAt: &end})
+	level, msg, args := runOutcomeLog("backup", &model.Run{EndReason: &reason, IsFailure: true, Exit: new(-1), StartedAt: &start, EndedAt: &end})
 	assert.Equal(t, slog.LevelError, level)
 	assert.Equal(t, "Task failed", msg)
 	assert.Equal(t, []any{"name", "backup", "reason", "timeout", "duration", "6s", "exit", 1}, args)
@@ -462,7 +462,7 @@ func TestRunOutcomeLogSaysHowTheRunEnded(t *testing.T) {
 
 	// A process that never started has no exit code to quote.
 	failed := model.ReasonFailed
-	noStart := &model.Run{Status: model.PhaseEnded, EndReason: &failed, IsFailure: true, ExitCode: -1}
+	noStart := &model.Run{Status: model.PhaseEnded, EndReason: &failed, IsFailure: true, Exit: new(-1)}
 	level, msg, args = runOutcomeLog("backup", noStart)
 	assert.Equal(t, slog.LevelError, level)
 	assert.Equal(t, "Task didn't start", msg)

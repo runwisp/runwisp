@@ -83,7 +83,7 @@
     {:else if token.type === "br"}
         <br />
     {:else if token.type === "link" || token.type === "image"}
-        {@const href = safeHref(token.href)}
+        {const href = $derived(safeHref(token.href))}
         {#if href}
             <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
             <a {href} target="_blank" rel="noopener noreferrer">

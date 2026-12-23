@@ -60,8 +60,8 @@
 
 <section class="flex min-w-0 flex-col gap-3" data-testid="chat-turn" data-run={turn.run.id}>
     {#if layout.command}
-        {@const { command } = layout}
-        {@const failed = command.status === "failed"}
+        {const command = $derived(layout.command)}
+        {const failed = $derived(command.status === "failed")}
         <button
             type="button"
             onclick={onShowLog}

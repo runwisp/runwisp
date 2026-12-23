@@ -88,6 +88,38 @@ func TestControlTargets_TaskStopSaysTask(t *testing.T) {
 	assert.Contains(t, buf.String(), `Task "backup" stopped.`)
 }
 
+// A verb that changes nothing says so, but is still sent: a stop also cancels a
+// retry waiting out its delay.
+func TestControlTargets_NoEffectIsSaid(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	mux.HandleFunc("/api/tasks", tasksHandler(`
+		{"name":"idle","kind":"task","manualTrigger":true},
+		{"name":"busy","kind":"task","manualTrigger":true},
+		{"name":"paused","kind":"task","manualTrigger":true,"cron":"@daily","pausedAt":"2026-07-14T09:30:00Z"},
+		{"name":"web","kind":"service","manualTrigger":true,"service":{"state":"stopped"}}`))
+	mux.HandleFunc("/api/runs", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"items":[{"id":"r1","taskName":"busy","status":"pending"}],"total":1}`))
+	})
+	sent := 0
+	mux.HandleFunc("POST /api/tasks/{name}/{verb}", func(w http.ResponseWriter, _ *http.Request) {
+		sent++
+		w.WriteHeader(http.StatusOK)
+	})
+	f, buf, cmd := serveServiceSocket(t, mux)
+
+	require.NoError(t, stopTargets(cmd, f, "idle", "busy", "web"))
+	require.NoError(t, controlTargets(cmd, f, remoteFlags{}, []string{"paused"}, pauseVerb, false))
+	require.NoError(t, controlTargets(cmd, f, remoteFlags{}, []string{"idle"}, resumeVerb, false))
+	assert.Equal(t, `Task "idle" was not running.
+Task "busy" stopped.
+Service "web" was already stopped.
+Task "paused" was already paused.
+Task "idle" was not paused.
+`, buf.String())
+	assert.Equal(t, 5, sent)
+}
+
 // An unknown name alongside a valid one fails before anything is dispatched,
 // so a typo in a multi-target command acts on nothing at all.
 func TestControlTargets_UnknownNameFailsBeforeDispatch(t *testing.T) {

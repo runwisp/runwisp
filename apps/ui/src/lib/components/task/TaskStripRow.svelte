@@ -113,7 +113,7 @@
 
 {#snippet runLink(className: string, fold: boolean)}
     {#if model.link?.runId}
-        {@const runId = model.link.runId}
+        {const runId = $derived(model.link.runId)}
         <button
             type="button"
             data-fold={fold ? "link" : undefined}
@@ -184,7 +184,7 @@
 
     <div class="ml-auto flex shrink-0 items-center gap-1.5">
         {#each model.actions as action, i (action.kind + action.label)}
-            {@const Icon = ICONS[action.kind]}
+            {const Icon = $derived(ICONS[action.kind])}
             <Button
                 variant={action.primary ? "primary" : "secondary"}
                 size={bar ? "xs" : "sm"}

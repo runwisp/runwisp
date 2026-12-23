@@ -141,6 +141,8 @@ failed 3 times`. Do not set the whole line mono to avoid a nested span.
 
 - **Focus ring:** `2px solid` teal-bright (`--rw-ring`), offset 2px. Keep it crisp — no big
   soft glow rings.
+- **Checkboxes** outline an empty box in `on-surface-faint`: the hairline `outline` disappears on
+  a dark card, and an empty box has nothing else to show.
 - **Hover:** lift toward teal — border goes `border-outline-hover`, text/icon can go
   `text-primary`; ghost surfaces get `bg-surface-sunken`.
 - **Cursor:** anything clickable shows the hand. The base layer sets `cursor: pointer` on

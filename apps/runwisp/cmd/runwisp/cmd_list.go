@@ -25,8 +25,8 @@ var listCmd = &cobra.Command{
 	Use:   "list",
 	Short: "Show configured tasks and their schedules",
 	Long: `Reads the configuration file and displays all configured tasks as a formatted
-table. When a daemon is running on this data dir, each service also shows its
-live state (RUNNING, DEGRADED, STOPPED or FATAL).
+table. When a daemon is running on this data dir, each task also shows its next
+run and each service its live state (RUNNING, DEGRADED, STOPPED or FATAL).
 
 With --url (or RUNWISP_URL), the tasks come from a remote daemon instead of the
 local runwisp.toml.`,
@@ -62,12 +62,13 @@ func runList(ctx context.Context, out io.Writer, f Flags, rf remoteFlags, asJSON
 	live, cronChanged := liveState(ctx, f)
 	tasks := make([]model.TaskResponse, len(cfg.Tasks))
 	for i, task := range cfg.Tasks {
-		tasks[i] = model.TaskResponse{Task: task, Service: live[task.Name]}
+		now := live[task.Name]
+		tasks[i] = model.TaskResponse{Task: task, Service: now.Service, NextRunAt: now.NextRunAt, PausedAt: now.PausedAt}
 	}
 	if err := writeTaskList(out, tasks, asJSON); err != nil || asJSON {
 		return err
 	}
-	// A footer, not a column, so the table's shape stays stable for parsers.
+	// A footer, as it is about the config and not one task.
 	if footer := promoteStagedFooter(cfg, f.CfgFile); footer != "" {
 		fmt.Fprintf(out, "\n%s\n", footer)
 	}
@@ -118,10 +119,10 @@ func writeTaskList(out io.Writer, tasks []model.TaskResponse, asJSON bool) error
 // holds up a listing the config alone can answer.
 const liveStateTimeout = 2 * time.Second
 
-// liveState asks the local daemon for each service's supervisor state and the
-// crontabs changed since it loaded them. Both are nil when no daemon answers in
+// liveState asks the local daemon for each task's live state and the crontabs
+// changed since it loaded them. Both are nil when no daemon answers in
 // time; list then shows the config alone.
-func liveState(ctx context.Context, f Flags) (map[string]*model.ServiceStatus, []string) {
+func liveState(ctx context.Context, f Flags) (map[string]model.TaskResponse, []string) {
 	ctx, cancel := context.WithTimeout(ctx, liveStateTimeout)
 	defer cancel()
 	client := apiclient.NewUnix(localAPISocketPath(f))
@@ -129,9 +130,9 @@ func liveState(ctx context.Context, f Flags) (map[string]*model.ServiceStatus, [
 	if err != nil {
 		return nil, nil
 	}
-	live := make(map[string]*model.ServiceStatus, len(tasks))
+	live := make(map[string]model.TaskResponse, len(tasks))
 	for _, t := range tasks {
-		live[t.Name] = t.Service
+		live[t.Name] = t
 	}
 	var cronChanged []string
 	if info, err := client.GetDaemonInfo(ctx); err == nil {
@@ -146,9 +147,10 @@ func renderTaskTable(out io.Writer, tasks []model.TaskResponse) error {
 		return nil
 	}
 
+	truncate := isTerminal(out)
 	w := tabwriter.NewWriter(out, 0, 0, 3, ' ', 0)
-	fmt.Fprintln(w, "NAME\tSCHEDULE\tCONCURRENCY\tPOLICY\tTRIGGER\tDESCRIPTION")
-	fmt.Fprintln(w, "----\t--------\t-----------\t------\t-------\t-----------")
+	fmt.Fprintln(w, "NAME\tSCHEDULE\tCONCURRENCY\tPOLICY\tTRIGGER\tNEXT RUN\tDESCRIPTION")
+	fmt.Fprintln(w, "----\t--------\t-----------\t------\t-------\t--------\t-----------")
 
 	for _, task := range tasks {
 		var schedule string
@@ -179,19 +181,39 @@ func renderTaskTable(out io.Writer, tasks []model.TaskResponse) error {
 		}
 
 		desc := task.Description
-		if r := []rune(desc); len(r) > 50 {
-			desc = string(r[:47]) + "..."
+		if truncate {
+			desc = shortDescription(desc)
 		}
 
-		fmt.Fprintf(w, "%s\t%s\t%d\t%s\t%s\t%s\n",
+		fmt.Fprintf(w, "%s\t%s\t%d\t%s\t%s\t%s\t%s\n",
 			task.Name,
 			schedule,
 			task.MaxConcurrent,
 			policy,
 			trigger,
+			nextRunCell(task),
 			desc,
 		)
 	}
 
 	return w.Flush()
+}
+
+func shortDescription(s string) string {
+	if r := []rune(s); len(r) > 50 {
+		return string(r[:47]) + "..."
+	}
+	return s
+}
+
+// nextRunCell is "-" for a task without a schedule and when no daemon answered.
+func nextRunCell(t model.TaskResponse) string {
+	switch {
+	case t.PausedAt != nil:
+		return "paused"
+	case t.NextRunAt != nil:
+		return t.NextRunAt.Local().Format("2006-01-02 15:04")
+	default:
+		return "-"
+	}
 }

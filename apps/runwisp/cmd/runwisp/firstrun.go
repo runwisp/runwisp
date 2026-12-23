@@ -37,10 +37,7 @@ func scaffoldIfMissing(f Flags) (installed bool, err error) {
 	}
 	// Without a terminal there is nobody to ask.
 	if !term.IsTerminal(int(os.Stdin.Fd())) {
-		return false, &userFacingError{
-			title:   fmt.Sprintf("no runwisp.toml at %s", configLocation(f.CfgFile)),
-			details: "Run `runwisp` in a terminal to create one, or pass --config.",
-		}
+		return false, noConfigError(f.CfgFile)
 	}
 	return promptAndScaffold(f, os.Stdin, os.Stderr)
 }

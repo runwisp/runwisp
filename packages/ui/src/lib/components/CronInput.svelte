@@ -7,6 +7,7 @@
     import Modal from "./Modal.svelte";
     import cronstrue from "cronstrue";
     import { CronExpressionParser } from "cron-parser";
+    import { sameClock } from "../utils/format.js";
 
     let {
         value = $bindable(),
@@ -52,7 +53,9 @@
             timeZone: timezone,
             timeZoneName: "short",
         });
-        if (timezone === Intl.DateTimeFormat().resolvedOptions().timeZone) return zoned;
+        if (sameClock(date, timezone, Intl.DateTimeFormat().resolvedOptions().timeZone)) {
+            return zoned;
+        }
         const local = date.toLocaleString(undefined, {
             weekday: "short",
             hour: "2-digit",

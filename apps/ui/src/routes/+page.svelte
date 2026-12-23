@@ -17,7 +17,8 @@
     import type { Run, RunActivity } from "@runwisp/common";
 
     const RECENT_RUN_LIMIT = 16;
-    const RUNNING_RUN_LIMIT = 8;
+    // The API's maximum page: the overview counts these.
+    const RUNNING_RUN_LIMIT = 1000;
     const ACTIVITY_HOURS = 24;
     // Run events refetch the activity chart after this pause, so a burst of
     // runs costs one request; the interval rolls the window over idle hours.

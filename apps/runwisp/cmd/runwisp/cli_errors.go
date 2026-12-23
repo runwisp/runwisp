@@ -113,14 +113,41 @@ func insideRun() bool {
 	return os.Getenv("RUNWISP_INSTANCE_INDEX") != ""
 }
 
-// daemonUnreachableHint is daemonNotRunningHint for a connection that failed
-// with err. A socket this user may not open belongs to a running daemon, so
-// starting one here would be a second daemon, not the fix.
-func daemonUnreachableHint(f Flags, err error) string {
-	if errors.Is(err, fs.ErrPermission) {
-		return otherUserHint(socketOwner(localAPISocketPath(f)), os.Args[1:])
+// noDaemonError is what every command that needs a local daemon says when none
+// runs.
+func noDaemonError(f Flags) error {
+	if svcErr := systemServiceError(f, os.Args[1:]...); svcErr != nil {
+		return svcErr
 	}
-	return daemonNotRunningHint(f)
+	return &userFacingError{title: noDaemonTitle(f), details: sentence(controlNotRunningHint(f))}
+}
+
+func noDaemonTitle(f Flags) string {
+	if f.Socket != "" {
+		return "no daemon is running at " + f.Socket
+	}
+	return "no daemon is running on data dir " + absPathOrFallback(f.DataDir)
+}
+
+func sentence(s string) string {
+	return strings.ToUpper(s[:1]) + strings.TrimSuffix(s[1:], ".") + "."
+}
+
+// localUnreachableError explains a failed connection to the local socket. A
+// socket this user may not open belongs to a running daemon, so starting one here
+// would be a second daemon, not the fix.
+func localUnreachableError(f Flags, err error) error {
+	socket := localAPISocketPath(f)
+	switch {
+	case errors.Is(err, fs.ErrPermission):
+		return &userFacingError{
+			title:   "cannot open the daemon's socket at " + socket,
+			details: "The daemon is running, but " + otherUserHint(socketOwner(socket), os.Args[1:]) + ".",
+		}
+	case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ECONNREFUSED):
+		return noDaemonError(f)
+	}
+	return fmt.Errorf("the daemon at %s failed its health check: %w", socket, err)
 }
 
 // otherUserHint says to run the same command as the daemon's user. owner is
@@ -176,14 +203,26 @@ func systemDaemonElsewhere(f Flags) bool {
 	return err == nil
 }
 
+// configMissing tells a missing f.CfgFile from a missing file it includes.
+func configMissing(f Flags, err error) bool {
+	if !errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+	_, statErr := os.Stat(f.CfgFile)
+	return errors.Is(statErr, fs.ErrNotExist)
+}
+
 // configLoadError wraps a failure to load f.CfgFile. A missing file on a box
 // with the system service gets the command that reaches root's config.
 func configLoadError(f Flags, err error) error {
-	if errors.Is(err, fs.ErrNotExist) && systemDaemonElsewhere(f) {
-		return &userFacingError{
-			title:   fmt.Sprintf("there is no %s here", f.CfgFile),
-			details: systemServiceHint(os.Args[1:]...),
+	if configMissing(f, err) {
+		if systemDaemonElsewhere(f) {
+			return &userFacingError{
+				title:   fmt.Sprintf("there is no %s here", f.CfgFile),
+				details: systemServiceHint(os.Args[1:]...),
+			}
 		}
+		return noConfigError(f.CfgFile)
 	}
 	return fmt.Errorf("failed to load %s: %w", f.CfgFile, err)
 }
@@ -404,6 +443,7 @@ func noConfigError(path string) error {
 	return &userFacingError{
 		title: fmt.Sprintf("no runwisp.toml found at %s", configLocation(path)),
 		details: "Create one to define your tasks:\n" +
+			"  - Run `runwisp` in a terminal to set one up, or pass --config if it is elsewhere\n" +
 			"  - See https://docs.runwisp.com/configuration/overview/ for the format\n" +
 			"  - Or run `runwisp demo` to explore a fully-populated instance without writing one",
 	}

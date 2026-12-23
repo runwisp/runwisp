@@ -14,7 +14,7 @@
     import { displayStatus, type Run } from "@runwisp/common";
     import { RUN_STATUS_CONFIG } from "./status-config.js";
     import { humanizeStatus } from "./run-filters.js";
-    import { runEndMarker } from "./run-helpers.js";
+    import { RUN_VERDICTS, runEndMarker, runNeverStarted } from "./run-helpers.js";
     import { ICON_BUTTON, ICON_BUTTON_ON } from "../button-styles.js";
 
     let {
@@ -65,6 +65,12 @@
     let status = $derived(displayStatus(run.status, run.endReason));
     let config = $derived(RUN_STATUS_CONFIG[status]);
     let endMarker = $derived(runEndMarker(status));
+    // A run that never ran has no output to miss, so say why it didn't run.
+    let neverRanText = $derived.by(() => {
+        if (runNeverStarted(run)) return "The process could not be started.";
+        if (run.status !== "ended") return undefined;
+        return run.startedAt && RUN_VERDICTS[status].timed ? undefined : config.description;
+    });
 
     let logConsole = $state<{ onStream: (event: LogEvent) => void } | null>(null);
 
@@ -355,6 +361,7 @@
                     : undefined}
                 bind:wrap
                 {outputRedirect}
+                emptyText={neverRanText}
                 class="min-h-0 flex-1"
                 {highlightLine}
                 endLabel={endMarker.label}

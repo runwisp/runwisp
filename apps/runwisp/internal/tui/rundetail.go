@@ -91,7 +91,7 @@ func (d *RunDetailDialog) facts(row func(label, value string, color color.Color)
 	if run.NeverStarted() {
 		out = append(out, row("Exit code", "didn't start", uikit.ColorError))
 	} else if run.Status == model.PhaseEnded {
-		out = append(out, row("Exit code", strconv.Itoa(run.ExitCode), exitCodeColor(run.ExitCode)))
+		out = append(out, row("Exit code", strconv.Itoa(run.ExitCode()), exitCodeColor(run.ExitCode())))
 	}
 	out = append(out, row("Triggered", string(run.TriggeredBy), uikit.ColorText))
 	if d.isService || d.instanceCount > 1 {

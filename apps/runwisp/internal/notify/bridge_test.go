@@ -25,7 +25,7 @@ func TestMapEvent_SkipNeverNotifies(t *testing.T) {
 		TaskName:  "health-probe",
 		Status:    model.PhaseEnded,
 		EndReason: &skipped,
-		ExitCode:  -1,
+		Exit:      new(-1),
 	}
 
 	for _, et := range []events.EventType{
@@ -61,7 +61,7 @@ func TestMapEvent_ReplyOnlyNotifiesItsQuestion(t *testing.T) {
 		TaskName:  "backup",
 		Status:    model.PhaseEnded,
 		EndReason: &agentFailed,
-		ExitCode:  -1,
+		Exit:      new(-1),
 		IsFailure: true,
 		ChatID:    &chat,
 		Message:   &message,
@@ -281,7 +281,7 @@ func TestRunReasonString_WithDuration(t *testing.T) {
 	end := now.Add(5 * time.Second)
 	run := &model.Run{
 		EndReason: &r,
-		ExitCode:  1,
+		Exit:      new(1),
 		StartedAt: &now,
 		EndedAt:   &end,
 	}
@@ -296,7 +296,7 @@ func TestRunReasonString_KilledRunHasNoExitCode(t *testing.T) {
 	r := model.ReasonTimeout
 	now := time.Now()
 	end := now.Add(12 * time.Millisecond)
-	run := &model.Run{EndReason: &r, ExitCode: -1, StartedAt: &now, EndedAt: &end}
+	run := &model.Run{EndReason: &r, Exit: new(-1), StartedAt: &now, EndedAt: &end}
 	assert.Equal(t, "timeout after 12ms", runReasonString(run, ""))
 }
 

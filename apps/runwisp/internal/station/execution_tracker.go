@@ -189,8 +189,8 @@ func executionUpdate(run *model.Run) *protocol.ExecutionUpdate {
 	update.IsFailure = new(run.IsFailure)
 	// The exit code is only the process's own: a run that never started, or
 	// one a signal killed, has none, and the signal is sent instead.
-	if run.ExitCode >= 0 {
-		update.ExitCode = new(run.ExitCode)
+	if run.ExitCode() >= 0 {
+		update.ExitCode = new(run.ExitCode())
 	}
 	if run.Signal > 0 {
 		update.Signal = signalName(run.Signal)

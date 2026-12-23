@@ -126,6 +126,7 @@ func init() {
 	)
 
 	installAgentHelpPointer(rootCmd, func() bool { return term.IsTerminal(int(os.Stdout.Fd())) })
+	hideDemoPathFlags(demoCmd)
 }
 
 // installAgentHelpPointer appends the machine-readable docs pointer to every

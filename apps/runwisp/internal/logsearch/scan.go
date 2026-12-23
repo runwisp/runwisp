@@ -47,6 +47,9 @@ type RunRef struct {
 type ScanOpts struct {
 	// MaxHits <= 0 means DefaultMaxHits; MaxHitsCeiling caps it.
 	MaxHits int
+	// FirstPerRun returns only each run's first match, so one chatty run can't
+	// fill a page.
+	FirstPerRun bool
 }
 
 // Cursor says where the next page starts. NextN is the first line of RunID still
@@ -119,7 +122,7 @@ func ScanTask(ctx context.Context, runs []RunRef, matcherFactory func() Matcher,
 		return nil, nil, 0, nil
 	}
 
-	results, scanned, err := scanPending(ctx, pending, matcherFactory, maxHits, firstN)
+	results, scanned, err := scanPending(ctx, pending, matcherFactory, maxHits, opts.FirstPerRun, firstN)
 	if err != nil {
 		return nil, nil, scanned, err
 	}
@@ -154,7 +157,7 @@ func runStartIndex(runs []RunRef, startAfterRunID string) int {
 // A run beyond the first ScanWorkers starts once an earlier one finished, so it
 // looks only for the hits still missing. The first wave each gets the full
 // maxHits: sharing one budget would make results depend on goroutine timing.
-func scanPending(ctx context.Context, pending []RunRef, matcherFactory func() Matcher, maxHits int, firstN int64) ([]runResult, int, error) {
+func scanPending(ctx context.Context, pending []RunRef, matcherFactory func() Matcher, maxHits int, firstPerRun bool, firstN int64) ([]runResult, int, error) {
 	results := make([]runResult, len(pending))
 
 	g, gctx := errgroup.WithContext(ctx)
@@ -182,13 +185,13 @@ func scanPending(ctx context.Context, pending []RunRef, matcherFactory func() Ma
 				}
 				perRunMax = int(budget)
 			}
-			hits, more, err := ScanRun(gctx, r, matcherFactory(), perRunMax, skipN)
+			res, err := scanOne(gctx, r, matcherFactory(), perRunMax, firstPerRun, skipN)
 			if err != nil {
 				return err
 			}
-			remaining.Add(-int64(len(hits)))
+			remaining.Add(-int64(len(res.hits)))
 			mu.Lock()
-			results[i] = runResult{hits: hits, more: more}
+			results[i] = res
 			scanned++
 			mu.Unlock()
 			return nil
@@ -198,6 +201,15 @@ func scanPending(ctx context.Context, pending []RunRef, matcherFactory func() Ma
 		return nil, scanned, err
 	}
 	return results, scanned, nil
+}
+
+// scanOne scans one run. With firstPerRun its first match finishes the run.
+func scanOne(ctx context.Context, r RunRef, m Matcher, maxHits int, firstPerRun bool, skipN int64) (runResult, error) {
+	if firstPerRun {
+		maxHits = 1
+	}
+	hits, more, err := ScanRun(ctx, r, m, maxHits, skipN)
+	return runResult{hits: hits, more: more && !firstPerRun}, err
 }
 
 // flattenResults joins the hits in run order up to maxHits, with a Cursor for

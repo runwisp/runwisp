@@ -187,8 +187,8 @@ func runReasonString(run *model.Run, errMsg string) string {
 			duration = " after " + roundDuration(d).String()
 		}
 		// -1 means the daemon killed it, so there is no code to report.
-		if run.ExitCode > 0 {
-			return fmt.Sprintf("%s exit %d%s", *run.EndReason, run.ExitCode, duration)
+		if run.ExitCode() > 0 {
+			return fmt.Sprintf("%s exit %d%s", *run.EndReason, run.ExitCode(), duration)
 		}
 		return fmt.Sprintf("%s%s", *run.EndReason, duration)
 	}

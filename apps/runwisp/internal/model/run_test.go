@@ -4,6 +4,7 @@
 package model
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -110,7 +111,7 @@ func TestRun_Duration(t *testing.T) {
 
 func TestRun_NeverStarted(t *testing.T) {
 	ended := func(reason EndReason, exit int, lines *int64) *Run {
-		return &Run{Status: PhaseEnded, EndReason: &reason, ExitCode: exit, StdoutLines: lines, StderrLines: lines}
+		return &Run{Status: PhaseEnded, EndReason: &reason, Exit: new(exit), StdoutLines: lines, StderrLines: lines}
 	}
 	assert.True(t, ended(ReasonFailed, -1, nil).NeverStarted(), "spawn failure: -1 and no line counts")
 	assert.True(t, ended(ReasonStartFailed, -1, nil).NeverStarted())
@@ -118,5 +119,15 @@ func TestRun_NeverStarted(t *testing.T) {
 	assert.False(t, ended(ReasonFailed, -1, new(int64(3))).NeverStarted(), "killed by a signal after printing: it ran")
 	assert.False(t, ended(ReasonFailed, 2, nil).NeverStarted(), "a real exit code")
 	assert.False(t, ended(ReasonMissed, -1, nil).NeverStarted(), "not a failure to start")
-	assert.False(t, (&Run{Status: PhaseRunning, ExitCode: -1}).NeverStarted())
+	assert.False(t, (&Run{Status: PhaseRunning, Exit: new(-1)}).NeverStarted())
+}
+
+func TestRun_ExitCodeInJSONOnlyOnceEnded(t *testing.T) {
+	running, err := json.Marshal(Run{Status: PhaseRunning})
+	require.NoError(t, err)
+	assert.NotContains(t, string(running), "exitCode")
+
+	ended, err := json.Marshal(Run{Status: PhaseEnded, Exit: new(0)})
+	require.NoError(t, err)
+	assert.Contains(t, string(ended), `"exitCode":0`)
 }

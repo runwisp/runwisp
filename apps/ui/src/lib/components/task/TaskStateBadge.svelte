@@ -76,7 +76,7 @@
 {/snippet}
 
 {#if badge.runId}
-    {@const runId = badge.runId}
+    {const runId = $derived(badge.runId)}
     <button
         type="button"
         class="{classes} cursor-pointer hover:bevel-strong active:translate-y-px"

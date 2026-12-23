@@ -43,7 +43,7 @@ const runSchema = z
         taskName: z.string(),
         status: runPhaseSchema,
         endReason: endReasonSchema.optional(),
-        exitCode: z.number(),
+        exitCode: z.number().optional(),
         startedAt: z.string().optional(),
         endedAt: z.string().optional(),
         triggeredBy: z.enum(TRIGGERS),
