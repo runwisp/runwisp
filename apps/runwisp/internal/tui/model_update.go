@@ -114,7 +114,6 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.info.PausedTasks = msg.Paused
 			m.recalcExecListHeight() // the paused notice can add or drop a header row
 			m.info.TaskUsage = msg.Usage
-			m.infoView.SetTaskUsage(msg.Usage)
 			m.info.StoppedServices = msg.Stopped
 			m.info.TaskCommands = msg.Commands
 			m.nextRuns = msg.NextRuns
@@ -981,7 +980,6 @@ func (m *Model) handleSystemSample(evt apiclient.RunStreamEvent) {
 	m.info.TaskUsage = sample.Tasks
 	m.info.RunUsage = sample.Runs
 	m.dashboard.ApplySample(sample.Sample, sample.Uptime)
-	m.infoView.SetTaskUsage(sample.Tasks)
 	m.execList.SetLive(sample.Runs, sample.OutputLines)
 	if m.execView != nil {
 		m.execView.Usage = m.runUsage(m.execView.RunID())

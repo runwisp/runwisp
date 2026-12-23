@@ -153,7 +153,6 @@ func NewModel(cfg TUIConfig) Model {
 	sidebar := home.NewSidebar("RunWisp", cfg.Info.Version, cfg.Info.Label(), cfg.Info.Tasks)
 	execWindow := execlist.NewExecWindow(cfg.Client)
 	execList := execlist.NewExecList(execWindow)
-	infoView := info.NewInfoView(cfg.Info)
 	debugView := NewDebugView()
 
 	m := Model{
@@ -163,7 +162,7 @@ func NewModel(cfg TUIConfig) Model {
 		lastEnded:        lastRuns{},
 		execList:         execList,
 		execWindow:       execWindow,
-		infoView:         &infoView,
+		infoView:         &info.InfoView{},
 		debugView:        debugView,
 		dashboard:        dashboard.New(),
 		dialogs:          DialogManager{},

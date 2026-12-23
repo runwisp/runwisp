@@ -132,7 +132,7 @@ func (m Model) renderMainContent() string {
 	case uikit.PageNotifications:
 		page = m.notifications.View()
 	case uikit.PageInfo:
-		page = m.infoView.View()
+		page = m.infoView.View(&m.info)
 	case uikit.PageDebug:
 		page = m.debugView.View()
 	}
