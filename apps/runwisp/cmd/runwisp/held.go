@@ -121,7 +121,6 @@ func printHeldBanner(w io.Writer, names []string, cronState string) {
 		return
 	}
 	var b strings.Builder
-	b.WriteString("\n================================================================================\n")
 	fmt.Fprintf(&b, "  HELD: %s not being scheduled by RunWisp.\n", heldTaskCount(len(names)))
 	if cronState != "" {
 		fmt.Fprintf(&b, "  A system cron daemon %s and still owns the crontabs they came from.\n", cronState)
@@ -133,14 +132,12 @@ func printHeldBanner(w io.Writer, names []string, cronState string) {
 		b.WriteString("  Stop the cron process: in a container, drop " + dropCronExample + " from\n")
 		b.WriteString("  the CMD or entrypoint. RunWisp notices within a minute and takes them on,\n")
 		b.WriteString("  no reload needed.\n")
-		b.WriteString("================================================================================\n")
-		_, _ = fmt.Fprint(w, b.String())
+		printBanner(w, b.String())
 		return
 	}
 	fmt.Fprintf(&b, "  Run 'runwisp takeover' to hand them over. Or stop cron and disable it at\n")
 	fmt.Fprintf(&b, "  boot (for example '%s'): RunWisp notices within a\n", disableCronExample)
 	b.WriteString("  minute and takes them on, no reload needed. A stopped cron that is still\n")
 	b.WriteString("  enabled keeps them held.\n")
-	b.WriteString("================================================================================\n")
-	_, _ = fmt.Fprint(w, b.String())
+	printBanner(w, b.String())
 }

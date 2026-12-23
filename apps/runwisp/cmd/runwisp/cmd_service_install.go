@@ -281,16 +281,13 @@ func ensureServiceEnv(cmd *cobra.Command, installer autostart.Installer, opts au
 // back on and mint a brand-new password in the same breath, so it gets the
 // same unmissable banner treatment as printNoAuthBanner.
 func printEnvDropInRemovedWarning(out io.Writer, path string) {
-	var b strings.Builder
-	b.WriteString("\n================================================================================\n")
-	b.WriteString("  WARNING: no RUNWISP_* variables were found in this shell, so the\n")
-	fmt.Fprintf(&b, "  environment a previous install saved to %s\n", path)
-	b.WriteString("  was just removed. Any setting it carried (RUNWISP_AUTH, RUNWISP_TLS,\n")
-	b.WriteString("  RUNWISP_STATION_TOKEN, ...) has reverted to its default — including auth,\n")
-	b.WriteString("  which may come back on with a freshly generated password.\n")
-	b.WriteString("  If you rely on one of these, re-export it and re-run this command.\n")
-	b.WriteString("================================================================================\n")
-	fmt.Fprint(out, b.String())
+	printBanner(out, fmt.Sprintf(`  WARNING: no RUNWISP_* variables were found in this shell, so the
+  environment a previous install saved to %s
+  was just removed. Any setting it carried (RUNWISP_AUTH, RUNWISP_TLS,
+  RUNWISP_STATION_TOKEN, ...) has reverted to its default — including auth,
+  which may come back on with a freshly generated password.
+  If you rely on one of these, re-export it and re-run this command.
+`, path))
 }
 
 // servicePasswordNeeded reports that a service install has to save a Web UI

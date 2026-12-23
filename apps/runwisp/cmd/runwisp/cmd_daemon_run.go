@@ -699,18 +699,16 @@ func logSecurityWarnings(cfg *daemonConfig, f Flags, tlsCfg tlsSetup) {
 // exposed, not a roadblock. When the bind address is also non-loopback, this
 // single banner carries both warnings so they never stack.
 func printNoAuthBanner(host string, nonLoopback bool) {
-	var b strings.Builder
-	b.WriteString("\n================================================================================\n")
-	b.WriteString("  SECURITY: Authentication is DISABLED (RUNWISP_AUTH=off).\n")
+	var network string
 	if nonLoopback {
-		fmt.Fprintf(&b, "  The HTTP server is binding to %q (not loopback), so this applies to\n  anyone on the network.\n", host)
+		network = fmt.Sprintf("  The HTTP server is binding to %q (not loopback), so this applies to\n  anyone on the network.\n", host)
 	}
-	b.WriteString("  Whoever can reach this port has FULL control of the daemon: browsing run\n")
-	b.WriteString("  history and logs, and triggering tasks that execute shell commands as this\n")
-	b.WriteString("  user. Only use this for local development or on a trusted, isolated\n")
-	b.WriteString("  network. Never expose this port to the public internet.\n")
-	b.WriteString("================================================================================\n")
-	_, _ = fmt.Fprint(os.Stderr, b.String())
+	printBanner(os.Stderr, "  SECURITY: Authentication is DISABLED (RUNWISP_AUTH=off).\n"+network+
+		`  Whoever can reach this port has FULL control of the daemon: browsing run
+  history and logs, and triggering tasks that execute shell commands as this
+  user. Only use this for local development or on a trusted, isolated
+  network. Never expose this port to the public internet.
+`)
 }
 
 // printNonLoopbackBanner writes an unmissable stderr banner when the daemon
@@ -720,17 +718,18 @@ func printNoAuthBanner(host string, nonLoopback bool) {
 // process — they may know what they're doing (private LAN, behind a TLS proxy,
 // etc.) and just need a visible reminder, not a roadblock.
 func printNonLoopbackBanner(host string) {
-	banner := fmt.Sprintf(
-		"\n"+
-			"================================================================================\n"+
-			"  SECURITY: HTTP server is binding to %q (not loopback).\n"+
-			"  The web UI and API will be reachable from the network in cleartext HTTP.\n"+
-			"  Auth tokens travel over the wire — terminate TLS at a reverse proxy\n"+
-			"  (nginx, caddy, traefik) and set RUNWISP_TRUSTED_PROXIES=<proxy-CIDR> so the\n"+
-			"  daemon honors X-Forwarded-Proto. Do not expose plaintext HTTP to the\n"+
-			"  public internet.\n"+
-			"================================================================================\n",
-		host,
-	)
-	_, _ = fmt.Fprint(os.Stderr, banner)
+	printBanner(os.Stderr, fmt.Sprintf(`  SECURITY: HTTP server is binding to %q (not loopback).
+  The web UI and API will be reachable from the network in cleartext HTTP.
+  Auth tokens travel over the wire — terminate TLS at a reverse proxy
+  (nginx, caddy, traefik) and set RUNWISP_TRUSTED_PROXIES=<proxy-CIDR> so the
+  daemon honors X-Forwarded-Proto. Do not expose plaintext HTTP to the
+  public internet.
+`, host))
+}
+
+// printBanner frames body between two full-width rules, so a warning stands out
+// among the lines around it.
+func printBanner(w io.Writer, body string) {
+	rule := strings.Repeat("=", 80)
+	_, _ = fmt.Fprintf(w, "\n%s\n%s%s\n", rule, body, rule)
 }
