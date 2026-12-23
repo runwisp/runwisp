@@ -125,54 +125,42 @@ func (m *Model) Ingest(n int64, text string) {
 
 // Next selects the match after the current one, wrapping to the first.
 func (m *Model) Next() tea.Cmd {
-	if len(m.matches) == 0 {
-		return nil
-	}
 	i, _ := slices.BinarySearch(m.matches, m.current+1)
 	if m.current < 0 || i >= len(m.matches) {
 		i = 0
 	}
-	return m.selectLine(m.matches[i])
+	return m.selectAt(i)
 }
 
 // Prev selects the match before the current one, wrapping to the last.
 func (m *Model) Prev() tea.Cmd {
-	if len(m.matches) == 0 {
-		return nil
-	}
 	i, _ := slices.BinarySearch(m.matches, m.current)
 	if m.current < 0 || i == 0 {
 		i = len(m.matches)
 	}
-	return m.selectLine(m.matches[i-1])
+	return m.selectAt(i - 1)
 }
 
 // First selects the first match.
-func (m *Model) First() tea.Cmd {
-	if len(m.matches) == 0 {
-		return nil
-	}
-	return m.selectLine(m.matches[0])
-}
+func (m *Model) First() tea.Cmd { return m.selectAt(0) }
 
 // Last selects the last match.
-func (m *Model) Last() tea.Cmd {
-	if len(m.matches) == 0 {
-		return nil
-	}
-	return m.selectLine(m.matches[len(m.matches)-1])
-}
+func (m *Model) Last() tea.Cmd { return m.selectAt(len(m.matches) - 1) }
 
 // Page jumps dir pages of matches, stopping at either end. A page is 10
 // matches or a tenth of them, whichever is more.
 func (m *Model) Page(dir int) tea.Cmd {
+	step := max(10, (len(m.matches)+9)/10)
+	i, _ := slices.BinarySearch(m.matches, m.current)
+	return m.selectAt(i + dir*step)
+}
+
+// selectAt selects the i-th match, or the nearest one when i is out of range.
+func (m *Model) selectAt(i int) tea.Cmd {
 	if len(m.matches) == 0 {
 		return nil
 	}
-	step := max(10, (len(m.matches)+9)/10)
-	i, _ := slices.BinarySearch(m.matches, m.current)
-	i = min(max(i+dir*step, 0), len(m.matches)-1)
-	return m.selectLine(m.matches[i])
+	return m.selectLine(m.matches[min(max(i, 0), len(m.matches)-1)])
 }
 
 // NavKey moves through the matches for home/end/pgup/pgdown, which work
