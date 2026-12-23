@@ -405,23 +405,13 @@ func runRefsFrom[T ~struct {
 // events without a follow-up query.
 func (db *SQLiteDatabase) SoftDeleteRuns(ctx context.Context, sel model.RunSelector, deletedAt time.Time) ([]RunRef, error) {
 	deletedAt = deletedAt.UTC()
-	if sel.MatchAll {
-		w, err := matchAllWhere(sel, sqlPart{"deleted_at IS NULL AND purge_pending = 0 AND status = ?", []any{model.PhaseEnded}})
-		if err != nil {
-			return nil, err
-		}
-		return db.queryRunRefs(ctx, sqlPart{
-			"UPDATE runs SET deleted_at = ? WHERE " + w.sql + " RETURNING id, task_name, created_at",
-			append([]any{deletedAt}, w.args...),
-		})
+	w, err := selectorWhere(sel, sqlPart{"deleted_at IS NULL AND purge_pending = 0 AND status = ?", []any{model.PhaseEnded}})
+	if err != nil {
+		return nil, err
 	}
-	return inChunkedTx(ctx, db, sel.IDs, func(q *sqlcdb.Queries, chunk []string) ([]RunRef, error) {
-		rows, err := q.SoftDeleteRunsByIDs(ctx, sqlcdb.SoftDeleteRunsByIDsParams{
-			DeletedAt:   &deletedAt,
-			StatusPhase: model.PhaseEnded,
-			Ids:         chunk,
-		})
-		return runRefsFrom(rows), err
+	return db.queryRunRefs(ctx, sqlPart{
+		"UPDATE runs SET deleted_at = ? WHERE " + w.sql + " RETURNING id, task_name, created_at",
+		append([]any{deletedAt}, w.args...),
 	})
 }
 
@@ -431,7 +421,7 @@ func (db *SQLiteDatabase) SoftDeleteRuns(ctx context.Context, sel model.RunSelec
 func (db *SQLiteDatabase) RestoreRuns(ctx context.Context, sel model.RunSelector) ([]model.Run, error) {
 	ids := sel.IDs
 	if sel.MatchAll {
-		refs, err := db.matchAllRefs(ctx, sel, sqlPart{sql: "deleted_at IS NOT NULL AND purge_pending = 0"})
+		refs, err := db.selectorRefs(ctx, sel, sqlPart{sql: "deleted_at IS NOT NULL AND purge_pending = 0"})
 		if err != nil {
 			return nil, err
 		}
@@ -448,21 +438,11 @@ func (db *SQLiteDatabase) RestoreRuns(ctx context.Context, sel model.RunSelector
 // optionally constrained to a status (use "" for any). Used by bulk
 // cancel/rerun which need IDs to drive per-run actions.
 func (db *SQLiteDatabase) ResolveSelectorIDs(ctx context.Context, sel model.RunSelector, statusFilter string) ([]RunRef, error) {
-	if sel.MatchAll {
-		base := sqlPart{sql: "deleted_at IS NULL"}
-		if statusFilter != "" {
-			base = sqlPart{"deleted_at IS NULL AND status = ?", []any{statusFilter}}
-		}
-		return db.matchAllRefs(ctx, sel, base)
+	base := sqlPart{sql: "deleted_at IS NULL"}
+	if statusFilter != "" {
+		base = sqlPart{"deleted_at IS NULL AND status = ?", []any{statusFilter}}
 	}
-	rows, err := db.q.ResolveSelectorIDsByIDs(ctx, sqlcdb.ResolveSelectorIDsByIDsParams{
-		Ids:              sel.IDs,
-		BulkStatusFilter: nullable(statusFilter),
-	})
-	if err != nil {
-		return nil, err
-	}
-	return runRefsFrom(rows), nil
+	return db.selectorRefs(ctx, sel, base)
 }
 
 // ClaimExpiredSoftDeletes claims expired runs before any filesystem changes.

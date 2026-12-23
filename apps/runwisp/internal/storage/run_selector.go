@@ -12,30 +12,26 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
 
-// nullable maps the empty-string "no filter" convention to a nil any value
-// so the SQL gate `arg IS NULL OR field = arg` can short-circuit. Non-empty
-// values box into the interface unchanged.
-func nullable(v string) any {
-	if v == "" {
-		return nil
-	}
-	return v
-}
-
-// matchAllWhere renders the WHERE body of a MatchAll selector over the runs
-// base admits. Its filter predicates are the runs list's own (addFilter), so a
-// bulk action touches exactly what the list showed.
-func matchAllWhere(sel model.RunSelector, base sqlPart) (sqlPart, error) {
+// selectorWhere renders the WHERE body of a selector over the runs base admits.
+// A MatchAll selector's filter predicates are the runs list's own (addFilter),
+// so a bulk action touches exactly what the list showed; explicit IDs ignore
+// the filter.
+func selectorWhere(sel model.RunSelector, base sqlPart) (sqlPart, error) {
 	p := runListPredicates{and: []sqlPart{base}}
-	p.addFilter(sel.Filter, func(name string) string { return name })
-	if len(sel.ExceptIDs) > 0 {
-		// One JSON parameter, so the list can't exceed SQLite's variable limit.
-		except, err := json.Marshal(sel.ExceptIDs)
-		if err != nil {
-			return sqlPart{}, err
+	pred, ids := "id IN", sel.IDs
+	if sel.MatchAll {
+		p.addFilter(sel.Filter, func(name string) string { return name })
+		if len(sel.ExceptIDs) == 0 {
+			return p.where(false), nil
 		}
-		p.add("id NOT IN (SELECT value FROM json_each(?))", string(except))
+		pred, ids = "id NOT IN", sel.ExceptIDs
 	}
+	// One JSON parameter, so the list can't exceed SQLite's variable limit.
+	list, err := json.Marshal(ids)
+	if err != nil {
+		return sqlPart{}, err
+	}
+	p.add(pred+" (SELECT value FROM json_each(?))", string(list))
 	return p.where(false), nil
 }
 
@@ -57,9 +53,9 @@ func (db *SQLiteDatabase) queryRunRefs(ctx context.Context, stmt sqlPart) ([]Run
 	return refs, rows.Err()
 }
 
-// matchAllRefs lists the runs matchAllWhere covers.
-func (db *SQLiteDatabase) matchAllRefs(ctx context.Context, sel model.RunSelector, base sqlPart) ([]RunRef, error) {
-	w, err := matchAllWhere(sel, base)
+// selectorRefs lists the runs selectorWhere covers.
+func (db *SQLiteDatabase) selectorRefs(ctx context.Context, sel model.RunSelector, base sqlPart) ([]RunRef, error) {
+	w, err := selectorWhere(sel, base)
 	if err != nil {
 		return nil, err
 	}

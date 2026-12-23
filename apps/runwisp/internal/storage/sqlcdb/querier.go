@@ -148,11 +148,6 @@ type Querier interface {
 	PreviousRunIsFailure(ctx context.Context, arg PreviousRunIsFailureParams) (int64, error)
 	PruneNotificationsByAge(ctx context.Context, lastOccurredAt time.Time) (int64, error)
 	PruneNotificationsByCount(ctx context.Context, offset int64) (int64, error)
-	// Slice must come AFTER scalar args. sqlc emits `?N` for named scalars and
-	// positional `?` for slices; it appends scalar params to queryParams first,
-	// then expands the slice. Putting `id IN (?, ?...)` first would shift the
-	// `?N` positions, so the slice is placed at the end.
-	ResolveSelectorIDsByIDs(ctx context.Context, arg ResolveSelectorIDsByIDsParams) ([]ResolveSelectorIDsByIDsRow, error)
 	RestoreRunsByIDs(ctx context.Context, ids []string) ([]Run, error)
 	ResumeTaskSchedule(ctx context.Context, arg ResumeTaskScheduleParams) error
 	SelectExistingForFingerprint(ctx context.Context, arg SelectExistingForFingerprintParams) (SelectExistingForFingerprintRow, error)
@@ -175,7 +170,6 @@ type Querier interface {
 	SelectSkippedRunsBefore(ctx context.Context, arg SelectSkippedRunsBeforeParams) ([]string, error)
 	SetConfigValue(ctx context.Context, arg SetConfigValueParams) error
 	SetTaskBootID(ctx context.Context, arg SetTaskBootIDParams) error
-	SoftDeleteRunsByIDs(ctx context.Context, arg SoftDeleteRunsByIDsParams) ([]SoftDeleteRunsByIDsRow, error)
 	UpdateNotificationCoalesced(ctx context.Context, arg UpdateNotificationCoalescedParams) error
 	UpdateRun(ctx context.Context, arg UpdateRunParams) (int64, error)
 	// SPDX-FileCopyrightText: PoppyCake, s.r.o.

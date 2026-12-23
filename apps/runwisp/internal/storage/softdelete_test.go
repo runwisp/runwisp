@@ -26,7 +26,7 @@ func newTerminalRun(taskName string) *model.Run {
 }
 
 // More explicit ids than SQLite accepts bind variables for must still be
-// soft-deleted, with the refs of every chunk returned.
+// soft-deleted, with the refs of both ends of the list returned.
 func TestSoftDeleteRunsByIDsBeyondSQLiteVariableLimit(t *testing.T) {
 	ctx := t.Context()
 	db := setupTestDB(t)
