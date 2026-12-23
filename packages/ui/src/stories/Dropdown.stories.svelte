@@ -2,7 +2,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
 <script module>
-    import { defineMeta } from "@storybook/addon-svelte-csf";
+    import { defineMeta } from "@storybook/svelte-vite";
     import Dropdown from "$lib/components/Dropdown.svelte";
     import { Play, Pause, SquarePen, Copy, Trash, Settings, ChevronDown } from "@lucide/svelte";
 

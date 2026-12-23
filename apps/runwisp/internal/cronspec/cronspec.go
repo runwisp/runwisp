@@ -14,6 +14,7 @@
 package cronspec
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -350,15 +351,24 @@ func fieldErrors(spec string, whole error) []FieldError {
 		alone := slices.Repeat([]string{"*"}, len(body))
 		alone[i] = value
 		if _, err := NewParser().Parse(strings.TrimSpace(prefix + " " + strings.Join(alone, " "))); err != nil {
-			errs = append(errs, FieldError{Field: names[i], Value: value, Message: err.Error()})
+			errs = append(errs, FieldError{Field: names[i], Value: value, Message: message(err)})
 		}
 	}
 	if len(errs) == 0 {
 		// Each field parses, together they never fire: a day of month that
 		// none of the months has.
-		errs = append(errs, FieldError{Field: "dayOfMonth", Value: body[len(body)-3], Message: whole.Error()})
+		errs = append(errs, FieldError{Field: "dayOfMonth", Value: body[len(body)-3], Message: message(whole)})
 	}
 	return errs
+}
+
+// message is err without the spec go-cron quotes, which FieldError already
+// names, and which for a single field is a made-up one.
+func message(err error) string {
+	if pe, ok := errors.AsType[*cron.ParseError](err); ok {
+		return pe.Message()
+	}
+	return err.Error()
 }
 
 // bitValues lists the values from lo to hi set in one of go-cron's field bitsets.

@@ -2,7 +2,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
 <script module>
-    import { defineMeta } from "@storybook/addon-svelte-csf";
+    import { defineMeta } from "@storybook/svelte-vite";
     import Kbd from "$lib/components/Kbd.svelte";
 
     const { Story } = defineMeta({

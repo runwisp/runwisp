@@ -2,7 +2,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
 <script module>
-    import { defineMeta } from "@storybook/addon-svelte-csf";
+    import { defineMeta } from "@storybook/svelte-vite";
     import { LifeBuoy, Pencil, Trash } from "@lucide/svelte";
     import Accordion from "$lib/components/Accordion.svelte";
     import AccordionItem from "$lib/components/AccordionItem.svelte";

@@ -2,7 +2,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
 <script module>
-    import { defineMeta } from "@storybook/addon-svelte-csf";
+    import { defineMeta } from "@storybook/svelte-vite";
     import Table from "$lib/components/Table.svelte";
     import TableBody from "$lib/components/TableBody.svelte";
     import TableCell from "$lib/components/TableCell.svelte";

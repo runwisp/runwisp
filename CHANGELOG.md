@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Errors for an invalid `cron` expression read more plainly. A range that starts with `*` or `?` (such as `*-5`) is now rejected.
 - A task's or run's live CPU in the web UI, the TUI, the REST API (`cpuPercent`) and `runwisp_task_cpu_percent` is a share of the whole machine: 100% means every core is busy, not one core. **Migration**: divide alert thresholds on `runwisp_task_cpu_percent` by the number of cores, and stop dividing `cpuPercent` by it.
 - The dashboard's System resources card is now called Resources, shows the last 5 minutes, and drops its High load / Steady badge.
 - On Linux, the host CPU on the dashboard, in the TUI, in `GET /api/system` and in `runwisp_daemon_cpu_percent` is the CPU actually used, not the load average.

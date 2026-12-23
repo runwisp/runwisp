@@ -2,7 +2,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
 <script module>
-    import { defineMeta } from "@storybook/addon-svelte-csf";
+    import { defineMeta } from "@storybook/svelte-vite";
     import Button from "$lib/components/Button.svelte";
     import { Play, Plus, ArrowRight, Download, Trash } from "@lucide/svelte";
 

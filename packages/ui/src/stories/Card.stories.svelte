@@ -2,7 +2,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
 <script module>
-    import { defineMeta } from "@storybook/addon-svelte-csf";
+    import { defineMeta } from "@storybook/svelte-vite";
     import Card from "$lib/components/Card.svelte";
     import Button from "$lib/components/Button.svelte";
     import Badge from "$lib/components/Badge.svelte";
