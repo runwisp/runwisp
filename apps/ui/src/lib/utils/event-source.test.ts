@@ -24,7 +24,7 @@ import {
     extractErrorInfo,
     type SSEErrorInfo,
 } from "./event-source";
-import type { SSEStream } from "#lib/adapters/browser.ts";
+import { FakeEventSource } from "../../../test/fake-event-source";
 
 // ─── parseErrorInfo ──────────────────────────────────────────────────────────
 
@@ -138,47 +138,29 @@ describe("formatErrorInfo", () => {
 
 describe("extractErrorInfo", () => {
     it("includes readyState and url from the SSEStream", () => {
-        const mockStream: SSEStream = {
-            readyState: 1,
-            onopen: null,
-            onerror: null,
-            onmessage: null,
-            close: () => {},
-            addEventListener: () => {},
-        };
+        const stream = new FakeEventSource();
+        stream.readyState = 1;
         const evt = Object.assign(new Event("error"), { status: 500 });
-        const info = extractErrorInfo(evt, mockStream, "http://localhost/sse");
+        const info = extractErrorInfo(evt, stream, "http://localhost/sse");
         expect(info.readyState).toBe(1);
         expect(info.url).toBe("http://localhost/sse");
         expect(info.status).toBe(500);
     });
 
     it("omits status/message when not present in event", () => {
-        const mockStream: SSEStream = {
-            readyState: 3,
-            onopen: null,
-            onerror: null,
-            onmessage: null,
-            close: () => {},
-            addEventListener: () => {},
-        };
-        const info = extractErrorInfo(new Event("error"), mockStream, "http://example.com/sse");
+        const stream = new FakeEventSource();
+        stream.readyState = 3;
+        const info = extractErrorInfo(new Event("error"), stream, "http://example.com/sse");
         expect(info.status).toBeUndefined();
         expect(info.message).toBeUndefined();
         expect(info.readyState).toBe(3);
     });
 
     it("includes message when event has a string message property", () => {
-        const mockStream: SSEStream = {
-            readyState: 0,
-            onopen: null,
-            onerror: null,
-            onmessage: null,
-            close: () => {},
-            addEventListener: () => {},
-        };
+        const stream = new FakeEventSource();
+        stream.readyState = 0;
         const evt = Object.assign(new Event("error"), { message: "connection refused" });
-        const info = extractErrorInfo(evt, mockStream, "http://localhost/sse");
+        const info = extractErrorInfo(evt, stream, "http://localhost/sse");
         expect(info.message).toBe("connection refused");
     });
 });
