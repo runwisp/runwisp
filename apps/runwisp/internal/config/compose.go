@@ -5,6 +5,7 @@ package config
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -624,132 +625,59 @@ func applyComposeOverride(task *model.Task, w *composeServiceOverrideWire, svcNa
 	if w.OnOverlap != "" {
 		return fmt.Errorf("service %q override sets on_overlap; on_overlap is only valid on [tasks.*] — a service never runs a second overlapping instance, instances controls parallelism", svcName)
 	}
-	applyComposeOverrideSupervision(task, w)
-	applyComposeOverrideEnv(task, w)
-	return applyComposeOverrideParsed(task, w, svcName)
-}
-
-// applyComposeOverrideSupervision copies the override's identity and
-// supervision-policy fields (group, description, restart, instances, retries,
-// priority, autostart, log-on-full, keep_runs, keep_skips) onto the task, leaving unset
-// values at their compose-import default.
-func applyComposeOverrideSupervision(task *model.Task, w *composeServiceOverrideWire) {
-	if w.Group != "" {
-		task.Group = w.Group
-	}
-	if w.Description != "" {
-		task.Description = w.Description
-	}
-	if w.Restart != "" {
-		task.Restart = w.Restart
-	}
+	task.Group = cmp.Or(w.Group, task.Group)
+	task.Description = cmp.Or(w.Description, task.Description)
+	task.Restart = cmp.Or(w.Restart, task.Restart)
 	if w.Instances > 0 {
 		task.Instances = w.Instances
 	}
-	if w.StopSignal != "" {
-		task.StopSignal = w.StopSignal
-	}
-	if w.RestartAttempts != nil {
-		task.RestartAttempts = w.RestartAttempts
-	}
-	if w.Priority != 0 {
-		task.Priority = w.Priority
-	}
-	if w.Autostart != nil {
-		task.Autostart = *w.Autostart
-	}
-	if w.ManualTrigger != nil {
-		task.ManualTrigger = *w.ManualTrigger
-	}
-	if w.LogOnFull != "" {
-		task.LogOnFull = w.LogOnFull
-	}
-	if w.RestartBackoff != "" {
-		task.RestartBackoff = w.RestartBackoff
-	}
-	if w.KeepRuns != nil {
-		task.KeepRuns = w.KeepRuns
-	}
-	if w.KeepSkips != nil {
-		task.KeepSkips = w.KeepSkips
-	}
-}
-
-// applyComposeOverrideEnv copies the override's env / secrets fields onto the
-// task, leaving unset values at their compose-import default. The `notify`
-// list is handled separately (see composeNotifySugar): like [services.*] it
-// desugars into synthetic notify routes keyed by the generated task name.
-func applyComposeOverrideEnv(task *model.Task, w *composeServiceOverrideWire) {
+	task.StopSignal = cmp.Or(w.StopSignal, task.StopSignal)
+	task.RestartAttempts = cmp.Or(w.RestartAttempts, task.RestartAttempts)
+	task.Priority = cmp.Or(w.Priority, task.Priority)
+	task.Autostart = model.OrDefault(w.Autostart, task.Autostart)
+	task.ManualTrigger = model.OrDefault(w.ManualTrigger, task.ManualTrigger)
+	task.LogOnFull = cmp.Or(w.LogOnFull, task.LogOnFull)
+	task.RestartBackoff = cmp.Or(w.RestartBackoff, task.RestartBackoff)
+	task.KeepRuns = cmp.Or(w.KeepRuns, task.KeepRuns)
+	task.KeepSkips = cmp.Or(w.KeepSkips, task.KeepSkips)
 	if len(w.Env) > 0 {
 		task.Env = w.Env
 	}
-	if w.EnvFile != "" {
-		task.EnvFile = w.EnvFile
-	}
+	task.EnvFile = cmp.Or(w.EnvFile, task.EnvFile)
 	if len(w.Secrets) > 0 {
 		task.Secrets = w.Secrets
 	}
-	if w.SecretsFile != "" {
-		task.SecretsFile = w.SecretsFile
-	}
-}
+	task.SecretsFile = cmp.Or(w.SecretsFile, task.SecretsFile)
 
-// applyComposeOverrideParsed parses the override's duration / byte-size string
-// fields with the same parsers as the regular service path (so error messages
-// match) and writes them onto the task. Empty strings are left untouched.
-func applyComposeOverrideParsed(task *model.Task, w *composeServiceOverrideWire, svcName string) error {
-	if err := parseOverrideDurationPtr(w.Timeout, svcName, "timeout", &task.Timeout); err != nil {
-		return err
-	}
-	if err := parseOverrideDurationPtr(w.GracefulStop, svcName, "graceful_stop", &task.GracefulStop); err != nil {
-		return err
-	}
-	if err := parseOverrideDurationPtr(w.RestartDelay, svcName, "restart_delay", &task.RestartDelay); err != nil {
-		return err
-	}
-	if err := parseOverrideDurationPtr(w.HealthyAfter, svcName, "healthy_after", &task.HealthyAfter); err != nil {
-		return err
-	}
-	if w.KeepFor != "" {
-		d, err := parseKeepFor(w.KeepFor)
-		if err != nil {
-			return fmt.Errorf("service %q override: invalid keep_for: %w", svcName, err)
-		}
-		task.KeepFor = d
-	}
-	if w.LogMaxSize != "" {
-		n, err := parseLogMaxSize(w.LogMaxSize)
-		if err != nil {
-			return fmt.Errorf("service %q override: invalid log_max_size: %w", svcName, err)
-		}
-		task.LogMaxSize = n
-	}
+	var err error
+	overrideField(&err, "timeout", parseOverrideDuration, w.Timeout, &task.Timeout)
+	overrideField(&err, "graceful_stop", parseOverrideDuration, w.GracefulStop, &task.GracefulStop)
+	overrideField(&err, "restart_delay", parseOverrideDuration, w.RestartDelay, &task.RestartDelay)
+	overrideField(&err, "healthy_after", parseOverrideDuration, w.HealthyAfter, &task.HealthyAfter)
+	overrideField(&err, "keep_for", parseKeepFor, w.KeepFor, &task.KeepFor)
+	overrideField(&err, "log_max_size", parseLogMaxSize, w.LogMaxSize, &task.LogMaxSize)
 	if w.Failures != nil {
-		spec, err := model.ParseFailures(w.Failures)
-		if err != nil {
-			return fmt.Errorf("service %q override: invalid failures: %w", svcName, err)
-		}
-		task.FailureSpec = spec
+		task.FailureSpec = parseField(&err, "failures", model.ParseFailures, w.Failures)
+	}
+	if err != nil {
+		return fmt.Errorf("service %q override: %w", svcName, err)
 	}
 	return nil
 }
 
-// parseOverrideDurationPtr parses one duration-valued override field for a
-// pointer-typed task field (Timeout, RestartDelay, HealthyAfter), leaving dst
-// untouched when raw is empty. An explicit "0s" override is preserved literally
-// rather than colliding with the "not overridden" zero value — a fresh pointer
-// is written on any non-empty raw, including one that parses to zero. field
-// names the key in the error so the message matches the regular service path.
-func parseOverrideDurationPtr(raw, svcName, field string, dst **time.Duration) error {
-	if raw == "" {
-		return nil
+// overrideField is parseField for a key that may be omitted: an empty raw
+// leaves dst untouched.
+func overrideField[V any](firstErr *error, what string, parse func(string) (V, error), raw string, dst *V) {
+	if raw != "" {
+		*dst = parseField(firstErr, what, parse, raw)
 	}
+}
+
+// parseOverrideDuration returns a pointer so an explicit "0s" stays distinct
+// from "not overridden".
+func parseOverrideDuration(raw string) (*time.Duration, error) {
 	d, err := parseDuration(raw)
-	if err != nil {
-		return fmt.Errorf("service %q override: invalid %s: %w", svcName, field, err)
-	}
-	*dst = &d
-	return nil
+	return &d, err
 }
 
 func applyNameFormat(format, alias, service string) string {
