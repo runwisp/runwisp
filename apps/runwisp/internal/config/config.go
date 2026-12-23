@@ -6,6 +6,7 @@ package config
 import (
 	"bytes"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -477,7 +478,7 @@ func buildConfig(raw *tomlConfig) (*Config, error) {
 		return nil, err
 	}
 
-	notifyCfg, err := raw.toNotifyConfig(taskNames, raw.Tasks, serviceNames, raw.Services)
+	notifyCfg, err := raw.toNotifyConfig(taskNames, serviceNames)
 	if err != nil {
 		return nil, err
 	}
@@ -497,29 +498,25 @@ func buildConfig(raw *tomlConfig) (*Config, error) {
 // only on the other kind never reaches here: it fails strict decode first,
 // with a pointed message from crossKindKeyHints (see suggest.go).
 func collectTaskNames(raw *tomlConfig) ([]string, error) {
-	names := make([]string, 0, len(raw.Tasks))
-	for name := range raw.Tasks {
+	names := slices.Sorted(maps.Keys(raw.Tasks))
+	for _, name := range names {
 		if err := model.ValidateTaskName(name); err != nil {
 			return nil, err
 		}
-		names = append(names, name)
 	}
-	slices.Sort(names)
 	return names, nil
 }
 
 func collectServiceNames(raw *tomlConfig) ([]string, error) {
-	names := make([]string, 0, len(raw.Services))
-	for name := range raw.Services {
+	names := slices.Sorted(maps.Keys(raw.Services))
+	for _, name := range names {
 		if err := model.ValidateTaskName(name); err != nil {
 			return nil, err
 		}
 		if _, dup := raw.Tasks[name]; dup {
 			return nil, fmt.Errorf("name %q used by both [tasks.*] and [services.*]", name)
 		}
-		names = append(names, name)
 	}
-	slices.Sort(names)
 	return names, nil
 }
 

@@ -116,10 +116,9 @@ type composeNotifySugar struct {
 // appendComposeNotify turns collected compose per-service notify sugar into
 // synthetic routes on an already-built NotifyConfig, then resolves any inline
 // "<id>:<override>" tokens the new routes introduced. This mirrors what
-// desugarServiceNotify + expandInlineTokens do for [services.*], but runs late
-// because compose expansion happens after toNotifyConfig. expandInlineTokens
-// is idempotent, so re-running it over the full route set only resolves the
-// tokens compose just added.
+// toNotifyConfig does for [services.*], but runs late because compose expansion
+// happens after it. expandInlineTokens is idempotent, so re-running it over the
+// full route set only resolves the tokens compose just added.
 func appendComposeNotify(out *NotifyConfig, sugar []composeNotifySugar) error {
 	if len(sugar) == 0 {
 		return nil
