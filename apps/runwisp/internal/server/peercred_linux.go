@@ -12,10 +12,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// peerUID returns the UID of the process on the other end of c. It is a
-// belt-and-suspenders check on top of the 0600 socket-file perm: even if the
-// permissions are accidentally relaxed, this guarantees only the daemon's own
-// UID can drive privileged operations through the local-trusted bypass.
+// peerUID returns the UID of the process on the other end of c. It backs up the
+// socket file's 0600 mode: even with relaxed permissions only the daemon's own UID
+// gets the local-trusted bypass.
 func peerUID(c *net.UnixConn) (uint32, error) {
 	raw, err := c.SyscallConn()
 	if err != nil {

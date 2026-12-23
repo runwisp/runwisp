@@ -8,8 +8,8 @@ import (
 	"sync"
 )
 
-// DaemonLogBuffer is a thread-safe ring buffer that stores recent daemon log
-// lines and supports live subscriptions for SSE streaming.
+// DaemonLogBuffer is a ring of the daemon's latest log lines with live
+// subscribers. Safe for concurrent use.
 type DaemonLogBuffer struct {
 	mu          sync.Mutex
 	lines       []string
@@ -20,7 +20,6 @@ type DaemonLogBuffer struct {
 	nextSubID   int
 }
 
-// NewDaemonLogBuffer creates a ring buffer that stores up to capacity log lines.
 func NewDaemonLogBuffer(capacity int) *DaemonLogBuffer {
 	return &DaemonLogBuffer{
 		lines:       make([]string, capacity),
@@ -29,8 +28,7 @@ func NewDaemonLogBuffer(capacity int) *DaemonLogBuffer {
 	}
 }
 
-// Write implements io.Writer. It splits input on newlines, stores each line,
-// and fans out to all active subscribers.
+// Write splits its input on newlines.
 func (b *DaemonLogBuffer) Write(p []byte) (int, error) {
 	raw := strings.TrimRight(string(p), "\r\n")
 	if raw == "" {
@@ -79,10 +77,8 @@ func (b *DaemonLogBuffer) linesLocked(n int) []string {
 	return result
 }
 
-// SubscribeWithBacklog atomically registers a subscriber and snapshots the
-// last n lines under a single lock acquisition, so no line written between
-// the two can be missed or double-delivered. Call Unsubscribe with the
-// returned ID to clean up.
+// SubscribeWithBacklog subscribes and copies the last n lines under one lock, so no
+// line is missed or delivered twice.
 func (b *DaemonLogBuffer) SubscribeWithBacklog(n int) (int, []string, <-chan string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -94,7 +90,6 @@ func (b *DaemonLogBuffer) SubscribeWithBacklog(n int) (int, []string, <-chan str
 	return id, b.linesLocked(n), ch
 }
 
-// Unsubscribe removes a subscriber and closes its channel.
 func (b *DaemonLogBuffer) Unsubscribe(id int) {
 	b.mu.Lock()
 	defer b.mu.Unlock()

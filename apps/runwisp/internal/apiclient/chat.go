@@ -13,12 +13,10 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/server"
 )
 
-// GetChat fetches every turn of the agent chat a run belongs to.
 func (c *Client) GetChat(ctx context.Context, runID string) (*server.ChatBody, error) {
 	return doJSONAs[server.ChatBody](ctx, c, http.MethodGet, fmt.Sprintf("/api/runs/%s/chat", runID), nil)
 }
 
-// ReplyToChat continues a run's agent chat and returns the run that does.
 func (c *Client) ReplyToChat(ctx context.Context, runID, message string) (*model.Run, error) {
 	return doJSONAs[model.Run](ctx, c, http.MethodPost, fmt.Sprintf("/api/runs/%s/reply?via=ui", runID),
 		map[string]string{"message": message})

@@ -26,20 +26,16 @@ import (
 
 type contextKey string
 
-// peerAddrContextKey stores the original TCP peer address before the
-// client-IP middleware can overwrite r.RemoteAddr from headers.
+// peerAddrContextKey holds the TCP peer address from before resolveClientIP may
+// rewrite r.RemoteAddr.
 const peerAddrContextKey contextKey = "peerAddr"
 
-// proxiedContextKey stores whether the request reached the daemon through a
-// proxy, so that loopback-only gates can refuse a request whose loopback peer is
-// just a same-host reverse proxy relaying an internet client.
+// proxiedContextKey holds whether a proxy relayed the request, so loopback-only
+// gates can refuse an internet client behind a proxy on this host.
 const proxiedContextKey contextKey = "proxied"
 
-// secureContextKey stores whether savePeerAddr judged this request to have
-// arrived over a secure channel (direct TLS, or X-Forwarded-Proto: https from
-// a trusted proxy — see auth.Service.IsSecureRequest). Huma auth handlers
-// read it via isSecureCtx since they receive a context.Context, not a
-// *http.Request, and so cannot inspect r.TLS themselves.
+// secureContextKey holds auth.Service.IsSecureRequest's answer, for huma handlers,
+// which have no *http.Request.
 const secureContextKey contextKey = "secure"
 
 func isSecureCtx(ctx context.Context) bool {
@@ -47,18 +43,14 @@ func isSecureCtx(ctx context.Context) bool {
 	return v
 }
 
-// forwardedHeaders are the hop headers whose presence means "someone relayed
-// this". Any one of them disqualifies a peer from counting as local.
+// Any of forwardedHeaders means a proxy relayed the request, so its peer doesn't
+// count as local.
 var forwardedHeaders = []string{"X-Forwarded-For", "X-Forwarded-Host", "X-Real-IP", "Forwarded", "CF-Connecting-IP"}
 
-// maxProtectedBodySize bounds request bodies on authenticated routes.
-// All currently-defined endpoints take parameters in the URL path only;
-// 1 MiB is a generous ceiling that keeps a misbehaving (or malicious) client
-// from streaming gigabytes into a handler that doesn't actually read the body.
+// maxProtectedBodySize is far more than any route's body needs, and keeps a client
+// from streaming gigabytes into a handler.
 const maxProtectedBodySize = 1 << 20
 
-// maxBodySize wraps the request body in http.MaxBytesReader so handlers that
-// happen to call io.Copy / json.Decode see EOF after the limit.
 func maxBodySize(limit int64) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -68,16 +60,13 @@ func maxBodySize(limit int64) func(http.Handler) http.Handler {
 	}
 }
 
-// ReadOnlyMessagePrefix starts the 403 body of every read-only rejection. The
-// API client matches the prefix, not the whole body, so the wording can change
-// without a CLI or TUI on another version losing track of it (daemons before
-// 1.9 said "read-only session: ...").
+// ReadOnlyMessagePrefix starts the 403 body of every read-only rejection. The API
+// client matches only the prefix, so the wording can change between versions
+// (before 1.9 it was "read-only session: ...").
 const ReadOnlyMessagePrefix = "read-only "
 
-// ReadOnlySessionMessage is the 403 body a viewer session gets on any write.
 const ReadOnlySessionMessage = ReadOnlyMessagePrefix + "access: this password or token can view but not change anything"
 
-// isSafeMethod reports whether method cannot change daemon state.
 func isSafeMethod(method string) bool {
 	switch method {
 	case http.MethodGet, http.MethodHead, http.MethodOptions:
@@ -86,18 +75,14 @@ func isSafeMethod(method string) bool {
 	return false
 }
 
-// authOrLocalTrusted requires a valid session token on TCP requests and
-// skips the check for requests delivered on the Unix socket. Filesystem
-// permissions (0600 socket + 0700 datadir) and SO_PEERCRED at accept time
-// already gated socket access; running CHAP on top would add no security and
-// would force the local CLI/TUI to keep a password around just to talk to the
-// daemon that owns its data dir.
+// authOrLocalTrusted requires a session or API token over TCP and none on the Unix
+// socket. The file permissions and the peer UID check already gate the socket, so
+// a password there would add no security.
 //
-// A bearer credential that can't be a session token can only be an API token
-// guess (config refuses API tokens shaped like a session token), so only those
-// count toward the apiTokens lockout. An expired browser cookie or a remote
-// CLI's stale session token never does, and a locked-out IP keeps its cookie
-// sessions and session tokens; CHAP login has its own limiter.
+// A bearer credential that can't be a session token is an API token guess, and only
+// those count towards the apiTokens lockout. So a stale session never locks
+// anyone out, and a locked-out IP keeps its sessions. CHAP login has its own
+// limiter.
 func authOrLocalTrusted(authSvc *auth.Service, apiTokens *failureLimiter) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -108,12 +93,10 @@ func authOrLocalTrusted(authSvc *auth.Service, apiTokens *failureLimiter) func(h
 	}
 }
 
-// authorizeRequest checks the request's session or API token and reports
-// whether it may proceed. When it may not, it has already written the 401,
-// 403 or 429.
+// authorizeRequest reports whether the request may proceed. When it may not, it
+// has already written the 401, 403 or 429.
 func authorizeRequest(authSvc *auth.Service, apiTokens *failureLimiter, w http.ResponseWriter, r *http.Request) bool {
-	// The cookie can carry an API token too (VerifyToken accepts it), so a
-	// guess counts whichever way it arrives.
+	// The cookie can carry an API token too, so a guess counts either way.
 	token := auth.TokenFromRequest(r)
 	apiToken := token != "" && !auth.LooksLikeSessionToken(token)
 	if apiToken && apiTokens.refuse(w, r) {
@@ -127,8 +110,8 @@ func authorizeRequest(authSvc *auth.Service, apiTokens *failureLimiter, w http.R
 		}
 		return false
 	}
-	// A viewer session may look at everything and change nothing, so the
-	// check is the method, not a per-route list a new route could miss.
+	// A viewer may see everything and change nothing. Checking the method rather
+	// than a list of routes means no new route can be missed.
 	if readOnly && !isSafeMethod(r.Method) {
 		http.Error(w, ReadOnlySessionMessage, http.StatusForbidden)
 		return false
@@ -136,10 +119,9 @@ func authorizeRequest(authSvc *auth.Service, apiTokens *failureLimiter, w http.R
 	return true
 }
 
-// limitCookieAPITokenGuesses puts a public route that checks the session cookie
-// (GET /api/auth/status) under the same API-token lockout as the protected
-// routes. The cookie may carry an API token, so without it the route would
-// confirm API token guesses for free.
+// limitCookieAPITokenGuesses puts GET /api/auth/status under the API-token
+// lockout. Its cookie may carry an API token, so the route would otherwise confirm
+// guesses for free.
 func (srv *Server) limitCookieAPITokenGuesses(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, err := r.Cookie(auth.CookieName)
@@ -157,17 +139,12 @@ func (srv *Server) limitCookieAPITokenGuesses(next http.Handler) http.Handler {
 	})
 }
 
-// signInBaseKey carries a browser auth request's Web UI base URL from
-// stashSignInBase to the login handler, which only sees the request context.
 const signInBaseKey contextKey = "signInBase"
 
-// stashSignInBase puts the base URL a browser dialled into the request context
-// when it is well-formed. Only requests with an Origin header qualify: the
-// password login is shared with `--url` CLI calls and the remote TUI, whose Go
-// client never sends one, while a browser always does on a fetch POST. Those
-// clients must not move the link base to whatever address they dialled (often
-// localhost). Mounted on the rate-limited auth group only, so ordinary API
-// traffic never pays for it.
+// stashSignInBase keeps the base URL a browser dialled for the login handler. Only
+// requests with an Origin header count: the CLI and the remote TUI log in here too
+// but never send one, and must not move the notification links to whatever address
+// they dialled.
 func (srv *Server) stashSignInBase(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Origin") != "" {
@@ -179,20 +156,18 @@ func (srv *Server) stashSignInBase(next http.Handler) http.Handler {
 	})
 }
 
-// recordSignIn reports a successful Web UI sign-in's base URL so notification
-// links can point there when external_url is unset.
+// recordSignIn reports the base URL of a Web UI sign-in, which notification links
+// use when external_url is unset.
 func (srv *Server) recordSignIn(ctx context.Context) {
 	if base, ok := ctx.Value(signInBaseKey).(string); ok && srv.opts.OnSignedInVisit != nil {
 		srv.opts.OnSignedInVisit(base)
 	}
 }
 
-// visitBaseURL returns the scheme://host[:port] a client used to reach the
-// daemon, or "" when that host is not a plain hostname or IP literal. The
-// scheme and X-Forwarded-Host are only taken from a trusted proxy; anyone else
-// gets the raw Host header, which is what their browser dialled. The result
-// ends up in notification links, so anything beyond host[:port] (userinfo,
-// path, query, quotes, markup) is refused.
+// visitBaseURL returns the scheme://host[:port] the client used, or "". The scheme
+// and X-Forwarded-Host count only from a trusted proxy. The result ends up in
+// notification links, so anything beyond host[:port] (userinfo, path, quotes,
+// markup) is refused.
 func (srv *Server) visitBaseURL(r *http.Request) string {
 	host := r.Host
 	if fwd := r.Header.Get("X-Forwarded-Host"); fwd != "" && isFromTrustedProxy(r, srv.proxies()) {
@@ -210,9 +185,8 @@ func (srv *Server) visitBaseURL(r *http.Request) string {
 	return scheme + "://" + host
 }
 
-// normalizeVisitHost validates host[:port] and lowercases it. The host must be
-// a DNS-style name (letters, digits, '-', '.', '_'), an IPv4 literal, or a
-// bracketed IPv6 literal without a zone; a port, if present, is 1-65535.
+// normalizeVisitHost validates and lowercases host[:port]: a DNS-style name, an
+// IPv4 literal or a bracketed IPv6 literal without a zone, and a port of 1-65535.
 func normalizeVisitHost(hostport string) (string, bool) {
 	host, port, err := net.SplitHostPort(hostport)
 	if err != nil {
@@ -242,11 +216,9 @@ func notHostnameRune(c rune) bool {
 	return !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '.' || c == '_')
 }
 
-// savePeerAddr captures the original TCP peer address into context, along with
-// whether the request was relayed by a proxy. Must be registered before the
-// client-IP middleware so that security-critical loopback checks
-// (isLocalCtx) use the real connection address instead of the
-// potentially-spoofed X-Real-IP / X-Forwarded-For value.
+// savePeerAddr stores the TCP peer address and whether a proxy relayed the
+// request. It must run before resolveClientIP, so loopback checks can't be fooled
+// by a spoofed X-Forwarded-For.
 func (srv *Server) savePeerAddr(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := context.WithValue(r.Context(), peerAddrContextKey, r.RemoteAddr)
@@ -256,23 +228,18 @@ func (srv *Server) savePeerAddr(next http.Handler) http.Handler {
 	})
 }
 
-// securityHeaders adds standard security headers to every response.
 func securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
 		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
-		// CSP: script-src and style-src are intentionally NOT set here. The Svelte
-		// dashboard ships a per-page <meta> CSP (hash mode — see apps/ui/vite.config.ts)
-		// that pins script-src to 'self' plus the hashes of SvelteKit's own inline
-		// bootstrap, so no 'unsafe-inline' for scripts is needed and an injected
-		// inline <script> in the page body cannot execute. Setting script-src in
-		// this header too would intersect with the meta and break the app (the
-		// header can't carry the per-build hashes). This header covers everything
-		// else and applies to non-HTML responses (JSON/SSE) that carry no meta.
-		// concierge.runwisp.com is the Web UI feedback card's endpoint; the
-		// browser only calls it when the operator presses Submit.
+		// script-src and style-src are deliberately not set here. Every dashboard
+		// page has a <meta> CSP with the hashes of its inline bootstrap (see
+		// apps/ui/vite.config.ts). A script-src here would intersect with it and
+		// break the app, as this header can't know the hashes.
+		// concierge.runwisp.com receives the feedback card, only when the
+		// operator presses Submit.
 		w.Header().Set("Content-Security-Policy",
 			"img-src 'self' data:; "+
 				"connect-src 'self' ws: wss: "+update.DefaultBaseURL+"; "+
@@ -282,9 +249,8 @@ func securityHeaders(next http.Handler) http.Handler {
 				"form-action 'self'; "+
 				"frame-ancestors 'none'",
 		)
-		// HSTS only over TLS: sending it on a plain-HTTP response would pin a
-		// scheme the daemon isn't serving (and a loopback dev daemon would brick
-		// http://localhost in the browser for a year).
+		// Only over TLS. On plain HTTP it would pin a scheme the daemon doesn't
+		// serve, and lock browsers out of http://localhost for a year.
 		if r.TLS != nil {
 			w.Header().Set("Strict-Transport-Security", "max-age=31536000")
 		}
@@ -292,9 +258,8 @@ func securityHeaders(next http.Handler) http.Handler {
 	})
 }
 
-// streamHeaders stops a reverse proxy from buffering the SSE streams (every
-// one ends in /stream). nginx holds a proxied response until its buffer fills
-// unless told otherwise, so live logs would arrive in one late burst.
+// streamHeaders keeps a reverse proxy from buffering SSE streams (paths ending in
+// /stream). nginx would otherwise deliver live logs in late bursts.
 func streamHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/stream") {
@@ -305,28 +270,20 @@ func streamHeaders(next http.Handler) http.Handler {
 	})
 }
 
-// csrfGuard blocks cross-origin state-changing browser requests. SameSite=Strict
-// already stops classic cross-*site* requests, but not cross-*origin* ones from
-// the same site — another port on localhost, or a compromised sibling subdomain
-// — so a same-site page could otherwise POST /api/tasks/{name}/run using the
-// victim's cookie. With RUNWISP_AUTH=off there is no cookie to ride on, but a
-// cross-site page can still fire body-less simple requests at the daemon, so a
-// request that declares a foreign origin is refused whether or not it carries
-// a session cookie.
+// csrfGuard blocks state-changing browser requests from another origin.
+// SameSite=Strict doesn't stop other origins of the same site, such as another
+// port on localhost. With RUNWISP_AUTH=off there is no cookie to ride on, but any
+// page could still fire simple requests at the daemon.
 //
-// Browsers always send Origin (or Sec-Fetch-Site) on cross-origin unsafe
-// requests, so the guard acts on what the request declares:
-//   - a session cookie requires a same-origin Origin/Referer, since the cookie is
-//     attached automatically and a missing source is itself suspicious;
-//   - without one, a request is refused only when its Origin names another
-//     host or Sec-Fetch-Site says cross-site. Headless clients (CLI, curl,
-//     apiclient) send neither and keep working under RUNWISP_AUTH=off.
+// It acts on what the request declares:
+//   - with a session cookie, which browsers attach by themselves, it requires a
+//     same-origin Origin or Referer; a missing one is refused.
+//   - without one, it refuses only a foreign Origin or Sec-Fetch-Site:
+//     cross-site. The CLI and curl send neither.
 //
-// It is inert for safe methods (GET/HEAD/OPTIONS), local-trusted requests on
-// the Unix socket (CLI/TUI), and explicit Bearer requests when session auth
-// is enabled. In auth-off mode, Authorization may be ambient proxy/basic auth, so
-// it does not exempt a browser request. Headless clients without browser source
-// headers keep working in either mode.
+// Safe methods, the Unix socket and, with allowBearer, Bearer requests pass. With
+// auth off, Authorization may be a proxy's ambient Basic auth, so it exempts
+// nothing.
 func csrfGuard(allowBearer bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -334,10 +291,9 @@ func csrfGuard(allowBearer bool) func(http.Handler) http.Handler {
 				next.ServeHTTP(w, r)
 				return
 			}
-			// Launch-ticket mint is CSRF-safe on its own: its only effect is
-			// returning a short-lived ticket in the response body, which the
-			// browser's same-origin policy stops a cross-origin attacker from
-			// reading. The remote-TUI/CLI hand-off mints it without a browser Origin.
+			// Minting a launch ticket is CSRF-safe: the ticket is in the response,
+			// which the same-origin policy hides from an attacker. The remote TUI
+			// and CLI mint without an Origin.
 			if r.URL.Path == "/api/auth/launch-ticket" {
 				next.ServeHTTP(w, r)
 				return
@@ -369,10 +325,9 @@ func csrfSourceRejected(r *http.Request) bool {
 	return declaredCrossOrigin(r)
 }
 
-// sameOriginRequest reports whether the request's Origin (or, as a fallback,
-// Referer) names the same host:port the request was sent to. A state-changing
-// browser request always carries one of the two; their absence on a
-// cookie-authenticated unsafe method is itself suspicious and is refused.
+// sameOriginRequest reports whether Origin, or else Referer, names the host:port
+// the request was sent to. Browsers always send one on an unsafe method, so with
+// neither it is false.
 func sameOriginRequest(r *http.Request) bool {
 	src := r.Header.Get("Origin")
 	if src == "" {
@@ -384,10 +339,9 @@ func sameOriginRequest(r *http.Request) bool {
 	return sourceMatchesRequest(src, r)
 }
 
-// declaredCrossOrigin reports whether the request itself says it came from
-// another origin: Sec-Fetch-Site: cross-site, or an Origin (including the
-// opaque "null") that doesn't name the host it was sent to. A request with
-// neither header is not a browser cross-origin request.
+// declaredCrossOrigin reports whether the request says it came from another
+// origin: Sec-Fetch-Site: cross-site, or an Origin (the opaque "null" included)
+// that isn't the host it was sent to.
 func declaredCrossOrigin(r *http.Request) bool {
 	if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
 		return true
@@ -408,18 +362,17 @@ func sourceMatchesRequest(src string, r *http.Request) bool {
 	case "https":
 		return true
 	case "http":
-		// A plaintext page on the same host (e.g. script injected by a network
-		// attacker) must not drive a daemon that is reached over HTTPS. When the
-		// request does not look secure the scheme is unknowable (a TLS proxy
-		// outside trusted_proxies looks like plain HTTP), so either one passes.
+		// A plaintext page on the same host, perhaps injected by a network attacker,
+		// must not drive a daemon reached over HTTPS. When the request doesn't look
+		// secure we can't know the scheme (a TLS proxy outside trusted_proxies looks
+		// like plain HTTP), so either passes.
 		return r.TLS == nil && !isSecureCtx(r.Context())
 	}
 	return false
 }
 
 func (srv *Server) setupRoutes() error {
-	// savePeerAddr MUST be first: captures the raw TCP peer address before the
-	// client-IP middleware can overwrite r.RemoteAddr.
+	// savePeerAddr MUST be first, before anything rewrites r.RemoteAddr.
 	srv.router.Use(srv.savePeerAddr)
 	srv.router.Use(srv.resolveClientIP)
 	srv.router.Use(securityHeaders)
@@ -427,44 +380,33 @@ func (srv *Server) setupRoutes() error {
 	srv.router.Use(middleware.RequestLogger(slogAccessLogger{}))
 	srv.router.Use(middleware.Recoverer)
 	srv.router.Use(middleware.RequestID)
-	// NOTE: we deliberately do NOT use chi's middleware.RealIP. It trusts
-	// X-Forwarded-For / X-Real-IP / True-Client-IP from *any* client, which
-	// would let a remote attacker rotate those headers to mint a fresh
-	// per-IP bucket on every request and bypass the auth rate limiter
-	// (the auth limiters below key off r.RemoteAddr). resolveClientIP above
-	// rewrites r.RemoteAddr from XFF only when the immediate peer is in the
-	// operator's trusted-proxy set, and then takes the rightmost hop that is not
-	// itself a trusted proxy, so a client cannot choose its own bucket. Do not
-	// re-add middleware.RealIP.
+	// Don't add chi's middleware.RealIP. It trusts X-Forwarded-For from any
+	// client, who could then rotate it to get a fresh per-IP bucket on every
+	// request and bypass the auth limiters, which key off r.RemoteAddr.
+	// resolveClientIP rewrites that only for a trusted proxy.
 
-	// Create huma API after all global middleware is registered (chi requirement)
+	// chi requires all global middleware to be registered before this.
 	config := huma.DefaultConfig("RunWisp API", version.Version)
 	// The API description is Apache-2.0, unlike the daemon, so the Apache
-	// packages/* (and any client) may generate types from it.
+	// packages/* and any client may generate types from it.
 	config.Info.License = &huma.License{Name: "Apache-2.0", Identifier: "Apache-2.0"}
 	config.Servers = []*huma.Server{{URL: fmt.Sprintf("%s://localhost:%d", srv.scheme, srv.opts.Port)}}
 	srv.api = humachi.New(srv.router, config)
 
-	// Health check (raw chi — trivial, no benefit from huma)
 	srv.router.Get("/health", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("OK"))
 	})
 
-	// OpenMetrics scrape endpoint. Off by default; when enabled without a
-	// dedicated [daemon] metrics_listen it mounts here, parallel to /health.
-	// A non-empty metrics_listen routes scrapes to a separate http.Server
-	// stood up in Start(), so we deliberately do NOT mount on the main mux.
+	// With metrics_listen set, a separate server in Start() has this route.
 	if srv.opts.MetricsEnabled && srv.opts.MetricsListen == "" {
-		// Unauthenticated, per the Prometheus exposition convention (node_exporter,
-		// etcd, cAdvisor et al. all serve /metrics without auth). Operators who
-		// need isolation bind a dedicated [daemon] metrics_listen (etcd's
-		// --listen-metrics-urls model) or front it with a reverse proxy.
+		// Unauthenticated, as Prometheus exporters usually are. Operators who need
+		// isolation set [daemon] metrics_listen.
 		srv.router.Get("/metrics", srv.handleOpenMetrics)
 	}
 
-	// App connections. Gated on the Unix socket itself, not the auth group: an
-	// app runs handler code with the daemon's trust, which neither a JWT nor
+	// Gated on the Unix socket itself, not the auth group: an app runs handler
+	// code with the daemon's trust, which neither a session token nor
 	// RUNWISP_AUTH=off may grant over TCP.
 	if srv.opts.Apps != nil {
 		srv.router.Get("/api/local/app", func(w http.ResponseWriter, r *http.Request) {
@@ -476,21 +418,19 @@ func (srv *Server) setupRoutes() error {
 		})
 	}
 
-	// Public auth status endpoint, outside the protected group (the UI calls it
-	// before it knows whether the caller is authenticated). Wrong API tokens in
-	// its cookie count toward the protected routes' lockout.
+	// Public, since the UI calls it before it knows whether the caller is signed
+	// in. Wrong API tokens in its cookie count towards the lockout.
 	srv.router.Group(func(r chi.Router) {
 		r.Use(srv.limitCookieAPITokenGuesses)
 		srv.registerAuthStatusRoute(r)
 	})
 	srv.registerAuthRoutes()
 
-	// Public identity endpoint. Outside the authOrLocalTrusted group so a
-	// password-less launcher can query it on a port conflict; the handler's own
-	// loopback gate keeps its datadir/config/socket paths local-only.
+	// Public, for a launcher without a password. The handler's loopback gate
+	// keeps the paths local.
 	srv.registerInstanceRoute()
 
-	// Challenge: a plain per-IP request cap against nonce-store flooding.
+	// A per-IP cap keeps the nonce store from being flooded.
 	srv.router.Group(func(r chi.Router) {
 		r.Use(httprate.LimitBy(maxChallengesPerMinute, time.Minute, func(r *http.Request) (string, error) {
 			return failureKey(r), nil
@@ -498,26 +438,23 @@ func (srv *Server) setupRoutes() error {
 		srv.registerAuthChallengeRoute(r)
 	})
 
-	// Login: wrong passwords are throttled per IP by the handler (srv.logins).
+	// The handler throttles wrong passwords (srv.logins).
 	srv.router.Group(func(r chi.Router) {
 		r.Use(srv.stashSignInBase)
 		srv.registerLoginRoute(r)
 	})
 
-	// Hooks: /api/hooks/<session route>, authenticated by the unit's
-	// hook_tokens. Outside the protected group: the token is the credential,
-	// checked by the handler (also with RUNWISP_AUTH=off). No cookie is read,
-	// so no CSRF guard is needed. The limiter counts rejected tokens only,
-	// never successful calls.
+	// Hooks: the token is the credential, checked by the handler even with
+	// RUNWISP_AUTH=off. No cookie is read, so no CSRF guard is needed. The
+	// limiter counts only rejected tokens.
 	srv.router.Group(func(r chi.Router) {
 		r.Use(maxBodySize(maxProtectedBodySize))
 		r.Use(hookFailureLimiter())
 		srv.registerHookRoutes(r)
 	})
 
-	// Protected routes. With RUNWISP_AUTH=off the session gate is skipped entirely
-	// — an explicit operator opt-in, warned about loudly at startup — but the
-	// body-size cap stays in place.
+	// Protected routes. RUNWISP_AUTH=off skips the session gate, but the body
+	// cap and the CSRF guard stay.
 	srv.router.Group(func(r chi.Router) {
 		r.Use(maxBodySize(maxProtectedBodySize))
 		r.Use(csrfGuard(!srv.opts.NoAuth))
@@ -525,7 +462,6 @@ func (srv *Server) setupRoutes() error {
 			r.Use(authOrLocalTrusted(srv.auth, srv.apiTokenFailures))
 		}
 
-		// Huma operations (registered on the chi sub-router group)
 		srv.registerProtectedHumaRoutes(r)
 	})
 	return ui.Mount(srv.router)

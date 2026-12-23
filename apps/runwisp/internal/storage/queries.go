@@ -9,9 +9,6 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
 
-// RunQuery groups the orthogonal axes of a runs-list query — filter,
-// pagination, sort — into a single value. QueryRuns takes this struct so
-// its signature stays short as new query knobs land.
 type RunQuery struct {
 	Filter model.RunFilter
 	// CollapseSkips lists each streak of consecutive skipped runs once, as its
@@ -22,9 +19,8 @@ type RunQuery struct {
 	SortDirection SortDirection
 }
 
-// SortColumn is a typed handle for a column the runs list may be sorted by.
-// Callers receive the typed value via ParseSortColumn so unknown strings are
-// rejected at the API boundary; the storage layer never sees raw column names.
+// SortColumn comes from ParseSortColumn, so no raw column name reaches the storage
+// layer.
 type SortColumn string
 
 const (
@@ -37,8 +33,7 @@ const (
 	SortColumnDuration  SortColumn = "duration"
 )
 
-// SortDirection is the typed handle for ASC/DESC. Empty means "default for
-// the chosen column", which today is always DESC.
+// SortDirection is empty for the column's default, always DESC.
 type SortDirection string
 
 const (
@@ -47,10 +42,8 @@ const (
 	SortDesc             SortDirection = "desc"
 )
 
-// allowedSortColumns is the set of SortColumn values ParseSortColumn accepts.
-// The ORDER BY each (col, dir) pair renders lives in runListOrderBy
-// (run_list.go); this map is the source of truth for "is this a known
-// column?".
+// allowedSortColumns says which columns are known; runListOrderBy has the ORDER BY
+// of each.
 var allowedSortColumns = map[SortColumn]struct{}{
 	SortColumnCreatedAt: {},
 	SortColumnStartedAt: {},
@@ -60,8 +53,7 @@ var allowedSortColumns = map[SortColumn]struct{}{
 	SortColumnDuration:  {},
 }
 
-// ParseSortColumn validates a raw HTTP/CLI sort key against the allow-list.
-// An empty input yields SortColumnDefault (caller decides the fallback).
+// ParseSortColumn returns SortColumnDefault for an empty input.
 func ParseSortColumn(raw string) (SortColumn, error) {
 	if raw == "" {
 		return SortColumnDefault, nil
@@ -73,8 +65,7 @@ func ParseSortColumn(raw string) (SortColumn, error) {
 	return col, nil
 }
 
-// ParseSortDirection validates a raw direction. Empty is accepted and means
-// "use the column's default".
+// ParseSortDirection accepts an empty input, the column's default.
 func ParseSortDirection(raw string) (SortDirection, error) {
 	switch SortDirection(raw) {
 	case SortDirectionDefault:

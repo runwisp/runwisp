@@ -13,16 +13,13 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/version"
 )
 
-// InstanceOutput wraps the identity payload returned by GET /api/daemon/identity.
 type InstanceOutput struct {
 	Body model.InstanceInfo
 }
 
-// humaGetInstance answers "who are you and where do you live?" for a second
-// `runwisp` that found this daemon holding its port. It is local-only: the
-// route is public (no CHAP or session token) so a launcher with no password can reach it,
-// but the handler returns 403 to any non-loopback TCP caller so the datadir,
-// config and socket paths it discloses never reach the network.
+// humaGetInstance tells a second `runwisp` which daemon holds its port. The route
+// is public, since that launcher has no password, so the handler itself refuses
+// callers from elsewhere with a 403: the paths must never reach the network.
 func (srv *Server) humaGetInstance(ctx context.Context, _ *struct{}) (*InstanceOutput, error) {
 	if !isLocalCtx(ctx) {
 		return nil, huma.Error403Forbidden("instance endpoint is only available locally (Unix socket or loopback)")
@@ -43,10 +40,8 @@ func (srv *Server) humaGetInstance(ctx context.Context, _ *struct{}) (*InstanceO
 	}}, nil
 }
 
-// registerInstanceRoute wires GET /api/daemon/identity into the public huma API
-// (srv.api), parallel to /health — deliberately outside the authOrLocalTrusted
-// group so a password-less launcher can query it. The handler's own loopback
-// gate is what keeps it local.
+// registerInstanceRoute stays outside the protected group on purpose (see
+// humaGetInstance).
 func (srv *Server) registerInstanceRoute() {
 	huma.Register(srv.api, huma.Operation{
 		OperationID: "getDaemonIdentity",

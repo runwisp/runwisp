@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+// Package server is the daemon's HTTP side: the REST API, the SSE streams and the
+// embedded web UI, over TCP and the local Unix socket. Its callers are not trusted:
+// they can read and trigger, never change a task definition.
 package server
 
 import (
@@ -28,48 +31,41 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/storage"
 )
 
-// Server exposes the HTTP API and serves the UI.
 type Server struct {
-	opts   Options // as given to New, without the secrets; nil callbacks replaced by no-ops
-	router *chi.Mux
-	api    huma.API
-	// appEvents is the single bus consumer behind the /api/events/stream SSE feed. It
-	// assigns each event a monotonic id and retains a replay ring so a
-	// reconnecting client resumes from Last-Event-ID without losing events.
+	opts          Options // as given to New, without the secrets; nil callbacks replaced by no-ops
+	router        *chi.Mux
+	api           huma.API
 	appEvents     *appEventLog
 	auth          *auth.Service
 	viewerFromEnv bool // read-only password was operator-supplied, so it is never disclosed
-	// trustedProxies is swapped whole by SetTrustedProxies on a config reload;
-	// readers go through proxies().
+	// trustedProxies is replaced whole on a reload; read it through proxies().
 	trustedProxies atomic.Pointer[proxySet]
 	runService     *runService
 	stats          *statsProvider
-	// cronChangedLast is the set of edited crontabs last announced in the bell,
-	// touched only by the metrics onSample callback like configStaleLast.
+	// cronChangedLast is the set of edited crontabs last announced, touched only
+	// by onSample.
 	cronChangedLast []string
-	// configStaleLast tracks the last staleness value broadcast over the event
-	// bus so the collector goroutine only emits an EventConfigStale when it
-	// flips. Touched solely by the metrics onSample callback (single goroutine).
+	// configStaleLast is the last staleness broadcast, so only a flip is sent.
+	// Touched only by onSample, on one goroutine.
 	configStaleLast bool
 	metrics         *MetricsCollector
 	streams         *streamLimiter
 	logins          *loginThrottle
-	// apiTokenFailures counts wrong API tokens per client IP, shared by every
-	// route that accepts one so they all feed and honour one lockout.
+	// apiTokenFailures is shared by every route that accepts an API token, so
+	// they all feed one lockout.
 	apiTokenFailures *failureLimiter
 	proxyWarn        sync.Once // resolveClientIP's once-only untrusted-proxy warning
 	httpServer       *http.Server
 	unixServer       *http.Server
 	metricsServer    *http.Server
-	// scheme is "https" when TLSCert/TLSKey are set, else "http". It is only
-	// used to advertise the right base URL in the OpenAPI document.
+	// scheme only advertises the base URL in the OpenAPI document.
 	scheme string
-	// ready is closed once every listener (TCP + Unix [+ metrics]) is bound and
-	// about to serve, so readiness probes don't race the bind on a slow boot.
+	// ready closes once every listener is bound, so readiness probes don't race a
+	// slow boot.
 	ready     chan struct{}
 	readyOnce sync.Once
-	// shutdownCtx is cancelled by Shutdown so SSE handlers (via withShutdown)
-	// exit; http.Server.Shutdown never cancels a handler's request context.
+	// shutdownCtx ends SSE handlers (via withShutdown), whose request contexts
+	// http.Server.Shutdown never cancels.
 	shutdownCtx    context.Context
 	shutdownCancel context.CancelFunc
 }
@@ -79,12 +75,11 @@ type Options struct {
 	NotificationDB  storage.NotificationRepository // required: /api/notifications routes are always registered
 	NotificationHub *inapp.Hub                     // optional; nil disables live notification events on /api/events/stream
 	TaskManager     runtime.TaskRunner
-	// Tasks is the live task set, read per /api/daemon request so derived state that
-	// changes while the daemon runs (a cron hold releasing itself, a reload adding
-	// or removing tasks) is reported as it is now, not as it was at boot.
+	// Tasks is read on every /api/daemon request, so a reload or a lifted cron
+	// hold shows at once.
 	Tasks *runtime.TaskRegistry
-	// Scheduler is nil when scheduling is inactive (station mode); pause and
-	// resume then answer 409 and tasks report no next run.
+	// Scheduler is nil in station mode; pause and resume then answer 409 and
+	// tasks report no next run.
 	Scheduler           *runtime.Scheduler
 	Host                string // Bind address (default: 127.0.0.1)
 	Port                int
@@ -123,17 +118,15 @@ type Options struct {
 	Reload              func() (model.ReloadResult, error)    // Reconciles the live task set against runwisp.toml; nil disables POST /api/daemon/reload
 	Apps                http.Handler                          // Serves app connections (sdk units) on the Unix socket only; nil disables GET /api/local/app
 
-	// CPU and memory history, all optional: a run's, the machine's, and what
-	// gets every metrics sample to build the machine's from.
-	// UsageChunks reads a run's CPU/memory history, UsageHistory the machine's;
-	// optional, nil reports none.
+	// UsageChunks reads a run's CPU and memory history, UsageHistory the
+	// machine's. nil reports none.
 	UsageChunks  func(ctx context.Context, runID string) ([]model.UsageChunk, error)
 	UsageHistory func(ctx context.Context, since, until time.Time) (model.UsageHistory, error)
 	RecordUsage  func(model.MetricsSample)
 }
 
-// withoutSecrets drops what the auth service keeps for itself, so the server
-// holds no second copy of a password, key or token.
+// withoutSecrets drops what the auth service keeps, so the server holds no second
+// copy of a password, key or token.
 func (o Options) withoutSecrets() Options {
 	o.Password, o.ViewerPassword = "", ""
 	o.SessionKey, o.APITokens, o.ViewerAPITokens = nil, nil, nil
@@ -199,9 +192,8 @@ func New(opts Options) (*Server, error) {
 	s.auth.SetAPITokens(opts.APITokens, opts.ViewerAPITokens)
 
 	s.appEvents = newAppEventLog(time.Now)
-	// Single consumer for the app-event SSE stream: subscribe to exactly the
-	// forwarded types (not SubscribeAll, so hot log.line/log.region events
-	// never touch this path). Permanent for the daemon's lifetime.
+	// Exactly the forwarded types, not SubscribeAll, which keeps the hot log
+	// events off this path.
 	for _, t := range []events.EventType{
 		events.EventRunCreated, events.EventRunStarted, events.EventRunCompleted,
 		events.EventRunFailed, events.EventRunUpdated, events.EventRunDeleted,
@@ -228,14 +220,12 @@ func New(opts Options) (*Server, error) {
 }
 
 func (srv *Server) Start() error {
-	// Seed the staleness baseline from the current value so the first sample
-	// tick doesn't emit a spurious flip; clients get the initial value from the
-	// one-shot GET /api/daemon.
+	// So the first tick doesn't send a flip; clients read the initial value from
+	// GET /api/daemon.
 	srv.configStaleLast = srv.opts.ConfigStale()
 	srv.metrics.onSample = srv.broadcastSample
 
-	// Begin sampling here rather than in New so construction stays pure — a
-	// Server built for a unit test that never calls Start spawns no goroutine.
+	// Here rather than in New, so a Server built for a test starts no goroutine.
 	srv.metrics.Start(5 * time.Second)
 
 	host := srv.opts.Host
@@ -253,11 +243,8 @@ func (srv *Server) Start() error {
 		return err
 	}
 
-	// Bind the TCP listener explicitly (rather than ListenAndServe) so we can
-	// signal readiness only once every listener is actually bound — the Unix
-	// socket above is already serving by now. A bind failure returns here and
-	// flows to the caller; readiness is never signalled, so probes fall through
-	// to the fatal path instead of waiting out their timeout.
+	// Bind explicitly, so readiness is signalled only once every listener is
+	// bound. A bind failure returns here and never signals it.
 	var tcpLn net.Listener
 	if !srv.opts.NoHTTP {
 		tcpLn, err = net.Listen("tcp", srv.httpServer.Addr)
@@ -278,24 +265,19 @@ func (srv *Server) Start() error {
 	return <-metricsErrCh
 }
 
-// Ready returns a channel that is closed once all listeners are bound and the
-// server is about to serve. It never sends, only closes — safe to select on
-// from multiple goroutines. On a bind failure it stays open (the caller's
-// Start returns the error instead).
+// Ready closes once all listeners are bound. It stays open on a bind failure,
+// which Start returns.
 func (srv *Server) Ready() <-chan struct{} {
 	return srv.ready
 }
 
-// signalReady closes the readiness channel exactly once.
 func (srv *Server) signalReady() {
 	srv.readyOnce.Do(func() { close(srv.ready) })
 }
 
-// serveMain serves the primary listener, switching to TLS when a cert/key pair
-// is configured. ServeTLS sets up the *tls.Config from the files itself; we
-// only pin the minimum protocol version. Plain-HTTP requests on this port are
-// redirected to https (see sniffListener). The Unix and metrics listeners stay
-// on plain HTTP regardless — they are local-only / loopback-scrape surfaces.
+// serveMain switches to TLS when a certificate is configured. Plain HTTP on this
+// port is then redirected (see sniffListener). The Unix and metrics listeners stay
+// on plain HTTP.
 func (srv *Server) serveMain(ln net.Listener) error {
 	if srv.opts.TLSCert == "" || srv.opts.TLSKey == "" {
 		return srv.httpServer.Serve(ln)
@@ -304,8 +286,6 @@ func (srv *Server) serveMain(ln net.Listener) error {
 	return srv.httpServer.ServeTLS(newSniffListener(ln), srv.opts.TLSCert, srv.opts.TLSKey)
 }
 
-// schemeFor reports the advertised URL scheme for a cert/key configuration:
-// "https" when both are set, "http" otherwise.
 func schemeFor(certPath, keyPath string) string {
 	if certPath != "" && keyPath != "" {
 		return "https"
@@ -313,8 +293,7 @@ func schemeFor(certPath, keyPath string) string {
 	return "http"
 }
 
-// newHTTPServer builds the primary HTTP server with the timeouts and header
-// limits that all in-process http.Servers share.
+// newHTTPServer sets the timeouts and header limits all our servers share.
 func newHTTPServer(handler http.Handler, addr string) *http.Server {
 	return &http.Server{
 		Addr:              addr,
@@ -327,9 +306,8 @@ func newHTTPServer(handler http.Handler, addr string) *http.Server {
 	}
 }
 
-// startUnixListener binds the Unix socket and serves the chi mux on it,
-// tagging every accepted conn as local-trusted via ConnContext so
-// authOrLocalTrusted can short-circuit.
+// startUnixListener serves the same routes on the Unix socket and tags every conn
+// as local-trusted.
 func (srv *Server) startUnixListener() (<-chan error, error) {
 	unixLn, err := srv.openUnixListener()
 	if err != nil {
@@ -342,11 +320,9 @@ func (srv *Server) startUnixListener() (<-chan error, error) {
 	return serveAsync(srv.unixServer, unixLn), nil
 }
 
-// startMetricsListener optionally binds a dedicated /metrics listener. The
-// returned channel always delivers exactly one value — nil when metrics are
-// disabled or the listener shuts down cleanly — so Start() can drain it
-// unconditionally. Binding is synchronous so port-in-use or permission errors
-// surface before httpServer starts blocking.
+// startMetricsListener binds the optional metrics_listen. The channel always
+// delivers one value, nil when disabled or closed cleanly, so Start can drain it.
+// It binds synchronously, so a taken port surfaces early.
 func (srv *Server) startMetricsListener() (<-chan error, error) {
 	if !srv.opts.MetricsEnabled || srv.opts.MetricsListen == "" {
 		return closedNilErrCh(), nil
@@ -361,9 +337,7 @@ func (srv *Server) startMetricsListener() (<-chan error, error) {
 	return serveAsync(srv.metricsServer, metricsLn), nil
 }
 
-// serveAsync runs server.Serve(ln) in a goroutine and returns a buffered
-// channel that receives the serve error, or nil for the expected
-// ErrServerClosed graceful-shutdown signal.
+// serveAsync's channel gets the serve error, or nil after a graceful shutdown.
 func serveAsync(server *http.Server, ln net.Listener) <-chan error {
 	errCh := make(chan error, 1)
 	go func() {
@@ -377,18 +351,15 @@ func serveAsync(server *http.Server, ln net.Listener) <-chan error {
 	return errCh
 }
 
-// closedNilErrCh returns a buffered channel pre-loaded with a nil error so
-// callers can drain it without a nil-channel guard.
+// closedNilErrCh holds one nil, so callers need no check for a nil channel.
 func closedNilErrCh() <-chan error {
 	ch := make(chan error, 1)
 	ch <- nil
 	return ch
 }
 
-// openUnixListener binds a Unix domain socket at srv.opts.SocketPath. A stale socket
-// file from a previous (crashed) daemon is removed if no peer answers it. The
-// socket is chmod'd to 0600 immediately after binding; PEERCRED is then the
-// belt to that suspender.
+// openUnixListener binds the socket at 0600, after removing a stale file no daemon
+// answers on.
 func (srv *Server) openUnixListener() (net.Listener, error) {
 	if srv.opts.SocketPath == "" {
 		return nil, errors.New("socket path required")
@@ -403,12 +374,9 @@ func (srv *Server) openUnixListener() (net.Listener, error) {
 		return nil, fmt.Errorf("listen unix %s: %w", srv.opts.SocketPath, err)
 	}
 	if err := os.Chmod(srv.opts.SocketPath, 0600); err != nil {
-		// Some bind-mounted filesystems (Docker Desktop's osxfs/virtiofs, some
-		// network FS) let us bind the socket but reject chmod on it with
-		// EINVAL/ENOTSUP. The chmod is belt-and-suspenders — the socket already
-		// lives in a 0700 data dir and every accept verifies peer UID via
-		// PEERCRED — so downgrade those to a warning and keep serving. Other
-		// errors (e.g. EPERM) still mean something is wrong and stay fatal.
+		// Some bind mounts (Docker Desktop, network filesystems) refuse chmod on a
+		// socket. The 0700 data dir and the peer UID check still guard it, so only
+		// warn. Other errors, such as EPERM, stay fatal.
 		if isUnsupportedChmod(err) {
 			slog.Warn("could not chmod control socket; relying on data-dir perms + PEERCRED",
 				"path", srv.opts.SocketPath, "err", err)
@@ -421,19 +389,16 @@ func (srv *Server) openUnixListener() (net.Listener, error) {
 	return &peercredListener{Listener: ln, selfUID: uint32(os.Getuid())}, nil
 }
 
-// isUnsupportedChmod reports whether a chmod error means the filesystem simply
-// doesn't support chmod-ing this socket (rather than a real permission fault),
-// which is safe to tolerate. ENOTSUP and EOPNOTSUPP share a value on Linux but
-// are distinct on some BSDs, so both are checked.
+// isUnsupportedChmod checks both ENOTSUP and EOPNOTSUPP, which differ on some
+// BSDs.
 func isUnsupportedChmod(err error) bool {
 	return errors.Is(err, syscall.EINVAL) ||
 		errors.Is(err, syscall.ENOTSUP) ||
 		errors.Is(err, syscall.EOPNOTSUPP)
 }
 
-// removeStaleSocket unlinks an existing socket file iff no peer accepts on
-// it. A live peer means another daemon owns the data dir; the caller will see
-// EADDRINUSE on the subsequent net.Listen, which is the right error.
+// removeStaleSocket leaves the file when another daemon answers on it; the
+// following net.Listen then fails with EADDRINUSE, the right error.
 func removeStaleSocket(path string) error {
 	info, err := os.Lstat(path)
 	if err != nil {
@@ -442,15 +407,14 @@ func removeStaleSocket(path string) error {
 		}
 		return err
 	}
-	// Refuse to follow a symlink or operate on a non-socket file — both are
-	// signs of misuse (or attack) and removing them blindly would be unsafe.
+	// A symlink or another kind of file means misuse or an attack, so never
+	// remove it.
 	if info.Mode()&os.ModeSymlink != 0 {
 		return fmt.Errorf("%s is a symlink; refusing to remove", path)
 	}
 	if info.Mode()&os.ModeSocket == 0 {
 		return fmt.Errorf("%s exists and is not a socket; refusing to remove", path)
 	}
-	// Probe: if Dial succeeds, another live daemon owns this socket.
 	conn, dialErr := net.DialTimeout("unix", path, 100*time.Millisecond)
 	if dialErr == nil {
 		conn.Close()
@@ -459,11 +423,9 @@ func removeStaleSocket(path string) error {
 	return os.Remove(path)
 }
 
-// withShutdown returns a context derived from ctx that is also cancelled the
-// moment the server starts shutting down, plus a cancel func the caller must
-// defer to release resources. SSE handlers use this instead of the raw
-// request context so Shutdown can end a long-lived stream immediately rather
-// than waiting for the client to disconnect.
+// withShutdown's context also ends when the server shuts down, so a long-lived
+// stream doesn't have to wait for its client. The caller must defer the cancel
+// func.
 func (srv *Server) withShutdown(ctx context.Context) (context.Context, context.CancelFunc) {
 	merged, cancel := context.WithCancel(ctx)
 	stop := context.AfterFunc(srv.shutdownCtx, cancel)
@@ -473,14 +435,10 @@ func (srv *Server) withShutdown(ctx context.Context) (context.Context, context.C
 	}
 }
 
-// Shutdown gracefully stops the HTTP server and metrics collector.
 func (srv *Server) Shutdown(ctx context.Context) error {
 	srv.metrics.Stop()
 
-	// Cancel every context handed out by withShutdown first, so active SSE
-	// handler goroutines (see appStreamHandler, sseDaemonLogHandler,
-	// registerLogSSE) start exiting immediately instead of only reacting to
-	// http.Server.Shutdown below, which by itself never interrupts them.
+	// First, since http.Server.Shutdown never interrupts SSE handlers.
 	srv.shutdownCancel()
 
 	var wg sync.WaitGroup

@@ -13,16 +13,15 @@ import (
 )
 
 var (
-	// ErrChatBusy refuses a reply while the agent is still working on the last
-	// turn: its session can only be continued once that is over.
+	// ErrChatBusy refuses a reply while the agent works: its session can only be
+	// continued once the last turn is over.
 	ErrChatBusy = errors.New("the agent is still working; wait for it to finish or stop it first")
-	// ErrNoChat refuses a reply where there is no session to continue.
-	ErrNoChat = errors.New("this run has no agent chat to reply to")
+	ErrNoChat   = errors.New("this run has no agent chat to reply to")
 )
 
-// Reply continues the agent chat that prev was the last turn of. It starts at
-// once as a run of its own, which runs only the agent: the task's command, its
-// overlap policy and its concurrency limit don't apply to it.
+// Reply continues the agent chat whose last turn was prev. It starts at once as
+// its own run, which runs only the agent: the task's command, overlap policy and
+// concurrency limit don't apply.
 func (m *defaultTaskManager) Reply(prev *model.Run, reply model.ChatReply, triggeredBy model.TriggeredBy) (*model.Run, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -33,7 +32,7 @@ func (m *defaultTaskManager) Reply(prev *model.Run, reply model.ChatReply, trigg
 	if !exists {
 		return nil, fmt.Errorf(errTaskNotFoundFmt, ErrTaskNotFound, prev.TaskName)
 	}
-	// Busy first: a turn that has just started has no session to name yet.
+	// Busy first: a turn that has just started has no session yet.
 	for _, ar := range ts.active {
 		if ar.Run.ID == prev.ID || (ar.Run.ChatID != nil && prev.ChatID != nil && *ar.Run.ChatID == *prev.ChatID) {
 			return nil, ErrChatBusy
@@ -64,9 +63,8 @@ func (m *defaultTaskManager) Reply(prev *model.Run, reply model.ChatReply, trigg
 	return snapshot, nil
 }
 
-// registerAgentSession records that an agent works in the run, and the ID the
-// CLI gave its session once that is known (session is empty until then).
-// Called from the executor goroutine.
+// registerAgentSession records that an agent works in the run. session is empty
+// until the CLI names it. Called from the executor goroutine.
 func (m *defaultTaskManager) registerAgentSession(runID, session string) {
 	run := m.updateActiveRun(runID, func(run *model.Run) {
 		if run.ChatID == nil {
@@ -81,8 +79,8 @@ func (m *defaultTaskManager) registerAgentSession(runID, session string) {
 	}
 }
 
-// registerAgentWaiting records that the run's agent waits for a person, and
-// alerts them at once: the wait is short. asked is empty when it goes on.
+// registerAgentWaiting records that the agent waits for a person and alerts them
+// at once, since the wait is short. asked is empty when it goes on.
 func (m *defaultTaskManager) registerAgentWaiting(runID, asked string) {
 	run := m.updateActiveRun(runID, func(run *model.Run) {
 		run.WaitingSince = nil

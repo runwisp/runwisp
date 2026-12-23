@@ -14,22 +14,18 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// macOS has no /proc, so memory and CPU come from sysctl plus a mach VM
-// statistics call. Total RAM is hw.memsize; CPU is the 1-minute load average
-// over the core count (Linux counts busy time instead); used memory is total
-// minus the reclaimable pages (free + inactive) reported by host_statistics64,
-// the macOS analog of Linux's MemAvailable. golang.org/x/sys/unix exposes the sysctls but
-// not the mach call, so we reach host_statistics64 / mach_host_self through
-// libSystem the same cgo-free way x/sys/unix does internally (works with
-// CGO_ENABLED=0 because darwin always links libSystem dynamically).
-//
+// macOS has no /proc. Used memory is hw.memsize minus the reclaimable pages (free
+// and inactive) from host_statistics64, the analog of Linux's MemAvailable. CPU is
+// the 1-minute load average over the core count. x/sys/unix lacks the mach calls,
+// so we reach them through libSystem the cgo-free way it does itself, which works
+// because darwin always links libSystem dynamically.
 // ponytail: free+inactive is a coarse "available" heuristic (ignores purgeable
 // and file-backed reclaim); swap the formula if the number reads off vs
 // Activity Monitor.
 
 const (
-	// From <mach/host_info.h>: HOST_VM_INFO64 flavor, and its size in
-	// integer_t (int32) units. vm_statistics64_data_t is 152 bytes → 38.
+	// From <mach/host_info.h>: the HOST_VM_INFO64 flavor and its size in int32
+	// units (vm_statistics64_data_t is 152 bytes).
 	hostVMInfo64      = 4
 	hostVMInfo64Count = 38
 )
@@ -65,8 +61,8 @@ func populatePlatformSample(s *model.MetricsSample) {
 	s.CPUUsage = loadPercent(s.Load1)
 }
 
-// loadAvg1 reads the 1-minute load average via sysctl vm.loadavg. The sysctl returns a struct loadavg { fixpt_t ldavg[3]; long
-// fscale; } (little-endian on both amd64 and arm64); load = ldavg[0] / fscale.
+// loadAvg1 reads vm.loadavg, a struct loadavg { fixpt_t ldavg[3]; long fscale; },
+// little-endian on amd64 and arm64. The load is ldavg[0] / fscale.
 func loadAvg1() float64 {
 	raw, err := unix.SysctlRaw("vm.loadavg")
 	if err != nil || len(raw) < 16 {
@@ -88,18 +84,17 @@ func loadAvg1() float64 {
 	return float64(ldavg0) / float64(fscale)
 }
 
-// vmPageCounts returns the free and inactive page counts from the mach VM
-// statistics. ok is false if the mach calls fail, so the caller can degrade to
-// the heap fallback.
+// vmPageCounts' ok is false when the mach calls fail; the caller then falls back
+// to the heap.
 func vmPageCounts() (free, inactive uint64, ok bool) {
 	host, _, _ := syscallSyscall6(machHostSelfTrampolineAddr, 0, 0, 0, 0, 0, 0)
 	if host == 0 {
 		return 0, 0, false
 	}
 
-	// vm_statistics64_data_t's leading fields are natural_t (uint32):
-	// [0]=free_count, [1]=active_count, [2]=inactive_count, [3]=wire_count.
-	// host_statistics64 writes the full flavor, so the buffer must be full size.
+	// vm_statistics64_data_t starts with uint32s: [0]=free_count,
+	// [1]=active_count, [2]=inactive_count, [3]=wire_count. host_statistics64
+	// writes the full flavor, so the buffer must have the full size.
 	var stat [hostVMInfo64Count]uint32
 	count := uint32(hostVMInfo64Count)
 	ret, _, _ := syscallSyscall6(
@@ -116,8 +111,8 @@ func vmPageCounts() (free, inactive uint64, ok bool) {
 	return uint64(stat[0]), uint64(stat[2]), true
 }
 
-// libSystem bridge, mirroring golang.org/x/sys/unix's cgo-free scheme. The
-// trampoline address symbols are defined in metrics_darwin.s.
+// libSystem bridge as in golang.org/x/sys/unix. The trampolines are in
+// metrics_darwin.s.
 
 //go:linkname syscallSyscall6 syscall.syscall6
 func syscallSyscall6(fn, a1, a2, a3, a4, a5, a6 uintptr) (r1, r2 uintptr, err syscall.Errno)

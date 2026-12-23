@@ -5,6 +5,6 @@
 
 package runtime
 
-// releaseBinaryPages is Linux-only: macOS does not count clean file-backed
-// pages toward the footprint it reports for a process.
+// releaseBinaryPages is Linux-only: macOS doesn't count clean file-backed pages in
+// a process's footprint.
 func releaseBinaryPages() {}

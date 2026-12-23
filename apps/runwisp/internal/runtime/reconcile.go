@@ -21,17 +21,10 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/storage"
 )
 
-// Reconciler applies an explicit `runwisp reload` (CLI over the local socket or
-// SIGHUP) to the running daemon. It is validate-first and atomic at the config
-// layer: the whole runwisp.toml is re-loaded and re-validated, a change to a
-// restart-only setting is rejected, and the daemon-wide settings are prepared
-// (see SettingsHook), all before a single live task is touched. On rejection
-// nothing is applied and the running daemon is unchanged.
-//
-// Reload never re-runs boot-only behaviour: added tasks get no catch-up and no
-// run_on_start firing. The reconciler owns one mutex so a CLI reload and a
-// SIGHUP can't interleave. A nil scheduler (station mode, where the Station
-// schedules) reconciles everything except local cron entries.
+// Reconciler applies a `runwisp reload` or SIGHUP. Everything is loaded, validated
+// and prepared before a live task is touched, so a rejected reload changes
+// nothing. Added tasks get no catch-up and no run_on_start. One mutex keeps two
+// reloads apart. A nil scheduler (station mode) skips the cron entries.
 type Reconciler struct {
 	source    config.Source
 	registry  *TaskRegistry
@@ -45,16 +38,14 @@ type Reconciler struct {
 	mu       sync.Mutex // serialises reloads
 	baseline *config.Config
 
-	// cronProbe and cronWatcher drive the cron-hold watcher; see
-	// WatchCronHolds. Guarded by mu.
+	// Both drive WatchCronHolds and are guarded by mu.
 	cronProbe   func() cronprobe.State
 	cronWatcher *cronHoldWatcher
 }
 
 // ReconcilerDeps wires a Reconciler. Baseline is the config the daemon booted
-// with (the current live set); the reconciler replaces it after each successful
-// reload. Snapshot is re-pinned on success so config_stale reflects the applied
-// config. Settings may be nil.
+// with, replaced on every successful reload; Snapshot is re-pinned then, so
+// config_stale is right. Settings may be nil.
 type ReconcilerDeps struct {
 	Source    config.Source
 	Baseline  *config.Config
@@ -67,17 +58,13 @@ type ReconcilerDeps struct {
 	Now       func() time.Time
 }
 
-// SettingsHook prepares the daemon-wide (non-task) side of a reload: notifiers
-// and routes, storage limits, and the [daemon] keys a reload applies live. It
-// runs after validation and before anything live changes, and must change
-// nothing itself; an error rejects the whole reload. It returns the TOML keys
-// the reload changes, reported in the reload result, and the commit that
-// applies exactly those. Commit runs before the task set is reconciled, so
-// services the reload starts and runs it triggers already see the new
-// settings and report through the new notifiers.
+// SettingsHook prepares the daemon-wide side of a reload: notifiers, storage
+// limits and the live [daemon] keys. It must change nothing itself; an error
+// rejects the reload. It returns the changed TOML keys and the commit that applies
+// them, which runs before the tasks change, so runs the reload starts already use
+// the new settings and notifiers.
 type SettingsHook func(old, updated *config.Config) (keys []string, commit func(), err error)
 
-// NewReconciler wires a reconciler from its dependencies.
 func NewReconciler(deps ReconcilerDeps) *Reconciler {
 	return &Reconciler{
 		source:    deps.Source,
@@ -92,17 +79,14 @@ func NewReconciler(deps ReconcilerDeps) *Reconciler {
 	}
 }
 
-// Reconcile re-loads the config source (runwisp.toml, or an app's document)
-// and brings the live daemon in line with it.
-// It returns the diff that was applied, or an error (leaving the live set
-// untouched) when the new config fails to load/validate, changes a setting
-// that requires a full restart, or carries settings the daemon can't apply.
+// Reconcile brings the daemon in line with the config source and returns what
+// changed. On an error (invalid config, a setting that needs a restart) the live
+// set is untouched.
 func (r *Reconciler) Reconcile() (model.ReloadResult, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	// The source loads exactly as it did at boot, privileged trust check and
-	// env overrides included, so a reload sees no difference boot didn't.
+	// The same load as at boot, trust check and env overrides included.
 	newCfg, err := r.source.Load()
 	if err != nil {
 		return model.ReloadResult{}, fmt.Errorf("reload rejected: %w", err)
@@ -112,10 +96,9 @@ func (r *Reconciler) Reconcile() (model.ReloadResult, error) {
 		return model.ReloadResult{}, err
 	}
 
-	// An unset [daemon] timezone resolves to the host zone on every load. Keep
-	// the zone the daemon booted with: the TOML didn't change, and a host zone
-	// change is picked up by a restart, not by whichever unrelated reload
-	// happens to run next.
+	// Without a [daemon] timezone every load resolves the host zone. Keep the
+	// boot's: a changed host zone needs a restart, not whichever reload comes
+	// next.
 	if newCfg.Scheduler.Source == config.TimezoneSourceSystem && r.baseline.Scheduler.Source == config.TimezoneSourceSystem {
 		newCfg.Scheduler.Timezone = r.baseline.Scheduler.Timezone
 	}
@@ -142,14 +125,13 @@ func (r *Reconciler) Reconcile() (model.ReloadResult, error) {
 	newTasks := tasksByName(newCfg)
 	diff := config.DiffTasks(oldTasks, newTasks)
 
-	// Settings first, so what apply starts already runs under them.
 	commitSettings()
 	if newLoc != nil {
 		r.manager.SetDaemonLocation(newLoc)
 	}
 	applyWarnings := r.apply(diff, oldTasks, newTasks)
 	if newLoc != nil && r.scheduler != nil {
-		// After apply, so the entries it re-bases are the new task set's.
+		// After apply, so it re-bases the new task set's entries.
 		applyWarnings = append(applyWarnings, r.scheduler.SetLocation(newLoc, newTasks)...)
 	}
 
@@ -167,16 +149,11 @@ func (r *Reconciler) Reconcile() (model.ReloadResult, error) {
 	return result, nil
 }
 
-// WatchCronHolds keeps the cron holds honest while the daemon runs, so an
-// operator who retires cron gets their jobs back without a `runwisp reload`,
-// and a cron that comes back reclaims them before both schedulers fire the same
-// job. probe answers whether a system cron daemon is live.
-//
-// The watcher runs only while the live config reads a crontab: with no
-// include_cron the probe could not change a single decision, and running it
-// anyway would exec systemctl every minute on every ordinary install. A reload
-// that adds include_cron starts it, and one that drops the last crontab stops
-// it. The returned func stops watching for good.
+// WatchCronHolds releases held jobs when the operator retires cron, and holds them
+// again before both fire if it comes back, without a reload. probe says whether a
+// system cron daemon is live. It is asked only while the config reads a crontab,
+// or every ordinary install would exec systemctl each minute. stop ends the watch
+// for good.
 func (r *Reconciler) WatchCronHolds(probe func() cronprobe.State) (stop func()) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -190,10 +167,9 @@ func (r *Reconciler) WatchCronHolds(probe func() cronprobe.State) (stop func()) 
 	}
 }
 
-// syncCronWatcher (re)starts or stops the cron-hold watcher to match the
-// baseline. Called with r.mu held. A running watcher is replaced, not kept: a
-// reload re-probes cron, and a watcher still remembering the old answer would
-// see a later flip back to it as "no change" and never re-hold the tasks.
+// syncCronWatcher starts or stops the watcher to match the baseline. The caller
+// holds r.mu. A running one is replaced: the reload probed cron again, and a
+// watcher remembering the old answer would miss a flip back to it.
 func (r *Reconciler) syncCronWatcher() {
 	if r.cronWatcher != nil {
 		r.cronWatcher.stop()
@@ -214,22 +190,15 @@ func (r *Reconciler) syncCronWatcher() {
 	}
 }
 
-// CronHoldChange is what a cron-liveness refresh moved: the tasks whose hold was
-// released (RunWisp now owns their schedule) and the tasks newly held (a cron
-// daemon came back and owns them again). Both empty means the machine's answer
-// did not change anything.
+// CronHoldChange lists the tasks RunWisp now schedules and those cron owns again.
 type CronHoldChange struct {
 	Released []string
 	Held     []string
 }
 
-// refreshCronHolds applies a fresh cron-liveness answer to the live task set.
-// Called with r.mu held.
-//
-// It is not a reload: runwisp.toml is not re-read, so config reload stays
-// explicit. The only thing re-derived is the machine fact "does a live cron
-// daemon own this crontab". Without it, an operator who retires cron and
-// forgets to reload has jobs neither scheduler runs.
+// refreshCronHolds applies a new cron-liveness answer to the live tasks. It is not
+// a reload: runwisp.toml isn't read. Without it, retiring cron and forgetting to
+// reload would leave jobs nobody runs. The caller holds r.mu.
 func (r *Reconciler) refreshCronHolds(state cronprobe.State) CronHoldChange {
 	updated, changed := config.WithCronHold(r.baseline, state)
 	if len(changed) == 0 {
@@ -245,14 +214,12 @@ func (r *Reconciler) refreshCronHolds(state cronprobe.State) CronHoldChange {
 		}
 		oldTask, ok := r.registry.Get(name)
 		if !ok {
-			// Removed from the registry since the baseline was pinned. Nothing live
-			// to re-own, and inventing a registration here would resurrect it.
+			// No longer registered; publishing it would bring it back.
 			continue
 		}
-		// The same sequence applyChanged runs for a schedule change, which is what
-		// this is: trackSchedulable stamps the catch-up anchor at the moment
-		// RunWisp becomes responsible for the ticks, and rescheduleChanged adds or drops the
-		// cron entry according to the new Schedulable().
+		// The same steps as applyChanged for a schedule change.
+		// trackSchedulable stamps the catch-up anchor at the moment RunWisp takes
+		// over the ticks.
 		r.publishTask(newTask)
 		r.trackSchedulable(oldTask, newTask)
 		if r.scheduler != nil {
@@ -265,42 +232,34 @@ func (r *Reconciler) refreshCronHolds(state cronprobe.State) CronHoldChange {
 		}
 	}
 
-	// A hold flip changes which tasks are schedulable, so the jitter dial must be
-	// re-leveled the same way a reload's apply does: a released task otherwise
-	// fires at the raw tick until the next reload.
+	// A hold flip changes which tasks are schedulable, so jitter is placed anew.
 	if r.scheduler != nil && len(out.Held)+len(out.Released) > 0 {
 		r.scheduler.RecomputeJitter(newTasks)
 	}
 
-	// Last, so Warnings and config.Held answer from the config whose holds are now
-	// the ones in force.
+	// Last, so Warnings answers from the holds now in force.
 	r.baseline = updated
 	return out
 }
 
-// Warnings reports the live config's non-fatal findings — chiefly the crontab
-// jobs include_cron declined to schedule.
-//
-// It reads the reconciler's baseline rather than a boot-time copy because a
-// reload can introduce or fix a skip.
+// Warnings are the live config's non-fatal findings, chiefly crontab jobs that
+// include_cron skipped. A reload can change them.
 func (r *Reconciler) Warnings() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return config.Warnings(r.baseline)
 }
 
-// apply mutates the live set in an order that never leaves a half-state:
-// removals first, then additions, then in-place changes, then the provenance-only
-// restamps. It returns any non-fatal notices the changes produced (chiefly an
-// autostart flip that reload deliberately doesn't act on) for the reload result.
+// apply removes, adds, changes and then restamps, an order that leaves no half
+// state. It returns notices for the reload result.
 func (r *Reconciler) apply(diff config.Diff, oldTasks, newTasks map[string]*model.Task) []string {
 	for _, name := range diff.Removed {
 		r.applyRemoved(name)
 	}
 	if len(diff.Removed) > 0 {
-		// A removed task starts fresh if it comes back: forget its first-seen
-		// time, last run and pause, or the next boot's catch-up would report the
-		// whole time it was gone as missed. Its runs stay.
+		// Forget the first-seen time, last run and pause of removed tasks. If one
+		// comes back, catch-up would otherwise report its absence as missed. Its runs
+		// stay.
 		if err := r.db.ForgetTaskRegistrationsExcept(context.Background(), slices.Collect(maps.Keys(newTasks))); err != nil {
 			slog.Warn("Failed to forget registrations of removed tasks", "err", err)
 		}
@@ -314,30 +273,25 @@ func (r *Reconciler) apply(diff config.Diff, oldTasks, newTasks map[string]*mode
 			warnings = append(warnings, w)
 		}
 	}
-	// Restamped tasks differ only in derived provenance (a task `runwisp promote`
-	// graduated out of the staging file), so the new pointer is all they need:
-	// nothing is rescheduled and no service is recycled.
+	// Restamped tasks differ only in where they came from (`runwisp promote`), so
+	// nothing is rescheduled or recycled.
 	for _, name := range diff.Restamped {
 		r.publishTask(newTasks[name])
 	}
 
-	// Rebuild jitter plans against the new task set so added and rescheduled
-	// tasks get their start-spread without waiting for a restart. Restamps are
-	// provenance-only and never touch scheduling, so a pure-restamp reload skips
-	// the reshuffle.
+	// Restamps don't touch scheduling, so they don't move jitter slots.
 	if r.scheduler != nil && (len(diff.Added) > 0 || len(diff.Removed) > 0 || len(diff.Changed) > 0) {
 		r.scheduler.RecomputeJitter(newTasks)
 	}
-	// A pause the new config no longer allows (task removed, turned into a
-	// service, cron dropped, manual_trigger = false) is cleared: TOML wins.
+	// A pause the new config no longer allows is cleared: TOML wins.
 	if r.scheduler != nil {
 		warnings = append(warnings, r.scheduler.PrunePauses(newTasks)...)
 	}
 	return warnings
 }
 
-// applyRemoved unschedules, stops, and forgets a task. Cron tasks keep their
-// in-flight runs (they drain under the old definition); services are stopped.
+// applyRemoved lets cron runs in flight finish under the old definition; services
+// are stopped.
 func (r *Reconciler) applyRemoved(name string) {
 	if r.scheduler != nil {
 		r.scheduler.RemoveTask(name)
@@ -346,23 +300,18 @@ func (r *Reconciler) applyRemoved(name string) {
 	r.registry.Delete(name)
 }
 
-// applyAdded registers a brand-new task. It is registered for missed-tick
-// tracking (idempotent) so a later daemon restart anchors catch-up at "now"
-// rather than replaying a backlog. Crucially it does NOT fire run_on_start and
-// does NOT run catch-up — those are boot-only.
+// applyAdded registers a new task without run_on_start or catch-up, which are
+// boot-only.
 func (r *Reconciler) applyAdded(task *model.Task) {
-	// Only a schedulable task is registered, as at boot. A held task stamped now
-	// would make the whole hold window look like missed ticks once the hold
-	// lifts, and a cron-less one has no ticks to anchor. Either gets its anchor
-	// when it becomes schedulable (see trackSchedulable).
+	// As at boot. A held task stamped now would report the hold as missed ticks
+	// once it lifts; it gets its anchor from trackSchedulable instead.
 	if task.Schedulable() {
 		r.register(task, "added")
 	}
 	r.publishTask(task)
 
 	if task.Kind.IsService() {
-		// Honours Autostart: a non-autostart service is created stopped, and
-		// StartServiceInstances is a no-op while stopped.
+		// Does nothing for an autostart = false service, which is created stopped.
 		if err := r.manager.StartServiceInstances(task.Name, model.TriggeredByService); err != nil {
 			slog.Error("Failed to start instances for added service", "task", task.Name, "err", err)
 		}
@@ -375,17 +324,13 @@ func (r *Reconciler) applyAdded(task *model.Task) {
 	}
 }
 
-// applyChanged swaps in the new definition. Already-running cron runs keep the
-// pointer they captured; new firings use the new one. A schedule/kind change
-// reschedules the cron entry; a changed service is recycled only when the change
-// reaches its process (see model.Task.SpawnDiffers), so a new command, env, or
-// instance count takes effect and a new description does not restart anything.
-// It returns a non-fatal notice for the
-// reload result when the change deliberately does nothing an operator might have
-// expected (an autostart flip that reload does not act on).
+// applyChanged swaps in the new definition. Runs in flight keep the one they
+// captured. A service is recycled only when the change reaches its process (see
+// model.Task.SpawnDiffers). It returns a notice when the reload deliberately does
+// less than an operator might expect.
 func (r *Reconciler) applyChanged(change config.TaskChange, oldTask, newTask *model.Task) string {
-	// A task that stopped being a service: cancel its old instances before the
-	// definition flips so the supervisor doesn't keep refilling them.
+	// Cancel the old instances before the definition flips, or the supervisor
+	// keeps refilling them.
 	if oldTask.Kind.IsService() && !newTask.Kind.IsService() {
 		if err := r.manager.StopService(oldTask.Name); err != nil {
 			slog.Warn("Failed to stop instances of de-serviced task", "task", oldTask.Name, "err", err)
@@ -403,34 +348,22 @@ func (r *Reconciler) applyChanged(change config.TaskChange, oldTask, newTask *mo
 		return r.autostartFlipWarning(oldTask, newTask)
 	}
 	if oldTask.Kind.IsService() {
-		// Bounce the running instances only when the change reaches the spawned
-		// process (command, env, instance count, ...). Anything else, such as a
-		// description, retention or restart policy, is read from the live
-		// definition the line above published.
 		if oldTask.SpawnDiffers(newTask) {
 			r.recycleChangedService(newTask)
 		}
 		return r.autostartFlipWarning(oldTask, newTask)
 	}
-	// A task→service kind flip: the run in flight under the old non-service
-	// definition must finish under it (reload never cancels an in-flight run),
-	// so it is left to drain on its own goroutine. Recycling here would cancel
-	// it. Only bring the new service up to its instance count, exactly as a
-	// freshly added service would; StartServiceInstances honours Autostart / a
-	// stopped supervisor.
+	// A task became a service. A reload never cancels a run in flight, so let
+	// the old one drain and only start the new instances.
 	r.startChangedService(newTask)
 	return ""
 }
 
-// autostartFlipWarning surfaces the reload cases where an autostart flip
-// silently does nothing an operator plausibly expected, because reload is not a
-// restart:
-//   - a service that flipped autostart=false→true but stays stopped. The live
-//     supervisor is queried rather than inferred from the definitions, so a
-//     service the operator started by hand (now running) never triggers it.
-//   - a cron task that now has autostart = false but whose schedule is not
-//     paused. autostart = false only pauses a task when it is first registered,
-//     so a task RunWisp already knew keeps firing.
+// autostartFlipWarning names the autostart changes a reload doesn't act on:
+//   - false→true on a service that stays stopped. The live supervisor is asked,
+//     so one started by hand doesn't warn.
+//   - false on a cron task that keeps firing, since autostart only pauses a task
+//     when it is first registered.
 func (r *Reconciler) autostartFlipWarning(oldTask, newTask *model.Task) string {
 	if !newTask.Kind.IsService() {
 		if r.scheduler == nil || oldTask.StartsPaused() || !newTask.StartsPaused() ||
@@ -451,17 +384,15 @@ func (r *Reconciler) autostartFlipWarning(oldTask, newTask *model.Task) string {
 		newTask.Name, newTask.Name)
 }
 
-// publishTask makes task's definition the live one in both the registry (what
-// the API, UI, and TUI read) and the manager (what new runs use).
+// publishTask installs the definition in the registry (API, UI, TUI) and in the
+// manager (new runs).
 func (r *Reconciler) publishTask(task *model.Task) {
 	r.registry.Set(task)
 	r.manager.UpsertTask(task)
 }
 
-// rescheduleChanged drops the cron entry for a changed task and re-adds it under
-// the new definition when the schedule is still RunWisp's to fire. A task that
-// just became held loses its entry here and gains nothing back, which is how
-// retiring-cron-in-reverse (cron coming back) stops RunWisp firing again.
+// rescheduleChanged re-adds the cron entry only if the schedule is RunWisp's to
+// fire, so a task that just became held loses its entry.
 func (r *Reconciler) rescheduleChanged(newTask *model.Task) {
 	r.scheduler.RemoveTask(newTask.Name)
 	if newTask.Schedulable() {
@@ -471,17 +402,12 @@ func (r *Reconciler) rescheduleChanged(newTask *model.Task) {
 	}
 }
 
-// trackSchedulable stamps the catch-up anchor at the moment a task becomes
-// schedulable (its cron hold lifts, or it gains a cron), because that is the
-// moment RunWisp becomes responsible for its ticks. Without it the task would
-// carry no anchor until the next boot's catch-up pass, and a crash in between
-// would leave the real downtime gap unmeasurable: the anchor would be stamped
-// at the *restart*, silently swallowing it. It is also the task's first
-// registration, so an autostart = false task starts paused here.
+// trackSchedulable stamps the catch-up anchor when a task becomes schedulable,
+// since from then on RunWisp owns its ticks. Without it, a crash before the next
+// boot would leave that gap unseen.
 //
-// The reverse flip marks the registration unscheduled. That mark is what moves
-// the anchor forward once the task is schedulable again, here or at the next
-// boot; otherwise the hold would be counted as missed ticks.
+// The reverse flip marks the registration unscheduled. That mark moves the anchor
+// forward once the task is schedulable again, or the hold would count as missed.
 func (r *Reconciler) trackSchedulable(oldTask, newTask *model.Task) {
 	switch {
 	case oldTask.Schedulable() && !newTask.Schedulable():
@@ -493,13 +419,10 @@ func (r *Reconciler) trackSchedulable(oldTask, newTask *model.Task) {
 	}
 }
 
-// register stamps task's catch-up anchor at now, inserting its registration if
-// needed. An existing row keeps its pause state but has its anchor advanced if
-// the task was marked unscheduled.
-// The first registration of an autostart = false task also pauses its schedule:
-// the same insert persists the pause, so only the scheduler's in-memory copy is
-// set here, before the caller adds the cron entry. what names the occasion in
-// the failure log.
+// register stamps the catch-up anchor at now. An existing row keeps its pause, and
+// its anchor moves only if the task was marked unscheduled. A new autostart =
+// false task starts paused: the insert stores that, so only the scheduler's copy
+// is set here, before the caller adds the cron entry.
 func (r *Reconciler) register(task *model.Task, what string) {
 	ctx := context.Background()
 	now := r.now()
@@ -520,27 +443,23 @@ func (r *Reconciler) register(task *model.Task, what string) {
 	}
 }
 
-// recycleChangedService recycles running instances to pick up the new
-// definition, then fills any slots added by an instance-count increase. It
-// never revives a service the operator stopped (or one waiting on Autostart)
-// and never clears a FATAL instance — reload is not a restart.
+// recycleChangedService never revives a stopped service and never clears a FATAL
+// instance: a reload is not a restart.
 func (r *Reconciler) recycleChangedService(newTask *model.Task) {
 	if err := r.manager.RecycleServiceInstances(newTask.Name); err != nil {
 		slog.Error("Failed to recycle changed service", "task", newTask.Name, "err", err)
 	}
 }
 
-// startChangedService brings a task that a reload just turned into a service up
-// to its instance count without disturbing any run still draining under the
-// prior non-service definition. It mirrors applyAdded's service path.
+// startChangedService starts a task that just became a service, leaving a run of
+// the old definition alone.
 func (r *Reconciler) startChangedService(newTask *model.Task) {
 	if err := r.manager.StartServiceInstances(newTask.Name, model.TriggeredByService); err != nil {
 		slog.Error("Failed to start instances for newly-serviced task", "task", newTask.Name, "err", err)
 	}
 }
 
-// tasksByName indexes a config's resolved tasks by name. The pointers alias the
-// config's Tasks slice, so callers must treat them as read-only.
+// tasksByName's pointers alias cfg.Tasks: treat them as read-only.
 func tasksByName(cfg *config.Config) map[string]*model.Task {
 	out := make(map[string]*model.Task, len(cfg.Tasks))
 	for i := range cfg.Tasks {
@@ -550,12 +469,9 @@ func tasksByName(cfg *config.Config) map[string]*model.Task {
 	return out
 }
 
-// CheckNonReloadable rejects a reload that changes a restart-only [daemon] key:
-// TLS and the dedicated metrics listener are bound once at boot, so they
-// require a full `runwisp restart`. The RUNWISP_ALLOW grants are fixed at boot
-// too, but come from the environment, which a reload can't change. Server bind host/port are CLI
-// flags, not config, so they can't change here. Exported for the daemon's test
-// that every [daemon] key is either restart-only or applied by its SettingsHook.
+// CheckNonReloadable rejects a change to a restart-only [daemon] key: TLS and the
+// metrics listener are bound once at boot. Exported for the test that every
+// [daemon] key is either restart-only or applied by the SettingsHook.
 func CheckNonReloadable(old, updated *config.Config) error {
 	o, n := restartOnly(old.Daemon), restartOnly(updated.Daemon)
 	switch {
@@ -569,11 +485,9 @@ func CheckNonReloadable(old, updated *config.Config) error {
 	return nil
 }
 
-// restartOnly zeroes the [daemon] keys a reload applies live, leaving the ones
-// that need a restart. A key added to config.Daemon later is restart-only
-// until it is zeroed here and applied by the daemon's SettingsHook
-// (settingsApplier.prepare in cmd/runwisp); TestReloadCoversEveryDaemonKey
-// there holds the two in step.
+// restartOnly zeroes the [daemon] keys a reload applies live. A new key is
+// restart-only until it is zeroed here and applied by settingsApplier.prepare in
+// cmd/runwisp; TestReloadCoversEveryDaemonKey holds the two in step.
 func restartOnly(d config.Daemon) config.Daemon {
 	d.ShutdownTimeout = 0
 	d.Name = ""
@@ -588,8 +502,6 @@ func restartOnly(d config.Daemon) config.Daemon {
 	return d
 }
 
-// ErrRestartRequired marks a reload rejected because it changes a setting only
-// a restart applies.
 var ErrRestartRequired = errors.New("requires `runwisp restart`")
 
 func nonReloadableErr(section string) error {

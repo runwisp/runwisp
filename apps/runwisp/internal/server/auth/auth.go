@@ -1,12 +1,10 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Package auth implements the daemon's CHAP login + session-token flow. It
-// owns the Service struct, its single-use stores (nonces, launch
-// tickets), and the cookie/secure-flag logic. Transport concerns
-// (local-trusted gating, chi route registration, rate-limiting) stay in
-// the parent server package so this package has no HTTP-router or
-// peer-credential coupling.
+// Package auth is the daemon's CHAP login and session tokens: the Service, its
+// single-use nonces and launch tickets, and the cookies. The server package owns
+// routes, rate limits and the local-trusted check, so nothing here depends on a
+// router.
 package auth
 
 import (
@@ -33,67 +31,53 @@ import (
 const (
 	SessionDuration = 24 * time.Hour
 
-	// MaxRequestBodySize caps the auth login request body. The handler only
-	// reads a tiny JSON object; anything larger is hostile.
+	// MaxRequestBodySize is plenty for the login's tiny JSON object.
 	MaxRequestBodySize = 1024 // 1 KB
 
-	// CookieName is the session cookie name. Path is scoped so the cookie
-	// only rides on API requests, not on UI asset fetches.
+	// CookieName's cookie has a path that covers API requests only, not UI
+	// assets.
 	CookieName = "runwisp_jwt"
 	CookiePath = "/api/"
 
-	// DeviceCookieName marks a browser that has signed in before, so its
-	// logins skip the per-IP throttle (see DeviceToken). It only rides on
-	// auth requests and grants no access by itself.
+	// DeviceCookieName marks a browser that signed in before, so its logins skip
+	// the per-IP throttle. It only rides on auth requests and grants no access by
+	// itself.
 	DeviceCookieName = "runwisp_device"
 	deviceCookiePath = "/api/auth/"
-	// deviceDuration is the longest cookie lifetime browsers keep (400 days).
+	// deviceDuration is the longest browsers keep a cookie (400 days).
 	deviceDuration = 400 * 24 * time.Hour
 
 	nonceTTL        = 5 * time.Minute
 	launchTicketTTL = 60 * time.Second
 
-	// sessionKDFInfo namespaces the session-key derivation (folded into the
-	// PBKDF2 salt). Bumping it is the way to invalidate every existing session
-	// on the next restart without changing the operator's RUNWISP_PASSWORD.
+	// sessionKDFInfo is part of the session key's salt. Bumping it revokes every
+	// session at the next restart without a new RUNWISP_PASSWORD.
 	sessionKDFInfo = "runwisp-session-v1"
 
-	// viewerKDFInfo namespaces the viewer-token key, derived from the session key
-	// and the viewer password so rotating either revokes viewer sessions.
+	// viewerKDFInfo namespaces the viewer key, which derives from the session key
+	// and the viewer password, so changing either revokes viewer sessions.
 	viewerKDFInfo = "runwisp-viewer-v1"
 
-	// viewerRole tags a read-only token: "<exp>.viewer.<mac>". Admin tokens carry
-	// no role segment ("<exp>.<mac>"), so sessions issued before the viewer
-	// password existed stay valid.
+	// viewerRole tags a read-only token: "<exp>.viewer.<mac>". Admin tokens are
+	// "<exp>.<mac>", so sessions from before viewer passwords stay valid.
 	viewerRole = "viewer"
 
-	// deviceRole namespaces device-token MACs so one can never pass as a
-	// session token's ("<exp>" is all digits).
+	// deviceRole keeps a device token's MAC from passing as a session token's,
+	// whose "<exp>" is all digits.
 	deviceRole = "device"
 )
 
-// ErrEmptySessionKey is returned by NewService when the supplied session key
-// is empty. The caller derives it with DeriveSessionKey before constructing
-// the service.
 var ErrEmptySessionKey = errors.New("auth: sessionKey must not be empty")
 
-// DeriveSessionKey produces the session-token HMAC key from the daemon
-// password, salted by the per-install fingerprint. Properties:
+// DeriveSessionKey derives the HMAC key of session tokens from the daemon password
+// and the per-install fingerprint. Sessions survive a restart while both stay the
+// same, a new password revokes them all, and the same password on another host
+// gives another key.
 //
-//   - Stable across restarts when both inputs are stable, so a browser
-//     session backed by RUNWISP_PASSWORD survives a daemon restart.
-//   - Rotates automatically when the password rotates — including the
-//     ephemeral-password case, where each boot mints a new password and
-//     thus invalidates any prior session.
-//   - Different per machine/cwd thanks to the fingerprint salt; the same
-//     password on another host does not yield the same key.
-//
-// It uses the same expensive KDF (PBKDF2-HMAC-SHA256 at chap.Iterations) as
-// the CHAP login. The session token travels in the same channel as the CHAP
-// transcript (cleartext on TLS-less deployments) and the fingerprint salt is
-// built from non-secret inputs, so a cheaper KDF would give an eavesdropper
-// holding any token a fast offline oracle for a weak RUNWISP_PASSWORD,
-// bypassing the CHAP iteration cost.
+// The KDF must cost as much as the CHAP login's (PBKDF2 at chap.Iterations).
+// Without TLS the token travels in cleartext and the salt isn't secret, so a
+// cheaper one would turn any captured token into a fast offline oracle for a weak
+// password.
 func DeriveSessionKey(password, fingerprint string) ([]byte, error) {
 	salt := []byte(sessionKDFInfo + "\x00" + fingerprint)
 	key, err := pbkdf2.Key(sha256.New, password, salt, chap.Iterations, 32)
@@ -103,14 +87,11 @@ func DeriveSessionKey(password, fingerprint string) ([]byte, error) {
 	return key, nil
 }
 
-// TrustedProxyChecker reports whether the immediate TCP peer of r is in
-// the operator's trusted-proxy set. Injected from the parent server
-// package so this package never reaches into request context for keys it
-// doesn't own. Pass nil for daemons that sit directly on the network.
+// TrustedProxyChecker reports whether r's immediate TCP peer is a trusted proxy.
+// nil trusts none.
 type TrustedProxyChecker func(*http.Request) bool
 
-// Service handles challenge-response authentication and session-token
-// issuance. It is safe for concurrent use.
+// Service is safe for concurrent use.
 type Service struct {
 	sessionKey     []byte
 	password       string
@@ -121,17 +102,14 @@ type Service struct {
 	apiTokens      atomic.Pointer[apiTokens]    // nil: no static API tokens configured
 }
 
-// viewerSecret is the optional read-only password and the key its tokens are
-// signed with.
+// viewerSecret is the read-only password and the key its tokens are signed with.
 type viewerSecret struct {
 	password string
 	key      []byte
 }
 
-// NewService builds a Service. sessionKey must be non-empty; callers derive
-// it with DeriveSessionKey. trustedProxies is consulted when deciding whether to honor
-// X-Forwarded-Proto on cookie issuance; pass nil for direct-internet
-// deployments.
+// NewService needs a sessionKey from DeriveSessionKey. trustedProxies decides
+// whose X-Forwarded-Proto counts when a cookie is issued.
 func NewService(password string, sessionKey []byte, trustedProxies TrustedProxyChecker) (*Service, error) {
 	if len(sessionKey) == 0 {
 		return nil, ErrEmptySessionKey
@@ -145,13 +123,10 @@ func NewService(password string, sessionKey []byte, trustedProxies TrustedProxyC
 	}, nil
 }
 
-// Password returns the in-memory daemon password. Disclosure is gated by
-// the local-credentials endpoint in the server package; this accessor
-// exists so that gate can return the value to the local CLI/TUI.
+// Password is for the local-credentials endpoint, which decides who may see it.
 func (s *Service) Password() string { return s.password }
 
-// SetViewerPassword enables read-only logins with password. An empty password
-// leaves the feature off.
+// SetViewerPassword enables read-only logins; "" leaves them off.
 func (s *Service) SetViewerPassword(password string) {
 	if password == "" {
 		return
@@ -159,15 +134,14 @@ func (s *Service) SetViewerPassword(password string) {
 	s.viewer.Store(s.newViewerSecret(password))
 }
 
-// apiTokens holds SHA-256 digests of the static REST API tokens, so a request
-// is compared against fixed-length values whatever length the caller sends.
+// apiTokens holds SHA-256 digests, so tokens of any length compare in the same
+// time.
 type apiTokens struct {
 	operator, viewer [][sha256.Size]byte
 }
 
-// SetAPITokens replaces the static bearer tokens: operator tokens grant what a
-// password session does, viewer tokens are read-only. Empty lists disable them.
-// Safe to call while requests are being verified.
+// SetAPITokens replaces the static bearer tokens. Operator tokens grant what a
+// password session does, viewer tokens are read-only. Safe during verification.
 func (s *Service) SetAPITokens(operator, viewer []string) {
 	digests := func(tokens []string) (out [][sha256.Size]byte) {
 		for _, t := range tokens {
@@ -180,8 +154,8 @@ func (s *Service) SetAPITokens(operator, viewer []string) {
 	s.apiTokens.Store(&apiTokens{operator: digests(operator), viewer: digests(viewer)})
 }
 
-// matchAPIToken checks token against every configured digest, without stopping
-// at the first hit, so timing doesn't reveal which entry matched.
+// matchAPIToken checks every digest without stopping at a hit, so timing doesn't
+// reveal which one matched.
 func (s *Service) matchAPIToken(token string) (readOnly, ok bool) {
 	set := s.apiTokens.Load()
 	if set == nil || token == "" {
@@ -198,8 +172,8 @@ func (s *Service) matchAPIToken(token string) (readOnly, ok bool) {
 	return op == 0 && view == 1, op == 1 || view == 1
 }
 
-// MintViewerPassword returns the read-only password, generating a random one
-// first when none is set. Concurrent callers all get the same value.
+// MintViewerPassword returns the read-only password, generating one if none is
+// set. Concurrent callers all get the same value.
 func (s *Service) MintViewerPassword() (string, error) {
 	if v := s.viewer.Load(); v != nil {
 		return v.password, nil
@@ -218,39 +192,32 @@ func (s *Service) newViewerSecret(password string) *viewerSecret {
 	return &viewerSecret{password: password, key: mac.Sum(nil)}
 }
 
-// IssueChallenge mints a single-use nonce; the client signs it with the
-// shared password and returns chap.Response (PBKDF2-HMAC-SHA256 of the
-// password salted with the nonce).
+// IssueChallenge mints a single-use nonce, which the client answers with
+// chap.Response.
 func (s *Service) IssueChallenge() (string, error) {
 	return s.nonces.create()
 }
 
-// CreateLaunchTicket mints a single-use, short-lived ticket the TUI can
-// hand to the browser to bootstrap a session cookie without exposing the
-// password in a URL.
+// CreateLaunchTicket mints a single-use, short-lived ticket with which a browser
+// gets a session cookie, so no password appears in a URL.
 func (s *Service) CreateLaunchTicket() (string, error) {
 	return s.launchTickets.create()
 }
 
-// ConsumeLaunchTicket validates and consumes a launch ticket. Returns
-// false if the ticket is unknown or expired.
 func (s *Service) ConsumeLaunchTicket(ticket string) bool {
 	return s.launchTickets.consume(ticket)
 }
 
-// IssueToken mints an admin session token that expires ttl from now. The token
-// is "<exp>.<mac>": exp is the expiry in unix seconds, left readable so clients
-// can drop a cached token before it goes stale (see TokenExpiry), and mac is
-// HMAC-SHA256 of exp under the session key, so only this daemon can mint or
-// extend one. The key is derived from the daemon password, so rotating the
-// password revokes every outstanding token.
+// IssueToken mints an admin token "<exp>.<mac>". exp is the expiry in unix
+// seconds, readable so clients can drop a stale token (see TokenExpiry). mac is
+// its HMAC-SHA256 under the session key, so only this daemon can mint or extend
+// one and a new password revokes them all.
 func (s *Service) IssueToken(ttl time.Duration) string {
 	exp := expiryString(ttl)
 	return exp + "." + sign(s.sessionKey, exp)
 }
 
-// issueToken mints a read-only token, "<exp>.viewer.<mac>", signed with the
-// viewer key.
+// issueToken mints a read-only token, "<exp>.viewer.<mac>", with the viewer key.
 func (v *viewerSecret) issueToken(ttl time.Duration) string {
 	payload := expiryString(ttl) + "." + viewerRole
 	return payload + "." + sign(v.key, payload)
@@ -266,11 +233,9 @@ func sign(key []byte, payload string) string {
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
-// VerifyToken reports whether token was minted by this daemon and has not
-// expired, and whether it is a read-only (viewer) token. A static API token
-// (see SetAPITokens) is accepted as is; viewer API tokens are read-only. An
-// empty token is invalid, as is a viewer session token while no viewer
-// password is set.
+// VerifyToken reports whether token is valid and whether it is read-only. It takes
+// session tokens and the static API tokens. A viewer session is invalid while no
+// viewer password is set.
 func (s *Service) VerifyToken(token string) (readOnly, ok bool) {
 	if readOnly, ok := s.matchAPIToken(token); ok {
 		return readOnly, true
@@ -291,56 +256,51 @@ func (s *Service) VerifyToken(token string) (readOnly, ok bool) {
 	return true, hmac.Equal([]byte(mac), []byte(sign(v.key, exp+"."+viewerRole)))
 }
 
-// IssueDeviceToken mints "<id>.<mac>" for a browser that just signed in: id
-// is random, mac is HMAC-SHA256 of "device.<id>" under the session key, so
-// rotating the password forgets every device.
+// IssueDeviceToken mints "<id>.<mac>" for a browser that just signed in. The mac
+// covers "device.<id>" under the session key, so a new password forgets every
+// device.
 func (s *Service) IssueDeviceToken() string {
 	id := rand.Text()
 	return id + "." + sign(s.sessionKey, deviceRole+"."+id)
 }
 
-// DeviceID returns the id of a device token this daemon minted, or false.
+// DeviceID returns the id of a device token this daemon minted.
 func (s *Service) DeviceID(token string) (string, bool) {
 	id, mac, ok := strings.Cut(token, ".")
 	return id, ok && id != "" && hmac.Equal([]byte(mac), []byte(sign(s.sessionKey, deviceRole+"."+id)))
 }
 
-// BuildDeviceCookie builds the cookie carrying a device token.
 func (s *Service) BuildDeviceCookie(token string, secure bool) http.Cookie {
 	c := s.BuildAuthCookie(token, deviceDuration, secure)
 	c.Name, c.Path = DeviceCookieName, deviceCookiePath
 	return c
 }
 
-// IsViewerToken reports whether token claims the viewer role. Like TokenExpiry
-// it does not check the MAC; clients use it to tell a read-only session apart.
+// IsViewerToken doesn't check the MAC. Clients use it to recognise a read-only
+// session.
 func IsViewerToken(token string) bool {
 	_, rest, _ := strings.Cut(token, ".")
 	role, _, ok := strings.Cut(rest, ".")
 	return ok && role == viewerRole
 }
 
-// LooksLikeSessionToken reports whether token has a session token's shape
-// ("<exp>.<mac>" or "<exp>.viewer.<mac>"), genuine or not. Static API tokens
-// may not have it, so the server can tell a failed API token from a stale
-// session without checking either.
+// LooksLikeSessionToken goes by the shape only. Static API tokens may not have it,
+// so the server can tell a failed API token from a stale session.
 func LooksLikeSessionToken(token string) bool {
 	_, ok := TokenExpiry(token)
 	return ok
 }
 
-// TokenExpiry reads the expiry out of a session token without checking its
-// MAC. Only the daemon can tell whether a token is genuine; clients use this
-// to stop reusing a cached token the daemon is about to reject.
+// TokenExpiry doesn't check the MAC. Clients use it to drop a cached token the
+// daemon is about to reject.
 func TokenExpiry(token string) (time.Time, bool) {
 	exp, _, ok := strings.Cut(token, ".")
 	unix, err := strconv.ParseInt(exp, 10, 64)
 	return time.Unix(unix, 0), ok && err == nil
 }
 
-// BuildAuthCookie builds the session cookie value. secure is decided by the
-// caller (see IsSecureRequest) rather than taken as a *http.Request here, so
-// it can be called from a huma handler that only has a context.Context.
+// BuildAuthCookie takes secure from the caller (see IsSecureRequest), since huma
+// handlers have no *http.Request.
 func (s *Service) BuildAuthCookie(token string, ttl time.Duration, secure bool) http.Cookie {
 	return http.Cookie{
 		Name:     CookieName,
@@ -353,11 +313,9 @@ func (s *Service) BuildAuthCookie(token string, ttl time.Duration, secure bool) 
 	}
 }
 
-// IsSecureRequest reports whether the connection delivering r used TLS.
-// X-Forwarded-Proto is only honored when the immediate peer is in the
-// configured trusted-proxy set — otherwise any client could falsely claim
-// TLS and trick us into setting Secure on a cookie that travels in
-// cleartext.
+// IsSecureRequest reports whether r arrived over TLS. X-Forwarded-Proto counts
+// only from a trusted proxy, or any client could claim TLS and get a Secure cookie
+// on a cleartext connection.
 func (s *Service) IsSecureRequest(r *http.Request) bool {
 	if r.TLS != nil {
 		return true
@@ -368,20 +326,15 @@ func (s *Service) IsSecureRequest(r *http.Request) bool {
 	return false
 }
 
-// ErrInvalidNonce is returned by Login when the nonce is unknown, expired, or
-// already consumed.
+// ErrInvalidNonce: the nonce is unknown, expired or already used.
 var ErrInvalidNonce = errors.New("invalid or expired challenge")
 
-// ErrInvalidPassword is returned by Login when response matches neither the
-// admin nor the viewer CHAP proof for nonce.
+// ErrInvalidPassword: the response fits neither the admin nor the viewer password.
 var ErrInvalidPassword = errors.New("invalid password")
 
-// Login is the CHAP login flow: it consumes the single-use nonce, verifies
-// the signed response against the admin password, then the viewer password if
-// one is set, and issues a fresh session token on success. readOnly reports
-// which secret answered. It has no HTTP-layer concerns (cookies, status codes)
-// so the caller — a huma handler in the parent server package — can decide how
-// to deliver the token.
+// Login consumes the nonce, checks response against the admin password and then
+// the viewer password, and issues a session token. readOnly means the viewer
+// password matched.
 func (s *Service) Login(nonce, response string) (token string, readOnly bool, err error) {
 	if !s.nonces.consume(nonce) {
 		return "", false, ErrInvalidNonce
@@ -400,9 +353,8 @@ func matchesProof(response, password, nonce string) bool {
 	return subtle.ConstantTimeCompare([]byte(response), []byte(chap.Response(password, nonce))) == 1
 }
 
-// BearerToken extracts the credential from an Authorization header value of
-// the form "Bearer <token>" (scheme case-insensitive). It returns "" for any
-// other scheme or an empty token.
+// BearerToken returns the token of an "Authorization: Bearer" value (scheme
+// case-insensitive), "" for anything else.
 func BearerToken(authorization string) string {
 	scheme, token, found := strings.Cut(authorization, " ")
 	if !found || !strings.EqualFold(scheme, "Bearer") {
@@ -411,10 +363,8 @@ func BearerToken(authorization string) string {
 	return strings.TrimSpace(token)
 }
 
-// TokenFromRequest returns the caller's session token: a Bearer
-// Authorization header wins, else the session cookie. Any other
-// Authorization scheme (e.g. ambient proxy Basic auth) is ignored. Returns
-// "" when neither carries a token.
+// TokenFromRequest prefers a Bearer header over the session cookie. Other schemes,
+// such as a proxy's Basic auth, are ignored.
 func TokenFromRequest(r *http.Request) string {
 	if token := BearerToken(r.Header.Get("Authorization")); token != "" {
 		return token
@@ -426,15 +376,12 @@ func TokenFromRequest(r *http.Request) string {
 	return c.Value
 }
 
-// ttlStore holds single-use tokens with TTL expiry, minted by gen. Both the
-// challenge nonce and the browser launch ticket are "generate a random token,
-// redeem it once before it expires" — they differ only in size, TTL, and how
-// the token is generated. A full store drops expired tokens, then the oldest,
-// so a flood of challenge requests can't grow it without bound.
+// ttlStore holds random tokens that can be redeemed once before they expire. A
+// full store drops the expired ones, or else the oldest, so a flood of requests
+// can't grow it.
 type ttlStore struct {
-	// mu makes consume's lookup-then-delete atomic: two requests presenting the
-	// same token must not both redeem it. This is the login boundary, so
-	// single-use must actually be single.
+	// mu makes consume's lookup and delete atomic, so two requests can't both
+	// redeem a token. This is the login boundary.
 	mu      sync.Mutex
 	entries map[string]time.Time // token → expiry
 	size    int
@@ -461,7 +408,7 @@ func (s *ttlStore) create() (string, error) {
 	return token, nil
 }
 
-// evict drops every expired token; if none had expired, it drops the oldest.
+// evict drops every expired token, or the oldest when none had expired.
 func (s *ttlStore) evict(now time.Time) {
 	var oldest string
 	var oldestExp time.Time
@@ -485,7 +432,6 @@ func (s *ttlStore) consume(token string) bool {
 	return ok && !time.Now().After(exp)
 }
 
-// newNonceStore holds single-use challenge nonces.
 func newNonceStore() *ttlStore {
 	return newTTLStore(1000, nonceTTL, func() (string, error) {
 		buf := make([]byte, 32)
@@ -496,11 +442,7 @@ func newNonceStore() *ttlStore {
 	})
 }
 
-// newLaunchTicketStore holds single-use launch tickets. A launch ticket
-// allows one-click browser authentication from the TUI without exposing the
-// password in the URL. 43 base62 chars ≈ 256 bits of entropy (matches the
-// prior 32-byte hex ticket) while shrinking the URL-visible token from 64 to
-// 43 characters.
+// newLaunchTicketStore's 43 base62 characters are about 256 bits.
 func newLaunchTicketStore() *ttlStore {
 	return newTTLStore(100, launchTicketTTL, func() (string, error) {
 		return datadir.RandBase62(43)

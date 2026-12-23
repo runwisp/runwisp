@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Package logsearch performs on-demand substring, regex or word-term
-// (log:search) search across the on-disk log files of runs. There is no
-// in-memory index, no background goroutine, and no state survives a request.
+// Package logsearch searches the log files of runs on demand, by substring,
+// regex or word terms (log:search). It has no index and no background work, and
+// no state outlives a request.
 package logsearch
 
 import (
@@ -14,17 +14,14 @@ import (
 	"unicode"
 )
 
-// Matcher decides whether a single log line matches the user's query.
-// Implementations must be safe to call from a single goroutine for the
-// duration of one scan (each ScanRun call holds its own matcher state).
+// Matcher decides whether a line matches. It serves one goroutine: each ScanRun
+// gets its own.
 type Matcher interface {
 	Match(line []byte) bool
 }
 
-// NewMatcher returns the matcher implied by the user-supplied query.
-// regex=true switches to RE2; caseSensitive controls case folding for the
-// substring path. Returns an error suitable for huma to map to 400 when the
-// query is empty or a regex fails to compile.
+// NewMatcher returns a substring matcher, or an RE2 one when regex is true. An
+// empty query or a bad regex is an error.
 func NewMatcher(q string, regex, caseSensitive bool) (Matcher, error) {
 	if q == "" {
 		return nil, fmt.Errorf("logsearch: empty query")
@@ -50,10 +47,8 @@ func NewMatcher(q string, regex, caseSensitive bool) (Matcher, error) {
 	}, nil
 }
 
-// Substring matches by case-(in)sensitive byte substring. The
-// case-insensitive path reuses one lowercase scratch buffer for the haystack
-// across every line of a scan, so steady-state allocation is one buffer per
-// scan goroutine regardless of line count.
+// Substring matches by byte substring. Ignoring case, it reuses one scratch
+// buffer for every line.
 type Substring struct {
 	needle          []byte
 	caseFold        bool
@@ -76,9 +71,7 @@ func foldInto(scratch, line []byte) []byte {
 	} else {
 		scratch = scratch[:len(line)]
 	}
-	// ASCII fast path. Falls through to unicode for non-ASCII bytes — keeps
-	// case-folding correct for UTF-8 input without paying the unicode cost
-	// when logs are pure ASCII (the common case).
+	// ASCII fast path: most logs never leave it.
 	for i, b := range line {
 		if b < utf8MaxASCII {
 			if b >= 'A' && b <= 'Z' {
@@ -87,13 +80,8 @@ func foldInto(scratch, line []byte) []byte {
 			scratch[i] = b
 			continue
 		}
-		// Unicode-aware fallback: drop to per-rune ToLower for the whole
-		// remainder so we don't mis-fold multi-byte sequences split across
-		// the loop boundary. Folding can grow the byte length — invalid
-		// UTF-8 bytes decode to U+FFFD (3 bytes each) — so the lowered
-		// remainder may exceed the scratch cap (sized to len(line)). Grow
-		// the buffer to the exact need before copying to avoid a slice-bounds
-		// panic on long non-ASCII lines.
+		// Fold the whole rest by rune. It can grow (each invalid byte becomes a
+		// 3-byte U+FFFD), so size the buffer before copying or a long line panics.
 		lowered := strings.Map(unicode.ToLower, string(line[i:]))
 		need := i + len(lowered)
 		if cap(scratch) < need {
@@ -109,7 +97,6 @@ func foldInto(scratch, line []byte) []byte {
 	return scratch
 }
 
-// utf8MaxASCII is one past the highest single-byte ASCII codepoint. Anything
-// at or above this byte is part of a multi-byte UTF-8 sequence that the
-// ASCII case-fold cannot safely touch in place.
+// utf8MaxASCII is one past the last ASCII byte; from here on a byte belongs to
+// a multi-byte sequence.
 const utf8MaxASCII = 0x80

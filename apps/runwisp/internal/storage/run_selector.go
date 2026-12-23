@@ -12,10 +12,9 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
 
-// selectorWhere renders the WHERE body of a selector over the runs base admits.
-// A MatchAll selector's filter predicates are the runs list's own (addFilter),
-// so a bulk action touches exactly what the list showed; explicit IDs ignore
-// the filter.
+// selectorWhere renders a selector over the runs base admits. MatchAll uses the
+// runs list's own predicates, so a bulk action touches what the list showed;
+// explicit IDs ignore the filter.
 func selectorWhere(sel model.RunSelector, base sqlPart) (sqlPart, error) {
 	p := runListPredicates{and: []sqlPart{base}}
 	pred, ids := "id IN", sel.IDs
@@ -53,7 +52,6 @@ func (db *SQLiteDatabase) queryRunRefs(ctx context.Context, stmt sqlPart) ([]Run
 	return refs, rows.Err()
 }
 
-// selectorRefs lists the runs selectorWhere covers.
 func (db *SQLiteDatabase) selectorRefs(ctx context.Context, sel model.RunSelector, base sqlPart) ([]RunRef, error) {
 	w, err := selectorWhere(sel, base)
 	if err != nil {
@@ -70,9 +68,8 @@ func refIDs(refs []RunRef) []string {
 	return ids
 }
 
-// searchTerm is the literal substring a search matches case-insensitively:
-// the input lowercased, cut to maxSearchQueryLength bytes on a rune boundary.
-// `%` and `_` (valid in task names) match themselves.
+// searchTerm lowercases s and cuts it to maxSearchQueryLength bytes on a rune
+// boundary. `%` and `_`, valid in task names, match themselves.
 func searchTerm(s string) string {
 	if len(s) > maxSearchQueryLength {
 		cut := maxSearchQueryLength
@@ -84,11 +81,9 @@ func searchTerm(s string) string {
 	return strings.ToLower(s)
 }
 
-// exceptIDsForSlice prepends a never-matching sentinel so sqlc's slice
-// expansion behaves as "no exclusions" when the list is empty. sqlc.slice on an
-// empty []string renders `NOT IN (NULL)`, which evaluates to NULL for every
-// row: "exclude everything", the opposite of the intent. The empty string
-// matches no real id or task name, so with it the NOT IN matches all rows.
+// exceptIDsForSlice adds a sentinel that matches nothing. sqlc renders an empty
+// slice as `NOT IN (NULL)`, which excludes every row, the opposite of the intent.
+// No real id or task name is empty.
 func exceptIDsForSlice(ids []string) []string {
 	out := make([]string, 0, len(ids)+1)
 	out = append(out, "")

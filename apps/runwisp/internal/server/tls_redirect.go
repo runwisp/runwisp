@@ -13,15 +13,12 @@ import (
 	"time"
 )
 
-// tlsHandshakeByte is the first byte of every TLS record carrying a handshake.
+// tlsHandshakeByte starts every TLS handshake record.
 const tlsHandshakeByte = 0x16
 
-// sniffListener wraps the TLS port so a plain-HTTP client gets a redirect to
-// https:// instead of Go's "Client sent an HTTP request to an HTTPS server."
-// 400. It peeks the first byte of each conn: TLS handshakes are handed to
-// Accept, anything else is answered by the redirect handler and closed. The
-// peek runs per conn in its own goroutine so a silent client can't stall the
-// accept loop.
+// sniffListener redirects plain HTTP on the TLS port to https instead of Go's bare
+// 400. It peeks at each conn's first byte, in a goroutine per conn, so a silent
+// client can't stall the accept loop.
 type sniffListener struct {
 	net.Listener
 	conns     chan net.Conn
@@ -42,8 +39,8 @@ func newSniffListener(ln net.Listener) *sniffListener {
 			ReadHeaderTimeout: 10 * time.Second,
 		},
 	}
-	// One redirect per conn: an idle keep-alive would otherwise be held open
-	// with no timeout, even after the listener closes.
+	// An idle keep-alive would stay open without a timeout, even after the
+	// listener closes.
 	l.redirect.SetKeepAlivesEnabled(false)
 	go l.acceptLoop()
 	return l
@@ -77,8 +74,8 @@ func (l *sniffListener) sniff(c net.Conn) {
 		return
 	}
 	if first[0] != tlsHandshakeByte {
-		// Serve returns once the one-shot listener's second Accept fails; the
-		// conn itself keeps being served until the redirect is written.
+		// Serve returns at the second Accept; the conn is still served until the
+		// redirect is written.
 		go func() { _ = l.redirect.Serve(&oneShotListener{conn: &bufferedConn{Conn: c, r: br}}) }()
 		return
 	}
@@ -105,7 +102,7 @@ func (l *sniffListener) Close() error {
 	return l.Listener.Close()
 }
 
-// bufferedConn replays the sniffed byte by reading through the bufio.Reader.
+// bufferedConn replays the sniffed byte.
 type bufferedConn struct {
 	net.Conn
 	r *bufio.Reader
@@ -113,8 +110,7 @@ type bufferedConn struct {
 
 func (c *bufferedConn) Read(p []byte) (int, error) { return c.r.Read(p) }
 
-// oneShotListener yields a single conn, then blocks until closed so the
-// http.Server serving it doesn't spin.
+// oneShotListener yields a single conn, then net.ErrClosed.
 type oneShotListener struct {
 	conn net.Conn
 	once sync.Once
@@ -132,11 +128,9 @@ func (l *oneShotListener) Accept() (net.Conn, error) {
 func (l *oneShotListener) Close() error   { return nil }
 func (l *oneShotListener) Addr() net.Addr { return l.conn.LocalAddr() }
 
-// redirectToHTTPS answers a plain-HTTP request on the TLS port with a
-// method-preserving redirect to the same host:port over https. The target is
-// the Host the client itself asked for, so a browser is only ever sent back
-// to the address it typed; hosts that could rewrite the URL's authority or
-// path are refused.
+// redirectToHTTPS redirects to the Host the client asked for, keeping the method,
+// so a browser only ever returns to the address it typed. Hosts that could rewrite
+// the URL's authority or path are refused.
 func redirectToHTTPS(w http.ResponseWriter, r *http.Request) {
 	if r.Host == "" || strings.ContainsAny(r.Host, `/\@?#%`) {
 		http.Error(w, "Client sent an HTTP request to an HTTPS server.", http.StatusBadRequest)

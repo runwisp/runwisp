@@ -12,18 +12,15 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 )
 
-// Default caps for concurrent SSE / log-stream connections. A browser tab
-// holds a single unified app-event stream (/api/events/stream) plus an on-demand log
-// tail, so these caps leave generous headroom for a handful of tabs while still
-// bounding resource use under abuse.
+// A browser tab holds one app stream and at times a log tail, so these leave room
+// for several tabs.
 const (
 	maxConcurrentStreams = 128
 	maxStreamsPerIP      = 16
 )
 
-// streamLimiter caps the number of concurrent long-lived streaming connections
-// (SSE, log streams) so that a single client cannot exhaust the daemon's file
-// descriptors and goroutines by holding many streams open.
+// streamLimiter keeps one client from using up the daemon's file descriptors and
+// goroutines with open streams.
 type streamLimiter struct {
 	maxGlobal int
 	maxPerIP  int
@@ -41,15 +38,9 @@ func newStreamLimiter(maxGlobal, maxPerIP int) *streamLimiter {
 	}
 }
 
-// acquire reserves a stream slot for the request carried by ctx. The global
-// cap always applies; the per-IP sub-cap does not, for connections accepted
-// on the local Unix socket (PEERCRED-verified). Those connections have no
-// usable peer address — net.UnixConn.RemoteAddr() is empty for an unnamed
-// client socket — so every local TUI/CLI stream would otherwise collapse
-// into one shared bucket keyed by "", capping all local clients on the
-// machine combined at maxPerIP instead of bounding each one individually.
-// It returns release (always non-nil when ok) which the caller must invoke
-// when the stream finishes.
+// acquire reserves a stream slot; the caller must call release when ok. Unix
+// socket conns are exempt from the per-IP cap: they have no peer address, so all
+// local clients would share one bucket.
 func (l *streamLimiter) acquire(ctx context.Context) (release func(), ok bool) {
 	ip := clientIPFromCtx(ctx)
 	exempt := IsLocalTrustedCtx(ctx)
@@ -84,20 +75,16 @@ func (l *streamLimiter) acquire(ctx context.Context) (release func(), ok bool) {
 	}, true
 }
 
-// clientIPFromCtx returns the client IP resolved by resolveClientIP: the
-// TCP peer, or behind a trusted proxy the rightmost untrusted X-Forwarded-For
-// hop, which a client cannot rotate to dodge a per-IP limit. It reads from
-// context because huma handlers do not receive the *http.Request directly.
+// clientIPFromCtx returns the IP resolveClientIP found, which a client can't
+// rotate to dodge a per-IP limit.
 func clientIPFromCtx(ctx context.Context) string {
 	ip, _ := ctx.Value(clientIPKey{}).(string)
 	return ip
 }
 
-// streamGate is the operation middleware every SSE route installs. huma commits
-// the 200 header before the stream callback runs, so a refusal made inside the
-// callback can only be an empty 200 body. Admission therefore happens here,
-// before the response starts: 503 past the stream cap, then the route's own
-// check (if any). The slot is held until the stream ends.
+// streamGate must sit on every SSE route. huma sends the 200 before the stream
+// callback runs, so a refusal has to come earlier: 503 past the stream cap, then
+// the route's own check. The slot is held until the stream ends.
 func (srv *Server) streamGate(api huma.API, check func(huma.Context) huma.StatusError) huma.Middlewares {
 	return huma.Middlewares{func(hctx huma.Context, next func(huma.Context)) {
 		release, ok := srv.streams.acquire(hctx.Context())
@@ -116,8 +103,8 @@ func (srv *Server) streamGate(api huma.API, check func(huma.Context) huma.Status
 	}}
 }
 
-// requireStreamableRun answers 404 for a run ID that matches no run. A
-// malformed ID is left to huma's own parameter validation.
+// requireStreamableRun answers 404 for an unknown run. A malformed ID is left to
+// huma's validation.
 func (srv *Server) requireStreamableRun(hctx huma.Context) huma.StatusError {
 	ctx := hctx.Context()
 	_, err := srv.getRunByID(ctx, hctx.Param("runId"))

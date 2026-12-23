@@ -10,21 +10,19 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/storage/sqlcdb"
 )
 
-// grepRunsPage is ListGrepRuns' LIMIT.
 const grepRunsPage = 500
 
-// storedTimeLayout is the text _time_format=sqlite writes a time.Time as (see
-// New). Every stored time is UTC, so in this layout text order is time order.
+// storedTimeLayout is how _time_format=sqlite writes a time.Time (see New). Stored
+// times are UTC, so text order is time order.
 const storedTimeLayout = "2006-01-02 15:04:05.999999999-07:00"
 
-// GrepRunsQuery selects the runs log:search scans: station executions (not
-// deleted) that overlap [Since, Before), of the tasks named in TaskNames: they
-// started before Before and are still running or ended at or after Since. A
-// run that never started counts from its creation. Zero times and an empty
-// TaskNames leave that side open. A station execution
-// is a run the station hears of: a dispatched one (an execution id), or a
-// service instance's run, which has none: a run of one of ServiceTasks, or
-// one whose log archive is still pending.
+// GrepRunsQuery selects the runs log:search scans: station executions, not deleted,
+// that overlap [Since, Before), of the tasks in TaskNames. A run that never started
+// counts from its creation. Zero times and empty TaskNames don't filter.
+//
+// A station execution is a run the station hears of: one it dispatched (with an
+// execution id), a run of one of ServiceTasks, or one whose log archive is still
+// pending.
 type GrepRunsQuery struct {
 	Since        time.Time
 	Before       time.Time
@@ -32,8 +30,7 @@ type GrepRunsQuery struct {
 	ServiceTasks []string
 }
 
-// GrepRun is one run log:search scans. ExecutionID is nil for a service
-// instance's run.
+// GrepRun's ExecutionID is nil for a service instance's run.
 type GrepRun struct {
 	ID          string
 	ExecutionID *string
@@ -41,12 +38,10 @@ type GrepRun struct {
 	CreatedAt   time.Time
 }
 
-// GrepRuns calls yield with every run q selects, newest start first, until
-// yield returns false. It reads the runs that started in range from
-// idx_runs_grep one keyset page at a time, so each query is short (the daemon
-// has one SQLite connection) and memory is one page whatever the size of the
-// table. The runs that started before Since but overlap it follow, in one
-// query: about as many as were running at Since.
+// GrepRuns yields the runs q selects, newest start first, until yield returns
+// false. It reads one page at a time, so memory stays small and each query short,
+// as the daemon has a single SQLite connection. The runs that started before Since
+// but overlap it come last, in one query.
 func (db *SQLiteDatabase) GrepRuns(ctx context.Context, q GrepRunsQuery, yield func(GrepRun) bool) error {
 	before, since := q.bounds()
 	beforeID := ""
@@ -79,8 +74,8 @@ func (db *SQLiteDatabase) GrepRuns(ctx context.Context, q GrepRunsQuery, yield f
 	return err
 }
 
-// grepRunsStartedBefore lists the runs q selects that started before
-// q.Since, newest start first. Without a Since there are none.
+// grepRunsStartedBefore lists the selected runs that started before q.Since,
+// newest first; none without a Since.
 func (db *SQLiteDatabase) grepRunsStartedBefore(ctx context.Context, q GrepRunsQuery) ([]sqlcdb.ListGrepRunsStartedBeforeRow, error) {
 	before, since := q.bounds()
 	if since == "" {
@@ -92,8 +87,8 @@ func (db *SQLiteDatabase) grepRunsStartedBefore(ctx context.Context, q GrepRunsQ
 	})
 }
 
-// CountGrepRuns counts the runs GrepRuns yields for q. It reads the index
-// entries in q's time range, and lists the few runs that started before it.
+// CountGrepRuns counts what GrepRuns yields. It reads only index entries, except
+// for the few runs that started before the range.
 func (db *SQLiteDatabase) CountGrepRuns(ctx context.Context, q GrepRunsQuery) (int, error) {
 	before, since := q.bounds()
 	n, err := db.q.CountGrepRuns(ctx, sqlcdb.CountGrepRunsParams{
@@ -106,8 +101,7 @@ func (db *SQLiteDatabase) CountGrepRuns(ctx context.Context, q GrepRunsQuery) (i
 	return int(n) + len(earlier), err
 }
 
-// bounds renders q's time range as stored text: "9" sorts after every stored
-// time and "" before every one.
+// bounds returns the range as stored text: "9" sorts after every time, "" before.
 func (q GrepRunsQuery) bounds() (before, since string) {
 	before = "9"
 	if !q.Before.IsZero() {

@@ -10,33 +10,22 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/textutil"
 )
 
-// DefaultShell is the interpreter for `run` scripts when neither the task nor
-// [defaults] selects one.
 const DefaultShell = "/bin/sh"
 
-// posixShells are the interpreter basenames known to accept `-e` (errexit) as
-// an argv flag with POSIX semantics. The executor consults this set before
-// arming fail-fast, because `shell` is only validated as an absolute path — an
-// operator may legitimately point it at a non-shell interpreter, and handing
-// `-e` to one of those ranges from a loud startup error (python) to a silent
-// no-op that reports success (`perl -e -c <script>` treats `-c` as the program
-// and exits 0 having run nothing). The latter is exactly the invisible failure
-// fail-fast exists to prevent, so the flag is gated rather than unconditional.
+// posixShells are the interpreters known to take `-e` as errexit. `shell` may be
+// any absolute path, and others would fail or, worse, silently succeed:
+// `perl -e -c <script>` exits 0 having run nothing.
 var posixShells = map[string]struct{}{
 	"sh": {}, "bash": {}, "dash": {}, "ash": {}, "busybox": {},
 	"ksh": {}, "ksh93": {}, "mksh": {}, "lksh": {}, "pdksh": {},
 	"oksh": {}, "loksh": {}, "zsh": {}, "yash": {},
 }
 
-// ShellSupportsErrexit reports whether the interpreter at path takes `-e` to
-// mean "stop at the first failing command". Matching is on the basename only,
-// so absolute paths from any prefix resolve — /bin/bash, /usr/local/bin/dash,
-// /opt/homebrew/bin/zsh, /nix/store/<hash>-bash-5.2/bin/bash. Matching is
-// exact: no prefix or version-suffix guessing, because a wrong guess here
-// reintroduces the silent-success case the set exists to avoid.
+// ShellSupportsErrexit matches the basename exactly. Guessing at version suffixes
+// could bring back the silent success posixShells exists to prevent.
 func ShellSupportsErrexit(path string) bool {
 	if path == "" {
-		// Empty means "fall back to /bin/sh" (see ShellExecution.Shell).
+		// Empty means DefaultShell.
 		return true
 	}
 	_, ok := posixShells[filepath.Base(path)]
@@ -44,10 +33,9 @@ func ShellSupportsErrexit(path string) bool {
 }
 
 // QuoteShellArg quotes s as one literal word for the interpreter at path ("" =
-// DefaultShell). ok is false when RunWisp doesn't know how that interpreter
-// quotes: POSIX close-escape-reopen quoting is not inert everywhere (fish and most
-// non-shell interpreters treat `\'` inside single quotes as an escape), so an
-// unknown interpreter gets no caller-supplied words at all.
+// DefaultShell). ok is false when RunWisp doesn't know how it quotes: POSIX
+// quoting is unsafe in fish and most non-shells, where `\'` inside single quotes
+// is an escape. Such an interpreter gets no caller-supplied words at all.
 func QuoteShellArg(path, s string) (quoted string, ok bool) {
 	if ShellSupportsErrexit(path) {
 		return textutil.ShellQuote(s), true

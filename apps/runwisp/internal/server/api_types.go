@@ -13,55 +13,41 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/storage"
 )
 
-// ---------- Path / query inputs ----------
-
 type TaskNameInput struct {
 	TaskName string `path:"taskName" minLength:"1" maxLength:"100" pattern:"^[a-zA-Z0-9._:-]+$" doc:"Task name"`
 }
 
-// TaskControlInput drives POST /api/tasks/{taskName}/start and .../restart.
-// Both can trigger a fresh run for a plain task, so both accept the same
-// provenance label TriggerRunInput does; it's ignored for a service, which
-// never creates a run.
+// TaskControlInput is for start and restart. Both start a new run of a plain task,
+// so both take Via; it is ignored for a service.
 type TaskControlInput struct {
 	TaskNameInput
 	WaitInput
 	Via string `query:"via" enum:"ui,cli," doc:"Declares the caller for run provenance when this starts a fresh task run: 'ui' (Web UI / TUI) or 'cli' (runwisp start/restart). Omit for a plain API call. Ignored for services."`
 }
 
-// TaskStopInput drives POST /api/tasks/{taskName}/stop.
 type TaskStopInput struct {
 	TaskNameInput
 	WaitInput
 }
 
-// TriggerWaitTimeoutMax and TriggerWaitTimeoutDefault back the waitTimeout
-// field's huma `maximum`/`default` struct tags below. Struct tags are string
-// literals, so a tag edit can't reference these constants directly — they're
-// kept in sync by hand, guarded by TestTriggerRunInput_WaitTimeoutBounds.
+// The waitTimeout struct tags repeat both values, since a tag can't name a
+// constant. TestTriggerRunInput_WaitTimeoutBounds keeps them in step.
 const (
-	// TriggerWaitTimeoutMax must stay safely under the HTTP server's 5-minute
-	// WriteTimeout (internal/server/server.go), with real margin for request/
-	// dispatch overhead. The wait=true handler makes exactly one JSON write,
-	// after blocking for up to waitTimeout seconds, on a plain
-	// (non-streaming) response whose write deadline is set once — when
-	// headers finish being read — and never refreshed afterward. Wait too
-	// close to (or past) WriteTimeout and that final write fails with an i/o
-	// timeout even though the triggered run completed successfully.
-	TriggerWaitTimeoutMax = 240
-	// TriggerWaitTimeoutDefault is a shorter, comfortable default for a
-	// "trigger and wait a bit" convenience call.
+	// TriggerWaitTimeoutMax must stay well under the server's 5-minute
+	// WriteTimeout. That deadline is set once, when the headers are read, and
+	// the only write comes after the wait, so it would fail although the run
+	// succeeded.
+	TriggerWaitTimeoutMax     = 240
 	TriggerWaitTimeoutDefault = 120
 )
 
-// WaitInput is the optional ?wait / ?waitTimeout pair shared by every
-// run/start/stop/restart route, session and hook alike.
+// WaitInput is shared by every run, start, stop and restart route.
 type WaitInput struct {
 	Wait        bool `query:"wait" doc:"Hold the request until the action finishes. run, and start/restart on a task: until the run ends, then return it with exitCode and endReason. stop: until every run or instance has ended. Not supported for start/restart on a service. Best for short tasks; long waits may exceed reverse-proxy timeouts."`
 	WaitTimeout int  `query:"waitTimeout" minimum:"1" maximum:"240" default:"120" doc:"With wait=true, the maximum seconds to hold the request open. Capped below the server's 5-minute write timeout. On timeout, run/start/restart return the run in its current (non-terminal) state and stop returns 409; the action itself keeps going."`
 }
 
-// duration is the wait budget, or 0 when the caller didn't ask to wait.
+// duration is 0 when the caller didn't ask to wait.
 func (w WaitInput) duration() time.Duration {
 	if !w.Wait {
 		return 0
@@ -69,15 +55,14 @@ func (w WaitInput) duration() time.Duration {
 	return time.Duration(w.WaitTimeout) * time.Second
 }
 
-// WaitedRunOutput answers start/restart: 204 with no body, or with wait=true
-// on a task, 200 and the run it waited on.
+// WaitedRunOutput is a 204 without a body, or with wait=true on a task, a 200 with
+// the run.
 type WaitedRunOutput struct {
 	Status int
 	Body   *model.Run
 }
 
-// waitedRun builds the start/restart response: nil (the 204 default) unless
-// the caller waited and there is a run to report.
+// waitedRun returns nil, the 204, unless the caller waited and there is a run.
 func waitedRun(run *model.Run, wait time.Duration) *WaitedRunOutput {
 	if wait <= 0 || run == nil {
 		return nil
@@ -85,59 +70,42 @@ func waitedRun(run *model.Run, wait time.Duration) *WaitedRunOutput {
 	return &WaitedRunOutput{Status: http.StatusOK, Body: run}
 }
 
-// TriggerRunInput drives POST /api/tasks/{taskName}/run. With wait=false
-// (default) it returns immediately with the pending run; with wait=true the
-// request blocks until the run finishes so a single call yields its exit code.
-// The body carries optional per-execution parameter values for a manual
-// trigger; it is a pointer so a zero-param POST (the common case) still works
-// with no payload. Flag/option names are never accepted here — only values
-// keyed by the parameter identities declared in runwisp.toml.
+// TriggerRunInput carries values only for parameters declared in runwisp.toml; it
+// never accepts new option names.
 type TriggerRunInput struct {
 	TaskName string `path:"taskName" minLength:"1" maxLength:"100" pattern:"^[a-zA-Z0-9._:-]+$" doc:"Task name"`
 	WaitInput
-	// Via lets a first-party caller (Web UI, TUI, CLI) declare its own
-	// provenance so the run history can tell "someone clicked Run Now" apart
-	// from a raw REST call. Purely a label — a scripted caller can set this
-	// too, so nothing is authorized off it. Empty (the default, and the only
-	// option for a plain REST caller) records `api`.
+	// Via is a label for the run history that any caller can set, so nothing may
+	// be authorized by it. Empty records `api`.
 	Via string `query:"via" enum:"ui,cli," doc:"Declares the caller for run provenance: 'ui' (Web UI / TUI Run Now) or 'cli' (runwisp run). Omit for a plain API call."`
-	// Body is a pointer so it is optional — a zero-param trigger can POST with
-	// no payload at all.
+	// A pointer, so a POST without a payload works.
 	Body *TriggerRunInputBody
 }
 
-// TriggerRunInputBody is the optional trigger payload shared by /run and
-// /hooks. Its name matches the schema huma derived when it was an anonymous
-// struct on TriggerRunInput, so the OpenAPI component name is unchanged.
+// TriggerRunInputBody's name is the OpenAPI component's name.
 type TriggerRunInputBody struct {
 	Params map[string]*string `json:"params,omitempty" doc:"Values for the task's declared parameters, keyed by parameter identity. A null value omits that parameter (overriding its default); an empty string passes an empty value; an absent key uses the declared default."`
 }
 
-// HookAuthInput carries a hook token: the Authorization header, or the
-// ?token= query for webhook senders that can only set a URL.
+// HookAuthInput has ?token= for webhook senders that can only set a URL.
 type HookAuthInput struct {
 	Authorization string `header:"Authorization" doc:"Bearer <token>, where <token> is one of the unit's hook_tokens"`
 	Token         string `query:"token" doc:"The hook token, for callers that can only set a URL. Less safe than the header: URLs end up in proxy and CI logs. Ignored when an Authorization header is sent."`
 }
 
-// HookControlInput drives POST /api/hooks/tasks/{taskName}/{start,stop,restart}:
-// the session route's input, with a hook token in place of a session (and no
-// Via — the provenance is always `hook`).
+// HookControlInput has no Via, since a hook's runs are always `hook`.
 type HookControlInput struct {
 	TaskName string `path:"taskName" minLength:"1" maxLength:"100" pattern:"^[a-zA-Z0-9._:-]+$" doc:"Task or service name"`
 	HookAuthInput
 	WaitInput
 }
 
-// HookRunInput drives POST /api/hooks/tasks/{taskName}/run.
 type HookRunInput struct {
 	HookControlInput
 	Tail int `query:"tail" minimum:"0" maximum:"1000" default:"0" doc:"Include the last N lines of the run's log in the response's log field. Use with wait=true, so a CI job can show why the run failed. The run's own hook token is enough; no session is needed. 0 (the default) omits the log."`
 	Body *TriggerRunInputBody
 }
 
-// HookRunBody is the hook run response: the run, plus its log tail when the
-// caller asked for one with tail=N.
 type HookRunBody struct {
 	model.Run
 	Log []LogLineEntry `json:"log,omitempty" doc:"The last lines of the run's log, ascending by n. Present only with tail > 0."`
@@ -147,20 +115,14 @@ type HookRunOutput struct {
 	Body HookRunBody
 }
 
-// RunIDInput drives the per-run endpoints (GET/DELETE /api/runs/{runId},
-// .../stop, .../log*) — a run ULID is globally unique, so addressing one needs
-// no task name. Lets the cross-task /runs view restore a deep-linked run that
-// isn't on the loaded page.
+// RunIDInput needs no task name: a run ID is unique.
 type RunIDInput struct {
 	RunID string `path:"runId" minLength:"26" maxLength:"26" pattern:"^[0-9A-HJKMNP-TV-Z]{26}$" doc:"Run ULID"`
 }
 
-// RunsQueryInput cannot simply embed model.RunFilter: huma panics at startup
-// on a pointer-typed query/path/header field, but RunFilter's CreatedAfter/
-// CreatedBefore/ExitCodeMin/ExitCodeMax are pointers so the JSON body (used by
-// RunSelector) can omit them correctly. Every field here still names and
-// documents the same filter RunFilter does — TestRunsQueryInputCoversRunFilter
-// asserts the two can't silently drift.
+// RunsQueryInput can't embed model.RunFilter: huma panics on pointer query fields,
+// which RunFilter needs so its JSON can omit them.
+// TestRunsQueryInputCoversRunFilter keeps the two in step.
 type RunsQueryInput struct {
 	Limit         int       `query:"limit" minimum:"1" maximum:"1000" default:"50" doc:"Max results per page"`
 	Offset        int       `query:"offset" minimum:"0" default:"0" doc:"Pagination offset"`
@@ -173,9 +135,7 @@ type RunsQueryInput struct {
 	ExitCodeMin   string    `query:"exitCodeMin" pattern:"^-?[0-9]+$" doc:"Only runs whose exit code is >= this (inclusive)"`
 	ExitCodeMax   string    `query:"exitCodeMax" pattern:"^-?[0-9]+$" doc:"Only runs whose exit code is <= this (inclusive)"`
 	RetriesOnly   bool      `query:"retriesOnly" doc:"Only runs that are a retry (retry_attempt > 0)"`
-	// IsFailure mirrors model.RunFilter.IsFailure. Equivalent to putting
-	// model.FailureStatusToken in Status, spelled out as its own boolean so an
-	// API client doesn't need to know the token to ask for "failures only".
+	// IsFailure is the same as model.FailureStatusToken in Status.
 	IsFailure     bool   `query:"isFailure" doc:"Also match runs classified as a failure (per-task failures policy)"`
 	SortField     string `query:"sortField" enum:"taskName,status,startedAt,exitCode,duration,createdAt," doc:"Field to sort by"`
 	SortDirection string `query:"sortDirection" enum:"asc,desc," doc:"Sort direction"`
@@ -183,11 +143,8 @@ type RunsQueryInput struct {
 	CollapseSkips bool   `query:"collapseSkips" doc:"List each streak of consecutive skipped runs once, as its newest run with skipStreak set; total counts streaks once"`
 }
 
-// toRunQuery parses the raw query strings into a typed RunFilter plus
-// the storage sort handles. Malformed values are silently coerced to the open
-// gate / safe default: the huma enum and pattern tags on RunsQueryInput
-// already reject out-of-range values at the HTTP boundary, so any error here
-// means a programming bug (e.g. enum drift) and the field is left unset.
+// toRunQuery leaves a field unset when it doesn't parse. The huma tags already
+// rejected bad values, so that would be a bug of ours.
 func (q *RunsQueryInput) toRunQuery() storage.RunQuery {
 	sortCol, _ := storage.ParseSortColumn(q.SortField)
 	sortDir, _ := storage.ParseSortDirection(q.SortDirection)
@@ -201,7 +158,6 @@ func (q *RunsQueryInput) toRunQuery() storage.RunQuery {
 		RetriesOnly: q.RetriesOnly,
 		IsFailure:   q.IsFailure,
 	}
-	// time.Time query params parse as RFC3339; an absent param stays zero.
 	if !q.CreatedAfter.IsZero() {
 		after := q.CreatedAfter
 		filter.CreatedAfter = &after
@@ -210,9 +166,8 @@ func (q *RunsQueryInput) toRunQuery() storage.RunQuery {
 		before := q.CreatedBefore
 		filter.CreatedBefore = &before
 	}
-	// The exit-code bounds are strings (not ints) so an absent filter is
-	// distinguishable from an explicit bound of 0; the pattern tag guarantees
-	// each is a valid integer when present.
+	// Strings, so an absent bound differs from 0. The pattern tag guarantees an
+	// integer.
 	if q.ExitCodeMin != "" {
 		if code, err := strconv.Atoi(q.ExitCodeMin); err == nil {
 			filter.ExitCodeMin = &code
@@ -233,8 +188,6 @@ func (q *RunsQueryInput) toRunQuery() storage.RunQuery {
 		CollapseSkips: q.CollapseSkips,
 	}
 }
-
-// ---------- Response outputs ----------
 
 type TasksOutput struct {
 	Body TasksResponseBody
@@ -261,9 +214,6 @@ type RunOutput struct {
 	Body model.Run
 }
 
-// BulkRunSelectorInput is the shared request body for every /api/runs/bulk/*
-// endpoint. The selector is the same object the UI builds locally and any
-// other client could reuse — one shape, four operations.
 type BulkRunSelectorInput struct {
 	Body model.RunSelector
 }
@@ -311,7 +261,6 @@ type RunSummaryOutput struct {
 	Body model.RunSummary
 }
 
-// RunUsageInput picks the window of GET /api/runs/{runId}/usage.
 type RunUsageInput struct {
 	RunIDInput
 	Since time.Time `query:"since" doc:"Leave out points ending at or before this, RFC3339; defaults to the run's start"`
@@ -334,7 +283,6 @@ type UsageHistoryOutput struct {
 	Body model.UsageHistory
 }
 
-// RunActivityInput picks the window of GET /api/runs/activity.
 type RunActivityInput struct {
 	Since time.Time `query:"since" doc:"Start of the first hour, RFC3339; defaults to the hour hours-1 before the current one"`
 	Hours int       `query:"hours" minimum:"1" maximum:"168" default:"24" doc:"Number of hourly buckets"`
@@ -347,8 +295,6 @@ type RunActivityOutput struct {
 type ReloadOutput struct {
 	Body model.ReloadResult
 }
-
-// ---------- Auth types ----------
 
 type AuthStatusOutput struct {
 	Body AuthStatusBody
@@ -368,9 +314,8 @@ type AuthChallengeBody struct {
 	Nonce string `json:"nonce" doc:"Challenge nonce (hex)"`
 }
 
-// AuthStatusInput reads the session cookie. The tag must match
-// auth.CookieName literally — huma param tags are compile-time string
-// literals and can't reference the constant.
+// AuthStatusInput's cookie tag must match auth.CookieName; a tag can't name a
+// constant.
 type AuthStatusInput struct {
 	Token string `cookie:"runwisp_jwt"`
 }
@@ -385,9 +330,8 @@ type AuthLoginRequest struct {
 	Response string `json:"response" doc:"chap.Response(password, nonce) — proves knowledge of the password without sending it"`
 }
 
-// AuthLoginOutput carries the session both ways: as a Set-Cookie header for
-// browser clients, and in the body for TCP API clients that hold their own
-// token and send it as a Bearer header instead of relying on cookies.
+// AuthLoginOutput carries the session as a cookie for browsers and in the body for
+// clients that send it as a Bearer header.
 type AuthLoginOutput struct {
 	SetCookie []http.Cookie `header:"Set-Cookie"` // session, then device
 	Body      AuthLoginBody
@@ -411,19 +355,15 @@ type LaunchTicketRedeemInput struct {
 	Redirect string `query:"redirect" doc:"Same-origin absolute path to land on after the session cookie is set; defaults to /"`
 }
 
-// LaunchTicketRedeemOutput has no Body: huma skips body-writing entirely when
-// no Body field is present, which is correct for a redirect response.
+// LaunchTicketRedeemOutput has no Body, so huma writes none, as a redirect needs.
 type LaunchTicketRedeemOutput struct {
 	Status    int
 	Location  string      `header:"Location"`
 	SetCookie http.Cookie `header:"Set-Cookie"`
 }
 
-// ---------- SSE event wrapper types ----------
-// huma/sse dispatches event names by Go type, so each SSE event needs a
-// distinct type even though the payload shape is identical. The wire shape
-// embeds model.Run (not events.RunEvent's *model.Run) so the SSE stream
-// matches the REST response shape exactly.
+// RunEventBody embeds model.Run, unlike events.RunEvent, so the stream matches the
+// REST shape. huma/sse names events by Go type, so every event needs its own type.
 
 type RunEventBody struct {
 	Run   *model.Run `json:"run"`
@@ -438,12 +378,10 @@ type RunUpdatedEvent RunEventBody
 type RunDeletedSSEEvent events.RunDeletedEvent
 type PingEvent struct{}
 
-// ResyncEvent tells a reconnecting client its resume cursor cannot be satisfied.
+// ResyncEvent tells a reconnecting client that events were lost, so it must
+// refetch its state.
 type ResyncEvent struct{}
 
-// SystemSampleSSEEvent is the periodic resource snapshot for the app event
-// stream. Mirrors events.SystemSampleEvent; aliased so huma/sse's reverse-type
-// lookup maps it to the `system` event name.
 type SystemSampleSSEEvent struct {
 	Sample      model.MetricsSample            `json:"sample" doc:"Resource snapshot, same shape as a metrics-history entry"`
 	Uptime      string                         `json:"uptime" doc:"Human-readable daemon uptime"`
@@ -452,16 +390,11 @@ type SystemSampleSSEEvent struct {
 	OutputLines map[string]int64               `json:"outputLines,omitempty" doc:"Lines each running run has printed so far on stdout and stderr, keyed by run ID"`
 }
 
-// ConfigStaleSSEEvent fires when config-staleness flips; maps to the
-// `config.stale` event name.
 type ConfigStaleSSEEvent struct {
 	Stale bool `json:"stale" doc:"True when runwisp.toml changed on disk but isn't applied yet"`
 }
 
-// TasksChangedSSEEvent tells clients to refetch /api/tasks (a schedule was
-// paused or resumed, a service was stopped or started, or a reload was
-// applied); maps to the `tasks.changed`
-// event name. It carries no payload.
+// TasksChangedSSEEvent tells clients to refetch /api/tasks.
 type TasksChangedSSEEvent struct{}
 
 type DaemonLogLineEvent struct {

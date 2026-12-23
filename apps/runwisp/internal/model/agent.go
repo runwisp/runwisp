@@ -9,7 +9,6 @@ import (
 	"time"
 )
 
-// AgentKind names the AI agent CLI a task runs.
 type AgentKind string
 
 const (
@@ -17,7 +16,6 @@ const (
 	AgentCodex  AgentKind = "codex"
 )
 
-// AgentWhen says which outcome of the task's command starts the agent.
 type AgentWhen string
 
 const (
@@ -40,8 +38,6 @@ const (
 	AgentDeny AgentPermissions = "deny"
 )
 
-// DefaultAgentFailurePrompt is the prompt of an agent_when = "failure" task
-// that sets none.
 const DefaultAgentFailurePrompt = "This command failed. Find out why and say how to fix it. Don't change anything."
 
 // AgentSpec is a task's AI agent, from its agent, prompt and agent_* keys.
@@ -68,8 +64,8 @@ func (s *AgentSpec) PromptFor(params []TaskParam, values map[string]string) stri
 	return strings.NewReplacer(pairs...).Replace(s.Prompt)
 }
 
-// PromptText is the first of the supplied parameters that puts free text into
-// the agent's prompt, or "". A number or a choice from a fixed list is not.
+// PromptText is the first supplied parameter that puts free text into the
+// agent's prompt, or "". A number or a choice from a fixed list doesn't.
 func (t *Task) PromptText(supplied map[string]*string) string {
 	if t == nil || t.Agent == nil {
 		return ""
@@ -90,8 +86,6 @@ type AgentExecution struct{}
 
 func (e *AgentExecution) ExecType() string { return "agent" }
 
-// HasCommand reports whether the task runs a command, as opposed to only an
-// agent.
 func (t *Task) HasCommand() bool {
 	def := t.ResolvedExecutionDef()
 	if def == nil {
@@ -101,7 +95,6 @@ func (t *Task) HasCommand() bool {
 	return !agentOnly
 }
 
-// ChatBlockKind is what one block of an agent chat shows.
 type ChatBlockKind string
 
 const (
@@ -119,7 +112,6 @@ const (
 	ChatError ChatBlockKind = "error"
 )
 
-// ChatBlockStatus is how far a block got.
 type ChatBlockStatus string
 
 const (
@@ -145,7 +137,6 @@ const (
 	ChatExpired ChatErrorCode = "expired"
 )
 
-// ChatAnswer is a person's answer to a waiting tool call.
 type ChatAnswer string
 
 const (
@@ -185,8 +176,6 @@ func PutChatBlock(blocks []ChatBlock, b ChatBlock) []ChatBlock {
 	return append(blocks, b)
 }
 
-// ChatReply continues an agent chat: an operator's message, or a late answer to
-// the call the chat stopped at.
 type ChatReply struct {
 	Message string
 	// Answer and Call are set on a late answer.

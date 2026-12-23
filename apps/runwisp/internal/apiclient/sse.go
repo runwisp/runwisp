@@ -18,8 +18,7 @@ const (
 	ssePrefixID    = "id: "
 )
 
-// doSSE performs a GET request expecting an SSE stream.
-// The returned response must be closed by the caller.
+// doSSE opens an SSE stream; the caller closes the response.
 func (c *Client) doSSE(ctx context.Context, path string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path, nil)
 	if err != nil {
@@ -60,20 +59,15 @@ func streamSSE[T any](ctx context.Context, c *Client, path string, buffer int, d
 	return ch, nil
 }
 
-// sseFrame is one complete SSE event: the lines up to a blank line, with
-// multi-line data joined by "\n".
 type sseFrame struct {
 	event, id, data string
 }
 
-// readSSEFrames reads SSE frames from body and hands each one carrying data to
-// emit until the body ends or emit returns false. id:/event:/data: lines are
-// folded into the frame; retry:, comments and unknown lines are ignored. It
-// returns the read error, if any.
+// readSSEFrames passes each frame that carries data to emit until the body ends
+// or emit returns false. It returns the read error, if any.
 func readSSEFrames(body io.Reader, emit func(sseFrame) bool) error {
 	scanner := bufio.NewScanner(body)
-	// A backfill burst can carry up to a 64 KiB log line plus JSON overhead;
-	// 256 KiB is a comfortable headroom.
+	// A log line can be 64 KiB plus JSON overhead.
 	scanner.Buffer(make([]byte, 0, 256*1024), 1024*1024)
 
 	var frame sseFrame

@@ -16,15 +16,12 @@ import (
 
 type memMapping struct{ start, end uintptr }
 
-// releaseBinaryPages unmaps the binary's own code and read-only data. Startup
-// (package init, config parsing, migrations, route registration) pages in some
-// 20 MB of it that an idle daemon never reads again, and Linux keeps it resident
-// until the machine runs short. Whatever is still needed faults back in from the
-// page cache, normally without touching the disk.
+// releaseBinaryPages unmaps the binary's code and read-only data. Startup reads
+// some 20 MB of it that an idle daemon never needs again and Linux keeps resident.
+// What is still needed faults back in from the page cache.
 //
-// MADV_COLD goes first so the pages land on the inactive list: that is what
-// takes them out of `docker stats` and makes them the first the kernel drops.
-// MADV_DONTNEED alone would leave them marked active.
+// MADV_COLD goes first to put the pages on the inactive list, which takes them out
+// of `docker stats`. MADV_DONTNEED alone would leave them marked active.
 func releaseBinaryPages() {
 	f, err := os.Open("/proc/self/smaps")
 	if err != nil {
@@ -41,12 +38,11 @@ func releaseBinaryPages() {
 	}
 }
 
-// pristineFileMappings reads smaps and returns the private, read-only file
-// mappings in which no page differs from the file. The last part is a safety
-// condition: MADV_DONTNEED discards modified pages, and a PIE build has
-// relocated pointers in read-only mappings, so dropping those would crash the
-// daemon. The kernel counts such pages as Anonymous, or Swap once swapped out.
-// A mapping missing either count is left alone.
+// pristineFileMappings returns the private, read-only file mappings in which no
+// page differs from the file. That is a safety condition: MADV_DONTNEED discards
+// modified pages, and a PIE build has relocated pointers in read-only mappings, so
+// dropping those would crash the daemon. The kernel counts them as Anonymous, or
+// Swap once swapped out. A mapping missing either count is left alone.
 func pristineFileMappings(smaps io.Reader) []memMapping {
 	var out []memMapping
 	var cur memMapping

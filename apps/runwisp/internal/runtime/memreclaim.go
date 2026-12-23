@@ -14,46 +14,32 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/crashguard"
 )
 
-// defaultMemReclaimInterval is how often the reclaimer returns freed heap to
-// the OS at steady state. Decoupled from retention so RSS is reclaimed even
-// when retention is disabled or a sweep finds nothing to delete.
-//
-// It sits just under the two minutes after which the Go runtime forces a GC on
-// an idle process. Ours therefore replaces that GC instead of adding one, and
-// unlike the runtime's it gives back the pages the GC touched.
+// defaultMemReclaimInterval is just under the two minutes after which the Go
+// runtime forces a GC on an idle process. Ours replaces that one and also gives
+// back the pages the GC touched. It doesn't depend on retention running.
 const defaultMemReclaimInterval = 110 * time.Second
 
-// firstMemReclaimDelay is how long after Start the first reclaim runs. Startup is
-// the biggest spike an idle daemon ever sees, so it is not left to sit for a
-// whole interval; the delay lets the soft-delete purger's boot sweeps finish.
+// firstMemReclaimDelay is short because startup is an idle daemon's biggest spike,
+// but lets the soft-delete purger's boot sweeps finish.
 const firstMemReclaimDelay = 15 * time.Second
 
-// memReclaimIntervalEnv lets operators tune the cadence via a Go duration
-// string (e.g. "5m"). Env-only by design — it is an operational knob, not part
-// of the TOML task surface.
+// memReclaimIntervalEnv is a Go duration ("5m").
 const memReclaimIntervalEnv = "RUNWISP_MEM_RECLAIM_INTERVAL"
 
-// MemoryReclaimer periodically forces a GC + scavenge (debug.FreeOSMemory),
-// unmaps binary pages only startup needed (releaseBinaryPages) and runs an
-// optional shrink hook (e.g. SQLite PRAGMA shrink_memory), so the daemon's RSS
-// tracks its live working set instead of sitting at the high-water mark left by
-// startup and later spikes: log streaming, large log-page reads, retention
-// batches.
+// MemoryReclaimer periodically returns memory to the OS, so RSS follows what the
+// daemon uses rather than the peak left by startup, log streaming or retention.
 type MemoryReclaimer struct {
 	interval   time.Duration
 	firstDelay time.Duration
-	// reclaim returns freed heap and idle binary pages to the OS. A field (not a
-	// direct call) so tests assert cadence without a real GC.
-	reclaim func()
-	// shrink releases caches held by downstream stores back to their allocator;
-	// nil when the store has nothing to shrink.
+	reclaim    func()
+	// shrink makes a store give its caches back (SQLite's PRAGMA shrink_memory);
+	// may be nil.
 	shrink func(context.Context) error
 	first  *time.Timer
 	cancel context.CancelFunc
 }
 
-// NewMemoryReclaimer builds a reclaimer at the default cadence (overridable via
-// RUNWISP_MEM_RECLAIM_INTERVAL). shrink may be nil.
+// NewMemoryReclaimer's shrink may be nil.
 func NewMemoryReclaimer(shrink func(context.Context) error) *MemoryReclaimer {
 	return &MemoryReclaimer{
 		interval:   resolveReclaimInterval(),
@@ -97,8 +83,7 @@ func (r *MemoryReclaimer) Stop() {
 	}
 }
 
-// reclaimOnce shrinks downstream caches first (so the freed pages become
-// collectable), then hands free heap and idle binary pages back to the OS.
+// reclaimOnce shrinks the caches first, so the GC can collect their pages.
 func (r *MemoryReclaimer) reclaimOnce(ctx context.Context) {
 	if r.shrink != nil {
 		if err := r.shrink(ctx); err != nil {

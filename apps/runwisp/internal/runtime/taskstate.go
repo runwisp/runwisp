@@ -15,81 +15,61 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/runtime/services"
 )
 
-// ActiveRun holds context for an in-flight run.
 type ActiveRun struct {
 	Run    *model.Run
 	Cancel context.CancelFunc
-	// ForceKill, when non-nil, immediately SIGKILLs the underlying process.
-	// Set by the executor after the backend has started; nil for backends
-	// without an OS-level process (e.g. HTTP). Used by the daemon shutdown
-	// coordinator to bound total shutdown time.
+	// ForceKill SIGKILLs the process at once. Set by the executor after the
+	// start; nil for backends without a process.
 	ForceKill func()
 	StartedAt time.Time
-	// cancelled latches once this run has been asked to stop (currently only the
-	// kill overlap policy). It stops a later trigger from re-cancelling an
-	// already-dying run — which would leave the live run count growing past
-	// max_concurrent while the same victim drains. Guarded by m.mu.
+	// cancelled latches once the kill overlap policy picked this run. A later
+	// trigger must not count the same dying run again, or the live runs would
+	// grow past max_concurrent. Guarded by m.mu.
 	cancelled bool
 }
 
-// taskState holds all per-task runtime state under the manager mutex.
+// taskState is a task's runtime state, guarded by m.mu.
 type taskState struct {
 	task   *model.Task
 	active []*ActiveRun
 
-	// queue holds runs waiting for queueProcessLoop to call startRun once a
-	// slot frees. Populated only when task.OnOverlap == PolicyQueue.
+	// queue holds runs waiting for a free slot under PolicyQueue.
 	queue []*model.Run
-	// cond signals the queue-drain goroutine. Allocated alongside queue.
-	cond *sync.Cond
+	cond  *sync.Cond
 
-	// supervisor tracks instance slots and restart-attempt counters; non-nil
-	// only when task.Kind.IsService().
+	// supervisor is set for services. A service reloaded into a plain task keeps
+	// its own, stopped.
 	supervisor *services.Supervisor
 
-	// removed latches when RemoveTask evicts this task from the name-resolvable
-	// registry (m.tasks) into removedTasks. It stops the queue-drain goroutine
-	// and tells reapRetiredTaskState to delete it from removedTasks once the
-	// last in-flight run retires. Guarded by m.mu like every other taskState
-	// field. Cleared when UpsertTask revives a task a prior reload had removed.
+	// removed latches when RemoveTask moves the state to removedTasks. It ends
+	// the queue loop and has reapRetiredTaskState drop the state after the last
+	// run. Cleared when UpsertTask revives the task.
 	removed bool
 
-	// queueDraining reports whether a queueProcessLoop goroutine is currently
-	// alive for this state. Set true when the loop is spawned, cleared when it
-	// exits (both under m.mu). UpsertTask uses it to re-arm the drain after a
-	// remove+re-add cycle left cond non-nil but the goroutine gone — gating the
-	// spawn on cond==nil alone would silently leave a revived queue task with no
-	// drain. Guarded by m.mu.
+	// queueDraining: a queueProcessLoop is alive. UpsertTask goes by this, since
+	// cond stays set after the loop has exited.
 	queueDraining bool
 
-	// retryStop is closed by StopTask and RemoveTask to cancel the retries
-	// waiting out their delay, then reset to nil. A run captures the current
-	// channel when it starts (see retryStopChan), so a stop that lands any time
-	// after that, even between the run ending and its retry being scheduled,
-	// cancels the retry. Guarded by m.mu.
+	// retryStop is closed to cancel retries waiting out their delay, then reset
+	// to nil. A run captures it when it starts, so a stop between the run's end
+	// and its retry still cancels that retry.
 	retryStop chan struct{}
 
-	// bookkeepingStop latches when the daemon, not the operator, stops a
-	// service's supervisor: RemoveTask stopping it while it drains, or a reload
-	// turning the service into a plain task. UpsertTask's revival branch clears
-	// the stopped flag only when this is set: an operator's own StopService must
-	// survive a reload, but a bookkeeping stop must not outlive the change it
-	// was for, or a revived service comes back with zero live instances and no
-	// error anywhere. Cleared by StopService/RestartServiceInstances too, since
-	// either makes the stop state operator-driven from then on.
+	// bookkeepingStop: the daemon stopped the supervisor, by removing the task or
+	// turning it into a plain one. Only such a stop is undone when the service is
+	// revived. An operator's stop must survive a reload, so StopService and
+	// RestartServiceInstances clear this.
 	bookkeepingStop bool
 
-	// Skip streak bookkeeping (see noteCreated, endStreak). tailID is the
-	// task's newest run and tailStreak the streak it ended in, once it ended
-	// skipped. joinID is a run created right after a skipped run, joinStreak
-	// that run's streak. Kept in memory only: a restart starts a new streak.
-	// Guarded by m.mu.
+	// Skip streaks (see noteCreated, endStreak). tailID is the newest run and
+	// tailStreak its streak, once it ended skipped. joinID is a run created right
+	// after a skipped one, joinStreak that run's streak. In memory only: a
+	// restart starts a new streak.
 	tailID, tailStreak, joinID, joinStreak string
 }
 
-// running counts the active runs that take one of the task's max_concurrent
-// slots. A reply to an agent chat takes none: it must never hold up the task's
-// own schedule. Caller holds m.mu.
+// running counts the runs that take a max_concurrent slot. A reply to an agent
+// chat takes none, so it never holds up the schedule. The caller holds m.mu.
 func (ts *taskState) running() int {
 	n := 0
 	for _, ar := range ts.active {
@@ -100,15 +80,15 @@ func (ts *taskState) running() int {
 	return n
 }
 
-// cancelActive asks every active run of the task to stop. Caller holds m.mu.
+// cancelActive's caller holds m.mu.
 func (ts *taskState) cancelActive() {
 	for _, ar := range ts.active {
 		ar.Cancel()
 	}
 }
 
-// noteCreated records a new run of the task, so it can continue the skip
-// streak of the run before it. Caller holds m.mu.
+// noteCreated lets a new run continue the streak of the run before it. The caller
+// holds m.mu.
 func (ts *taskState) noteCreated(runID string) {
 	if ts.tailStreak != "" {
 		ts.joinID, ts.joinStreak = runID, ts.tailStreak
@@ -116,10 +96,9 @@ func (ts *taskState) noteCreated(runID string) {
 	ts.tailID, ts.tailStreak = runID, ""
 }
 
-// endStreak returns the streak id of a run that just ended: the streak of
-// the run created before it when both ended skipped, its own ID when it
-// starts a streak, nil when it isn't skipped. A run that ends before the one
-// created ahead of it starts a new streak. Caller holds m.mu.
+// endStreak returns the ended run's streak: that of the run created before it when
+// both ended skipped, its own ID when it starts one, nil when it isn't skipped. A
+// run that ends before its predecessor starts a new streak. The caller holds m.mu.
 func (ts *taskState) endStreak(ended *model.Run) *string {
 	join := ""
 	if ts.joinID == ended.ID {
@@ -138,9 +117,8 @@ func (ts *taskState) endStreak(ended *model.Run) *string {
 	return &id
 }
 
-// retryStopChan returns the channel that StopTask or RemoveTask will close to
-// cancel retries of runs started now, creating it on first use. Caller holds
-// m.mu.
+// retryStopChan returns the channel whose close cancels retries of runs started
+// now. The caller holds m.mu.
 func (ts *taskState) retryStopChan() chan struct{} {
 	if ts.retryStop == nil {
 		ts.retryStop = make(chan struct{})
@@ -148,8 +126,7 @@ func (ts *taskState) retryStopChan() chan struct{} {
 	return ts.retryStop
 }
 
-// cancelPendingRetries wakes every retry waiting on this task and ends its
-// chain. Caller holds m.mu.
+// cancelPendingRetries' caller holds m.mu.
 func (ts *taskState) cancelPendingRetries() {
 	if ts.retryStop != nil {
 		close(ts.retryStop)
@@ -157,8 +134,6 @@ func (ts *taskState) cancelPendingRetries() {
 	}
 }
 
-// concurrencyAction describes what the caller should do after evaluating a
-// concurrency policy.
 type concurrencyAction int
 
 const (
@@ -168,14 +143,12 @@ const (
 	actionQueueFull                          // queue at max_queued; drop new firing
 )
 
-// evaluateConcurrency decides whether a run can start and mutates queue state
-// accordingly. Must be called with m.mu held.
+// evaluateConcurrency decides whether a run can start and changes the queue to
+// match. The caller holds m.mu.
 func (m *defaultTaskManager) evaluateConcurrency(ts *taskState, run *model.Run, concurrencyLimit int) (concurrencyAction, error) {
-	// A free slot starts immediately — except under queue policy with runs
-	// already waiting: a fresh trigger must join the back of the queue rather
-	// than race ahead of runs the drain loop hasn't picked up yet. Without this,
-	// in the window after a slot frees but before queueProcessLoop re-acquires
-	// the lock, a new trigger would start out of FIFO order.
+	// A free slot starts the run, except when others already queue: between a slot
+	// freeing and queueProcessLoop taking the lock, a new trigger would jump the
+	// line.
 	queuePending := ts.task.OnOverlap == model.PolicyQueue && len(ts.queue) > 0
 	if ts.running() < concurrencyLimit && !queuePending {
 		return actionStart, nil
@@ -200,14 +173,10 @@ func (m *defaultTaskManager) evaluateConcurrency(ts *taskState, run *model.Run, 
 	}
 }
 
-// cancelExcessRuns cancels the oldest not-yet-cancelled runs of ts until
-// enough are draining that active returns to concurrencyLimit once they exit.
-// Skipping already-cancelled runs bounds the live set: re-cancelling the same
-// dying run on every trigger would let active grow without limit.
-//
-// The cancel budget counts only live (not-yet-cancelled) runs. Counting
-// still-draining victims too would over-kill healthy runs when
-// max_concurrent > 1 and triggers arrive faster than victims drain.
+// cancelExcessRuns cancels the oldest runs until active returns to the limit once
+// they exit. Only runs not cancelled yet count, both as victims and towards the
+// budget: re-cancelling a dying one would let active grow, and counting it would
+// kill healthy runs.
 func (m *defaultTaskManager) cancelExcessRuns(ts *taskState, concurrencyLimit int) {
 	live := 0
 	for _, ar := range ts.active {
@@ -230,19 +199,15 @@ func (m *defaultTaskManager) cancelExcessRuns(ts *taskState, concurrencyLimit in
 	}
 }
 
-// queueProcessLoop drains the per-task queue, starting runs as slots open.
-// Holds m.mu for its entire lifetime, releasing it only via cond.Wait. It takes
-// the taskState rather than looking it up by name: a reload that removes the
-// task before this goroutine first runs would otherwise make it exit without
-// clearing queueDraining, and a later revive would never respawn the drain.
+// queueProcessLoop starts queued runs as slots open. It holds m.mu except inside
+// cond.Wait. It takes the state, not the name: if a reload removed the task before
+// this first ran, a failed lookup would leave queueDraining set for good.
 func (m *defaultTaskManager) queueProcessLoop(ts *taskState) {
 	defer crashguard.Guard()
 	defer m.wg.Done()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	// Clear the alive flag on exit (under m.mu) so a later UpsertTask revive can
-	// tell the drain is gone and spawn a fresh loop.
 	defer func() { ts.queueDraining = false }()
 	for {
 		for len(ts.queue) == 0 || ts.running() >= ts.task.MaxConcurrentValue() {
@@ -251,16 +216,10 @@ func (m *defaultTaskManager) queueProcessLoop(ts *taskState) {
 			}
 			ts.cond.Wait()
 		}
-		// Re-check after the inner loop: Shutdown's (or RemoveTask's)
-		// cond.Broadcast can wake us with a free slot and a non-empty queue.
-		// Starting a run here would happen after the single cancel pass, leaving
-		// its context live forever — an orphaned process and a drain that never
-		// completes. The check is race-free under m.mu: the flag is set before
-		// the lock is taken for the cancel+broadcast pass. ts.task.OnOverlap is
-		// read under the same lock UpsertTask holds when it swaps in a reloaded
-		// definition, so a reload that flips the policy away from queue is
-		// observed here too — otherwise this goroutine would idle forever,
-		// woken by every retireRun signal but never draining anything.
+		// Check again after the inner loop. Shutdown and RemoveTask can wake us with
+		// a free slot and a queued run, and one started now would miss the single
+		// cancel pass: an orphaned process and a drain that never ends. A reload
+		// that dropped the queue policy ends the loop here too.
 		if m.isShutdown.Load() || ts.removed || ts.task.OnOverlap != model.PolicyQueue {
 			return
 		}

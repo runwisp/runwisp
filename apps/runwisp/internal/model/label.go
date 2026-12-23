@@ -5,11 +5,8 @@ package model
 
 import "fmt"
 
-// InstanceLabel formats a run's display label. A service configured with more
-// than one instance gets a 1-based suffix (taskName#1, taskName#2, …) on every
-// one of its runs; a single-instance task (or any non-service) shows the bare
-// name. instanceIndex is the stored 0-based slot; instanceCount is the task's
-// currently configured instance count (≤1 means "no suffix").
+// InstanceLabel is a run's display name. With more than one instance configured
+// it gets a 1-based suffix (name#1); instanceIndex is 0-based.
 func InstanceLabel(taskName string, instanceIndex, instanceCount int) string {
 	if instanceCount > 1 {
 		return fmt.Sprintf("%s#%d", taskName, instanceIndex+1)

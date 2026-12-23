@@ -3,10 +3,9 @@
 
 package model
 
-// PendingLogUpload records a station execution whose log still has to be
-// archived. The row is removed once the archive is uploaded (or the station
-// declines it); the daemon retries the rows still present after every
-// reconnect, so a crash or an unreachable station never loses the log.
+// PendingLogUpload is a station execution whose log still has to be archived. The
+// row goes once it is uploaded or declined, and is retried after every reconnect,
+// so a crash or an unreachable station never loses the log.
 type PendingLogUpload struct {
 	ExecutionID string
 	InsertedAt  int64

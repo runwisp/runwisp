@@ -12,26 +12,14 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/cronprobe"
 )
 
-// cronHoldPollInterval is how often the watcher re-asks whether a system cron
-// daemon is live. A minute is the resolution cron itself schedules at, so a hold
-// can never be stale for longer than one tick of the thing it is holding for,
-// and the steady-state cost is two short-lived systemctl processes a minute.
-//
-// Not a TOML setting: no value an operator could pick would improve their
-// config.
+// cronHoldPollInterval is a minute because cron schedules no finer, so a hold is
+// never stale for longer than one tick. It costs two short systemctl processes.
 const cronHoldPollInterval = time.Minute
 
-// start re-asks the machine whether a system cron daemon is live
-// and hands the answer to refresh, so a hold releases itself when cron retires
-// and comes back if cron does. w.stop ends the loop.
-//
-// Without it, stopping cron without a `runwisp reload` would leave the jobs held
-// by RunWisp and fired by nobody, with no run record to show it.
-//
-// It never reads runwisp.toml. Config reload stays explicit; this only refreshes
-// a fact about the machine.
-//
-// The first tick only reports a change from the liveness answer loaded with the config.
+// start keeps asking whether a system cron daemon is live, so a hold lifts when
+// cron retires and returns if cron does. Otherwise stopping cron without a reload
+// would leave its jobs fired by nobody. It never reads runwisp.toml: config reload
+// stays explicit. w.stop ends the loop.
 func (w *cronHoldWatcher) start() {
 	ctx, cancel := context.WithCancel(context.Background())
 	w.stop = cancel
@@ -45,11 +33,8 @@ type cronHoldWatcher struct {
 	stop    context.CancelFunc
 }
 
-// tick performs one probe and applies it if the answer moved.
-//
-// Only Live is compared, not the prose: a daemon going from active to
-// enabled-but-stopped still owns the jobs, and re-deriving the same holds to
-// rewrite one warning string would churn the live task set for nothing.
+// Only Live is compared: a daemon going from active to enabled-but-stopped still
+// owns the jobs, and re-deriving equal holds would churn the task set for nothing.
 func (w *cronHoldWatcher) tick() {
 	state := w.probe()
 	if state.Live == w.last.Live {

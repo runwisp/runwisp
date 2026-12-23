@@ -13,21 +13,18 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
 
-// Queries that take a model.RunFilter have their WHERE clause assembled here
-// instead of written out in a sqlc query. A static sqlc gate (`? IS NULL OR
-// col = ?`) is one statement for every filter combination, so SQLite plans it
-// once and can never use an index for a filter: on a large history every list
-// or count with a filter walked the whole table. Rendering only the active
-// predicates lets the planner pick the index that fits (migration 0014).
+// Queries that take a model.RunFilter build their WHERE here instead of in sqlc. A
+// static `? IS NULL OR col = ?` is one statement for every filter, so SQLite plans
+// it once and can never use an index: every filtered list would walk the whole
+// table. With only the active predicates it picks a fitting index (migration
+// 0014).
 //
-// Every fragment below is a constant; values only ever travel as bound
-// parameters, so no caller-supplied text reaches the SQL. The list query
-// selects ids and the full rows come back through the sqlc GetRunsByIDs, so
-// column scanning stays generated.
+// Every fragment is a constant and values are always bound, so no caller's text
+// reaches the SQL. The list query selects ids only; sqlc's GetRunsByIDs reads the
+// rows.
 
-// runListOrderBy maps each (column, direction) to its ORDER BY. Each one has
-// an index that serves it (migrations 0001, 0012, 0014), so the first page is
-// read straight off the index instead of sorting every matching row.
+// runListOrderBy has the ORDER BY per column and direction. Each has an index
+// (migrations 0001, 0012, 0014), so the first page needs no sort.
 var runListOrderBy = map[string]string{
 	"createdAt_desc": "created_at DESC",
 	"createdAt_asc":  "created_at ASC",
@@ -39,14 +36,14 @@ var runListOrderBy = map[string]string{
 	"status_asc":     "status ASC",
 	"exitCode_desc":  "exit_code DESC",
 	"exitCode_asc":   "exit_code ASC",
-	// Equal durations (every run that never started is 0) rank newest first
-	// in both directions so paging through them never repeats or drops a run.
+	// Equal durations (every run that never started is 0) rank newest first in
+	// both directions, so paging never repeats or drops a run.
 	"duration_desc": "COALESCE(julianday(ended_at) - julianday(started_at), 0) DESC, id DESC",
 	"duration_asc":  "COALESCE(julianday(ended_at) - julianday(started_at), 0) ASC, id DESC",
 }
 
-// runListSortColumn is the column each sort's index leads with, for sorts
-// that read one column directly.
+// runListSortColumn is the column each sort's index leads with, for sorts that
+// read one column directly.
 var runListSortColumn = map[SortColumn]string{
 	SortColumnDefault:   "created_at",
 	SortColumnCreatedAt: "created_at",
@@ -55,17 +52,14 @@ var runListSortColumn = map[SortColumn]string{
 	SortColumnExitCode:  "exit_code",
 }
 
-// walkSortIndex decides whether a page of q, whose filter matches total runs,
-// is cheaper to read by walking the sort's index and checking each row
-// against the filter than by collecting every match through a filter index
-// and sorting it. SQLite can't tell (its statistics say how many rows a
-// column value has on average, not that "succeeded" is 3/4 of the table), and
-// guessing wrong costs seconds on a large history: sorting millions of
-// matches for a common value, or scanning the whole index for a rare one.
-// The exact match count settles it. Assuming matches are spread evenly, the
-// walk reads about (offset+limit) * rows/total rows before the page is full,
-// against total rows for the sort; MAX(rowid) stands in for the row count
-// (it only ever overestimates, which errs toward the sort).
+// walkSortIndex decides whether to walk the sort's index and check each row
+// against the filter, or to collect all matches and sort them. SQLite can't tell,
+// since it doesn't know that "succeeded" is 3/4 of the table, and the wrong choice
+// costs seconds on a large history.
+//
+// With matches spread evenly, the walk reads about (offset+limit) * rows/total rows
+// until the page is full, the sort total rows. MAX(rowid) stands in for the row
+// count; it can only overestimate, which favours the sort.
 func (db *SQLiteDatabase) walkSortIndex(ctx context.Context, q RunQuery, total int64) (bool, error) {
 	if (q.Filter == (model.RunFilter{}) && !q.CollapseSkips) || total == 0 {
 		return false, nil
@@ -77,30 +71,26 @@ func (db *SQLiteDatabase) walkSortIndex(ctx context.Context, q RunQuery, total i
 	return float64(q.Offset+q.Limit)*float64(rows) < float64(total)*float64(total), nil
 }
 
-// sqlPart is one SQL fragment and the args its placeholders bind.
 type sqlPart struct {
 	sql  string
 	args []any
 }
 
-// runListPredicates is a RunFilter rendered as the predicates it actually
-// sets.
+// runListPredicates is the predicates a RunFilter actually sets.
 type runListPredicates struct {
-	// and holds the predicates every row must satisfy, starting with which
-	// rows are considered at all (deleted_at IS NULL for the list).
+	// and must all hold, starting with which rows count at all (deleted_at IS
+	// NULL for the list).
 	and []sqlPart
-	// anyOf is the status gate: a row must satisfy at least one. Empty when
-	// no status is filtered.
+	// anyOf is the status filter: at least one must hold. Empty for no filter.
 	anyOf []sqlPart
 }
 
-// runListWhere renders f as runListPredicates.
+// runListWhere renders f.
 //
-// walk marks the filter columns with SQLite's unary + so no index serves
-// them and the planner reads the sort's index instead (see walkSortIndex).
-// created_at ranges and filters on the sort column itself stay indexable:
-// those matches cluster along the sort order, so the even-spread estimate
-// doesn't hold for them, and the index that serves them serves the order too.
+// walk marks the filter columns with SQLite's unary +, so the planner can't use
+// their indexes and reads the sort's (see walkSortIndex). created_at ranges and
+// filters on the sort column stay indexable: their matches cluster along the sort
+// order, so the even-spread estimate doesn't hold for them.
 func runListWhere(f model.RunFilter, walk bool, sortCol SortColumn, collapseSkips bool) runListPredicates {
 	col := func(name string) string {
 		if walk && name != runListSortColumn[sortCol] {
@@ -111,9 +101,8 @@ func runListWhere(f model.RunFilter, walk bool, sortCol SortColumn, collapseSkip
 	p := runListPredicates{and: []sqlPart{{sql: "deleted_at IS NULL"}}}
 	p.addFilter(f, col)
 	if collapseSkips {
-		// A streak of skipped runs is listed once, as its newest run that
-		// matches the filter. The inner WHERE is the same filter; its bare
-		// column names bind to r2, the innermost table.
+		// The inner WHERE is the same filter; its bare column names bind to r2, the
+		// innermost table.
 		inner := runListWhere(f, false, SortColumnDefault, false).where(false)
 		p.add("(streak_id IS NULL OR id = (SELECT MAX(id) FROM runs r2 WHERE r2.task_name = runs.task_name AND r2.streak_id = runs.streak_id AND "+inner.sql+"))", inner.args...)
 	}
@@ -124,12 +113,11 @@ func (p *runListPredicates) add(pred string, args ...any) {
 	p.and = append(p.and, sqlPart{pred, args})
 }
 
-// addFilter adds the predicates f sets. It is the only place a RunFilter
-// becomes SQL, so the runs list and the bulk actions on "everything matching"
-// always agree. col renders a column name (see runListWhere).
+// addFilter is the only place a RunFilter becomes SQL, so the runs list and the
+// bulk actions always agree. col renders a column name (see runListWhere).
 func (p *runListPredicates) addFilter(f model.RunFilter, col func(string) string) {
 	p.anyOf = statusTerms(f, col)
-	// Times are stored in UTC and compared as text, so the bounds must be too.
+	// Times are stored in UTC and compared as text, so the bounds must be UTC.
 	if f.CreatedAfter != nil {
 		p.add("created_at >= ?", f.CreatedAfter.UTC())
 	}
@@ -160,11 +148,9 @@ func (p *runListPredicates) addFilter(f model.RunFilter, col func(string) string
 	}
 }
 
-// statusTerms renders the status filter as its alternatives. A token matches a
-// run's phase or its end reason; phases and end reasons are disjoint, so each
-// token is tested against the one column it can match, which keeps each
-// alternative on a single index. Blank tokens are skipped, and no tokens at
-// all means no status filter.
+// statusTerms renders the status filter as alternatives. Phases and end reasons
+// are disjoint, so each token is tested against the one column it can match, which
+// keeps each on a single index. No tokens means no filter.
 func statusTerms(f model.RunFilter, col func(string) string) []sqlPart {
 	var phases, reasons []any
 	matchFailure := f.IsFailure
@@ -193,7 +179,6 @@ func statusTerms(f model.RunFilter, col func(string) string) []sqlPart {
 	return terms
 }
 
-// joinParts renders parts joined by sep, with their args in order.
 func joinParts(parts []sqlPart, sep string) sqlPart {
 	var out sqlPart
 	sqls := make([]string, len(parts))
@@ -205,16 +190,15 @@ func joinParts(parts []sqlPart, sep string) sqlPart {
 	return out
 }
 
-// andWith is p.and plus extra, without aliasing p.and's backing array.
+// andWith returns p.and plus extra without aliasing its backing array.
 func (p runListPredicates) andWith(extra sqlPart) sqlPart {
 	return joinParts(append(p.and[:len(p.and):len(p.and)], extra), " AND ")
 }
 
-// where renders the predicates as one WHERE body. SQLite won't serve an OR
-// of status branches from their partial indexes, so for a sparse match it
-// would walk the whole sort index. unionStatus moves two or more branches
-// into a rowid subquery, one indexed lookup each; a walk keeps the plain OR,
-// which it checks row by row anyway.
+// where renders the predicates as one WHERE body. SQLite won't serve an OR of
+// status branches from their partial indexes, so unionStatus moves them into a
+// rowid subquery, one indexed lookup each. A walk checks row by row anyway and
+// keeps the OR.
 func (p runListPredicates) where(unionStatus bool) sqlPart {
 	switch {
 	case len(p.anyOf) == 0:
@@ -233,11 +217,10 @@ func (p runListPredicates) where(unionStatus bool) sqlPart {
 	return p.andWith(sqlPart{"(" + or.sql + ")", or.args})
 }
 
-// count renders the COUNT query. Two or more status branches are counted as
-// the distinct rowids of one lookup per branch, each carrying every other
-// predicate, so each is served by its own index and a run matching two
-// branches counts once. (A plain UNION would merge the branches in rowid
-// order, which the failures index can't give, so SQLite scans the table.)
+// count renders the COUNT query. Several status branches are counted as distinct
+// rowids of one lookup per branch, so each uses its own index and a run matching
+// two counts once. A plain UNION would merge in rowid order, which the failures
+// index can't give, so SQLite would scan the table.
 func (p runListPredicates) count() sqlPart {
 	if len(p.anyOf) < 2 {
 		w := p.where(false)
@@ -264,8 +247,7 @@ func placeholders(n int) string {
 	return strings.TrimSuffix(strings.Repeat("?, ", n), ", ")
 }
 
-// ListRuns returns one page of live runs matching q.Filter in q's order,
-// plus how many runs the filter matches in all: the runs list's read.
+// ListRuns returns one page of q and how many runs its filter matches in all.
 func (db *SQLiteDatabase) ListRuns(ctx context.Context, q RunQuery) ([]model.Run, int64, error) {
 	total, err := db.CountRunsFiltered(ctx, q.Filter, q.CollapseSkips)
 	if err != nil {
@@ -279,14 +261,12 @@ func (db *SQLiteDatabase) ListRuns(ctx context.Context, q RunQuery) ([]model.Run
 	return runs, total, err
 }
 
-// QueryRuns returns one page of live runs matching q.Filter in q's order,
-// leaving the plan to SQLite. Fine for the narrow internal reads (one task,
-// retention batches); the runs list goes through ListRuns.
+// QueryRuns returns one page of q and leaves the plan to SQLite. That is fine for
+// narrow internal reads; the runs list uses ListRuns.
 func (db *SQLiteDatabase) QueryRuns(ctx context.Context, q RunQuery) ([]model.Run, error) {
 	return db.queryRuns(ctx, q, false)
 }
 
-// runListQuery renders the id query for one page of q.
 func runListQuery(q RunQuery, walk bool) (sqlPart, error) {
 	orderBy, ok := runListOrderBy[queryRunsSortKey(q.SortField, q.SortDirection)]
 	if !ok {
@@ -307,8 +287,8 @@ func (db *SQLiteDatabase) queryRuns(ctx context.Context, q RunQuery, walk bool) 
 	return runs, db.summarizeSkipStreaks(ctx, q.Filter, runs)
 }
 
-// summarizeSkipStreaks sets SkipStreak on each listed run that stands for a
-// streak of more than one skipped run matching the filter.
+// summarizeSkipStreaks sets SkipStreak on each run that stands for more than one
+// skipped run matching the filter.
 func (db *SQLiteDatabase) summarizeSkipStreaks(ctx context.Context, filter model.RunFilter, runs []model.Run) error {
 	var ids []any
 	for _, r := range runs {
@@ -388,7 +368,7 @@ func (db *SQLiteDatabase) queryRunRows(ctx context.Context, q RunQuery, walk boo
 	for _, r := range full {
 		byID[r.ID] = runFromRow(r)
 	}
-	// A row soft-deleted between the two reads is simply left out.
+	// A row deleted between the two reads is left out.
 	out := make([]model.Run, 0, len(ids))
 	for _, id := range ids {
 		if r, ok := byID[id]; ok {
@@ -398,14 +378,13 @@ func (db *SQLiteDatabase) queryRunRows(ctx context.Context, q RunQuery, walk boo
 	return out, nil
 }
 
-// countAllLive counts every live run. COUNT(*) with no WHERE walks the
-// narrowest index without touching rows, and the soft-deleted rows come off
-// their own small partial index: far cheaper on a large history than testing
-// deleted_at on every row.
+// countAllLive subtracts the deleted runs, counted on their own partial index,
+// from all of them. Testing deleted_at on every row would be far slower on a large
+// history.
 const countAllLive = "SELECT (SELECT COUNT(*) FROM runs) - (SELECT COUNT(*) FROM runs WHERE deleted_at IS NOT NULL)"
 
-// CountRunsFiltered counts the live runs matching filter; with collapseSkips,
-// a streak of skipped runs counts once, as ListRuns lists it.
+// CountRunsFiltered counts a streak of skipped runs once with collapseSkips, as
+// ListRuns lists it.
 func (db *SQLiteDatabase) CountRunsFiltered(ctx context.Context, filter model.RunFilter, collapseSkips bool) (int64, error) {
 	c := sqlPart{sql: countAllLive}
 	if filter != (model.RunFilter{}) || collapseSkips {
@@ -416,10 +395,8 @@ func (db *SQLiteDatabase) CountRunsFiltered(ctx context.Context, filter model.Ru
 	return n, err
 }
 
-// queryRunsSortKey collapses a (column, direction) tuple into a
-// runListOrderBy key. The default column falls back to created_at, so the
-// newest rows surface first, while an explicit direction (the runs-list sort
-// toggle sets only the direction) still flips the order on that column.
+// queryRunsSortKey returns a runListOrderBy key. The default column is created_at,
+// and an explicit direction still applies to it.
 func queryRunsSortKey(col SortColumn, dir SortDirection) string {
 	column := col
 	if column == SortColumnDefault {

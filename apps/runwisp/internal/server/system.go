@@ -22,11 +22,10 @@ import (
 const AppName = "runwisp"
 
 type statsProvider struct {
-	// daemonInfo is replaced whole (never mutated) when a reload changes a
-	// daemon-wide setting it reports.
+	// daemonInfo is replaced whole, never mutated.
 	daemonInfo atomic.Pointer[model.DaemonInfo]
 	startTime  time.Time
-	// latest is the metrics collector's newest sample; nil in tests without one.
+	// latest is the newest metrics sample; nil in tests without a collector.
 	latest func() (model.MetricsSample, bool)
 }
 
@@ -65,8 +64,7 @@ func (p *statsProvider) GetSystemStats() model.SystemStats {
 	return stats
 }
 
-// GetDaemonInfo returns the current DaemonInfo. Callers must treat it as
-// read-only: it is shared with every concurrent request.
+// GetDaemonInfo's result is shared between requests: treat it as read-only.
 func (p *statsProvider) GetDaemonInfo() *model.DaemonInfo {
 	if info := p.daemonInfo.Load(); info != nil {
 		return info
@@ -74,10 +72,8 @@ func (p *statsProvider) GetDaemonInfo() *model.DaemonInfo {
 	return &model.DaemonInfo{}
 }
 
-// UpdateDaemonInfo applies edit to a copy of the current DaemonInfo and swaps
-// the copy in, so a reload can change what /api/daemon reports without racing
-// a request that is reading it. Concurrent edits (a reload and a station
-// welcome) retry rather than drop one another; edit may run more than once.
+// UpdateDaemonInfo applies edit to a copy and swaps it in, so it can't race a
+// request. Concurrent edits retry, so edit may run more than once.
 func (srv *Server) UpdateDaemonInfo(edit func(*model.DaemonInfo)) {
 	for {
 		cur := srv.stats.daemonInfo.Load()
@@ -94,10 +90,9 @@ func (srv *Server) UpdateDaemonInfo(edit func(*model.DaemonInfo)) {
 
 func (srv *Server) humaGetInfo(ctx context.Context, input *struct{}) (*DaemonInfoOutput, error) {
 	info := *srv.stats.GetDaemonInfo()
-	// Staleness is probed per request — the browser can't read the daemon's
-	// disk, and a cached answer would defeat the point of the indicator.
+	// Checked on every request: a cached answer would defeat the indicator.
 	info.ConfigStale = srv.opts.ConfigStale()
-	// The detected address moves with every signed-in visit from a new URL.
+	// The detected address moves with every sign-in from a new URL.
 	switch {
 	case info.ExternalURL != "":
 		info.ExternalURLSource = "config"
@@ -106,25 +101,19 @@ func (srv *Server) humaGetInfo(ctx context.Context, input *struct{}) (*DaemonInf
 			info.ExternalURLSource = "detected"
 		}
 	}
-	// Same reasoning as staleness: a reload can add or clear a warning, and the
-	// DaemonInfo the provider holds was built at boot.
+	// A reload can change these too.
 	if srv.opts.ConfigWarnings != nil {
 		info.ConfigWarnings = srv.opts.ConfigWarnings()
 	}
 	if srv.opts.CronChanged != nil {
 		info.CronChanged = srv.opts.CronChanged()
 	}
-	// And the task list itself, for the same reason once more. A reload adds,
-	// removes and changes tasks, and the cron hold releases itself the moment a
-	// system cron daemon goes away — so the boot-time list would keep reporting a
-	// job as held by cron long after RunWisp took it over, on the two surfaces that
-	// read it (`runwisp status` and the TUI header). Cheap: a registry snapshot and
-	// a value copy per task.
+	// A reload changes the tasks, and a cron hold lifts by itself, so the
+	// boot-time list would go stale.
 	if tasks := srv.currentTasks(); tasks != nil {
 		info.Tasks = tasks
 	}
-	// Update availability is owned by the background checker, not the boot-time
-	// DaemonInfo — it flips the first time concierge answers, well after boot.
+	// Owned by the background checker, which answers well after boot.
 	if srv.opts.UpdateStatus != nil {
 		info.UpdateAvailable, info.LatestVersion = srv.opts.UpdateStatus()
 	}
@@ -132,9 +121,8 @@ func (srv *Server) humaGetInfo(ctx context.Context, input *struct{}) (*DaemonInf
 	return &DaemonInfoOutput{Body: info}, nil
 }
 
-// currentTasks rebuilds /api/daemon's task list from the live registry, in the
-// same name order the boot path used. nil when there is no registry to read, which
-// leaves the boot-time list in place.
+// currentTasks returns the live tasks in name order, or nil when there is no
+// registry.
 func (srv *Server) currentTasks() []model.Task {
 	if srv.opts.Tasks == nil {
 		return nil
@@ -152,11 +140,9 @@ func (srv *Server) humaGetSystemStats(ctx context.Context, input *struct{}) (*Sy
 	return &SystemStatsOutput{Body: stats}, nil
 }
 
-// broadcastSample fans a freshly collected metrics sample out over the event
-// bus as a system event, and — only when staleness has flipped since the last
-// tick — a config.stale event. It runs on the metrics collector goroutine, so
-// it owns configStaleLast exclusively (no lock needed). This is the single
-// server-side replacement for every dashboard polling /api/system + /api/daemon.
+// broadcastSample publishes a metrics sample and, only when it flipped, the config
+// staleness, so dashboards needn't poll. It runs on the metrics goroutine, the only
+// one to touch configStaleLast.
 func (srv *Server) broadcastSample(sample model.MetricsSample) {
 	srv.opts.EventBus.Publish(events.EventSystemSample, events.SystemSampleEvent{
 		Sample:      sample,
@@ -174,11 +160,9 @@ func (srv *Server) broadcastSample(sample model.MetricsSample) {
 	srv.checkCronChanged(stale)
 }
 
-// checkCronChanged rings the bell when the set of edited crontabs changes, so
-// `crontab -e` without a reload doesn't go unnoticed. A crontab edit always
-// makes the config stale, so the crontabs are only read when it is. One row,
-// fingerprinted by kind: a later edit updates it and marks it unread again,
-// and an unchanged set never repeats it.
+// checkCronChanged rings the bell when the set of edited crontabs changes, so a
+// `crontab -e` without a reload is noticed. An edit always makes the config stale,
+// so crontabs are only read then.
 func (srv *Server) checkCronChanged(stale bool) {
 	if srv.opts.CronChanged == nil {
 		return
@@ -196,10 +180,8 @@ func (srv *Server) checkCronChanged(stale bool) {
 	}
 }
 
-// humaReload reconciles the live task set against runwisp.toml. A nil reload
-// hook means the daemon was started in a mode that can't reload (station mode has
-// no local scheduler); a rejected reload (bad config or a restart-only change)
-// surfaces as a 400 so the operator sees exactly why nothing was applied.
+// humaReload has no hook in modes that can't reload, such as station mode. A
+// rejected reload is a 400 that says why nothing was applied.
 func (srv *Server) humaReload(ctx context.Context, input *struct{}) (*ReloadOutput, error) {
 	if srv.opts.Reload == nil {
 		return nil, huma.Error400BadRequest("reload is not available in this mode")
@@ -211,19 +193,16 @@ func (srv *Server) humaReload(ctx context.Context, input *struct{}) (*ReloadOutp
 	return &ReloadOutput{Body: result}, nil
 }
 
-// SystemStats returns a live host snapshot, identical to what the local
-// /api/system endpoint serves. Exposed so the station client can piggyback the
-// snapshot on its heartbeat without standing up the HTTP surface separately.
+// SystemStats is what /api/system serves, for the station heartbeat.
 func (srv *Server) SystemStats() model.SystemStats {
 	return srv.stats.GetSystemStats()
 }
 
-// InstanceName returns the live [daemon] name, kept current by reloads.
 func (srv *Server) InstanceName() string {
 	return srv.stats.GetDaemonInfo().Name
 }
 
-// Timezone returns the live resolved [daemon] timezone, kept current by reloads.
+// Timezone is the resolved [daemon] timezone, kept current by reloads.
 func (srv *Server) Timezone() string {
 	return srv.stats.GetDaemonInfo().ResolvedTimezone
 }

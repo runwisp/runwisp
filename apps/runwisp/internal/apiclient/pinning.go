@@ -14,23 +14,18 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tlscert"
 )
 
-// CertPinStore persists trust-on-first-use certificate pins keyed by daemon
-// base URL. The CLI implements it over a per-user cache file; it is an
-// interface so apiclient stays free of any filesystem or cache-dir knowledge.
+// CertPinStore persists trust-on-first-use certificate pins by daemon base URL.
 type CertPinStore interface {
-	// Load returns the pinned cert SHA-256 (hex) for key, or ok=false when the
-	// daemon has not been seen before.
+	// Load returns the pinned SHA-256 (hex, or CAVerifiedPin), or ok=false for a
+	// daemon not seen before.
 	Load(key string) (fingerprint string, ok bool)
-	// Store records the pin observed on first contact with key.
 	Store(key, fingerprint string)
 }
 
-// CertPinMismatchError reports that a daemon presented a TLS certificate whose
-// fingerprint differs from the one pinned on first use, or an untrusted cert
-// for a host that used to present a CA-valid one — the known-hosts
-// "REMOTE HOST IDENTIFICATION HAS CHANGED" moment. It is intentionally fatal:
-// either the cert was legitimately regenerated (operator clears the pin) or the
-// connection is being intercepted.
+// CertPinMismatchError reports a certificate that differs from the one pinned,
+// or an untrusted one for a host that used to present a CA-valid one. It is
+// fatal on purpose: the cert was regenerated (the operator clears the pin) or
+// the connection is being intercepted.
 type CertPinMismatchError struct {
 	Host   string
 	Pinned string // a SHA-256 fingerprint, or CAVerifiedPin
@@ -48,11 +43,9 @@ func (e *CertPinMismatchError) Error() string {
 // chained to a trusted CA, so a later untrusted cert for it is refused.
 const CAVerifiedPin = "ca-verified"
 
-// pinningTransport clones the default transport and installs a TLS config keyed
-// by baseURL. InsecureSkipVerify disables the stdlib CA-chain check so a
-// self-signed daemon cert can connect at all; VerifyConnection re-establishes
-// trust (see verifyPin). The clone preserves the stdlib transport's
-// proxy/timeout defaults; only TLS verification changes.
+// pinningTransport is the default transport with verifyPin as its certificate
+// check. InsecureSkipVerify only turns off the stdlib's CA check, which would
+// refuse a self-signed daemon; VerifyConnection takes its place.
 func pinningTransport(baseURL string, pins CertPinStore) http.RoundTripper {
 	base, ok := http.DefaultTransport.(*http.Transport)
 	if !ok {
@@ -69,11 +62,9 @@ func pinningTransport(baseURL string, pins CertPinStore) http.RoundTripper {
 	return tr
 }
 
-// verifyPin trusts a cert that chains to a CA in roots (nil = system roots) for
-// the dialled name, and remembers the host as CA-verified. Otherwise it is
-// trust-on-first-use: the first cert seen for a host is recorded and trusted;
-// every later connection must present the same fingerprint, and a CA-verified
-// host must stay CA-valid, or the handshake fails with a CertPinMismatchError.
+// verifyPin trusts a cert that chains to a CA in roots (nil = system roots) and
+// remembers the host as CA-verified. Otherwise the first cert seen is recorded,
+// later ones must match it, and a CA-verified host must stay CA-valid.
 func verifyPin(pins CertPinStore, key string, cs tls.ConnectionState, roots *x509.CertPool) error {
 	if len(cs.PeerCertificates) == 0 {
 		return errors.New("tls: server presented no certificate")
@@ -95,8 +86,7 @@ func verifyPin(pins CertPinStore, key string, cs tls.ConnectionState, roots *x50
 	return nil
 }
 
-// caValid reports whether the presented chain verifies against roots for the
-// name the client dialled, the check InsecureSkipVerify turned off.
+// caValid is the check InsecureSkipVerify turned off.
 func caValid(cs tls.ConnectionState, roots *x509.CertPool) bool {
 	inter := x509.NewCertPool()
 	for _, c := range cs.PeerCertificates[1:] {

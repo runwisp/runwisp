@@ -14,18 +14,11 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/storage"
 )
 
-// mapDomainError translates a runService sentinel (or storage.ErrNotFound) to
-// the matching huma error. Handlers funnel every error through this helper so
-// the HTTP status mapping for "task not found", "service not runnable", etc.
-// lives in exactly one place. Errors that aren't recognised collapse to a
-// generic 500 with the supplied fallback message — callers should pass a
-// short, action-shaped phrase like "Failed to trigger run".
+// mapDomainError is the one place an error becomes an HTTP status. An unknown one
+// is a 500 with fallback500 as its message.
 //
-// ctx is the request context: when the client disconnects mid-query (a browser
-// aborting a superseded fetch, navigating away), the in-flight SQLite query is
-// interrupted and surfaces as a driver error — but that is a client
-// cancellation, not a server fault. We detect it via ctx and return 408 without
-// logging, rather than manufacturing a 500 whose cause we'd then have to spam.
+// When the client goes away mid-query, SQLite is interrupted and returns a driver
+// error. ctx tells us that wasn't our fault: it is a 408 and isn't logged.
 func mapDomainError(ctx context.Context, err error, fallback500 string) huma.StatusError {
 	if err == nil {
 		return nil
@@ -64,8 +57,7 @@ func mapDomainError(ctx context.Context, err error, fallback500 string) huma.Sta
 		if fallback500 == "" {
 			fallback500 = "Internal server error"
 		}
-		// Never let a 500's cause vanish: the public message is intentionally
-		// generic, so the real error only survives if we log it here.
+		// The message is generic, so the real error only survives in the log.
 		slog.Error(fallback500, "err", err)
 		return huma.Error500InternalServerError(fallback500)
 	}

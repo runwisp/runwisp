@@ -20,25 +20,20 @@ type Term struct {
 	WordEnd   bool
 }
 
-// Terms matches a line that matches every term. The station compiles the
-// terms; with caseSensitive false NewTerms lowercases their parts and Match
-// the line the same way (strings.ToLower), into a buffer it reuses: a Terms
-// serves one goroutine.
+// Terms matches a line that has every term. It reuses a buffer, so it serves one
+// goroutine.
 type Terms struct {
 	terms   []term
 	fold    bool
 	scratch []byte
 }
 
-// term is a Term with its parts as bytes.
 type term struct {
 	parts     [][]byte
 	wordStart bool
 	wordEnd   bool
 }
 
-// NewTerms validates terms: at least one, each with at least one part, and
-// no empty part.
 func NewTerms(terms []Term, caseSensitive bool) (*Terms, error) {
 	if len(terms) == 0 {
 		return nil, errors.New("logsearch: no terms")
@@ -62,8 +57,7 @@ func NewTerms(terms []Term, caseSensitive bool) (*Terms, error) {
 	return &Terms{terms: compiled, fold: !caseSensitive}, nil
 }
 
-// Match reports whether line contains every term. Pass the visible text
-// (VisibleBytes), the same text log:search matches.
+// Match takes the visible text (VisibleBytes), as log:search does.
 func (t *Terms) Match(line []byte) bool {
 	if t.fold {
 		t.scratch = foldInto(t.scratch, line)
@@ -77,10 +71,9 @@ func (t *Terms) Match(line []byte) bool {
 	return true
 }
 
-// match finds the term in s. The first part takes its leftmost occurrence
-// that satisfies WordStart and the middle parts their leftmost ones after it:
-// matching as early as possible leaves the most room for what follows, so
-// only the last part, which carries WordEnd, has to try every occurrence.
+// match takes the leftmost place for every part but the last, which leaves the
+// most room for what follows. Only the last part, which carries WordEnd, has to
+// try every occurrence.
 func (t term) match(s []byte) bool {
 	parts := t.parts
 	first, last := parts[0], parts[len(parts)-1]
@@ -104,8 +97,6 @@ func (t term) match(s []byte) bool {
 	return find(s, pos, last, endOK) >= 0
 }
 
-// find returns the leftmost occurrence of p in s at or after from that
-// satisfies ok, or -1.
 func find(s []byte, from int, p []byte, ok func(i int) bool) int {
 	for from <= len(s) {
 		i := bytes.Index(s[from:], p)
@@ -126,8 +117,6 @@ func isWordRune(r rune) bool {
 	return unicode.IsLetter(r) || unicode.IsDigit(r)
 }
 
-// wordStartAt reports whether a word may start at byte i of s: at the line
-// start or after a non-word rune.
 func wordStartAt(s []byte, i int) bool {
 	if i == 0 {
 		return true
@@ -136,8 +125,6 @@ func wordStartAt(s []byte, i int) bool {
 	return !isWordRune(r)
 }
 
-// wordEndAt reports whether a word may end at byte j of s: at the line end or
-// before a non-word rune.
 func wordEndAt(s []byte, j int) bool {
 	if j == len(s) {
 		return true

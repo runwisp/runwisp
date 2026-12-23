@@ -5,9 +5,8 @@ package model
 
 import "slices"
 
-// HookAction is one verb a hook token may perform. Each maps 1:1 onto the
-// session route of the same name: POST /api/hooks/tasks/{name}/<action>
-// mirrors POST /api/tasks/{name}/<action>.
+// HookAction is what a hook token may do. Each mirrors the session route of the
+// same name: /api/hooks/tasks/{name}/<action> and /api/tasks/{name}/<action>.
 type HookAction string
 
 const (
@@ -17,8 +16,7 @@ const (
 	HookRestart HookAction = "restart"
 )
 
-// HookActionsFor lists the actions a unit of this kind supports. A service
-// has no `run` (it never makes a one-off run); everything else is shared.
+// HookActionsFor lists the actions of a unit; a service has no `run`.
 func HookActionsFor(kind TaskKind) []HookAction {
 	if kind.IsService() {
 		return []HookAction{HookStart, HookStop, HookRestart}
@@ -26,15 +24,13 @@ func HookActionsFor(kind TaskKind) []HookAction {
 	return []HookAction{HookRun, HookStart, HookStop, HookRestart}
 }
 
-// HookToken is one [tasks.*]/[services.*] hook_tokens entry: a bearer secret
-// plus the actions it grants. A nil Allow (the short string form) grants every
-// action the unit supports.
+// HookToken is one hook_tokens entry. A nil Allow (the short string form) grants
+// every action the unit supports.
 type HookToken struct {
 	Token string
 	Allow []HookAction
 }
 
-// Allows reports whether this token may perform action.
 func (h HookToken) Allows(action HookAction) bool {
 	return h.Allow == nil || slices.Contains(h.Allow, action)
 }

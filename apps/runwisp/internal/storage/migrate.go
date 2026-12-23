@@ -14,27 +14,21 @@ import (
 	"strings"
 )
 
-// migrationsFS holds the forward-only schema migrations, applied once each in
-// ascending version order. Files are named "<version>_<description>.sql" with a
-// zero-padded 4-digit version prefix (e.g. "0002_add_run_labels.sql") so lexical
-// order matches numeric order. This directory is also the sqlc codegen input
-// (see sqlc.yaml), so runtime schema and generated code cannot drift.
+// migrationsFS holds the forward-only migrations, "<version>_<description>.sql"
+// with a 4-digit version so they sort in order. sqlc generates its code from the
+// same directory (see sqlc.yaml), so schema and code can't drift apart.
 //
 //go:embed migrations/*.sql
 var migrationsFS embed.FS
 
-// migration is a single forward-only step parsed from migrationsFS.
 type migration struct {
 	version int
 	name    string
 	sql     string
 }
 
-// runMigrations applies every migration whose version is greater than the
-// database's current PRAGMA user_version, in ascending order, each in its own
-// transaction. On any error the transaction rolls back and the database is left
-// at the previously applied version. Migrations are forward-only: there is no
-// down path.
+// runMigrations applies every migration above PRAGMA user_version, each in its own
+// transaction. On an error the database stays at the last applied version.
 func runMigrations(db *sql.DB) error {
 	current, err := userVersion(db)
 	if err != nil {
@@ -46,11 +40,9 @@ func runMigrations(db *sql.DB) error {
 		return err
 	}
 
-	// A database stamped newer than any migration this binary knows was written
-	// by a newer runwisp. Migrations are forward-only, so we cannot bring it back
-	// down, and reading it could misinterpret schema this binary predates. Fail
-	// loudly instead of silently no-opping (the loop below would skip every
-	// migration and return nil) — the operator must upgrade the binary.
+	// A newer runwisp wrote this database. We can't migrate it back, and reading
+	// it could misread the schema, so refuse. Otherwise the loop below would skip
+	// everything and return nil.
 	maxKnown := 0
 	for _, m := range migrations {
 		if m.version > maxKnown {
@@ -72,7 +64,7 @@ func runMigrations(db *sql.DB) error {
 	return nil
 }
 
-// applyMigration executes one migration and stamps user_version, atomically.
+// applyMigration runs one migration and stamps user_version, atomically.
 func applyMigration(db *sql.DB, m migration) error {
 	tx, err := db.Begin()
 	if err != nil {
@@ -82,9 +74,8 @@ func applyMigration(db *sql.DB, m migration) error {
 		_ = tx.Rollback()
 		return err
 	}
-	// PRAGMA user_version does not accept bound parameters, so the value is
-	// interpolated. m.version is an int parsed from an embedded filename, never
-	// user input — no injection surface.
+	// PRAGMA takes no bound parameters. m.version is an int from an embedded
+	// filename, never user input.
 	if _, err := tx.Exec("PRAGMA user_version = " + strconv.Itoa(m.version)); err != nil { //NOSONAR: go:S2077 — m.version is an int from an embedded filename; PRAGMA cannot be parameterized
 		_ = tx.Rollback()
 		return err
@@ -100,11 +91,8 @@ func userVersion(db *sql.DB) (int, error) {
 	return v, nil
 }
 
-// parseMigrations reads and parses every migration under the "migrations"
-// directory of fsys, sorted ascending by version. It errors on a malformed
-// filename or duplicate version so a mis-added file fails loudly at startup
-// rather than silently reordering. Takes fsys so tests can feed a synthetic
-// filesystem.
+// parseMigrations returns the migrations in version order. A malformed name or a
+// duplicate version is an error, so a wrongly added file fails at startup.
 func parseMigrations(fsys fs.FS) ([]migration, error) {
 	entries, err := fs.ReadDir(fsys, "migrations")
 	if err != nil {
@@ -137,8 +125,7 @@ func parseMigrations(fsys fs.FS) ([]migration, error) {
 	return migrations, nil
 }
 
-// parseMigrationVersion extracts the leading integer of a migration filename,
-// e.g. "0002_add_run_labels.sql" -> 2. The version must be positive.
+// parseMigrationVersion turns "0002_add_run_labels.sql" into 2.
 func parseMigrationVersion(name string) (int, error) {
 	prefix, _, found := strings.Cut(name, "_")
 	if !found {

@@ -1,12 +1,9 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Package runlog emits one concise slog line per run lifecycle transition for
-// the headless daemon. Without it a `docker logs` / journald operator sees a
-// black box once the startup banner scrolls past, on the one surface with no
-// TUI/UI in front of the user. The interactive TUI already visualizes runs, so Subscribe
-// is wired only on the daemon boot path; LogEnded lets the CLI (`runwisp logs`)
-// report a run's outcome in the same words.
+// Package runlog logs one line per run start and end, so `docker logs` and
+// journald show what a headless daemon does. LogEnded lets `runwisp logs` report
+// an outcome in the same words.
 package runlog
 
 import (
@@ -18,10 +15,8 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
 
-// Subscribe wires the run-lifecycle logger onto bus and returns an unsubscribe
-// func to call at shutdown. It listens only to start/complete/fail and log disk
-// pressure — never EventLogLine (per-output-line, far too noisy) and not the
-// created/updated/deleted churn events, which carry no operator-facing signal.
+// Subscribe listens to start, complete, fail and log disk pressure only; the
+// other events carry nothing for an operator.
 func Subscribe(bus *events.Bus) func() {
 	unsubs := []func(){
 		bus.Subscribe(events.EventRunStarted, logStarted),
@@ -65,10 +60,8 @@ func logFailed(e events.Event) {
 	if !ok {
 		return
 	}
-	// Shutdown-triggered terminations (operator Ctrl+C, daemon stop) fire one
-	// "run failed" event per in-flight run and would otherwise spam WARN
-	// during the very narrative the "received signal, shutting down" line
-	// already framed. Downgrade to DEBUG; genuine failures stay at WARN.
+	// A shutdown fails every run in flight, which would spam WARN right after
+	// "received signal, shutting down". Those go to DEBUG.
 	level := slog.LevelWarn
 	if run.EndReason != nil {
 		switch *run.EndReason {
@@ -81,8 +74,6 @@ func logFailed(e events.Event) {
 
 func logEnd(level slog.Level, msg string, run *model.Run) {
 	args := []any{"task", run.TaskName, "run", run.ID, "exit", run.ExitCode}
-	// The shell's own "not found" usually goes to a crontab's >/dev/null 2>&1,
-	// so the exit code is all that's left to say why.
 	if run.ExitCode == exitCommandNotFound {
 		args = append(args, "hint", "command not found")
 	}
@@ -90,15 +81,11 @@ func logEnd(level slog.Level, msg string, run *model.Run) {
 	slog.Log(context.Background(), level, msg, args...)
 }
 
-// exitCommandNotFound is the status a POSIX shell exits with when it can't find
-// the program it was asked to run.
 const exitCommandNotFound = 127
 
-// LogEnded emits the line the daemon logs when run ends, for a caller holding
-// the ended run rather than its bus event. Unlike the daemon's handler it keeps
-// an operator stop at INFO: someone reading this run's log asked to see how it
-// ended. Only runs the task's `failures` policy classifies as failures warn and
-// read "run failed"; any other end (an operator stop, by default) "run ended".
+// LogEnded logs the end of a run the caller holds. Unlike the daemon's handler it
+// keeps an operator stop at INFO, since someone reading this run's log asked how
+// it ended. Only runs classified as failures warn.
 func LogEnded(run *model.Run) {
 	switch {
 	case run.EndReason != nil && *run.EndReason == model.ReasonSuccess:
@@ -153,8 +140,6 @@ func reasonString(run *model.Run) string {
 	return string(*run.EndReason)
 }
 
-// elapsedSince is how long a still-running run has been going at now, rounded
-// like runDuration; 0 when it has no start time.
 func elapsedSince(run *model.Run, now time.Time) time.Duration {
 	if run.StartedAt == nil {
 		return 0
@@ -162,9 +147,7 @@ func elapsedSince(run *model.Run, now time.Time) time.Duration {
 	return now.Sub(*run.StartedAt).Round(time.Millisecond)
 }
 
-// runDuration returns the wall-clock run duration rounded to a readable
-// precision, or 0 when the run never started (e.g. skipped by a concurrency
-// policy) so the line still parses cleanly.
+// runDuration is 0 when the run never started.
 func runDuration(run *model.Run) time.Duration {
 	d, _ := run.Duration()
 	return d.Round(time.Millisecond)
