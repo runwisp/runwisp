@@ -118,13 +118,7 @@ type NotificationUnreadCountEvent struct {
 // unified /api/events/stream (see pumpAppStream in runs.go) rather than a
 // dedicated stream here.
 func (srv *Server) registerNotificationsRoutes(api huma.API) {
-	huma.Register(api, huma.Operation{
-		OperationID: "listNotifications",
-		Method:      http.MethodGet,
-		Path:        "/api/notifications",
-		Summary:     "List in-app notifications",
-		Tags:        []string{"Notifications"},
-	}, srv.humaListNotifications)
+	huma.Register(api, op("listNotifications", http.MethodGet, "/api/notifications", "List in-app notifications", "Notifications"), srv.humaListNotifications)
 
 	huma.Register(api, huma.Operation{
 		OperationID:   "markAllNotificationsRead",
@@ -153,13 +147,7 @@ func (srv *Server) registerNotificationsRoutes(api huma.API) {
 		DefaultStatus: http.StatusNoContent,
 	}, srv.humaMarkNotificationUnread)
 
-	huma.Register(api, huma.Operation{
-		OperationID: "getUnreadNotificationCount",
-		Method:      http.MethodGet,
-		Path:        "/api/notifications/unread-count",
-		Summary:     "Count notifications with read_at IS NULL",
-		Tags:        []string{"Notifications"},
-	}, srv.humaUnreadNotificationCount)
+	huma.Register(api, op("getUnreadNotificationCount", http.MethodGet, "/api/notifications/unread-count", "Count notifications with read_at IS NULL", "Notifications"), srv.humaUnreadNotificationCount)
 }
 
 // ---------- Handlers ----------

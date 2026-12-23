@@ -139,10 +139,7 @@ func (srv *Server) humaHookStop(ctx context.Context, input *HookControlInput) (*
 	if err != nil {
 		return nil, err
 	}
-	if err := srv.runService.stop(ctx, task, input.duration()); err != nil {
-		return nil, mapDomainError(ctx, err, "Failed to stop task")
-	}
-	return nil, nil
+	return nil, mapDomainError(ctx, srv.runService.stop(ctx, task, input.duration()), "Failed to stop task")
 }
 
 // presentedToken picks the caller's token: the Authorization header when one

@@ -36,24 +36,17 @@ func init() {
 	sse.WriteTimeout = 2 * appStreamPingInterval
 }
 
+// op is an operation that needs no more than a name, a route and a tag.
+func op(id, method, path, summary, tag string) huma.Operation {
+	return huma.Operation{OperationID: id, Method: method, Path: path, Summary: summary, Tags: []string{tag}}
+}
+
 func (srv *Server) registerProtectedHumaRoutes(r chi.Router) {
 	protectedAPI := srv.subAPI(r)
 
-	huma.Register(protectedAPI, huma.Operation{
-		OperationID: "getDaemonInfo",
-		Method:      http.MethodGet,
-		Path:        "/api/daemon",
-		Summary:     "Get daemon info",
-		Tags:        []string{"System"},
-	}, srv.humaGetInfo)
+	huma.Register(protectedAPI, op("getDaemonInfo", http.MethodGet, "/api/daemon", "Get daemon info", "System"), srv.humaGetInfo)
 
-	huma.Register(protectedAPI, huma.Operation{
-		OperationID: "getSystemStats",
-		Method:      http.MethodGet,
-		Path:        "/api/system",
-		Summary:     "Get system statistics",
-		Tags:        []string{"System"},
-	}, srv.humaGetSystemStats)
+	huma.Register(protectedAPI, op("getSystemStats", http.MethodGet, "/api/system", "Get system statistics", "System"), srv.humaGetSystemStats)
 
 	huma.Register(protectedAPI, huma.Operation{
 		OperationID: "getUsageHistory",
@@ -73,61 +66,19 @@ func (srv *Server) registerProtectedHumaRoutes(r chi.Router) {
 		Tags:        []string{"System"},
 	}, srv.humaReload)
 
-	huma.Register(protectedAPI, huma.Operation{
-		OperationID: "getMetricsHistory",
-		Method:      http.MethodGet,
-		Path:        "/api/system/metrics",
-		Summary:     "Get historical system metrics",
-		Tags:        []string{"System"},
-	}, srv.humaGetMetricsHistory)
+	huma.Register(protectedAPI, op("getMetricsHistory", http.MethodGet, "/api/system/metrics", "Get historical system metrics", "System"), srv.humaGetMetricsHistory)
 
-	huma.Register(protectedAPI, huma.Operation{
-		OperationID: "listTasks",
-		Method:      http.MethodGet,
-		Path:        "/api/tasks",
-		Summary:     "List all tasks",
-		Tags:        []string{"Tasks"},
-	}, srv.humaListTasks)
+	huma.Register(protectedAPI, op("listTasks", http.MethodGet, "/api/tasks", "List all tasks", "Tasks"), srv.humaListTasks)
 
-	huma.Register(protectedAPI, huma.Operation{
-		OperationID: "getTask",
-		Method:      http.MethodGet,
-		Path:        "/api/tasks/{taskName}",
-		Summary:     "Get a single task by name",
-		Tags:        []string{"Tasks"},
-	}, srv.humaGetTask)
+	huma.Register(protectedAPI, op("getTask", http.MethodGet, "/api/tasks/{taskName}", "Get a single task by name", "Tasks"), srv.humaGetTask)
 
-	huma.Register(protectedAPI, huma.Operation{
-		OperationID: "listRuns",
-		Method:      http.MethodGet,
-		Path:        "/api/runs",
-		Summary:     "List all runs",
-		Tags:        []string{"Runs"},
-	}, srv.humaListRuns)
+	huma.Register(protectedAPI, op("listRuns", http.MethodGet, "/api/runs", "List all runs", "Runs"), srv.humaListRuns)
 
-	huma.Register(protectedAPI, huma.Operation{
-		OperationID: "getRunSummary",
-		Method:      http.MethodGet,
-		Path:        "/api/runs/summary",
-		Summary:     "Get aggregate run statistics",
-		Tags:        []string{"Runs"},
-	}, srv.humaGetRunSummary)
+	huma.Register(protectedAPI, op("getRunSummary", http.MethodGet, "/api/runs/summary", "Get aggregate run statistics", "Runs"), srv.humaGetRunSummary)
 
-	huma.Register(protectedAPI, huma.Operation{
-		OperationID: "getRunActivity",
-		Method:      http.MethodGet,
-		Path:        "/api/runs/activity",
-		Summary:     "Count runs per hour by outcome",
-		Tags:        []string{"Runs"},
-	}, srv.humaGetRunActivity)
+	huma.Register(protectedAPI, op("getRunActivity", http.MethodGet, "/api/runs/activity", "Count runs per hour by outcome", "Runs"), srv.humaGetRunActivity)
 
-	huma.Register(protectedAPI, huma.Operation{
-		OperationID: "getRun",
-		Method:      http.MethodGet,
-		Path:        "/api/runs/{runId}",
-		Summary:     "Get a single run by ID",
-		Tags:        []string{"Runs"},
-	}, srv.humaGetRun)
+	huma.Register(protectedAPI, op("getRun", http.MethodGet, "/api/runs/{runId}", "Get a single run by ID", "Runs"), srv.humaGetRun)
 
 	huma.Register(protectedAPI, huma.Operation{
 		OperationID: "getRunUsage",
@@ -220,29 +171,11 @@ func (srv *Server) registerProtectedHumaRoutes(r chi.Router) {
 		Tags:        []string{"Runs"},
 	}, srv.humaBulkDeleteRuns)
 
-	huma.Register(protectedAPI, huma.Operation{
-		OperationID: "bulkRestoreRuns",
-		Method:      http.MethodPost,
-		Path:        "/api/runs/bulk/restore",
-		Summary:     "Restore soft-deleted runs matching the selector",
-		Tags:        []string{"Runs"},
-	}, srv.humaBulkRestoreRuns)
+	huma.Register(protectedAPI, op("bulkRestoreRuns", http.MethodPost, "/api/runs/bulk/restore", "Restore soft-deleted runs matching the selector", "Runs"), srv.humaBulkRestoreRuns)
 
-	huma.Register(protectedAPI, huma.Operation{
-		OperationID: "bulkStopRuns",
-		Method:      http.MethodPost,
-		Path:        "/api/runs/bulk/stop",
-		Summary:     "Stop every running run matched by the selector",
-		Tags:        []string{"Runs"},
-	}, srv.humaBulkStopRuns)
+	huma.Register(protectedAPI, op("bulkStopRuns", http.MethodPost, "/api/runs/bulk/stop", "Stop every running run matched by the selector", "Runs"), srv.humaBulkStopRuns)
 
-	huma.Register(protectedAPI, huma.Operation{
-		OperationID: "bulkRerunRuns",
-		Method:      http.MethodPost,
-		Path:        "/api/runs/bulk/rerun",
-		Summary:     "Re-run the unique tasks behind the selector's runs",
-		Tags:        []string{"Runs"},
-	}, srv.humaBulkRerunRuns)
+	huma.Register(protectedAPI, op("bulkRerunRuns", http.MethodPost, "/api/runs/bulk/rerun", "Re-run the unique tasks behind the selector's runs", "Runs"), srv.humaBulkRerunRuns)
 
 	huma.Register(protectedAPI, huma.Operation{
 		OperationID: "getLogPage",
@@ -438,24 +371,15 @@ func (srv *Server) humaRestartTask(ctx context.Context, input *TaskControlInput)
 }
 
 func (srv *Server) humaStopTask(ctx context.Context, input *TaskStopInput) (*struct{}, error) {
-	if err := srv.runService.StopTask(ctx, input.TaskName, input.duration()); err != nil {
-		return nil, mapDomainError(ctx, err, "Failed to stop task")
-	}
-	return nil, nil
+	return nil, mapDomainError(ctx, srv.runService.StopTask(ctx, input.TaskName, input.duration()), "Failed to stop task")
 }
 
 func (srv *Server) humaPauseTask(ctx context.Context, input *TaskNameInput) (*struct{}, error) {
-	if err := srv.runService.PauseTask(ctx, input.TaskName); err != nil {
-		return nil, mapDomainError(ctx, err, "Failed to pause schedule")
-	}
-	return nil, nil
+	return nil, mapDomainError(ctx, srv.runService.PauseTask(ctx, input.TaskName), "Failed to pause schedule")
 }
 
 func (srv *Server) humaResumeTask(ctx context.Context, input *TaskNameInput) (*struct{}, error) {
-	if err := srv.runService.ResumeTask(ctx, input.TaskName); err != nil {
-		return nil, mapDomainError(ctx, err, "Failed to resume schedule")
-	}
-	return nil, nil
+	return nil, mapDomainError(ctx, srv.runService.ResumeTask(ctx, input.TaskName), "Failed to resume schedule")
 }
 
 func (srv *Server) humaGetRun(ctx context.Context, input *RunIDInput) (*RunOutput, error) {
@@ -528,17 +452,11 @@ func (srv *Server) humaGetUsageHistory(ctx context.Context, input *UsageHistoryI
 }
 
 func (srv *Server) humaDeleteRun(ctx context.Context, input *RunIDInput) (*struct{}, error) {
-	if err := srv.runService.DeleteRun(ctx, input.RunID); err != nil {
-		return nil, mapDomainError(ctx, err, "Failed to delete run")
-	}
-	return nil, nil
+	return nil, mapDomainError(ctx, srv.runService.DeleteRun(ctx, input.RunID), "Failed to delete run")
 }
 
 func (srv *Server) humaStopRun(ctx context.Context, input *RunIDInput) (*struct{}, error) {
-	if err := srv.runService.StopRun(ctx, input.RunID); err != nil {
-		return nil, mapDomainError(ctx, err, "Failed to stop run")
-	}
-	return nil, nil
+	return nil, mapDomainError(ctx, srv.runService.StopRun(ctx, input.RunID), "Failed to stop run")
 }
 
 func (srv *Server) humaBulkDeleteRuns(ctx context.Context, input *BulkRunSelectorInput) (*BulkAffectedOutput, error) {

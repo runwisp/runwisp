@@ -30,13 +30,7 @@ import (
 // registerAuthStatusRoute wires GET /api/auth/status onto r, which carries
 // limitCookieAPITokenGuesses: the cookie it checks may hold an API token.
 func (srv *Server) registerAuthStatusRoute(r chi.Router) {
-	huma.Register(srv.subAPI(r), huma.Operation{
-		OperationID: "getAuthStatus",
-		Method:      http.MethodGet,
-		Path:        "/api/auth/status",
-		Summary:     "Check whether the caller is authenticated",
-		Tags:        []string{"Auth"},
-	}, srv.humaAuthStatus)
+	huma.Register(srv.subAPI(r), op("getAuthStatus", http.MethodGet, "/api/auth/status", "Check whether the caller is authenticated", "Auth"), srv.humaAuthStatus)
 }
 
 // registerAuthRoutes registers the auth routes that need no limiter directly
@@ -79,13 +73,7 @@ func (srv *Server) subAPI(r chi.Router) huma.API {
 // registerAuthChallengeRoute wires the challenge endpoint onto r, which carries
 // a plain per-IP request cap.
 func (srv *Server) registerAuthChallengeRoute(r chi.Router) {
-	huma.Register(srv.subAPI(r), huma.Operation{
-		OperationID: "getAuthChallenge",
-		Method:      http.MethodGet,
-		Path:        "/api/auth/challenge",
-		Summary:     "Mint a single-use CHAP challenge nonce",
-		Tags:        []string{"Auth"},
-	}, srv.humaAuthChallenge)
+	huma.Register(srv.subAPI(r), op("getAuthChallenge", http.MethodGet, "/api/auth/challenge", "Mint a single-use CHAP challenge nonce", "Auth"), srv.humaAuthChallenge)
 }
 
 // registerLoginRoute wires the login endpoint onto r, which carries
