@@ -129,32 +129,14 @@ func adoptConflictHolder(ctx context.Context, task *model.Task, stderrTail strin
 // forwardProcess copies p's output into stdout and stderr until both end,
 // then waits for it. It returns the exit and the end of stderr.
 func forwardProcess(p *Process, stdout, stderr io.Writer) (code int, stderrTail string, err error) {
-	tail := &tailWriter{}
+	tail := &tailBuffer{max: stderrTailSize}
 	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		_, _ = io.Copy(stdout, p.Stdout)
-	}()
-	go func() {
-		defer wg.Done()
-		_, _ = io.Copy(io.MultiWriter(stderr, tail), p.Stderr)
-	}()
+	wg.Go(func() { _, _ = io.Copy(stdout, p.Stdout) })
+	wg.Go(func() { _, _ = io.Copy(io.MultiWriter(stderr, tail), p.Stderr) })
 	wg.Wait()
 	code, err = p.Wait()
 	if p.Cleanup != nil {
 		p.Cleanup()
 	}
-	return code, string(tail.b), err
-}
-
-// tailWriter keeps the last stderrTailSize bytes written to it.
-type tailWriter struct{ b []byte }
-
-func (t *tailWriter) Write(p []byte) (int, error) {
-	t.b = append(t.b, p...)
-	if len(t.b) > stderrTailSize {
-		t.b = append(t.b[:0], t.b[len(t.b)-stderrTailSize:]...)
-	}
-	return len(p), nil
+	return code, tail.String(), err
 }
