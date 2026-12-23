@@ -159,8 +159,7 @@ notifiers = ["hook"]
 	_, err := client.TriggerRun(t.Context(), "fail-task", nil, "")
 	require.NoError(t, err)
 
-	var req capturedRequest
-	req = await.Recv(t, received, 10*time.Second, "webhook never received a request within 10s")
+	req := await.Recv(t, received, 10*time.Second, "webhook never received a request within 10s")
 
 	require.Equal(t, http.MethodPost, req.method)
 	require.Equal(t, "application/json", req.contentType)
