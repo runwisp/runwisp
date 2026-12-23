@@ -355,7 +355,7 @@ func (s *Sidebar) selectCursor() {
 	if s.cursor < 0 || s.cursor >= len(s.items) {
 		return
 	}
-	if idx := s.indexInAll(s.items[s.cursor]); idx >= 0 {
+	if idx := slices.Index(s.allItems, s.items[s.cursor]); idx >= 0 {
 		s.selected = idx
 	}
 }
@@ -452,20 +452,6 @@ func (s *Sidebar) applyFilter() {
 	s.scroll = 0
 	s.skipGroupHeaders(1)
 	s.ensureVisible()
-}
-
-// indexInAll returns the canonical index of it, or -1 if not present.
-func (s *Sidebar) indexInAll(it sidebarItem) int {
-	for i := range s.allItems {
-		if sameItem(s.allItems[i], it) {
-			return i
-		}
-	}
-	return -1
-}
-
-func sameItem(a, b sidebarItem) bool {
-	return a.kind == b.kind && a.page == b.page && a.taskName == b.taskName && a.label == b.label
 }
 
 // skipGroupHeaders moves the cursor past any group header in the given
@@ -573,7 +559,7 @@ func (s *Sidebar) renderItem(index int) string {
 		}
 	}
 
-	selected := s.isSelected(index)
+	selected := item == s.allItems[s.selected]
 	indicator := "  "
 	if selected {
 		indicator = "▸ "
@@ -613,18 +599,6 @@ func (s *Sidebar) renderItem(index int) string {
 		return style.Render(text)
 	}
 	return style.Render(text) + style.Foreground(mark.Color).Bold(true).Render(mark.Glyph+" ")
-}
-
-// isSelected reports whether the displayed item at displayedIdx is the active
-// selection. selected indexes the canonical list, so the match is by identity.
-func (s *Sidebar) isSelected(displayedIdx int) bool {
-	if s.selected < 0 || s.selected >= len(s.allItems) {
-		return false
-	}
-	if displayedIdx < 0 || displayedIdx >= len(s.items) {
-		return false
-	}
-	return sameItem(s.items[displayedIdx], s.allItems[s.selected])
 }
 
 // filterHeaderHeight is the number of list rows consumed by the filter prompt.
