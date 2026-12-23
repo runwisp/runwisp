@@ -157,6 +157,10 @@ func (m *Model) handleDashboardMsg(msg tea.Msg) tea.Cmd {
 	case uikit.ActivityRefetchMsg:
 		if msg.Gen == m.activityGen {
 			m.lastActivityFetch = time.Now()
+			if m.runsDeleted {
+				m.runsDeleted = false
+				return tea.Batch(m.streams.FetchRunActivity(), m.streams.FetchTaskState())
+			}
 			return m.streams.FetchRunActivity()
 		}
 	}

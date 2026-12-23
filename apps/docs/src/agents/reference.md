@@ -85,9 +85,10 @@ include_cron:         []string    — glob(s) of REAL crontabs read as live task
                                     -> '-'), cron at START_HOURS_RANGE start hour (default 7) + delay minutes
                                     (1=daily, 7=Mondays, @monthly=1st, @yearly=Jan 1, N=*/N dom), catch_up=1,
                                     RANDOM_DELAY ignored; /etc/anacrontab jobs run as root.
-                                    Guard lines whose own `test -x|-e|-d|-f /abs ||` or `if [ … ] && …; then`
-                                    test says they skip on THIS host (e.g. `test -x /usr/sbin/anacron || …`,
-                                    `test -e /run/systemd/system || …`) are left out, not skipped-as-error:
+                                    Guard lines that skip on THIS host because of /run/systemd/system or a
+                                    `-x` test of a packaged program (e.g. `test -x /usr/sbin/anacron || …`,
+                                    `test -e /run/systemd/system || …`) are left out, not skipped-as-error; any
+                                    other test (`[ -d /mnt/usb ] && …`) is imported and decides at each run:
                                     note kind noop-here, listed by import/takeover, no boot warning. Same for a date
                                     that never comes (`0 0 31 2 *`). A random range (`0~30 4 * * *`) becomes one
                                     time hashed from hostname + line, stable across reloads. With /etc/anacrontab
@@ -513,13 +514,16 @@ runwisp takeover             — retire cron in one step; --dry-run --force -y -
                                prints what it found and the blockers, never the steps; with no cron jobs at
                                all it prints only the blocker (no cron unit and no `crontab` binary: "no cron
                                on this machine", pointing at `runwisp` / `runwisp service install`).
-                               A finished take-over re-runs as a no-op (exit 0), so it is script-safe.
+                               A finished take-over re-runs as a no-op (exit 0), or reloads the daemon if
+                               the config or a crontab changed, so it is script-safe.
                              — blocked by (all reported at once, nothing written): not Linux/systemd; not root;
                                no cron jobs on the box; the config does not load; the config is not trusted for a
                                system-wide install; an operator-maintained include_cron that misses crontabs
                                (never rewritten — it prints the array to paste); a cron daemon running outside
                                systemd; a cron source that failed to load (--allow-skipped-cron-jobs overrides
-                               only this one). Files and lines cron itself ignores are listed, never blocking.
+                               only this one). Files and lines cron itself ignores are listed, never blocking,
+                               except a line for an unknown user on Debian/Ubuntu, whose cron then ignores the
+                               whole file: taking over would start its other jobs.
                              — a port held by RunWisp's OWN service is not a conflict (that daemon is the one being
                                handed the jobs); a hand-started daemon on that data dir must be stopped first.
                              — re-running it repairs a cron that came back: unit already installed -> re-mask only.

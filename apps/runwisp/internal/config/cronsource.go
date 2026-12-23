@@ -400,9 +400,12 @@ func jobFindings(res *importer.Result, path string) []CronFinding {
 				continue
 			}
 			f := CronFinding{File: path, Line: res.ListLine(it.Line), Source: it.Source, Reason: n.Message, Skipped: !live, kind: n.Kind}
-			if cronRefusesLine(n, path) {
+			switch {
+			case cronRefusesLine(n, path):
 				f.Skipped = false
 				f.Reason += " cron ignores this line for the same reason, so it isn't running today either."
+			case unknownCronUser(n, path):
+				f.Reason += " cron ignores the whole file because of this line, so none of its jobs run today. RunWisp runs the others."
 			}
 			if live {
 				f.Task = it.Name
@@ -414,8 +417,14 @@ func jobFindings(res *importer.Result, path string) []CronFinding {
 }
 
 // cronRefusesLine reports whether cron itself won't run the line a note is
-// about: a user column naming no account on this machine.
+// about, but runs the rest of its file. Debian's cron drops the whole file.
 func cronRefusesLine(n importer.Note, path string) bool {
+	return unknownCronUser(n, path) && cronFlavor() != importer.CronFlavorDebian
+}
+
+// unknownCronUser reports whether a note is about a user column in cron's own
+// file that names no account on this machine.
+func unknownCronUser(n importer.Note, path string) bool {
 	return n.Kind == importer.NoteUserColumnSuspect && importer.CronOwnsPath(path)
 }
 

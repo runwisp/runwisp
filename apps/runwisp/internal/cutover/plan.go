@@ -22,7 +22,7 @@ const (
 	// verbatim, so the operator approves the exact argv that runs.
 	StepInstallService
 	// StepReloadRunningDaemon lifts the hold on a daemon that was up before the
-	// cutover. One that systemd just started read its config after cron was
+	// cutover, or hands it crontabs that changed since it read them. One that systemd just started read its config after cron was
 	// masked and holds nothing.
 	StepReloadRunningDaemon
 )
@@ -104,6 +104,9 @@ type Evidence struct {
 	ServiceRunning bool
 	// DaemonRunning is sampled before anything is executed.
 	DaemonRunning bool
+	// DaemonStale: that daemon still runs an older version of its config or
+	// crontabs.
+	DaemonStale bool
 }
 
 // Plan is what a cutover would do to this box, and what stops it.
@@ -123,7 +126,7 @@ type Plan struct {
 
 func (p Plan) Blocked() bool { return len(p.Blockers) > 0 }
 
-// NothingToDo reports that RunWisp is installed and running, reads the crontabs,
+// NothingToDo reports that RunWisp is installed and running, has read the crontabs,
 // and cron is retired.
 func (p Plan) NothingToDo() bool {
 	if p.Blocked() {

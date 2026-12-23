@@ -201,6 +201,33 @@ func TestExecute_ReloadsOnlyWhenADaemonWasAlreadyRunning(t *testing.T) {
 	})
 }
 
+// Someone who edits a crontab after a take-over and runs takeover again expects
+// the edit to count.
+func TestExecute_RerunReloadsADaemonWithOldCrontabs(t *testing.T) {
+	for _, stale := range []bool{true, false} {
+		fx := fixture{
+			crontabs:      map[string]string{"backup": oneJob},
+			config:        "[daemon]\ninclude_cron = [\"crontabs/*\"]\n",
+			cronUnit:      "cron.service",
+			unitInstalled: true,
+			daemonRunning: true,
+			daemonStale:   stale,
+		}
+		c, inst, _ := fx.build(t)
+
+		p, err := c.Compute(context.Background())
+		require.NoError(t, err)
+		assert.Equal(t, !stale, p.NothingToDo())
+		if !stale {
+			continue
+		}
+		assert.Equal(t, "Reload RunWisp?", PromptQuestion(p))
+		_, err = c.Execute(context.Background(), p, &bytes.Buffer{})
+		require.NoError(t, err)
+		assert.Equal(t, []string{"reload"}, inst.Calls)
+	}
+}
+
 // TestExecute_AbortAtTheInstallerPromptIsNotAnError: declining leaves the box
 // exactly as it was, which is a legitimate outcome rather than a failure. It must
 // also stop before the reload — there is nothing to reconcile.

@@ -120,6 +120,7 @@ func TestChat_AQuestionTakesAnAnswerOnlyOncePicked(t *testing.T) {
 	assert.Contains(t, screen(m), "rm -r old")
 	assert.Equal(t, "hi", m.input.Value(), "what was typed is still there")
 
+	m.askedAt = m.askedAt.Add(-answerDelay)
 	cmd := keyPress(m, "right", "right", "enter")
 	require.NotNil(t, cmd)
 	m.Update(cmd())
@@ -159,6 +160,8 @@ func TestChat_ClickAnswers(t *testing.T) {
 	y := 28
 	x := strings.Index(lines[y], "Allow for this chat")
 	require.Positive(t, x)
+	assert.Nil(t, m.Click(x, y), "a double click on the last question doesn't answer this one")
+	m.askedAt = m.askedAt.Add(-answerDelay)
 	cmd := m.Click(x, y)
 	require.NotNil(t, cmd)
 	cmd()

@@ -99,7 +99,7 @@ func TestNoopGuardShapes(t *testing.T) {
 		noop    bool
 	}{
 		{"[ -x /usr/sbin/anacron ] || run-parts /etc/cron.daily", true},
-		{"test -f /usr/sbin/anacron || run-parts /etc/cron.daily", true},
+		{"test -f /usr/sbin/anacron || run-parts /etc/cron.daily", false},
 		{"test -x /usr/sbin/missing || run-parts /etc/cron.daily", false},
 		// `&&` after the guard runs the job when the test holds: not a no-op shape.
 		{"test -x /usr/sbin/anacron && run-parts /etc/cron.daily", false},
@@ -144,18 +144,37 @@ func TestCronAndGuardsAreLeftOutOnlyWhenNothingCanRun(t *testing.T) {
 		`test -x /usr/bin/certbot -a \! -d /run/systemd/system && perl -e 'sleep int(rand(43200))' && certbot -q renew --no-random-sleep-on-renew`: true,
 		`[ -x /usr/lib/php/sessionclean ] && if [ ! -d /run/systemd/system ]; then /usr/lib/php/sessionclean; fi`:                                  true,
 		`[ -x /etc/init.d/anacron ] && if [ ! -d /run/systemd/system ]; then /usr/sbin/invoke-rc.d anacron start >/dev/null; fi`:                   true,
-		`[ -x /opt/gone ] && /opt/gone >/dev/null 2>&1`:                          true,
-		`[ -x /usr/bin/certbot ] && certbot renew`:                               false,
-		`[ -x /opt/gone ] && /opt/gone || /usr/bin/fallback`:                     false,
-		`[ -x /opt/gone ] && /opt/gone; /usr/bin/always`:                         false,
-		`[ -x /opt/gone ] && /opt/gone & /usr/bin/always`:                        false,
-		`[ -x /opt/gone ] && if [ -d /run/systemd/system ]; then a; fi; always`:  false,
-		`if [ ! -d /run/systemd/system ]; then a; else b; fi`:                    false,
-		`if [ ! -d /run/systemd/system ] || [ -x /usr/bin/certbot ]; then b; fi`: false,
-		`if [ ! -d /run/systemd/system ]; then a; fi; always`:                    false,
+		`[ -x /usr/lib/gone ] && /usr/lib/gone >/dev/null 2>&1`:                                                                                    true,
+		`[ -x /usr/bin/certbot ] && certbot renew`:                                                                                                 false,
+		`[ -x /usr/lib/gone ] && /usr/lib/gone || /usr/bin/fallback`:                                                                               false,
+		`[ -x /usr/lib/gone ] && /usr/lib/gone; /usr/bin/always`:                                                                                   false,
+		`[ -x /usr/lib/gone ] && /usr/lib/gone & /usr/bin/always`:                                                                                  false,
+		`[ -x /usr/lib/gone ] && if [ -d /run/systemd/system ]; then a; fi; always`:                                                                false,
+		`if [ ! -d /run/systemd/system ]; then a; else b; fi`:                                                                                      false,
+		`if [ ! -d /run/systemd/system ] || [ -x /usr/bin/certbot ]; then b; fi`:                                                                   false,
+		`if [ ! -d /run/systemd/system ]; then a; fi; always`:                                                                                      false,
 	} {
 		if why, got := noopGuard(command, host); got != noop {
 			t.Errorf("noopGuard(%q) = %v (%s), want %v", command, got, why, noop)
+		}
+	}
+}
+
+// What these test can change by the next run, so leaving the job out because of
+// how things are right now would drop it for good.
+func TestCronGuardOnSomethingTemporaryIsImported(t *testing.T) {
+	for _, command := range []string{
+		"[ -f /var/www/app/deploy.flag ] && /usr/local/bin/deploy",
+		"[ -d /mnt/usb/backups ] && rsync -a /srv /mnt/usb/backups",
+		"[ -x /mnt/usb/backup.sh ] && /mnt/usb/backup.sh",
+		"test -x /usr/local/bin/report && /usr/local/bin/report",
+		"if [ -e /etc/app/enabled ]; then /usr/bin/app sync; fi",
+		"test -e /run/app.lock || /usr/bin/app sync",
+	} {
+		for _, host := range []fstest.MapFS{{}, {"run/app.lock": {}}} {
+			if why, noop := noopGuard(command, hostStat(host)); noop {
+				t.Errorf("noopGuard(%q) left the job out: %s", command, why)
+			}
 		}
 	}
 }

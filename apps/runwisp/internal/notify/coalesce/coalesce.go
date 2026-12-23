@@ -91,6 +91,9 @@ func (c *Channel) ID() string { return c.inner.ID() }
 // dispatcher's worker context), so it honours the service's shutdown and retry
 // cut-off.
 func (c *Channel) Execute(ctx context.Context, ev *notify.Event) error {
+	if ev.Kind == notify.KindRunNeedsInput {
+		return c.inner.Execute(ctx, ev) // each is a question of its own, open for minutes
+	}
 	d := c.decide(ctx, ev)
 	switch d.action {
 	case actionForward:

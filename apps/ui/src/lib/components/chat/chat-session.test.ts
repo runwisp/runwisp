@@ -170,6 +170,7 @@ describe("ChatSession", () => {
     it("answers the open question, in the same run or a new one", async () => {
         const { session, onTurn } = await open(chat(ended, [question]));
         api.answer.mockResolvedValue(ended);
+        await vi.advanceTimersByTimeAsync(500);
         await session.answer("allow");
         expect(api.answer).toHaveBeenCalledWith("r1", "q", "allow");
         expect(onTurn).not.toHaveBeenCalled();
@@ -179,6 +180,21 @@ describe("ChatSession", () => {
         expect(onTurn).toHaveBeenCalledOnce();
         await session.answer("deny");
         expect(api.answer).toHaveBeenCalledTimes(2);
+    });
+
+    it("doesn't take a double click for an answer to the next question", async () => {
+        const { session } = await open(chat(live, [question]));
+        api.answer.mockResolvedValue(live);
+        await vi.advanceTimersByTimeAsync(500);
+        await session.answer("allow");
+        streams[0]?.emit("block", { ...question, status: "running" });
+        streams[0]?.emit("block", { ...question, id: "q2" });
+        await session.answer("allow");
+        expect(api.answer).toHaveBeenCalledOnce();
+
+        await vi.advanceTimersByTimeAsync(500);
+        await session.answer("allow");
+        expect(api.answer).toHaveBeenLastCalledWith("r1", "q2", "allow");
     });
 
     it("takes in runs from the run list, but never an older state", async () => {

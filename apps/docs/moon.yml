@@ -26,6 +26,9 @@ tasks:
             - "/packages/ui/src/**/*"
         outputs:
             - "dist"
+        options:
+            # `check` writes the same Astro content cache.
+            mutex: "docs-astro"
 
     preview:
         command: "bunx --bun astro preview"
@@ -50,6 +53,8 @@ tasks:
             - "/apps/runwisp/internal/config/config.schema.json"
             - "/packages/ui/src/**/*"
             - "/prettier.base.cjs"
+        options:
+            mutex: "docs-astro"
 
     links:
         # Validates every link this repo controls that points into the docs site:

@@ -191,7 +191,7 @@ func New(opts Options) *RoutingExecutor {
 	}
 	r.minFreeDisk.Store(opts.MinFreeDisk)
 	r.askWait = agentAskWait
-	r.agentHooks = AgentHooks{Session: func(string, string) {}, Waiting: func(string, string) {}}
+	r.agentHooks = AgentHooks{Session: func(string, string) {}, Waiting: func(string, string) {}, ShuttingDown: func() bool { return false }}
 	r.agentSlots.limit = cmp.Or(opts.MaxAgents, config.DefaultMaxAgents)
 	return r
 }
@@ -276,6 +276,8 @@ type AgentHooks struct {
 	// Waiting fires when the agent stops to ask a person, and with "" when it goes
 	// on.
 	Waiting func(runID, asked string)
+	// ShuttingDown tells a run the daemon ends from one a person stopped.
+	ShuttingDown func() bool
 }
 
 func (r *RoutingExecutor) SetAgentHooks(hooks AgentHooks) {

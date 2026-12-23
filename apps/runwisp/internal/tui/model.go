@@ -61,6 +61,7 @@ type Model struct {
 	dashboard *dashboard.Dashboard
 	// activityGen numbers the pending activity refetches; only the newest fires.
 	activityGen       int
+	runsDeleted       bool // that refetch also has to find each task's last run anew
 	lastActivityFetch time.Time
 	nextRuns          map[string]time.Time
 

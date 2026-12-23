@@ -75,6 +75,7 @@ func (c *Cutover) gatherEvidence(ctx context.Context) (Evidence, error) {
 		return Evidence{}, err
 	}
 	ev.DaemonRunning = c.deps.DaemonRunning()
+	ev.DaemonStale = ev.DaemonRunning && c.deps.DaemonStale != nil && c.deps.DaemonStale(ctx)
 	ev.CrontabBinary = c.deps.HasCrontab()
 	return ev, nil
 }
@@ -405,12 +406,18 @@ func (c *Cutover) installStep(ctx context.Context, p Plan) ([]Step, error) {
 		Install:   unitPlan,
 	})
 
-	// With everything else in place, the running daemon already reads the crontabs
-	// and lifts the hold by itself once cron is gone.
-	if p.Evidence.DaemonRunning && slices.ContainsFunc(steps, func(s Step) bool { return !s.Satisfied }) {
+	// With everything else in place and nothing edited, the running daemon already
+	// has the crontabs and lifts the hold by itself once cron is gone.
+	switch {
+	case p.Evidence.DaemonRunning && slices.ContainsFunc(steps, func(s Step) bool { return !s.Satisfied }):
 		steps = append(steps, Step{
 			Kind:   StepReloadRunningDaemon,
 			Detail: "Reload the running daemon, so the jobs it was holding become its own",
+		})
+	case p.Evidence.DaemonStale:
+		steps = append(steps, Step{
+			Kind:   StepReloadRunningDaemon,
+			Detail: "Reload the running daemon: the config or crontabs changed since it read them",
 		})
 	}
 	return steps, nil

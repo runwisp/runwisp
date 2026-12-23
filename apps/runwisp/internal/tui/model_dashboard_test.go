@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/runwisp/runwisp/apps/runwisp/internal/apiclient"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/server"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
@@ -208,6 +209,21 @@ func TestDashboard_ActivityRefetchIsDebounced(t *testing.T) {
 	got, cmd = got.(Model).update(uikit.ActivityRefetchMsg{Gen: m.activityGen})
 	assert.NotNil(t, cmd, "the last tick of a burst fetches")
 	assert.False(t, got.(Model).lastActivityFetch.IsZero())
+}
+
+// Deleting a hundred runs must not fetch every task's state a hundred times.
+func TestDashboard_DeletedRunsRefetchTaskStateOnce(t *testing.T) {
+	m := dashboardModel(t)
+	for _, id := range []string{"a", "b"} {
+		m.handleRunDeleted(apiclient.RunStreamEvent{Data: []byte(`{"runId":"` + id + `","taskName":"t"}`)})
+	}
+	assert.True(t, m.runsDeleted)
+	_, batch := m.update(uikit.ActivityRefetchMsg{Gen: m.activityGen - 1})
+	assert.Nil(t, batch)
+	got, cmd := m.update(uikit.ActivityRefetchMsg{Gen: m.activityGen})
+	require.NotNil(t, cmd)
+	assert.Len(t, cmd(), 2, "the chart and the task state")
+	assert.False(t, got.(Model).runsDeleted)
 }
 
 func TestDashboard_HelpBar(t *testing.T) {

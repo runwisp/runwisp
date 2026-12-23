@@ -149,7 +149,7 @@ func (m *defaultTaskManager) BindPersistenceHook(hook RunPersistenceHook) {
 	m.persistence.BindHook(hook)
 	m.executor.SetRunUpdateCallback(m.persistence.PersistExisting)
 	m.executor.SetOnProcessStarted(m.registerProcess)
-	m.executor.SetAgentHooks(executor.AgentHooks{Session: m.registerAgentSession, Waiting: m.registerAgentWaiting})
+	m.executor.SetAgentHooks(executor.AgentHooks{Session: m.registerAgentSession, Waiting: m.registerAgentWaiting, ShuttingDown: m.isShutdown.Load})
 }
 
 // Persist applies write off the caller's goroutine, in order with the run
