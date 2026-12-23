@@ -14,6 +14,7 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/config"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/runtime"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil/await"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -131,11 +132,7 @@ func TestExitWhenIdle(t *testing.T) {
 	// It leaves and the window runs out: exit.
 	require.NoError(t, app.conn.Close())
 	(<-timers) <- time.Time{}
-	select {
-	case <-exited:
-	case <-time.After(time.Second):
-		t.Fatal("did not exit once idle")
-	}
+	await.Recv(t, exited, time.Second, "did not exit once idle")
 }
 
 func TestExitWhenIdleRightAwayAfterClose(t *testing.T) {
@@ -154,11 +151,7 @@ func TestExitWhenIdleRightAwayAfterClose(t *testing.T) {
 	case <-time.After(50 * time.Millisecond):
 	}
 	require.NoError(t, app.conn.Close())
-	select {
-	case <-exited:
-	case <-time.After(time.Second):
-		t.Fatal("did not exit after the last app closed")
-	}
+	await.Recv(t, exited, time.Second, "did not exit after the last app closed")
 }
 
 // A copy that leaves as the last one keeps the daemon up while its runs
@@ -192,11 +185,7 @@ func TestExitWhenIdleWaitsForALeavingAppsRuns(t *testing.T) {
 	}()
 	_, _, exit := output(t, p)
 	assert.Equal(t, 0, exit)
-	select {
-	case <-exited:
-	case <-time.After(time.Second):
-		t.Fatal("did not exit after the last app disconnected")
-	}
+	await.Recv(t, exited, time.Second, "did not exit after the last app disconnected")
 }
 
 // A document a copy sends just before it hands over is applied only if it is

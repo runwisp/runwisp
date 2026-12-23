@@ -5,8 +5,8 @@ import { describe, expect, it, vi } from "vitest";
 import { createNotificationStore, type Notification } from "./notifications.svelte";
 import { EventManager } from "./event-manager";
 import { connectionStore } from "./connection.svelte";
-import type { SSEStream } from "#lib/adapters/browser.ts";
 import { handleUnauthorized } from "#lib/utils/auth-required.ts";
+import { FakeEventSource } from "../../../test/fake-event-source";
 
 vi.mock("#lib/utils/auth-required.ts", () => ({
     handleUnauthorized: vi.fn(),
@@ -30,43 +30,6 @@ function makeNotification(overrides: Partial<Notification> = {}): Notification {
         readAt: undefined,
     };
     return { ...base, ...overrides };
-}
-
-// FakeEventSource is a typed SSEStream the EventManager treats as a real
-// stream. It composes an internal EventTarget for dispatch and exposes only
-// the surface EventManager touches (close, readyState, onopen, onerror,
-// addEventListener). `fire(type, payload)` mimics the server pushing a named
-// SSE message; the store's handler receives it as a real MessageEvent.
-class FakeEventSource implements SSEStream {
-    readyState = 1;
-    onopen: ((ev: Event) => unknown) | null = null;
-    onerror: ((ev: Event) => unknown) | null = null;
-    onmessage: ((ev: MessageEvent) => unknown) | null = null;
-
-    readonly #target = new EventTarget();
-
-    close(): void {
-        this.readyState = 2;
-    }
-
-    addEventListener(
-        type: string,
-        listener: (event: MessageEvent) => void,
-        options?: boolean | AddEventListenerOptions,
-    ): void {
-        this.#target.addEventListener(
-            type,
-            (event: Event) => {
-                if (event instanceof MessageEvent) listener(event);
-            },
-            options,
-        );
-    }
-
-    /** Push a server-style named SSE event to bound listeners. */
-    fire(eventType: string, payload: unknown): void {
-        this.#target.dispatchEvent(new MessageEvent(eventType, { data: JSON.stringify(payload) }));
-    }
 }
 
 interface RecordedRequest {

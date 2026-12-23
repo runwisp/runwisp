@@ -24,8 +24,6 @@ import (
 // recorded as missed, neither at boot nor when `runwisp resume` lifts it.
 func TestPausedScheduleSurvivesRestartWithoutMissedRuns(t *testing.T) {
 	t.Parallel()
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
 
 	configPath := writeNotifyConfig(t, `
 [tasks.tick]
@@ -38,7 +36,7 @@ run = "true"
 	seedAnchorRun(t, dataDir, "tick", -15*time.Minute)
 	seedPause(t, dataDir, "tick", -14*time.Minute)
 
-	daemon := startDaemonOn(t, projectDir, binaryPath, configPath, dataDir, port)
+	daemon := startDaemonOn(t, configPath, dataDir, port)
 	client := socketClient(t, daemon.dataDir)
 	daemon.waitForReady(t, client, 10*time.Second)
 
@@ -47,7 +45,7 @@ run = "true"
 	require.Nil(t, tick.NextRunAt, "a paused task has no next run")
 	requireNoMissedRuns(t, client, "the paused window must not be caught up at boot")
 
-	out, err := runCLI(t, projectDir, binaryPath, "resume", "tick", "--data", dataDir, "--config", configPath)
+	out, err := runCLI(t, "resume", "tick", "--data", dataDir, "--config", configPath)
 	require.NoError(t, err, "resume should succeed: %s", out)
 	require.Contains(t, out, `Task "tick" resumed.`)
 
@@ -61,21 +59,19 @@ run = "true"
 // checks that it records no further runs, while a manual run still works.
 func TestPauseStopsCronFiring(t *testing.T) {
 	t.Parallel()
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
 
 	configPath := writeNotifyConfig(t, `
 [tasks.fast]
 cron = "@every 1s"
 run = "true"
 `)
-	daemon := startDaemon(t, projectDir, binaryPath, configPath)
+	daemon := startDaemon(t, configPath)
 	client := socketClient(t, daemon.dataDir)
 
 	require.Eventually(t, func() bool { n, ok := runCount(client, "fast"); return ok && n > 0 },
 		10*time.Second, 100*time.Millisecond, "the task should fire before it is paused")
 
-	out, err := runCLI(t, projectDir, binaryPath, "pause", "*", "--data", daemon.dataDir, "--config", configPath)
+	out, err := runCLI(t, "pause", "*", "--data", daemon.dataDir, "--config", configPath)
 	require.NoError(t, err, "pause should succeed: %s", out)
 	require.Contains(t, out, `Task "fast" paused.`)
 
@@ -97,8 +93,6 @@ run = "true"
 // is resumed through the API, after which it fires on its own.
 func TestAutostartFalseBootsPausedUntilResumed(t *testing.T) {
 	t.Parallel()
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
 
 	configPath := writeNotifyConfig(t, `
 [tasks.fast]
@@ -106,7 +100,7 @@ cron = "@every 1s"
 autostart = false
 run = "true"
 `)
-	daemon := startDaemon(t, projectDir, binaryPath, configPath)
+	daemon := startDaemon(t, configPath)
 	client := socketClient(t, daemon.dataDir)
 
 	fast := taskByName(t, client, "fast")

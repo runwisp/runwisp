@@ -8,11 +8,12 @@ import (
 	"testing"
 	"time"
 
+	_ "time/tzdata"
+
 	tea "charm.land/bubbletea/v2"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/views/execlist"
-	_ "time/tzdata"
 )
 
 func endedRun() *model.Run {
@@ -21,7 +22,7 @@ func endedRun() *model.Run {
 		ID:           "01HZRUNCHILDBBBBBBBBBBBBBBB",
 		TaskName:     "backup-db",
 		Status:       model.PhaseEnded,
-		EndReason:    model.EndReasonPtr(model.ReasonFailed),
+		EndReason:    new(model.ReasonFailed),
 		ExitCode:     7,
 		TriggeredBy:  model.TriggeredByCron,
 		RetryAttempt: 1,
@@ -94,7 +95,7 @@ func TestRunDetailDialog_View_SuccessServiceInstance(t *testing.T) {
 		ID:            "01HZRUNOKAAAAAAAAAAAAAAAAAA",
 		TaskName:      "web",
 		Status:        model.PhaseEnded,
-		EndReason:     model.EndReasonPtr(model.ReasonSuccess),
+		EndReason:     new(model.ReasonSuccess),
 		ExitCode:      0,
 		TriggeredBy:   model.TriggeredByAPI,
 		InstanceIndex: 1,
@@ -147,8 +148,7 @@ func TestRunDetailDialog_Update_CloseKeys(t *testing.T) {
 
 func TestHandleKeyI_ExecViewOpensRunDetail(t *testing.T) {
 	m := newTestModel([]model.Task{{Name: "backup-db"}})
-	ev := execlist.NewExecView(endedRun())
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(endedRun()))
 
 	updated, _ := m.handleKey(tea.KeyPressMsg{Code: 'i', Text: "i"})
 	got, ok := updated.(Model)
@@ -192,8 +192,7 @@ func TestRunDetailDialog_ShowsTimesInDaemonZone(t *testing.T) {
 		Client: newDummyClient(),
 		Info:   uikit.StartupInfo{Version: "0.0.0-test", Timezone: "Etc/GMT-2"}, // UTC+2
 	})
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(run))
 
 	updated, _ := m.handleKey(tea.KeyPressMsg{Code: 'i', Text: "i"})
 	got, ok := updated.(Model)

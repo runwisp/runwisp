@@ -71,8 +71,7 @@ func TestSubstitute(t *testing.T) {
 			e := &expander{baseDir: dir, lookupEnv: env}
 			got, err := e.substitute(tc.in, "tasks.backup.cron")
 			if tc.wantErr != "" {
-				require.Error(t, err)
-				assert.Contains(t, err.Error(), tc.wantErr)
+				require.ErrorContains(t, err, tc.wantErr)
 				return
 			}
 			require.NoError(t, err)
@@ -216,8 +215,7 @@ webhook_url = "${MISSING_HOOK}"
 	require.NoError(t, decodeRawForTest(src, &raw))
 
 	err := expandConfig(&raw, t.TempDir(), fakeEnv(nil))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "notifiers.ops.webhook_url")
+	require.ErrorContains(t, err, "notifiers.ops.webhook_url")
 	assert.Contains(t, err.Error(), "MISSING_HOOK")
 }
 
@@ -231,8 +229,7 @@ cron = "${BACKUP_CRON}"
 	require.NoError(t, decodeRawForTest(src, &raw))
 
 	err := expandConfig(&raw, t.TempDir(), fakeEnv(nil))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "tasks.backup.cron: environment variable BACKUP_CRON is not set")
+	require.ErrorContains(t, err, "tasks.backup.cron: environment variable BACKUP_CRON is not set")
 }
 
 // TestLoad_SubstitutionEndToEnd exercises the full Load path: ${VAR} and
@@ -283,7 +280,6 @@ run = "x"
 `,
 	})
 	_, err := Load(filepath.Join(dir, "runwisp.toml"))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "tasks.backup.cron")
+	require.ErrorContains(t, err, "tasks.backup.cron")
 	assert.Contains(t, err.Error(), "RUNWISP_TEST_DEFINITELY_UNSET")
 }

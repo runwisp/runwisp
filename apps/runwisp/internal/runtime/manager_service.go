@@ -101,9 +101,7 @@ func (m *defaultTaskManager) RestartServiceInstances(taskName string) error {
 	hasDeadSlots := ts.supervisor.IsAnyFatal() || ts.supervisor.IsAnyExited()
 	ts.supervisor.MarkRunning()
 	ts.bookkeepingStop = false
-	for _, ar := range ts.active {
-		ar.Cancel()
-	}
+	ts.cancelActive()
 	m.mu.Unlock()
 
 	if wasStopped || hasDeadSlots {
@@ -130,9 +128,7 @@ func (m *defaultTaskManager) RecycleServiceInstances(taskName string) error {
 		m.mu.Unlock()
 		return nil
 	}
-	for _, ar := range ts.active {
-		ar.Cancel()
-	}
+	ts.cancelActive()
 	m.mu.Unlock()
 
 	return m.StartServiceInstances(taskName, model.TriggeredByService)
@@ -151,9 +147,7 @@ func (m *defaultTaskManager) StopService(taskName string) error {
 	wasStopped := ts.supervisor.IsStopped()
 	ts.supervisor.MarkStopped()
 	ts.bookkeepingStop = false
-	for _, ar := range ts.active {
-		ar.Cancel()
-	}
+	ts.cancelActive()
 	m.mu.Unlock()
 
 	if !wasStopped {

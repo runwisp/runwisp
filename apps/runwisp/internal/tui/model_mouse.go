@@ -41,9 +41,6 @@ func (m Model) coalesced(cmd tea.Cmd) (tea.Model, tea.Cmd) {
 	}
 	m.flushPending = true
 	tick := tea.Tick(coalesceInterval, func(time.Time) tea.Msg { return coalesceFlushMsg{} })
-	if cmd == nil {
-		return m, tick
-	}
 	return m, tea.Batch(cmd, tick)
 }
 
@@ -59,9 +56,9 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		var cmd tea.Cmd
 		switch msg.Button {
 		case tea.MouseWheelUp:
-			cmd = m.scrollWheelUp(x)
+			cmd = m.scrollWheel(x, -1)
 		case tea.MouseWheelDown:
-			cmd = m.scrollWheelDown(x)
+			cmd = m.scrollWheel(x, 1)
 		}
 		return m, cmd
 	case tea.MouseMotionMsg:
@@ -85,78 +82,41 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		prevTask := m.sidebar.ActiveTask()
 		m.sidebar.HandleClick(y)
 		focusCmd := m.focusSidebar()
-		if cmd := m.applySidebarSelectionChange(prevPage, prevTask); cmd != nil {
-			return m, tea.Batch(focusCmd, cmd)
-		}
-		return m, focusCmd
+		return m, tea.Batch(focusCmd, m.applySidebarSelectionChange(prevPage, prevTask))
 	}
 
 	return m.handleMainPanelClick(x, y)
 }
 
-func (m *Model) scrollWheelUp(x int) tea.Cmd {
-	if m.execView != nil && m.execView.ShowsChat() {
-		m.execView.Chat.Wheel(-1)
-		return nil
-	}
-	if m.execView != nil {
-		m.execView.Pane.ScrollUp(3)
+// scrollWheel scrolls what the main panel shows by a wheel notch, up (dir -1)
+// or down (dir 1).
+func (m *Model) scrollWheel(x, dir int) tea.Cmd {
+	rows := 3 * dir
+	page := m.sidebar.ActivePage()
+	overMain := x >= uikit.SidebarWidth
+	switch {
+	case m.execView != nil && m.execView.ShowsChat():
+		m.execView.Chat.Wheel(dir)
+	case m.execView != nil:
+		m.execView.Pane.ScrollBy(rows)
 		m.execView.HeaderFocus = execlist.HeaderFocusNone
-		// Reaching the top by wheel must page in older lines like the keys do.
-		return m.maybeLoadOlderLogs()
-	}
-	if m.sidebar.ActivePage() == uikit.PageNotifications && x >= uikit.SidebarWidth {
-		m.notifications.MoveCursor(-3)
-		return nil
-	}
-	if m.sidebar.ActivePage() == uikit.PageInfo && x >= uikit.SidebarWidth {
-		m.infoView.ScrollUp(3)
-		return nil
-	}
-	if m.sidebar.ActivePage() == uikit.PageDebug && x >= uikit.SidebarWidth {
-		m.debugView.ScrollUp(3)
-		return nil
-	}
-	if m.onDashboard() {
-		m.dashboard.ScrollBy(-3)
-		return nil
-	}
-	m.execList.ScrollBy(-3)
-	if m.execList.NeedsFetch() {
-		return m.fetchExecWindow()
-	}
-	return nil
-}
-
-func (m *Model) scrollWheelDown(x int) tea.Cmd {
-	if m.execView != nil && m.execView.ShowsChat() {
-		m.execView.Chat.Wheel(1)
-		return nil
-	}
-	if m.execView != nil {
-		m.execView.Pane.ScrollDown(3)
-		m.execView.HeaderFocus = execlist.HeaderFocusNone
-		return nil
-	}
-	if m.sidebar.ActivePage() == uikit.PageNotifications && x >= uikit.SidebarWidth {
-		m.notifications.MoveCursor(3)
-		return nil
-	}
-	if m.sidebar.ActivePage() == uikit.PageInfo && x >= uikit.SidebarWidth {
-		m.infoView.ScrollDown(3)
-		return nil
-	}
-	if m.sidebar.ActivePage() == uikit.PageDebug && x >= uikit.SidebarWidth {
-		m.debugView.ScrollDown(3)
-		return nil
-	}
-	if m.onDashboard() {
-		m.dashboard.ScrollBy(3)
-		return nil
-	}
-	m.execList.ScrollBy(3)
-	if m.execList.NeedsFetch() {
-		return m.fetchExecWindow()
+		if dir < 0 {
+			// Reaching the top by wheel must page in older lines like the keys do.
+			return m.maybeLoadOlderLogs()
+		}
+	case page == uikit.PageNotifications && overMain:
+		m.notifications.MoveCursor(rows)
+	case page == uikit.PageInfo && overMain:
+		m.infoView.ScrollBy(rows)
+	case page == uikit.PageDebug && overMain:
+		m.debugView.ScrollBy(rows)
+	case m.onDashboard():
+		m.dashboard.ScrollBy(rows)
+	default:
+		m.execList.ScrollBy(rows)
+		if m.execList.NeedsFetch() {
+			return m.fetchExecWindow()
+		}
 	}
 	return nil
 }
@@ -309,25 +269,5 @@ func (m Model) handleExecViewClick(x, y int) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(m.focusMainPanel(), m.execView.Chat.Click(chatX, chatY))
 	}
 
-	switch m.execView.HitAt(x, y) {
-	case execlist.HeaderFocusBack:
-		return m, m.closeExecView()
-	case execlist.HeaderFocusID, execlist.HeaderFocusStarted, execlist.HeaderFocusDuration:
-		return m, m.dialogs.CopyToClipboard(m.execView.CopyValueFor(m.execView.HitAt(x, y)))
-	case execlist.HeaderFocusParams:
-		return m, m.showRunParams()
-	case execlist.HeaderFocusView:
-		newM, cmd, _ := handleKeyC(m, tea.KeyPressMsg{})
-		return newM, cmd
-	case execlist.HeaderFocusAction:
-		if ca, ok := actionConfirm(m.execView.Action()); ok {
-			return m, m.confirmAction(ca)
-		}
-	case execlist.HeaderFocusDelete:
-		if m.execView.CanDelete() {
-			return m, m.confirmAction(confirmActionDelete)
-		}
-	}
-
-	return m, nil
+	return m, m.activateHeader(m.execView.HitAt(x, y))
 }

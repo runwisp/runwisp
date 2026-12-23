@@ -4,13 +4,11 @@
 package server
 
 import (
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 // setupNoAuthServer builds the standard test server with RUNWISP_AUTH=off
@@ -30,13 +28,10 @@ func setupNoAuthServer(t *testing.T) *Server {
 func TestAuthStatus_NoAuth(t *testing.T) {
 	s := setupNoAuthServer(t)
 
-	req := httptest.NewRequest("GET", "/api/auth/status", nil)
-	w := httptest.NewRecorder()
-	s.router.ServeHTTP(w, req)
+	w := serveReq(s, httptest.NewRequest("GET", "/api/auth/status", nil))
 
 	assert.Equal(t, http.StatusOK, w.Code)
-	var body AuthStatusBody
-	require.NoError(t, json.NewDecoder(w.Body).Decode(&body))
+	body := decodeBody[AuthStatusBody](t, w)
 	assert.False(t, body.AuthRequired)
 	assert.True(t, body.Authenticated)
 }
@@ -51,8 +46,7 @@ func TestProtectedRoute_NoAuth_TCPAllowed(t *testing.T) {
 
 	req := httptest.NewRequest("GET", "/api/tasks", nil)
 	req.RemoteAddr = "192.0.2.10:54321" // non-loopback TCP peer
-	w := httptest.NewRecorder()
-	s.router.ServeHTTP(w, req)
+	w := serveReq(s, req)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 }
@@ -69,8 +63,7 @@ func TestNoAuth_CrossOriginUnsafeRequestRefused(t *testing.T) {
 		for k, v := range headers {
 			req.Header.Set(k, v)
 		}
-		w := httptest.NewRecorder()
-		s.router.ServeHTTP(w, req)
+		w := serveReq(s, req)
 		return w.Code
 	}
 

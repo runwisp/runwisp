@@ -281,16 +281,13 @@ func ensureServiceEnv(cmd *cobra.Command, installer autostart.Installer, opts au
 // back on and mint a brand-new password in the same breath, so it gets the
 // same unmissable banner treatment as printNoAuthBanner.
 func printEnvDropInRemovedWarning(out io.Writer, path string) {
-	var b strings.Builder
-	b.WriteString("\n================================================================================\n")
-	b.WriteString("  WARNING: no RUNWISP_* variables were found in this shell, so the\n")
-	fmt.Fprintf(&b, "  environment a previous install saved to %s\n", path)
-	b.WriteString("  was just removed. Any setting it carried (RUNWISP_AUTH, RUNWISP_TLS,\n")
-	b.WriteString("  RUNWISP_STATION_TOKEN, ...) has reverted to its default — including auth,\n")
-	b.WriteString("  which may come back on with a freshly generated password.\n")
-	b.WriteString("  If you rely on one of these, re-export it and re-run this command.\n")
-	b.WriteString("================================================================================\n")
-	fmt.Fprint(out, b.String())
+	printBanner(out, fmt.Sprintf(`  WARNING: no RUNWISP_* variables were found in this shell, so the
+  environment a previous install saved to %s
+  was just removed. Any setting it carried (RUNWISP_AUTH, RUNWISP_TLS,
+  RUNWISP_STATION_TOKEN, ...) has reverted to its default — including auth,
+  which may come back on with a freshly generated password.
+  If you rely on one of these, re-export it and re-run this command.
+`, path))
 }
 
 // servicePasswordNeeded reports that a service install has to save a Web UI
@@ -451,6 +448,19 @@ func resolveServiceOptions(cmd *cobra.Command, deps autostart.Deps, f Flags, sys
 	return opts, err
 }
 
+// unitOptions describes the unit that runs binary with the settings in f.
+func unitOptions(f Flags, binary string, systemWide bool) autostart.InstallOptions {
+	return autostart.InstallOptions{
+		Binary:      binary,
+		Config:      f.CfgFile,
+		DataDir:     f.DataDir,
+		Host:        f.Host,
+		Port:        f.Port,
+		System:      systemWide,
+		StopTimeout: stopWaitTimeout(f.CfgFile),
+	}
+}
+
 // resolveServiceOptionsTolerant is resolveServiceOptions for a caller that can
 // report a refused binary path instead of dying on it, as `takeover --dry-run`
 // does with its plan. With tolerate set, a binary that is not durable comes back
@@ -475,15 +485,8 @@ func resolveServiceOptionsTolerant(cmd *cobra.Command, deps autostart.Deps, f Fl
 		return autostart.InstallOptions{}, nil, err
 	}
 
-	opts = autostart.InstallOptions{
-		Binary:      binary,
-		Config:      configPath,
-		DataDir:     dataDir,
-		Host:        f.Host,
-		Port:        f.Port,
-		System:      systemWide,
-		StopTimeout: stopWaitTimeout(configPath),
-	}
+	f.CfgFile, f.DataDir = configPath, dataDir
+	opts = unitOptions(f, binary, systemWide)
 	// An explicit --binary is the operator's call, and often a path that only
 	// exists on the deploy target.
 	if systemWide && binaryOverride == "" {

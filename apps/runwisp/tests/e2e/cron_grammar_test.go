@@ -26,8 +26,6 @@ import (
 // is inside the bounds must still validate.
 func TestValidateRejectsNeverFiringCron(t *testing.T) {
 	t.Parallel()
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
 
 	tests := []struct {
 		cron    string
@@ -47,7 +45,7 @@ func TestValidateRejectsNeverFiringCron(t *testing.T) {
 			require.NoError(t, os.WriteFile(configPath, []byte(
 				"[tasks.t]\ncron = "+strconv.Quote(tt.cron)+"\nrun = \"true\"\n"), 0o600))
 
-			out, err := runCLI(t, projectDir, binaryPath, "validate", "--config", configPath)
+			out, err := runCLI(t, "validate", "--config", configPath)
 			if !tt.invalid {
 				require.NoError(t, err, "validate should accept %q: %s", tt.cron, out)
 				return
@@ -63,8 +61,6 @@ func TestValidateRejectsNeverFiringCron(t *testing.T) {
 // readiness wait in startDaemonOn is what a hung catch-up would trip.
 func TestDaemonBootWithCronCatchUp(t *testing.T) {
 	t.Parallel()
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
 
 	configPath := filepath.Join(t.TempDir(), "runwisp.toml")
 	require.NoError(t, os.WriteFile(configPath, []byte(`
@@ -80,7 +76,7 @@ run = "true"
 	dataDir := testutil.ShortTempDir(t)
 	seedAnchorRun(t, dataDir, "nightly", -72*time.Hour)
 
-	daemon := startDaemonOn(t, projectDir, binaryPath, configPath, dataDir, reserveTCPPort(t))
+	daemon := startDaemonOn(t, configPath, dataDir, reserveTCPPort(t))
 	client := socketClient(t, daemon.dataDir)
 
 	require.Eventually(t, func() bool {
@@ -94,8 +90,6 @@ run = "true"
 // booting and hanging in catch-up over a seeded downtime gap.
 func TestDaemonRefusesNeverFiringCron(t *testing.T) {
 	t.Parallel()
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
 
 	configPath := filepath.Join(t.TempDir(), "runwisp.toml")
 	require.NoError(t, os.WriteFile(configPath, []byte(`
@@ -109,10 +103,10 @@ run = "true"
 
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, binaryPath,
+	cmd := exec.CommandContext(ctx, buildRunwispBinary(t),
 		"--config", configPath, "--data", dataDir,
 		"--port", strconv.Itoa(reserveTCPPort(t)), "daemon")
-	cmd.Dir = projectDir
+	cmd.Dir = runwispProjectDir(t)
 	cmd.Env = subprocEnv()
 	out, err := cmd.CombinedOutput()
 

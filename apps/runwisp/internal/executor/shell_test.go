@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil/await"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -45,7 +46,7 @@ func TestShellBackend_ProcessGroupSIGTERMKillsChildren(t *testing.T) {
 
 	task := &model.Task{
 		Name:         "pg-test",
-		GracefulStop: durPtr(200 * time.Millisecond),
+		GracefulStop: new(200 * time.Millisecond),
 	}
 
 	// The script writes the spawned sleep's PID to disk and waits for it.
@@ -112,7 +113,7 @@ wait
 func TestShellBackend_ImmediateKillWhenGracefulStopZero(t *testing.T) {
 	task := &model.Task{
 		Name:         "insta-kill",
-		GracefulStop: durPtr(0),
+		GracefulStop: new(time.Duration(0)),
 	}
 	// trap SIGTERM '' makes the shell ignore SIGTERM forever; the only way
 	// out is SIGKILL.
@@ -136,11 +137,7 @@ sleep 30
 	// for 30s with SIGTERM trapped.
 	done := make(chan struct{})
 	go func() { proc.Wait(); close(done) }()
-	select {
-	case <-done:
-	case <-time.After(time.Second):
-		t.Fatal("graceful_stop=0 must SIGKILL immediately, not wait")
-	}
+	await.Recv(t, done, time.Second, "graceful_stop=0 must SIGKILL immediately, not wait")
 }
 
 // processGroupSignalsReachChildren reports whether this host delivers a

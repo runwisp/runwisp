@@ -4,48 +4,33 @@
 import { describe, expect, it } from "vitest";
 import type { Run, Task } from "@runwisp/common";
 import { taskStrip, type TaskStripModel } from "./task-strip";
+import { makeRun, makeTask } from "../../../test/fixtures";
 
 const NOW = new Date("2026-10-09T12:00:00Z");
 
-function makeTask(overrides: Partial<Task> = {}): Task {
-    return {
-        name: "backup",
-        cron: "15 3 * * *",
-        manualTrigger: true,
-        autostart: true,
-        runOnStart: false,
-        ...overrides,
-    };
-}
+const backup = (overrides: Partial<Task> = {}): Task =>
+    makeTask("backup", { cron: "15 3 * * *", manualTrigger: true, ...overrides });
 
-function makeRun(overrides: Partial<Run> = {}): Run {
-    return {
-        id: "run-1",
+const backupRun = (overrides: Partial<Run> = {}): Run =>
+    makeRun("run-1", {
         taskName: "backup",
         createdAt: "2026-10-09T11:59:00Z",
         startedAt: "2026-10-09T11:59:00Z",
-        status: "ended",
-        endReason: "succeeded",
         triggeredBy: "cron",
-        exitCode: 0,
-        instanceIndex: 0,
-        retryAttempt: 0,
-        isFailure: false,
         ...overrides,
-    };
-}
+    });
 
 function service(
     overrides: Partial<Task> = {},
     instances: NonNullable<Task["service"]>["instances"] = [],
 ): Task {
     const list = instances ?? [];
-    return makeTask({
+    return backup({
         cron: "",
         kind: "service",
         instances: 2,
         restartAttempts: 5,
-        lastRun: makeRun({ id: "last" }),
+        lastRun: backupRun({ id: "last" }),
         service: {
             state: "running",
             desiredInstances: 2,
@@ -74,7 +59,7 @@ const primaries = (m: TaskStripModel) => m.actions.filter((a) => a.primary).map(
 
 describe("taskStrip: cron tasks", () => {
     it("is scheduled, with the schedule and next run, Run filled and Pause beside it", () => {
-        const m = strip(makeTask({ nextRunAt: "2026-10-10T03:15:00Z" }));
+        const m = strip(backup({ nextRunAt: "2026-10-10T03:15:00Z" }));
         expect(m.badge).toEqual({ text: "Scheduled", kind: "scheduled" });
         expect(text(m.sentence)).toMatch(/^At 03:15 · next run in 15 hours/);
         expect(labels(m)).toEqual(["Run now", "Pause"]);
@@ -83,7 +68,7 @@ describe("taskStrip: cron tasks", () => {
 
     // A Laravel app's schedule runs in UTC by default, on a daemon in local time.
     it("names the task's own timezone in the next run, not the daemon's", () => {
-        const task = makeTask({ cron: "0 * * * *", nextRunAt: "2026-10-09T13:00:00Z" });
+        const task = backup({ cron: "0 * * * *", nextRunAt: "2026-10-09T13:00:00Z" });
         const next = (timezone: string) =>
             text(
                 taskStrip({
@@ -106,7 +91,7 @@ describe("taskStrip: cron tasks", () => {
         const sentence = (viewerZone: string) =>
             text(
                 taskStrip({
-                    task: makeTask({ cron: "0 * * * *", nextRunAt: "2026-10-09T13:00:00Z" }),
+                    task: backup({ cron: "0 * * * *", nextRunAt: "2026-10-09T13:00:00Z" }),
                     running: undefined,
                     schedulingActive: true,
                     now: NOW,
@@ -119,24 +104,24 @@ describe("taskStrip: cron tasks", () => {
     });
 
     it("says the last run failed and opens it", () => {
-        const m = strip(makeTask({ lastRun: makeRun({ isFailure: true, endReason: "failed" }) }));
+        const m = strip(backup({ lastRun: backupRun({ isFailure: true, endReason: "failed" }) }));
         expect(m.badge).toMatchObject({ text: "Last run failed", kind: "failed", runId: "run-1" });
     });
 
     it("says a timed-out last run timed out, not failed", () => {
-        const m = strip(makeTask({ lastRun: makeRun({ isFailure: true, endReason: "timeout" }) }));
+        const m = strip(backup({ lastRun: backupRun({ isFailure: true, endReason: "timeout" }) }));
         expect(m.badge).toMatchObject({ text: "Last run timed out", kind: "failed" });
     });
 
     it("puts a running run above everything, paused included", () => {
-        const run = makeRun({ id: "live", status: "running" });
-        const m = strip(makeTask({ pausedAt: "2026-10-07T14:02:00Z" }), run);
+        const run = backupRun({ id: "live", status: "running" });
+        const m = strip(backup({ pausedAt: "2026-10-07T14:02:00Z" }), run);
         expect(m.badge).toMatchObject({ text: "Running · 1m", kind: "running", runId: "live" });
         expect(primaries(m)).toEqual(["Resume schedule"]);
     });
 
     it("when paused, says since when and fills Resume", () => {
-        const m = strip(makeTask({ pausedAt: "2026-10-07T14:02:00Z" }));
+        const m = strip(backup({ pausedAt: "2026-10-07T14:02:00Z" }));
         expect(m.badge).toEqual({ text: "Paused", kind: "paused" });
         expect(text(m.sentence)).toContain("is skipped, manual runs still work");
         expect(m.sentence.find((p) => p.struck === true)?.text).toBe("At 03:15");
@@ -145,7 +130,7 @@ describe("taskStrip: cron tasks", () => {
     });
 
     it("when held by cron, explains it and can't be paused", () => {
-        const m = strip(makeTask({ heldBy: "cron" }));
+        const m = strip(backup({ heldBy: "cron" }));
         expect(m.badge).toEqual({ text: "Held by cron", kind: "held" });
         expect(m.link).toEqual({ text: "How to hand it over", held: true });
         expect(labels(m)).toEqual(["Run now"]);
@@ -153,17 +138,17 @@ describe("taskStrip: cron tasks", () => {
     });
 
     it("in station mode, leaves the schedule to the station", () => {
-        const m = strip(makeTask(), undefined, false);
+        const m = strip(backup(), undefined, false);
         expect(m.badge.text).toBe("Scheduled by Station");
         expect(labels(m)).toEqual(["Run here"]);
     });
 
     it("has no actions when manual_trigger is off", () => {
-        expect(strip(makeTask({ manualTrigger: false })).actions).toEqual([]);
+        expect(strip(backup({ manualTrigger: false })).actions).toEqual([]);
     });
 
     it("says Run… when the task has parameters", () => {
-        const m = strip(makeTask({ cron: "", parameters: [{ key: "org", kind: "env" }] }));
+        const m = strip(backup({ cron: "", parameters: [{ key: "org", kind: "env" }] }));
         expect(m.badge.text).toBe("Manual only");
         expect(labels(m)).toEqual(["Run…"]);
     });
@@ -287,8 +272,8 @@ describe("taskStrip: services", () => {
 });
 
 describe("taskStrip with the run already open", () => {
-    const failed = makeTask({
-        lastRun: makeRun({ id: "last", isFailure: true, endReason: "failed" }),
+    const failed = backup({
+        lastRun: backupRun({ id: "last", isFailure: true, endReason: "failed" }),
     });
     const input = (openRunId: string) => ({
         task: failed,
@@ -320,9 +305,9 @@ describe("taskStrip read-only", () => {
     });
 
     it.each([
-        ["cron task", makeTask()],
-        ["manual task", makeTask({ cron: "" })],
-        ["paused task", makeTask({ pausedAt: "2026-10-01T00:00:00Z" })],
+        ["cron task", backup()],
+        ["manual task", backup({ cron: "" })],
+        ["paused task", backup({ pausedAt: "2026-10-01T00:00:00Z" })],
         ["service", service()],
     ])("%s keeps its state but offers no actions", (_name, task) => {
         expect(taskStrip(input(task, false)).actions.length).toBeGreaterThan(0);

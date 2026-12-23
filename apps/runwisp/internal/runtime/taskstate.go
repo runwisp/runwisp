@@ -100,6 +100,13 @@ func (ts *taskState) running() int {
 	return n
 }
 
+// cancelActive asks every active run of the task to stop. Caller holds m.mu.
+func (ts *taskState) cancelActive() {
+	for _, ar := range ts.active {
+		ar.Cancel()
+	}
+}
+
 // noteCreated records a new run of the task, so it can continue the skip
 // streak of the run before it. Caller holds m.mu.
 func (ts *taskState) noteCreated(runID string) {

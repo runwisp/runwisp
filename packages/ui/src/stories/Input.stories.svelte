@@ -2,7 +2,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
 <script module>
-    import { defineMeta } from "@storybook/addon-svelte-csf";
+    import { defineMeta } from "@storybook/svelte-vite";
     import Input from "$lib/components/Input.svelte";
     import { Search, Mail, Lock, User, Calendar, Clock } from "@lucide/svelte";
 

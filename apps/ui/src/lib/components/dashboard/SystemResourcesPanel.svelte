@@ -6,15 +6,16 @@
     import { ArrowRight } from "@lucide/svelte";
     import { formatBytes, formatCpu, Card, Heading, Sparkline, type TimedValue } from "@runwisp/ui";
     import type { MetricsSample } from "#lib/api.ts";
-    import type { DaemonStats } from "@runwisp/ui";
 
     const WINDOW_MS = 5 * 60_000;
 
     let {
-        stats,
+        cpuUsage,
+        memUsage,
         metricsHistory = [],
     }: {
-        stats: DaemonStats;
+        cpuUsage: number;
+        memUsage: number;
         metricsHistory?: MetricsSample[];
     } = $props();
 
@@ -24,6 +25,11 @@
     let from = $derived(to - WINDOW_MS);
     let cpuPoints = $derived(timed((sample) => sample.cpuUsage));
     let memPoints = $derived(timed((sample) => sample.memUsage));
+
+    let memTotals = $derived(
+        latestSample &&
+            `${formatBytes(latestSample.memUsed)} / ${formatBytes(latestSample.memTotal)}`,
+    );
 
     function timed(value: (sample: MetricsSample) => number): TimedValue[] {
         return metricsHistory
@@ -49,42 +55,30 @@
     </div>
 {/snippet}
 
+{#snippet usage(label: string, now: string, points: TimedValue[], color: string, detail?: string)}
+    <div>
+        <div class="mb-1.5 flex items-baseline justify-between gap-2 text-sm">
+            <span class="font-mono text-xs tracking-wide text-on-surface-muted">{label}</span>
+            <span class="flex items-baseline gap-2 whitespace-nowrap">
+                {#if detail}
+                    <span class="font-mono text-xs text-on-surface-faint tabular-nums">
+                        {detail}
+                    </span>
+                {/if}
+                <span class="font-mono text-[11px] text-on-surface-faint">Now</span>
+                <span class="font-mono font-semibold text-on-surface tabular-nums">{now}</span>
+            </span>
+        </div>
+        {@render plot(points, color)}
+    </div>
+{/snippet}
+
 <Card padding="lg">
     <Heading level={2} size="sm">Resources</Heading>
 
     <div class="mt-4 space-y-4">
-        <div>
-            <div class="mb-1.5 flex items-baseline justify-between gap-2 text-sm">
-                <span class="font-mono text-xs tracking-wide text-on-surface-muted">CPU</span>
-                <span class="flex items-baseline gap-2 whitespace-nowrap">
-                    <span class="font-mono text-[11px] text-on-surface-faint">Now</span>
-                    <span class="font-mono font-semibold text-on-surface tabular-nums">
-                        {formatCpu(stats.cpuUsage)}
-                    </span>
-                </span>
-            </div>
-            {@render plot(cpuPoints, "text-chart-good")}
-        </div>
-
-        <div>
-            <div class="mb-1.5 flex items-baseline justify-between gap-2 text-sm">
-                <span class="font-mono text-xs tracking-wide text-on-surface-muted">Memory</span>
-                <span class="flex items-baseline gap-2 whitespace-nowrap">
-                    {#if latestSample}
-                        <span class="font-mono text-xs text-on-surface-faint tabular-nums">
-                            {formatBytes(latestSample.memUsed)} / {formatBytes(
-                                latestSample.memTotal,
-                            )}
-                        </span>
-                    {/if}
-                    <span class="font-mono text-[11px] text-on-surface-faint">Now</span>
-                    <span class="font-mono font-semibold text-on-surface tabular-nums">
-                        {formatUsage(stats.memUsage)}
-                    </span>
-                </span>
-            </div>
-            {@render plot(memPoints, "text-info")}
-        </div>
+        {@render usage("CPU", formatCpu(cpuUsage), cpuPoints, "text-chart-good")}
+        {@render usage("Memory", formatUsage(memUsage), memPoints, "text-info", memTotals)}
     </div>
 
     <p class="mt-1.5 font-mono text-[11px] text-on-surface-faint">Last 5 minutes</p>

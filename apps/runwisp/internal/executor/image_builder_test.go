@@ -125,7 +125,7 @@ func TestExecute_ContainerTimeoutStartsAfterBuild(t *testing.T) {
 		},
 	}
 	e := newTestExecutor(t, Options{Docker: newContainerBackend(mock, "")})
-	task := &model.Task{Name: "ctr", Timeout: durPtr(timeout), ExecutionDef: &model.ContainerExecution{BaseImage: "alpine"}}
+	task := &model.Task{Name: "ctr", Timeout: new(timeout), ExecutionDef: &model.ContainerExecution{BaseImage: "alpine"}}
 	ctx, cancel := task.WithTimeout(context.Background()) // as the run manager arms it
 	defer cancel()
 

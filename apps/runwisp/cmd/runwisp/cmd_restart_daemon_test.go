@@ -71,23 +71,20 @@ func TestRestartViaServicePropagatesInstallerError(t *testing.T) {
 
 func TestRestartInPlaceNeedsAReachableDaemon(t *testing.T) {
 	err := restartInPlace(restartTestCmd(t), Flags{DataDir: testutil.ShortTempDir(t)}, "")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "cannot reach the daemon")
+	require.ErrorContains(t, err, "cannot reach the daemon")
 }
 
 func TestRestartInPlaceNeedsAPidFile(t *testing.T) {
 	f := serveStatusSocket(t, daemonInfoMux(&atomic.Int32{}))
 	err := restartInPlace(restartTestCmd(t), f, "")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "PID file")
+	require.ErrorContains(t, err, "PID file")
 }
 
 func TestRestartInPlaceReportsAnUnsignalableProcess(t *testing.T) {
 	f := serveStatusSocket(t, daemonInfoMux(&atomic.Int32{}))
 	writePid(t, f, 1<<22+12345) // above any real pid_max
 	err := restartInPlace(restartTestCmd(t), f, "")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "cannot signal")
+	require.ErrorContains(t, err, "cannot signal")
 }
 
 // A process that dies on the signal and never answers again is a daemon that
@@ -105,8 +102,7 @@ func TestRestartInPlaceDetectsADaemonThatStopped(t *testing.T) {
 	writePid(t, f, cmd.Process.Pid)
 
 	err := restartInPlace(restartTestCmd(t), f, filepath.Join(t.TempDir(), "none.toml"))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "stopped instead of starting again")
+	require.ErrorContains(t, err, "stopped instead of starting again")
 }
 
 // A process that survives the signal and answers with a newer start time is a

@@ -43,7 +43,7 @@ func composeUpShim(t *testing.T, dir, upPS string, upPSExit int, logsBody, exite
 }
 
 func composeUpService() (*model.Task, *model.ComposeExecution) {
-	task := &model.Task{Name: "blog.web", Kind: model.KindService, GracefulStop: durPtr(2 * time.Second)}
+	task := &model.Task{Name: "blog.web", Kind: model.KindService, GracefulStop: new(2 * time.Second)}
 	ce := &model.ComposeExecution{File: "/tmp/dc.yml", ProjectName: "blog", Service: "web", Mode: model.ComposeModeRun}
 	return task, ce
 }

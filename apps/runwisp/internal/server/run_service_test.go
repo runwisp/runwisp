@@ -125,16 +125,16 @@ func (m *mockTaskRunner) ServiceSnapshot(taskName string) (model.ServiceSnapshot
 	return args.Get(0).(model.ServiceSnapshot), args.Bool(1)
 }
 
-// helpers
-
-func makeRunService(tasks map[string]*model.Task, repo *testutil.MockRunRepository, runner *mockTaskRunner) *runService {
-	return newRunService(repo, runner, runtime.NewTaskRegistry(tasks), nil, events.NewEventBus())
-}
-
-// makeRunServiceWithBus is the wait-aware variant: TriggerRunAndWait observes
-// terminal events on the bus, so the test supplies (and subscribes to) it.
-func makeRunServiceWithBus(tasks map[string]*model.Task, repo *testutil.MockRunRepository, runner *mockTaskRunner, bus *events.Bus) *runService {
-	return newRunService(repo, runner, runtime.NewTaskRegistry(tasks), nil, bus)
+// newTestRunService wires a runService over mocks, serving the given tasks.
+func newTestRunService(t *testing.T, tasks ...*model.Task) (*runService, *testutil.MockRunRepository, *mockTaskRunner) {
+	t.Helper()
+	byName := make(map[string]*model.Task, len(tasks))
+	for _, task := range tasks {
+		byName[task.Name] = task
+	}
+	repo := new(testutil.MockRunRepository)
+	runner := new(mockTaskRunner)
+	return newRunService(repo, runner, runtime.NewTaskRegistry(byName), nil, events.NewEventBus()), repo, runner
 }
 
 // ---- mapNotFound ----
@@ -158,36 +158,26 @@ func TestMapNotFound_NilPassesThrough(t *testing.T) {
 // ---- TriggerRunAndWait ----
 
 func TestTriggerRun_TaskNotFound(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	svc := makeRunService(map[string]*model.Task{}, repo, runner)
+	svc, _, _ := newTestRunService(t)
 
 	_, err := svc.TriggerRunAndWait(context.Background(), "missing", nil, model.TriggeredByAPI, 0)
 	assert.ErrorIs(t, err, ErrTaskNotFound)
 }
 
 func TestTriggerRun_ServiceTask_ReturnsServiceNotRunnable(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	tasks := map[string]*model.Task{
-		"svc": {Name: "svc", Kind: model.KindService, ManualTrigger: true},
-	}
-	svc := makeRunService(tasks, repo, runner)
+	svc, _, _ := newTestRunService(t, &model.Task{Name: "svc", Kind: model.KindService, ManualTrigger: true})
 
 	_, err := svc.TriggerRunAndWait(context.Background(), "svc", nil, model.TriggeredByAPI, 0)
 	assert.ErrorIs(t, err, ErrServiceNotRunnable)
 }
 
 func TestTriggerRun_InvalidParamsRejected(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	tasks := map[string]*model.Task{
-		"t": {
+	svc, _, runner := newTestRunService(t,
+		&model.Task{
 			Name: "t", Kind: model.KindTask, ManualTrigger: true,
 			Parameters: []model.TaskParam{{Kind: model.ParamArg, Key: "source", Required: true}},
 		},
-	}
-	svc := makeRunService(tasks, repo, runner)
+	)
 
 	// Missing required param surfaces as ErrInvalidParams (→ 400) without
 	// ever reaching the task manager.
@@ -197,12 +187,7 @@ func TestTriggerRun_InvalidParamsRejected(t *testing.T) {
 }
 
 func TestTriggerRun_UnknownParamKeyRejected(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	tasks := map[string]*model.Task{
-		"t": {Name: "t", Kind: model.KindTask, ManualTrigger: true},
-	}
-	svc := makeRunService(tasks, repo, runner)
+	svc, _, _ := newTestRunService(t, &model.Task{Name: "t", Kind: model.KindTask, ManualTrigger: true})
 
 	ghost := "1"
 	_, err := svc.TriggerRunAndWait(context.Background(), "t", map[string]*string{"ghost": &ghost}, model.TriggeredByAPI, 0)
@@ -210,24 +195,14 @@ func TestTriggerRun_UnknownParamKeyRejected(t *testing.T) {
 }
 
 func TestTriggerRun_ManualTriggerDisabled(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	tasks := map[string]*model.Task{
-		"t": {Name: "t", Kind: model.KindTask, ManualTrigger: false},
-	}
-	svc := makeRunService(tasks, repo, runner)
+	svc, _, _ := newTestRunService(t, &model.Task{Name: "t", Kind: model.KindTask, ManualTrigger: false})
 
 	_, err := svc.TriggerRunAndWait(context.Background(), "t", nil, model.TriggeredByAPI, 0)
 	assert.ErrorIs(t, err, ErrManualTriggerDisabled)
 }
 
 func TestTriggerRun_Success(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	tasks := map[string]*model.Task{
-		"t": {Name: "t", Kind: model.KindTask, ManualTrigger: true},
-	}
-	svc := makeRunService(tasks, repo, runner)
+	svc, _, runner := newTestRunService(t, &model.Task{Name: "t", Kind: model.KindTask, ManualTrigger: true})
 
 	expected := &model.Run{ID: "run-1", TaskName: "t"}
 	runner.On("TriggerRunWithOptions", "t", runtime.TriggerRunOptions{TriggeredBy: model.TriggeredByAPI}).Return(expected, nil)
@@ -239,11 +214,8 @@ func TestTriggerRun_Success(t *testing.T) {
 }
 
 func TestTriggerRunAndWait_ReturnsTerminalRunFromEvent(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	bus := events.NewEventBus()
-	tasks := map[string]*model.Task{"t": {Name: "t", Kind: model.KindTask, ManualTrigger: true}}
-	svc := makeRunServiceWithBus(tasks, repo, runner, bus)
+	svc, repo, runner := newTestRunService(t, &model.Task{Name: "t", Kind: model.KindTask, ManualTrigger: true})
+	bus := svc.eventBus
 
 	reason := model.ReasonFailed
 	ended := &model.Run{ID: "run-1", TaskName: "t", Status: model.PhaseEnded, ExitCode: 7, EndReason: &reason}
@@ -266,11 +238,8 @@ func TestTriggerRunAndWait_ReturnsTerminalRunFromEvent(t *testing.T) {
 }
 
 func TestTriggerRunAndWait_IgnoresOtherRunsEvents(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	bus := events.NewEventBus()
-	tasks := map[string]*model.Task{"t": {Name: "t", Kind: model.KindTask, ManualTrigger: true}}
-	svc := makeRunServiceWithBus(tasks, repo, runner, bus)
+	svc, repo, runner := newTestRunService(t, &model.Task{Name: "t", Kind: model.KindTask, ManualTrigger: true})
+	bus := svc.eventBus
 
 	reason := model.ReasonSuccess
 	ours := &model.Run{ID: "run-1", TaskName: "t", Status: model.PhaseEnded, EndReason: &reason}
@@ -290,11 +259,7 @@ func TestTriggerRunAndWait_IgnoresOtherRunsEvents(t *testing.T) {
 }
 
 func TestTriggerRunAndWait_TimeoutReturnsCurrentState(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	bus := events.NewEventBus()
-	tasks := map[string]*model.Task{"t": {Name: "t", Kind: model.KindTask, ManualTrigger: true}}
-	svc := makeRunServiceWithBus(tasks, repo, runner, bus)
+	svc, repo, runner := newTestRunService(t, &model.Task{Name: "t", Kind: model.KindTask, ManualTrigger: true})
 
 	// No terminal event is published, so the wait times out and falls back to
 	// the latest persisted state — still running.
@@ -309,21 +274,14 @@ func TestTriggerRunAndWait_TimeoutReturnsCurrentState(t *testing.T) {
 }
 
 func TestTriggerRunAndWait_PropagatesTriggerError(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	bus := events.NewEventBus()
-	svc := makeRunServiceWithBus(map[string]*model.Task{}, repo, runner, bus)
+	svc, _, _ := newTestRunService(t)
 
 	_, err := svc.TriggerRunAndWait(context.Background(), "missing", nil, model.TriggeredByAPI, time.Second)
 	assert.ErrorIs(t, err, ErrTaskNotFound)
 }
 
 func TestTriggerRunAndWait_TimeoutWithGetRunErrorReturnsTriggeredRun(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	bus := events.NewEventBus()
-	tasks := map[string]*model.Task{"t": {Name: "t", Kind: model.KindTask, ManualTrigger: true}}
-	svc := makeRunServiceWithBus(tasks, repo, runner, bus)
+	svc, repo, runner := newTestRunService(t, &model.Task{Name: "t", Kind: model.KindTask, ManualTrigger: true})
 
 	// No terminal event, and the deadline re-read of storage fails — the wait
 	// must still hand back the run it triggered rather than nil.
@@ -337,12 +295,7 @@ func TestTriggerRunAndWait_TimeoutWithGetRunErrorReturnsTriggeredRun(t *testing.
 }
 
 func TestTriggerRun_RunnerError(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	tasks := map[string]*model.Task{
-		"t": {Name: "t", Kind: model.KindTask, ManualTrigger: true},
-	}
-	svc := makeRunService(tasks, repo, runner)
+	svc, _, runner := newTestRunService(t, &model.Task{Name: "t", Kind: model.KindTask, ManualTrigger: true})
 
 	runnerErr := errors.New("runner failed")
 	runner.On("TriggerRunWithOptions", "t", runtime.TriggerRunOptions{TriggeredBy: model.TriggeredByAPI}).Return(nil, runnerErr)
@@ -355,11 +308,8 @@ func TestTriggerRun_RunnerError(t *testing.T) {
 // ---- humaTriggerRun ----
 
 func TestHumaTriggerRun_WaitReturnsTerminalRun(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	bus := events.NewEventBus()
-	tasks := map[string]*model.Task{"t": {Name: "t", Kind: model.KindTask, ManualTrigger: true}}
-	svc := makeRunServiceWithBus(tasks, repo, runner, bus)
+	svc, repo, runner := newTestRunService(t, &model.Task{Name: "t", Kind: model.KindTask, ManualTrigger: true})
+	bus := svc.eventBus
 	srv := &Server{runService: svc}
 
 	reason := model.ReasonSuccess
@@ -375,10 +325,7 @@ func TestHumaTriggerRun_WaitReturnsTerminalRun(t *testing.T) {
 }
 
 func TestHumaTriggerRun_WaitTaskNotFound(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	bus := events.NewEventBus()
-	svc := makeRunServiceWithBus(map[string]*model.Task{}, repo, runner, bus)
+	svc, _, _ := newTestRunService(t)
 	srv := &Server{runService: svc}
 
 	_, err := srv.humaTriggerRun(context.Background(), &TriggerRunInput{TaskName: "missing", WaitInput: WaitInput{Wait: true, WaitTimeout: 5}})
@@ -414,10 +361,7 @@ func TestTriggerRunInput_WaitTimeoutBounds(t *testing.T) {
 }
 
 func TestHumaTriggerRun_NoWaitReturnsPendingRun(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	tasks := map[string]*model.Task{"t": {Name: "t", Kind: model.KindTask, ManualTrigger: true}}
-	svc := makeRunService(tasks, repo, runner)
+	svc, _, runner := newTestRunService(t, &model.Task{Name: "t", Kind: model.KindTask, ManualTrigger: true})
 	srv := &Server{runService: svc}
 
 	pending := &model.Run{ID: "run-1", TaskName: "t", Status: model.PhasePending}
@@ -443,10 +387,7 @@ func TestHumaTriggerRun_ViaSelectsTriggeredBy(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.via, func(t *testing.T) {
-			repo := new(testutil.MockRunRepository)
-			runner := new(mockTaskRunner)
-			tasks := map[string]*model.Task{"t": {Name: "t", Kind: model.KindTask, ManualTrigger: true}}
-			svc := makeRunService(tasks, repo, runner)
+			svc, _, runner := newTestRunService(t, &model.Task{Name: "t", Kind: model.KindTask, ManualTrigger: true})
 			srv := &Server{runService: svc}
 
 			pending := &model.Run{ID: "run-1", TaskName: "t", Status: model.PhasePending}
@@ -462,21 +403,14 @@ func TestHumaTriggerRun_ViaSelectsTriggeredBy(t *testing.T) {
 // ---- RestartService ----
 
 func TestRestartTask_TaskNotFound(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	svc := makeRunService(map[string]*model.Task{}, repo, runner)
+	svc, _, _ := newTestRunService(t)
 
 	_, err := svc.RestartTask(context.Background(), "missing", model.TriggeredByAPI, 0)
 	assert.ErrorIs(t, err, ErrTaskNotFound)
 }
 
 func TestRestartTask_ServiceDispatchesToRestartServiceInstances(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	tasks := map[string]*model.Task{
-		"svc": {Name: "svc", Kind: model.KindService, ManualTrigger: true},
-	}
-	svc := makeRunService(tasks, repo, runner)
+	svc, _, runner := newTestRunService(t, &model.Task{Name: "svc", Kind: model.KindService, ManualTrigger: true})
 
 	runner.On("RestartServiceInstances", "svc").Return(nil)
 
@@ -486,12 +420,7 @@ func TestRestartTask_ServiceDispatchesToRestartServiceInstances(t *testing.T) {
 }
 
 func TestRestartTask_ServiceRunnerError(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	tasks := map[string]*model.Task{
-		"svc": {Name: "svc", Kind: model.KindService, ManualTrigger: true},
-	}
-	svc := makeRunService(tasks, repo, runner)
+	svc, _, runner := newTestRunService(t, &model.Task{Name: "svc", Kind: model.KindService, ManualTrigger: true})
 
 	restartErr := errors.New("restart failed")
 	runner.On("RestartServiceInstances", "svc").Return(restartErr)
@@ -506,12 +435,7 @@ func TestRestartTask_ServiceRunnerError(t *testing.T) {
 // (simulated here as two "still active" reads before it clears), then
 // triggers exactly one fresh run.
 func TestRestartTask_TaskDispatch_StopsWaitsThenTriggers(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	tasks := map[string]*model.Task{
-		"t": {Name: "t", Kind: model.KindTask, ManualTrigger: true},
-	}
-	svc := makeRunService(tasks, repo, runner)
+	svc, _, runner := newTestRunService(t, &model.Task{Name: "t", Kind: model.KindTask, ManualTrigger: true})
 
 	runner.On("StopTask", "t").Return(nil)
 	runner.On("GetActiveRunCount", "t").Return(1).Once()
@@ -532,12 +456,7 @@ func TestRestartTask_TaskDispatch_DrainTimeout(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	tasks := map[string]*model.Task{
-		"t": {Name: "t", Kind: model.KindTask, ManualTrigger: true},
-	}
-	svc := makeRunService(tasks, repo, runner)
+	svc, _, runner := newTestRunService(t, &model.Task{Name: "t", Kind: model.KindTask, ManualTrigger: true})
 
 	runner.On("StopTask", "t").Return(nil)
 	runner.On("GetActiveRunCount", "t").Return(1)
@@ -551,12 +470,7 @@ func TestRestartTask_TaskDispatch_DrainTimeout(t *testing.T) {
 // manual restart from every front door — REST, UI, TUI, and CLI all route
 // through RestartTask, for a service or a plain task alike.
 func TestRestartTask_ManualTriggerDisabled(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	tasks := map[string]*model.Task{
-		"svc": {Name: "svc", Kind: model.KindService, ManualTrigger: false},
-	}
-	svc := makeRunService(tasks, repo, runner)
+	svc, _, runner := newTestRunService(t, &model.Task{Name: "svc", Kind: model.KindService, ManualTrigger: false})
 
 	_, err := svc.RestartTask(context.Background(), "svc", model.TriggeredByAPI, 0)
 	assert.ErrorIs(t, err, ErrManualTriggerDisabled)
@@ -566,21 +480,14 @@ func TestRestartTask_ManualTriggerDisabled(t *testing.T) {
 // ---- StopTask (runService) ----
 
 func TestStopTask_TaskNotFound(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	svc := makeRunService(map[string]*model.Task{}, repo, runner)
+	svc, _, _ := newTestRunService(t)
 
 	err := svc.StopTask(context.Background(), "missing", 0)
 	assert.ErrorIs(t, err, ErrTaskNotFound)
 }
 
 func TestStopTask_ServiceDispatchesToStopService(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	tasks := map[string]*model.Task{
-		"svc": {Name: "svc", Kind: model.KindService, ManualTrigger: true},
-	}
-	svc := makeRunService(tasks, repo, runner)
+	svc, _, runner := newTestRunService(t, &model.Task{Name: "svc", Kind: model.KindService, ManualTrigger: true})
 
 	runner.On("StopService", "svc").Return(nil)
 
@@ -590,12 +497,7 @@ func TestStopTask_ServiceDispatchesToStopService(t *testing.T) {
 }
 
 func TestStopTask_ServiceRunnerError(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	tasks := map[string]*model.Task{
-		"svc": {Name: "svc", Kind: model.KindService, ManualTrigger: true},
-	}
-	svc := makeRunService(tasks, repo, runner)
+	svc, _, runner := newTestRunService(t, &model.Task{Name: "svc", Kind: model.KindService, ManualTrigger: true})
 
 	stopErr := errors.New("stop failed")
 	runner.On("StopService", "svc").Return(stopErr)
@@ -606,12 +508,7 @@ func TestStopTask_ServiceRunnerError(t *testing.T) {
 }
 
 func TestStopTask_TaskDispatchesToTaskManagerStopTask(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	tasks := map[string]*model.Task{
-		"t": {Name: "t", Kind: model.KindTask, ManualTrigger: true},
-	}
-	svc := makeRunService(tasks, repo, runner)
+	svc, _, runner := newTestRunService(t, &model.Task{Name: "t", Kind: model.KindTask, ManualTrigger: true})
 
 	runner.On("StopTask", "t").Return(nil)
 
@@ -624,12 +521,7 @@ func TestStopTask_TaskDispatchesToTaskManagerStopTask(t *testing.T) {
 // manual stop from every front door — REST, UI, TUI, and CLI all route
 // through StopTask, for a service or a plain task alike.
 func TestStopTask_ManualTriggerDisabled(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	tasks := map[string]*model.Task{
-		"svc": {Name: "svc", Kind: model.KindService, ManualTrigger: false},
-	}
-	svc := makeRunService(tasks, repo, runner)
+	svc, _, runner := newTestRunService(t, &model.Task{Name: "svc", Kind: model.KindService, ManualTrigger: false})
 
 	err := svc.StopTask(context.Background(), "svc", 0)
 	assert.ErrorIs(t, err, ErrManualTriggerDisabled)
@@ -639,21 +531,14 @@ func TestStopTask_ManualTriggerDisabled(t *testing.T) {
 // ---- StartTask ----
 
 func TestStartTask_TaskNotFound(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	svc := makeRunService(map[string]*model.Task{}, repo, runner)
+	svc, _, _ := newTestRunService(t)
 
 	_, err := svc.StartTask(context.Background(), "missing", model.TriggeredByAPI, 0)
 	assert.ErrorIs(t, err, ErrTaskNotFound)
 }
 
 func TestStartTask_ServiceDispatchesToStartService(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	tasks := map[string]*model.Task{
-		"svc": {Name: "svc", Kind: model.KindService, ManualTrigger: true},
-	}
-	svc := makeRunService(tasks, repo, runner)
+	svc, _, runner := newTestRunService(t, &model.Task{Name: "svc", Kind: model.KindService, ManualTrigger: true})
 
 	runner.On("StartService", "svc").Return(nil)
 
@@ -663,12 +548,7 @@ func TestStartTask_ServiceDispatchesToStartService(t *testing.T) {
 }
 
 func TestStartTask_TaskNoOpWhenAlreadyActive(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	tasks := map[string]*model.Task{
-		"t": {Name: "t", Kind: model.KindTask, ManualTrigger: true},
-	}
-	svc := makeRunService(tasks, repo, runner)
+	svc, _, runner := newTestRunService(t, &model.Task{Name: "t", Kind: model.KindTask, ManualTrigger: true})
 
 	runner.On("GetActiveRuns", "t").Return([]*runtime.ActiveRun{{Run: &model.Run{ID: "active"}}})
 
@@ -678,12 +558,7 @@ func TestStartTask_TaskNoOpWhenAlreadyActive(t *testing.T) {
 }
 
 func TestStartTask_TaskTriggersWhenIdle(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	tasks := map[string]*model.Task{
-		"t": {Name: "t", Kind: model.KindTask, ManualTrigger: true},
-	}
-	svc := makeRunService(tasks, repo, runner)
+	svc, _, runner := newTestRunService(t, &model.Task{Name: "t", Kind: model.KindTask, ManualTrigger: true})
 
 	// Someone replying to the agent's chat doesn't make the task busy.
 	runner.On("GetActiveRuns", "t").Return([]*runtime.ActiveRun{{Run: &model.Run{ID: "reply", ChatID: new("first")}}})
@@ -699,12 +574,7 @@ func TestStartTask_TaskTriggersWhenIdle(t *testing.T) {
 // manual start from every front door — REST, UI, TUI, and CLI all route
 // through StartTask, for a service or a plain task alike.
 func TestStartTask_ManualTriggerDisabled(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	tasks := map[string]*model.Task{
-		"svc": {Name: "svc", Kind: model.KindService, ManualTrigger: false},
-	}
-	svc := makeRunService(tasks, repo, runner)
+	svc, _, runner := newTestRunService(t, &model.Task{Name: "svc", Kind: model.KindService, ManualTrigger: false})
 
 	_, err := svc.StartTask(context.Background(), "svc", model.TriggeredByAPI, 0)
 	assert.ErrorIs(t, err, ErrManualTriggerDisabled)
@@ -714,9 +584,7 @@ func TestStartTask_ManualTriggerDisabled(t *testing.T) {
 // ---- StopRun ----
 
 func TestStopRun_RunNotFound(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	svc := makeRunService(map[string]*model.Task{}, repo, runner)
+	svc, repo, _ := newTestRunService(t)
 
 	repo.On("GetRun", mock.Anything, "run-999").Return(nil, storage.ErrNotFound)
 
@@ -726,9 +594,7 @@ func TestStopRun_RunNotFound(t *testing.T) {
 }
 
 func TestStopRun_NotRunning(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	svc := makeRunService(map[string]*model.Task{}, repo, runner)
+	svc, repo, _ := newTestRunService(t)
 
 	run := &model.Run{ID: "run-1", Status: model.PhaseEnded}
 	repo.On("GetRun", mock.Anything, "run-1").Return(run, nil)
@@ -739,9 +605,7 @@ func TestStopRun_NotRunning(t *testing.T) {
 }
 
 func TestStopRun_Success(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	svc := makeRunService(map[string]*model.Task{}, repo, runner)
+	svc, repo, runner := newTestRunService(t)
 
 	run := &model.Run{ID: "run-1", Status: model.PhaseRunning}
 	repo.On("GetRun", mock.Anything, "run-1").Return(run, nil)
@@ -754,9 +618,7 @@ func TestStopRun_Success(t *testing.T) {
 }
 
 func TestStopRun_TerminateError(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	svc := makeRunService(map[string]*model.Task{}, repo, runner)
+	svc, repo, runner := newTestRunService(t)
 
 	run := &model.Run{ID: "run-1", Status: model.PhaseRunning}
 	repo.On("GetRun", mock.Anything, "run-1").Return(run, nil)
@@ -772,11 +634,9 @@ func TestStopRun_TerminateError(t *testing.T) {
 
 // A run of a manual_trigger = false task is as locked as the task itself.
 func TestStopRun_ManualTriggerDisabled(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	svc := makeRunService(map[string]*model.Task{
-		"locked": {Name: "locked", ManualTrigger: false},
-	}, repo, runner)
+	svc, repo, runner := newTestRunService(t,
+		&model.Task{Name: "locked", ManualTrigger: false},
+	)
 
 	repo.On("GetRun", mock.Anything, "run-1").Return(&model.Run{ID: "run-1", TaskName: "locked", Status: model.PhaseRunning}, nil)
 
@@ -788,9 +648,7 @@ func TestStopRun_ManualTriggerDisabled(t *testing.T) {
 // A run whose task is not in the registry (ad-hoc station run, or removed by a
 // reload) has no TOML lock, so it stays stoppable.
 func TestStopRun_UnknownTaskStillStoppable(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	svc := makeRunService(map[string]*model.Task{}, repo, runner)
+	svc, repo, runner := newTestRunService(t)
 
 	repo.On("GetRun", mock.Anything, "run-1").Return(&model.Run{ID: "run-1", TaskName: "adhoc-1", Status: model.PhaseRunning}, nil)
 	runner.On("TerminateRun", "run-1").Return(nil)
@@ -802,9 +660,7 @@ func TestStopRun_UnknownTaskStillStoppable(t *testing.T) {
 // ---- DeleteRun ----
 
 func TestDeleteRun_RunNotFound(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	svc := makeRunService(map[string]*model.Task{}, repo, runner)
+	svc, repo, _ := newTestRunService(t)
 
 	repo.On("GetRun", mock.Anything, "missing").Return(nil, storage.ErrNotFound)
 
@@ -814,9 +670,7 @@ func TestDeleteRun_RunNotFound(t *testing.T) {
 }
 
 func TestDeleteRun_RunningRun_RejectsWithConflict(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	svc := makeRunService(map[string]*model.Task{}, repo, runner)
+	svc, repo, _ := newTestRunService(t)
 
 	run := &model.Run{ID: "run-1", Status: model.PhaseRunning}
 	repo.On("GetRun", mock.Anything, "run-1").Return(run, nil)
@@ -829,9 +683,7 @@ func TestDeleteRun_RunningRun_RejectsWithConflict(t *testing.T) {
 }
 
 func TestDeleteRun_PendingRun_RejectsWithConflict(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	svc := makeRunService(map[string]*model.Task{}, repo, runner)
+	svc, repo, _ := newTestRunService(t)
 
 	run := &model.Run{ID: "run-2", Status: model.PhasePending}
 	repo.On("GetRun", mock.Anything, "run-2").Return(run, nil)
@@ -843,9 +695,7 @@ func TestDeleteRun_PendingRun_RejectsWithConflict(t *testing.T) {
 }
 
 func TestDeleteRun_EndedRun_Succeeds(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	svc := makeRunService(map[string]*model.Task{}, repo, runner)
+	svc, repo, _ := newTestRunService(t)
 
 	run := &model.Run{ID: "run-3", TaskName: "t", Status: model.PhaseEnded}
 	repo.On("GetRun", mock.Anything, "run-3").Return(run, nil)
@@ -860,9 +710,7 @@ func TestDeleteRun_EndedRun_Succeeds(t *testing.T) {
 }
 
 func TestStopRun_RunPending_NotRunning(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	svc := makeRunService(map[string]*model.Task{}, repo, runner)
+	svc, repo, _ := newTestRunService(t)
 
 	run := &model.Run{ID: "run-1", Status: model.PhasePending}
 	repo.On("GetRun", mock.Anything, "run-1").Return(run, nil)
@@ -875,9 +723,7 @@ func TestStopRun_RunPending_NotRunning(t *testing.T) {
 // ---- bulkCancel ----
 
 func TestBulkCancel_InvalidSelector(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	svc := makeRunService(nil, repo, runner)
+	svc, _, _ := newTestRunService(t)
 
 	// Both IDs and MatchAll set — invalid.
 	_, err := svc.bulkCancel(t.Context(), model.RunSelector{MatchAll: true, IDs: []string{"a"}})
@@ -885,9 +731,7 @@ func TestBulkCancel_InvalidSelector(t *testing.T) {
 }
 
 func TestBulkCancel_TerminatesEachResolvedRun(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	svc := makeRunService(nil, repo, runner)
+	svc, repo, runner := newTestRunService(t)
 
 	sel := model.RunSelector{IDs: []string{"a", "b", "c"}}
 	repo.On("ResolveSelectorIDs", mock.Anything, sel, string(model.PhaseRunning)).Return(
@@ -909,12 +753,10 @@ func TestBulkCancel_TerminatesEachResolvedRun(t *testing.T) {
 }
 
 func TestBulkCancel_SkipsManualTriggerDisabled(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	svc := makeRunService(map[string]*model.Task{
-		"locked": {Name: "locked", ManualTrigger: false},
-		"open":   {Name: "open", ManualTrigger: true},
-	}, repo, runner)
+	svc, repo, runner := newTestRunService(t,
+		&model.Task{Name: "locked", ManualTrigger: false},
+		&model.Task{Name: "open", ManualTrigger: true},
+	)
 
 	sel := model.RunSelector{IDs: []string{"a", "b"}}
 	repo.On("ResolveSelectorIDs", mock.Anything, sel, string(model.PhaseRunning)).Return(
@@ -928,9 +770,7 @@ func TestBulkCancel_SkipsManualTriggerDisabled(t *testing.T) {
 }
 
 func TestBulkCancel_ResolveError(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	svc := makeRunService(nil, repo, runner)
+	svc, repo, _ := newTestRunService(t)
 
 	sel := model.RunSelector{IDs: []string{"a"}}
 	repo.On("ResolveSelectorIDs", mock.Anything, sel, string(model.PhaseRunning)).Return(nil, errors.New("db boom"))
@@ -943,26 +783,21 @@ func TestBulkCancel_ResolveError(t *testing.T) {
 // ---- bulkRerun ----
 
 func TestBulkRerun_InvalidSelector(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	svc := makeRunService(nil, repo, runner)
+	svc, _, _ := newTestRunService(t)
 
 	_, err := svc.bulkRerun(t.Context(), model.RunSelector{}) // empty IDs + not MatchAll
 	assert.Error(t, err)
 }
 
 func TestBulkRerun_TriggersOnePerTaskAndDedupes(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	tasks := map[string]*model.Task{
-		"alpha": {Name: "alpha", ManualTrigger: true, Kind: model.KindTask, Parameters: []model.TaskParam{
+	svc, repo, runner := newTestRunService(t,
+		&model.Task{Name: "alpha", ManualTrigger: true, Kind: model.KindTask, Parameters: []model.TaskParam{
 			{Kind: model.ParamArg, Key: "source"},
 		}},
-		"beta":  {Name: "beta", ManualTrigger: true, Kind: model.KindTask},
-		"svc":   {Name: "svc", ManualTrigger: true, Kind: model.KindService},
-		"noapi": {Name: "noapi", ManualTrigger: false, Kind: model.KindTask},
-	}
-	svc := makeRunService(tasks, repo, runner)
+		&model.Task{Name: "beta", ManualTrigger: true, Kind: model.KindTask},
+		&model.Task{Name: "svc", ManualTrigger: true, Kind: model.KindService},
+		&model.Task{Name: "noapi", ManualTrigger: false, Kind: model.KindTask},
+	)
 
 	sel := model.RunSelector{IDs: []string{"r1", "r2", "r3", "r4", "r5"}}
 	repo.On("ResolveSelectorIDs", mock.Anything, sel, "").Return([]storage.RunRef{
@@ -997,12 +832,7 @@ func TestBulkRerun_TriggersOnePerTaskAndDedupes(t *testing.T) {
 }
 
 func TestBulkRerun_TriggerErrorIsSkipped(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	tasks := map[string]*model.Task{
-		"alpha": {Name: "alpha", ManualTrigger: true, Kind: model.KindTask},
-	}
-	svc := makeRunService(tasks, repo, runner)
+	svc, repo, runner := newTestRunService(t, &model.Task{Name: "alpha", ManualTrigger: true, Kind: model.KindTask})
 
 	sel := model.RunSelector{IDs: []string{"r1"}}
 	repo.On("ResolveSelectorIDs", mock.Anything, sel, "").Return([]storage.RunRef{
@@ -1021,9 +851,7 @@ func TestBulkRerun_TriggerErrorIsSkipped(t *testing.T) {
 // ---- huma bulk handlers ----
 
 func TestHumaBulkCancelRuns_SignalsTroughService(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	svc := makeRunService(nil, repo, runner)
+	svc, repo, runner := newTestRunService(t)
 
 	sel := model.RunSelector{IDs: []string{"r1"}}
 	repo.On("ResolveSelectorIDs", mock.Anything, sel, string(model.PhaseRunning)).Return(
@@ -1037,9 +865,7 @@ func TestHumaBulkCancelRuns_SignalsTroughService(t *testing.T) {
 }
 
 func TestHumaBulkCancelRuns_InvalidSelectorReturnsError(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	svc := makeRunService(nil, repo, runner)
+	svc, _, _ := newTestRunService(t)
 	srv := &Server{runService: svc}
 
 	_, err := srv.humaBulkStopRuns(context.Background(),
@@ -1048,12 +874,7 @@ func TestHumaBulkCancelRuns_InvalidSelectorReturnsError(t *testing.T) {
 }
 
 func TestHumaBulkRerunRuns_ReturnsTriggeredList(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	tasks := map[string]*model.Task{
-		"alpha": {Name: "alpha", ManualTrigger: true, Kind: model.KindTask},
-	}
-	svc := makeRunService(tasks, repo, runner)
+	svc, repo, runner := newTestRunService(t, &model.Task{Name: "alpha", ManualTrigger: true, Kind: model.KindTask})
 
 	sel := model.RunSelector{IDs: []string{"r1"}}
 	repo.On("ResolveSelectorIDs", mock.Anything, sel, "").Return(
@@ -1072,9 +893,7 @@ func TestHumaBulkRerunRuns_ReturnsTriggeredList(t *testing.T) {
 }
 
 func TestHumaBulkRerunRuns_InvalidSelectorReturnsError(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	svc := makeRunService(nil, repo, runner)
+	svc, _, _ := newTestRunService(t)
 	srv := &Server{runService: svc}
 
 	_, err := srv.humaBulkRerunRuns(context.Background(),
@@ -1094,7 +913,7 @@ func TestDeleteRuns_ActiveRunsRejectedConsistently(t *testing.T) {
 	defer db.Close()
 
 	now := time.Now()
-	ended := &model.Run{ID: "run-ended", TaskName: "t", Status: model.PhaseEnded, EndReason: model.EndReasonPtr(model.ReasonSuccess), TriggeredBy: model.TriggeredByAPI, CreatedAt: now}
+	ended := &model.Run{ID: "run-ended", TaskName: "t", Status: model.PhaseEnded, EndReason: new(model.ReasonSuccess), TriggeredBy: model.TriggeredByAPI, CreatedAt: now}
 	running := &model.Run{ID: "run-running", TaskName: "t", Status: model.PhaseRunning, TriggeredBy: model.TriggeredByAPI, CreatedAt: now}
 	pending := &model.Run{ID: "run-pending", TaskName: "t", Status: model.PhasePending, TriggeredBy: model.TriggeredByAPI, CreatedAt: now}
 	for _, r := range []*model.Run{ended, running, pending} {
@@ -1124,7 +943,7 @@ func TestBulkSoftDelete_MatchAllReturnsIDsForUndo(t *testing.T) {
 	now := time.Now()
 	var ids []string
 	for i := range 5 {
-		r := &model.Run{ID: fmt.Sprintf("run-%d", i), TaskName: "t", Status: model.PhaseEnded, EndReason: model.EndReasonPtr(model.ReasonSuccess), TriggeredBy: model.TriggeredByAPI, CreatedAt: now}
+		r := &model.Run{ID: fmt.Sprintf("run-%d", i), TaskName: "t", Status: model.PhaseEnded, EndReason: new(model.ReasonSuccess), TriggeredBy: model.TriggeredByAPI, CreatedAt: now}
 		require.NoError(t, db.CreateRun(ctx, r))
 		ids = append(ids, r.ID)
 	}
@@ -1149,11 +968,8 @@ func TestBulkSoftDelete_MatchAllReturnsIDsForUndo(t *testing.T) {
 // start with wait on a task that already has a run in flight follows that run
 // to its end instead of triggering a second one.
 func TestStartTask_WaitFollowsActiveRun(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	bus := events.NewEventBus()
-	tasks := map[string]*model.Task{"t": {Name: "t", Kind: model.KindTask, ManualTrigger: true}}
-	svc := makeRunServiceWithBus(tasks, repo, runner, bus)
+	svc, repo, runner := newTestRunService(t, &model.Task{Name: "t", Kind: model.KindTask, ManualTrigger: true})
+	bus := svc.eventBus
 
 	reason := model.ReasonSuccess
 	ended := &model.Run{ID: "active", TaskName: "t", Status: model.PhaseEnded, EndReason: &reason}
@@ -1173,10 +989,7 @@ func TestStartTask_WaitFollowsActiveRun(t *testing.T) {
 // A service's instances never end on their own, so waiting on start/restart
 // is rejected up front rather than hanging until the timeout.
 func TestStartRestartService_WaitUnsupported(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	tasks := map[string]*model.Task{"svc": {Name: "svc", Kind: model.KindService, ManualTrigger: true}}
-	svc := makeRunService(tasks, repo, runner)
+	svc, _, runner := newTestRunService(t, &model.Task{Name: "svc", Kind: model.KindService, ManualTrigger: true})
 
 	_, err := svc.StartTask(context.Background(), "svc", model.TriggeredByAPI, time.Second)
 	assert.ErrorIs(t, err, ErrWaitUnsupported)
@@ -1187,10 +1000,7 @@ func TestStartRestartService_WaitUnsupported(t *testing.T) {
 }
 
 func TestStopTask_WaitReturnsOnceDrained(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	tasks := map[string]*model.Task{"svc": {Name: "svc", Kind: model.KindService, ManualTrigger: true}}
-	svc := makeRunService(tasks, repo, runner)
+	svc, _, runner := newTestRunService(t, &model.Task{Name: "svc", Kind: model.KindService, ManualTrigger: true})
 
 	runner.On("StopService", "svc").Return(nil)
 	runner.On("GetActiveRunCount", "svc").Return(2).Once()
@@ -1201,10 +1011,7 @@ func TestStopTask_WaitReturnsOnceDrained(t *testing.T) {
 }
 
 func TestStopTask_WaitTimesOut(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	tasks := map[string]*model.Task{"t": {Name: "t", Kind: model.KindTask, ManualTrigger: true}}
-	svc := makeRunService(tasks, repo, runner)
+	svc, _, runner := newTestRunService(t, &model.Task{Name: "t", Kind: model.KindTask, ManualTrigger: true})
 
 	runner.On("StopTask", "t").Return(nil)
 	runner.On("GetActiveRunCount", "t").Return(1)
@@ -1246,14 +1053,11 @@ func TestListTasks_AttachesLiveUsage(t *testing.T) {
 // TestListTasks_ServiceStopped pins that the task DTO carries the daemon's
 // operator-stop state, so a dashboard reload offers Start, not Restart.
 func TestListTasks_ServiceStopped(t *testing.T) {
-	repo := new(testutil.MockRunRepository)
-	runner := new(mockTaskRunner)
-	tasks := map[string]*model.Task{
-		"job":     {Name: "job", Kind: model.KindTask},
-		"running": {Name: "running", Kind: model.KindService},
-		"stopped": {Name: "stopped", Kind: model.KindService},
-	}
-	svc := makeRunService(tasks, repo, runner)
+	svc, _, runner := newTestRunService(t,
+		&model.Task{Name: "job", Kind: model.KindTask},
+		&model.Task{Name: "running", Kind: model.KindService},
+		&model.Task{Name: "stopped", Kind: model.KindService},
+	)
 
 	runner.On("ServiceSnapshot", "running").Return(model.ServiceSnapshot{State: model.ServiceRunning}, true)
 	runner.On("ServiceSnapshot", "stopped").Return(model.ServiceSnapshot{State: model.ServiceStopped}, true)

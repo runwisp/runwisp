@@ -8,10 +8,10 @@
     import { resolve } from "$app/paths";
     import { OverviewPage, OverviewSkeleton } from "#lib/components/dashboard/index.ts";
     import { activityWindowStart } from "#lib/components/dashboard/overview-activity.ts";
-    import { RunMotion, type DaemonStats } from "@runwisp/ui";
+    import { RunMotion } from "@runwisp/ui";
     import AsyncDataView from "#lib/components/AsyncDataView.svelte";
     import { runsApi } from "#lib/api.ts";
-    import { connectionStore, runUpdatesStore, systemStore, taskStore } from "#lib/stores/index.ts";
+    import { connectionStore, runUpdatesStore, taskStore } from "#lib/stores/index.ts";
     import { mergeRuns } from "#lib/utils/overview-runs.ts";
     import { AsyncData } from "#lib/utils/async-data.svelte.ts";
     import type { Run, RunActivity } from "@runwisp/common";
@@ -63,27 +63,6 @@
         };
     });
 
-    let stats = $derived.by<DaemonStats>(() => {
-        let completed = 0;
-        let successes = 0;
-
-        for (const r of dashState.recentRuns) {
-            if (r.status === "ended") {
-                completed++;
-                if (r.endReason === "succeeded") successes++;
-            }
-        }
-
-        const successRate = completed > 0 ? (successes / completed) * 100 : 0;
-
-        return {
-            activeTasks: dashState.runningRuns.length,
-            successRate: Math.round(successRate * 10) / 10,
-            cpuUsage: systemStore.cpuUsage,
-            memUsage: systemStore.memUsage,
-        };
-    });
-
     // Runs per hour over the last day, for the overview's activity chart. The
     // window starts on a local hour, so the bars line up with the clock.
     let activity = $state<RunActivity | undefined>();
@@ -114,6 +93,16 @@
         };
     });
 
+    function mergeIntoLists(recent: Run[], running: Run[]) {
+        dashState.recentRuns = mergeRuns(dashState.recentRuns, recent, RECENT_RUN_LIMIT);
+        dashState.runningRuns = mergeRuns(
+            dashState.runningRuns,
+            running,
+            RUNNING_RUN_LIMIT,
+            isRunning,
+        );
+    }
+
     // Runs that finish while the page is open slide into Recent activity.
     const motion = new RunMotion();
 
@@ -134,13 +123,7 @@
             const run = event.data.run;
             if (run.status === "ended") motion.markArrived(run.id);
 
-            dashState.recentRuns = mergeRuns(dashState.recentRuns, [run], RECENT_RUN_LIMIT);
-            dashState.runningRuns = mergeRuns(
-                dashState.runningRuns,
-                [run],
-                RUNNING_RUN_LIMIT,
-                isRunning,
-            );
+            mergeIntoLists([run], [run]);
 
             if (event.type === "run.created") dashState.totalRuns += 1;
         });
@@ -172,17 +155,7 @@
             // so tracking them here would make this effect re-trigger on its own
             // writes and loop until Svelte aborts it (effect_update_depth_exceeded).
             untrack(() => {
-                dashState.recentRuns = mergeRuns(
-                    dashState.recentRuns,
-                    data.recentRuns,
-                    RECENT_RUN_LIMIT,
-                );
-                dashState.runningRuns = mergeRuns(
-                    dashState.runningRuns,
-                    data.runningRuns,
-                    RUNNING_RUN_LIMIT,
-                    isRunning,
-                );
+                mergeIntoLists(data.recentRuns, data.runningRuns);
             });
         }
     });
@@ -214,7 +187,6 @@
 <AsyncDataView data={pageData}>
     {#snippet skeleton()}<OverviewSkeleton />{/snippet}
     <OverviewPage
-        {stats}
         recentRuns={dashState.recentRuns}
         runningRuns={dashState.runningRuns}
         totalRuns={dashState.totalRuns}

@@ -133,8 +133,7 @@ func TestArchiveGivesUpAfterMaxAttempts(t *testing.T) {
 	defer srv.Close()
 
 	_, err := archive(context.Background(), srv.Client(), put(srv.URL), []string{logPath}, noDelays)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "upload failed after 3 attempts")
+	require.ErrorContains(t, err, "upload failed after 3 attempts")
 	assert.Equal(t, int32(MaxAttempts), attempts.Load())
 }
 
@@ -239,8 +238,7 @@ func TestPutOnceDoesNotEchoSignedURLOnTransportError(t *testing.T) {
 
 	client := &http.Client{Transport: errorRoundTripper{err: errors.New("dial failed")}}
 	err = putOnce(context.Background(), client, put("https://upload.example/put?X-Amz-Signature=secret"), compressed, 4)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "dial failed")
+	require.ErrorContains(t, err, "dial failed")
 	assert.NotContains(t, err.Error(), "X-Amz-Signature")
 	assert.NotContains(t, err.Error(), "secret")
 }
@@ -296,15 +294,13 @@ func TestSafeClientTrustedHostBypassesIPGuard(t *testing.T) {
 
 	// Same private IP, but not the trusted host: still rejected.
 	err = put(SafeClient(false, "station.example:443"), srv.URL)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "non-public")
+	require.ErrorContains(t, err, "non-public")
 
 	// Same host, different port: not trusted.
 	other := *u
 	other.Host = u.Hostname() + ":1"
 	err = put(SafeClient(false, HostPort(&other)), srv.URL)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "non-public")
+	require.ErrorContains(t, err, "non-public")
 }
 
 func TestDialAddressesFallsBackToNextAddress(t *testing.T) {

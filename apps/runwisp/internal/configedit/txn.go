@@ -138,7 +138,12 @@ func (t *Txn) Apply(gate func() error) error {
 		}
 		op := w
 		op.path = target
-		backups = append(backups, backupFile(target))
+		backup, err := backupFile(target)
+		if err != nil {
+			rollback()
+			return &WriteError{Path: w.path, Err: err}
+		}
+		backups = append(backups, backup)
 		if err := op.perform(t.disk); err != nil {
 			rollback()
 			return &WriteError{Path: w.path, Err: err}
@@ -222,11 +227,14 @@ type fileBackup struct {
 	content []byte
 }
 
-func backupFile(path string) fileBackup {
+func backupFile(path string) (fileBackup, error) {
 	b := fileBackup{path: path, perm: DefaultPerm}
 	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return b, nil
+	}
 	if err != nil {
-		return b
+		return b, err
 	}
 	b.existed = true
 	b.content = data
@@ -236,7 +244,7 @@ func backupFile(path string) fileBackup {
 			b.owner = &ownerID{uid: int(stat.Uid), gid: int(stat.Gid)}
 		}
 	}
-	return b
+	return b, nil
 }
 
 // restore returns the file to its snapshotted state: rewriting the prior

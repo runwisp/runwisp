@@ -5,6 +5,8 @@ package tui
 
 import (
 	"image/color"
+	"slices"
+	"strconv"
 	"strings"
 
 	"charm.land/bubbles/v2/textinput"
@@ -35,10 +37,6 @@ type paramField struct {
 	includeOverride *bool
 }
 
-// comboSlots is the number of selector positions in a combo field: one per
-// option plus the trailing "custom" slot.
-func (f *paramField) comboSlots() int { return len(f.opts) + 1 }
-
 // onCustom reports whether a combo selector sits on its trailing "custom" slot,
 // where the free-text input is active.
 func (f *paramField) onCustom() bool { return f.combo && f.selIdx == len(f.opts) }
@@ -46,7 +44,10 @@ func (f *paramField) onCustom() bool { return f.combo && f.selIdx == len(f.opts)
 // cycleSel steps a combo/strict selector across its options and (for combos) the
 // custom slot, wrapping at both ends.
 func (f *paramField) cycleSel(delta int) {
-	n := f.comboSlots()
+	n := len(f.opts)
+	if f.combo {
+		n++
+	}
 	f.selIdx = (f.selIdx + delta + n) % n
 }
 
@@ -121,25 +122,23 @@ func newParamField(p model.TaskParam) paramField {
 	switch {
 	case p.Kind == model.ParamFlag:
 		f.flagOn = p.Default != nil && *p.Default == "true"
-	case len(p.Choices) > 0 && !p.AllowCustom:
-		f.strict = true
+	case len(p.Choices) > 0:
 		// Optional choices get a leading "unset" slot so the operator can
 		// decline to supply a value; required ones must pick a member.
 		if !p.Required {
 			f.opts = append(f.opts, "")
 		}
 		f.opts = append(f.opts, p.Choices...)
-		f.selIdx = defaultIndex(f.opts, p.Default)
-	case len(p.Choices) > 0 && p.AllowCustom:
+		if !p.AllowCustom {
+			f.strict = true
+			f.selIdx = max(optionIndex(f.opts, p.Default), 0)
+			break
+		}
 		// A selector over the declared choices plus a trailing "custom" slot: while
 		// a choice is selected the value is that choice; selecting custom reveals a
 		// free-text input the operator fills in. The TUI counterpart of the web
 		// ComboBox — pick or type, no floating popup.
 		f.combo = true
-		if !p.Required {
-			f.opts = append(f.opts, "")
-		}
-		f.opts = append(f.opts, p.Choices...)
 		f.input = newTextInput(nil)
 		seedCombo(&f, p.Default)
 	default:
@@ -157,7 +156,7 @@ func seedCombo(f *paramField, def *string) {
 		f.selIdx = 0
 		return
 	}
-	if i := comboSeedIndex(f.opts, def); i >= 0 {
+	if i := optionIndex(f.opts, def); i >= 0 {
 		f.selIdx = i
 		return
 	}
@@ -166,28 +165,13 @@ func seedCombo(f *paramField, def *string) {
 	f.input.CursorEnd()
 }
 
-// defaultIndex returns the index of def within opts, or 0 when def is nil or
-// absent — the seed for a strict selector's highlighted choice.
-func defaultIndex(opts []string, def *string) int {
-	if i := comboSeedIndex(opts, def); i >= 0 {
-		return i
-	}
-	return 0
-}
-
-// comboSeedIndex returns the index of def within opts, or -1 when def is nil or
-// not a listed choice (so callers can fall back to a default slot or the custom
-// slot).
-func comboSeedIndex(opts []string, def *string) int {
+// optionIndex returns the index of def within opts, or -1 when def is nil or
+// not a listed choice.
+func optionIndex(opts []string, def *string) int {
 	if def == nil {
 		return -1
 	}
-	for i, o := range opts {
-		if o == *def {
-			return i
-		}
-	}
-	return -1
+	return slices.Index(opts, *def)
 }
 
 func newTextInput(def *string) textinput.Model {
@@ -220,11 +204,7 @@ func (d *ParamFormDialog) supplied() map[string]*string {
 func (f *paramField) suppliedValue() *string {
 	switch {
 	case f.param.Kind == model.ParamFlag:
-		v := "false"
-		if f.flagOn {
-			v = "true"
-		}
-		return &v
+		return new(strconv.FormatBool(f.flagOn))
 	case f.strict, f.combo && !f.onCustom():
 		if v := f.opts[f.selIdx]; v != "" {
 			return &v
@@ -265,8 +245,7 @@ func (f *paramField) included() bool {
 // toggleInclude flips and sticks the field's include/omit state, so a blank field
 // can be forced to send an empty string or a filled one dropped.
 func (f *paramField) toggleInclude() {
-	next := !f.included()
-	f.includeOverride = &next
+	f.includeOverride = new(!f.included())
 }
 
 // includeMarker annotates a free-text field's value line with what it will send:
@@ -357,9 +336,7 @@ func (d *ParamFormDialog) activateOnClick(i int) {
 	switch {
 	case f.param.Kind == model.ParamFlag:
 		f.flagOn = !f.flagOn
-	case f.strict:
-		f.selIdx = (f.selIdx + 1) % len(f.opts)
-	case f.combo:
+	case f.strict, f.combo:
 		f.cycleSel(1)
 	}
 }
@@ -395,13 +372,11 @@ func (f *paramField) handleMainKey(keyMsg tea.KeyPressMsg) tea.Cmd {
 	switch {
 	case f.param.Kind == model.ParamFlag:
 		f.toggleFlag(key)
-	case f.strict:
-		f.stepStrict(key)
-	case f.combo:
-		switch {
-		case key == "left" || key == "h":
+	case f.strict, f.combo:
+		switch key {
+		case "left", "h":
 			f.cycleSel(-1)
-		case key == "right" || key == "l":
+		case "right", "l":
 			f.cycleSel(1)
 		}
 	default:
@@ -420,16 +395,6 @@ func (f *paramField) toggleFlag(key string) {
 	switch key {
 	case "space", "x", "left", "right", "h", "l":
 		f.flagOn = !f.flagOn
-	}
-}
-
-// stepStrict cycles a strict selector on left/right (vim h/l aliases).
-func (f *paramField) stepStrict(key string) {
-	switch {
-	case key == "left" || key == "h":
-		f.selIdx = (f.selIdx - 1 + len(f.opts)) % len(f.opts)
-	case key == "right" || key == "l":
-		f.selIdx = (f.selIdx + 1) % len(f.opts)
 	}
 }
 
@@ -487,8 +452,6 @@ func (d *ParamFormDialog) focusPrev() {
 		d.focus = (d.focus - 1 + len(d.fields)) % len(d.fields)
 		if d.hasCustomRow(d.focus) {
 			d.part = focusCustom
-		} else {
-			d.part = focusMain
 		}
 	}
 	d.syncFocus()
@@ -501,21 +464,17 @@ func (d *ParamFormDialog) focusPrev() {
 func (d *ParamFormDialog) syncFocus() {
 	for i := range d.fields {
 		f := &d.fields[i]
-		switch {
-		case f.param.Kind == model.ParamFlag, f.strict:
+		if f.param.Kind == model.ParamFlag || f.strict {
 			continue
-		case f.combo:
-			if i == d.focus && d.part == focusCustom {
-				f.input.Focus()
-			} else {
-				f.input.Blur()
-			}
-		default:
-			if i == d.focus && d.part == focusMain {
-				f.input.Focus()
-			} else {
-				f.input.Blur()
-			}
+		}
+		host := focusMain
+		if f.combo {
+			host = focusCustom
+		}
+		if i == d.focus && d.part == host {
+			f.input.Focus()
+		} else {
+			f.input.Blur()
 		}
 	}
 }
@@ -523,11 +482,7 @@ func (d *ParamFormDialog) syncFocus() {
 func (d *ParamFormDialog) View(screenWidth, screenHeight int) string {
 	dialogWidth, innerWidth := modalDimensions(screenWidth, 64, 48)
 
-	lines := []string{
-		modalEmptyLine(innerWidth),
-		modalSurfaceLine("Run "+d.taskName, innerWidth, uikit.ColorTextBright, true),
-		modalEmptyLine(innerWidth),
-	}
+	lines := modalHeader("Run "+d.taskName, innerWidth, uikit.ColorTextBright)
 	d.zones = d.zones[:0]
 	// Track the running *visual* row, not the slice length: a long value or
 	// description wraps inside modalLeftLine into several terminal rows, so one

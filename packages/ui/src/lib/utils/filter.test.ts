@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: Apache-2.0
 
+/// <reference types="node" />
 import { describe, expect, it } from "vitest";
 import { applyFilters, matchesQuery, resolvePath } from "./filter.js";
 import {

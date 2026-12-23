@@ -51,8 +51,7 @@ func TestMouseHandlers_Guards(t *testing.T) {
 
 	t.Run("handleExecViewClick with nil execView.Run returns nil cmd", func(t *testing.T) {
 		m := newTestModel(nil)
-		ev := execlist.NewExecView(nil)
-		m.execView = &ev
+		m.execView = new(execlist.NewExecView(nil))
 		if _, cmd := m.handleExecViewClick(100, 5); cmd != nil {
 			t.Fatal("expected nil cmd when execView.Run is nil")
 		}
@@ -71,14 +70,12 @@ func TestHandleMouse_MotionUpdatesHoverCoords(t *testing.T) {
 	}
 }
 
-// ─── scrollWheelUp / scrollWheelDown ─────────────────────────────────────────
+// ─── scrollWheel ─────────────────────────────────────────────────────────────
 
 func TestScrollWheelUp_WithExecViewScrollsPaneUp(t *testing.T) {
 	m := newTestModel(nil)
-	run := &model.Run{ID: "r1", TaskName: "t1", Status: model.PhaseRunning}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
-	if cmd := m.scrollWheelUp(100); cmd != nil {
+	m.execView = new(execlist.NewExecView(&model.Run{ID: "r1", TaskName: "t1", Status: model.PhaseRunning}))
+	if cmd := m.scrollWheel(100, -1); cmd != nil {
 		t.Fatalf("expected nil cmd, got %v", cmd)
 	}
 	if m.execView.HeaderFocus != execlist.HeaderFocusNone {
@@ -88,10 +85,8 @@ func TestScrollWheelUp_WithExecViewScrollsPaneUp(t *testing.T) {
 
 func TestScrollWheelDown_WithExecViewScrollsPaneDown(t *testing.T) {
 	m := newTestModel(nil)
-	run := &model.Run{ID: "r1", TaskName: "t1", Status: model.PhaseRunning}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
-	if cmd := m.scrollWheelDown(100); cmd != nil {
+	m.execView = new(execlist.NewExecView(&model.Run{ID: "r1", TaskName: "t1", Status: model.PhaseRunning}))
+	if cmd := m.scrollWheel(100, 1); cmd != nil {
 		t.Fatalf("expected nil cmd, got %v", cmd)
 	}
 }
@@ -100,7 +95,7 @@ func TestScrollWheelUp_OnInfoPageScrollsInfoView(t *testing.T) {
 	tasks := []model.Task{{Name: "t1"}}
 	m := newTestModel(tasks)
 	selectSidebarItem(&m, 4) // Info page
-	if cmd := m.scrollWheelUp(uikit.SidebarWidth + 5); cmd != nil {
+	if cmd := m.scrollWheel(uikit.SidebarWidth+5, -1); cmd != nil {
 		t.Fatalf("expected nil cmd on info page, got %v", cmd)
 	}
 }
@@ -109,7 +104,7 @@ func TestScrollWheelDown_OnInfoPageScrollsInfoView(t *testing.T) {
 	tasks := []model.Task{{Name: "t1"}}
 	m := newTestModel(tasks)
 	selectSidebarItem(&m, 4) // Info
-	if cmd := m.scrollWheelDown(uikit.SidebarWidth + 5); cmd != nil {
+	if cmd := m.scrollWheel(uikit.SidebarWidth+5, 1); cmd != nil {
 		t.Fatalf("expected nil cmd on info page, got %v", cmd)
 	}
 }
@@ -118,7 +113,7 @@ func TestScrollWheelUp_OnDebugPageScrollsDebugView(t *testing.T) {
 	tasks := []model.Task{{Name: "t1"}}
 	m := newTestModel(tasks)
 	openDebug(&m)
-	if cmd := m.scrollWheelUp(uikit.SidebarWidth + 5); cmd != nil {
+	if cmd := m.scrollWheel(uikit.SidebarWidth+5, -1); cmd != nil {
 		t.Fatalf("expected nil cmd on debug page, got %v", cmd)
 	}
 }
@@ -127,7 +122,7 @@ func TestScrollWheelDown_OnDebugPageScrollsDebugView(t *testing.T) {
 	tasks := []model.Task{{Name: "t1"}}
 	m := newTestModel(tasks)
 	openDebug(&m)
-	if cmd := m.scrollWheelDown(uikit.SidebarWidth + 5); cmd != nil {
+	if cmd := m.scrollWheel(uikit.SidebarWidth+5, 1); cmd != nil {
 		t.Fatalf("expected nil cmd on debug page, got %v", cmd)
 	}
 }
@@ -258,7 +253,7 @@ func TestHandleExecListClick_NoSelectedRunReturnsFocusOnly(t *testing.T) {
 // ─── handleMouse: full integration paths ─────────────────────────────────────
 
 // TestHandleMouse_WheelUpPress covers the wheel-up press path which routes to
-// scrollWheelUp.
+// scrollWheel.
 func TestHandleMouse_WheelUpPress(t *testing.T) {
 	m := newTestModel(nil)
 	msg := tea.MouseClickMsg{Button: tea.MouseWheelUp, X: 100, Y: 5}
@@ -272,9 +267,7 @@ func TestHandleMouse_WheelUpPress(t *testing.T) {
 // the same as the keyboard path.
 func TestHandleMouse_WheelUpToTopLoadsOlderLogs(t *testing.T) {
 	m := newTestModel(nil)
-	run := &model.Run{ID: "r-1", TaskName: "t1", Status: model.PhaseEnded}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(&model.Run{ID: "r-1", TaskName: "t1", Status: model.PhaseEnded}))
 	for n := int64(300); n < 310; n++ {
 		m.execView.Pane.AppendLogLine(n, "stdout", "line", 0)
 	}
@@ -550,7 +543,7 @@ func assertDeleteClick(t *testing.T, reason model.EndReason) {
 		ID:        "r-1234567890",
 		TaskName:  "t1",
 		Status:    model.PhaseEnded,
-		EndReason: model.EndReasonPtr(reason),
+		EndReason: new(reason),
 	}
 	ev := execlist.NewExecView(run)
 	ev.SetSize(80-uikit.SidebarWidth, 20)

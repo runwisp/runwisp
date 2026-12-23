@@ -203,10 +203,7 @@ func openLogAttach(ctx context.Context, client *apiclient.Client, baseURL string
 // before dispatch are the ones the verb ended, so they are skipped rather than
 // followed.
 func (a *logAttach) follow(ctx context.Context, out, errOut io.Writer, targets []model.TaskResponse, runIDs []string, replaced bool) error {
-	names := make([]string, len(targets))
-	for i, t := range targets {
-		names[i] = t.Name
-	}
+	names := responseNames(targets)
 	runs := slices.DeleteFunc(a.runs, func(r *model.Run) bool {
 		return !slices.Contains(names, r.TaskName) && !slices.Contains(runIDs, r.ID)
 	})
@@ -369,12 +366,10 @@ func livePatterns(args, runIDs []string) []string {
 }
 
 func matchesAny(patterns []string, name string) bool {
-	for _, p := range patterns {
-		if ok, _ := path.Match(p, name); ok {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(patterns, func(p string) bool {
+		ok, _ := path.Match(p, name)
+		return ok
+	})
 }
 
 // followLogs streams every selected run, plus — when events is set — every new

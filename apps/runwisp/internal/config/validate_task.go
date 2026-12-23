@@ -4,6 +4,7 @@
 package config
 
 import (
+	"cmp"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -106,80 +107,47 @@ func validateTaskRunUser(task *model.Task) error {
 	return nil
 }
 
+// validateTaskLimits bounds the numbers and durations of one unit. A negative
+// duration would otherwise parse but then be silently ignored (e.g. the run
+// manager only arms the timeout timer when > 0), dropping the operator's intent
+// without a word.
+//
+// restart_attempts is service-only (validated in validateServiceTask); a
+// [tasks.*] that sets it is already rejected at strict decode.
 func validateTaskLimits(task *model.Task) error {
-	if err := validateConcurrencyLimits(task); err != nil {
-		return err
-	}
-	if err := validateRetryLimits(task); err != nil {
-		return err
-	}
-	// restart_attempts is service-only (validated in validateServiceTask); a
-	// [tasks.*] that sets it is already rejected at strict decode.
-	return validateTaskDurations(task)
+	forUnit := " for " + unitKind(task) + " " + task.Name
+	return cmp.Or(
+		checkRange("max_concurrent"+forUnit, task.MaxConcurrent, MaxConcurrentCap, "must be a positive integer"),
+		checkRange("max_queued"+forUnit, model.OrDefault(task.MaxQueued, 0), MaxQueuedCap, "must be 0 or more"),
+		checkRange("jitter"+forUnit, model.OrDefault(task.Jitter, 0), JitterCap, zeroOrPositive),
+		checkRange("retry_attempts"+forUnit, task.RetryAttempts, RetryAttemptsCap, "must be non-negative"),
+		checkRange("catch_up"+forUnit, model.OrDefault(task.CatchUp, 0), CatchUpCap,
+			"must be a non-negative integer (0 skips, 1 re-runs the most recent, N re-runs up to the N most recent)"),
+		checkNotNegative("graceful_stop"+forUnit, model.OrDefault(task.GracefulStop, 0)),
+		checkNotNegative("timeout"+forUnit, model.OrDefault(task.Timeout, 0)),
+		checkNotNegative("warn_after"+forUnit, model.OrDefault(task.WarnAfter, 0)),
+		checkNotNegative("retry_delay"+forUnit, model.OrDefault(task.RetryDelay, 0)),
+		checkNotNegative("restart_delay"+forUnit, model.OrDefault(task.RestartDelay, 0)),
+	)
 }
 
-func validateConcurrencyLimits(task *model.Task) error {
-	if task.MaxConcurrent < 0 {
-		return fmt.Errorf("invalid max_concurrent for task %s: must be a positive integer", task.Name)
+const zeroOrPositive = "must be zero or a positive duration"
+
+// checkRange rejects v outside 0..limit. negative is what the error says about a
+// value below 0.
+func checkRange[T int | time.Duration](scope string, v, limit T, negative string) error {
+	if v < 0 {
+		return fmt.Errorf("invalid %s: %s", scope, negative)
 	}
-	if task.MaxConcurrent > MaxConcurrentCap {
-		return fmt.Errorf("invalid max_concurrent for task %s: %d exceeds the cap of %d", task.Name, task.MaxConcurrent, MaxConcurrentCap)
-	}
-	if task.MaxQueued != nil {
-		if *task.MaxQueued < 0 {
-			return fmt.Errorf("invalid max_queued for task %s: must be 0 or more", task.Name)
-		}
-		if *task.MaxQueued > MaxQueuedCap {
-			return fmt.Errorf("invalid max_queued for task %s: %d exceeds the cap of %d", task.Name, *task.MaxQueued, MaxQueuedCap)
-		}
+	if v > limit {
+		return fmt.Errorf("invalid %s: %v exceeds the cap of %v", scope, v, limit)
 	}
 	return nil
 }
 
-func validateRetryLimits(task *model.Task) error {
-	if task.Jitter != nil {
-		if *task.Jitter < 0 {
-			return fmt.Errorf("invalid jitter for task %s: must be zero or a positive duration", task.Name)
-		}
-		if *task.Jitter > JitterCap {
-			return fmt.Errorf("invalid jitter for task %s: %s exceeds the cap of %s", task.Name, *task.Jitter, JitterCap)
-		}
-	}
-	if task.RetryAttempts < 0 {
-		return fmt.Errorf("invalid retry_attempts for task %s: must be non-negative", task.Name)
-	}
-	if task.RetryAttempts > RetryAttemptsCap {
-		return fmt.Errorf("invalid retry_attempts for task %s: %d exceeds the cap of %d", task.Name, task.RetryAttempts, RetryAttemptsCap)
-	}
-	if task.CatchUp != nil {
-		if *task.CatchUp < 0 {
-			return fmt.Errorf("invalid catch_up for task %s: must be a non-negative integer (0 skips, 1 re-runs the most recent, N re-runs up to the N most recent)", task.Name)
-		}
-		if *task.CatchUp > CatchUpCap {
-			return fmt.Errorf("invalid catch_up for task %s: %d exceeds the cap of %d", task.Name, *task.CatchUp, CatchUpCap)
-		}
-	}
-	return nil
-}
-
-// validateTaskDurations rejects negative durations that would otherwise
-// parse but then be silently ignored (e.g. the run manager only arms the
-// timeout timer when > 0), dropping the operator's intent without a word.
-func validateTaskDurations(task *model.Task) error {
-	if task.GracefulStop != nil && *task.GracefulStop < 0 {
-		return fmt.Errorf("invalid graceful_stop for task %s: must be zero or a positive duration", task.Name)
-	}
-	if task.Timeout != nil && *task.Timeout < 0 {
-		return fmt.Errorf("invalid timeout for task %s: must be zero or a positive duration", task.Name)
-	}
-	if task.WarnAfter != nil && *task.WarnAfter < 0 {
-		return fmt.Errorf("invalid warn_after for task %s: must be zero or a positive duration", task.Name)
-	}
-	if task.RetryDelay != nil && *task.RetryDelay < 0 {
-		return fmt.Errorf("invalid retry_delay for task %s: must be zero or a positive duration", task.Name)
-	}
-	if task.RestartDelay != nil && *task.RestartDelay < 0 {
-		return fmt.Errorf("invalid restart_delay for task %s: must be zero or a positive duration", task.Name)
+func checkNotNegative(scope string, d time.Duration) error {
+	if d < 0 {
+		return fmt.Errorf("invalid %s: %s", scope, zeroOrPositive)
 	}
 	return nil
 }
@@ -226,19 +194,16 @@ func validateCatchUpOverlap(task *model.Task) error {
 }
 
 func validateTaskRetention(task *model.Task) error {
-	if err := validateKeepRuns(fmt.Sprintf("keep_runs for %s %s", unitKind(task), task.Name), task.KeepRuns); err != nil {
+	unit := unitKind(task) + " " + task.Name
+	if err := cmp.Or(
+		validateKeepRuns("keep_runs for "+unit, task.KeepRuns),
+		validateKeepRuns("keep_skips for "+unit, task.KeepSkips),
+		validateKeepFor("keep_for for "+unit, task.KeepFor),
+	); err != nil {
 		return err
 	}
-	if err := validateKeepRuns(fmt.Sprintf("keep_skips for %s %s", unitKind(task), task.Name), task.KeepSkips); err != nil {
-		return err
-	}
-	if err := validateKeepFor(fmt.Sprintf("keep_for for %s %s", unitKind(task), task.Name), task.KeepFor); err != nil {
-		return err
-	}
-	if _, err := ResolveTimezone(fmt.Sprintf("timezone for %s %s", unitKind(task), task.Name), task.Timezone); err != nil {
-		return err
-	}
-	return nil
+	_, err := ResolveTimezone("timezone for "+unit, task.Timezone)
+	return err
 }
 
 func validateServiceTask(task *model.Task) error {
@@ -269,16 +234,7 @@ func validateServiceTask(task *model.Task) error {
 // "give up after the very first failure" and is accepted like any other
 // in-range value. Mirrors validateKeepRuns's nil-vs-zero shape.
 func validateRestartAttempts(scope string, attempts *int) error {
-	if attempts == nil {
-		return nil
-	}
-	if *attempts < 0 {
-		return fmt.Errorf("invalid %s: must be non-negative", scope)
-	}
-	if *attempts > StartRetriesCap {
-		return fmt.Errorf("invalid %s: %d exceeds the cap of %d", scope, *attempts, StartRetriesCap)
-	}
-	return nil
+	return checkRange(scope, model.OrDefault(attempts, 0), StartRetriesCap, "must be non-negative")
 }
 
 // ResolveTimezone returns the *time.Location for the given IANA name. An empty
@@ -300,29 +256,14 @@ func ResolveTimezone(scope, name string) (*time.Location, error) {
 // A nil pointer means the key was omitted (inherit); an explicit 0 means "keep
 // no completed runs"; any positive integer up to KeepRunsCap is accepted.
 func validateKeepRuns(scope string, n *int) error {
-	if n == nil {
-		return nil
-	}
-	if *n < 0 {
-		return fmt.Errorf("invalid %s: must be a non-negative integer", scope)
-	}
-	if *n > KeepRunsCap {
-		return fmt.Errorf("invalid %s: %d exceeds the cap of %d", scope, *n, KeepRunsCap)
-	}
-	return nil
+	return checkRange(scope, model.OrDefault(n, 0), KeepRunsCap, "must be a non-negative integer")
 }
 
 // validateKeepFor rejects negative durations and durations above the keep_for
 // cap. Zero is the post-parse sentinel for "omitted, inherit defaults"; any
 // positive duration up to KeepForCap is accepted.
 func validateKeepFor(scope string, d time.Duration) error {
-	if d < 0 {
-		return fmt.Errorf("invalid %s: must be a positive duration", scope)
-	}
-	if d > KeepForCap {
-		return fmt.Errorf("invalid %s: %s exceeds the cap of %s", scope, d, KeepForCap)
-	}
-	return nil
+	return checkRange(scope, d, KeepForCap, "must be a positive duration")
 }
 
 // requireOneOf returns nil if value is in the allowed set. When emptyOK is

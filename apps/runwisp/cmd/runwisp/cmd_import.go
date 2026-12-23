@@ -49,8 +49,6 @@ path. Anything that can't map cleanly onto a RunWisp setting becomes an inline
 
 Add --dry-run to a saving import to see the summary and every file it would
 touch, without touching any of them.`,
-	SilenceErrors: true,
-	SilenceUsage:  true,
 	// An import reads and writes config files only, so it makes no data dir.
 	PersistentPreRunE: func(cmd *cobra.Command, _ []string) error { return resolveFlags(cmd) },
 }
@@ -69,9 +67,7 @@ System crontabs (/etc/crontab, /etc/cron.d/*) carry a user column between the
 schedule and the command. RunWisp detects them automatically — from the path,
 or from the "# m h dom mon dow user command" header — and maps that column to a
 per-task user. Force it on or off with --system / --system=false.`,
-	Args:          cobra.MaximumNArgs(1),
-	SilenceErrors: true,
-	SilenceUsage:  true,
+	Args: cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		source, err := resolveImportSource(args, os.Stdin, "crontab")
 		if err != nil {
@@ -95,9 +91,7 @@ followed relative to each file). With neither, it reads
   runwisp import supervisord /etc/supervisor/supervisord.conf
   cat /etc/supervisor/supervisord.conf | runwisp import supervisord
   runwisp import supervisord /etc/supervisor/conf.d/*.conf -o runwisp.toml`,
-	Args:          cobra.ArbitraryArgs,
-	SilenceErrors: true,
-	SilenceUsage:  true,
+	Args: cobra.ArbitraryArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runImportSupervisord(cmd.OutOrStdout(), cmd.ErrOrStderr(), os.Stdin, args, flags, importFlags)
 	},
@@ -121,9 +115,7 @@ A compose job-exec becomes a task with compose_file and compose_service, so it
 runs in the same container Ofelia ran it in. Jobs RunWisp can't run (Swarm
 services) become an inline # TODO and a note. It does not stop Ofelia: do that
 yourself, or each job runs twice.`,
-	Args:          cobra.ArbitraryArgs,
-	SilenceErrors: true,
-	SilenceUsage:  true,
+	Args: cobra.ArbitraryArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runImportOfelia(cmd.OutOrStdout(), cmd.ErrOrStderr(), os.Stdin, args, flags, importFlags)
 	},
@@ -150,9 +142,7 @@ Anything RunWisp can't model — sandboxing, socket activation, Type=notify,
 multiple ExecStart lines — becomes a note on the unit's row, so nothing is
 silently dropped. It does not disable the units: the summary prints the
 'systemctl disable --now' command to run, or each job runs twice.`,
-	Args:          cobra.ArbitraryArgs,
-	SilenceErrors: true,
-	SilenceUsage:  true,
+	Args: cobra.ArbitraryArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runImportSystemd(cmd.OutOrStdout(), cmd.ErrOrStderr(), os.Stdin, args, flags, importFlags)
 	},
@@ -168,10 +158,7 @@ func init() {
 	}
 	importCronCmd.Flags().BoolVar(&importFlags.system, "system", false, "force system-crontab parsing (user column); --system=false forces per-user. Auto-detected when unset")
 
-	importCmd.AddCommand(importCronCmd)
-	importCmd.AddCommand(importSupervisordCmd)
-	importCmd.AddCommand(importSystemdCmd)
-	importCmd.AddCommand(importOfeliaCmd)
+	importCmd.AddCommand(importCronCmd, importSupervisordCmd, importSystemdCmd, importOfeliaCmd)
 }
 
 func runImportCron(stdout, stderr io.Writer, stdin *os.File, source string, cronOpts importer.CronOptions, f Flags, opts importOpts) error {
@@ -651,15 +638,13 @@ func stageError(err error, layout configedit.Layout) error {
 				config.StagingIncludeGlob),
 		}
 	}
-	var conflict *configedit.ConflictError
-	if errors.As(err, &conflict) {
+	if conflict, ok := errors.AsType[*configedit.ConflictError](err); ok {
 		return &userFacingError{
 			title:   "import conflicts with your existing config — nothing was written",
 			details: conflict.Err.Error(),
 		}
 	}
-	var preexisting *configedit.PreexistingError
-	if errors.As(err, &preexisting) {
+	if preexisting, ok := errors.AsType[*configedit.PreexistingError](err); ok {
 		return &userFacingError{
 			title: fmt.Sprintf("%s didn't load before this import either — nothing was written", rootName),
 			details: preexisting.Err.Error() +
@@ -674,8 +659,7 @@ func stageError(err error, layout configedit.Layout) error {
 // root config. Both `import --write` and `promote` end here, so the two never
 // drift in how they phrase "we couldn't update your config".
 func configEditError(err error, layout configedit.Layout) error {
-	var write *configedit.WriteError
-	if errors.As(err, &write) {
+	if write, ok := errors.AsType[*configedit.WriteError](err); ok {
 		return &userFacingError{
 			title:   fmt.Sprintf("can't write %s", write.Path),
 			details: write.Err.Error(),

@@ -308,18 +308,12 @@ func mergeWire(root, inc *tomlConfig, incPath string, byName map[string]string) 
 // own namespace, independent of task/service/compose-alias names, so this
 // duplicate check runs separately from recordEntryOrigins/byName.
 func mergeNotifiers(root, inc *tomlConfig, incPath string) error {
-	if len(inc.Notifiers) == 0 {
-		return nil
-	}
-	if root.Notifiers == nil {
-		root.Notifiers = make(map[string]*notifierWire, len(inc.Notifiers))
-	}
-	for id, w := range inc.Notifiers {
+	for id := range inc.Notifiers {
 		if _, dup := root.Notifiers[id]; dup {
 			return fmt.Errorf("duplicate notifier id %q: already declared in another file, redeclared in %s", id, incPath)
 		}
-		root.Notifiers[id] = w
 	}
+	mergeTable(&root.Notifiers, inc.Notifiers)
 	return nil
 }
 
@@ -342,24 +336,17 @@ func recordEntryOrigins(inc *tomlConfig, incPath string, byName map[string]strin
 }
 
 // mergeEntryTables folds the included file's task/service/compose maps into the
-// root, lazily allocating each map on first use.
+// root.
 func mergeEntryTables(root, inc *tomlConfig) {
-	if len(inc.Tasks) > 0 {
-		if root.Tasks == nil {
-			root.Tasks = make(map[string]*taskWire, len(inc.Tasks))
-		}
-		maps.Copy(root.Tasks, inc.Tasks)
+	mergeTable(&root.Tasks, inc.Tasks)
+	mergeTable(&root.Services, inc.Services)
+	mergeTable(&root.Compose, inc.Compose)
+}
+
+// mergeTable copies src's entries into dst, allocating it on first use.
+func mergeTable[V any](dst *map[string]V, src map[string]V) {
+	if *dst == nil {
+		*dst = make(map[string]V, len(src))
 	}
-	if len(inc.Services) > 0 {
-		if root.Services == nil {
-			root.Services = make(map[string]*serviceWire, len(inc.Services))
-		}
-		maps.Copy(root.Services, inc.Services)
-	}
-	if len(inc.Compose) > 0 {
-		if root.Compose == nil {
-			root.Compose = make(map[string]map[string]any, len(inc.Compose))
-		}
-		maps.Copy(root.Compose, inc.Compose)
-	}
+	maps.Copy(*dst, src)
 }

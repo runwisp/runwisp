@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil/await"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -180,11 +181,7 @@ func TestServiceCutRetries_SkipsRetryBackoff(t *testing.T) {
 	svc.Start(context.Background())
 	svc.onBusEvent(failedRunEvent())
 
-	select {
-	case <-attempted:
-	case <-time.After(2 * time.Second):
-		t.Fatal("delivery was never attempted")
-	}
+	await.Recv(t, attempted, 2*time.Second, "delivery was never attempted")
 
 	deadline := 5 * time.Second
 	stopCtx, cancel := context.WithTimeout(context.Background(), deadline)
@@ -268,12 +265,8 @@ func TestOnBusEvent_AfterStopDropsWithoutPanic(t *testing.T) {
 		svc.onBusEvent(failedRunEvent())
 	}()
 
-	select {
-	case r := <-panicked:
-		require.Nil(t, r, "onBusEvent after Stop must not panic on the closed ingress channel")
-	case <-time.After(2 * time.Second):
-		t.Fatal("onBusEvent did not return after Stop")
-	}
+	r := await.Recv(t, panicked, 2*time.Second, "onBusEvent did not return after Stop")
+	require.Nil(t, r, "onBusEvent after Stop must not panic on the closed ingress channel")
 
 	assert.Equal(t, before+1, svc.droppedIngress.Load(),
 		"an event arriving after Stop must be counted as a drop, not sent on the closed channel")

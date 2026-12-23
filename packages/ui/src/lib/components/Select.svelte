@@ -313,15 +313,7 @@
                     {/if}
 
                     {#each groupedOptions.noGroup as option (option.value)}
-                        {@const index = flattenedVisibleOptions.indexOf(option)}
-                        {@render OptionItem({
-                            option,
-                            active: index === focusedIndex,
-                            selected: option.value === value,
-                            onclick: () => select(option),
-                            onsemiactive: () => (focusedIndex = index),
-                            "data-index": index,
-                        })}
+                        {@render OptionItem(option)}
                     {/each}
 
                     {#each Object.entries(groupedOptions.groups) as [groupName, groupOptions] (groupName)}
@@ -331,15 +323,7 @@
                             {groupName}
                         </div>
                         {#each groupOptions as option (option.value)}
-                            {@const index = flattenedVisibleOptions.indexOf(option)}
-                            {@render OptionItem({
-                                option,
-                                active: index === focusedIndex,
-                                selected: option.value === value,
-                                onclick: () => select(option),
-                                onsemiactive: () => (focusedIndex = index),
-                                "data-index": index,
-                            })}
+                            {@render OptionItem(option)}
                         {/each}
                     {/each}
                 </div>
@@ -358,25 +342,14 @@
     {/if}
 </div>
 
-{#snippet OptionItem({
-    option,
-    active,
-    selected,
-    onclick,
-    onsemiactive,
-    ...rest
-}: {
-    option: SelectOption;
-    active: boolean;
-    selected: boolean;
-    onclick: () => void;
-    onsemiactive: () => void;
-    [key: string]: unknown;
-})}
+{#snippet OptionItem(option: SelectOption)}
+    {@const index = flattenedVisibleOptions.indexOf(option)}
+    {@const active = index === focusedIndex}
+    {@const selected = option.value === value}
     <button
         type="button"
-        {onclick}
-        onmouseenter={onsemiactive}
+        onclick={() => select(option)}
+        onmouseenter={() => (focusedIndex = index)}
         class="
             flex w-full items-start gap-3 rounded-[3px] px-2.5 py-2 text-left {active
             ? 'bevel-neutral'
@@ -386,7 +359,7 @@
             ? 'pointer-events-none cursor-not-allowed opacity-50'
             : 'cursor-pointer'}
         "
-        {...rest}
+        data-index={index}
     >
         {#if option.icon}
             <div class="mt-0.5 shrink-0 {selected ? 'text-primary' : 'text-on-surface-faint'}">

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil/await"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -44,12 +45,8 @@ func TestDetectedURL_LoadDoesNotWaitForPersist(t *testing.T) {
 
 	done := make(chan string)
 	go func() { done <- d.Load() }()
-	select {
-	case got := <-done:
-		assert.Equal(t, "http://rw.lan:9477", got)
-	case <-time.After(5 * time.Second):
-		t.Fatal("Load blocked behind an in-flight Observe")
-	}
+	got := await.Recv(t, done, 5*time.Second, "Load blocked behind an in-flight Observe")
+	assert.Equal(t, "http://rw.lan:9477", got)
 }
 
 // TestExternalURLFor_ConfigWins: a configured external_url is never replaced

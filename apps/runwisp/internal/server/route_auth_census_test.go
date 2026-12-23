@@ -66,8 +66,7 @@ func TestRouteAuthCensus(t *testing.T) {
 		if authHeader != "" {
 			req.Header.Set("Authorization", authHeader)
 		}
-		w := httptest.NewRecorder()
-		s.router.ServeHTTP(w, req)
+		w := serveReq(s, req)
 		return w.Code
 	}
 

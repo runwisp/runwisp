@@ -49,8 +49,6 @@ works too. An @every interval counts from --after.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runSDKCron(cmd.OutOrStdout(), strings.Join(args, " "), sdkCronFlags, time.Now())
 	},
-	SilenceErrors: true,
-	SilenceUsage:  true,
 }
 
 func init() {

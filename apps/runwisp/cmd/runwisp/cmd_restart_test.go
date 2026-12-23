@@ -33,8 +33,7 @@ func TestValidateRestartConfigRejectsABrokenFile(t *testing.T) {
 	require.NoError(t, os.WriteFile(good, []byte("[tasks.x]\nrun = \"true\"\n"), 0o600))
 
 	err := validateRestartConfig(bad)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "left running")
+	require.ErrorContains(t, err, "left running")
 	assert.NoError(t, validateRestartConfig(good))
 }
 
@@ -61,13 +60,11 @@ func TestRunRestartNeedsATargetForRemoteOrToken(t *testing.T) {
 
 	controlRemote = remoteFlags{URL: "http://127.0.0.1:1"}
 	err := runRestart(restartCmd, nil, Flags{}, false)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "--url needs a target")
+	require.ErrorContains(t, err, "--url needs a target")
 
 	controlRemote = remoteFlags{Token: "tok"}
 	err = runRestart(restartCmd, nil, Flags{}, false)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "--token needs a target")
+	require.ErrorContains(t, err, "--token needs a target")
 }
 
 func TestRunningDaemonInfoIsNilWhenNothingRuns(t *testing.T) {

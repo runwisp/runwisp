@@ -27,19 +27,17 @@ func writeFilesInDir(t *testing.T, files map[string]string) string {
 
 func TestLoadEnvInline(t *testing.T) {
 	t.Run("inline table form", func(t *testing.T) {
-		path := writeTOML(t, `
+		cfg := mustLoadTOML(t, `
 [tasks.greet]
 run = "echo hi"
 env = { TASK_FLAG = "1", LANG = "C.UTF-8" }
 `)
-		cfg, err := Load(path)
-		require.NoError(t, err)
 		require.Len(t, cfg.Tasks, 1)
 		assert.Equal(t, map[string]string{"TASK_FLAG": "1", "LANG": "C.UTF-8"}, cfg.Tasks[0].Env)
 	})
 
 	t.Run("section form", func(t *testing.T) {
-		path := writeTOML(t, `
+		cfg := mustLoadTOML(t, `
 [tasks.greet]
 run = "echo hi"
 
@@ -47,8 +45,6 @@ run = "echo hi"
 TASK_FLAG = "1"
 LANG = "C.UTF-8"
 `)
-		cfg, err := Load(path)
-		require.NoError(t, err)
 		require.Len(t, cfg.Tasks, 1)
 		assert.Equal(t, map[string]string{"TASK_FLAG": "1", "LANG": "C.UTF-8"}, cfg.Tasks[0].Env)
 	})
@@ -288,8 +284,7 @@ secrets = { "1FOO" = "x" }
 		t.Run(tc.name, func(t *testing.T) {
 			path := writeTOML(t, tc.toml)
 			_, err := Load(path)
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), tc.wantErr)
+			require.ErrorContains(t, err, tc.wantErr)
 		})
 	}
 }
@@ -304,8 +299,7 @@ func TestValidateTaskEnvEntryCount(t *testing.T) {
 	}
 	path := writeTOML(t, b.String())
 	_, err := Load(path)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "exceeds the cap")
+	require.ErrorContains(t, err, "exceeds the cap")
 }
 
 // TestValidateTaskEnvCombinedCap ensures env and secrets count against one
@@ -326,8 +320,7 @@ func TestValidateTaskEnvCombinedCap(t *testing.T) {
 	}
 	path := writeTOML(t, b.String())
 	_, err := Load(path)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "exceeds the cap")
+	require.ErrorContains(t, err, "exceeds the cap")
 }
 
 func TestLoadEnvFileTakesValuesLiterally(t *testing.T) {

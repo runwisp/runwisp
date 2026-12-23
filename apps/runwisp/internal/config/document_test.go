@@ -96,8 +96,7 @@ func TestLoadDocumentErrors(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			_, err := LoadDocument(path, []byte(tc.doc))
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), tc.want)
+			require.ErrorContains(t, err, tc.want)
 		})
 	}
 }
@@ -107,8 +106,7 @@ func TestLoadDocumentErrors(t *testing.T) {
 func TestLoadDocumentUnknownKeyNamesKeyPath(t *testing.T) {
 	_, err := LoadDocument(filepath.Join(t.TempDir(), "app"),
 		[]byte(`{"tasks": {"a": {"run": "true", "retry_atempts": 3}}}`))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), `unknown key "retry_atempts" at tasks.a.retry_atempts`)
+	require.ErrorContains(t, err, `unknown key "retry_atempts" at tasks.a.retry_atempts`)
 	assert.Contains(t, err.Error(), `did you mean "retry_attempts"?`)
 	assert.NotContains(t, err.Error(), "line ")
 

@@ -107,11 +107,15 @@ func handleKeyC(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 	if m.execView == nil || m.execView.Chat == nil {
 		return m, nil, false
 	}
+	m.toggleChatLog()
+	return m, nil, true
+}
+
+func (m *Model) toggleChatLog() {
 	m.execView.ShowLog = !m.execView.ShowLog
 	if m.execView.ShowsChat() {
 		m.setLogFind(nil)
 	}
-	return m, nil, true
 }
 
 // handleFocusedListKey gives the focused dashboard or run list, and `/`, first
@@ -149,40 +153,30 @@ func (m Model) handleSlashKey() (tea.Model, tea.Cmd, bool) {
 // delegateKeyToFocusedView forwards msg to whichever sub-component currently
 // owns keyboard focus.
 func (m Model) delegateKeyToFocusedView(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
-	var cmds []tea.Cmd
-	if m.execView != nil && m.panelFocus != uikit.PanelSidebar {
-		if cmd := m.execView.Update(msg); cmd != nil {
-			cmds = append(cmds, cmd)
-		}
-		if cmd := m.maybeLoadOlderLogs(); cmd != nil {
-			cmds = append(cmds, cmd)
-		}
-	} else if m.panelFocus == uikit.PanelSidebar {
-		prevPage := m.sidebar.ActivePage()
+	switch page := m.sidebar.ActivePage(); {
+	case m.panelFocus == uikit.PanelSidebar:
 		prevTask := m.sidebar.ActiveTask()
 		m.sidebar.Update(msg)
-		if cmd := m.applySidebarSelectionChange(prevPage, prevTask); cmd != nil {
-			cmds = append(cmds, cmd)
-		}
-	} else if m.panelFocus == uikit.PanelMain && m.sidebar.ActivePage() == uikit.PageInfo {
+		return m, m.applySidebarSelectionChange(page, prevTask)
+	case m.execView != nil:
+		m.execView.Update(msg)
+		return m, m.maybeLoadOlderLogs()
+	case page == uikit.PageInfo:
 		m.infoView.Update(msg)
-	} else if m.panelFocus == uikit.PanelMain && m.sidebar.ActivePage() == uikit.PageDebug {
+	case page == uikit.PageDebug:
 		m.debugView.Update(msg)
-	} else if m.panelFocus == uikit.PanelMain && m.listPage() {
-		cmds = append(cmds, delegateToExecList(&m, msg)...)
+	case m.listPage():
+		return m, tea.Batch(delegateToExecList(&m, msg)...)
 	}
-	return m, tea.Batch(cmds...)
+	return m, nil
 }
 
 func delegateToExecList(m *Model, msg tea.KeyPressMsg) []tea.Cmd {
-	var cmds []tea.Cmd
-	if cmd := m.execList.Update(msg); cmd != nil {
-		cmds = append(cmds, cmd)
-	}
+	m.execList.Update(msg)
 	if m.execList.NeedsFetch() {
-		cmds = append(cmds, m.fetchExecWindow())
+		return []tea.Cmd{m.fetchExecWindow()}
 	}
-	return cmds
+	return nil
 }
 
 // ---------- per-key handlers ----------
@@ -248,12 +242,7 @@ func handleKeyEsc(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 		return m, m.logFind.Edit(), true
 	}
 	if m.execView != nil {
-		if m.execView.Fullscreen() {
-			m.execView.ToggleFullscreen()
-			m.updateLayout()
-			return m, m.syncMouseState(), true
-		}
-		return m, m.closeExecView(), true
+		return handleKeyBackspace(m, msg)
 	}
 	if m.panelFocus == uikit.PanelMain {
 		return m, m.focusSidebar(), true
@@ -371,31 +360,7 @@ func handleKeyEnterNotifications(m Model) (Model, tea.Cmd, bool) {
 }
 
 func handleKeyEnterHeader(m Model) (Model, tea.Cmd, bool) {
-	switch m.execView.HeaderFocus {
-	case execlist.HeaderFocusBack:
-		return m, m.closeExecView(), true
-	case execlist.HeaderFocusAction:
-		return handleKeyEnterActionButton(m)
-	case execlist.HeaderFocusDelete:
-		if m.execView.CanDelete() {
-			return m, m.confirmAction(confirmActionDelete), true
-		}
-		return m, nil, true
-	case execlist.HeaderFocusStarted, execlist.HeaderFocusDuration, execlist.HeaderFocusID:
-		return m, m.copyExecField(), true
-	case execlist.HeaderFocusParams:
-		return m, m.showRunParams(), true
-	case execlist.HeaderFocusView:
-		return handleKeyC(m, tea.KeyPressMsg{})
-	}
-	return m, nil, true
-}
-
-func handleKeyEnterActionButton(m Model) (Model, tea.Cmd, bool) {
-	if ca, ok := actionConfirm(m.execView.Action()); ok {
-		return m, m.confirmAction(ca), true
-	}
-	return m, nil, true
+	return m, m.activateHeader(m.execView.HeaderFocus), true
 }
 
 // paneAnchorNavActive reports whether the log pane is focused for frame-history
@@ -477,15 +442,13 @@ func handleKeyR(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 	if m.execView != nil {
 		return handleKeyRExecView(m)
 	}
-	return m, m.confirmAction(confirmActionTrigger), true
+	return m, m.triggerRun(m.resolveTaskName()), true
 }
 
 func handleKeyRExecView(m Model) (Model, tea.Cmd, bool) {
-	switch m.execView.Action() {
-	case execlist.ActionRetry:
-		return m, m.confirmAction(confirmActionRetry), true
-	case execlist.ActionRestartService:
-		return m, m.confirmAction(confirmActionRestartService), true
+	switch action := m.execView.Action(); action {
+	case execlist.ActionRetry, execlist.ActionRestartService:
+		return m, m.runExecAction(action), true
 	}
 	return m, nil, true
 }
@@ -552,16 +515,14 @@ func (m Model) inspectTaskName() string {
 
 func handleKeyS(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 	if m.execView != nil {
-		switch m.execView.Action() {
-		case execlist.ActionStop:
-			return m, m.confirmAction(confirmActionStop), true
-		case execlist.ActionStopService:
-			return m, m.confirmAction(confirmActionStopService), true
+		switch action := m.execView.Action(); action {
+		case execlist.ActionStop, execlist.ActionStopService:
+			return m, m.runExecAction(action), true
 		}
 		return m, nil, true
 	}
 	if m.taskHeader(m.resolveTaskName()).Offers(home.TaskButtonStop) {
-		return m, m.confirmAction(confirmActionStopService), true
+		return m, m.confirmStopService(m.resolveTaskName()), true
 	}
 	return m, nil, false
 }
@@ -571,10 +532,7 @@ func handleKeyD(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 		return m, nil, false
 	}
 	if msg.String() == "D" {
-		if m.execView.CanDelete() {
-			return m, m.confirmAction(confirmActionDelete), true
-		}
-		return m, nil, true
+		return m, m.deleteCurrentRun(), true
 	}
 	return m, m.downloadExecLog(), true
 }

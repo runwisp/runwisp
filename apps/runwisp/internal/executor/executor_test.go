@@ -18,11 +18,10 @@ import (
 	"github.com/oklog/ulid/v2"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/events"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil/await"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-func durPtr(d time.Duration) *time.Duration { return &d }
 
 // captureLogPath returns a function that, after Execute completes, yields the
 // log path published on the run.updated event envelope. The executor no
@@ -213,12 +212,8 @@ func TestExecuteReturnsWhenBackgroundedChildEscapesProcessGroup(t *testing.T) {
 	resultCh := make(chan *ExecuteResult, 1)
 	go func() { resultCh <- e.Execute(ctx, task, run) }()
 
-	select {
-	case result := <-resultCh:
-		require.NotNil(t, result)
-	case <-time.After(5 * time.Second):
-		t.Fatal("Execute must return within a bounded time even when a backgrounded child keeps stdout/stderr open past the tracked process's own exit")
-	}
+	result := await.Recv(t, resultCh, 5*time.Second, "Execute must return within a bounded time even when a backgrounded child keeps stdout/stderr open past the tracked process's own exit")
+	require.NotNil(t, result)
 }
 
 func TestExecuteStderr(t *testing.T) {

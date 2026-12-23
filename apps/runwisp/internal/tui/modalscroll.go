@@ -3,7 +3,11 @@
 
 package tui
 
-import tea "charm.land/bubbletea/v2"
+import (
+	"image/color"
+
+	tea "charm.land/bubbletea/v2"
+)
 
 // modalScroll is the scroll state of a modal whose body can outgrow the
 // screen (the key reference, frame history, task inspector). The modal keeps
@@ -72,6 +76,14 @@ func (s *modalScroll) window(body []string, rows int) []string {
 	s.total = len(body)
 	s.offset = min(s.offset, s.maxScroll())
 	return body[s.offset : s.offset+s.viewport]
+}
+
+// card is a scrolling modal's lines: the title, the window of its body that
+// fits the screen, and the footer. The body brings its own leading blank row.
+func (s *modalScroll) card(title string, fg color.Color, body []string, closeHint string, innerWidth, screenHeight int) []string {
+	lines := []string{modalEmptyLine(innerWidth), modalSurfaceLine(title, innerWidth, fg, true)}
+	lines = append(lines, s.window(body, modalBodyRows(screenHeight))...)
+	return append(lines, modalFooter(s.hint(closeHint), innerWidth)...)
 }
 
 // hint is the modal's footer: closeHint, prefixed with the scroll keys when

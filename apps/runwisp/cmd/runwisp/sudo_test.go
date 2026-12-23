@@ -151,8 +151,7 @@ func TestRunList_PointsAtTheSystemService(t *testing.T) {
 	t.Chdir(t.TempDir())
 	defaults := Flags{CfgFile: defaultConfigPath(os.Geteuid(), ""), DataDir: defaultDataDir(os.Geteuid(), "")}
 	err := runList(t.Context(), io.Discard, defaults, remoteFlags{}, false)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "RunWisp runs as the system service. Use `sudo ")
+	require.ErrorContains(t, err, "RunWisp runs as the system service. Use `sudo ")
 
 	// status and logs reach the socket, not the config; they say only the same.
 	err = localUnreachableError(defaults, fs.ErrNotExist)
@@ -211,8 +210,7 @@ func TestReload_AnotherUsersDataDirSaysWhose(t *testing.T) {
 
 	var out strings.Builder
 	err := reloadRunningDaemon(t.Context(), Flags{DataDir: private}, &out)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "cannot open the data dir")
+	require.ErrorContains(t, err, "cannot open the data dir")
 	var ufe *userFacingError
 	require.ErrorAs(t, err, &ufe)
 	assert.Contains(t, ufe.details, "belongs to")

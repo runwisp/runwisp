@@ -22,6 +22,7 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/server/auth"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/storage"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil/await"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -84,15 +85,13 @@ func TestSocketServer_EndToEnd(t *testing.T) {
 
 	// --- TCP path: no session token, no local flag → 401 ---
 	tcpReq := httptest.NewRequest("GET", "/api/runs", nil)
-	tcpW := httptest.NewRecorder()
-	s.router.ServeHTTP(tcpW, tcpReq)
+	tcpW := serveReq(s, tcpReq)
 	assert.Equal(t, http.StatusUnauthorized, tcpW.Code, "TCP without session token must be 401")
 
 	// --- Socket path: local-trusted flag on context, no session token → 200 ---
 	socketReq := httptest.NewRequest("GET", "/api/runs", nil)
 	socketReq = socketReq.WithContext(context.WithValue(socketReq.Context(), localTrustedKey{}, true))
-	socketW := httptest.NewRecorder()
-	s.router.ServeHTTP(socketW, socketReq)
+	socketW := serveReq(s, socketReq)
 	assert.Equal(t, http.StatusOK, socketW.Code, "local-trusted must skip auth")
 }
 
@@ -157,11 +156,7 @@ func TestServer_ReadySignalsAfterListenersBound(t *testing.T) {
 	errCh := make(chan error, 1)
 	go func() { errCh <- s.Start() }()
 
-	select {
-	case <-s.Ready():
-	case <-time.After(3 * time.Second):
-		t.Fatal("Ready() did not close after Start()")
-	}
+	await.Recv(t, s.Ready(), 3*time.Second, "Ready() did not close after Start()")
 
 	// Once Ready is closed the socket must actually accept connections.
 	requireSocketReady(t, s.socketPath, 2*time.Second)
@@ -181,11 +176,7 @@ func TestServer_NoHTTPServesOnlyTheSocket(t *testing.T) {
 
 	errCh := make(chan error, 1)
 	go func() { errCh <- s.Start() }()
-	select {
-	case <-s.Ready():
-	case <-time.After(3 * time.Second):
-		t.Fatal("Ready() did not close after Start()")
-	}
+	await.Recv(t, s.Ready(), 3*time.Second, "Ready() did not close after Start()")
 	requireSocketReady(t, s.socketPath, 2*time.Second)
 
 	conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", s.port), 500*time.Millisecond)

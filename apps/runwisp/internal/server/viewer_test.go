@@ -21,8 +21,7 @@ func viewerToken(t *testing.T, s *Server, password string) string {
 	t.Helper()
 	w := chapAttempt(t, s, password)
 	require.Equal(t, http.StatusOK, w.Code)
-	var resp AuthLoginBody
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	resp := decodeBody[AuthLoginBody](t, w)
 	return resp.Token
 }
 
@@ -82,10 +81,8 @@ func TestAuthStatus_ReportsReadOnly(t *testing.T) {
 	status := func(token string) AuthStatusBody {
 		req := httptest.NewRequest(http.MethodGet, "/api/auth/status", nil)
 		req.AddCookie(&http.Cookie{Name: "runwisp_jwt", Value: token})
-		w := httptest.NewRecorder()
-		s.router.ServeHTTP(w, req)
-		var body AuthStatusBody
-		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+		w := serveReq(s, req)
+		body := decodeBody[AuthStatusBody](t, w)
 		return body
 	}
 

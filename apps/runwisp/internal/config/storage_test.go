@@ -19,7 +19,7 @@ import (
 // These tests lock the parse behavior and the absence of cross-field rules.
 
 func TestStorage_UnitsParse(t *testing.T) {
-	path := writeTOML(t, `
+	cfg := mustLoadTOML(t, `
 [storage]
 max_size = "10mb"
 min_free_space = "500mb"
@@ -27,25 +27,21 @@ min_free_space = "500mb"
 [tasks.t]
 run = "echo hi"
 `)
-	cfg, err := Load(path)
-	require.NoError(t, err)
 	assert.Equal(t, int64(10*1024*1024), cfg.Storage.MaxSize)
 	assert.Equal(t, int64(500*1024*1024), cfg.Storage.MinFreeSpace)
 }
 
 func TestStorage_OmittedIsZero(t *testing.T) {
-	path := writeTOML(t, `
+	cfg := mustLoadTOML(t, `
 [tasks.t]
 run = "echo hi"
 `)
-	cfg, err := Load(path)
-	require.NoError(t, err)
 	assert.Equal(t, int64(0), cfg.Storage.MaxSize)
 	assert.Equal(t, int64(0), cfg.Storage.MinFreeSpace)
 }
 
 func TestStorage_ExplicitZero(t *testing.T) {
-	path := writeTOML(t, `
+	cfg := mustLoadTOML(t, `
 [storage]
 max_size = "0"
 min_free_space = "0"
@@ -53,8 +49,6 @@ min_free_space = "0"
 [tasks.t]
 run = "echo hi"
 `)
-	cfg, err := Load(path)
-	require.NoError(t, err)
 	assert.Equal(t, int64(0), cfg.Storage.MaxSize)
 	assert.Equal(t, int64(0), cfg.Storage.MinFreeSpace)
 }
@@ -62,7 +56,7 @@ run = "echo hi"
 // max_size and min_free_space are unrelated axes — a "small cap, large floor"
 // pairing that a cross-field check would flag is perfectly valid and loads.
 func TestStorage_NoCrossFieldValidation(t *testing.T) {
-	path := writeTOML(t, `
+	cfg := mustLoadTOML(t, `
 [storage]
 max_size = "1mb"
 min_free_space = "10gb"
@@ -70,8 +64,6 @@ min_free_space = "10gb"
 [tasks.t]
 run = "echo hi"
 `)
-	cfg, err := Load(path)
-	require.NoError(t, err)
 	assert.Equal(t, int64(1*1024*1024), cfg.Storage.MaxSize)
 	assert.Equal(t, int64(10*1024*1024*1024), cfg.Storage.MinFreeSpace)
 }
@@ -96,8 +88,7 @@ func TestStorage_NegativeRejected(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := Load(writeTOML(t, tt.toml))
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), tt.scope)
+			require.ErrorContains(t, err, tt.scope)
 		})
 	}
 }
@@ -122,8 +113,7 @@ func TestStorage_GarbageRejected(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := Load(writeTOML(t, tt.toml))
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), tt.scope)
+			require.ErrorContains(t, err, tt.scope)
 		})
 	}
 }

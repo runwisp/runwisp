@@ -112,7 +112,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case uikit.TriggerRunMsg:
 		return m.handleTriggerRun(msg)
 	case uikit.StopRunMsg:
-		m.handleStopRun(msg)
+		return m, m.handleStopRun(msg)
 	case uikit.RestartServiceMsg:
 		return m.handleRestartService(msg)
 	case uikit.StopServiceMsg:
@@ -430,26 +430,23 @@ func (m Model) handleLogLine(msg uikit.LogLineMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) handleLogRegion(msg uikit.LogRegionMsg) (tea.Model, tea.Cmd) {
-	if !m.viewingRun(msg.RunID) {
-		return m, m.streams.ContinueListeningLog(msg.RunID)
+	if m.viewingRun(msg.RunID) {
+		m.execView.Pane.SetRegion(msg.Stream, msg.Rows)
 	}
-	m.execView.Pane.SetRegion(msg.Stream, msg.Rows)
 	return m, m.streams.ContinueListeningLog(msg.RunID)
 }
 
 func (m Model) handleLogRotated(msg uikit.LogRotatedMsg) (tea.Model, tea.Cmd) {
-	if !m.viewingRun(msg.RunID) {
-		return m, m.streams.ContinueListeningLog(msg.RunID)
+	if m.viewingRun(msg.RunID) {
+		m.execView.Pane.EvictBelow(int(msg.FirstAvailable))
 	}
-	m.execView.Pane.EvictBelow(int(msg.FirstAvailable))
 	return m, m.streams.ContinueListeningLog(msg.RunID)
 }
 
 func (m Model) handleLogDropped(msg uikit.LogDroppedMsg) (tea.Model, tea.Cmd) {
-	if !m.viewingRun(msg.RunID) {
-		return m, m.streams.ContinueListeningLog(msg.RunID)
+	if m.viewingRun(msg.RunID) {
+		m.debugView.AppendLine(fmt.Sprintf("Log stream dropped %d line(s) after #%d (server backpressure)", msg.Count, msg.After))
 	}
-	m.debugView.AppendLine(fmt.Sprintf("Log stream dropped %d line(s) after #%d (server backpressure)", msg.Count, msg.After))
 	return m, m.streams.ContinueListeningLog(msg.RunID)
 }
 
@@ -586,10 +583,11 @@ func (m Model) handleTriggerRun(msg uikit.TriggerRunMsg) (tea.Model, tea.Cmd) {
 	m.logActionResult(action, msg.TaskName, msg.Err)
 	if msg.Err != nil {
 		// Concurrency limit or other error — close exec view to show the task list.
+		var closeCmd tea.Cmd
 		if m.execView != nil {
-			return m, tea.Batch(m.closeExecView(), m.dialogs.FlashError("Run failed: "+msg.Err.Error(), flashLong))
+			closeCmd = m.closeExecView()
 		}
-		return m, m.dialogs.FlashError("Run failed: "+msg.Err.Error(), flashLong)
+		return m, tea.Batch(closeCmd, m.dialogs.FlashError("Run failed: "+msg.Err.Error(), flashLong))
 	}
 	if msg.Run != nil {
 		// Run/retry is confirmed up front (no undo toast); just flash the result.
@@ -602,8 +600,12 @@ func (m Model) handleTriggerRun(msg uikit.TriggerRunMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m *Model) handleStopRun(msg uikit.StopRunMsg) {
+func (m *Model) handleStopRun(msg uikit.StopRunMsg) tea.Cmd {
 	m.logActionResult("Stopped run for", msg.TaskName, msg.Err)
+	if msg.Err != nil {
+		return m.dialogs.FlashError("Stop failed: "+msg.Err.Error(), flashLong)
+	}
+	return nil
 }
 
 func (m Model) handleDeleteRun(msg uikit.DeleteRunMsg) (tea.Model, tea.Cmd) {
@@ -613,9 +615,7 @@ func (m Model) handleDeleteRun(msg uikit.DeleteRunMsg) (tea.Model, tea.Cmd) {
 	}
 	var cmds []tea.Cmd
 	if m.currentRun() != nil && m.execView.Run.ID == msg.RunID {
-		if cmd := m.closeExecView(); cmd != nil {
-			cmds = append(cmds, cmd)
-		}
+		cmds = append(cmds, m.closeExecView())
 	}
 	cmds = append(cmds, m.fetchExecWindow())
 	// Soft delete is reversible — offer an undo that restores the run.
@@ -664,7 +664,7 @@ func (m Model) handleSchedulePause(msg uikit.SchedulePauseMsg) (tea.Model, tea.C
 	}
 	m.logActionResult(verb+" schedule of", msg.TaskName, msg.Err)
 	if msg.Err != nil {
-		return m, m.dialogs.Flash(failed+msg.Err.Error(), flashLong)
+		return m, m.dialogs.FlashError(failed+msg.Err.Error(), flashLong)
 	}
 	paused := maps.Clone(m.info.PausedTasks)
 	if paused == nil {
@@ -811,8 +811,13 @@ func (m *Model) handleDaemonInfo(msg uikit.DaemonInfoMsg) tea.Cmd {
 	if !tasksChanged {
 		return nil
 	}
-	m.info.Tasks = msg.Info.Tasks
-	m.sidebar.Rebuild(msg.Info.Tasks)
+	return m.adoptTasks(msg.Info.Tasks)
+}
+
+// adoptTasks shows a new task set, keeping the active task when it still exists.
+func (m *Model) adoptTasks(tasks []model.Task) tea.Cmd {
+	m.info.Tasks = tasks
+	m.sidebar.Rebuild(tasks)
 	m.execList.SetFilter(m.sidebar.ActiveTask())
 	m.updateLayout()
 	return m.fetchExecWindow()
@@ -857,13 +862,8 @@ func (m Model) handleReloadResult(msg uikit.ReloadResultMsg) (tea.Model, tea.Cmd
 	var cmds []tea.Cmd
 	if msg.Info != nil {
 		m.applyDaemonInfo(*msg.Info)
-		m.info.Tasks = msg.Info.Tasks
-		m.sidebar.Rebuild(msg.Info.Tasks)
-		m.execList.SetFilter(m.sidebar.ActiveTask())
-		m.recalcExecListHeight()
-		m.updateLayout()
 		// A reload clears the pause of a task it made unpausable.
-		cmds = append(cmds, m.fetchExecWindow(), m.streams.FetchTaskState())
+		cmds = append(cmds, m.adoptTasks(msg.Info.Tasks), m.streams.FetchTaskState())
 	}
 	cmds = append(cmds, m.dialogs.Flash(reloadSummary(msg.Result), flashLong))
 	return m, tea.Batch(cmds...)
@@ -943,16 +943,9 @@ func (m *Model) handleRunDeleted(evt apiclient.RunStreamEvent) tea.Cmd {
 	}
 	m.dashboard.RemoveRun(del.RunID)
 	m.execWindow.RemoveRun(del.RunID)
-	for task, run := range m.lastRuns {
-		if run.ID == del.RunID {
-			delete(m.lastRuns, task)
-		}
-	}
-	for task, run := range m.lastEnded {
-		if run.ID == del.RunID {
-			delete(m.lastEnded, task)
-		}
-	}
+	isDeleted := func(_ string, run model.Run) bool { return run.ID == del.RunID }
+	maps.DeleteFunc(m.lastRuns, isDeleted)
+	maps.DeleteFunc(m.lastEnded, isDeleted)
 	cmds := []tea.Cmd{m.scheduleActivityRefetch(), m.streams.FetchTaskState()}
 	if m.viewingRun(del.RunID) {
 		cmds = append(cmds, m.closeExecView())

@@ -12,6 +12,14 @@ import (
 
 // --- ntfy / gotify / pushover notifier validation ---------------------------
 
+// mustDecode parses a config without validating it.
+func mustDecode(t *testing.T, body string) *Config {
+	t.Helper()
+	cfg, err := decode([]byte(body), "")
+	require.NoError(t, err)
+	return cfg
+}
+
 // decodeAndValidate runs both stages a notifier block goes through: decode
 // (field ownership, inline overrides) and Validate (required keys, shapes).
 func decodeAndValidate(t *testing.T, body string) (*Config, error) {
@@ -111,8 +119,7 @@ token       = "t"
 	for want, body := range cases {
 		t.Run(want, func(t *testing.T) {
 			_, err := decodeAndValidate(t, body)
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), want)
+			require.ErrorContains(t, err, want)
 		})
 	}
 }
@@ -173,8 +180,7 @@ notify = ["phone:bad topic"]
 	for want, body := range cases {
 		t.Run(want, func(t *testing.T) {
 			_, err := decodeAndValidate(t, body)
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), want)
+			require.ErrorContains(t, err, want)
 		})
 	}
 }

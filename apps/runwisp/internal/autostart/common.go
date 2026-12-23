@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/runwisp/runwisp/apps/runwisp/internal/atomicfile"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/netguard"
 )
 
@@ -120,23 +121,7 @@ func copyBinary(src, dst string) error {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(dst), "."+filepath.Base(dst)+".*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name()) // a no-op once the rename succeeded
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Chmod(0o755); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), dst)
+	return atomicfile.Write(dst, data, 0o755)
 }
 
 // sudoOwner is the account that ran sudo: whose home a copied binary may have
@@ -218,6 +203,23 @@ func requireConfig(fsys FileSystem, path string) error {
 		return fmt.Errorf("stat config: %w", err)
 	}
 	return nil
+}
+
+// confirmProceed asks before a plan is carried out; a no is ErrAborted.
+func confirmProceed(p Prompter) error {
+	ok, err := p.Confirm("Proceed?", false)
+	if err == nil && !ok {
+		return ErrAborted
+	}
+	return err
+}
+
+// confirmUninstall is confirmProceed, plus the --purge question.
+func confirmUninstall(p Prompter, opts UninstallOptions) error {
+	if err := confirmProceed(p); err != nil || !opts.Purge {
+		return err
+	}
+	return confirmPurge(p, opts.DataDir)
 }
 
 // confirmPurge is the --purge footgun guard: the operator must type the word,

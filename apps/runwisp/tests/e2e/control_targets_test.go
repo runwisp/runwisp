@@ -21,8 +21,6 @@ import (
 // no-op (no second instance), and restart bounces the running instance.
 func TestCLIControlTargetsService(t *testing.T) {
 	t.Setenv("RUNWISP_AUTH", "off")
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
 
 	configDir := t.TempDir()
 	configPath := filepath.Join(configDir, "runwisp.toml")
@@ -36,23 +34,23 @@ autostart = false
 graceful_stop = "0s"
 `), 0o600))
 
-	daemon := startDaemon(t, projectDir, binaryPath, configPath)
+	daemon := startDaemon(t, configPath)
 	client := apiclient.New(daemon.baseURL, "")
 
 	require.Empty(t, activeRuns(t, client, "svc"), "autostart=false must not start an instance")
 
-	out, err := runCLI(t, projectDir, binaryPath, "start", "svc", "--data", daemon.dataDir, "--config", configPath)
+	out, err := runCLI(t, "start", "svc", "--data", daemon.dataDir, "--config", configPath)
 	require.NoError(t, err, "start should succeed: %s", out)
 	require.Contains(t, out, `Service "svc" started.`)
 	require.Eventually(t, func() bool { return len(activeRuns(t, client, "svc")) == 1 },
 		5*time.Second, 100*time.Millisecond, "service should have exactly one running instance")
 	firstRunID := activeRuns(t, client, "svc")[0].ID
 
-	out, err = runCLI(t, projectDir, binaryPath, "start", "svc", "--data", daemon.dataDir, "--config", configPath)
+	out, err = runCLI(t, "start", "svc", "--data", daemon.dataDir, "--config", configPath)
 	require.NoError(t, err, "second start should succeed: %s", out)
 	require.Len(t, activeRuns(t, client, "svc"), 1, "starting an already-running service must not add a second instance")
 
-	out, err = runCLI(t, projectDir, binaryPath, "restart", "svc", "--data", daemon.dataDir, "--config", configPath)
+	out, err = runCLI(t, "restart", "svc", "--data", daemon.dataDir, "--config", configPath)
 	require.NoError(t, err, "restart should succeed: %s", out)
 	require.Contains(t, out, `Service "svc" restarted.`)
 	require.Eventually(t, func() bool {
@@ -60,7 +58,7 @@ graceful_stop = "0s"
 		return len(active) == 1 && active[0].ID != firstRunID
 	}, 5*time.Second, 100*time.Millisecond, "restart should bounce the instance to a new run")
 
-	out, err = runCLI(t, projectDir, binaryPath, "stop", "svc", "--data", daemon.dataDir, "--config", configPath)
+	out, err = runCLI(t, "stop", "svc", "--data", daemon.dataDir, "--config", configPath)
 	require.NoError(t, err, "stop should succeed: %s", out)
 	require.Contains(t, out, `Service "svc" stopped.`)
 	require.Eventually(t, func() bool { return len(activeRuns(t, client, "svc")) == 0 },
@@ -74,8 +72,6 @@ graceful_stop = "0s"
 // partial failure while still stopping the others.
 func TestCLIControlTargetsTask(t *testing.T) {
 	t.Setenv("RUNWISP_AUTH", "off")
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
 
 	configDir := t.TempDir()
 	configPath := filepath.Join(configDir, "runwisp.toml")
@@ -92,21 +88,21 @@ run = "sleep 100"
 manual_trigger = false
 `), 0o600))
 
-	daemon := startDaemon(t, projectDir, binaryPath, configPath)
+	daemon := startDaemon(t, configPath)
 	client := apiclient.New(daemon.baseURL, "")
 
-	out, err := runCLI(t, projectDir, binaryPath, "start", "longtask", "--data", daemon.dataDir, "--config", configPath)
+	out, err := runCLI(t, "start", "longtask", "--data", daemon.dataDir, "--config", configPath)
 	require.NoError(t, err, "start should succeed: %s", out)
 	require.Contains(t, out, `Task "longtask" started.`)
 	require.Eventually(t, func() bool { return len(activeRuns(t, client, "longtask")) == 1 },
 		5*time.Second, 100*time.Millisecond, "start should trigger exactly one run")
 	firstRunID := activeRuns(t, client, "longtask")[0].ID
 
-	out, err = runCLI(t, projectDir, binaryPath, "start", "longtask", "--data", daemon.dataDir, "--config", configPath)
+	out, err = runCLI(t, "start", "longtask", "--data", daemon.dataDir, "--config", configPath)
 	require.NoError(t, err, "second start should succeed: %s", out)
 	require.Len(t, activeRuns(t, client, "longtask"), 1, "starting a task with an active run must be a no-op")
 
-	out, err = runCLI(t, projectDir, binaryPath, "restart", "longtask", "--data", daemon.dataDir, "--config", configPath)
+	out, err = runCLI(t, "restart", "longtask", "--data", daemon.dataDir, "--config", configPath)
 	require.NoError(t, err, "restart should succeed: %s", out)
 	require.Contains(t, out, `Task "longtask" restarted.`)
 	require.Eventually(t, func() bool {
@@ -114,7 +110,7 @@ manual_trigger = false
 		return len(active) == 1 && active[0].ID != firstRunID
 	}, 5*time.Second, 100*time.Millisecond, "restart should cancel the run and trigger exactly one fresh one")
 
-	out, err = runCLI(t, projectDir, binaryPath, "stop", "longtask", "locked", "--data", daemon.dataDir, "--config", configPath)
+	out, err = runCLI(t, "stop", "longtask", "locked", "--data", daemon.dataDir, "--config", configPath)
 	require.Error(t, err, "stop must fail overall when one target is locked: %s", out)
 	require.Contains(t, out, `Task "longtask" stopped.`)
 	require.Contains(t, out, `cannot stop "locked": manual_trigger = false in runwisp.toml`)

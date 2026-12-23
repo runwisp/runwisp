@@ -43,8 +43,7 @@ func TestLoadValidatesCron(t *testing.T) {
 		t.Run("invalid/"+tt.name, func(t *testing.T) {
 			path := writeTOML(t, "[tasks.backup]\nrun = \"echo hi\"\ncron = \""+tt.cron+"\"\n")
 			_, err := Load(path)
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), `invalid cron for task "backup"`)
+			require.ErrorContains(t, err, `invalid cron for task "backup"`)
 			assert.Contains(t, err.Error(), tt.cron)
 			// The hint teaches the accepted grammar without a docs lookup:
 			// 5-field, optional-seconds 6-field, descriptors, and @every.
@@ -62,10 +61,8 @@ func TestLoadCronWhitespaceEdges(t *testing.T) {
 	// A whitespace-only cron is NOT the empty trigger-only sentinel, so it
 	// reaches the parser and is rejected as having too few fields.
 	t.Run("whitespace-only is rejected", func(t *testing.T) {
-		path := writeTOML(t, "[tasks.t]\nrun = \"echo hi\"\ncron = \"   \"\n")
-		_, err := Load(path)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), `invalid cron for task "t"`)
+		_, err := loadTOML(t, "[tasks.t]\nrun = \"echo hi\"\ncron = \"   \"\n")
+		require.ErrorContains(t, err, `invalid cron for task "t"`)
 	})
 
 	// Surrounding and separating whitespace around a valid expression is
@@ -88,9 +85,7 @@ func TestLoadCronWhitespaceEdges(t *testing.T) {
 }
 
 func TestLoadEmptyCronIsTriggerOnly(t *testing.T) {
-	path := writeTOML(t, "[tasks.manual]\nrun = \"echo hi\"\n")
-	cfg, err := Load(path)
-	require.NoError(t, err)
+	cfg := mustLoadTOML(t, "[tasks.manual]\nrun = \"echo hi\"\n")
 	require.Len(t, cfg.Tasks, 1)
 	assert.Empty(t, cfg.Tasks[0].Cron)
 }
@@ -98,9 +93,7 @@ func TestLoadEmptyCronIsTriggerOnly(t *testing.T) {
 // An invalid per-task timezone must surface as the friendly timezone error,
 // not as a CRON_TZ parse failure from the cron validator.
 func TestLoadBadTimezoneBeatsCronError(t *testing.T) {
-	path := writeTOML(t, "[tasks.backup]\nrun = \"echo hi\"\ncron = \"0 3 * * *\"\ntimezone = \"Mars/Olympus\"\n")
-	_, err := Load(path)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "is not a valid IANA timezone")
+	_, err := loadTOML(t, "[tasks.backup]\nrun = \"echo hi\"\ncron = \"0 3 * * *\"\ntimezone = \"Mars/Olympus\"\n")
+	require.ErrorContains(t, err, "is not a valid IANA timezone")
 	assert.NotContains(t, err.Error(), "invalid cron")
 }

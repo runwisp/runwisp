@@ -3,7 +3,11 @@
 
 package importer
 
-import "github.com/runwisp/runwisp/apps/runwisp/internal/model"
+import (
+	"slices"
+
+	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
+)
 
 // This file owns the *report*: one row per job the source described, whatever
 // became of it. It is deliberately separate from the emitted TOML (blocks), so
@@ -107,10 +111,7 @@ const (
 // "adding a kind without deciding its severity" a red test rather than a
 // silently harmless note.
 func (k NoteKind) info() (slug string, blocking, unsafeLive bool) {
-	inf, ok := noteKindInfo[k]
-	if !ok {
-		return "", false, false
-	}
+	inf := noteKindInfo[k]
 	return inf.slug, inf.blocking, inf.unsafeLive
 }
 
@@ -240,8 +241,8 @@ var noteKindInfo = map[NoteKind]noteSeverity{
 		slug: "systemd-socket-activation", blocking: true, unsafeLive: true,
 	},
 	NoteSystemdRestartBehavior: {
-		// The unit didn't auto-restart, but RunWisp services always do. A change
-		// worth knowing, not a blocker.
+		// The unit's Restart= has no exact RunWisp equivalent, so the nearest one
+		// was imported. A change worth knowing, not a blocker.
 		slug: "systemd-restart-behavior", blocking: false, unsafeLive: false,
 	},
 	NoteSystemdOneshot: {slug: "systemd-oneshot", blocking: false, unsafeLive: false},
@@ -350,15 +351,7 @@ type Item struct {
 // would have run. See NoteKind.info for why that is a different question from
 // Status() == StatusBlocked — a MAILTO blocks and is perfectly safe to run.
 func (i Item) LiveEligible() bool {
-	if i.Name == "" {
-		return false
-	}
-	for _, n := range i.Notes {
-		if n.UnsafeLive() {
-			return false
-		}
-	}
-	return true
+	return i.Name != "" && !slices.ContainsFunc(i.Notes, Note.UnsafeLive)
 }
 
 // Status is the mark this row earned, computed from the row itself every time it
@@ -401,26 +394,22 @@ func (i Item) SkipReason() string {
 // "nothing to do". Only a job the live config already owns is genuinely a
 // nothing-to-do, and it carries no blocking note.
 func deriveStatus(it Item) ItemStatus {
-	for _, n := range it.Notes {
-		if n.Blocking() {
-			return StatusBlocked
-		}
-	}
-	if it.Name == "" {
+	switch {
+	case slices.ContainsFunc(it.Notes, Note.Blocking):
+		return StatusBlocked
+	case it.Name == "":
 		return StatusSkipped
-	}
-	if len(it.Notes) > 0 {
+	case len(it.Notes) > 0:
 		return StatusChanged
+	default:
+		return StatusClean
 	}
-	return StatusClean
 }
 
 // Items returns the report rows in source order. The slice is a copy, so a
 // caller filtering or sorting it can't reach back into the parse.
 func (r *Result) Items() []Item {
-	items := make([]Item, len(r.items))
-	copy(items, r.items)
-	return items
+	return slices.Clone(r.items)
 }
 
 // Notes returns the file-level notes: the ones about the source file's

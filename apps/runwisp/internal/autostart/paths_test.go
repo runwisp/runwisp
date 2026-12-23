@@ -36,8 +36,7 @@ func TestResolveBinary_Reject(t *testing.T) {
 				EvalSymlinks:   identitySymlinks,
 				HomeDir:        "/home/alice",
 			})
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), tc.want)
+			require.ErrorContains(t, err, tc.want)
 		})
 	}
 }
@@ -277,8 +276,7 @@ func TestResolveConfigPath(t *testing.T) {
 
 func TestResolveBinary_EmptyPathErrors(t *testing.T) {
 	_, _, err := ResolveBinary(ResolveBinaryOptions{})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "empty executable path")
+	require.ErrorContains(t, err, "empty executable path")
 }
 
 func TestResolveBinary_EvalSymlinksErrorFailsClosed(t *testing.T) {
@@ -292,8 +290,7 @@ func TestResolveBinary_EvalSymlinksErrorFailsClosed(t *testing.T) {
 		},
 		HomeDir: "/home/alice",
 	})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "nope")
+	require.ErrorContains(t, err, "nope")
 }
 
 func TestResolveBinary_RelativeBecomesAbsolute(t *testing.T) {
@@ -313,8 +310,7 @@ func TestResolveDataDir_ErrorsWhenNoHomeNoXDG(t *testing.T) {
 		XDGDataHome:      "",
 		BareDefaultHasDB: false,
 	})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "HOME is unset")
+	require.ErrorContains(t, err, "HOME is unset")
 }
 
 func TestTransientDataDirReason(t *testing.T) {

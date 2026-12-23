@@ -15,12 +15,13 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"path"
 	"path/filepath"
 	"strings"
 
 	"golang.org/x/mod/semver"
+
+	"github.com/runwisp/runwisp/apps/runwisp/internal/atomicfile"
 )
 
 // ReleasesURL is where release assets live, the same place get.runwisp.com
@@ -134,7 +135,7 @@ func SelfReplace(ctx context.Context, client *http.Client, releasesURL, tag, goo
 	if err != nil {
 		return fmt.Errorf("%s: %w", asset, err)
 	}
-	return replaceFile(exe, bin)
+	return atomicfile.Write(exe, bin, 0o755)
 }
 
 // assetName maps Go's platform names onto the release archive naming
@@ -193,30 +194,4 @@ func extractBinary(archive []byte) ([]byte, error) {
 			return io.ReadAll(io.LimitReader(tr, maxArchiveSize))
 		}
 	}
-}
-
-// replaceFile writes data next to dst and renames it over dst, so dst is
-// either the old binary or the complete new one, never a partial write.
-func replaceFile(dst string, data []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(dst), ".runwisp-upgrade-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name()) // no-op once renamed
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Chmod(0o755); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), dst)
 }

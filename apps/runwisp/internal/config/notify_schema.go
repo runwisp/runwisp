@@ -61,7 +61,7 @@ func parseNotifyToken(s string) (parentID, override string, hasOverride bool) {
 // toNotifyConfig translates the raw [notifiers.<id>], [[route]],
 // [notify], and per-task `notify` shorthands into a
 // resolved-but-not-secret-substituted NotifyConfig.
-func (t *tomlConfig) toNotifyConfig(taskNames []string, taskWires map[string]*taskWire, serviceNames []string, serviceWires map[string]*serviceWire) (NotifyConfig, error) {
+func (t *tomlConfig) toNotifyConfig(taskNames, serviceNames []string) (NotifyConfig, error) {
 	out := NotifyConfig{
 		GlobalNotifiers:   resolveGlobalNotifiers(t.Notify.GlobalNotifiers),
 		KeepNotifications: t.Notify.KeepNotifications,
@@ -91,8 +91,12 @@ func (t *tomlConfig) toNotifyConfig(taskNames []string, taskWires map[string]*ta
 		})
 	}
 
-	desugarTaskNotify(taskNames, taskWires, &out)
-	desugarServiceNotify(serviceNames, serviceWires, &out)
+	for _, name := range taskNames {
+		appendNotifyRoute(&out, name, t.Tasks[name].Notify)
+	}
+	for _, name := range serviceNames {
+		appendNotifyRoute(&out, name, t.Services[name].Notify)
+	}
 	appendCatchAllRoute(&out)
 
 	if err := expandInlineTokens(&out); err != nil {
@@ -138,36 +142,9 @@ func (t *tomlConfig) applyNotifyDurations(out *NotifyConfig) error {
 func buildNotifierSpecs(notifiers map[string]*notifierWire, out *NotifyConfig) error {
 	for _, id := range slices.Sorted(maps.Keys(notifiers)) {
 		n := notifiers[id]
-		spec := NotifierSpec{
-			ID:           id,
-			Type:         strings.TrimSpace(n.Type),
-			WebhookURL:   n.WebhookURL,
-			SlackChannel: n.Channel,
-			BotToken:     n.BotToken,
-			ChatID:       n.ChatID,
-			ParseMode:    n.ParseMode,
-			TemplatePath: n.TemplatePath,
-			URL:          n.URL,
-			Headers:      n.Headers,
-
-			Host:          n.Host,
-			Port:          n.Port,
-			TLSMode:       n.TLSMode,
-			TLSSkipVerify: n.TLSSkipVerify,
-			Username:      n.Username,
-			Password:      n.Password,
-			From:          n.From,
-			ReplyTo:       n.ReplyTo,
-			Recipients:    n.To,
-			CC:            n.CC,
-			BCC:           n.BCC,
-
-			SendmailPath: n.SendmailPath,
-
-			Topic: n.Topic,
-			Token: n.Token,
-			User:  n.User,
-		}
+		spec := NotifierSpec(*n)
+		spec.ID = id
+		spec.Type = strings.TrimSpace(n.Type)
 		if spec.ID == "" {
 			return fmt.Errorf("notifier: id is required")
 		}
@@ -346,35 +323,13 @@ func appendCatchAllRoute(out *NotifyConfig) {
 	out.Routes = append(out.Routes, alertRoutes("", slices.Clone(out.GlobalNotifiers))...)
 }
 
-// desugarTaskNotify converts the per-task `notify` shorthand into synthetic
-// failure routes appended to NotifyConfig.Routes. GlobalNotifiers (typically
-// ["inapp"]) are appended automatically so a per-task slack route still lights
-// up the in-app bell unless the operator explicitly cleared the default.
-func desugarTaskNotify(taskNames []string, taskWires map[string]*taskWire, out *NotifyConfig) {
-	for _, name := range taskNames {
-		w := taskWires[name]
-		if w == nil {
-			continue
-		}
-		appendNotifyRoute(out, name, w.Notify)
-	}
-}
-
-func desugarServiceNotify(names []string, wires map[string]*serviceWire, out *NotifyConfig) {
-	for _, name := range names {
-		w := wires[name]
-		if w == nil {
-			continue
-		}
-		appendNotifyRoute(out, name, w.Notify)
-	}
-}
-
 // appendNotifyRoute turns a unit's `notify` list into synthetic routes that
 // fire on the task's classified-failure bit (MatchFailure), so a missed run
 // reaches it by default and demoting `missed` silences it — no hand-authored
 // route rewrite, no notify-side mute — and on its long_running warning. Other
-// non-failure outcomes are routed with an explicit [[route]].
+// non-failure outcomes are routed with an explicit [[route]]. GlobalNotifiers
+// (typically ["inapp"]) are added so a per-unit slack route still lights up the
+// in-app bell unless the operator explicitly cleared the default.
 func appendNotifyRoute(out *NotifyConfig, taskName string, notify []string) {
 	if len(notify) == 0 {
 		return
@@ -459,7 +414,7 @@ func validateNotifierFieldsForType(id, typ string, n *notifierWire) error {
 		set    bool
 	}{
 		{"webhook_url", []string{"slack", "discord"}, n.WebhookURL != ""},
-		{"channel", []string{"slack"}, n.Channel != ""},
+		{"channel", []string{"slack"}, n.SlackChannel != ""},
 		{"bot_token", []string{"telegram"}, n.BotToken != ""},
 		{"chat_id", []string{"telegram"}, n.ChatID != ""},
 		{"parse_mode", []string{"telegram"}, n.ParseMode != ""},
@@ -471,7 +426,7 @@ func validateNotifierFieldsForType(id, typ string, n *notifierWire) error {
 		{"password", []string{"smtp"}, n.Password != ""},
 		{"from", []string{"smtp", "sendmail"}, n.From != ""},
 		{"reply_to", []string{"smtp", "sendmail"}, n.ReplyTo != ""},
-		{"to", []string{"smtp", "sendmail"}, len(n.To) > 0},
+		{"to", []string{"smtp", "sendmail"}, len(n.Recipients) > 0},
 		{"cc", []string{"smtp", "sendmail"}, len(n.CC) > 0},
 		{"bcc", []string{"smtp", "sendmail"}, len(n.BCC) > 0},
 		{"sendmail_path", []string{"sendmail"}, n.SendmailPath != ""},

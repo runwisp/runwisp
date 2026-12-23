@@ -215,21 +215,30 @@ func (m *defaultTaskManager) registerProcess(runID string, proc *executor.Proces
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	ar := m.activeRunLocked(runID)
+	if ar == nil {
+		return
+	}
+	if proc.ForceKill != nil {
+		ar.ForceKill = proc.ForceKill
+	}
+	if start != "" {
+		ar.Run.Pgid, ar.Run.ProcessStart = proc.Pid, start
+		m.persistence.PersistExisting(ar.Run)
+	}
+}
+
+// activeRunLocked finds an in-flight run of any task by its ID, or nil. Caller
+// holds m.mu (either mode).
+func (m *defaultTaskManager) activeRunLocked(runID string) *ActiveRun {
 	for _, ts := range m.allTaskStates() {
 		for _, ar := range ts.active {
-			if ar.Run.ID != runID {
-				continue
+			if ar.Run.ID == runID {
+				return ar
 			}
-			if proc.ForceKill != nil {
-				ar.ForceKill = proc.ForceKill
-			}
-			if start != "" {
-				ar.Run.Pgid, ar.Run.ProcessStart = proc.Pid, start
-				m.persistence.PersistExisting(ar.Run)
-			}
-			return
 		}
 	}
+	return nil
 }
 
 // allTaskStates returns every taskState the manager currently tracks: live
@@ -379,7 +388,7 @@ func (m *defaultTaskManager) finalizeOrphanedQueue(ts *taskState) []*model.Run {
 	}
 	runs := make([]*model.Run, 0, len(ts.queue))
 	for _, run := range ts.queue {
-		m.endOrphanedPending(run)
+		m.endUnstarted(nil, run, model.ReasonSkipped)
 		runs = append(runs, run)
 	}
 	ts.queue = nil
@@ -395,7 +404,7 @@ func (m *defaultTaskManager) finalizeOrphanedQueue(ts *taskState) []*model.Run {
 func (m *defaultTaskManager) retireOrphaned(runs []*model.Run) {
 	for _, r := range runs {
 		m.gate.onComplete(r.ID)
-		m.publishTerminal(events.EventRunFailed, r, "")
+		m.publishTerminal(r, "")
 	}
 }
 
@@ -447,9 +456,7 @@ func (m *defaultTaskManager) RemoveTask(taskName string) {
 	if ts.task.Kind.IsService() && ts.supervisor != nil {
 		ts.supervisor.MarkStopped()
 		ts.bookkeepingStop = true
-		for _, ar := range ts.active {
-			ar.Cancel()
-		}
+		ts.cancelActive()
 	}
 
 	delete(m.tasks, taskName)
@@ -580,17 +587,9 @@ func (m *defaultTaskManager) TriggerRunWithOptions(taskName string, options Trig
 	if !isService {
 		action, actionErr := m.evaluateConcurrency(ts, run, ts.task.MaxConcurrentValue())
 		switch action {
-		case actionRejected:
-			run.End(run.TaskFor(ts.task), model.ReasonSkipped, -1, m.clock())
-			run.StreakID = ts.endStreak(run)
-			m.persistence.PersistExisting(run)
-			publishTerminal = func() { m.publishTerminal(events.EventRunFailed, run, "") }
-			return run.Copy(), actionErr
-		case actionQueueFull:
-			run.End(run.TaskFor(ts.task), model.ReasonQueueFull, -1, m.clock())
-			run.StreakID = ts.endStreak(run)
-			m.persistence.PersistExisting(run)
-			publishTerminal = func() { m.publishTerminal(events.EventRunFailed, run, "") }
+		case actionRejected, actionQueueFull:
+			m.endRejected(ts, run, action)
+			publishTerminal = func() { m.publishTerminal(run, "") }
 			return run.Copy(), actionErr
 		case actionQueued:
 			// The run sits in the queue; queueProcessLoop will later hand it to a
@@ -610,6 +609,18 @@ func (m *defaultTaskManager) TriggerRunWithOptions(taskName string, options Trig
 	snapshot := run.Copy()
 	m.startRun(ts.task, run)
 	return snapshot, nil
+}
+
+// endRejected ends and saves a run the overlap policy turned away. The caller
+// publishes its terminal event once m.mu is released. Caller holds m.mu.
+func (m *defaultTaskManager) endRejected(ts *taskState, run *model.Run, action concurrencyAction) {
+	reason := model.ReasonSkipped
+	if action == actionQueueFull {
+		reason = model.ReasonQueueFull
+	}
+	run.End(run.TaskFor(ts.task), reason, -1, m.clock())
+	run.StreakID = ts.endStreak(run)
+	m.persistence.PersistExisting(run)
 }
 
 // reserveServiceInstanceLocked refuses a stopped service and reserves an
@@ -704,7 +715,7 @@ func (m *defaultTaskManager) recordPhantomRun(taskName string, at time.Time, rea
 	var run *model.Run
 	defer func() {
 		if run != nil {
-			m.publishTerminal(events.EventRunFailed, run, errText)
+			m.publishTerminal(run, errText)
 		}
 	}()
 	defer m.mu.Unlock()

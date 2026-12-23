@@ -37,21 +37,13 @@ func TestCaptureTUIDemo(t *testing.T) {
 	if castFile == "" {
 		t.Skip("set RUNWISP_TUI_CAST_FILE to record the animated TUI demo")
 	}
-
-	projectDir := runwispProjectDir(t)
-	// The moon task passes its version-stamped `~:build` binary so the TUI
-	// shows the release version; the e2e fallback build reports 0.0.0-dev.
-	binaryPath := os.Getenv("RUNWISP_TUI_SHOOT_BINARY")
-	if binaryPath == "" {
-		binaryPath = buildRunwispBinary(t, projectDir)
-	}
 	dataDir := testutil.ShortTempDir(t)
 	configPath := filepath.Join(dataDir, "runwisp.toml")
-	seedDemoConfig(t, projectDir, binaryPath, configPath, dataDir)
+	seedDemoConfig(t, configPath, dataDir)
 	speedUpDemoTasks(t, configPath)
-	daemon := startDaemonOn(t, projectDir, binaryPath, configPath, dataDir, reserveTCPPort(t))
+	daemon := startDaemonOn(t, configPath, dataDir, reserveTCPPort(t))
 
-	s := startRemoteTUIEnv(t, projectDir, binaryPath, configPath, daemon,
+	s := startRemoteTUIEnv(t, configPath, daemon,
 		"TERM=xterm-256color", "COLORTERM=truecolor")
 	defer s.forceStop()
 

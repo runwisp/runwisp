@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Errors for an invalid `cron` expression read more plainly. A range that starts with `*` or `?` (such as `*-5`) is now rejected.
 - A task's or run's live CPU in the web UI, the TUI, the REST API (`cpuPercent`) and `runwisp_task_cpu_percent` is a share of the whole machine: 100% means every core is busy, not one core. **Migration**: divide alert thresholds on `runwisp_task_cpu_percent` by the number of cores, and stop dividing `cpuPercent` by it.
 - The dashboard's System resources card is now called Resources, shows the last 5 minutes, and drops its High load / Steady badge.
 - On Linux, the host CPU on the dashboard, in the TUI, in `GET /api/system` and in `runwisp_daemon_cpu_percent` is the CPU actually used, not the load average.
@@ -39,6 +40,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Stopping a service while it starts or restarts no longer leaves instances running.
 - A coalesced in-app notification takes the severity of its newest occurrence.
 - A task printing an ANSI cursor-move sequence with an enormous coordinate no longer makes the daemon allocate without bound.
+- The web UI login screen says what went wrong when it can't reach the daemon, instead of calling the password invalid.
+- The Filter button on the web UI Runs page counts a picked task once, not twice.
+- `runwisp import` and `runwisp service uninstall` leave a config file they can't read alone. Before, undoing a failed change could delete it.
+- Config errors about a service's `timeout`, `restart_delay`, `secrets` and similar keys name the service instead of calling it a task.
+- In the TUI's log search you can type `j` and `k`, and Enter searches again after you switch regex or case.
+- The TUI says so when stopping a run fails, and shows a failed pause or resume as an error.
+- The REST API answers 404, 409 or 503 instead of 500 when a request meets a task that was just removed, a stopped service or a daemon that is shutting down.
 
 ## [1.14.0] - 2026-12-15
 

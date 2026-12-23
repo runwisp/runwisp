@@ -76,11 +76,7 @@ func (d *RunDetailDialog) View(screenWidth, screenHeight int) string {
 		title = fmt.Sprintf("%s #%d", run.TaskName, run.InstanceIndex+1)
 	}
 
-	lines := []string{
-		modalEmptyLine(innerWidth),
-		modalSurfaceLine(title, innerWidth, uikit.ColorTextBright, true),
-		modalEmptyLine(innerWidth),
-	}
+	lines := modalHeader(title, innerWidth, uikit.ColorTextBright)
 	lines = append(lines, d.facts(row)...)
 	_, hasParent := d.ParentRef()
 	footer := "esc close"
@@ -88,9 +84,7 @@ func (d *RunDetailDialog) View(screenWidth, screenHeight int) string {
 		footer = "enter open parent · esc close"
 	}
 	lines = append(lines, modalFooter(footer, innerWidth)...)
-
-	box := renderModalBox(screenWidth, screenHeight, dialogWidth, uikit.ColorPrimary, lines)
-	return box.view
+	return renderModalBox(screenWidth, screenHeight, dialogWidth, uikit.ColorPrimary, lines).view
 }
 
 // facts renders the run's metadata rows, omitting any that don't apply (no exit

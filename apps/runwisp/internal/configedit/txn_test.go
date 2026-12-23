@@ -218,7 +218,8 @@ func TestFileBackup_RestoreUsesAtomicReplace(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "a.toml")
 	require.NoError(t, os.WriteFile(path, []byte("original\n"), 0o644))
-	b := backupFile(path)
+	b, err := backupFile(path)
+	require.NoError(t, err)
 
 	// The write this backup exists to undo — an in-place rewrite, so it does
 	// not itself touch the inode.
@@ -235,6 +236,26 @@ func TestFileBackup_RestoreUsesAtomicReplace(t *testing.T) {
 	afterIno := after.Sys().(*syscall.Stat_t).Ino
 	assert.NotEqual(t, changedIno, afterIno,
 		"restore must replace the file via rename (a new inode), not rewrite it in place")
+}
+
+// TestTxn_RefusesAFileItCannotBackUp: a file that exists but can't be read has
+// no pre-image to roll back to, so it must be left alone, not replaced and then
+// deleted by a rollback that thinks it never existed.
+func TestTxn_RefusesAFileItCannotBackUp(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every file")
+	}
+	path := filepath.Join(t.TempDir(), "a.toml")
+	require.NoError(t, os.WriteFile(path, []byte("original\n"), 0o200))
+
+	txn := New()
+	txn.Write(path, []byte("new\n"), DefaultPerm)
+	err := txn.Apply(func() error { return errors.New("gate says no") })
+
+	var writeErr *WriteError
+	require.ErrorAs(t, err, &writeErr)
+	require.NoError(t, os.Chmod(path, 0o600))
+	assert.Equal(t, "original\n", readFile(t, path))
 }
 
 // TestTxn_LeavesNoTempFiles guards against the temp+rename mechanism littering

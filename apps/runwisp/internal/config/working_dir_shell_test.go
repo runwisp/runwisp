@@ -85,8 +85,7 @@ run = "echo hi"
 shell = "bash"
 `)
 	_, err := Load(cfgPath)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "must be an absolute path")
+	require.ErrorContains(t, err, "must be an absolute path")
 }
 
 func TestShell_RejectedOnCompose(t *testing.T) {
@@ -100,8 +99,7 @@ shell           = "/bin/bash"
 		[]byte("services:\n  web:\n    image: nginx\n"), 0644))
 
 	_, err := Load(cfgPath)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "shell is not supported on compose")
+	require.ErrorContains(t, err, "shell is not supported on compose")
 }
 
 // TestWorkingDir_TildeResolvesToTheDaemonsHomeWithoutAUser is the ordinary case:

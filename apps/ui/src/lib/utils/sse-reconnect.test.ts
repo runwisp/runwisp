@@ -6,30 +6,7 @@ import { createLogger } from "@runwisp/common";
 import type { SSEStream } from "#lib/adapters/browser.ts";
 import type { SSEErrorInfo } from "./event-source";
 import { createReconnectingConnection, type ReconnectingConnection } from "./sse-reconnect";
-
-// ─── FakeEventSource ──────────────────────────────────────────────────────────
-
-class FakeEventSource implements SSEStream {
-    readonly readyState = 1;
-    onopen: ((ev: Event) => unknown) | null = null;
-    onerror: ((ev: Event) => unknown) | null = null;
-    onmessage: ((ev: MessageEvent) => unknown) | null = null;
-    closed = false;
-
-    close(): void {
-        this.closed = true;
-    }
-
-    addEventListener(): void {}
-
-    fireOpen(): void {
-        this.onopen?.(new Event("open"));
-    }
-
-    fireError(evt: Event = new Event("error")): void {
-        this.onerror?.(evt);
-    }
-}
+import { FakeEventSource } from "../../../test/fake-event-source";
 
 const openConnections: ReconnectingConnection[] = [];
 
@@ -85,7 +62,7 @@ describe("createReconnectingConnection", () => {
         const es = new FakeEventSource();
         const onOpen = vi.fn();
         connect({ createEventSource: () => es, onOpen });
-        es.fireOpen();
+        es.open();
         expect(onOpen).toHaveBeenCalledOnce();
     });
 
@@ -107,7 +84,7 @@ describe("createReconnectingConnection", () => {
         });
         const first = conn.getStream();
         if (!(first instanceof FakeEventSource)) throw new Error("no stream");
-        first.fireError();
+        first.error();
         conn.dispose();
         vi.runAllTimers();
         expect(callCount).toBe(1);
@@ -117,7 +94,7 @@ describe("createReconnectingConnection", () => {
         const es = new FakeEventSource();
         const errors: SSEErrorInfo[] = [];
         connect({ createEventSource: () => es, onError: (info) => errors.push(info) });
-        es.fireError(Object.assign(new Event("error"), { status: 503 }));
+        es.error({ status: 503 });
         expect(errors).toHaveLength(1);
         expect(errors[0]?.status).toBe(503);
     });
@@ -132,7 +109,7 @@ describe("createReconnectingConnection", () => {
                 return es;
             },
         });
-        esList[0]?.fireError();
+        esList[0]?.error();
         expect(esList).toHaveLength(1);
         vi.advanceTimersByTime(3001);
         expect(esList).toHaveLength(2);
@@ -149,7 +126,7 @@ describe("createReconnectingConnection", () => {
             },
         });
         for (let i = 0; i < 10; i++) {
-            esList[esList.length - 1]?.fireError();
+            esList[esList.length - 1]?.error();
             vi.advanceTimersByTime(60000);
         }
         expect(esList.length).toBeGreaterThan(1);

@@ -60,8 +60,7 @@ run      = "/bin/job"
 env_base = "cron"
 `)
 	_, err := Load(cfgPath)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "env_base")
+	require.ErrorContains(t, err, "env_base")
 }
 
 // TestEnvBase_RejectedOnCompose: a container never inherits the daemon's
@@ -78,8 +77,7 @@ env_base        = "clean"
 		[]byte("services:\n  web:\n    image: nginx\n"), 0644))
 
 	_, err := Load(cfgPath)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "env_base is not supported on compose")
+	require.ErrorContains(t, err, "env_base is not supported on compose")
 }
 
 // TestEnvBase_ReachesTheExecutionDef guards the wiring rather than the parse:

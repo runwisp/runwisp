@@ -56,8 +56,7 @@ func TestResolveTargets(t *testing.T) {
 
 	t.Run("glob matching only locked entries is an error", func(t *testing.T) {
 		_, _, err := resolveTargets([]string{"locked-*"}, tasks, false, controllableTargets)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "matched no controllable")
+		require.ErrorContains(t, err, "matched no controllable")
 	})
 
 	t.Run("read-only glob includes locked entries", func(t *testing.T) {
@@ -71,14 +70,12 @@ func TestResolveTargets(t *testing.T) {
 
 	t.Run("glob with no match at all is an error", func(t *testing.T) {
 		_, _, err := resolveTargets([]string{"nope-*"}, tasks, false, controllableTargets)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), `"nope-*"`)
+		require.ErrorContains(t, err, `"nope-*"`)
 	})
 
 	t.Run("invalid pattern is an error", func(t *testing.T) {
 		_, _, err := resolveTargets([]string{"["}, tasks, false, controllableTargets)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "invalid pattern")
+		require.ErrorContains(t, err, "invalid pattern")
 	})
 
 	t.Run("dedupes overlapping literal and glob matches, preserving order", func(t *testing.T) {
@@ -96,14 +93,12 @@ func TestResolveTargets(t *testing.T) {
 
 	t.Run("run ID is an unknown name when run IDs aren't allowed", func(t *testing.T) {
 		_, _, err := resolveTargets([]string{runID}, tasks, false, controllableTargets)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), runID)
+		require.ErrorContains(t, err, runID)
 	})
 
 	t.Run("unknown literal name is an error with a suggestion", func(t *testing.T) {
 		_, _, err := resolveTargets([]string{"wbe"}, tasks, true, controllableTargets)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), `Did you mean "web"?`)
+		require.ErrorContains(t, err, `Did you mean "web"?`)
 	})
 }
 
@@ -145,8 +140,7 @@ func TestResolveTargets_PauseFilters(t *testing.T) {
 	assert.Equal(t, []string{"paused"}, names(got))
 
 	_, _, err = resolveTargets([]string{"n*"}, tasks, false, pausedTargets)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "matched no paused task")
+	require.ErrorContains(t, err, "matched no paused task")
 
 	got, _, err = resolveTargets([]string{"web"}, tasks, false, pausableTargets)
 	require.NoError(t, err, "a literal name still reaches the server, which explains the refusal")

@@ -320,8 +320,7 @@ func TestConfirmHelpers_Guards(t *testing.T) {
 	t.Run("confirmStop with non-running run returns nil", func(t *testing.T) {
 		m := newTestModel(nil)
 		run := &model.Run{ID: "r1", TaskName: "t1", Status: model.PhaseEnded}
-		ev := execlist.NewExecView(run)
-		m.execView = &ev
+		m.execView = new(execlist.NewExecView(run))
 		if m.confirmStop() != nil {
 			t.Fatal("expected nil cmd for non-running run")
 		}
@@ -368,8 +367,7 @@ func TestDeleteCurrentRun_ActsImmediately(t *testing.T) {
 	m := newTestModel(nil)
 	r := model.ReasonSuccess
 	run := &model.Run{ID: "r1", TaskName: "t1", Status: model.PhaseEnded, EndReason: &r}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(run))
 
 	if !m.execView.CanDelete() {
 		t.Fatal("precondition: ended run with EndReason must be deletable")
@@ -386,8 +384,7 @@ func TestDeleteCurrentRun_ActsImmediately(t *testing.T) {
 func TestShowRunParams_OpensDialogWhenRunHasParams(t *testing.T) {
 	m := newTestModel(nil)
 	run := &model.Run{ID: "r1", TaskName: "t1", Status: model.PhaseEnded, Params: map[string]string{"k": "v"}}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(run))
 
 	m.showRunParams()
 	if !m.dialogs.Has(dlgRunParams) {
@@ -398,8 +395,7 @@ func TestShowRunParams_OpensDialogWhenRunHasParams(t *testing.T) {
 func TestShowRunParams_NoopWhenNoParams(t *testing.T) {
 	m := newTestModel(nil)
 	run := &model.Run{ID: "r1", TaskName: "t1", Status: model.PhaseEnded}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(run))
 
 	m.showRunParams()
 	if m.dialogs.Has(dlgRunParams) {
@@ -412,8 +408,7 @@ func TestShowRunParams_NoopWhenNoParams(t *testing.T) {
 func TestDeleteCurrentRun_GuardsAgainstRunning(t *testing.T) {
 	m := newTestModel(nil)
 	run := &model.Run{ID: "r1", TaskName: "t1", Status: model.PhaseRunning}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(run))
 
 	if m.deleteCurrentRun() != nil {
 		t.Fatal("expected nil cmd for running run")
@@ -424,7 +419,7 @@ func TestDeleteCurrentRun_GuardsAgainstRunning(t *testing.T) {
 }
 
 // TestConfirmAction_DispatchesToEveryAction exercises the switch inside
-// confirmAction. Each variant either queues a confirm dialog or returns nil
+// runExecAction, plus trigger and delete. Each variant either queues a confirm dialog or returns nil
 // (when its dispatcher's own guards fail). Verifies the action enum is wired
 // up for every value, plus the default branch via an invalid value.
 func TestConfirmAction_DispatchesToEveryAction(t *testing.T) {
@@ -436,7 +431,7 @@ func TestConfirmAction_DispatchesToEveryAction(t *testing.T) {
 	t.Run("Trigger queues a confirm dialog", func(t *testing.T) {
 		m := newTestModel(tasks)
 		selectSidebarItem(&m, 3)
-		m.confirmAction(confirmActionTrigger)
+		m.triggerRun(m.resolveTaskName())
 		if !m.dialogs.Has(dlgConfirm) {
 			t.Fatal("expected Trigger to queue a confirm dialog")
 		}
@@ -445,7 +440,7 @@ func TestConfirmAction_DispatchesToEveryAction(t *testing.T) {
 	t.Run("RestartService routes via service task", func(t *testing.T) {
 		m := newTestModel(tasks)
 		selectSidebarItem(&m, 4) // svc
-		m.confirmAction(confirmActionRestartService)
+		m.runExecAction(execlist.ActionRestartService)
 		if !m.dialogs.Has(dlgConfirm) {
 			t.Fatal("expected RestartService to queue a dialog")
 		}
@@ -454,7 +449,7 @@ func TestConfirmAction_DispatchesToEveryAction(t *testing.T) {
 	t.Run("StopService routes via service task", func(t *testing.T) {
 		m := newTestModel(tasks)
 		selectSidebarItem(&m, 4) // svc
-		m.confirmAction(confirmActionStopService)
+		m.runExecAction(execlist.ActionStopService)
 		if !m.dialogs.Has(dlgConfirm) {
 			t.Fatal("expected StopService to queue a dialog")
 		}
@@ -463,9 +458,8 @@ func TestConfirmAction_DispatchesToEveryAction(t *testing.T) {
 	t.Run("Stop with running exec queues stop dialog", func(t *testing.T) {
 		m := newTestModel(nil)
 		run := &model.Run{ID: "r1", TaskName: "t1", Status: model.PhaseRunning}
-		ev := execlist.NewExecView(run)
-		m.execView = &ev
-		m.confirmAction(confirmActionStop)
+		m.execView = new(execlist.NewExecView(run))
+		m.runExecAction(execlist.ActionStop)
 		if !m.dialogs.Has(dlgConfirm) {
 			t.Fatal("expected Stop to queue a dialog for a running run")
 		}
@@ -475,12 +469,11 @@ func TestConfirmAction_DispatchesToEveryAction(t *testing.T) {
 		m := newTestModel(nil)
 		r := model.ReasonFailed
 		run := &model.Run{ID: "r1", TaskName: "t1", Status: model.PhaseEnded, EndReason: &r}
-		ev := execlist.NewExecView(run)
-		m.execView = &ev
+		m.execView = new(execlist.NewExecView(run))
 		if !run.IsRetryable() {
 			t.Skip("precondition: ended run with error reason must be retryable")
 		}
-		m.confirmAction(confirmActionRetry)
+		m.runExecAction(execlist.ActionRetry)
 		if !m.dialogs.Has(dlgConfirm) {
 			t.Fatal("expected Retry to queue a confirm dialog")
 		}
@@ -490,9 +483,8 @@ func TestConfirmAction_DispatchesToEveryAction(t *testing.T) {
 		m := newTestModel(nil)
 		r := model.ReasonSuccess
 		run := &model.Run{ID: "r1", TaskName: "t1", Status: model.PhaseEnded, EndReason: &r}
-		ev := execlist.NewExecView(run)
-		m.execView = &ev
-		if m.confirmAction(confirmActionDelete) == nil {
+		m.execView = new(execlist.NewExecView(run))
+		if m.activateHeader(execlist.HeaderFocusDelete) == nil {
 			t.Fatal("expected Delete to return a command for a deletable run")
 		}
 		if m.dialogs.Has(dlgConfirm) {
@@ -502,36 +494,44 @@ func TestConfirmAction_DispatchesToEveryAction(t *testing.T) {
 
 	t.Run("unknown action falls through to nil", func(t *testing.T) {
 		m := newTestModel(nil)
-		if m.confirmAction(confirmAction(99)) != nil {
+		if m.runExecAction(execlist.Action(99)) != nil {
 			t.Fatal("unknown action must return nil")
 		}
 	})
 }
 
-// TestActionConfirm covers the shared mapping from a header action button to
-// its confirm constant, including the no-action fall-through. This is the
-// single source of truth for both mouse-click and Enter handling.
+// TestActionConfirm covers which confirm dialog each header action button
+// opens, including the no-action fall-through. This is the single source of
+// truth for both mouse-click and Enter handling.
 func TestActionConfirm(t *testing.T) {
+	failed := model.ReasonFailed
+	running := model.Run{ID: "r1", TaskName: "t1", Status: model.PhaseRunning}
+	ended := model.Run{ID: "r1", TaskName: "t1", Status: model.PhaseEnded, EndReason: &failed}
 	tests := []struct {
 		name   string
 		action execlist.Action
-		want   confirmAction
+		run    model.Run
+		want   string
 		ok     bool
 	}{
-		{"Stop", execlist.ActionStop, confirmActionStop, true},
-		{"StopService", execlist.ActionStopService, confirmActionStopService, true},
-		{"Retry", execlist.ActionRetry, confirmActionRetry, true},
-		{"RestartService", execlist.ActionRestartService, confirmActionRestartService, true},
-		{"None falls through", execlist.ActionNone, 0, false},
+		{"Stop", execlist.ActionStop, running, "Stop Run", true},
+		{"StopService", execlist.ActionStopService, running, "Stop Service", true},
+		{"Retry", execlist.ActionRetry, ended, "Retry Run", true},
+		{"RestartService", execlist.ActionRestartService, running, "Restart Service", true},
+		{"None falls through", execlist.ActionNone, running, "", false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got, ok := actionConfirm(tc.action)
+			m := newTestModel(nil)
+			ev := execlist.NewExecView(&tc.run)
+			m.execView = &ev
+			m.runExecAction(tc.action)
+			got, ok := m.dialogs.open[dlgConfirm].(*ConfirmDialog)
 			if ok != tc.ok {
-				t.Fatalf("actionConfirm(%d) ok=%v, want %v", tc.action, ok, tc.ok)
+				t.Fatalf("runExecAction(%d) opened dialog=%v, want %v", tc.action, ok, tc.ok)
 			}
-			if ok && got != tc.want {
-				t.Fatalf("actionConfirm(%d)=%d, want %d", tc.action, got, tc.want)
+			if ok && got.title != tc.want {
+				t.Fatalf("runExecAction(%d) opened %q, want %q", tc.action, got.title, tc.want)
 			}
 		})
 	}
@@ -541,9 +541,7 @@ func TestActionConfirm(t *testing.T) {
 // the showConfirmDialog call site is covered.
 func TestConfirmStop_HappyPath(t *testing.T) {
 	m := newTestModel(nil)
-	run := &model.Run{ID: "r1", TaskName: "t1", Status: model.PhaseRunning}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(&model.Run{ID: "r1", TaskName: "t1", Status: model.PhaseRunning}))
 	m.confirmStop()
 	if !m.dialogs.Has(dlgConfirm) {
 		t.Fatal("expected Stop dialog for running execution")
@@ -556,8 +554,7 @@ func TestRetryRun_HappyPath(t *testing.T) {
 	m := newTestModel(nil)
 	r := model.ReasonFailed
 	run := &model.Run{ID: "r1", TaskName: "t1", Status: model.PhaseEnded, EndReason: &r}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(run))
 	m.retryRun()
 	if !m.dialogs.Has(dlgConfirm) {
 		t.Fatal("expected retry to queue a confirm dialog for a retryable run")
@@ -651,9 +648,7 @@ func TestApplySidebarSelectionChange_TaskChangedFiresFetchAndResetsCursor(t *tes
 func TestApplySidebarSelectionChange_WithExecViewClosesIt(t *testing.T) {
 	tasks := []model.Task{{Name: "backup"}}
 	m := newTestModel(tasks)
-	run := &model.Run{ID: "r1", TaskName: "t1"}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(&model.Run{ID: "r1", TaskName: "t1"}))
 
 	prevPage := m.sidebar.ActivePage()
 	prevTask := m.sidebar.ActiveTask()
@@ -826,9 +821,9 @@ func TestCopyExecField_NoCopyableValueReturnsNil(t *testing.T) {
 	m := newTestModel(nil)
 	run := &model.Run{ID: "r1", TaskName: "t1"}
 	ev := execlist.NewExecView(run)
-	// HeaderFocus is None by default → CopyableValue == "" → expect nil cmd.
+	// HeaderFocus is None by default → CopyValueFor == "" → expect nil cmd.
 	m.execView = &ev
-	if cmd := m.copyExecField(); cmd != nil {
+	if cmd := m.copyExecField(ev.HeaderFocus); cmd != nil {
 		t.Fatalf("expected nil cmd when no copyable header focused, got %v", cmd)
 	}
 }
@@ -841,7 +836,7 @@ func TestCopyExecField_WithFocusedIDReturnsCmd(t *testing.T) {
 	ev := execlist.NewExecView(run)
 	ev.HeaderFocus = execlist.HeaderFocusID
 	m.execView = &ev
-	if m.copyExecField() == nil {
+	if m.copyExecField(ev.HeaderFocus) == nil {
 		t.Fatal("expected non-nil clipboard cmd for focused ID field")
 	}
 }

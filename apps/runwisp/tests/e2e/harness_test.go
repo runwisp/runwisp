@@ -46,13 +46,10 @@ type tuiSuite struct {
 
 func newTUISuite(t *testing.T) *tuiSuite {
 	t.Helper()
-
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
 	configDir := t.TempDir()
 	configPath := writeE2EConfig(t, configDir)
-	daemon := startDaemon(t, projectDir, binaryPath, configPath)
-	tui := startRemoteTUI(t, projectDir, binaryPath, configPath, daemon)
+	daemon := startDaemon(t, configPath)
+	tui := startRemoteTUI(t, configPath, daemon)
 
 	return &tuiSuite{
 		configPath: configPath,
@@ -75,15 +72,22 @@ var (
 	appBinaryPath string
 )
 
-func buildRunwispBinary(t testing.TB, projectDir string) string {
+// buildRunwispBinary returns the binary under test, built once per run. The moon
+// screenshot tasks pass their version-stamped build instead, so the TUI shows
+// the release version rather than 0.0.0-dev.
+func buildRunwispBinary(t testing.TB) string {
 	t.Helper()
+
+	if prebuilt := os.Getenv("RUNWISP_TUI_SHOOT_BINARY"); prebuilt != "" {
+		return prebuilt
+	}
 
 	appBinaryOnce.Do(func() {
 		buildDir, err := os.MkdirTemp("", "runwisp-e2e-")
 		require.NoError(t, err)
 		appBinaryPath = filepath.Join(buildDir, "runwisp")
 		buildCmd := exec.Command("go", "build", "-cover", "-o", appBinaryPath, "./cmd/runwisp")
-		buildCmd.Dir = projectDir
+		buildCmd.Dir = runwispProjectDir(t)
 
 		buildOutput, err := buildCmd.CombinedOutput()
 		require.NoErrorf(t, err, "build RunWisp binary: %s", string(buildOutput))
@@ -246,25 +250,25 @@ type daemonProcess struct {
 	stopOnce sync.Once
 }
 
-func startDaemon(t *testing.T, projectDir, binaryPath, configPath string) *daemonProcess {
+func startDaemon(t *testing.T, configPath string) *daemonProcess {
 	t.Helper()
 
-	return startDaemonOn(t, projectDir, binaryPath, configPath, testutil.ShortTempDir(t), reserveTCPPort(t))
+	return startDaemonOn(t, configPath, testutil.ShortTempDir(t), reserveTCPPort(t))
 }
 
 // startDaemonOn boots a daemon against a caller-chosen data dir and port. Tests
 // that must survive a daemon restart (or pre-seed the data dir before first
 // boot) own the dir/port and reuse them across boots; startDaemon is the
 // convenience wrapper that picks a throwaway dir and a free port.
-func startDaemonOn(t *testing.T, projectDir, binaryPath, configPath, dataDir string, port int) *daemonProcess {
+func startDaemonOn(t *testing.T, configPath, dataDir string, port int) *daemonProcess {
 	t.Helper()
 
-	return launchDaemon(t, projectDir, binaryPath, configPath, dataDir, port, nil)
+	return launchDaemon(t, configPath, dataDir, port, nil)
 }
 
 // launchDaemon boots `runwisp daemon`; a non-nil appDoc runs it with `--app`,
 // the config document on its stdin.
-func launchDaemon(t *testing.T, projectDir, binaryPath, configPath, dataDir string, port int, appDoc []byte) *daemonProcess {
+func launchDaemon(t *testing.T, configPath, dataDir string, port int, appDoc []byte) *daemonProcess {
 	t.Helper()
 
 	baseURL := "http://127.0.0.1:" + strconv.Itoa(port)
@@ -279,11 +283,11 @@ func launchDaemon(t *testing.T, projectDir, binaryPath, configPath, dataDir stri
 	if appDoc != nil {
 		args = append(args, "--app")
 	}
-	cmd := exec.Command(binaryPath, args...)
+	cmd := exec.Command(buildRunwispBinary(t), args...)
 	if appDoc != nil {
 		cmd.Stdin = bytes.NewReader(appDoc)
 	}
-	cmd.Dir = projectDir
+	cmd.Dir = runwispProjectDir(t)
 	cmd.Env = subprocEnv("TERM=xterm-256color")
 	cmd.Stdout = output
 	cmd.Stderr = output
@@ -368,26 +372,26 @@ func (d *daemonProcess) waitForReady(t testing.TB, client *apiclient.Client, tim
 	require.FailNowf(t, "daemon did not become healthy", "daemon output:\n%s", d.output.Tail(16_000))
 }
 
-func startRemoteTUI(t *testing.T, projectDir, binaryPath, configPath string, daemon *daemonProcess) *tuiSession {
+func startRemoteTUI(t *testing.T, configPath string, daemon *daemonProcess) *tuiSession {
 	t.Helper()
 
-	return startRemoteTUIEnv(t, projectDir, binaryPath, configPath, daemon, "TERM=dumb")
+	return startRemoteTUIEnv(t, configPath, daemon, "TERM=dumb")
 }
 
 // startRemoteTUIEnv is startRemoteTUI with caller-chosen extra env. The TUI
 // screenshot capture passes a colour-capable TERM so lipgloss emits real SGR
 // (the default "TERM=dumb" is enough for text assertions but strips colour).
-func startRemoteTUIEnv(t *testing.T, projectDir, binaryPath, configPath string, daemon *daemonProcess, extraEnv ...string) *tuiSession {
+func startRemoteTUIEnv(t *testing.T, configPath string, daemon *daemonProcess, extraEnv ...string) *tuiSession {
 	t.Helper()
 
 	cmd := exec.Command(
-		binaryPath,
+		buildRunwispBinary(t),
 		"--config", configPath,
 		"--data", daemon.dataDir,
 		"--port", strconv.Itoa(daemon.port),
 		"tui",
 	)
-	cmd.Dir = projectDir
+	cmd.Dir = runwispProjectDir(t)
 	cmd.Env = subprocEnv(extraEnv...)
 
 	session := launchTUISession(t, cmd)
@@ -406,17 +410,17 @@ func startRemoteTUIEnv(t *testing.T, projectDir, binaryPath, configPath string, 
 // inputs (e.g. RUNWISP_PASSWORD). Unlike startRemoteTUI it does not wait for a
 // specific screen: auth and no-auth paths land on different first frames, so
 // callers assert what they expect.
-func startHTTPTUI(t *testing.T, projectDir, binaryPath, configPath string, daemon *daemonProcess, extraEnv ...string) *tuiSession {
+func startHTTPTUI(t *testing.T, configPath string, daemon *daemonProcess, extraEnv ...string) *tuiSession {
 	t.Helper()
 
 	cmd := exec.Command(
-		binaryPath,
+		buildRunwispBinary(t),
 		"--config", configPath,
 		"--data", testutil.ShortTempDir(t),
 		"--url", daemon.baseURL,
 		"tui",
 	)
-	cmd.Dir = projectDir
+	cmd.Dir = runwispProjectDir(t)
 	cmd.Env = subprocEnv(append([]string{"TERM=dumb"}, extraEnv...)...)
 
 	return launchTUISession(t, cmd)

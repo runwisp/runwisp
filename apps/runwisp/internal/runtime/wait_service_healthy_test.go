@@ -13,6 +13,7 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/executor"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil/await"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil/fakeclock"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -44,7 +45,7 @@ func TestWaitServiceHealthyTimesOut(t *testing.T) {
 	jm := TaskManager(djm)
 
 	task := serviceTask("svc", 1)
-	task.HealthyAfter = durPtr(time.Hour) // never crosses the bar within the test
+	task.HealthyAfter = new(time.Hour) // never crosses the bar within the test
 	jm.UpsertTask(task)
 
 	started := watchRuns(eb, events.EventRunStarted)
@@ -73,8 +74,7 @@ func TestWaitServiceHealthyGivesUpWhenStopped(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	err := jm.WaitServiceHealthy(ctx, "svc")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "stopped")
+	require.ErrorContains(t, err, "stopped")
 }
 
 // TestWaitServiceHealthyGivesUpWhenDown: once every instance has exited with no
@@ -101,7 +101,7 @@ func TestWaitServiceHealthyGivesUpWhenDown(t *testing.T) {
 
 			task := serviceTask("svc", 2)
 			task.Restart = tc.restart
-			task.RestartAttempts = intPtr(0)
+			task.RestartAttempts = new(0)
 			jm.UpsertTask(task)
 			exec.On("Execute", mock.Anything, task, mock.Anything).
 				Return(&executor.ExecuteResult{ExitCode: tc.exitCode}, time.Millisecond)
@@ -113,13 +113,8 @@ func TestWaitServiceHealthyGivesUpWhenDown(t *testing.T) {
 			// No deadline: without the early give-up this would block forever.
 			done := make(chan error, 1)
 			go func() { done <- jm.WaitServiceHealthy(context.Background(), "svc") }()
-			select {
-			case err := <-done:
-				require.Error(t, err)
-				assert.Contains(t, err.Error(), "down")
-			case <-time.After(5 * time.Second):
-				t.Fatal("WaitServiceHealthy kept waiting on a service that will never come up")
-			}
+			err := await.Recv(t, done, 5*time.Second, "WaitServiceHealthy kept waiting on a service that will never come up")
+			require.ErrorContains(t, err, "down")
 		})
 	}
 }

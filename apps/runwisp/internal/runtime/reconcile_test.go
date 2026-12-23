@@ -272,12 +272,12 @@ func TestReconcile_ServiceChangeRecyclesOnlyWhenTheProcessIsAffected(t *testing.
 	}{
 		{"description", func(t *model.Task) { t.Description = "new words" }, false},
 		{"group", func(t *model.Task) { t.Group = "infra" }, false},
-		{"keep_runs", func(t *model.Task) { t.KeepRuns = intPtr(5) }, false},
+		{"keep_runs", func(t *model.Task) { t.KeepRuns = new(5) }, false},
 		{"keep_for", func(t *model.Task) { t.KeepFor = time.Hour }, false},
-		{"warn_after", func(t *model.Task) { t.WarnAfter = durPtr(time.Minute) }, false},
+		{"warn_after", func(t *model.Task) { t.WarnAfter = new(time.Minute) }, false},
 		{"restart", func(t *model.Task) { t.Restart = model.RestartNever }, false},
-		{"restart_delay", func(t *model.Task) { t.RestartDelay = durPtr(time.Minute) }, false},
-		{"healthy_after", func(t *model.Task) { t.HealthyAfter = durPtr(time.Minute) }, false},
+		{"restart_delay", func(t *model.Task) { t.RestartDelay = new(time.Minute) }, false},
+		{"healthy_after", func(t *model.Task) { t.HealthyAfter = new(time.Minute) }, false},
 		{"manual_trigger", func(t *model.Task) { t.ManualTrigger = !t.ManualTrigger }, false},
 		{"run", func(t *model.Task) { t.Run = "worker --other" }, true},
 		{"shell", func(t *model.Task) { t.Shell = "/bin/bash" }, true},
@@ -285,7 +285,7 @@ func TestReconcile_ServiceChangeRecyclesOnlyWhenTheProcessIsAffected(t *testing.
 		{"env", func(t *model.Task) { t.Env = map[string]string{"A": "1"} }, true},
 		{"user", func(t *model.Task) { t.RunUser = "nobody" }, true},
 		{"instances", func(t *model.Task) { t.Instances = 3 }, true},
-		{"graceful_stop", func(t *model.Task) { t.GracefulStop = durPtr(time.Minute) }, true},
+		{"graceful_stop", func(t *model.Task) { t.GracefulStop = new(time.Minute) }, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil/await"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -17,8 +18,7 @@ import (
 
 func TestBuild_UnknownTypeReturnsClearError(t *testing.T) {
 	_, err := Build(NotifierSpec{ID: "x", Type: "carrier-pigeon"})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "unknown notifier type")
+	require.ErrorContains(t, err, "unknown notifier type")
 	assert.Contains(t, err.Error(), "carrier-pigeon")
 	assert.Contains(t, err.Error(), `id=x`)
 }
@@ -38,8 +38,7 @@ func TestBuild_SlackPropagatesTransport(t *testing.T) {
 
 func TestBuild_SlackEmptyWebhookReturnsError(t *testing.T) {
 	_, err := Build(NotifierSpec{ID: "ops", Type: "slack"})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "slack channel \"ops\": url is required")
+	require.ErrorContains(t, err, "slack channel \"ops\": url is required")
 }
 
 func TestBuild_DiscordPropagatesTransport(t *testing.T) {
@@ -57,8 +56,7 @@ func TestBuild_DiscordPropagatesTransport(t *testing.T) {
 
 func TestBuild_DiscordEmptyWebhookReturnsError(t *testing.T) {
 	_, err := Build(NotifierSpec{ID: "discord-ops", Type: "discord"})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "url is required")
+	require.ErrorContains(t, err, "url is required")
 }
 
 func TestBuild_PushProviders(t *testing.T) {
@@ -120,8 +118,7 @@ func TestBuild_WebhookPropagatesTransport(t *testing.T) {
 
 func TestBuild_WebhookEmptyURLReturnsError(t *testing.T) {
 	_, err := Build(NotifierSpec{ID: "my-hook", Type: "webhook"})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "url is required")
+	require.ErrorContains(t, err, "url is required")
 }
 
 func TestBuild_WebhookWithHeaders(t *testing.T) {
@@ -151,8 +148,7 @@ func TestBuild_SmtpHappyPathReturnsChannel(t *testing.T) {
 
 func TestBuild_SmtpEmptyHostReturnsError(t *testing.T) {
 	_, err := Build(NotifierSpec{ID: "mail", Type: "smtp"})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "host is required")
+	require.ErrorContains(t, err, "host is required")
 }
 
 // TestBuild_SmtpPropagatesBackoff pins that spec.Backoff reaches smtp.Config,
@@ -193,11 +189,7 @@ func TestBuild_SmtpPropagatesBackoff(t *testing.T) {
 		})
 	}()
 
-	select {
-	case <-done:
-	case <-time.After(1500 * time.Millisecond):
-		t.Fatal("smtp channel ignored spec.Backoff and is still retrying under the default 5-minute budget")
-	}
+	await.Recv(t, done, 1500*time.Millisecond, "smtp channel ignored spec.Backoff and is still retrying under the default 5-minute budget")
 }
 
 func TestBuild_TemplateOverridesDefault(t *testing.T) {

@@ -4,6 +4,7 @@
 package dashboard
 
 import (
+	"cmp"
 	"fmt"
 	"image/color"
 	"slices"
@@ -503,9 +504,7 @@ func (d *Dashboard) View(data Data, head string, w, h int, now time.Time) string
 	if !slices.Contains(d.tabs(), d.filter) {
 		d.filter = FilterAll
 	}
-	if data.Loc == nil {
-		data.Loc = time.Local
-	}
+	data.Loc = cmp.Or(data.Loc, time.Local)
 	ov := Build(Inputs{
 		Tasks: data.Tasks, LastRuns: data.LastRuns, LastEnded: data.LastEnded, Running: d.running,
 		NextRuns: data.NextRuns, Paused: data.Paused, Stopped: data.Stopped,
@@ -571,7 +570,7 @@ func (d *Dashboard) render(data Data, ov []TaskOverview, w, h int, now time.Time
 		}
 		out = d.withTriage(top, data, ov, w, triageMinLines+spare, now)
 	}
-	out.below(boxRow([]panelFunc{d.tasksPanel(data, ov, now)}, []int{w}))
+	out.below(boxRow([]panelFunc{d.tasksPanel(ov, now)}, []int{w}))
 	d.lines, d.targets, d.bars = out.lines, out.targets, out.bars
 }
 
@@ -1043,7 +1042,7 @@ func (d *Dashboard) upNextPanel(ov []TaskOverview, budget int, now time.Time) pa
 	}
 }
 
-func (d *Dashboard) tasksPanel(data Data, ov []TaskOverview, now time.Time) panelFunc {
+func (d *Dashboard) tasksPanel(ov []TaskOverview, now time.Time) panelFunc {
 	return func(inner int) panel {
 		var body block
 		inGroup := InGroup(ov, d.group)

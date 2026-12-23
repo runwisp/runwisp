@@ -24,6 +24,7 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/server"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/station"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil/await"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -180,15 +181,11 @@ func TestRunDaemon_BootsAndShutsDownOnSIGTERM(t *testing.T) {
 	// SIGTERM the test process; runHeadless installed the handler.
 	require.NoError(t, sendSelfSIGTERM())
 
-	select {
-	case err := <-done:
-		require.NoError(t, err)
-	case <-time.After(10 * time.Second):
-		t.Fatal("runDaemon did not return after SIGTERM")
-	}
+	err := await.Recv(t, done, 10*time.Second, "runDaemon did not return after SIGTERM")
+	require.NoError(t, err)
 
 	// The daemon should have cleaned up its PID file.
-	_, err := os.Stat(dir + "/runwisp.pid")
+	_, err = os.Stat(dir + "/runwisp.pid")
 	assert.True(t, os.IsNotExist(err), "PID file should be removed on clean shutdown")
 
 	// Smoke-test that the listener was actually released.
@@ -240,12 +237,8 @@ func TestRunDaemon_AutoHeadlessWithoutTerminal(t *testing.T) {
 
 	require.NoError(t, sendSelfSIGTERM())
 
-	select {
-	case err := <-done:
-		require.NoError(t, err)
-	case <-time.After(10 * time.Second):
-		t.Fatal("runDaemon did not return after SIGTERM")
-	}
+	err := await.Recv(t, done, 10*time.Second, "runDaemon did not return after SIGTERM")
+	require.NoError(t, err)
 }
 
 func TestInstallSignalHandler_DeliversAndStops(t *testing.T) {
@@ -256,12 +249,8 @@ func TestInstallSignalHandler_DeliversAndStops(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, p.Signal(syscall.SIGTERM))
 
-	select {
-	case sig := <-sigCh:
-		assert.Equal(t, syscall.SIGTERM, sig)
-	case <-time.After(time.Second):
-		t.Fatal("signal not delivered to channel")
-	}
+	sig := await.Recv(t, sigCh, time.Second, "signal not delivered to channel")
+	assert.Equal(t, syscall.SIGTERM, sig)
 }
 
 func TestConfigureBootLogRouting_HeadlessReturnsNilWriter(t *testing.T) {
@@ -318,12 +307,8 @@ func TestSuperviseServerStart_SelfSignalsOnStartError(t *testing.T) {
 		superviseServerStart(srv, fatalCh)
 	}()
 
-	select {
-	case sig := <-sigCh:
-		assert.Equal(t, syscall.SIGTERM, sig)
-	case <-time.After(2 * time.Second):
-		t.Fatal("supervisor did not self-signal SIGTERM")
-	}
+	sig := await.Recv(t, sigCh, 2*time.Second, "supervisor did not self-signal SIGTERM")
+	assert.Equal(t, syscall.SIGTERM, sig)
 	<-done
 
 	// The fatal cause must be reported on fatalCh before the self-signal, so the

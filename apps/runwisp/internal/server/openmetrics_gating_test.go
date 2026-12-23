@@ -65,9 +65,7 @@ func setupServerForMetrics(t *testing.T, metricsEnabled bool, metricsListen stri
 func TestMetricsRouter_DisabledByDefaultExposesNoMetrics(t *testing.T) {
 	s, _ := setupServerForMetrics(t, false, "")
 
-	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
-	w := httptest.NewRecorder()
-	s.router.ServeHTTP(w, req)
+	w := serveReq(s, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 
 	body := w.Body.String()
 	assert.NotContains(t, body, "runwisp_",
@@ -83,9 +81,7 @@ func TestMetricsRouter_EnabledMountsOnMainRouter(t *testing.T) {
 	s, repo := setupServerForMetrics(t, true, "")
 	repo.On("GetRunSummary", mock.Anything).Return(&model.RunSummary{Total: 0}, nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
-	w := httptest.NewRecorder()
-	s.router.ServeHTTP(w, req)
+	w := serveReq(s, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 
 	require.Equal(t, http.StatusOK, w.Code)
 	assert.Contains(t, w.Body.String(), "runwisp_runs_total")
@@ -99,9 +95,7 @@ func TestMetricsRouter_EnabledMountsOnMainRouter(t *testing.T) {
 func TestMetricsRouter_SeparateListenerUnmountsFromMain(t *testing.T) {
 	s, _ := setupServerForMetrics(t, true, "127.0.0.1:0")
 
-	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
-	w := httptest.NewRecorder()
-	s.router.ServeHTTP(w, req)
+	w := serveReq(s, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 
 	body := w.Body.String()
 	assert.NotContains(t, body, "runwisp_runs_total",

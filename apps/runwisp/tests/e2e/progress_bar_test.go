@@ -32,9 +32,7 @@ func TestProgressBarCommitsFinalFrameAndStreamsRegion(t *testing.T) {
 	const taskName = "progress-task"
 
 	configPath := writeProgressConfig(t, taskName)
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
-	daemon := startDaemon(t, projectDir, binaryPath, configPath)
+	daemon := startDaemon(t, configPath)
 
 	client := socketClient(t, daemon.dataDir)
 
@@ -83,9 +81,7 @@ func TestProgressBarExposesFrameHistory(t *testing.T) {
 	const taskName = "progress-hist-task"
 
 	configPath := writeProgressConfig(t, taskName)
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
-	daemon := startDaemon(t, projectDir, binaryPath, configPath)
+	daemon := startDaemon(t, configPath)
 
 	client := socketClient(t, daemon.dataDir)
 

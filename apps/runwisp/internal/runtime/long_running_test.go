@@ -11,6 +11,7 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/events"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/executor"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil/await"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -24,7 +25,7 @@ func eventTypeLog(eb *events.Bus) *runWaiter {
 func TestLongRunningWarningFiresOnceBeforeTerminalEvent(t *testing.T) {
 	jm, gate, eb := newGatedManager(t)
 	task := testTask("slow", model.PolicySkip, 1)
-	task.WarnAfter = durPtr(20 * time.Millisecond)
+	task.WarnAfter = new(20 * time.Millisecond)
 	jm.UpsertTask(task)
 
 	var (
@@ -48,11 +49,7 @@ func TestLongRunningWarningFiresOnceBeforeTerminalEvent(t *testing.T) {
 	require.NoError(t, err)
 	gate.WaitStarted(t)
 
-	select {
-	case <-long:
-	case <-time.After(2 * time.Second):
-		t.Fatal("no long_running event while the run was still in flight")
-	}
+	await.Recv(t, long, 2*time.Second, "no long_running event while the run was still in flight")
 	gate.ReleaseAll()
 	done.waitFor(t, 1)
 
@@ -64,9 +61,9 @@ func TestLongRunningWarningFiresOnceBeforeTerminalEvent(t *testing.T) {
 
 func TestLongRunningWarningSilentWhenRunFinishesFirst(t *testing.T) {
 	for name, warn := range map[string]*time.Duration{
-		"threshold not reached": durPtr(time.Hour),
+		"threshold not reached": new(time.Hour),
 		"no warn_after":         nil,
-		"explicit zero":         durPtr(0),
+		"explicit zero":         new(time.Duration(0)),
 	} {
 		t.Run(name, func(t *testing.T) {
 			jm, exec, eb := newTestManager(t)

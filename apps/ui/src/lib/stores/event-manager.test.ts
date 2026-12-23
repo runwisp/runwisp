@@ -4,37 +4,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EventManager } from "./event-manager";
 import { SSE_CONFIG } from "#lib/config/constants.ts";
-import type { SSEStream } from "#lib/adapters/browser.ts";
+import { FakeEventSource } from "../../../test/fake-event-source";
 
-// A fake EventSource that fires nothing on its own, the test decides when
-// `onopen`/`onerror` happen, so we can exercise the "created but never opened"
-// stall window.
-class ControllableEventSource implements SSEStream {
-    readyState = 0;
-    onopen: ((ev: Event) => unknown) | null = null;
-    onerror: ((ev: Event) => unknown) | null = null;
-    onmessage: ((ev: MessageEvent) => unknown) | null = null;
-    closed = false;
-
-    close(): void {
-        this.closed = true;
-        this.readyState = 2;
-    }
-
-    addEventListener(): void {
-        // no-op: stall detection never depends on bound event types
-    }
-
-    open(): void {
-        this.readyState = 1;
-        this.onopen?.(new Event("open"));
-    }
-
-    error(): void {
-        // Attach a message so error extraction doesn't reach `instanceof
-        // ErrorEvent` (that global is absent in the node test env).
-        this.onerror?.(Object.assign(new Event("error"), { message: "test error" }));
-    }
+function setup() {
+    const es = new FakeEventSource();
+    const mgr = new EventManager({
+        path: "/api/events/stream",
+        createEventSource: () => es,
+    });
+    return { es, mgr };
 }
 
 describe("EventManager stall detection", () => {
@@ -44,15 +22,6 @@ describe("EventManager stall detection", () => {
     afterEach(() => {
         vi.useRealTimers();
     });
-
-    function setup() {
-        const es = new ControllableEventSource();
-        const mgr = new EventManager({
-            path: "/api/events/stream",
-            createEventSource: () => es,
-        });
-        return { es, mgr };
-    }
 
     it("fires onStall when a connect attempt neither opens nor errors in time", () => {
         const { mgr } = setup();
@@ -116,49 +85,6 @@ describe("EventManager stall detection", () => {
     });
 });
 
-// A richer fake that can deliver named events (via a real EventTarget) so we can
-// exercise the dispatch path, not just the stall window.
-class FakeEventSource implements SSEStream {
-    readyState = 0;
-    onopen: ((ev: Event) => unknown) | null = null;
-    onerror: ((ev: Event) => unknown) | null = null;
-    onmessage: ((ev: MessageEvent) => unknown) | null = null;
-    closed = false;
-    readonly #target = new EventTarget();
-
-    close(): void {
-        this.closed = true;
-        this.readyState = 2;
-    }
-
-    addEventListener(type: string, listener: (event: MessageEvent) => void): void {
-        this.#target.addEventListener(type, (event: Event) => {
-            if (event instanceof MessageEvent) listener(event);
-        });
-    }
-
-    open(): void {
-        this.readyState = 1;
-        this.onopen?.(new Event("open"));
-    }
-
-    error(details: { message?: string; status?: number } = { message: "boom" }): void {
-        this.onerror?.(Object.assign(new Event("error"), details));
-    }
-
-    fire(type: string, payload: unknown): void {
-        this.#target.dispatchEvent(new MessageEvent(type, { data: JSON.stringify(payload) }));
-    }
-
-    fireData(type: string, data: unknown): void {
-        this.#target.dispatchEvent(new MessageEvent(type, { data }));
-    }
-
-    fireWithId(type: string, data: string, lastEventId: string): void {
-        this.#target.dispatchEvent(new MessageEvent(type, { data, lastEventId }));
-    }
-}
-
 describe("EventManager reconnect backoff", () => {
     beforeEach(() => {
         vi.useFakeTimers();
@@ -168,11 +94,11 @@ describe("EventManager reconnect backoff", () => {
     });
 
     it("does not open a second stream when a subscriber arrives during backoff", () => {
-        const streams: ControllableEventSource[] = [];
+        const streams: FakeEventSource[] = [];
         const mgr = new EventManager({
             path: "/api/events/stream",
             createEventSource: () => {
-                const es = new ControllableEventSource();
+                const es = new FakeEventSource();
                 streams.push(es);
                 return es;
             },
@@ -193,15 +119,6 @@ describe("EventManager subscription and dispatch", () => {
     beforeEach(() => {
         vi.useRealTimers();
     });
-
-    function setup() {
-        const es = new FakeEventSource();
-        const mgr = new EventManager({
-            path: "/api/events/stream",
-            createEventSource: () => es,
-        });
-        return { es, mgr };
-    }
 
     it("delivers a fired event to every subscriber of that type", () => {
         const { es, mgr } = setup();
@@ -385,11 +302,7 @@ describe("EventManager errors and reconnect", () => {
     });
 
     it("a throwing onError handler is caught", () => {
-        const es = new FakeEventSource();
-        const mgr = new EventManager({
-            path: "/api/events/stream",
-            createEventSource: () => es,
-        });
+        const { es, mgr } = setup();
         const second = vi.fn();
         mgr.onError(() => {
             throw new Error("error-handler boom");
@@ -403,11 +316,7 @@ describe("EventManager errors and reconnect", () => {
     });
 
     it("a throwing onStall handler is caught", () => {
-        const es = new FakeEventSource();
-        const mgr = new EventManager({
-            path: "/api/events/stream",
-            createEventSource: () => es,
-        });
+        const { mgr } = setup();
         const second = vi.fn();
         mgr.onStall(() => {
             throw new Error("stall-handler boom");
@@ -427,17 +336,13 @@ describe("EventManager resume cursor", () => {
     });
 
     it("passes the SSE event id (Last-Event-ID) to handlers", () => {
-        const es = new FakeEventSource();
-        const mgr = new EventManager({
-            path: "/api/events/stream",
-            createEventSource: () => es,
-        });
+        const { es, mgr } = setup();
         let seenId: string | undefined;
         mgr.subscribe("run.created", (_d, id) => {
             seenId = id;
         });
         es.open();
-        es.fireWithId("run.created", JSON.stringify({ id: "r1" }), "42");
+        es.fire("run.created", { id: "r1" }, "42");
         expect(seenId).toBe("42");
     });
 

@@ -4,19 +4,12 @@
 package config
 
 import (
-	"path/filepath"
 	"testing"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-func loadTOML(t *testing.T, body string) (*Config, error) {
-	t.Helper()
-	dir := writeFileTree(t, map[string]string{"runwisp.toml": body})
-	return Load(filepath.Join(dir, "runwisp.toml"))
-}
 
 func TestSDKTaskAndService(t *testing.T) {
 	cfg, err := loadTOML(t, `
@@ -51,8 +44,7 @@ func TestSDKRejectsProcessKeys(t *testing.T) {
 	} {
 		t.Run(key, func(t *testing.T) {
 			_, err := loadTOML(t, "[tasks.a]\nsdk = true\n"+key+"\n")
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), "sets both sdk and")
+			require.ErrorContains(t, err, "sets both sdk and")
 		})
 	}
 }

@@ -92,56 +92,28 @@ type jitterPlan struct {
 	schedule cron.Schedule
 }
 
-// wallSecond is a (date, hour, minute, second) tuple that lets us compare two
-// firings as "the same wall-clock instant" without depending on UTC offsets,
-// which is the whole point on DST fall-back days. Second granularity matters
-// for 6-field specs: two sub-minute firings in the same minute (e.g. :00 and
-// :30) differ in second and must not be treated as DST duplicates.
-type wallSecond struct {
-	year   int
-	month  time.Month
-	day    int
-	hour   int
-	minute int
-	second int
+// wallSecond is t's wall-clock reading with the zone taken off (written as a UTC
+// time), so two firings compare as "the same wall-clock instant" without
+// depending on UTC offsets, which is the whole point on DST fall-back days.
+// Second granularity matters for 6-field specs: two sub-minute firings in the
+// same minute (e.g. :00 and :30) must not be treated as DST duplicates.
+func wallSecond(t time.Time) time.Time {
+	return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), 0, time.UTC)
 }
 
-func newWallSecond(t time.Time) wallSecond {
-	return wallSecond{
-		year:   t.Year(),
-		month:  t.Month(),
-		day:    t.Day(),
-		hour:   t.Hour(),
-		minute: t.Minute(),
-		second: t.Second(),
-	}
-}
-
-// wallHour is the (date, hour) prefix of a wallSecond — the scope over which
-// DST fall-back can rewind and repeat wall-clock ticks.
-type wallHour struct {
-	year  int
-	month time.Month
-	day   int
-	hour  int
-}
-
-func (w wallSecond) inHour() wallHour {
-	return wallHour{year: w.year, month: w.month, day: w.day, hour: w.hour}
-}
-
-// firedHour is the set of wall-clock seconds already fired within one wall hour.
+// firedHour is the set of wall-clock seconds already fired within one wall
+// hour, the scope over which DST fall-back can rewind and repeat ticks.
 type firedHour struct {
-	hour  wallHour
-	ticks map[wallSecond]struct{}
+	hour  time.Time
+	ticks map[time.Time]struct{}
 }
 
 // repeat records a firing at wall and reports whether wall already fired in
 // its wall hour: the DST fall-back repeat fireOnce suppresses. The set is
 // reset whenever the wall hour moves on.
-func (f *firedHour) repeat(wall wallSecond) bool {
-	if hour := wall.inHour(); f.ticks == nil || f.hour != hour {
-		f.hour, f.ticks = hour, make(map[wallSecond]struct{})
+func (f *firedHour) repeat(wall time.Time) bool {
+	if hour := wall.Truncate(time.Hour); f.ticks == nil || !f.hour.Equal(hour) {
+		f.hour, f.ticks = hour, make(map[time.Time]struct{})
 	}
 	if _, seen := f.ticks[wall]; seen {
 		return true
@@ -426,7 +398,7 @@ func NextFirings(task *model.Task, defaultLoc *time.Location, from time.Time, n 
 	var fired firedHour
 	out := make([]time.Time, 0, n)
 	for next := zoned.Next(start); len(out) < n && !next.IsZero(); next = zoned.Next(next) {
-		if !fixedInterval && fired.repeat(newWallSecond(next)) {
+		if !fixedInterval && fired.repeat(wallSecond(next)) {
 			continue
 		}
 		if next.After(from) {
@@ -497,7 +469,7 @@ func (scheduler *Scheduler) fireOnce(taskName string, loc *time.Location, fixedI
 			fired = &firedHour{}
 			scheduler.firedTicks[taskName] = fired
 		}
-		duplicate = fired.repeat(newWallSecond(nowLocal))
+		duplicate = fired.repeat(wallSecond(nowLocal))
 	}
 	plan, hasJitter := scheduler.jitterPlans[taskName]
 	scheduler.mutex.Unlock()

@@ -520,13 +520,13 @@ func TestExplain(t *testing.T) {
 	require.Len(t, errs, 2)
 	assert.Equal(t, "minute", errs[0].Field)
 	assert.Equal(t, "61", errs[0].Value)
-	assert.Contains(t, errs[0].Message, "above maximum (59)")
+	assert.Equal(t, "minute: 61 is out of range, valid values are 0 through 59", errs[0].Message)
 	assert.Equal(t, "hour", errs[1].Field)
 	assert.Equal(t, "25", errs[1].Value)
 
 	_, errs = Explain("0 3 30 2 *")
 	require.Len(t, errs, 1)
-	assert.Equal(t, FieldError{Field: "dayOfMonth", Value: "30", Message: `day of month "30" never occurs in month "2"`}, errs[0])
+	assert.Equal(t, FieldError{Field: "dayOfMonth", Value: "30", Message: `day of the month: "30" matches no day when the month is "2"`}, errs[0])
 
 	for _, spec := range []string{"* * *", "@fortnightly", "@every 10ms", "@every 1500ms", "CRON_TZ=Nowhere/Land 0 3 * * *", ""} {
 		_, errs = Explain(spec)

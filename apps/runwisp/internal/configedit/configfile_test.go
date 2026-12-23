@@ -32,8 +32,7 @@ func TestWriteInitRefusesOverwrite(t *testing.T) {
 
 	require.NoError(t, WriteNew(path, config.StarterConfig))
 	err := WriteNew(path, config.StarterConfig)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "already exists")
+	require.ErrorContains(t, err, "already exists")
 }
 
 // TestWriteInitWithCompose verifies the compose-scaffold template loads

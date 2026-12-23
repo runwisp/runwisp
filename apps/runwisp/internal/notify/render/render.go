@@ -193,73 +193,30 @@ func severityEmoji(s notify.Severity) string {
 	}
 }
 
-// statusEmoji returns the per-kind emoji used in headlines.
-func statusEmoji(k notify.Kind) string {
-	switch k {
-	case notify.KindRunFailed:
-		return "❌"
-	case notify.KindRunSucceeded:
-		return "✅"
-	case notify.KindRunRecovered:
-		return "💚"
-	case notify.KindRunTimeout:
-		return "⏱️"
-	case notify.KindRunStopped:
-		return "⏹️"
-	case notify.KindRunCrashed:
-		return "💥"
-	case notify.KindRunMissed:
-		return "🕳️"
-	case notify.KindServiceFatal:
-		return "🛑"
-	case notify.KindRunStarted:
-		return "▶️"
-	case notify.KindRunLongRunning:
-		return "⏳"
-	case notify.KindRunNeedsInput:
-		return "🙋"
-	case notify.KindLogDiskPressure:
-		return "💾"
-	case notify.KindNotifyDeliveryFailed:
-		return "⚠️"
-	default:
-		return ""
-	}
+// kindStatus holds each kind's headline emoji and the past-tense verb that
+// completes "<task> <verb>". Phrasing mirrors notify.Kind.Title.
+var kindStatus = map[notify.Kind]struct{ emoji, verb string }{
+	notify.KindRunFailed:            {"❌", "failed"},
+	notify.KindRunSucceeded:         {"✅", "succeeded"},
+	notify.KindRunRecovered:         {"💚", "recovered"},
+	notify.KindRunTimeout:           {"⏱️", "timed out"},
+	notify.KindRunStopped:           {"⏹️", "was stopped"},
+	notify.KindRunCrashed:           {"💥", "crashed"},
+	notify.KindRunMissed:            {"🕳️", "missed a scheduled run"},
+	notify.KindServiceFatal:         {"🛑", "gave up restarting"},
+	notify.KindRunStarted:           {"▶️", "started"},
+	notify.KindRunLongRunning:       {"⏳", "is still running"},
+	notify.KindRunNeedsInput:        {"🙋", "needs your approval"},
+	notify.KindLogDiskPressure:      {"💾", "log output paused"},
+	notify.KindNotifyDeliveryFailed: {"⚠️", "delivery failed"},
 }
 
-// statusVerb returns the past-tense verb that completes the headline
-// "<task> <verb>". Phrasing mirrors notify.Kind.Title.
+// statusEmoji returns the per-kind emoji used in headlines.
+func statusEmoji(k notify.Kind) string { return kindStatus[k].emoji }
+
+// statusVerb returns the headline verb, or the kind itself when it has none.
 func statusVerb(k notify.Kind) string {
-	switch k {
-	case notify.KindRunFailed:
-		return "failed"
-	case notify.KindRunSucceeded:
-		return "succeeded"
-	case notify.KindRunRecovered:
-		return "recovered"
-	case notify.KindRunTimeout:
-		return "timed out"
-	case notify.KindRunStopped:
-		return "was stopped"
-	case notify.KindRunCrashed:
-		return "crashed"
-	case notify.KindRunMissed:
-		return "missed a scheduled run"
-	case notify.KindServiceFatal:
-		return "gave up restarting"
-	case notify.KindRunStarted:
-		return "started"
-	case notify.KindRunLongRunning:
-		return "is still running"
-	case notify.KindRunNeedsInput:
-		return "needs your approval"
-	case notify.KindLogDiskPressure:
-		return "log output paused"
-	case notify.KindNotifyDeliveryFailed:
-		return "delivery failed"
-	default:
-		return string(k)
-	}
+	return cmp.Or(kindStatus[k].verb, string(k))
 }
 
 // humanTime renders a timestamp in the operator-facing "2 Jan, 15:04" shape.
@@ -391,10 +348,7 @@ func failedSentence(e *notify.Event) string {
 	if e.Run != nil {
 		code = fmt.Sprintf("%d", e.Run.ExitCode)
 	}
-	if d := runDuration(e.Run); d != "" {
-		return fmt.Sprintf("Exited with code %s after %s.", code, d)
-	}
-	return fmt.Sprintf("Exited with code %s.", code)
+	return durationSentence("Exited with code "+code, e.Run)
 }
 
 // durationSentence ends verb with the run's duration, when known.

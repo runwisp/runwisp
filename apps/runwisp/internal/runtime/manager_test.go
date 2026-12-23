@@ -15,6 +15,7 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/executor"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil/await"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil/fakeclock"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -28,14 +29,6 @@ func testTask(name string, policy model.ConcurrencyPolicy, limit int) *model.Tas
 		OnOverlap:     policy,
 	}
 }
-
-// durPtr returns a pointer to d — for building *time.Duration task fields
-// (RestartDelay, HealthyAfter) in struct literals.
-func durPtr(d time.Duration) *time.Duration { return &d }
-
-// intPtr returns a pointer to n — for building *int task fields
-// (RestartAttempts) in struct literals.
-func intPtr(n int) *int { return &n }
 
 func TestUpsertTask(t *testing.T) {
 	exec := new(testutil.MockExecutor)
@@ -87,12 +80,8 @@ func TestTerminalEventCarriesLogPath(t *testing.T) {
 	_, err := jm.TriggerRunWithOptions("task1", TriggerRunOptions{TriggeredBy: model.TriggeredByAPI})
 	require.NoError(t, err)
 
-	select {
-	case p := <-got:
-		assert.Equal(t, "/logs/task1/run.log", p)
-	case <-time.After(5 * time.Second):
-		t.Fatal("no terminal event")
-	}
+	p := await.Recv(t, got, 5*time.Second, "no terminal event")
+	assert.Equal(t, "/logs/task1/run.log", p)
 }
 
 func TestTriggerRunResolvesAndPersistsParams(t *testing.T) {
@@ -143,7 +132,7 @@ func TestPolicySkip(t *testing.T) {
 	assert.Error(t, err)
 	assert.Equal(t, "task already running, skipping (policy: skip)", err.Error())
 	assert.Equal(t, model.PhaseEnded, run2.Status)
-	assert.Equal(t, model.EndReasonPtr(model.ReasonSkipped), run2.EndReason)
+	assert.Equal(t, new(model.ReasonSkipped), run2.EndReason)
 	assert.Equal(t, -1, run2.ExitCode)
 	assert.False(t, run2.IsRetryable(), "skipped runs must not be flagged as retryable")
 }
@@ -212,7 +201,7 @@ func TestPolicyQueueDropsAtCap(t *testing.T) {
 	jm, exec, _ := newGatedManager(t)
 
 	task := testTask("task1", model.PolicyQueue, 1)
-	task.MaxQueued = intPtr(1)
+	task.MaxQueued = new(1)
 	jm.UpsertTask(task)
 
 	first, err := jm.TriggerRunWithOptions("task1", TriggerRunOptions{TriggeredBy: model.TriggeredByAPI})
@@ -242,7 +231,7 @@ func TestPolicyQueueZeroMaxQueuedDropsOverlap(t *testing.T) {
 	jm, exec, _ := newGatedManager(t)
 
 	task := testTask("task1", model.PolicyQueue, 1)
-	task.MaxQueued = intPtr(0)
+	task.MaxQueued = new(0)
 	jm.UpsertTask(task)
 
 	_, err := jm.TriggerRunWithOptions("task1", TriggerRunOptions{TriggeredBy: model.TriggeredByAPI})
@@ -444,11 +433,7 @@ func TestShutdownDoesNotPromoteQueuedRun(t *testing.T) {
 		close(done)
 	}()
 
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("Shutdown hung: a queued run was promoted after the cancel pass and orphaned")
-	}
+	await.Recv(t, done, 2*time.Second, "Shutdown hung: a queued run was promoted after the cancel pass and orphaned")
 
 	assert.Equal(t, 1, exec.Calls(), "the queued run must not be promoted during shutdown")
 }
@@ -682,19 +667,11 @@ func TestShutdownWithDeadlineMarksSurvivorsDaemonStopped(t *testing.T) {
 	_, err := jm.TriggerRunWithOptions("stuck", TriggerRunOptions{TriggeredBy: model.TriggeredByAPI})
 	require.NoError(t, err)
 
-	select {
-	case <-exec.startedCh:
-	case <-time.After(time.Second):
-		t.Fatal("executor never reached the running state")
-	}
+	await.Recv(t, exec.startedCh, time.Second, "executor never reached the running state")
 
 	jm.ShutdownWithDeadline(50 * time.Millisecond)
 
-	select {
-	case <-exec.forceKilledCh:
-	case <-time.After(time.Second):
-		t.Fatal("ForceKill must have been invoked by the shutdown deadline")
-	}
+	await.Recv(t, exec.forceKilledCh, time.Second, "ForceKill must have been invoked by the shutdown deadline")
 
 	// ShutdownWithDeadline drains the persistence worker before returning (it
 	// calls persistence.Shutdown after the execute goroutine's wg.Done), so the
@@ -767,18 +744,10 @@ func TestShutdownUnblocksParkedDelay(t *testing.T) {
 		close(done)
 	}()
 
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("Shutdown hung: a goroutine parked in waitForDelay did not exit at shutdown start")
-	}
+	await.Recv(t, done, 2*time.Second, "Shutdown hung: a goroutine parked in waitForDelay did not exit at shutdown start")
 
-	select {
-	case got := <-woke:
-		assert.False(t, got, "waitForDelay must report false (shutdown) rather than a fired timer")
-	case <-time.After(time.Second):
-		t.Fatal("waitForDelay never returned")
-	}
+	got := await.Recv(t, woke, time.Second, "waitForDelay never returned")
+	assert.False(t, got, "waitForDelay must report false (shutdown) rather than a fired timer")
 }
 
 // TestTriggerRunScheduledAtBackdatesCreatedAt pins the jitter mechanism: a run
@@ -910,11 +879,7 @@ func TestTerminalEventPublishedOffManagerLock(t *testing.T) {
 			fn()
 			close(done)
 		}()
-		select {
-		case <-done:
-		case <-time.After(2 * time.Second):
-			t.Fatalf("%s deadlocked: the terminal event was published under the manager write lock, so the re-entrant ServiceSnapshot subscriber could not take the read lock", name)
-		}
+		await.Recv(t, done, 2*time.Second, "%s deadlocked: the terminal event was published under the manager write lock, so the re-entrant ServiceSnapshot subscriber could not take the read lock", name)
 	}
 
 	t.Run("RecordSkippedFiring", func(t *testing.T) {
@@ -1016,11 +981,7 @@ func TestExecute_ProcessSpawnWaitsForRunningPersist(t *testing.T) {
 	_, err := jm.TriggerRunWithOptions("task1", TriggerRunOptions{TriggeredBy: model.TriggeredByAPI})
 	require.NoError(t, err)
 
-	select {
-	case <-persistedRunning:
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for the running-status persist")
-	}
+	await.Recv(t, persistedRunning, 2*time.Second, "timed out waiting for the running-status persist")
 
 	select {
 	case <-spawned:
@@ -1030,11 +991,7 @@ func TestExecute_ProcessSpawnWaitsForRunningPersist(t *testing.T) {
 
 	close(release)
 
-	select {
-	case <-spawned:
-	case <-time.After(2 * time.Second):
-		t.Fatal("process never spawned after the running status was persisted")
-	}
+	await.Recv(t, spawned, 2*time.Second, "process never spawned after the running status was persisted")
 }
 
 // TestRetryFiresOnFailure exercises the retry path end-to-end: a failed
@@ -1052,7 +1009,7 @@ func TestRetryFiresOnFailure(t *testing.T) {
 		MaxConcurrent: 1,
 		OnOverlap:     model.PolicySkip,
 		RetryAttempts: 2,
-		RetryDelay:    durPtr(5 * time.Millisecond),
+		RetryDelay:    new(5 * time.Millisecond),
 	}
 	jm.UpsertTask(task)
 
@@ -1115,7 +1072,7 @@ func TestRetrySkippedForStationRun(t *testing.T) {
 		MaxConcurrent: 1,
 		OnOverlap:     model.PolicySkip,
 		RetryAttempts: 3,
-		RetryDelay:    durPtr(5 * time.Millisecond),
+		RetryDelay:    new(5 * time.Millisecond),
 	}
 	jm.UpsertTask(task)
 
@@ -1161,7 +1118,7 @@ func failingRetryTask(t *testing.T, jm *defaultTaskManager, exec *testutil.MockE
 		MaxConcurrent: 1,
 		OnOverlap:     model.PolicySkip,
 		RetryAttempts: 3,
-		RetryDelay:    durPtr(time.Hour),
+		RetryDelay:    new(time.Hour),
 	}
 	jm.UpsertTask(task)
 
@@ -1490,8 +1447,7 @@ func TestStopService_TaskNotFound(t *testing.T) {
 	jm := NewTaskManager(new(testutil.MockExecutor), events.NewEventBus(), time.Now)
 	defer jm.Shutdown()
 	err := jm.StopService("missing")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "missing")
+	require.ErrorContains(t, err, "missing")
 }
 
 func TestStopService_NotAService(t *testing.T) {
@@ -1499,8 +1455,7 @@ func TestStopService_NotAService(t *testing.T) {
 	defer jm.Shutdown()
 	jm.UpsertTask(testTask("cron", model.PolicySkip, 1))
 	err := jm.StopService("cron")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "not a service")
+	require.ErrorContains(t, err, "not a service")
 }
 
 func TestRestartServiceInstances_TaskNotFound(t *testing.T) {
@@ -1514,8 +1469,7 @@ func TestStartServiceInstances_TaskNotFound(t *testing.T) {
 	jm := NewTaskManager(new(testutil.MockExecutor), events.NewEventBus(), time.Now)
 	defer jm.Shutdown()
 	err := jm.StartServiceInstances("missing", model.TriggeredByService)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "missing")
+	require.ErrorContains(t, err, "missing")
 }
 
 func TestStartServiceInstances_NotAServiceTask(t *testing.T) {
@@ -1523,8 +1477,7 @@ func TestStartServiceInstances_NotAServiceTask(t *testing.T) {
 	defer jm.Shutdown()
 	jm.UpsertTask(testTask("cron", model.PolicySkip, 1))
 	err := jm.StartServiceInstances("cron", model.TriggeredByService)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "not a service")
+	require.ErrorContains(t, err, "not a service")
 }
 
 // TestStartServiceInstances_StoppedServiceIsNoop verifies the early-return
@@ -1545,7 +1498,7 @@ func TestListServiceTasks(t *testing.T) {
 		MaxConcurrent:  1,
 		OnOverlap:      model.PolicySkip,
 		Instances:      1,
-		RestartDelay:   durPtr(time.Millisecond),
+		RestartDelay:   new(time.Millisecond),
 		RestartBackoff: model.BackoffConstant,
 	})
 	jm.UpsertTask(&model.Task{Name: "plain", Run: "echo x", MaxConcurrent: 1})
@@ -1577,7 +1530,7 @@ func TestStartServiceInstances_StoppedServiceIsNoop(t *testing.T) {
 		MaxConcurrent:  1,
 		OnOverlap:      model.PolicySkip,
 		Instances:      2,
-		RestartDelay:   durPtr(time.Millisecond),
+		RestartDelay:   new(time.Millisecond),
 		RestartBackoff: model.BackoffConstant,
 	}
 	jm.UpsertTask(task)
@@ -1644,11 +1597,7 @@ func TestRemoveTask_ExitsQueueLoop(t *testing.T) {
 		jm.Shutdown()
 		close(done)
 	}()
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("Shutdown blocked — the removed task's queue loop leaked")
-	}
+	await.Recv(t, done, 2*time.Second, "Shutdown blocked — the removed task's queue loop leaked")
 }
 
 // TestUpsertTask_PolicyChangeAwayFromQueueExitsQueueLoop pins the fix for the
@@ -1680,11 +1629,7 @@ func TestUpsertTask_PolicyChangeAwayFromQueueExitsQueueLoop(t *testing.T) {
 		jm.Shutdown()
 		close(done)
 	}()
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("Shutdown blocked — the queue-drain goroutine leaked after a policy change")
-	}
+	await.Recv(t, done, 2*time.Second, "Shutdown blocked — the queue-drain goroutine leaked after a policy change")
 }
 
 // TestUpsertTask_PolicyChangeAwayFromQueueFinalizesQueuedRuns pins the queue-
@@ -2023,16 +1968,12 @@ func TestTerminalEventFollowsPersistedTerminalRow(t *testing.T) {
 	_, err := jm.TriggerRunWithOptions("fastfail", TriggerRunOptions{TriggeredBy: model.TriggeredByAPI})
 	require.NoError(t, err)
 
-	select {
-	case row := <-observed:
-		require.NotNil(t, row, "the run must be readable from storage by the time its terminal event fires")
-		assert.Equal(t, model.PhaseEnded, row.Status,
-			"a terminal event must not outrun the terminal row it announces")
-		require.NotNil(t, row.EndReason, "a nil end_reason reads as success and would erase the failure")
-		assert.Equal(t, 7, row.ExitCode)
-	case <-time.After(3 * time.Second):
-		t.Fatal("no terminal event was published")
-	}
+	row := await.Recv(t, observed, 3*time.Second, "no terminal event was published")
+	require.NotNil(t, row, "the run must be readable from storage by the time its terminal event fires")
+	assert.Equal(t, model.PhaseEnded, row.Status,
+		"a terminal event must not outrun the terminal row it announces")
+	require.NotNil(t, row.EndReason, "a nil end_reason reads as success and would erase the failure")
+	assert.Equal(t, 7, row.ExitCode)
 }
 
 // TestServiceStopStatePublishesTasksChanged pins the live signal dashboards

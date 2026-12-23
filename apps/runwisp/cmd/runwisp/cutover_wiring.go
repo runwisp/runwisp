@@ -177,8 +177,7 @@ func blockedCutoverError(p cutover.Plan) error {
 // asUserFacing rewraps a cutover refusal so the CLI has exactly one rendering for
 // every failure it prints. Anything else passes through untouched.
 func asUserFacing(err error) error {
-	var ue *cutover.UserError
-	if errors.As(err, &ue) {
+	if ue, ok := errors.AsType[*cutover.UserError](err); ok {
 		return &userFacingError{title: ue.Title, details: ue.Details}
 	}
 	return err

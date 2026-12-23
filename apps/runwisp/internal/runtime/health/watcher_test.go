@@ -110,7 +110,7 @@ func TestWatch_PrePassFailuresIgnored_OnHealthyOnce(t *testing.T) {
 }
 
 func TestWatch_RetryChainExhausted(t *testing.T) {
-	probe := &model.Task{RetryAttempts: 2, RetryDelay: ptr(3 * time.Second), RetryBackoff: model.BackoffExponential}
+	probe := &model.Task{RetryAttempts: 2, RetryDelay: new(3 * time.Second), RetryBackoff: model.BackoffExponential}
 	h := newHarness(t, true, false, false, false)
 
 	unhealthy := h.watch(probe, time.Minute)
@@ -134,7 +134,7 @@ func TestWatch_ZeroRetriesFailsOnFirstFailedCheck(t *testing.T) {
 }
 
 func TestWatch_RetryPassRecovers(t *testing.T) {
-	probe := &model.Task{RetryAttempts: 2, RetryDelay: ptr(time.Second)}
+	probe := &model.Task{RetryAttempts: 2, RetryDelay: new(time.Second)}
 	h := newHarness(t, true, false, true, false, false, false)
 
 	unhealthy := h.watch(probe, time.Minute)
@@ -178,12 +178,10 @@ func TestWatch_HonorsProbeFailuresPolicy(t *testing.T) {
 }
 
 func TestDescribe(t *testing.T) {
-	w := &Watcher{Probe: &model.Task{Timeout: ptr(5 * time.Second)}}
+	w := &Watcher{Probe: &model.Task{Timeout: new(5 * time.Second)}}
 	timedOut := executor.ProbeResult{ExecuteResult: executor.ExecuteResult{ExitCode: -1, TimedOut: true}}
 	assert.Equal(t, "timed out after 5s", w.describe(timedOut))
 	assert.Equal(t, "exit 2", w.describe(executor.ProbeResult{ExecuteResult: executor.ExecuteResult{ExitCode: 2}}))
 	matched := executor.ProbeResult{ExecuteResult: executor.ExecuteResult{OutputMatched: true}, MatchedPattern: "(?i)error"}
 	assert.Equal(t, `exit 0, output matched failures pattern "(?i)error"`, w.describe(matched))
 }
-
-func ptr(d time.Duration) *time.Duration { return &d }

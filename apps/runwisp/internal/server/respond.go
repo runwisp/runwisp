@@ -36,6 +36,7 @@ func mapDomainError(ctx context.Context, err error, fallback500 string) huma.Sta
 	switch {
 	case errors.Is(err, ErrTaskNotFound),
 		errors.Is(err, ErrRunNotFound),
+		errors.Is(err, runtime.ErrTaskNotFound),
 		errors.Is(err, runtime.ErrNoChat),
 		errors.Is(err, storage.ErrNotFound):
 		return huma.Error404NotFound(err.Error())
@@ -46,6 +47,7 @@ func mapDomainError(ctx context.Context, err error, fallback500 string) huma.Sta
 		errors.Is(err, ErrRestartDidNotDrain),
 		errors.Is(err, ErrStopDidNotDrain),
 		errors.Is(err, ErrSchedulingInactive),
+		errors.Is(err, runtime.ErrServiceStopped),
 		errors.Is(err, runtime.ErrNotPausable),
 		errors.Is(err, runtime.ErrChatBusy),
 		errors.Is(err, runtime.ErrOverlapSkipped),
@@ -56,6 +58,8 @@ func mapDomainError(ctx context.Context, err error, fallback500 string) huma.Sta
 		errors.Is(err, ErrInvalidParams),
 		errors.Is(err, ErrWaitUnsupported):
 		return huma.Error400BadRequest(err.Error())
+	case errors.Is(err, runtime.ErrShuttingDown):
+		return huma.Error503ServiceUnavailable(err.Error())
 	default:
 		if fallback500 == "" {
 			fallback500 = "Internal server error"

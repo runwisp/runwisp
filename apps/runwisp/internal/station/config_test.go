@@ -50,8 +50,7 @@ func TestLoadConfigHTTPWithoutAllowInsecure(t *testing.T) {
 	t.Setenv("RUNWISP_STATION_ALLOW_INSECURE", "")
 
 	_, err := LoadConfig("1.0.0", "tok", "http://localhost:3000", "fp")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "insecure")
+	require.ErrorContains(t, err, "insecure")
 }
 
 func TestLoadConfigHTTPWithAllowInsecure(t *testing.T) {
@@ -92,14 +91,12 @@ func TestLoadConfigURLOverrideTakesPrecedenceOverEnv(t *testing.T) {
 
 func TestLoadConfigInvalidScheme(t *testing.T) {
 	_, err := LoadConfig("1.0.0", "tok", "ftp://example.com", "fp")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "scheme")
+	require.ErrorContains(t, err, "scheme")
 }
 
 func TestLoadConfigMissingHost(t *testing.T) {
 	_, err := LoadConfig("1.0.0", "tok", "https://", "fp")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "host")
+	require.ErrorContains(t, err, "host")
 }
 
 func TestConfig_WebSocketURL_HTTPS(t *testing.T) {

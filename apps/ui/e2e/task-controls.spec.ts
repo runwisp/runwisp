@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { test, expect } from "./fixtures/test-base";
+import { authHeaders } from "./fixtures/api";
 
 // autostart = false: the service starts out stopped.
 const SERVICE = "idle-service";
@@ -10,7 +11,7 @@ test.describe("task strip service controls", () => {
     // The daemon is shared across specs; leave the service stopped as it began.
     test.afterEach(async ({ authenticatedPage: page, daemonState }) => {
         await page.request.post(`/api/tasks/${SERVICE}/stop`, {
-            headers: { Authorization: `Bearer ${daemonState.token}` },
+            headers: authHeaders(daemonState.token),
         });
     });
 

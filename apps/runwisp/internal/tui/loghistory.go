@@ -69,11 +69,7 @@ func (d *LogHistoryDialog) Update(msg tea.Msg) (tea.Cmd, bool) {
 func (d *LogHistoryDialog) View(screenWidth, screenHeight int) string {
 	dialogWidth, innerWidth := modalDimensions(screenWidth, 88, 48)
 
-	lines := []string{
-		modalEmptyLine(innerWidth),
-		modalSurfaceLine("Frame history — line "+strconv.Itoa(int(d.line)+1), innerWidth, uikit.ColorTextBright, true),
-		modalEmptyLine(innerWidth),
-	}
+	lines := modalHeader("Frame history — line "+strconv.Itoa(int(d.line)+1), innerWidth, uikit.ColorTextBright)
 
 	body := make([]string, len(d.rows))
 	for i, r := range d.rows {

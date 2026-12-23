@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil/await"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -207,7 +208,7 @@ func TestComposeBackend_EnvFlags_DeterministicOrder(t *testing.T) {
 		Env:     map[string]string{"FOO": "1", "BAR": "2"},
 		Secrets: map[string]string{"ZED": "secret"},
 	}
-	flags := composeEnvFlags(task, nil, 0)
+	flags := composeEnvFlags(task, nil)
 	// composeEnvFlags returns NAMES only (values go into the CLI env, not argv);
 	// alphabetical ordering keeps test assertions stable.
 	assert.Equal(t, []string{
@@ -225,11 +226,11 @@ func TestComposeBackend_EnvFlags_SecretOverridesEnv(t *testing.T) {
 	}
 	// composeEnv carries the resolved KEY=VALUE pairs (injected into the CLI
 	// env); it's where the secret-over-env precedence is observable.
-	env := composeEnv(task, nil, 0)
+	env := composeEnv(task, nil)
 	assert.Contains(t, env, "PASSWORD=from-secret")
 	assert.NotContains(t, env, "PASSWORD=plain")
 	// The value-less flags carry only the name.
-	assert.Equal(t, []string{"PASSWORD", "RUNWISP_INSTANCE_INDEX"}, composeEnvFlags(task, nil, 0))
+	assert.Equal(t, []string{"PASSWORD", "RUNWISP_INSTANCE_INDEX"}, composeEnvFlags(task, nil))
 }
 
 func TestComposeContainerName(t *testing.T) {
@@ -428,11 +429,7 @@ func TestComposeBackend_CleanupBoundedWhenDockerHangs(t *testing.T) {
 		close(done)
 	}()
 
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("Cleanup blocked on a hung `docker rm -f` — the bounded context did not fire")
-	}
+	await.Recv(t, done, 5*time.Second, "Cleanup blocked on a hung `docker rm -f` — the bounded context did not fire")
 }
 
 // TestComposeBackend_StartReclaimBoundedWhenDockerHangs is the start-side twin
@@ -460,11 +457,7 @@ func TestComposeBackend_StartReclaimBoundedWhenDockerHangs(t *testing.T) {
 		}
 	}()
 
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("Start blocked on a hung `docker ps` reclaim")
-	}
+	await.Recv(t, done, 5*time.Second, "Start blocked on a hung `docker ps` reclaim")
 }
 
 // TestComposeBackend_OverlappingRunsKeepTheirOwnContainer: a second run of the
@@ -578,15 +571,13 @@ func TestComposeBackend_Start_StackModeNoReclaimOrCleanup(t *testing.T) {
 func TestComposeBackend_Start_RejectsWrongExecutionType(t *testing.T) {
 	b := &ComposeBackend{dockerCmd: "docker"}
 	_, err := b.Start(context.Background(), &model.Task{}, nil, &model.ShellExecution{Script: "noop"})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "non-compose")
+	require.ErrorContains(t, err, "non-compose")
 }
 
 func TestComposeBackend_Start_RejectsEmptyFile(t *testing.T) {
 	b := &ComposeBackend{dockerCmd: "docker"}
 	_, err := b.Start(context.Background(), &model.Task{}, nil, &model.ComposeExecution{Service: "x"})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "file")
+	require.ErrorContains(t, err, "file")
 }
 
 func TestComposeBackend_Start_PropagatesExitCode(t *testing.T) {
@@ -629,8 +620,7 @@ func TestComposeBackend_ProbeNeedsAnEngine(t *testing.T) {
 	b := &ComposeBackend{dockerCmd: "docker"}
 
 	err := b.Probe(t.Context())
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "no Docker or Podman engine reachable")
+	require.ErrorContains(t, err, "no Docker or Podman engine reachable")
 
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "engine"), nil, 0o600))
 	assert.NoError(t, b.Probe(t.Context()))
@@ -652,7 +642,7 @@ func TestComposeBackend_ProcessGroupSIGTERMReapsChildren(t *testing.T) {
 		"wait\n"
 	installDockerShimScript(t, dir, body)
 
-	task := &model.Task{GracefulStop: durPtr(200 * time.Millisecond)}
+	task := &model.Task{GracefulStop: new(200 * time.Millisecond)}
 	ce := &model.ComposeExecution{File: "/tmp/dc.yml", Service: "web", Mode: model.ComposeModeRun}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -688,7 +678,7 @@ func TestComposeBackend_ImmediateKillWhenGracefulStopZero(t *testing.T) {
 	dir := t.TempDir()
 	installDockerShimScript(t, dir, "#!/bin/sh\n[ \"$1\" = compose ] && [ \"$2\" = version ] && exit 0\n[ \"$1\" = ps ] && exit 0\ntrap '' TERM\nsleep 30\n")
 
-	task := &model.Task{GracefulStop: durPtr(0)}
+	task := &model.Task{GracefulStop: new(time.Duration(0))}
 	ce := &model.ComposeExecution{File: "/tmp/dc.yml", Service: "web", Mode: model.ComposeModeRun}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -703,11 +693,7 @@ func TestComposeBackend_ImmediateKillWhenGracefulStopZero(t *testing.T) {
 
 	done := make(chan struct{})
 	go func() { proc.Wait(); close(done) }()
-	select {
-	case <-done:
-	case <-time.After(time.Second):
-		t.Fatal("graceful_stop=0 must SIGKILL immediately, not wait out the sleep")
-	}
+	await.Recv(t, done, time.Second, "graceful_stop=0 must SIGKILL immediately, not wait out the sleep")
 }
 
 // TestComposeBackend_WorkingDirPropagates confirms ce.WorkingDir becomes the
@@ -754,8 +740,7 @@ func TestComposeBackend_Start_ContextCancelledBeforeStart(t *testing.T) {
 	b := &ComposeBackend{dockerCmd: "docker", avail: true} // the cancelled ctx would fail the probe first
 	ce := &model.ComposeExecution{File: "/tmp/dc.yml", Service: "web", Mode: model.ComposeModeRun}
 	_, err := b.Start(ctx, &model.Task{}, &model.Run{}, ce)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "start docker compose")
+	require.ErrorContains(t, err, "start docker compose")
 }
 
 // TestComposeBackend_ReprobesAfterTransientFailure: a transient first-probe
@@ -796,8 +781,7 @@ func TestComposeBackend_StartReturnsErrorWhenUnavailable(t *testing.T) {
 	b := NewComposeBackend("fp-test")
 	_, err := b.Start(context.Background(), &model.Task{}, &model.Run{},
 		&model.ComposeExecution{File: "/tmp/dc.yml", Service: "web", Mode: model.ComposeModeRun})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "docker compose unavailable")
+	require.ErrorContains(t, err, "docker compose unavailable")
 }
 
 // installDockerShim drops a minimal shell script named `docker` into shimDir,

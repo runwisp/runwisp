@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -77,13 +78,11 @@ func (l *liveNotify) swap(next *notify.Service) {
 	l.service = next
 	if old != nil {
 		old.Detach()
-		l.retiring.Add(1)
-		go func() {
-			defer l.retiring.Done()
+		l.retiring.Go(func() {
 			defer crashguard.Guard()
 			defer context.AfterFunc(l.shutdownCtx, old.CutRetries)()
 			old.Stop(l.retireCtx)
-		}()
+		})
 	}
 }
 
@@ -254,14 +253,9 @@ func backoffOverride(d time.Duration, logger *slog.Logger) func() *notify.HTTPPr
 // special "inapp" channel. The inapp Hub and Channel only need to exist if
 // something is actually going to be delivered to them.
 func routesReferenceInapp(routes []config.NotificationRoute) bool {
-	for _, r := range routes {
-		for _, id := range r.NotifierID {
-			if id == "inapp" {
-				return true
-			}
-		}
-	}
-	return false
+	return slices.ContainsFunc(routes, func(r config.NotificationRoute) bool {
+		return slices.Contains(r.NotifierID, "inapp")
+	})
 }
 
 func buildInappRenderer() (render.Renderer, error) {

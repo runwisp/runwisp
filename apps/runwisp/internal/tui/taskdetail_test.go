@@ -24,10 +24,10 @@ func TestSummarizeTaskRuns_ClassifiesAndPicksLatestFailure(t *testing.T) {
 	// rather than re-deriving failure from the end reason.
 	runs := []model.Run{
 		{Status: model.PhaseRunning}, // other
-		{Status: model.PhaseEnded, EndReason: model.EndReasonPtr(model.ReasonCrashed), IsFailure: true, EndedAt: &newest}, // failure (latest)
-		{Status: model.PhaseEnded, EndReason: model.EndReasonPtr(model.ReasonSuccess)},                                    // success
-		{Status: model.PhaseEnded, EndReason: model.EndReasonPtr(model.ReasonFailed), IsFailure: true, EndedAt: &older},   // failure
-		{Status: model.PhaseEnded, EndReason: model.EndReasonPtr(model.ReasonSkipped)},                                    // other
+		{Status: model.PhaseEnded, EndReason: new(model.ReasonCrashed), IsFailure: true, EndedAt: &newest}, // failure (latest)
+		{Status: model.PhaseEnded, EndReason: new(model.ReasonSuccess)},                                    // success
+		{Status: model.PhaseEnded, EndReason: new(model.ReasonFailed), IsFailure: true, EndedAt: &older},   // failure
+		{Status: model.PhaseEnded, EndReason: new(model.ReasonSkipped)},                                    // other
 	}
 
 	got := summarizeTaskRuns("alpha", runs, 99)

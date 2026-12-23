@@ -31,8 +31,7 @@ func TestPortConflictError(t *testing.T) {
 
 	t.Run("empty host falls back to loopback", func(t *testing.T) {
 		err := portConflictError("", 9000, bind)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "127.0.0.1")
+		require.ErrorContains(t, err, "127.0.0.1")
 	})
 }
 

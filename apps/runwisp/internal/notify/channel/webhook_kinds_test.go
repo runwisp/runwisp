@@ -191,8 +191,7 @@ func TestGotify_PostsMessageWithAppTokenHeader(t *testing.T) {
 
 func TestGotify_MissingURLErrors(t *testing.T) {
 	_, err := Build(NotifierSpec{ID: "gotify", Type: "gotify", Token: "t"})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), `gotify channel "gotify": url is required`)
+	require.ErrorContains(t, err, `gotify channel "gotify": url is required`)
 }
 
 func TestNtfy_PublishesJSONToServerRootWithTopicAndToken(t *testing.T) {

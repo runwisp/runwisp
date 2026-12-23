@@ -56,12 +56,8 @@ func ApplyDefaults(cfg *Config) {
 		cfg.Scheduler.Source = TimezoneSourceConfig
 	}
 
-	if cfg.Daemon.ShutdownTimeout == 0 {
-		cfg.Daemon.ShutdownTimeout = DefaultDaemonShutdown
-	}
-	if cfg.Daemon.MaxAgents == 0 {
-		cfg.Daemon.MaxAgents = DefaultMaxAgents
-	}
+	cfg.Daemon.ShutdownTimeout = cmp.Or(cfg.Daemon.ShutdownTimeout, DefaultDaemonShutdown)
+	cfg.Daemon.MaxAgents = cmp.Or(cfg.Daemon.MaxAgents, DefaultMaxAgents)
 	// An unset tls defaults to "off", unless the operator already supplied a
 	// cert/key pair: leave it as "" there so validateTLS can still tell "never
 	// wrote tls" apart from an explicit tls = "off", which contradicts the
@@ -70,8 +66,7 @@ func ApplyDefaults(cfg *Config) {
 		cfg.Daemon.TLS = TLSModeOff
 	}
 	if cfg.Defaults.HealthyAfter == nil {
-		v := DefaultHealthyAfter
-		cfg.Defaults.HealthyAfter = &v
+		cfg.Defaults.HealthyAfter = new(DefaultHealthyAfter)
 	}
 
 	for i := range cfg.Tasks {
@@ -119,12 +114,8 @@ func applyInheritedDefaults(task *model.Task, d Defaults) {
 	applyInheritedStopSignal(task, d)
 	task.LogMaxSize = cmp.Or(task.LogMaxSize, d.LogMaxSize, defaultTaskLogMaxSize)
 	task.LogOnFull = cmp.Or(task.LogOnFull, d.LogOnFull, model.LogOverflowDropOld)
-	if task.KeepRuns == nil {
-		task.KeepRuns = d.KeepRuns
-	}
-	if task.KeepSkips == nil {
-		task.KeepSkips = d.KeepSkips
-	}
+	task.KeepRuns = cmp.Or(task.KeepRuns, d.KeepRuns)
+	task.KeepSkips = cmp.Or(task.KeepSkips, d.KeepSkips)
 	task.KeepFor = cmp.Or(task.KeepFor, d.KeepFor)
 	// catch_up is a cron-task concept; a service must not inherit a [defaults]
 	// catch_up (a multi-run value against its on_overlap = skip would then be
@@ -190,41 +181,20 @@ func mergeEnv(base, overlay map[string]string) map[string]string {
 // level with "unset" (the whole point of pointer fields like RestartAttempts).
 // Always returns non-nil.
 func resolveDefault[T any](unit, fromDefaults *T, builtin T) *T {
-	if unit != nil {
-		return unit
-	}
-	if fromDefaults != nil {
-		return fromDefaults
-	}
-	v := builtin
-	return &v
+	return cmp.Or(unit, fromDefaults, &builtin)
 }
 
 func applyTaskDefaults(task *model.Task) {
-	if task.Group == "" {
-		task.Group = "Tasks"
-	}
-	if task.MaxConcurrent == 0 {
-		task.MaxConcurrent = 1
-	}
-	if task.OnOverlap == "" {
-		task.OnOverlap = model.PolicyQueue
-	}
+	task.Group = cmp.Or(task.Group, "Tasks")
+	task.MaxConcurrent = cmp.Or(task.MaxConcurrent, 1)
+	task.OnOverlap = cmp.Or(task.OnOverlap, model.PolicyQueue)
 }
 
 func applyServiceDefaults(task *model.Task, d Defaults) {
-	if task.Group == "" {
-		task.Group = "Services"
-	}
-	if task.OnOverlap == "" {
-		task.OnOverlap = model.PolicySkip
-	}
-	if task.MaxConcurrent == 0 {
-		task.MaxConcurrent = 1
-	}
-	if task.Instances == 0 {
-		task.Instances = 1
-	}
+	task.Group = cmp.Or(task.Group, "Services")
+	task.OnOverlap = cmp.Or(task.OnOverlap, model.PolicySkip)
+	task.MaxConcurrent = cmp.Or(task.MaxConcurrent, 1)
+	task.Instances = cmp.Or(task.Instances, 1)
 	task.RestartDelay = resolveDefault(task.RestartDelay, d.RestartDelay, DefaultRestartDelay)
 	task.RestartBackoff = cmp.Or(task.RestartBackoff, d.RestartBackoff, model.BackoffExponential)
 	task.HealthyAfter = resolveDefault(task.HealthyAfter, d.HealthyAfter, DefaultHealthyAfter)

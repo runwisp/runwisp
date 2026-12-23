@@ -57,9 +57,7 @@ func collectGrepRuns(t testing.TB, db *SQLiteDatabase, q GrepRunsQuery) []GrepRu
 }
 
 func TestGrepRuns_PagesNewestFirstWithFilters(t *testing.T) {
-	db, err := New(":memory:")
-	require.NoError(t, err)
-	defer db.Close()
+	db := setupTestDB(t)
 	fillGrepRuns(t, db, 2000)
 
 	all := collectGrepRuns(t, db, GrepRunsQuery{})
@@ -115,9 +113,7 @@ func TestGrepRuns_PagesNewestFirstWithFilters(t *testing.T) {
 // A run that started before Since is searched while it overlaps the range:
 // still running, or ended at or after Since.
 func TestGrepRuns_IncludesRunsOverlappingSince(t *testing.T) {
-	db, err := New(":memory:")
-	require.NoError(t, err)
-	defer db.Close()
+	db := setupTestDB(t)
 	fillGrepRuns(t, db, 2000)
 	at := func(i int) string { return grepFillAt(i).UTC().Format(storedTimeLayout) }
 	for _, r := range []struct {
@@ -205,9 +201,7 @@ func grepRunsPlans(t testing.TB, db *SQLiteDatabase) map[string]string {
 // runs that started before the range are found by a range on
 // idx_runs_grep_end; only the few that pass its filters are sorted.
 func TestGrepRuns_QueriesUseTheIndex(t *testing.T) {
-	db, err := New(":memory:")
-	require.NoError(t, err)
-	defer db.Close()
+	db := setupTestDB(t)
 	fillGrepRuns(t, db, 1000)
 	for name, plan := range grepRunsPlans(t, db) {
 		if strings.HasPrefix(name, "started before") {

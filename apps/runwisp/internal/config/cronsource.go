@@ -504,14 +504,9 @@ func dropAnsweredFindings(cfg *Config) {
 	if len(cfg.Notify.Notifiers) == 0 {
 		return
 	}
-	kept := make([]CronFinding, 0, len(cfg.CronFindings))
-	for _, f := range cfg.CronFindings {
-		if f.kind == importer.NoteMailto {
-			continue
-		}
-		kept = append(kept, f)
-	}
-	cfg.CronFindings = kept
+	cfg.CronFindings = slices.DeleteFunc(cfg.CronFindings, func(f CronFinding) bool {
+		return f.kind == importer.NoteMailto
+	})
 }
 
 // resolveCronIncludes expands each include_cron pattern against the root config
@@ -737,15 +732,8 @@ func ignoredFindings(ignored []ignoredSource) []CronFinding {
 // The two readings of one file produce different task sets, and silently picking
 // one would make the config mean something nobody wrote.
 func assertNoIncludeOverlap(cronMatched, tomlMatched []string) error {
-	if len(tomlMatched) == 0 {
-		return nil
-	}
-	claimed := make(map[string]struct{}, len(tomlMatched))
-	for _, f := range tomlMatched {
-		claimed[f] = struct{}{}
-	}
 	for _, f := range cronMatched {
-		if _, dup := claimed[f]; dup {
+		if slices.Contains(tomlMatched, f) {
 			return fmt.Errorf("%s is matched by both daemon.include and daemon.include_cron; "+
 				"a file is either RunWisp TOML or a crontab, not both", f)
 		}

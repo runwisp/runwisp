@@ -421,6 +421,13 @@ func configureBootLogRouting(logBuffer *server.DaemonLogBuffer, f Flags, headles
 	// DebugLogWriter buffers up to 256 lines until SetProgram is called, then
 	// flushes them. The fancy startup banner still prints to stderr via
 	// tui.PrintStartup; this only redirects the slog stream.
+	//
+	// The panel is described as "Internal events and diagnostics": operators who
+	// open it want full verbosity, including the HTTP access lines that the
+	// headless stream demotes to DEBUG. So the level is pinned to DEBUG whatever
+	// --log-level says; the flag still governs the headless / JSON output. Plain
+	// text without timestamps, and the lipgloss color profile is left untouched
+	// (the TUI owns the screen).
 	debugWriter := tui.NewDebugLogWriter()
 	configureLogs(clilog.Options{
 		Level:   slog.LevelDebug,
@@ -472,11 +479,6 @@ func signalSelfTerm() error {
 	return syscall.Kill(os.Getpid(), syscall.SIGTERM)
 }
 
-// emitStartupBanner picks between the fancy multi-section TTY banner and the
-// plain slog summary. The fancy banner is for interactive terminals; piped
-// into Docker logs / journald (non-TTY) or under --log-format=json it would
-// be escape-code noise, so headless emits the same essential facts as plain
-// slog lines.
 // appendPID1Warning adds a warning when the daemon is PID 1 on Linux, i.e. the
 // init process of a container started without --init. RunWisp doesn't reap
 // orphaned grandchildren, so they would pile up as zombies unnoticed. pid and
@@ -488,6 +490,11 @@ func appendPID1Warning(warnings []string, pid int, goos string) []string {
 	return append(warnings, "RunWisp is PID 1 and doesn't reap orphaned processes, so they pile up as zombies. Run the container with --init (compose: init: true)")
 }
 
+// emitStartupBanner picks between the fancy multi-section TTY banner and the
+// plain slog summary. The fancy banner is for interactive terminals; piped
+// into Docker logs / journald (non-TTY) or under --log-format=json it would
+// be escape-code noise, so headless emits the same essential facts as plain
+// slog lines.
 func emitStartupBanner(info uikit.StartupInfo, f Flags) {
 	if clilog.FancyBanner(f.LogFormat) {
 		tui.PrintStartup(info)
@@ -699,18 +706,16 @@ func logSecurityWarnings(cfg *daemonConfig, f Flags, tlsCfg tlsSetup) {
 // exposed, not a roadblock. When the bind address is also non-loopback, this
 // single banner carries both warnings so they never stack.
 func printNoAuthBanner(host string, nonLoopback bool) {
-	var b strings.Builder
-	b.WriteString("\n================================================================================\n")
-	b.WriteString("  SECURITY: Authentication is DISABLED (RUNWISP_AUTH=off).\n")
+	var network string
 	if nonLoopback {
-		fmt.Fprintf(&b, "  The HTTP server is binding to %q (not loopback), so this applies to\n  anyone on the network.\n", host)
+		network = fmt.Sprintf("  The HTTP server is binding to %q (not loopback), so this applies to\n  anyone on the network.\n", host)
 	}
-	b.WriteString("  Whoever can reach this port has FULL control of the daemon: browsing run\n")
-	b.WriteString("  history and logs, and triggering tasks that execute shell commands as this\n")
-	b.WriteString("  user. Only use this for local development or on a trusted, isolated\n")
-	b.WriteString("  network. Never expose this port to the public internet.\n")
-	b.WriteString("================================================================================\n")
-	_, _ = fmt.Fprint(os.Stderr, b.String())
+	printBanner(os.Stderr, "  SECURITY: Authentication is DISABLED (RUNWISP_AUTH=off).\n"+network+
+		`  Whoever can reach this port has FULL control of the daemon: browsing run
+  history and logs, and triggering tasks that execute shell commands as this
+  user. Only use this for local development or on a trusted, isolated
+  network. Never expose this port to the public internet.
+`)
 }
 
 // printNonLoopbackBanner writes an unmissable stderr banner when the daemon
@@ -720,17 +725,18 @@ func printNoAuthBanner(host string, nonLoopback bool) {
 // process — they may know what they're doing (private LAN, behind a TLS proxy,
 // etc.) and just need a visible reminder, not a roadblock.
 func printNonLoopbackBanner(host string) {
-	banner := fmt.Sprintf(
-		"\n"+
-			"================================================================================\n"+
-			"  SECURITY: HTTP server is binding to %q (not loopback).\n"+
-			"  The web UI and API will be reachable from the network in cleartext HTTP.\n"+
-			"  Auth tokens travel over the wire — terminate TLS at a reverse proxy\n"+
-			"  (nginx, caddy, traefik) and set RUNWISP_TRUSTED_PROXIES=<proxy-CIDR> so the\n"+
-			"  daemon honors X-Forwarded-Proto. Do not expose plaintext HTTP to the\n"+
-			"  public internet.\n"+
-			"================================================================================\n",
-		host,
-	)
-	_, _ = fmt.Fprint(os.Stderr, banner)
+	printBanner(os.Stderr, fmt.Sprintf(`  SECURITY: HTTP server is binding to %q (not loopback).
+  The web UI and API will be reachable from the network in cleartext HTTP.
+  Auth tokens travel over the wire — terminate TLS at a reverse proxy
+  (nginx, caddy, traefik) and set RUNWISP_TRUSTED_PROXIES=<proxy-CIDR> so the
+  daemon honors X-Forwarded-Proto. Do not expose plaintext HTTP to the
+  public internet.
+`, host))
+}
+
+// printBanner frames body between two full-width rules, so a warning stands out
+// among the lines around it.
+func printBanner(w io.Writer, body string) {
+	rule := strings.Repeat("=", 80)
+	_, _ = fmt.Fprintf(w, "\n%s\n%s%s\n", rule, body, rule)
 }

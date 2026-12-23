@@ -41,15 +41,14 @@ func (p *Pane) RenderLines(b *strings.Builder, dimContent, loadingOlder bool) {
 	if loadingOlder && p.Scroll == 0 {
 		loadingStyle := uikit.OnBg(uikit.ColorBg, uikit.ColorTextMuted).
 			Italic(true)
-		b.WriteString(uikit.PadLine(loadingStyle.Render("  Loading older logs…"), w, uikit.ColorBg))
-		b.WriteString("\n")
+		uikit.WriteLine(b, loadingStyle.Render("  Loading older logs…"), w, uikit.ColorBg)
 	}
 
 	// Committed lines occupy [start, committed); render only the part inside
 	// the scroll window.
 	cEnd := min(end, committed)
 	opts := lineRenderOpts{
-		b: b, start: start, end: cEnd, w: w,
+		b: b, start: start, end: cEnd,
 		padStyle: padStyle, stdoutStyle: stdoutStyle,
 		stderrStyle: stderrStyle, systemStyle: systemStyle,
 		// Base SGR per stream, so an embedded reset in captured output
@@ -62,51 +61,32 @@ func (p *Pane) RenderLines(b *strings.Builder, dimContent, loadingOlder bool) {
 		if p.Cfg.LineNumbers {
 			p.renderLinesWithNumbers(opts)
 		} else {
-			p.renderLinesPlain(opts)
+			p.renderRows(opts, p.Lines[start:cEnd], padStyle.Render("  "), p.Cfg.HScroll && p.HScroll > 0)
 		}
 	}
 
 	// Live overlay rows occupy [committed, total); render the windowed slice
 	// with a blank gutter so they read as an in-place animating tail.
 	if end > committed {
-		oStart := max(start-committed, 0)
-		p.renderOverlayRows(opts, overlay[oStart:end-committed])
+		gutter := padStyle.Render("  ")
+		if p.Cfg.LineNumbers {
+			gutter = padStyle.Width(p.lineNumWidth() + 1).Render("")
+		}
+		p.renderRows(opts, overlay[max(start-committed, 0):end-committed], gutter, false)
 	}
 
 	rendered := end - start + p.HeaderH
 	for rendered < p.Height {
-		b.WriteString(uikit.PadLine("", w, uikit.ColorBg))
-		b.WriteString("\n")
+		uikit.WriteLine(b, "", w, uikit.ColorBg)
 		rendered++
 	}
 }
 
-// renderOverlayRows renders live-region rows with a blank (numberless) gutter,
-// matching the geometry of the committed-line renderers.
-func (p *Pane) renderOverlayRows(o lineRenderOpts, rows []Line) {
-	logContentWidth := p.LogContentWidth()
-	var gutter string
-	if p.Cfg.LineNumbers {
-		gutter = lipgloss.NewStyle().Background(uikit.ColorBg).Width(p.lineNumWidth() + 1).Render("")
-	} else {
-		gutter = o.padStyle.Render("  ")
-	}
-	for _, row := range rows {
-		sliced, clippedRight := p.sliceRowText(row.Text, logContentWidth)
-		textStyle := styleForStream(row.Stream, o.stdoutStyle, o.stderrStyle, o.systemStyle)
-		lineContent := composeLineContent(sliced, o.baseForStream(row.Stream), false, clippedRight, textStyle)
-		lineContent = uikit.PadLine(lineContent, logContentWidth, uikit.ColorBg)
-		o.b.WriteString(gutter + lineContent)
-		o.b.WriteString("\n")
-	}
-}
-
 // lineRenderOpts bundles the styling and geometry arguments shared between
-// renderLinesWithNumbers and renderLinesPlain.
+// renderLinesWithNumbers and renderRows.
 type lineRenderOpts struct {
 	b           *strings.Builder
 	start, end  int
-	w           int
 	padStyle    lipgloss.Style
 	stdoutStyle uikit.Ink
 	stderrStyle uikit.Ink
@@ -258,25 +238,19 @@ func trimTrailingCellIfClipped(sliced string, clippedRight bool) string {
 	return ansi.Truncate(sliced, max(uikit.VisibleWidth(sliced)-1, 0), "")
 }
 
-func (p *Pane) renderLinesPlain(o lineRenderOpts) {
+// renderRows renders rows without line numbers, each behind the same gutter.
+func (p *Pane) renderRows(o lineRenderOpts, rows []Line, gutter string, leftIndicator bool) {
 	logContentWidth := p.LogContentWidth()
-
-	hasLeftIndicator := p.Cfg.HScroll && p.HScroll > 0
 	textAreaWidth := logContentWidth
-	if hasLeftIndicator {
+	if leftIndicator {
 		textAreaWidth--
 	}
-
-	for i := o.start; i < o.end; i++ {
-		row := p.Lines[i]
+	for _, row := range rows {
 		sliced, clippedRight := p.sliceRowText(row.Text, textAreaWidth)
-
 		textStyle := styleForStream(row.Stream, o.stdoutStyle, o.stderrStyle, o.systemStyle)
-		lineContent := composeLineContent(sliced, o.baseForStream(row.Stream), hasLeftIndicator, clippedRight, textStyle)
-		lineContent = uikit.PadLine(lineContent, logContentWidth, uikit.ColorBg)
-
-		o.b.WriteString(o.padStyle.Render("  ") + lineContent)
-		o.b.WriteString("\n")
+		lineContent := composeLineContent(sliced, o.baseForStream(row.Stream), leftIndicator, clippedRight, textStyle)
+		o.b.WriteString(gutter)
+		uikit.WriteLine(o.b, lineContent, logContentWidth, uikit.ColorBg)
 	}
 }
 

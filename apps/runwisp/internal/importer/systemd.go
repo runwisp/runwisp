@@ -434,12 +434,7 @@ func importSystemdUnit(names *namer, u systemdUnit) {
 	}
 	env := systemdApplyServiceKeys(&b, svc, ref, kind)
 	systemdNoteUnitKeys(ref, findSection(u.sections, "Unit"))
-
-	blocks := []block{b}
-	if eb, ok := envBlock(prefix+name+".env", env); ok {
-		blocks = append(blocks, eb)
-	}
-	ref.emit(name, kind, schedule, run, blocks...)
+	ref.emit(name, kind, schedule, run, withEnv(b, env)...)
 }
 
 // systemdDescription is the unit's [Unit] Description=, or empty.

@@ -22,7 +22,6 @@ import (
 // CatchUpResult summarises missed-tick catch-up actions taken at startup.
 type CatchUpResult struct {
 	Triggered int
-	Skipped   int
 	Errors    int
 }
 
@@ -270,13 +269,13 @@ func countMissedTicks(schedule cron.Schedule, lastRunTime, now time.Time, maxCou
 		// daemon stopped inside a rewound hour, a replay after lastRunTime
 		// duplicates a tick that already fired before it.
 		for prev, next := lastRunTime.Add(-maxDSTRewind), schedule.Next(lastRunTime.Add(-maxDSTRewind)); next.After(prev) && !next.After(lastRunTime); prev, next = next, schedule.Next(next) {
-			fired.repeat(newWallSecond(next))
+			fired.repeat(wallSecond(next))
 		}
 	}
 	// A zero or non-advancing Next (a schedule that never fires, or one past its
 	// search horizon) ends the walk instead of spinning on the same tick.
 	for prev, next := lastRunTime, schedule.Next(lastRunTime); next.After(prev) && !next.After(now); prev, next = next, schedule.Next(next) {
-		if !fixedInterval && fired.repeat(newWallSecond(next)) {
+		if !fixedInterval && fired.repeat(wallSecond(next)) {
 			continue
 		}
 

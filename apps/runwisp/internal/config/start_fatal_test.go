@@ -148,8 +148,7 @@ run = "sleep 1"
 restart_attempts = 101
 `)
 	_, err := Load(cfgPath)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "cap")
+	require.ErrorContains(t, err, "cap")
 }
 
 func TestStartRetries_RejectedNegative(t *testing.T) {
@@ -158,8 +157,7 @@ run = "sleep 1"
 restart_attempts = -1
 `)
 	_, err := Load(cfgPath)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "restart_attempts")
+	require.ErrorContains(t, err, "restart_attempts")
 }
 
 func TestStartFatalKeys_RejectedOnTask(t *testing.T) {
@@ -179,8 +177,7 @@ run     = "echo hi"
 restart = "on_failure"
 `)
 	_, err := Load(cfgPath)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "restart is only valid on [services.*]")
+	require.ErrorContains(t, err, "restart is only valid on [services.*]")
 }
 
 func TestTaskRestartAttempts_Rejected(t *testing.T) {
@@ -189,6 +186,5 @@ run              = "echo hi"
 restart_attempts = 5
 `)
 	_, err := Load(cfgPath)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "restart_attempts is only valid on [services.*]")
+	require.ErrorContains(t, err, "restart_attempts is only valid on [services.*]")
 }

@@ -112,8 +112,7 @@ export class SharedAppStream implements AppEventStream {
     #leader: EventManager | null = null;
     readonly #leaderTypes = new Set<string>();
     // Latest lifecycle the leader observed, replayed to tabs that join late.
-    #lastLifecycle: "open" | "error" | "stall" | null = null;
-    #lastErrorInfo: SSEErrorInfo | null = null;
+    #lastLifecycle: SharedMessage | null = null;
 
     constructor(options: SharedAppStreamOptions) {
         this.#path = options.path;
@@ -237,19 +236,19 @@ export class SharedAppStream implements AppEventStream {
         this.#cancelRelinquish();
         if (!this.#started || !this.#isLeader) return;
         logger.info("relinquishing leadership (tab hidden/frozen)");
+        this.#dropLeadership();
+        this.#startCampaign();
+    }
+
+    /** Close the real stream, then leave the election (or release the lock). */
+    #dropLeadership(): void {
         this.#isLeader = false;
         this.#leaderTypes.clear();
         this.#lastLifecycle = null;
-        this.#lastErrorInfo = null;
-        if (this.#leader) {
-            this.#leader.close();
-            this.#leader = null;
-        }
-        if (this.#releaseCampaign) {
-            this.#releaseCampaign();
-            this.#releaseCampaign = null;
-        }
-        this.#startCampaign();
+        this.#leader?.close();
+        this.#leader = null;
+        this.#releaseCampaign?.();
+        this.#releaseCampaign = null;
     }
 
     #becomeLeader(): void {
@@ -260,21 +259,19 @@ export class SharedAppStream implements AppEventStream {
         const mgr = this.#createLeaderManager(() => this.#lastEventId);
         this.#leader = mgr;
         mgr.onOpen(() => {
-            this.#lastLifecycle = "open";
-            this.#lastErrorInfo = null;
+            this.#lastLifecycle = { t: "open" };
             this.#open.emit();
-            this.#post({ t: "open" });
+            this.#postLifecycle();
         });
         mgr.onError((info) => {
-            this.#lastLifecycle = "error";
-            this.#lastErrorInfo = info;
+            this.#lastLifecycle = { t: "error", info };
             this.#error.emit(info);
-            this.#post({ t: "error", info });
+            this.#postLifecycle();
         });
         mgr.onStall(() => {
-            this.#lastLifecycle = "stall";
+            this.#lastLifecycle = { t: "stall" };
             this.#stall.emit();
-            this.#post({ t: "stall" });
+            this.#postLifecycle();
         });
 
         // Subscribe the real stream to everything this tab already wants, then
@@ -311,7 +308,7 @@ export class SharedAppStream implements AppEventStream {
     #handleAsLeader(msg: SharedMessage): void {
         if (msg.t === "hello") {
             // A newcomer arrived: replay our latest lifecycle so it syncs.
-            this.#replayLifecycle();
+            this.#postLifecycle();
         } else if (msg.t === "interest") {
             for (const type of msg.types) this.#leaderEnsureType(type);
         }
@@ -342,20 +339,8 @@ export class SharedAppStream implements AppEventStream {
         }
     }
 
-    #replayLifecycle(): void {
-        switch (this.#lastLifecycle) {
-            case "open":
-                this.#post({ t: "open" });
-                return;
-            case "error":
-                if (this.#lastErrorInfo) this.#post({ t: "error", info: this.#lastErrorInfo });
-                return;
-            case "stall":
-                this.#post({ t: "stall" });
-                return;
-            case null:
-                return;
-        }
+    #postLifecycle(): void {
+        if (this.#lastLifecycle) this.#post(this.#lastLifecycle);
     }
 
     #post(message: SharedMessage): void {
@@ -376,22 +361,11 @@ export class SharedAppStream implements AppEventStream {
             this.#lifecycleAbort.abort();
             this.#lifecycleAbort = null;
         }
-        if (this.#releaseCampaign) {
-            this.#releaseCampaign();
-            this.#releaseCampaign = null;
-        }
-        if (this.#leader) {
-            this.#leader.close();
-            this.#leader = null;
-        }
+        this.#dropLeadership();
         if (this.#bus) {
             this.#bus.close();
             this.#bus = null;
         }
-        this.#isLeader = false;
-        this.#leaderTypes.clear();
-        this.#lastLifecycle = null;
-        this.#lastErrorInfo = null;
         // Full teardown: the next start is a fresh client that re-seeds via REST,
         // so forget the resume cursor. (A leader relinquish deliberately keeps it,
         // so the promoted tab resumes across the handoff.)

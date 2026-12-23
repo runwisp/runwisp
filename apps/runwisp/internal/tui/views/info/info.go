@@ -48,19 +48,13 @@ func (v *InfoView) SetTaskUsage(usage map[string]model.ResourceUsage) {
 func (v *InfoView) Update(msg tea.KeyPressMsg) {
 	switch msg.String() {
 	case "up", "k":
-		if v.scroll > 0 {
-			v.scroll--
-		}
+		v.ScrollBy(-1)
 	case "down", "j":
-		if v.scroll < v.maxScroll() {
-			v.scroll++
-		}
+		v.ScrollBy(1)
 	case "pgup":
-		v.scroll -= v.height / 2
-		v.scroll = max(v.scroll, 0)
+		v.ScrollBy(-v.height / 2)
 	case "pgdown":
-		v.scroll += v.height / 2
-		v.scroll = min(v.scroll, v.maxScroll())
+		v.ScrollBy(v.height / 2)
 	case "home", "g":
 		v.scroll = 0
 	case "end", "G":
@@ -68,28 +62,27 @@ func (v *InfoView) Update(msg tea.KeyPressMsg) {
 	}
 }
 
-// ScrollUp scrolls up by n lines (for mouse wheel).
-func (v *InfoView) ScrollUp(n int) {
-	v.scroll -= n
-	v.scroll = max(v.scroll, 0)
-}
-
-// ScrollDown scrolls down by n lines (for mouse wheel).
-func (v *InfoView) ScrollDown(n int) {
+// ScrollBy scrolls by n lines, up when n is negative.
+func (v *InfoView) ScrollBy(n int) {
 	v.scroll += n
-	v.scroll = min(v.scroll, v.maxScroll())
+	if n < 0 {
+		v.scroll = max(v.scroll, 0)
+	} else {
+		v.scroll = min(v.scroll, v.maxScroll())
+	}
 }
 
 func (v *InfoView) View() string {
 	w := v.width
 
-	var lines []string
-
-	lines = append(lines, v.renderQuickInfoSection(w)...)
+	lines := v.renderQuickInfoSection(w)
+	lines = append(lines, sectionDivider(w)...)
 	lines = append(lines, v.renderConfigSection(w)...)
+	lines = append(lines, sectionDivider(w)...)
 	lines = append(lines, v.renderTasksSection(w)...)
 
 	if len(v.info.ScheduleWarnings) > 0 {
+		lines = append(lines, sectionDivider(w)...)
 		lines = append(lines, v.renderWarningsSection(w)...)
 	}
 
@@ -114,29 +107,14 @@ func (v *InfoView) maxScroll() int {
 }
 
 func (v *InfoView) renderQuickInfoSection(w int) []string {
-	var lines []string
-	// The first section opens the page, so no divider above it.
-	lines = append(lines, uikit.PadLine("", w, uikit.ColorBg))
-	lines = append(lines, uikit.PadLine(uikit.InfoSectionStyle.Render("Daemon"), w, uikit.ColorBg))
-	lines = append(lines, uikit.PadLine("", w, uikit.ColorBg))
-
-	type kv struct{ label, value string }
-	fields := []kv{
+	fields := []field{
 		{"Version", v.info.Version},
 		{"Web UI", v.info.WebURL()},
 	}
 	if v.info.StationEnabled {
-		fields = append(fields, kv{"Station", "Connected"})
+		fields = append(fields, field{"Station", "Connected"})
 	}
-
-	for _, f := range fields {
-		if f.value == "" {
-			continue
-		}
-		label := uikit.InfoLabelStyle.Render(f.label)
-		value := uikit.InfoValueStyle.Render(f.value)
-		lines = append(lines, uikit.PadLine(bgIndent()+label+value, w, uikit.ColorBg))
-	}
+	lines := append(sectionHead("Daemon", w), fieldLines(fields, w)...)
 
 	// Capabilities describe what a Station peer may dispatch, not what local
 	// TOML tasks can use, so they mean nothing without Station.
@@ -150,7 +128,6 @@ func (v *InfoView) renderQuickInfoSection(w int) []string {
 // renderCapabilitiesLines lists which task types (shell, container, compose,
 // http, ...) a Station peer may dispatch, labelled like the rows above it.
 func (v *InfoView) renderCapabilitiesLines(caps []model.CapInfo, w int) []string {
-	var lines []string
 	label := uikit.InfoLabelStyle.Render("Dispatch")
 	var capStrs []string
 	for _, capInfo := range caps {
@@ -161,54 +138,30 @@ func (v *InfoView) renderCapabilitiesLines(caps []model.CapInfo, w int) []string
 		}
 	}
 	capLine := bgIndent() + label + strings.Join(capStrs, bgIndent())
-	if lipgloss.Width(capLine) > w-2 {
-		blank := uikit.InfoLabelStyle.Render("")
-		for i, c := range capStrs {
-			if i == 0 {
-				lines = append(lines, uikit.PadLine(bgIndent()+label+c, w, uikit.ColorBg))
-				continue
-			}
-			lines = append(lines, uikit.PadLine(bgIndent()+blank+c, w, uikit.ColorBg))
-		}
-	} else {
-		lines = append(lines, uikit.PadLine(capLine, w, uikit.ColorBg))
+	if lipgloss.Width(capLine) <= w-2 {
+		return []string{uikit.PadLine(capLine, w, uikit.ColorBg)}
+	}
+	lines := make([]string, 0, len(capStrs))
+	for _, c := range capStrs {
+		lines = append(lines, uikit.PadLine(bgIndent()+label+c, w, uikit.ColorBg))
+		label = uikit.InfoLabelStyle.Render("") // only the first row carries it
 	}
 	return lines
 }
 
 func (v *InfoView) renderConfigSection(w int) []string {
-	var lines []string
-	lines = append(lines, v.sectionDivider(w)...)
-	lines = append(lines, uikit.PadLine(uikit.InfoSectionStyle.Render("Configuration"), w, uikit.ColorBg))
-	lines = append(lines, uikit.PadLine("", w, uikit.ColorBg))
-
-	type kv struct{ label, value string }
-	fields := []kv{
+	return append(sectionHead("Configuration", w), fieldLines([]field{
 		{"Config", v.info.ConfigPath},
 		{"Data Dir", v.info.DataDir},
 		{"Database", v.info.DBPath},
 		{"Log Dir", v.info.LogDir},
 		{"Name", v.info.Name},
 		{"Fingerprint", v.info.Fingerprint},
-	}
-
-	for _, f := range fields {
-		if f.value == "" {
-			continue
-		}
-		label := uikit.InfoLabelStyle.Render(f.label)
-		value := uikit.InfoValueStyle.Render(f.value)
-		lines = append(lines, uikit.PadLine(bgIndent()+label+value, w, uikit.ColorBg))
-	}
-
-	return lines
+	}, w)...)
 }
 
 func (v *InfoView) renderTasksSection(w int) []string {
-	var lines []string
-	lines = append(lines, v.sectionDivider(w)...)
-	lines = append(lines, uikit.PadLine(uikit.InfoSectionStyle.Render(fmt.Sprintf("Tasks (%d)", len(v.info.Tasks))), w, uikit.ColorBg))
-	lines = append(lines, uikit.PadLine("", w, uikit.ColorBg))
+	lines := sectionHead(fmt.Sprintf("Tasks (%d)", len(v.info.Tasks)), w)
 
 	nameW := 0
 	for _, task := range v.info.Tasks {
@@ -229,10 +182,7 @@ func (v *InfoView) renderTasksSection(w int) []string {
 }
 
 func (v *InfoView) renderWarningsSection(w int) []string {
-	var lines []string
-	lines = append(lines, v.sectionDivider(w)...)
-	lines = append(lines, uikit.PadLine(uikit.InfoSectionStyle.Render("Warnings"), w, uikit.ColorBg))
-	lines = append(lines, uikit.PadLine("", w, uikit.ColorBg))
+	lines := sectionHead("Warnings", w)
 
 	for _, warn := range v.info.ScheduleWarnings {
 		warnStyle := uikit.OnBg(uikit.ColorBg, uikit.ColorWarning).Render("⚠ " + warn)
@@ -242,13 +192,33 @@ func (v *InfoView) renderWarningsSection(w int) []string {
 	return lines
 }
 
-func (v *InfoView) sectionDivider(w int) []string {
-	divider := uikit.InfoDividerStyle.Render("  " + strings.Repeat("─", w-4))
+// sectionHead is a section's title with a blank line above and below.
+func sectionHead(title string, w int) []string {
 	return []string{
 		uikit.PadLine("", w, uikit.ColorBg),
-		uikit.PadLine(divider, w, uikit.ColorBg),
+		uikit.PadLine(uikit.InfoSectionStyle.Render(title), w, uikit.ColorBg),
 		uikit.PadLine("", w, uikit.ColorBg),
 	}
+}
+
+func sectionDivider(w int) []string {
+	divider := uikit.InfoDividerStyle.Render("  " + strings.Repeat("─", w-4))
+	return []string{uikit.PadLine("", w, uikit.ColorBg), uikit.PadLine(divider, w, uikit.ColorBg)}
+}
+
+type field struct{ label, value string }
+
+// fieldLines draws one labelled row per field that has a value.
+func fieldLines(fields []field, w int) []string {
+	var lines []string
+	for _, f := range fields {
+		if f.value == "" {
+			continue
+		}
+		row := bgIndent() + uikit.InfoLabelStyle.Render(f.label) + uikit.InfoValueStyle.Render(f.value)
+		lines = append(lines, uikit.PadLine(row, w, uikit.ColorBg))
+	}
+	return lines
 }
 
 // bgIndent is the two-column left indent on the page background.

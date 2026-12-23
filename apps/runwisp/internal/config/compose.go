@@ -64,24 +64,7 @@ const (
 )
 
 var validComposeImport = []string{composeImportServices, composeImportStack}
-var validComposePull = []string{
-	model.ComposePullMissing,
-	model.ComposePullAlways,
-	model.ComposePullNever,
-	"", // unset == default (missing) — handled at the backend
-}
-
-// namedComposePullValues lists validComposePull's entries worth naming in an
-// error message, dropping the "" (unset-means-default) sentinel.
-var namedComposePullValues = func() []string {
-	named := make([]string, 0, len(validComposePull))
-	for _, v := range validComposePull {
-		if v != "" {
-			named = append(named, v)
-		}
-	}
-	return named
-}()
+var validComposePull = []string{model.ComposePullMissing, model.ComposePullAlways, model.ComposePullNever}
 
 // expandComposeBlocks consumes cfg.pendingComposeBlocks, enumerates each
 // referenced compose file via composespec.Load, and appends a model.Task
@@ -133,10 +116,9 @@ type composeNotifySugar struct {
 // appendComposeNotify turns collected compose per-service notify sugar into
 // synthetic routes on an already-built NotifyConfig, then resolves any inline
 // "<id>:<override>" tokens the new routes introduced. This mirrors what
-// desugarServiceNotify + expandInlineTokens do for [services.*], but runs late
-// because compose expansion happens after toNotifyConfig. expandInlineTokens
-// is idempotent, so re-running it over the full route set only resolves the
-// tokens compose just added.
+// toNotifyConfig does for [services.*], but runs late because compose expansion
+// happens after it. expandInlineTokens is idempotent, so re-running it over the
+// full route set only resolves the tokens compose just added.
 func appendComposeNotify(out *NotifyConfig, sugar []composeNotifySugar) error {
 	if len(sugar) == 0 {
 		return nil
@@ -232,14 +214,11 @@ func expandComposeAlias(alias string, raw map[string]any, baseDir string, existi
 		block.ProjectName = project.Name
 	}
 
-	switch block.Import {
-	case composeImportStack:
+	if block.Import == composeImportStack {
 		tasks, warnings, err := expandComposeStack(block, project, existingNames)
 		return tasks, nil, warnings, err
-	default:
-		tasks, notify, warnings, err := expandComposeServices(block, project, existingNames)
-		return tasks, notify, warnings, err
 	}
+	return expandComposeServices(block, project, existingNames)
 }
 
 // resolveComposeBlockPaths absolutizes the block's working_dir (defaulting to
@@ -288,9 +267,9 @@ func parseComposeBlock(alias string, raw map[string]any) (*composeBlock, error) 
 			return nil, fmt.Errorf("unknown key %q (not a per-service override table; reserved keys: %s)",
 				key, strings.Join(slices.Sorted(maps.Keys(composeReservedKeys)), ", "))
 		}
-		override, err := decodeServiceOverride(key, subTable)
+		override, err := strictRedecode[composeServiceOverrideWire](subTable)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("service %q override: %w", key, err)
 		}
 		if key == composeDefaultsKey {
 			defaults = override
@@ -299,9 +278,9 @@ func parseComposeBlock(alias string, raw map[string]any) (*composeBlock, error) 
 		overrides[key] = override
 	}
 
-	wire, err := decodeComposeBlockWire(scalars)
+	wire, err := strictRedecode[composeBlockWire](scalars)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("compose block: %w", err)
 	}
 
 	block := &composeBlock{
@@ -341,8 +320,9 @@ func validateComposeBlock(block *composeBlock) error {
 	if !slices.Contains(validComposeImport, block.Import) {
 		return fmt.Errorf("invalid import %q: must be one of %s", block.Import, strings.Join(validComposeImport, ", "))
 	}
-	if !slices.Contains(validComposePull, block.Pull) {
-		return fmt.Errorf("invalid pull %q: must be one of %s", block.Pull, strings.Join(namedComposePullValues, ", "))
+	// Unset means the default (missing), handled at the backend.
+	if block.Pull != "" && !slices.Contains(validComposePull, block.Pull) {
+		return fmt.Errorf("invalid pull %q: must be one of %s", block.Pull, strings.Join(validComposePull, ", "))
 	}
 	if !strings.Contains(block.NameFormat, "{service}") && block.Import == composeImportServices {
 		return fmt.Errorf("name_format %q must contain {service}", block.NameFormat)
@@ -358,56 +338,31 @@ func validateComposeBlock(block *composeBlock) error {
 	return nil
 }
 
-func decodeComposeBlockWire(scalars map[string]any) (*composeBlockWire, error) {
-	buf, err := toml.Marshal(scalars)
-	if err != nil {
-		return nil, fmt.Errorf("compose block: %w", err)
-	}
-	var w composeBlockWire
-	dec := toml.NewDecoder(bytes.NewReader(buf))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&w); err != nil {
-		return nil, fmt.Errorf("compose block: %w", err)
-	}
-	return &w, nil
-}
-
-// decodeServiceOverride re-marshals the raw sub-table to TOML and decodes it
-// into a composeServiceOverrideWire. This buys us full type validation for
-// the override without re-implementing every duration/byte-size parser by
-// hand. Strict decode catches typos and disallowed keys (run, compose_file)
-// with the standard go-toml error shape.
-func decodeServiceOverride(svcName string, raw map[string]any) (*composeServiceOverrideWire, error) {
+// strictRedecode re-marshals a raw sub-table to TOML and decodes it into T. This
+// buys full type validation without re-implementing every duration/byte-size
+// parser by hand. Strict decode catches typos and disallowed keys (run,
+// compose_file) with the standard go-toml error shape.
+func strictRedecode[T any](raw map[string]any) (*T, error) {
 	buf, err := toml.Marshal(raw)
 	if err != nil {
-		return nil, fmt.Errorf("service %q override: %w", svcName, err)
+		return nil, err
 	}
-	var w composeServiceOverrideWire
+	w := new(T)
 	dec := toml.NewDecoder(bytes.NewReader(buf))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&w); err != nil {
-		return nil, fmt.Errorf("service %q override: %w", svcName, err)
+	if err := dec.Decode(w); err != nil {
+		return nil, err
 	}
-	return &w, nil
+	return w, nil
 }
 
 func expandComposeServices(block *composeBlock, project *composespec.Project, existingNames map[string]struct{}) ([]model.Task, []composeNotifySugar, []string, error) {
 	available := project.ServiceNames()
-	availableSet := make(map[string]struct{}, len(available))
-	for _, n := range available {
-		availableSet[n] = struct{}{}
-	}
-
-	imported, err := selectImportedComposeServices(block, available, availableSet)
+	imported, err := selectImportedComposeServices(block, available)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	importedSet := make(map[string]struct{}, len(imported))
-	for _, n := range imported {
-		importedSet[n] = struct{}{}
-	}
-
-	if err := validateComposeOverridesExist(block.Overrides, importedSet, availableSet); err != nil {
+	if err := validateComposeOverridesExist(block.Overrides, imported, available); err != nil {
 		return nil, nil, nil, err
 	}
 
@@ -457,26 +412,27 @@ func composeServiceNotify(w *composeServiceOverrideWire, taskName string) (compo
 // selectImportedComposeServices rejects service names colliding with a reserved
 // compose-block key, validates the `services` filter names against the
 // available services, and returns the post-filter set of services to import.
-func selectImportedComposeServices(block *composeBlock, available []string, availableSet map[string]struct{}) ([]string, error) {
+func selectImportedComposeServices(block *composeBlock, available []string) ([]string, error) {
 	for _, n := range available {
 		if _, reserved := composeReservedKeys[n]; reserved {
 			return nil, fmt.Errorf("compose service %q collides with a reserved key in [compose.%s]; rename the compose service", n, block.Alias)
 		}
 	}
-	if _, ok := availableSet[composeDefaultsKey]; ok {
+	if slices.Contains(available, composeDefaultsKey) {
 		return nil, fmt.Errorf("compose service %q collides with the reserved defaults table in [compose.%s]; rename the compose service", composeDefaultsKey, block.Alias)
 	}
 	include, exclude, err := parseComposeServices(block.Services)
 	if err != nil {
 		return nil, err
 	}
-	if err := validateComposeNameSet(include, availableSet, "services"); err != nil {
-		return nil, err
+	for _, n := range slices.Concat(include, exclude) {
+		if !slices.Contains(available, n) {
+			return nil, fmt.Errorf("services names service %q which is not in the compose file", n)
+		}
 	}
-	if err := validateComposeNameSet(exclude, availableSet, "services"); err != nil {
-		return nil, err
-	}
-	return selectComposeServices(available, include, exclude), nil
+	return slices.DeleteFunc(slices.Clone(available), func(n string) bool {
+		return slices.Contains(exclude, n) || len(include) > 0 && !slices.Contains(include, n)
+	}), nil
 }
 
 // parseComposeServices splits a [compose.<alias>] `services` list into allowlist
@@ -514,10 +470,10 @@ func parseComposeServices(services []string) (include, exclude []string, err err
 // validateComposeOverridesExist ensures every per-service override targets a
 // service that was actually imported, distinguishing "no such service" from
 // "filtered out by `services`".
-func validateComposeOverridesExist(overrides map[string]*composeServiceOverrideWire, importedSet, availableSet map[string]struct{}) error {
-	for name := range overrides {
-		if _, ok := importedSet[name]; !ok {
-			if _, exists := availableSet[name]; !exists {
+func validateComposeOverridesExist(overrides map[string]*composeServiceOverrideWire, imported, available []string) error {
+	for _, name := range slices.Sorted(maps.Keys(overrides)) {
+		if !slices.Contains(imported, name) {
+			if !slices.Contains(available, name) {
 				return fmt.Errorf("override for service %q does not exist in compose file", name)
 			}
 			return fmt.Errorf("override for service %q does not match any imported service (filtered out by `services`)", name)
@@ -800,42 +756,6 @@ func applyNameFormat(format, alias, service string) string {
 	out := strings.ReplaceAll(format, "{alias}", alias)
 	out = strings.ReplaceAll(out, "{service}", service)
 	return out
-}
-
-func selectComposeServices(available, include, exclude []string) []string {
-	if len(include) > 0 {
-		out := make([]string, 0, len(include))
-		for _, n := range available {
-			if slices.Contains(include, n) {
-				out = append(out, n)
-			}
-		}
-		return out
-	}
-	if len(exclude) == 0 {
-		return available
-	}
-	skip := make(map[string]struct{}, len(exclude))
-	for _, n := range exclude {
-		skip[n] = struct{}{}
-	}
-	out := make([]string, 0, len(available))
-	for _, n := range available {
-		if _, drop := skip[n]; drop {
-			continue
-		}
-		out = append(out, n)
-	}
-	return out
-}
-
-func validateComposeNameSet(names []string, available map[string]struct{}, scope string) error {
-	for _, n := range names {
-		if _, ok := available[n]; !ok {
-			return fmt.Errorf("%s names service %q which is not in the compose file", scope, n)
-		}
-	}
-	return nil
 }
 
 // resolveComposeFile turns a declared (or auto-discovered) compose path into an

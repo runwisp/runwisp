@@ -201,8 +201,7 @@ func SuppliedFromResolved(params []TaskParam, resolved map[string]string) map[st
 	out := make(map[string]*string, len(params))
 	for _, p := range params {
 		if v, ok := resolved[p.Key]; ok {
-			vv := v
-			out[p.Key] = &vv
+			out[p.Key] = &v
 		} else {
 			out[p.Key] = nil // explicit omit
 		}
@@ -220,8 +219,7 @@ func PointerValues(m map[string]string) map[string]*string {
 	}
 	out := make(map[string]*string, len(m))
 	for k, v := range m {
-		vv := v
-		out[k] = &vv
+		out[k] = &v
 	}
 	return out
 }

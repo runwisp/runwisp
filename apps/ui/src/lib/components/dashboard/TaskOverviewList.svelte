@@ -36,8 +36,6 @@
     import { hasCron, taskIcon, taskTriggerTooltip } from "#lib/utils/task.ts";
     import { systemStore } from "#lib/stores/index.ts";
 
-    type BadgeTone = "default" | "primary" | "success" | "warning" | "danger" | "info";
-
     const exampleTask = '[tasks.hello]\ncron = "*/5 * * * *"\nrun  = "echo hello"';
 
     interface FilterOption {
@@ -52,48 +50,25 @@
         label: string;
     };
 
-    interface TaskStateConfig {
-        label: string;
-        badge: BadgeTone;
-        toneClass: string;
-    }
+    const BADGE_TONES = {
+        default: "text-on-surface-muted bevel-neutral",
+        primary: "text-primary-soft-text bevel-primary-soft-text",
+        warning: "text-warning-soft-text bevel-warning-soft-text",
+        danger: "text-danger-soft-text bevel-danger-soft-text",
+        info: "text-info-soft-text bevel-info-soft-text",
+    };
 
-    const TASK_STATE_CONFIG: Record<OverviewTaskState, TaskStateConfig> = {
-        attention: {
-            label: "Needs attention",
-            badge: "danger",
-            toneClass: "text-danger-soft-text bevel-danger-soft-text",
-        },
-        running: {
-            label: "Running now",
-            badge: "primary",
-            toneClass: "text-primary-soft-text bevel-primary-soft-text",
-        },
-        stopped: {
-            label: "Stopped",
-            badge: "warning",
-            toneClass: "text-warning-soft-text bevel-warning-soft-text",
-        },
-        paused: {
-            label: "Paused",
-            badge: "warning",
-            toneClass: "text-warning-soft-text bevel-warning-soft-text",
-        },
-        scheduled: {
-            label: "Scheduled",
-            badge: "info",
-            toneClass: "text-info-soft-text bevel-info-soft-text",
-        },
-        manual: {
-            label: "Manual only",
-            badge: "warning",
-            toneClass: "text-warning-soft-text bevel-warning-soft-text",
-        },
-        idle: {
-            label: "Idle",
-            badge: "default",
-            toneClass: "text-on-surface-muted bevel-neutral",
-        },
+    const TASK_STATE_CONFIG: Record<
+        OverviewTaskState,
+        { label: string; badge: keyof typeof BADGE_TONES }
+    > = {
+        attention: { label: "Needs attention", badge: "danger" },
+        running: { label: "Running now", badge: "primary" },
+        stopped: { label: "Stopped", badge: "warning" },
+        paused: { label: "Paused", badge: "warning" },
+        scheduled: { label: "Scheduled", badge: "info" },
+        manual: { label: "Manual only", badge: "warning" },
+        idle: { label: "Idle", badge: "default" },
     };
 
     let {
@@ -141,6 +116,10 @@
         onGroupChange(typeof value === "string" && value !== ALL_GROUPS ? value : undefined);
     }
 </script>
+
+{#snippet columnLabel(label: string)}
+    <p class="font-mono text-2xs tracking-[0.12em] text-on-surface-faint uppercase">{label}</p>
+{/snippet}
 
 <div class="space-y-4">
     <!-- Two rows that wrap as whole blocks: the pickers drop under the heading,
@@ -293,11 +272,7 @@
 
                         <div class="hidden shrink-0 items-center gap-4 text-xs sm:flex">
                             <div class="w-28">
-                                <p
-                                    class="font-mono text-2xs tracking-[0.12em] text-on-surface-faint uppercase"
-                                >
-                                    Latest
-                                </p>
+                                {@render columnLabel("Latest")}
                                 {#if lastStatusConfig}
                                     <Tooltip
                                         content={lastStatusConfig.description}
@@ -309,7 +284,7 @@
                                         </RunStatusBadge>
                                     </Tooltip>
                                 {:else}
-                                    <RunStatusBadge tone={taskState.toneClass}>
+                                    <RunStatusBadge tone={BADGE_TONES[taskState.badge]}>
                                         {formatTaskLastResultLabel(task)}
                                     </RunStatusBadge>
                                 {/if}
@@ -317,11 +292,7 @@
 
                             {#if schedulingActive}
                                 <div class="w-32">
-                                    <p
-                                        class="font-mono text-2xs tracking-[0.12em] text-on-surface-faint uppercase"
-                                    >
-                                        Next run
-                                    </p>
+                                    {@render columnLabel("Next run")}
                                     <p
                                         class="font-mono text-xs font-medium text-on-surface tabular-nums"
                                     >
@@ -330,11 +301,7 @@
                                 </div>
 
                                 <div class="w-24">
-                                    <p
-                                        class="font-mono text-2xs tracking-[0.12em] text-on-surface-faint uppercase"
-                                    >
-                                        Trigger
-                                    </p>
+                                    {@render columnLabel("Trigger")}
                                     {#if hasCron(task.task) && !isService(task.task.kind)}
                                         <Tooltip
                                             content={taskTriggerTooltip(task.task)}

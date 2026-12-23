@@ -1,9 +1,14 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import type { Page } from "@playwright/test";
 import { test, expect } from "./fixtures/test-base";
-import { runIsDeleted, triggerRunViaAPI, waitForRunEnded } from "./fixtures/api";
+import {
+    authHeaders,
+    holdRoute,
+    runIsDeleted,
+    seedEndedRun,
+    triggerRunViaAPI,
+} from "./fixtures/api";
 
 // The /runs history page had zero e2e coverage. These drive the real filter,
 // search, and bulk-delete paths and verify the *backend* effect (via the API),
@@ -13,16 +18,11 @@ import { runIsDeleted, triggerRunViaAPI, waitForRunEnded } from "./fixtures/api"
 test.describe("runs page", () => {
     test.setTimeout(30_000);
 
-    async function seedEndedRun(page: Page, task: string, token: string) {
-        const run = await triggerRunViaAPI(page, task, token);
-        return waitForRunEnded(page, task, run.id, token);
-    }
-
     test("consecutive skips show as one entry", async ({
         authenticatedPage: page,
         daemonState,
     }) => {
-        const headers = { Authorization: `Bearer ${daemonState.token}` };
+        const headers = authHeaders(daemonState.token);
         await triggerRunViaAPI(page, "skip-task", daemonState.token);
         for (let i = 0; i < 3; i++) {
             const res = await page.request.post("/api/tasks/skip-task/run", { headers });
@@ -178,7 +178,7 @@ test.describe("runs page", () => {
 
         // The authoritative check: the daemon no longer has the run.
         await expect
-            .poll(() => runIsDeleted(page, "echo-task", target.id, daemonState.token), {
+            .poll(() => runIsDeleted(page, target.id, daemonState.token), {
                 timeout: 10_000,
                 message: "run should be deleted in the backend",
             })
@@ -279,12 +279,7 @@ test.describe("runs page", () => {
         });
 
         // Hold the target's restore fetch open until we release it.
-        let releaseGetById: () => void = () => {};
-        const getByIdGate = new Promise<void>((resolve) => (releaseGetById = resolve));
-        await page.route(`**/api/runs/${target.id}`, async (route) => {
-            await getByIdGate;
-            await route.continue();
-        });
+        const releaseGetById = await holdRoute(page, `**/api/runs/${target.id}`);
 
         // 1. Dead link latches the not-found panel.
         const deadId = "01BX5ZZKBKACTAV9WEVGEMMVRZ"; // valid ULID shape, never created
@@ -317,7 +312,7 @@ test.describe("runs page", () => {
         // The task-name-agnostic endpoint that lets the runs view restore a
         // deep-linked run that isn't on the loaded page.
         const byId = await page.request.get(`/api/runs/${target.id}`, {
-            headers: { Authorization: `Bearer ${daemonState.token}` },
+            headers: authHeaders(daemonState.token),
         });
         expect(byId.status(), "GET /api/runs/{runId}").toBe(200);
         expect(((await byId.json()) as { id: string }).id).toBe(target.id);

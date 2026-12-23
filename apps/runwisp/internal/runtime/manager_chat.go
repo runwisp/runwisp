@@ -104,14 +104,11 @@ func (m *defaultTaskManager) registerAgentWaiting(runID, asked string) {
 func (m *defaultTaskManager) updateActiveRun(runID string, change func(*model.Run)) *model.Run {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for _, ts := range m.allTaskStates() {
-		for _, ar := range ts.active {
-			if ar.Run.ID == runID {
-				change(ar.Run)
-				m.persistence.PersistExisting(ar.Run)
-				return ar.Run.Copy()
-			}
-		}
+	ar := m.activeRunLocked(runID)
+	if ar == nil {
+		return nil
 	}
-	return nil
+	change(ar.Run)
+	m.persistence.PersistExisting(ar.Run)
+	return ar.Run.Copy()
 }

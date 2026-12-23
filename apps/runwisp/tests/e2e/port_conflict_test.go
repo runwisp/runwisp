@@ -24,24 +24,22 @@ import (
 // non-interactive branch and exits with the identity-rich error.
 func TestPortConflict_AnotherRunwispReportsIdentity(t *testing.T) {
 	t.Parallel()
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
 	configPath := writeE2EConfig(t, t.TempDir())
 
 	port := reserveTCPPort(t)
 	dataA := testutil.ShortTempDir(t)
-	startDaemonOn(t, projectDir, binaryPath, configPath, dataA, port)
+	startDaemonOn(t, configPath, dataA, port)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
 	dataB := testutil.ShortTempDir(t)
-	cmd := exec.CommandContext(ctx, binaryPath,
+	cmd := exec.CommandContext(ctx, buildRunwispBinary(t),
 		"--config", configPath,
 		"--data", dataB,
 		"--port", strconv.Itoa(port),
 	)
-	cmd.Dir = projectDir
+	cmd.Dir = runwispProjectDir(t)
 	cmd.Env = subprocEnv("TERM=dumb")
 
 	out, err := cmd.CombinedOutput()

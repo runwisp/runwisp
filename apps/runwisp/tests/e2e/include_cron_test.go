@@ -26,8 +26,6 @@ import (
 // plus `runwisp reload` picks the file up.
 func TestIncludeCron_EndToEnd(t *testing.T) {
 	t.Parallel()
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
 
 	configDir := t.TempDir()
 	cronDir := filepath.Join(configDir, "crontabs")
@@ -47,7 +45,7 @@ include_cron = ["crontabs/*"]
 		"* * * * * echo ticked\n"+
 			"99 99 * * * /usr/local/bin/bad.sh\n"), 0o600))
 
-	daemon := startDaemon(t, projectDir, binaryPath, configPath)
+	daemon := startDaemon(t, configPath)
 	client := socketClient(t, daemon.dataDir)
 
 	require.Equal(t, []string{"echo"}, taskNames(t, client),
@@ -61,11 +59,11 @@ include_cron = ["crontabs/*"]
 	waitForRunCount(t, client, "echo", 1, 15*time.Second)
 
 	// The skipped job is named where the operator looks, by file and line.
-	status, err := runCLI(t, projectDir, binaryPath,
+	status, err := runCLI(t,
 		"status", "--data", daemon.dataDir, "--config", configPath)
 	require.NoError(t, err, "status should succeed: %s", status)
 
-	validate, err := runCLI(t, projectDir, binaryPath, "validate", "--config", configPath)
+	validate, err := runCLI(t, "validate", "--config", configPath)
 	require.NoError(t, err, "a crontab with one bad job still validates: %s", validate)
 	assert.Contains(t, validate, "jobs:2")
 	assert.Contains(t, validate, "not running")
@@ -78,7 +76,7 @@ include_cron = ["crontabs/*"]
 			"99 99 * * * /usr/local/bin/bad.sh\n"+
 			"0 3 * * * /usr/local/bin/nightly.sh\n"), 0o600))
 
-	out, err := runCLI(t, projectDir, binaryPath,
+	out, err := runCLI(t,
 		"reload", "--data", daemon.dataDir, "--config", configPath)
 	require.NoError(t, err, "reload should succeed: %s", out)
 	assert.Contains(t, out, "nightly")
@@ -94,8 +92,6 @@ include_cron = ["crontabs/*"]
 // The daemon must not schedule it, and must say why.
 func TestIncludeCron_MissingUserColumnIsNotScheduled(t *testing.T) {
 	t.Parallel()
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
 
 	me, err := user.Current()
 	require.NoError(t, err)
@@ -117,13 +113,13 @@ include_cron = ["cron.d/*"]
 		"* * * * * echo \"no user column, should never run\"\n"+
 			"0 3 * * * "+me.Username+" /usr/local/bin/nightly.sh\n"), 0o600))
 
-	daemon := startDaemon(t, projectDir, binaryPath, configPath)
+	daemon := startDaemon(t, configPath)
 	client := socketClient(t, daemon.dataDir)
 
 	require.Equal(t, []string{"nightly-jobs"}, taskNames(t, client),
 		"the malformed line must not be scheduled, and must not take the good line with it")
 
-	validate, err := runCLI(t, projectDir, binaryPath, "validate", "--config", configPath)
+	validate, err := runCLI(t, "validate", "--config", configPath)
 	require.NoError(t, err, "one bad line still validates: %s", validate)
 	assert.Contains(t, validate, "not running")
 }

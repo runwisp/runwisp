@@ -45,8 +45,7 @@ func TestLoad_ProfileGatedServicesAppearWhenEnabled(t *testing.T) {
 
 func TestLoad_RejectsEmptyPath(t *testing.T) {
 	_, err := Load("", nil, nil)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "required")
+	require.ErrorContains(t, err, "required")
 }
 
 func TestLoad_MissingFileSurfacesError(t *testing.T) {

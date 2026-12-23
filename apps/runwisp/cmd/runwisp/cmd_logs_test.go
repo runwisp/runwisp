@@ -19,6 +19,7 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/apiclient"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/server"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil/await"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -462,7 +463,7 @@ func TestLogs_FollowPicksUpNewRuns(t *testing.T) {
 	d.addTask("other", model.KindTask, 0)
 
 	started := d.addRun("01J00000000000000000000001", "backup", 0, model.ReasonSuccess, 0, "first", "second")
-	missed := model.Run{ID: "01J00000000000000000000002", TaskName: "backup", Status: model.PhaseEnded, EndReason: model.EndReasonPtr(model.ReasonMissed), IsFailure: true}
+	missed := model.Run{ID: "01J00000000000000000000002", TaskName: "backup", Status: model.PhaseEnded, EndReason: new(model.ReasonMissed), IsFailure: true}
 	unrelated := d.addRun("01J00000000000000000000003", "other", 0, "", 0, "not mine")
 	// The listing sees no runs of backup yet; they only arrive as events.
 	d.unlisted[started.ID] = true
@@ -484,12 +485,8 @@ func TestLogs_FollowPicksUpNewRuns(t *testing.T) {
 	assert.Equal(t, "first\nsecond\n", out.String(), "a new run streams from its first line; other tasks stay out")
 
 	cancel()
-	select {
-	case err := <-errCh:
-		require.NoError(t, err, "Ctrl+C ends a follow cleanly")
-	case <-time.After(5 * time.Second):
-		t.Fatal("follow did not stop on cancel")
-	}
+	err := await.Recv(t, errCh, 5*time.Second, "follow did not stop on cancel")
+	require.NoError(t, err, "Ctrl+C ends a follow cleanly")
 }
 
 // attachAgainst runs `runwisp <verb> --attach args...` against d until the
@@ -526,11 +523,7 @@ func runAttached(t *testing.T, d *fakeLogDaemon, slogBuf *syncBuffer, until []st
 		return true
 	}, 5*time.Second, 10*time.Millisecond, "logs so far: %s", slogBuf.String())
 	cancel()
-	select {
-	case err = <-errCh:
-	case <-time.After(5 * time.Second):
-		t.Fatal("attach did not stop on Ctrl+C")
-	}
+	err = await.Recv(t, errCh, 5*time.Second, "attach did not stop on Ctrl+C")
 	return out.String(), err
 }
 

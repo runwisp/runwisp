@@ -29,8 +29,7 @@ run = "echo hi"
 depends_on = ["other"]
 `)
 	_, err := Load(cfgPath)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "depends_on")
+	require.ErrorContains(t, err, "depends_on")
 }
 
 func TestDependsOn_RejectsSelfReference(t *testing.T) {
@@ -39,8 +38,7 @@ run = "sleep 1"
 depends_on = ["web"]
 `)
 	_, err := Load(cfgPath)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "itself")
+	require.ErrorContains(t, err, "itself")
 }
 
 func TestDependsOn_RejectsUnknownReference(t *testing.T) {
@@ -49,8 +47,7 @@ run = "sleep 1"
 depends_on = ["nope"]
 `)
 	_, err := Load(cfgPath)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "unknown name")
+	require.ErrorContains(t, err, "unknown name")
 }
 
 func TestDependsOn_RejectsTaskReference(t *testing.T) {
@@ -62,8 +59,7 @@ run = "sleep 1"
 depends_on = ["migrate"]
 `)
 	_, err := Load(cfgPath)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "may only reference services")
+	require.ErrorContains(t, err, "may only reference services")
 }
 
 func TestDependsOn_RejectsCycleNamingThePath(t *testing.T) {
@@ -76,8 +72,7 @@ run = "sleep 1"
 depends_on = ["a"]
 `)
 	_, err := Load(cfgPath)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "cycle")
+	require.ErrorContains(t, err, "cycle")
 	// The reported path names both edges of the cycle.
 	assert.Contains(t, err.Error(), "a")
 	assert.Contains(t, err.Error(), "b")

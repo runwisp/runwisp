@@ -132,7 +132,8 @@ export const authApi = {
             throw new RateLimitedError(res);
         // The response sets the HttpOnly session cookie; the body only says which
         // role the password granted.
-        if (!res.ok) throw new Error("Authentication failed");
+        if (res.status === HTTP_STATUS.UNAUTHORIZED) throw new AuthRequiredError();
+        if (!res.ok) throw await requestError(res);
         return authLoginResponseSchema.parse(await res.json());
     },
 

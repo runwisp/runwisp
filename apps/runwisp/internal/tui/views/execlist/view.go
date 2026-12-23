@@ -190,31 +190,31 @@ func (v *ExecView) RunID() string {
 	return v.Run.ID
 }
 
-func (v *ExecView) Update(msg tea.Msg) tea.Cmd {
+func (v *ExecView) Update(msg tea.Msg) {
 	if !v.focused {
-		return nil
+		return
 	}
 	keyMsg, ok := msg.(tea.KeyPressMsg)
 	if !ok {
-		return nil
+		return
 	}
 	key := keyMsg.String()
 	if v.fullscreen {
 		v.Pane.HandleKeyScroll(key)
-		return nil
+		return
 	}
 	switch key {
 	case "up", "k":
-		return v.handleKeyUp()
+		v.handleKeyUp()
 	case "down", "j":
-		return v.handleKeyDown(key)
+		v.handleKeyDown(key)
 	case "left":
-		return v.handleKeyLeft(key)
+		v.handleKeyLeft(key)
 	case "right":
-		return v.handleKeyRight(key)
+		v.handleKeyRight(key)
+	default:
+		v.Pane.HandleKeyScroll(key)
 	}
-	v.Pane.HandleKeyScroll(key)
-	return nil
 }
 
 // Header focus moves on a two-row grid:
@@ -252,7 +252,7 @@ func (v *ExecView) buttons() []HeaderFocusItem {
 	return items
 }
 
-func (v *ExecView) handleKeyUp() tea.Cmd {
+func (v *ExecView) handleKeyUp() {
 	switch v.HeaderFocus {
 	case HeaderFocusBack, HeaderFocusID:
 	case HeaderFocusNone:
@@ -265,10 +265,9 @@ func (v *ExecView) handleKeyUp() tea.Cmd {
 	default:
 		v.HeaderFocus = HeaderFocusID
 	}
-	return nil
 }
 
-func (v *ExecView) handleKeyDown(key string) tea.Cmd {
+func (v *ExecView) handleKeyDown(key string) {
 	switch v.HeaderFocus {
 	case HeaderFocusBack:
 		v.HeaderFocus = HeaderFocusStarted
@@ -280,10 +279,9 @@ func (v *ExecView) handleKeyDown(key string) tea.Cmd {
 	default:
 		v.HeaderFocus = HeaderFocusNone
 	}
-	return nil
 }
 
-func (v *ExecView) handleKeyLeft(key string) tea.Cmd {
+func (v *ExecView) handleKeyLeft(key string) {
 	switch v.HeaderFocus {
 	case HeaderFocusID:
 		v.HeaderFocus = HeaderFocusBack
@@ -293,10 +291,9 @@ func (v *ExecView) handleKeyLeft(key string) tea.Cmd {
 	default:
 		v.walkMetaRow(-1)
 	}
-	return nil
 }
 
-func (v *ExecView) handleKeyRight(key string) tea.Cmd {
+func (v *ExecView) handleKeyRight(key string) {
 	switch v.HeaderFocus {
 	case HeaderFocusBack:
 		v.HeaderFocus = HeaderFocusID
@@ -306,7 +303,6 @@ func (v *ExecView) handleKeyRight(key string) tea.Cmd {
 	default:
 		v.walkMetaRow(1)
 	}
-	return nil
 }
 
 // walkMetaRow moves along row 2, stopping at its ends. A button that went away
@@ -368,10 +364,6 @@ func (v *ExecView) hasActionButton() bool {
 // surfacing as the focusable header chip.
 func (v *ExecView) hasParams() bool {
 	return v.Run != nil && len(v.Run.Params) > 0 && !v.paramsHidden
-}
-
-func (v *ExecView) CopyableValue() string {
-	return v.CopyValueFor(v.HeaderFocus)
 }
 
 func (v *ExecView) CopyValueFor(f HeaderFocusItem) string {

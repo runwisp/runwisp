@@ -66,8 +66,7 @@ func TestShellBackend_MissingWorkingDirFailsStart(t *testing.T) {
 		Script:     "pwd",
 		WorkingDir: filepath.Join(t.TempDir(), "does-not-exist"),
 	})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "working_dir")
+	require.ErrorContains(t, err, "working_dir")
 }
 
 // TestShellBackend_WorkingDirNotADirectoryFailsStart proves a working_dir that
@@ -82,8 +81,7 @@ func TestShellBackend_WorkingDirNotADirectoryFailsStart(t *testing.T) {
 		Script:     "pwd",
 		WorkingDir: file,
 	})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "is not a directory")
+	require.ErrorContains(t, err, "is not a directory")
 }
 
 // TestShellBackend_ShellSelectsInterpreter proves cmd uses the configured
@@ -132,8 +130,7 @@ func TestResolveWorkingDir(t *testing.T) {
 			exists := func(string) (os.FileInfo, error) { return nil, nil }
 			got, notice, err := resolveWorkingDir(tc.spec, &runAs{name: "deploy", home: tc.home}, false, exists)
 			if tc.wantErr {
-				require.Error(t, err)
-				assert.Contains(t, err.Error(), "home directory")
+				require.ErrorContains(t, err, "home directory")
 				return
 			}
 			require.NoError(t, err)
@@ -177,6 +174,5 @@ func TestShellBackend_TildeWorkingDirWithoutRunUserFailsLoudly(t *testing.T) {
 	backend := &ShellBackend{}
 	_, err := backend.Start(context.Background(), &model.Task{Name: "wd"}, nil,
 		&model.ShellExecution{Script: "pwd", WorkingDir: "~"})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "working_dir")
+	require.ErrorContains(t, err, "working_dir")
 }

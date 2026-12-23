@@ -17,6 +17,7 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/runtime"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/storage"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil/await"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -145,8 +146,7 @@ func TestMarkCrashedRunsWithRetry_ErrorsAfterExhaustingRetries(t *testing.T) {
 
 	crashed, err := markCrashedRunsWithRetry(t.Context(), db)
 
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "mark crashed runs")
+	require.ErrorContains(t, err, "mark crashed runs")
 	assert.Equal(t, int64(0), crashed)
 	db.AssertNumberOfCalls(t, "MarkCrashedRuns", 3)
 }
@@ -336,12 +336,8 @@ func TestInitDaemonServices_ServicesWaitForStartServices(t *testing.T) {
 	})
 	svc.StartServices()
 
-	select {
-	case name := <-started:
-		assert.Equal(t, "svc", name)
-	case <-time.After(5 * time.Second):
-		t.Fatal("the service's start was published before a subscriber after initDaemonServices could see it")
-	}
+	name := await.Recv(t, started, 5*time.Second, "the service's start was published before a subscriber after initDaemonServices could see it")
+	assert.Equal(t, "svc", name)
 }
 
 // TestBuildDaemonInfo_SchedulingActiveReflectsScheduler locks the wiring that

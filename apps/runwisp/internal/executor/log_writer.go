@@ -4,6 +4,7 @@
 package executor
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -128,11 +129,6 @@ func NewLogWriter(opts LogWriterOpts) (*LogWriter, error) {
 		return nil, fmt.Errorf("failed to create log file: %w", err)
 	}
 
-	overflow := opts.Overflow
-	if overflow == "" {
-		overflow = model.LogOverflowDropOld
-	}
-
 	now := opts.Now
 	if now == nil {
 		now = time.Now
@@ -149,7 +145,7 @@ func NewLogWriter(opts LogWriterOpts) (*LogWriter, error) {
 		metaPath:          metaPath,
 		file:              f,
 		maxSize:           opts.MaxSize,
-		overflow:          overflow,
+		overflow:          cmp.Or(opts.Overflow, model.LogOverflowDropOld),
 		kill:              opts.Kill,
 		minFreeDisk:       opts.MinFreeDisk,
 		logDir:            opts.LogDir,
@@ -560,24 +556,6 @@ func (w *LogWriter) Close() error {
 		Finalized:    true,
 	}))
 
-	var errs []error
-	if w.file != nil {
-		if err := w.file.Sync(); err != nil {
-			errs = append(errs, err)
-		}
-		if err := w.file.Close(); err != nil {
-			errs = append(errs, err)
-		}
-	}
-	if w.metaFile != nil {
-		if err := w.metaFile.Sync(); err != nil {
-			errs = append(errs, err)
-		}
-		if err := w.metaFile.Close(); err != nil {
-			errs = append(errs, err)
-		}
-	}
-
 	// The `.prev` segment (if any) is NOT removed here: retention accounts
 	// for its size and deletes it with the run (see
 	// internal/runtime/retention.go, softdelete_purger.go), and a station
@@ -586,7 +564,15 @@ func (w *LogWriter) Close() error {
 	// pre-rotation output of a run the instant it ends, before an operator
 	// can ever view or download it.
 
-	return errors.Join(errs...)
+	return errors.Join(append(syncAndClose(w.file), syncAndClose(w.metaFile)...)...)
+}
+
+// syncAndClose flushes f to disk and closes it. A nil f was never opened.
+func syncAndClose(f *os.File) []error {
+	if f == nil {
+		return nil
+	}
+	return []error{f.Sync(), f.Close()}
 }
 
 // writeTotalProducedLine appends a system summary of total bytes produced when

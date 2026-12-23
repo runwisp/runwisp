@@ -6,6 +6,7 @@ package configedit
 import (
 	"fmt"
 	"os"
+	"slices"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/config"
 )
@@ -83,22 +84,15 @@ func Select(cfg *config.Config, names []string, all bool) ([]string, error) {
 		return PromotableNames(cfg), nil
 	}
 
-	staged := make(map[string]struct{}, len(cfg.Tasks))
-	for _, name := range PromotableNames(cfg) {
-		staged[name] = struct{}{}
-	}
-
+	staged := PromotableNames(cfg)
 	out := make([]string, 0, len(names))
-	seen := make(map[string]struct{}, len(names))
 	for _, name := range names {
-		if _, ok := staged[name]; !ok {
+		if !slices.Contains(staged, name) {
 			return nil, notPromotable(cfg, name)
 		}
-		if _, dup := seen[name]; dup {
-			continue
+		if !slices.Contains(out, name) {
+			out = append(out, name)
 		}
-		seen[name] = struct{}{}
-		out = append(out, name)
 	}
 	return out, nil
 }

@@ -76,9 +76,7 @@ func TestUpdateHandlers_EarlyReturns(t *testing.T) {
 
 	t.Run("maybeLoadOlderLogs is nil when LoadingOlder is already true", func(t *testing.T) {
 		m := newTestModel(nil)
-		run := &model.Run{ID: "r1", TaskName: "t1", Status: model.PhaseRunning}
-		ev := execlist.NewExecView(run)
-		m.execView = &ev
+		m.execView = new(execlist.NewExecView(&model.Run{ID: "r1", TaskName: "t1", Status: model.PhaseRunning}))
 		m.execView.LoadingOlder = true
 		if m.maybeLoadOlderLogs() != nil {
 			t.Fatal("expected nil cmd when LoadingOlder is true")
@@ -135,8 +133,7 @@ func TestHandleOpenBrowser_BrowserOpenedReturnsFlashCmd(t *testing.T) {
 func TestViewingRun_WithMatchingExecView(t *testing.T) {
 	m := newTestModel(nil)
 	run := &model.Run{ID: "run-123", TaskName: "t1"}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(run))
 
 	if !m.viewingRun("run-123") {
 		t.Fatal("expected true when execView has the given runID")
@@ -146,8 +143,7 @@ func TestViewingRun_WithMatchingExecView(t *testing.T) {
 func TestViewingRun_WithNonMatchingExecView(t *testing.T) {
 	m := newTestModel(nil)
 	run := &model.Run{ID: "run-456", TaskName: "t1"}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(run))
 
 	if m.viewingRun("run-123") {
 		t.Fatal("expected false when execView has different runID")
@@ -358,8 +354,7 @@ func TestHandleSSEEvent_UpsertsRunIntoWindow(t *testing.T) {
 func TestHandleSSEEvent_UpdatesExecViewWhenWatching(t *testing.T) {
 	m := newTestModel(nil)
 	existing := &model.Run{ID: "r-1", TaskName: "t1", Status: model.PhasePending}
-	ev := execlist.NewExecView(existing)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(existing))
 
 	// Status flips pending → running and the client is nil, so StartLogStream
 	// (which guards on client==nil) returns nil. We still expect the run
@@ -374,8 +369,7 @@ func TestHandleSSEEvent_UpdatesExecViewWhenWatching(t *testing.T) {
 // A system sample updates the open run's header and the task header live.
 func TestHandleSSEEvent_SystemSampleUpdatesLiveUsage(t *testing.T) {
 	m := newTestModel(nil)
-	ev := execlist.NewExecView(&model.Run{ID: "r-1", TaskName: "t1", Status: model.PhaseRunning})
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(&model.Run{ID: "r-1", TaskName: "t1", Status: model.PhaseRunning}))
 
 	payload := []byte(`{"tasks":{"t1":{"cpuPercent":12,"memoryBytes":2048}},"runs":{"r-1":{"cpuPercent":12,"memoryBytes":2048}}}`)
 	_ = m.handleSSEEvent(apiclient.RunStreamEvent{Type: "system", Data: payload})
@@ -403,8 +397,7 @@ func TestHandleLogStreamConnected_NotViewingReturnsNil(t *testing.T) {
 func TestHandleLogStreamConnected_ViewingWiresUpChannel(t *testing.T) {
 	m := newTestModel(nil)
 	run := &model.Run{ID: "r-1", TaskName: "t1", Status: model.PhaseRunning}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(run))
 
 	ch := make(chan apiclient.LogStreamMsg, 1)
 	_, cmd := m.handleLogStreamConnected(uikit.LogStreamConnectedMsg{RunID: "r-1", Ch: ch})
@@ -449,8 +442,7 @@ func TestHandleReconnectLog_ViewingRunningReturnsCmd(t *testing.T) {
 	// client so the running-path returns a real cmd.
 	m.streams = NewStreamManager(newDummyClient())
 	run := &model.Run{ID: "r-1", TaskName: "t1", Status: model.PhaseRunning}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(run))
 	_, cmd := m.handleReconnectLog(uikit.ReconnectLogMsg{RunID: "r-1"})
 	if cmd == nil {
 		t.Fatal("expected non-nil reconnect cmd when viewing a running run")
@@ -553,8 +545,7 @@ func TestHandleReconnectLog_NotViewingReturnsNil(t *testing.T) {
 func TestHandleReconnectLog_NotRunningReturnsNil(t *testing.T) {
 	m := newTestModel(nil)
 	run := &model.Run{ID: "r-1", TaskName: "t1", Status: model.PhaseEnded}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(run))
 	_, cmd := m.handleReconnectLog(uikit.ReconnectLogMsg{RunID: "r-1"})
 	if cmd != nil {
 		t.Fatal("expected nil cmd when run is not Running")
@@ -575,8 +566,7 @@ func TestHandleLogDone_TerminalRunReturnsNil(t *testing.T) {
 	m := newTestModel(nil)
 	r := model.ReasonSuccess
 	run := &model.Run{ID: "r-1", TaskName: "t1", Status: model.PhaseEnded, EndReason: &r}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(run))
 	_, cmd := m.handleLogDone(uikit.LogDoneMsg{RunID: "r-1"})
 	if cmd != nil {
 		t.Fatal("expected nil cmd for terminal run — no reconnect needed")
@@ -586,8 +576,7 @@ func TestHandleLogDone_TerminalRunReturnsNil(t *testing.T) {
 func TestHandleLogDone_RunningTriggersReconnect(t *testing.T) {
 	m := newTestModel(nil)
 	run := &model.Run{ID: "r-1", TaskName: "t1", Status: model.PhaseRunning}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(run))
 	_, cmd := m.handleLogDone(uikit.LogDoneMsg{RunID: "r-1"})
 	if cmd == nil {
 		t.Fatal("expected reconnect tick cmd when run is still running")
@@ -598,9 +587,7 @@ func TestHandleLogDone_RunningTriggersReconnect(t *testing.T) {
 
 func TestHandleLogOlderLoaded_PrependsLinesAndUpdatesTotal(t *testing.T) {
 	m := newTestModel(nil)
-	run := &model.Run{ID: "r-1", TaskName: "t1", Status: model.PhaseRunning}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(&model.Run{ID: "r-1", TaskName: "t1", Status: model.PhaseRunning}))
 	m.execView.LoadingOlder = true
 
 	m.handleLogOlderLoaded(uikit.LogOlderLoadedMsg{
@@ -619,9 +606,7 @@ func TestHandleLogOlderLoaded_PrependsLinesAndUpdatesTotal(t *testing.T) {
 // loaded the pane must stop asking for older ones.
 func TestHandleLogOlderLoaded_RotatedLogDoesNotDuplicateLines(t *testing.T) {
 	m := newTestModel(nil)
-	run := &model.Run{ID: "r-1", TaskName: "t1", Status: model.PhaseRunning}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(&model.Run{ID: "r-1", TaskName: "t1", Status: model.PhaseRunning}))
 	m.execView.LoadingOlder = true
 	for n := int64(300); n < 310; n++ {
 		m.execView.Pane.AppendLogLine(n, "stdout", fmt.Sprintf("l%d", n), 0)
@@ -782,9 +767,7 @@ func TestHandleLogTailLoaded_PendingHighlightLandsOnHitLine(t *testing.T) {
 	m := newTestModel(nil)
 	m.pendingHighlight = 3 // SelectMsg.Line for the hit on line index 2
 	m.pendingHighlightRun = "r-a"
-	run := &model.Run{ID: "r-a", TaskName: "t1", Status: model.PhaseEnded}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(&model.Run{ID: "r-a", TaskName: "t1", Status: model.PhaseEnded}))
 
 	updated, _ := m.handleLogTailLoaded(uikit.LogTailLoadedMsg{
 		RunID:     "r-a",
@@ -812,8 +795,7 @@ func TestHandleLogTailLoaded_PendingHighlightNotAppliedToDifferentRun(t *testing
 	m.pendingHighlightRun = "r-a"
 
 	run := &model.Run{ID: "r-b", TaskName: "t1", Status: model.PhaseEnded}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(run))
 
 	updated, _ := m.handleLogTailLoaded(uikit.LogTailLoadedMsg{
 		RunID:     "r-b",
@@ -840,8 +822,7 @@ func TestHandleLogTailLoaded_PendingHighlightAppliedToMatchingRun(t *testing.T) 
 	m.pendingHighlightRun = "r-a"
 
 	run := &model.Run{ID: "r-a", TaskName: "t1", Status: model.PhaseEnded}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(run))
 
 	updated, _ := m.handleLogTailLoaded(uikit.LogTailLoadedMsg{
 		RunID:     "r-a",
@@ -862,9 +843,7 @@ func TestHandleLogTailLoaded_PendingHighlightAppliedToMatchingRun(t *testing.T) 
 
 func TestHandleLogLine_ViewingRunAppends(t *testing.T) {
 	m := newTestModel(nil)
-	run := &model.Run{ID: "r-1", TaskName: "t1"}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(&model.Run{ID: "r-1", TaskName: "t1"}))
 	updated, _ := m.handleLogLine(uikit.LogLineMsg{
 		RunID: "r-1",
 		Line:  server.LogLineEntry{N: 1, Text: "hello", Stream: "stdout"},
@@ -887,8 +866,7 @@ func TestHandleLogLine_PendingHighlightNotAppliedToDifferentRun(t *testing.T) {
 	m.pendingHighlightRun = "r-a"
 
 	run := &model.Run{ID: "r-b", TaskName: "t1"}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(run))
 
 	updated, _ := m.handleLogLine(uikit.LogLineMsg{
 		RunID: "r-b",
@@ -914,8 +892,7 @@ func TestHandleLogLine_PendingHighlightAppliedToMatchingRun(t *testing.T) {
 	m.pendingHighlightRun = "r-a"
 
 	run := &model.Run{ID: "r-a", TaskName: "t1"}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(run))
 
 	for n := range int64(4) {
 		m.execView.Pane.AppendLogLine(n, "stdout", "line", 0)
@@ -961,9 +938,7 @@ func TestHandleLogDropped_NotViewingNoop(t *testing.T) {
 
 func TestHandleLogDropped_ViewingRunAppendsDebugLine(t *testing.T) {
 	m := newTestModel(nil)
-	run := &model.Run{ID: "r-1", TaskName: "t1"}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(&model.Run{ID: "r-1", TaskName: "t1"}))
 	updated, _ := m.handleLogDropped(uikit.LogDroppedMsg{RunID: "r-1", After: 2, Count: 3})
 	assert.Contains(t, lastDebugLine(updated.(Model)), "dropped 3 line(s) after #2")
 }
@@ -1011,9 +986,7 @@ func TestHandleTriggerRun_NewRunOpensExecView(t *testing.T) {
 
 func TestHandleTriggerRun_ErrorWithExecViewClosesIt(t *testing.T) {
 	m := newTestModel(nil)
-	run := &model.Run{ID: "r-old", TaskName: "task-x"}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(&model.Run{ID: "r-old", TaskName: "task-x"}))
 	updated, _ := m.handleTriggerRun(uikit.TriggerRunMsg{
 		TaskName: "task-x",
 		Err:      errors.New("concurrency limit"),
@@ -1159,6 +1132,14 @@ func TestHandleStopRun_LogsActionResult(t *testing.T) {
 	assert.Equal(t, "Stopped run for t1", lastDebugLine(m))
 }
 
+func TestHandleStopRun_FailureShowsAToast(t *testing.T) {
+	m := newTestModel(nil)
+	m.handleStopRun(uikit.StopRunMsg{TaskName: "t1", Err: errors.New("boom")})
+	flash, _ := m.dialogs.FlashActive()
+	assert.Equal(t, "Stop failed: boom", flash)
+	assert.True(t, m.dialogs.FlashIsError())
+}
+
 // TestHandleRestartService_LeavesDeadInstance is the regression for restarting
 // a stopped service while viewing its old run: the view stayed on the dead run
 // and only flipped the button to "Stop service".
@@ -1215,9 +1196,7 @@ func TestHandleRestartService_ErrorFlashesInsteadOfSilentlyDropping(t *testing.T
 
 func TestHandleStopService_SetsServiceStopped(t *testing.T) {
 	m := newTestModel(nil)
-	run := &model.Run{ID: "r-svc", TaskName: "svc"}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(&model.Run{ID: "r-svc", TaskName: "svc"}))
 	_, cmd := m.handleStopService(uikit.StopServiceMsg{TaskName: "svc"})
 	if cmd != nil {
 		t.Fatal("expected no flash cmd on a successful stop")
@@ -1272,8 +1251,7 @@ func TestHandleDeleteRun_SuccessFetchesWindow(t *testing.T) {
 func TestHandleDeleteRun_SuccessClosesMatchingExecView(t *testing.T) {
 	m := newTestModel(nil)
 	run := &model.Run{ID: "r-gone", TaskName: "t1"}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(run))
 	updated, _ := m.handleDeleteRun(uikit.DeleteRunMsg{
 		TaskName: "t1",
 		RunID:    "r-gone",
@@ -1298,9 +1276,7 @@ func TestMaybeLoadOlderLogs_NoExecViewReturnsNil(t *testing.T) {
 
 func TestMaybeLoadOlderLogs_AlreadyLoadingReturnsNil(t *testing.T) {
 	m := newTestModel(nil)
-	run := &model.Run{ID: "r-1", TaskName: "t1"}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(&model.Run{ID: "r-1", TaskName: "t1"}))
 	m.execView.LoadingOlder = true
 	if m.maybeLoadOlderLogs() != nil {
 		t.Fatal("expected nil when already loading older")
@@ -1309,9 +1285,7 @@ func TestMaybeLoadOlderLogs_AlreadyLoadingReturnsNil(t *testing.T) {
 
 func TestMaybeLoadOlderLogs_NotNeededReturnsNil(t *testing.T) {
 	m := newTestModel(nil)
-	run := &model.Run{ID: "r-1", TaskName: "t1"}
-	ev := execlist.NewExecView(run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(&model.Run{ID: "r-1", TaskName: "t1"}))
 	// Pane.NeedsOlder is false on a fresh view (no scroll back).
 	assert.Nil(t, m.maybeLoadOlderLogs())
 	assert.False(t, m.execView.LoadingOlder)
@@ -1582,8 +1556,7 @@ func TestHandleRunDeleted_RemovesRunEverywhere(t *testing.T) {
 	m := newTestModel(nil)
 	run := model.Run{ID: "r-del", TaskName: "t1", Status: model.PhaseRunning}
 	m.execWindow.UpsertRun(run)
-	ev := execlist.NewExecView(&run)
-	m.execView = &ev
+	m.execView = new(execlist.NewExecView(&run))
 	m.lastRuns["t1"] = run
 	m.lastEnded["t1"] = run
 

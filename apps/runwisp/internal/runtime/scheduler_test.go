@@ -110,7 +110,7 @@ func TestSchedulerDSTWallClockDedup(t *testing.T) {
 	sched.now = func() time.Time { return secondFire }
 	sched.fireOnce("eu-2am", loc, false)
 
-	wm := wallSecond{year: 2026, month: time.October, day: 25, hour: 2, minute: 0, second: 0}
+	wm := time.Date(2026, time.October, 25, 2, 0, 0, 0, time.UTC)
 	fired := sched.firedTicks["eu-2am"]
 	require.NotNil(t, fired)
 	_, ok := fired.ticks[wm]
@@ -147,7 +147,7 @@ func TestSchedulerDSTDifferentMinuteFires(t *testing.T) {
 	sched.now = func() time.Time { return second }
 	sched.fireOnce("eu-mins", loc, false)
 
-	wm := wallSecond{year: 2026, month: time.October, day: 25, hour: 2, minute: 1, second: 0}
+	wm := time.Date(2026, time.October, 25, 2, 1, 0, 0, time.UTC)
 	fired := sched.firedTicks["eu-mins"]
 	require.NotNil(t, fired)
 	_, ok := fired.ticks[wm]
@@ -363,7 +363,7 @@ func TestSchedulerWiresDSTGapRecovery(t *testing.T) {
 		Name:     "nightly",
 		Cron:     "0 2 * * *",
 		Timezone: "Europe/Bratislava",
-		Jitter:   durPtr(10 * time.Minute),
+		Jitter:   new(10 * time.Minute),
 		Run:      "echo",
 	}
 	sched := NewScheduler(runner, map[string]*model.Task{"nightly": task}, time.UTC, func() time.Time { return now })
@@ -398,7 +398,7 @@ func TestSchedulerRecomputeJitterOnReload(t *testing.T) {
 	require.Empty(t, sched.jitterPlans, "no jittered task yet")
 
 	// Reload adds a jittered task.
-	jittered := &model.Task{Name: "nightly", Cron: "0 2 * * *", Jitter: durPtr(10 * time.Minute), Run: "echo"}
+	jittered := &model.Task{Name: "nightly", Cron: "0 2 * * *", Jitter: new(10 * time.Minute), Run: "echo"}
 	require.NoError(t, sched.AddTask(jittered))
 	sched.RecomputeJitter(map[string]*model.Task{"plain": plain, "nightly": jittered})
 
@@ -418,7 +418,7 @@ func TestSchedulerRecomputeJitterOnReload(t *testing.T) {
 // without reaching into the placement internals.
 func jitterTasks(window time.Duration) map[string]*model.Task {
 	mk := func(name string) *model.Task {
-		return &model.Task{Name: name, Cron: "0 2 * * *", Jitter: durPtr(window), Run: "echo hi"}
+		return &model.Task{Name: name, Cron: "0 2 * * *", Jitter: new(window), Run: "echo hi"}
 	}
 	return map[string]*model.Task{"a": mk("a"), "b": mk("b")}
 }
@@ -507,7 +507,7 @@ func TestSchedulerJitterLiveGapClampUsesConfiguredTimezone(t *testing.T) {
 	now := time.Date(2024, 1, 15, 1, 0, 0, 0, tokyo)
 
 	runner := &fakeTaskRunner{}
-	task := &model.Task{Name: "nightly", Cron: "0 3 * * *", Jitter: durPtr(10 * time.Hour), Run: "echo"}
+	task := &model.Task{Name: "nightly", Cron: "0 3 * * *", Jitter: new(10 * time.Hour), Run: "echo"}
 	sched := NewScheduler(runner, map[string]*model.Task{"nightly": task}, nyLoc, func() time.Time { return now })
 	_, err = sched.Start()
 	require.NoError(t, err)

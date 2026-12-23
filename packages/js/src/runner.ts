@@ -74,16 +74,16 @@ export class Runner {
     /** RunWisp gave up on the run after graceful_stop: kill what can be killed of it. */
     kill(run: string): void {
         this.stop(run);
-        for (const executions of this.running.values()) {
-            for (const execution of executions) if (execution.run === run) execution.kill.abort();
-        }
+        for (const execution of this.all()) if (execution.run === run) execution.kill.abort();
+    }
+
+    private all(): Execution[] {
+        return [...this.running.values()].flat();
     }
 
     /** How many callbacks are running, ones that outlived their run included. */
     get size(): number {
-        let size = 0;
-        for (const executions of this.running.values()) size += executions.length;
-        return size;
+        return this.all().length;
     }
 
     /** The session closed: RunWisp has ended its runs, so ask their callbacks to stop. */
@@ -92,17 +92,16 @@ export class Runner {
     }
 
     private abortWhere(match: (execution: Pick<Execution, "session" | "run">) => boolean): void {
-        for (const executions of this.running.values()) {
-            for (const execution of executions) if (match(execution)) execution.abort.abort();
+        for (const execution of [...this.all(), ...this.waiting]) {
+            if (match(execution)) execution.abort.abort();
         }
-        for (const execution of this.waiting) if (match(execution)) execution.abort.abort();
     }
 
     /** Takes no more runs, and resolves once no callback is running. */
     async close(): Promise<void> {
         this.closing = true;
         while (this.running.size > 0) {
-            await Promise.all([...this.running.values()].flat().map((e) => e.done));
+            await Promise.all(this.all().map((e) => e.done));
         }
     }
 
@@ -114,16 +113,14 @@ export class Runner {
     readonly reportCrash = (err: unknown): void => {
         // ponytail: relies on small Unix socket writes completing synchronously, before the process exits.
         const lines = describeError(err).split("\n");
-        for (const executions of this.running.values()) {
-            for (const { session, run } of executions) {
-                session.output(
-                    run,
-                    "stderr",
-                    "runwisp: the app crashed while this run was in progress:",
-                );
-                for (const line of lines) session.output(run, "stderr", line);
-                session.flush();
-            }
+        for (const { session, run } of this.all()) {
+            session.output(
+                run,
+                "stderr",
+                "runwisp: the app crashed while this run was in progress:",
+            );
+            for (const line of lines) session.output(run, "stderr", line);
+            session.flush();
         }
     };
 

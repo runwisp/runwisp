@@ -30,9 +30,7 @@ func TestLogSearchEndpointFindsLine(t *testing.T) {
 	)
 
 	configPath := writeSearchConfig(t, taskName, marker)
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
-	daemon := startDaemon(t, projectDir, binaryPath, configPath)
+	daemon := startDaemon(t, configPath)
 
 	client := socketClient(t, daemon.dataDir)
 

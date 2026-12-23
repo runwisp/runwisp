@@ -85,17 +85,15 @@ func startStationClient(
 	// Outlives stationCtx: runs that end during the shutdown drain still get
 	// their updates stored (gracefulShutdown stops it after the drain).
 	svc.StopStationBridge = stationClient.StartBridge(stationCtx)
-	stationWG.Add(1)
-	go func() {
+	stationWG.Go(func() {
 		defer crashguard.Guard()
-		defer stationWG.Done()
 		// Recovery only reads and writes the local database; the archives it
 		// leaves pending upload after the first welcome.
 		stationClient.Recover(stationCtx, svc.UnfinishedRuns)
 		if runErr := stationClient.Run(stationCtx); runErr != nil {
 			slog.Error("Station integration stopped", "err", runErr)
 		}
-	}()
+	})
 
 	return cancelStation, &stationWG
 }
@@ -287,21 +285,13 @@ func gracefulShutdown(cancelStation context.CancelFunc, stationWG *sync.WaitGrou
 func waitInput(ctx context.Context, stationWG *sync.WaitGroup, srv *server.Server) {
 	slog.Info("draining HTTP requests and closing station connection")
 	var wg sync.WaitGroup
-
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		stationWG.Wait()
-	}()
-
+	wg.Go(stationWG.Wait)
 	if srv != nil {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			if err := srv.Shutdown(ctx); err != nil {
 				slog.Warn("HTTP server shutdown error", "err", err)
 			}
-		}()
+		})
 	}
 
 	awaitOrLog(ctx, &wg, "input layer")
@@ -495,9 +485,6 @@ func (rt *daemonRuntime) panicCause() error {
 // means the shutdown was triggered by a genuine external signal, not a
 // self-signalled server failure.
 func readFatal(ch <-chan error) error {
-	if ch == nil {
-		return nil
-	}
 	select {
 	case err := <-ch:
 		return err
@@ -538,24 +525,6 @@ func runWithTUI(rt *daemonRuntime, info uikit.StartupInfo, f Flags) error {
 		if err := pollHealth(client, 3*time.Second); err != nil {
 			slog.Warn("Health check did not pass before TUI start", "err", err)
 		}
-	}
-
-	if rt.debugWriter != nil {
-		// Route slog into the TUI debug panel and the ring buffer (so remote
-		// TUI clients see the same lines): plain text, no timestamps, and the
-		// lipgloss color profile is left untouched (the TUI owns the screen).
-		// The panel is named "Debug" and described as "Internal events and
-		// diagnostics" — operators who open it want full verbosity, including
-		// the HTTP access lines that the headless stream demotes to DEBUG.
-		// So pin the slog level to DEBUG here regardless of --log-level; the
-		// flag still governs the headless / JSON output, which is the
-		// public-facing surface.
-		configureLogs(clilog.Options{
-			Level:   slog.LevelDebug,
-			Format:  clilog.FormatText,
-			Output:  io.MultiWriter(rt.debugWriter, rt.logBuffer),
-			TUIMode: true,
-		})
 	}
 
 	// The quit dialog's spinner runs the shutdown; a force quit (ctrl+c, a

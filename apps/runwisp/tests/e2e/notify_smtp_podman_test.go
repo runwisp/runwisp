@@ -84,10 +84,7 @@ to              = ["alerts@example.test"]
 match  = { kinds = ["failed", "timeout", "crashed"] }
 notifiers = ["email-ops"]
 `, mp.smtpPort, tc.tlsMode, authBlock))
-
-			projectDir := runwispProjectDir(t)
-			binaryPath := buildRunwispBinary(t, projectDir)
-			daemon := startDaemon(t, projectDir, binaryPath, configPath)
+			daemon := startDaemon(t, configPath)
 
 			client := socketClient(t, daemon.dataDir)
 			_, err := client.TriggerRun(t.Context(), "fail-task", nil, "")
@@ -140,10 +137,7 @@ to              = ["alerts@example.test"]
 match  = { kinds = ["failed", "timeout", "crashed"] }
 notifiers = ["email-ops", "inapp"]
 `, mp.smtpPort))
-
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
-	daemon := startDaemon(t, projectDir, binaryPath, configPath)
+	daemon := startDaemon(t, configPath)
 
 	client := socketClient(t, daemon.dataDir)
 	_, err := client.TriggerRun(t.Context(), "fail-task", nil, "")

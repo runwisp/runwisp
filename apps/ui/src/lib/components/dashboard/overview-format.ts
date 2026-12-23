@@ -11,10 +11,6 @@ import type { TaskOverview } from "./overview.js";
 import { formatNextRun, serviceLabel } from "#lib/utils/task.ts";
 import { isService, type Run } from "@runwisp/common";
 
-export function pluralize(count: number): string {
-    return count === 1 ? "" : "s";
-}
-
 // Compact a run count so the stat card never grows wide: 55653 → "55.6k",
 // 123456 → "123k", 1430092 → "1.4m". One decimal below 100 of a unit, none at
 // or above it; truncated (not rounded) so the shown figure never overstates.

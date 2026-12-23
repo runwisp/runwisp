@@ -240,13 +240,13 @@ func TestExecView_CopyableValue(t *testing.T) {
 	ev := newSizedExecView(80, 24)
 
 	ev.HeaderFocus = HeaderFocusID
-	val := ev.CopyableValue()
+	val := ev.CopyValueFor(ev.HeaderFocus)
 	if val != ev.Run.ID {
 		t.Fatalf("expected run ID, got %q", val)
 	}
 
 	ev.HeaderFocus = HeaderFocusNone
-	val = ev.CopyableValue()
+	val = ev.CopyValueFor(ev.HeaderFocus)
 	if val != "" {
 		t.Fatalf("expected empty for HeaderFocusNone, got %q", val)
 	}
@@ -324,13 +324,13 @@ func TestExecView_HasActionButton(t *testing.T) {
 	}
 
 	ev.Run.Status = model.PhaseEnded
-	ev.Run.EndReason = model.EndReasonPtr(model.ReasonSuccess)
+	ev.Run.EndReason = new(model.ReasonSuccess)
 	if ev.hasActionButton() || !ev.CanDelete() {
 		t.Fatal("expected only the Delete button for success status")
 	}
 
 	ev.Run.Status = model.PhaseEnded
-	ev.Run.EndReason = model.EndReasonPtr(model.ReasonFailed)
+	ev.Run.EndReason = new(model.ReasonFailed)
 	if !ev.hasActionButton() || !ev.CanDelete() {
 		t.Fatal("expected Retry and Delete buttons for failed status")
 	}
@@ -494,7 +494,7 @@ func TestExecView_HandleKeyRight_AllTransitions(t *testing.T) {
 				ev.Run.Status = model.PhaseRunning
 			} else {
 				ev.Run.Status = model.PhaseEnded
-				ev.Run.EndReason = model.EndReasonPtr(model.ReasonSuccess)
+				ev.Run.EndReason = new(model.ReasonSuccess)
 			}
 			ev.HeaderFocus = tc.initial
 			ev.Update(tea.KeyPressMsg{Code: tea.KeyRight})
@@ -838,7 +838,7 @@ func TestRenderActionButtons_AllActions(t *testing.T) {
 
 	// ActionRetry (failed run, non-service)
 	ev.Run.Status = model.PhaseEnded
-	ev.Run.EndReason = model.EndReasonPtr(model.ReasonFailed)
+	ev.Run.EndReason = new(model.ReasonFailed)
 	out2 := ev.renderActionButton()
 	if !strings.Contains(out2, "Retry") {
 		t.Fatalf("expected Retry button, got %q", out2)
@@ -862,7 +862,7 @@ func TestRenderActionButtons_AllActions(t *testing.T) {
 	// Success run, non-service: no primary action (Delete is its own button)
 	ev.TaskIsService = false
 	ev.Run.Status = model.PhaseEnded
-	ev.Run.EndReason = model.EndReasonPtr(model.ReasonSuccess)
+	ev.Run.EndReason = new(model.ReasonSuccess)
 	if out5 := ev.renderActionButton(); out5 != "" {
 		t.Fatalf("expected no action button for ended successful run, got %q", out5)
 	}
@@ -915,7 +915,7 @@ func TestExecView_View_Normal(t *testing.T) {
 func TestExecView_View_ExitCodeOnFailure(t *testing.T) {
 	ev := newSizedExecView(100, 24)
 	ev.Run.Status = model.PhaseEnded
-	ev.Run.EndReason = model.EndReasonPtr(model.ReasonFailed)
+	ev.Run.EndReason = new(model.ReasonFailed)
 	ev.Run.ExitCode = 3
 	if out := ansi.Strip(ev.View()); !strings.Contains(out, "exit 3") {
 		t.Fatalf("expected the exit code beside the status:\n%s", out)
@@ -929,7 +929,7 @@ func TestExecView_View_ExitCodeOnFailure(t *testing.T) {
 func TestExecView_DeleteButtonQuietUntilFocused(t *testing.T) {
 	ev := newSizedExecView(100, 24)
 	ev.Run.Status = model.PhaseEnded
-	ev.Run.EndReason = model.EndReasonPtr(model.ReasonSuccess)
+	ev.Run.EndReason = new(model.ReasonSuccess)
 	if !ev.CanDelete() {
 		t.Skip("run not deletable in this fixture")
 	}
@@ -1164,7 +1164,7 @@ func TestExecView_View_SingleInstanceNoSuffix(t *testing.T) {
 func newFailedExecView(w int) ExecView {
 	ev := newSizedExecView(w, 24)
 	ev.Run.Status = model.PhaseEnded
-	ev.Run.EndReason = model.EndReasonPtr(model.ReasonFailed)
+	ev.Run.EndReason = new(model.ReasonFailed)
 	now := time.Now()
 	ev.Run.StartedAt, ev.Run.EndedAt = &now, &now
 	return ev

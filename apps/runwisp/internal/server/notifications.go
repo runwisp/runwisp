@@ -118,13 +118,7 @@ type NotificationUnreadCountEvent struct {
 // unified /api/events/stream (see pumpAppStream in runs.go) rather than a
 // dedicated stream here.
 func (srv *Server) registerNotificationsRoutes(api huma.API) {
-	huma.Register(api, huma.Operation{
-		OperationID: "listNotifications",
-		Method:      http.MethodGet,
-		Path:        "/api/notifications",
-		Summary:     "List in-app notifications",
-		Tags:        []string{"Notifications"},
-	}, srv.humaListNotifications)
+	huma.Register(api, op("listNotifications", http.MethodGet, "/api/notifications", "List in-app notifications", "Notifications"), srv.humaListNotifications)
 
 	huma.Register(api, huma.Operation{
 		OperationID:   "markAllNotificationsRead",
@@ -153,13 +147,7 @@ func (srv *Server) registerNotificationsRoutes(api huma.API) {
 		DefaultStatus: http.StatusNoContent,
 	}, srv.humaMarkNotificationUnread)
 
-	huma.Register(api, huma.Operation{
-		OperationID: "getUnreadNotificationCount",
-		Method:      http.MethodGet,
-		Path:        "/api/notifications/unread-count",
-		Summary:     "Count notifications with read_at IS NULL",
-		Tags:        []string{"Notifications"},
-	}, srv.humaUnreadNotificationCount)
+	huma.Register(api, op("getUnreadNotificationCount", http.MethodGet, "/api/notifications/unread-count", "Count notifications with read_at IS NULL", "Notifications"), srv.humaUnreadNotificationCount)
 }
 
 // ---------- Handlers ----------
@@ -252,59 +240,39 @@ const untrustedProxyKind = "daemon.untrusted_proxy"
 
 const untrustedProxyDocsURL = "https://docs.runwisp.com/operations/auth/#reverse-proxies"
 
-// announceUntrustedProxy puts the untrusted-proxy warning in the bell. It
-// writes to storage directly rather than through the notify routes, so it shows
-// whatever [[route]]s say. A repeat within a day (a restart that is still
-// misconfigured) folds into the same row and marks it unread again.
+// announceUntrustedProxy puts the untrusted-proxy warning in the bell.
 func (srv *Server) announceUntrustedProxy(ctx context.Context, peer string) {
-	if srv.notifyRepo == nil {
-		return
-	}
-	now := time.Now()
-	n := &storage.Notification{
-		ID:          ulid.Make().String(),
-		Fingerprint: untrustedProxyKind,
-		Kind:        untrustedProxyKind,
-		Severity:    string(notify.SevWarn),
-		Title:       "Reverse proxy not in trusted_proxies",
-		Body: "Requests from " + peer + " carry proxy headers, but it isn't in [daemon] trusted_proxies, " +
-			"so every client behind it shares one address for login throttling and logs. " + untrustedProxyDocsURL,
-		Count:          1,
-		Occurrences:    []time.Time{now},
-		CreatedAt:      now,
-		LastOccurredAt: now,
-	}
-	created, err := srv.notifyRepo.UpsertByFingerprint(ctx, n, 24*time.Hour, inapp.DefaultCoalesceLimit)
-	if err != nil {
-		slog.Error("Failed to store the untrusted proxy notification", "err", err)
-		return
-	}
-	typ := inapp.UpdateTypeUpdated
-	if created {
-		typ = inapp.UpdateTypeCreated
-	}
-	srv.publishNotification(ctx, typ, n)
+	srv.announce(ctx, "untrusted proxy", untrustedProxyKind, "Reverse proxy not in trusted_proxies",
+		"Requests from "+peer+" carry proxy headers, but it isn't in [daemon] trusted_proxies, "+
+			"so every client behind it shares one address for login throttling and logs. "+untrustedProxyDocsURL)
 }
 
 // cronChangedKind is the kind (and fingerprint) of the bell notification
 // raised when a crontab the daemon reads changed on disk.
 const cronChangedKind = "daemon.crontab_changed"
 
-// announceCronChanged puts "a crontab changed, reload to apply it" in the bell,
-// the way announceUntrustedProxy does: straight to storage, whatever the
-// [[route]]s say.
+// announceCronChanged puts "a crontab changed, reload to apply it" in the bell.
 func (srv *Server) announceCronChanged(ctx context.Context, files []string) {
+	srv.announce(ctx, "crontab changed", cronChangedKind, "A crontab changed", model.CronChangedNotice(files, os.Geteuid() == 0))
+}
+
+// announce puts a warning of the daemon's own in the bell. It writes to storage
+// directly rather than through the notify routes, so it shows whatever
+// [[route]]s say. A repeat within a day (a restart that is still misconfigured)
+// folds into the same row and marks it unread again. name is what the log calls
+// the notification.
+func (srv *Server) announce(ctx context.Context, name, kind, title, body string) {
 	if srv.notifyRepo == nil {
 		return
 	}
 	now := time.Now()
 	n := &storage.Notification{
 		ID:             ulid.Make().String(),
-		Fingerprint:    cronChangedKind,
-		Kind:           cronChangedKind,
+		Fingerprint:    kind,
+		Kind:           kind,
 		Severity:       string(notify.SevWarn),
-		Title:          "A crontab changed",
-		Body:           model.CronChangedNotice(files, os.Geteuid() == 0),
+		Title:          title,
+		Body:           body,
 		Count:          1,
 		Occurrences:    []time.Time{now},
 		CreatedAt:      now,
@@ -312,7 +280,7 @@ func (srv *Server) announceCronChanged(ctx context.Context, files []string) {
 	}
 	created, err := srv.notifyRepo.UpsertByFingerprint(ctx, n, 24*time.Hour, inapp.DefaultCoalesceLimit)
 	if err != nil {
-		slog.Error("Failed to store the crontab changed notification", "err", err)
+		slog.Error("Failed to store the "+name+" notification", "err", err)
 		return
 	}
 	typ := inapp.UpdateTypeUpdated

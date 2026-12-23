@@ -28,7 +28,6 @@ func (d *CopyDialog) Update(msg tea.Msg) (tea.Cmd, bool) {
 func (d *CopyDialog) View(screenWidth, screenHeight int) string {
 	valueLen := len([]rune(d.value))
 	dialogWidth, innerWidth := modalDimensions(screenWidth, valueLen+8, 44)
-	titleStr := modalSurfaceLine(d.title, innerWidth, uikit.ColorTextBright, true)
 
 	// Value rendered as bright text on a slightly distinct background
 	// so the user can visually identify and triple-click to select.
@@ -40,12 +39,7 @@ func (d *CopyDialog) View(screenWidth, screenHeight int) string {
 		Align(lipgloss.Center).
 		Render(d.value)
 
-	lines := []string{
-		modalEmptyLine(innerWidth),
-		titleStr,
-		modalEmptyLine(innerWidth),
-		valueStr,
-	}
+	lines := append(modalHeader(d.title, innerWidth, uikit.ColorTextBright), valueStr)
 	lines = append(lines, modalFooter("select text above · esc/enter close", innerWidth)...)
 	return renderModalBox(screenWidth, screenHeight, dialogWidth, uikit.ColorSecondary, lines).view
 }

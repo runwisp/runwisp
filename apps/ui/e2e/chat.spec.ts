@@ -125,7 +125,7 @@ test.describe("agent chat", () => {
         await question.getByRole("button", { name: "Deny" }).click();
         await expect(question).toHaveCount(0);
         await expect(turns(page).first()).toContainText("Left it locked.");
-        await waitForRunEnded(page, "agent-ask-task", run.id, daemonState.token);
+        await waitForRunEnded(page, run.id, daemonState.token);
         await expect(runVerdict(page, "succeeded")).toBeVisible();
     });
 });

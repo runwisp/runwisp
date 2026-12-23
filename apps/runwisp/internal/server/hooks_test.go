@@ -4,7 +4,6 @@
 package server
 
 import (
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -118,8 +117,7 @@ func TestHook_RunTriggersAsHook(t *testing.T) {
 	w := postHookURL(s, "/api/hooks/tasks/task1/run?wait=true", "Bearer "+hookTokenA)
 
 	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
-	var run model.Run
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &run))
+	run := decodeBody[model.Run](t, w)
 	assert.Equal(t, "task1", run.TaskName)
 	assert.Equal(t, model.TriggeredByHook, run.TriggeredBy)
 	assert.Equal(t, model.PhaseEnded, run.Status, "wait=true returns the finished run")
@@ -138,8 +136,7 @@ func TestHook_RunWaitTailReturnsLastLines(t *testing.T) {
 	w := postHookURL(s, "/api/hooks/tasks/task1/run?wait=true&tail=2", "Bearer "+hookTokenA)
 
 	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
-	var body HookRunBody
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+	body := decodeBody[HookRunBody](t, w)
 	assert.Equal(t, "task1", body.TaskName, "the run fields stay at the top level")
 	require.Len(t, body.Log, 2)
 	assert.Equal(t, "three", body.Log[0].Text)
@@ -155,8 +152,7 @@ func TestHook_RunWithoutTailOmitsLog(t *testing.T) {
 	w := postHookURL(s, "/api/hooks/tasks/task1/run?wait=true", "Bearer "+hookTokenA)
 
 	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
-	var raw map[string]any
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &raw))
+	raw := decodeBody[map[string]any](t, w)
 	assert.NotContains(t, raw, "log")
 }
 
@@ -226,8 +222,7 @@ func TestHook_FailureLimiter(t *testing.T) {
 		if auth != "" {
 			req.Header.Set("Authorization", auth)
 		}
-		w := httptest.NewRecorder()
-		s.router.ServeHTTP(w, req)
+		w := serveReq(s, req)
 		return w.Code
 	}
 
@@ -262,10 +257,7 @@ func TestHook_IgnoresManualTrigger(t *testing.T) {
 
 func TestGetTask_NeverExposesHookTokens(t *testing.T) {
 	s, _ := setupHookServer(t, nil)
-	req := httptest.NewRequest(http.MethodGet, "/api/tasks/task1", nil)
-	addAuth(req, s)
-	w := httptest.NewRecorder()
-	s.router.ServeHTTP(w, req)
+	w := authedReq(s, http.MethodGet, "/api/tasks/task1")
 
 	require.Equal(t, http.StatusOK, w.Code)
 	assert.NotContains(t, w.Body.String(), hookTokenA)

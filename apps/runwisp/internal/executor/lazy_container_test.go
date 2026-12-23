@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil/await"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -76,12 +77,8 @@ func TestLazyContainerBackend_EnsureConnectedBoundsHungEngine(t *testing.T) {
 	// context.Background() has no deadline — only the connect timeout can save us.
 	go func() { _, err := l.ensureConnected(context.Background()); done <- err }()
 
-	select {
-	case err := <-done:
-		require.Error(t, err, "a hung-engine probe must fail, not connect")
-	case <-time.After(3 * time.Second):
-		t.Fatal("ensureConnected did not return: the connect probe is not bounded")
-	}
+	err = await.Recv(t, done, 3*time.Second, "ensureConnected did not return: the connect probe is not bounded")
+	require.Error(t, err, "a hung-engine probe must fail, not connect")
 }
 
 func TestLazyContainerBackend_EnsureConnectedReturnsCachedBackend(t *testing.T) {

@@ -5,48 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EventManager } from "./event-manager";
 import { SharedAppStream, type LeaderElector, type SharedBus } from "./shared-app-stream";
 import { SSE_CONFIG } from "#lib/config/constants.ts";
-import type { SSEStream } from "#lib/adapters/browser.ts";
+import { FakeEventSource } from "../../../test/fake-event-source";
 
 // ─── fakes ───────────────────────────────────────────────────────────────────
-
-// FakeEventSource the leader's EventManager drives. `fire` mimics a named SSE
-// message; `open` mimics the connection opening. Nothing fires on its own.
-class FakeEventSource implements SSEStream {
-    readyState = 0;
-    onopen: ((ev: Event) => unknown) | null = null;
-    onerror: ((ev: Event) => unknown) | null = null;
-    onmessage: ((ev: MessageEvent) => unknown) | null = null;
-    readonly #target = new EventTarget();
-
-    close(): void {
-        this.readyState = 2;
-    }
-
-    addEventListener(type: string, listener: (event: MessageEvent) => void): void {
-        this.#target.addEventListener(type, (event: Event) => {
-            if (event instanceof MessageEvent) listener(event);
-        });
-    }
-
-    open(): void {
-        this.readyState = 1;
-        this.onopen?.(new Event("open"));
-    }
-
-    error(details: { message?: string; status?: number } = { message: "boom" }): void {
-        this.onerror?.(Object.assign(new Event("error"), details));
-    }
-
-    fire(eventType: string, payload: unknown): void {
-        this.#target.dispatchEvent(new MessageEvent(eventType, { data: JSON.stringify(payload) }));
-    }
-
-    fireWithId(eventType: string, payload: unknown, lastEventId: string): void {
-        this.#target.dispatchEvent(
-            new MessageEvent(eventType, { data: JSON.stringify(payload), lastEventId }),
-        );
-    }
-}
 
 // In-memory BroadcastChannel: post reaches every OTHER connected bus, never the
 // sender, matching real BroadcastChannel semantics the code relies on.
@@ -318,7 +279,7 @@ describe("SharedAppStream", () => {
         // Leader A receives an event carrying id "5"; it dispatches locally and
         // rebroadcasts the id, so BOTH tabs record it as the high-water cursor.
         a.leaderES()?.open();
-        a.leaderES()?.fireWithId("run.created", { run: { id: "r1" } }, "5");
+        a.leaderES()?.fire("run.created", { run: { id: "r1" } }, "5");
 
         // A drops its last subscriber and goes away → B is promoted and opens a
         // fresh EventSource, which must resume from id 5 (native Last-Event-ID is
@@ -479,7 +440,7 @@ describe("SharedAppStream", () => {
         a.stream.subscribe("run.created", (data, id) => received.push([data, id]));
         const es = a.leaderES();
         es?.open();
-        es?.fireWithId("run.created", { run: { id: "r1" } }, "42");
+        es?.fire("run.created", { run: { id: "r1" } }, "42");
 
         expect(received).toHaveLength(1);
         // EventHandler is (data, id?) => void and EventManager itself passes the
@@ -499,7 +460,7 @@ describe("SharedAppStream", () => {
         followerTab.stream.subscribe("run.created", (data, id) => received.push([data, id]));
 
         leaderTab.leaderES()?.open();
-        leaderTab.leaderES()?.fireWithId("run.created", { run: { id: "r1" } }, "42");
+        leaderTab.leaderES()?.fire("run.created", { run: { id: "r1" } }, "42");
 
         expect(received).toHaveLength(1);
         // The follower receives the rebroadcast "event" message (which DOES carry

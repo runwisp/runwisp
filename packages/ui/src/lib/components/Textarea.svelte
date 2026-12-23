@@ -4,6 +4,7 @@
 <script lang="ts">
     import type { HTMLTextareaAttributes } from "svelte/elements";
     import { CircleAlert } from "@lucide/svelte";
+    import FormField from "./FormField.svelte";
 
     interface Props extends HTMLTextareaAttributes {
         label?: string;
@@ -50,13 +51,7 @@
         "border-danger-surface focus:border-danger-surface focus:ring-danger-surface";
 </script>
 
-<div class="space-y-1.5 {className}">
-    {#if label}
-        <label class="block font-mono text-xs font-medium text-on-surface-muted" for={textareaId}>
-            {label}
-        </label>
-    {/if}
-
+<FormField id={textareaId} {label} {hint} {error} class={className}>
     <div class="relative">
         <textarea
             class="
@@ -75,10 +70,4 @@
             </div>
         {/if}
     </div>
-
-    {#if error}
-        <p class="font-sans text-xs text-danger-soft-text">{error}</p>
-    {:else if hint}
-        <p class="font-sans text-xs text-on-surface-muted">{hint}</p>
-    {/if}
-</div>
+</FormField>

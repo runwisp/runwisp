@@ -534,6 +534,15 @@
     });
 </script>
 
+{#snippet gutter(mark: string | number, tone: string)}
+    <div
+        class="sticky left-0 z-10 flex-shrink-0 bg-[var(--rw-con-bg)] pr-3 text-right {tone} select-none"
+        style="width: {gutterWidth}px;"
+    >
+        {mark}
+    </div>
+{/snippet}
+
 <div
     class="log-console relative flex h-full w-full flex-col overflow-hidden bg-[var(--rw-con-bg)] font-mono text-[12.5px] {className}"
 >
@@ -655,12 +664,7 @@
                         class="log-line log-line--live absolute right-0 left-0 flex items-center"
                         style="top: {lineTop(cache.totalLines + i)}px; height: {lineHeight}px;"
                     >
-                        <div
-                            class="sticky left-0 z-10 flex-shrink-0 bg-[var(--rw-con-bg)] pr-3 text-right text-[var(--rw-con-gutter)] select-none"
-                            style="width: {gutterWidth}px;"
-                        >
-                            ⋯
-                        </div>
+                        {@render gutter("⋯", "text-[var(--rw-con-gutter)]")}
                         <!-- The cursor rides the end of the last live overlay row so a
                          still-being-appended line shows the caret inline, the way a
                          terminal parks it before the next byte arrives. -->
@@ -684,12 +688,7 @@
                         class="streaming-indicator absolute right-0 left-0 flex items-center"
                         style="top: {lineTop(cache.totalLines)}px; height: {lineHeight}px;"
                     >
-                        <div
-                            class="sticky left-0 z-10 flex-shrink-0 bg-[var(--rw-con-bg)] pr-3 text-right text-[var(--rw-con-gutter)] select-none"
-                            style="width: {gutterWidth}px;"
-                        >
-                            {cache.totalLines + 1}
-                        </div>
+                        {@render gutter(cache.totalLines + 1, "text-[var(--rw-con-gutter)]")}
                         <div class="flex-1 pr-4">
                             <span class="stream-cursor" aria-hidden="true"></span>
                         </div>
@@ -732,12 +731,7 @@
                                           i,
                             )}px; height: {lineHeight}px;"
                         >
-                            <div
-                                class="sticky left-0 z-10 flex-shrink-0 bg-[var(--rw-con-bg)] pr-3 text-right opacity-0 select-none"
-                                style="width: {gutterWidth}px;"
-                            >
-                                ~
-                            </div>
+                            {@render gutter("~", "opacity-0")}
                         </div>
                     {/each}
                 {/if}

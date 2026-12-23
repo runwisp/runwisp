@@ -2,7 +2,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
 <script module>
-    import { defineMeta } from "@storybook/addon-svelte-csf";
+    import { defineMeta } from "@storybook/svelte-vite";
     import CodeBlock from "$lib/components/CodeBlock.svelte";
 
     const helloTask = '[tasks.hello]\ncron = "*/5 * * * *"\nrun  = "echo hello"';

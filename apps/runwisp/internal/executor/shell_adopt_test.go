@@ -48,7 +48,7 @@ func nameConflictShim(t *testing.T, holderState, logsBody string) string {
 }
 
 func slackbot(kind model.TaskKind) (*model.Task, *model.ShellExecution) {
-	task := &model.Task{Name: "slackbot", Kind: kind, GracefulStop: durPtr(2 * time.Second)}
+	task := &model.Task{Name: "slackbot", Kind: kind, GracefulStop: new(2 * time.Second)}
 	return task, &model.ShellExecution{Script: "docker run --rm --name slackbot slackbot:latest"}
 }
 

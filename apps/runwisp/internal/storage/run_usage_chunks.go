@@ -15,23 +15,19 @@ import (
 // SaveUsageChunks stores chunks of runs' CPU and memory history in one
 // transaction, each replacing the shorter version of it stored before.
 func (db *SQLiteDatabase) SaveUsageChunks(ctx context.Context, chunks []model.UsageChunk) error {
-	tx, err := db.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	q := db.q.WithTx(tx)
-	for _, c := range chunks {
-		if err := q.UpsertUsageChunk(ctx, sqlcdb.UpsertUsageChunkParams{
-			RunID:   c.Series,
-			Seq:     int64(c.Seq),
-			StartMs: c.StartMs,
-			Data:    c.Data,
-		}); err != nil {
-			return err
+	return db.inTx(ctx, func(q *sqlcdb.Queries) error {
+		for _, c := range chunks {
+			if err := q.UpsertUsageChunk(ctx, sqlcdb.UpsertUsageChunkParams{
+				RunID:   c.Series,
+				Seq:     int64(c.Seq),
+				StartMs: c.StartMs,
+				Data:    c.Data,
+			}); err != nil {
+				return err
+			}
 		}
-	}
-	return tx.Commit()
+		return nil
+	})
 }
 
 // UsageChunks returns the stored chunks of a run's history, oldest first. A
@@ -51,33 +47,29 @@ func (db *SQLiteDatabase) UsageChunks(ctx context.Context, runID string) ([]mode
 // SaveUsageHistory stores a write of the machine history in one transaction:
 // its chunks, then the expiry of old ones.
 func (db *SQLiteDatabase) SaveUsageHistory(ctx context.Context, w model.UsageHistoryWrite) error {
-	tx, err := db.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	q := db.q.WithTx(tx)
-	for _, c := range w.Chunks {
-		interval, ok := procstat.Interval(c)
-		if !ok {
-			continue
+	return db.inTx(ctx, func(q *sqlcdb.Queries) error {
+		for _, c := range w.Chunks {
+			interval, ok := procstat.Interval(c)
+			if !ok {
+				continue
+			}
+			if err := q.UpsertUsageHistory(ctx, sqlcdb.UpsertUsageHistoryParams{
+				Series:    c.Series,
+				IntervalS: int64(interval / time.Second),
+				StartMs:   c.StartMs,
+				Seq:       int64(c.Seq),
+				Data:      c.Data,
+			}); err != nil {
+				return err
+			}
 		}
-		if err := q.UpsertUsageHistory(ctx, sqlcdb.UpsertUsageHistoryParams{
-			Series:    c.Series,
-			IntervalS: int64(interval / time.Second),
-			StartMs:   c.StartMs,
-			Seq:       int64(c.Seq),
-			Data:      c.Data,
-		}); err != nil {
-			return err
+		for intervalS, before := range w.Expire {
+			if err := q.DeleteUsageHistoryBefore(ctx, sqlcdb.DeleteUsageHistoryBeforeParams{IntervalS: intervalS, StartMs: before}); err != nil {
+				return err
+			}
 		}
-	}
-	for intervalS, before := range w.Expire {
-		if err := q.DeleteUsageHistoryBefore(ctx, sqlcdb.DeleteUsageHistoryBeforeParams{IntervalS: intervalS, StartMs: before}); err != nil {
-			return err
-		}
-	}
-	return tx.Commit()
+		return nil
+	})
 }
 
 // UsageHistory returns the stored chunks of the machine history with buckets

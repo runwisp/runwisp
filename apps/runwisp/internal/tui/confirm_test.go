@@ -204,8 +204,7 @@ func TestConfirmDialog_RenderShuttingDownLines(t *testing.T) {
 	d.StartShutdown() //nolint:errcheck
 
 	_, innerWidth := modalDimensions(80, 46, 46)
-	titleStr := modalSurfaceLine(d.title, innerWidth, uikit.ColorText, true)
-	lines := d.renderShuttingDownLines(innerWidth, titleStr)
+	lines := d.renderShuttingDownLines(innerWidth)
 
 	assert.Len(t, lines, 7)
 }

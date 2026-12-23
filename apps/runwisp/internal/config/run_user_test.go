@@ -38,8 +38,7 @@ run  = "echo hi"
 user = "a:b:c"
 `)
 	_, err := Load(cfgPath)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "user for task job")
+	require.ErrorContains(t, err, "user for task job")
 }
 
 func TestRunUser_RejectsEmptyUser(t *testing.T) {
@@ -48,8 +47,7 @@ run  = "echo hi"
 user = ":nogroup"
 `)
 	_, err := Load(cfgPath)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "empty user")
+	require.ErrorContains(t, err, "empty user")
 }
 
 func TestRunUser_RejectedOnCompose(t *testing.T) {
@@ -63,6 +61,5 @@ user            = "nobody"
 		[]byte("services:\n  web:\n    image: nginx\n"), 0644))
 
 	_, err := Load(cfgPath)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "user is not supported on compose")
+	require.ErrorContains(t, err, "user is not supported on compose")
 }

@@ -43,13 +43,16 @@
         <input
             type="checkbox"
             bind:checked
+            {indeterminate}
             {disabled}
             class="
 				peer {sizeClasses[size].box}
 				cursor-pointer appearance-none rounded-[3px]
 				border border-outline
 				bg-surface-raised checked:border-primary
-				checked:bg-primary hover:border-outline-hover checked:hover:border-primary-hover checked:hover:bg-primary-hover
+				checked:bg-primary indeterminate:border-primary indeterminate:bg-primary hover:border-outline-hover
+				checked:hover:border-primary-hover checked:hover:bg-primary-hover
+				indeterminate:hover:border-primary-hover indeterminate:hover:bg-primary-hover
 				focus:outline-none focus-visible:ring-2 focus-visible:ring-ring
 				focus-visible:ring-offset-2
 				disabled:cursor-not-allowed disabled:hover:border-outline
@@ -58,7 +61,7 @@
             {...restProps}
         />
         <div
-            class="pointer-events-none absolute text-on-primary opacity-0 peer-checked:opacity-100"
+            class="pointer-events-none absolute text-on-primary opacity-0 peer-checked:opacity-100 peer-indeterminate:opacity-100"
         >
             {#if indeterminate}
                 <svg

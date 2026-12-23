@@ -133,8 +133,7 @@ func TestPreflightDaemon_HandStartedDaemonRefusesWithStopHint(t *testing.T) {
 	installer := &autostartfake.Installer{Stat: autostart.Status{Installed: true}}
 
 	_, err := preflightDaemon(context.Background(), installer, opts, Flags{Host: "127.0.0.1"})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "started by hand")
+	require.ErrorContains(t, err, "started by hand")
 	assert.Contains(t, err.Error(), "runwisp stop --data "+dataDir)
 	assert.NotContains(t, err.Error(), "different port", "two daemons on one database is not a port problem")
 }
@@ -148,8 +147,7 @@ func TestPreflightDaemon_UnknownUnitStateRefuses(t *testing.T) {
 	installer := &autostartfake.Installer{StatErr: errors.New("systemctl exploded")}
 
 	_, err := preflightDaemon(context.Background(), installer, opts, Flags{Host: "127.0.0.1"})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "started by hand")
+	require.ErrorContains(t, err, "started by hand")
 }
 
 func TestPreflightDaemon_ForeignPortHolderStillRefuses(t *testing.T) {
@@ -157,8 +155,7 @@ func TestPreflightDaemon_ForeignPortHolderStillRefuses(t *testing.T) {
 	opts := autostart.InstallOptions{Port: port, DataDir: t.TempDir(), System: true}
 
 	_, err := preflightDaemon(context.Background(), noStatusInstaller{}, opts, Flags{Host: "127.0.0.1"})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "already in use by another process")
+	require.ErrorContains(t, err, "already in use by another process")
 }
 
 // A RunWisp daemon on someone else's data dir is as much of a conflict as a
@@ -168,8 +165,7 @@ func TestPreflightDaemon_RunwispOnAnotherDataDirRefuses(t *testing.T) {
 	opts := autostart.InstallOptions{Port: port, DataDir: t.TempDir(), System: true}
 
 	_, err := preflightDaemon(context.Background(), noStatusInstaller{}, opts, Flags{Host: "127.0.0.1"})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "another RunWisp daemon")
+	require.ErrorContains(t, err, "another RunWisp daemon")
 }
 
 // A dry run used to return before the port preflight, so it printed a clean plan
@@ -188,8 +184,7 @@ func TestInspectServiceInstall_DryRunSurfacesAHandStartedDaemon(t *testing.T) {
 	err := inspectServiceInstall(newInstallTestCmd(stdout, &bytes.Buffer{}), installer, opts,
 		installRequest{DryRun: true}, Flags{Host: "127.0.0.1"})
 
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "started by hand")
+	require.ErrorContains(t, err, "started by hand")
 	assert.Contains(t, stdout.String(), "Plan:", "the plan still prints — the conflict is extra, not instead")
 }
 
@@ -593,8 +588,7 @@ func TestAssertTrustedIfSystem_RejectsUntrustedConfig(t *testing.T) {
 	require.NoError(t, os.Chmod(tomlPath, 0o666)) // force world-writable past umask
 
 	_, err := assertTrustedIfSystem(tomlPath, true)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "world-writable")
+	require.ErrorContains(t, err, "world-writable")
 }
 
 // The trust check is specific to the system scope: a --local install only ever

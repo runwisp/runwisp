@@ -221,7 +221,7 @@ func (b *ContainerBackend) Start(ctx context.Context, task *model.Task, run *mod
 	// run's ctx without a deadline for this). runCtx is what the watcher below
 	// stops the container on; timedOut records that the deadline did it, for
 	// Process.EndReason, since the run's own ctx never sees this one expire.
-	runCtx, cancelTimeout := withTimeoutFromNow(ctx, task)
+	runCtx, cancelTimeout := withTimeout(ctx, task.TimeoutValue())
 	var timedOut atomic.Bool
 
 	// Capture the cleanup budget once: the closures below outlive Start and must
@@ -233,8 +233,7 @@ func (b *ContainerBackend) Start(ctx context.Context, task *model.Task, run *mod
 	// on. A wedged engine never EOFs that stream, so without it the run would
 	// hang before reaching Process.Wait.
 	// Guarded so the give-up path and Cleanup can both call it.
-	var attachOnce sync.Once
-	closeAttach := func() { attachOnce.Do(func() { attachResp.Close() }) }
+	closeAttach := sync.OnceFunc(func() { attachResp.Close() })
 
 	// waitCtx decouples ContainerWait from the run ctx so a stop/timeout runs the
 	// signal ladder below instead of an instant force-remove. cancelWait is the
@@ -244,8 +243,7 @@ func (b *ContainerBackend) Start(ctx context.Context, task *model.Task, run *mod
 	waitFn := b.waitFunc(waitCtx, containerID)
 
 	done := make(chan struct{})
-	var doneOnce sync.Once
-	closeDone := func() { doneOnce.Do(func() { close(done) }) }
+	closeDone := sync.OnceFunc(func() { close(done) })
 
 	// forceKill SIGKILLs the container (bounded), then tears down the local
 	// stream + wait so the run finalizes even if the engine never confirms the
@@ -325,15 +323,6 @@ func (b *ContainerBackend) Start(ctx context.Context, task *model.Task, run *mod
 // Forget removes the image a removed task kept as its layer cache.
 func (b *ContainerBackend) Forget(ctx context.Context, task *model.Task) {
 	b.builder.remove(ctx, imageTag(b.scope, task.Name))
-}
-
-// withTimeoutFromNow bounds ctx by the task's timeout counted from now, or
-// only makes it cancellable when the task has none.
-func withTimeoutFromNow(ctx context.Context, task *model.Task) (context.Context, context.CancelFunc) {
-	if timeout := task.TimeoutValue(); timeout > 0 {
-		return context.WithTimeout(ctx, timeout)
-	}
-	return context.WithCancel(ctx)
 }
 
 // waitClosed reports whether done is closed within d. Used by the container
@@ -495,14 +484,10 @@ func (b *ContainerBackend) buildContainerConfig(image string, ctr *model.Contain
 	// ctr.Env is the execution's own declared vars, not the daemon's process
 	// env, so it goes in as a layer rather than as buildProcessEnv's parent
 	// (which strips RUNWISP_* keys).
-	var paramEnv map[string]string
-	var taskEnv, taskSecrets map[string]string
+	var taskEnv, taskSecrets, paramEnv map[string]string
 	if task != nil {
-		taskEnv = task.Env
-		taskSecrets = task.Secrets
-		if run != nil {
-			paramEnv = model.ParamEnvLayer(task.Parameters, run.Params)
-		}
+		taskEnv, taskSecrets = task.Env, task.Secrets
+		paramEnv = model.ParamEnvLayer(task.Parameters, runParams(run))
 	}
 	env := buildProcessEnv(nil, InstanceIndexEnv(run), ctrEnv, taskEnv, taskSecrets, paramEnv)
 

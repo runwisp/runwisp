@@ -4,9 +4,7 @@
 package server
 
 import (
-	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -40,22 +38,15 @@ func setupPauseServer(t *testing.T) *Server {
 
 func postTask(t *testing.T, s *Server, name, verb string) int {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodPost, "/api/tasks/"+name+"/"+verb, nil)
-	w := httptest.NewRecorder()
-	addAuth(req, s)
-	s.router.ServeHTTP(w, req)
+	w := authedReq(s, http.MethodPost, "/api/tasks/"+name+"/"+verb)
 	return w.Code
 }
 
 func getTaskResponse(t *testing.T, s *Server, name string) model.TaskResponse {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodGet, "/api/tasks/"+name, nil)
-	w := httptest.NewRecorder()
-	addAuth(req, s)
-	s.router.ServeHTTP(w, req)
+	w := authedReq(s, http.MethodGet, "/api/tasks/"+name)
 	require.Equal(t, http.StatusOK, w.Code)
-	var tr model.TaskResponse
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &tr))
+	tr := decodeBody[model.TaskResponse](t, w)
 	return tr
 }
 

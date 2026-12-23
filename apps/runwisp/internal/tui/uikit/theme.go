@@ -201,91 +201,29 @@ var HelpBarStyle = lipgloss.NewStyle().
 	PaddingLeft(1).
 	PaddingRight(1)
 
+func buttonStyle(bg, fg color.Color) lipgloss.Style {
+	return lipgloss.NewStyle().Background(bg).Foreground(fg).Bold(true).Padding(0, 1)
+}
+
 var (
-	BtnRunNowStyle = lipgloss.NewStyle().
-			Background(ColorPrimary).
-			Foreground(ColorBg).
-			Bold(true).
-			Padding(0, 1)
+	BtnRunNowStyle = buttonStyle(ColorPrimary, ColorBg)
+	BtnStopStyle   = buttonStyle(ColorError, ColorBg)
+	BtnRetryStyle  = buttonStyle(ColorWarning, ColorBg)
+	BtnBackStyle   = buttonStyle(ColorButtonRaised, ColorTextMuted)
 
-	BtnStopStyle = lipgloss.NewStyle().
-			Background(ColorError).
-			Foreground(ColorBg).
-			Bold(true).
-			Padding(0, 1)
-
-	BtnRetryStyle = lipgloss.NewStyle().
-			Background(ColorWarning).
-			Foreground(ColorBg).
-			Bold(true).
-			Padding(0, 1)
-
-	BtnRunNowHoverStyle = lipgloss.NewStyle().
-				Background(ColorPrimaryHover).
-				Foreground(ColorBg).
-				Bold(true).
-				Padding(0, 1)
-
-	BtnStopHoverStyle = lipgloss.NewStyle().
-				Background(ColorErrorHover).
-				Foreground(ColorBg).
-				Bold(true).
-				Padding(0, 1)
-
-	BtnRetryHoverStyle = lipgloss.NewStyle().
-				Background(ColorWarningHover).
-				Foreground(ColorBg).
-				Bold(true).
-				Padding(0, 1)
-
-	BtnBackStyle = lipgloss.NewStyle().
-			Background(ColorButtonRaised).
-			Foreground(ColorTextMuted).
-			Bold(true).
-			Padding(0, 1)
-
-	BtnBackHoverStyle = lipgloss.NewStyle().
-				Background(ColorButtonRaisedHover).
-				Foreground(ColorTextBright).
-				Bold(true).
-				Padding(0, 1)
+	BtnRunNowHoverStyle = buttonStyle(ColorPrimaryHover, ColorBg)
+	BtnStopHoverStyle   = buttonStyle(ColorErrorHover, ColorBg)
+	BtnRetryHoverStyle  = buttonStyle(ColorWarningHover, ColorBg)
+	BtnBackHoverStyle   = buttonStyle(ColorButtonRaisedHover, ColorTextBright)
 )
 
 var (
-	InfoLabelStyle = lipgloss.NewStyle().
-			Background(ColorBg).
-			Foreground(ColorTextMuted).
-			Width(16)
-
-	InfoValueStyle = lipgloss.NewStyle().
-			Background(ColorBg).
-			Foreground(ColorText)
-
-	InfoCapsAvailableStyle = lipgloss.NewStyle().
-				Background(ColorBg).
-				Foreground(ColorSuccess).
-				Bold(true)
-
-	InfoCapsUnavailableStyle = lipgloss.NewStyle().
-					Background(ColorBg).
-					Foreground(ColorTextMuted)
-
-	InfoSectionStyle = lipgloss.NewStyle().
-				Background(ColorBg).
-				Foreground(ColorTextBright).
-				Bold(true).
-				PaddingLeft(2)
-
-	InfoStatValueStyle = lipgloss.NewStyle().
-				Background(ColorBg).
-				Foreground(ColorTextBright).
-				Bold(true)
-
-	InfoStatLabelStyle = lipgloss.NewStyle().
-				Background(ColorBg).
-				Foreground(ColorTextMuted)
-
-	InfoDividerStyle = lipgloss.NewStyle().
-				Background(ColorBg).
-				Foreground(ColorButtonRaised)
+	InfoLabelStyle           = OnBg(ColorBg, ColorTextMuted).Style().Width(16)
+	InfoValueStyle           = OnBg(ColorBg, ColorText).Style()
+	InfoCapsAvailableStyle   = OnBg(ColorBg, ColorSuccess).Bold(true).Style()
+	InfoCapsUnavailableStyle = OnBg(ColorBg, ColorTextMuted).Style()
+	InfoSectionStyle         = OnBg(ColorBg, ColorTextBright).Bold(true).Style().PaddingLeft(2)
+	InfoStatValueStyle       = OnBg(ColorBg, ColorTextBright).Bold(true).Style()
+	InfoStatLabelStyle       = OnBg(ColorBg, ColorTextMuted).Style()
+	InfoDividerStyle         = OnBg(ColorBg, ColorButtonRaised).Style()
 )

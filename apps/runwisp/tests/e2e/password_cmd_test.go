@@ -26,18 +26,16 @@ import (
 // asserts the printed value matches what the socket-mediated API returns.
 func TestPasswordCmd_PrintsEphemeralValue(t *testing.T) {
 	t.Parallel()
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
 	configDir := t.TempDir()
 	configPath := writeE2EConfig(t, configDir)
-	daemon := startDaemon(t, projectDir, binaryPath, configPath)
+	daemon := startDaemon(t, configPath)
 
 	creds, err := socketClient(t, daemon.dataDir).GetLocalCredentials(t.Context())
 	require.NoError(t, err)
 	require.NotEmpty(t, creds.Password)
 	require.True(t, creds.Ephemeral)
 
-	stdout, stderr, exitCode := runPasswordCmd(t, binaryPath, projectDir, daemon.dataDir, daemon.port, nil)
+	stdout, stderr, exitCode := runPasswordCmd(t, daemon.dataDir, daemon.port, nil)
 	require.Equalf(t, 0, exitCode,
 		"`runwisp password` should exit 0 in the ephemeral case; stderr:\n%s", stderr)
 	require.Equal(t, creds.Password+"\n", stdout,
@@ -53,16 +51,13 @@ func TestPasswordCmd_PrintsEphemeralValue(t *testing.T) {
 func TestPasswordCmd_RefusesEnvVarPassword(t *testing.T) {
 	t.Parallel()
 	const operatorPassword = "operator-supplied-do-not-leak"
-
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
 	configDir := t.TempDir()
 	configPath := writeE2EConfig(t, configDir)
-	daemon := startDaemonWithEnv(t, projectDir, binaryPath, configPath,
+	daemon := startDaemonWithEnv(t, configPath,
 		"RUNWISP_PASSWORD="+operatorPassword,
 	)
 
-	stdout, stderr, exitCode := runPasswordCmd(t, binaryPath, projectDir, daemon.dataDir, daemon.port, nil)
+	stdout, stderr, exitCode := runPasswordCmd(t, daemon.dataDir, daemon.port, nil)
 	require.NotZero(t, exitCode, "env-var case must not exit 0")
 	require.Empty(t, stdout,
 		"`runwisp password` MUST NOT print any value when the daemon refuses disclosure")
@@ -76,19 +71,19 @@ func TestPasswordCmd_RefusesEnvVarPassword(t *testing.T) {
 // returns captured stdout, stderr, and the process exit code.
 func runPasswordCmd(
 	t *testing.T,
-	binaryPath, projectDir, dataDir string,
+	dataDir string,
 	port int,
 	extraEnv []string,
 ) (string, string, int) {
 	t.Helper()
 
 	cmd := exec.Command(
-		binaryPath,
+		buildRunwispBinary(t),
 		"--data", dataDir,
 		"--port", strconv.Itoa(port),
 		"password",
 	)
-	cmd.Dir = projectDir
+	cmd.Dir = runwispProjectDir(t)
 	cmd.Env = subprocEnv(append([]string{"TERM=xterm-256color"}, extraEnv...)...)
 
 	var stdout, stderr bytes.Buffer
@@ -112,7 +107,7 @@ func runPasswordCmd(
 // helper grabs os.Environ() and ignores the test's per-case overrides, so we
 // replicate just enough of it here to inject RUNWISP_PASSWORD without
 // touching the existing flow used by every other suite.
-func startDaemonWithEnv(t *testing.T, projectDir, binaryPath, configPath string, extraEnv ...string) *daemonProcess {
+func startDaemonWithEnv(t *testing.T, configPath string, extraEnv ...string) *daemonProcess {
 	t.Helper()
 
 	dataDir := testutil.ShortTempDir(t)
@@ -121,13 +116,13 @@ func startDaemonWithEnv(t *testing.T, projectDir, binaryPath, configPath string,
 
 	output := &lockedBuffer{}
 	cmd := exec.Command(
-		binaryPath,
+		buildRunwispBinary(t),
 		"--config", configPath,
 		"--data", dataDir,
 		"--port", strconv.Itoa(port),
 		"daemon",
 	)
-	cmd.Dir = projectDir
+	cmd.Dir = runwispProjectDir(t)
 	cmd.Env = subprocEnv(append([]string{"TERM=xterm-256color"}, extraEnv...)...)
 	cmd.Stdout = output
 	cmd.Stderr = output

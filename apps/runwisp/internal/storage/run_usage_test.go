@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oklog/ulid/v2"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -16,15 +15,8 @@ import (
 func TestRun_ResourceUsageRoundTrip(t *testing.T) {
 	ctx := t.Context()
 	db := setupTestDB(t)
-	defer db.Close()
 
-	run := &model.Run{
-		ID:          ulid.Make().String(),
-		TaskName:    "backup",
-		Status:      model.PhaseRunning,
-		TriggeredBy: model.TriggeredByAPI,
-		CreatedAt:   time.Now(),
-	}
+	run := newRun("backup", model.PhaseRunning)
 	require.NoError(t, db.CreateRun(ctx, run))
 
 	fetched, err := db.GetRun(ctx, run.ID)
@@ -60,19 +52,12 @@ func TestRun_ResourceUsageRoundTrip(t *testing.T) {
 func TestRun_SignalRoundTrip(t *testing.T) {
 	ctx := t.Context()
 	db := setupTestDB(t)
-	defer db.Close()
 
-	run := &model.Run{
-		ID:          ulid.Make().String(),
-		TaskName:    "backup",
-		Status:      model.PhaseRunning,
-		TriggeredBy: model.TriggeredByAPI,
-		CreatedAt:   time.Now(),
-	}
+	run := newRun("backup", model.PhaseRunning)
 	require.NoError(t, db.CreateRun(ctx, run))
 
 	var raw *int64
-	require.NoError(t, db.(*SQLiteDatabase).db.QueryRowContext(ctx, `SELECT signal FROM runs WHERE id = ?`, run.ID).Scan(&raw))
+	require.NoError(t, db.db.QueryRowContext(ctx, `SELECT signal FROM runs WHERE id = ?`, run.ID).Scan(&raw))
 	assert.Nil(t, raw, "no signal stores NULL")
 
 	run.End(&model.Task{Name: "backup"}, model.ReasonStopped, -1, time.Now())

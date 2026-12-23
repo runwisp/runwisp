@@ -32,8 +32,7 @@ type = "sendmail"
 from = "RunWisp <runwisp@example.com>"
 to   = ["ops@example.com"]
 `
-	cfg, err := decode([]byte(src), "")
-	require.NoError(t, err)
+	cfg := mustDecode(t, src)
 	require.NoError(t, Validate(cfg))
 	require.Len(t, cfg.Notify.Notifiers, 1)
 	n := cfg.Notify.Notifiers[0]
@@ -53,8 +52,7 @@ bcc           = ["archive@example.com"]
 reply_to      = "noreply@example.com"
 sendmail_path = "/usr/local/bin/msmtp"
 `
-	cfg, err := decode([]byte(src), "")
-	require.NoError(t, err)
+	cfg := mustDecode(t, src)
 	require.NoError(t, Validate(cfg))
 	n := cfg.Notify.Notifiers[0]
 	assert.Equal(t, "/usr/local/bin/msmtp", n.SendmailPath)
@@ -74,11 +72,8 @@ from          = "runwisp@example.com"
 to            = ["ops@example.com"]
 sendmail_path = "bin/sendmail"
 `
-	cfg, err := decode([]byte(src), "")
-	require.NoError(t, err)
-	err = Validate(cfg)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "absolute path")
+	err := Validate(mustDecode(t, src))
+	require.ErrorContains(t, err, "absolute path")
 }
 
 func TestValidate_Sendmail_RequiresFromAndTo(t *testing.T) {
@@ -96,11 +91,8 @@ from = "runwisp@example.com"
 	}
 	for want, body := range cases {
 		t.Run(want, func(t *testing.T) {
-			cfg, err := decode([]byte(schedulerTZHeader+body), "")
-			require.NoError(t, err)
-			err = Validate(cfg)
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), want)
+			err := Validate(mustDecode(t, schedulerTZHeader+body))
+			require.ErrorContains(t, err, want)
 		})
 	}
 }
@@ -112,11 +104,8 @@ type = "sendmail"
 from = "runwisp@example.com"
 to   = ["not an address"]
 `
-	cfg, err := decode([]byte(src), "")
-	require.NoError(t, err)
-	err = Validate(cfg)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "not valid")
+	err := Validate(mustDecode(t, src))
+	require.ErrorContains(t, err, "not valid")
 }
 
 // TestValidate_Sendmail_SupportsInlineRecipientOverride: `notify =
@@ -135,8 +124,7 @@ type = "sendmail"
 from = "runwisp@example.com"
 to   = ["ops@example.com"]
 `
-	cfg, err := decode([]byte(src), "")
-	require.NoError(t, err)
+	cfg := mustDecode(t, src)
 	require.NoError(t, Validate(cfg))
 
 	var synthetic *NotifierSpec

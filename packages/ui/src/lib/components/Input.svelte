@@ -5,6 +5,7 @@
     import type { Snippet } from "svelte";
     import type { HTMLInputAttributes } from "svelte/elements";
     import { CircleAlert } from "@lucide/svelte";
+    import FormField from "./FormField.svelte";
 
     type InputSize = "sm" | "md" | "lg";
 
@@ -54,13 +55,7 @@
         "border-danger-surface focus:border-danger-surface focus:ring-danger-surface";
 </script>
 
-<div class="space-y-1.5 {className}">
-    {#if label}
-        <label for={inputId} class="block font-mono text-xs font-medium text-on-surface-muted">
-            {label}
-        </label>
-    {/if}
-
+<FormField id={inputId} {label} {hint} {error} class={className}>
     <div class="group relative">
         {#if leadingIcon}
             <div
@@ -103,12 +98,4 @@
             </div>
         {/if}
     </div>
-
-    {#if error}
-        <p class="font-sans text-xs text-danger-soft-text">
-            {error}
-        </p>
-    {:else if hint}
-        <p class="font-sans text-xs text-on-surface-muted">{hint}</p>
-    {/if}
-</div>
+</FormField>

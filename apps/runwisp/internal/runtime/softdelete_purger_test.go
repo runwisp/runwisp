@@ -30,7 +30,7 @@ func makeRunWithLog(t *testing.T, db storage.RunRepository, logDir string, delet
 		ID:          ulid.Make().String(),
 		TaskName:    "task1",
 		Status:      model.PhaseEnded,
-		EndReason:   model.EndReasonPtr(model.ReasonSuccess),
+		EndReason:   new(model.ReasonSuccess),
 		TriggeredBy: model.TriggeredByAPI,
 		CreatedAt:   time.Now(),
 	}

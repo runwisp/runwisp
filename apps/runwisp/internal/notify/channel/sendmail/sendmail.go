@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"mime"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 
@@ -54,20 +55,10 @@ var defaultPaths = []string{
 // a log line and in a notify_delivery_failed event.
 const maxStderr = 4 << 10
 
-// Channel pipes rendered notifications into the host MTA.
+// Channel pipes rendered notifications into the host MTA. cfg is the operator's
+// config as New resolved it.
 type Channel struct {
-	id        string
-	path      string
-	from      string
-	replyTo   string
-	to        []string
-	cc        []string
-	bcc       []string
-	backoff   notify.BackoffConfig
-	renderer  render.Renderer
-	now       func() time.Time
-	lookPath  func(string) (string, error)
-	runBinary runner
+	cfg Config
 }
 
 // runner is the exec seam. It receives the resolved binary, its arguments and
@@ -115,39 +106,31 @@ func New(cfg Config) (*Channel, error) {
 		return nil, fmt.Errorf("sendmail channel %q: renderer is required", cfg.ID)
 	}
 
-	c := &Channel{
-		id:        cfg.ID,
-		path:      strings.TrimSpace(cfg.Path),
-		from:      strings.TrimSpace(cfg.From),
-		replyTo:   strings.TrimSpace(cfg.ReplyTo),
-		to:        append([]string(nil), cfg.Recipients...),
-		cc:        append([]string(nil), cfg.CC...),
-		bcc:       append([]string(nil), cfg.BCC...),
-		backoff:   cfg.Backoff,
-		renderer:  cfg.Renderer,
-		now:       cfg.Now,
-		lookPath:  cfg.LookPath,
-		runBinary: cfg.Run,
+	cfg.Path = strings.TrimSpace(cfg.Path)
+	cfg.From = strings.TrimSpace(cfg.From)
+	cfg.ReplyTo = strings.TrimSpace(cfg.ReplyTo)
+	cfg.Recipients = slices.Clone(cfg.Recipients)
+	cfg.CC = slices.Clone(cfg.CC)
+	cfg.BCC = slices.Clone(cfg.BCC)
+	if cfg.Now == nil {
+		cfg.Now = time.Now
 	}
-	if c.now == nil {
-		c.now = time.Now
+	if cfg.LookPath == nil {
+		cfg.LookPath = exec.LookPath
 	}
-	if c.lookPath == nil {
-		c.lookPath = exec.LookPath
+	if cfg.Run == nil {
+		cfg.Run = runCommand
 	}
-	if c.runBinary == nil {
-		c.runBinary = runCommand
-	}
-	return c, nil
+	return &Channel{cfg: cfg}, nil
 }
 
-func (c *Channel) ID() string                  { return c.id }
+func (c *Channel) ID() string                  { return c.cfg.ID }
 func (c *Channel) Close(context.Context) error { return nil }
-func (c *Channel) String() string              { return "sendmail:" + c.id }
+func (c *Channel) String() string              { return "sendmail:" + c.cfg.ID }
 
 // Execute renders the event, composes the message, and pipes it to the MTA.
 func (c *Channel) Execute(ctx context.Context, ev *notify.Event) error {
-	rendered, err := c.renderer.Render(ev)
+	rendered, err := c.cfg.Renderer.Render(ev)
 	if err != nil {
 		return fmt.Errorf("%s: render: %w", c, err)
 	}
@@ -171,9 +154,9 @@ func (c *Channel) Execute(ctx context.Context, ev *notify.Event) error {
 		// the command line — an address cannot become an argument, let alone a
 		// flag. -i stops a body line consisting of a single "." from being read
 		// as end-of-input, which would silently truncate a job's output.
-		return classifyExit(c.runBinary(ctx, path, []string{"-t", "-i"}, msg))
+		return classifyExit(c.cfg.Run(ctx, path, []string{"-t", "-i"}, msg))
 	}
-	if err := notify.RetryWithBackoff(ctx, c.backoff, op); err != nil {
+	if err := notify.RetryWithBackoff(ctx, c.cfg.Backoff, op); err != nil {
 		return fmt.Errorf("%s: %w", c, err)
 	}
 	return nil
@@ -183,15 +166,15 @@ func (c *Channel) Execute(ctx context.Context, ev *notify.Event) error {
 // its absence is a permanent error naming it; otherwise the well-known
 // locations are tried in order and $PATH last.
 func (c *Channel) resolve() (string, error) {
-	if c.path != "" {
-		return c.path, nil
+	if c.cfg.Path != "" {
+		return c.cfg.Path, nil
 	}
 	for _, candidate := range defaultPaths {
-		if _, err := c.lookPath(candidate); err == nil {
+		if _, err := c.cfg.LookPath(candidate); err == nil {
 			return candidate, nil
 		}
 	}
-	if found, err := c.lookPath("sendmail"); err == nil {
+	if found, err := c.cfg.LookPath("sendmail"); err == nil {
 		return found, nil
 	}
 	return "", notify.Permanent(fmt.Errorf(
@@ -201,28 +184,28 @@ func (c *Channel) resolve() (string, error) {
 
 // compose builds the RFC 5322 message handed to the MTA on stdin.
 func (c *Channel) compose(subject, body string) ([]byte, error) {
-	if err := notify.RejectMailHeaderCRLF("sendmail", subject, c.from, c.replyTo, c.to, c.cc, c.bcc); err != nil {
+	if err := notify.RejectMailHeaderCRLF("sendmail", subject, c.cfg.From, c.cfg.ReplyTo, c.cfg.Recipients, c.cfg.CC, c.cfg.BCC); err != nil {
 		return nil, err
 	}
 
 	var b strings.Builder
-	writeHeader(&b, "From", c.from)
-	if c.replyTo != "" {
-		writeHeader(&b, "Reply-To", c.replyTo)
+	writeHeader(&b, "From", c.cfg.From)
+	if c.cfg.ReplyTo != "" {
+		writeHeader(&b, "Reply-To", c.cfg.ReplyTo)
 	}
-	writeHeader(&b, "To", strings.Join(c.to, ", "))
-	if len(c.cc) > 0 {
-		writeHeader(&b, "Cc", strings.Join(c.cc, ", "))
+	writeHeader(&b, "To", strings.Join(c.cfg.Recipients, ", "))
+	if len(c.cfg.CC) > 0 {
+		writeHeader(&b, "Cc", strings.Join(c.cfg.CC, ", "))
 	}
-	if len(c.bcc) > 0 {
+	if len(c.cfg.BCC) > 0 {
 		// -t reads Bcc from here and strips the header before delivery, which
 		// is the whole reason the addresses are not passed as arguments.
-		writeHeader(&b, "Bcc", strings.Join(c.bcc, ", "))
+		writeHeader(&b, "Bcc", strings.Join(c.cfg.BCC, ", "))
 	}
 	// RFC 2047 encoding is a no-op for an all-ASCII subject and the difference
 	// between a readable and a mojibake one otherwise.
 	writeHeader(&b, "Subject", mime.QEncoding.Encode("utf-8", subject))
-	writeHeader(&b, "Date", c.now().Format(time.RFC1123Z))
+	writeHeader(&b, "Date", c.cfg.Now().Format(time.RFC1123Z))
 	writeHeader(&b, "MIME-Version", "1.0")
 	writeHeader(&b, "Content-Type", "text/plain; charset=utf-8")
 	// Tell autoresponders and mailing lists this is machine-generated, so a
@@ -259,8 +242,7 @@ func runCommand(ctx context.Context, path string, args []string, stdin []byte) e
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return ctxErr
 	}
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) {
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 		return &ExitError{Code: exitErr.ExitCode(), Stderr: trimStderr(stderr.String())}
 	}
 	// The binary could not be started at all: it is missing, not executable, or
@@ -295,8 +277,7 @@ func (e *ExitError) Permanent() bool { return e.Code != exTempFail }
 // gets exactly the production decision — otherwise "does EX_TEMPFAIL retry?"
 // would only ever be exercised by the code path tests don't run.
 func classifyExit(err error) error {
-	var exitErr *ExitError
-	if errors.As(err, &exitErr) && exitErr.Permanent() {
+	if exitErr, ok := errors.AsType[*ExitError](err); ok && exitErr.Permanent() {
 		return notify.Permanent(exitErr)
 	}
 	return err

@@ -98,8 +98,7 @@ func TestTriggerRemote_NotFound(t *testing.T) {
 	client := apiclient.New(srv.URL, "pw")
 	client.SetToken("tok")
 	_, err := triggerRemote(t.Context(), client, "backup", srv.URL, "pw", nil)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), `task "backup" not found`)
+	require.ErrorContains(t, err, `task "backup" not found`)
 }
 
 func TestTriggerRemote_Forbidden(t *testing.T) {
@@ -250,8 +249,7 @@ func TestRunExec_URLWithDaemonFlagRejected(t *testing.T) {
 	t.Cleanup(func() { runFlags.URL = ""; runFlags.Daemon = false })
 
 	_, err := runExec(t.Context(), "backup", Flags{})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "--url cannot be combined")
+	require.ErrorContains(t, err, "--url cannot be combined")
 }
 
 // TestRunExec_RoutesToRemoteWithEnvPassword confirms runExec dispatches to the

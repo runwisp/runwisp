@@ -6,9 +6,7 @@
 package server
 
 import (
-	"context"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -29,10 +27,7 @@ func TestDaemonLogBuffer_DoesNotCapturePasswordValue(t *testing.T) {
 	routeSlogTo(t, logBuf)
 
 	s := newServerForCredentialsTest(t, sentinel, true)
-	req := httptest.NewRequest("GET", "/api/local/credentials", nil)
-	req = req.WithContext(context.WithValue(req.Context(), localTrustedKey{}, true))
-	w := httptest.NewRecorder()
-	s.router.ServeHTTP(w, req)
+	w := serveReq(s, trustedReq(http.MethodGet, "/api/local/credentials"))
 	require.Equal(t, http.StatusOK, w.Code)
 
 	joined := strings.Join(lines(logBuf, 64), "\n")

@@ -17,9 +17,7 @@ import (
 
 func TestUsageChunksGrowInPlaceAndGoWithTheirRun(t *testing.T) {
 	ctx := t.Context()
-	db, err := New(":memory:")
-	require.NoError(t, err)
-	defer db.Close()
+	db := setupTestDB(t)
 
 	var ids []string
 	for range 2 {
@@ -49,9 +47,7 @@ func TestUsageChunksGrowInPlaceAndGoWithTheirRun(t *testing.T) {
 
 func TestUsageHistoryIsKeptPerLengthAndExpires(t *testing.T) {
 	ctx := t.Context()
-	db, err := New(":memory:")
-	require.NoError(t, err)
-	defer db.Close()
+	db := setupTestDB(t)
 
 	// [version][interval in ms][cores] then the buckets.
 	chunk := func(series string, interval time.Duration, start int64, buckets ...byte) model.UsageChunk {

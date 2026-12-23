@@ -525,11 +525,7 @@ func (cp *crontabParser) importJob(line string) bool {
 	cp.applyFiringPolicies(&b, !j.runOnStart)
 
 	cp.applyCommand(&b, ref, cc)
-	blocks := []block{b}
-	if eb, ok := envBlock("tasks."+name+".env", cp.env); ok {
-		blocks = append(blocks, eb)
-	}
-	ref.emit(name, model.KindTask, id.Schedule, run, blocks...)
+	ref.emit(name, model.KindTask, id.Schedule, run, withEnv(b, cp.env)...)
 	return true
 }
 

@@ -141,11 +141,7 @@ func (b *HTTPBackend) Start(ctx context.Context, task *model.Task, run *model.Ru
 		return nil, fmt.Errorf("HTTPBackend received non-http execution: %s", def.ExecType())
 	}
 	if task != nil {
-		var params map[string]string
-		if run != nil {
-			params = run.Params
-		}
-		httpDef = interpolateHTTP(httpDef, task.EnvOverlay(params))
+		httpDef = interpolateHTTP(httpDef, task.EnvOverlay(runParams(run)))
 	}
 
 	if httpDef.URL == "" {
@@ -340,8 +336,7 @@ func redactURL(raw string) string {
 // values can contain credentials and are already printed separately in
 // redacted form above; emitting url.Error directly would persist them.
 func redactRequestError(err error) string {
-	var urlErr *url.Error
-	if errors.As(err, &urlErr) {
+	if urlErr, ok := errors.AsType[*url.Error](err); ok {
 		return fmt.Sprintf("%s: %v", urlErr.Op, urlErr.Err)
 	}
 	return err.Error()

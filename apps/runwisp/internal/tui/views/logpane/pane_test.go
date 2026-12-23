@@ -361,7 +361,7 @@ func TestLogPane_ScrollRight_ClampsAtMax(t *testing.T) {
 	assert.Equal(t, maxH, p.HScroll)
 }
 
-// ---- scrollPageDown ----
+// ---- page down ----
 
 func TestLogPane_ScrollPageDown_AdvancesScroll(t *testing.T) {
 	p := newTestPane(100_000)
@@ -371,9 +371,8 @@ func TestLogPane_ScrollPageDown_AdvancesScroll(t *testing.T) {
 	p.Scroll = 0
 	p.Follow = false
 	vis := p.VisibleLines()
-	ms := p.maxScroll()
 
-	p.scrollPageDown(ms)
+	p.ScrollDown(p.VisibleLines())
 	assert.Equal(t, vis, p.Scroll)
 }
 
@@ -386,7 +385,7 @@ func TestLogPane_ScrollPageDown_AtMaxEnablesFollow(t *testing.T) {
 	ms := p.maxScroll()
 	p.Scroll = ms - 1 // one before the end
 
-	p.scrollPageDown(ms)
+	p.ScrollDown(p.VisibleLines())
 	assert.True(t, p.Follow)
 	assert.Equal(t, ms, p.Scroll)
 }

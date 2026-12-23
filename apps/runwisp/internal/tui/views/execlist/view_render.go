@@ -101,8 +101,7 @@ func (v *ExecView) View() string {
 	v.headerLayout.reset()
 	metaLine, btnLine := v.placeButtons(v.renderMetaRow(w), w)
 	for _, line := range []string{"", v.renderTitleRow(w), metaLine, btnLine} {
-		b.WriteString(uikit.PadLine(line, w, uikit.ColorBgLight))
-		b.WriteString("\n")
+		uikit.WriteLine(&b, line, w, uikit.ColorBgLight)
 	}
 
 	if v.ShowsChat() {
@@ -200,25 +199,15 @@ func (v *ExecView) renderMetaRow(w int) string {
 	startedAt := uikit.FormatTimestamp(v.Run.CreatedAt, v.Loc)
 	metaSep := bgLight.Foreground(uikit.ColorTextMuted).Render("  ·  ")
 
-	metaPrefix := bgLight.Render("  ")
-	currentX := uikit.SidebarWidth + lipgloss.Width(metaPrefix)
-
-	startedField := v.renderMetaField("Started", startedAt, HeaderFocusStarted)
-	startedX0 := currentX
-	startedX1 := startedX0 + lipgloss.Width(startedField)
-	v.headerLayout.add(HeaderFocusStarted, startedX0, startedX1, 2)
-	currentX = startedX1 + lipgloss.Width(metaSep)
-
-	durField := v.renderMetaField("Duration", dur, HeaderFocusDuration)
-	durationX0 := currentX
-	durationX1 := durationX0 + lipgloss.Width(durField)
-	v.headerLayout.add(HeaderFocusDuration, durationX0, durationX1, 2)
-	currentX = durationX1 + lipgloss.Width(metaSep)
-
-	metaLine := metaPrefix +
-		startedField +
-		metaSep +
-		durField
+	metaLine := bgLight.Render("  ")
+	addField := func(item HeaderFocusItem, field string) {
+		x := uikit.SidebarWidth + lipgloss.Width(metaLine)
+		v.headerLayout.add(item, x, x+lipgloss.Width(field), 2)
+		metaLine += field
+	}
+	addField(HeaderFocusStarted, v.renderMetaField("Started", startedAt, HeaderFocusStarted))
+	metaLine += metaSep
+	addField(HeaderFocusDuration, v.renderMetaField("Duration", dur, HeaderFocusDuration))
 	// Optional trailing meta is appended only while it fits: an 80-col
 	// terminal leaves the header ~52 cols, and a line wider than that is
 	// clipped by the terminal (hiding the buttons and misplacing hit boxes).
@@ -233,9 +222,8 @@ func (v *ExecView) renderMetaRow(w int) string {
 	if v.hasParams() {
 		paramsField := v.renderMetaField("Params", strconv.Itoa(len(v.Run.Params)), HeaderFocusParams)
 		if fits(metaSep + paramsField) {
-			paramsX0 := currentX
-			v.headerLayout.add(HeaderFocusParams, paramsX0, paramsX0+lipgloss.Width(paramsField), 2)
-			metaLine += metaSep + paramsField
+			metaLine += metaSep
+			addField(HeaderFocusParams, paramsField)
 		} else {
 			// Keep keyboard focus off a chip that isn't drawn; `i` still shows params.
 			v.paramsHidden = true

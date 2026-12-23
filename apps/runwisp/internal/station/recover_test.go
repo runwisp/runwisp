@@ -6,12 +6,12 @@ package station
 import (
 	"context"
 	"testing"
-	"time"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/events"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/generated/protocol"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/station/stationtest"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil/await"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -89,11 +89,7 @@ func TestBridge_RecordsAfterTheSessionEnds(t *testing.T) {
 	go func() { done <- h.client.Run(ctx) }()
 	st.Wait(t, "hello", nil)
 	cancel()
-	select {
-	case <-done:
-	case <-time.After(stationtest.WaitTimeout):
-		t.Fatal("Run didn't return")
-	}
+	await.Recv(t, done, stationtest.WaitTimeout, "Run didn't return")
 
 	publishRun(h.bus, events.EventRunCompleted, finishedRun("e1", "job"))
 	assert.Equal(t, map[string]bool{"e1": true}, outboxed(t, h))

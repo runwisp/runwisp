@@ -73,22 +73,19 @@ run = "true"
 // config makes the daemon serve.
 func startNonLoopbackDaemon(t *testing.T, configPath, scheme string) *daemonProcess {
 	t.Helper()
-
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
 	dataDir := testutil.ShortTempDir(t)
 	port := reserveTCPPort(t)
 
 	output := &lockedBuffer{}
 	cmd := exec.Command(
-		binaryPath,
+		buildRunwispBinary(t),
 		"--config", configPath,
 		"--data", dataDir,
 		"--host", "0.0.0.0",
 		"--port", strconv.Itoa(port),
 		"daemon",
 	)
-	cmd.Dir = projectDir
+	cmd.Dir = runwispProjectDir(t)
 	cmd.Env = subprocEnv("TERM=xterm-256color")
 	cmd.Stdout = output
 	cmd.Stderr = output

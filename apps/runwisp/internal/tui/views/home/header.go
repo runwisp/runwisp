@@ -4,8 +4,10 @@
 package home
 
 import (
+	"cmp"
 	"fmt"
 	"image/color"
+	"slices"
 	"strings"
 	"time"
 
@@ -189,8 +191,7 @@ func RenderHeader(info uikit.StartupInfo, hasLaunchTicket bool, w, homeCursor, h
 	fields := Fields(info, hasLaunchTicket)
 	lineCount := 0
 
-	b.WriteString(uikit.PadLine("", w, uikit.ColorBgLight))
-	b.WriteString("\n")
+	uikit.WriteLine(&b, "", w, uikit.ColorBgLight)
 	lineCount++
 
 	title := uikit.OnBg(uikit.ColorBgLight, uikit.ColorTextBright).
@@ -203,18 +204,15 @@ func RenderHeader(info uikit.StartupInfo, hasLaunchTicket bool, w, homeCursor, h
 	if from, _, ok := starButtonSpan(w, star); ok {
 		title += muted.Render(strings.Repeat(" ", from-lipgloss.Width(title))) + renderStarButton(star, starHighlighted)
 	}
-	b.WriteString(uikit.PadLine(title, w, uikit.ColorBgLight))
-	b.WriteString("\n")
+	uikit.WriteLine(&b, title, w, uikit.ColorBgLight)
 	lineCount++
 
 	if parts, _ := notices(info); len(parts) > 0 {
-		b.WriteString(uikit.PadLine(noticesIndent()+strings.Join(parts, noticeSep()), w, uikit.ColorBgLight))
-		b.WriteString("\n")
+		uikit.WriteLine(&b, noticesIndent()+strings.Join(parts, noticeSep()), w, uikit.ColorBgLight)
 		lineCount++
 	}
 
-	b.WriteString(uikit.PadLine("", w, uikit.ColorBgLight))
-	b.WriteString("\n")
+	uikit.WriteLine(&b, "", w, uikit.ColorBgLight)
 	lineCount++
 
 	// Auth disabled: render a static, non-focusable Password row so the
@@ -225,8 +223,7 @@ func RenderHeader(info uikit.StartupInfo, hasLaunchTicket bool, w, homeCursor, h
 		return b.String(), lineCount
 	}
 
-	b.WriteString(uikit.PadLine("", w, uikit.ColorBg))
-	b.WriteString("\n")
+	uikit.WriteLine(&b, "", w, uikit.ColorBg)
 	lineCount++
 
 	fieldsStartY := lineCount
@@ -237,8 +234,7 @@ func RenderHeader(info uikit.StartupInfo, hasLaunchTicket bool, w, homeCursor, h
 		renderFieldRow(&b, "Password", "disabled (RUNWISP_AUTH=off)", uikit.ColorWarning, w, false, false)
 	}
 
-	b.WriteString(uikit.PadLine("", w, uikit.ColorBg))
-	b.WriteString("\n")
+	uikit.WriteLine(&b, "", w, uikit.ColorBg)
 
 	return b.String(), fieldsStartY
 }
@@ -296,8 +292,7 @@ func renderFieldRow(b *strings.Builder, label, value string, valueColor color.Co
 		Bold(selected).
 		Render(value)
 
-	b.WriteString(uikit.PadLine(l+sep+v, w, bg))
-	b.WriteString("\n")
+	uikit.WriteLine(b, l+sep+v, w, bg)
 }
 
 // renderActionRow renders a primary action row (button-like) with no value — just a label.
@@ -308,8 +303,7 @@ func renderActionRow(b *strings.Builder, label string, labelColor color.Color, w
 		Bold(true).
 		Render(indicator + "⮕  " + label)
 
-	b.WriteString(uikit.PadLine(l, w, bg))
-	b.WriteString("\n")
+	uikit.WriteLine(b, l, w, bg)
 }
 
 // TaskButton identifies a clickable button on the task header's title row.
@@ -377,12 +371,7 @@ func (h TaskHeader) buttons() []headerButton {
 
 // Offers reports whether the header shows button b, i.e. whether its key acts.
 func (h TaskHeader) Offers(b TaskButton) bool {
-	for _, btn := range h.buttons() {
-		if btn.id == b {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(h.buttons(), func(btn headerButton) bool { return btn.id == b })
 }
 
 // Hints is the help-bar hints for the header's buttons, e.g. ["r restart", "s stop"].
@@ -449,8 +438,7 @@ func (h TaskHeader) Render(w int) (out string, btnY int) {
 	var b strings.Builder
 	task := h.Task
 
-	b.WriteString(uikit.PadLine("", w, uikit.ColorBgLight))
-	b.WriteString("\n")
+	uikit.WriteLine(&b, "", w, uikit.ColorBgLight)
 
 	btns, _ := h.renderButtons(w)
 	name := uikit.OnBg(uikit.ColorBgLight, uikit.ColorTextBright).
@@ -458,8 +446,7 @@ func (h TaskHeader) Render(w int) (out string, btnY int) {
 		Render(uikit.TruncateToWidth("  "+h.Name, max(w-lipgloss.Width(btns)-3, 4)))
 	gap := max(w-lipgloss.Width(name)-lipgloss.Width(btns)-1, 2)
 	titleLine := name + uikit.FillBg(gap, uikit.ColorBgLight) + btns
-	b.WriteString(uikit.PadLine(titleLine, w, uikit.ColorBgLight))
-	b.WriteString("\n")
+	uikit.WriteLine(&b, titleLine, w, uikit.ColorBgLight)
 
 	schedule := "manual"
 	if task != nil {
@@ -494,11 +481,9 @@ func (h TaskHeader) Render(w int) (out string, btnY int) {
 		schedText += uikit.OnBg(uikit.ColorBgLight, uikit.ColorWarning).
 			Render("  ·  ⏸ paused")
 	}
-	b.WriteString(uikit.PadLine(uikit.TruncateToWidth(schedText, w), w, uikit.ColorBgLight))
-	b.WriteString("\n")
+	uikit.WriteLine(&b, uikit.TruncateToWidth(schedText, w), w, uikit.ColorBgLight)
 
-	b.WriteString(uikit.PadLine("", w, uikit.ColorBgLight))
-	b.WriteString("\n")
+	uikit.WriteLine(&b, "", w, uikit.ColorBgLight)
 
 	return b.String(), 1
 }
@@ -511,9 +496,7 @@ func NextRunLabel(next *time.Time, loc *time.Location) string {
 	if next == nil {
 		return ""
 	}
-	if loc == nil {
-		loc = time.Local
-	}
+	loc = cmp.Or(loc, time.Local)
 	dur := max(time.Until(*next), 0)
 
 	var relative string

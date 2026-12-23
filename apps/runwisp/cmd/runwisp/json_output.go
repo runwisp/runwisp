@@ -369,8 +369,7 @@ func messagesFromStrings(ss []string) []messageJSON {
 // structured source location when the error is a config.LocatedError.
 func messageFromError(err error) messageJSON {
 	m := messageJSON{Message: err.Error()}
-	var located *config.LocatedError
-	if errors.As(err, &located) {
+	if located, ok := errors.AsType[*config.LocatedError](err); ok {
 		m.Key = located.Key
 		m.Line = located.Line
 		m.Column = located.Column

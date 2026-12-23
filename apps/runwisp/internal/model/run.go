@@ -144,9 +144,6 @@ func (EndReason) Schema(r huma.Registry) *huma.Schema {
 	return &huma.Schema{Ref: "#/components/schemas/" + endReasonSchemaName}
 }
 
-// EndReasonPtr returns a pointer to the given EndReason value.
-func EndReasonPtr(r EndReason) *EndReason { return &r }
-
 // TriggeredBy identifies how a run started.
 type TriggeredBy string
 

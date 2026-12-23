@@ -29,6 +29,7 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/server/auth"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/storage"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil/await"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -82,19 +83,51 @@ func setupServerWithOpts(t *testing.T, mutate func(*Options)) (*Server, *testuti
 	return s, repo, exec, tmpDir
 }
 
+func addAuth(req *http.Request, s *Server) {
+	req.Header.Set("Authorization", "Bearer "+s.auth.IssueToken(time.Hour))
+}
+
+// serveReq runs req through the full router and middleware stack.
+func serveReq(s *Server, req *http.Request) *httptest.ResponseRecorder {
+	w := httptest.NewRecorder()
+	s.router.ServeHTTP(w, req)
+	return w
+}
+
+// authedReq serves a bodyless request that carries a valid session token.
+func authedReq(s *Server, method, target string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, target, nil)
+	addAuth(req, s)
+	return serveReq(s, req)
+}
+
+// jsonPost builds a POST with a JSON body and no credentials.
+func jsonPost(target, body string) *http.Request {
+	req := httptest.NewRequest(http.MethodPost, target, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	return req
+}
+
+// trustedReq builds a request marked as arriving over the local socket.
+func trustedReq(method, target string) *http.Request {
+	req := httptest.NewRequest(method, target, nil)
+	return req.WithContext(context.WithValue(req.Context(), localTrustedKey{}, true))
+}
+
+func decodeBody[T any](t *testing.T, w *httptest.ResponseRecorder) T {
+	t.Helper()
+	var body T
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+	return body
+}
+
 func TestGetTasks(t *testing.T) {
 	s, _, _, _ := setupServer(t)
 
-	req := httptest.NewRequest("GET", "/api/tasks", nil)
-	w := httptest.NewRecorder()
-
-	addAuth(req, s)
-	s.router.ServeHTTP(w, req)
+	w := authedReq(s, http.MethodGet, "/api/tasks")
 
 	assert.Equal(t, http.StatusOK, w.Code)
-	var resp TasksResponseBody
-	err := json.Unmarshal(w.Body.Bytes(), &resp)
-	require.NoError(t, err)
+	resp := decodeBody[TasksResponseBody](t, w)
 	assert.Len(t, resp.Items, 1)
 	assert.Equal(t, "task1", resp.Items[0].Name)
 }
@@ -102,27 +135,17 @@ func TestGetTasks(t *testing.T) {
 func TestGetTask(t *testing.T) {
 	s, _, _, _ := setupServer(t)
 
-	req := httptest.NewRequest("GET", "/api/tasks/task1", nil)
-	w := httptest.NewRecorder()
-
-	addAuth(req, s)
-	s.router.ServeHTTP(w, req)
+	w := authedReq(s, http.MethodGet, "/api/tasks/task1")
 
 	assert.Equal(t, http.StatusOK, w.Code)
-	var resp model.TaskResponse
-	err := json.Unmarshal(w.Body.Bytes(), &resp)
-	require.NoError(t, err)
+	resp := decodeBody[model.TaskResponse](t, w)
 	assert.Equal(t, "task1", resp.Name)
 }
 
 func TestGetTask_NotFound(t *testing.T) {
 	s, _, _, _ := setupServer(t)
 
-	req := httptest.NewRequest("GET", "/api/tasks/does-not-exist", nil)
-	w := httptest.NewRecorder()
-
-	addAuth(req, s)
-	s.router.ServeHTTP(w, req)
+	w := authedReq(s, http.MethodGet, "/api/tasks/does-not-exist")
 
 	assert.Equal(t, http.StatusNotFound, w.Code)
 }
@@ -148,23 +171,13 @@ func TestTriggerRun(t *testing.T) {
 	})
 	defer unsub()
 
-	req := httptest.NewRequest("POST", "/api/tasks/task1/run", nil)
-	w := httptest.NewRecorder()
-
-	addAuth(req, s)
-	s.router.ServeHTTP(w, req)
+	w := authedReq(s, http.MethodPost, "/api/tasks/task1/run")
 
 	assert.Equal(t, http.StatusCreated, w.Code)
-	var run model.Run
-	err := json.Unmarshal(w.Body.Bytes(), &run)
-	require.NoError(t, err)
+	run := decodeBody[model.Run](t, w)
 	assert.Equal(t, "task1", run.TaskName)
 
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("triggered run never completed")
-	}
+	await.Recv(t, done, 2*time.Second, "triggered run never completed")
 	exec.AssertExpectations(t)
 }
 
@@ -176,16 +189,10 @@ func TestGetAllRuns(t *testing.T) {
 	}
 	repo.On("ListRuns", mock.Anything, storage.RunQuery{Limit: 50}).Return(runs, int64(len(runs)), nil)
 
-	req := httptest.NewRequest("GET", "/api/runs", nil)
-	w := httptest.NewRecorder()
-
-	addAuth(req, s)
-	s.router.ServeHTTP(w, req)
+	w := authedReq(s, http.MethodGet, "/api/runs")
 
 	assert.Equal(t, http.StatusOK, w.Code)
-	var resp RunsResponseBody
-	err := json.Unmarshal(w.Body.Bytes(), &resp)
-	require.NoError(t, err)
+	resp := decodeBody[RunsResponseBody](t, w)
 	assert.Len(t, resp.Items, 1)
 	assert.Equal(t, int64(1), resp.Total)
 }
@@ -203,11 +210,7 @@ func TestGetAllRuns_IsFailureQueryParam(t *testing.T) {
 		Limit:  50,
 	}).Return(runs, int64(len(runs)), nil)
 
-	req := httptest.NewRequest("GET", "/api/runs?isFailure=true", nil)
-	w := httptest.NewRecorder()
-
-	addAuth(req, s)
-	s.router.ServeHTTP(w, req)
+	w := authedReq(s, http.MethodGet, "/api/runs?isFailure=true")
 
 	assert.Equal(t, http.StatusOK, w.Code)
 	repo.AssertExpectations(t)
@@ -223,10 +226,7 @@ func TestGetAllRuns_SkipStreakParams(t *testing.T) {
 	filter := model.RunFilter{StreakID: streak}
 	repo.On("ListRuns", mock.Anything, storage.RunQuery{Filter: filter, Limit: 50, CollapseSkips: true}).Return(runs, int64(1), nil)
 
-	req := httptest.NewRequest("GET", "/api/runs?collapseSkips=true&streakId="+streak, nil)
-	w := httptest.NewRecorder()
-	addAuth(req, s)
-	s.router.ServeHTTP(w, req)
+	w := authedReq(s, http.MethodGet, "/api/runs?collapseSkips=true&streakId="+streak)
 
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	assert.Contains(t, w.Body.String(), `"skipStreak":{"count":3`)
@@ -244,16 +244,10 @@ func TestGetTaskRuns(t *testing.T) {
 		Limit:  50,
 	}).Return(runs, int64(len(runs)), nil)
 
-	req := httptest.NewRequest("GET", "/api/runs?taskName=task1", nil)
-	w := httptest.NewRecorder()
-
-	addAuth(req, s)
-	s.router.ServeHTTP(w, req)
+	w := authedReq(s, http.MethodGet, "/api/runs?taskName=task1")
 
 	assert.Equal(t, http.StatusOK, w.Code)
-	var resp RunsResponseBody
-	err := json.Unmarshal(w.Body.Bytes(), &resp)
-	require.NoError(t, err)
+	resp := decodeBody[RunsResponseBody](t, w)
 	assert.Len(t, resp.Items, 1)
 	assert.Equal(t, int64(1), resp.Total)
 }
@@ -262,14 +256,10 @@ func TestGetRunSummary(t *testing.T) {
 	s, repo, _, _ := setupServer(t)
 	repo.On("GetRunSummary", mock.Anything).Return(&model.RunSummary{Total: 10, Success: 8, Failed: 2}, nil)
 
-	req := httptest.NewRequest("GET", "/api/runs/summary", nil)
-	w := httptest.NewRecorder()
-	addAuth(req, s)
-	s.router.ServeHTTP(w, req)
+	w := authedReq(s, http.MethodGet, "/api/runs/summary")
 
 	assert.Equal(t, http.StatusOK, w.Code)
-	var summary model.RunSummary
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &summary))
+	summary := decodeBody[model.RunSummary](t, w)
 	assert.Equal(t, int64(10), summary.Total)
 	assert.Equal(t, int64(8), summary.Success)
 	assert.Equal(t, int64(2), summary.Failed)
@@ -279,10 +269,7 @@ func TestGetRunSummary_RepoError(t *testing.T) {
 	s, repo, _, _ := setupServer(t)
 	repo.On("GetRunSummary", mock.Anything).Return((*model.RunSummary)(nil), errors.New("db down"))
 
-	req := httptest.NewRequest("GET", "/api/runs/summary", nil)
-	w := httptest.NewRecorder()
-	addAuth(req, s)
-	s.router.ServeHTTP(w, req)
+	w := authedReq(s, http.MethodGet, "/api/runs/summary")
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 }
@@ -295,16 +282,10 @@ func TestGetRun(t *testing.T) {
 	repo.On("GetRun", mock.Anything, id).Return(run, nil)
 
 	// The task-agnostic permalink — no task name in the path.
-	req := httptest.NewRequest("GET", "/api/runs/"+id, nil)
-	w := httptest.NewRecorder()
-
-	addAuth(req, s)
-	s.router.ServeHTTP(w, req)
+	w := authedReq(s, http.MethodGet, "/api/runs/"+id)
 
 	assert.Equal(t, http.StatusOK, w.Code)
-	var resp model.Run
-	err := json.Unmarshal(w.Body.Bytes(), &resp)
-	require.NoError(t, err)
+	resp := decodeBody[model.Run](t, w)
 	assert.Equal(t, id, resp.ID)
 }
 
@@ -319,11 +300,7 @@ func TestDeleteRun(t *testing.T) {
 		return !sel.MatchAll && len(sel.IDs) == 1 && sel.IDs[0] == id
 	}), mock.Anything).Return([]storage.RunRef{{ID: id, TaskName: "task1"}}, nil)
 
-	req := httptest.NewRequest("DELETE", "/api/runs/"+id, nil)
-	w := httptest.NewRecorder()
-
-	addAuth(req, s)
-	s.router.ServeHTTP(w, req)
+	w := authedReq(s, http.MethodDelete, "/api/runs/"+id)
 
 	assert.Equal(t, http.StatusNoContent, w.Code)
 }
@@ -343,15 +320,12 @@ func TestBulkDeleteRuns(t *testing.T) {
 
 	body, err := json.Marshal(model.RunSelector{IDs: []string{id1, id2}})
 	require.NoError(t, err)
-	req := httptest.NewRequest("POST", "/api/runs/bulk/delete", strings.NewReader(string(body)))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
+	req := jsonPost("/api/runs/bulk/delete", string(body))
 	addAuth(req, s)
-	s.router.ServeHTTP(w, req)
+	w := serveReq(s, req)
 
 	require.Equal(t, http.StatusOK, w.Code)
-	var resp BulkAffectedBody
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	resp := decodeBody[BulkAffectedBody](t, w)
 	assert.Equal(t, 2, resp.Affected)
 }
 
@@ -365,15 +339,12 @@ func TestBulkRestoreRuns(t *testing.T) {
 
 	body, err := json.Marshal(model.RunSelector{IDs: []string{id}})
 	require.NoError(t, err)
-	req := httptest.NewRequest("POST", "/api/runs/bulk/restore", strings.NewReader(string(body)))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
+	req := jsonPost("/api/runs/bulk/restore", string(body))
 	addAuth(req, s)
-	s.router.ServeHTTP(w, req)
+	w := serveReq(s, req)
 
 	require.Equal(t, http.StatusOK, w.Code)
-	var resp BulkAffectedBody
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	resp := decodeBody[BulkAffectedBody](t, w)
 	assert.Equal(t, 1, resp.Affected)
 }
 
@@ -383,11 +354,9 @@ func TestBulkDeleteRuns_InvalidSelector(t *testing.T) {
 	// Empty selector violates Validate() (no IDs, no MatchAll).
 	body, err := json.Marshal(model.RunSelector{})
 	require.NoError(t, err)
-	req := httptest.NewRequest("POST", "/api/runs/bulk/delete", strings.NewReader(string(body)))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
+	req := jsonPost("/api/runs/bulk/delete", string(body))
 	addAuth(req, s)
-	s.router.ServeHTTP(w, req)
+	w := serveReq(s, req)
 
 	// huma returns 422 (or 400) for body-validation failures. Either is a
 	// rejection — we just shouldn't get a 2xx.
@@ -404,10 +373,7 @@ func TestStopRun(t *testing.T) {
 		<-ctx.Done()
 	}).Return(&executor.ExecuteResult{ExitCode: 0})
 
-	reqTrigger := httptest.NewRequest("POST", "/api/tasks/task1/run", nil)
-	wTrigger := httptest.NewRecorder()
-	addAuth(reqTrigger, s)
-	s.router.ServeHTTP(wTrigger, reqTrigger)
+	wTrigger := authedReq(s, http.MethodPost, "/api/tasks/task1/run")
 
 	var triggeredRun model.Run
 	json.Unmarshal(wTrigger.Body.Bytes(), &triggeredRun)
@@ -415,11 +381,7 @@ func TestStopRun(t *testing.T) {
 	triggeredRun.Status = model.PhaseRunning
 	repo.On("GetRun", mock.Anything, triggeredRun.ID).Return(&triggeredRun, nil)
 
-	req := httptest.NewRequest("POST", "/api/runs/"+triggeredRun.ID+"/stop", nil)
-	w := httptest.NewRecorder()
-
-	addAuth(req, s)
-	s.router.ServeHTTP(w, req)
+	w := authedReq(s, http.MethodPost, "/api/runs/"+triggeredRun.ID+"/stop")
 
 	assert.Equal(t, http.StatusNoContent, w.Code)
 }
@@ -428,10 +390,7 @@ func TestGetAllRuns_RepoError(t *testing.T) {
 	s, repo, _, _ := setupServer(t)
 	repo.On("ListRuns", mock.Anything, mock.Anything).Return([]model.Run(nil), int64(0), errors.New("db down"))
 
-	req := httptest.NewRequest("GET", "/api/runs", nil)
-	w := httptest.NewRecorder()
-	addAuth(req, s)
-	s.router.ServeHTTP(w, req)
+	w := authedReq(s, http.MethodGet, "/api/runs")
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 }
@@ -440,10 +399,7 @@ func TestGetTaskRuns_RepoError(t *testing.T) {
 	s, repo, _, _ := setupServer(t)
 	repo.On("ListRuns", mock.Anything, mock.Anything).Return([]model.Run(nil), int64(0), errors.New("db down"))
 
-	req := httptest.NewRequest("GET", "/api/runs?taskName=task1", nil)
-	w := httptest.NewRecorder()
-	addAuth(req, s)
-	s.router.ServeHTTP(w, req)
+	w := authedReq(s, http.MethodGet, "/api/runs?taskName=task1")
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 }
@@ -451,10 +407,7 @@ func TestGetTaskRuns_RepoError(t *testing.T) {
 func TestTriggerRun_UnknownTask(t *testing.T) {
 	s, _, _, _ := setupServer(t)
 
-	req := httptest.NewRequest("POST", "/api/tasks/does-not-exist/run", nil)
-	w := httptest.NewRecorder()
-	addAuth(req, s)
-	s.router.ServeHTTP(w, req)
+	w := authedReq(s, http.MethodPost, "/api/tasks/does-not-exist/run")
 
 	assert.Equal(t, http.StatusNotFound, w.Code)
 }
@@ -465,10 +418,7 @@ func TestGetRunByID_NotFound(t *testing.T) {
 	repo.On("GetRun", mock.Anything, id).Return(nil, storage.ErrNotFound)
 
 	// The task-agnostic permalink route (no task name in the path).
-	req := httptest.NewRequest("GET", "/api/runs/"+id, nil)
-	w := httptest.NewRecorder()
-	addAuth(req, s)
-	s.router.ServeHTTP(w, req)
+	w := authedReq(s, http.MethodGet, "/api/runs/"+id)
 
 	assert.Equal(t, http.StatusNotFound, w.Code)
 }
@@ -478,10 +428,7 @@ func TestDeleteRun_NotFound(t *testing.T) {
 	id := ulid.Make().String()
 	repo.On("GetRun", mock.Anything, id).Return(nil, storage.ErrNotFound)
 
-	req := httptest.NewRequest("DELETE", "/api/runs/"+id, nil)
-	w := httptest.NewRecorder()
-	addAuth(req, s)
-	s.router.ServeHTTP(w, req)
+	w := authedReq(s, http.MethodDelete, "/api/runs/"+id)
 
 	assert.Equal(t, http.StatusNotFound, w.Code)
 }
@@ -491,10 +438,7 @@ func TestStopRun_NotFound(t *testing.T) {
 	id := ulid.Make().String()
 	repo.On("GetRun", mock.Anything, id).Return(nil, storage.ErrNotFound)
 
-	req := httptest.NewRequest("POST", "/api/runs/"+id+"/stop", nil)
-	w := httptest.NewRecorder()
-	addAuth(req, s)
-	s.router.ServeHTTP(w, req)
+	w := authedReq(s, http.MethodPost, "/api/runs/"+id+"/stop")
 
 	assert.Equal(t, http.StatusNotFound, w.Code)
 }
@@ -506,11 +450,9 @@ func TestBulkRestoreRuns_RepoError(t *testing.T) {
 
 	body, err := json.Marshal(model.RunSelector{IDs: []string{id}})
 	require.NoError(t, err)
-	req := httptest.NewRequest("POST", "/api/runs/bulk/restore", strings.NewReader(string(body)))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
+	req := jsonPost("/api/runs/bulk/restore", string(body))
 	addAuth(req, s)
-	s.router.ServeHTTP(w, req)
+	w := serveReq(s, req)
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 }
@@ -528,11 +470,7 @@ func TestGetLogRaw(t *testing.T) {
 
 	repo.On("GetRun", mock.Anything, id).Return(run, nil)
 
-	req := httptest.NewRequest("GET", "/api/runs/"+id+"/log/raw", nil)
-	w := httptest.NewRecorder()
-
-	addAuth(req, s)
-	s.router.ServeHTTP(w, req)
+	w := authedReq(s, http.MethodGet, "/api/runs/"+id+"/log/raw")
 
 	assert.Equal(t, http.StatusOK, w.Code)
 	assert.Equal(t, "log content\n", w.Body.String())
@@ -541,11 +479,7 @@ func TestGetLogRaw(t *testing.T) {
 func TestInvalidRunID(t *testing.T) {
 	s, _, _, _ := setupServer(t)
 
-	req := httptest.NewRequest("GET", "/api/runs/invalid-id", nil)
-	w := httptest.NewRecorder()
-
-	addAuth(req, s)
-	s.router.ServeHTTP(w, req)
+	w := authedReq(s, http.MethodGet, "/api/runs/invalid-id")
 
 	assert.Equal(t, http.StatusUnprocessableEntity, w.Code)
 }
@@ -553,12 +487,9 @@ func TestInvalidRunID(t *testing.T) {
 // chapChallenge fetches a fresh login nonce from the challenge endpoint.
 func chapChallenge(t *testing.T, s *Server) string {
 	t.Helper()
-	req := httptest.NewRequest("GET", "/api/auth/challenge", nil)
-	w := httptest.NewRecorder()
-	s.router.ServeHTTP(w, req)
+	w := serveReq(s, httptest.NewRequest("GET", "/api/auth/challenge", nil))
 	require.Equal(t, http.StatusOK, w.Code)
-	var resp AuthChallengeBody
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	resp := decodeBody[AuthChallengeBody](t, w)
 	require.NotEmpty(t, resp.Nonce, "challenge must return a nonce")
 	return resp.Nonce
 }
@@ -569,8 +500,7 @@ func chapAttempt(t *testing.T, s *Server, password string) *httptest.ResponseRec
 	t.Helper()
 	nonce := chapChallenge(t, s)
 	body := fmt.Sprintf(`{"nonce":%q,"response":%q}`, nonce, chap.Response(password, nonce))
-	req := httptest.NewRequest("POST", "/api/auth/login", strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
+	req := jsonPost("/api/auth/login", body)
 	w := httptest.NewRecorder()
 	s.router.ServeHTTP(w, req)
 	return w
@@ -579,9 +509,7 @@ func chapAttempt(t *testing.T, s *Server, password string) *httptest.ResponseRec
 func TestAuthStatus_ReportsAuthRequired(t *testing.T) {
 	s, _, _, _ := setupServer(t)
 
-	req := httptest.NewRequest("GET", "/api/auth/status", nil)
-	w := httptest.NewRecorder()
-	s.router.ServeHTTP(w, req)
+	w := serveReq(s, httptest.NewRequest("GET", "/api/auth/status", nil))
 
 	assert.Equal(t, http.StatusOK, w.Code)
 	assert.Contains(t, w.Body.String(), `"authRequired":true`)
@@ -593,8 +521,7 @@ func TestCHAPLogin_Success(t *testing.T) {
 	w := chapAttempt(t, s, "secret")
 
 	assert.Equal(t, http.StatusOK, w.Code)
-	var resp AuthLoginBody
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	resp := decodeBody[AuthLoginBody](t, w)
 	assert.NotEmpty(t, resp.Token, "a correct response must mint a session token")
 }
 
@@ -609,10 +536,7 @@ func TestCHAPLogin_WrongPassword(t *testing.T) {
 func TestCHAPLogin_MalformedBody(t *testing.T) {
 	s, _, _, _ := setupServer(t)
 
-	req := httptest.NewRequest("POST", "/api/auth/login", strings.NewReader("not-json"))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	s.router.ServeHTTP(w, req)
+	w := serveReq(s, jsonPost("/api/auth/login", "not-json"))
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
@@ -625,10 +549,7 @@ func TestCHAPLogin_OversizedBody(t *testing.T) {
 	s, _, _, _ := setupServer(t)
 
 	bigBody := strings.Repeat("x", auth.MaxRequestBodySize+100)
-	req := httptest.NewRequest("POST", "/api/auth/login", strings.NewReader(bigBody))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	s.router.ServeHTTP(w, req)
+	w := serveReq(s, jsonPost("/api/auth/login", bigBody))
 
 	assert.Equal(t, http.StatusRequestEntityTooLarge, w.Code)
 }
@@ -636,9 +557,7 @@ func TestCHAPLogin_OversizedBody(t *testing.T) {
 func TestProtectedRoute_RejectedWithoutToken(t *testing.T) {
 	s, _, _, _ := setupServer(t)
 
-	req := httptest.NewRequest("GET", "/api/tasks", nil)
-	w := httptest.NewRecorder()
-	s.router.ServeHTTP(w, req)
+	w := serveReq(s, httptest.NewRequest("GET", "/api/tasks", nil))
 
 	assert.Equal(t, http.StatusUnauthorized, w.Code)
 }
@@ -651,8 +570,7 @@ func TestProtectedRoute_AcceptedWithValidToken(t *testing.T) {
 
 	req := httptest.NewRequest("GET", "/api/tasks", nil)
 	req.Header.Set("Authorization", "Bearer "+resp.Token)
-	w := httptest.NewRecorder()
-	s.router.ServeHTTP(w, req)
+	w := serveReq(s, req)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 }
@@ -838,14 +756,10 @@ func TestGetLogPage_NegativeFrom_Tail(t *testing.T) {
 
 	repo.On("GetRun", mock.Anything, id).Return(run, nil)
 
-	req := httptest.NewRequest("GET", "/api/runs/"+id+"/log?from=-5", nil)
-	w := httptest.NewRecorder()
-	addAuth(req, s)
-	s.router.ServeHTTP(w, req)
+	w := authedReq(s, http.MethodGet, "/api/runs/"+id+"/log?from=-5")
 
 	assert.Equal(t, http.StatusOK, w.Code)
-	var page LogPageBody
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &page))
+	page := decodeBody[LogPageBody](t, w)
 
 	assert.Equal(t, int64(20), page.TotalLines)
 	assert.True(t, page.Finalized)
@@ -880,14 +794,10 @@ func TestGetLogPage_FromZero_FirstLine(t *testing.T) {
 
 	repo.On("GetRun", mock.Anything, id).Return(run, nil)
 
-	req := httptest.NewRequest("GET", "/api/runs/"+id+"/log?from=0&limit=5", nil)
-	w := httptest.NewRecorder()
-	addAuth(req, s)
-	s.router.ServeHTTP(w, req)
+	w := authedReq(s, http.MethodGet, "/api/runs/"+id+"/log?from=0&limit=5")
 
 	assert.Equal(t, http.StatusOK, w.Code)
-	var page LogPageBody
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &page))
+	page := decodeBody[LogPageBody](t, w)
 	assert.Equal(t, int64(total), page.TotalLines)
 	require.Len(t, page.Lines, 5)
 	assert.Equal(t, int64(0), page.Lines[0].N, "from=0 must return line 0 first")
@@ -895,20 +805,12 @@ func TestGetLogPage_FromZero_FirstLine(t *testing.T) {
 	assert.Equal(t, int64(4), page.Lines[4].N)
 
 	// Absent from → default -1000 tail anchor: startLine = 1100-1000 = 100.
-	reqDef := httptest.NewRequest("GET", "/api/runs/"+id+"/log?limit=5", nil)
-	wDef := httptest.NewRecorder()
-	addAuth(reqDef, s)
-	s.router.ServeHTTP(wDef, reqDef)
+	wDef := authedReq(s, http.MethodGet, "/api/runs/"+id+"/log?limit=5")
 
 	assert.Equal(t, http.StatusOK, wDef.Code)
-	var pageDef LogPageBody
-	require.NoError(t, json.Unmarshal(wDef.Body.Bytes(), &pageDef))
+	pageDef := decodeBody[LogPageBody](t, wDef)
 	require.Len(t, pageDef.Lines, 5)
 	assert.Equal(t, int64(100), pageDef.Lines[0].N, "absent from must use the -1000 tail anchor")
-}
-
-func addAuth(req *http.Request, s *Server) {
-	req.Header.Set("Authorization", "Bearer "+s.auth.IssueToken(time.Hour))
 }
 
 // setupServerWithService returns a server containing a service task alongside
@@ -936,15 +838,21 @@ func setupServerWithService(t *testing.T) (*Server, string) {
 	return s, svcName
 }
 
+// lockTask turns off manual_trigger for a task the server already knows.
+func lockTask(t *testing.T, s *Server, name string) {
+	t.Helper()
+	task, ok := s.runService.tasks.Get(name)
+	require.True(t, ok)
+	task.ManualTrigger = false
+	s.runService.tasks.Set(task)
+}
+
 // ---- humaRestartTask ----
 
 func TestRestartServiceHTTP_Success(t *testing.T) {
 	s, svcName := setupServerWithService(t)
 
-	req := httptest.NewRequest(http.MethodPost, "/api/tasks/"+svcName+"/restart", nil)
-	w := httptest.NewRecorder()
-	addAuth(req, s)
-	s.router.ServeHTTP(w, req)
+	w := authedReq(s, http.MethodPost, "/api/tasks/"+svcName+"/restart")
 
 	assert.Equal(t, http.StatusNoContent, w.Code)
 }
@@ -952,10 +860,7 @@ func TestRestartServiceHTTP_Success(t *testing.T) {
 func TestRestartServiceHTTP_TaskNotFound(t *testing.T) {
 	s, _, _, _ := setupServer(t)
 
-	req := httptest.NewRequest(http.MethodPost, "/api/tasks/nonexistent/restart", nil)
-	w := httptest.NewRecorder()
-	addAuth(req, s)
-	s.router.ServeHTTP(w, req)
+	w := authedReq(s, http.MethodPost, "/api/tasks/nonexistent/restart")
 
 	assert.Equal(t, http.StatusNotFound, w.Code)
 }
@@ -967,10 +872,7 @@ func TestRestartTaskHTTP_PlainTaskDispatchesRestart(t *testing.T) {
 	exec.On("Execute", mock.Anything, mock.Anything, mock.Anything).
 		Return(&executor.ExecuteResult{ExitCode: 0})
 
-	req := httptest.NewRequest(http.MethodPost, "/api/tasks/task1/restart", nil)
-	w := httptest.NewRecorder()
-	addAuth(req, s)
-	s.router.ServeHTTP(w, req)
+	w := authedReq(s, http.MethodPost, "/api/tasks/task1/restart")
 
 	assert.Equal(t, http.StatusNoContent, w.Code)
 }
@@ -979,15 +881,9 @@ func TestRestartTaskHTTP_PlainTaskDispatchesRestart(t *testing.T) {
 // restart over the REST API too, not just the run-service unit tests.
 func TestRestartServiceHTTP_ManualTriggerDisabled(t *testing.T) {
 	s, svcName := setupServerWithService(t)
-	locked, ok := s.runService.tasks.Get(svcName)
-	require.True(t, ok)
-	locked.ManualTrigger = false
-	s.runService.tasks.Set(locked)
+	lockTask(t, s, svcName)
 
-	req := httptest.NewRequest(http.MethodPost, "/api/tasks/"+svcName+"/restart", nil)
-	w := httptest.NewRecorder()
-	addAuth(req, s)
-	s.router.ServeHTTP(w, req)
+	w := authedReq(s, http.MethodPost, "/api/tasks/"+svcName+"/restart")
 
 	assert.Equal(t, http.StatusForbidden, w.Code)
 }
@@ -997,10 +893,7 @@ func TestRestartServiceHTTP_ManualTriggerDisabled(t *testing.T) {
 func TestStopServiceHTTP_Success(t *testing.T) {
 	s, svcName := setupServerWithService(t)
 
-	req := httptest.NewRequest(http.MethodPost, "/api/tasks/"+svcName+"/stop", nil)
-	w := httptest.NewRecorder()
-	addAuth(req, s)
-	s.router.ServeHTTP(w, req)
+	w := authedReq(s, http.MethodPost, "/api/tasks/"+svcName+"/stop")
 
 	assert.Equal(t, http.StatusNoContent, w.Code)
 }
@@ -1009,15 +902,9 @@ func TestStopServiceHTTP_Success(t *testing.T) {
 // over the REST API too, not just the run-service unit tests.
 func TestStopServiceHTTP_ManualTriggerDisabled(t *testing.T) {
 	s, svcName := setupServerWithService(t)
-	locked, ok := s.runService.tasks.Get(svcName)
-	require.True(t, ok)
-	locked.ManualTrigger = false
-	s.runService.tasks.Set(locked)
+	lockTask(t, s, svcName)
 
-	req := httptest.NewRequest(http.MethodPost, "/api/tasks/"+svcName+"/stop", nil)
-	w := httptest.NewRecorder()
-	addAuth(req, s)
-	s.router.ServeHTTP(w, req)
+	w := authedReq(s, http.MethodPost, "/api/tasks/"+svcName+"/stop")
 
 	assert.Equal(t, http.StatusForbidden, w.Code)
 }
@@ -1025,10 +912,7 @@ func TestStopServiceHTTP_ManualTriggerDisabled(t *testing.T) {
 func TestStopServiceHTTP_TaskNotFound(t *testing.T) {
 	s, _, _, _ := setupServer(t)
 
-	req := httptest.NewRequest(http.MethodPost, "/api/tasks/nonexistent/stop", nil)
-	w := httptest.NewRecorder()
-	addAuth(req, s)
-	s.router.ServeHTTP(w, req)
+	w := authedReq(s, http.MethodPost, "/api/tasks/nonexistent/stop")
 
 	assert.Equal(t, http.StatusNotFound, w.Code)
 }
@@ -1038,10 +922,7 @@ func TestStopServiceHTTP_TaskNotFound(t *testing.T) {
 func TestStopTaskHTTP_PlainTaskDispatchesStop(t *testing.T) {
 	s, _, _, _ := setupServer(t)
 
-	req := httptest.NewRequest(http.MethodPost, "/api/tasks/task1/stop", nil)
-	w := httptest.NewRecorder()
-	addAuth(req, s)
-	s.router.ServeHTTP(w, req)
+	w := authedReq(s, http.MethodPost, "/api/tasks/task1/stop")
 
 	assert.Equal(t, http.StatusNoContent, w.Code)
 }
@@ -1053,10 +934,7 @@ func TestStartServiceHTTP_Success(t *testing.T) {
 	// Park the service first so start has something to un-park.
 	require.NoError(t, s.taskManager.StopService(svcName))
 
-	req := httptest.NewRequest(http.MethodPost, "/api/tasks/"+svcName+"/start", nil)
-	w := httptest.NewRecorder()
-	addAuth(req, s)
-	s.router.ServeHTTP(w, req)
+	w := authedReq(s, http.MethodPost, "/api/tasks/"+svcName+"/start")
 
 	assert.Equal(t, http.StatusNoContent, w.Code)
 }
@@ -1064,10 +942,7 @@ func TestStartServiceHTTP_Success(t *testing.T) {
 func TestStartTaskHTTP_TaskNotFound(t *testing.T) {
 	s, _, _, _ := setupServer(t)
 
-	req := httptest.NewRequest(http.MethodPost, "/api/tasks/nonexistent/start", nil)
-	w := httptest.NewRecorder()
-	addAuth(req, s)
-	s.router.ServeHTTP(w, req)
+	w := authedReq(s, http.MethodPost, "/api/tasks/nonexistent/start")
 
 	assert.Equal(t, http.StatusNotFound, w.Code)
 }
@@ -1078,10 +953,7 @@ func TestStartTaskHTTP_PlainTaskTriggersWhenIdle(t *testing.T) {
 	exec.On("Execute", mock.Anything, mock.Anything, mock.Anything).
 		Return(&executor.ExecuteResult{ExitCode: 0})
 
-	req := httptest.NewRequest(http.MethodPost, "/api/tasks/task1/start", nil)
-	w := httptest.NewRecorder()
-	addAuth(req, s)
-	s.router.ServeHTTP(w, req)
+	w := authedReq(s, http.MethodPost, "/api/tasks/task1/start")
 
 	assert.Equal(t, http.StatusNoContent, w.Code)
 }
@@ -1090,15 +962,9 @@ func TestStartTaskHTTP_PlainTaskTriggersWhenIdle(t *testing.T) {
 // over the REST API too.
 func TestStartServiceHTTP_ManualTriggerDisabled(t *testing.T) {
 	s, svcName := setupServerWithService(t)
-	locked, ok := s.runService.tasks.Get(svcName)
-	require.True(t, ok)
-	locked.ManualTrigger = false
-	s.runService.tasks.Set(locked)
+	lockTask(t, s, svcName)
 
-	req := httptest.NewRequest(http.MethodPost, "/api/tasks/"+svcName+"/start", nil)
-	w := httptest.NewRecorder()
-	addAuth(req, s)
-	s.router.ServeHTTP(w, req)
+	w := authedReq(s, http.MethodPost, "/api/tasks/"+svcName+"/start")
 
 	assert.Equal(t, http.StatusForbidden, w.Code)
 }
@@ -1115,8 +981,7 @@ func TestRemoveStaleSocket_RegularFileRefuses(t *testing.T) {
 		t.Fatal(err)
 	}
 	err := removeStaleSocket(p)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "not a socket")
+	require.ErrorContains(t, err, "not a socket")
 	if _, statErr := os.Stat(p); statErr != nil {
 		t.Fatalf("removeStaleSocket should not delete non-sockets: %v", statErr)
 	}
@@ -1133,8 +998,7 @@ func TestRemoveStaleSocket_SymlinkRefuses(t *testing.T) {
 		t.Fatal(err)
 	}
 	err := removeStaleSocket(link)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "symlink")
+	require.ErrorContains(t, err, "symlink")
 }
 
 func TestRemoveStaleSocket_DeadSocketRemoved(t *testing.T) {
@@ -1186,8 +1050,7 @@ func TestIsUnsupportedChmod(t *testing.T) {
 func TestOpenUnixListener_EmptyPathRejected(t *testing.T) {
 	srv := &Server{}
 	_, err := srv.openUnixListener()
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "socket path required")
+	require.ErrorContains(t, err, "socket path required")
 }
 
 func TestOpenUnixListener_HappyPathBindsAt0600(t *testing.T) {
@@ -1214,8 +1077,7 @@ func TestOpenUnixListener_PropagatesStaleSocketRejection(t *testing.T) {
 	}
 	srv := &Server{socketPath: p}
 	_, err := srv.openUnixListener()
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "remove stale socket")
+	require.ErrorContains(t, err, "remove stale socket")
 }
 
 func TestRemoveStaleSocket_LivePeerReports(t *testing.T) {
@@ -1237,8 +1099,7 @@ func TestRemoveStaleSocket_LivePeerReports(t *testing.T) {
 		}
 	}()
 	err = removeStaleSocket(p)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "already listening")
+	require.ErrorContains(t, err, "already listening")
 	assert.Contains(t, err.Error(), "already be running")
 	// File must still exist — caller will see EADDRINUSE on listen.
 	if _, err := os.Stat(p); err != nil {

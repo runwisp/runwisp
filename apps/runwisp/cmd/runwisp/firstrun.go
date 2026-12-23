@@ -213,15 +213,7 @@ func probeFirstRunCutover(f Flags, out io.Writer, writeConfig func(path string, 
 	// default, and first run has no command to ask. It does not need to — root's
 	// path defaults (/etc/runwisp/runwisp.toml, /var/lib/runwisp, resolvePathDefaults
 	// in root.go) are already exactly what a system install would pick.
-	opts := autostart.InstallOptions{
-		Binary:      binary,
-		Config:      f.CfgFile,
-		DataDir:     f.DataDir,
-		Host:        f.Host,
-		Port:        f.Port,
-		System:      true,
-		StopTimeout: stopWaitTimeout(f.CfgFile),
-	}
+	opts := unitOptions(f, binary, true)
 	useRootOwnedBinary(&opts)
 	c := newCutover(f, deps, installer, opts, func(d *cutover.Deps) { d.WriteConfig = writeConfig })
 

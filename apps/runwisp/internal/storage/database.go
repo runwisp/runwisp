@@ -158,27 +158,30 @@ func New(dbPath string) (*SQLiteDatabase, error) {
 	return &SQLiteDatabase{db: db, q: sqlcdb.New(db)}, nil
 }
 
-// CreateRun inserts run and, in the same transaction, moves its task's
-// registration last_run_at forward. Catch-up anchors on that timestamp, so it
-// must outlive the row: retention or an operator may delete the run later.
-func (db *SQLiteDatabase) CreateRun(ctx context.Context, run *model.Run) error {
+// inTx runs fn on one transaction and commits it unless fn fails.
+func (db *SQLiteDatabase) inTx(ctx context.Context, fn func(q *sqlcdb.Queries) error) error {
 	tx, err := db.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	qtx := db.q.WithTx(tx)
-	params := runToCreateParams(run)
-	if err := qtx.CreateRun(ctx, params); err != nil {
-		return err
-	}
-	if err := qtx.BumpTaskLastRun(ctx, sqlcdb.BumpTaskLastRunParams{
-		CreatedAt: &params.CreatedAt,
-		TaskName:  params.TaskName,
-	}); err != nil {
+	if err := fn(db.q.WithTx(tx)); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+// CreateRun inserts run and, in the same transaction, moves its task's
+// registration last_run_at forward. Catch-up anchors on that timestamp, so it
+// must outlive the row: retention or an operator may delete the run later.
+func (db *SQLiteDatabase) CreateRun(ctx context.Context, run *model.Run) error {
+	params := runToCreateParams(run)
+	return db.inTx(ctx, func(q *sqlcdb.Queries) error {
+		if err := q.CreateRun(ctx, params); err != nil {
+			return err
+		}
+		return q.BumpTaskLastRun(ctx, sqlcdb.BumpTaskLastRunParams{CreatedAt: &params.CreatedAt, TaskName: params.TaskName})
+	})
 }
 
 func (db *SQLiteDatabase) UpdateRun(ctx context.Context, run *model.Run) error {
@@ -356,21 +359,18 @@ func inChunkedTx[T any](ctx context.Context, db *SQLiteDatabase, ids []string, f
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	tx, err := db.db.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	qtx := db.q.WithTx(tx)
 	var out []T
-	for chunk := range slices.Chunk(ids, deleteRunsChunk) {
-		rows, err := fn(qtx, chunk)
-		if err != nil {
-			return nil, err
+	err := db.inTx(ctx, func(q *sqlcdb.Queries) error {
+		for chunk := range slices.Chunk(ids, deleteRunsChunk) {
+			rows, err := fn(q, chunk)
+			if err != nil {
+				return err
+			}
+			out = append(out, rows...)
 		}
-		out = append(out, rows...)
-	}
-	if err := tx.Commit(); err != nil {
+		return nil
+	})
+	if err != nil {
 		return nil, err
 	}
 	return out, nil

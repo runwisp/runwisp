@@ -56,8 +56,7 @@ func TestRunValidateRejectsBadCron(t *testing.T) {
 	f := writeValidateConfig(t, "[tasks.t]\nrun = \"echo hi\"\ncron = \"61 * * * *\"\n")
 	var out strings.Builder
 	err := runValidate(&out, f, validateOpts{})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "invalid cron")
+	require.ErrorContains(t, err, "invalid cron")
 	assert.Contains(t, err.Error(), "expected 5 fields")
 }
 

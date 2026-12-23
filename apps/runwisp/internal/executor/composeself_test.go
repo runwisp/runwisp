@@ -69,7 +69,6 @@ func TestComposeBackend_Start_OwnProjectNotFound(t *testing.T) {
 	b := &ComposeBackend{dockerCmd: "docker", selfRefs: func() []string { return []string{"abc"} }}
 	_, err := b.Start(context.Background(), &model.Task{}, &model.Run{},
 		&model.ComposeExecution{Service: "app", Mode: model.ComposeModeExec, Command: "true"})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), composeProjectLabel)
+	require.ErrorContains(t, err, composeProjectLabel)
 	assert.Empty(t, b.selfProject, "a failed lookup is not cached")
 }

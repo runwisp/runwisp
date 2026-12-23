@@ -145,8 +145,7 @@ func (p *Pinger) report(rawURL string, err error) {
 
 // stripURL drops the *url.Error wrapper, whose message repeats the URL.
 func stripURL(err error) error {
-	var ue *url.Error
-	if errors.As(err, &ue) {
+	if ue, ok := errors.AsType[*url.Error](err); ok {
 		return ue.Err
 	}
 	return err

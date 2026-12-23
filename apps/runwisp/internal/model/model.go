@@ -364,11 +364,6 @@ const DefaultMaxQueued = 100
 // falling back to DefaultMaxQueued when unset. 0 means no run waits.
 func (t *Task) MaxQueuedValue() int { return OrDefault(t.MaxQueued, DefaultMaxQueued) }
 
-// RetryDelayValue returns the configured base retry delay, or 0 when unset. Note
-// the 5s builtin fallback lives in retry.ComputeRetryDelay, which reads the
-// pointer directly so an explicit "0s" stays 0.
-func (t *Task) RetryDelayValue() time.Duration { return OrDefault(t.RetryDelay, 0) }
-
 // OrDefault returns *p, or fallback when p is nil. A nil pointer reaches a
 // runtime consumer only for tasks built without Load (test literals, station
 // ad-hoc dispatch); Load always resolves defaults to concrete pointers, so the

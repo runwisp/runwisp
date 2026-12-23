@@ -276,11 +276,8 @@ func (e *HTTPStatusError) problemDetail() string {
 // given code. It is a convenience for status-code dispatch in callers that
 // otherwise would have to call errors.As at every site.
 func IsHTTPStatus(err error, code int) bool {
-	var se *HTTPStatusError
-	if !errors.As(err, &se) {
-		return false
-	}
-	return se.StatusCode == code
+	se, ok := errors.AsType[*HTTPStatusError](err)
+	return ok && se.StatusCode == code
 }
 
 // CreateLaunchTicket requests a single-use launch ticket from the daemon.

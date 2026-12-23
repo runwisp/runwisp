@@ -6,31 +6,12 @@
     import { CircleCheck, CircleX, Info, TriangleAlert, X } from "@lucide/svelte";
     import { toast, type Toast } from "../utils/toast.svelte.js";
 
-    function getIcon(type: Toast["type"]) {
-        switch (type) {
-            case "success":
-                return CircleCheck;
-            case "error":
-                return CircleX;
-            case "warning":
-                return TriangleAlert;
-            case "info":
-                return Info;
-        }
-    }
-
-    function getIconColor(type: Toast["type"]) {
-        switch (type) {
-            case "success":
-                return "text-success-surface";
-            case "error":
-                return "text-danger-surface";
-            case "warning":
-                return "text-warning-surface";
-            case "info":
-                return "text-info";
-        }
-    }
+    const TYPES: Record<Toast["type"], { icon: typeof Info; color: string }> = {
+        success: { icon: CircleCheck, color: "text-success-surface" },
+        error: { icon: CircleX, color: "text-danger-surface" },
+        warning: { icon: TriangleAlert, color: "text-warning-surface" },
+        info: { icon: Info, color: "text-info" },
+    };
 </script>
 
 <div
@@ -40,17 +21,14 @@
     aria-live="polite"
 >
     {#each toast.items as toastItem (toastItem.id)}
-        {@const Icon = getIcon(toastItem.type)}
+        {@const { icon: Icon, color } = TYPES[toastItem.type]}
         <div
             in:fly={{ y: 20, duration: 300 }}
             out:fade={{ duration: 200 }}
             class="pointer-events-auto isolate flex max-w-md min-w-[320px] items-start gap-3 rounded-[3px] border frost px-4 py-3 text-on-surface shadow-lg"
             role="alert"
         >
-            <Icon
-                class="mt-0.5 h-5 w-5 flex-shrink-0 {getIconColor(toastItem.type)}"
-                aria-hidden="true"
-            />
+            <Icon class="mt-0.5 h-5 w-5 flex-shrink-0 {color}" aria-hidden="true" />
             <p class="flex-1 text-sm font-medium">{toastItem.message}</p>
             {#if toastItem.action}
                 {@const action = toastItem.action}

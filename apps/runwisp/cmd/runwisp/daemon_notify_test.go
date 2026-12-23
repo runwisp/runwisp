@@ -19,6 +19,7 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/notify/channel/inapp"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/notify/coalesce"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/storage"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil/await"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -121,8 +122,7 @@ func TestBuildOutboundChannels_UnknownTypeReturnsError(t *testing.T) {
 		{ID: "broken", Type: "garbage"},
 	}
 	_, err := buildOutboundChannels(specs, false, coalesce.Config{}, slog.Default(), nil)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "garbage")
+	require.ErrorContains(t, err, "garbage")
 }
 
 func TestBuildOutboundChannels_EmptyReturnsNoChannels(t *testing.T) {
@@ -398,11 +398,7 @@ func TestLiveNotify_StopWaitsForRetiredService(t *testing.T) {
 			go func() { live.Stop(ctx); close(stopped) }()
 
 			if tc.deadline {
-				select {
-				case <-stopped:
-				case <-time.After(2 * time.Second):
-					t.Fatal("Stop ignored its deadline")
-				}
+				await.Recv(t, stopped, 2*time.Second, "Stop ignored its deadline")
 				return
 			}
 			select {
@@ -411,11 +407,7 @@ func TestLiveNotify_StopWaitsForRetiredService(t *testing.T) {
 			case <-time.After(50 * time.Millisecond):
 			}
 			close(slow.release)
-			select {
-			case <-stopped:
-			case <-time.After(2 * time.Second):
-				t.Fatal("Stop did not return after the retired service drained")
-			}
+			await.Recv(t, stopped, 2*time.Second, "Stop did not return after the retired service drained")
 		})
 	}
 }

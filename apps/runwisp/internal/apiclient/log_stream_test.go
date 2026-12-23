@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil/await"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -103,11 +104,7 @@ func TestStreamLogLines_SendsFromAnchor(t *testing.T) {
 	ch, err := c.StreamLogLines(ctx, "r", -100)
 	require.NoError(t, err)
 
-	select {
-	case <-ch:
-	case <-time.After(2 * time.Second):
-		t.Fatal("expected at least one event before timeout")
-	}
+	await.Recv(t, ch, 2*time.Second, "expected at least one event before timeout")
 
 	assert.NotContains(t, gotQuery, "replayLimit", "replayLimit must not appear in query")
 	assert.True(t, strings.Contains(gotQuery, "from=-100"))

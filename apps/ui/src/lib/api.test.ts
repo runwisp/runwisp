@@ -168,7 +168,14 @@ describe("authApi", () => {
         fetchMock
             .mockResolvedValueOnce(json({ nonce: "00ff" }))
             .mockResolvedValueOnce(new Response(null, { status: 401 }));
-        await expect(authApi.login("wrong")).rejects.toThrow("Authentication failed");
+        await expect(authApi.login("wrong")).rejects.toBeInstanceOf(AuthRequiredError);
+    });
+
+    it("tells a server failure apart from a wrong password", async () => {
+        fetchMock
+            .mockResolvedValueOnce(json({ nonce: "00ff" }))
+            .mockResolvedValueOnce(new Response(null, { status: 500, statusText: "Oops" }));
+        await expect(authApi.login("pw")).rejects.toThrow("Request failed: 500 Oops");
     });
 
     it("parses the auth status", async () => {

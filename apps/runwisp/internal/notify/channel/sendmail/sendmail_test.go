@@ -188,8 +188,7 @@ func TestSendmail_RejectsAHeaderWithANewline(t *testing.T) {
 		})
 	})
 	err := ch.Execute(context.Background(), failingEvent())
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "CR or LF")
+	require.ErrorContains(t, err, "CR or LF")
 	assert.Zero(t, spy.calls, "nothing may be handed to the MTA once a header is rejected")
 }
 
@@ -296,8 +295,7 @@ func TestSendmail_NoMTAIsAPermanentErrorThatSaysWhatToDo(t *testing.T) {
 	})
 
 	err := ch.Execute(context.Background(), failingEvent())
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "/usr/sbin/sendmail", "name where it looked")
+	require.ErrorContains(t, err, "/usr/sbin/sendmail", "name where it looked")
 	assert.Contains(t, err.Error(), "sendmail_path", "name the key that overrides it")
 	assert.Zero(t, spy.calls)
 }

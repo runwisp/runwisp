@@ -108,39 +108,26 @@ func streamLogLinesLoop(ctx context.Context, body io.ReadCloser, ch chan<- LogSt
 // events explicitly; an unrecognised event is silently dropped (returns
 // ok=false).
 func parseLogStreamFrame(event, data string) (LogStreamMsg, bool) {
+	var msg LogStreamMsg
+	var payload any
 	switch event {
 	case "line", "":
-		var line server.LogLineEntry
-		if err := json.Unmarshal([]byte(data), &line); err != nil {
-			return LogStreamMsg{}, false
-		}
-		return LogStreamMsg{Kind: LogStreamMsgKindLine, Line: line}, true
+		msg.Kind, payload = LogStreamMsgKindLine, &msg.Line
 	case "region":
-		var rg logstream.RegionEvent
-		if err := json.Unmarshal([]byte(data), &rg); err != nil {
-			return LogStreamMsg{}, false
-		}
-		return LogStreamMsg{Kind: LogStreamMsgKindRegion, Region: rg}, true
+		msg.Kind, payload = LogStreamMsgKindRegion, &msg.Region
 	case "rotated":
-		var r logstream.RotatedEvent
-		if err := json.Unmarshal([]byte(data), &r); err != nil {
-			return LogStreamMsg{}, false
-		}
-		return LogStreamMsg{Kind: LogStreamMsgKindRotated, Rotated: r}, true
+		msg.Kind, payload = LogStreamMsgKindRotated, &msg.Rotated
 	case "dropped":
-		var d logstream.DroppedEvent
-		if err := json.Unmarshal([]byte(data), &d); err != nil {
-			return LogStreamMsg{}, false
-		}
-		return LogStreamMsg{Kind: LogStreamMsgKindDropped, Dropped: d}, true
+		msg.Kind, payload = LogStreamMsgKindDropped, &msg.Dropped
 	case "done":
-		var d logstream.DoneEvent
-		if err := json.Unmarshal([]byte(data), &d); err != nil {
-			return LogStreamMsg{}, false
-		}
-		return LogStreamMsg{Kind: LogStreamMsgKindDone, Done: d}, true
+		msg.Kind, payload = LogStreamMsgKindDone, &msg.Done
+	default:
+		return LogStreamMsg{}, false
 	}
-	return LogStreamMsg{}, false
+	if err := json.Unmarshal([]byte(data), payload); err != nil {
+		return LogStreamMsg{}, false
+	}
+	return msg, true
 }
 
 // RunStreamEvent is the client-side SSE dispatch frame: event type + raw JSON

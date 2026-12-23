@@ -21,18 +21,16 @@ import (
 // second stop is a friendly no-op.
 func TestCLIStopRestart(t *testing.T) {
 	t.Parallel()
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
 
 	configDir := t.TempDir()
 	configPath := writeE2EConfig(t, configDir)
-	daemon := startDaemon(t, projectDir, binaryPath, configPath)
+	daemon := startDaemon(t, configPath)
 
 	sock := apiclient.NewUnix(datadir.SocketPath(daemon.dataDir))
 	before, err := sock.GetDaemonInfo(t.Context())
 	require.NoError(t, err)
 
-	out, err := runCLI(t, projectDir, binaryPath,
+	out, err := runCLI(t,
 		"restart",
 		"--data", daemon.dataDir,
 		"--config", configPath,
@@ -53,7 +51,7 @@ func TestCLIStopRestart(t *testing.T) {
 	client := apiclient.New(daemon.baseURL, "")
 	require.NoError(t, client.HealthCheck(t.Context()), "the restarted daemon serves HTTP again")
 
-	out, err = runCLI(t, projectDir, binaryPath,
+	out, err = runCLI(t,
 		"stop", "--data", daemon.dataDir, "--config", configPath)
 	require.NoError(t, err, "stop should succeed: %s", out)
 	require.Contains(t, out, "Daemon stopped")
@@ -62,7 +60,7 @@ func TestCLIStopRestart(t *testing.T) {
 		10*time.Second, 100*time.Millisecond, "stopped daemon should stop answering")
 
 	// Stopping again is not an error — just a friendly message.
-	out, err = runCLI(t, projectDir, binaryPath,
+	out, err = runCLI(t,
 		"stop", "--data", daemon.dataDir, "--config", configPath)
 	require.NoError(t, err, "stop with no daemon should exit 0: %s", out)
 	require.Contains(t, out, "nothing to stop")

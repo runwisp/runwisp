@@ -47,8 +47,7 @@ func TestLoadStationEnvFile_ExplicitMissingErrors(t *testing.T) {
 	missing := filepath.Join(dir, "absent")
 
 	err := loadEnvFileInto(missing, true)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "cannot load env file")
+	require.ErrorContains(t, err, "cannot load env file")
 }
 
 func TestLoadStationEnvFile_ExplicitPresentValid(t *testing.T) {

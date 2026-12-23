@@ -4,6 +4,7 @@
 package config
 
 import (
+	"cmp"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -12,7 +13,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 	"unicode"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/cronspec"
@@ -23,49 +23,29 @@ import (
 // validateDefaults checks the [defaults] section: enum membership, ranges, and
 // caps for the values inherited by tasks that omit them.
 func validateDefaults(d *Defaults) error {
-	if err := requireOneOf("defaults.log_on_full", d.LogOnFull, validLogOnFull, true); err != nil {
+	if err := cmp.Or(
+		requireOneOf("defaults.log_on_full", d.LogOnFull, validLogOnFull, true),
+		validateKeepRuns("defaults.keep_runs", d.KeepRuns),
+		validateKeepRuns("defaults.keep_skips", d.KeepSkips),
+		validateKeepFor("defaults.keep_for", d.KeepFor),
+		checkNotNegative("defaults.timeout", d.Timeout),
+	); err != nil {
 		return err
-	}
-	if err := validateKeepRuns("defaults.keep_runs", d.KeepRuns); err != nil {
-		return err
-	}
-	if err := validateKeepRuns("defaults.keep_skips", d.KeepSkips); err != nil {
-		return err
-	}
-	if err := validateKeepFor("defaults.keep_for", d.KeepFor); err != nil {
-		return err
-	}
-	if d.Timeout < 0 {
-		return fmt.Errorf("invalid defaults.timeout: must be zero or a positive duration")
 	}
 	if d.HealthyAfter != nil && *d.HealthyAfter < 0 {
 		return fmt.Errorf("invalid defaults.healthy_after: must be a positive duration")
 	}
-	if err := validateRestartAttempts("defaults.restart_attempts", d.RestartAttempts); err != nil {
-		return err
-	}
-	// warn_after and restart_delay are inherited by only one kind of unit (and
-	// a negative warn_after not at all), so a bad value would otherwise load
-	// without a word; graceful_stop is checked here so the error names [defaults].
-	for _, f := range []struct {
-		key string
-		d   time.Duration
-	}{
-		{"warn_after", d.WarnAfter},
-		{"restart_delay", model.OrDefault(d.RestartDelay, 0)},
-		{"graceful_stop", model.OrDefault(d.GracefulStop, 0)},
-	} {
-		if f.d < 0 {
-			return fmt.Errorf("invalid defaults.%s: must be zero or a positive duration", f.key)
-		}
-	}
-	if d.Jitter < 0 {
-		return fmt.Errorf("invalid defaults.jitter: must be zero or a positive duration")
-	}
-	if d.Jitter > JitterCap {
-		return fmt.Errorf("invalid defaults.jitter: %s exceeds the cap of %s", d.Jitter, JitterCap)
-	}
-	return validateStopSignal("defaults.stop_signal", d.StopSignal)
+	return cmp.Or(
+		validateRestartAttempts("defaults.restart_attempts", d.RestartAttempts),
+		// warn_after and restart_delay are inherited by only one kind of unit (and
+		// a negative warn_after not at all), so a bad value would otherwise load
+		// without a word; graceful_stop is checked here so the error names [defaults].
+		checkNotNegative("defaults.warn_after", d.WarnAfter),
+		checkNotNegative("defaults.restart_delay", model.OrDefault(d.RestartDelay, 0)),
+		checkNotNegative("defaults.graceful_stop", model.OrDefault(d.GracefulStop, 0)),
+		checkRange("defaults.jitter", d.Jitter, JitterCap, zeroOrPositive),
+		validateStopSignal("defaults.stop_signal", d.StopSignal),
+	)
 }
 
 // validateTLS checks the [daemon] TLS keys: the mode must be a known literal,
@@ -210,7 +190,8 @@ func (w *depCycleWalk) visit(name string) error {
 		for _, dep := range t.DependsOn {
 			switch w.state[dep] {
 			case depStateVisiting:
-				return fmt.Errorf("service dependency cycle: %s -> %s", strings.Join(cycleFrom(w.stack, dep), " -> "), dep)
+				cycle := w.stack[slices.Index(w.stack, dep):]
+				return fmt.Errorf("service dependency cycle: %s -> %s", strings.Join(cycle, " -> "), dep)
 			case depStateDone:
 				continue
 			default:
@@ -223,17 +204,6 @@ func (w *depCycleWalk) visit(name string) error {
 	w.stack = w.stack[:len(w.stack)-1]
 	w.state[name] = depStateDone
 	return nil
-}
-
-// cycleFrom returns the suffix of the DFS stack starting at the node the back
-// edge points to, so the rendered path begins where the cycle closes.
-func cycleFrom(stack []string, start string) []string {
-	for i, name := range stack {
-		if name == start {
-			return stack[i:]
-		}
-	}
-	return stack
 }
 
 // unitKind returns "service" or "task" so validation messages emitted from the
@@ -397,12 +367,12 @@ func validateTaskEnv(task *model.Task) error {
 	if err := validateEnvMap(scope, task.Env); err != nil {
 		return err
 	}
-	secretScope := fmt.Sprintf("secrets for task %s", task.Name)
+	secretScope := fmt.Sprintf("secrets for %s %s", unitKind(task), task.Name)
 	if err := validateEnvMap(secretScope, task.Secrets); err != nil {
 		return err
 	}
 	if total := len(task.Env) + len(task.Secrets); total > EnvMaxEntries {
-		return fmt.Errorf("invalid env for task %s: %d entries exceeds the cap of %d", task.Name, total, EnvMaxEntries)
+		return fmt.Errorf("invalid env for %s %s: %d entries exceeds the cap of %d", unitKind(task), task.Name, total, EnvMaxEntries)
 	}
 	return nil
 }
@@ -444,7 +414,7 @@ func validateTaskParams(task *model.Task) error {
 	optionalPositionalSeen := false
 	for i := range task.Parameters {
 		p := &task.Parameters[i]
-		scope := fmt.Sprintf("params[%d] (%s) for task %s", i, p.Key, task.Name)
+		scope := fmt.Sprintf("params[%d] (%s) for %s %s", i, p.Key, unitKind(task), task.Name)
 		if _, dup := seen[p.Key]; dup {
 			return fmt.Errorf("invalid %s: duplicate parameter key %q", scope, p.Key)
 		}

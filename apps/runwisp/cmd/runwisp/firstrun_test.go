@@ -70,8 +70,7 @@ func TestPromptAndScaffoldDeclines(t *testing.T) {
 
 			_, err := promptAndScaffold(Flags{CfgFile: path}, strings.NewReader(answer), &out)
 
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), "no runwisp.toml at "+filepath.Dir(path))
+			require.ErrorContains(t, err, "no runwisp.toml at "+filepath.Dir(path))
 			assert.NoFileExists(t, path)
 		})
 	}
@@ -149,8 +148,7 @@ func TestScaffoldIfMissingWithoutTTYErrors(t *testing.T) {
 	// go test invocation has no TTY on stdin.
 	path := filepath.Join(t.TempDir(), "runwisp.toml")
 	_, err := scaffoldIfMissing(Flags{CfgFile: path})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "runwisp.toml")
+	require.ErrorContains(t, err, "runwisp.toml")
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("expected no file created, got %v", err)
 	}

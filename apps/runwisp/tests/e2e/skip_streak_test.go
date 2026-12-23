@@ -32,9 +32,7 @@ shutdown_timeout = "500ms"
 run = "sleep 30"
 on_overlap = "skip"
 `), 0o600))
-
-	projectDir := runwispProjectDir(t)
-	daemon := startDaemon(t, projectDir, buildRunwispBinary(t, projectDir), configPath)
+	daemon := startDaemon(t, configPath)
 	client := socketClient(t, daemon.dataDir)
 
 	_, err := client.TriggerRun(t.Context(), taskName, nil, "")

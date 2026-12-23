@@ -5,7 +5,6 @@ package server
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -48,8 +47,7 @@ func TestProtectedRoute_SessionToken(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			req := httptest.NewRequest("GET", "/api/tasks", nil)
 			tt.set(req)
-			w := httptest.NewRecorder()
-			s.router.ServeHTTP(w, req)
+			w := serveReq(s, req)
 			assert.Equal(t, tt.want, w.Code)
 		})
 	}
@@ -188,15 +186,13 @@ func TestHandleLaunchTicket_SingleUse(t *testing.T) {
 	// First request succeeds.
 	req := httptest.NewRequest("GET", "/api/auth/launch-ticket?ticket="+ticket, nil)
 	req.RemoteAddr = "127.0.0.1:54321"
-	w := httptest.NewRecorder()
-	s.router.ServeHTTP(w, req)
+	w := serveReq(s, req)
 	assert.Equal(t, http.StatusSeeOther, w.Code)
 
 	// Second request with same ticket fails.
 	req = httptest.NewRequest("GET", "/api/auth/launch-ticket?ticket="+ticket, nil)
 	req.RemoteAddr = "127.0.0.1:54321"
-	w = httptest.NewRecorder()
-	s.router.ServeHTTP(w, req)
+	w = serveReq(s, req)
 	assert.Equal(t, http.StatusUnauthorized, w.Code)
 }
 
@@ -239,8 +235,7 @@ func TestHandleLaunchTicket_RedirectsToSafePath(t *testing.T) {
 			}
 			req := httptest.NewRequest("GET", url, nil)
 			req.RemoteAddr = "127.0.0.1:54321"
-			w := httptest.NewRecorder()
-			s.router.ServeHTTP(w, req)
+			w := serveReq(s, req)
 
 			assert.Equal(t, http.StatusSeeOther, w.Code)
 			assert.Equal(t, tc.wantTarget, w.Header().Get("Location"))
@@ -260,8 +255,7 @@ func TestHandleLaunchTicket_NonLoopbackRedeems(t *testing.T) {
 
 	req := httptest.NewRequest("GET", "/api/auth/launch-ticket?ticket="+ticket, nil)
 	req.RemoteAddr = "192.168.1.100:54321"
-	w := httptest.NewRecorder()
-	s.router.ServeHTTP(w, req)
+	w := serveReq(s, req)
 
 	assert.Equal(t, http.StatusSeeOther, w.Code)
 	// A session cookie must be set so the redirected page is authenticated.
@@ -286,12 +280,10 @@ func TestHandleCreateLaunchTicket_LoopbackSucceeds(t *testing.T) {
 	// session token, so we must mark this one as such.
 	req = req.WithContext(context.WithValue(req.Context(), localTrustedKey{}, true))
 
-	w := httptest.NewRecorder()
-	s.router.ServeHTTP(w, req)
+	w := serveReq(s, req)
 
 	require.Equal(t, http.StatusOK, w.Code)
-	var body map[string]string
-	require.NoError(t, json.NewDecoder(w.Body).Decode(&body))
+	body := decodeBody[map[string]string](t, w)
 	assert.NotEmpty(t, body["ticket"], "expected a non-empty ticket field in response")
 }
 
@@ -307,8 +299,7 @@ func TestHandleCreateLaunchTicket_NonLoopbackAuthenticatedSucceeds(t *testing.T)
 	require.NoError(t, err)
 	launchReq := httptest.NewRequest("GET", "/api/auth/launch-ticket?ticket="+ticket, nil)
 	launchReq.RemoteAddr = "127.0.0.1:54321"
-	launchW := httptest.NewRecorder()
-	s.router.ServeHTTP(launchW, launchReq)
+	launchW := serveReq(s, launchReq)
 	require.Equal(t, http.StatusSeeOther, launchW.Code)
 	var authCookie *http.Cookie
 	for _, c := range launchW.Result().Cookies() {
@@ -325,13 +316,11 @@ func TestHandleCreateLaunchTicket_NonLoopbackAuthenticatedSucceeds(t *testing.T)
 	req.RemoteAddr = "192.168.1.100:54321"
 	req.AddCookie(authCookie)
 
-	w := httptest.NewRecorder()
-	s.router.ServeHTTP(w, req)
+	w := serveReq(s, req)
 
 	require.Equal(t, http.StatusOK, w.Code,
 		"a valid session token from a remote origin must be allowed to mint")
-	var body map[string]string
-	require.NoError(t, json.NewDecoder(w.Body).Decode(&body))
+	body := decodeBody[map[string]string](t, w)
 	assert.NotEmpty(t, body["ticket"])
 }
 
@@ -344,8 +333,7 @@ func TestHandleCreateLaunchTicket_NonLoopbackUnauthenticatedRejected(t *testing.
 	req := httptest.NewRequest("POST", "/api/auth/launch-ticket", nil)
 	req.RemoteAddr = "192.168.1.100:54321"
 
-	w := httptest.NewRecorder()
-	s.router.ServeHTTP(w, req)
+	w := serveReq(s, req)
 
 	assert.Equal(t, http.StatusUnauthorized, w.Code,
 		"an unauthenticated remote request must not be able to mint a ticket")
@@ -356,8 +344,7 @@ func TestHandleLaunchTicket_MissingTicket(t *testing.T) {
 
 	req := httptest.NewRequest("GET", "/api/auth/launch-ticket", nil)
 	req.RemoteAddr = "127.0.0.1:54321"
-	w := httptest.NewRecorder()
-	s.router.ServeHTTP(w, req)
+	w := serveReq(s, req)
 
 	// huma rejects a missing required query param before the handler runs.
 	assert.Equal(t, http.StatusUnprocessableEntity, w.Code)
@@ -368,8 +355,7 @@ func TestHandleLaunchTicket_InvalidTicket(t *testing.T) {
 
 	req := httptest.NewRequest("GET", "/api/auth/launch-ticket?ticket=bogus", nil)
 	req.RemoteAddr = "127.0.0.1:54321"
-	w := httptest.NewRecorder()
-	s.router.ServeHTTP(w, req)
+	w := serveReq(s, req)
 
 	assert.Equal(t, http.StatusUnauthorized, w.Code)
 }
@@ -403,13 +389,10 @@ func TestAuthRateLimit_NotBypassableViaForwardedHeader(t *testing.T) {
 func TestAuthStatus_Unauthenticated(t *testing.T) {
 	s, _, _, _ := setupServer(t)
 
-	req := httptest.NewRequest("GET", "/api/auth/status", nil)
-	w := httptest.NewRecorder()
-	s.router.ServeHTTP(w, req)
+	w := serveReq(s, httptest.NewRequest("GET", "/api/auth/status", nil))
 
 	assert.Equal(t, http.StatusOK, w.Code)
-	var body AuthStatusBody
-	require.NoError(t, json.NewDecoder(w.Body).Decode(&body))
+	body := decodeBody[AuthStatusBody](t, w)
 	assert.True(t, body.AuthRequired)
 	assert.False(t, body.Authenticated)
 }
@@ -423,8 +406,7 @@ func TestAuthStatus_AuthenticatedViaCookie(t *testing.T) {
 
 	launchReq := httptest.NewRequest("GET", "/api/auth/launch-ticket?ticket="+ticket, nil)
 	launchReq.RemoteAddr = "127.0.0.1:54321"
-	launchW := httptest.NewRecorder()
-	s.router.ServeHTTP(launchW, launchReq)
+	launchW := serveReq(s, launchReq)
 	require.Equal(t, http.StatusSeeOther, launchW.Code)
 
 	// Extract the cookie from the launch response.
@@ -440,12 +422,10 @@ func TestAuthStatus_AuthenticatedViaCookie(t *testing.T) {
 	// Now check auth status with the cookie.
 	statusReq := httptest.NewRequest("GET", "/api/auth/status", nil)
 	statusReq.AddCookie(authCookie)
-	statusW := httptest.NewRecorder()
-	s.router.ServeHTTP(statusW, statusReq)
+	statusW := serveReq(s, statusReq)
 
 	assert.Equal(t, http.StatusOK, statusW.Code)
-	var body AuthStatusBody
-	require.NoError(t, json.NewDecoder(statusW.Body).Decode(&body))
+	body := decodeBody[AuthStatusBody](t, statusW)
 	assert.True(t, body.AuthRequired)
 	assert.True(t, body.Authenticated)
 }
@@ -465,16 +445,9 @@ func TestAuthRateLimit_NotBypassableViaSpoofedXFFBehindTrustedProxy(t *testing.T
 // badLoginRequest is a login from addr with an unknown nonce, which never
 // tests the password and so never counts toward the throttle.
 func badLoginRequest(addr string) *http.Request {
-	req := httptest.NewRequest("POST", "/api/auth/login", strings.NewReader(`{"nonce":"bogus","response":"bogus"}`))
-	req.Header.Set("Content-Type", "application/json")
+	req := jsonPost("/api/auth/login", `{"nonce":"bogus","response":"bogus"}`)
 	req.RemoteAddr = addr
 	return req
-}
-
-func serveReq(s *Server, req *http.Request) *httptest.ResponseRecorder {
-	w := httptest.NewRecorder()
-	s.router.ServeHTTP(w, req)
-	return w
 }
 
 // seedWrongPasswords records n wrong passwords for ip, the last one just now,
@@ -578,8 +551,7 @@ func chapAttemptWithDevice(t *testing.T, s *Server, ip, device, password string)
 	t.Helper()
 	nonce := chapChallenge(t, s)
 	body := fmt.Sprintf(`{"nonce":%q,"response":%q}`, nonce, chap.Response(password, nonce))
-	req := httptest.NewRequest(http.MethodPost, "/api/auth/login", strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
+	req := jsonPost("/api/auth/login", body)
 	req.RemoteAddr = ip + ":1234"
 	if device != "" {
 		req.AddCookie(&http.Cookie{Name: auth.DeviceCookieName, Value: device})

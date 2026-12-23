@@ -114,8 +114,7 @@ func followOnce(ctx context.Context, client *apiclient.Client, taskName, runID s
 // runNotPersistedYet reports whether a stream-open error is the daemon's 404
 // for a run whose row has not landed yet (see followPace).
 func runNotPersistedYet(err error) bool {
-	var status *apiclient.HTTPStatusError
-	return errors.As(err, &status) && status.StatusCode == http.StatusNotFound
+	return apiclient.IsHTTPStatus(err, http.StatusNotFound)
 }
 
 // drainLogStream forwards one connection's lines to onLine until it closes.

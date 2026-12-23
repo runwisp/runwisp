@@ -48,8 +48,7 @@ func TestResolveParamValues_ExplicitOmitDropsDefault(t *testing.T) {
 func TestResolveParamValues_ExplicitOmitRequiredIsError(t *testing.T) {
 	params := []TaskParam{{Kind: ParamArg, Key: "source", Required: true, Default: sp("/data")}}
 	_, err := ResolveParamValues(params, map[string]*string{"source": nil})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "required", "a required param cannot be explicitly omitted")
+	require.ErrorContains(t, err, "required", "a required param cannot be explicitly omitted")
 }
 
 func TestResolveParamValues_EmptyStringIsPassed(t *testing.T) {
@@ -77,15 +76,13 @@ func TestResolveParamValues_AbsentKeyKeepsDefault(t *testing.T) {
 func TestResolveParamValues_RequiredMissing(t *testing.T) {
 	params := []TaskParam{{Kind: ParamArg, Key: "source", Required: true}}
 	_, err := ResolveParamValues(params, nil)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "required")
+	require.ErrorContains(t, err, "required")
 }
 
 func TestResolveParamValues_UnknownKeyRejected(t *testing.T) {
 	params := []TaskParam{{Kind: ParamEnv, Key: "FOO"}}
 	_, err := ResolveParamValues(params, map[string]*string{"BAR": sp("x")})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "unknown parameter")
+	require.ErrorContains(t, err, "unknown parameter")
 }
 
 func TestResolveParamValues_EnumEnforcement(t *testing.T) {
@@ -131,16 +128,14 @@ func TestResolveParamValues_FlagCanonicalisation(t *testing.T) {
 func TestResolveParamValues_SuppliedNULRejected(t *testing.T) {
 	params := []TaskParam{{Kind: ParamArg, Key: "source"}}
 	_, err := ResolveParamValues(params, map[string]*string{"source": sp("a\x00b")})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "NUL")
+	require.ErrorContains(t, err, "NUL")
 }
 
 func TestResolveParamValues_SuppliedOversizeRejected(t *testing.T) {
 	params := []TaskParam{{Kind: ParamEnv, Key: "DATA"}}
 	big := strings.Repeat("x", EnvMaxValueLen+1)
 	_, err := ResolveParamValues(params, map[string]*string{"DATA": sp(big)})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "cap is")
+	require.ErrorContains(t, err, "cap is")
 }
 
 func TestParamEnvLayer_OnlyEnvKind(t *testing.T) {

@@ -28,21 +28,19 @@ import (
 // is the self-triggered teardown path; it used to finish with exit 0.
 func TestDaemonExitStatus_FatalServerErrorExitsNonZero(t *testing.T) {
 	t.Parallel()
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
 	configPath := writeE2EConfig(t, t.TempDir())
 	dataDir := filepath.Join(t.TempDir(), strings.Repeat("d", 110))
 	require.NoError(t, os.MkdirAll(dataDir, 0o700))
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, binaryPath,
+	cmd := exec.CommandContext(ctx, buildRunwispBinary(t),
 		"--config", configPath,
 		"--data", dataDir,
 		"--port", strconv.Itoa(reserveTCPPort(t)),
 		"daemon",
 	)
-	cmd.Dir = projectDir
+	cmd.Dir = runwispProjectDir(t)
 	cmd.Env = subprocEnv("TERM=dumb")
 	out, err := cmd.CombinedOutput()
 
@@ -56,9 +54,7 @@ func TestDaemonExitStatus_FatalServerErrorExitsNonZero(t *testing.T) {
 // must stay exit 0, so a service manager does not treat it as a failure.
 func TestDaemonExitStatus_SignalExitsZero(t *testing.T) {
 	t.Parallel()
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
-	daemon := startDaemon(t, projectDir, binaryPath, writeE2EConfig(t, t.TempDir()))
+	daemon := startDaemon(t, writeE2EConfig(t, t.TempDir()))
 
 	require.NoError(t, daemon.cmd.Process.Signal(syscall.SIGTERM))
 	require.True(t, daemon.waitForExit(processExitTimeout), "daemon did not exit on SIGTERM")

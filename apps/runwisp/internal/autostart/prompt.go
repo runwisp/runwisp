@@ -39,9 +39,9 @@ type stdioPrompter struct {
 	autoOK bool // --yes / non-interactive consent
 }
 
-// NewStdioPrompter wraps in/out. autoOK=true makes both Confirm and
-// ConfirmLiteral succeed without reading from in (for --yes CI runs);
-// isTTY=false with autoOK=false returns ErrNeedsYes.
+// NewStdioPrompter wraps in/out. autoOK=true makes Confirm succeed without
+// reading from in (for --yes CI runs); without it, isTTY=false returns
+// ErrNeedsYes. ConfirmLiteral ignores autoOK and always needs a terminal.
 func NewStdioPrompter(in io.Reader, out io.Writer, isTTY, autoOK bool) Prompter {
 	return &stdioPrompter{
 		in:     bufio.NewReader(in),

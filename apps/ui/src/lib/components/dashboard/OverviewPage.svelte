@@ -19,7 +19,7 @@
     } from "./overview.js";
     import { instanceCountResolver } from "#lib/utils/task.ts";
     import { TickingNow, PageContainer, Card } from "@runwisp/ui";
-    import type { DaemonStats, RunMotion } from "@runwisp/ui";
+    import type { RunMotion } from "@runwisp/ui";
     import type { Run, RunActivity, Task } from "@runwisp/common";
     import { systemStore } from "#lib/stores/index.ts";
 
@@ -48,7 +48,6 @@
     const RECENT_ACTIVITY_LIMIT = 6;
 
     let {
-        stats,
         recentRuns,
         runningRuns,
         totalRuns,
@@ -61,7 +60,6 @@
         onRunClick,
         motion,
     }: {
-        stats: DaemonStats;
         recentRuns: Run[];
         runningRuns: Run[];
         totalRuns: number;
@@ -161,7 +159,11 @@
         </div>
 
         <div class="lift relative rounded-[3px] xl:col-start-2 xl:row-start-1">
-            <SystemResourcesPanel {stats} metricsHistory={systemStore.metricsHistory} />
+            <SystemResourcesPanel
+                cpuUsage={systemStore.cpuUsage}
+                memUsage={systemStore.memUsage}
+                metricsHistory={systemStore.metricsHistory}
+            />
         </div>
 
         <div class="lift relative rounded-[3px] xl:col-start-2 xl:row-start-2">

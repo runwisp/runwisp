@@ -2,14 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { test, expect } from "./fixtures/test-base";
-import { triggerRunViaAPI, waitForRunEnded } from "./fixtures/api";
+import { seedEndedRun } from "./fixtures/api";
 
 // The fixture puts echo-task and fail-task in group "Smoke"; every other task
 // falls under the default "Tasks" group.
 test.describe("task groups", () => {
     test.beforeEach(async ({ authenticatedPage: page, daemonState }) => {
-        const run = await triggerRunViaAPI(page, "fail-task", daemonState.token);
-        await waitForRunEnded(page, "fail-task", run.id, daemonState.token);
+        await seedEndedRun(page, "fail-task", daemonState.token);
     });
 
     test("a folded sidebar group stays folded and still shows its failures", async ({

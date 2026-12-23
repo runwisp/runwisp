@@ -120,16 +120,14 @@ func TestComposeExpansion_ServicesPolaritiesAreMutuallyExclusive(t *testing.T) {
 	_, err := Load(writeConfig(t, `[compose.myapp]
 services = ["web", "-db"]
 `))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "cannot mix")
+	require.ErrorContains(t, err, "cannot mix")
 }
 
 func TestComposeExpansion_UnknownServiceReported(t *testing.T) {
 	_, err := Load(writeConfig(t, `[compose.myapp]
 services = ["webb"]
 `))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "webb")
+	require.ErrorContains(t, err, "webb")
 	assert.Contains(t, err.Error(), "not in the compose file")
 }
 
@@ -217,8 +215,7 @@ import = "stack"
 [compose.myapp.web]
 restart = "always"
 `))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "stack")
+	require.ErrorContains(t, err, "stack")
 }
 
 func TestComposeExpansion_BlockDefaultsApplyToAllServices(t *testing.T) {
@@ -294,8 +291,7 @@ func TestComposeExpansion_ServiceNamedDefaultsRejected(t *testing.T) {
 `), 0644))
 
 	_, err := Load(cfgPath)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "defaults")
+	require.ErrorContains(t, err, "defaults")
 	assert.Contains(t, err.Error(), "rename")
 }
 
@@ -306,16 +302,14 @@ import = "stack"
 [compose.myapp.defaults]
 restart = "always"
 `))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "stack")
+	require.ErrorContains(t, err, "stack")
 }
 
 func TestComposeExpansion_NameFormatMustContainService(t *testing.T) {
 	_, err := Load(writeConfig(t, `[compose.myapp]
 name_format = "static"
 `))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "{service}")
+	require.ErrorContains(t, err, "{service}")
 }
 
 func TestComposeExpansion_OverrideForUnknownServiceRejected(t *testing.T) {
@@ -324,16 +318,14 @@ func TestComposeExpansion_OverrideForUnknownServiceRejected(t *testing.T) {
 [compose.myapp.webb]
 restart = "always"
 `))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "webb")
+	require.ErrorContains(t, err, "webb")
 }
 
 func TestComposeExpansion_PullValueValidated(t *testing.T) {
 	_, err := Load(writeConfig(t, `[compose.myapp]
 pull = "sometimes"
 `))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "pull")
+	require.ErrorContains(t, err, "pull")
 }
 
 // `run` alongside compose_file selects exec mode by default.
@@ -420,8 +412,7 @@ compose_file    = "./docker-compose.yml"
 compose_service = "web"
 compose_mode    = "run"
 `))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "compose_mode")
+	require.ErrorContains(t, err, "compose_mode")
 	assert.Contains(t, err.Error(), model.ComposeModeExec)
 }
 
@@ -464,8 +455,7 @@ compose_file    = "./docker-compose.yml"
 compose_service = "web"
 compose_mode    = "exec"
 `))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "needs a command")
+	require.ErrorContains(t, err, "needs a command")
 }
 
 func TestComposeExpansion_InvalidComposeModeRejected(t *testing.T) {
@@ -475,8 +465,7 @@ run             = "true"
 compose_file    = "./docker-compose.yml"
 compose_mode    = "attach"
 `))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "invalid compose_mode")
+	require.ErrorContains(t, err, "invalid compose_mode")
 }
 
 func TestComposeExpansion_ServiceLevelComposeFileBuildsExecutionDef(t *testing.T) {
@@ -534,8 +523,7 @@ compose_service = "web"
 func TestComposeExpansion_ComposeServiceWithoutComposeFileRejected(t *testing.T) {
 	for _, extra := range []string{"", "compose_mode = \"run\"\nrun = \"x\"\n"} {
 		_, err := Load(writeConfig(t, "[services.api]\ncompose_service = \"web\"\n"+extra))
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "compose_service")
+		require.ErrorContains(t, err, "compose_service")
 	}
 }
 
@@ -564,8 +552,7 @@ func TestComposeExpansion_NoComposeFileFoundProducesClearError(t *testing.T) {
 	require.NoError(t, os.WriteFile(cfgPath, []byte(`[compose.myapp]
 `), 0644))
 	_, err := Load(cfgPath)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "no compose file")
+	require.ErrorContains(t, err, "no compose file")
 }
 
 func TestComposeExpansion_PerServiceNotifyDesugarsToRoutes(t *testing.T) {
@@ -634,8 +621,7 @@ func TestComposeExpansion_PerServiceNotifyUnknownNotifierRejected(t *testing.T) 
 [compose.myapp.web]
 notify = ["ghost"]
 `))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "ghost")
+	require.ErrorContains(t, err, "ghost")
 }
 
 func TestComposeExpansion_SelfImportWarns(t *testing.T) {
@@ -799,8 +785,7 @@ func TestComposeService_MustExistInFile(t *testing.T) {
 	require.NoError(t, err, "a profiled service is runnable")
 
 	_, err = Load(writeComposeConfig(t, file, task("bakcup")))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), `compose_service "bakcup"`)
+	require.ErrorContains(t, err, `compose_service "bakcup"`)
 	assert.Contains(t, err.Error(), "app, backup")
 
 	_, err = Load(writeComposeConfig(t, "services: [", task("anything")))

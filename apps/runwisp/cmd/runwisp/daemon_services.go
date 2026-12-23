@@ -53,12 +53,11 @@ type daemonServices struct {
 	Notify           *liveNotify
 	// DetectedURL is the Web UI address of the latest Web UI sign-in, the
 	// notification link base when [daemon] external_url is unset.
-	DetectedURL      *detectedURL
-	ScheduleResult   runtime.ScheduleResult
-	CrashedRuns      int64
-	PendingSummary   uikit.PendingRunsSummary
-	CatchUpResult    runtime.CatchUpResult
-	RunOnStartResult runtime.RunOnStartResult
+	DetectedURL    *detectedURL
+	ScheduleResult runtime.ScheduleResult
+	CrashedRuns    int64
+	PendingSummary uikit.PendingRunsSummary
+	CatchUpResult  runtime.CatchUpResult
 	// TaskShutdownTimeout is [daemon] shutdown_timeout, read at shutdown. Atomic
 	// because a reload can change it from another goroutine.
 	TaskShutdownTimeout atomic.Int64
@@ -226,7 +225,6 @@ func initDaemonServices(ctx context.Context, cfg *daemonConfig, db *storage.SQLi
 		CrashedRuns:         crashed,
 		PendingSummary:      pendingSummary,
 		CatchUpResult:       boot.catchUpResult,
-		RunOnStartResult:    boot.runOnStartResult,
 		ServiceLaunchCancel: serviceLaunchCancel,
 		StartServices:       func() { startServiceInstances(launchCtx, taskManager, tasksMap) },
 		UnfinishedRuns:      unfinished,
@@ -241,11 +239,10 @@ func initDaemonServices(ctx context.Context, cfg *daemonConfig, db *storage.SQLi
 // mode (scheduling, pending-run resume, run_on_start, missed-tick catch-up) so
 // initDaemonServices can fold them into the returned daemonServices.
 type standaloneBoot struct {
-	scheduler        *runtime.Scheduler
-	schedLoc         *time.Location
-	schedResult      runtime.ScheduleResult
-	runOnStartResult runtime.RunOnStartResult
-	catchUpResult    runtime.CatchUpResult
+	scheduler     *runtime.Scheduler
+	schedLoc      *time.Location
+	schedResult   runtime.ScheduleResult
+	catchUpResult runtime.CatchUpResult
 	// catchUpNow and catchUpAnchors/catchUpSnapshotErrors are captured by
 	// SnapshotCatchupAnchors before the scheduler starts or run_on_start
 	// fires — see the comment in startStandaloneScheduling. The deferred
@@ -302,7 +299,6 @@ func startStandaloneScheduling(ctx context.Context, db *storage.SQLiteDatabase, 
 	} else if runOnStartResult.Triggered > 0 {
 		slog.Debug("run_on_start firing completed", "triggered", runOnStartResult.Triggered)
 	}
-	boot.runOnStartResult = runOnStartResult
 
 	return boot
 }

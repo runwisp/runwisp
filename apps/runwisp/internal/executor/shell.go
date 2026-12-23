@@ -126,6 +126,14 @@ func runParams(run *model.Run) map[string]string {
 	return run.Params
 }
 
+// runSlot is the instance slot the run holds and its ID, zero without a run.
+func runSlot(run *model.Run) (instanceIndex int, runID string) {
+	if run == nil {
+		return 0, ""
+	}
+	return run.InstanceIndex, run.ID
+}
+
 // resolveWorkingDir expands a leading `~` against the run-as user's home.
 //
 // config.Load absolutizes working_dir already, except a `~` on a task that
@@ -185,13 +193,13 @@ func startCmd(cmd *exec.Cmd, grace time.Duration, stopSig syscall.Signal, cred *
 		return nil, startError(err, cred, startErrPrefix)
 	}
 
-	var waitOnce sync.Once
+	closeDone := sync.OnceFunc(func() { close(done) })
 	return &Process{
 		Stdout: stdout,
 		Stderr: stderr,
 		Wait: func() (int, error) {
 			err := cmd.Wait()
-			waitOnce.Do(func() { close(done) })
+			closeDone()
 			return exitCodeFromError(err), err
 		},
 		ForceKill: func() {

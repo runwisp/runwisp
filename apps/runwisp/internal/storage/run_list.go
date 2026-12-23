@@ -307,10 +307,6 @@ func (db *SQLiteDatabase) queryRuns(ctx context.Context, q RunQuery, walk bool) 
 	return runs, db.summarizeSkipStreaks(ctx, q.Filter, runs)
 }
 
-// sqliteTimeLayout is how the driver (_time_format=sqlite) writes a time, so
-// a timestamp an aggregate returns as text parses back.
-const sqliteTimeLayout = "2006-01-02 15:04:05.999999999-07:00"
-
 // summarizeSkipStreaks sets SkipStreak on each listed run that stands for a
 // streak of more than one skipped run matching the filter.
 func (db *SQLiteDatabase) summarizeSkipStreaks(ctx context.Context, filter model.RunFilter, runs []model.Run) error {
@@ -341,8 +337,8 @@ func (db *SQLiteDatabase) summarizeSkipStreaks(ctx context.Context, filter model
 		if count < 2 {
 			continue
 		}
-		first, err1 := time.Parse(sqliteTimeLayout, firstAt)
-		last, err2 := time.Parse(sqliteTimeLayout, lastAt)
+		first, err1 := time.Parse(storedTimeLayout, firstAt)
+		last, err2 := time.Parse(storedTimeLayout, lastAt)
 		if err := errors.Join(err1, err2); err != nil {
 			return fmt.Errorf("summarize skip streaks: %w", err)
 		}

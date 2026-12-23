@@ -4,9 +4,10 @@
 import { test, expect } from "./fixtures/test-base";
 import {
     expectRunDetailMatchesApi,
+    holdRoute,
     markAllReadViaAPI,
     runVerdict,
-    triggerRunViaAPI,
+    seedEndedRun,
     triggerRunViaUI,
     waitForRunEnded,
     waitForUnreadNotification,
@@ -28,7 +29,7 @@ test.describe("task execution", () => {
 
         // Poll the API for this run's terminal record before asserting on it —
         // this is the source of truth for the outcome, exit code, and timing.
-        const apiRun = await waitForRunEnded(page, "echo-task", triggered.id, daemonState.token);
+        const apiRun = await waitForRunEnded(page, triggered.id, daemonState.token);
         expect(apiRun.endReason).toBe("succeeded");
         expect(apiRun.exitCode).toBe(0);
 
@@ -57,7 +58,7 @@ test.describe("task execution", () => {
         // so asserting on "the latest run" would race the run we just triggered.
         const triggered = await triggerRunViaUI(page, "fail-task");
 
-        const apiRun = await waitForRunEnded(page, "fail-task", triggered.id, daemonState.token);
+        const apiRun = await waitForRunEnded(page, triggered.id, daemonState.token);
         expect(apiRun.endReason).toBe("failed");
         expect(apiRun.exitCode).toBe(1);
 
@@ -115,7 +116,7 @@ test.describe("task execution", () => {
         // Trigger via the Run button and wait for this run to finish before
         // asserting — the panel may otherwise show a prior run's badge.
         const triggered = await triggerRunViaUI(page, "echo-task");
-        await waitForRunEnded(page, "echo-task", triggered.id, daemonState.token);
+        await waitForRunEnded(page, triggered.id, daemonState.token);
 
         await expect(runVerdict(page, "succeeded")).toBeVisible({ timeout: 30_000 });
 
@@ -136,7 +137,7 @@ test.describe("task execution", () => {
         // Trigger via the Run button and wait for it to finish, so the activity
         // feed has a completed run to surface.
         const triggered = await triggerRunViaUI(page, "echo-task");
-        await waitForRunEnded(page, "echo-task", triggered.id, daemonState.token);
+        await waitForRunEnded(page, triggered.id, daemonState.token);
         await expect(runVerdict(page, "succeeded")).toBeVisible({ timeout: 30_000 });
 
         // Navigate to dashboard
@@ -154,11 +155,9 @@ test.describe("task execution", () => {
         // Two ended runs so there's an older run distinct from the default
         // (newest) selection. The verdict carries the shown run's full ULID,
         // which keys assertions to the selected run.
-        const older = await triggerRunViaAPI(page, "echo-task", daemonState.token);
-        await waitForRunEnded(page, "echo-task", older.id, daemonState.token);
+        const older = await seedEndedRun(page, "echo-task", daemonState.token);
         // ...so the rail has at least two runs to switch between.
-        const newer = await triggerRunViaAPI(page, "echo-task", daemonState.token);
-        await waitForRunEnded(page, "echo-task", newer.id, daemonState.token);
+        const newer = await seedEndedRun(page, "echo-task", daemonState.token);
 
         // Deep link straight to the OLDER run via its path segment — it must
         // override the default newest-run selection (the read path).
@@ -188,8 +187,7 @@ test.describe("task execution", () => {
         authenticatedPage: page,
         daemonState,
     }) => {
-        const first = await triggerRunViaAPI(page, "echo-task", daemonState.token);
-        await waitForRunEnded(page, "echo-task", first.id, daemonState.token);
+        const first = await seedEndedRun(page, "echo-task", daemonState.token);
 
         await page.goto("/tasks/echo-task");
         const verdict = page.getByTestId("run-verdict");
@@ -197,8 +195,7 @@ test.describe("task execution", () => {
 
         // A run started elsewhere (here the API, like a schedule or the CLI)
         // lands at the top of the rail but must not replace the shown run.
-        const second = await triggerRunViaAPI(page, "echo-task", daemonState.token);
-        await waitForRunEnded(page, "echo-task", second.id, daemonState.token);
+        const second = await seedEndedRun(page, "echo-task", daemonState.token);
         await expect(page.locator(`main [data-run-id="${second.id}"]`)).toBeVisible();
 
         await expect(verdict).toHaveAttribute("data-run", first.id);
@@ -210,19 +207,13 @@ test.describe("task execution", () => {
         daemonState,
     }) => {
         // echo-task must have history, so "No runs yet" would be a lie.
-        const run = await triggerRunViaAPI(page, "echo-task", daemonState.token);
-        await waitForRunEnded(page, "echo-task", run.id, daemonState.token);
+        await seedEndedRun(page, "echo-task", daemonState.token);
 
         await page.goto("/tasks/fail-task");
         await expect(page.getByRole("heading", { name: "fail-task", level: 1 })).toBeVisible();
 
         // Hold echo-task's run list open until we release it (a slow connection).
-        let releaseRuns: () => void = () => {};
-        const runsGate = new Promise<void>((resolve) => (releaseRuns = resolve));
-        await page.route(/\/api\/runs\?.*taskName=echo-task/, async (route) => {
-            await runsGate;
-            await route.continue();
-        });
+        const releaseRuns = await holdRoute(page, /\/api\/runs\?.*taskName=echo-task/);
 
         await page.getByRole("link", { name: "echo-task", exact: true }).first().click();
         await expect(page).toHaveURL(/\/tasks\/echo-task/);
@@ -258,11 +249,9 @@ test.describe("task execution", () => {
         authenticatedPage: page,
         daemonState,
     }) => {
-        const older = await triggerRunViaAPI(page, "echo-task", daemonState.token);
-        await waitForRunEnded(page, "echo-task", older.id, daemonState.token);
+        await seedEndedRun(page, "echo-task", daemonState.token);
         // ...so the rail has at least two runs to switch between.
-        const newer = await triggerRunViaAPI(page, "echo-task", daemonState.token);
-        await waitForRunEnded(page, "echo-task", newer.id, daemonState.token);
+        const newer = await seedEndedRun(page, "echo-task", daemonState.token);
 
         await page.goto(`/tasks/echo-task/${newer.id}`);
         const main = page.getByRole("main");
@@ -270,12 +259,7 @@ test.describe("task execution", () => {
 
         // Hold every log page open from here on (a slow connection), then pick
         // another run from the history rail: an in-page switch, not a reload.
-        let releaseLog: () => void = () => {};
-        const logGate = new Promise<void>((resolve) => (releaseLog = resolve));
-        await page.route("**/api/runs/*/log*", async (route) => {
-            await logGate;
-            await route.continue();
-        });
+        const releaseLog = await holdRoute(page, "**/api/runs/*/log*");
 
         await main.getByRole("button").filter({ hasText: "succeeded" }).nth(1).click();
         await expect(page).not.toHaveURL(new RegExp(newer.id));
@@ -290,8 +274,7 @@ test.describe("task execution", () => {
         authenticatedPage: page,
         daemonState,
     }) => {
-        const run = await triggerRunViaAPI(page, "echo-task", daemonState.token);
-        await waitForRunEnded(page, "echo-task", run.id, daemonState.token);
+        await seedEndedRun(page, "echo-task", daemonState.token);
 
         await page.setViewportSize({ width: 390, height: 844 });
         await page.goto("/tasks/echo-task");
@@ -315,8 +298,7 @@ test.describe("task execution", () => {
         daemonState,
     }) => {
         await markAllReadViaAPI(page, daemonState.token);
-        const run = await triggerRunViaAPI(page, "fail-task", daemonState.token);
-        await waitForRunEnded(page, "fail-task", run.id, daemonState.token);
+        const run = await seedEndedRun(page, "fail-task", daemonState.token);
         await waitForUnreadNotification(page, daemonState.token);
 
         await page.setViewportSize({ width: 390, height: 844 });
