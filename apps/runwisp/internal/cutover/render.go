@@ -45,8 +45,8 @@ func Render(w io.Writer, p Plan) {
 			"only after the unit exists, and if RunWisp then fails to start, cron is unmasked and\n"+
 			"restarted rather than leaving this box with no scheduler.\n", unitNames(p.Evidence.CronUnit))
 	}
-	if !p.MasksCron {
-		fmt.Fprintln(w, "\nNothing to mask — this host has no cron systemd unit, so RunWisp owns these\n"+
+	if !p.MasksCron && !p.NothingToDo() {
+		fmt.Fprintln(w, "\nThere is nothing to mask: this host has no cron service, so RunWisp owns these\n"+
 			"jobs the moment it starts.")
 	}
 	if p.Evidence.Scan.Mails && !p.NothingToDo() {
@@ -69,9 +69,9 @@ func renderOutputNotes(w io.Writer, p Plan) {
 	if n := p.Evidence.Scan.HiddenOutput; n > 0 {
 		fmt.Fprintf(w, "\n%s output (to a log file, say), so %s in RunWisp\n"+
 			"won't show it. To see it in RunWisp, remove the redirect from the crontab line,\n"+
-			"then run sudo runwisp reload.\n",
+			"then run %s.\n",
 			textutil.Count(n, "job still redirects its", "jobs still redirect their"),
-			textutil.Pluralize(n, "its runs", "their runs"))
+			textutil.Pluralize(n, "its runs", "their runs"), p.ReloadCommand)
 	}
 }
 
@@ -99,7 +99,7 @@ func renderFindings(w io.Writer, p Plan) {
 		if skipped := ev.Scan.Jobs - ev.Scan.Live; skipped > 0 {
 			fmt.Fprintf(w, "  (%d of them %s a fix first and would not run)\n", skipped, textutil.Pluralize(skipped, "needs", "need"))
 		}
-		if ev.Scan.Live > 0 {
+		if ev.Scan.Live > 0 && !p.NothingToDo() {
 			fmt.Fprintln(w, "  A run that would overlap the previous one now waits for it instead of\n"+
 				"  starting alongside it, as cron did (on_overlap = \"queue\").")
 		}
@@ -116,6 +116,9 @@ func renderFindings(w io.Writer, p Plan) {
 		fmt.Fprintf(w, "Left out %s that %s nothing on this box:\n  %s\n",
 			textutil.Count(len(noop), "job", "jobs"), textutil.Pluralize(len(noop), "does", "do"),
 			strings.Join(noop, "\n  "))
+	}
+	if refuses := ev.Scan.CronRefuses; len(refuses) > 0 {
+		fmt.Fprintf(w, "Cron ignores these, and so does RunWisp:\n  %s\n", strings.Join(refuses, "\n  "))
 	}
 }
 

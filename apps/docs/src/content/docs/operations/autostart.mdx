@@ -44,7 +44,7 @@ A few things it checks:
   `/usr/local/bin`. A Homebrew install points at `opt/runwisp`, which
   survives `brew upgrade`.
 - **Root runs only root's binary.** For the system service, a binary that isn't
-  owned by root (like `~/.local/bin/runwisp`) is copied to
+  owned by root, or that sits under `/home` or `/root`, is copied to
   `/usr/local/bin/runwisp` first, and the unit runs the copy. A copy in your
   home directory is then replaced with a link to it, so `runwisp` and
   `sudo runwisp` run the same binary. Upgrade it with `sudo runwisp upgrade`.

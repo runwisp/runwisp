@@ -317,11 +317,10 @@ user = "alice"
 	assert.Equal(t, "bob", findTask(t, cfg, "backup-bob").RunUser)
 }
 
-// TestIncludeCron_SymlinkInGlobIsSkippedAndBlocksTakeover: Debian's crond runs a
-// root-owned symlink in /etc/cron.d, but the trust check refuses symlinks (see
-// TestCronTrust_SymlinkRefused). Those jobs therefore stop after a takeover, so the
-// finding must be Skipped: that is what makes the takeover plan block on it.
-func TestIncludeCron_SymlinkInGlobIsSkippedAndBlocksTakeover(t *testing.T) {
+// TestIncludeCron_SymlinkInCronDIsRead: packages and config management install
+// root-owned symlinks into /etc/cron.d, and cron runs them. Refusing them blocked
+// every takeover on such a host.
+func TestIncludeCron_SymlinkInCronDIsRead(t *testing.T) {
 	dir := writeFileTree(t, map[string]string{
 		"runwisp.toml": `
 [daemon]
@@ -331,24 +330,59 @@ include_cron = ["cron.d/*"]
 		"elsewhere/job": "0 4 * * * root /usr/local/bin/linked.sh\n",
 	})
 	stubCronUsers(t, "root")
-	link := filepath.Join(dir, "cron.d", "linked")
-	require.NoError(t, os.Symlink(filepath.Join(dir, "elsewhere", "job"), link))
+	require.NoError(t, os.Symlink("../elsewhere/job", filepath.Join(dir, "cron.d", "linked")))
 
 	cfg := loadTree(t, dir)
-	assert.Equal(t, []string{"live"}, taskNames(cfg))
-	var found *CronFinding
-	for i := range cfg.CronFindings {
-		if cfg.CronFindings[i].File == link {
-			found = &cfg.CronFindings[i]
-		}
-	}
-	require.NotNil(t, found, "the symlink was passed over silently")
-	assert.True(t, found.Skipped, "crond may run it, so it has stopped running")
-	assert.Contains(t, found.Reason, "symlink")
+	assert.ElementsMatch(t, []string{"linked", "live"}, taskNames(cfg))
 
 	scan := ScanCronSources([]string{"cron.d/*"}, filepath.Join(dir, "runwisp.toml"))
-	require.Len(t, scan.Skipped, 1, "the takeover gate reads Skipped")
-	assert.Contains(t, scan.Skipped[0], link)
+	assert.Empty(t, scan.Skipped)
+	assert.Equal(t, 2, scan.Jobs)
+}
+
+// TestScanCronSources_WhatCronIgnoresDoesNotBlock: cron ignores a group-writable
+// file and a line whose user doesn't exist, so leaving them out loses nothing. A
+// takeover reports them and goes on.
+func TestScanCronSources_WhatCronIgnoresDoesNotBlock(t *testing.T) {
+	dir := writeFileTree(t, map[string]string{
+		"runwisp.toml": `
+[daemon]
+include_cron = ["cron.d/*"]
+`,
+		"cron.d/live":  "0 3 * * * root /usr/local/bin/live.sh\n",
+		"cron.d/loose": "0 4 * * * root /usr/local/bin/loose.sh\n",
+		"cron.d/gone":  "0 5 * * * departed /usr/local/bin/gone.sh\n",
+	})
+	stubCronUsers(t, "root")
+	require.NoError(t, os.Chmod(filepath.Join(dir, "cron.d", "loose"), 0o666))
+
+	scan := ScanCronSources([]string{"cron.d/*"}, filepath.Join(dir, "runwisp.toml"))
+	assert.Empty(t, scan.Blocked)
+	assert.Empty(t, scan.Skipped)
+	assert.Equal(t, 1, scan.Jobs)
+	require.Len(t, scan.CronRefuses, 2)
+	refuses := strings.Join(scan.CronRefuses, "\n")
+	assert.Contains(t, refuses, "loose")
+	assert.Contains(t, refuses, "departed")
+
+	assert.Equal(t, []string{"live"}, taskNames(loadTree(t, dir)))
+}
+
+// TestMergeCronSources_OnlyFilesCronIgnores: a glob whose only match cron ignores
+// too is a config that loads with nothing in it, not one that can't.
+func TestMergeCronSources_OnlyFilesCronIgnores(t *testing.T) {
+	dir := writeFileTree(t, map[string]string{
+		"runwisp.toml": `
+[daemon]
+include_cron = ["cron.d/*"]
+`,
+		"cron.d/loose": "0 4 * * * root /usr/local/bin/loose.sh\n",
+	})
+	require.NoError(t, os.Chmod(filepath.Join(dir, "cron.d", "loose"), 0o666))
+
+	cfg := loadTree(t, dir)
+	require.Len(t, cfg.CronFindings, 1)
+	assert.Contains(t, cfg.CronFindings[0].Reason, "cron ignores this file")
 }
 
 // TestIncludeCron_FindingLineMatchesCrontabList: Debian's crontab writes a
@@ -846,18 +880,33 @@ func TestCronTrust_GroupWritableFileRefusedEvenIfSticky(t *testing.T) {
 	require.ErrorContains(t, err, "writable by its group")
 }
 
-// TestCronTrust_SymlinkRefused: a symlinked source can be repointed at attacker
-// content after the ownership check, so the check must reject it outright rather
-// than follow it to a (currently) trusted target.
-func TestCronTrust_SymlinkRefused(t *testing.T) {
+// TestCronTrust_Symlink: every link on the way is checked like the file itself, so
+// a link is only as good as the file and the directories it leads through.
+func TestCronTrust_Symlink(t *testing.T) {
 	dir := t.TempDir()
 	realPath := filepath.Join(dir, "real")
 	require.NoError(t, os.WriteFile(realPath, []byte("0 3 * * * /bin/true\n"), 0o600))
 	link := filepath.Join(dir, "link")
 	require.NoError(t, os.Symlink(realPath, link))
+	require.NoError(t, assertCronFileTrusted(link, ""))
 
-	err := assertCronFileTrusted(link, "")
-	require.ErrorContains(t, err, "symlink")
+	require.NoError(t, os.Chmod(realPath, 0o666))
+	require.ErrorContains(t, assertCronFileTrusted(link, ""), realPath)
+	require.NoError(t, os.Chmod(realPath, 0o600))
+
+	loose := filepath.Join(dir, "loose")
+	require.NoError(t, os.Mkdir(loose, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(loose, "job"), nil, 0o600))
+	require.NoError(t, os.Chmod(loose, 0o777))
+	through := filepath.Join(dir, "through")
+	require.NoError(t, os.Symlink("loose/job", through))
+	require.ErrorContains(t, assertCronFileTrusted(through, ""), "world-writable")
+
+	loop := filepath.Join(dir, "loop")
+	require.NoError(t, os.Symlink("loop", loop))
+	require.ErrorContains(t, assertCronFileTrusted(loop, ""), "too many symlinks")
+
+	require.ErrorContains(t, assertCronLinksTrusted(link, -1, false), "symlink", "cron follows none in its spool")
 }
 
 // TestCronTrust_WorldWritableAncestorRefused: a writable directory anywhere on
@@ -1087,14 +1136,14 @@ include_cron = ["cron.d/*"]
 
 	require.Len(t, cfg.CronFindings, 1)
 	f := cfg.CronFindings[0]
-	assert.True(t, f.Skipped, "a job that isn't running has to say so")
+	assert.False(t, f.Skipped, "cron wasn't running it either, so a takeover may go on")
+	assert.Contains(t, f.Reason, "cron ignores this line")
 	assert.Equal(t, 1, f.Line, "the operator needs file:line, not a derived task name")
 	assert.Contains(t, f.Reason, "echo")
 
 	// And it reaches the operator: this is the warning list boot and `runwisp
 	// validate` both print.
 	warnings := strings.Join(cronSourceWarnings(cfg), "\n")
-	assert.Contains(t, warnings, "cron source: skipped")
 	assert.Contains(t, warnings, "cron.d/broken")
 }
 

@@ -5,7 +5,9 @@ package cronprobe
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"testing"
@@ -79,6 +81,12 @@ func TestProbe(t *testing.T) {
 		ServiceProbe = func([]string) (bool, bool, bool) { return active, enabled, ok }
 		t.Cleanup(func() { ServiceProbe = prev })
 	}
+	stubServiceProbeFor := func(t *testing.T, active string) {
+		t.Helper()
+		prev := ServiceProbe
+		ServiceProbe = func(units []string) (bool, bool, bool) { return slices.Contains(units, active), false, true }
+		t.Cleanup(func() { ServiceProbe = prev })
+	}
 	stubPidFiles := func(t *testing.T, paths ...string) {
 		t.Helper()
 		prev := PidFiles
@@ -125,11 +133,7 @@ func TestProbe(t *testing.T) {
 	// anacron owns /etc/anacrontab whether or not cron runs, so a box that retired
 	// cron but not anacron must still hold the anacrontab jobs, and only those.
 	t.Run("anacron is asked about on its own", func(t *testing.T) {
-		prev := ServiceProbe
-		ServiceProbe = func(units []string) (bool, bool, bool) {
-			return slices.Contains(units, "anacron.timer"), false, true
-		}
-		t.Cleanup(func() { ServiceProbe = prev })
+		stubServiceProbeFor(t, "anacron.timer")
 		got := Probe()
 		assert.False(t, got.Live)
 		assert.True(t, got.AnacronLive)
@@ -142,6 +146,21 @@ func TestProbe(t *testing.T) {
 		assert.True(t, Probe().AnacronLive)
 	})
 
+	// RHEL, Fedora and Arch have no anacron unit: cron starts it from
+	// /etc/cron.hourly. Without this, RunWisp and anacron both ran the anacrontab.
+	t.Run("anacron started from cron.hourly lives with cron", func(t *testing.T) {
+		prev := hourlyAnacronPath
+		t.Cleanup(func() { hourlyAnacronPath = prev })
+		hourlyAnacronPath = livePid // any file that exists
+		stubServiceProbeFor(t, "crond.service")
+		got := Probe()
+		assert.True(t, got.AnacronLive)
+		assert.Equal(t, "(anacron) is running", got.AnacronState)
+
+		stubServiceProbe(t, false, false, true)
+		assert.Equal(t, State{}, Probe(), "cron is retired, so nothing starts anacron")
+	})
+
 	// Checking existence alone made a crond that crashed without cleaning up its
 	// pidfile — or a stale file baked into an image — look live forever.
 	t.Run("a stale pidfile is not a live daemon", func(t *testing.T) {
@@ -149,6 +168,33 @@ func TestProbe(t *testing.T) {
 		stubPidFiles(t, deadPid, junkPid, filepath.Join(dir, "missing.pid"))
 		assert.Equal(t, State{}, Probe())
 	})
+}
+
+// TestStrayCron: a cron started by hand or by an operator's own unit ran next to
+// RunWisp unnoticed, because systemd knew no cron unit. The pidfile alone is not
+// enough: it can outlive cron.
+func TestStrayCron(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("reads /proc")
+	}
+	dir := t.TempDir()
+	pidfile := filepath.Join(dir, "crond.pid")
+	prev := PidFiles
+	t.Cleanup(func() { PidFiles = prev })
+	PidFiles = []string{pidfile}
+
+	require.NoError(t, os.WriteFile(pidfile, []byte(strconv.Itoa(os.Getpid())), 0o600))
+	assert.False(t, StrayCron(), "a live process that isn't cron")
+
+	sleep, err := exec.LookPath("sleep")
+	require.NoError(t, err)
+	crond := filepath.Join(dir, "crond")
+	require.NoError(t, os.Symlink(sleep, crond))
+	cmd := exec.Command(crond, "60")
+	require.NoError(t, cmd.Start())
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	require.NoError(t, os.WriteFile(pidfile, []byte(strconv.Itoa(cmd.Process.Pid)+"\n"), 0o600))
+	assert.True(t, StrayCron())
 }
 
 // TestProbe_SystemctlWithoutSystemd is the WSL / container case: systemctl is on

@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/runwisp/runwisp/apps/runwisp/internal/account"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/cronspec"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/textutil"
@@ -67,6 +68,14 @@ type CronOptions struct {
 	// nothing on this host is left out with a note (see noopGuard). Nil imports
 	// every guarded job as written.
 	HostStat func(string) (fs.FileInfo, error)
+	// Seed is mixed into the time picked for a random range (`0~59 3 * * *`), so
+	// that hosts sharing one crontab don't all pick the same one. Normally the
+	// hostname.
+	Seed string
+	// SkipHourlyAnacron leaves HourlyAnacronPath out of a job that runs
+	// /etc/cron.hourly. Set it when RunWisp also reads /etc/anacrontab: that
+	// script starts anacron, which would run every job in it a second time.
+	SkipHourlyAnacron bool
 }
 
 // cronWrappers don't name the real program, so the name deriver skips past them.
@@ -223,7 +232,7 @@ func isCommentedOutJob(comment string) bool {
 	if !ok {
 		return false
 	}
-	return j.runOnStart || cronspec.Validate(j.schedule, "") == nil
+	return j.runOnStart || validSchedule(j.schedule)
 }
 
 // isRunwispMarker reports the `# runwisp: …` note promote leaves above a job it
@@ -373,16 +382,16 @@ func (cp *crontabParser) importJob(line string) bool {
 	// What is left after a leading `cd DIR &&` is what RunWisp runs, so it also
 	// identifies the entry on re-import.
 	cwd, asWritten := splitLeadingCd(command)
-	// `>/dev/null 2>&1` was there to stop cron's mail. RunWisp sends none, and
-	// the redirect would leave the run log empty.
-	run, devNull := dropDevNullRedirect(asWritten)
+	run, devNull, skipsAnacron := cp.runCommand(asWritten)
 	cc.run = run
 
 	base := deriveCronName(command)
-	if why, noop := noopGuard(command, cp.opts.HostStat); noop {
-		cp.addItem(base).note(NoteNoopHere, why+", so its guard makes it do nothing on this box")
+	if why := cp.noopReason(command, j.schedule); why != "" {
+		cp.addItem(base).note(NoteNoopHere, why)
 		return true
 	}
+	written := j.schedule
+	j.schedule = pickRandomTimes(j.schedule, cp.opts.Seed+"\n"+line)
 	owner := cp.applyOwner(j)
 	id := OwnedEntry{Kind: model.KindTask, Run: run, User: owner, Schedule: cronSchedule(j.schedule, j.runOnStart)}
 	base, description, legacy := cp.nameJob(base, command, asWritten, id)
@@ -397,6 +406,17 @@ func (cp *crontabParser) importJob(line string) bool {
 				"Re-run with --system to split it out, or --system=false to accept it as written.")
 	}
 	b := block{header: "tasks." + name}
+	if j.schedule != written {
+		ref.note(NoteRandomTimePicked,
+			"cron picks a random time for "+written+" each time it loads the crontab; RunWisp picked "+j.schedule+" for this host and keeps it.")
+		b.lead = append(b.lead, "Picked from the crontab's random range "+written+".")
+	}
+	if skipsAnacron {
+		ref.note(NoteHourlyAnacron,
+			"runs everything in /etc/cron.hourly except 0anacron, which starts anacron: RunWisp runs the jobs in "+
+				AnacrontabPath+" itself.")
+		b.lead = append(b.lead, "Skips 0anacron: RunWisp runs the jobs in "+AnacrontabPath+" itself.")
+	}
 	// The note only lives in this report. The comment travels with the table
 	// through promote.
 	if devNull != "" {
@@ -439,6 +459,31 @@ func (cp *crontabParser) importJob(line string) bool {
 	cp.applyCommand(&b, ref, cc)
 	ref.emit(name, model.KindTask, id.Schedule, run, withEnv(b, cp.env)...)
 	return true
+}
+
+// runCommand is the command RunWisp runs for one written in a crontab. Cron
+// mails what a job prints, so `>/dev/null 2>&1` was there to keep it quiet.
+// RunWisp sends no mail, and output thrown away is output no run log can show,
+// so the redirect goes and comes back as devNull. See dropDevNullRedirect.
+func (cp *crontabParser) runCommand(asWritten string) (run, devNull string, skipsAnacron bool) {
+	if cp.opts.SkipHourlyAnacron {
+		if hourly, ok := withoutHourlyAnacron(asWritten); ok {
+			return hourly, "", true
+		}
+	}
+	run, devNull = dropDevNullRedirect(asWritten)
+	return run, devNull, false
+}
+
+// noopReason says why a job never does anything on this host, or is empty.
+func (cp *crontabParser) noopReason(command, schedule string) string {
+	if why, noop := noopGuard(command, cp.opts.HostStat); noop {
+		return why + ", so its guard makes it do nothing on this box"
+	}
+	if cp.opts.HostStat != nil && cronspec.NeverFires(schedule) {
+		return schedule + " names a day that never comes, so cron never runs it"
+	}
+	return ""
 }
 
 // noteProgramNotOnPath flags a job whose program cron's PATH can't find but the
@@ -516,7 +561,9 @@ type cronJobLine struct {
 // splitCronJobLine splits a job line into schedule, user and command, for both the
 // @keyword shorthand and the five-field form. In system mode it peels the user
 // column off both, since `@reboot root /usr/bin/foo` is valid in /etc/crontab.
+// A leading `-` (cronie, SUSE: don't syslog this job) is dropped.
 func splitCronJobLine(line string, system bool) (cronJobLine, bool) {
+	line = strings.TrimPrefix(line, "-")
 	if strings.HasPrefix(line, "@") {
 		return splitCronDescriptorLine(line, system)
 	}
@@ -596,10 +643,14 @@ func (cp *crontabParser) applyCommand(b *block, ref itemRef, cc cronCommand) {
 // column would put `/usr/bin/foo` in `user` and fail on every firing.
 //
 // Nothing is emitted for such a line; crond skips it too. The shape check misses
-// `* * * * * echo "ticked"`, so with CronOptions.UserExists the field also has to
-// be an account, which is crond's own rule.
+// `* * * * * echo "ticked"`, so with CronOptions.UserExists being an account is
+// the whole test, which also allows directory names like `jane.doe`.
 func (cp *crontabParser) noteSuspectUserColumn(line, user string) bool {
 	if user == "" {
+		return false
+	}
+	exists := cp.opts.UserExists
+	if exists != nil && exists(user) {
 		return false
 	}
 	if !isLikelyUsername(user) {
@@ -608,15 +659,12 @@ func (cp *crontabParser) noteSuspectUserColumn(line, user string) bool {
 				"user column between the schedule and the command, so nothing was imported for this.")
 		return true
 	}
-	if cp.opts.UserExists != nil && !cp.opts.UserExists(user) {
+	if exists != nil {
 		cp.addItem(line).note(NoteUserColumnSuspect,
 			"the sixth field is "+user+", which resolves to no account on this machine — a system "+
 				"crontab line needs a user column between the schedule and the command, and this "+
-				"line looks like one written without it, so nothing was imported for this. If "+
-				user+" is an NSS/LDAP/SSSD account rather than one in /etc/passwd, a RunWisp binary "+
-				"built with CGO_ENABLED=0 (the default release build) can't see it either and will "+
-				"refuse this line the same way — check with `getent passwd "+user+"` if that's the "+
-				"box. Otherwise, add the user (or create the account) and reload.")
+				"line looks like one written without it, so nothing was imported for this. "+
+				"Add the user (or create the account) and reload.")
 		return true
 	}
 	return false
@@ -832,7 +880,7 @@ func looksLikeCronFields(schedule string) bool {
 		return true
 	}
 	for _, word := range strings.FieldsFunc(strings.ToLower(schedule), func(r rune) bool {
-		return strings.ContainsRune(" \t0123456789*/,-?#", r)
+		return strings.ContainsRune(" \t0123456789*/,-?#~", r)
 	}) {
 		if !cronNames[word] {
 			return false
@@ -872,7 +920,7 @@ func (cp *crontabParser) looksLikeUserColumn(line string) bool {
 		return false
 	}
 	// Without the timezone: a bad CRON_TZ doesn't change what a line looks like.
-	if !j.runOnStart && cronspec.Validate(j.schedule, "") != nil {
+	if !j.runOnStart && !validSchedule(j.schedule) {
 		return false
 	}
 	if !isLikelyUsername(j.user) {
@@ -880,7 +928,7 @@ func (cp *crontabParser) looksLikeUserColumn(line string) bool {
 	}
 	exists, onPath := cp.opts.UserExists, cp.opts.OnPath
 	if exists == nil {
-		exists = SystemUserExists
+		exists = account.Exists
 	}
 	if onPath == nil {
 		onPath = func(name string) bool { _, err := exec.LookPath(name); return err == nil }

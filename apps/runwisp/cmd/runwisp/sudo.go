@@ -19,9 +19,16 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/update"
 )
 
-// sudoSecurePath is sudo's PATH on mainstream distros. A binary outside it, such
-// as one in ~/.local/bin, has to be named by its full path.
-var sudoSecurePath = []string{"/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin", "/snap/bin"}
+// sudoFinds reports whether sudo's secure_path has dir. Only root can read it,
+// and RHEL and openSUSE leave /usr/local/bin out, so other distros get the full
+// path. A var so tests can describe either host.
+var sudoFinds = func(dir string) bool {
+	if slices.Contains([]string{"/usr/sbin", "/usr/bin", "/sbin", "/bin"}, dir) {
+		return true
+	}
+	_, err := os.Stat("/etc/debian_version")
+	return slices.Contains([]string{"/usr/local/sbin", "/usr/local/bin"}, dir) && (err == nil || runtime.GOOS == "darwin")
+}
 
 // sudoRunwisp renders `sudo runwisp <args>`, with an absolute path when sudo's
 // PATH doesn't find this binary.
@@ -54,7 +61,7 @@ func rootRunwispFor(hasSudo bool, exe string, args ...string) string {
 
 func sudoRunwispFor(exe string, args ...string) string {
 	name := "runwisp"
-	if exe != "" && !slices.Contains(sudoSecurePath, filepath.Dir(exe)) {
+	if exe != "" && !sudoFinds(filepath.Dir(exe)) {
 		name = exe
 	}
 	words := []string{"sudo", textutil.ShellWord(name)}

@@ -97,6 +97,7 @@ func newTakeoverHarness(t *testing.T) *takeoverHarness {
 			},
 			GOOS:          "linux",
 			SystemdBooted: func() bool { return true },
+			StrayCron:     func() bool { return false },
 			Euid:          h.euid,
 			Scan: func(_ []string, cfgPath string) config.CronScan {
 				return config.ScanCronSources([]string{filepath.Join(crontabs, "*")}, cfgPath)
@@ -139,6 +140,7 @@ func writeLivePidFile(t *testing.T, dir string) {
 // TestRunTakeover_WorksFromNothing is the regression test at the command level:
 // a box with cron jobs and no runwisp.toml used to be told to go author one.
 func TestRunTakeover_WorksFromNothing(t *testing.T) {
+	debianSudo(t)
 	h := newTakeoverHarness(t)
 
 	require.NoError(t, h.run(t, h.flags()))
@@ -313,7 +315,7 @@ func TestRunTakeover_SingleBlockerKeepsItsOwnTitle(t *testing.T) {
 func TestRunTakeover_NothingToDoIsANoop(t *testing.T) {
 	h := newTakeoverHarness(t)
 	h.inst.Plan = autostart.Plan{Kind: autostart.PlanNoop}
-	h.inst.Stat = autostart.Status{Installed: true, Autostart: true, Running: true}
+	h.inst.Stat = autostart.Status{Installed: true, Autostart: true, Running: true, CronMasked: true}
 	h.inst.CronActive = false
 	dir := filepath.Dir(h.cfgPath)
 	h.configBody = "[daemon]\ninclude_cron = [\"" + filepath.Join(dir, "crontabs", "*") + "\"]\n"
@@ -409,6 +411,7 @@ func TestPrintTakeoverDone_SSHTunnel(t *testing.T) {
 // replaces the binary it runs from, so the hint must name that copy rather
 // than the home binary the operator typed takeover with.
 func TestPrintTakeoverDone_UpgradeNamesTheUnitBinary(t *testing.T) {
+	debianSudo(t)
 	cfg := Flags{CfgFile: filepath.Join(t.TempDir(), "none.toml")}
 
 	var out bytes.Buffer

@@ -45,8 +45,8 @@ that makes them RunWisp's.
 
 Order matters, and nothing is destructive until RunWisp is in place: the config
 and unit are written first, cron is masked second, RunWisp is started third. If
-RunWisp fails to start, cron is unmasked and restarted rather than leaving the
-box with no scheduler at all. ` + "`runwisp service uninstall`" + ` hands cron back.
+RunWisp fails to start or crashes right away, cron is unmasked and restarted
+rather than leaving the box with no scheduler at all. ` + "`runwisp service uninstall`" + ` hands cron back.
 
 ` + "`--dry-run`" + ` prints the plan and stops, always — including the cases that cannot
 proceed, so you can see what would need fixing. Re-running a finished

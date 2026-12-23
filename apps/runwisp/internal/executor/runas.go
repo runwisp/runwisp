@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"syscall"
 
+	"github.com/runwisp/runwisp/apps/runwisp/internal/account"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
 
@@ -74,7 +75,7 @@ type resolvedUser struct {
 
 func lookupRunAsUser(part string) (resolvedUser, error) {
 	if isAllDigits(part) {
-		entry, err := user.LookupId(part)
+		entry, err := account.LookupID(part)
 		if err != nil {
 			// No account for this uid: the caller requires an explicit group.
 			n, convErr := strconv.ParseUint(part, 10, 32)
@@ -85,7 +86,7 @@ func lookupRunAsUser(part string) (resolvedUser, error) {
 		}
 		return userFromEntry(entry)
 	}
-	entry, err := user.Lookup(part)
+	entry, err := account.Lookup(part)
 	if err != nil {
 		return resolvedUser{}, fmt.Errorf("unknown user %q: %w", part, err)
 	}
@@ -119,7 +120,7 @@ func lookupRunAsGid(part string) (uint32, error) {
 		}
 		return uint32(n), nil
 	}
-	g, err := user.LookupGroup(part)
+	g, err := account.LookupGroup(part)
 	if err != nil {
 		return 0, fmt.Errorf("unknown group %q: %w", part, err)
 	}
@@ -140,7 +141,7 @@ func applySupplementaryGroups(cred *syscall.Credential, entry *user.User, label 
 	if entry == nil {
 		return nil
 	}
-	gidStrs, err := entry.GroupIds()
+	gidStrs, err := account.GroupIDs(entry)
 	if err != nil {
 		return fmt.Errorf("run-as %q: cannot read supplementary groups: %w", label, err)
 	}

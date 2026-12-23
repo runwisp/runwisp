@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -22,8 +23,29 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// debianSudo makes sudoFinds answer as Debian's secure_path does, and rhelSudo as
+// RHEL's, which has no /usr/local/bin.
+func debianSudo(t *testing.T) { stubSudoFinds(t, "/usr/local/bin", "/usr/bin") }
+func rhelSudo(t *testing.T)   { stubSudoFinds(t, "/usr/bin") }
+
+func stubSudoFinds(t *testing.T, dirs ...string) {
+	t.Helper()
+	prev := sudoFinds
+	t.Cleanup(func() { sudoFinds = prev })
+	sudoFinds = func(dir string) bool { return slices.Contains(dirs, dir) }
+}
+
+// On RHEL, Amazon Linux and openSUSE every `sudo runwisp ...` hint printed after a
+// takeover was "command not found".
+func TestSudoRunwispFor_FullPathWhereSudoSkipsUsrLocalBin(t *testing.T) {
+	rhelSudo(t)
+	assert.Equal(t, "sudo /usr/local/bin/runwisp password", sudoRunwispFor("/usr/local/bin/runwisp", "password"))
+	assert.Equal(t, "sudo runwisp password", sudoRunwispFor("/usr/bin/runwisp", "password"))
+}
+
 // `sudo runwisp takeover` was the hint, and sudo's PATH has no ~/.local/bin.
 func TestSudoRunwispFor_NamesTheBinaryWhenSudoCannotFindIt(t *testing.T) {
+	debianSudo(t)
 	assert.Equal(t, "sudo runwisp takeover", sudoRunwispFor("/usr/local/bin/runwisp", "takeover"))
 	assert.Equal(t, "sudo runwisp password", sudoRunwispFor("/usr/bin/runwisp", "password"))
 	assert.Equal(t, "sudo /home/me/.local/bin/runwisp takeover --dry-run",
@@ -34,6 +56,7 @@ func TestSudoRunwispFor_NamesTheBinaryWhenSudoCannotFindIt(t *testing.T) {
 // Container images rarely have sudo, so the needs-root hint there said
 // `sudo runwisp takeover --dry-run`, a command that cannot run.
 func TestRootRunwispFor_SaysRunAsRootWithoutSudo(t *testing.T) {
+	debianSudo(t)
 	assert.Equal(t, "sudo runwisp takeover", rootRunwispFor(true, "/usr/local/bin/runwisp", "takeover"))
 	assert.Equal(t, "runwisp takeover --dry-run   (run as root; there is no sudo here)",
 		rootRunwispFor(false, "/usr/local/bin/runwisp", "takeover", "--dry-run"))
@@ -74,6 +97,17 @@ func TestUseRootOwnedBinary_CopiesABinaryOthersCanWrite(t *testing.T) {
 	assert.Equal(t, bin, opts.CopyBinaryFrom)
 }
 
+// SELinux won't let a service run a file from a home directory, whoever owns it:
+// a takeover run from /root left a unit failing with 203/EXEC.
+func TestUseRootOwnedBinary_CopiesABinaryOutOfAHomeDir(t *testing.T) {
+	for _, bin := range []string{"/root/runwisp", "/home/ops/bin/runwisp"} {
+		opts := autostart.InstallOptions{Binary: bin, System: true}
+		useRootOwnedBinary(&opts)
+		assert.Equal(t, systemBinaryPath, opts.Binary)
+		assert.Equal(t, bin, opts.CopyBinaryFrom)
+	}
+}
+
 // After `takeover`, `runwisp password` from the operator's shell looked in
 // ./.runwisp and said no daemon was running, while the system one was up.
 func TestDaemonNotRunningHint_PointsAtTheSystemService(t *testing.T) {
@@ -107,6 +141,7 @@ func TestDaemonNotRunningHint_PointsAtTheSystemService(t *testing.T) {
 // ~/.local/bin copy. Every no-config path now says the same thing, built from
 // the binary the unit runs.
 func TestSystemServiceHint_EverywhereANormalUserMissesTheService(t *testing.T) {
+	debianSudo(t)
 	if os.Geteuid() == 0 {
 		t.Skip("describes a non-root shell")
 	}

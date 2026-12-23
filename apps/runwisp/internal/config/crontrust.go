@@ -4,12 +4,16 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/user"
 	"path/filepath"
 	"strconv"
 	"syscall"
+
+	"github.com/runwisp/runwisp/apps/runwisp/internal/account"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/importer"
 )
 
 // AssertFileTrusted refuses a path that someone other than root or this daemon
@@ -78,16 +82,99 @@ var RunningInContainer = func() bool {
 // runAs is the account the file's jobs run as, empty for the daemon itself. It
 // may own the file too: anything alice puts in her crontab she could already
 // run herself. That ownership is also what makes taking her name from the
-// filename safe.
+// filename safe. A refusal cron shares comes back as a cronRefusesError.
 func assertCronFileTrusted(path, runAs string) error {
 	extra, err := runAsUID(runAs)
+	if _, unknown := errors.AsType[user.UnknownUserError](err); unknown {
+		return cronRefusal(path, err)
+	}
 	if err != nil {
 		return err
 	}
-	if err := assertPathTrusted(path, "cron source", extra); err != nil {
-		return err
+	// cron follows no symlink in its spool, and the account that owns one there
+	// could point it at a file only root may read.
+	_, inSpool := importer.UserSpoolOwner(path)
+	return assertCronLinksTrusted(path, extra, !inSpool)
+}
+
+// assertCronLinksTrusted is assertCronFileTrusted once the acceptable extra owner
+// is known, with or without following symlinks.
+func assertCronLinksTrusted(path string, extra int, follow bool) error {
+	const what = "cron source"
+	target := path
+	for range maxCronSymlinks {
+		info, err := os.Lstat(target)
+		if err != nil {
+			return fmt.Errorf("cannot stat %s: %w", target, err)
+		}
+		link := info.Mode()&os.ModeSymlink != 0
+		if link && !follow {
+			return assertPathTrusted(target, what, extra)
+		}
+		if err := assertInfoTrusted(info, target, what, extra); err != nil {
+			return cronRefusal(path, err)
+		}
+		if err := assertAncestorsTrusted(target, extra); err != nil {
+			return err
+		}
+		if !link {
+			return nil
+		}
+		if target, err = linkTarget(target); err != nil {
+			return err
+		}
 	}
-	return assertAncestorsTrusted(path, extra)
+	return fmt.Errorf("%s %s goes through too many symlinks", what, path)
+}
+
+// linkTarget is the absolute path one symlink points at.
+func linkTarget(link string) (string, error) {
+	next, err := os.Readlink(link)
+	if err != nil {
+		return "", fmt.Errorf("cannot read the symlink %s: %w", link, err)
+	}
+	if filepath.IsAbs(next) {
+		return next, nil
+	}
+	// Resolved first: `..` in the target counts from the real directory.
+	dir, err := filepath.EvalSymlinks(filepath.Dir(link))
+	if err != nil {
+		return "", fmt.Errorf("resolve %s: %w", link, err)
+	}
+	return filepath.Join(dir, next), nil
+}
+
+// maxCronSymlinks bounds the symlinks assertCronFileTrusted follows, each one
+// checked like the file itself: only root can repoint a link root owns in
+// directories only root can write.
+const maxCronSymlinks = 10
+
+// cronRefusesError is a refusal of a crontab that cron makes for the same
+// reason: a wrong owner, a group- or world-writable file, an account that
+// doesn't exist.
+//
+// ponytail: cronie started with -p accepts group-writable crontabs, and this
+// still says it doesn't. Read CRONDARGS if someone runs it that way.
+type cronRefusesError struct{ err error }
+
+func (e *cronRefusesError) Error() string {
+	return e.err.Error() + ". cron ignores this file for the same reason, so its jobs aren't running today either"
+}
+
+func (e *cronRefusesError) Unwrap() error { return e.err }
+
+// cronRefusal marks err as one cron shares when path is a file cron reads.
+func cronRefusal(path string, err error) error {
+	if importer.CronOwnsPath(path) {
+		return &cronRefusesError{err}
+	}
+	return err
+}
+
+// cronRefusesToo reports whether err is a refusal cron shares.
+func cronRefusesToo(err error) bool {
+	_, ok := errors.AsType[*cronRefusesError](err)
+	return ok
 }
 
 // runAsUID returns the uid that may also own the file, or -1 for none. An
@@ -97,7 +184,7 @@ func runAsUID(runAs string) (int, error) {
 	if runAs == "" {
 		return -1, nil
 	}
-	u, err := user.Lookup(runAs)
+	u, err := account.Lookup(runAs)
 	if err != nil {
 		return -1, fmt.Errorf("cron source for user %q: cannot resolve that account on this machine "+
 			"(%w) — RunWisp cannot confirm the file belongs to whoever its jobs would run as", runAs, err)

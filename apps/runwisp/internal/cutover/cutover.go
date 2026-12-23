@@ -8,6 +8,7 @@
 package cutover
 
 import (
+	"cmp"
 	"context"
 	"os/exec"
 	"os/user"
@@ -43,6 +44,12 @@ type Deps struct {
 	// RootCommand re-runs this as root, for the needs-root blocker. "" means
 	// "sudo runwisp takeover".
 	RootCommand string
+	// ReloadCommand is the command line that reloads the installed service, named
+	// the way sudo finds it. "" falls back to "sudo runwisp reload".
+	ReloadCommand string
+	// StrayCron reports a cron daemon running outside the units autostart can
+	// mask. Defaults to cronprobe.StrayCron.
+	StrayCron func() bool
 
 	// Scan reports the crontabs on this machine without needing a config.
 	// Defaults to config.ScanCronSources.
@@ -91,6 +98,10 @@ func New(deps Deps) *Cutover {
 	if deps.SystemdBooted == nil {
 		deps.SystemdBooted = cronprobe.SystemdBooted
 	}
+	if deps.StrayCron == nil {
+		deps.StrayCron = cronprobe.StrayCron
+	}
+	deps.ReloadCommand = cmp.Or(deps.ReloadCommand, "sudo runwisp reload")
 	if deps.Scan == nil {
 		deps.Scan = config.ScanCronSources
 	}

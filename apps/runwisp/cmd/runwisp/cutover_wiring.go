@@ -40,6 +40,7 @@ func newCutover(f Flags, deps autostart.Deps, installer autostart.Installer, opt
 		Preflight: func(ctx context.Context) (bool, error) {
 			return preflightDaemon(ctx, installer, opts, f)
 		},
+		ReloadCommand: sudoRunwispFor(opts.Binary, "reload"),
 		DaemonRunning: func() bool { return isDaemonRunning(f) },
 		Reload:        func(ctx context.Context) error { return reloadRunningDaemon(ctx, f, deps.Stdout) },
 		MarkBootRan:   func(cfgPath string) error { return markCronBootTasksRan(cfgPath, opts.DataDir) },

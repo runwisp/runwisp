@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/runwisp/runwisp/apps/runwisp/internal/account"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/cronprobe"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/importer"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
@@ -125,14 +126,16 @@ func mergeCronSources(root *tomlConfig, patterns []string, rootDir, rootPath str
 	// One namer across every source, seeded with the TOML names, so cron and
 	// TOML names can't clash.
 	owned := ownedFromWire(root)
+	skipAnacron := startsAnacronHourly(matched)
 	var refusals []error
 	for _, path := range matched {
-		res, err := parseCronSource(path, owned)
+		res, err := parseCronSource(path, owned, skipAnacron)
 		if err != nil {
-			refusals = append(refusals, err)
-			m.CronFindings = append(m.CronFindings, CronFinding{
-				File: path, Source: filepath.Base(path), Reason: err.Error(), Skipped: true,
-			})
+			f := refusalFinding(path, err)
+			if f.Skipped {
+				refusals = append(refusals, err)
+			}
+			m.CronFindings = append(m.CronFindings, f)
 			continue
 		}
 		if err := mergeCronResult(root, res, path, byName); err != nil {
@@ -145,11 +148,29 @@ func mergeCronSources(root *tomlConfig, patterns []string, rootDir, rootPath str
 		m.cronFiles = append(m.cronFiles, path)
 		m.CronFindings = append(m.CronFindings, findingsFrom(res, path)...)
 	}
-	if len(matched) > 0 && len(refusals) == len(matched) {
+	if len(m.cronFiles) == 0 && len(refusals) > 0 {
 		return cronMerge{}, fmt.Errorf("daemon.include_cron: none of the %d matched cron source(s) could be read: %w",
 			len(matched), errors.Join(refusals...))
 	}
 	return m, nil
+}
+
+// refusalFinding reports a crontab RunWisp won't read. One cron refuses too
+// isn't Skipped: none of its jobs were running.
+func refusalFinding(path string, err error) CronFinding {
+	return CronFinding{File: path, Source: filepath.Base(path), Reason: err.Error(), Skipped: !cronRefusesToo(err)}
+}
+
+// startsAnacronHourly reports whether cron.hourly starts anacron here while
+// RunWisp reads a trusted anacrontab too: every job in it would run twice.
+func startsAnacronHourly(matched []string) bool {
+	if !slices.ContainsFunc(matched, importer.AnacronOwnsPath) {
+		return false
+	}
+	if _, err := cronHostStat(importer.HourlyAnacronPath); err != nil {
+		return false
+	}
+	return assertCronFileTrusted(importer.AnacrontabPath, "root") == nil
 }
 
 // collectBlocks records the TOML and the crontab line behind every live job,
@@ -197,8 +218,9 @@ func splitCronLines(data []byte) []string {
 
 // parseCronSource refuses a crontab that isn't trustworthy to take
 // daemon-privileged shell from.
-func parseCronSource(path string, owned importer.Owned) (*importer.Result, error) {
+func parseCronSource(path string, owned importer.Owned, skipHourlyAnacron bool) (*importer.Result, error) {
 	opts := cronOptionsFor(path, owned)
+	opts.SkipHourlyAnacron = skipHourlyAnacron
 	parse := importer.ParseCrontab
 	if importer.IsAnacrontab(path) {
 		parse = importer.ParseAnacrontab
@@ -269,11 +291,19 @@ func cronOptionsFor(path string, owned importer.Owned) importer.CronOptions {
 		UserExists:   cronUserExists,
 		NameSuffix:   suffix,
 		QualifyNames: qualify,
+		Seed:         hostname(),
 	}
 }
 
 // Vars so tests can describe another machine. Never assigned outside tests.
-var cronUserExists = importer.SystemUserExists
+var cronUserExists = account.Exists
+
+// hostname seeds the times picked from a crontab's random ranges, so hosts
+// sharing one crontab don't all pick the same.
+func hostname() string {
+	name, _ := os.Hostname()
+	return name
+}
 
 var cronHostStat = os.Stat
 
@@ -369,7 +399,11 @@ func jobFindings(res *importer.Result, path string) []CronFinding {
 			if !worthReporting(n, live) {
 				continue
 			}
-			f := CronFinding{File: path, Line: res.ListLine(it.Line), Source: it.Source, Reason: n.Message, Skipped: !live}
+			f := CronFinding{File: path, Line: res.ListLine(it.Line), Source: it.Source, Reason: n.Message, Skipped: !live, kind: n.Kind}
+			if cronRefusesLine(n, path) {
+				f.Skipped = false
+				f.Reason += " cron ignores this line for the same reason, so it isn't running today either."
+			}
 			if live {
 				f.Task = it.Name
 			}
@@ -377,6 +411,12 @@ func jobFindings(res *importer.Result, path string) []CronFinding {
 		}
 	}
 	return out
+}
+
+// cronRefusesLine reports whether cron itself won't run the line a note is
+// about: a user column naming no account on this machine.
+func cronRefusesLine(n importer.Note, path string) bool {
+	return n.Kind == importer.NoteUserColumnSuspect && importer.CronOwnsPath(path)
 }
 
 // worthReporting decides whether one job note earns a finding. A dropped job
@@ -493,13 +533,9 @@ func partitionCrondEligible(hits []string, ignored []CronFinding) ([]string, []C
 		case info.IsDir() || strings.HasPrefix(filepath.Base(h), "."):
 			// Directories and dotfiles are normal here (Debian's
 			// /var/spool/cron/crontabs, /etc/cron.d/.placeholder), so no finding.
-		case info.Mode()&os.ModeSymlink != 0 && isRegularFile(h):
-			// crond runs a root-owned symlink in /etc/cron.d, but assertPathTrusted
-			// refuses symlinks. Skipped makes a takeover stop on it instead of
-			// retiring cron with these jobs quietly stopped.
-			ignored = append(ignored, notRead(h, "it is a symlink, "+
-				"which RunWisp does not follow; replace it with the file it points to", true))
-		case !info.Mode().IsRegular():
+		case !isRegularFile(h):
+			// A symlink to a file counts: cron runs a root-owned one in
+			// /etc/cron.d, and assertCronFileTrusted checks every link.
 			ignored = append(ignored, notRead(h, "it is not a regular file", false))
 		case !crondGlobEligibleName(h):
 			ignored = append(ignored, notRead(h, crondIneligibleReason(h), false))

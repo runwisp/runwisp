@@ -147,6 +147,13 @@ func (c *Cutover) install(ctx context.Context, p Plan, out io.Writer) (installed
 			fmt.Fprintf(out, "Aborted.%s\n", cronUntouched(p))
 			return false, stale, nil
 		}
+		if errors.Is(err, autostart.ErrServiceDidNotStart) {
+			return false, stale, &UserError{
+				Title: "RunWisp crashed on start, so cron was put back",
+				Details: "The log lines above say why. RunWisp is stopped and " + unitNames(p.Evidence.CronUnit) +
+					" is as it was before.\nFix the cause, then run takeover again.",
+			}
+		}
 		if errors.Is(err, autostart.ErrConfigMissing) {
 			// Only reachable if the config was removed since the write above. The
 			// generic autostart wording would say to scaffold the file we just made.

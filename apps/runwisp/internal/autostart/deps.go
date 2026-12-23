@@ -4,6 +4,7 @@
 package autostart
 
 import (
+	"cmp"
 	"io"
 	"os"
 	"os/user"
@@ -45,14 +46,12 @@ type Deps struct {
 // DefaultDeps returns the production seams, reading home, user, XDG, WSL and
 // TTY from the environment.
 func DefaultDeps(stdout io.Writer, stdin *os.File, autoOK bool) (Deps, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return Deps{}, err
-	}
 	u, err := user.Current()
 	if err != nil {
 		return Deps{}, err
 	}
+	// cloud-init and other provisioners run commands with no $HOME.
+	home := cmp.Or(os.Getenv("HOME"), u.HomeDir)
 	isTTY := stdin != nil && term.IsTerminal(int(stdin.Fd()))
 	d := Deps{
 		FS:          osFS{},

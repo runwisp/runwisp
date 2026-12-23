@@ -129,3 +129,33 @@ func TestCronGuardNegatedTestBeforeOrIsImportedAsWritten(t *testing.T) {
 		mustContain(t, got.TOML(), "! test -x /usr/sbin/anacron || /usr/local/bin/nightly")
 	}
 }
+
+// Stock lines from Debian and Ubuntu's certbot, php and anacron packages: a
+// systemd timer does their work, and the certbot one would show up as a failed
+// run twice a day.
+func TestCronAndGuardsAreLeftOutOnlyWhenNothingCanRun(t *testing.T) {
+	host := hostStat(fstest.MapFS{
+		"usr/bin/certbot":           {Mode: 0o755},
+		"usr/lib/php/sessionclean":  {Mode: 0o755},
+		"etc/init.d/anacron":        {Mode: 0o755},
+		"run/systemd/system/x.unit": {},
+	})
+	for command, noop := range map[string]bool{
+		`test -x /usr/bin/certbot -a \! -d /run/systemd/system && perl -e 'sleep int(rand(43200))' && certbot -q renew --no-random-sleep-on-renew`: true,
+		`[ -x /usr/lib/php/sessionclean ] && if [ ! -d /run/systemd/system ]; then /usr/lib/php/sessionclean; fi`:                                  true,
+		`[ -x /etc/init.d/anacron ] && if [ ! -d /run/systemd/system ]; then /usr/sbin/invoke-rc.d anacron start >/dev/null; fi`:                   true,
+		`[ -x /opt/gone ] && /opt/gone >/dev/null 2>&1`:                          true,
+		`[ -x /usr/bin/certbot ] && certbot renew`:                               false,
+		`[ -x /opt/gone ] && /opt/gone || /usr/bin/fallback`:                     false,
+		`[ -x /opt/gone ] && /opt/gone; /usr/bin/always`:                         false,
+		`[ -x /opt/gone ] && /opt/gone & /usr/bin/always`:                        false,
+		`[ -x /opt/gone ] && if [ -d /run/systemd/system ]; then a; fi; always`:  false,
+		`if [ ! -d /run/systemd/system ]; then a; else b; fi`:                    false,
+		`if [ ! -d /run/systemd/system ] || [ -x /usr/bin/certbot ]; then b; fi`: false,
+		`if [ ! -d /run/systemd/system ]; then a; fi; always`:                    false,
+	} {
+		if why, got := noopGuard(command, host); got != noop {
+			t.Errorf("noopGuard(%q) = %v (%s), want %v", command, got, why, noop)
+		}
+	}
+}

@@ -50,6 +50,7 @@ const (
 	BlockerCronSourcesFailed
 	BlockerBinaryNotDurable
 	BlockerNoSystemd
+	BlockerStrayCron
 )
 
 // Blocker is a reason the cutover can't proceed. It is a value rather than an
@@ -91,6 +92,11 @@ type Evidence struct {
 	// running. Empty means there is nothing to mask, not a blocker.
 	CronUnit   string
 	CronActive bool
+	// CronMasked reports that RunWisp's own mask on CronUnit still holds. Without
+	// it, a stopped cron comes back at the next boot.
+	CronMasked bool
+	// StrayCron reports a cron daemon running that no unit accounts for.
+	StrayCron bool
 	// CrontabBinary reports a `crontab` command on PATH.
 	CrontabBinary bool
 	// UnitEnabled: RunWisp's own unit is on disk, loaded and enabled.
@@ -107,6 +113,8 @@ type Plan struct {
 	Evidence Evidence
 
 	Opts autostart.InstallOptions
+	// ReloadCommand is what an operator runs after a crontab edit.
+	ReloadCommand string
 	// MasksCron is false when this host has no cron unit. The install is still
 	// right, there is just nothing to retire. Execute passes it to autostart as
 	// InstallOptions.TakeOverCron.

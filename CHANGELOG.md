@@ -36,6 +36,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - In the TUI's log search you can type `j` and `k`, and a failed stop, pause or resume shows as an error.
 - Clearer errors for a bad `cron` expression, a wrong service key and a login while the daemon is unreachable. The REST API answers 404, 409 or 503 instead of 500 for a removed task, a stopped service or a daemon that is shutting down.
 - Cursor-move sequences with enormous coordinates in a task's output no longer grow the daemon's memory without bound.
+- `runwisp takeover` waits until RunWisp answers. If RunWisp crashes on start, it shows the last log lines, puts cron back and exits with an error.
+- `runwisp takeover` works on machines with systemd-cron, vixie-cron or dcron, and on openSUSE. It stops with an explanation when cron runs outside systemd.
+- `runwisp takeover` and `runwisp service install` copy a binary from `/root` or `/home` to `/usr/local/bin`, so the service also starts where SELinux is enforcing.
+- `runwisp takeover` lists the files and lines cron itself ignores and carries on, where it used to stop.
+- `runwisp takeover` and `runwisp service install` print commands with the full path where sudo doesn't find `runwisp`, as on RHEL and openSUSE.
+- Crontabs read with `include_cron` or `runwisp import cron` can use random ranges such as `0~30 4 * * *`, and lines that start with `-`.
+- `include_cron` reads files in `/etc/cron.d` that are symlinks owned by root.
+- Tasks and crontabs can use accounts from LDAP or SSSD.
+- On Fedora, RHEL, Amazon Linux and Arch, jobs in `/etc/anacrontab` no longer run twice after a take-over.
 
 ## [1.14.0] - 2026-12-15
 

@@ -572,3 +572,21 @@ func TestExtendedDaySpecials(t *testing.T) {
 		})
 	}
 }
+
+// Some crontabs switch a job off with a date that never comes. cron accepts the
+// line, so it must not read as a broken one.
+func TestNeverFires(t *testing.T) {
+	for spec, want := range map[string]bool{
+		"0 0 31 2 *":   true,
+		"0 0 30 2 *":   true,
+		"0 0 31 4,6 *": true,
+		"0 0 29 2 *":   false,
+		"0 0 31 2,3 *": false,
+		"0 0 32 2 *":   false,
+		"61 0 31 2 *":  false,
+		"0 0 31 2":     false,
+		"* * * * *":    false,
+	} {
+		assert.Equal(t, want, NeverFires(spec), spec)
+	}
+}
