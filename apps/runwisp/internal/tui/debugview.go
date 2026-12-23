@@ -50,14 +50,12 @@ func (v *DebugView) View() string {
 	var b strings.Builder
 	w := v.pane.Width
 
-	b.WriteString(uikit.PadLine("", w, uikit.ColorBgLight))
-	b.WriteString("\n")
+	uikit.WriteLine(&b, "", w, uikit.ColorBgLight)
 
 	title := uikit.OnBg(uikit.ColorBgLight, uikit.ColorTextBright).
 		Bold(true).
 		Render("  Debug Log")
-	b.WriteString(uikit.PadLine(title, w, uikit.ColorBgLight))
-	b.WriteString("\n")
+	uikit.WriteLine(&b, title, w, uikit.ColorBgLight)
 
 	subtitle := uikit.OnBg(uikit.ColorBgLight, uikit.ColorTextMuted).
 		Render("  Internal events and diagnostics")
@@ -67,18 +65,15 @@ func (v *DebugView) View() string {
 			Bold(true).
 			Render("  ● FOLLOW")
 	}
-	b.WriteString(uikit.PadLine(subtitle+followIndicator, w, uikit.ColorBgLight))
-	b.WriteString("\n")
+	uikit.WriteLine(&b, subtitle+followIndicator, w, uikit.ColorBgLight)
 
-	b.WriteString(uikit.PadLine("", w, uikit.ColorBgLight))
-	b.WriteString("\n")
+	uikit.WriteLine(&b, "", w, uikit.ColorBgLight)
 
 	if len(v.pane.Lines) == 0 {
 		emptyMsg := uikit.OnBg(uikit.ColorBg, uikit.ColorTextMuted).
 			Style().PaddingLeft(2).
 			Render("Waiting for events...")
-		b.WriteString(uikit.PadLine(emptyMsg, w, uikit.ColorBg))
-		b.WriteString("\n")
+		uikit.WriteLine(&b, emptyMsg, w, uikit.ColorBg)
 	}
 
 	v.pane.RenderLines(&b, false, false)

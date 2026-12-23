@@ -101,8 +101,7 @@ func (v *ExecView) View() string {
 	v.headerLayout.reset()
 	metaLine, btnLine := v.placeButtons(v.renderMetaRow(w), w)
 	for _, line := range []string{"", v.renderTitleRow(w), metaLine, btnLine} {
-		b.WriteString(uikit.PadLine(line, w, uikit.ColorBgLight))
-		b.WriteString("\n")
+		uikit.WriteLine(&b, line, w, uikit.ColorBgLight)
 	}
 
 	if v.ShowsChat() {

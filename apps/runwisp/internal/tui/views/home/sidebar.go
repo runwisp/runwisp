@@ -142,31 +142,18 @@ func buildItems(tasks []model.Task, debug bool) []sidebarItem {
 		{label: "Notifications", page: uikit.PageNotifications, kind: entryPage},
 	}
 
-	if hasMultipleGroups(tasks) {
-		seen := make(map[string]bool)
-		var groups []string
-		for _, task := range tasks {
-			if !seen[task.Group] {
-				seen[task.Group] = true
-				groups = append(groups, task.Group)
-			}
-		}
-		// Tasks arrive sorted by task name, so first-seen order would sort the
-		// groups by their alphabetically-first task rather than by group name.
-		slices.SortStableFunc(groups, func(a, b string) int {
-			return strings.Compare(strings.ToLower(a), strings.ToLower(b))
-		})
-		items = append(items, buildGroupItems(tasks, groups)...)
-	} else {
-		for _, task := range tasks {
-			items = append(items, sidebarItem{
-				label:    task.Name,
-				page:     uikit.PageHome,
-				taskName: task.Name,
-				kind:     entryTask,
-			})
+	var groups []string
+	for _, task := range tasks {
+		if !slices.Contains(groups, task.Group) {
+			groups = append(groups, task.Group)
 		}
 	}
+	// Tasks arrive sorted by task name, so first-seen order would sort the
+	// groups by their alphabetically-first task rather than by group name.
+	slices.SortStableFunc(groups, func(a, b string) int {
+		return strings.Compare(strings.ToLower(a), strings.ToLower(b))
+	})
+	items = append(items, buildGroupItems(tasks, groups)...)
 
 	items = append(items, sidebarItem{label: "Info", page: uikit.PageInfo, kind: entryPage})
 	if debug {
@@ -175,36 +162,21 @@ func buildItems(tasks []model.Task, debug bool) []sidebarItem {
 	return items
 }
 
+// buildGroupItems lists the tasks under their group's header. A single group
+// needs no header.
 func buildGroupItems(tasks []model.Task, groups []string) []sidebarItem {
 	var items []sidebarItem
 	for _, group := range groups {
-		items = append(items, sidebarItem{label: group, kind: entryGroupHeader})
+		if len(groups) > 1 {
+			items = append(items, sidebarItem{label: group, kind: entryGroupHeader})
+		}
 		for _, task := range tasks {
-			if task.Group != group {
-				continue
+			if task.Group == group {
+				items = append(items, sidebarItem{label: task.Name, page: uikit.PageHome, taskName: task.Name, kind: entryTask})
 			}
-			items = append(items, sidebarItem{
-				label:    task.Name,
-				page:     uikit.PageHome,
-				taskName: task.Name,
-				kind:     entryTask,
-			})
 		}
 	}
 	return items
-}
-
-func hasMultipleGroups(tasks []model.Task) bool {
-	if len(tasks) == 0 {
-		return false
-	}
-	first := tasks[0].Group
-	for _, t := range tasks[1:] {
-		if t.Group != first {
-			return true
-		}
-	}
-	return false
 }
 
 // SetSize updates the sidebar dimensions.
@@ -503,10 +475,7 @@ func (s *Sidebar) skipGroupHeaders(dir int) {
 	for s.cursor >= 0 && s.cursor < len(s.items) && s.items[s.cursor].kind == entryGroupHeader {
 		s.cursor += dir
 	}
-	s.cursor = max(s.cursor, 0)
-	if s.cursor >= len(s.items) {
-		s.cursor = len(s.items) - 1
-	}
+	s.cursor = min(max(s.cursor, 0), len(s.items)-1)
 }
 
 // renderVersionLine draws the "   vX.Y.Z" line, appending an amber update
@@ -548,52 +517,36 @@ func (s *Sidebar) brandHeight() int {
 }
 
 func (s *Sidebar) View() string {
-	var b strings.Builder
-	rendered := 0
 	w := s.width
-
-	writeSidebarLine(&b, "", w)
-	rendered++
 	brand := uikit.SidebarMarkStyle.Render(" ⟡ ") + uikit.SidebarBrandStyle.Render(s.name)
 	if s.ReadOnly {
 		brand += uikit.SidebarVersionStyle.Render(" · read-only")
 	}
-	writeSidebarLine(&b, brand, w)
-	rendered++
-	writeSidebarLine(&b, s.renderVersionLine(), w)
-	rendered++
-
+	lines := []string{"", brand, s.renderVersionLine()}
 	if s.label != "" {
 		label := truncateToWidth(oneLine(s.label), max(0, w-3))
-		writeSidebarLine(&b, uikit.SidebarFingerprintStyle.Render("   "+label), w)
-		rendered++
+		lines = append(lines, uikit.SidebarFingerprintStyle.Render("   "+label))
 	}
-
-	writeSidebarLine(&b, "", w)
-	rendered++
-
+	lines = append(lines, "")
 	if s.filtering {
-		writeSidebarLine(&b, s.renderFilterLine(w), w)
-		rendered++
+		lines = append(lines, s.renderFilterLine(w))
+		if len(s.items) == 0 {
+			lines = append(lines, uikit.OnBg(uikit.ColorBgRaised, uikit.ColorTextMuted).Render("   no matching tasks"))
+		}
+	}
+	for i := s.scroll; i < min(s.scroll+s.visibleHeight(), len(s.items)); i++ {
+		lines = append(lines, s.renderItem(i))
+	}
+	for len(lines) < s.height {
+		lines = append(lines, "")
 	}
 
-	if s.filtering && len(s.items) == 0 {
-		writeSidebarLine(&b, uikit.OnBg(uikit.ColorBgRaised, uikit.ColorTextMuted).Render("   no matching tasks"), w)
-		rendered++
+	var b strings.Builder
+	for _, line := range lines {
+		// Clip before padding, so no row (e.g. a long version string) can spill
+		// into the main panel.
+		uikit.WriteLine(&b, truncateToWidth(line, w), w, uikit.ColorBgRaised)
 	}
-
-	start := s.scroll
-	end := min(start+s.visibleHeight(), len(s.items))
-	for i := start; i < end; i++ {
-		writeSidebarLine(&b, s.renderItem(i), w)
-		rendered++
-	}
-
-	for rendered < s.height {
-		writeSidebarLine(&b, "", w)
-		rendered++
-	}
-
 	return b.String()
 }
 
@@ -690,11 +643,7 @@ func (s *Sidebar) renderFilterLine(w int) string {
 }
 
 func (s *Sidebar) visibleHeight() int {
-	listHeight := s.height - s.brandHeight() - s.filterHeaderHeight()
-	if listHeight < 1 {
-		return 1
-	}
-	return listHeight
+	return max(s.height-s.brandHeight()-s.filterHeaderHeight(), 1)
 }
 
 func (s *Sidebar) RowIndexAt(y int) int {
@@ -716,10 +665,7 @@ func (s *Sidebar) ensureVisible() {
 		return
 	}
 
-	s.cursor = max(s.cursor, 0)
-	if s.cursor >= len(s.items) {
-		s.cursor = len(s.items) - 1
-	}
+	s.cursor = min(max(s.cursor, 0), len(s.items)-1)
 
 	visibleHeight := s.visibleHeight()
 	if s.cursor < s.scroll {
@@ -730,13 +676,6 @@ func (s *Sidebar) ensureVisible() {
 
 	maxScroll := max(len(s.items)-visibleHeight, 0)
 	s.scroll = max(min(s.scroll, maxScroll), 0)
-}
-
-// writeSidebarLine clips content to width before padding, so no row (e.g. a
-// long version string) can spill into the main panel.
-func writeSidebarLine(b *strings.Builder, content string, width int) {
-	b.WriteString(uikit.PadLine(truncateToWidth(content, width), width, uikit.ColorBgRaised))
-	b.WriteString("\n")
 }
 
 // truncateToWidth clips to maxWidth display columns with an ellipsis, but leaves

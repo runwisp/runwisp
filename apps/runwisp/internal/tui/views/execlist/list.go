@@ -648,11 +648,9 @@ func (e *ExecList) renderEmptySection(b *strings.Builder, vpH, w int) {
 		msg = "No runs match this filter."
 	}
 	emptyMsg := uikit.OnBg(uikit.ColorBg, uikit.ColorTextMuted).Render("  " + msg)
-	b.WriteString(uikit.PadLine(emptyMsg, w, uikit.ColorBg))
-	b.WriteString("\n")
+	uikit.WriteLine(b, emptyMsg, w, uikit.ColorBg)
 	for i := 1; i < vpH; i++ {
-		b.WriteString(uikit.PadLine("", w, uikit.ColorBg))
-		b.WriteString("\n")
+		uikit.WriteLine(b, "", w, uikit.ColorBg)
 	}
 }
 
@@ -685,8 +683,7 @@ func (e *ExecList) View() string {
 	header := uikit.TableHeaderStyle.Render("  "+padCell(first, cw.first)+cw.sep()+padCell(" STATUS", cw.status)) +
 		trailingCells(cw, uikit.TableHeaderStyle,
 			cell{text: "STARTED"}, cell{text: "DURATION"}, cell{text: "CPU"}, cell{text: "RAM"}, cell{text: "OUTPUT"}, cell{text: "TRIGGER"})
-	b.WriteString(uikit.PadLine(header, w, uikit.ColorBgLight))
-	b.WriteString("\n")
+	uikit.WriteLine(&b, header, w, uikit.ColorBgLight)
 
 	if e.bannerLines() > 0 {
 		b.WriteString(e.renderFilterBanner(w))
@@ -708,13 +705,11 @@ func (e *ExecList) View() string {
 		to := min(e.Scroll+vpH, n)
 		footerText = fmt.Sprintf("  viewing %d–%d of %d", from, to, n)
 	}
-	b.WriteString(uikit.PadLine(uikit.TableFooterStyle.Render(footerText), w, uikit.ColorBgLight))
-	b.WriteString("\n")
+	uikit.WriteLine(&b, uikit.TableFooterStyle.Render(footerText), w, uikit.ColorBgLight)
 
 	rendered := strings.Count(b.String(), "\n")
 	for rendered < e.height {
-		b.WriteString(uikit.PadLine("", w, uikit.ColorBg))
-		b.WriteString("\n")
+		uikit.WriteLine(&b, "", w, uikit.ColorBg)
 		rendered++
 	}
 

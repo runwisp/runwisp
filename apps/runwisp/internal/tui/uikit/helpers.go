@@ -118,6 +118,12 @@ func PadLine(content string, width int, bg color.Color) string {
 	return content + FillBg(width-contentWidth, bg)
 }
 
+// WriteLine writes content as one full-width row on a bg fill.
+func WriteLine(b *strings.Builder, content string, width int, bg color.Color) {
+	b.WriteString(PadLine(content, width, bg))
+	b.WriteString("\n")
+}
+
 // FormatDuration renders a run's elapsed time. When EndedAt is nil the duration
 // is measured against time.Now() so live cells tick forward.
 func FormatDuration(run model.Run) string {
