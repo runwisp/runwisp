@@ -102,6 +102,9 @@ func TestProbe(t *testing.T) {
 	junkPid := filepath.Join(dir, "junk.pid")
 	require.NoError(t, os.WriteFile(junkPid, []byte("not a pid\n"), 0o600))
 
+	// The machine running the suite may have a cron of its own (CI does).
+	stubPidFiles(t)
+
 	t.Run("active", func(t *testing.T) {
 		stubServiceProbe(t, true, false, true)
 		got := Probe()
