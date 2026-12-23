@@ -129,6 +129,11 @@ func (m *defaultTaskManager) armLongRunningWarning(task *model.Task, run *model.
 func (m *defaultTaskManager) recordRunOutcome(task *model.Task, run *model.Run, active *ActiveRun, result *executor.ExecuteResult) (int, bool) {
 	endTime := m.clock()
 	runDuration := endTime.Sub(active.StartedAt)
+	if result.Error != nil && result.StdoutLines == nil {
+		// The process never started, so it can't have been healthy, not even with
+		// healthy_after = 0 or after a long image build.
+		runDuration = -1
+	}
 	endReason := result.EndReason()
 	if m.deadlineExceeded.Load() {
 		// The run outlived the shutdown timeout and was force-killed. That is not

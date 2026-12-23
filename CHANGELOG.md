@@ -39,6 +39,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - When a cron hold lifts or a task gets its schedule back, missed-tick counting starts from that handover instead of an older anchor, so ticks cron already ran are not reported as missed or run again.
 - Stopping a service while it starts or restarts no longer leaves instances running.
 - After `runwisp` takes over from cron on first run, an error left in an old `daemon.log` no longer makes the new daemon look like it failed to start.
+- `healthy_after = "0s"` counts a service as healthy as soon as it starts, as documented, instead of after 60 seconds. This includes services imported from supervisord with `startsecs=0`.
+- A service whose process can't start, for example because its image fails to build, goes FATAL after `restart_attempts` retries, however long each try takes.
 - A coalesced in-app notification takes the severity of its newest occurrence.
 - A task printing an ANSI cursor-move sequence with an enormous coordinate no longer makes the daemon allocate without bound.
 - The web UI login screen says what went wrong when it can't reach the daemon, instead of calling the password invalid.

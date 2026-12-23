@@ -11,8 +11,6 @@ package services
 import (
 	"fmt"
 	"time"
-
-	"github.com/runwisp/runwisp/apps/runwisp/internal/config"
 )
 
 type slotState struct {
@@ -59,13 +57,10 @@ type Supervisor struct {
 	clock func() time.Time
 }
 
-// NewSupervisor treats instances < 1 as 1, a healthyAfter <= 0 as
-// config.DefaultHealthyAfter and a nil clock as time.Now. startStopped boots an
+// NewSupervisor treats instances < 1 as 1 and a nil clock as time.Now. A
+// healthyAfter of 0 means healthy once started. startStopped boots an
 // autostart = false service with the operator-stop flag set.
 func NewSupervisor(taskName string, instances int, healthyAfter time.Duration, startStopped bool, clock func() time.Time) *Supervisor {
-	if healthyAfter <= 0 {
-		healthyAfter = config.DefaultHealthyAfter
-	}
 	if clock == nil {
 		clock = time.Now
 	}
@@ -103,11 +98,7 @@ func (s *Supervisor) SetInstances(instances int) {
 	s.instances = max(instances, 1)
 }
 
-// SetHealthyAfter falls back to config.DefaultHealthyAfter for values <= 0.
 func (s *Supervisor) SetHealthyAfter(healthyAfter time.Duration) {
-	if healthyAfter <= 0 {
-		healthyAfter = config.DefaultHealthyAfter
-	}
 	s.healthyAfter = healthyAfter
 }
 
