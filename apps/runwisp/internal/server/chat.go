@@ -307,15 +307,9 @@ func (srv *Server) watchChat(runID string, overflow func()) (changes <-chan any,
 			put(ev.Block)
 		}
 	}
-	onEnd := func(e events.Event) {
-		if ev, ok := e.Data.(events.RunEvent); ok && ev.Run != nil && ev.Run.ID == runID {
-			put(ChatDoneEvent{})
-		}
-	}
 	offBlock := srv.opts.EventBus.Subscribe(events.EventChatBlock, onBlock)
-	offCompleted := srv.opts.EventBus.Subscribe(events.EventRunCompleted, onEnd)
-	offFailed := srv.opts.EventBus.Subscribe(events.EventRunFailed, onEnd)
-	return out, func() { offBlock(); offCompleted(); offFailed() }
+	offEnd := events.OnRunEnd(srv.opts.EventBus, runID, func() { put(ChatDoneEvent{}) })
+	return out, func() { offBlock(); offEnd() }
 }
 
 func (srv *Server) streamChat(ctx context.Context, runID string, send func(any) error) error {

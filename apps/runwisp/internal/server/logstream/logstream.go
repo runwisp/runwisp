@@ -217,7 +217,6 @@ func (dt *streamDropTracker) commitSent(count int64) {
 func (s *streamer) streamLoop(ctx context.Context, runID string, bus *events.Bus, db RunGetter, anchorFrom, replayLimit int64, runEnded bool) {
 	pendingCh := make(chan events.LogLineEvent, PendingBufferLimit)
 	regionCh := make(chan events.LogRegionEvent, RegionBufferLimit)
-	terminalCh := make(chan struct{}, 1)
 	dt := &streamDropTracker{after: -1}
 
 	// Subscribe before reading disk so no live events are missed.
@@ -225,11 +224,8 @@ func (s *streamer) streamLoop(ctx context.Context, runID string, bus *events.Bus
 	defer unsubLine()
 	unsubRegion := bus.Subscribe(events.EventLogRegion, makeRegionHandler(runID, regionCh))
 	defer unsubRegion()
-	termHandler := makeTerminalHandler(runID, terminalCh)
-	unsubCompleted := bus.Subscribe(events.EventRunCompleted, termHandler)
-	defer unsubCompleted()
-	unsubFailed := bus.Subscribe(events.EventRunFailed, termHandler)
-	defer unsubFailed()
+	terminalCh, unsubEnd := events.RunEnded(bus, runID)
+	defer unsubEnd()
 
 	// Backfill from disk so subscribers see history published before they
 	// attached, plus everything between the anchor and the live cursor.
@@ -290,43 +286,9 @@ func makeRegionHandler(runID string, regionCh chan events.LogRegionEvent) func(e
 		if !ok || re.RunID != runID {
 			return
 		}
-		bufferRegion(re, regionCh)
-	}
-}
-
-// bufferRegion enqueues re, evicting the oldest snapshot on overflow. Frames are
-// full-state and self-superseding, so a dropped frame needs no accounting.
-func bufferRegion(re events.LogRegionEvent, regionCh chan events.LogRegionEvent) {
-	select {
-	case regionCh <- re:
-	default:
-		select {
-		case <-regionCh:
-		default:
-		}
-		select {
-		case regionCh <- re:
-		default:
-		}
-	}
-}
-
-// makeTerminalHandler returns the run-terminal subscription handler for runID.
-func makeTerminalHandler(runID string, terminalCh chan struct{}) func(events.Event) {
-	return func(e events.Event) {
-		re, ok := e.Data.(events.RunEvent)
-		if !ok || re.Run == nil || re.Run.ID != runID {
-			return
-		}
-		signalTerminalCh(terminalCh)
-	}
-}
-
-// signalTerminalCh sends a non-blocking signal to terminalCh.
-func signalTerminalCh(terminalCh chan struct{}) {
-	select {
-	case terminalCh <- struct{}{}:
-	default:
+		// Frames are full-state and self-superseding, so a dropped frame needs
+		// no accounting.
+		events.SendDropOldest(regionCh, re, nil)
 	}
 }
 

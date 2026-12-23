@@ -7,7 +7,6 @@ import (
 	"context"
 	"time"
 
-	"github.com/runwisp/runwisp/apps/runwisp/internal/events"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/runtime"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/storage"
@@ -48,11 +47,4 @@ type ExternalRunGetter interface {
 	GrepRuns(ctx context.Context, q storage.GrepRunsQuery, yield func(storage.GrepRun) bool) error
 	// CountGrepRuns counts the runs GrepRuns yields for q.
 	CountGrepRuns(ctx context.Context, q storage.GrepRunsQuery) (int, error)
-}
-
-// EventSubscriber is the subset of the in-process event hub the station bridge
-// consumes. Matches *events.Bus's Subscribe signature so the concrete
-// implementation satisfies this interface without an adapter.
-type EventSubscriber interface {
-	Subscribe(eventType events.EventType, handler events.EventHandler) func()
 }

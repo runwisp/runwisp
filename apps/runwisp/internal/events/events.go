@@ -311,3 +311,50 @@ func (eBus *Bus) remove(eventType EventType, id int) {
 		}
 	}
 }
+
+// Subscriber is the part of Bus a listener needs.
+type Subscriber interface {
+	Subscribe(eventType EventType, handler EventHandler) func()
+}
+
+// OnRunEnd calls fn when the run ends, until the returned func is called.
+func OnRunEnd(bus Subscriber, runID string, fn func()) func() {
+	onEnd := func(e Event) {
+		if re, ok := e.Data.(RunEvent); ok && re.Run != nil && re.Run.ID == runID {
+			fn()
+		}
+	}
+	stopCompleted := bus.Subscribe(EventRunCompleted, onEnd)
+	stopFailed := bus.Subscribe(EventRunFailed, onEnd)
+	return func() {
+		stopCompleted()
+		stopFailed()
+	}
+}
+
+// RunEnded is OnRunEnd as a channel that receives once the run ends.
+func RunEnded(bus Subscriber, runID string) (<-chan struct{}, func()) {
+	ended := make(chan struct{}, 1)
+	return ended, OnRunEnd(bus, runID, func() { SendDropOldest(ended, struct{}{}, nil) })
+}
+
+// SendDropOldest delivers v on ch, evicting the oldest buffered value when ch
+// is full so the freshest signal always reaches the receiver. onEvict (may be
+// nil) runs once per eviction. Every step is non-blocking; the loop retries
+// only when a racing receiver drained ch between the send and the eviction.
+func SendDropOldest[T any](ch chan T, v T, onEvict func()) {
+	for {
+		select {
+		case ch <- v:
+			return
+		default:
+		}
+		select {
+		case <-ch:
+			if onEvict != nil {
+				onEvict()
+			}
+		default:
+		}
+	}
+}

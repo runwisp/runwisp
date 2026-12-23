@@ -48,7 +48,7 @@ type Dependencies struct {
 	RunRepo           ExternalRunGetter
 	PendingUploadRepo storage.PendingLogUploadRepository
 	Outbox            storage.StationOutboxRepository
-	EventBus          EventSubscriber
+	EventBus          events.Subscriber
 	// LocalTasks is the daemon's TOML-defined task set, re-read on every
 	// sync so a `runwisp reload` is reflected.
 	LocalTasks   *runtime.TaskRegistry

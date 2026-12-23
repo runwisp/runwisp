@@ -153,3 +153,23 @@ func TestPublish_RecoversFromHandlerPanic(t *testing.T) {
 	eb.Publish(EventRunCreated, RunEvent{Run: &model.Run{ID: "1"}})
 	assert.Equal(t, 1, called)
 }
+
+func TestRunEnded(t *testing.T) {
+	bus := NewEventBus()
+	ended, stop := RunEnded(bus, "run-A")
+
+	bus.Publish(EventRunFailed, RunEvent{Run: &model.Run{ID: "run-B"}})
+	bus.Publish(EventRunCompleted, LogLineEvent{RunID: "run-A"})
+	bus.Publish(EventRunCompleted, RunEvent{})
+	assert.Empty(t, ended)
+
+	for _, end := range []EventType{EventRunCompleted, EventRunFailed} {
+		bus.Publish(end, RunEvent{Run: &model.Run{ID: "run-A"}})
+		assert.Len(t, ended, 1, end)
+		<-ended
+	}
+
+	stop()
+	bus.Publish(EventRunFailed, RunEvent{Run: &model.Run{ID: "run-A"}})
+	assert.Empty(t, ended)
+}

@@ -10,7 +10,7 @@ package inapp
 import (
 	"sync"
 
-	"github.com/runwisp/runwisp/apps/runwisp/internal/notify"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/events"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/storage"
 )
 
@@ -90,6 +90,6 @@ func (h *Hub) Publish(u Update) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	for s := range h.subs {
-		notify.SendDropOldest(s.ch, u, nil)
+		events.SendDropOldest(s.ch, u, nil)
 	}
 }

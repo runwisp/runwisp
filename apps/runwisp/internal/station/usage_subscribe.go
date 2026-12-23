@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"time"
 
+	"github.com/runwisp/runwisp/apps/runwisp/internal/events"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/generated/protocol"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/procstat"
@@ -51,7 +52,7 @@ func (s *session) streamUsage(ctx context.Context, id string, req protocol.Usage
 	}
 	defer done()
 
-	finished, stop := followEnd(s.client.deps.EventBus, run.ID)
+	finished, stop := events.RunEnded(s.client.deps.EventBus, run.ID)
 	defer stop()
 	// Read before the history: a run that ended has all of it stored.
 	ended := s.client.runEnded(ctx, run)

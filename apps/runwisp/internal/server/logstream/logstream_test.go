@@ -16,7 +16,6 @@ import (
 	"github.com/danielgtaylor/huma/v2/sse"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/events"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/logutil"
-	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -333,7 +332,7 @@ func TestHandleLiveLine_DropFlushError(t *testing.T) {
 	assert.Len(t, m.lines, 1)
 }
 
-// --- makeLineHandler / makeTerminalHandler ---
+// --- makeLineHandler ---
 
 func TestMakeLineHandler_WrongRunID(t *testing.T) {
 	ch := make(chan events.LogLineEvent, 5)
@@ -351,31 +350,6 @@ func TestMakeLineHandler_WrongDataType(t *testing.T) {
 
 	handler(events.Event{Data: events.RunEvent{}})
 	assert.Empty(t, ch)
-}
-
-func TestMakeTerminalHandler_WrongRunID(t *testing.T) {
-	termCh := make(chan struct{}, 1)
-	handler := makeTerminalHandler("run-A", termCh)
-
-	run := &model.Run{ID: "run-B"}
-	handler(events.Event{Data: events.RunEvent{Run: run}})
-	assert.Empty(t, termCh)
-}
-
-func TestMakeTerminalHandler_WrongDataType(t *testing.T) {
-	termCh := make(chan struct{}, 1)
-	handler := makeTerminalHandler("run-A", termCh)
-
-	handler(events.Event{Data: events.LogLineEvent{RunID: "run-A"}})
-	assert.Empty(t, termCh)
-}
-
-func TestMakeTerminalHandler_NilRun(t *testing.T) {
-	termCh := make(chan struct{}, 1)
-	handler := makeTerminalHandler("run-A", termCh)
-
-	handler(events.Event{Data: events.RunEvent{Run: nil}})
-	assert.Empty(t, termCh)
 }
 
 // TestStreamDropTracker_ConcurrentRecord guards M8: recordDrop runs on the

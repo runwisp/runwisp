@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/oklog/ulid/v2"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/events"
 )
 
 // SyntheticIngester receives synthetic delivery-failure events. The in-app channel's
@@ -106,32 +107,11 @@ func (d *dispatcher) enqueue(id string, item delivery) {
 	if !ok {
 		return
 	}
-	SendDropOldest(queue, item, func() {
+	events.SendDropOldest(queue, item, func() {
 		d.droppedAction.Add(1)
 		d.logger.Warn("notify dispatcher queue full; dropping oldest",
 			"action", id, "kind", string(item.ev.Kind))
 	})
-}
-
-// SendDropOldest delivers v on ch, evicting the oldest buffered value when ch
-// is full so the freshest signal always reaches the receiver. onEvict (may be
-// nil) runs once per eviction. Every step is non-blocking; the loop retries
-// only when a racing receiver drained ch between the send and the eviction.
-func SendDropOldest[T any](ch chan T, v T, onEvict func()) {
-	for {
-		select {
-		case ch <- v:
-			return
-		default:
-		}
-		select {
-		case <-ch:
-			if onEvict != nil {
-				onEvict()
-			}
-		default:
-		}
-	}
 }
 
 func (d *dispatcher) closeQueues() {

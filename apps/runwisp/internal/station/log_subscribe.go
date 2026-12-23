@@ -139,36 +139,17 @@ func (client *Client) runEnded(ctx context.Context, run *model.Run) bool {
 }
 
 // followRun subscribes to a run's live lines and its end.
-func followRun(bus EventSubscriber, runID string) (<-chan events.LogLineEvent, <-chan struct{}, func()) {
+func followRun(bus events.Subscriber, runID string) (<-chan events.LogLineEvent, <-chan struct{}, func()) {
 	live := make(chan events.LogLineEvent, liveLineBuffer)
 	stopLines := bus.Subscribe(events.EventLogLine, func(e events.Event) {
 		if le, ok := e.Data.(events.LogLineEvent); ok && le.RunID == runID {
-			pushEvictingOldest(live, le)
+			events.SendDropOldest(live, le, nil)
 		}
 	})
-	finished, stopEnd := followEnd(bus, runID)
+	finished, stopEnd := events.RunEnded(bus, runID)
 	return live, finished, func() {
 		stopLines()
 		stopEnd()
-	}
-}
-
-// followEnd subscribes to a run's end.
-func followEnd(bus EventSubscriber, runID string) (<-chan struct{}, func()) {
-	finished := make(chan struct{}, 1)
-	onEnd := func(e events.Event) {
-		if re, ok := e.Data.(events.RunEvent); ok && re.Run != nil && re.Run.ID == runID {
-			select {
-			case finished <- struct{}{}:
-			default:
-			}
-		}
-	}
-	stopCompleted := bus.Subscribe(events.EventRunCompleted, onEnd)
-	stopFailed := bus.Subscribe(events.EventRunFailed, onEnd)
-	return finished, func() {
-		stopCompleted()
-		stopFailed()
 	}
 }
 
@@ -210,20 +191,6 @@ func (s *session) unsubscribe(id string) {
 	s.mu.Unlock()
 	if cancel != nil {
 		cancel()
-	}
-}
-
-func pushEvictingOldest[T any](ch chan T, v T) {
-	for {
-		select {
-		case ch <- v:
-			return
-		default:
-		}
-		select {
-		case <-ch:
-		default:
-		}
 	}
 }
 
