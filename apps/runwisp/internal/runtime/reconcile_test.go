@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/config"
@@ -400,74 +401,70 @@ func TestReconcile_ClearsPauseTheConfigNoLongerAllows(t *testing.T) {
 // the hook's keys are reported after the timezone, and the commit runs before
 // the task set changes, so what the reload starts runs under the new settings.
 func TestReconcile_SettingsHookGatesTimezoneAndCommit(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "runwisp.toml")
-	write := func(tz, run string) {
-		body := "[daemon]\ntimezone = \"" + tz + "\"\n\n[tasks.t]\nrun = \"" + run + "\"\ncron = \"0 3 * * *\"\n"
-		require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
-	}
-	write("UTC", "/bin/true")
-	base, err := config.Load(path)
-	require.NoError(t, err)
+	synctest.Test(t, func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "runwisp.toml")
+		write := func(tz, run string) {
+			body := "[daemon]\ntimezone = \"" + tz + "\"\n\n[tasks.t]\nrun = \"" + run + "\"\ncron = \"0 3 * * *\"\n"
+			require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+		}
+		write("UTC", "/bin/true")
+		base, err := config.Load(path)
+		require.NoError(t, err)
 
-	tasks := tasksByName(base)
-	sched := NewScheduler(&fakeTaskRunner{}, tasks, time.UTC, nil)
-	_, err = sched.Start()
-	require.NoError(t, err)
-	defer sched.Stop()
+		tasks := tasksByName(base)
+		sched := NewScheduler(&fakeTaskRunner{}, tasks, time.UTC, nil)
+		_, err = sched.Start()
+		require.NoError(t, err)
+		defer sched.Stop()
 
-	hourOfNextRun := func() int {
-		var hour int
-		require.Eventually(t, func() bool {
+		hourOfNextRun := func() int {
+			synctest.Wait()
 			next := sched.GetNextRun("t")
-			if next == nil || next.IsZero() {
-				return false
-			}
-			hour = next.UTC().Hour()
-			return true
-		}, time.Second, 5*time.Millisecond)
-		return hour
-	}
-	require.Equal(t, 3, hourOfNextRun())
+			require.NotNil(t, next)
+			return next.UTC().Hour()
+		}
+		require.Equal(t, 3, hourOfNextRun())
 
-	hookErr := errors.New("bad notifier")
-	committed, committedBeforeApply := false, false
-	mgr := &recordingManager{}
-	r := NewReconciler(ReconcilerDeps{
-		Source:    config.FileSource(path),
-		Baseline:  base,
-		Registry:  NewTaskRegistry(tasks),
-		Scheduler: sched,
-		Manager:   mgr,
-		Snapshot:  config.NewSnapshot(path, base, time.Now()),
-		Now:       time.Now,
-		Settings: func(_, _ *config.Config) ([]string, func(), error) {
-			if hookErr != nil {
-				return nil, nil, hookErr
-			}
-			return []string{"storage.max_size"}, func() {
-				committed = true
-				committedBeforeApply = len(mgr.upserted) == 0
-			}, nil
-		},
+		hookErr := errors.New("bad notifier")
+		committed, committedBeforeApply := false, false
+		mgr := &recordingManager{}
+		r := NewReconciler(ReconcilerDeps{
+			Source:    config.FileSource(path),
+			Baseline:  base,
+			Registry:  NewTaskRegistry(tasks),
+			Scheduler: sched,
+			Manager:   mgr,
+			Snapshot:  config.NewSnapshot(path, base, time.Now()),
+			Now:       time.Now,
+			Settings: func(_, _ *config.Config) ([]string, func(), error) {
+				if hookErr != nil {
+					return nil, nil, hookErr
+				}
+				return []string{"storage.max_size"}, func() {
+					committed = true
+					committedBeforeApply = len(mgr.upserted) == 0
+				}, nil
+			},
+		})
+
+		write("Asia/Tokyo", "/bin/false") // UTC+9, no DST: 03:00 Tokyo is 18:00 UTC
+		_, err = r.Reconcile()
+		require.ErrorContains(t, err, "bad notifier")
+		assert.False(t, committed)
+		assert.Nil(t, mgr.location)
+		assert.Equal(t, 3, hourOfNextRun(), "a rejected reload must not move the schedule")
+
+		hookErr = nil
+		result, err := r.Reconcile()
+		require.NoError(t, err)
+		assert.True(t, committed)
+		assert.True(t, committedBeforeApply, "settings must be live before the changed task is swapped in")
+		assert.Equal(t, []string{"t"}, mgr.upserted)
+		assert.Equal(t, []string{"daemon.timezone", "storage.max_size"}, result.Settings)
+		require.NotNil(t, mgr.location)
+		assert.Equal(t, "Asia/Tokyo", mgr.location.String(), "health checks follow the new zone")
+		assert.Equal(t, 18, hourOfNextRun())
 	})
-
-	write("Asia/Tokyo", "/bin/false") // UTC+9, no DST: 03:00 Tokyo is 18:00 UTC
-	_, err = r.Reconcile()
-	require.ErrorContains(t, err, "bad notifier")
-	assert.False(t, committed)
-	assert.Nil(t, mgr.location)
-	assert.Equal(t, 3, hourOfNextRun(), "a rejected reload must not move the schedule")
-
-	hookErr = nil
-	result, err := r.Reconcile()
-	require.NoError(t, err)
-	assert.True(t, committed)
-	assert.True(t, committedBeforeApply, "settings must be live before the changed task is swapped in")
-	assert.Equal(t, []string{"t"}, mgr.upserted)
-	assert.Equal(t, []string{"daemon.timezone", "storage.max_size"}, result.Settings)
-	require.NotNil(t, mgr.location)
-	assert.Equal(t, "Asia/Tokyo", mgr.location.String(), "health checks follow the new zone")
-	assert.Equal(t, 18, hourOfNextRun())
 }
 
 // TestReconcile_UnsetTimezoneKeepsBootZone proves a reload doesn't pick up a

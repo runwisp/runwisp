@@ -6,6 +6,7 @@ package runtime
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/events"
@@ -209,41 +210,38 @@ func TestSchedulerRestorePauses_ClearsStaleRows(t *testing.T) {
 // A jittered fire can already be waiting in the gate when the operator pauses
 // the task; it must not start once the gate frees up.
 func TestScheduleJitteredRun_PausedTaskFireRefused(t *testing.T) {
-	clk := fakeclock.New(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
-	exec := testutil.NewGateExecutor()
-	eb := events.NewEventBus()
-	jm := NewTaskManager(exec, eb, clk.Now).(*defaultTaskManager)
-	t.Cleanup(jm.Shutdown)
+	synctest.Test(t, func(t *testing.T) {
+		clk := fakeclock.New(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+		exec := testutil.NewGateExecutor()
+		eb := events.NewEventBus()
+		jm := NewTaskManager(exec, eb, clk.Now).(*defaultTaskManager)
+		t.Cleanup(jm.Shutdown)
 
-	a := testTask("a", model.PolicySkip, 1)
-	b := testTask("b", model.PolicySkip, 1)
-	b.Cron, b.ManualTrigger = "0 3 * * *", true
-	jm.UpsertTask(a)
-	jm.UpsertTask(b)
-	sched := NewScheduler(jm, map[string]*model.Task{"a": a, "b": b}, time.UTC, clk.Now)
-	jm.SetSchedulePaused(sched.IsPaused)
+		a := testTask("a", model.PolicySkip, 1)
+		b := testTask("b", model.PolicySkip, 1)
+		b.Cron, b.ManualTrigger = "0 3 * * *", true
+		jm.UpsertTask(a)
+		jm.UpsertTask(b)
+		sched := NewScheduler(jm, map[string]*model.Task{"a": a, "b": b}, time.UTC, clk.Now)
+		jm.SetSchedulePaused(sched.IsPaused)
 
-	created := watchRuns(eb, events.EventRunCreated)
+		created := watchRuns(eb, events.EventRunCreated)
 
-	tick := clk.Now()
-	jm.ScheduleJitteredRun("a", tick, tick, time.Hour)
-	exec.WaitStarted(t)
-	jm.ScheduleJitteredRun("b", tick, tick.Add(time.Hour), time.Hour)
+		tick := clk.Now()
+		jm.ScheduleJitteredRun("a", tick, tick, time.Hour)
+		exec.WaitStarted(t)
+		jm.ScheduleJitteredRun("b", tick, tick.Add(time.Hour), time.Hour)
 
-	require.NoError(t, sched.Pause(context.Background(), "b"))
-	baseline := created.count()
-	exec.ReleaseAll()
+		require.NoError(t, sched.Pause(context.Background(), "b"))
+		baseline := created.count()
+		exec.ReleaseAll()
 
-	require.Never(t, func() bool {
+		synctest.Wait()
 		for _, r := range created.snapshot()[baseline:] {
-			if r.TaskName == "b" {
-				return true
-			}
+			assert.NotEqual(t, "b", r.TaskName, "a paused task's already-queued jitter fire must not start a new run")
 		}
-		return false
-	}, 300*time.Millisecond, 10*time.Millisecond,
-		"a paused task's already-queued jitter fire must not start a run")
-	assert.Equal(t, 1, exec.Calls(), "only 'a' should ever have executed")
+		assert.Equal(t, 1, exec.Calls(), "only 'a' should ever have executed")
+	})
 }
 
 // A paused task owes no catch-up, and once resumed the anchor is at least the

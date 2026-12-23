@@ -6,6 +6,7 @@ package runtime
 import (
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	cron "github.com/netresearch/go-cron"
@@ -765,34 +766,37 @@ func TestSchedulerEngineKeepsFallBackTicks(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			runner := &fakeTaskRunner{}
-			clock := cron.NewFakeClock(start)
-			sched := NewScheduler(runner, map[string]*model.Task{"t": tt.task}, bratislava, clock.Now)
-			sched.cron = newCronEngine(clock)
-			_, err := sched.Start()
-			require.NoError(t, err)
-			defer sched.Stop()
+			synctest.Test(t, func(t *testing.T) {
+				runner := &fakeTaskRunner{}
+				clock := cron.NewFakeClock(start)
+				sched := NewScheduler(runner, map[string]*model.Task{"t": tt.task}, bratislava, clock.Now)
+				sched.cron = newCronEngine(clock)
+				_, err := sched.Start()
+				require.NoError(t, err)
+				defer sched.Stop()
 
-			fires := func() int {
+				fires := func() int {
+					runner.mu.Lock()
+					defer runner.mu.Unlock()
+					return len(runner.triggers) + len(runner.skips)
+				}
+				for {
+					clock.BlockUntil(1)
+					next := sched.cron.Entries()[0].Next
+					if next.IsZero() || next.After(until) {
+						break
+					}
+					before := fires()
+					clock.Set(next)
+					synctest.Wait()
+					require.Greater(t, fires(), before)
+				}
+
 				runner.mu.Lock()
 				defer runner.mu.Unlock()
-				return len(runner.triggers) + len(runner.skips)
-			}
-			for {
-				clock.BlockUntil(1)
-				next := sched.cron.Entries()[0].Next
-				if next.IsZero() || next.After(until) {
-					break
-				}
-				before := fires()
-				clock.Set(next)
-				require.Eventually(t, func() bool { return fires() > before }, 5*time.Second, time.Millisecond)
-			}
-
-			runner.mu.Lock()
-			defer runner.mu.Unlock()
-			assert.Len(t, runner.triggers, tt.wantTriggers)
-			assert.Len(t, runner.skips, tt.wantSkips)
+				assert.Len(t, runner.triggers, tt.wantTriggers)
+				assert.Len(t, runner.skips, tt.wantSkips)
+			})
 		})
 	}
 }
@@ -866,44 +870,43 @@ func TestSchedulerFiresOnTimeAfterClockStep(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			runner := &fakeTaskRunner{}
-			clock := &steppedClock{FakeClock: cron.NewFakeClock(at(20, 10, 22))}
-			task := &model.Task{Name: "t", Cron: "*/10 * * * *"}
-			sched := NewScheduler(runner, map[string]*model.Task{"t": task}, time.UTC, clock.Now)
-			sched.cron = newCronEngine(clock)
-			_, err := sched.Start()
-			require.NoError(t, err)
-			defer sched.Stop()
+			synctest.Test(t, func(t *testing.T) {
+				runner := &fakeTaskRunner{}
+				clock := &steppedClock{FakeClock: cron.NewFakeClock(at(20, 10, 22))}
+				task := &model.Task{Name: "t", Cron: "*/10 * * * *"}
+				sched := NewScheduler(runner, map[string]*model.Task{"t": task}, time.UTC, clock.Now)
+				sched.cron = newCronEngine(clock)
+				_, err := sched.Start()
+				require.NoError(t, err)
+				defer sched.Stop()
 
-			fires := func() int {
-				runner.mu.Lock()
-				defer runner.mu.Unlock()
-				return len(runner.triggers)
-			}
-			advance := func(d time.Duration) {
-				clock.BlockUntil(1)
-				clock.Advance(d)
-			}
-			if tt.fireFirst {
-				for range 200 {
-					advance(cronWakeInterval)
-					if fires() > 0 {
-						break
-					}
+				fires := func() int {
+					runner.mu.Lock()
+					defer runner.mu.Unlock()
+					return len(runner.triggers)
 				}
-				require.Eventually(t, func() bool { return fires() == 1 }, 5*time.Second, time.Millisecond)
-			}
-			clock.BlockUntil(1) // the engine has planned from the pre-step clock
-			clock.step(tt.step)
-			advance(cronWakeInterval)
+				advance := func(d time.Duration) {
+					clock.BlockUntil(1)
+					clock.Advance(d)
+					synctest.Wait()
+				}
+				if tt.fireFirst {
+					for range 200 {
+						advance(cronWakeInterval)
+						if fires() > 0 {
+							break
+						}
+					}
+					require.Equal(t, 1, fires())
+				}
+				clock.BlockUntil(1) // the engine has planned from the pre-step clock
+				clock.step(tt.step)
+				advance(cronWakeInterval)
 
-			require.Eventually(t, func() bool {
-				clock.BlockUntil(1)
-				return sched.cron.Entries()[0].Next.Equal(tt.wantNext)
-			}, 5*time.Second, time.Millisecond, "the next tick is planned from the stepped clock")
-			require.Eventually(t, func() bool { return fires() == 1 }, 5*time.Second, time.Millisecond)
-			assert.Never(t, func() bool { return fires() > 1 }, 20*time.Millisecond, time.Millisecond,
-				"the overdue tick runs once, late, and none are replayed")
+				assert.WithinDuration(t, tt.wantNext, sched.cron.Entries()[0].Next, 0,
+					"the next tick is planned from the stepped clock")
+				assert.Equal(t, 1, fires(), "the overdue tick runs once, late, and none are replayed")
+			})
 		})
 	}
 }
@@ -912,37 +915,33 @@ func TestSchedulerFiresOnTimeAfterClockStep(t *testing.T) {
 // timezone reload moves only the wall-clock tasks that follow the daemon zone:
 // an @every interval and a task that pins its own zone keep their next tick.
 func TestSchedulerSetLocationRebasesOnlyDaemonZoneTasks(t *testing.T) {
-	tasks := map[string]*model.Task{
-		"wall":   {Name: "wall", Cron: "0 3 * * *"},
-		"pinned": {Name: "pinned", Cron: "0 3 * * *", Timezone: "America/New_York"},
-		"every":  {Name: "every", Cron: "@every 24h"},
-	}
-	sched := NewScheduler(&fakeTaskRunner{}, tasks, time.UTC, nil)
-	_, err := sched.Start()
-	require.NoError(t, err)
-	defer sched.Stop()
+	synctest.Test(t, func(t *testing.T) {
+		tasks := map[string]*model.Task{
+			"wall":   {Name: "wall", Cron: "0 3 * * *"},
+			"pinned": {Name: "pinned", Cron: "0 3 * * *", Timezone: "America/New_York"},
+			"every":  {Name: "every", Cron: "@every 24h"},
+		}
+		sched := NewScheduler(&fakeTaskRunner{}, tasks, time.UTC, nil)
+		_, err := sched.Start()
+		require.NoError(t, err)
+		defer sched.Stop()
 
-	next := func(name string) time.Time {
-		var at time.Time
-		require.Eventually(t, func() bool {
+		next := func(name string) time.Time {
+			synctest.Wait()
 			n := sched.GetNextRun(name)
-			if n == nil || n.IsZero() {
-				return false
-			}
-			at = *n
-			return true
-		}, time.Second, 5*time.Millisecond)
-		return at
-	}
-	pinned, every := next("pinned"), next("every")
+			require.NotNil(t, n)
+			return *n
+		}
+		pinned, every := next("pinned"), next("every")
 
-	tokyo, err := time.LoadLocation("Asia/Tokyo") // UTC+9, no DST
-	require.NoError(t, err)
-	assert.Empty(t, sched.SetLocation(tokyo, tasks))
+		tokyo, err := time.LoadLocation("Asia/Tokyo") // UTC+9, no DST
+		require.NoError(t, err)
+		assert.Empty(t, sched.SetLocation(tokyo, tasks))
 
-	assert.Equal(t, 18, next("wall").UTC().Hour(), "03:00 Tokyo is 18:00 UTC")
-	assert.True(t, pinned.Equal(next("pinned")), "a pinned-zone task keeps its tick")
-	assert.True(t, every.Equal(next("every")), "an @every interval keeps its tick")
+		assert.Equal(t, 18, next("wall").UTC().Hour(), "03:00 Tokyo is 18:00 UTC")
+		assert.True(t, pinned.Equal(next("pinned")), "a pinned-zone task keeps its tick")
+		assert.True(t, every.Equal(next("every")), "an @every interval keeps its tick")
+	})
 }
 
 // TestNextFirings pins NextFirings to what the scheduler fires: the task's own

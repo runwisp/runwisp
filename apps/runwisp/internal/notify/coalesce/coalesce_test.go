@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/events"
@@ -412,38 +413,40 @@ func (b *blockingChannel) Closed() bool {
 // deadline; returning early would let inner.Close run concurrently with it and
 // drop the final summary.
 func TestCoalesce_CloseWaitsForSlowInFlightSummary(t *testing.T) {
-	inner := newBlockingChannel("slack-ops")
-	c := New(inner, Config{Window: time.Hour, CoalesceLimit: 1000}, fakeclock.New(time.Unix(0, 0)).Now, slog.Default(), nil)
-	mt := withManualTimers(c)
+	synctest.Test(t, func(t *testing.T) {
+		inner := newBlockingChannel("slack-ops")
+		c := New(inner, Config{Window: time.Hour, CoalesceLimit: 1000}, fakeclock.New(time.Unix(0, 0)).Now, slog.Default(), nil)
+		mt := withManualTimers(c)
 
-	require.NoError(t, c.Execute(context.Background(), failEvent("etl")))
-	require.NoError(t, c.Execute(context.Background(), failEvent("etl")))
-	require.Equal(t, 1, mt.Pending(), "a window-close timer must be armed")
+		require.NoError(t, c.Execute(context.Background(), failEvent("etl")))
+		require.NoError(t, c.Execute(context.Background(), failEvent("etl")))
+		require.Equal(t, 1, mt.Pending(), "a window-close timer must be armed")
 
-	mt.FireAll() // spawns the window-close goroutine; it blocks in inner.Execute
-	<-inner.started
+		mt.FireAll() // spawns the window-close goroutine; it blocks in inner.Execute
+		<-inner.started
 
-	closeReturned := make(chan struct{})
-	go func() {
-		// A tight deadline: a buggy Close racing ctx.Done() would return almost
-		// immediately instead of waiting for the slow Execute below.
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
-		defer cancel()
-		_ = c.Close(ctx)
-		close(closeReturned)
-	}()
+		closeReturned := make(chan struct{})
+		go func() {
+			// A tight deadline: a buggy Close racing ctx.Done() would return almost
+			// immediately instead of waiting for the slow Execute below.
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+			defer cancel()
+			_ = c.Close(ctx)
+			close(closeReturned)
+		}()
 
-	select {
-	case <-closeReturned:
-		t.Fatal("Close returned before the in-flight summary Execute finished")
-	case <-time.After(100 * time.Millisecond):
-	}
+		select {
+		case <-closeReturned:
+			t.Fatal("Close returned before the in-flight summary Execute finished")
+		case <-time.After(100 * time.Millisecond):
+		}
 
-	close(inner.release)
-	await.Recv(t, closeReturned, time.Second, "Close never returned after the in-flight Execute finished")
+		close(inner.release)
+		await.Recv(t, closeReturned, time.Second, "Close never returned after the in-flight Execute finished")
 
-	assert.Len(t, inner.Received(), 2, "first forwarded delivery + window-close summary must both have completed before Close returned")
-	assert.True(t, inner.Closed(), "inner.Close must run only after the summary Execute finished")
+		assert.Len(t, inner.Received(), 2, "first forwarded delivery + window-close summary must both have completed before Close returned")
+		assert.True(t, inner.Closed(), "inner.Close must run only after the summary Execute finished")
+	})
 }
 
 func TestSummarize_NonNilExtra(t *testing.T) {
@@ -506,8 +509,8 @@ func startCoalescedService(t *testing.T, inner notify.Channel, sink notify.Synth
 			ID: id, TaskName: "etl", Status: model.PhaseEnded, EndReason: &reason, Exit: new(1),
 		}})
 	}
-	require.Eventually(t, func() bool { return mt.Pending() == 1 }, 2*time.Second, time.Millisecond,
-		"the second failure must be held in an open window")
+	synctest.Wait()
+	require.Equal(t, 1, mt.Pending(), "the second failure must be held in an open window")
 	return svc, mt
 }
 
@@ -532,31 +535,35 @@ func stopWithin(t *testing.T, svc *notify.Service) {
 // window's summary early. It gets one attempt, and a failure is reported in
 // the bell instead of retried until the drain deadline.
 func TestCoalesce_ShutdownCutsCloseFlushRetries(t *testing.T) {
-	inner := &deadAfterFirst{attempts: make(chan struct{}, 4)}
-	sink := &recordingFailureSink{}
-	svc, _ := startCoalescedService(t, inner, sink)
+	synctest.Test(t, func(t *testing.T) {
+		inner := &deadAfterFirst{attempts: make(chan struct{}, 4)}
+		sink := &recordingFailureSink{}
+		svc, _ := startCoalescedService(t, inner, sink)
 
-	stopWithin(t, svc)
+		stopWithin(t, svc)
 
-	assert.Equal(t, int64(2), inner.hits.Load(), "the summary gets its attempt")
-	require.Len(t, sink.captured, 1, "the failed summary must surface in-app")
-	assert.Equal(t, notify.KindNotifyDeliveryFailed, sink.captured[0].Kind)
+		assert.Equal(t, int64(2), inner.hits.Load(), "the summary gets its attempt")
+		require.Len(t, sink.captured, 1, "the failed summary must surface in-app")
+		assert.Equal(t, notify.KindNotifyDeliveryFailed, sink.captured[0].Kind)
+	})
 }
 
 // TestCoalesce_ShutdownCutsWindowCloseRetries: a window-close summary already
 // retrying when shutdown starts stops after its current attempt too.
 func TestCoalesce_ShutdownCutsWindowCloseRetries(t *testing.T) {
-	inner := &deadAfterFirst{attempts: make(chan struct{}, 4)}
-	sink := &recordingFailureSink{}
-	svc, mt := startCoalescedService(t, inner, sink)
+	synctest.Test(t, func(t *testing.T) {
+		inner := &deadAfterFirst{attempts: make(chan struct{}, 4)}
+		sink := &recordingFailureSink{}
+		svc, mt := startCoalescedService(t, inner, sink)
 
-	mt.FireAll()
-	await.Recv(t, inner.attempts, 2*time.Second, "the window-close summary was never attempted")
+		mt.FireAll()
+		await.Recv(t, inner.attempts, 2*time.Second, "the window-close summary was never attempted")
 
-	stopWithin(t, svc)
+		stopWithin(t, svc)
 
-	assert.Equal(t, int64(2), inner.hits.Load())
-	require.Len(t, sink.captured, 1, "the failed summary must surface in-app")
+		assert.Equal(t, int64(2), inner.hits.Load())
+		require.Len(t, sink.captured, 1, "the failed summary must surface in-app")
+	})
 }
 
 type lockedFailureSink struct {
@@ -580,18 +587,21 @@ func (s *lockedFailureSink) count() int {
 // retrying when Stop's deadline cancels the worker ctx was cut by shutdown, so
 // it must not land in the bell as a failed delivery.
 func TestCoalesce_StopDeadlineIsNotADeliveryFailure(t *testing.T) {
-	inner := &deadAfterFirst{attempts: make(chan struct{}, 4)}
-	sink := &lockedFailureSink{}
-	svc, mt := startCoalescedService(t, inner, sink)
+	synctest.Test(t, func(t *testing.T) {
+		inner := &deadAfterFirst{attempts: make(chan struct{}, 4)}
+		sink := &lockedFailureSink{}
+		svc, mt := startCoalescedService(t, inner, sink)
 
-	mt.FireAll()
-	await.Recv(t, inner.attempts, 2*time.Second, "the window-close summary was never attempted")
+		mt.FireAll()
+		await.Recv(t, inner.attempts, 2*time.Second, "the window-close summary was never attempted")
 
-	stopCtx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-	defer cancel()
-	svc.Stop(stopCtx)
+		stopCtx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer cancel()
+		svc.Stop(stopCtx)
 
-	assert.Never(t, func() bool { return sink.count() > 0 }, 300*time.Millisecond, 10*time.Millisecond)
+		time.Sleep(time.Hour)
+		assert.Zero(t, sink.count())
+	})
 }
 
 // TestService_SuccessBetweenFailuresStartsNewGroup: fail, succeed, fail is two
@@ -599,35 +609,37 @@ func TestCoalesce_StopDeadlineIsNotADeliveryFailure(t *testing.T) {
 // failure's group, so the second failure pages instead of being held for an
 // hour.
 func TestService_SuccessBetweenFailuresStartsNewGroup(t *testing.T) {
-	inner := testutil.NewFakeChannel("slack")
-	c := New(inner, Config{Window: time.Hour, CoalesceLimit: 1000}, time.Now, slog.Default(), nil)
-	withManualTimers(c)
-	bus := events.NewEventBus()
-	svc := notify.New(notify.Config{
-		Bus:      bus,
-		Channels: []notify.Channel{c},
-		Rules:    []notify.Rule{{Match: notify.MatchFailure(), ActionIDs: []string{"slack"}}},
+	synctest.Test(t, func(t *testing.T) {
+		inner := testutil.NewFakeChannel("slack")
+		c := New(inner, Config{Window: time.Hour, CoalesceLimit: 1000}, time.Now, slog.Default(), nil)
+		withManualTimers(c)
+		bus := events.NewEventBus()
+		svc := notify.New(notify.Config{
+			Bus:      bus,
+			Channels: []notify.Channel{c},
+			Rules:    []notify.Rule{{Match: notify.MatchFailure(), ActionIDs: []string{"slack"}}},
+		})
+		svc.Start(context.Background())
+		defer stopWithin(t, svc)
+
+		failed, success := model.ReasonFailed, model.ReasonSuccess
+		bus.Publish(events.EventRunFailed, events.RunEvent{Run: &model.Run{
+			ID: "01HFAIL1", TaskName: "etl", Status: model.PhaseEnded, EndReason: &failed, Exit: new(1), IsFailure: true,
+		}})
+		bus.Publish(events.EventRunCompleted, events.RunEvent{Run: &model.Run{
+			ID: "01HOK", TaskName: "etl", Status: model.PhaseEnded, EndReason: &success,
+		}})
+		bus.Publish(events.EventRunFailed, events.RunEvent{Run: &model.Run{
+			ID: "01HFAIL2", TaskName: "etl", Status: model.PhaseEnded, EndReason: &failed, Exit: new(1), IsFailure: true,
+		}})
+
+		synctest.Wait()
+		require.Len(t, inner.Received(), 2, "the failure after the success must page")
+		for _, ev := range inner.Received() {
+			assert.Equal(t, notify.KindRunFailed, ev.Kind, "the success itself is not routed to slack")
+			assert.Nil(t, ev.Extra, "neither failure is a summary")
+		}
 	})
-	svc.Start(context.Background())
-	defer stopWithin(t, svc)
-
-	failed, success := model.ReasonFailed, model.ReasonSuccess
-	bus.Publish(events.EventRunFailed, events.RunEvent{Run: &model.Run{
-		ID: "01HFAIL1", TaskName: "etl", Status: model.PhaseEnded, EndReason: &failed, Exit: new(1), IsFailure: true,
-	}})
-	bus.Publish(events.EventRunCompleted, events.RunEvent{Run: &model.Run{
-		ID: "01HOK", TaskName: "etl", Status: model.PhaseEnded, EndReason: &success,
-	}})
-	bus.Publish(events.EventRunFailed, events.RunEvent{Run: &model.Run{
-		ID: "01HFAIL2", TaskName: "etl", Status: model.PhaseEnded, EndReason: &failed, Exit: new(1), IsFailure: true,
-	}})
-
-	require.Eventually(t, func() bool { return len(inner.Received()) == 2 }, 2*time.Second, time.Millisecond,
-		"the failure after the success must page")
-	for _, ev := range inner.Received() {
-		assert.Equal(t, notify.KindRunFailed, ev.Kind, "the success itself is not routed to slack")
-		assert.Nil(t, ev.Extra, "neither failure is a summary")
-	}
 }
 
 // TestCoalesce_ResetTaskFlushesPendingSummary: a success ending a group that

@@ -29,6 +29,8 @@
         value?: unknown;
         options?: SelectOption[];
         label?: string;
+        /** Names the select for screen readers where it shows no label. */
+        triggerLabel?: string;
         placeholder?: string;
         disabled?: boolean;
         searchable?: boolean;
@@ -47,6 +49,7 @@
         value = $bindable(),
         options = [],
         label,
+        triggerLabel,
         placeholder = "Select...",
         disabled = false,
         searchable = false,
@@ -233,6 +236,7 @@
             ? 'cursor-not-allowed bg-surface-sunken text-on-surface-faint shadow-none'
             : ''}
         "
+        aria-label={triggerLabel && `${triggerLabel}: ${selectedOption?.label ?? placeholder}`}
         aria-haspopup="listbox"
         aria-expanded={isOpen}
     >

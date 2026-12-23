@@ -7,6 +7,7 @@ import (
 	"context"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	cron "github.com/netresearch/go-cron"
@@ -109,47 +110,53 @@ func checkedService(healthyAfter time.Duration) *model.Task {
 }
 
 func TestServiceHealthCheck_PassMakesServiceHealthy(t *testing.T) {
-	djm, eb := newProbeManager(t)
-	djm.UpsertTask(checkedService(time.Hour))
+	synctest.Test(t, func(t *testing.T) {
+		djm, eb := newProbeManager(t)
+		djm.UpsertTask(checkedService(time.Hour))
 
-	started := watchRuns(eb, events.EventRunStarted)
-	require.NoError(t, djm.StartServiceInstances("svc", model.TriggeredByService))
-	started.waitFor(t, 1)
+		started := watchRuns(eb, events.EventRunStarted)
+		require.NoError(t, djm.StartServiceInstances("svc", model.TriggeredByService))
+		started.waitFor(t, 1)
 
-	assert.False(t, djm.ServiceHealthy("svc"), "a checked instance is not healthy until its check passes")
-	assert.Eventually(t, func() bool { return djm.ServiceHealthy("svc") },
-		3*time.Second, 10*time.Millisecond, "the first pass makes it healthy")
+		assert.False(t, djm.ServiceHealthy("svc"), "a checked instance is not healthy until its check passes")
+		time.Sleep(2 * time.Second)
+		assert.True(t, djm.ServiceHealthy("svc"), "the first pass makes it healthy")
+	})
 }
 
 func TestServiceHealthCheck_FailingCheckRestartsInstance(t *testing.T) {
-	djm, eb := newProbeManager(t, true, false)
-	djm.UpsertTask(checkedService(time.Hour))
+	synctest.Test(t, func(t *testing.T) {
+		djm, eb := newProbeManager(t, true, false)
+		djm.UpsertTask(checkedService(time.Hour))
 
-	ended := watchRuns(eb, events.EventRunFailed)
-	started := watchRuns(eb, events.EventRunStarted)
-	require.NoError(t, djm.StartServiceInstances("svc", model.TriggeredByService))
+		ended := watchRuns(eb, events.EventRunFailed)
+		started := watchRuns(eb, events.EventRunStarted)
+		require.NoError(t, djm.StartServiceInstances("svc", model.TriggeredByService))
 
-	require.Eventually(t, func() bool { return ended.count() >= 1 && started.count() >= 2 },
-		5*time.Second, 10*time.Millisecond, "the unhealthy instance ends and a new one starts")
-	run := ended.snapshot()[0]
-	require.NotNil(t, run.EndReason)
-	assert.Equal(t, model.ReasonUnhealthy, *run.EndReason)
-	assert.True(t, run.IsFailure)
+		time.Sleep(time.Minute)
+		require.Equal(t, 1, ended.count(), "the unhealthy instance ends")
+		require.Equal(t, 2, started.count(), "and a new one starts")
+		run := ended.snapshot()[0]
+		require.NotNil(t, run.EndReason)
+		assert.Equal(t, model.ReasonUnhealthy, *run.EndReason)
+		assert.True(t, run.IsFailure)
+	})
 }
 
 func TestServiceHealthCheck_MissedDeadlineIsAFailedStart(t *testing.T) {
-	djm, _ := newProbeManager(t)
-	task := checkedService(200 * time.Millisecond) // the deadline passes before the first 1s tick
-	task.RestartAttempts = new(0)
-	djm.UpsertTask(task)
+	synctest.Test(t, func(t *testing.T) {
+		djm, _ := newProbeManager(t)
+		task := checkedService(200 * time.Millisecond) // the deadline passes before the first 1s tick
+		task.RestartAttempts = new(0)
+		djm.UpsertTask(task)
 
-	require.NoError(t, djm.StartServiceInstances("svc", model.TriggeredByService))
+		require.NoError(t, djm.StartServiceInstances("svc", model.TriggeredByService))
 
-	require.Eventually(t, func() bool {
+		time.Sleep(time.Minute)
 		djm.mu.RLock()
 		defer djm.mu.RUnlock()
-		return djm.tasks["svc"].supervisor.IsFatal(0)
-	}, 3*time.Second, 10*time.Millisecond, "missing the deadline counts toward FATAL")
+		assert.True(t, djm.tasks["svc"].supervisor.IsFatal(0), "missing the deadline counts toward FATAL")
+	})
 }
 
 // TestProbeScheduleFollowsLiveDaemonZone proves a running health watcher picks

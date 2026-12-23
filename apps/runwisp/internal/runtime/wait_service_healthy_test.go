@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/events"
@@ -41,23 +42,25 @@ func TestWaitServiceHealthyReturnsWhenHealthy(t *testing.T) {
 // TestWaitServiceHealthyTimesOut: an instance that is live but never reaches its
 // (long) healthy_after leaves the waiter to hit the context deadline.
 func TestWaitServiceHealthyTimesOut(t *testing.T) {
-	djm, _, eb := newGatedManager(t)
-	jm := TaskManager(djm)
+	synctest.Test(t, func(t *testing.T) {
+		djm, _, eb := newGatedManager(t)
+		jm := TaskManager(djm)
 
-	task := serviceTask("svc", 1)
-	task.HealthyAfter = new(time.Hour) // never crosses the bar within the test
-	jm.UpsertTask(task)
+		task := serviceTask("svc", 1)
+		task.HealthyAfter = new(time.Hour) // never crosses the bar within the test
+		jm.UpsertTask(task)
 
-	started := watchRuns(eb, events.EventRunStarted)
-	require.NoError(t, jm.StartServiceInstances("svc", model.TriggeredByService))
-	started.waitFor(t, 1)
+		started := watchRuns(eb, events.EventRunStarted)
+		require.NoError(t, jm.StartServiceInstances("svc", model.TriggeredByService))
+		started.waitFor(t, 1)
 
-	require.False(t, jm.ServiceHealthy("svc"), "service must not be healthy yet")
+		require.False(t, jm.ServiceHealthy("svc"), "service must not be healthy yet")
 
-	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
-	defer cancel()
-	err := jm.WaitServiceHealthy(ctx, "svc")
-	assert.True(t, errors.Is(err, context.DeadlineExceeded), "expected deadline error, got %v", err)
+		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+		defer cancel()
+		err := jm.WaitServiceHealthy(ctx, "svc")
+		assert.True(t, errors.Is(err, context.DeadlineExceeded), "expected deadline error, got %v", err)
+	})
 }
 
 // TestWaitServiceHealthyGivesUpWhenStopped: an operator-stopped (here:
