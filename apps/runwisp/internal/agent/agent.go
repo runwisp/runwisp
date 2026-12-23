@@ -22,8 +22,7 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
 
-// Turn is one exchange: a message to the agent and everything it does until it
-// stops on its own.
+// Turn is one exchange: a message and all the agent does until it stops.
 type Turn struct {
 	Kind    model.AgentKind
 	Message string
@@ -33,8 +32,8 @@ type Turn struct {
 	Effort      string
 	Permissions model.AgentPermissions
 
-	// Answers brings a person's answers to the turn's questions, and AskWait is
-	// how long one stays open before the turn ends with ErrNeedsInput.
+	// Answers brings a person's answers to the turn's questions. AskWait is how
+	// long one stays open before the turn ends with ErrNeedsInput.
 	Answers <-chan Answer
 	AskWait time.Duration
 	// Granted are the calls that need no question, as ChatBlock.Call; one mapped
@@ -42,22 +41,18 @@ type Turn struct {
 	Granted map[string]bool
 }
 
-// Sink receives a turn's progress. All funcs are called from the goroutine
-// that runs the turn.
+// Sink receives a turn's progress, on the goroutine that runs the turn.
 type Sink struct {
-	// Session reports the CLI's ID for the chat, once it is known.
 	Session func(id string)
-	// Block reports a block's current content, replacing any earlier one with
-	// the same ID.
+	// Block reports a block's current content, replacing any with the same ID.
 	Block func(model.ChatBlock)
-	// Waiting reports that the turn stopped to ask a person about a tool call,
-	// and with "" that it goes on.
+	// Waiting reports the tool call the turn stopped to ask about; "" that it
+	// goes on.
 	Waiting func(asked string)
 	// Redact hides secrets in text from the agent, before it is cut or joined.
 	Redact func(string) string
 }
 
-// Error is a turn the agent could not finish.
 type Error struct {
 	Code    model.ChatErrorCode // empty when the cause is not a known one
 	Message string
@@ -65,23 +60,20 @@ type Error struct {
 
 func (e *Error) Error() string { return e.Message }
 
-// ErrEnded reports a CLI that exited before its turn was over. The reason, if
-// it gave one, is on its stderr.
+// ErrEnded is a CLI that exited before its turn was over. Its stderr may say
+// why.
 var ErrEnded = errors.New("the agent exited before it finished")
 
-// maxToolOutput caps what a block keeps of one tool's output. The agent saw all
-// of it; the block is for a person to check what happened.
+// maxToolOutput caps what a block keeps of one tool's output. The agent itself
+// saw all of it.
 const maxToolOutput = 16 * 1024
 
-// lingerAfterTurn is how long a CLI may stay open without a word after its turn
-// is over. Claude Code waits for commands it left in the background and goes
-// on when they finish, so it gets some time, but not forever.
-//
+// lingerAfterTurn is how long a CLI may stay silent after its turn. Claude Code
+// waits for commands it left in the background and goes on when they finish.
 // A var so tests can shrink it.
 var lingerAfterTurn = 10 * time.Minute
 
-// Args is the CLI's argument list for the turn. The message is not in it: it
-// goes over stdin.
+// Args is the CLI's argument list. The message goes over stdin, not here.
 func (t Turn) Args() []string {
 	if t.Kind == model.AgentCodex {
 		return []string{"app-server"}
@@ -89,10 +81,8 @@ func (t Turn) Args() []string {
 	return claudeArgs(t)
 }
 
-// Run drives a started CLI through the turn. It returns nil once the agent has
-// finished, an *Error when it could not, ErrEnded when the CLI went away, and
-// ErrNeedsInput when it asked something and got no answer.
-// The caller ends the process afterwards, whatever Run returned.
+// Run drives a started CLI through the turn. The error is nil, an *Error,
+// ErrEnded or ErrNeedsInput; the caller ends the process in every case.
 func (t Turn) Run(stdin io.WriteCloser, stdout io.Reader, sink Sink, now func() time.Time) error {
 	blocks := &blocks{sink: sink, now: now, open: map[string]model.ChatBlock{}}
 	var err error
@@ -108,7 +98,7 @@ func (t Turn) Run(stdin io.WriteCloser, stdout io.Reader, sink Sink, now func() 
 	return err
 }
 
-// blocks tracks the blocks of a turn that are still running.
+// blocks tracks a turn's blocks that are still running or waiting.
 type blocks struct {
 	sink  Sink
 	now   func() time.Time
@@ -116,8 +106,8 @@ type blocks struct {
 	order []string
 }
 
-// update applies change to the block with this ID, creating it first if it is
-// new, and reports it. A block that change left running or waiting stays open.
+// update changes a block, creating it if new, and reports it. It stays open
+// while change leaves it running or waiting.
 func (b *blocks) update(id string, kind model.ChatBlockKind, change func(*model.ChatBlock)) {
 	block, ok := b.open[id]
 	if !ok {
@@ -147,8 +137,7 @@ func (b *blocks) keepWaiting() {
 	maps.DeleteFunc(b.open, func(_ string, bl model.ChatBlock) bool { return bl.Status == model.ChatWaiting })
 }
 
-// closeAll ends what the turn left running, which only happens when it was cut
-// short.
+// closeAll fails what is still open; only a turn cut short leaves anything.
 func (b *blocks) closeAll() {
 	for _, id := range b.order {
 		if block, ok := b.open[id]; ok {
@@ -157,8 +146,7 @@ func (b *blocks) closeAll() {
 	}
 }
 
-// clip cuts a tool's output to maxToolOutput, keeping its end: that is where a
-// command says how it went.
+// clip keeps the end of a tool's output: a command says there how it went.
 func clip(s string) string {
 	if len(s) <= maxToolOutput {
 		return s
@@ -170,10 +158,9 @@ func clip(s string) string {
 	return "[earlier output cut]\n" + s[cut:]
 }
 
-// readLines delivers the CLI's JSON lines on a channel that closes when its
-// output ends, so a reader can also wait on a timer. A line that isn't JSON (a
-// warning printed to the wrong stream) is skipped. The goroutine ends with the
-// output, which the caller brings about by ending the process.
+// readLines delivers the CLI's JSON lines on a channel, so a reader can also
+// wait on a timer. Lines that aren't JSON (stray warnings) are skipped. The
+// goroutine ends with the output, so the caller must end the process.
 func readLines(r io.Reader, done <-chan struct{}) <-chan json.RawMessage {
 	out := make(chan json.RawMessage)
 	go func() {
@@ -196,7 +183,6 @@ func readLines(r io.Reader, done <-chan struct{}) <-chan json.RawMessage {
 	return out
 }
 
-// send writes one JSON line to the CLI.
 func send(w io.Writer, v any) error {
 	line, err := json.Marshal(v)
 	if err != nil {
@@ -208,12 +194,12 @@ func send(w io.Writer, v any) error {
 	return nil
 }
 
-// inputKeys are the arguments that say by themselves what a tool call does, in
-// the order they are looked for.
+// inputKeys are the arguments that say by themselves what a tool call does, by
+// priority.
 var inputKeys = []string{"command", "file_path", "notebook_path", "pattern", "url", "query", "description", "prompt"}
 
-// describeInput is a tool call's arguments as one readable string: the command,
-// file or query when it has one, otherwise all of it as JSON.
+// describeInput is a tool call's arguments as one string: the first of
+// inputKeys it has, otherwise all of it as JSON.
 func describeInput(raw json.RawMessage) string {
 	var args map[string]json.RawMessage
 	if json.Unmarshal(raw, &args) == nil {
@@ -230,10 +216,9 @@ func describeInput(raw json.RawMessage) string {
 	return string(raw)
 }
 
-// describeCall is describeInput for a call a person has to judge: an argument
-// the short form would leave out means all of them are shown. Only of Claude's
-// own tools is it known which ones don't matter: a limit, a remark, a switch
-// that is off. An edit's changes are shown next to it.
+// describeCall is describeInput for a call a person has to judge: it shows all
+// arguments if the short form would leave out any that matters. Only for
+// Claude's own tools is it known which ones don't.
 func describeCall(tool string, raw json.RawMessage) string {
 	var args map[string]any
 	if json.Unmarshal(raw, &args) != nil {
@@ -256,7 +241,6 @@ func describeCall(tool string, raw json.RawMessage) string {
 	return describeInput(raw)
 }
 
-// partsText is the text of a tool result, which is a string or a list of parts.
 func partsText(raw json.RawMessage) string {
 	var s string
 	if json.Unmarshal(raw, &s) == nil {

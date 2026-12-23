@@ -1,10 +1,8 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Package clilog owns how the RunWisp CLI and daemon write logs: slog handler
-// selection (level, text/json, timestamps) and TTY-aware color gating for the
-// styled banner. It is deliberately independent of internal/tui so the headless
-// daemon path does not borrow its logging behavior from the interactive UI.
+// Package clilog decides how the CLI and daemon write logs: slog handler, level,
+// timestamps and when to use color. It must not depend on internal/tui.
 package clilog
 
 import (
@@ -21,36 +19,27 @@ import (
 	"golang.org/x/term"
 )
 
-// Format selects the slog handler shape.
 type Format string
 
 const (
-	// FormatAuto picks text output (colored when stderr is a TTY).
 	FormatAuto Format = "auto"
-	// FormatText forces the text handler.
 	FormatText Format = "text"
-	// FormatJSON forces the JSON handler, for Docker/k8s log pipelines.
 	FormatJSON Format = "json"
 )
 
-// Options configures the process-wide slog logger and color output.
 type Options struct {
 	Level  slog.Level
 	Format Format
-	// Output is the log destination; defaults to os.Stderr when nil.
+	// Output defaults to os.Stderr when nil.
 	Output io.Writer
-	// DaemonMode includes RFC3339 timestamps on every line — a long-running
-	// daemon needs them (Prime Directive 1 lists timestamps as required) and
-	// enables TTY-aware color gating. Short-lived CLI commands leave it false
-	// to keep their output clean. Timestamps are still suppressed under systemd
-	// (JOURNAL_STREAM), which prepends its own. JSON always keeps time.
+	// DaemonMode puts a timestamp on every line and allows color on a terminal.
+	// Under systemd the timestamp is left out, since the journal adds its own.
+	// JSON always has one.
 	DaemonMode bool
-	// TUIMode marks output bound for the TUI debug panel: never timestamped,
-	// and the lipgloss color profile is left untouched (the TUI owns the
-	// screen and renders its own colors).
+	// TUIMode is output for the TUI debug panel: no timestamps, and no color,
+	// since the TUI renders its own.
 	TUIMode bool
-	// Colors paints colored output. The caller supplies uikit's palette, since
-	// clilog declares no colors (see LevelColors).
+	// Colors comes from the caller; see LevelColors.
 	Colors LevelColors
 }
 
@@ -58,15 +47,12 @@ var (
 	mu   sync.Mutex
 	base Options
 
-	// stderrTTY and noColor are detected once at process start. The daemon's
-	// stderr destination does not change for the life of the process, so a
-	// cached snapshot is correct and avoids re-probing on every reconfigure.
+	// Detected once: the process's stderr never changes.
 	stderrTTY = term.IsTerminal(int(os.Stderr.Fd()))
 	noColor   = os.Getenv("NO_COLOR") != ""
 )
 
-// Configure installs the slog default logger from opts. Safe to call
-// repeatedly; the last call wins.
+// Configure installs the slog default logger. The last call wins.
 func Configure(opts Options) {
 	mu.Lock()
 	defer mu.Unlock()
@@ -74,9 +60,7 @@ func Configure(opts Options) {
 	applyHandler(opts)
 }
 
-// SetOutput redirects log output to w, preserving the level/format/timestamp
-// behavior of the last Configure call. Used by the TUI to route logs to its
-// debug panel and by tests to capture output.
+// SetOutput redirects log output to w and keeps the last Configure's options.
 func SetOutput(w io.Writer) {
 	mu.Lock()
 	defer mu.Unlock()
@@ -84,15 +68,13 @@ func SetOutput(w io.Writer) {
 	applyHandler(base)
 }
 
-// FancyBanner reports whether the multi-section startup banner should render.
-// Headless non-TTY output and JSON format get plain slog summary lines instead,
-// keeping Docker/journald logs clean and grep-able.
+// FancyBanner reports whether to render the startup banner. Non-terminal and
+// JSON output get plain summary lines, which keep Docker and journald logs clean.
 func FancyBanner(f Format) bool {
 	return f != FormatJSON && stderrTTY
 }
 
-// ParseLevel maps a user-supplied level string to a slog.Level. Empty defaults
-// to info. Unknown values are rejected — no silent fallback.
+// ParseLevel defaults to info when empty and rejects unknown values.
 func ParseLevel(s string) (slog.Level, error) {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "", "info":
@@ -107,8 +89,7 @@ func ParseLevel(s string) (slog.Level, error) {
 	return 0, fmt.Errorf("unknown log level %q (valid: debug, info, warn, error)", s)
 }
 
-// ParseFormat maps a user-supplied format string to a Format. Empty defaults to
-// auto. Unknown values are rejected — no silent fallback.
+// ParseFormat defaults to auto when empty and rejects unknown values.
 func ParseFormat(s string) (Format, error) {
 	switch Format(strings.ToLower(strings.TrimSpace(s))) {
 	case "", FormatAuto:
@@ -128,14 +109,10 @@ func applyHandler(opts Options) {
 	}
 	var h slog.Handler
 	if opts.Format == FormatJSON {
-		// JSON always keeps its own time field, so no ReplaceAttr is needed.
 		h = slog.NewJSONHandler(out, &slog.HandlerOptions{Level: opts.Level})
 	} else {
-		// Both text formats use the human-readable pretty handler; color is the
-		// only difference (see useColor). JSON stays machine-shaped for pipelines.
-		// out is wrapped in a colorprofile.Writer because lipgloss v2 styles
-		// always render full ANSI — downsampling for the real terminal (or
-		// stripping entirely for NO_COLOR / a non-TTY destination) happens here.
+		// lipgloss v2 always renders full ANSI, so the colorprofile.Writer is what
+		// downsamples it for the real terminal.
 		var colors *LevelColors
 		if useColor(opts) {
 			colors = &opts.Colors
@@ -145,18 +122,14 @@ func applyHandler(opts Options) {
 	slog.SetDefault(slog.New(h))
 }
 
-// useColor reports whether the pretty handler should emit ANSI color. Color is
-// for an interactive terminal only: --log-format=text is the explicit plain
-// escape hatch, NO_COLOR / non-TTY force plain, and the TUI owns its own screen.
+// useColor reports whether to emit color: only on an interactive terminal, and
+// never with --log-format=text, NO_COLOR or in the TUI.
 func useColor(opts Options) bool {
 	return opts.Format == FormatAuto && stderrTTY && !noColor && !opts.TUIMode
 }
 
-// NewPlainWriter returns an io.Writer that strips ANSI escape sequences before
-// delegating to w. It lets the colored daemon stream be mirrored into a plain
-// destination — the daemon log ring buffer, which is replayed/streamed over SSE
-// to remote TUI clients — without leaking escape codes into it. Writes with no
-// escape byte pass straight through, so the no-color path costs nothing.
+// NewPlainWriter strips ANSI escapes before writing to w, so the colored daemon
+// log can be mirrored into the ring buffer that remote TUI clients stream.
 func NewPlainWriter(w io.Writer) io.Writer {
 	return &plainWriter{w: w}
 }

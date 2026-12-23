@@ -17,21 +17,18 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/storage"
 )
 
-// CoalescerConfig parameterizes the dedupe behavior.
 type CoalescerConfig struct {
 	Window        time.Duration // matches existing rows whose last_occurred_at falls within this span
 	CoalesceLimit int           // ring size of recorded occurrence timestamps
 }
 
-// Default values for CoalescerConfig.
 const (
 	DefaultWindow        = time.Hour
 	DefaultCoalesceLimit = 10
 )
 
-// Coalescer folds repeats into a single persistent row. SQLite is the
-// authoritative store; UpsertByFingerprint owns dedupe in a single transaction
-// (SELECT-or-INSERT-or-UPDATE), so the Coalescer is a thin glue layer.
+// Coalescer folds repeats into one persistent row. The dedupe itself is a
+// single SQLite transaction in UpsertByFingerprint.
 type Coalescer struct {
 	repo  storage.NotificationRepository
 	hub   *Hub
@@ -39,9 +36,8 @@ type Coalescer struct {
 	cfg   CoalescerConfig
 	log   *slog.Logger
 
-	// resetAt is when each task last succeeded (ResetTask). A closable row
-	// older than that never folds a new occurrence, so a failure after a
-	// success opens a fresh bell entry.
+	// resetAt is when each task last succeeded. A closable row older than that
+	// never folds in a new failure, which gets a fresh bell entry instead.
 	// ponytail: in memory only, so a restart or a notify reload forgets it and
 	// the next failure can still fold into the row from before the success.
 	// Persist it (or look up the task's last success) if that ever matters.
@@ -49,7 +45,6 @@ type Coalescer struct {
 	resetAt map[string]time.Time
 }
 
-// NewCoalescer constructs a coalescer.
 func NewCoalescer(repo storage.NotificationRepository, hub *Hub, clock func() time.Time, cfg CoalescerConfig, log *slog.Logger) *Coalescer {
 	if cfg.Window == 0 {
 		cfg.Window = DefaultWindow
@@ -70,15 +65,15 @@ func NewCoalescer(repo storage.NotificationRepository, hub *Hub, clock func() ti
 	}
 }
 
-// ResetTask records that task just succeeded, ending its failure rows' window.
+// ResetTask records that task just succeeded.
 func (c *Coalescer) ResetTask(task string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.resetAt[task] = c.clock()
 }
 
-// window is the span an existing row may fold ev into: the configured window,
-// cut short at the task's last success for events a success closes.
+// window is how old a row may be to fold ev in: the configured window, cut
+// short at the task's last success for events a success closes.
 func (c *Coalescer) window(ev *notify.Event, now time.Time) time.Duration {
 	if !notify.ClosedBySuccess(ev) {
 		return c.cfg.Window
@@ -92,8 +87,8 @@ func (c *Coalescer) window(ev *notify.Event, now time.Time) time.Duration {
 	return min(c.cfg.Window, now.Sub(reset))
 }
 
-// Receive folds the (rendered, ev) pair into the persistent store and
-// publishes the resulting Update on the hub.
+// Receive stores the notification and publishes the resulting Update on the
+// hub.
 func (c *Coalescer) Receive(ctx context.Context, title, body string, ev *notify.Event) {
 	now := c.clock()
 	fp := hashFingerprint([]byte(notify.FingerprintKey(ev)))
@@ -122,8 +117,7 @@ func (c *Coalescer) Receive(ctx context.Context, title, body string, ev *notify.
 	}
 	count, err := c.repo.CountUnreadNotifications(ctx)
 	if err != nil {
-		// SSE clients can re-derive on next event or by polling; don't drop
-		// the row update because the count query failed.
+		// Go on without the count; the row update matters more.
 		c.log.Error("notify coalescer: unread count query failed", "error", err)
 		count = -1
 	}

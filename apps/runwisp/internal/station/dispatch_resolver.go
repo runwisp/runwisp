@@ -17,10 +17,9 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
 
-// resolveDispatchTask resolves a dispatch to a runnable task name: one of this
-// daemon's TOML-defined tasks for a config execution, otherwise an ephemeral
-// task synthesized from the inline definition. For a TOML task it also returns
-// the run's overlay of the control plane's overrides (configOverlay).
+// resolveDispatchTask returns the task to run: a TOML task for a config
+// execution, plus the overlay of the station's overrides, else an ephemeral one
+// built from the inline definition.
 func (h *InboundHandler) resolveDispatchTask(dispatch protocol.ExecutionDispatch) (string, func(*model.Task), error) {
 	execDef, err := h.parseAvailableDef(dispatch.Spec)
 	if err != nil {
@@ -28,8 +27,7 @@ func (h *InboundHandler) resolveDispatchTask(dispatch protocol.ExecutionDispatch
 	}
 
 	if cfg, ok := execDef.(*model.ConfigExecution); ok {
-		// Config type means "resolve from this daemon's local tasks", whose
-		// params are the TOML's: a dispatch can't declare its own.
+		// A config dispatch runs a local task, whose params come from the TOML.
 		if len(dispatch.Params) > 0 {
 			return "", nil, newError(protocol.ErrorCodeInvalid, "a config execution takes its params from runwisp.toml; params must be empty")
 		}
@@ -37,13 +35,10 @@ func (h *InboundHandler) resolveDispatchTask(dispatch protocol.ExecutionDispatch
 		if !exists {
 			return "", nil, newError(protocol.ErrorCodeNotFound, "config task '%s' not found", cfg.TaskName)
 		}
-		// [services.*] is never dispatched: naming a service here would reserve
-		// it an extra instance outside its restart policy, bypassing the
-		// RUNWISP_ALLOW=station-dispatch gate meant for that.
-		// manual_trigger = false is not checked: in station mode the station
-		// runs every schedule, retry and chained run through this dispatch, and
-		// it is the one that refuses a run started by hand (it gets the flag
-		// in tasks:sync as manualTrigger).
+		// A service is never dispatched: that would add an instance outside its restart
+		// policy and bypass RUNWISP_ALLOW=station-dispatch. manual_trigger = false
+		// isn't checked: the station's schedules also arrive as dispatches, so it is
+		// the one that refuses manual runs.
 		if task.Kind.IsService() {
 			return "", nil, newError(protocol.ErrorCodeForbidden, "config task '%s' is a service and cannot be triggered by the station", cfg.TaskName)
 		}
@@ -58,12 +53,9 @@ func (h *InboundHandler) resolveDispatchTask(dispatch protocol.ExecutionDispatch
 	if err != nil {
 		return "", nil, err
 	}
-	// stationTaskName only prefixes "station-"; the rest of the name is
-	// peer-supplied, so an inline dispatch can land on a locally-defined task
-	// named station-*. Upserting over it would let the peer replace a disk-defined
-	// task's execution (and have the ephemeral reaper delete it afterwards),
-	// violating "run= comes from disk only". resolveServiceTarget guards the
-	// service path the same way.
+	// The peer picks the name after "station-", so it could match a local task.
+	// Replacing that one would let the station change what a disk-defined task runs
+	// (and have the reaper delete it), so refuse.
 	if existing, ok := h.taskManager.GetTask(task.Name); ok && !existing.Ephemeral {
 		return "", nil, newError(protocol.ErrorCodeConflict, "task %q is defined locally; an inline station execution cannot overwrite it", task.Name)
 	}
@@ -71,14 +63,10 @@ func (h *InboundHandler) resolveDispatchTask(dispatch protocol.ExecutionDispatch
 	return task.Name, nil, nil
 }
 
-// configOverlay applies the station's overrides of a TOML task to one run: the
-// run options (failures, env, graceful stop, log cap) and the timeout, which
-// the dispatch always carries (0 = none). The task's own definition is
-// untouched, so the TOML's schedules and local triggers keep running it as
-// written. The station sends back what the sync told it unless it overrode a
-// value; env goes through the same RUNWISP_ALLOW=station-dispatch gate as a
-// service's only when it differs from the TOML's, so that echo never trips
-// it, and secrets always do. An invalid list rejects the dispatch here, before a run exists.
+// configOverlay applies the station's overrides to one run and leaves the
+// task's definition alone. The station echoes back what it wasn't told to
+// override, so env goes through the station-dispatch gate only when it differs
+// from the TOML's. Secrets always do.
 func (h *InboundHandler) configOverlay(task *model.Task, dispatch protocol.ExecutionDispatch) (func(*model.Task), error) {
 	cfg, timeout := dispatch.Options, millisToDuration(dispatch.TimeoutMs)
 	if err := h.checkOverrideAllowed(task, cfg); err != nil {
@@ -96,9 +84,8 @@ func (h *InboundHandler) configOverlay(task *model.Task, dispatch protocol.Execu
 	}, nil
 }
 
-// parseAvailableDef parses a station-supplied execution spec and rejects
-// types this daemon doesn't know (unsupported) or won't run for the station
-// (forbidden by local policy, or unavailable).
+// parseAvailableDef parses a station-supplied spec and refuses a type this
+// daemon doesn't know or won't run for the station.
 func (h *InboundHandler) parseAvailableDef(spec json.RawMessage) (model.ExecutionDef, error) {
 	var head struct {
 		Type string `json:"type"`
@@ -125,10 +112,9 @@ func (h *InboundHandler) parseAvailableDef(spec json.RawMessage) (model.Executio
 	return execDef, nil
 }
 
-// checkAvailable refuses an execution type this daemon can't run for the
-// station: forbidden when local policy (RUNWISP_ALLOW) keeps it off,
-// unsupported when the host lacks its backend (no Docker, no local tasks),
-// matching the feature's state in hello. what names it in the message.
+// checkAvailable refuses an execution type: forbidden when RUNWISP_ALLOW keeps
+// it off, unsupported when the host lacks its backend. what names it in the
+// message.
 func (h *InboundHandler) checkAvailable(execType, what string) error {
 	status := h.liveAvailability().ForType(execType)
 	if status.Available {
@@ -150,17 +136,12 @@ func buildDynamicStationTask(dispatch protocol.ExecutionDispatch, execDef model.
 	task := &model.Task{
 		Name:         taskName,
 		ExecutionDef: execDef,
-		// The station already enforced the task's and the runner's concurrency
-		// limits before it dispatched, so the daemon must not add a second
-		// limit of its own: a cap of 1 here queued every overlapping dispatch
-		// locally while the station's deadline for it kept counting.
+		// The station already enforced the concurrency limits. A cap of 1 here would
+		// queue overlapping dispatches while the station's deadline for them runs.
 		MaxConcurrent: config.MaxConcurrentCap,
 		OnOverlap:     model.PolicyQueue,
-		// MaxQueued is left unset: MaxQueuedValue bounds the queue at the same
-		// default a TOML queue task gets.
-		// One-shot station dispatch: the run manager reaps this task (and its
-		// queue-drain goroutine) once the run retires, so a long-running daemon
-		// doesn't leak state per distinct dispatched name.
+		// The run manager reaps this task once the run retires, so a long-running
+		// daemon doesn't leak state per dispatched name.
 		Ephemeral: true,
 	}
 
@@ -181,11 +162,9 @@ func buildDynamicStationTask(dispatch protocol.ExecutionDispatch, execDef model.
 	return task, nil
 }
 
-// dispatchParams converts an inline dispatch's declared params, in declaration
-// order, into the run's task params. An env param's key lands in the run's
-// environment, so it is checked like any station input key. An unknown kind or
-// type is refused as unsupported; a missing or repeated key, or a missing kind
-// or type, as invalid.
+// dispatchParams converts an inline dispatch's params, keeping their order. An
+// env param's key lands in the run's environment, so it is checked like any
+// station key.
 func dispatchParams(params []protocol.TaskParam) ([]model.TaskParam, error) {
 	if len(params) == 0 {
 		return nil, nil
@@ -227,8 +206,8 @@ func dispatchParams(params []protocol.TaskParam) ([]model.TaskParam, error) {
 	return out, nil
 }
 
-// paramKind maps a wire param kind to the model's. A missing kind is invalid;
-// one this daemon doesn't know is unsupported.
+// paramKind refuses a missing kind as invalid and an unknown one as
+// unsupported.
 func paramKind(k protocol.ParamKind) (model.ParamKind, error) {
 	switch k {
 	case protocol.ParamKindEnv:
@@ -245,8 +224,6 @@ func paramKind(k protocol.ParamKind) (model.ParamKind, error) {
 	return "", newError(protocol.ErrorCodeUnsupported, "param kind %q is not supported by this daemon", k)
 }
 
-// paramType maps a wire param type to the model's, with the same missing and
-// unknown rules as paramKind.
 func paramType(t protocol.ParamType) (string, error) {
 	switch t {
 	case protocol.ParamTypeString:
@@ -259,11 +236,10 @@ func paramType(t protocol.ParamType) (string, error) {
 	return "", newError(protocol.ErrorCodeUnsupported, "param type %q is not supported by this daemon", t)
 }
 
-// reservedInputEnvPrefixes and reservedInputEnvKeys name the environment
-// variables a station input may not set: each changes how the dynamic loader,
-// the shell, or a common interpreter starts, so setting one hijacks the run
-// (or anything it spawns) regardless of what the script says. TOML env is the
-// host owner's and isn't checked against this list.
+// Environment variables a station input may not set: each changes how the
+// dynamic loader, the shell or an interpreter starts, so it hijacks the run
+// whatever the script says. TOML env belongs to the host's owner and isn't
+// checked.
 var (
 	reservedInputEnvPrefixes = []string{
 		"LD_",        // glibc/musl loader: LD_PRELOAD, LD_LIBRARY_PATH, LD_AUDIT
@@ -283,9 +259,8 @@ var (
 	}
 )
 
-// checkStationEnvKey rejects a station-supplied environment key (what names
-// its kind: an input, a secret) that isn't a valid environment variable name
-// or that names a reserved variable.
+// checkStationEnvKey refuses a station-supplied key that is not a valid name or
+// is reserved. what names its kind in the message.
 func checkStationEnvKey(what, key string) error {
 	if !config.EnvKeyPattern.MatchString(key) {
 		return newError(protocol.ErrorCodeInvalid, "%s %q is not a valid environment variable name", what, key)
@@ -296,14 +271,10 @@ func checkStationEnvKey(what, key string) error {
 	return nil
 }
 
-// applyRunOptions overlays the optional per-run/per-process knobs the station
-// carries in options (execution:dispatch and service:apply) onto task. Every
-// backend and the log redactor read task.Secrets, so merging options.secrets
-// there is all it takes for them to reach the env and be masked in output. Each
-// field is honored only when set; an omitted/zero value leaves the daemon
-// default in place. failures uses the TOML `failures` grammar resolved against
-// the built-in default; an invalid list rejects the whole message. As in TOML,
-// an empty failures list (unlike an absent one) means no end counts as failed.
+// applyRunOptions overlays the knobs the station sent; an absent one keeps the
+// daemon's value. Backends and the log redactor both read task.Secrets, so
+// merging them there also masks them in output. An invalid failures list
+// rejects the message; an empty one means no end counts as failed.
 func applyRunOptions(task *model.Task, cfg *protocol.RunOptions) error {
 	if cfg == nil {
 		return nil
@@ -318,7 +289,6 @@ func applyRunOptions(task *model.Task, cfg *protocol.RunOptions) error {
 		}
 		task.Failures = spec.Resolve(model.DefaultFailures())
 	}
-	// An empty env, unlike an absent one, clears the task's own.
 	if cfg.Env != nil {
 		task.Env = cfg.Env
 	}
@@ -340,9 +310,8 @@ func applyRunOptions(task *model.Task, cfg *protocol.RunOptions) error {
 	return nil
 }
 
-// mergeSecrets merges the station's secrets over the task's own: a name in
-// both takes the station's value. A fresh map, so the TOML task's map is
-// never written.
+// mergeSecrets puts the station's secrets over the task's own, in a fresh map
+// so the TOML task's is never written.
 func mergeSecrets(task *model.Task, secrets map[string]string) error {
 	if len(secrets) == 0 {
 		return nil
@@ -359,16 +328,12 @@ func mergeSecrets(task *model.Task, secrets map[string]string) error {
 	return nil
 }
 
-// stationTaskPrefix starts the local name of every task the station declares.
 const stationTaskPrefix = "station-"
 
-// stationIDPattern is the grammar of the station's executionId and taskId. It
-// is a subset of model.TaskNamePattern and short enough that
-// stationTaskPrefix+id stays within model.TaskNameMaxLength.
+// stationIDPattern is a subset of model.TaskNamePattern, short enough that the
+// prefixed name stays within model.TaskNameMaxLength.
 var stationIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
-// checkStationID refuses an id outside stationIDPattern as invalid; field
-// names it in the message.
 func checkStationID(field, id string) error {
 	if !stationIDPattern.MatchString(id) {
 		return newError(protocol.ErrorCodeInvalid, "%s %q must match %s", field, id, stationIDPattern)
@@ -376,8 +341,8 @@ func checkStationID(field, id string) error {
 	return nil
 }
 
-// stationTaskName is the local name of the station task taskID. It is
-// "station-" plus the id as is, so serviceRefOf can take the prefix back off.
+// stationTaskName keeps the id as it is, so serviceRefOf can take the prefix
+// off.
 func stationTaskName(taskID string) (string, error) {
 	if err := checkStationID("taskId", taskID); err != nil {
 		return "", err

@@ -9,18 +9,16 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/generated/protocol"
 )
 
-// command is how the daemon carries out one station command. run returns the
-// result's fields (nil for none, or a followUp) and its error. An async
-// command runs on its own goroutine so a long one (a log subscription, an
-// upgrade download) never holds up the frames behind it; the others run in
-// arrival order on the read loop, which keeps state changes ordered.
+// command carries out one station command. An async one gets its own goroutine
+// so it never holds up the frames behind it. The others run in arrival order on
+// the read loop, which keeps state changes ordered.
 type command struct {
 	async bool
 	run   func(ctx context.Context, s *session, env protocol.Envelope) (any, error)
 }
 
-// handle builds a command whose data decodes into T; malformed data is
-// refused with invalid before fn runs. id is the command's id.
+// handle builds a command whose data decodes into T; malformed data is refused
+// as invalid before fn runs.
 func handle[T any](async bool, fn func(s *session, ctx context.Context, id string, req T) (any, error)) command {
 	return command{async: async, run: func(ctx context.Context, s *session, env protocol.Envelope) (any, error) {
 		req, err := decodeData[T](env)
@@ -31,8 +29,6 @@ func handle[T any](async bool, fn func(s *session, ctx context.Context, id strin
 	}}
 }
 
-// commands are the station commands this daemon understands. Anything else
-// with an id is answered unsupported.
 var commands = map[string]command{
 	typeExecDispatch: handle(false, func(s *session, ctx context.Context, _ string, d protocol.ExecutionDispatch) (any, error) {
 		return nil, s.client.handler.HandleExecutionDispatch(ctx, d)

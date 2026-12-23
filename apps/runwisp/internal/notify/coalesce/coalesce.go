@@ -1,25 +1,10 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Package coalesce wraps an outbound notify.Channel (Slack, Telegram, …)
-// with fingerprint-based coalescing so a flapping task doesn't translate
-// to one outbound delivery per failure.
-//
-// Strategy:
-//
-//   - The first event seen in a window for a given fingerprint is forwarded
-//     immediately.
-//   - Subsequent events within the window are suppressed until either
-//     CoalesceLimit accumulate (the Nth event is forwarded with a
-//     coalesced_count marker), or the window expires while a pending event is
-//     still buffered (a "summary" event is forwarded carrying the count and
-//     the latest payload).
-//   - A success of the task ends its failure groups early (ResetTask), so a
-//     failure after it is forwarded at once.
-//
-// In-app notifications go through inapp.Coalescer (which folds into a single
-// SQLite row); this wrapper is for outbound channels where each delivery is
-// a real HTTP call to a paging surface.
+// Package coalesce wraps an outbound notify.Channel so a flapping task doesn't
+// send one message per failure. The first event of a window goes out at once;
+// repeats are held and sent as one summary when CoalesceLimit is reached or the
+// window closes. A success of the task ends its failure groups early.
 package coalesce
 
 import (
@@ -34,41 +19,31 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/notify"
 )
 
-// Config tunes the coalescing window.
 type Config struct {
-	// Window matches repeats whose lastSent is within this span.
 	Window time.Duration
-	// CoalesceLimit is the count at which the wrapper forwards a coalesced
-	// event without waiting for the window to close. 0/1 disables this
-	// short-cut and only the window-close summary fires.
+	// CoalesceLimit is the count that forwards a summary before the window closes.
+	// 0 or 1 disables that.
 	CoalesceLimit int
 }
 
-// DefaultWindow is the default Config.Window value.
 const DefaultWindow = time.Hour
 
-// Channel wraps a delegate notify.Channel with outbound coalescing. It is
-// itself a notify.Channel — the dispatcher pumps events through it like any
-// other.
 type Channel struct {
 	inner  notify.Channel
 	cfg    Config
 	clock  func() time.Time
 	logger *slog.Logger
 	after  afterfunc.Func
-	// failures surfaces a permanently-failed window-close summary as an in-app
-	// notify_delivery_failed event. Immediate (actionForward/Summary) deliveries
-	// already reach the dispatcher's failure path via the Execute return value;
-	// this covers the async timerFlush path, which the dispatcher never sees. Nil
-	// (e.g. no in-app channel) falls back to logging only.
+	// failures gets an in-app event when a window-close summary fails for good:
+	// that delivery is async, so the dispatcher never sees its error. Nil only
+	// logs.
 	failures notify.SyntheticIngester
 
 	mu    sync.Mutex
 	state map[string]*fpState
 
-	// timerDone is closed when the channel is closed; timer goroutines select on
-	// it before dispatching window-close summaries. Close blocks until all
-	// in-flight summary goroutines return.
+	// timerDone is closed first thing in Close, so a timer firing then sends no
+	// summary of its own.
 	timerDone   <-chan struct{}
 	timerCancel context.CancelFunc
 	wg          sync.WaitGroup
@@ -79,10 +54,8 @@ type fpState struct {
 	pending   int
 	lastEvent *notify.Event
 	timer     afterfunc.Stopper
-	// task and closable let ResetTask find the groups a success of task ends
-	// (see notify.ClosedBySuccess).
-	task     string
-	closable bool
+	task      string
+	closable  bool
 }
 
 func (st *fpState) stopTimer() {
@@ -92,10 +65,7 @@ func (st *fpState) stopTimer() {
 	}
 }
 
-// New wraps inner. The returned Channel must be Closed; otherwise pending
-// timer goroutines will leak. failures (typically the in-app channel) receives
-// a synthetic delivery-failure event when a window-close summary permanently
-// fails; pass nil to log only.
+// New wraps inner. The Channel must be closed or its timers leak.
 func New(inner notify.Channel, cfg Config, clock func() time.Time, logger *slog.Logger, failures notify.SyntheticIngester) *Channel {
 	if cfg.Window <= 0 {
 		cfg.Window = DefaultWindow
@@ -114,15 +84,12 @@ func New(inner notify.Channel, cfg Config, clock func() time.Time, logger *slog.
 	}
 }
 
-// ID delegates to the wrapped channel so the dispatcher's per-channel queue
-// keys remain stable.
 func (c *Channel) ID() string { return c.inner.ID() }
 
-// Execute decides whether to forward, forward-as-summary, or suppress the
-// event. Suppressed events are released later by the window-close timer,
-// which delivers under the ctx of the Execute call that armed it: the
-// dispatcher's worker context, so the summary is cancelled with the service
-// and honours its shutdown retry cut-off.
+// Execute forwards, forwards as a summary, or holds the event. A held event
+// goes out under the ctx of the Execute call that armed the timer (the
+// dispatcher's worker context), so it honours the service's shutdown and retry
+// cut-off.
 func (c *Channel) Execute(ctx context.Context, ev *notify.Event) error {
 	d := c.decide(ctx, ev)
 	switch d.action {
@@ -135,16 +102,14 @@ func (c *Channel) Execute(ctx context.Context, ev *notify.Event) error {
 	}
 }
 
-// Close stops the timer goroutines, sends every still-open window's summary
-// early (bounded by ctx) so suppressed events are not lost when the channel is
-// replaced or the daemon stops, and closes the wrapped channel.
+// Close sends the summary of every open window early (bounded by ctx), so held
+// events aren't lost on a reload or shutdown, then closes the wrapped channel.
 func (c *Channel) Close(ctx context.Context) error {
 	c.timerCancel()
 	flush := c.endGroups(func(*fpState) bool { return true })
 
-	// Wait unconditionally: a window-close summary goroutine calls
-	// c.inner.Execute under its own ctx (see timerFlush), so returning on
-	// ctx.Done() could let that Execute run concurrently with the Close below.
+	// Wait whatever ctx says: a summary goroutine runs under its own ctx, and its
+	// inner.Execute must not overlap the inner.Close below.
 	c.wg.Wait()
 	for _, h := range flush {
 		c.sendSummary(ctx, h.fp, h.ev, h.count)
@@ -152,10 +117,8 @@ func (c *Channel) Close(ctx context.Context) error {
 	return c.inner.Close(ctx)
 }
 
-// ResetTask implements notify.TaskResetter: a success of task ends its failure
-// groups, so the next failure is forwarded at once as a new incident. A group
-// still holding suppressed events sends its summary now, under ctx, so they
-// are not lost.
+// ResetTask implements notify.TaskResetter. A group still holding events sends
+// its summary now, under ctx, so they are not lost.
 func (c *Channel) ResetTask(ctx context.Context, task string) {
 	flush := c.endGroups(func(st *fpState) bool { return st.task == task && st.closable })
 	for _, h := range flush {
@@ -163,15 +126,14 @@ func (c *Channel) ResetTask(ctx context.Context, task string) {
 	}
 }
 
-// heldSummary is a summary owed for a group that ended with suppressed events.
 type heldSummary struct {
 	fp    string
 	ev    *notify.Event
 	count int
 }
 
-// endGroups forgets every group match selects, stopping its timer, and returns
-// the summaries owed by those still holding suppressed events.
+// endGroups forgets every group match selects and returns the summaries owed by
+// those still holding events.
 func (c *Channel) endGroups(match func(*fpState) bool) []heldSummary {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -216,8 +178,8 @@ func (c *Channel) decide(ctx context.Context, ev *notify.Event) decision {
 	}
 
 	if now.Sub(st.lastSent) >= c.cfg.Window {
-		// Window already closed without a summary firing (shouldn't happen
-		// when timer fired, but guard against drift). Treat as a fresh window.
+		// The window closed without its timer firing, which shouldn't happen. Start a
+		// fresh one.
 		if st.pending > 0 {
 			c.logger.Warn("coalesce window closed before timer fired; dropping stale pending count",
 				"fingerprint", fp, "dropped_pending", st.pending)
@@ -233,10 +195,6 @@ func (c *Channel) decide(ctx context.Context, ev *notify.Event) decision {
 	st.lastEvent = ev
 
 	if c.cfg.CoalesceLimit > 1 && st.pending >= c.cfg.CoalesceLimit {
-		// pending was incremented above so it counts the current event as
-		// well as all suppressed-since-last-delivery events. The summary's
-		// coalesced_count is exactly that — events folded into this single
-		// outbound delivery.
 		count := st.pending
 		st.pending = 0
 		st.lastSent = now
@@ -264,11 +222,9 @@ func (c *Channel) timerFlush(ctx context.Context, fp string) {
 		c.mu.Unlock()
 		return
 	}
-	// Skip the flush if Close has begun. Close closes timerDone (via
-	// timerCancel) before it acquires c.mu, so checking it here — and doing the
-	// wg.Add below — under c.mu makes the check-and-register atomic against
-	// Close. Without this, a timer that fired just as Close started could call
-	// wg.Add concurrently with Close's wg.Wait and panic ("WaitGroup reused").
+	// Close closes timerDone before it takes c.mu, so checking it and calling
+	// wg.Add under c.mu can't race Close's wg.Wait, which would panic ("WaitGroup
+	// reused").
 	select {
 	case <-c.timerDone:
 		st.timer = nil
@@ -279,16 +235,12 @@ func (c *Channel) timerFlush(ctx context.Context, fp string) {
 
 	count := st.pending // suppressed events folded into the window-close summary
 	ev := st.lastEvent
-	// The window has expired and its summary is about to fire, so this window is
-	// over. Forget the fingerprint rather than resetting lastSent to now: the
-	// next event must be treated as the first of a fresh window and forwarded
-	// immediately (the documented contract), not suppressed into yet another
-	// window-close summary because "now" is still within Window of the reset.
+	// Forget the fingerprint rather than resetting lastSent, so the next event
+	// opens a fresh window and is forwarded at once.
 	delete(c.state, fp)
-	// Registered under c.mu, before Close can take the lock and start wg.Wait.
-	// From here this goroutine is the summary's only owner: the window is gone
-	// from c.state, so Close won't flush it, and Close waits for us anyway.
-	// It must not bail out on timerDone, or a Close racing it drops the summary.
+	// From here this goroutine alone owns the summary: Close won't flush it but
+	// does wait for it. It must not bail out on timerDone, or the summary is
+	// dropped.
 	c.wg.Add(1)
 	c.mu.Unlock()
 
@@ -303,28 +255,23 @@ func (c *Channel) timerFlush(ctx context.Context, fp string) {
 	}()
 }
 
-// sendSummary delivers a window-close summary of count suppressed events.
 func (c *Channel) sendSummary(ctx context.Context, fp string, ev *notify.Event, count int) {
 	if err := c.inner.Execute(ctx, summarize(ev, count, true)); err != nil {
 		if cErr := ctx.Err(); cErr != nil && errors.Is(err, cErr) {
-			// Stop's deadline cut the worker ctx: shutdown, not a delivery
-			// failure, as in the dispatcher's executeOne.
+			// Stop's deadline cut the ctx: a shutdown, not a delivery failure.
 			return
 		}
 		c.logger.Error("notify outbound coalesce: window-close summary delivery failed",
 			"channel", c.inner.ID(), "fingerprint", fp, "err", err)
-		// Async path the dispatcher never observes: surface the permanent
-		// failure in-app ourselves, matching the uncoalesced path, so a
-		// coalesced burst that fails at window close is not silent.
+		// The dispatcher never sees this async failure, so report it in-app here.
 		if c.failures != nil {
 			notify.ReportDeliveryFailure(c.failures, c.clock, c.inner.ID(), ev, err)
 		}
 	}
 }
 
-// summarize annotates ev with coalesced metadata so renderers can append a
-// "(12× in the last hour)" suffix. The mutation is on a shallow copy — the
-// caller's Event is not modified.
+// summarize returns a shallow copy of ev carrying the coalesced count, which
+// renderers print as a suffix.
 func summarize(ev *notify.Event, count int, windowClose bool) *notify.Event {
 	out := *ev
 	out.Extra = maps.Clone(out.Extra)

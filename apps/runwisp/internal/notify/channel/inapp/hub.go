@@ -1,10 +1,8 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Package inapp is the in-app notification sink: it ingests events from the
-// notify dispatcher (and synthesized delivery-failure events from the
-// failure-sink path), runs them through the Coalescer, persists rows, and
-// fans out via the Hub to TUI / Web UI subscribers.
+// Package inapp is the in-app notification sink: it folds repeats (Coalescer),
+// persists them, and fans updates out to the TUI and Web UI (Hub).
 package inapp
 
 import (
@@ -14,46 +12,36 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/storage"
 )
 
-// Update is the SSE-shaped envelope the Hub broadcasts. Type is one of
-// "notification.created", "notification.updated", or
-// UpdateTypeUnreadCountChanged; Notification is the row in its current state
-// (zero-valued for unread-count-only updates). UnreadCount is the database's
-// post-mutation count of rows with read_at IS NULL — producers populate it so
-// the SSE handler ships an authoritative number with every event.
+// Update is what SSE clients get. Notification is the row's current state, zero
+// for a count-only update. UnreadCount is read from the database after the
+// change.
 type Update struct {
 	Type         string
 	Notification storage.Notification
 	UnreadCount  int64
 }
 
-// SSE event type constants. Kept here so producers and the server-side
-// serializer agree on the same strings.
 const (
 	UpdateTypeCreated            = "notification.created"
 	UpdateTypeUpdated            = "notification.updated"
 	UpdateTypeUnreadCountChanged = "notification.unreadCountChanged"
 )
 
-// Subscriber is the receiving end of a Hub subscription.
 type Subscriber struct {
 	ch chan Update
 }
 
-// Channel returns the underlying channel for select statements.
 func (s *Subscriber) Channel() <-chan Update { return s.ch }
 
-// Hub is an in-memory pub/sub for SSE consumers. Drop-oldest under
-// backpressure: if a slow subscriber fills its buffered channel, its oldest
-// buffered update is evicted to make room for the newest. SSE is a best-effort
-// surface; pages reload via REST list to recover.
+// Hub is an in-memory pub/sub for SSE clients. A slow subscriber loses its
+// oldest updates; pages recover by reloading over REST.
 type Hub struct {
 	mu      sync.RWMutex
 	subs    map[*Subscriber]struct{}
 	bufSize int
 }
 
-// NewHub constructs a Hub. bufSize is the per-subscriber channel capacity;
-// 32 is a sensible default for the SSE handler.
+// NewHub takes the channel capacity per subscriber.
 func NewHub(bufSize int) *Hub {
 	return &Hub{
 		subs:    make(map[*Subscriber]struct{}),
@@ -61,7 +49,6 @@ func NewHub(bufSize int) *Hub {
 	}
 }
 
-// Subscribe registers a subscriber and returns an unsubscribe func.
 func (h *Hub) Subscribe() (*Subscriber, func()) {
 	s := &Subscriber{ch: make(chan Update, h.bufSize)}
 	h.mu.Lock()
@@ -75,17 +62,12 @@ func (h *Hub) Subscribe() (*Subscriber, func()) {
 	}
 }
 
-// Publish broadcasts an update to all subscribers. Drop-oldest semantics: a
-// subscriber whose channel is full has its oldest buffered update evicted so
-// this (fresher) one still lands — every Update carries an authoritative
-// UnreadCount, so the newest must never be the one dropped.
+// Publish never drops the newest update, only a full subscriber's oldest,
+// because each carries the current UnreadCount.
 //
-// The send happens under the read lock so it is mutually exclusive with the
-// exclusive-locked unsubscribe that closes the channel — otherwise a send could
-// land on an already-closed channel and panic (a send on a closed channel is
-// not saved by the select's default case). Both the send and the eviction are
-// non-blocking, so holding the read lock never stalls: concurrent Publish calls
-// are still allowed.
+// It sends under the read lock, so that unsubscribe can't close the channel
+// meanwhile: a send on a closed channel panics even in a select with default.
+// Nothing here blocks, so the lock is never held for long.
 func (h *Hub) Publish(u Update) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()

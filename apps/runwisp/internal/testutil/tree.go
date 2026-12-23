@@ -10,14 +10,9 @@ import (
 	"testing"
 )
 
-// SnapshotTree records every file under root, keyed by its path relative to
-// root, with its exact contents as the value. Two snapshots compared with
-// assert.Equal answer "did anything on disk change" in bytes rather than in
-// timestamps or in the absence of a complaint — which is what a dry run, a
-// rolled-back transaction, or a read-only planning step has to prove.
-//
-// Directories are not recorded, so an empty directory the code created but never
-// filled won't show up; assert on that one directly.
+// SnapshotTree maps every file under root to its contents, so comparing two
+// snapshots shows whether anything on disk changed. Empty directories are not
+// recorded.
 func SnapshotTree(t testing.TB, root string) map[string]string {
 	t.Helper()
 	snap := map[string]string{}

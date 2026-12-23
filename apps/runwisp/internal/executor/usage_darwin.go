@@ -5,5 +5,5 @@ package executor
 
 import "syscall"
 
-// maxRSSBytes converts ru_maxrss, which macOS already reports in bytes.
+// macOS already reports ru_maxrss in bytes.
 func maxRSSBytes(ru *syscall.Rusage) int64 { return ru.Maxrss }

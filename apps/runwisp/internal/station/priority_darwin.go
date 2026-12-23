@@ -11,11 +11,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// lowerThreadPriority moves the calling goroutine onto a thread of its own in
-// the background band, which lowers its CPU priority and throttles its disk
-// reads. The goroutine never unlocks the thread, so the thread exits with it
-// rather than lending the band to other goroutines. Best effort: a refusal
-// changes nothing.
+// lowerThreadPriority moves the calling goroutine onto its own thread in the
+// background band (less CPU, throttled disk). It never unlocks the thread, so
+// the thread exits with it instead of lending the band to others. Best effort.
 func lowerThreadPriority() {
 	runtime.LockOSThread()
 	_ = unix.Setpriority(unix.PRIO_DARWIN_THREAD, 0, unix.PRIO_DARWIN_BG)

@@ -1,6 +1,10 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+// Package fingerprint derives the daemon's readable name (e.g. "quiet-river")
+// from the machine id and working directory. It must stay the same across
+// restarts: containers and compose projects a daemon left behind are found by
+// it.
 package fingerprint
 
 import (
@@ -12,10 +16,8 @@ import (
 	"strings"
 )
 
-// Generate returns a deterministic human-readable fingerprint based on the
-// machine identity and working directory. Running the same binary from the
-// same directory on the same machine always produces the same result,
-// e.g. "bright-falcon".
+// Generate returns a name such as "bright-falcon", always the same for one
+// machine and working directory.
 func Generate() string {
 	machineID := readMachineID()
 	cwd, _ := os.Getwd()

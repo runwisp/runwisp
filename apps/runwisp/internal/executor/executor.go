@@ -1,6 +1,10 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+// Package executor runs one attempt of a task: a shell command, container,
+// compose service, HTTP call, app function or agent. It captures the output and
+// reports how the run ended. What a crashed daemon left running is found and
+// stopped or taken over, never forgotten.
 package executor
 
 import (
@@ -34,59 +38,48 @@ const (
 	MaxLineBufferSize    = 64 * 1024 // 64KB max cells per row before an oversized-line split
 )
 
-// Executor runs a task. The run manager also installs its callbacks through
-// the setters: SetRunWatcher when it is built, the others when its
-// persistence hook is bound.
+// Executor runs a task. The run manager installs its callbacks through the
+// setters.
 type Executor interface {
 	Execute(ctx context.Context, task *model.Task, run *model.Run) *ExecuteResult
 	SetRunWatcher(watcher RunWatcher)
 	SetRunUpdateCallback(callback func(*model.Run))
 	SetOnProcessStarted(callback func(runID string, proc *Process))
 	SetAgentHooks(hooks AgentHooks)
-	// ForgetTask drops what the executor keeps for a task between its runs (a
-	// container task's cached image) once the task is gone for good. It is
-	// best-effort and returns at once; the work happens in the background.
+	// ForgetTask drops what is kept for a task between runs (a container task's
+	// image) once the task is gone for good. Best-effort, in the background.
 	ForgetTask(task *model.Task)
 }
 
 type ExecuteResult struct {
-	// ExitCode is -1 when the process never exited on its own; Signal is the
-	// number of the signal that killed it, 0 when none did.
+	// ExitCode is -1 when the process never exited on its own; Signal is the signal
+	// that killed it, 0 when none did.
 	ExitCode int
 	Signal   int
 	Error    error
 	TimedOut bool
 	Stopped  bool
-	// KillReason is why a policy stopped the run (log_on_full = "kill" →
-	// log_overflow, a failing health check → unhealthy), or the reason the
-	// backend ended it for (Process.EndReason); empty when neither did.
+	// KillReason is why a policy stopped the run (log_on_full = "kill", a failing
+	// health check) or why the backend ended it (Process.EndReason), else empty.
 	KillReason    model.EndReason
 	OutputMatched bool // an output line matched a `failures` output pattern
-	// PeakMemoryBytes and CPUTimeMs are the run's resource totals; nil when
-	// the backend has no measurable process or the value is unknown.
+	// Resource totals; nil when unknown or the backend has no process to measure.
 	PeakMemoryBytes *int64
 	CPUTimeMs       *int64
-	// StdoutLines and StderrLines are the lines the run printed per stream;
-	// nil when its process never started.
+	// Lines the process printed per stream; nil when it never started.
 	StdoutLines *int64
 	StderrLines *int64
-	// LogPath is the run's log file; empty when it could not be created. The
-	// run manager puts it on the terminal event, where notify reads the
-	// output tail from.
+	// LogPath is empty when the log could not be created. The run manager puts it
+	// on the terminal event, where notify reads the output tail from.
 	LogPath string
-	// SkipReason is why the app skipped the run (Process.SkipReason); empty
-	// unless the run ended skipped and the app said why.
+	// SkipReason is why the app skipped the run, if it said.
 	SkipReason string
-	// startedAt is when the process started, after a container's build; zero
-	// when it never did.
+	// startedAt is after a container's build; zero when the process never started.
 	startedAt time.Time
 }
 
-// EndReason maps the raw process outcome to a terminal reason. Exit 0 is the sole
-// success code, unless the output matched a `failures` output pattern; anything
-// else that exited is ReasonFailed. Whether a ReasonFailed run counts as a
-// *failure* is a separate, per-task decision (Task.IsFailureReason, driven by
-// the `failures` config) applied later — not here.
+// EndReason maps the process outcome to a terminal reason. Whether ReasonFailed
+// counts as a failure is decided later, per task (Task.IsFailureReason).
 func (r *ExecuteResult) EndReason() model.EndReason {
 	switch {
 	case r.TimedOut:
@@ -102,8 +95,8 @@ func (r *ExecuteResult) EndReason() model.EndReason {
 	}
 }
 
-// RoutingExecutor dispatches task execution to the appropriate Backend
-// based on the task's execution type, while managing log files and events.
+// RoutingExecutor runs tasks on the Backend for their execution type and owns
+// their logs and events.
 type RoutingExecutor struct {
 	logDir           string
 	onUpdate         func(*model.Run)
@@ -117,8 +110,7 @@ type RoutingExecutor struct {
 	minFreeDisk      atomic.Int64 // swapped by SetMinFreeDisk on a config reload
 	clock            func() time.Time
 	sampler          *procstat.Sampler
-	// writers holds each executing run's log writer by run ID, so
-	// RunOutputLines can read how much a live run has printed.
+	// writers holds each executing run's *LogWriter by run ID.
 	writers sync.Map
 	// chats holds the *chatLog of each run whose agent is working, by run ID.
 	chats      sync.Map
@@ -130,46 +122,34 @@ type Options struct {
 	EventBus               *events.Bus
 	StationDispatchEnabled bool
 	HasLocalTasks          bool
-	// Fingerprint identifies this daemon instance; it scopes managed-container
-	// reclaim in the compose backend.
+	// Fingerprint identifies this daemon on containers and images it owns.
 	Fingerprint string
-	// Docker and Compose override the real backends (tests); nil uses them.
-	Docker  Backend
-	Compose Backend
-	// SDK serves sdk units (apps on the local socket); nil outside the daemon.
+	Docker      Backend
+	Compose     Backend
+	// SDK serves sdk units; nil outside the daemon.
 	SDK         Backend
 	MinFreeDisk int64 // minimum free disk space in bytes; 0 = disabled
 	// MaxAgents is [daemon] max_agents; 0 means the default.
 	MaxAgents int
-	// Clock is the wall-clock source for captured-output timestamps (system
-	// lines and the per-line timestamp index). nil defaults to time.Now;
-	// the demo seeder injects a backdated clock so historical runs carry
-	// their original date.
+	// Clock stamps the captured output; nil means time.Now. The demo seeder injects
+	// a backdated one.
 	Clock func() time.Time
-	// Sampler measures the CPU and memory of shell runs while they are alive.
-	// nil disables live usage and sampled peaks (rusage CPU time still lands).
+	// Sampler measures shell runs while they are alive. nil disables live usage and
+	// sampled peaks.
 	Sampler *procstat.Sampler
 }
 
-// New creates a routing executor with available backends.
+// New creates a routing executor. Availability authorizes only what Station may
+// dispatch; local TOML tasks resolve their backends directly.
 //
-// Availability is the authorization surface for the Station control plane: the
-// dispatch path rejects any type whose BackendStatus is unavailable. It does
-// not gate local runwisp.toml tasks, which resolve backends directly and always
-// have full access.
-//
-// StationDispatchEnabled is the operator opt-in (RUNWISP_ALLOW=station-dispatch).
-// The policy is a whitelist: only config-backed
-// dispatch (triggering an existing TOML task) is permitted without it, since
-// that's the sole type that doesn't run peer-supplied code or make a
-// peer-directed network call. HTTP, shell, container, compose — and any future
-// dispatchable type — require the opt-in.
+// It is a whitelist: without StationDispatchEnabled
+// (RUNWISP_ALLOW=station-dispatch) only triggering an existing TOML task is
+// allowed, the one type that runs no peer-supplied code and makes no
+// peer-directed network call. Any new type must require the opt-in too.
 func New(opts Options) *RoutingExecutor {
 	backends := make(map[string]Backend)
 	avail := Availability{}
 
-	// Backends are registered unconditionally so local TOML tasks can use them;
-	// Availability separately governs what the Station peer may dispatch.
 	backends["http"] = &HTTPBackend{}
 	backends["shell"] = &ShellBackend{}
 	backends["container"] = cmp.Or(opts.Docker, NewLazyContainerBackend(opts.Fingerprint))
@@ -178,17 +158,14 @@ func New(opts Options) *RoutingExecutor {
 		backends["sdk"] = opts.SDK
 	}
 
-	// Always dispatchable: config-backed dispatch when local tasks exist.
 	avail.Config = ConfigStatus(opts.HasLocalTasks)
 
-	// HTTP and the code-executing types require the dispatch opt-in.
 	if !opts.StationDispatchEnabled {
 		const reason = "station dispatch disabled (set RUNWISP_ALLOW=station-dispatch to enable)"
 		disabled := BackendStatus{Available: false, Reason: reason, Policy: true}
 		avail.HTTP, avail.Shell, avail.Container, avail.Compose = disabled, disabled, disabled, disabled
 	} else {
-		// Container and compose are allowed by policy here; whether Docker is
-		// actually there is checked by ProbedAvailability, not at boot.
+		// What policy allows; ProbedAvailability checks the engine itself.
 		avail.HTTP = BackendStatus{Available: true}
 		avail.Shell = BackendStatus{Available: true}
 		avail.Container = BackendStatus{Available: true}
@@ -219,12 +196,10 @@ func New(opts Options) *RoutingExecutor {
 	return r
 }
 
-// SetMaxAgents changes [daemon] max_agents. Agents already working go on; a
-// higher limit lets waiting ones start at once.
+// SetMaxAgents applies at once to waiting agents; working ones go on.
 func (r *RoutingExecutor) SetMaxAgents(n int) { r.agentSlots.setLimit(n) }
 
-// SetMinFreeDisk changes [storage] min_free_space for runs started from now on;
-// a run already writing keeps the threshold it started with.
+// SetMinFreeDisk applies to runs started from now on.
 func (r *RoutingExecutor) SetMinFreeDisk(n int64) {
 	r.minFreeDisk.Store(n)
 }
@@ -233,18 +208,14 @@ func (r *RoutingExecutor) Availability() Availability {
 	return r.availability
 }
 
-// forgetter is a backend that keeps something for a task between its runs,
-// which Forget removes.
+// forgetter is a backend that keeps something for a task between its runs.
 type forgetter interface {
 	Forget(ctx context.Context, task *model.Task)
 }
 
-// forgetTimeout bounds one ForgetTask: connecting to the engine, then the
-// removal itself.
+// forgetTimeout bounds one ForgetTask, connecting to the engine included.
 const forgetTimeout = 30 * time.Second
 
-// ForgetTask hands a removed task to its backend, if the backend keeps
-// anything for it.
 func (r *RoutingExecutor) ForgetTask(task *model.Task) {
 	def := task.ResolvedExecutionDef()
 	if def == nil {
@@ -261,14 +232,12 @@ func (r *RoutingExecutor) ForgetTask(task *model.Task) {
 	}()
 }
 
-// prober is a backend that can check its engine is reachable before a run.
 type prober interface {
 	Probe(ctx context.Context) error
 }
 
-// ProbedAvailability is Availability with the container and compose engines
-// checked: a type the policy allows is reported unavailable, with the reason,
-// when its engine can't be reached. The probes run in parallel under ctx.
+// ProbedAvailability is Availability minus the container and compose types
+// whose engine can't be reached. The probes run in parallel.
 func (r *RoutingExecutor) ProbedAvailability(ctx context.Context) Availability {
 	avail := r.availability
 	var wg sync.WaitGroup
@@ -287,28 +256,25 @@ func (r *RoutingExecutor) ProbedAvailability(ctx context.Context) Availability {
 	return avail
 }
 
-// SetRunUpdateCallback registers a hook to persist run updates.
 func (r *RoutingExecutor) SetRunUpdateCallback(callback func(*model.Run)) {
 	r.onUpdate = callback
 }
 
-// SetOnProcessStarted registers a hook fired immediately after a backend
-// successfully starts a process. The hook receives the run ID and the
-// started process: its ForceKill closure (when present) lets the manager wire
-// a daemon-shutdown SIGKILL path, and its Pid is recorded on the run so a
-// daemon booting after a crash can kill the group left behind.
+// SetOnProcessStarted registers a hook for each started process. The manager
+// needs its ForceKill for shutdown, and records its Pid so a daemon booting
+// after a crash can kill the group left behind.
 func (r *RoutingExecutor) SetOnProcessStarted(callback func(runID string, proc *Process)) {
 	r.onProcessStarted = callback
 }
 
-// AgentHooks tell the manager what to record on a run whose agent works, which
-// only it may write to.
+// AgentHooks tell the manager what to record on an agent's run, which only the
+// manager may write to.
 type AgentHooks struct {
 	// Session fires when the agent starts, with an empty session, and again once
-	// the CLI has said what its session is called.
+	// the CLI has named its session.
 	Session func(runID, session string)
-	// Waiting fires when the agent stops to ask a person about asked, and with ""
-	// when it goes on.
+	// Waiting fires when the agent stops to ask a person, and with "" when it goes
+	// on.
 	Waiting func(runID, asked string)
 }
 
@@ -316,13 +282,10 @@ func (r *RoutingExecutor) SetAgentHooks(hooks AgentHooks) {
 	r.agentHooks = hooks
 }
 
-// SetRunWatcher registers the RunWatcher started alongside every run's
-// process.
 func (r *RoutingExecutor) SetRunWatcher(watcher RunWatcher) {
 	r.watcher = watcher
 }
 
-// Execute runs the task: its command, its agent, or the one and then the other.
 func (r *RoutingExecutor) Execute(ctx context.Context, task *model.Task, run *model.Run) (result *ExecuteResult) {
 	diskErr := r.checkDisk()
 
@@ -330,7 +293,6 @@ func (r *RoutingExecutor) Execute(ctx context.Context, task *model.Task, run *mo
 	defer killer.cancel()
 	writer, logPath, err := r.prepareLogWriter(task, run, killer)
 	if err != nil {
-		// No log to put the reason in; the daemon log is all there is.
 		if diskErr != nil {
 			err = diskErr
 		}
@@ -354,14 +316,14 @@ func (r *RoutingExecutor) Execute(ctx context.Context, task *model.Task, run *mo
 	}
 
 	if task.Agent == nil && run.IsReply() {
-		// The agent was taken off the task before a restarted daemon got to it.
+		// The agent was taken off the task before a restarted daemon got here.
 		r.systemLine(writer, task, run, "This task no longer runs an agent, so the reply was not sent.")
 		return &ExecuteResult{ExitCode: -1, KillReason: model.ReasonSkipped}
 	}
 	if task.Agent == nil {
 		return r.runCommand(killer.ctx, killer, task, run, writer)
 	}
-	// The wait for an agent slot between the two parts doesn't count towards the
+	// Waiting for an agent slot between the two parts doesn't count towards the
 	// timeout, so each part is bounded on its own (see Task.WithTimeout).
 	timeout := task.TimeoutValue()
 	defer func() {
@@ -391,14 +353,14 @@ func (r *RoutingExecutor) Execute(ctx context.Context, task *model.Task, run *mo
 	}
 	killer.reopen()
 	if r.onProcessStarted != nil {
-		// The command's process is gone, and its ID may soon be someone else's.
+		// The command is gone and its process ID may be reused, so drop its ForceKill.
 		r.onProcessStarted(run.ID, &Process{ForceKill: func() {}})
 	}
 	return r.runAgent(killer, task, run, writer, cmd, timeout)
 }
 
-// runCommand runs the task's command to its end, streaming its output. ctx is
-// killer's, or one derived from it with a timeout of its own.
+// runCommand runs the task's command to its end. ctx is killer's or derived
+// from it.
 func (r *RoutingExecutor) runCommand(ctx context.Context, killer *runKiller, task *model.Task, run *model.Run, writer *LogWriter) *ExecuteResult {
 	backend, execDef, errResult := r.resolveBackend(task, run, writer)
 	if errResult != nil {
@@ -423,8 +385,8 @@ func (r *RoutingExecutor) runCommand(ctx context.Context, killer *runKiller, tas
 	if proc.Cleanup != nil {
 		proc.Cleanup()
 	}
-	// Seal before stopping the watcher: from here the process has exited on
-	// its own terms, and no late kill may relabel how it ended.
+	// Seal before stopping the watcher: the process has exited on its own terms,
+	// and no late kill may relabel how it ended.
 	killReason := sealEndReason(ctx, killer, proc)
 	stopWatcher()
 
@@ -446,8 +408,8 @@ func (r *RoutingExecutor) runCommand(ctx context.Context, killer *runKiller, tas
 	return result
 }
 
-// RunOutputLines is how many lines each executing run has printed so far,
-// stdout and stderr together, keyed by run ID.
+// RunOutputLines is how many lines each executing run has printed so far, keyed
+// by run ID.
 func (r *RoutingExecutor) RunOutputLines() map[string]int64 {
 	out := make(map[string]int64)
 	r.writers.Range(func(id, w any) bool {
@@ -458,8 +420,7 @@ func (r *RoutingExecutor) RunOutputLines() map[string]int64 {
 	return out
 }
 
-// track starts sampling the run's process group when the backend exposes one.
-// The returned stop reports the sampled peak and is a no-op otherwise.
+// track samples the run's process group, if it has one. stop reports the peak.
 func (r *RoutingExecutor) track(task *model.Task, run *model.Run, proc *Process) (stop func() (int64, bool)) {
 	if r.sampler == nil || proc.Pid <= 0 {
 		return func() (int64, bool) { return 0, false }
@@ -467,8 +428,8 @@ func (r *RoutingExecutor) track(task *model.Task, run *model.Run, proc *Process)
 	return r.sampler.Track(task.Name, run.ID, proc.Pid)
 }
 
-// explainExit writes the system lines that say why a run ended the way it
-// did, where its exit code alone doesn't.
+// explainExit writes system lines for an end its exit code alone doesn't
+// explain.
 func (r *RoutingExecutor) explainExit(writer *LogWriter, task *model.Task, run *model.Run, proc *Process, result *ExecuteResult, uptime time.Duration) {
 	if msg := abnormalExitMessage(result.Error); msg != "" {
 		r.systemLine(writer, task, run, msg)
@@ -483,9 +444,8 @@ func (r *RoutingExecutor) explainExit(writer *LogWriter, task *model.Task, run *
 	}
 }
 
-// daemonizeHint explains a service that exited 0 before healthy_after. The
-// usual cause is a command that forks into the background and exits, which
-// RunWisp counts as a failed start.
+// daemonizeHint explains a service that exited 0 before healthy_after, usually
+// a command that forks into the background, which counts as a failed start.
 func daemonizeHint(task *model.Task, result *ExecuteResult, uptime time.Duration) string {
 	if !task.Kind.IsService() || result.ExitCode != 0 || result.Error != nil || result.TimedOut || result.Stopped || result.KillReason != "" {
 		return ""
@@ -498,8 +458,7 @@ func daemonizeHint(task *model.Task, result *ExecuteResult, uptime time.Duration
 		uptime.Round(time.Millisecond))
 }
 
-// waitSignal is the number of the signal that killed the process a wait error
-// reports, 0 when it exited on its own or there was no such error.
+// waitSignal is the signal that killed the process, 0 when none did.
 func waitSignal(err error) int {
 	exitErr, ok := errors.AsType[*exec.ExitError](err)
 	if !ok {
@@ -512,12 +471,8 @@ func waitSignal(err error) int {
 	return int(ws.Signal())
 }
 
-// abnormalExitMessage describes a wait error that the exit code alone does not
-// explain: death by signal (exit -1), a shell reporting a child's death by
-// signal as 128+n, or a backend failing to wait at all (a lost Docker
-// connection). Any other non-zero exit is already shown as the exit code, so
-// it returns "". It only sees deaths RunWisp did not cause: a timeout, stop or
-// policy kill never surfaces its wait error.
+// abnormalExitMessage describes a wait error the exit code alone doesn't
+// explain, else "". It only sees deaths RunWisp did not cause.
 func abnormalExitMessage(err error) string {
 	if err == nil {
 		return ""
@@ -536,11 +491,9 @@ func abnormalExitMessage(err error) string {
 	return "Process " + signalCause(ws.Signal())
 }
 
-// shellSignalMessage explains an exit code above 128 that names a signal. A
-// run is usually `sh -c`, and when the command it runs dies from a signal the
-// shell exits 128+n instead of dying itself: an OOM-killed `python3 job.py`
-// shows up as exit 137, not as a SIGKILL. Exit codes that name no signal
-// (255, or anything up to 128) return "".
+// shellSignalMessage explains exit codes 128+n. When the command `sh -c` runs
+// dies from a signal, the shell exits 128+n itself, so an OOM kill shows as 137
+// and not as SIGKILL.
 func shellSignalMessage(code int) string {
 	if code <= 128 {
 		return ""
@@ -552,7 +505,6 @@ func shellSignalMessage(code int) string {
 	return fmt.Sprintf("Exit code %d: a process the run started %s", code, signalCause(sig))
 }
 
-// signalCause is the rest of a sentence saying how a process died from sig.
 func signalCause(sig syscall.Signal) string {
 	if sig == syscall.SIGKILL {
 		return "was killed by SIGKILL from outside RunWisp. The kernel's out-of-memory killer is the usual cause: check `journalctl -k | grep -i oom` or `dmesg`."
@@ -560,17 +512,15 @@ func signalCause(sig syscall.Signal) string {
 	return fmt.Sprintf("died from signal %s (%s).", unix.SignalName(sig), sig)
 }
 
-// outputMatcher checks output lines against a task's `failures` output
-// patterns. One is shared by a run's (or probe's) stdout and stderr goroutines.
+// outputMatcher checks lines against a task's `failures` output patterns. It is
+// shared by the stdout and stderr goroutines.
 type outputMatcher struct {
 	res     []*regexp.Regexp
 	matched atomic.Pointer[regexp.Regexp] // first pattern that matched
 }
 
-// match reports the pattern text matched, but only for the first match: one
-// is enough to decide the outcome, so later lines are not checked. Patterns see
-// the text without terminal escape codes (what the operator reads); the log
-// keeps the original.
+// match reports the pattern text matched, only for the first match: one decides
+// the outcome. Terminal escape codes are ignored.
 func (m *outputMatcher) match(text string) (*regexp.Regexp, bool) {
 	if len(m.res) == 0 || m.matched.Load() != nil {
 		return nil, false
@@ -584,7 +534,6 @@ func (m *outputMatcher) match(text string) (*regexp.Regexp, bool) {
 	return nil, false
 }
 
-// pattern is the source of the pattern that matched, or "" when none did.
 func (m *outputMatcher) pattern() string {
 	if re := m.matched.Load(); re != nil {
 		return re.String()
@@ -592,28 +541,22 @@ func (m *outputMatcher) pattern() string {
 	return ""
 }
 
-// notifyRunUpdated reports a run state change to the onUpdate callback (when
-// wired) and the event bus. logPath is the freshly resolved on-disk log file; the executor carries it on the event envelope (not the
-// Run row, which is never persisted with a log path) so station and notify
-// subscribers can locate the captured output.
+// notifyRunUpdated reports a run's state change to onUpdate and the event bus.
+// logPath goes on the event because the run row never holds it.
 func (r *RoutingExecutor) notifyRunUpdated(run *model.Run, logPath string) {
 	if r.onUpdate != nil {
 		r.onUpdate(run)
 	}
-	// Copy before publishing: the execute goroutine keeps mutating this
-	// *Run (recordRunOutcome → run.End()) while SSE/station subscribers
-	// marshal the event on their own goroutines. Sharing the pointer is a
-	// data race, matching every other publish site.
+	// A copy: this goroutine keeps mutating the run while subscribers marshal the
+	// event on theirs.
 	r.eventBus.Publish(events.EventRunUpdated, events.RunEvent{
 		Run:     run.Copy(),
 		LogPath: logPath,
 	})
 }
 
-// resolveBackend picks the execution backend matching the task's resolved
-// definition and returns an *ExecuteResult only when resolution fails. The
-// error path writes a synthetic system log line so operators see the failure
-// inline with the rest of the run.
+// resolveBackend picks the backend for the task's definition. A failure is also
+// written to the run's log.
 func (r *RoutingExecutor) resolveBackend(task *model.Task, run *model.Run, writer *LogWriter) (Backend, model.ExecutionDef, *ExecuteResult) {
 	execDef := task.ResolvedExecutionDef()
 	if execDef == nil {
@@ -632,9 +575,8 @@ func (r *RoutingExecutor) startBackend(ctx context.Context, backend Backend, tas
 	runLog := func(msg string) { r.systemLine(writer, task, run, msg) }
 	proc, err := backend.Start(withRunLog(ctx, runLog), task, run, execDef)
 	if err != nil {
-		// A run stopped or timed out before its process spawned is stopped or
-		// timed out, not failed: failed is retry-eligible, and a stop must
-		// never race its own re-run.
+		// A run stopped before its process spawned is stopped, not failed: failed can
+		// be retried, and a stop must never race its own re-run.
 		if ctx.Err() != nil {
 			r.systemLine(writer, task, run, fmt.Sprintf("%s execution did not start: %v", execDef.ExecType(), err))
 			return nil, classifyExecuteResult(ctx, "", -1, err)
@@ -655,16 +597,15 @@ func (r *RoutingExecutor) startBackend(ctx context.Context, backend Backend, tas
 
 type runLogKey struct{}
 
-// withRunLog carries the run's system-line writer to the backend's Start, so
-// a backend can report progress (an image build) before its process exists.
-// It rides on ctx rather than the Backend signature because only the container
-// backend uses it, and only before Start returns.
+// withRunLog lets a backend write to the run's log before its process exists
+// (an image build). It rides on ctx because only the container backend needs
+// it.
 func withRunLog(ctx context.Context, log func(string)) context.Context {
 	return context.WithValue(ctx, runLogKey{}, log)
 }
 
-// runLogFrom returns the run log withRunLog attached to ctx, or a no-op when
-// there is none (a health check probe, a test).
+// runLogFrom returns withRunLog's log, or a no-op when there is none (a health
+// check probe).
 func runLogFrom(ctx context.Context) func(string) {
 	if log, ok := ctx.Value(runLogKey{}).(func(string)); ok {
 		return log
@@ -672,9 +613,8 @@ func runLogFrom(ctx context.Context) func(string) {
 	return func(string) {}
 }
 
-// streamProcessOutput tees both standard streams into the run's log writer
-// and blocks until each goroutine finishes. Panics inside the streamer are
-// logged so one misbehaving backend cannot abort Execute mid-flight.
+// streamProcessOutput copies the output into the run's log until it ends.
+// Panics are recovered so a misbehaving backend cannot abort Execute.
 func (r *RoutingExecutor) streamProcessOutput(proc *Process, writer *LogWriter, task *model.Task, run *model.Run, matcher *outputMatcher) {
 	var wg sync.WaitGroup
 	r.streamOne(&wg, proc.Stdout, writer, task, run, matcher, logutil.StreamStdout)
@@ -713,9 +653,8 @@ func (r *RoutingExecutor) streamOne(wg *sync.WaitGroup, reader io.ReadCloser, wr
 	}()
 }
 
-// sealEndReason seals the run's killer and returns the policy kill it
-// recorded, else the backend's own reason (Process.EndReason) when no
-// timeout or stop explains how the run ended.
+// sealEndReason returns the policy kill, else the backend's own reason when no
+// timeout or stop explains the end.
 func sealEndReason(ctx context.Context, killer *runKiller, proc *Process) model.EndReason {
 	reason := killer.seal()
 	if reason != "" || ctx.Err() != nil || proc.EndReason == nil {
@@ -724,11 +663,9 @@ func sealEndReason(ctx context.Context, killer *runKiller, proc *Process) model.
 	return proc.EndReason()
 }
 
-// classifyExecuteResult translates wait state + cancellation cause into the
-// terminal ExecuteResult. killReason is the policy kill recorded by the run's
-// runKiller, if any. Wait errors are only surfaced when no context-driven
-// cancellation explains them, since the OS error is expected after a
-// timeout / stop / policy kill.
+// classifyExecuteResult turns wait state and cancellation cause into the
+// result. A wait error is expected after a timeout, stop or policy kill, so it
+// is only kept without one.
 func classifyExecuteResult(ctx context.Context, killReason model.EndReason, exitCode int, waitErr error) *ExecuteResult {
 	timedOut := errors.Is(ctx.Err(), context.DeadlineExceeded)
 	killed := !timedOut && killReason != ""
@@ -796,12 +733,9 @@ func (r *RoutingExecutor) checkDisk() error {
 	return nil
 }
 
-// commitGroup persists one finalized commit group (one line for a forward
-// commit, K lines for a multi-line redraw) and publishes a LogLineEvent per
-// line. Frame history is keyed to the group's first committed line — the
-// clickable anchor — and only that line's published event carries FrameCount.
-// publish also sees a line the log dropped (lineNum < 0): the caller still has
-// to inspect it, but there is no log line to announce.
+// commitGroup writes one commit group (K lines for a multi-line redraw) and
+// publishes each line. Frame history hangs on the group's first written line.
+// publish also gets lines the log dropped (lineNum < 0), to inspect them.
 func commitGroup(
 	writer *LogWriter,
 	stream string,
@@ -810,9 +744,8 @@ func commitGroup(
 	redact *secretRedactor,
 	publish func(text string, lineNum int64, continued bool, frameCount int),
 ) {
-	// Scrub secret values once, before the text reaches either sink (disk file
-	// and the frame sidecar below, the event bus in publish). Redacting here
-	// covers SSE, the REST log endpoints, and the station push in one place.
+	// The one place secrets are masked, before the text reaches the disk, the frame
+	// history or the event bus, and so SSE, REST and Station.
 	texts := make([]string, len(lines))
 	for i, line := range lines {
 		texts[i] = redact.text(line.text)
@@ -838,9 +771,8 @@ func commitGroup(
 	}
 }
 
-// writeCommittedLines writes each text to the log file, returning per-line
-// file offsets (-1 for a line that failed to write) and the anchor offset:
-// the first successfully written line's offset, used to key frame history.
+// writeCommittedLines returns each line's number, -1 when it wasn't written,
+// and the first written one as the anchor for frame history.
 func writeCommittedLines(writer *LogWriter, stream string, texts []string) ([]int64, int64) {
 	ns := make([]int64, len(texts))
 	anchor := int64(-1)
@@ -878,8 +810,8 @@ func (r *RoutingExecutor) streamToFile(reader io.Reader, writer *LogWriter, task
 	renderer.Close()
 }
 
-// copyOutput renders a Process.Output into the run's log: one renderer per
-// stream, fed from a single goroutine so lines land in the order they came.
+// copyOutput renders a Process.Output into the run's log, from one goroutine so
+// lines land in the order they came.
 func (r *RoutingExecutor) copyOutput(output func(stdout, stderr io.Writer) error, writer *LogWriter, task *model.Task, run *model.Run, matcher *outputMatcher) {
 	stdout := r.streamRenderer(writer, task, run, matcher, logutil.StreamStdout)
 	stderr := r.streamRenderer(writer, task, run, matcher, logutil.StreamStderr)
@@ -891,27 +823,23 @@ func (r *RoutingExecutor) copyOutput(output func(stdout, stderr io.Writer) error
 }
 
 // captureStopped reports an output stream that ended with an error rather than
-// EOF. A genuine I/O error (disk full, fd closed out from under us, permission
-// revoked mid-run, ...) is not the same as the process's output ending
-// normally: it goes to the daemon log and inline into the run's own log, so the
-// operator can tell the capture was cut short.
+// EOF, also in the run's own log, so the operator sees the capture was cut
+// short.
 func (r *RoutingExecutor) captureStopped(writer *LogWriter, task *model.Task, run *model.Run, stream string, err error) {
 	slog.Warn("Process output stream ended with a non-EOF error", "stream", stream, "task", task.Name, "err", err)
 	r.systemLine(writer, task, run, fmt.Sprintf("Output capture stopped: %v", err))
 }
 
-// streamRenderer returns the renderer that turns one stream's raw bytes into
-// the run's log lines and live events. The caller closes it at end of stream.
+// streamRenderer turns one stream's raw bytes into log lines and live events.
+// The caller closes it at the end.
 func (r *RoutingExecutor) streamRenderer(writer *LogWriter, task *model.Task, run *model.Run, matcher *outputMatcher, stream string) *TerminalRenderer {
 	executionID := model.OrDefault(run.ExecutionID, "")
 	nowMs := func() int64 { return r.clock().UnixMilli() }
 
-	// publishCommitted sees each line's redacted text, so output patterns match
-	// exactly what the operator sees in the log. That includes a line the log
-	// dropped (lineNum < 0, log_max_size or disk pressure): an error past the cap
-	// must still fail the run, it just has no log line to announce.
+	// Patterns match the redacted text the operator sees. That includes lines the
+	// log dropped (lineNum < 0): an error past the cap must still fail the run.
 	publishCommitted := func(text string, lineNum int64, continued bool, frameCount int) {
-		// Note the match inline, so the operator sees why an exit-0 run turned red.
+		// Say so inline, so the operator sees why an exit-0 run turned red.
 		if re, ok := matcher.match(text); ok {
 			writer.WriteLineEvent(fmt.Sprintf("Output matched failures pattern %q; run will be marked failed", re.String()), logutil.StreamSystem)
 		}
@@ -946,9 +874,8 @@ func (r *RoutingExecutor) streamRenderer(writer *LogWriter, task *model.Task, ru
 	)
 }
 
-// systemLine writes a daemon-authored SYSTEM line into the run's log and
-// publishes it like captured output, so the live view shows it too, not only
-// the stored log.
+// systemLine writes a SYSTEM line into the run's log and publishes it to the
+// live view.
 func (r *RoutingExecutor) systemLine(writer *LogWriter, task *model.Task, run *model.Run, msg string) {
 	lineNum, err := writer.WriteLineEvent(msg, logutil.StreamSystem)
 	if err != nil || lineNum < 0 {
@@ -957,8 +884,6 @@ func (r *RoutingExecutor) systemLine(writer *LogWriter, task *model.Task, run *m
 	r.publishLine(task, run, logutil.StreamSystem, msg, lineNum, false, 0)
 }
 
-// publishLine announces one line already written to the run's log on the
-// event bus (SSE, station push).
 func (r *RoutingExecutor) publishLine(task *model.Task, run *model.Run, stream, text string, lineNum int64, continued bool, frameCount int) {
 	r.eventBus.Publish(events.EventLogLine, events.LogLineEvent{
 		TaskName:    task.Name,

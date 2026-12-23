@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Package backoff computes jittered exponential retry delays. It only produces
-// delays; each caller owns its own retry loop and decides when to give up.
+// Package backoff computes jittered exponential retry delays. Each caller owns
+// its retry loop and decides when to give up.
 package backoff
 
 import (
@@ -21,7 +21,6 @@ type Exponential struct {
 	current time.Duration
 }
 
-// Next returns the delay before the next attempt and advances the curve.
 func (e *Exponential) Next() time.Duration {
 	if e.current == 0 {
 		e.current = e.Initial
@@ -32,7 +31,6 @@ func (e *Exponential) Next() time.Duration {
 	return time.Duration(float64(d) * (1 + spread))
 }
 
-// Reset restarts the curve at Initial.
 func (e *Exponential) Reset() {
 	e.current = 0
 }

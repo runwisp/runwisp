@@ -14,27 +14,24 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
 
-// ErrNeedsInput reports a turn that stopped because nobody answered what the
-// agent asked. Its session can be continued with the answer.
+// ErrNeedsInput is a turn that stopped because nobody answered its question.
+// Its session can be continued with the answer.
 var ErrNeedsInput = errors.New("nobody answered the agent's question")
 
-// Answer is a person's answer to the waiting block with this ID.
 type Answer struct {
 	BlockID string
 	Answer  model.ChatAnswer
 }
 
-// asks holds the calls of a turn that wait for a person.
 type asks struct {
 	blocks *blocks
 	wait   time.Duration
-	// allowed is whether the task lets the agent ask. Otherwise none is expected,
-	// and waiting on one would hang the turn, so it is refused.
+	// allowed is whether the task lets the agent ask. If not, a question is
+	// refused, since waiting on it would hang the turn.
 	allowed bool
-	// granted are the calls that need no question, by callID. One mapped to
-	// false is allowed only once.
+	// granted is Turn.Granted.
 	granted map[string]bool
-	// waiting tells the CLI the answer, by the ID of the waiting block.
+	// waiting tells the CLI the answer, by block ID.
 	waiting map[string]func(allow bool) error
 	// overdue fires when a question waited too long; nil while none is open.
 	overdue <-chan time.Time
@@ -48,8 +45,8 @@ func newAsks(t Turn, b *blocks) *asks {
 	return &asks{blocks: b, wait: t.AskWait, allowed: t.Permissions == model.AgentAsk, granted: granted, waiting: map[string]func(bool) error{}}
 }
 
-// ask puts the call of an open tool block to a person, unless the answer is
-// clear. call says exactly what would run.
+// ask puts a tool block's call to a person, unless the answer is clear. call
+// says exactly what would run.
 func (a *asks) ask(blockID, call string, show func(*model.ChatBlock), respond func(allow bool) error) error {
 	if !a.allowed {
 		return respond(false)
@@ -77,8 +74,7 @@ func (a *asks) ask(blockID, call string, show func(*model.ChatBlock), respond fu
 	return nil
 }
 
-// answer passes a person's answer on. One for a question that isn't open any
-// more is ignored.
+// answer passes a person's answer on; one for a closed question is ignored.
 func (a *asks) answer(ans Answer) error {
 	respond, ok := a.waiting[ans.BlockID]
 	if !ok {
@@ -112,12 +108,10 @@ func (a *asks) drop(blockID string) {
 	}
 }
 
-// maxAsked caps what a notification says the agent asks: the tightest channel,
-// Pushover, has 1024 characters for the whole message. The chat shows the call
-// in full.
+// maxAsked caps the question in a notification: Pushover, the tightest channel,
+// allows 1024 characters per message. The chat shows the call in full.
 const maxAsked = 200
 
-// headline is the first line of a call, cut to maxAsked.
 func headline(s string) string {
 	s, _, more := strings.Cut(s, "\n")
 	if len(s) > maxAsked {
@@ -130,9 +124,9 @@ func headline(s string) string {
 	return s
 }
 
-// callID identifies a tool call by what it does. What Claude remarks about a
-// command is left out, since it words that differently each time; in any other
-// tool a description may be what the call is about.
+// callID identifies a tool call by what it does. Claude's remark about a command
+// is left out, since its wording changes each time; in any other tool a
+// description may be what the call is about.
 func callID(tool string, input json.RawMessage) string {
 	var args map[string]any
 	if json.Unmarshal(input, &args) == nil {

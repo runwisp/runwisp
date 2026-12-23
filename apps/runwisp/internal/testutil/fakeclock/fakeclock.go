@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Package fakeclock holds the hand-driven time fakes. It depends only on the
-// standard library and afterfunc, so any package's tests (including ones that
-// testutil itself imports) can use it.
+// Package fakeclock holds the hand-driven time fakes. It needs only the
+// standard library and afterfunc, so even packages testutil imports can use it.
 package fakeclock
 
 import (
@@ -13,14 +12,12 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/afterfunc"
 )
 
-// Clock is a controllable time source for code that takes a `func() time.Time`
-// clock. Pass the bound method value: NewTaskManager(exec, eb, clk.Now).
+// Clock is a controllable time source; pass its Now method as the clock.
 type Clock struct {
 	mu  sync.Mutex
 	now time.Time
 }
 
-// New returns a Clock fixed at t.
 func New(t time.Time) *Clock { return &Clock{now: t} }
 
 func (c *Clock) Now() time.Time {
@@ -29,22 +26,20 @@ func (c *Clock) Now() time.Time {
 	return c.now
 }
 
-// Advance moves the clock forward by d.
 func (c *Clock) Advance(d time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.now = c.now.Add(d)
 }
 
-// Timers is a deterministic afterfunc.Func: After records each callback and the
-// test fires them on demand with FireAll instead of waiting on the wall clock.
+// Timers is an afterfunc.Func whose callbacks run when the test calls FireAll.
 type Timers struct {
 	mu     sync.Mutex
 	timers []*timer
 }
 
-// timer is one armed callback. Stop and FireAll flip stopped under the parent's
-// lock, so a Stop called from inside a callback never races the firing loop.
+// timer's stopped is guarded by the parent's lock, so a Stop from inside a
+// callback never races the firing loop.
 type timer struct {
 	owner   *Timers
 	delay   time.Duration
@@ -60,7 +55,6 @@ func (t *timer) Stop() bool {
 	return !was
 }
 
-// After records fn and returns its handle; it satisfies afterfunc.Func.
 func (m *Timers) After(d time.Duration, fn func()) afterfunc.Stopper {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -69,10 +63,8 @@ func (m *Timers) After(d time.Duration, fn func()) afterfunc.Stopper {
 	return t
 }
 
-// Pending counts armed timers that have neither fired nor been stopped.
 func (m *Timers) Pending() int { return len(m.Armed()) }
 
-// Armed returns the delays of the still-armed timers, in arming order.
 func (m *Timers) Armed() []time.Duration {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -85,8 +77,8 @@ func (m *Timers) Armed() []time.Duration {
 	return out
 }
 
-// FireAll invokes every still-armed callback once, in arming order. Callbacks
-// run without the lock held so they can re-enter and Stop other timers.
+// FireAll runs the armed callbacks in arming order, without the lock held, so
+// they can arm or stop other timers.
 func (m *Timers) FireAll() {
 	m.mu.Lock()
 	var due []*timer

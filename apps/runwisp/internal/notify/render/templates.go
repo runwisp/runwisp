@@ -14,8 +14,6 @@ import (
 //go:embed defaults/*
 var defaults embed.FS
 
-// LoadDefaultTemplate returns the embedded template body for the given name
-// (e.g. "slack", "telegram", "inapp").
 func LoadDefaultTemplate(name string) (string, error) {
 	for _, ext := range []string{".tmpl.json", ".tmpl.html", ".tmpl.txt"} {
 		path := filepath.ToSlash(filepath.Join("defaults", name+ext))
@@ -27,7 +25,6 @@ func LoadDefaultTemplate(name string) (string, error) {
 	return "", fmt.Errorf("no embedded template for %q", name)
 }
 
-// DefaultTitle is the in-app title formatter shared across providers.
 func DefaultTitle(ev *notify.Event) string {
 	if ev == nil {
 		return ""

@@ -5,5 +5,5 @@ package executor
 
 import "syscall"
 
-// maxRSSBytes converts ru_maxrss, which Linux reports in KiB.
+// Linux reports ru_maxrss in KiB.
 func maxRSSBytes(ru *syscall.Rusage) int64 { return ru.Maxrss * 1024 }

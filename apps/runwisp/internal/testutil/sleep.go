@@ -9,9 +9,8 @@ import (
 	"testing"
 )
 
-// StubSleep shadows sleep(1) with a no-op on PATH for the rest of the test, so
-// shell tasks that pace their output for a human (the demo config) run at full
-// speed. Uses t.Setenv, so the test can't be parallel.
+// StubSleep makes sleep(1) a no-op on PATH, so demo tasks run at full speed. It
+// uses t.Setenv, so the test can't be parallel.
 func StubSleep(t *testing.T) {
 	t.Helper()
 	dir := t.TempDir()

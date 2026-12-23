@@ -8,23 +8,17 @@ import (
 	"strings"
 )
 
-// Predicate is the routing decision unit. Pure functions only; no I/O.
+// Predicate decides whether a rule matches. Pure functions only, no I/O.
 type Predicate func(*Event) bool
 
-// MatchAll is the always-true predicate.
 func MatchAll() Predicate { return func(*Event) bool { return true } }
 
-// MatchFailure succeeds when the event is classified as a failure. It is the
-// single predicate behind the built-in failure route (catch-all and per-task
-// notify), so per-task `failures` promotions/demotions re-route without
-// touching notify config.
+// MatchFailure is the predicate behind the built-in failure route, so a task's
+// `failures` policy also decides what is notified.
 func MatchFailure() Predicate { return func(ev *Event) bool { return ev.IsFailure } }
 
-// MatchOutcomes succeeds when the event's Outcome() token is in the allowed
-// set. The token vocabulary is the same one `failures` uses — bare end-reason
-// names (`failed`, `timeout`, `log_overflow`, …) — plus the non-run event
-// tokens (`service.fatal`, `log.disk_pressure`, `started`), so a `[[route]]`
-// and a task's `failures` policy speak one language.
+// MatchOutcomes matches Outcome() tokens, the same ones a task's `failures`
+// list uses.
 func MatchOutcomes(tokens ...string) Predicate {
 	if len(tokens) == 0 {
 		return MatchAll()
@@ -39,8 +33,8 @@ func MatchOutcomes(tokens ...string) Predicate {
 	}
 }
 
-// MatchTaskGlob succeeds when the event's task name matches the shell-style
-// glob (path.Match semantics). A blank pattern matches everything.
+// MatchTaskGlob matches the task name with path.Match. A blank pattern matches
+// everything.
 func MatchTaskGlob(pattern string) Predicate {
 	pattern = strings.TrimSpace(pattern)
 	if pattern == "" {
@@ -52,7 +46,6 @@ func MatchTaskGlob(pattern string) Predicate {
 	}
 }
 
-// And composes predicates conjunctively (all must hold).
 func And(preds ...Predicate) Predicate {
 	if len(preds) == 0 {
 		return MatchAll()

@@ -58,9 +58,8 @@ func CheckAddresses(host string, ips []string, trusted bool) error {
 	return nil
 }
 
-// dialAny tries each validated IP in order and returns the first connection, so
-// a multi-record host whose first address is unreachable (a down server, a
-// broken IPv6 route) still connects through a later one like a plain net.Dial.
+// dialAny returns the first validated IP that connects, so a host with one
+// unreachable address still works, as with net.Dial.
 func dialAny(ctx context.Context, dial dialFunc, network string, ips []string, port string) (net.Conn, error) {
 	var errs []error
 	for _, ip := range ips {

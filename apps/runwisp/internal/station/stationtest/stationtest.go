@@ -1,11 +1,9 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Package stationtest is a scripted station for tests of the daemon's
-// station client: it accepts the daemon's WebSocket, answers hello with
-// welcome, ping with pong and every daemon command with a result, and records
-// every frame the daemon sends. It speaks the station's side of the
-// authentication handshake and encrypts every frame after it, as Station does.
+// Package stationtest is a scripted station for tests of the daemon's client.
+// It speaks the station's side of the encrypted handshake, answers every frame
+// and records what the daemon sends.
 package stationtest
 
 import (
@@ -31,31 +29,24 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/station/psk"
 )
 
-// WaitTimeout bounds every wait for a daemon frame.
 const WaitTimeout = 5 * time.Second
 
-// Token is the runner token a Station accepts unless its Token is changed.
 const Token = "rwrun_MPX8b2xsETsph1OP3GOG631DP4W0mvOOxcOlANxujyydLv" //NOSONAR test fixture, not a real secret
 
 // Station is one scripted station. Set its fields before the daemon dials.
 type Station struct {
-	URL *url.URL
-	// Token is the runner token the daemon must hold.
+	URL   *url.URL
 	Token string
-	// PlainGoodbye, when set, answers auth:proof unencrypted, as Station
-	// refuses a token, then closes.
+	// PlainGoodbye answers auth:proof unencrypted, as Station refuses a token.
 	PlainGoodbye *protocol.Goodbye
-	// Welcome is sent in answer to every hello.
-	Welcome protocol.Welcome
-	// Goodbye, when set, answers hello instead of Welcome, then closes.
+	Welcome      protocol.Welcome
+	// Goodbye answers hello instead of Welcome.
 	Goodbye *protocol.Goodbye
-	// NoSubprotocol accepts the WebSocket without selecting runwisp.v1, like
-	// a station that predates it.
+	// NoSubprotocol acts like a station that predates runwisp.v1.
 	NoSubprotocol bool
-	// AutoAck acks every execution:update as it arrives.
-	AutoAck bool
-	// Answer returns the result fields (or the error) for a daemon command.
-	// nil answers ok with no fields.
+	AutoAck       bool
+	// Answer returns the result fields or the error for a daemon command. nil
+	// answers ok with no fields.
 	Answer func(env protocol.Envelope) (fields any, err *protocol.ErrorInfo)
 
 	srv *httptest.Server
@@ -71,7 +62,6 @@ type Station struct {
 	ids      int
 }
 
-// New starts a station; it stops when the test ends.
 func New(t testing.TB) *Station {
 	s := &Station{
 		Token: Token,
@@ -126,11 +116,9 @@ func (s *Station) serve(w http.ResponseWriter, r *http.Request) {
 		if json.Unmarshal(raw, &env) != nil {
 			continue
 		}
-		// A request is recorded before its result goes out: the daemon blocks
-		// on the result, so a test that counts requests right after it must
-		// see this one. Anything else reacts first: once a test sees hello, the
-		// welcome is already on the wire, so a command it sends next can't
-		// overtake it.
+		// Record a request before its result, since a test counts it right after the
+		// daemon unblocks. Anything else reacts first: once a test sees hello, the
+		// welcome is on the wire, so its next command can't overtake it.
 		request := env.ID != ""
 		if request {
 			s.record(env)
@@ -145,8 +133,6 @@ func (s *Station) serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// authenticate plays the station's side of the handshake and returns the
-// receive direction; false refused the daemon (and closed).
 func (s *Station) authenticate(ctx context.Context, conn *websocket.Conn) (*psk.Counter, bool) {
 	_, f1, err := conn.Read(ctx)
 	if err != nil {
@@ -207,7 +193,6 @@ func (s *Station) authenticate(ctx context.Context, conn *websocket.Conn) (*psk.
 	return recv, true
 }
 
-// react plays the station's side of one frame; false closes the connection.
 func (s *Station) react(ctx context.Context, conn *websocket.Conn, env protocol.Envelope) bool {
 	switch {
 	case env.Type == "hello" && s.Goodbye != nil:
@@ -270,7 +255,6 @@ func (s *Station) record(env protocol.Envelope) {
 	s.changed = make(chan struct{})
 }
 
-// Send sends a frame to the connected daemon.
 func (s *Station) Send(t testing.TB, typ, id string, data any) {
 	t.Helper()
 	s.mu.Lock()
@@ -284,7 +268,6 @@ func (s *Station) Send(t testing.TB, typ, id string, data any) {
 	}
 }
 
-// Command sends a command with requires and returns its id.
 func (s *Station) Command(t testing.TB, typ string, data any, requires ...string) string {
 	t.Helper()
 	s.mu.Lock()
@@ -311,14 +294,13 @@ func (s *Station) Command(t testing.TB, typ string, data any, requires ...string
 	return id
 }
 
-// Result is a command's outcome as Result reports it.
 type Result struct {
 	Ok    bool
 	Error *protocol.ErrorInfo
 }
 
-// Result waits for the result of command id and decodes its data into out
-// (which may be nil).
+// Result waits for command id's result and decodes it into out, which may be
+// nil.
 func (s *Station) Result(t testing.TB, id string, out any) Result {
 	t.Helper()
 	env := s.Wait(t, "result", func(e protocol.Envelope) bool { return e.ReplyTo == id })
@@ -331,8 +313,8 @@ func (s *Station) Result(t testing.TB, id string, out any) Result {
 	return res
 }
 
-// Wait returns the oldest frame of type typ not returned before that match
-// accepts (nil accepts all), waiting up to WaitTimeout for it.
+// Wait returns the oldest frame of type typ that match accepts (nil accepts
+// all) and that wasn't returned before.
 func (s *Station) Wait(t testing.TB, typ string, match func(protocol.Envelope) bool) protocol.Envelope {
 	t.Helper()
 	deadline := time.After(WaitTimeout)
@@ -355,7 +337,6 @@ func (s *Station) Wait(t testing.TB, typ string, match func(protocol.Envelope) b
 	}
 }
 
-// Decode waits for a frame like Wait and decodes its data into T.
 func Decode[T any](t testing.TB, s *Station, typ string, match func(T) bool) T {
 	t.Helper()
 	var out T
@@ -373,7 +354,6 @@ func Decode[T any](t testing.TB, s *Station, typ string, match func(T) bool) T {
 	return out
 }
 
-// Types lists the types of every frame received so far, for failure output.
 func (s *Station) Types() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -384,7 +364,6 @@ func (s *Station) Types() string {
 	return fmt.Sprint(types)
 }
 
-// Count reports how many frames of type typ arrived so far.
 func (s *Station) Count(typ string) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -397,21 +376,19 @@ func (s *Station) Count(typ string) int {
 	return n
 }
 
-// Tokens returns the Authorization header of every connection so far.
+// Tokens returns each connection's Authorization header, which should be empty.
 func (s *Station) Tokens() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.Clone(s.tokens)
 }
 
-// Extensions returns the WebSocket extensions the last connection offered.
 func (s *Station) Extensions() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.offered
 }
 
-// Drop closes the daemon's connection abruptly.
 func (s *Station) Drop() {
 	s.mu.Lock()
 	conn := s.conn

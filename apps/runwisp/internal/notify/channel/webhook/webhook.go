@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Package webhook implements a generic HTTP webhook notify channel. The
-// operator supplies a URL and optional custom headers; RunWisp POSTs a
-// JSON body rendered from the event template on each notification.
+// Package webhook POSTs a JSON body rendered from the event template to an
+// operator-supplied URL with optional custom headers.
 package webhook
 
 import (
@@ -18,7 +17,6 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/notify/render"
 )
 
-// Channel is a generic HTTP webhook notifier.
 type Channel struct {
 	kind      string
 	id        string
@@ -29,24 +27,21 @@ type Channel struct {
 	fields    map[string]string
 }
 
-// Config is the inputs the factory needs to build a webhook Channel.
 type Config struct {
-	// Kind labels the channel in errors and logs (e.g. "discord" for
-	// providers built on top of this one). Empty means "webhook".
+	// Kind labels the channel in errors and logs, for providers built on top of
+	// this one (e.g. "discord"). Empty means "webhook".
 	Kind      string
 	ID        string
 	URL       string
 	Headers   map[string]string // optional; merged into every request
 	Renderer  render.Renderer
 	Transport *notify.HTTPProvider // optional; default constructed when nil
-	// Fields are top-level string keys set on the rendered JSON object
-	// before it is POSTed, overriding any the template wrote (e.g. Slack's
-	// target channel, ntfy's topic, Pushover's credentials). Keeping them out
-	// of the template means a template_path override can't drop them.
+	// Fields are string keys set on the rendered JSON object, over any the template
+	// wrote (e.g. Pushover's credentials). Kept out of the template so a
+	// template_path override can't drop them.
 	Fields map[string]string
 }
 
-// New constructs a webhook channel.
 func New(cfg Config) (*Channel, error) {
 	kind := cfg.Kind
 	if kind == "" {
@@ -85,7 +80,6 @@ func (c *Channel) Close(context.Context) error { return nil }
 
 func (c *Channel) String() string { return c.kind + ":" + c.id }
 
-// Execute renders the event and POSTs the JSON body to the configured URL.
 func (c *Channel) Execute(ctx context.Context, ev *notify.Event) error {
 	rendered, err := c.renderer.Render(ev)
 	if err != nil {
@@ -104,7 +98,6 @@ func (c *Channel) Execute(ctx context.Context, ev *notify.Event) error {
 	return nil
 }
 
-// injectFields sets top-level string keys on a JSON object body.
 func injectFields(body []byte, fields map[string]string) ([]byte, error) {
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(body, &obj); err != nil {

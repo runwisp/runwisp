@@ -17,19 +17,10 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
 
-// HandleServiceApply installs or updates a service. Two shapes resolve here:
-//
-//   - A synced TOML service, addressed by its bare name: the payload is
-//     overlaid on its TOML definition (instances/restart/env/script) while
-//     every TOML-only field (working_dir, shell, umask, run_user, depends_on,
-//     secrets) is kept, then re-upserted so the supervisor rescales in place.
-//   - A station-declared service, addressed by a ULID: built from scratch.
-//
-// Either way the apply's state then starts or stops it.
-//
-// Unlike an execution dispatch, a service is a desired-state declaration: the
-// daemon's supervisor keeps `instances` copies alive, restarting them per the
-// apply's restartPolicy (default always) with the configured backoff.
+// HandleServiceApply installs or updates a service, then starts or stops it as
+// the apply says. A TOML service keeps every field the payload can't carry; one
+// the station declared is built from scratch. The supervisor then keeps it
+// running.
 func (h *InboundHandler) HandleServiceApply(svc protocol.ServiceApply) error {
 	if svc.Settings == nil {
 		svc.Settings = &protocol.ServiceSettings{}
@@ -60,9 +51,8 @@ func (h *InboundHandler) HandleServiceApply(svc protocol.ServiceApply) error {
 			return mutateErr
 		}
 		if !found {
-			// resolveServiceTarget confirmed the service existed moments ago; a
-			// concurrent reload or service:remove can still have dropped it
-			// in between. Fail closed rather than silently no-op.
+			// A reload or service:remove can drop it after resolveServiceTarget saw it.
+			// Fail rather than silently do nothing.
 			return newError(protocol.ErrorCodeNotFound, "service %q no longer exists", name)
 		}
 	} else {
@@ -74,10 +64,8 @@ func (h *InboundHandler) HandleServiceApply(svc protocol.ServiceApply) error {
 		name = task.Name
 	}
 
-	// Set before the service starts, so its first run already follows it.
 	h.setServiceLogUpload(name, svc.LogUpload)
 
-	// Both are idempotent: a running service is left alone, a stopped one stays stopped.
 	if running {
 		err = h.taskManager.StartService(name)
 	} else {
@@ -90,12 +78,8 @@ func (h *InboundHandler) HandleServiceApply(svc protocol.ServiceApply) error {
 	return nil
 }
 
-// HandleServiceControl starts, stops, or restarts an already-applied service.
-// The action enum is gated by the protocol; an unknown value is treated as a
-// validation error rather than silently ignored. A service with
-// manual_trigger = false refuses every action here: it's locked to its
-// restart policy, changeable only by editing runwisp.toml and reloading, the
-// same gate resolveDispatchTask enforces for a manual_trigger = false task.
+// HandleServiceControl starts, stops or restarts a service. One with
+// manual_trigger = false refuses all three: only runwisp.toml can change it.
 func (h *InboundHandler) HandleServiceControl(message protocol.ServiceControl) error {
 	taskName, _, err := h.resolveServiceTarget(message.TaskID, message.TaskName)
 	if err != nil {
@@ -110,10 +94,8 @@ func (h *InboundHandler) HandleServiceControl(message protocol.ServiceControl) e
 
 	switch message.Action {
 	case "start":
-		// StartService (not StartServiceInstances): the control plane's "start"
-		// means un-park it if the operator (or an earlier control message)
-		// stopped it — StartServiceInstances alone is a no-op on a stopped
-		// service by design, which would silently swallow this request.
+		// Not StartServiceInstances, which does nothing on a stopped service: here
+		// "start" also means bringing back one that was stopped.
 		err = h.taskManager.StartService(taskName)
 	case "stop":
 		err = h.taskManager.StopService(taskName)
@@ -130,12 +112,9 @@ func (h *InboundHandler) HandleServiceControl(message protocol.ServiceControl) e
 	return nil
 }
 
-// HandleServiceRemove tears down a service the station declared: it cancels
-// the service's instances and drops its task from the runner. A service from
-// runwisp.toml is owned by disk (removing it here would desync the running
-// task set from runwisp.toml with no reload path back, since the reconciler's
-// diff baseline still has it). A taskId that matches nothing is a no-op (the
-// desired end state, service-gone, already holds).
+// HandleServiceRemove tears down a service the station declared. One from
+// runwisp.toml is refused: the reload diff would still have it, so nothing
+// would bring it back. An unknown taskId is fine, the service is gone already.
 func (h *InboundHandler) HandleServiceRemove(message protocol.ServiceRemove) error {
 	name, own, err := h.resolveServiceTarget(message.TaskID, message.TaskName)
 	if err != nil {
@@ -153,8 +132,6 @@ func (h *InboundHandler) HandleServiceRemove(message protocol.ServiceRemove) err
 	return nil
 }
 
-// setServiceLogUpload records what the station wants uploaded of each run of
-// the service called name.
 func (h *InboundHandler) setServiceLogUpload(name string, mode protocol.LogUpload) {
 	h.svcLogMu.Lock()
 	defer h.svcLogMu.Unlock()
@@ -170,11 +147,9 @@ func (h *InboundHandler) forgetServiceLogUpload(name string) {
 	delete(h.serviceLogUpload, name)
 }
 
-// serviceLogUploadFor is the logUpload of the service called name, by its local
-// task name. A service no apply has named (one only runwisp.toml defines)
-// keeps the stream the daemon always made of its runs. A station-declared
-// service that is gone (its last run ends after service:remove) uploads
-// nothing: the station would refuse it.
+// serviceLogUploadFor is the logUpload of a service. One no apply has named
+// keeps streaming. A station-declared one that is gone uploads nothing: the
+// station would refuse its last run.
 func (h *InboundHandler) serviceLogUploadFor(name string) protocol.LogUpload {
 	h.svcLogMu.Lock()
 	mode, ok := h.serviceLogUpload[name]
@@ -188,9 +163,8 @@ func (h *InboundHandler) serviceLogUploadFor(name string) protocol.LogUpload {
 	return protocol.LogUploadNone
 }
 
-// buildServiceTask maps a service:apply payload onto a supervisable model.Task
-// registered as taskName (resolveServiceTarget's name for its taskId); status
-// reports carry the taskId itself.
+// buildServiceTask turns a service:apply into a supervised task registered as
+// taskName.
 func (h *InboundHandler) buildServiceTask(svc protocol.ServiceApply, taskName string, running bool) (*model.Task, error) {
 	if specAbsent(svc.Spec) {
 		return nil, newError(protocol.ErrorCodeInvalid, "spec is required for a service this daemon doesn't define")
@@ -207,23 +181,20 @@ func (h *InboundHandler) buildServiceTask(svc protocol.ServiceApply, taskName st
 	instances := max(settings.Instances, 1)
 
 	task := &model.Task{
-		Name:         taskName,
-		Kind:         model.KindService,
-		ExecutionDef: execDef,
-		// Services are supervisor-managed: unless the apply says otherwise,
-		// every instance exit refills the slot.
+		Name:          taskName,
+		Kind:          model.KindService,
+		ExecutionDef:  execDef,
 		Restart:       model.RestartAlways,
 		Instances:     instances,
 		MaxConcurrent: instances,
-		// Declared by the control plane, not TOML: reported by this id, and
-		// only such a service may be torn down by service:remove.
+		// Marks it as the station's: only such a service may be removed by
+		// service:remove.
 		StationTaskID: svc.TaskID,
-		// The protocol has no manual_trigger-equivalent field, so this must be
-		// explicit: the zero value is false, which would lock the station out of
-		// controlling the very service it just declared.
+		// The protocol has no such field, and false would lock the station out of the
+		// service it just declared.
 		ManualTrigger: true,
-		// The runtime creates the supervisor parked unless Autostart is set,
-		// and StartServiceInstances is a no-op on a parked service.
+		// Without Autostart the supervisor is created parked, and StartServiceInstances
+		// does nothing on a parked service.
 		Autostart: running,
 	}
 	applyServiceSettings(task, svc)
@@ -234,10 +205,9 @@ func (h *InboundHandler) buildServiceTask(svc protocol.ServiceApply, taskName st
 	return task, nil
 }
 
-// applyServiceSettings overlays the restart knobs a service:apply carries;
-// absent means "keep the current value". The wire's backoffResetAfterMs is the
-// daemon's HealthyAfter (which also clears the failed-start streak, a superset
-// of the station-side meaning).
+// applyServiceSettings overlays the restart knobs; an absent one keeps the
+// current value. backoffResetAfterMs is HealthyAfter here, which also clears
+// the failed-start streak.
 func applyServiceSettings(task *model.Task, svc protocol.ServiceApply) {
 	if svc.RestartPolicy != "" {
 		task.Restart = model.RestartPolicy(svc.RestartPolicy)
@@ -254,14 +224,12 @@ func applyServiceSettings(task *model.Task, svc protocol.ServiceApply) {
 	}
 }
 
-// specAbsent reports a spec the station left out or sent as null, which on
-// service:apply means the TOML's own command.
+// specAbsent reports a spec left out or null, which means the TOML's own
+// command.
 func specAbsent(spec json.RawMessage) bool {
 	return len(spec) == 0 || string(spec) == "null"
 }
 
-// checkServiceInstances rejects a service instance count above the cap TOML
-// services are held to.
 func checkServiceInstances(name string, instances int) error {
 	if instances > config.MaxServiceInstances {
 		return newError(protocol.ErrorCodeInvalid, "invalid instances for service %s: must be <= %d", name, config.MaxServiceInstances)
@@ -269,15 +237,10 @@ func checkServiceInstances(name string, instances int) error {
 	return nil
 }
 
-// resolveServiceTarget maps a service message's target onto a registered task
-// name: taskName is a service from runwisp.toml (own=true), taskId one the
-// station declared, registered as station-<id> (buildServiceTask). Exactly one
-// is set.
-//
-// A taskName on anything but a TOML service is refused: station service
-// handling must never merge onto, and so overwrite the disk-defined run= of,
-// an ordinary task. Likewise a taskId whose station-<id> name a local task
-// already holds is refused rather than replaced.
+// resolveServiceTarget returns the registered name for taskName (a runwisp.toml
+// service, own=true) or taskID (one the station declared). A taskName that
+// isn't a TOML service is refused, and so is a taskID whose name a local task
+// holds: the station must never overwrite a disk-defined task.
 func (h *InboundHandler) resolveServiceTarget(taskID, taskName string) (name string, own bool, err error) {
 	taskName = strings.TrimSpace(taskName)
 	if (taskID == "") == (taskName == "") {
@@ -302,21 +265,16 @@ func (h *InboundHandler) resolveServiceTarget(taskID, taskName string) (name str
 	return name, false, nil
 }
 
-// mergeServiceApply overlays the fields a service:apply carries onto a synced
-// TOML service's definition, leaving every field it does not address
-// untouched: absent/zero fields and an absent spec keep the TOML's value.
-// Each apply is the station's whole set of overrides, so it starts from the
-// TOML definition: what the station leaves out (a reset override) goes back
-// to the TOML's value, not the last apply's.
+// mergeServiceApply overlays an apply on a TOML service. It starts from the
+// TOML definition, not the last apply, since an apply carries every override:
+// one left out goes back to the TOML's value.
 func (h *InboundHandler) mergeServiceApply(task *model.Task, svc protocol.ServiceApply) error {
 	if h.localTasks != nil {
 		if base, ok := h.localTasks.Get(task.Name); ok {
 			*task = *base
 		}
 	}
-	// manual_trigger = false locks a service to its TOML definition, the same
-	// gate HandleServiceControl applies; an apply would otherwise rescale or
-	// retune it.
+	// manual_trigger = false locks a service to its TOML definition.
 	if !task.ManuallyControllable() {
 		return newError(protocol.ErrorCodeForbidden, "service %q has manual_trigger disabled and cannot be changed by the station", task.Name)
 	}
@@ -343,28 +301,17 @@ func (h *InboundHandler) mergeServiceApply(task *model.Task, svc protocol.Servic
 	return applyRunOptions(task, svc.Options)
 }
 
-// checkOverrideAllowed puts a peer-supplied env override, or any secrets, on
-// the same RUNWISP_ALLOW=station-dispatch surface as a script override. env can change what a
-// disk-defined command actually executes (NODE_OPTIONS, GIT_SSH_COMMAND,
-// *_proxy) and it overlays on top of the inherited environment, so a peer must
-// not reshape a TOML service's spawn env without the opt-in.
+// checkOverrideAllowed puts env overrides and secrets behind
+// RUNWISP_ALLOW=station-dispatch, as env can change what a disk-defined command
+// runs (NODE_OPTIONS, GIT_SSH_COMMAND). The other knobs aren't gated: the
+// station sends them on every reconnect, dispatch allowed or not.
 //
-// Only env and secrets are gated. The instances/restart/log knobs are what the station
-// legitimately re-asserts on every reconnect, so gating those would break sync
-// on a dispatch-off daemon.
-//
-// The type comes from ResolvedExecutionDef, not the ExecutionDef field: the
-// config loader only populates that field for compose-backed units, so an
-// ordinary `[services.web] run = "..."` carries its command in Run with a nil
-// ExecutionDef. Reading the field directly meant the one shape this gate exists
-// to protect was also the one shape that dereferenced nil — a peer-triggerable
-// crash instead of a verdict. A service with no resolvable definition at all
-// can't be checked, so it is refused rather than waved through.
+// Use ResolvedExecutionDef: ExecutionDef is nil for a plain `run = "..."`. A
+// service without any definition can't be checked, so it is refused.
 func (h *InboundHandler) checkOverrideAllowed(task *model.Task, cfg *protocol.RunOptions) error {
-	// Only an env that differs from the task's own is an override, so the
-	// station echoing the TOML's env back never trips the gate. An empty env
-	// that clears a non-empty one is an override. Secrets are never echoed
-	// (tasks:sync carries only their names), so any is an override.
+	// The station echoes the TOML's env back, so only a different env is an
+	// override (an empty one that clears it included). Secrets are never echoed, so
+	// any is.
 	if cfg == nil || ((cfg.Env == nil || maps.Equal(cfg.Env, task.Env)) && len(cfg.Secrets) == 0) {
 		return nil
 	}

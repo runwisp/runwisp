@@ -1,16 +1,10 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Package netguard is the single SSRF gate shared by every outbound request
-// the daemon makes on behalf of an untrusted peer: HTTP task execution
-// (internal/executor) and control-plane log uploads (internal/station/logarchive).
-//
-// It answers exactly one question — "is this IP a publicly routable unicast
-// address?" — and rejects everything else: loopback, private, link-local,
-// CGNAT/shared, multicast, documentation, benchmarking, and every other
-// special-use or reserved range. The default is deny: an address only passes
-// if it is a normal global-unicast address that matches none of the blocked
-// prefixes below.
+// Package netguard is the one SSRF gate for outbound requests made on behalf of
+// an untrusted peer: HTTP tasks and Station log uploads. Only publicly routable
+// unicast addresses pass; loopback, private, link-local, CGNAT, multicast and
+// all other special-use ranges are rejected.
 package netguard
 
 import (
@@ -19,13 +13,10 @@ import (
 	"net"
 )
 
-// deniedCIDRs are the special-use / non-publicly-routable prefixes an outbound
-// peer request must never reach. Covers IANA IPv4 and IPv6 special-purpose
-// registries plus the CGNAT metadata endpoints (100.100.100.200, 192.0.0.192)
-// that live inside these ranges. IPv4-mapped IPv6 is normalized to v4 before
-// matching, so the v4 rows also cover ::ffff:a.b.c.d forms.
+// deniedCIDRs are the IANA special-purpose prefixes. They include the metadata
+// endpoints 100.100.100.200 and 192.0.0.192. IPv4-mapped IPv6 is normalized
+// first, so the v4 rows cover ::ffff:a.b.c.d too.
 var deniedCIDRs = mustParseCIDRs(
-	// --- IPv4 ---
 	"0.0.0.0/8",       // "this host on this network" (RFC 1122)
 	"10.0.0.0/8",      // private (RFC 1918) //NOSONAR: go:S1313 — deniedCIDRs is a deliberate SSRF denylist, see doc above
 	"100.64.0.0/10",   // CGNAT / shared address space (RFC 6598) — incl. Alibaba metadata 100.100.100.200 //NOSONAR: go:S1313 — deniedCIDRs is a deliberate SSRF denylist, see doc above
@@ -41,30 +32,28 @@ var deniedCIDRs = mustParseCIDRs(
 	"203.0.113.0/24",  // documentation TEST-NET-3
 	"224.0.0.0/4",     // multicast //NOSONAR: go:S1313 — deniedCIDRs is a deliberate SSRF denylist, see doc above
 	"240.0.0.0/4",     // reserved for future use (incl. 255.255.255.255 broadcast) //NOSONAR: go:S1313 — deniedCIDRs is a deliberate SSRF denylist, see doc above
-	// --- IPv6 ---
-	"::/128",         // unspecified
-	"::1/128",        // loopback
-	"::/96",          // deprecated IPv4-compatible addresses; do not let them bypass IPv4 range checks
-	"64:ff9b::/96",   // NAT64 well-known prefix
-	"64:ff9b:1::/48", // NAT64 local-use
-	"100::/64",       // discard-only
-	"2001::/23",      // IETF protocol assignments (incl. Teredo 2001::/32)
-	"2001:db8::/32",  // documentation
-	"2002::/16",      // 6to4
-	"fc00::/7",       // unique-local (ULA)
-	"fe80::/10",      // link-local unicast
-	"ff00::/8",       // multicast
+	"::/128",          // unspecified
+	"::1/128",         // loopback
+	"::/96",           // deprecated IPv4-compatible addresses; do not let them bypass IPv4 range checks
+	"64:ff9b::/96",    // NAT64 well-known prefix
+	"64:ff9b:1::/48",  // NAT64 local-use
+	"100::/64",        // discard-only
+	"2001::/23",       // IETF protocol assignments (incl. Teredo 2001::/32)
+	"2001:db8::/32",   // documentation
+	"2002::/16",       // 6to4
+	"fc00::/7",        // unique-local (ULA)
+	"fe80::/10",       // link-local unicast
+	"ff00::/8",        // multicast
 )
 
 // RejectNonPublicIP returns an error unless ip is a publicly routable unicast
-// address. It is the one validator every SSRF-sensitive dialer must call on
-// each resolved IP before connecting.
+// address. Every SSRF-sensitive dialer must call it on each resolved IP before
+// connecting.
 func RejectNonPublicIP(ip net.IP) error {
 	if ip == nil {
 		return errors.New("nil IP")
 	}
-	// Normalize IPv4-mapped IPv6 (::ffff:a.b.c.d) to its v4 form so the v4
-	// prefixes below match and stdlib predicates behave.
+	// IPv4-mapped IPv6 must match the v4 prefixes.
 	if v4 := ip.To4(); v4 != nil {
 		ip = v4
 	}
@@ -73,8 +62,7 @@ func RejectNonPublicIP(ip net.IP) error {
 			return fmt.Errorf("address %s is in blocked range %s", ip, block)
 		}
 	}
-	// Belt-and-suspenders: reject anything the stdlib flags as non-global even
-	// if a prefix above was somehow missed (e.g. a future stdlib change).
+	// A second check, in case a prefix is missing above.
 	if !ip.IsGlobalUnicast() {
 		return fmt.Errorf("address %s is not global unicast", ip)
 	}
@@ -93,10 +81,9 @@ func mustParseCIDRs(cidrs ...string) []*net.IPNet {
 	return out
 }
 
-// IsLoopbackHost reports whether host names this machine only: "localhost" or
-// a loopback IP literal (127.0.0.0/8, ::1). The empty string is not loopback:
-// as a listener bind address it means every interface. A caller that treats
-// "" as a default (e.g. "use 127.0.0.1") must say so itself.
+// IsLoopbackHost reports whether host is "localhost" or a loopback IP. "" is
+// not: as a bind address it means every interface, so a caller that takes it as
+// a default must handle it itself.
 func IsLoopbackHost(host string) bool {
 	if host == "localhost" {
 		return true

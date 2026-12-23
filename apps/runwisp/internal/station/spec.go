@@ -11,12 +11,9 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
 
-// The wire's container and HTTP specs differ from the daemon's own execution
-// defs (a container's env is a map, it carries only the blocks to build, an
-// HTTP body has no "none" kind), so those two convert here; the other spec
-// types share the model's JSON.
+// Container and HTTP specs differ on the wire from the daemon's own, so they
+// are converted here. The other types share the model's JSON.
 
-// parseSpec reads a runwisp.v1 spec into an execution def.
 func parseSpec(raw json.RawMessage) (model.ExecutionDef, error) {
 	var head struct {
 		Type string `json:"type"`
@@ -47,10 +44,9 @@ func parseSpec(raw json.RawMessage) (model.ExecutionDef, error) {
 	return model.ParseExecutionDef(raw)
 }
 
-// checkSpecEnums refuses an enum value this daemon doesn't know. Running with
-// the default instead would quietly do something other than the station asked
-// (an unknown envBase would inherit the daemon's whole env), and would keep a
-// newer value from ever being added safely.
+// checkSpecEnums refuses an enum value this daemon doesn't know. Using the
+// default could do something else than asked: an unknown envBase would inherit
+// the daemon's whole env.
 func checkSpecEnums(def model.ExecutionDef) error {
 	switch d := def.(type) {
 	case *model.ShellExecution:
@@ -68,9 +64,8 @@ func checkSpecEnums(def model.ExecutionDef) error {
 	return nil
 }
 
-// knownEnum refuses v unless it is empty (the default) or one of known. An
-// unknown value is unsupported, not invalid: it is most likely one added to
-// the protocol after this daemon was built.
+// knownEnum answers unsupported, not invalid, for an unknown value: it was most
+// likely added to the protocol after this build. Empty is the default.
 func knownEnum[T ~string](field string, v T, known []T) error {
 	if v == "" || slices.Contains(known, v) {
 		return nil
@@ -78,7 +73,6 @@ func knownEnum[T ~string](field string, v T, known []T) error {
 	return newError(protocol.ErrorCodeUnsupported, "unknown %s %q", field, v)
 }
 
-// marshalSpec writes an execution def as a runwisp.v1 spec.
 func marshalSpec(def model.ExecutionDef) (json.RawMessage, error) {
 	switch d := def.(type) {
 	case *model.ContainerExecution:
@@ -131,7 +125,6 @@ func containerSpec(d *model.ContainerExecution) protocol.ContainerSpec {
 	return s
 }
 
-// The model's form kind; the wire calls it form.
 const modelFormKind = "formData"
 
 func httpDef(s protocol.HTTPSpec) (*model.HTTPExecution, error) {

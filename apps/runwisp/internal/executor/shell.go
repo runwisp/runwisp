@@ -20,8 +20,6 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
 
-// ShellBackend executes shell scripts on the host via the task's shell
-// (default /bin/sh).
 type ShellBackend struct{}
 
 func (b *ShellBackend) Start(ctx context.Context, task *model.Task, run *model.Run, def model.ExecutionDef) (*Process, error) {
@@ -38,9 +36,8 @@ func (b *ShellBackend) Start(ctx context.Context, task *model.Task, run *model.R
 	if shellPath == "" {
 		shellPath = model.DefaultShell
 	}
-	// Per-execution parameters are an env overlay (resolveHostProcess) and argv
-	// tokens. The tokens are shell-quoted and appended to the script so a supplied
-	// value can never break out of its quotes into the shell.
+	// Parameters are env (resolveHostProcess) and argv tokens. The tokens are
+	// shell-quoted, so a supplied value can never break out into the shell.
 	script, err := appendArgTokens(shellPath, wrapScriptUmask(shell.Umask, shell.Script), model.ParamArgTokens(task.Parameters, runParams(run)))
 	if err != nil {
 		return nil, err
@@ -67,22 +64,20 @@ func (b *ShellBackend) Start(ctx context.Context, task *model.Task, run *model.R
 	return proc, nil
 }
 
-// hostProcess is how a task's processes start on this host: their environment,
-// directory and account. A task's command and its agent share it.
+// hostProcess is the environment, directory and account of a task's processes
+// on this host, shared by its command and its agent.
 type hostProcess struct {
 	env  []string
 	dir  string
 	cred *syscall.Credential
-	// notice is a line for the run's log about the directory; see
-	// resolveWorkingDir.
+	// notice is a line for the run's log; see resolveWorkingDir.
 	notice string
 }
 
 func resolveHostProcess(task *model.Task, run *model.Run, shellPath string, envBase model.EnvBase, workingDir string) (hostProcess, error) {
 	var h hostProcess
-	// Resolve run-as (user[:group]) at run time. RunUser is read from the task,
-	// never from the execution def, so a station-dispatched ad-hoc run can't pick
-	// a uid — privilege drop is a TOML-only capability.
+	// RunUser is read from the task, never from the execution def, so a run
+	// dispatched by Station can't pick a uid. Only TOML can.
 	var identity []string
 	var ra *runAs
 	if task.RunUser != "" {
@@ -97,20 +92,16 @@ func resolveHostProcess(task *model.Task, run *model.Run, shellPath string, envB
 		}
 	}
 
-	// env_base = "clean" replaces the daemon's environment with the minimal set
-	// crond gives a job, so a task imported from a crontab runs under the
-	// environment it was written against rather than whatever the daemon
-	// inherited from its own launcher.
+	// env_base = "clean" is the minimal set crond gives a job, which a task
+	// imported from a crontab was written against.
 	base := os.Environ()
 	if envBase == model.EnvBaseClean {
 		base = cleanEnvBase(shellPath)
 	}
 
-	// Always build the env through buildProcessEnv, even with no overlays:
-	// leaving cmd.Env nil would make Go inherit the daemon's env verbatim,
-	// including the RUNWISP_* secrets (password, station token) that
-	// buildProcessEnv strips. The run-as identity (HOME/USER/LOGNAME) seeds
-	// beneath the task's own env so task.Env can still override it.
+	// Always through buildProcessEnv: a nil cmd.Env would make Go pass on the
+	// daemon's env, RUNWISP_* secrets included. The run-as identity is below
+	// task.Env, which can override it.
 	h.env = buildProcessEnv(append(base, identity...), InstanceIndexEnv(run), task.Env, task.Secrets, model.ParamEnvLayer(task.Parameters, runParams(run)))
 
 	var err error
@@ -118,7 +109,7 @@ func resolveHostProcess(task *model.Task, run *model.Run, shellPath string, envB
 	return h, err
 }
 
-// runParams is the run's parameter values; a probe or a test may have no run.
+// runParams is nil without a run (a probe).
 func runParams(run *model.Run) map[string]string {
 	if run == nil {
 		return nil
@@ -126,7 +117,6 @@ func runParams(run *model.Run) map[string]string {
 	return run.Params
 }
 
-// runSlot is the instance slot the run holds and its ID, zero without a run.
 func runSlot(run *model.Run) (instanceIndex int, runID string) {
 	if run == nil {
 		return 0, ""
@@ -134,18 +124,12 @@ func runSlot(run *model.Run) (instanceIndex int, runID string) {
 	return run.InstanceIndex, run.ID
 }
 
-// resolveWorkingDir expands a leading `~` against the run-as user's home.
+// resolveWorkingDir expands a leading `~` to the run-as user's home, known only
+// now; config.Load made every other path absolute.
 //
-// config.Load absolutizes working_dir already, except a `~` on a task that
-// drops to another user: that means that user's home (cron's rule), which is
-// only known once the credential has been looked up. Everything else arrives
-// absolute and passes through.
-//
-// An empty home is an error rather than a fallback to the daemon's home, which
-// the dropped process may not be able to read. A home that doesn't exist is an
-// error naming it, except for a task read from a crontab with a bare `~` (what
-// the importer writes): cron runs such a job anyway, so the task runs in `/`
-// and notice says why.
+// No home, or one that doesn't exist, is an error, never the daemon's home. The
+// exception is a crontab task with a bare `~`: cron runs such a job anyway, so
+// it runs in `/` and notice says why.
 func resolveWorkingDir(spec string, ra *runAs, cronSourced bool, stat func(string) (os.FileInfo, error)) (dir, notice string, err error) {
 	if spec != "~" && !strings.HasPrefix(spec, "~/") {
 		return spec, "", nil
@@ -163,13 +147,10 @@ func resolveWorkingDir(spec string, ra *runAs, cronSourced bool, stat func(strin
 	return filepath.Join(ra.home, strings.TrimPrefix(spec, "~")), "", nil
 }
 
-// startCmd sets up process-group isolation, graceful-stop cancellation, stdio
-// pipes, and starts the command. It is the shared plumbing for ShellBackend
-// and ComposeBackend — callers configure cmd.Env, cmd.Dir, and the argv
-// before handing off. stopSig opens the stop ladder; the daemon always follows
-// with SIGKILL after grace (and goes straight to SIGKILL when grace is
-// non-positive or stopSig is already SIGKILL). cred, when non-nil, drops the
-// child to another uid/gid (ShellBackend run-as); ComposeBackend passes nil.
+// startCmd starts cmd in its own process group with stdio pipes and the stop
+// ladder: stopSig, then SIGKILL after grace (at once when grace isn't positive
+// or stopSig is SIGKILL). A non-nil cred drops the child to another uid and
+// gid.
 func startCmd(cmd *exec.Cmd, grace time.Duration, stopSig syscall.Signal, cred *syscall.Credential, startErrPrefix string) (*Process, error) {
 	if err := validateWorkingDir(cmd.Dir, startErrPrefix); err != nil {
 		return nil, err
@@ -218,9 +199,8 @@ func startCmd(cmd *exec.Cmd, grace time.Duration, stopSig syscall.Signal, cred *
 	}, nil
 }
 
-// validateWorkingDir checks cmd.Dir existence here, not at config load, so a
-// missing or non-directory cwd fails the run loudly with a clear message rather
-// than a raw chdir error from cmd.Start.
+// validateWorkingDir runs here, not at config load, so a missing directory
+// fails the run with a clear message instead of a raw chdir error.
 func validateWorkingDir(dir, startErrPrefix string) error {
 	if dir == "" {
 		return nil
@@ -235,25 +215,16 @@ func validateWorkingDir(dir, startErrPrefix string) error {
 	return nil
 }
 
-// stdioCloseGrace bounds how long a run's stdout/stderr pipes may stay open
-// after the stop ladder fires before they are forced shut.
-//
-// The executor drains the pipes to EOF before calling Process.Wait (the
-// correct order for StdoutPipe/StderrPipe), so the read side has no bound of
-// its own: a child that escaped the process group (setsid, a double fork)
-// keeps the write end open after the tracked process dies, and the run (and a
-// shutdown drain) would hang forever. cmd.WaitDelay does not cover pipes
-// obtained via StdoutPipe/StderrPipe, so closeStdioAfterGrace does it by hand.
-//
-// A var so tests can shrink it.
+// stdioCloseGrace bounds how long the pipes may stay open after the stop ladder
+// fires. A child that escaped the process group (setsid, a double fork) holds
+// them open, and the run and a shutdown would hang on it forever. cmd.WaitDelay
+// doesn't cover pipes from StdoutPipe. A var so tests can shrink it.
 var stdioCloseGrace = 10 * time.Second
 
-// makeCancelFunc builds the cmd.Cancel callback that opens the stop ladder:
-// stopSig first, then SIGKILL after grace (or straight to SIGKILL when grace is
-// non-positive or stopSig is already SIGKILL). done aborts the pending kill once
-// the process has been reaped. stdout/stderr are the run's pipe read ends,
-// force-closed by closeStdioAfterGrace once the kill ladder has had
-// stdioCloseGrace to work and the run still hasn't been reaped.
+// makeCancelFunc builds the cmd.Cancel that runs the stop ladder (see
+// startCmd). done aborts the pending kill once the process has been reaped. The
+// pipes are force-closed when that hasn't happened stdioCloseGrace after the
+// kill.
 func makeCancelFunc(cmd *exec.Cmd, grace time.Duration, stopSig syscall.Signal, done <-chan struct{}, stdout, stderr io.Closer) func() error {
 	return func() error {
 		if cmd.Process == nil {
@@ -278,11 +249,8 @@ func makeCancelFunc(cmd *exec.Cmd, grace time.Duration, stopSig syscall.Signal, 
 	}
 }
 
-// closeStdioAfterGrace force-closes a run's stdout/stderr pipes if the run
-// still hasn't been reaped (done) by the time d has elapsed since the stop
-// ladder fired. Closing them unblocks any Read the executor's stream capture
-// is stuck in, letting streamProcessOutput return so Execute can reach
-// Process.Wait.
+// closeStdioAfterGrace closes the pipes unless the run is reaped within d. That
+// unblocks the output capture, so Execute can reach Process.Wait.
 func closeStdioAfterGrace(done <-chan struct{}, stdout, stderr io.Closer, d time.Duration) {
 	select {
 	case <-done:
@@ -292,8 +260,6 @@ func closeStdioAfterGrace(done <-chan struct{}, stdout, stderr io.Closer, d time
 	}
 }
 
-// startError wraps a cmd.Start failure, adding the privilege-drop hint when a
-// credential was requested.
 func startError(err error, cred *syscall.Credential, startErrPrefix string) error {
 	if cred != nil {
 		return fmt.Errorf("%s as uid=%d gid=%d: %w (the daemon must run as root to drop privileges)", startErrPrefix, cred.Uid, cred.Gid, err)
@@ -301,11 +267,9 @@ func startError(err error, cred *syscall.Credential, startErrPrefix string) erro
 	return fmt.Errorf("%s: %w", startErrPrefix, err)
 }
 
-// shellArgs builds the interpreter argv for a run script. Errexit (`-e`) makes
-// a multi-line `run` block stop at the first failing command, so a failing
-// middle line is never recorded as a successful run. It goes in argv rather
-// than as a prepended `set -e` line so `-c` diagnostics keep the line numbers
-// of the operator's script. A script opts out with `set +e`.
+// shellArgs builds the interpreter's argv. `-e` stops a multi-line `run` at its
+// first failing command, so it isn't recorded as a success. A prepended `set
+// -e` would shift the line numbers in the shell's messages.
 func shellArgs(shellPath, script string) []string {
 	if model.ShellSupportsErrexit(shellPath) {
 		return []string{"-e", "-c", script}
@@ -313,11 +277,9 @@ func shellArgs(shellPath, script string) []string {
 	return []string{"-c", script}
 }
 
-// wrapScriptUmask prepends a `umask <octal>` line to the run script when a mask
-// is configured, so the mask applies in the child only. Calling syscall.Umask
-// in the daemon would be process-global and not goroutine-safe — it would race
-// every other concurrent run. The umask value is digit-only (validated at
-// config load), so there is no injection surface.
+// wrapScriptUmask sets the mask in the script, so only in the child.
+// syscall.Umask is process-global and would race every other run. The value is
+// digits only (checked at config load), so it can't inject anything.
 func wrapScriptUmask(umask, script string) string {
 	if umask == "" {
 		return script
@@ -325,17 +287,12 @@ func wrapScriptUmask(umask, script string) string {
 	return "umask " + umask + "\n" + script
 }
 
-// appendArgTokens appends shell-quoted parameter tokens to a run script,
-// separated by spaces. Each token is quoted for shellPath so it reaches the
-// program as one argv entry with no shell interpretation — the inertness the
-// trust model requires for API-supplied values. An interpreter whose quoting
-// RunWisp doesn't know refuses the tokens rather than risk a breakout.
+// appendArgTokens appends parameter tokens to a script, quoted for shellPath so
+// an API-supplied value is never interpreted. A shell whose quoting RunWisp
+// doesn't know refuses them.
 //
-// Trailing whitespace is trimmed first: a multiline `run` block ends in a
-// newline, and appending tokens after that newline would make them a separate
-// command (so a supplied value like `id` would execute the `id` binary). The
-// tokens therefore attach to the script's final command, matching the
-// documented "RunWisp runs `backup.sh '/data' …`" model.
+// Trailing whitespace must go first: after a `run` block's final newline the
+// tokens would be a command of their own, so the value `id` would run `id`.
 func appendArgTokens(shellPath, script string, tokens []string) (string, error) {
 	if len(tokens) == 0 {
 		return script, nil

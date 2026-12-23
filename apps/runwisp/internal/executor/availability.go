@@ -3,19 +3,16 @@
 
 package executor
 
-// BackendStatus describes whether a particular execution backend is available.
 type BackendStatus struct {
 	Available bool   `json:"available"`
 	Reason    string `json:"reason,omitempty"`
-	// Policy marks an unavailability the operator chose (the dispatch
-	// opt-in is off) rather than a missing backend.
+	// Policy means the operator's choice (no dispatch opt-in), not a missing
+	// backend.
 	Policy bool `json:"-"`
 }
 
-// Availability tracks which execution backends the daemon can use.
-// This is determined at startup and transmitted to the control plane; only
-// Config can change later, since a reload can add or remove every TOML task
-// (see ConfigStatus).
+// Availability is which execution types Station may dispatch. What policy allows
+// is fixed at startup, except Config: a reload can add or remove every TOML task.
 type Availability struct {
 	Shell     BackendStatus `json:"shell"`
 	Container BackendStatus `json:"container"`
@@ -24,7 +21,6 @@ type Availability struct {
 	Compose   BackendStatus `json:"compose"`
 }
 
-// ForType returns the BackendStatus for the given execution type string.
 func (a Availability) ForType(execType string) BackendStatus {
 	switch execType {
 	case "shell":
@@ -42,8 +38,7 @@ func (a Availability) ForType(execType string) BackendStatus {
 	}
 }
 
-// ConfigStatus is the status of config-backed dispatch (triggering a TOML
-// task), which is available exactly when the daemon has local tasks to resolve.
+// ConfigStatus is the status of triggering a TOML task, which needs at least one.
 func ConfigStatus(hasLocalTasks bool) BackendStatus {
 	if hasLocalTasks {
 		return BackendStatus{Available: true}

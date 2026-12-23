@@ -1,10 +1,8 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Package channel groups outbound notify channel implementations and the
-// build-from-spec factory. The factory lives here (not in the notify
-// package) because the notify package is imported by every provider
-// sub-package — putting the factory upstream would create an import cycle.
+// Package channel builds notify channels from their specs. It is apart from
+// notify because every provider sub-package imports notify.
 package channel
 
 import (
@@ -25,36 +23,28 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/notify/render"
 )
 
-// NotifierSpec is a config.NotifierSpec (secrets already substituted) plus the
-// runtime values the caller binds before Build. The factory produces one
-// Channel per spec; specs are supplied by the configload package.
+// NotifierSpec is a config.NotifierSpec with secrets resolved, plus the runtime
+// values the caller binds before Build.
 type NotifierSpec struct {
 	config.NotifierSpec
 
-	// Template is the body of the operator's template_path override, read by
-	// the caller; "" means the embedded default for Type.
+	// Template is the content of template_path; "" means the default for Type.
 	Template string
-	// Transport overrides the channel's HTTP transport. Nil means use defaults.
-	// Daemon-level glue uses this to apply a global backoff override on HTTP
-	// providers (Slack, Discord, Telegram, ntfy, Gotify, Pushover, webhook).
+	// Transport overrides the HTTP transport, for the retry_budget setting. Nil
+	// means the defaults.
 	Transport *notify.HTTPProvider
-	// Backoff overrides the channel's retry backoff for non-HTTP providers
-	// (SMTP, sendmail), which don't go through Transport. Zero means use
-	// notify.DefaultBackoff(). Daemon-level glue sets this from the same
-	// retry_budget override applied to Transport above.
+	// Backoff is the same for smtp and sendmail, which don't use Transport. Zero
+	// means notify.DefaultBackoff().
 	Backoff notify.BackoffConfig
-	// RenderContext binds per-daemon values (external URL, fingerprint, tail
-	// reader) into the template's func map. Zero values produce safe defaults:
-	// missing external URL collapses link blocks, missing fingerprint shortens
-	// the footer, missing tail reader collapses the output-tail blocks.
+	// RenderContext holds the daemon's values for the templates. Whatever is
+	// missing collapses its block.
 	RenderContext render.TemplateContext
 }
 
-// notifierTypes lists every notifier type Build accepts.
 var notifierTypes = []string{"slack", "discord", "ntfy", "gotify", "pushover", "webhook", "telegram", "smtp", "sendmail"}
 
-// Build turns a NotifierSpec into a notify.Channel. Inapp is built separately
-// since it needs the Coalescer/Hub deps.
+// Build turns a NotifierSpec into a notify.Channel. The in-app channel is built
+// elsewhere, since it needs the Coalescer and Hub.
 func Build(spec NotifierSpec) (notify.Channel, error) {
 	if !slices.Contains(notifierTypes, spec.Type) {
 		return nil, fmt.Errorf("unknown notifier type %q (id=%s)", spec.Type, spec.ID)
@@ -115,17 +105,13 @@ func Build(spec NotifierSpec) (notify.Channel, error) {
 	return webhook.New(cfg)
 }
 
-// ntfyDefaultURL is the public ntfy server, used when the notifier sets no url.
 const ntfyDefaultURL = "https://ntfy.sh"
 
-// pushoverEndpoint is the Pushover messages API.
 const pushoverEndpoint = "https://api.pushover.net/1/messages.json"
 
-// webhookConfig maps the JSON-over-HTTP notifier types onto the generic
-// webhook channel: each differs only in its URL, headers and the top-level
-// body fields injected after rendering (kept out of the template so a
-// template_path override can't drop them). Secrets (webhook URLs, tokens,
-// keys) are resolved at config load.
+// webhookConfig maps the JSON-over-HTTP types onto the webhook channel. Body
+// fields are injected after rendering, so a template_path override can't drop
+// them.
 func webhookConfig(spec NotifierSpec) webhook.Config {
 	cfg := webhook.Config{Kind: spec.Type, ID: spec.ID, Transport: spec.Transport}
 	switch spec.Type {
@@ -143,7 +129,7 @@ func webhookConfig(spec NotifierSpec) webhook.Config {
 			cfg.Transport.Body429Fn = parseDiscordRetryAfter
 		}
 	case "ntfy":
-		// JSON publishes go to the server root; the topic rides in the body.
+		// JSON publishes go to the server root; the topic is in the body.
 		cfg.URL = strings.TrimRight(cmp.Or(spec.URL, ntfyDefaultURL), "/")
 		if spec.Token != "" {
 			cfg.Headers = map[string]string{"Authorization": "Bearer " + spec.Token}
@@ -164,9 +150,8 @@ func webhookConfig(spec NotifierSpec) webhook.Config {
 	return cfg
 }
 
-// parseDiscordRetryAfter pulls retry_after (seconds, with millisecond
-// precision) out of a Discord 429 body. Returns 0 when the body isn't shaped
-// like a Discord 429.
+// parseDiscordRetryAfter reads retry_after (fractional seconds) from a Discord
+// 429 body, 0 when there is none.
 func parseDiscordRetryAfter(body []byte) time.Duration {
 	var resp struct {
 		RetryAfter float64 `json:"retry_after"`

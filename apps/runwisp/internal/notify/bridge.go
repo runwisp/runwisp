@@ -11,9 +11,8 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
 
-// MapEvent converts an internal events.Event into a notify.Event. Returns nil
-// for events the notification subsystem ignores (log lines, run.created /
-// run.updated).
+// MapEvent converts an events.Event, or returns nil for one that never
+// notifies.
 func MapEvent(e events.Event) *Event {
 	switch d := e.Data.(type) {
 	case events.RunEvent:
@@ -72,9 +71,8 @@ func MapEvent(e events.Event) *Event {
 	}
 }
 
-// applyLongRunning fills in a long_running event: how long the run has been
-// going by the time the event fired. The run is still live, so it has no
-// duration of its own yet and runReasonString has nothing to say.
+// applyLongRunning gives the time so far as the reason, since a live run has no
+// duration yet.
 func applyLongRunning(ev *Event) {
 	if ev.Run.StartedAt == nil {
 		return
@@ -90,8 +88,8 @@ func serviceFatalReason(d events.ServiceFatalEvent) string {
 		d.InstanceIndex+1, d.Attempts, lastExitSuffix(d.LastExitCode))
 }
 
-// lastExitSuffix is " (last exit N)", or nothing for -1: a process killed by
-// a signal never returned a code.
+// lastExitSuffix is " (last exit N)", or "" for -1, a process killed by a
+// signal.
 func lastExitSuffix(code int) string {
 	if code < 0 {
 		return ""
@@ -108,11 +106,9 @@ func diskPressureReason(d events.LogDiskPressureEvent) string {
 		d.MinFreeBytes, d.FreeBytes)
 }
 
-// runSeverity derives an event's severity from its classified failure bit: a
-// failure is an error, a start/success is informational, and anything else
-// (a non-failure terminal reason like a demoted `missed` or an ordinary
-// `stopped`) is a warning. Kept separate from the failure routing decision,
-// which reads IsFailure directly.
+// runSeverity is error for a failure, info for a start or success, and warning
+// for anything else (a `stopped`, or a `missed` that doesn't count as a
+// failure).
 func runSeverity(kind Kind, isFailure bool) Severity {
 	if isFailure {
 		return SevError
@@ -125,13 +121,12 @@ func runSeverity(kind Kind, isFailure bool) Severity {
 	}
 }
 
-// mapRunEventType collapses (events.EventType, run state) into the public Kind
-// used for message text and icon. Returns ok=false for events the notify
-// subsystem ignores (e.g. EventLogLine). Whether the event *pages* and its
-// severity are decided from run.IsFailure, not from the Kind returned here.
+// mapRunEventType picks the Kind for message text and icon; ok is false for
+// events that don't notify. Whether it pages is up to run.IsFailure, not the
+// Kind.
 func mapRunEventType(t events.EventType, run *model.Run) (Kind, bool) {
-	// A reply is talk about a run, which neither fails nor fixes the task, and
-	// whoever wrote it reads the answer in the chat. Only a question is news.
+	// A reply neither fails nor fixes the task, and its writer reads the answer in
+	// the chat. Only a question is news.
 	if run.Message != nil && t != events.EventRunNeedsInput {
 		return "", false
 	}
@@ -158,33 +153,23 @@ func mapRunEventType(t events.EventType, run *model.Run) (Kind, bool) {
 		case model.ReasonCrashed:
 			return KindRunCrashed, true
 		case model.ReasonMissed:
-			// A scheduled run that never happened. Whether it pages is decided by
-			// the task's `failures` policy (run.IsFailure); the browsable run row
-			// is always persisted regardless, upstream of notify.
+			// The `failures` policy decides whether a missed run pages.
 			return KindRunMissed, true
 		case model.ReasonSkipped, model.ReasonDSTSkipped:
-			// PolicySkip and the DST fall-back dedup are the scheduler doing
-			// its job, not a failure: never route either through the
-			// notification system. Operators who care read the run history.
+			// Policy skips and DST fall-back dedup are the scheduler doing its job. The run
+			// history still shows them.
 			return "", false
 		case model.ReasonNeedsInput:
-			// Announced when the agent asked, which is when it could be answered
-			// at once.
+			// Already announced when the agent asked.
 			return "", false
 		case model.ReasonStartFailed:
-			// The give-up is announced by the dedicated EventServiceFatal →
-			// KindServiceFatal notification. Suppress the run row here so the
-			// FATAL transition rings the bell exactly once instead of pairing a
-			// generic "failed" with the specific "gave up". The run row still
-			// persists and streams over SSE for the history view.
+			// EventServiceFatal announces the give-up. Leave the run out, so the bell rings
+			// once and not twice.
 			return "", false
 		default:
 			return KindRunFailed, true
 		}
 	default:
-		// EventRunCreated, EventRunUpdated, EventLogLine: not surfaced as
-		// notifications. Created is implicit in started/completed; updated
-		// reflects intermediate state changes that would just be noise.
 		return "", false
 	}
 }
@@ -201,7 +186,7 @@ func runReasonString(run *model.Run, errMsg string) string {
 		if d, ok := run.Duration(); ok {
 			duration = " after " + roundDuration(d).String()
 		}
-		// -1 means the daemon killed it (timeout, stop): there is no code to report.
+		// -1 means the daemon killed it, so there is no code to report.
 		if run.ExitCode > 0 {
 			return fmt.Sprintf("%s exit %d%s", *run.EndReason, run.ExitCode, duration)
 		}

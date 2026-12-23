@@ -16,32 +16,27 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/events"
 )
 
-// SyntheticIngester receives synthetic delivery-failure events. The in-app channel's
-// Coalescer fits this shape; bypassing the router is what prevents cycles
-// (a Slack failure must never re-route as a Slack notification).
+// SyntheticIngester receives delivery-failure events (the in-app Coalescer). It
+// bypasses the router, which prevents cycles: a Slack failure must never be
+// routed to Slack.
 type SyntheticIngester interface {
 	IngestSynthetic(ev *Event)
 }
 
-// TaskResetter is a channel that groups repeats of an event (the coalescers).
-// ResetTask closes the task's open failure groups when one of its runs
-// succeeds, so the next failure is a new incident that pages again. The
-// dispatcher calls it on every success, whether or not a route sent the
-// success to that channel.
+// TaskResetter is a channel that groups repeats of an event. ResetTask closes a
+// task's open failure groups, so the next failure pages again. It is called on
+// every success, whether or not a route sent it to that channel.
 type TaskResetter interface {
 	ResetTask(ctx context.Context, task string)
 }
 
-// delivery is one item on a channel's queue. deliver is false for a success
-// queued only so a TaskResetter sees it in order with the failures around it.
+// delivery is one queued item. deliver is false for a success queued only so a
+// TaskResetter sees it in order with the failures around it.
 type delivery struct {
 	ev      *Event
 	deliver bool
 }
 
-// dispatcher pumps events from the ingress channel through the router to
-// per-channel queues, where workers execute side effects with retry and
-// surface permanent failures back via the SyntheticIngester.
 type dispatcher struct {
 	router   *Router
 	channels map[string]Channel
@@ -73,8 +68,6 @@ func newDispatcher(router *Router, channels map[string]Channel, queueSize int, c
 	}
 }
 
-// startWorkers spawns one worker goroutine per channel. Workers exit when
-// their queue is closed AND drained, or when ctx is cancelled.
 func (d *dispatcher) startWorkers(ctx context.Context) {
 	for id, c := range d.channels {
 		queue := d.queues[id]
@@ -83,10 +76,8 @@ func (d *dispatcher) startWorkers(ctx context.Context) {
 	}
 }
 
-// dispatch enqueues an event into every matching channel's queue, and a
-// success also into every TaskResetter's queue the route skipped.
-// Drop-oldest under pressure: when the queue is full we drain one slot
-// (the oldest waiting event) before retrying the send.
+// dispatch queues ev for every matching channel, and a success also for every
+// TaskResetter the route skipped. A full queue drops its oldest event.
 func (d *dispatcher) dispatch(ev *Event) {
 	routed := d.router.Route(ev)
 	for _, c := range routed {
@@ -152,11 +143,9 @@ func (d *dispatcher) executeOne(ctx context.Context, id string, ch Channel, ev *
 		return
 	}
 	if cErr := ctx.Err(); cErr != nil && errors.Is(err, cErr) {
-		// The worker's own ctx was cancelled (daemon shutdown), so this is not
-		// a real delivery failure. Matching the sentinel alone is not enough:
-		// an HTTP channel's own per-request timeout also surfaces as
-		// context.DeadlineExceeded while this ctx is still live, and that is a
-		// reportable failure.
+		// Shutdown cancelled the worker's ctx: not a delivery failure. The sentinel
+		// alone isn't enough, since an HTTP timeout is also DeadlineExceeded and must
+		// be reported.
 		return
 	}
 	if d.failures == nil {
@@ -168,17 +157,13 @@ func (d *dispatcher) executeOne(ctx context.Context, id string, ch Channel, ev *
 		"action", id, "cause", err.Error())
 }
 
-// DroppedActionCount returns the cumulative number of events dropped because
-// a per-action queue was full. Cleared only by service restart.
 func (d *dispatcher) DroppedActionCount() uint64 {
 	return d.droppedAction.Load()
 }
 
-// ReportDeliveryFailure emits the synthetic in-app notify_delivery_failed event
-// for a permanently failed outbound delivery. Exported so the outbound-coalesce
-// wrapper (internal/notify/coalesce), whose window-close summary delivers
-// asynchronously outside the dispatcher's synchronous Execute path, can surface
-// its own permanent failures through the identical event shape and in-app sink.
+// ReportDeliveryFailure puts a permanently failed delivery in the in-app inbox.
+// Exported for the outbound coalescer, which delivers its window-close
+// summaries outside the dispatcher.
 func ReportDeliveryFailure(sink SyntheticIngester, clock func() time.Time, actionID string, original *Event, cause error) {
 	syn := &Event{
 		ID:        ulid.Make().String(),

@@ -12,25 +12,19 @@ import (
 	"strings"
 )
 
-// composeProjectLabel is the label Docker Compose stamps on every container it
-// creates, holding the project the container belongs to.
+// Docker Compose and podman-compose stamp both labels on every container.
 const composeProjectLabel = "com.docker.compose.project"
 
-// composeServiceLabel holds the compose service a container runs. Compose and
-// podman-compose both stamp it, alongside composeProjectLabel.
 const composeServiceLabel = "com.docker.compose.service"
 
-// containerIDInMountinfo finds the container's own ID in /proc/self/mountinfo.
-// The runtime bind-mounts /etc/hostname, /etc/hosts and /etc/resolv.conf from a
-// directory named after the container (`.../containers/<id>/hostname` on Docker,
-// `.../overlay-containers/<id>/userdata/hostname` on Podman). Unlike the
-// hostname it survives a `hostname:` override, and unlike /proc/self/cgroup it
-// works under a private cgroup namespace.
+// containerIDInMountinfo finds the container's own ID in /proc/self/mountinfo:
+// the runtime bind-mounts /etc/hostname from a directory named after the
+// container. Unlike the hostname this survives a `hostname:` override, and
+// unlike /proc/self/cgroup it works under a private cgroup namespace.
 var containerIDInMountinfo = regexp.MustCompile(`containers/([0-9a-f]{64})/`)
 
-// selfContainerRefs lists what may name RunWisp's own container to
-// `docker inspect`: the ID from mountinfo, then the hostname (Docker's default
-// hostname is the short ID).
+// selfContainerRefs lists what may name RunWisp's own container: the ID from
+// mountinfo, then the hostname (by default the short ID).
 func selfContainerRefs() []string {
 	var refs []string
 	if info, err := os.ReadFile("/proc/self/mountinfo"); err == nil {
@@ -44,14 +38,9 @@ func selfContainerRefs() []string {
 	return refs
 }
 
-// ownProject returns the compose project RunWisp's own container belongs to,
-// read from that container's compose label. It lets a task say
-// `compose_service = "app"` with no compose_file when RunWisp runs as a service
-// of the stack it schedules jobs for: compose exec needs only the project name,
-// so the project directory doesn't have to be mounted into RunWisp.
-//
-// Only a success is cached. A failed lookup (the docker socket isn't mounted
-// yet, say) is retried by the next run.
+// ownProject returns the compose project RunWisp's own container belongs to, so
+// `compose_service = "app"` needs no compose_file when RunWisp is part of that
+// stack. Only success is cached: the docker socket may not be mounted yet.
 func (b *ComposeBackend) ownProject(ctx context.Context) (string, error) {
 	b.selfMu.Lock()
 	defer b.selfMu.Unlock()

@@ -16,7 +16,6 @@ import (
 // protocol's only version number.
 const Subprotocol = "runwisp.v1"
 
-// Message types this daemon sends or acts on.
 const (
 	typeHello          = "hello"
 	typeWelcome        = "welcome"
@@ -47,10 +46,9 @@ const (
 	typeServiceStatus  = "service:status"
 )
 
-// encodeFrame builds one frame from env's header fields and data (nil for
-// none). The payload is spliced in after the header rather than marshalled
-// as the envelope's json.RawMessage, which json re-scans and copies: that
-// costs more than encoding a log batch itself.
+// encodeFrame builds one frame. The payload is spliced in rather than
+// marshalled as a json.RawMessage, which json scans and copies again: that
+// costs more than encoding a log batch.
 func encodeFrame(env protocol.Envelope, data any) ([]byte, error) {
 	env.Data = nil
 	head, err := json.Marshal(env)
@@ -68,8 +66,8 @@ func encodeFrame(env protocol.Envelope, data any) ([]byte, error) {
 	return append(frame, '}'), nil
 }
 
-// decodeData decodes an envelope's payload. Unknown fields are ignored (the
-// protocol only grows); an absent payload decodes to T's zero value.
+// decodeData ignores unknown fields, since the protocol only grows; an absent
+// payload decodes to T's zero value.
 func decodeData[T any](env protocol.Envelope) (T, error) {
 	var out T
 	if len(env.Data) == 0 || string(env.Data) == "null" {
@@ -81,8 +79,6 @@ func decodeData[T any](env protocol.Envelope) (T, error) {
 	return out, nil
 }
 
-// newServiceStatus builds a service:status snapshot of the supervised service
-// ref names.
 func newServiceStatus(ref serviceRef, snapshot model.ServiceSnapshot) protocol.ServiceStatus {
 	instances := make([]protocol.ServiceInstance, 0, len(snapshot.Instances))
 	for _, inst := range snapshot.Instances {
@@ -93,8 +89,7 @@ func newServiceStatus(ref serviceRef, snapshot model.ServiceSnapshot) protocol.S
 			RestartCount: inst.RestartCount,
 			StartFails:   inst.StartFails,
 			LastExitCode: inst.LastExitCode,
-			// A service run's execution id is its run id (executionIDOf).
-			ExecutionID: inst.RunID,
+			ExecutionID:  inst.RunID,
 		}
 		if inst.Pid != 0 {
 			item.Pid = &inst.Pid
@@ -112,7 +107,6 @@ func newServiceStatus(ref serviceRef, snapshot model.ServiceSnapshot) protocol.S
 	}
 }
 
-// unixMs is t as the protocol's Unix milliseconds, 0 for none.
 func unixMs(t *time.Time) int64 {
 	if t == nil || t.IsZero() {
 		return 0
@@ -120,8 +114,8 @@ func unixMs(t *time.Time) int64 {
 	return t.UnixMilli()
 }
 
-// toAgentStats maps the daemon's host snapshot onto agent:stats.
-// Without a host backend the memory is the daemon's own heap, so it's left out.
+// toAgentStats leaves the memory out without a host backend: it would be the
+// daemon's own heap.
 func toAgentStats(s model.SystemStats, uptime time.Duration) protocol.AgentStats {
 	host := &protocol.HostStats{CpuCores: s.CPUCores}
 	if s.HostMetrics {

@@ -11,57 +11,42 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
 
-// Backend executes a specific task execution type. Start launches the work and
-// returns a Process whose streams the executor drains and whose Wait reports
-// the exit code (0 = success).
-//
-// task carries the resolved task definition, including runtime knobs like
-// GracefulStop that backends use to wire the SIGTERM→wait→SIGKILL ladder.
-// run carries per-execution state: most backends ignore it, but service
-// backends use run.InstanceIndex to differentiate concurrent instances.
+// Backend runs one execution type. Start returns a Process whose streams the
+// executor drains and whose Wait reports the exit code.
 type Backend interface {
 	Start(ctx context.Context, task *model.Task, run *model.Run, def model.ExecutionDef) (*Process, error)
 }
 
-// Process represents a running execution whose output can be streamed.
 type Process struct {
 	Stdout io.ReadCloser // main output stream
 	Stderr io.ReadCloser // error stream (nil when not applicable)
-	// Output, when set, takes the place of Stdout and Stderr: the executor
-	// calls it once, and it copies the process's output into the two writers
-	// in the order the process wrote it until the output ends (nil) or fails.
-	// A container's attach stream carries both streams as ordered frames;
-	// split into two readers, their lines raced each other into the log.
+	// Output, when set, replaces Stdout and Stderr: called once, it copies both
+	// streams into the writers in the order the process wrote them. Two readers
+	// over one container attach stream would let their lines race.
 	Output  func(stdout, stderr io.Writer) error
 	Wait    func() (exitCode int, err error)
 	Cleanup func() // optional: clean up temp resources after Wait
-	// ExitHint, when non-nil, is called after a non-zero exit the run did not
-	// cause itself (no timeout, stop, or kill) and may return a system log line
-	// explaining it. "" adds nothing.
+	// ExitHint, when set, is called after a non-zero exit RunWisp didn't cause and
+	// may return a system log line explaining it.
 	ExitHint func() string
-	// Notice, when set, is a system log line the executor writes as soon as the
-	// process has started: the backend saying it did something other than the
-	// usual (compose attaching to a container it didn't start).
+	// Notice, when set, is a system log line written once the process started,
+	// saying the backend did something unusual (compose attached to a container).
 	Notice string
-	// Notices, when non-nil, carries system log lines the backend writes
-	// mid-run. The backend closes it before Stdout and Stderr reach EOF.
+	// Notices, when set, carries system log lines mid-run. The backend must close
+	// it before Stdout and Stderr reach EOF.
 	Notices <-chan string
-	// EndReason, when non-nil, is called after Wait and may return the
-	// reason the backend itself ended the run for (an SDK app skipping a run
-	// under on_overlap = "skip"). "" leaves the exit code to decide. A
-	// timeout, stop or policy kill outranks it.
+	// EndReason, when set, is called after Wait and may return why the backend
+	// itself ended the run. "" leaves it to the exit code. A timeout, stop or
+	// policy kill outranks it.
 	EndReason func() model.EndReason
-	// SkipReason, when non-nil, is called when EndReason said skipped and
-	// may return why the app skipped the run. "" when it didn't say.
+	// SkipReason, when set, may say why the app skipped the run.
 	SkipReason func() string
-	// ForceKill, when non-nil, immediately SIGKILLs the running process (and
-	// its group, when applicable). Unlike the cmd.Cancel ladder this skips
-	// the per-task graceful_stop window — used by the daemon shutdown
-	// coordinator to bound total shutdown time.
+	// ForceKill, when set, SIGKILLs the process (and its group) at once, without
+	// graceful_stop. The shutdown coordinator uses it to bound shutdown time.
 	ForceKill func()
-	// Pid is the process-group leader whose group procstat samples, and Rusage
-	// returns the kernel's accounting once Wait has returned. Both are set only
-	// by backends whose workload is that process tree (shell); 0/nil otherwise.
+	// Pid is the leader of the process group procstat samples; Rusage is the
+	// kernel's accounting once Wait returned. Only set when the workload is that
+	// process tree (shell).
 	Pid    int
 	Rusage func() *syscall.Rusage
 }

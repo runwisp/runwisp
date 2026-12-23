@@ -16,19 +16,13 @@ import (
 )
 
 const (
-	// liveLineBuffer bounds the live lines held for a subscription that can't
-	// keep up. On overflow the oldest are dropped; they are on disk, so the
-	// subscription reads them back from there and nothing is lost.
+	// liveLineBuffer bounds the live lines held for a slow subscription. Dropped
+	// ones are on disk and read back from there, so nothing is lost.
 	liveLineBuffer = 4096
-	// logBatchWindow coalesces live lines into one log:lines frame: short
-	// enough to feel instant, long enough to collapse a burst.
 	logBatchWindow = 50 * time.Millisecond
-	// diskReadLines is how many lines one replay read takes from disk.
-	diskReadLines = 1000
+	diskReadLines  = 1000
 )
 
-// logSubscription is one log:subscribe: it sends lines from next on, in
-// order, each exactly once.
 type logSubscription struct {
 	sess    *session
 	replyTo string
@@ -41,12 +35,10 @@ type logSubscription struct {
 	budget  int
 }
 
-// streamLog serves log:subscribe: replay from disk, then (with follow) the
-// live tail. The bus subscription starts before the disk read, and every line
-// is on disk before it is published, so the two meet without a gap: a live
-// line past next means lines in between are on disk, and the subscription
-// reads them from there. Only lines no longer on disk (rotated away) are
-// reported as a gap.
+// streamLog replays from disk, then follows live. It subscribes before the disk
+// read, and a line is on disk before it is published, so the two meet without a
+// gap: missing lines are read back from disk. Only rotated-away lines are a
+// gap.
 func (s *session) streamLog(ctx context.Context, id string, req protocol.LogSubscribe) (any, error) {
 	run, err := s.client.lookupRun(ctx, req.ExecutionID)
 	if err != nil {
@@ -60,9 +52,8 @@ func (s *session) streamLog(ctx context.Context, id string, req protocol.LogSubs
 	return s.streamRun(ctx, id, run, req.FromLine, req.Limit, req.Follow)
 }
 
-// track registers command id (a log:subscribe, log:search or
-// usage:subscribe) so cancel can end it; done unregisters it. An id already running is refused:
-// it would take over the first one's cancel.
+// track registers a streaming command so cancel can end it. An id already
+// running is refused: it would take over the first one's cancel.
 func (s *session) track(ctx context.Context, id string) (_ context.Context, done func(), err error) {
 	s.mu.Lock()
 	if _, dup := s.subs[id]; dup {
@@ -80,8 +71,6 @@ func (s *session) track(ctx context.Context, id string) (_ context.Context, done
 	}, nil
 }
 
-// streamRun streams one run's log for subscription id: from, limit and follow
-// as in log:subscribe.
 func (s *session) streamRun(ctx context.Context, id string, run *model.Run, from, limit int64, follow bool) (protocol.LogSubscribeResult, error) {
 	path := logutil.ResolveRunLogPath(s.client.deps.LogDir, run.TaskName, run.ID, run.CreatedAt)
 	sub := &logSubscription{
@@ -103,7 +92,6 @@ func (s *session) streamRun(ctx context.Context, id string, run *model.Run, from
 	// The run may have ended before the subscriptions above existed.
 	ended := s.client.runEnded(ctx, run)
 
-	// replay stops short of the end only at the limit or on an error.
 	err := sub.replay()
 	switch {
 	case err != nil:
@@ -116,8 +104,8 @@ func (s *session) streamRun(ctx context.Context, id string, run *model.Run, from
 	return sub.tail(ctx, live, finished)
 }
 
-// startLine resolves a subscription's fromLine: a negative one asks for a
-// tail, the last -fromLine lines on disk.
+// startLine resolves fromLine: a negative one asks for the last -fromLine
+// lines.
 func startLine(path string, from int64) int64 {
 	if from >= 0 {
 		return from
@@ -129,7 +117,6 @@ func startLine(path string, from int64) int64 {
 	return logutil.ResolveStartLine(from, first, total)
 }
 
-// runEnded reports whether the run ended, by now or when run was read.
 func (client *Client) runEnded(ctx context.Context, run *model.Run) bool {
 	if run.Status.IsTerminal() {
 		return true
@@ -138,7 +125,6 @@ func (client *Client) runEnded(ctx context.Context, run *model.Run) bool {
 	return err == nil && fresh.Status.IsTerminal()
 }
 
-// followRun subscribes to a run's live lines and its end.
 func followRun(bus events.Subscriber, runID string) (<-chan events.LogLineEvent, <-chan struct{}, func()) {
 	live := make(chan events.LogLineEvent, liveLineBuffer)
 	stopLines := bus.Subscribe(events.EventLogLine, func(e events.Event) {
@@ -153,8 +139,6 @@ func followRun(bus events.Subscriber, runID string) (<-chan events.LogLineEvent,
 	}
 }
 
-// tail sends live lines until the run ends, the limit is reached or the
-// subscription is cancelled.
 func (sub *logSubscription) tail(ctx context.Context, live <-chan events.LogLineEvent, finished <-chan struct{}) (protocol.LogSubscribeResult, error) {
 	ticker := time.NewTicker(logBatchWindow)
 	defer ticker.Stop()
@@ -183,8 +167,6 @@ func (sub *logSubscription) tail(ctx context.Context, live <-chan events.LogLine
 	}
 }
 
-// unsubscribe ends the log:subscribe, log:search or usage:subscribe started by
-// command id, if it still runs.
 func (s *session) unsubscribe(id string) {
 	s.mu.Lock()
 	cancel := s.subs[id]
@@ -194,7 +176,6 @@ func (s *session) unsubscribe(id string) {
 	}
 }
 
-// replay sends the lines on disk from next on, up to the limit.
 func (sub *logSubscription) replay() error {
 	for !sub.full() {
 		records, firstAvailable, _, err := logutil.ReadLineRange(sub.path, sub.next, diskReadLines)
@@ -215,7 +196,6 @@ func (sub *logSubscription) replay() error {
 	return nil
 }
 
-// addRecords adds the disk records from next on, up to the limit.
 func (sub *logSubscription) addRecords(records []logutil.LogLineRecord) bool {
 	for _, r := range records {
 		if sub.full() {
@@ -228,8 +208,8 @@ func (sub *logSubscription) addRecords(records []logutil.LogLineRecord) bool {
 	return true
 }
 
-// addLive takes one live line. A line past next means the ones between were
-// dropped from the live buffer: they are read back from disk first.
+// addLive takes one live line. If the live buffer dropped lines before it,
+// those are read back from disk first.
 func (sub *logSubscription) addLive(le events.LogLineEvent) bool {
 	if le.LineNum > sub.next {
 		if err := sub.replay(); err != nil {
@@ -245,14 +225,12 @@ func (sub *logSubscription) addLive(le events.LogLineEvent) bool {
 	return sub.add(protocol.LogLine{N: le.LineNum, Ts: le.Timestamp, Stream: protocol.LogStream(le.Stream), Text: le.Text, Continued: le.Continued})
 }
 
-// lineFrameOverhead is a generous estimate of one log line's JSON framing
-// beyond its text, for keeping a frame under maxFrameBytes.
+// lineFrameOverhead is a generous estimate of a line's JSON framing.
 const lineFrameOverhead = 96
 
-// add appends a line to the batch, sending the batch first when the line
-// would push it past the frame budget. A line too long for the budget on its
-// own (one with colour codes on every cell can be) is cut and marked
-// truncated, so it never fails the subscription.
+// add appends a line, sending the batch first when the frame would outgrow its
+// budget. A line too long on its own is cut and marked truncated, so it never
+// fails the subscription.
 func (sub *logSubscription) add(line protocol.LogLine) bool {
 	text, size := jsonTextCut(line.Text, sub.budget-lineFrameOverhead)
 	if len(text) < len(line.Text) {
@@ -292,9 +270,8 @@ func (sub *logSubscription) full() bool {
 	return sub.limit > 0 && sub.sent >= sub.limit
 }
 
-// end sends what is batched and returns the subscription's result. A
-// subscription that reached its limit stops at the limit, whatever else ended
-// it.
+// end sends what is batched and returns the result. A reached limit wins over
+// whatever else ended it.
 func (sub *logSubscription) end(stopped protocol.LogSubscribeStop) protocol.LogSubscribeResult {
 	sub.flush()
 	if sub.full() {
@@ -303,8 +280,8 @@ func (sub *logSubscription) end(stopped protocol.LogSubscribeStop) protocol.LogS
 	return protocol.LogSubscribeResult{NextLine: sub.next, Stopped: stopped}
 }
 
-// fail ends the subscription on err. A closed session can't take a result,
-// so only a log the daemon couldn't read is reported, as internal.
+// fail reports only a log the daemon couldn't read: a closed session can't take
+// a result.
 func (sub *logSubscription) fail(err error) (protocol.LogSubscribeResult, error) {
 	if !errors.Is(err, errSessionClosed) {
 		sub.flush()
@@ -312,9 +289,8 @@ func (sub *logSubscription) fail(err error) (protocol.LogSubscribeResult, error)
 	return protocol.LogSubscribeResult{}, err
 }
 
-// jsonTextCut returns the longest prefix of s whose JSON encoding (as
-// encoding/json writes it, quotes excluded) is at most limit bytes, and an
-// upper bound on that encoding's size: HTML characters, control bytes,
+// jsonTextCut returns the longest prefix of s whose JSON encoding fits limit
+// bytes, and an upper bound on its size: HTML characters, control bytes,
 // U+2028, U+2029 and invalid UTF-8 take 6 bytes each.
 func jsonTextCut(s string, limit int) (string, int) {
 	n := 0

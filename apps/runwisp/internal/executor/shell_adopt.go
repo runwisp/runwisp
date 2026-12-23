@@ -14,26 +14,20 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
 
-// containerNameConflict matches the Docker CLI's error when `docker run
-// --name` finds the name taken, capturing the name and the holder's ID.
+// containerNameConflict matches the Docker CLI's error when `docker run --name`
+// finds the name taken, capturing the name and the holder's ID.
 var containerNameConflict = regexp.MustCompile(`The container name "/?([^"]+)" is already in use by container "([0-9a-f]{12,64})"`)
 
-// conflictExitCode is what `docker run` exits with when Docker itself fails,
-// a name conflict included.
+// conflictExitCode is what `docker run` exits with when Docker itself fails.
 const conflictExitCode = 125
 
-// stderrTailSize is how much of the end of stderr is kept to find Docker's
-// error in.
 const stderrTailSize = 4096
 
-// adoptNameConflict wraps a service's shell run so a `docker run --name` that
-// finds its container name held by a container RunWisp didn't start (someone
-// restarted it by hand, or the daemon was killed while it ran) carries on
-// with that container instead of failing in a restart loop. A running holder
-// is attached to: its output becomes the run's, and the run ends, stopping
-// and removing it, like the service's own container would. A stopped holder
-// is removed and the command runs again. Either happens once per run, in the
-// same run, so the takeover shows in its log.
+// adoptNameConflict keeps a service whose `docker run --name` finds its name
+// taken (restarted by hand, or the daemon was killed) out of a restart loop. A
+// running holder is attached to as the run, so a stop also stops and removes
+// it. A stopped holder is removed and the command runs again. Either happens
+// once per run.
 func adoptNameConflict(ctx context.Context, task *model.Task, first *Process, rerun func() (*Process, error)) *Process {
 	stdoutR, stdoutW := io.Pipe()
 	stderrR, stderrW := io.Pipe()
@@ -94,10 +88,9 @@ func adoptNameConflict(ctx context.Context, task *model.Task, first *Process, re
 	}
 }
 
-// adoptConflictHolder takes over the container holding the name, when stderr
-// ends in Docker's name-conflict error. It returns the process that continues
-// the run and the system line saying so, or nil when there is nothing to take
-// over or Docker can't say what holds the name.
+// adoptConflictHolder takes over the container holding the name. It returns the
+// process that continues the run and a log line about it, or nil when there is
+// no name conflict or Docker can't tell.
 func adoptConflictHolder(ctx context.Context, task *model.Task, stderrTail string, rerun func() (*Process, error)) (*Process, string) {
 	m := containerNameConflict.FindStringSubmatch(stderrTail)
 	if m == nil {
@@ -126,8 +119,7 @@ func adoptConflictHolder(ctx context.Context, task *model.Task, stderrTail strin
 	return proc, fmt.Sprintf("Removed stopped container %s, which held this service's name, and started the command again.", name)
 }
 
-// forwardProcess copies p's output into stdout and stderr until both end,
-// then waits for it. It returns the exit and the end of stderr.
+// forwardProcess copies p's output until it ends, then waits for p.
 func forwardProcess(p *Process, stdout, stderr io.Writer) (code int, stderrTail string, err error) {
 	tail := &tailBuffer{max: stderrTailSize}
 	var wg sync.WaitGroup

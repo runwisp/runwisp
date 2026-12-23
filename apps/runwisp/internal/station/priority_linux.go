@@ -11,14 +11,13 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// grepNice is the nice value of a log:search's thread. A nicer thread also gets
-// a lower disk priority from the schedulers that keep one (BFQ).
+// grepNice is a log:search thread's nice value. BFQ also lowers its disk
+// priority.
 const grepNice = 10
 
-// lowerThreadPriority moves the calling goroutine onto a thread of its own at
-// nice grepNice, below the daemon and the runs it starts. The goroutine never
-// unlocks the thread, so the thread exits with it rather than lending the
-// priority to other goroutines. Best effort: a refusal changes nothing.
+// lowerThreadPriority moves the calling goroutine onto its own thread, below
+// the daemon and its runs. It never unlocks the thread, so the thread exits
+// with it instead of lending the priority to others. Best effort.
 func lowerThreadPriority() {
 	runtime.LockOSThread()
 	_ = unix.Setpriority(unix.PRIO_PROCESS, unix.Gettid(), grepNice)

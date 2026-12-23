@@ -23,14 +23,11 @@ import (
 // haven't finished yet. Finished ones live on in the outbox until acked.
 type ExecutionTracker struct {
 	mu sync.Mutex
-	// live maps each execution to accepted or running. accepted closes the
-	// window between accepting a dispatch and the run reaching PhaseRunning:
-	// without it a duplicate dispatch arriving in that window would start a
-	// second run, because the run row is persisted asynchronously and carries
-	// no unique constraint.
+	// live maps each execution to accepted or running. accepted covers the time
+	// until the run is persisted: without it a duplicate dispatch arriving then
+	// would start a second run.
 	live map[string]protocol.ExecutionStatus
-	// stopped holds the executions a stop named before the daemon had them,
-	// by when the stop came (see RememberStop).
+	// stopped holds when a stop came for an execution the daemon didn't have.
 	stopped map[string]time.Time
 }
 
@@ -38,16 +35,15 @@ func NewExecutionTracker() *ExecutionTracker {
 	return &ExecutionTracker{live: map[string]protocol.ExecutionStatus{}, stopped: map[string]time.Time{}}
 }
 
-// A stop travels a different station queue than its dispatch and can arrive
-// first. The daemon remembers such a stop for earlyStopTTL, at most
-// maxEarlyStops of them, so the dispatch that follows doesn't run.
+// A stop travels a different queue than its dispatch and can arrive first. It
+// is remembered, so the dispatch that follows doesn't run.
 const (
 	earlyStopTTL  = 10 * time.Minute
 	maxEarlyStops = 1024
 )
 
-// RememberStop records a stop for executionID, which the daemon doesn't have.
-// Past maxEarlyStops the oldest is forgotten.
+// RememberStop records an early stop. Past maxEarlyStops the oldest is
+// forgotten.
 func (t *ExecutionTracker) RememberStop(executionID string, now time.Time) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -65,9 +61,8 @@ func (t *ExecutionTracker) RememberStop(executionID string, now time.Time) {
 	t.stopped[executionID] = now
 }
 
-// StoppedEarly reports whether a stop named executionID within earlyStopTTL
-// before its dispatch. The record stays, so a repeated dispatch is refused to
-// run the same way.
+// StoppedEarly reports whether a stop came within earlyStopTTL before the
+// dispatch. The record stays, so a repeated dispatch doesn't run either.
 func (t *ExecutionTracker) StoppedEarly(executionID string, now time.Time) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -75,10 +70,9 @@ func (t *ExecutionTracker) StoppedEarly(executionID string, now time.Time) bool 
 	return ok && now.Sub(at) < earlyStopTTL
 }
 
-// Reserve atomically claims executionID for a dispatch about to start. It
-// returns false if the id is already reserved or running, i.e. a duplicate
-// dispatch. Pair a successful Reserve with Release if the dispatch is
-// rejected before a run exists; Remove frees it when the run finishes.
+// Reserve claims executionID for a dispatch; false means a duplicate. Release
+// it if the dispatch is rejected before a run exists; Remove frees it at the
+// end.
 func (t *ExecutionTracker) Reserve(executionID string) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -89,7 +83,6 @@ func (t *ExecutionTracker) Reserve(executionID string) bool {
 	return true
 }
 
-// Release drops a reservation whose dispatch never produced a run.
 func (t *ExecutionTracker) Release(executionID string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -104,7 +97,6 @@ func (t *ExecutionTracker) TrackRunning(executionID string) {
 	t.live[executionID] = protocol.ExecutionStatusRunning
 }
 
-// Known reports whether executionID is accepted or running.
 func (t *ExecutionTracker) Known(executionID string) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -112,9 +104,8 @@ func (t *ExecutionTracker) Known(executionID string) bool {
 	return ok
 }
 
-// findExecutionRun returns the run of a station execution: the run dispatched
-// under that id, else, when isService accepts it, the service instance's run
-// with that run id (see executionIDOf). Neither is storage.ErrNotFound.
+// findExecutionRun returns the run dispatched under id, else, when isService
+// accepts it, the service instance's run with that run id.
 func findExecutionRun(ctx context.Context, runs ExternalRunGetter, id string, isService func(*model.Run) bool) (*model.Run, error) {
 	run, err := runs.GetRunByExecutionID(ctx, id)
 	if !errors.Is(err, storage.ErrNotFound) {
@@ -136,19 +127,14 @@ func (t *ExecutionTracker) Remove(executionID string) {
 	delete(t.live, executionID)
 }
 
-// maxInventory bounds hello's executions, keeping the hello far under the
-// 1 MiB a station accepts: a daemon away for days with a service in a crash
-// loop piles up finished runs in its outbox, and a hello over the limit could
-// never reconnect.
+// maxInventory keeps hello far under the station's frame limit. A service in a
+// crash loop piles up finished runs while the daemon is offline, and a hello
+// over the limit could never reconnect.
 const maxInventory = 4096
 
-// Inventory lists every execution the daemon still owns for hello: every
-// accepted or running one, sorted, then those finished with an update the
-// station hasn't acked (inOutbox, oldest first) while the list stays within
-// maxInventory: the station only holds active the runs it knew of before the
-// daemon went away. An outboxed execution that isn't live and has no finished
-// update was lost (Client.Recover stores one for every run that ended
-// unreported), so it is left out. Never nil, so it marshals as a JSON array.
+// Inventory lists the executions for hello: the live ones, then those with an
+// unacked finished update, up to maxInventory. An outboxed one that is neither
+// was lost, so it is left out. Never nil, so it marshals as an array.
 func (t *ExecutionTracker) Inventory(inOutbox []storage.OutboxExecution) []protocol.InventoryEntry {
 	t.mu.Lock()
 	live := maps.Clone(t.live)
@@ -168,9 +154,8 @@ func (t *ExecutionTracker) Inventory(inOutbox []storage.OutboxExecution) []proto
 	return out
 }
 
-// executionIDOf is the id the station knows run by: its dispatch's execution
-// id, or, for a service instance's run (which the daemon starts itself), the
-// run's own id.
+// executionIDOf is the id the station knows run by: the dispatch's execution
+// id, or the run's own id for a service instance.
 func executionIDOf(run *model.Run) string {
 	if run.ExecutionID != nil {
 		return *run.ExecutionID
@@ -178,12 +163,9 @@ func executionIDOf(run *model.Run) string {
 	return run.ID
 }
 
-// executionUpdate maps a run the station hears of (a dispatched one, or a
-// service instance's) onto its execution:update (without seq, which the
-// outbox assigns). A service instance's run also names its task and instance,
-// so the station can record a run it never dispatched. It returns nil for a
-// run that is neither running nor ended. reason is the run's EndReason as is;
-// the station falls back to isFailure for a reason it doesn't know.
+// executionUpdate returns nil for a run that is neither running nor ended. A
+// service run also names its task and instance, so the station can record a run
+// it never dispatched.
 func executionUpdate(run *model.Run) *protocol.ExecutionUpdate {
 	if run == nil {
 		return nil
@@ -219,8 +201,8 @@ func executionUpdate(run *model.Run) *protocol.ExecutionUpdate {
 	return update
 }
 
-// signalName is the POSIX name this OS gives signal n (SIGKILL), since the
-// numbers differ between platforms; one without a name goes out as SIG<n>.
+// signalName returns the name, since numbers differ between platforms; a signal
+// without one goes out as SIG<n>.
 func signalName(n int) string {
 	if name := unix.SignalName(syscall.Signal(n)); name != "" {
 		return name

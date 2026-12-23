@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Package psk holds the primitives of the station protocol's authentication
-// (spec: Authentication), shared by the daemon's client and its test station.
-// Only symmetric primitives authenticate, so nothing here falls with RSA or
-// elliptic curves; ML-KEM only adds forward secrecy.
+// Package psk holds the primitives of the station protocol's authentication,
+// shared by the client and its test station. Only symmetric primitives
+// authenticate, so nothing here falls with RSA or elliptic curves; ML-KEM only
+// adds forward secrecy.
 package psk
 
 import (
@@ -19,17 +19,13 @@ import (
 	"strings"
 )
 
-// TokenPrefix starts every runner token.
 const TokenPrefix = "rwrun_"
 
-// TagBytes is what sealing adds to a frame.
 const TagBytes = 16
 
-// TokenOrg returns the org id of a runner token, ok=false for any other
-// shape. A token is rwrun_ and the base62 (0-9a-zA-Z) of
-// N = org * 2^256 + secret, the secret 32 random bytes and the org its
-// characters as base-38 digits, first character least significant, each
-// digit 1 + its index in orgAlphabet. No digit is 0, so the org ends where
+// TokenOrg returns the org id in a runner token: rwrun_ and the base62 of N =
+// org * 2^256 + secret (32 random bytes). The org is base 38, first character
+// least significant, each digit 1 + its index in orgAlphabet, so it ends where
 // the number does.
 func TokenOrg(token string) (org string, ok bool) {
 	rest, found := strings.CutPrefix(token, TokenPrefix)
@@ -53,11 +49,9 @@ func TokenOrg(token string) (org string, ok bool) {
 	return b.String(), b.Len() > 0
 }
 
-// orgAlphabet is every character an org id (a slug) can hold.
 const orgAlphabet = "-0123456789abcdefghijklmnopqrstuvwxyz"
 
-// TokenKey is K = HMAC-SHA256(token, "runwisp.v1 psk"), what the station
-// stores in place of the token.
+// TokenKey is what the station stores in place of the token.
 func TokenKey(token string) []byte {
 	mac := hmac.New(sha256.New, []byte(token))
 	mac.Write([]byte("runwisp.v1 psk"))
@@ -70,7 +64,6 @@ func TokenHash(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// TranscriptHash binds the keys to both authentication frames, byte for byte.
 func TranscriptHash(f1, f2 []byte) []byte {
 	h := sha256.New()
 	h.Write([]byte("runwisp.v1"))
@@ -81,13 +74,10 @@ func TranscriptHash(f1, f2 []byte) []byte {
 	return h.Sum(nil)
 }
 
-// Keys are one session's keys.
 type Keys struct {
 	MAC, D2S, S2D []byte
 }
 
-// SessionKeys derives the session's keys from K, the ML-KEM shared secret and
-// the transcript hash.
 func SessionKeys(k, shared, th []byte) (Keys, error) {
 	secret := append(append([]byte{}, k...), shared...)
 	out, err := hkdf.Key(sha256.New, secret, th, "runwisp.v1 keys", 96)
@@ -97,22 +87,20 @@ func SessionKeys(k, shared, th []byte) (Keys, error) {
 	return Keys{MAC: out[:32], D2S: out[32:64], S2D: out[64:]}, nil
 }
 
-// Proof is auth:proof's mac.
 func Proof(kMac, th []byte) []byte {
 	mac := hmac.New(sha256.New, kMac)
 	mac.Write(th)
 	return mac.Sum(nil)
 }
 
-// Counter is one direction of the channel: AES-256-GCM under its own key with
-// a 96-bit big-endian frame counter as the nonce. Not safe for concurrent use:
-// each frame must go out in the order its counter was taken.
+// Counter is one direction of the channel: AES-256-GCM with a 96-bit big-endian
+// frame counter as the nonce. Not safe for concurrent use: frames must go out
+// in the order their counters were taken.
 type Counter struct {
 	aead cipher.AEAD
 	seq  uint64
 }
 
-// NewCounter starts a direction at frame 0.
 func NewCounter(key []byte) (*Counter, error) {
 	block, err := aes.NewCipher(key)
 	if err != nil {
@@ -132,12 +120,10 @@ func (c *Counter) nonce() []byte {
 	return n
 }
 
-// Seal encrypts the next frame.
 func (c *Counter) Seal(plaintext []byte) []byte {
 	return c.aead.Seal(nil, c.nonce(), plaintext, nil)
 }
 
-// Open decrypts the next frame.
 func (c *Counter) Open(ciphertext []byte) ([]byte, error) {
 	return c.aead.Open(nil, c.nonce(), ciphertext, nil)
 }

@@ -17,30 +17,19 @@ import (
 	"charm.land/lipgloss/v2"
 )
 
-// LevelColors paints the pretty handler. clilog declares no colours of its
-// own: the caller passes them from uikit's palette, the single source of truth
-// for every colour RunWisp paints (see internal/tui/uikit/theme.go). clilog
-// stays independent of internal/tui, so it can't import that palette itself.
+// LevelColors is passed in by the caller from the uikit palette, since clilog
+// can't import internal/tui.
 type LevelColors struct {
 	Dim, Info, Warn, Error color.Color // Dim also paints the DEBUG label
 }
 
-// prettyStyles are the lipgloss styles built once from LevelColors.
 type prettyStyles struct {
 	dim, msg, info, warn, err lipgloss.Style
 }
 
-// prettyHandler is a slog.Handler that renders a human-readable line:
+// prettyHandler renders a human-readable line, colored or plain:
 //
 //	2026-06-27 14:53:41 [INFO] ready, listening url=http://127.0.0.1:9477
-//
-// It backs both text formats — colored on an interactive terminal (see
-// useColor), plain everywhere else — replacing Go's terse logfmt default. JSON
-// stays untouched for log pipelines. Color is applied via lipgloss, whose
-// styles always render full ANSI; the color bool below is what actually gates
-// output (NO_COLOR / non-TTY / TUI mode → no styling), and applyHandler wraps
-// the destination in a colorprofile.Writer to downsample for the real
-// terminal when styling is on.
 type prettyHandler struct {
 	w  io.Writer
 	mu *sync.Mutex // shared across WithAttrs/WithGroup clones; serializes writes
@@ -55,8 +44,6 @@ type prettyHandler struct {
 }
 
 // newPrettyHandler builds a pretty handler; nil colors means plain output.
-// Color is explicit (rather than read from the package-level stderrTTY) so the
-// formatter can be unit-tested with color forced on or off.
 func newPrettyHandler(w io.Writer, level slog.Leveler, includeTime bool, colors *LevelColors) *prettyHandler {
 	h := &prettyHandler{w: w, mu: &sync.Mutex{}, level: level, includeTime: includeTime}
 	if colors != nil {
@@ -128,7 +115,6 @@ func (h *prettyHandler) clone() *prettyHandler {
 	return &c
 }
 
-// levelLabel renders a bracketed, colored level tag.
 func (h *prettyHandler) levelLabel(l slog.Level) string {
 	label, st := "[INFO]", h.st.info
 	switch {
@@ -142,8 +128,7 @@ func (h *prettyHandler) levelLabel(l slog.Level) string {
 	return h.paint(st, label)
 }
 
-// appendAttr writes " key=value", flattening groups into dotted keys. Keys are
-// dimmed; values keep the terminal's default color and are logfmt-quoted.
+// appendAttr writes " key=value", flattening groups into dotted keys.
 func (h *prettyHandler) appendAttr(b *strings.Builder, prefix string, a slog.Attr) {
 	a.Value = a.Value.Resolve()
 	if a.Equal(slog.Attr{}) {
@@ -168,10 +153,6 @@ func (h *prettyHandler) appendAttr(b *strings.Builder, prefix string, a slog.Att
 	b.WriteString(quoteIfNeeded(a.Value.String()))
 }
 
-// paint renders st only when color is on; otherwise it returns the raw string
-// so the plain branch (and unit tests) stay escape-free. When color is on, the
-// destination writer (see applyHandler) is responsible for downsampling the
-// full ANSI lipgloss always renders to whatever the real terminal supports.
 func (h *prettyHandler) paint(st lipgloss.Style, s string) string {
 	if !h.color {
 		return s
@@ -179,13 +160,9 @@ func (h *prettyHandler) paint(st lipgloss.Style, s string) string {
 	return st.Render(s)
 }
 
-// quoteIfNeeded matches slog's TextHandler quoting: bare tokens stay bare, but
-// anything with whitespace, '=', quotes, or any control rune gets Go-quoted.
-// The control-rune check is a security boundary, not cosmetics: attribute
-// values reach this handler from untrusted input (e.g. a task name in an
-// HTTP/WS body), and a bare ESC (0x1b) or other control byte written raw to a
-// terminal is an escape-injection vector. strconv.Quote renders such bytes as
-// visible \x escapes; printable Unicode is preserved.
+// quoteIfNeeded quotes like slog's TextHandler. Quoting control runes is a
+// security boundary: values come from untrusted input (a task name in an HTTP
+// body), and a raw ESC would inject escape sequences into the terminal.
 func quoteIfNeeded(s string) string {
 	if s == "" {
 		return `""`
@@ -197,16 +174,14 @@ func quoteIfNeeded(s string) string {
 }
 
 // isControlRune reports whether r is a control rune (C0/C1, DEL) or invalid
-// UTF-8: the bytes a terminal may interpret as escape sequences.
+// UTF-8, which a terminal may interpret as an escape sequence.
 func isControlRune(r rune) bool {
 	return r == utf8.RuneError || unicode.IsControl(r)
 }
 
-// escapeControl renders any control rune in s as a visible \xNN escape and
-// invalid UTF-8 as U+FFFD, leaving printable text (including Unicode) untouched.
-// Used for the record message, which is painted inline (not quoted) but can
-// still carry untrusted data; a raw control byte there is the same terminal
-// escape-injection risk as in an attribute value.
+// escapeControl makes control runes visible as \xNN and invalid UTF-8 as U+FFFD.
+// It is for the record message, which isn't quoted but can carry untrusted data
+// too (see quoteIfNeeded).
 func escapeControl(s string) string {
 	if !strings.ContainsFunc(s, isControlRune) {
 		return s
@@ -219,8 +194,7 @@ func escapeControl(s string) string {
 		case r == utf8.RuneError:
 			b.WriteRune('�')
 		case unicode.IsControl(r):
-			// unicode.IsControl matches only the Cc category (<= 0x9f), so a
-			// two-digit \xNN escape always suffices.
+			// unicode.IsControl only matches up to 0x9f, so two digits suffice.
 			b.WriteString(`\x`)
 			b.WriteByte(hex[r>>4])
 			b.WriteByte(hex[r&0xf])
