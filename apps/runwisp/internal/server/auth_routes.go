@@ -20,23 +20,16 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/server/auth"
 )
 
-// This file is the transport adapter for the auth subsystem: it wires huma
-// operations to the core CHAP/session flow in internal/server/auth, adds the
-// local-trusted / secure-request context lookups that depend on keys owned by
-// this package, and hosts the one helper that's inherently HTTP-layer
-// (launch-redirect sanitization). Loopback/local-peer detection lives in
-// peercred.go alongside the context keys it reads.
+// This file adapts internal/server/auth to HTTP.
 
-// registerAuthStatusRoute wires GET /api/auth/status onto r, which carries
-// limitCookieAPITokenGuesses: the cookie it checks may hold an API token.
+// registerAuthStatusRoute's r carries limitCookieAPITokenGuesses, since the cookie
+// it checks may hold an API token.
 func (srv *Server) registerAuthStatusRoute(r chi.Router) {
 	huma.Register(srv.subAPI(r), op("getAuthStatus", http.MethodGet, "/api/auth/status", "Check whether the caller is authenticated", "Auth"), srv.humaAuthStatus)
 }
 
-// registerAuthRoutes registers the auth routes that need no limiter directly
-// onto the server's public huma API, outside the protected group (callers use
-// them before they are authenticated). Launch-ticket redemption can't be
-// brute-forced: a ticket carries about 256 bits and only an authenticated
+// registerAuthRoutes registers the public auth routes that need no limiter. A
+// launch ticket can't be guessed: it has about 256 bits, and only an authenticated
 // session can mint one.
 func (srv *Server) registerAuthRoutes() {
 	huma.Register(srv.api, huma.Operation{
@@ -52,32 +45,29 @@ func (srv *Server) registerAuthRoutes() {
 }
 
 func (srv *Server) humaAuthStatus(_ context.Context, input *AuthStatusInput) (*AuthStatusOutput, error) {
-	// With RUNWISP_AUTH=off every caller is implicitly authenticated; the UI
-	// reads authRequired=false and skips the login modal.
+	// With RUNWISP_AUTH=off the UI reads authRequired=false and skips the login.
 	readOnly, ok := srv.auth.VerifyToken(input.Token)
 	return &AuthStatusOutput{Body: AuthStatusBody{
-		AuthRequired:  !srv.noAuth,
-		Authenticated: srv.noAuth || ok,
+		AuthRequired:  !srv.opts.NoAuth,
+		Authenticated: srv.opts.NoAuth || ok,
 		ReadOnly:      ok && readOnly,
 	}}, nil
 }
 
-// subAPI returns a huma API on r, a chi sub-router carrying its own
-// middleware, sharing the same OpenAPI document as the rest of the API.
+// subAPI returns a huma API on r, a sub-router with its own middleware, that
+// shares the main OpenAPI document.
 func (srv *Server) subAPI(r chi.Router) huma.API {
 	cfg := huma.DefaultConfig("", "")
 	cfg.OpenAPI = srv.api.OpenAPI()
 	return humachi.New(r, cfg)
 }
 
-// registerAuthChallengeRoute wires the challenge endpoint onto r, which carries
-// a plain per-IP request cap.
+// registerAuthChallengeRoute's r carries a per-IP request cap.
 func (srv *Server) registerAuthChallengeRoute(r chi.Router) {
 	huma.Register(srv.subAPI(r), op("getAuthChallenge", http.MethodGet, "/api/auth/challenge", "Mint a single-use CHAP challenge nonce", "Auth"), srv.humaAuthChallenge)
 }
 
-// registerLoginRoute wires the login endpoint onto r, which carries
-// stashSignInBase.
+// registerLoginRoute's r carries stashSignInBase.
 func (srv *Server) registerLoginRoute(r chi.Router) {
 	huma.Register(srv.subAPI(r), huma.Operation{
 		OperationID: "login",
@@ -97,8 +87,8 @@ func (srv *Server) registerLoginRoute(r chi.Router) {
 	}, srv.humaLogin)
 }
 
-// humaAuthChallenge mints a single-use nonce. Its route carries a per-IP
-// request cap, preventing nonce-store flooding.
+// humaAuthChallenge mints a nonce. The route's per-IP cap keeps the nonce store
+// from being flooded.
 func (srv *Server) humaAuthChallenge(_ context.Context, _ *struct{}) (*AuthChallengeOutput, error) {
 	nonce, err := srv.auth.IssueChallenge()
 	if err != nil {
@@ -142,14 +132,13 @@ func (srv *Server) humaLogin(ctx context.Context, input *AuthLoginInput) (*AuthL
 	secure := isSecureCtx(ctx)
 	cookies := []http.Cookie{srv.auth.BuildAuthCookie(token, auth.SessionDuration, secure)}
 	if readOnly {
-		// A viewer login neither resets the count nor earns a device cookie:
-		// either would give a viewer a fresh budget of guesses at the operator
-		// password.
+		// A viewer login neither resets the count nor earns a device cookie: either
+		// would give a viewer fresh guesses at the operator password.
 		done(loginViewer)
 	} else {
 		done(loginSucceeded)
-		// Operator only: the base URL is a daemon-wide setting (notification
-		// links), which a read-only session must not be able to change.
+		// Operator only: the base URL is a daemon-wide setting, which a read-only
+		// session must not change.
 		srv.recordSignIn(ctx)
 		cookies = append(cookies, srv.auth.BuildDeviceCookie(srv.auth.IssueDeviceToken(), secure))
 	}
@@ -159,10 +148,8 @@ func (srv *Server) humaLogin(ctx context.Context, input *AuthLoginInput) (*AuthL
 	}, nil
 }
 
-// registerCreateLaunchTicketRoute wires POST /api/auth/launch-ticket (mint)
-// onto api. Called from registerProtectedHumaRoutes since it shares that
-// group's middleware — see humaCreateLaunchTicket's doc comment for why that
-// group is the correct mint gate.
+// registerCreateLaunchTicketRoute must go on the protected group, which is the
+// mint gate (see humaCreateLaunchTicket).
 func (srv *Server) registerCreateLaunchTicketRoute(api huma.API) {
 	huma.Register(api, huma.Operation{
 		OperationID: "createLaunchTicket",
@@ -174,13 +161,9 @@ func (srv *Server) registerCreateLaunchTicketRoute(api huma.API) {
 	}, srv.humaCreateLaunchTicket)
 }
 
-// humaCreateLaunchTicket generates a launch ticket. The route sits in the
-// protected group (authOrLocalTrusted), so the caller is already either a
-// local-trusted peer (Unix socket / loopback) or the holder of a valid session —
-// i.e. an already-authenticated session. That is the mint gate: a launch
-// ticket only ever hands its bearer a session the minter could already obtain,
-// so a remote TUI that authenticated via CHAP may mint one for its browser.
-// The ticket itself stays single-use with a short TTL.
+// humaCreateLaunchTicket mints a launch ticket. The protected group is the gate:
+// the caller is on the Unix socket or holds a valid session, so the ticket only
+// hands on a session the caller could get anyway.
 func (srv *Server) humaCreateLaunchTicket(_ context.Context, _ *struct{}) (*LaunchTicketMintOutput, error) {
 	ticket, err := srv.auth.CreateLaunchTicket()
 	if err != nil {
@@ -189,25 +172,18 @@ func (srv *Server) humaCreateLaunchTicket(_ context.Context, _ *struct{}) (*Laun
 	return &LaunchTicketMintOutput{Body: LaunchTicketBody{Ticket: ticket}}, nil
 }
 
-// humaRedeemLaunchTicket redeems a single-use launch ticket and redirects to
-// the UI with a session cookie. It accepts cross-origin requests so a remote
-// operator's browser can redeem a ticket minted by an authenticated remote
-// TUI; the protection is the ticket itself — single-use, short TTL, and only
-// mintable by an already-authenticated (or local-trusted) session via
-// humaCreateLaunchTicket.
-//
-// The optional `redirect` query parameter targets a same-origin path (must
-// start with `/` and not `//`) — used by the TUI's "download log" action so
-// the operator's browser lands directly on the raw-log endpoint with a
-// fresh session cookie. Cross-origin or scheme-relative redirects are
-// rejected to avoid an open-redirect surface.
+// humaRedeemLaunchTicket trades a ticket for a session cookie and redirects to the
+// UI. Cross-origin requests are fine, since a remote operator's browser redeems
+// what the remote TUI minted; the single-use, short-lived ticket is the
+// protection. `redirect` must be a same-origin path, or this would be an open
+// redirect.
 func (srv *Server) humaRedeemLaunchTicket(ctx context.Context, input *LaunchTicketRedeemInput) (*LaunchTicketRedeemOutput, error) {
 	if !srv.auth.ConsumeLaunchTicket(input.Ticket) {
 		return nil, huma.Error401Unauthorized("Invalid or expired launch ticket")
 	}
 
-	// Not a sign-in for the notification link base: the local TUI redeems its
-	// tickets at localhost, which would point every notification link there.
+	// Not recorded as a sign-in: the local TUI redeems its tickets at localhost,
+	// and every notification link would point there.
 	token := srv.auth.IssueToken(auth.SessionDuration)
 	return &LaunchTicketRedeemOutput{
 		Status:    http.StatusSeeOther,
@@ -216,23 +192,13 @@ func (srv *Server) humaRedeemLaunchTicket(ctx context.Context, input *LaunchTick
 	}, nil
 }
 
-// sanitizeLaunchRedirect returns the requested redirect target if it is a
-// safe same-origin absolute path; otherwise it falls back to "/". A safe
-// target must parse as a URL with no scheme or host, and its path must start
-// with a single "/" (not "//", which is scheme-relative).
+// sanitizeLaunchRedirect returns target if it is a safe same-origin absolute path,
+// else "/". It must have no scheme or host and start with a single "/".
 //
-// Backslashes are rejected: url.Parse leaves Host empty for a target like
-// "/\evil.com", "/\/evil.com", or the percent-encoded "/%5Cevil.com" (which
-// decodes into u.Path), but every major browser normalizes "\" to "/" in a
-// Location header, turning it into "//evil.com" → an open redirect to
-// https://evil.com. The check is on the decoded path so it catches the encoded
-// form too. A backslash has no legitimate place in the same-origin paths this
-// steers (dashboard routes, the raw-log endpoint), so dropping any that contain
-// one closes the bypass without affecting real callers.
-//
-// Control characters are rejected for the same reason: browsers strip tab and
-// newline from a Location URL, so a decoded "/\t/evil.com" (sent as
-// "/%09/evil.com") would also become "//evil.com".
+// Backslashes are refused: browsers turn "/\evil.com" into "//evil.com", an open
+// redirect, while url.Parse sees no host. So are control characters, as browsers
+// strip tabs and newlines from "/\t/evil.com". Both are checked on the decoded
+// path, which catches "/%5Cevil.com" and "/%09/evil.com" too.
 func sanitizeLaunchRedirect(target string) string { //NOSONAR: taint sanitized — url.Parse rejects scheme/host, backslashes rejected, only path is returned
 	u, err := url.Parse(target)
 	if err != nil || u.Scheme != "" || u.Host != "" {

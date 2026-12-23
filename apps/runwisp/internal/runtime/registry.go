@@ -10,23 +10,15 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
 
-// TaskRegistry is the single guarded owner of the daemon's in-memory task set.
-//
-// The task map is read by the scheduler, the retention cleaner, and the
-// server's run service while `runwisp reload` may mutate it, so every
-// long-lived reader goes through this RWMutex-guarded accessor instead of
-// touching the bare map.
-//
-// Reload never mutates a *model.Task in place: it Sets a fresh pointer. Runs
-// already in flight keep the old pointer they captured, preserving the
-// single-writer-per-task invariant.
+// TaskRegistry owns the daemon's task set and guards it against a concurrent
+// reload. A reload never changes a *model.Task in place, it Sets a new pointer, so
+// runs in flight keep the definition they captured.
 type TaskRegistry struct {
 	mu    sync.RWMutex
 	tasks map[string]*model.Task
 }
 
-// NewTaskRegistry wraps an existing task map. The registry takes ownership of
-// the map; callers must not retain or mutate it afterwards.
+// NewTaskRegistry takes ownership of the map.
 func NewTaskRegistry(tasks map[string]*model.Task) *TaskRegistry {
 	if tasks == nil {
 		tasks = make(map[string]*model.Task)
@@ -34,7 +26,6 @@ func NewTaskRegistry(tasks map[string]*model.Task) *TaskRegistry {
 	return &TaskRegistry{tasks: tasks}
 }
 
-// Get returns the task registered under name, if any.
 func (r *TaskRegistry) Get(name string) (*model.Task, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -42,9 +33,8 @@ func (r *TaskRegistry) Get(name string) (*model.Task, bool) {
 	return task, ok
 }
 
-// Range calls fn for each registered task while holding the read lock. fn must
-// not call back into the registry (it would deadlock) and must not retain the
-// pointer past a possible reload. Returning false stops iteration early.
+// Range holds the read lock, so fn must not call back into the registry. It must
+// not keep the pointer past a reload. Returning false stops.
 func (r *TaskRegistry) Range(fn func(name string, task *model.Task) bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -55,29 +45,25 @@ func (r *TaskRegistry) Range(fn func(name string, task *model.Task) bool) {
 	}
 }
 
-// Snapshot returns a shallow copy of the task map. Safe to range over without
-// holding the lock; the *model.Task pointers are shared, not copied.
+// Snapshot is a shallow copy of the map; the tasks are shared.
 func (r *TaskRegistry) Snapshot() map[string]*model.Task {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return maps.Clone(r.tasks)
 }
 
-// Set inserts or replaces the task registered under task.Name.
 func (r *TaskRegistry) Set(task *model.Task) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.tasks[task.Name] = task
 }
 
-// Delete removes the task registered under name. No-op if absent.
 func (r *TaskRegistry) Delete(name string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	delete(r.tasks, name)
 }
 
-// Len reports how many tasks are registered.
 func (r *TaskRegistry) Len() int {
 	r.mu.RLock()
 	defer r.mu.RUnlock()

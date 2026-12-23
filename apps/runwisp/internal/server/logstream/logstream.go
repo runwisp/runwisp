@@ -1,11 +1,9 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Package logstream drives a single SSE connection to a run's log. It
-// resolves the requested anchor (`from` / `Last-Event-ID`) against
-// on-disk backfill, then transitions into a live phase fed by the event
-// bus. The parent server package owns route registration and HTTP shape;
-// logstream owns the streaming state machine.
+// Package logstream runs one SSE connection to a run's log: backfill from disk
+// from the requested anchor, then live lines from the event bus. The server
+// package owns the routes.
 package logstream
 
 import (
@@ -20,22 +18,19 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
 
-// PendingBufferLimit is the max LogLineEvent payloads buffered between
-// the bus subscription and the disk-backfill drain. Once exceeded the
-// streamer synthesizes a `dropped` event and evicts from the head — the
-// live tail stays correct while old in-flight bursts are sacrificed first.
+// PendingBufferLimit bounds the live lines waiting while the backfill is sent.
+// Past it the oldest are evicted and reported in a `dropped` event, so the live
+// tail stays right.
 const PendingBufferLimit = 4096
 
-// RegionBufferLimit bounds buffered live-region snapshots. Each snapshot is a
-// full frame that supersedes the previous one, so on overflow we silently drop
-// the oldest without a `dropped` notice — a missed intermediate frame self-heals
-// on the next one and must never evict a committed line.
+// RegionBufferLimit bounds the waiting live-region frames. Each frame replaces the
+// one before, so the oldest is dropped without a notice. They have their own
+// buffer so they never evict a committed line.
 const RegionBufferLimit = 256
 
-// LineEvent is the per-line payload emitted on the SSE wire as the `line`
-// event. It matches LogLineEntry's shape; the parent server package owns
-// the named-type alias that huma/sse uses for event-name dispatch.
-type LineEvent struct {
+// LogLineSSEEvent is the `line` event. The event types' names are the API's schema
+// names, and huma/sse picks each event's name by its type.
+type LogLineSSEEvent struct {
 	N          int64  `json:"n" doc:"Absolute line number"`
 	Ts         int64  `json:"ts" doc:"Unix milliseconds timestamp; 0 if unavailable"`
 	Stream     string `json:"stream" doc:"Stream identifier (stdout/stderr/system)"`
@@ -44,59 +39,41 @@ type LineEvent struct {
 	FrameCount int    `json:"frameCount,omitempty" doc:"Number of recorded prior frames if this line is a settled progress bar / redraw anchor; 0 otherwise"`
 }
 
-// RegionEvent is a live snapshot of a still-animating output region (a `\r`
-// progress bar or multi-line ANSI redraw). It carries no line number: clients
-// hold it in a transient overlay keyed by (Stream, Epoch), replacing the whole
-// frame on each event, and never persist it. Empty Rows clears the overlay.
-type RegionEvent struct {
+// LogRegionSSEEvent is a snapshot of output that still animates (a `\r` progress
+// bar, a multi-line redraw). It has no line number: clients show it as an overlay
+// per (Stream, Epoch), replace it on each event and never store it. Empty Rows
+// clears it.
+type LogRegionSSEEvent struct {
 	Stream string   `json:"stream" doc:"Stream identifier (stdout/stderr)"`
 	Epoch  int      `json:"epoch" doc:"Region generation; bumps on screen reset so stale frames can be discarded"`
 	Rows   []string `json:"rows" doc:"Current frame of the region, one entry per row; empty clears the overlay"`
 }
 
-// RotatedEvent fires when rotation has dropped lines below FirstAvailable.
-type RotatedEvent struct {
+// LogRotatedEvent: rotation dropped the lines below FirstAvailable.
+type LogRotatedEvent struct {
 	FirstAvailable int64 `json:"firstAvailable" doc:"Lowest line number still on disk after rotation"`
 }
 
-// DroppedEvent fires when the bounded pending buffer overflowed.
-type DroppedEvent struct {
+// LogDroppedEvent: the pending buffer overflowed.
+type LogDroppedEvent struct {
 	After int64 `json:"after" doc:"Highest line number observed before drops occurred"`
 	Count int64 `json:"count" doc:"Number of line events dropped due to overflow"`
 }
 
-// DoneEvent is the final event of a stream. FinalLine is the last line
-// emitted; Status echoes the reason ("ended").
-type DoneEvent struct {
+// LogDoneEvent ends a stream. FinalLine is the last line sent.
+type LogDoneEvent struct {
 	FinalLine int64  `json:"finalLine" doc:"Last line number emitted before the run terminated"`
 	Status    string `json:"status" doc:"Reason the stream is closing (e.g. 'ended')"`
 }
 
-// Sender tells the caller how to wrap one of our event payloads in
-// the parent package's huma/sse-typed events. The parent passes a Sender
-// that knows the concrete named types; we keep the wire format plain.
-//
-// Senders close over the SSE writer; one Sender is constructed per
-// connection. They must be safe for sequential use on the same
-// goroutine.
-type Sender interface {
-	SendLine(LineEvent) error
-	SendRegion(RegionEvent) error
-	SendRotated(RotatedEvent) error
-	SendDropped(DroppedEvent) error
-	SendDone(DoneEvent) error
-}
-
-// RunGetter abstracts fetching a run by ID. Used by Run to re-check run
-// state AFTER subscribing to the bus, closing the race where a run can
-// finish between the handler's initial GetRun and the bus subscription.
+// RunGetter lets Run read the run again AFTER subscribing, in case it ended
+// between the handler's lookup and the subscription.
 type RunGetter interface {
 	GetRun(context.Context, string) (*model.Run, error)
 }
 
-// StreamConfig holds the non-context parameters for Run.
 type StreamConfig struct {
-	Send        Sender
+	Send        sse.Sender
 	LogPath     string
 	RunID       string
 	Bus         *events.Bus
@@ -106,64 +83,20 @@ type StreamConfig struct {
 	RunEnded    bool
 }
 
-// Run drives the SSE connection through three phases:
-//  1. subscribe to the bus, draining published lines into a bounded buffer;
-//  2. backfill from disk starting at the resolved anchor;
-//  3. drain the buffer + follow live events until the run reaches a
-//     terminal state.
+// Run subscribes to the bus into a bounded buffer, backfills from disk, then
+// drains the buffer and follows live events until the run ends.
 func Run(ctx context.Context, cfg StreamConfig) {
 	s := newStreamer(cfg.Send, cfg.LogPath)
 	s.streamLoop(ctx, cfg.RunID, cfg.Bus, cfg.DB, cfg.AnchorFrom, cfg.ReplayLimit, cfg.RunEnded)
 }
 
-// HumaSender adapts an huma sse.Sender into the Sender interface above,
-// using callback wrappers that name each event type. The parent server
-// package wires this so huma/sse can dispatch correct event names.
-type HumaSender struct {
-	Inner sse.Sender
-	// Wrappers convert our wire-shape into the parent package's named
-	// types (`LogLineSSEEvent`, etc.). They are pure aliases so the
-	// generated OpenAPI keeps stable event names while logstream keeps
-	// its own payload types.
-	Line    func(LineEvent) any
-	Region  func(RegionEvent) any
-	Rotated func(RotatedEvent) any
-	Dropped func(DroppedEvent) any
-	Done    func(DoneEvent) any
-}
-
-func (h HumaSender) SendLine(e LineEvent) error {
-	// ID, not IDString: it leaves line 0 without an id, as clients expect.
-	return h.Inner(sse.Message{ID: int(e.N), Data: h.Line(e)}) //nolint:staticcheck // see above
-}
-
-// SendRegion emits a region snapshot WITHOUT an SSE id, so it never becomes a
-// Last-Event-ID resume cursor — reconnect resumes from the last committed line
-// and the next live frame repaints the overlay.
-func (h HumaSender) SendRegion(e RegionEvent) error {
-	return h.Inner(sse.Message{Data: h.Region(e)})
-}
-
-func (h HumaSender) SendRotated(e RotatedEvent) error {
-	return h.Inner(sse.Message{Data: h.Rotated(e)})
-}
-
-func (h HumaSender) SendDropped(e DroppedEvent) error {
-	return h.Inner(sse.Message{Data: h.Dropped(e)})
-}
-
-func (h HumaSender) SendDone(e DoneEvent) error {
-	return h.Inner(sse.Message{Data: h.Done(e)})
-}
-
-// streamer is the package-private state for one streaming connection.
 type streamer struct {
 	logPath  string
-	send     Sender
+	send     sse.Sender
 	lastSent int64
 }
 
-func newStreamer(send Sender, logPath string) *streamer {
+func newStreamer(send sse.Sender, logPath string) *streamer {
 	return &streamer{
 		logPath:  logPath,
 		send:     send,
@@ -171,21 +104,21 @@ func newStreamer(send Sender, logPath string) *streamer {
 	}
 }
 
-// emitLine writes one line event and advances lastSent. Lines whose number
-// is <= lastSent are silently skipped (dedupe across backfill ↔ live).
-func (s *streamer) emitLine(line LineEvent) error {
+// emitLine skips lines up to lastSent, which both backfill and live may deliver.
+func (s *streamer) emitLine(line LogLineSSEEvent) error {
 	if line.N <= s.lastSent {
 		return nil
 	}
-	if err := s.send.SendLine(line); err != nil {
+	// ID, not IDString: it leaves line 0 without an id, as clients expect.
+	if err := s.send(sse.Message{ID: int(line.N), Data: line}); err != nil { //nolint:staticcheck // see above
 		return err
 	}
 	s.lastSent = line.N
 	return nil
 }
 
-func lineFromBus(le events.LogLineEvent) LineEvent {
-	return LineEvent{
+func lineFromBus(le events.LogLineEvent) LogLineSSEEvent {
+	return LogLineSSEEvent{
 		N:          le.LineNum,
 		Ts:         le.Timestamp,
 		Stream:     le.Stream,
@@ -195,16 +128,16 @@ func lineFromBus(le events.LogLineEvent) LineEvent {
 	}
 }
 
-func regionFromBus(re events.LogRegionEvent) RegionEvent {
-	return RegionEvent{
+func regionFromBus(re events.LogRegionEvent) LogRegionSSEEvent {
+	return LogRegionSSEEvent{
 		Stream: re.Stream,
 		Epoch:  re.Epoch,
 		Rows:   re.Rows,
 	}
 }
 
-func lineFromRecord(rec logutil.LogLineRecord, frameCount int) LineEvent {
-	return LineEvent{
+func lineFromRecord(rec logutil.LogLineRecord, frameCount int) LogLineSSEEvent {
+	return LogLineSSEEvent{
 		N:          rec.LineNum,
 		Stream:     rec.Stream,
 		Text:       rec.Text,
@@ -212,13 +145,12 @@ func lineFromRecord(rec logutil.LogLineRecord, frameCount int) LineEvent {
 	}
 }
 
-// resolveBackfillAnchor turns the user-requested `from` into a concrete
-// starting line number. Negative values mean "tail from end". The result
-// is clamped against the available rotation window.
+// resolveBackfillAnchor turns from into a line number: negative counts from the
+// end, and rotated lines are skipped.
 func resolveBackfillAnchor(from, replayLimit, totalLines, firstAvailable int64) int64 {
 	from = logutil.ResolveStartLine(from, firstAvailable, totalLines)
-	// A window larger than the replay budget replays its newest lines: the live
-	// loop resumes at the true end, so an oldest-first slice would drop the gap.
+	// Too large a window replays its newest lines. The live loop resumes at the
+	// true end, so the oldest ones would leave a gap.
 	if replayLimit > 0 && totalLines-from > replayLimit {
 		from = totalLines - replayLimit
 		if from < firstAvailable {
@@ -228,17 +160,14 @@ func resolveBackfillAnchor(from, replayLimit, totalLines, firstAvailable int64) 
 	return from
 }
 
-// streamDropTracker holds the mutable drop-accounting state shared between
-// the bus subscription handler (publisher goroutine) and the SSE loop. The
-// bus invokes handlers synchronously on the publisher's goroutine, so the
-// writer and reader run concurrently — every field access goes through mu.
+// streamDropTracker counts dropped lines. The bus handler writes it on the
+// publisher's goroutine while the SSE loop reads, so every access holds mu.
 type streamDropTracker struct {
 	mu    sync.Mutex
 	after int64 // highest dropped line number (-1 = none)
 	count int64 // total dropped since last flush
 }
 
-// recordDrop accounts for one dropped line at lineNum.
 func (dt *streamDropTracker) recordDrop(lineNum int64) {
 	dt.mu.Lock()
 	defer dt.mu.Unlock()
@@ -248,16 +177,15 @@ func (dt *streamDropTracker) recordDrop(lineNum int64) {
 	}
 }
 
-// snapshot returns the current drop accounting without resetting it.
+// snapshot doesn't reset the count.
 func (dt *streamDropTracker) snapshot() (after, count int64) {
 	dt.mu.Lock()
 	defer dt.mu.Unlock()
 	return dt.after, dt.count
 }
 
-// commitSent subtracts count already-reported drops, resetting the anchor once
-// the backlog is drained. Any drops recorded after the matching snapshot are
-// preserved for the next flush.
+// commitSent subtracts the drops already reported. Those recorded since the
+// snapshot stay for the next notice.
 func (dt *streamDropTracker) commitSent(count int64) {
 	dt.mu.Lock()
 	defer dt.mu.Unlock()
@@ -271,47 +199,36 @@ func (dt *streamDropTracker) commitSent(count int64) {
 func (s *streamer) streamLoop(ctx context.Context, runID string, bus *events.Bus, db RunGetter, anchorFrom, replayLimit int64, runEnded bool) {
 	pendingCh := make(chan events.LogLineEvent, PendingBufferLimit)
 	regionCh := make(chan events.LogRegionEvent, RegionBufferLimit)
-	terminalCh := make(chan struct{}, 1)
 	dt := &streamDropTracker{after: -1}
 
-	// Subscribe before reading disk so no live events are missed.
+	// Subscribe before reading the disk, so no live line is missed.
 	unsubLine := bus.Subscribe(events.EventLogLine, makeLineHandler(runID, pendingCh, dt))
 	defer unsubLine()
 	unsubRegion := bus.Subscribe(events.EventLogRegion, makeRegionHandler(runID, regionCh))
 	defer unsubRegion()
-	termHandler := makeTerminalHandler(runID, terminalCh)
-	unsubCompleted := bus.Subscribe(events.EventRunCompleted, termHandler)
-	defer unsubCompleted()
-	unsubFailed := bus.Subscribe(events.EventRunFailed, termHandler)
-	defer unsubFailed()
+	terminalCh, unsubEnd := events.RunEnded(bus, runID)
+	defer unsubEnd()
 
-	// Backfill from disk so subscribers see history published before they
-	// attached, plus everything between the anchor and the live cursor.
 	backfill, firstAvailable, totalLines, err := logutil.ReadLineRange(s.logPath, anchorFrom, replayLimit)
 	if err != nil {
 		slog.Warn("SSE: backfill read failed", "runID", runID, "err", err)
 	}
 	resolvedAnchor := resolveBackfillAnchor(anchorFrom, replayLimit, totalLines, firstAvailable)
-	// ReadLineRange read a forward window starting at anchorFrom, but when the
-	// gap exceeds replayLimit the anchor is advanced to the tail. Re-read from
-	// the resolved anchor so the freshest missed lines are replayed instead of
-	// the oldest slice (which emitBackfill would otherwise drop entirely).
+	// The read started at anchorFrom, but too large a gap moved the anchor to the
+	// tail. Read again from there, or emitBackfill would drop the whole slice.
 	if len(backfill) > 0 && resolvedAnchor > backfill[0].LineNum {
 		if reBackfill, reFirst, _, reErr := logutil.ReadLineRange(s.logPath, resolvedAnchor, replayLimit); reErr == nil {
 			backfill, firstAvailable = reBackfill, reFirst
 		}
 	}
-	// Stamp frame-history availability onto backfilled anchor lines so a
-	// finished run loaded fresh (not just the live path) keeps its rewind
-	// affordance. Read once per connection, mirroring humaGetLogPage.
+	// A finished run keeps its rewind too. Read once per connection.
 	frameCounts := logutil.ReadFrameHistoryCounts(s.logPath)
 	if err := s.emitBackfill(backfill, resolvedAnchor, firstAvailable, frameCounts); err != nil {
 		return
 	}
 
-	// Race recheck: if the caller saw a non-terminal status but the run
-	// completed before our Subscribe attached, the terminal event fired
-	// into the void. db reads finalize that case so we don't hang.
+	// The run may have ended before we subscribed, and its event was missed. The
+	// database settles that, so the stream doesn't hang.
 	terminal := runEnded
 	if !terminal && db != nil {
 		if r, getErr := db.GetRun(ctx, runID); getErr == nil && r != nil && r.Status == model.PhaseEnded {
@@ -326,7 +243,6 @@ func (s *streamer) streamLoop(ctx context.Context, runID string, bus *events.Bus
 	s.runLiveLoop(ctx, pendingCh, regionCh, terminalCh, dt)
 }
 
-// makeLineHandler returns the EventLogLine subscription handler for runID.
 func makeLineHandler(runID string, pendingCh chan events.LogLineEvent, dt *streamDropTracker) func(events.Event) {
 	return func(e events.Event) {
 		le, ok := e.Data.(events.LogLineEvent)
@@ -337,61 +253,23 @@ func makeLineHandler(runID string, pendingCh chan events.LogLineEvent, dt *strea
 	}
 }
 
-// makeRegionHandler returns the EventLogRegion subscription handler for runID.
 func makeRegionHandler(runID string, regionCh chan events.LogRegionEvent) func(events.Event) {
 	return func(e events.Event) {
 		re, ok := e.Data.(events.LogRegionEvent)
 		if !ok || re.RunID != runID {
 			return
 		}
-		bufferRegion(re, regionCh)
+		// A frame replaces the one before, so a dropped one isn't counted.
+		events.SendDropOldest(regionCh, re, nil)
 	}
 }
 
-// bufferRegion enqueues re, evicting the oldest snapshot on overflow. Frames are
-// full-state and self-superseding, so a dropped frame needs no accounting.
-func bufferRegion(re events.LogRegionEvent, regionCh chan events.LogRegionEvent) {
-	select {
-	case regionCh <- re:
-	default:
-		select {
-		case <-regionCh:
-		default:
-		}
-		select {
-		case regionCh <- re:
-		default:
-		}
-	}
-}
-
-// makeTerminalHandler returns the run-terminal subscription handler for runID.
-func makeTerminalHandler(runID string, terminalCh chan struct{}) func(events.Event) {
-	return func(e events.Event) {
-		re, ok := e.Data.(events.RunEvent)
-		if !ok || re.Run == nil || re.Run.ID != runID {
-			return
-		}
-		signalTerminalCh(terminalCh)
-	}
-}
-
-// signalTerminalCh sends a non-blocking signal to terminalCh.
-func signalTerminalCh(terminalCh chan struct{}) {
-	select {
-	case terminalCh <- struct{}{}:
-	default:
-	}
-}
-
-// bufferLogLine enqueues le in pendingCh. On overflow it evicts the oldest
-// event and records the drop range in dt before re-enqueueing the newest.
+// bufferLogLine evicts the oldest line when the buffer is full and records it in
+// dt.
 func bufferLogLine(le events.LogLineEvent, pendingCh chan events.LogLineEvent, dt *streamDropTracker) {
 	select {
 	case pendingCh <- le:
 	default:
-		// Bounded buffer overflowed — evict the oldest so the live tail
-		// stays current, then try to enqueue the newest.
 		select {
 		case dropped := <-pendingCh:
 			dt.recordDrop(dropped.LineNum)
@@ -405,11 +283,11 @@ func bufferLogLine(le events.LogLineEvent, pendingCh chan events.LogLineEvent, d
 	}
 }
 
-// emitBackfill sends the rotated notice (if any) and replays backfill lines
-// starting at resolvedAnchor. Returns the first send error encountered.
+// emitBackfill sends the rotated notice, if any, and the lines from
+// resolvedAnchor.
 func (s *streamer) emitBackfill(backfill []logutil.LogLineRecord, resolvedAnchor, firstAvailable int64, frameCounts map[int64]int) error {
 	if firstAvailable > 0 {
-		if err := s.send.SendRotated(RotatedEvent{FirstAvailable: firstAvailable}); err != nil {
+		if err := s.send(sse.Message{Data: LogRotatedEvent{FirstAvailable: firstAvailable}}); err != nil {
 			return err
 		}
 	}
@@ -424,8 +302,7 @@ func (s *streamer) emitBackfill(backfill []logutil.LogLineRecord, resolvedAnchor
 	return nil
 }
 
-// drainPendingCh reads all buffered LogLineEvents from pendingCh without
-// blocking, emitting each to the SSE stream. Returns on the first send error.
+// drainPendingCh sends what is buffered, without blocking.
 func (s *streamer) drainPendingCh(pendingCh <-chan events.LogLineEvent) error {
 	for {
 		select {
@@ -439,26 +316,25 @@ func (s *streamer) drainPendingCh(pendingCh <-chan events.LogLineEvent) error {
 	}
 }
 
-// sendTerminalEvents drains pendingCh, flushes any recorded drops, and sends
-// the final done event.
+// sendTerminalEvents sends the buffered lines, the drop notice and the final done
+// event.
 func (s *streamer) sendTerminalEvents(pendingCh <-chan events.LogLineEvent, dt *streamDropTracker) {
 	if err := s.drainPendingCh(pendingCh); err != nil {
 		return
 	}
 	if after, count := dt.snapshot(); count > 0 {
-		_ = s.send.SendDropped(DroppedEvent{After: after, Count: count})
+		_ = s.send(sse.Message{Data: LogDroppedEvent{After: after, Count: count}})
 	}
-	_ = s.send.SendDone(DoneEvent{FinalLine: s.lastSent, Status: "ended"})
+	_ = s.send(sse.Message{Data: LogDoneEvent{FinalLine: s.lastSent, Status: "ended"}})
 }
 
-// handleLiveLine emits one live log line and flushes any queued drop notice.
-// Returns false if a send error occurred (caller should stop the loop).
+// handleLiveLine sends a line and any pending drop notice; false on a send error.
 func (s *streamer) handleLiveLine(le events.LogLineEvent, dt *streamDropTracker) bool {
 	if err := s.emitLine(lineFromBus(le)); err != nil {
 		return false
 	}
 	if after, count := dt.snapshot(); count > 0 {
-		if err := s.send.SendDropped(DroppedEvent{After: after, Count: count}); err != nil {
+		if err := s.send(sse.Message{Data: LogDroppedEvent{After: after, Count: count}}); err != nil {
 			return false
 		}
 		dt.commitSent(count)
@@ -466,8 +342,7 @@ func (s *streamer) handleLiveLine(le events.LogLineEvent, dt *streamDropTracker)
 	return true
 }
 
-// runLiveLoop drives the SSE connection until ctx is cancelled, the run ends
-// (terminalCh fires), or a send error occurs.
+// runLiveLoop runs until ctx ends, terminalCh fires or a send fails.
 func (s *streamer) runLiveLoop(ctx context.Context, pendingCh <-chan events.LogLineEvent, regionCh <-chan events.LogRegionEvent, terminalCh <-chan struct{}, dt *streamDropTracker) {
 	for {
 		select {
@@ -481,7 +356,9 @@ func (s *streamer) runLiveLoop(ctx context.Context, pendingCh <-chan events.LogL
 				return
 			}
 		case re := <-regionCh:
-			if err := s.send.SendRegion(regionFromBus(re)); err != nil {
+			// No SSE id, so a region never becomes a resume cursor: a reconnect
+			// resumes from the last committed line.
+			if err := s.send(sse.Message{Data: regionFromBus(re)}); err != nil {
 				return
 			}
 		}

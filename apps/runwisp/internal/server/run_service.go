@@ -28,19 +28,17 @@ var (
 	ErrCannotDeleteActiveRun = errors.New("cannot delete a run that is still pending or running; stop it first")
 	ErrInvalidSelector       = errors.New("invalid run selector")
 	ErrInvalidParams         = errors.New("invalid parameters")
-	// ErrRestartDidNotDrain means a task's active run(s) didn't end within its
-	// graceful-stop window (plus restartDrainGrace) after RestartTask's StopTask
-	// call, so it gave up rather than trigger a fresh run alongside a
-	// still-dying one.
+	// ErrRestartDidNotDrain: the active runs outlived the graceful-stop window
+	// plus restartDrainGrace, so RestartTask gave up rather than start a run next
+	// to a dying one.
 	ErrRestartDidNotDrain = errors.New("previous run did not stop in time")
-	// ErrStopDidNotDrain means a stop with wait=true was signalled but the
-	// active run(s) or instances were still ending when the wait ran out.
+	// ErrStopDidNotDrain: a stop with wait=true was signalled, but the runs were
+	// still ending when the wait ran out.
 	ErrStopDidNotDrain = errors.New("stop requested, but runs were still ending when the wait ran out")
-	// ErrWaitUnsupported rejects wait=true on start/restart of a service: its
-	// instances run until stopped, so there is no end to wait for.
+	// ErrWaitUnsupported: a service runs until stopped, so a start or restart has
+	// no end to wait for.
 	ErrWaitUnsupported = errors.New("wait is not supported for start/restart on a service; its instances run until stopped")
-	// ErrSchedulingInactive rejects pause/resume on a daemon that runs no
-	// scheduler of its own (station mode: the station owns scheduling).
+	// ErrSchedulingInactive: in station mode the station owns scheduling.
 	ErrSchedulingInactive = errors.New("scheduling is not active on this daemon; the station owns it")
 )
 
@@ -57,8 +55,8 @@ type runService struct {
 	tasks       *runtime.TaskRegistry
 	scheduler   *runtime.Scheduler // nil when scheduling is inactive (station mode)
 	eventBus    *events.Bus
-	// taskUsage reports live CPU/memory per task from the run sampler; a no-op
-	// in modes that don't sample.
+	// taskUsage is a task's live CPU and memory; a no-op in modes that don't
+	// sample.
 	taskUsage func() map[string]model.ResourceUsage
 }
 
@@ -101,14 +99,12 @@ func noUsageHistory(context.Context, time.Time, time.Time) (model.UsageHistory, 
 
 func noOutputLines() map[string]int64 { return nil }
 
-// lastRuns are each task's newest runs, as the task list reports them.
 type lastRuns struct {
 	started, ended map[string]model.Run
 }
 
-// lastRuns looks up each task's last outcome and its last ended run (see
-// RunRepository.LastRuns). A storage error only costs those fields: the task
-// list itself must still load.
+// lastRuns looks up each task's last outcome and last ended run. A storage error
+// only costs those fields, since the task list must still load.
 func (s *runService) lastRuns(ctx context.Context, tasks []*model.Task) lastRuns {
 	names := make([]string, len(tasks))
 	for i, task := range tasks {
@@ -119,7 +115,7 @@ func (s *runService) lastRuns(ctx context.Context, tasks []*model.Task) lastRuns
 		slog.Warn("Failed to load last runs for the task list", "error", err)
 		return lastRuns{}
 	}
-	// Only a task whose last run is still in progress has an older ended one.
+	// Only a task whose last run is still going has an older ended one.
 	ended := make(map[string]model.Run, len(started))
 	var inProgress []string
 	for name, run := range started {
@@ -169,7 +165,6 @@ func (s *runService) toTaskResponse(task *model.Task, usage map[string]model.Res
 	return tr
 }
 
-// mapNotFound translates storage.ErrNotFound to ErrRunNotFound.
 func mapNotFound(err error) error {
 	if errors.Is(err, storage.ErrNotFound) {
 		return ErrRunNotFound
@@ -193,7 +188,6 @@ func (s *runService) GetRun(ctx context.Context, runID string) (*model.Run, erro
 	return run, nil
 }
 
-// chatRuns lists every run of the agent chat runID belongs to, oldest first.
 func (s *runService) chatRuns(ctx context.Context, runID string) ([]model.Run, error) {
 	run, err := s.GetRun(ctx, runID)
 	if err != nil {
@@ -209,7 +203,6 @@ func (s *runService) chatRuns(ctx context.Context, runID string) ([]model.Run, e
 	return runs, err
 }
 
-// reply continues a chat from its last turn.
 func (s *runService) reply(last *model.Run, reply model.ChatReply, triggeredBy model.TriggeredBy) (*model.Run, error) {
 	task, exists := s.tasks.Get(last.TaskName)
 	if !exists {
@@ -221,10 +214,8 @@ func (s *runService) reply(last *model.Run, reply model.ChatReply, triggeredBy m
 	return s.taskManager.Reply(last, reply, triggeredBy)
 }
 
-// viaToTriggeredBy maps the TriggerRunInput.Via query param to a TriggeredBy
-// value. Empty (the plain-REST-caller default) is model.TriggeredByAPI; huma's
-// enum tag on Via already rejects anything else at the HTTP boundary, so an
-// unrecognized value here means a programming bug and falls back to API too.
+// viaToTriggeredBy maps Via to a TriggeredBy. huma's enum tag already rejected
+// unknown values, so only an empty one is left to become TriggeredByAPI.
 func viaToTriggeredBy(via string) model.TriggeredBy {
 	switch via {
 	case "ui":
@@ -236,18 +227,13 @@ func viaToTriggeredBy(via string) model.TriggeredBy {
 	}
 }
 
-// The exported control methods (TriggerRunAndWait, StartTask, StopTask, RestartTask)
-// are the session entry points: they resolve the unit by name and honor its
-// manual_trigger lock. Hooks resolve the unit by token instead and call the
-// unexported trigger/start/stop/restart below directly, because a hook token
-// is itself the TOML-declared grant and manual_trigger does not gate it.
+// The exported control methods are the session entry points: they find the unit by
+// name and honor manual_trigger. Hooks call the unexported ones below, because a
+// hook token is itself a grant from the TOML and manual_trigger doesn't gate it.
 
-// TriggerRunAndWait triggers a run and, when wait > 0, blocks until it reaches
-// a terminal state or wait elapses, returning the finished run (with
-// exit_code / end_reason). On timeout it returns the run in its latest known,
-// possibly still running, state; callers tell the two apart via the run's
-// status. It exists so a remote caller can fire a task and read its result in
-// a single request instead of trigger-then-poll.
+// TriggerRunAndWait triggers a run and, when wait > 0, returns it once it has
+// ended. On timeout it returns the run as it is, possibly still running, so
+// callers must check its status.
 func (s *runService) TriggerRunAndWait(ctx context.Context, taskName string, params map[string]*string, triggeredBy model.TriggeredBy, wait time.Duration) (*model.Run, error) {
 	task, exists := s.tasks.Get(taskName)
 	if !exists {
@@ -259,13 +245,12 @@ func (s *runService) TriggerRunAndWait(ctx context.Context, taskName string, par
 	return s.trigger(ctx, task, params, triggeredBy, wait)
 }
 
-// trigger starts one run of task, lock-free (see the note above TriggerRunAndWait).
+// trigger ignores manual_trigger (see the note above TriggerRunAndWait).
 func (s *runService) trigger(ctx context.Context, task *model.Task, params map[string]*string, triggeredBy model.TriggeredBy, wait time.Duration) (*model.Run, error) {
 	if task.Kind.IsService() {
 		return nil, ErrServiceNotRunnable
 	}
-	// Validate supplied values at the boundary so a bad value surfaces as a 400
-	// (the manager re-resolves the same pure transform before persisting).
+	// Check here so a bad value is a 400; the manager resolves them again.
 	if _, err := model.ResolveParamValues(task.Parameters, params); err != nil {
 		return nil, fmt.Errorf("%w: %s", ErrInvalidParams, err.Error())
 	}
@@ -277,24 +262,18 @@ func (s *runService) trigger(ctx context.Context, task *model.Task, params map[s
 	})
 }
 
-// terminalWaitBackstop is how often waitForRun re-reads storage while
-// waiting. The in-memory event bus is best-effort (a slow consumer's event can
-// be dropped) and persistence is async, so neither is authoritative alone —
-// the poll is a cheap safety net that bounds worst-case latency if the live
-// event is missed.
+// terminalWaitBackstop is how often waitForRun re-reads storage. The event bus is
+// best-effort and persistence async, so a missed event must not hang the wait.
 const terminalWaitBackstop = 2 * time.Second
 
-// waitForRun calls act and, when wait > 0, blocks until the run it returns
-// ends or wait elapses (see awaitTerminal). A nil run (nothing started) is
-// returned as-is.
+// waitForRun calls act and, when wait > 0, waits for its run to end. A nil run
+// (nothing started) is returned as it is.
 func (s *runService) waitForRun(ctx context.Context, wait time.Duration, act func() (*model.Run, error)) (*model.Run, error) {
 	if wait <= 0 {
 		return act()
 	}
-	// Subscribe before acting: a fast task can finish and publish its
-	// terminal event before act even returns, so we must already be
-	// listening. The handler forwards every terminal run; we filter by ID once
-	// we know it.
+	// Subscribe before acting: a fast task can end before act returns. We filter
+	// by ID once we know it.
 	terminal := make(chan *model.Run, 64)
 	forward := func(e events.Event) {
 		if re, ok := e.Data.(events.RunEvent); ok && re.Run != nil {
@@ -316,10 +295,8 @@ func (s *runService) waitForRun(ctx context.Context, wait time.Duration, act fun
 	return s.awaitTerminal(ctx, run, terminal, wait), nil
 }
 
-// awaitTerminal blocks until run reaches a terminal state, timeout elapses, or
-// ctx is cancelled, returning the most authoritative run state it can find. It
-// races three signals: the live terminal event (filtered to our run), a
-// periodic storage re-read (backstop for a missed event), and the deadline.
+// awaitTerminal waits for run's terminal event, a storage read that shows it
+// ended, or the timeout, and returns the best state it has.
 func (s *runService) awaitTerminal(ctx context.Context, run *model.Run, terminal <-chan *model.Run, timeout time.Duration) *model.Run {
 	waitCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -337,8 +314,7 @@ func (s *runService) awaitTerminal(ctx context.Context, run *model.Run, terminal
 				return fresh
 			}
 		case <-waitCtx.Done():
-			// Deadline reached or client disconnected. Hand back the latest
-			// persisted state so the caller can see status != "ended".
+			// Timed out or disconnected: hand back the latest stored state.
 			if fresh, err := s.db.GetRun(ctx, run.ID); err == nil {
 				return fresh
 			}
@@ -347,9 +323,8 @@ func (s *runService) awaitTerminal(ctx context.Context, run *model.Run, terminal
 	}
 }
 
-// resolveControllableTask looks up a task or service and checks the
-// manual_trigger lock that StartTask, StopTask, and RestartTask all share
-// regardless of kind, so the trio can't drift apart.
+// resolveControllableTask finds a unit and checks manual_trigger, for start, stop
+// and restart alike.
 func (s *runService) resolveControllableTask(taskName string) (*model.Task, error) {
 	task, exists := s.tasks.Get(taskName)
 	if !exists {
@@ -361,12 +336,9 @@ func (s *runService) resolveControllableTask(taskName string) (*model.Task, erro
 	return task, nil
 }
 
-// StartTask starts a service or triggers a task. A service un-parks (if
-// operator-stopped) and fills empty instance slots; already-running instances
-// are left alone. A task with a run already active no-ops instead of piling up
-// a second execution; otherwise it triggers exactly one fresh run, identical
-// to TriggerRunAndWait. The returned run is the one started or already in flight (nil
-// for a service); with wait > 0 it is returned once it ends.
+// StartTask clears a service's stop and fills its empty slots. A task gets one new
+// run, unless one is active already. It returns that run (nil for a service), with
+// wait > 0 once it has ended.
 func (s *runService) StartTask(ctx context.Context, taskName string, triggeredBy model.TriggeredBy, wait time.Duration) (*model.Run, error) {
 	task, err := s.resolveControllableTask(taskName)
 	if err != nil {
@@ -395,15 +367,14 @@ func (s *runService) start(ctx context.Context, task *model.Task, triggeredBy mo
 	return s.trigger(ctx, task, nil, triggeredBy, wait)
 }
 
-// PauseTask pauses a cron task's schedule: its ticks are skipped, and not
-// caught up later, until ResumeTask. The pause survives reloads and restarts;
-// manual runs keep working. Gated by manual_trigger like start/stop/restart.
+// PauseTask skips a cron task's ticks until ResumeTask; they are not caught up.
+// The pause survives reloads and restarts, and manual runs still work. Gated by
+// manual_trigger.
 func (s *runService) PauseTask(ctx context.Context, taskName string) error {
 	return s.setSchedulePaused(ctx, taskName, true)
 }
 
-// ResumeTask lifts a schedule pause; the task fires again from its next tick.
-// A no-op when the schedule isn't paused.
+// ResumeTask is a no-op when the schedule isn't paused.
 func (s *runService) ResumeTask(ctx context.Context, taskName string) error {
 	return s.setSchedulePaused(ctx, taskName, false)
 }
@@ -428,10 +399,9 @@ func (s *runService) setSchedulePaused(ctx context.Context, taskName string, pau
 	return nil
 }
 
-// StopTask cancels a service's live instances or a task's active and queued
-// runs. Neither touches the task's schedule — only in-flight executions are
-// cut short. With wait > 0 it returns once nothing is active any more, or
-// ErrStopDidNotDrain if that takes longer than wait.
+// StopTask cancels a service's instances or a task's active and queued runs; the
+// schedule is untouched. With wait > 0 it returns once nothing is active, or
+// ErrStopDidNotDrain.
 func (s *runService) StopTask(ctx context.Context, taskName string, wait time.Duration) error {
 	task, err := s.resolveControllableTask(taskName)
 	if err != nil {
@@ -458,16 +428,14 @@ func (s *runService) stop(ctx context.Context, task *model.Task, wait time.Durat
 	return nil
 }
 
-// restartDrainGrace pads a task's configured graceful-stop window so
-// RestartTask's wait outlives the executor's own kill-after-timeout path
-// instead of racing it.
+// restartDrainGrace makes RestartTask's wait outlast the executor's own kill after
+// the graceful-stop window.
 const restartDrainGrace = 5 * time.Second
 
-// RestartTask restarts a service's instances or, for a task, stops its active
-// runs, waits for them to actually end, then triggers exactly one fresh run —
-// done server-side so a concurrency=skip policy can't swallow the new trigger
-// racing the old run's teardown. For a task the fresh run is returned; with
-// wait > 0, once it ends.
+// RestartTask restarts a service's instances. For a task it stops the active runs,
+// waits for them to end and triggers one new run, which it returns, with wait > 0
+// once ended. Doing that here keeps on_overlap = "skip" from swallowing the new
+// run while the old one ends.
 func (s *runService) RestartTask(ctx context.Context, taskName string, triggeredBy model.TriggeredBy, wait time.Duration) (*model.Run, error) {
 	task, err := s.resolveControllableTask(taskName)
 	if err != nil {
@@ -502,19 +470,14 @@ func (s *runService) DeleteRun(ctx context.Context, runID string) error {
 	if run.Status == model.PhaseRunning || run.Status == model.PhasePending {
 		return ErrCannotDeleteActiveRun
 	}
-	// Single-row delete is just a one-ID soft-delete — no duplicated logic. The
-	// run is already known terminal (guarded above), so skipped is always empty.
+	// The run was checked to have ended, so nothing is skipped.
 	_, _, err = s.bulkSoftDelete(ctx, model.RunSelector{IDs: []string{runID}})
 	return err
 }
 
-// bulkSoftDelete applies a selector against the soft-delete storage method and
-// publishes run.deleted for every affected row, returning the deleted IDs so
-// an undo can restore exactly them (a match-all delete reaches runs the UI
-// never loaded). SoftDeleteRuns only touches terminal rows, so any
-// pending/running run in the selector is left in place; their IDs are
-// returned as skipped so the caller can report the skip instead of silently
-// dropping them.
+// bulkSoftDelete deletes the ended runs of a selector and publishes run.deleted
+// for each. It returns their IDs, so an undo restores exactly them, and the active
+// runs it left alone.
 func (s *runService) bulkSoftDelete(ctx context.Context, sel model.RunSelector) (deleted, skipped []string, err error) {
 	if err := sel.Validate(); err != nil {
 		return nil, nil, wrapSelectorErr(err)
@@ -535,10 +498,8 @@ func (s *runService) bulkSoftDelete(ctx context.Context, sel model.RunSelector) 
 	return deleted, skipped, nil
 }
 
-// resolveActiveIDs returns the IDs of selector-matched runs that are still
-// pending or running — exactly the rows a soft-delete leaves untouched. The
-// storage status filter matches one phase at a time, so the two active phases
-// are resolved separately and unioned.
+// resolveActiveIDs returns the selected runs a soft-delete leaves alone. The
+// storage filter takes one phase at a time, hence two queries.
 func (s *runService) resolveActiveIDs(ctx context.Context, sel model.RunSelector) ([]string, error) {
 	var ids []string
 	for _, phase := range []model.RunPhase{model.PhasePending, model.PhaseRunning} {
@@ -553,8 +514,8 @@ func (s *runService) resolveActiveIDs(ctx context.Context, sel model.RunSelector
 	return ids, nil
 }
 
-// bulkRestore reverses a soft-delete and re-emits run.updated for each
-// restored run so connected UIs can splice the rows back in.
+// bulkRestore undoes a soft-delete and publishes run.updated, so UIs show the rows
+// again.
 func (s *runService) bulkRestore(ctx context.Context, sel model.RunSelector) (int, error) {
 	if err := sel.Validate(); err != nil {
 		return 0, wrapSelectorErr(err)
@@ -569,9 +530,8 @@ func (s *runService) bulkRestore(ctx context.Context, sel model.RunSelector) (in
 	return len(runs), nil
 }
 
-// bulkCancel resolves the selector to currently-running runs and terminates
-// each one through the task manager. Returns the number of cancel signals
-// sent (best-effort — a run may exit between resolve and signal).
+// bulkCancel stops the selected runs that are running and returns how many it
+// signalled. A run may end in between.
 func (s *runService) bulkCancel(ctx context.Context, sel model.RunSelector) (int, error) {
 	if err := sel.Validate(); err != nil {
 		return 0, wrapSelectorErr(err)
@@ -582,7 +542,7 @@ func (s *runService) bulkCancel(ctx context.Context, sel model.RunSelector) (int
 	}
 	signalled := 0
 	for _, ref := range refs {
-		// Locked tasks are skipped, not failed: the rest of the selection still stops.
+		// Locked tasks are skipped, so the rest still stops.
 		if s.checkRunStoppable(ref.TaskName) != nil {
 			continue
 		}
@@ -593,9 +553,8 @@ func (s *runService) bulkCancel(ctx context.Context, sel model.RunSelector) (int
 	return signalled, nil
 }
 
-// bulkRerun resolves the selector to a unique set of task names and triggers
-// one new run per task. Returns the (task_name, new_run_id) pairs so the UI
-// can build an "undo rerun" selector.
+// bulkRerun triggers one new run per selected task and returns the new runs, so
+// the UI can offer to undo them.
 func (s *runService) bulkRerun(ctx context.Context, sel model.RunSelector) ([]TriggeredRunRef, error) {
 	if err := sel.Validate(); err != nil {
 		return nil, wrapSelectorErr(err)
@@ -604,11 +563,8 @@ func (s *runService) bulkRerun(ctx context.Context, sel model.RunSelector) ([]Tr
 	if err != nil {
 		return nil, err
 	}
-	// Dedupe to one rerun per task, remembering a representative run so we can
-	// carry its resolved params forward (mirroring retry/restart). Without this
-	// a parameterised task can't be rerun at all — a required param has no
-	// default to fall back on — and even when it could, replaying the operator's
-	// original inputs is what "rerun" means.
+	// Keep one run per task and replay its params, as a retry does. Without them
+	// a task with a required param couldn't be rerun at all.
 	repByTask := map[string]string{}
 	taskNames := make([]string, 0, len(refs))
 	for _, ref := range refs {
@@ -666,10 +622,8 @@ func (s *runService) StopRun(ctx context.Context, runID string) error {
 	return s.taskManager.TerminateRun(runID)
 }
 
-// checkRunStoppable applies the manual_trigger lock that StopTask enforces to a
-// single run's task. A run whose task is no longer in the registry (ad-hoc
-// station run, or the task was removed by a reload) has no TOML lock to honor,
-// so the operator can still stop it.
+// checkRunStoppable applies manual_trigger to one run. A run whose task is no
+// longer registered has no TOML lock, so it can be stopped.
 func (s *runService) checkRunStoppable(taskName string) error {
 	if task, ok := s.tasks.Get(taskName); ok && !task.ManuallyControllable() {
 		return ErrManualTriggerDisabled

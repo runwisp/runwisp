@@ -12,8 +12,8 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
 
-// systemdCalendarShorthands are systemd's OnCalendar= shorthands in the
-// normalized form systemd-analyze prints. weekly is Monday, not cron's Sunday.
+// systemdCalendarShorthands are the OnCalendar= shorthands as systemd-analyze
+// normalizes them. weekly is Monday, not cron's Sunday.
 var systemdCalendarShorthands = map[string]string{
 	"minutely":     "*-*-* *:*:00",
 	"hourly":       "*-*-* *:00:00",
@@ -26,20 +26,18 @@ var systemdCalendarShorthands = map[string]string{
 	"annually":     "*-01-01 00:00:00",
 }
 
-// systemdWeekdays maps systemd's weekday names, short and long, to cron's
-// day-of-week numbers.
+// systemdWeekdays maps weekday names to cron's day-of-week numbers.
 var systemdWeekdays = map[string]int{
 	"sun": 0, "sunday": 0, "mon": 1, "monday": 1, "tue": 2, "tuesday": 2,
 	"wed": 3, "wednesday": 3, "thu": 4, "thursday": 4, "fri": 5, "friday": 5,
 	"sat": 6, "saturday": 6,
 }
 
-// onCalendarToCron converts a systemd OnCalendar= expression
-// ("[DOW] [[Y-]M-D] [H:M[:S]] [TZ]", or a shorthand like "daily") into a
-// RunWisp cron spec and the IANA zone it names, if any. The spec has six fields
-// only when the seconds field isn't zero. ok is false for anything cron can't
-// say: a year other than "*", fractional seconds, or a weekday combined with a
-// day of month (systemd requires both, cron fires on either).
+// onCalendarToCron converts OnCalendar= ("[DOW] [[Y-]M-D] [H:M[:S]] [TZ]", or a
+// shorthand) into a cron spec and the IANA zone it names, if any. The spec has six
+// fields only when the seconds aren't zero. ok is false for what cron can't say: a
+// year, fractional seconds, or a weekday combined with a day of month (systemd
+// requires both, cron fires on either).
 func onCalendarToCron(expr string) (spec, tz string, ok bool) {
 	tokens, tz := splitCalendarZone(strings.Fields(expr))
 	if len(tokens) == 1 {
@@ -66,8 +64,7 @@ func onCalendarToCron(expr string) (spec, tz string, ok bool) {
 	return spec, tz, true
 }
 
-// splitCalendarZone drops a trailing IANA zone from an OnCalendar= expression's
-// tokens and returns it.
+// splitCalendarZone splits a trailing IANA zone off the expression's tokens.
 func splitCalendarZone(tokens []string) (rest []string, tz string) {
 	n := len(tokens)
 	if n < 2 || strings.ContainsAny(tokens[n-1], ":*") {
@@ -79,9 +76,8 @@ func splitCalendarZone(tokens []string) (rest []string, tz string) {
 	return tokens[:n-1], tokens[n-1]
 }
 
-// systemdCalendarParts sorts an expression's tokens into its weekday (as a cron
-// day-of-week), date, and time, filling in systemd's defaults for the omitted
-// ones.
+// systemdCalendarParts sorts the tokens into weekday (as a cron day-of-week), date
+// and time, filling in systemd's defaults.
 func systemdCalendarParts(tokens []string) (dow, date, clock string, ok bool) {
 	if len(tokens) == 0 || len(tokens) > 3 {
 		return "", "", "", false
@@ -89,7 +85,7 @@ func systemdCalendarParts(tokens []string) (dow, date, clock string, ok bool) {
 	dow, date, clock = "*", "*-*-*", "00:00:00"
 	seenDate, seenClock := false, false
 	for i, tok := range tokens {
-		// The weekday is tried first: "Mon-Fri" is a weekday range, not a date.
+		// First, because "Mon-Fri" is a weekday range and not a date.
 		if d, isDow := systemdDow(tok); i == 0 && isDow {
 			dow = d
 			continue
@@ -106,8 +102,7 @@ func systemdCalendarParts(tokens []string) (dow, date, clock string, ok bool) {
 	return dow, date, clock, true
 }
 
-// systemdClock splits an "H:M[:S]" time into cron's second, minute and hour
-// fields.
+// systemdClock splits "H:M[:S]" into cron's second, minute and hour fields.
 func systemdClock(clock string) (sec, minute, hour string, ok bool) {
 	hms := strings.Split(clock, ":")
 	if len(hms) == 2 {
@@ -124,9 +119,8 @@ func systemdClock(clock string) (sec, minute, hour string, ok bool) {
 	return hms[2], hms[1], hms[0], true
 }
 
-// systemdDate splits a "[Y-]M-D" or "[Y-]M~D" date into cron's month and
-// day-of-month fields. The year must be "*"; "~N" (the Nth day from the end)
-// becomes L / L-(N-1).
+// systemdDate splits "[Y-]M-D" or "[Y-]M~D" into cron's month and day-of-month. The
+// year must be "*"; "~N" (the Nth day from the end) becomes L / L-(N-1).
 func systemdDate(date string) (month, dom string, ok bool) {
 	rest, lastDay, fromEnd := strings.Cut(date, "~")
 	parts := strings.Split(rest, "-")
@@ -164,8 +158,7 @@ func systemdDate(date string) (month, dom string, ok bool) {
 	}
 }
 
-// systemdCalendarField converts one numeric calendar component (a comma list of
-// "*", "N", "A..B", with an optional "/step") into cron syntax.
+// systemdCalendarField converts a comma list of terms into cron syntax.
 func systemdCalendarField(f string) (string, bool) {
 	terms := strings.Split(f, ",")
 	for i, term := range terms {
@@ -178,8 +171,8 @@ func systemdCalendarField(f string) (string, bool) {
 	return strings.Join(terms, ","), true
 }
 
-// systemdCalendarTerm converts one term of a calendar component: "*", "N",
-// "A..B", each with an optional "/step".
+// systemdCalendarTerm converts one term: "*", "N" or "A..B", each with an optional
+// "/step".
 func systemdCalendarTerm(term string) (string, bool) {
 	base, step, hasStep := strings.Cut(term, "/")
 	lo, hi, isRange := strings.Cut(base, "..")
@@ -210,8 +203,8 @@ func systemdCalendarTerm(term string) (string, bool) {
 	return out, true
 }
 
-// systemdNumber normalizes a non-negative integer ("05" → "5"), rejecting
-// anything else, fractional seconds included.
+// systemdNumber normalizes a non-negative integer ("05" → "5") and rejects
+// anything else.
 func systemdNumber(s string) (string, bool) {
 	n, err := strconv.Atoi(s)
 	if err != nil || n < 0 {
@@ -220,8 +213,8 @@ func systemdNumber(s string) (string, bool) {
 	return strconv.Itoa(n), true
 }
 
-// systemdDow converts a weekday list ("Mon", "Mon..Fri", "Sat,Sun") into cron
-// day-of-week numbers. systemd still reads "Mon-Fri" as a range too.
+// systemdDow converts a weekday list ("Mon..Fri", "Sat,Sun") into cron day-of-week
+// numbers. systemd still reads "Mon-Fri" as a range too.
 func systemdDow(tok string) (string, bool) {
 	terms := strings.Split(tok, ",")
 	for i, term := range terms {
@@ -245,20 +238,18 @@ func systemdDow(tok string) (string, bool) {
 	return strings.Join(terms, ","), true
 }
 
-// systemdTimerCosmeticKeys are [Timer] directives with no bearing on when the
-// task runs under RunWisp, dropped without a word. Unit is read by the caller.
+// systemdTimerCosmeticKeys don't change when the task runs and are dropped without
+// a word. Unit is read by the caller.
 var systemdTimerCosmeticKeys = map[string]bool{
 	"Unit": true, "AccuracySec": true, "WakeSystem": true, "RemainAfterElapse": true,
 	"FixedRandomDelay": true, "Persistent": true,
 }
 
-// systemdTimerKeys is a [Timer] section sorted by what each directive does.
 type systemdTimerKeys struct {
 	calendars []string // OnCalendar= values in order, after any empty reset
 	interval  string   // the last OnUnitActiveSec=/OnUnitInactiveSec=, as "Key=value"
 	boot      string   // the last OnBootSec=/OnStartupSec=, as "Key=value"
-	// droppedTriggers are triggers with no RunWisp equivalent; dropped are
-	// directives RunWisp doesn't know at all.
+	// droppedTriggers have no RunWisp equivalent; dropped are unknown directives.
 	droppedTriggers, dropped []string
 }
 
@@ -279,7 +270,7 @@ func readSystemdTimer(timer *systemdSection) systemdTimerKeys {
 		case "OnActiveSec", "OnClockChange", "OnTimezoneChange":
 			k.droppedTriggers = append(k.droppedTriggers, kv.key)
 		case "RandomizedDelaySec":
-			// Read by systemdApplyTimer, once there is a cron for jitter to need.
+			// Read by systemdApplyTimer, because jitter needs a cron.
 		default:
 			if !systemdTimerCosmeticKeys[kv.key] {
 				k.dropped = append(k.dropped, kv.key)
@@ -289,9 +280,8 @@ func readSystemdTimer(timer *systemdSection) systemdTimerKeys {
 	return k
 }
 
-// systemdApplyTimer turns a [Timer] section into the task's schedule: cron and
-// timezone, catch_up, jitter, and run_on_start. It returns the schedule label
-// for the report row.
+// systemdApplyTimer sets the task's cron, timezone, catch_up, jitter and
+// run_on_start. It returns the schedule label for the report row.
 func systemdApplyTimer(b *block, timer *systemdSection, ref itemRef) string {
 	k := readSystemdTimer(timer)
 	schedule := ""
@@ -312,8 +302,8 @@ func systemdApplyTimer(b *block, timer *systemdSection, ref itemRef) string {
 	}
 
 	if schedule != "" {
-		// systemd skips runs missed while the machine was off unless Persistent=
-		// is on, and Persistent= only covers OnCalendar.
+		// systemd skips runs missed while the machine was off unless Persistent= is
+		// on, which only covers OnCalendar.
 		if persistent, _ := parseBool(timer.last("Persistent")); !persistent || len(k.calendars) == 0 {
 			b.set("catch_up", "0")
 		}
@@ -331,8 +321,8 @@ func systemdApplyTimer(b *block, timer *systemdSection, ref itemRef) string {
 	return schedule
 }
 
-// extraCalendars renders the OnCalendar= values beyond the first with the cron
-// each converts to, so the operator can paste them into copies of the task.
+// extraCalendars renders the OnCalendar= values beyond the first with their cron,
+// so the operator can paste them into copies of the task.
 func extraCalendars(calendars []string) []string {
 	out := make([]string, len(calendars))
 	for i, c := range calendars {
@@ -360,9 +350,8 @@ func systemdNoteTimerDropped(ref itemRef, k systemdTimerKeys) {
 	}
 }
 
-// systemdApplyCalendar sets cron (and timezone) from one OnCalendar= value. A
-// value that doesn't convert is written as-is under a TODO, the same way an
-// unparseable crontab schedule is.
+// systemdApplyCalendar sets cron and timezone from one OnCalendar= value. One that
+// doesn't convert is written as is under a TODO.
 func systemdApplyCalendar(b *block, ref itemRef, calendar string) string {
 	spec, tz, ok := onCalendarToCron(calendar)
 	var err error
@@ -387,7 +376,7 @@ func systemdApplyCalendar(b *block, ref itemRef, calendar string) string {
 }
 
 // systemdApplyInterval sets an @every cron from OnUnitActiveSec= or
-// OnUnitInactiveSec= (passed as "Key=value").
+// OnUnitInactiveSec= ("Key=value").
 func systemdApplyInterval(b *block, ref itemRef, interval string) string {
 	key, value, _ := strings.Cut(interval, "=")
 	d, ok := systemdTimeSpan(value)
@@ -405,8 +394,7 @@ func systemdApplyInterval(b *block, ref itemRef, interval string) string {
 	return spec
 }
 
-// systemdApplyRandomDelay maps RandomizedDelaySec= onto jitter, the nearest
-// RunWisp has to "start up to this much late".
+// systemdApplyRandomDelay maps RandomizedDelaySec= onto jitter, the nearest match.
 func systemdApplyRandomDelay(b *block, ref itemRef, value string) {
 	if value == "" {
 		return

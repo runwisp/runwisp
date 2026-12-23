@@ -1,9 +1,6 @@
-// Command e2e-fake-daemon impersonates the daemon for a single execution
-// against a live station stack, over protocol runwisp.v1. It authenticates,
-// then over the encrypted channel says hello,
-// waits for one execution:dispatch, accepts it, reports it running, uploads
-// its log to the target an upload:request returns, reports it finished with
-// the archive, and waits for the station to ack every update.
+// Command e2e-fake-daemon impersonates the daemon for one execution against a
+// live station stack, over protocol runwisp.v1: it authenticates, takes one
+// dispatch, uploads its log and waits for the station to ack every update.
 package main
 
 import (
@@ -78,8 +75,7 @@ type fakeDaemon struct {
 	ids            int
 }
 
-// authenticate runs the protocol's three authentication frames (spec:
-// Authentication) and keys the channel.
+// authenticate runs the three authentication frames and keys the channel.
 func (d *fakeDaemon) authenticate(ctx context.Context, token string) error {
 	org, ok := psk.TokenOrg(token)
 	if !ok {
@@ -167,7 +163,6 @@ func (d *fakeDaemon) readLoop(ctx context.Context) {
 	}
 }
 
-// handshake says hello, waits for welcome and syncs tasks if asked.
 func (d *fakeDaemon) handshake(ctx context.Context, instanceID string) error {
 	host, _ := os.Hostname()
 	hello := protocol.Hello{

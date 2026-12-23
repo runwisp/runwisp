@@ -1,19 +1,10 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Package importer converts existing crontab and supervisord configuration
-// into an annotated runwisp.toml. It is the onboarding bridge for the two
-// tools RunWisp replaces.
-//
-// The package is deliberately pure: parsers take an io.Reader (or file paths)
-// and return a *Result; nothing here reaches for the clock, the network, or a
-// live daemon. The CLI layer (cmd/runwisp) owns I/O, TTY prompts, and the
-// final config.Load round-trip that proves the generated TOML is valid.
-//
-// A conversion is never silently lossy. Anything that can't map cleanly onto a
-// RunWisp key — a MAILTO line, a supervisord [eventlistener], an unparseable
-// cron spec — becomes a Note (and usually an inline `# TODO:` comment in the
-// emitted TOML) so the operator sees exactly what needs a human.
+// Package importer converts crontabs and supervisord, systemd and Ofelia configs
+// into an annotated runwisp.toml. Parsers take an io.Reader or file paths and
+// return a *Result; the CLI owns prompts and the final config.Load. Whatever can't
+// be mapped becomes a Note, so nothing is lost silently.
 package importer
 
 import (
@@ -24,34 +15,27 @@ import (
 	"unicode/utf8"
 )
 
-// Result is the outcome of a conversion: the emitted TOML (built from blocks)
-// and the report (rows and file-level notes, see report.go).
+// Result is the emitted TOML (blocks) and the report (see report.go).
 type Result struct {
 	blocks []block
-	// topComments are `#` lines emitted at the very top of the TOML, right after
-	// the generated-by header. They ride the stdout pipe safely (a comment is
-	// valid TOML) and land in the saved file where a reviewer will see them — the
-	// right place for a "this might need a human" banner.
+	// topComments are `#` lines at the very top of the TOML, after the
+	// generated-by header, for a "this might need a human" banner.
 	topComments []string
-	// items and notes are the report. An item's status is derived on read (see
-	// Item.Status), never stored, so a row's mark can't drift from the notes under
-	// it. Blocks are only ever appended by itemRef.emit, so a table can't reach the
-	// TOML without a row here to account for it.
-	items []Item
-	notes []Note
-	// cronMails is set when at least one job runs under a non-empty MAILTO.
+	// Blocks are only ever appended by itemRef.emit, so no table reaches the TOML
+	// without a row in items.
+	items     []Item
+	notes     []Note
 	cronMails bool
-	// headerLines counts the spool header Debian's crontab writes atop the file
-	// (see isCrontabSpoolHeader), which `crontab -l` doesn't show.
+	// headerLines counts the spool header Debian's crontab writes atop the file,
+	// which `crontab -l` doesn't show.
 	headerLines int
 }
 
-// CronMails reports whether any job in this crontab runs under a MAILTO, whose
-// mail stops once RunWisp runs the jobs instead.
+// CronMails reports whether any job runs under a MAILTO, whose mail stops once
+// RunWisp runs the jobs.
 func (r *Result) CronMails() bool { return r.cronMails }
 
-// ListLine maps a 1-based file line to the line `crontab -l` shows it on, which
-// differs only for a Debian spool file and its hidden header.
+// ListLine maps a 1-based file line to the line `crontab -l` shows it on.
 func (r *Result) ListLine(line int) int {
 	if line <= r.headerLines {
 		return line
@@ -59,24 +43,18 @@ func (r *Result) ListLine(line int) int {
 	return line - r.headerLines
 }
 
-// field is one `key = value` line. value is already TOML-formatted.
 type field struct {
 	key     string
 	value   string
 	comment string // trailing "# ..." note, without the leading "# "
 }
 
-// block is one TOML table — a [tasks.x] / [services.x] / [defaults] header, the
-// comment lines that precede it, and its fields. Nothing more: what the CLI
-// prints about a job is an Item (report.go), so a job that emits no block still
-// gets a row.
+// block is one TOML table with the comments that precede it.
 type block struct {
 	header string   // dotted path, e.g. "tasks.backup" or "defaults.env"
 	lead   []string // comment lines emitted above the header, without "# "
 	fields []field
-	// item indexes the Result row that emitted this block. Stamped by
-	// itemRef.emit, which is the only writer of Result.blocks, so every block has
-	// one — that is what makes tomlFor's filter exact rather than a guess.
+	// item indexes the row that emitted this block. Set only by itemRef.emit.
 	item int
 }
 
@@ -88,25 +66,16 @@ func (b *block) setComment(key, value, comment string) {
 	b.fields = append(b.fields, field{key: key, value: value, comment: comment})
 }
 
-// TOML renders the full annotated configuration — every block, including the
-// ones carrying an unresolved `# TODO`. This is what `runwisp import` writes: the
-// operator is being handed a file to review, so a job that needs a fix has to be
-// in it.
+// TOML renders every block, including those with an unresolved `# TODO`, for the
+// operator to review.
 func (r *Result) TOML() string { return r.tomlFor(func(Item) bool { return true }) }
 
-// LiveTOML renders only the blocks belonging to rows that may be scheduled
-// as-imported. This is what `[daemon] include_cron` loads: the daemon is being
-// handed a config to *run*, so a job whose imported form isn't what the source
-// would have run must not be in it. See Item.LiveEligible.
+// LiveTOML renders only the jobs that may be scheduled as imported, for
+// include_cron. See Item.LiveEligible.
 func (r *Result) LiveTOML() string { return r.tomlFor(Item.LiveEligible) }
 
-// tomlFor renders the annotated configuration for the rows keep accepts. Blocks
-// are emitted in the order the parser produced them; fields keep their insertion
-// order so the output mirrors the source file's logical flow.
-//
-// One renderer with a predicate rather than two renderers: a second copy is how
-// the live path and the import path would drift, and the whole reason
-// include_cron reuses this package is that they must not.
+// tomlFor renders the rows keep accepts. One renderer for both callers, so the
+// import and the live path can't drift.
 func (r *Result) tomlFor(keep func(Item) bool) string {
 	var sb strings.Builder
 	sb.WriteString("# Generated by `runwisp import`. Review the notes below, then\n")
@@ -120,23 +89,16 @@ func (r *Result) tomlFor(keep func(Item) bool) string {
 	return sb.String()
 }
 
-// BlockTOML renders just the blocks belonging to the named entry — its table and
-// any child tables like [tasks.x.env] — with no generated-file banner, so the
-// result can be appended to a config the operator maintains.
-//
-// This is what `runwisp promote` moves for a cron-sourced task. A crontab has no
-// TOML bytes on disk to move, so the promoted definition is the same rendering the
-// live loader decoded, which is what makes the promotion provably behaviour-
-// preserving rather than a re-derivation that might differ.
+// BlockTOML renders just the named entry's table and its child tables, with no
+// banner. `runwisp promote` moves this for a cron-sourced task: it is what the
+// live loader decoded, so promoting changes nothing.
 func (r *Result) BlockTOML(name string) string {
 	var sb strings.Builder
 	r.renderBlocks(&sb, func(it Item) bool { return it.Name == name })
 	return strings.TrimPrefix(sb.String(), "\n")
 }
 
-// renderBlocks writes every block whose owning row keep accepts. Blocks are
-// emitted in the order the parser produced them; fields keep their insertion order
-// so the output mirrors the source file's logical flow.
+// renderBlocks writes every block whose row keep accepts, in the parser's order.
 func (r *Result) renderBlocks(sb *strings.Builder, keep func(Item) bool) {
 	for i := range r.blocks {
 		b := &r.blocks[i]
@@ -165,38 +127,22 @@ func (r *Result) renderBlocks(sb *strings.Builder, keep func(Item) bool) {
 	}
 }
 
-// --- TOML value formatting helpers ---
-
-// tomlString formats an imported value as a TOML string, escaping it so the
-// config loader hands it back unchanged.
+// tomlString formats an imported value so the config loader hands it back
+// unchanged. Cron and supervisord don't substitute ${...} but config.Load does, so
+// `${` is emitted as `$${`, or the load would fail or insert another value.
 //
-// The escaping is the part that matters. config.Load runs ${...} substitution
-// over every string field except the handful tagged expand:"-", so a `${DB}`
-// that appears anywhere in a crontab or supervisord config — a comment that
-// becomes a description, an environment value, a CRON_TZ — would either fail the
-// load outright ("environment variable DB is not set") or, worse, substitute a
-// value the original supervisor never would have. Neither program does ${...}
-// substitution, so the imported config must not either: `${` is emitted as the
-// `$${` the expander unescapes back to a literal `${`.
-//
-// This is the default on purpose. Use tomlVerbatimString only for a field the
-// loader is documented to skip, so a new call site is safe by default rather
-// than safe by whoever wrote it having remembered.
+// Use tomlVerbatimString only for a field the loader doesn't expand.
 func tomlString(s string) string {
 	return tomlVerbatimString(strings.ReplaceAll(s, "${", "$${"))
 }
 
-// tomlVerbatimString formats a Go string as a TOML basic string with no
-// substitution escaping, switching to a multi-line basic string when the value
-// contains newlines (the common case for multi-step `run` scripts).
-//
-// Only for fields config.Load tags expand:"-" — in practice `run`, where the
-// shell does its own expansion and an escaped `$${` would reach it literally.
+// tomlVerbatimString formats s without substitution escaping, as a multi-line
+// string when it has newlines. Only for fields tagged expand:"-", in practice
+// `run`, where an escaped `$${` would reach the shell literally.
 func tomlVerbatimString(s string) string {
 	if !strings.Contains(s, "\n") {
 		return `"` + tomlEscape(s, false) + `"`
 	}
-	// Multi-line basic string, with a guard for the rare embedded `"""`.
 	body := strings.ReplaceAll(tomlEscape(s, true), `"""`, `""\"`)
 	return "\"\"\"\n" + body + "\"\"\""
 }
@@ -206,11 +152,9 @@ func invalidUTF8At(s string, i int) bool {
 	return size == 1
 }
 
-// tomlEscape escapes s for the inside of a TOML basic string. strconv.Quote
-// isn't usable here: it emits \a, \v, \x7f and \x00, none of which TOML
-// accepts, so every control character other than TOML's own short escapes goes
-// out as \uXXXX. multiline keeps tabs and newlines literal, as the body of a
-// """ string may.
+// tomlEscape escapes s for a TOML basic string. strconv.Quote emits \a, \v and
+// \x7f, which TOML rejects, so other control characters go out as \uXXXX.
+// multiline keeps tabs and newlines literal, for a """ string.
 func tomlEscape(s string, multiline bool) string {
 	var sb strings.Builder
 	for i, r := range s {
@@ -242,8 +186,7 @@ func tomlEscape(s string, multiline bool) string {
 	return sb.String()
 }
 
-// withEnv returns b, followed by its env child table (e.g. "tasks.web.env")
-// when env isn't empty, with keys sorted for deterministic output.
+// withEnv returns b followed by its env child table, if any, with sorted keys.
 func withEnv(b block, env map[string]string) []block {
 	if len(env) == 0 {
 		return []block{b}
@@ -255,28 +198,23 @@ func withEnv(b block, env map[string]string) []block {
 	return []block{b, eb}
 }
 
-// deduper assigns unique, sanitized RunWisp task names. Cron and supervisord
-// both yield names that can collide once sanitized (model.SanitizeTaskName
-// flattens punctuation), so every generated name flows through here.
+// deduper assigns unique task names, since distinct names can collide once
+// sanitized.
 type deduper struct {
 	seen map[string]int
 }
 
 func newDeduper() *deduper { return &deduper{seen: map[string]int{}} }
 
-// reserve claims a name up front so a later unique() for the same base skips
-// straight to base-2. Used to seed names the live config already owns, so a
-// re-import never emits a duplicate that would fail the merged load.
+// reserve claims a name up front, for the ones the live config already owns.
 func (d *deduper) reserve(name string) {
 	if _, ok := d.seen[name]; !ok {
 		d.seen[name] = 1
 	}
 }
 
-// unique returns base if unused, otherwise base-2, base-3, … (the first
-// collision for a base claims "-2" so the suffixes read naturally). Positional,
-// so only stable within one source, whose own line order doesn't change when
-// another file appears; see namer.unique for names other sources took.
+// unique returns base if unused, otherwise base-2, base-3, …. That is only stable
+// within one source; see namer.unique for names other sources took.
 func (d *deduper) unique(base string) string {
 	if _, ok := d.seen[base]; !ok {
 		d.seen[base] = 1

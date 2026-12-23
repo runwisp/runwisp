@@ -16,13 +16,12 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/runtime/health"
 )
 
-// watchRun is the executor's RunWatcher. For a live instance of a service with
-// a health_check it runs the check until the instance exits, marking the slot
-// healthy on the first pass and stopping the instance as unhealthy when the
-// check gives up on it. Every other run returns immediately.
+// watchRun is the executor's RunWatcher. For a service with a health_check it
+// probes until the instance exits, marks the slot healthy on the first pass and
+// stops an instance the check gave up on. Other runs return at once.
 //
-// The executor joins this before it returns the run's result, so a
-// MarkHealthy always lands before the exit reaches retireRun/RecordExit.
+// The executor joins this before it returns the result, so MarkHealthy always
+// lands before RecordExit.
 func (m *defaultTaskManager) watchRun(ctx context.Context, task *model.Task, run *model.Run, ctl executor.RunControl) {
 	probe := task.HealthCheck
 	if !task.Kind.IsService() || probe == nil || run.StartedAt == nil {
@@ -31,8 +30,7 @@ func (m *defaultTaskManager) watchRun(ctx context.Context, task *model.Task, run
 	spec, _ := cronspec.Resolve(probe.Cron, probe.Timezone, nil)
 	schedule, err := cronspec.NewParser().Parse(spec)
 	if err != nil {
-		// Load validated this exact spec, so this is unreachable short of a
-		// hand-built task; say so rather than silently never checking.
+		// Load validated this spec, so only a hand-built task gets here.
 		slog.Error("Health check schedule does not parse; instance is not health-checked",
 			"task", task.Name, "cron", probe.Cron, "err", err)
 		ctl.Annotate("health check disabled: invalid cron " + probe.Cron)
@@ -56,11 +54,9 @@ func (m *defaultTaskManager) watchRun(ctx context.Context, task *model.Task, run
 	}
 }
 
-// probeSchedule evaluates a health check cron. One that pins its own timezone
-// carries it in its CRON_TZ= spec; one that doesn't follows the manager's live
-// daemon zone, read on every tick rather than stamped into the probe, so a
-// [daemon] timezone reload re-bases running watchers and leaves the service
-// definition (and so the service) untouched.
+// probeSchedule evaluates a health check cron. Without a timezone of its own it
+// reads the daemon's on every tick, so a timezone reload re-bases running watchers
+// without touching the service.
 type probeSchedule struct {
 	cron.Schedule
 	daemonZone bool
@@ -74,7 +70,6 @@ func (s probeSchedule) Next(t time.Time) time.Time {
 	return s.Schedule.Next(t)
 }
 
-// markServiceHealthy records a passed health check on the slot run occupies.
 func (m *defaultTaskManager) markServiceHealthy(taskName string, run *model.Run) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

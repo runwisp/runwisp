@@ -8,12 +8,9 @@ import (
 	"strings"
 )
 
-// RejectHeaderCRLF returns a permanent error when value contains a CR or LF.
-// A newline ends a header and starts another, so an unchecked value could add
-// a Bcc or turn the rest into a body. Defense in depth: addresses come from
-// TOML and subjects from a rendered template. Empty input is allowed (required
-// fields are checked by their channel). The error is permanent because retrying
-// cannot remove a newline from a configured value.
+// RejectHeaderCRLF returns a permanent error when value holds a CR or LF, which
+// could add a header such as Bcc or turn the rest into a body. Defense in
+// depth: addresses come from TOML and subjects from a rendered template.
 func RejectHeaderCRLF(field, value string) error {
 	if strings.ContainsAny(value, "\r\n") {
 		return Permanent(fmt.Errorf("%s contains CR or LF, which is not allowed in a mail header", field))
@@ -21,9 +18,8 @@ func RejectHeaderCRLF(field, value string) error {
 	return nil
 }
 
-// RejectMailHeaderCRLF applies RejectHeaderCRLF to every header-bound value of
-// a mail channel (kind is "smtp" or "sendmail"). The body is exempt: a newline
-// there is just a newline.
+// RejectMailHeaderCRLF checks every header value of a mail channel. The body is
+// exempt: a newline there is just a newline.
 func RejectMailHeaderCRLF(kind, subject, from, replyTo string, recipients ...[]string) error {
 	for _, f := range [][2]string{{"subject", subject}, {"from", from}, {"reply-to", replyTo}} {
 		if err := RejectHeaderCRLF(kind+" "+f[0], f[1]); err != nil {

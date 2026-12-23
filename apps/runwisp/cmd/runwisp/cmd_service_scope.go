@@ -10,28 +10,16 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/autostart"
 )
 
-// localFlagUsage is the one description of --local, shared by all five
-// commands that take it so they cannot drift apart.
 const localFlagUsage = "target the per-user unit under your account instead of the system-wide service"
 
-// resolveInstallScope turns the --local flag into the systemWide boolean the
-// autostart package works in, refusing the combinations that cannot work.
-//
-// The default is the system-wide singleton: one RunWisp per host, owned by
-// root, named runwisp.service. That is what replacing crond on a box looks
-// like. --local is the explicitly-requested path for a per-user daemon (or
-// several of them, which is what the fingerprint suffix is for).
-//
-// euid and GOOS are the two things that can make the requested scope
-// impossible (euid only for a real install: inspectOnly, --print and
-// --dry-run, just read), and each gets its own message naming the way out — a bare
-// "permission denied" from systemctl three steps later is not a useful
-// answer to "why didn't this install".
+// resolveInstallScope defaults to one system-wide, root-owned RunWisp per host;
+// --local asks for a per-user daemon. A scope that can't work fails here with the
+// way out, not later in systemctl. euid only matters for a real install, as
+// inspectOnly just reads.
 func resolveInstallScope(local bool, euid int, inspectOnly bool) (systemWide bool, err error) {
 	if local {
-		// systemctl --user talks to the calling user's session bus. Under
-		// sudo there is no such bus for root, so the unit would be written
-		// and then never start.
+		// systemctl --user needs the calling user's session bus. Root has none under
+		// sudo, so the unit would be written and never start.
 		if euid == 0 && runtime.GOOS == "linux" {
 			return false, &userFacingError{
 				title: "--local does not work as root",
@@ -65,11 +53,9 @@ func resolveInstallScope(local bool, euid int, inspectOnly bool) (systemWide boo
 	return true, nil
 }
 
-// resolveManagedScope picks which installed unit the read/control commands
-// (status, uninstall, stop, restart) act on. --local pins the user scope;
-// otherwise we go looking for a unit rather than making the operator
-// remember how the install was run, so a mismatched scope can't report
-// "nothing to do" while the real service stays installed and running.
+// resolveManagedScope picks the installed unit that status, uninstall, stop and
+// restart act on. Without --local it looks for one, so a mismatched scope can't
+// report "nothing to do" while the real service runs.
 func resolveManagedScope(deps autostart.Deps, local bool) (systemWide bool, err error) {
 	if local {
 		return false, nil
@@ -77,8 +63,7 @@ func resolveManagedScope(deps autostart.Deps, local bool) (systemWide bool, err 
 	d := autostart.DetectScope(deps)
 	switch {
 	case d.SystemPath == "":
-		// No system scope on this OS (macOS today) — the user unit is the
-		// only thing there is to look at.
+		// No system scope on this OS (macOS).
 		return false, nil
 	case d.SystemFound && d.UserFound:
 		return false, &userFacingError{
@@ -91,9 +76,7 @@ func resolveManagedScope(deps autostart.Deps, local bool) (systemWide bool, err 
 	case d.UserFound:
 		return false, nil
 	default:
-		// Only the system unit, or nothing at all. Either way the system
-		// scope is the right thing to report against: it is what
-		// `service install` targets by default.
+		// Nothing installed also reports the system scope, `service install`'s default.
 		return true, nil
 	}
 }

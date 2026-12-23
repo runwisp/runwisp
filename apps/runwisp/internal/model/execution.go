@@ -13,32 +13,23 @@ import (
 	"strings"
 )
 
-// shellUmaskPattern mirrors config.umaskPattern. The TOML path validates umask
-// at config load; this is the matching guard for the station-dispatch JSON
-// boundary, which deserializes peer-supplied bytes straight into ShellExecution
-// and whose Umask/Shell values reach a shell wrapper unquoted (executor.wrapScriptUmask).
+// shellUmaskPattern mirrors config.umaskPattern for station dispatch, whose JSON
+// skips config validation and whose umask reaches a shell wrapper unquoted
+// (executor.wrapScriptUmask).
 var shellUmaskPattern = regexp.MustCompile(`^[0-7]{3,4}$`)
 
-// ExecutionDef is a sealed-type discriminant; ExecType() identifies the concrete
-// subtype for JSON deserialization. The single-method interface is intentional —
-// it exists only to constrain the type set, not as a behavioural abstraction.
+// ExecutionDef is a sealed union; ExecType() is its JSON discriminator.
 type ExecutionDef interface { //NOSONAR: sealed-type discriminant, not a behavioural interface
 	ExecType() string
 }
 
-// KeyValue is a generic key-value pair used for headers, env vars, etc.
 type KeyValue struct {
 	Key   string `json:"key"`
 	Value string `json:"value"`
 }
 
-// --- Shell execution ---
-
-// ShellExecution runs a script on the host. Shell selects the interpreter
-// (absolute path; empty falls back to /bin/sh) and WorkingDir, when set, is the
-// resolved absolute directory the process runs in. Umask, when set, is the
-// canonical octal file-creation mask applied in the child before the script.
-// EnvBase selects what the child's environment starts from.
+// ShellExecution runs a script on the host. An empty Shell means /bin/sh,
+// WorkingDir is absolute, and Umask is octal.
 type ShellExecution struct {
 	Script     string  `json:"script"`
 	Shell      string  `json:"shell,omitempty"`
@@ -49,30 +40,24 @@ type ShellExecution struct {
 
 func (e *ShellExecution) ExecType() string { return "shell" }
 
-// --- Container execution ---
-
-// DockerfileBlock is a user-editable Dockerfile instruction group.
 type DockerfileBlock struct {
 	Label      string `json:"label"`
 	Dockerfile string `json:"dockerfile"`
 	Enabled    bool   `json:"enabled"`
 }
 
-// VolumeMount maps a host path into the container.
 type VolumeMount struct {
 	Host      string `json:"host"`
 	Container string `json:"container"`
 	ReadOnly  bool   `json:"readonly"`
 }
 
-// PortMapping maps a host port to a container port.
 type PortMapping struct {
 	Host      int    `json:"host"`
 	Container int    `json:"container"`
 	Protocol  string `json:"protocol"`
 }
 
-// ContainerExecution runs a script inside a Docker container.
 type ContainerExecution struct {
 	Script     string            `json:"script"`
 	BaseImage  string            `json:"baseImage"`
@@ -85,9 +70,8 @@ type ContainerExecution struct {
 
 func (e *ContainerExecution) ExecType() string { return "container" }
 
-// BuildDockerfile generates a Dockerfile from the execution definition.
-// If a raw Dockerfile is provided, it is returned as-is.
-// Otherwise, one is assembled from the base image and enabled blocks.
+// BuildDockerfile returns the raw Dockerfile if there is one, else one made from
+// the base image and the enabled blocks.
 func (e *ContainerExecution) BuildDockerfile() string {
 	if e.Dockerfile != "" {
 		return e.Dockerfile
@@ -102,8 +86,7 @@ func (e *ContainerExecution) BuildDockerfile() string {
 		if !block.Enabled || block.Dockerfile == "" {
 			continue
 		}
-		// The label is a comment: kept to one line, so a newline in it can't
-		// start an instruction.
+		// On one line, so a newline in the label can't start an instruction.
 		b.WriteString("\n# ")
 		b.WriteString(strings.Join(strings.Fields(block.Label), " "))
 		b.WriteByte('\n')
@@ -114,37 +97,29 @@ func (e *ContainerExecution) BuildDockerfile() string {
 	b.WriteString("\nCOPY script.sh /runwisp-script.sh\n")
 	b.WriteString("RUN chmod +x /runwisp-script.sh\n")
 	if strings.HasPrefix(e.ScriptFile(), "#!") {
-		// The script names its interpreter (#!/bin/bash, #!/usr/bin/env
-		// python3): exec it so the kernel honours that, as running the file
-		// on any host would.
+		// The script has a #! line: exec it so the kernel honours that.
 		b.WriteString("ENTRYPOINT [\"/runwisp-script.sh\"]\n")
 	} else {
-		// -e for the same reason the host shell backend passes it: a
-		// multi-line script whose middle line fails must not exit 0 and be
-		// recorded as a successful run. See executor.shellArgs.
+		// -e as on the host: a script whose middle line fails must not
+		// count as a success. See executor.shellArgs.
 		b.WriteString("ENTRYPOINT [\"/bin/sh\", \"-e\", \"/runwisp-script.sh\"]\n")
 	}
 
 	return b.String()
 }
 
-// ScriptFile is the script as written to the image: CRLF line endings become
-// LF, since a shell reads the CR as part of each line (X=abc\r) and the
-// kernel as part of the shebang's interpreter path.
+// ScriptFile is the script for the image, with CRLF turned into LF: a shell
+// would read the CR as part of the line, the kernel as part of the #! path.
 func (e *ContainerExecution) ScriptFile() string {
 	return strings.ReplaceAll(e.Script, "\r\n", "\n")
 }
 
-// --- HTTP execution ---
-
-// HTTPBody describes the request body for HTTP executions.
 type HTTPBody struct {
 	Kind   string     `json:"kind"`
 	JSON   string     `json:"json,omitempty"`
 	Fields []KeyValue `json:"fields,omitempty"`
 }
 
-// HTTPExecution sends an HTTP request and treats the response as output.
 type HTTPExecution struct {
 	Method  string     `json:"method"`
 	URL     string     `json:"url"`
@@ -154,55 +129,38 @@ type HTTPExecution struct {
 
 func (e *HTTPExecution) ExecType() string { return "http" }
 
-// --- Config execution (resolved server-side; the daemon should not receive this in dispatch) ---
-
-// ConfigExecution references a daemon-local task by name.
+// ConfigExecution references a daemon-local task by name. The station resolves
+// it, so a dispatch should not carry one.
 type ConfigExecution struct {
 	TaskName string `json:"taskName"`
 }
 
 func (e *ConfigExecution) ExecType() string { return "config" }
 
-// --- SDK execution ---
-
-// SDKExecution runs the unit in the app connected over the daemon's local
-// socket, which serves it under the unit's name, instead of a process RunWisp
-// starts. It comes from a unit's `sdk` key only: it is absent from
-// executionFactories, so the station peer can't dispatch into an app.
+// SDKExecution runs the unit in the app connected over the local socket. It
+// comes only from the `sdk` key: it is absent from executionFactories, so the
+// station can't dispatch into an app.
 type SDKExecution struct{}
 
 func (e *SDKExecution) ExecType() string { return "sdk" }
 
-// --- Compose execution ---
-
-// ComposeMode is how a compose-backed task is executed. Each value names the
-// `docker compose` subcommand it turns into, so the TOML spelling and the
-// runtime behaviour match: `run` starts a fresh managed container
-// (`docker compose run`), `stack` brings the whole project up
-// (`docker compose up`), `exec` runs inside an already-running container.
+// ComposeMode names the `docker compose` subcommand a compose task turns into.
 const (
-	// ComposeModeRun starts a fresh RunWisp-managed container for the service
-	// (`docker compose run --rm`). RunWisp names, labels, and reclaims it.
 	ComposeModeRun   = "run"
 	ComposeModeStack = "stack"
-	// ComposeModeExec runs Command inside the service's *already running*
-	// container (`docker compose exec`) instead of starting a new one. The
-	// container is not ours: RunWisp neither creates, names, labels, nor
-	// removes it, so the reclaim/cleanup paths that guard run mode are
-	// deliberately skipped.
+	// ComposeModeExec runs Command in the service's already running container.
+	// That container isn't ours, so cleanup must never remove it.
 	ComposeModeExec = "exec"
 )
 
-// ComposePull controls the --pull flag passed to docker compose run.
 const (
 	ComposePullMissing = "missing"
 	ComposePullAlways  = "always"
 	ComposePullNever   = "never"
 )
 
-// ComposeExecution runs a service (or whole project) defined in a docker
-// compose file. The backend shells out to `docker compose`; the daemon never
-// parses the compose file at runtime — enumeration happens at config load.
+// ComposeExecution runs a service, or the whole project, of a compose file
+// through `docker compose`. The file is only parsed at config load.
 type ComposeExecution struct {
 	File        string   `json:"file"`
 	ProjectName string   `json:"projectName"`
@@ -213,21 +171,17 @@ type ComposeExecution struct {
 	WorkingDir  string   `json:"workingDir,omitempty"`
 	WithDeps    bool     `json:"withDeps,omitempty"`
 	Pull        string   `json:"pull,omitempty"` // "missing" | "always" | "never"
-	// ServicePorts makes a run-mode container publish the service's ports and
-	// take its network aliases, as `docker compose up` would. Only the services
-	// a [compose.*] block imports set it: they stand in for the running stack. A
-	// scheduled job beside a running stack must not, or it would clash on host
-	// ports and answer to the service's name.
+	// ServicePorts publishes the service's ports and network aliases in run mode.
+	// Only services a [compose.*] block imports set it. A scheduled job beside a
+	// running stack must not: it would clash on ports and answer to the
+	// service's name.
 	ServicePorts bool `json:"servicePorts,omitempty"`
-	// Command is the script handed to the container's shell. Required when
-	// Mode == exec (there is nothing to exec otherwise) and unused by the
-	// other modes, which run the service's own compose-declared command.
+	// Command is the script for the container's shell: required in exec mode,
+	// unused in the others.
 	Command string `json:"command,omitempty"`
 }
 
 func (e *ComposeExecution) ExecType() string { return "compose" }
-
-// --- JSON parsing ---
 
 var executionFactories = map[string]func() ExecutionDef{
 	"shell":     func() ExecutionDef { return &ShellExecution{} },
@@ -264,10 +218,8 @@ func ParseExecutionDef(data json.RawMessage) (ExecutionDef, error) {
 	return def, nil
 }
 
-// validateExecutionDef enforces the shell-safety invariants the executor relies
-// on for fields that are interpolated into a shell wrapper unquoted (umask) or
-// used as the interpreter path (shell). Only ShellExecution carries these; other
-// types have no equivalent unquoted surface.
+// validateExecutionDef checks what the executor puts into a shell wrapper
+// unquoted (umask) or runs as the interpreter (shell).
 func validateExecutionDef(def ExecutionDef) error {
 	sh, ok := def.(*ShellExecution)
 	if !ok {
@@ -282,7 +234,6 @@ func validateExecutionDef(def ExecutionDef) error {
 	return nil
 }
 
-// MarshalExecutionDef serializes an ExecutionDef to JSON, including the type discriminator.
 func MarshalExecutionDef(def ExecutionDef) (json.RawMessage, error) {
 	raw, err := json.Marshal(def)
 	if err != nil {

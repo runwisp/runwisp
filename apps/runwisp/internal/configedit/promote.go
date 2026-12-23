@@ -11,35 +11,24 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/config"
 )
 
-// Promotion moves a staged task (from runwisp.d/imported.toml, or read live
-// via `[daemon] include_cron`) into the operator's own runwisp.toml. The bytes
-// that leave the staging file are the bytes that arrive in the root (see
-// block.go), so nothing the daemon runs changes and `promote` is safe against a
-// live daemon.
+// Promotion moves a staged or cron-sourced task into the operator's own
+// runwisp.toml, byte for byte, so nothing the daemon runs changes.
 //
-// A cron-sourced task has no TOML bytes to move, so promoting one copies the
-// block the live loader rendered (config.CronBlockTOML) into the root. Once
-// provenance flips to native, RunWisp no longer holds the task for cron
-// (markCronHold only holds a Source == SourceCron task), so the crontab line is
-// commented out in the same transaction or both would fire it. croncomment.go
-// verifies the line byte-for-byte first and refuses the whole promotion if it
-// moved or changed since load.
+// A cron-sourced task gets the block the live loader rendered. RunWisp then no
+// longer holds it for cron, so its crontab line is commented out in the same
+// transaction, or both would fire it.
 //
-// The crontab write is queued before the root write. A Txn rolls back on a gate
-// or write failure, but a hard kill between the two renames can't be caught;
-// this order means such a crash leaves the job commented out but not yet in
-// root (visible and recoverable by hand) rather than firing from both.
+// The crontab is written before the root config. A hard kill between the two
+// renames can't be rolled back; in this order it leaves the job commented out
+// but not yet in root, which is visible and recoverable, rather than firing
+// twice.
 
-// UnknownEntryError reports a requested name that the config doesn't define at
-// all.
 type UnknownEntryError struct{ Name string }
 
 func (e *UnknownEntryError) Error() string { return fmt.Sprintf("no task named %q", e.Name) }
 
-// NotStagedError reports a requested name that is already native: it lives in a
-// file the operator maintains, so there is nothing to promote. File is the
-// config file that defines it, or "" when the entry is generated from a compose
-// project and has no block of its own.
+// NotStagedError reports a name that is already native. File is "" when the
+// entry is generated from a compose project.
 type NotStagedError struct {
 	Name string
 	File string
@@ -52,14 +41,8 @@ func (e *NotStagedError) Error() string {
 	return fmt.Sprintf("%q is not staged; it is defined in %s", e.Name, e.File)
 }
 
-// PromotableNames returns the entries whose definitions RunWisp derived rather
-// than the operator writing them — staged imports and cron-sourced jobs — in
-// config order. It is the set `promote --all` acts on and the set the CLI lists
-// when nudging the operator.
-//
-// It keys off Task.Source rather than comparing origin paths, so a new provenance
-// becomes promotable by being stamped rather than by every caller learning to
-// recognise one more kind of file.
+// PromotableNames returns the staged and cron-sourced entries in config order.
+// It keys off Task.Source, so a new provenance needs no change here.
 func PromotableNames(cfg *config.Config) []string {
 	var names []string
 	for i := range cfg.Tasks {
@@ -70,15 +53,9 @@ func PromotableNames(cfg *config.Config) []string {
 	return names
 }
 
-// Select resolves a promote request against the loaded config: all=true takes
-// every staged entry, otherwise each requested name is checked and returned in
-// the order the operator gave. Nothing is read from or written to disk here —
-// this is the policy half, so the CLI can phrase a refusal before any file is
-// touched.
-//
-// It refuses an unknown name (*UnknownEntryError) and a name that is already
-// native (*NotStagedError) rather than silently skipping it: the operator named
-// something specific and deserves to hear why it didn't happen.
+// Select resolves a promote request against the loaded config, without touching
+// disk. An unknown or already native name is an error rather than skipped: the
+// operator asked for it by name.
 func Select(cfg *config.Config, names []string, all bool) ([]string, error) {
 	if all {
 		return PromotableNames(cfg), nil
@@ -97,8 +74,6 @@ func Select(cfg *config.Config, names []string, all bool) ([]string, error) {
 	return out, nil
 }
 
-// notPromotable classifies why a name can't be promoted: it either isn't in the
-// config at all, or it is but lives somewhere the operator already owns.
 func notPromotable(cfg *config.Config, name string) error {
 	for i := range cfg.Tasks {
 		if cfg.Tasks[i].Name == name {
@@ -108,40 +83,27 @@ func notPromotable(cfg *config.Config, name string) error {
 	return &UnknownEntryError{Name: name}
 }
 
-// PromoteRequest describes one promotion: which layout, and which staged entries
-// to move. Names is expected to have come from Select.
+// PromoteRequest describes one promotion. Names must come from Select.
 type PromoteRequest struct {
 	Layout Layout
 	Names  []string
-	// Config is the loaded config the names came from — required, since Select
-	// needed one to decide what was promotable in the first place. Promote asks it
-	// which file each name lives in and, for a cron-sourced one, for the block the
-	// live loader rendered. Passing the config rather than a pre-built block map
-	// keeps the caller from having to get that mapping right.
+	// Config is the loaded config the names came from.
 	Config *config.Config
 }
 
-// PromoteResult reports what moved.
 type PromoteResult struct {
-	// Promoted are the blocks that were appended to the root config, in the order
-	// they appeared in the staging file.
+	// Promoted are the appended blocks, in staging-file order.
 	Promoted []Block
 	// StagingRemoved is true when the staging file held nothing else and was
-	// deleted rather than left behind empty.
-	StagingRemoved bool
-	// CronCommentOuts are the crontab lines commented out alongside a
-	// cron-sourced promotion, one per promoted cron task.
+	// deleted.
+	StagingRemoved  bool
 	CronCommentOuts []CronCommentOut
 }
 
-// PreviewBlocks resolves what a promotion would append and what would be left in
-// the staging file, without touching a thing on disk. Promote builds on it, so a
-// `--dry-run` preview can't drift from the move it describes.
-//
-// blocks come back in the order the operator's names were resolved: staged ones cut
-// out of the staging file, cron-sourced ones rendered from the config. remaining is
-// the staging file's residue, and is nil when nothing staged was selected — a
-// cron-only promotion must not rewrite a file it isn't touching.
+// PreviewBlocks resolves a promotion without writing. Promote builds on it, so a
+// --dry-run can't drift from the real move. remaining is what stays in the
+// staging file, nil when nothing staged was selected: a cron-only promotion must
+// not rewrite it.
 func PreviewBlocks(layout Layout, names []string, cfg *config.Config) (remaining []byte, blocks []Block, err error) {
 	stagedSel, cronSel := splitByProvenance(names, cfg)
 
@@ -164,15 +126,9 @@ func PreviewBlocks(layout Layout, names []string, cfg *config.Config) (remaining
 	return remaining, append(staged, blocks...), nil
 }
 
-// splitByProvenance sorts selected names into the ones whose bytes are moved out
-// of the staging file and the ones copied from a cron source, each keeping the
-// caller's order.
-//
-// A name is cron-sourced only if the config positively has a rendered block for
-// it. Identifying the new case rather than everything-that-isn't-staged means a
-// name the config can't classify falls through to the staging path, which is the
-// behaviour that predates cron sources and the one whose failure mode is a clear
-// "no such block in the staging file".
+// splitByProvenance keeps the caller's order. Only a name with a rendered cron
+// block counts as cron; anything else takes the staging path, which fails with a
+// clear error.
 func splitByProvenance(names []string, cfg *config.Config) (staged, cron []string) {
 	for _, name := range names {
 		if _, ok := cfg.CronBlockTOML(name); ok {
@@ -184,15 +140,9 @@ func splitByProvenance(names []string, cfg *config.Config) (staged, cron []strin
 	return staged, cron
 }
 
-// Promote moves the named entries out of the staging file and into the root
-// config, as one transaction gated on the merged config still loading. On any
-// failure both files are left exactly as they were.
-//
-// Unlike Stage there is no "the config was already broken" case to distinguish:
-// Select needs a loaded config to decide what is staged, so by the time Promote
-// is called the caller has already proven the config loads. A gate failure here
-// therefore means this move broke it — a *ConflictError, and a bug worth a
-// report rather than a shrug.
+// Promote moves the entries as one transaction gated on the merged config still
+// loading. On any failure both files are left as they were. The config loaded
+// before, so a gate failure is always a *ConflictError.
 func Promote(req PromoteRequest) (PromoteResult, error) {
 	var res PromoteResult
 	if len(req.Names) == 0 {
@@ -221,15 +171,12 @@ func Promote(req PromoteRequest) (PromoteResult, error) {
 	res.Promoted = blocks
 
 	txn := New()
-	// Crontab edits are queued — and so written — before the root config: see the
-	// package doc for why that order is the deliberate answer to the one failure
-	// mode that can't be gated away, a hard kill between the two renames.
+	// Before the root config; see the top of this file for why.
 	for file, data := range cronEdits {
 		txn.WritePreservingOwner(file, data)
 	}
 	txn.Write(req.Layout.RootPath, AppendBlocks(root, blocks), DefaultPerm)
-	// remaining is nil for a cron-only promotion: there is no staging file in play,
-	// so neither rewriting nor deleting it is correct.
+	// nil means a cron-only promotion, which leaves the staging file alone.
 	if remaining != nil {
 		res.StagingRemoved = !HasEntries(remaining)
 		if res.StagingRemoved {

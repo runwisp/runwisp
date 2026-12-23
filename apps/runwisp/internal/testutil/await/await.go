@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package await bounds a test's wait on a channel. It imports nothing from
-// RunWisp, so any package's internal tests can use it.
+// RunWisp, so any package's tests can use it.
 package await
 
 import (
@@ -10,8 +10,8 @@ import (
 	"time"
 )
 
-// Recv returns the next value from ch, or the zero value once ch is closed. It
-// fails the test with the given message if neither happens within timeout.
+// Recv returns the next value, or the zero value once ch is closed. It fails
+// the test after timeout.
 func Recv[T any](t testing.TB, ch <-chan T, timeout time.Duration, format string, args ...any) T {
 	t.Helper()
 	select {

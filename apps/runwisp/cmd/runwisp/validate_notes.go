@@ -12,14 +12,10 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
 
-// dockerComposeCall matches a `run` that shells out to docker compose, either
-// the plugin (`docker compose`) or the standalone `docker-compose`.
 var dockerComposeCall = regexp.MustCompile(`\bdocker(-compose|\s+compose)\b`)
 
-// validateNotes are recommendations only `runwisp validate` prints: nothing is
-// wrong with the config, so they stay out of config.Warnings and the daemon's
-// boot log. Today the one note points tasks that call docker compose
-// themselves at the native compose support.
+// validateNotes are recommendations only `runwisp validate` prints. Nothing is
+// wrong with the config, so they stay out of config.Warnings and the boot log.
 func validateNotes(cfg *config.Config) []string {
 	var names []string
 	for i := range cfg.Tasks {

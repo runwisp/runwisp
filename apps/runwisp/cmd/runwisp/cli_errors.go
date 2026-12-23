@@ -27,14 +27,9 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
 )
 
-// handleCLIError is the fang error handler, and it owns *every* CLI error path
-// so the whole surface shares one branded look. RunWisp's hand-authored errors
-// carry multi-line, bulleted guidance (CHAP, port conflicts, cert pins, unknown
-// tasks, …); cobra contributes flat usage errors (unknown command / unknown
-// flag). Both route through renderError — fang's styled default is never called,
-// so its capitalize-first-word / force-trailing-period quirk never applies and
-// our lowercase title convention holds. The fang.Styles argument is ignored;
-// renderError draws from the shared brand hex constants instead.
+// handleCLIError is the fang error handler for every CLI error path. It never
+// calls fang's default renderer, which would capitalize the first word and force
+// a trailing period.
 func handleCLIError(w io.Writer, _ fang.Styles, err error) {
 	if errors.Is(err, errRestartInPlace) {
 		return // not an error: main re-executes the daemon
@@ -53,8 +48,8 @@ func handleCLIError(w io.Writer, _ fang.Styles, err error) {
 		renderError(w, "Nothing was changed. Confirming this needs a terminal to type the word into.", "", "")
 		return
 	}
-	// A --help hint only makes sense for cobra usage errors; appending it to
-	// e.g. a config parse failure would send the operator down the wrong path.
+	// A --help hint only fits cobra usage errors; on a config parse failure it
+	// would send the operator down the wrong path.
 	hint := ""
 	if isUsageError(err) {
 		hint = "Run 'runwisp --help' for usage."
@@ -62,10 +57,8 @@ func handleCLIError(w io.Writer, _ fang.Styles, err error) {
 	renderError(w, err.Error(), "", hint)
 }
 
-// usageErrorMarkers are the stable substrings cobra uses to phrase the errors
-// that mean "you invoked the command wrong" — the class for which a --help hint
-// is genuinely useful. Matching on the message is the only seam cobra gives us:
-// these errors are plain *errors.errorString values with no distinguishing type.
+// usageErrorMarkers are the phrases cobra uses in usage errors. They are plain
+// errors.errorString values, so matching the message is the only way to tell.
 var usageErrorMarkers = []string{
 	"unknown command",
 	"unknown flag",
@@ -76,8 +69,6 @@ var usageErrorMarkers = []string{
 	"accepts ",
 }
 
-// isUsageError reports whether err is a cobra usage error, so handleCLIError can
-// append the "run --help" hint only where it points somewhere useful.
 func isUsageError(err error) bool {
 	msg := err.Error()
 	return slices.ContainsFunc(usageErrorMarkers, func(marker string) bool {
@@ -85,15 +76,10 @@ func isUsageError(err error) bool {
 	})
 }
 
-// daemonNotRunningHint is appended to "daemon not reachable" errors so a
-// failed connection never dead-ends — the operator learns the next command
-// without a docs lookup.
-//
-// On a box where RunWisp runs as the system service (what `takeover` leaves
-// behind), the daemon is up; it is just root's, and a normal user's command
-// looked in ./.runwisp. Then the next command is this one again, under sudo.
-// A local setup in this directory may be what the operator meant instead, so
-// then both ways are named, the local one first.
+// daemonNotRunningHint names the next command after a "daemon not reachable"
+// error. On a box running the system service the daemon is up but root's, so the
+// hint is the same command under sudo; a local setup in this directory is named
+// first when there is one.
 func daemonNotRunningHint(f Flags) string {
 	if !systemDaemonElsewhere(f) {
 		return startDaemonHint
@@ -104,18 +90,16 @@ func daemonNotRunningHint(f Flags) string {
 	return systemServiceHint(os.Args[1:]...)
 }
 
-// systemServiceHint is the one thing every command says to a normal user on a
-// box where RunWisp runs as the system service and their own shell found no
-// config or daemon: the same command, under sudo. It names the binary the unit
-// runs, never a stale copy in ~/.local/bin.
+// systemServiceHint is the same command under sudo, for a normal user on a box
+// where RunWisp runs as the system service. It names the binary the unit runs,
+// never a stale copy in ~/.local/bin.
 func systemServiceHint(args ...string) string {
 	return "RunWisp runs as the system service. Use `" + sudoSystemRunwisp(args...) + "`."
 }
 
-// systemServiceError is the whole error a normal user gets on a box where
-// RunWisp runs as the system service and their shell found no setup of its
-// own: just the same command under sudo. Nil when that isn't the case, and
-// inside a RunWisp run, which can't sudo.
+// systemServiceError is the whole error for a normal user whose shell found no
+// setup of its own on a box with the system service. Nil when that isn't the
+// case, and inside a RunWisp run, which can't sudo.
 func systemServiceError(f Flags, args ...string) error {
 	if insideRun() || !systemDaemonElsewhere(f) || hasLocalSetup(f) {
 		return nil
@@ -130,7 +114,7 @@ func insideRun() bool {
 }
 
 // daemonUnreachableHint is daemonNotRunningHint for a connection that failed
-// with err. A socket this user may not open belongs to a daemon that is up, so
+// with err. A socket this user may not open belongs to a running daemon, so
 // starting one here would be a second daemon, not the fix.
 func daemonUnreachableHint(f Flags, err error) string {
 	if errors.Is(err, fs.ErrPermission) {
@@ -139,8 +123,8 @@ func daemonUnreachableHint(f Flags, err error) string {
 	return daemonNotRunningHint(f)
 }
 
-// otherUserHint says whose daemon it is and how to reach it: the same command,
-// as them. owner is empty when it could not be determined.
+// otherUserHint says to run the same command as the daemon's user. owner is
+// empty when it could not be determined.
 func otherUserHint(owner string, args []string) string {
 	if owner == "" {
 		return "it belongs to another user; run the same command as them"
@@ -149,9 +133,9 @@ func otherUserHint(owner string, args []string) string {
 	return fmt.Sprintf("it belongs to %s; run the same command as them with 'sudo -u %s %s'", owner, owner, rerun)
 }
 
-// socketOwner is the user that owns the data dir holding socketPath, or "" when
-// that cannot be told. It stats the dir: the daemon makes it owner-only, so the
-// socket inside is out of reach, but its parent can still be searched.
+// socketOwner is the user that owns the data dir holding socketPath, or "". It
+// stats the dir because the daemon makes it owner-only, which puts the socket
+// inside out of reach.
 func socketOwner(socketPath string) string {
 	info, err := os.Stat(filepath.Dir(socketPath))
 	if err != nil {
@@ -168,8 +152,6 @@ func socketOwner(socketPath string) string {
 	return u.Username
 }
 
-// hasLocalSetup reports a RunWisp setup of this directory's own: a config, or a
-// data dir some daemon has already run in.
 func hasLocalSetup(f Flags) bool {
 	for _, p := range []string{f.CfgFile, datadir.DBPath(f.DataDir)} {
 		if _, err := os.Stat(p); err == nil {
@@ -181,8 +163,7 @@ func hasLocalSetup(f Flags) bool {
 
 const startDaemonHint = "start it with 'runwisp' (interactive) or 'runwisp daemon' (headless)"
 
-// systemUnitFile is the unit a system install writes. A var so a test can
-// describe a box that has one.
+// A var so a test can describe a box that has one.
 var systemUnitFile = "/etc/systemd/system/runwisp.service"
 
 // systemDaemonElsewhere reports that a non-root command took the default data
@@ -196,8 +177,7 @@ func systemDaemonElsewhere(f Flags) bool {
 }
 
 // configLoadError wraps a failure to load f.CfgFile. A missing file on a box
-// with the system service is the operator's own shell missing root's config, so
-// it names the command that reaches it.
+// with the system service gets the command that reaches root's config.
 func configLoadError(f Flags, err error) error {
 	if errors.Is(err, fs.ErrNotExist) && systemDaemonElsewhere(f) {
 		return &userFacingError{
@@ -208,10 +188,8 @@ func configLoadError(f Flags, err error) error {
 	return fmt.Errorf("failed to load %s: %w", f.CfgFile, err)
 }
 
-// userFacingError carries an already-formatted, human-readable message that
-// the top-level error renderer should print verbatim instead of through slog.
-// Wrap lower-level errors with one of the helpers in this file whenever the
-// message is meant to be seen by the end user.
+// userFacingError carries an already formatted message that the top-level error
+// renderer prints verbatim.
 type userFacingError struct {
 	title   string
 	details string
@@ -224,20 +202,13 @@ func (e *userFacingError) Error() string {
 	return e.title + "\n\n" + e.details
 }
 
-// isUserFacing reports whether err (or any error in its chain) is a
-// userFacingError. Used by the CLI entry point to choose pretty rendering.
 func isUserFacing(err error) (*userFacingError, bool) {
 	return errors.AsType[*userFacingError](err)
 }
 
-// renderError writes a branded error block to w: an "ERROR" badge (matching
-// fang's badge aesthetic — bold, dark text on the brand red) followed by the
-// title, then the optional bulleted details, then an optional dim hint line.
-// It is the single renderer behind every CLI error path (cobra/generic,
-// userFacingError, and cmd_password). w is wrapped in a colorprofile writer rather than styled against lipgloss's package-level
-// profile (which derives from os.Stdout): errors go to stderr, and styling
-// them by what os.Stdout happens to be writes escape sequences into a
-// redirected error log.
+// renderError writes the error block behind every CLI error path. w gets its own
+// colorprofile writer because lipgloss's package-level profile derives from
+// os.Stdout, which would put escape sequences into a redirected error log.
 func renderError(w io.Writer, title, details, hint string) {
 	cw := colorprofile.NewWriter(w, os.Environ())
 	badge := lipgloss.NewStyle().
@@ -266,10 +237,6 @@ func renderError(w io.Writer, title, details, hint string) {
 	}
 }
 
-// unknownTaskError is returned when `runwisp run` names a task that doesn't
-// exist. It suggests the closest match for a likely typo and lists what is
-// actually defined, so the operator never has to open runwisp.toml to find
-// the right name.
 func unknownTaskError(taskName string, available []string) error {
 	sorted := append([]string(nil), available...)
 	slices.Sort(sorted)
@@ -292,10 +259,8 @@ func unknownTaskError(taskName string, available []string) error {
 	}
 }
 
-// runwispPortConflictError is shown (non-interactively) when the port is held
-// by *another RunWisp daemon* started from a different data directory. Unlike
-// portConflictError, we know exactly what is there — so we name its datadir and
-// config and point at the commands to connect to or stop it.
+// runwispPortConflictError is for a port held by another RunWisp daemon with a
+// different data directory, so it can name that daemon and how to reach it.
 func runwispPortConflictError(host string, port int, info *model.InstanceInfo) error {
 	var b strings.Builder
 	b.WriteString("It was started from a different data directory, so it has its own socket and config:\n")
@@ -312,9 +277,6 @@ func runwispPortConflictError(host string, port int, info *model.InstanceInfo) e
 	}
 }
 
-// instanceSummaryLines renders a discovered daemon's identity as aligned
-// bullet lines, shared by the non-interactive error and the interactive prompt
-// so both describe the running instance the same way.
 func instanceSummaryLines(info *model.InstanceInfo) []string {
 	return []string{
 		"  - data dir:  " + info.DataDir,
@@ -322,8 +284,6 @@ func instanceSummaryLines(info *model.InstanceInfo) []string {
 	}
 }
 
-// remoteAuthRequiredError is returned when `runwisp run --url` needs to run
-// the CHAP handshake (no cached session) but no password was supplied.
 func remoteAuthRequiredError(baseURL string) error {
 	return &userFacingError{
 		title: fmt.Sprintf("a password is required to authenticate with %s", baseURL),
@@ -333,8 +293,6 @@ func remoteAuthRequiredError(baseURL string) error {
 	}
 }
 
-// remoteAuthFailedError is returned when the remote daemon rejects our login
-// (a 401), i.e. the password is wrong.
 func remoteAuthFailedError(baseURL string) error {
 	return &userFacingError{
 		title: fmt.Sprintf("authentication with %s failed", baseURL),
@@ -343,9 +301,9 @@ func remoteAuthFailedError(baseURL string) error {
 	}
 }
 
-// remoteAuthError maps a remote daemon's 401/429/read-only 403 to its user-facing error, or
-// returns nil for any other error — or when baseURL is empty (the local
-// socket) — so the caller can fall through to its own mapping.
+// remoteAuthError maps a remote daemon's 401, 429 or read-only 403 to its
+// user-facing error. Nil for any other error, or when baseURL is empty (the
+// local socket).
 func remoteAuthError(err error, baseURL string) error {
 	switch {
 	case baseURL == "":
@@ -360,8 +318,6 @@ func remoteAuthError(err error, baseURL string) error {
 	return nil
 }
 
-// remoteReadOnlyError is returned when the daemon rejects a write (403) because
-// the session was opened with its read-only password.
 func remoteReadOnlyError(baseURL string) error {
 	return &userFacingError{
 		title: fmt.Sprintf("%s signed you in read-only", baseURL),
@@ -370,8 +326,6 @@ func remoteReadOnlyError(baseURL string) error {
 	}
 }
 
-// remoteRateLimitedError is returned when the remote daemon throttles our
-// login (a 429) after repeated wrong passwords from this IP.
 func remoteRateLimitedError(baseURL string) error {
 	return &userFacingError{
 		title: fmt.Sprintf("too many authentication attempts against %s", baseURL),
@@ -381,7 +335,6 @@ func remoteRateLimitedError(baseURL string) error {
 	}
 }
 
-// remoteUnreachableError is returned when the remote daemon can't be dialed.
 func remoteUnreachableError(baseURL string, cause error) error {
 	return &userFacingError{
 		title: fmt.Sprintf("daemon at %s is not reachable (%v)", baseURL, cause),
@@ -392,11 +345,9 @@ func remoteUnreachableError(baseURL string, cause error) error {
 	}
 }
 
-// certPinMismatchError is returned when a remote daemon's TLS certificate no
-// longer matches the fingerprint pinned on first connect. Like ssh's
-// host-key-changed warning it refuses to proceed: the operator either
-// regenerated the cert (and should clear the stale pin) or the connection is
-// being intercepted.
+// certPinMismatchError refuses to proceed when a remote daemon's certificate no
+// longer matches the pinned one: it was regenerated, or the connection is being
+// intercepted.
 func certPinMismatchError(baseURL string, mismatch *apiclient.CertPinMismatchError) error {
 	path, err := pinStorePath()
 	if err != nil {
@@ -418,8 +369,6 @@ func certPinMismatchError(baseURL string, mismatch *apiclient.CertPinMismatchErr
 	}
 }
 
-// remoteManualTriggerDisabledError is returned when the task exists but has
-// manual_trigger = false, so it can't be triggered over the API.
 func remoteManualTriggerDisabledError(taskName string) error {
 	return &userFacingError{
 		title: fmt.Sprintf("task %q cannot be triggered over the API", taskName),
@@ -428,9 +377,8 @@ func remoteManualTriggerDisabledError(taskName string) error {
 	}
 }
 
-// standaloneManualTriggerDisabledError is the --standalone (no daemon)
-// sibling of remoteManualTriggerDisabledError: manual_trigger = false means
-// cron/schedule-only everywhere, not just over a daemon's API.
+// standaloneManualTriggerDisabledError: manual_trigger = false means
+// schedule-only everywhere, not just over a daemon's API.
 func standaloneManualTriggerDisabledError(taskName string) error {
 	return &userFacingError{
 		title: fmt.Sprintf("task %q cannot be run manually", taskName),
@@ -449,12 +397,9 @@ func standaloneSDKTaskError(taskName string) error {
 	}
 }
 
-// noConfigError is returned when the daemon can't find runwisp.toml and isn't
-// running under `runwisp station` (which tolerates an absent config and relies
-// on ad-hoc dispatch instead). It never substitutes a fallback config — a
-// missing file that silently ran something else would hide the operator's
-// actual mistake, so the daemon fails loudly and points at the two ways
-// forward: write one, or explore without one via the explicit demo command.
+// noConfigError is returned when runwisp.toml is missing and the daemon isn't in
+// station mode, which tolerates that. No fallback config is substituted, as that
+// would hide the operator's mistake.
 func noConfigError(path string) error {
 	return &userFacingError{
 		title: fmt.Sprintf("no runwisp.toml found at %s", configLocation(path)),

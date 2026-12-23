@@ -8,18 +8,10 @@ import (
 	"strings"
 )
 
-// ParseRunUserSpec splits a run-as spec of the form `user` or `user:group`
-// into its parts. Either side may be a name or a numeric id — this performs
-// shape validation only; OS resolution (name → uid/gid) happens at run time in
-// the executor, because the target account may not exist when the config is
-// validated.
-//
-// The `user:group` form mirrors `chown` and docker-compose's `user:` field; a
-// single `user` key is used (rather than separate user/group keys) because
-// `group` is already the task's UI grouping label.
-//
-// An empty spec yields empty parts and no error: the run keeps the daemon's
-// own identity.
+// ParseRunUserSpec splits `user` or `user:group`, each a name or a numeric id. It
+// checks only the shape: the executor resolves accounts at run time, since they
+// may not exist when the config is validated. An empty spec keeps the daemon's own
+// identity.
 func ParseRunUserSpec(spec string) (user, group string, err error) {
 	trimmed := strings.TrimSpace(spec)
 	if trimmed == "" {

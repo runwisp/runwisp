@@ -33,10 +33,8 @@ func runOpenAPI() error {
 	return nil
 }
 
-// openAPISpecJSON builds a server with minimal dependencies (only route
-// registration matters) and returns its OpenAPI 3.1 spec as indented JSON. It
-// is the single source of the spec bytes, shared by `runwisp openapi` and the
-// drift test that guards the committed openapi.json.
+// openAPISpecJSON needs only minimal dependencies, as only route registration
+// matters.
 func openAPISpecJSON() ([]byte, error) {
 	srv, err := server.New(server.Options{
 		Tasks:      runtime.NewTaskRegistry(nil),

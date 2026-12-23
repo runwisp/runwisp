@@ -199,7 +199,7 @@ func TestListenLogStream_KindLine(t *testing.T) {
 		Line: server.LogLineEntry{N: 1, Text: "hello"},
 	}
 	msg := listenLogStream("rid", ch)()
-	got, ok := msg.(uikit.LogLineMsg)
+	got, ok := msg.(uikit.LogStreamMsg)
 	require.True(t, ok)
 	assert.Equal(t, "rid", got.RunID)
 	assert.Equal(t, "hello", got.Line.Text)
@@ -209,37 +209,37 @@ func TestListenLogStream_KindRotated(t *testing.T) {
 	ch := make(chan apiclient.LogStreamMsg, 1)
 	ch <- apiclient.LogStreamMsg{
 		Kind:    apiclient.LogStreamMsgKindRotated,
-		Rotated: logstream.RotatedEvent{FirstAvailable: 100},
+		Rotated: logstream.LogRotatedEvent{FirstAvailable: 100},
 	}
 	msg := listenLogStream("rid", ch)()
-	got, ok := msg.(uikit.LogRotatedMsg)
+	got, ok := msg.(uikit.LogStreamMsg)
 	require.True(t, ok)
-	assert.EqualValues(t, 100, got.FirstAvailable)
+	assert.EqualValues(t, 100, got.Rotated.FirstAvailable)
 }
 
 func TestListenLogStream_KindDropped(t *testing.T) {
 	ch := make(chan apiclient.LogStreamMsg, 1)
 	ch <- apiclient.LogStreamMsg{
 		Kind:    apiclient.LogStreamMsgKindDropped,
-		Dropped: logstream.DroppedEvent{After: 5, Count: 7},
+		Dropped: logstream.LogDroppedEvent{After: 5, Count: 7},
 	}
 	msg := listenLogStream("rid", ch)()
-	got, ok := msg.(uikit.LogDroppedMsg)
+	got, ok := msg.(uikit.LogStreamMsg)
 	require.True(t, ok)
-	assert.EqualValues(t, 5, got.After)
-	assert.EqualValues(t, 7, got.Count)
+	assert.EqualValues(t, 5, got.Dropped.After)
+	assert.EqualValues(t, 7, got.Dropped.Count)
 }
 
 func TestListenLogStream_KindDone(t *testing.T) {
 	ch := make(chan apiclient.LogStreamMsg, 1)
 	ch <- apiclient.LogStreamMsg{
 		Kind: apiclient.LogStreamMsgKindDone,
-		Done: logstream.DoneEvent{FinalLine: 99},
+		Done: logstream.LogDoneEvent{FinalLine: 99},
 	}
 	msg := listenLogStream("rid", ch)()
 	got, ok := msg.(uikit.LogDoneMsg)
 	require.True(t, ok)
-	assert.EqualValues(t, 99, got.FinalLine)
+	assert.Equal(t, "rid", got.RunID)
 }
 
 func TestListenLogStream_KindErr(t *testing.T) {

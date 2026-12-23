@@ -1,24 +1,14 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Package keys is the single source of truth for the TUI's keyboard help text.
-//
-// The same keybindings are surfaced in three places: the contextual help bar
-// (tui/model_view.go), the help overlay (tui/helpdialog.go), and the
-// notifications panel header (tui/views/notifications/panel.go). Defining each
-// action once here means the three can never disagree about what a key does.
-//
-// A Binding carries both renderings an action needs: the spaced Keys/Desc the
-// overlay table shows, and the compact Bar segment the width-constrained help
-// bar shows. Where the bar wording is conditional (run-now vs restart) or a
-// one-off (exec header hints), the bar keeps that logic inline — only the
-// shared, repeated segments live here.
+// Package keys holds the TUI's keyboard help text, once per action, so the help
+// bar, the help overlay and the notifications header can't disagree. Hints that
+// are conditional or used once stay inline in the help bar.
 package keys
 
-// Binding is one keyboard action. Keys/Desc render the overlay table row; Bar
-// is the compact help-bar segment (empty when the action never appears in the
-// bar). Writes marks an action a read-only session can't take, so the overlay
-// leaves it out there.
+// Binding is one keyboard action. Keys and Desc are the overlay row, Bar the
+// help-bar segment (empty when it never appears there). Writes marks an action a
+// read-only session can't take.
 type Binding struct {
 	Keys   string
 	Desc   string
@@ -26,13 +16,11 @@ type Binding struct {
 	Writes bool
 }
 
-// Section groups bindings under a heading in the help overlay.
 type Section struct {
 	Title    string
 	Bindings []Binding
 }
 
-// Global actions available almost everywhere.
 var (
 	Help         = Binding{Keys: "?", Desc: "toggle this help", Bar: "? help"}
 	Quit         = Binding{Keys: "q / ctrl+c", Desc: "quit", Bar: "q/^C quit"}
@@ -41,12 +29,10 @@ var (
 	Debug        = Binding{Keys: "`", Desc: "open / close the daemon's log (Debug)"}
 	ReloadConfig = Binding{Keys: "R", Desc: "reload runwisp.toml", Bar: "R reload", Writes: true}
 	SearchLogs   = Binding{Keys: "/", Desc: "search logs of the focused task"}
-	// FilterTasks shares `/` with SearchLogs; it applies when the sidebar is
-	// focused, SearchLogs applies in an exec view / on the main panel.
+	// FilterTasks shares `/` with SearchLogs: it applies while the sidebar is focused.
 	FilterTasks = Binding{Keys: "/", Desc: "filter tasks (sidebar)", Bar: "/ filter"}
 )
 
-// Navigation between and within panels.
 var (
 	Move        = Binding{Keys: "↑↓ / kj", Desc: "move selection", Bar: "↑↓ navigate"}
 	SwitchPanel = Binding{Keys: "←→ / hl", Desc: "switch sidebar ↔ main panel"}
@@ -54,8 +40,8 @@ var (
 	Back        = Binding{Keys: "esc / ⌫", Desc: "back"}
 )
 
-// Task / run actions. RunNow, Restart and Start are the conditional forms the
-// bar picks between; the overlay shows the combined Run row.
+// RunNow, Restart and Start are the forms the bar picks between; the overlay
+// shows the combined Run row.
 var (
 	Run      = Binding{Keys: "r", Desc: "run now (task) · restart / start (service)", Writes: true}
 	RunNow   = Binding{Bar: "r run now"}
@@ -65,9 +51,8 @@ var (
 	OpenRun  = Binding{Keys: "enter", Desc: "open the selected run"}
 	TaskInfo = Binding{Keys: "i", Desc: "task health, or run details in a log view", Bar: "i details"}
 	Undo     = Binding{Keys: "u", Desc: "undo the last action (while the toast shows)", Bar: "u undo", Writes: true}
-	// Pause and Resume are the two bar forms of `p`, like RunNow and Restart.
-	Pause  = Binding{Keys: "p", Desc: "pause / resume the cron schedule", Bar: "p pause", Writes: true}
-	Resume = Binding{Bar: "p resume"}
+	Pause    = Binding{Keys: "p", Desc: "pause / resume the cron schedule", Bar: "p pause", Writes: true}
+	Resume   = Binding{Bar: "p resume"}
 )
 
 // Dashboard keys, active while a dashboard row has focus. f, o and / drive
@@ -80,14 +65,13 @@ var (
 	TaskSearch = Binding{Keys: "/", Desc: "search task names", Bar: "/ search"}
 )
 
-// Run-list filter action, active when the executions list is focused.
 var (
 	Filter = Binding{Keys: "f", Desc: "filter by status", Bar: "f filter"}
 	Sort   = Binding{Keys: "o", Desc: "sort: newest, oldest, longest, shortest first", Bar: "o sort"}
 )
 
-// Run-list multi-select actions. Select/SelectAll start a selection; the rest
-// act on it and only appear in the bar once one or more runs are selected.
+// Multi-select actions. All but Select and SelectAll appear in the bar only once
+// runs are selected.
 var (
 	Select      = Binding{Keys: "space", Desc: "select / deselect the run under the cursor", Bar: "space select", Writes: true}
 	SelectRange = Binding{Keys: "shift+↑↓", Desc: "extend the selection up / down", Writes: true}
@@ -120,7 +104,6 @@ var (
 	LogJump     = Binding{Bar: "G end  g top  pgup/pgdn page"}
 )
 
-// Agent-chat actions, in an exec view that shows a chat.
 var (
 	ChatLog   = Binding{Keys: "c", Desc: "switch between the agent chat and the log", Bar: "c log"}
 	LogChat   = Binding{Bar: "c chat"}
@@ -132,7 +115,6 @@ var (
 	NewLine   = Binding{Keys: "shift+enter / ^J", Desc: "new line in a reply", Bar: "shift+enter/^J new line", Writes: true}
 )
 
-// Run Now parameter dialog actions.
 var (
 	FlagToggle  = Binding{Keys: "space / ←→", Desc: "toggle a flag on/off", Writes: true}
 	ChooseOpt   = Binding{Keys: "←→ / hl", Desc: "choose an option", Writes: true}
@@ -140,17 +122,12 @@ var (
 	RunCancel   = Binding{Keys: "enter", Desc: "run · esc cancel", Writes: true}
 )
 
-// Notifications page actions. Navigation reuses Move; these add the
-// page-specific actions.
 var (
 	NotifOpen    = Binding{Keys: "enter", Desc: "open the run", Bar: "enter open"}
 	NotifRead    = Binding{Keys: "r", Desc: "mark read", Bar: "r mark read", Writes: true}
 	NotifReadAll = Binding{Keys: "a", Desc: "mark all read", Bar: "a all read", Writes: true}
 )
 
-// OverlaySections is the help overlay's full reference table, in display order.
-// Each row's Keys/Desc come from the bindings above, so the overlay and the
-// contextual bars are guaranteed consistent.
 var OverlaySections = []Section{
 	{Title: "Global", Bindings: []Binding{Help, Quit, NotifPanel, Warnings, ReloadConfig, SearchLogs, Debug}},
 	{Title: "Navigate", Bindings: []Binding{Move, SwitchPanel, Panels, Open, Back, FilterTasks}},

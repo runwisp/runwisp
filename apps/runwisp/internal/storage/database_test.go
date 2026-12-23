@@ -271,18 +271,18 @@ func TestDeleteOldRuns(t *testing.T) {
 		KeepFor: 24 * time.Hour,
 	}
 
-	selected, err := db.SelectOldRuns(ctx, task)
+	selected, err := db.SelectOldRunIDs(ctx, task)
 	require.NoError(t, err)
 	assert.Len(t, selected, 1)
-	assert.Equal(t, run1.ID, selected[0].ID)
+	assert.Equal(t, run1.ID, selected[0])
 
-	// SelectOldRuns is select-only: both rows must still be present.
+	// SelectOldRunIDs is select-only: both rows must still be present.
 	_, err = db.GetRun(ctx, run1.ID)
 	assert.NoError(t, err)
 	_, err = db.GetRun(ctx, run2.ID)
 	assert.NoError(t, err)
 
-	require.NoError(t, db.DeleteRunsByIDs(ctx, []string{selected[0].ID}))
+	require.NoError(t, db.DeleteRunsByIDs(ctx, []string{selected[0]}))
 
 	_, err = db.GetRun(ctx, run1.ID)
 	assert.Error(t, err)
@@ -308,13 +308,13 @@ func TestDeleteOldRunsSkipsNonTerminal(t *testing.T) {
 	pending := model.Run{ID: ulid.Make().String(), TaskName: "task1", Status: model.PhasePending, CreatedAt: old, TriggeredBy: model.TriggeredByCron}
 	require.NoError(t, db.CreateRun(ctx, &pending))
 
-	selected, err := db.SelectOldRuns(ctx, &model.Task{Name: "task1", KeepFor: 24 * time.Hour})
+	selected, err := db.SelectOldRunIDs(ctx, &model.Task{Name: "task1", KeepFor: 24 * time.Hour})
 	require.NoError(t, err)
 
 	require.Len(t, selected, 1)
-	assert.Equal(t, ended.ID, selected[0].ID)
+	assert.Equal(t, ended.ID, selected[0])
 
-	require.NoError(t, db.DeleteRunsByIDs(ctx, []string{selected[0].ID}))
+	require.NoError(t, db.DeleteRunsByIDs(ctx, []string{selected[0]}))
 
 	// The non-terminal runs must survive.
 	_, err = db.GetRun(ctx, running.ID)
@@ -343,7 +343,7 @@ func TestDeleteOldRunsByCount(t *testing.T) {
 		KeepRuns: new(2),
 	}
 
-	selected, err := db.SelectOldRuns(ctx, task)
+	selected, err := db.SelectOldRunIDs(ctx, task)
 	require.NoError(t, err)
 	assert.Len(t, selected, 1) // Should select the oldest one (1 out of 3, keeping 2)
 
@@ -352,11 +352,7 @@ func TestDeleteOldRunsByCount(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(3), count)
 
-	ids := make([]string, len(selected))
-	for i, r := range selected {
-		ids[i] = r.ID
-	}
-	require.NoError(t, db.DeleteRunsByIDs(ctx, ids))
+	require.NoError(t, db.DeleteRunsByIDs(ctx, selected))
 
 	count, err = db.CountRunsFiltered(ctx, model.RunFilter{TaskName: "task1"}, false)
 	require.NoError(t, err)
@@ -1152,10 +1148,10 @@ func TestSQLiteDatabase_ErrorPathsAfterClose(t *testing.T) {
 	})
 	assert.Error(t, err)
 
-	_, err = db.SelectOldRuns(ctx, &model.Task{Name: "t", KeepFor: 24 * time.Hour})
+	_, err = db.SelectOldRunIDs(ctx, &model.Task{Name: "t", KeepFor: 24 * time.Hour})
 	assert.Error(t, err)
 
-	_, err = db.SelectOldRuns(ctx, &model.Task{Name: "t", KeepRuns: new(5)})
+	_, err = db.SelectOldRunIDs(ctx, &model.Task{Name: "t", KeepRuns: new(5)})
 	assert.Error(t, err)
 
 	assert.Error(t, db.DeleteRunsByIDs(ctx, []string{"x"}))
@@ -1230,18 +1226,19 @@ func TestSelectOldRunsByAgeOrdersOldestFirst(t *testing.T) {
 	require.NoError(t, err)
 	defer db.Close()
 	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	oldest := base
-	middle := base.Add(time.Hour)
-	newest := base.Add(2 * time.Hour)
-	// Insert in non-sorted order so insertion order != age order.
-	for _, at := range []time.Time{newest, oldest, middle} {
+	// Inserted in non-sorted order so insertion order != age order.
+	const newest, oldest, middle = "newest", "oldest", "middle"
+	for _, run := range []struct {
+		id string
+		at time.Time
+	}{{newest, base.Add(2 * time.Hour)}, {oldest, base}, {middle, base.Add(time.Hour)}} {
 		require.NoError(t, db.CreateRun(ctx, &model.Run{
-			ID:          ulid.Make().String(),
+			ID:          run.id,
 			TaskName:    "t",
 			Status:      model.PhaseEnded,
 			EndReason:   new(model.ReasonSuccess),
 			TriggeredBy: model.TriggeredByAPI,
-			CreatedAt:   at,
+			CreatedAt:   run.at,
 		}))
 	}
 
@@ -1252,12 +1249,7 @@ func TestSelectOldRunsByAgeOrdersOldestFirst(t *testing.T) {
 		Limit:     2,
 	})
 	require.NoError(t, err)
-	require.Len(t, rows, 2)
-	assert.True(t, oldest.Equal(rows[0].CreatedAt), "oldest run must come first, got %s", rows[0].CreatedAt)
-	assert.True(t, middle.Equal(rows[1].CreatedAt), "second-oldest run must come next, got %s", rows[1].CreatedAt)
-	for _, r := range rows {
-		assert.False(t, newest.Equal(r.CreatedAt), "the newest run must not be evicted before older ones")
-	}
+	assert.Equal(t, []string{oldest, middle}, rows, "oldest runs must come first and the newest must stay")
 }
 
 // TestCreateRun_RejectsDuplicateLiveExecutionID pins the partial UNIQUE index

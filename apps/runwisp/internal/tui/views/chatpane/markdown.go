@@ -23,8 +23,8 @@ var (
 	mdInline = regexp.MustCompile("`([^`]+)`" + `|\*\*(.+?)\*\*|\[([^\]]+)\]\(([^)\s]+)\)|\*([^*\s](?:[^*]*[^*\s])?)\*`)
 )
 
-// markdown renders what an agent says as lines of at most w cells: headings,
-// lists, code, tables, bold, italic and links. Anything else stays as written.
+// markdown supports headings, lists, code, tables, bold, italic and links.
+// Anything else stays as written.
 func markdown(text string, w int) []string {
 	body := uikit.OnBg(uikit.ColorBg, uikit.ColorText)
 	var out []string
@@ -61,8 +61,8 @@ func markdown(text string, w int) []string {
 	return out
 }
 
-// until is the index of the first line from start on that stop holds for, or
-// the number of lines.
+// until is the index of the first line from start where stop holds, or the number
+// of lines.
 func until(lines []string, start int, stop func(string) bool) int {
 	for i := start; i < len(lines); i++ {
 		if stop(lines[i]) {
@@ -72,7 +72,6 @@ func until(lines []string, start int, stop func(string) bool) int {
 	return len(lines)
 }
 
-// listItem draws an mdItem match: its indent, its mark and its text.
 func listItem(item []string, body uikit.Ink, w int) []string {
 	mark := item[2]
 	if len(mark) == 1 {
@@ -82,7 +81,6 @@ func listItem(item []string, body uikit.Ink, w int) []string {
 	return hang(uikit.OnBg(uikit.ColorBg, uikit.ColorTextMuted).Render(indent+mark+" "), inline(item[3], body), w)
 }
 
-// inline styles the spans of one line of Markdown over base.
 func inline(text string, base uikit.Ink) string {
 	var b strings.Builder
 	write := func(style uikit.Ink, s string) {
@@ -113,7 +111,6 @@ func inline(text string, base uikit.Ink) string {
 	return b.String()
 }
 
-// tableLines draws a table as wide as it needs, or as wide as fits.
 func tableLines(head string, rows []string, w int) []string {
 	cells := func(line string) []string {
 		line = strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(line), "|"), "|")
@@ -146,8 +143,7 @@ func tableLines(head string, rows []string, w int) []string {
 	return strings.Split(t.Render(), "\n")
 }
 
-// codeLines draws text as it is on a surface of its own, breaking a line only
-// where the pane ends.
+// codeLines breaks a line only where the pane ends.
 func codeLines(lines []string, w int, bg, fg color.Color) []string {
 	style := uikit.OnBg(bg, fg)
 	var out []string
@@ -159,7 +155,7 @@ func codeLines(lines []string, w int, bg, fg color.Color) []string {
 	return out
 }
 
-// hang renders text behind lead, its further lines indented as far.
+// hang renders text behind lead and indents the further lines as far.
 func hang(lead, text string, w int) []string {
 	leadW := lipgloss.Width(lead)
 	lines := wrap(text, w-leadW)
@@ -173,13 +169,12 @@ func hang(lead, text string, w int) []string {
 	return lines
 }
 
-// wrap breaks styled text into lines of at most w cells.
 func wrap(text string, w int) []string {
 	return strings.Split(lipgloss.Wrap(text, max(w, 1), ""), "\n")
 }
 
-// plainLines splits text an agent or a tool wrote, without anything in it that
-// could drive the operator's terminal.
+// plainLines splits text an agent or a tool wrote, with anything that could drive
+// the operator's terminal removed.
 func plainLines(text string) []string {
 	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
 	for i, line := range lines {

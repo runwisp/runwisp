@@ -55,7 +55,7 @@ func TestReplyBlockedLeavesALiveQuestionOpen(t *testing.T) {
 	ended := ChatTurn{Run: model.Run{Status: model.PhaseEnded, AgentSession: &session}}
 	assert.Contains(t, srv.replyBlocked(context.Background(), task, ended), "manual_trigger")
 
-	srv.noAuth = true
+	srv.opts.NoAuth = true
 	assert.Contains(t, srv.replyBlocked(context.Background(), task, live), "RUNWISP_AUTH=off",
 		"over the network, an answer is refused as well")
 }

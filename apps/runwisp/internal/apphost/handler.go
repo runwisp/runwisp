@@ -15,8 +15,7 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
 
-// handlerRun is one run an app is serving. Its pipes feed the executor, which
-// writes the log, applies log caps and redaction, and publishes the lines.
+// handlerRun is one run an app is serving. Its pipes feed the executor.
 type handlerRun struct {
 	task    string
 	service bool
@@ -25,10 +24,9 @@ type handlerRun struct {
 	done           chan struct{}
 	once           sync.Once
 	code           int
-	// reason is the end reason the app reported with its exit: "" or
-	// skipped.
+	// reason is the end reason the app reported: "" or skipped.
 	reason model.EndReason
-	// why is why the app skipped the run, when it said.
+	// why is the app's skip reason, when it gave one.
 	why string
 }
 
@@ -43,13 +41,9 @@ func (r *handlerRun) finish(code int, reason model.EndReason, why string) {
 	})
 }
 
-// Start sends a handler run to the active app. Everything else a run gets
-// (timeout, retries, overlap, logs, notifications) is the executor's and the
-// run manager's, same as for a shell run.
-//
-// Stopping a run asks the app to stop it and waits up to the unit's
-// graceful_stop for its exit. A handler that ignores that is past the
-// daemon's reach, so the run ends there and its later output is dropped.
+// Start sends a run to the active app. A stop asks the app to stop it and waits
+// up to graceful_stop. A handler that ignores that can't be killed from here, so
+// the run ends and its later output is dropped.
 func (h *Host) Start(ctx context.Context, task *model.Task, run *model.Run, def model.ExecutionDef) (*executor.Process, error) {
 	if _, ok := def.(*model.SDKExecution); !ok {
 		return nil, fmt.Errorf("apphost received non-sdk execution: %s", def.ExecType())
@@ -57,7 +51,7 @@ func (h *Host) Start(ctx context.Context, task *model.Task, run *model.Run, def 
 	if run == nil {
 		return nil, errors.New("sdk runs need a run record")
 	}
-	// Also when ctx ends the wait: a daemon stopping after its last app left.
+	// ctx also ends the wait: a daemon may stop after its last app left.
 	s := h.active(ctx.Done())
 	if s == nil {
 		return nil, fmt.Errorf("no app is connected to run %q", task.Name)
@@ -67,16 +61,14 @@ func (h *Host) Start(ctx context.Context, task *model.Task, run *model.Run, def 
 	stderrR, stderrW := io.Pipe()
 	r := &handlerRun{task: task.Name, service: task.Kind.IsService(), stdout: stdoutW, stderr: stderrW, done: make(chan struct{})}
 	m := message{
-		Type: "run",
-		Run:  run.ID,
-		Task: task.Name,
-		// What a shell run would add; the app's own environment stays the app's.
+		Type:   "run",
+		Run:    run.ID,
+		Task:   task.Name,
 		Env:    runEnv(task, run),
 		Params: run.Params,
 	}
 	if run.TriggeredBy == model.TriggeredByCron {
-		// A cron run's CreatedAt is its tick, even when jitter or a queue
-		// started it later.
+		// A cron run's CreatedAt is its tick, even when jitter or a queue delayed it.
 		at := run.CreatedAt
 		m.At = &at
 	}
@@ -108,18 +100,14 @@ func (h *Host) Start(ctx context.Context, task *model.Task, run *model.Run, def 
 	}, nil
 }
 
-// runEnv is the env a run's callback gets: its instance index beneath what
-// a shell run would add from the task.
 func runEnv(task *model.Task, run *model.Run) map[string]string {
 	env := executor.InstanceIndexEnv(run)
 	maps.Copy(env, task.EnvOverlay(run.Params))
 	return env
 }
 
-// stopOnCancel asks the app to stop the run once its context ends (a stop,
-// timeout, overlap kill, or shutdown), then gives up on it after
-// graceful_stop, telling the app to kill what it can of it (a task file's
-// process).
+// stopOnCancel asks the app to stop the run once ctx ends, then gives up on it
+// after graceful_stop, telling the app to kill what it can.
 func (h *Host) stopOnCancel(ctx context.Context, s *session, id string, r *handlerRun, task *model.Task) {
 	select {
 	case <-r.done:

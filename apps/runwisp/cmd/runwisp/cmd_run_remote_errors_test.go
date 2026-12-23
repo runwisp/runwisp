@@ -179,9 +179,9 @@ func TestFollowRun_PollsWhenStreamEndsWithoutDone(t *testing.T) {
 
 	client := apiclient.New(srv.URL, "pw")
 	client.SetToken("tok")
-	code, _, err := followRun(t.Context(), client, "backup", "run-1", testFollowPace, os.Stdout)
+	run, err := followRun(t.Context(), client, "backup", "run-1", testFollowPace, os.Stdout)
 	require.NoError(t, err)
-	assert.Equal(t, 4, code, "exit code must come from the polled terminal run")
+	assert.Equal(t, 4, exitCodeFromRun(run), "exit code must come from the polled terminal run")
 }
 
 // TestFollowRun_ReconnectsAndPrintsTailWhenStreamDropsWithoutDone is the
@@ -230,10 +230,10 @@ func TestFollowRun_ReconnectsAndPrintsTailWhenStreamDropsWithoutDone(t *testing.
 
 	client := apiclient.New(srv.URL, "pw")
 	client.SetToken("tok")
-	code, _, err := followRun(t.Context(), client, "backup", "run-1", testFollowPace, os.Stdout)
+	run, err := followRun(t.Context(), client, "backup", "run-1", testFollowPace, os.Stdout)
 	require.NoError(t, wOut.Close())
 	require.NoError(t, err)
-	assert.Equal(t, 0, code)
+	assert.Equal(t, 0, exitCodeFromRun(run))
 
 	out, readErr := io.ReadAll(rOut)
 	require.NoError(t, readErr)

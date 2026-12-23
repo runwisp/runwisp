@@ -15,8 +15,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// validateOpts are the flags of `validate`. Now is read at the RunE boundary so
-// the schedule preview is a pure function of the config and that instant.
 type validateOpts struct {
 	JSON    bool
 	Explain bool
@@ -33,8 +31,8 @@ var validateCmd = &cobra.Command{
   runwisp validate -c ./deploy/runwisp.toml
   runwisp validate --explain   # each schedule in words, with its next firings
   runwisp validate --json   # machine-readable; errors carry key/line/column`,
-	// Only reads the config: no data dir to create, unlike the root's pre-run.
-	// An SDK validates on every schedule(), from wherever the app runs.
+	// Needs no data dir, unlike the root's pre-run: an SDK validates on every
+	// schedule(), from wherever the app runs.
 	PersistentPreRunE: func(cmd *cobra.Command, _ []string) error { return resolveFlags(cmd) },
 	RunE: func(cmd *cobra.Command, args []string) error {
 		f, err := withAppDocument(flags, cmd.InOrStdin(), validateApp)
@@ -51,8 +49,6 @@ func init() {
 	validateCmd.Flags().BoolVar(&validateApp, "app", false, appFlagUsage)
 }
 
-// loadValidateConfig loads f.CfgFile, or the document standing in for it under
-// `--app`.
 func loadValidateConfig(f Flags) (*config.Config, error) {
 	if f.ConfigDoc != nil {
 		return config.LoadDocument(f.CfgFile, f.ConfigDoc)
@@ -65,16 +61,9 @@ func loadValidateConfig(f Flags) (*config.Config, error) {
 var errAppSuppliesConfig = errors.New("this RunWisp gets its config from an app. " +
 	"Check it with the app's check command, such as `php artisan runwisp:check` or `php runwisp.php check`")
 
-// runValidate loads and validates f.CfgFile, or the document standing in for
-// it under `--app`. On success it prints a
-// short ✓ summary to w and returns nil; on failure it returns a userFacing
-// error so main.go renders the message in the same style as other CLI
-// errors. The summary covers the values an operator most often wants to
-// double-check after editing the file: task / service counts and the
-// resolved scheduler timezone (config-pinned vs system-detected).
-//
-// With opts.JSON, w receives a single validateJSONDoc instead (valid=false on
-// failure, still returning the error so the exit code stays non-zero).
+// runValidate prints a short summary to w, or returns a userFacing error. With
+// opts.JSON, w gets a single validateJSONDoc either way, and a failure still
+// returns the error for the exit code.
 func runValidate(w io.Writer, f Flags, opts validateOpts) error {
 	cfg, err := loadValidateConfig(f)
 	if errors.Is(err, fs.ErrNotExist) && f.ConfigDoc == nil && connectedAppDaemon(context.Background(), f) {
@@ -127,28 +116,24 @@ func runValidate(w io.Writer, f Flags, opts validateOpts) error {
 	if len(schedules) > 0 {
 		fmt.Fprintln(w)
 	}
-	// Advisory findings the daemon would log at boot — shown here so a CI
-	// `validate` run surfaces them before deploy. They don't affect exit code.
+	// Advisory findings the daemon would log at boot. They don't affect the exit
+	// code.
 	for _, warning := range config.Warnings(cfg) {
 		fmt.Fprintf(w, "! %s\n", warning)
 	}
 	for _, note := range validateNotes(cfg) {
 		fmt.Fprintf(w, "note: %s\n", note)
 	}
-	// Held tasks are not a finding — the config is fine, RunWisp is just standing
-	// down for cron — so they get their own block instead of another "!" line.
+	// Held tasks are no finding, the config is fine, so they get their own block.
 	held := config.Held(cfg)
 	printHeldBlock(w, held.Tasks, held.CronState)
 	return nil
 }
 
-// validateFailure reports a config that failed to load: as the JSON error
-// document with opts.JSON, and always as the error that sets the exit code.
 func validateFailure(w io.Writer, f Flags, opts validateOpts, err error) error {
 	if opts.JSON {
-		// Emit the error document to stdout so an agent never has to parse
-		// text to know validation failed; the returned error still drives a
-		// non-zero exit (and its human copy to stderr via main.go).
+		// An agent reads the failure from stdout; the returned error still drives a
+		// non-zero exit.
 		if werr := writeJSON(w, validateJSONDoc{
 			SchemaVersion: jsonSchemaVersion,
 			Valid:         false,

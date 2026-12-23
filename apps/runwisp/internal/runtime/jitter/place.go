@@ -1,16 +1,10 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Package jitter computes deterministic per-task start slots within their
-// jitter windows. It is pure geometry (no cron, no clock, no state), so the
-// same windows always yield the same slots.
-//
-// A slot is the latest a start may slip (its deadline). The runtime gate pulls
-// runs forward when the box is idle, so under congestion the slots act as a
-// release order rather than fixed delays. Within each cluster of overlapping
-// windows, slots maximize the smallest gap between consecutive starts, so a
-// backlog releases evenly instead of bursting at the window edge. Ties go
-// earliest-deadline-first: the tightest window takes the earlier slot.
+// Package jitter computes a start slot for each task within its jitter window. It
+// has no cron, clock or state: the same windows always yield the same slots. A
+// slot is a deadline, since the runtime gate starts runs early when the box is
+// idle.
 package jitter
 
 import (
@@ -19,22 +13,17 @@ import (
 	"time"
 )
 
-// Window is one task's placement constraint. Phase is the task's next fire
-// reduced to a 24-hour time-of-day dial (base mod 24h); Length is the spread
-// window, so the start may land anywhere in [Phase, Phase+Length]. Name breaks
-// ties deterministically and keys the returned offset map.
+// Window is one task's constraint. Phase is the next fire as a time of day (base
+// mod 24h); the start may land in [Phase, Phase+Length]. Name breaks ties.
 type Window struct {
 	Name   string
 	Phase  time.Duration
 	Length time.Duration
 }
 
-// Place returns each window's slot offset within [0, Length]. Windows are
-// grouped into clusters of chain-overlapping [Phase, Phase+Length] ranges and
-// each cluster is spread independently to maximize the minimum spacing between
-// consecutive starts; a lone window (or none) yields offset 0. The result is
-// keyed by Window.Name and is a deterministic function of the input — input
-// order does not matter.
+// Place returns each window's offset within [0, Length], by name. Every cluster of
+// overlapping windows is spread to maximize the smallest gap between starts, so a
+// backlog drains evenly. A lone window gets 0. Input order doesn't matter.
 func Place(windows []Window) map[string]time.Duration {
 	out := make(map[string]time.Duration, len(windows))
 	if len(windows) == 0 {
@@ -42,9 +31,8 @@ func Place(windows []Window) map[string]time.Duration {
 	}
 
 	ws := slices.Clone(windows)
-	// Earliest-deadline-first ordering: phase, then the tighter window, then
-	// name. The greedy left-pack below honours this order, so the tightest
-	// window takes the earliest slot.
+	// Earliest deadline first, so greedy gives the tightest window the earliest
+	// slot.
 	slices.SortFunc(ws, func(a, b Window) int {
 		return cmp.Or(
 			cmp.Compare(a.Phase, b.Phase),
@@ -59,11 +47,8 @@ func Place(windows []Window) map[string]time.Duration {
 	return out
 }
 
-// clusters splits phase-sorted windows into chains of overlapping ranges. A
-// window joins the running cluster while its Phase is at or before the
-// cluster's furthest end so far; a gap starts a new cluster. Spreading each
-// cluster on its own keeps a tight window in one group from compressing the
-// spread of an unrelated group.
+// clusters splits phase-sorted windows into chains of overlapping ranges, so a
+// tight window doesn't compress the spread of an unrelated group.
 func clusters(ws []Window) [][]Window {
 	var groups [][]Window
 	cur := []Window{ws[0]}
@@ -83,11 +68,8 @@ func clusters(ws []Window) [][]Window {
 	return append(groups, cur)
 }
 
-// spread places one cluster (phase-sorted, EDF-ordered) and writes each
-// window's offset into out. A single-window cluster sits at its phase; larger
-// clusters binary-search the largest gap g for which a left-packed greedy
-// placement fits every window. g=0 is always feasible (everyone at their
-// phase); the cluster's extent is an upper bound no gap can exceed.
+// spread binary-searches the largest gap for which greedy fits every window of the
+// cluster. A gap of 0 always fits.
 func spread(ws []Window, out map[string]time.Duration) {
 	if len(ws) == 1 {
 		out[ws[0].Name] = 0
@@ -117,11 +99,9 @@ func spread(ws []Window, out map[string]time.Duration) {
 	}
 }
 
-// greedy places windows left-to-right (sorted by phase), putting each at the
-// earliest point that is both inside its window and at least gap past the
-// previous start. It reports infeasible the moment a window can't satisfy both.
-// A suboptimal ordering can only make the search settle on a smaller gap, never
-// produce a start outside a window — so the returned placement is always valid.
+// greedy puts each window, in order, at the earliest point inside it that is at
+// least gap after the previous start; false if one doesn't fit. A suboptimal order
+// only leads to a smaller gap, never to a start outside a window.
 func greedy(ws []Window, gap time.Duration) ([]time.Duration, bool) {
 	starts := make([]time.Duration, len(ws))
 	var prev time.Duration

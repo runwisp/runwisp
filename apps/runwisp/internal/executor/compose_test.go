@@ -241,9 +241,7 @@ func TestComposeContainerName(t *testing.T) {
 	}{
 		{"myapp", "web", 0, "myapp_web_0"},
 		{"myapp", "web", 3, "myapp_web_3"},
-		{"", "web", 1, "web_1"},
 		{"myapp", "", 1, "myapp_1"},
-		{"", "", 0, ""},
 	}
 	for _, tc := range tests {
 		assert.Equal(t, tc.want, composeContainerName(tc.project, tc.service, tc.idx),

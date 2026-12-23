@@ -2,18 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type { Run, Trigger } from "@runwisp/common";
-import { displayStatus, TRIGGERS } from "@runwisp/common";
-import {
-    runPhaseOrder,
-    exitCodeRange,
-    runFilterParams,
-    FAILURE_STATUS_TOKEN,
-    RunMotion,
-    type ExitCodeRange,
-    type RunsListFilters,
-} from "@runwisp/ui";
+import { TRIGGERS } from "@runwisp/common";
+import { runPhaseOrder, runFilterParams, RunMotion, type RunsListFilters } from "@runwisp/ui";
 import { SvelteSet } from "svelte/reactivity";
 import { runsApi } from "#lib/api.ts";
+import { matchesFilter, parseFilter } from "#lib/utils/run-filter.ts";
 
 const PAGE_SIZE = 50;
 
@@ -82,47 +75,12 @@ function buildQuery(offset: number, f: RunsListFilters): RunsQuery {
     return params;
 }
 
-// Match a run's phase OR its end reason against the set, mirroring the server
-// gate, so a "failed" filter matches an ended run. The failure sentinel resolves
-// to the run's per-task `isFailure` classification, mirroring splitFailureToken +
-// the SQL is_failure OR-branch on the server.
-function matchesStatus(run: Run, statuses: string[]): boolean {
-    if (statuses.length === 0) return true;
-    if (statuses.includes(FAILURE_STATUS_TOKEN) && run.isFailure) return true;
-    const display = displayStatus(run.status, run.endReason);
-    return statuses.includes(display) || statuses.includes(run.status);
-}
-
-function matchesTimeRange(run: Run, after?: string, before?: string): boolean {
-    const created = Date.parse(run.createdAt);
-    if (after && created < Date.parse(after)) return false;
-    if (before && created > Date.parse(before)) return false;
-    return true;
-}
-
-// Exit-code gating mirrors the server's inclusive [min, max] range. In-flight
-// runs carry exitCode 0, so a positive lower bound drops them, exactly as the
-// server query would.
-function matchesExitCode(run: Run, range: ExitCodeRange): boolean {
-    if (range.min !== undefined && run.exitCode < range.min) return false;
-    if (range.max !== undefined && run.exitCode > range.max) return false;
-    return true;
-}
-
-function matchesSearch(run: Run, search: string): boolean {
-    const query = search.trim().toLowerCase();
-    if (!query) return true;
-    return run.id.toLowerCase().includes(query) || run.taskName.toLowerCase().includes(query);
-}
-
 function matchesFilters(run: Run, f: RunsListFilters): boolean {
-    if (f.taskName && run.taskName !== f.taskName) return false;
-    if (!matchesStatus(run, f.statuses)) return false;
-    if (!matchesTimeRange(run, f.createdAfter, f.createdBefore)) return false;
-    if (f.triggeredBy && run.triggeredBy !== f.triggeredBy) return false;
-    if (!matchesExitCode(run, exitCodeRange(f.exitCode))) return false;
-    if (f.retriesOnly === true && run.retryAttempt <= 0) return false;
-    return matchesSearch(run, f.search);
+    const params: Record<string, unknown> = { ...runFilterParams(f) };
+    return matchesFilter(
+        run,
+        parseFilter((key) => params[key]),
+    );
 }
 
 /** True when filters use the server default sort (createdAt DESC). */

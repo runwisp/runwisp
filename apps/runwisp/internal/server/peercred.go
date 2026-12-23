@@ -11,39 +11,30 @@ import (
 	"log/slog"
 )
 
-// localTrustedKey tags conns accepted on the daemon's Unix listener after
-// PEERCRED has verified the peer UID matches the daemon's own UID. Handlers
-// reach it via IsLocalTrusted.
+// localTrustedKey tags conns from the Unix listener whose peer UID was verified to
+// be the daemon's own.
 type localTrustedKey struct{}
 
-// IsLocalTrusted reports whether r was delivered on the Unix socket listener
-// by a peer matching the daemon's UID. It is the basis for the
-// authOrLocalTrusted middleware that skips session-token verification on the socket
-// path; loopback TCP requests still need a session token.
+// IsLocalTrusted reports whether r came over the Unix socket from the daemon's own
+// UID. Only that skips the session token; loopback TCP needs one.
 func IsLocalTrusted(r *http.Request) bool {
 	return IsLocalTrustedCtx(r.Context())
 }
 
-// IsLocalTrustedCtx is the context-only variant of IsLocalTrusted, intended
-// for huma handlers that receive a context.Context but no *http.Request.
-// Nothing outside this package can construct the localTrustedKey, so the flag
-// cannot be forged from another package's context value.
+// IsLocalTrustedCtx is for huma handlers. Only this package can construct
+// localTrustedKey, so nothing else can forge the flag.
 func IsLocalTrustedCtx(ctx context.Context) bool {
 	v, _ := ctx.Value(localTrustedKey{}).(bool)
 	return v
 }
 
-// isLocalCtx reports whether the request came from this machine: it arrived on
-// the Unix socket (PEERCRED-verified), or from a TCP loopback peer that was not
-// relayed by a proxy. The peer address comes from the value savePeerAddr stored
-// before the trusted-proxy XFF middleware could overwrite it, so a spoofed
-// X-Forwarded-For cannot forge loopback.
+// isLocalCtx reports whether the request came from this machine: over the Unix
+// socket, or from a loopback peer that no proxy relayed. It uses the address
+// savePeerAddr stored, so a spoofed X-Forwarded-For can't fake loopback.
 //
-// The proxied check is load-bearing, not defence in depth: with a same-host
-// reverse proxy (the documented public-exposure setup) every internet request
-// has a loopback peer, so loopback alone would hand the payload to anyone.
-// Used to gate GET /api/daemon/identity, whose payload (datadir, config and socket
-// paths) must never reach the network.
+// The proxied check is essential: behind a reverse proxy on the same host every
+// internet request has a loopback peer, and the paths this gates must never reach
+// the network.
 func isLocalCtx(ctx context.Context) bool {
 	if IsLocalTrustedCtx(ctx) {
 		return true
@@ -56,8 +47,7 @@ func isLocalCtx(ctx context.Context) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// hostFromAddr extracts the host portion of a "host:port" address, or returns
-// addr unchanged if it isn't in that form.
+// hostFromAddr returns addr unchanged when it isn't "host:port".
 func hostFromAddr(addr string) string {
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
@@ -66,11 +56,9 @@ func hostFromAddr(addr string) string {
 	return host
 }
 
-// peercredListener wraps a Unix-socket listener and rejects any accepted conn
-// whose peer UID is not selfUID. It exists so the second http.Server (which
-// is the one tagging requests as local-trusted via ConnContext) only ever
-// runs for verified-peer conns; mismatches are closed before ConnContext
-// fires, so a misconfigured socket-file mode cannot leak the bypass.
+// peercredListener closes conns whose peer UID isn't selfUID, before ConnContext
+// can tag them as local-trusted. So a wrong mode on the socket file can't leak the
+// bypass.
 type peercredListener struct {
 	net.Listener
 	selfUID uint32

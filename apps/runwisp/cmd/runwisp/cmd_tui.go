@@ -62,16 +62,12 @@ func runTUIClient(ctx context.Context, f Flags) error {
 	return runTUIConnect(ctx, client)
 }
 
-// maxRemotePasswordPrompts bounds the interactive re-prompt loop so a wrong
-// password doesn't trap the operator; env-var and non-terminal auth are always
-// single-shot.
+// maxRemotePasswordPrompts bounds the interactive re-prompts; env-var and
+// non-terminal auth get one attempt.
 const maxRemotePasswordPrompts = 3
 
-// runTUIViaRemote attaches the TUI to a daemon over HTTP. It dials the daemon
-// the way run --url does (pinned cert, health probe), checks whether auth is
-// required (so a RUNWISP_AUTH=off daemon connects with none), authenticates
-// via CHAP when needed (reusing a cached session token), then hands the client to the
-// shared TUI launch path.
+// runTUIViaRemote attaches the TUI to a daemon over HTTP. It checks whether auth
+// is required first, so a RUNWISP_AUTH=off daemon connects without a password.
 func runTUIViaRemote(ctx context.Context, baseURL, envPassword string) error {
 	client, err := dialRemote(ctx, baseURL, envPassword)
 	if err != nil {
@@ -92,11 +88,9 @@ func runTUIViaRemote(ctx context.Context, baseURL, envPassword string) error {
 	return launchConnectedTUI(ctx, client, tuiConnectMode{remote: true, connBaseURL: baseURL})
 }
 
-// authenticateRemoteTUI returns an authenticated, cert-pinned client for
-// baseURL. It reuses a cached session token when one is valid; otherwise it
-// resolves a password (envPassword or a no-echo prompt) and runs the CHAP
-// handshake, caching the resulting token and re-prompting on a wrong password
-// when interactive.
+// authenticateRemoteTUI reuses a cached session token when it is valid, else logs
+// in with envPassword or a prompt, asking again on a wrong password when
+// interactive.
 func authenticateRemoteTUI(ctx context.Context, baseURL, envPassword string) (*apiclient.Client, error) {
 	if client := reuseRemoteSession(ctx, baseURL, "", loadCachedToken(baseURL)); client != nil {
 		return client, nil
@@ -121,8 +115,6 @@ func authenticateRemoteTUI(ctx context.Context, baseURL, envPassword string) (*a
 			storeCachedToken(baseURL, password, client.Token())
 			return client, nil
 		}
-		// Only an interactive prompt is worth retrying; an env-var password
-		// is fixed, so fail fast rather than loop on the same value.
 		if errors.Is(authErr, apiclient.ErrUnauthorized) && interactive && envPassword == "" && attempt < maxRemotePasswordPrompts {
 			fmt.Fprintln(os.Stderr, "Incorrect password, try again.")
 			continue
@@ -131,11 +123,9 @@ func authenticateRemoteTUI(ctx context.Context, baseURL, envPassword string) (*a
 	}
 }
 
-// reuseRemoteSession returns a client carrying the cached token, or nil when
-// there is none or the daemon no longer accepts it. The TUI has no 401 retry of
-// its own, so a token the daemon rejects (an older daemon's JWT, a changed
-// password) must fall through to the handshake here rather than open a TUI
-// that can't load anything.
+// reuseRemoteSession returns nil when there is no cached token or the daemon no
+// longer accepts it. The TUI has no 401 retry of its own, so a rejected token
+// must fall through to the login here.
 func reuseRemoteSession(ctx context.Context, baseURL, password, token string) *apiclient.Client {
 	if token == "" {
 		return nil
@@ -148,10 +138,8 @@ func reuseRemoteSession(ctx context.Context, baseURL, password, token string) *a
 	return client
 }
 
-// resolveRemotePassword yields the password for the CHAP handshake: the
-// RUNWISP_PASSWORD env var when set, else a no-echo terminal prompt. A
-// non-interactive session with no env var is a hard error — there is nowhere
-// safe to read the password from.
+// resolveRemotePassword uses envPassword when set, else a no-echo prompt. Without
+// either there is nowhere safe to read it from, so that is an error.
 func resolveRemotePassword(baseURL, envPassword string, interactive bool) (string, error) {
 	if envPassword != "" {
 		return envPassword, nil
@@ -165,8 +153,7 @@ func resolveRemotePassword(baseURL, envPassword string, interactive bool) (strin
 	return promptPassword(fmt.Sprintf("Password for %s: ", baseURL))
 }
 
-// promptPassword reads a line from the terminal without echoing it. Writing the
-// prompt and trailing newline to stderr keeps stdout clean for any callers that
+// promptPassword prints to stderr, which keeps stdout clean for callers that
 // capture it.
 func promptPassword(prompt string) (string, error) {
 	fmt.Fprint(os.Stderr, prompt)

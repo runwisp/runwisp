@@ -4,8 +4,8 @@
 <script lang="ts">
     import { CircleAlert, Clock } from "@lucide/svelte";
     import { formatDurationExact, parseDuration } from "../utils/format.js";
-
-    type InputSize = "sm" | "md" | "lg";
+    import FormField from "./FormField.svelte";
+    import { inputClasses, type InputSize } from "./input-styles.js";
 
     interface Props {
         id?: string;
@@ -39,31 +39,12 @@
     let parsedHuman = $state("");
     let isFocused = $state(false);
 
-    const sizeClasses: Record<InputSize, string> = {
-        sm: "text-sm px-3 py-1.5",
-        md: "text-sm px-3.5 py-2",
-        lg: "text-base px-4 py-2.5",
-    };
+    const showParsed = $derived(isFocused && Boolean(parsedHuman));
 
-    const inputClasses = `
-        w-full rounded-[3px] border font-mono
-        bg-surface-raised text-on-surface placeholder:text-on-surface-faint
-        focus:outline-none focus:border-ring focus:ring-1 focus:ring-ring
-        disabled:bg-surface-sunken disabled:text-on-surface-muted disabled:cursor-not-allowed
-            `;
-
-    const normalBorder = "border-outline hover:border-outline-hover shadow-sm";
-    const errorBorder =
-        "border-danger-surface focus:border-danger-surface focus:ring-danger-surface";
-
-    function updateFromValue() {
+    $effect(() => {
         if (!isFocused) {
             textValue = value != null ? formatDurationExact(value) : "";
         }
-    }
-
-    $effect(() => {
-        updateFromValue();
     });
 
     function handleInput(e: Event & { currentTarget: EventTarget & HTMLInputElement }) {
@@ -87,18 +68,17 @@
 
     function handleBlur() {
         isFocused = false;
-        textValue = value != null ? formatDurationExact(value) : "";
         parsedHuman = "";
     }
 </script>
 
-<div class="space-y-1.5 {className}">
-    {#if label}
-        <label for={inputId} class="block font-mono text-xs font-medium text-on-surface-muted">
-            {label}
-        </label>
-    {/if}
-
+<FormField
+    id={inputId}
+    {label}
+    hint={showParsed ? undefined : hint}
+    error={showParsed ? undefined : error}
+    class={className}
+>
     <div class="group relative">
         <div
             class="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-on-surface-faint group-focus-within:text-primary"
@@ -110,9 +90,7 @@
             id={inputId}
             type="text"
             class="
-                {inputClasses}
-                {sizeClasses[size]}
-                {error ? errorBorder : normalBorder}
+                {inputClasses(size, Boolean(error))}
                 pl-10
                 {error ? 'pr-10' : ''}
             "
@@ -135,15 +113,9 @@
         {/if}
     </div>
 
-    {#if parsedHuman && isFocused}
+    {#if showParsed}
         <p class="font-sans text-xs font-medium text-primary">
             {parsedHuman}
         </p>
-    {:else if error}
-        <p class="font-sans text-xs text-danger-soft-text">
-            {error}
-        </p>
-    {:else if hint}
-        <p class="font-sans text-xs text-on-surface-muted">{hint}</p>
     {/if}
-</div>
+</FormField>

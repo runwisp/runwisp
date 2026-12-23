@@ -9,11 +9,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// serviceCmd is the parent group for autostart wiring. Child commands
-// hook into systemd (Linux/WSL) or launchd (macOS) so the daemon
-// survives a reboot. `runwisp status` answers "is the daemon alive
-// right now?"; `runwisp service status` answers "is autostart wired
-// up?".
 var serviceCmd = &cobra.Command{
 	Use:   "service",
 	Short: "Manage RunWisp autostart (systemd on Linux/WSL, launchd on macOS)",
@@ -26,28 +21,21 @@ var serviceCmd = &cobra.Command{
 This is OS integration only — it never edits runwisp.toml.
 
 For "is the daemon alive right now?" use 'runwisp status' instead.`,
-	// Service commands describe a future data dir (baked into the unit) —
-	// they do not write to it, so this replaces the root PersistentPreRunE
-	// rather than inheriting it: that one would mkdir paths the operator
-	// has not consented to yet. Cobra runs only the nearest hook, so
-	// everything else the root one does has to be repeated here — in
-	// particular resolvePathDefaults, without which --config/--data left
-	// unset stay empty strings and a system install bakes an empty path
-	// into the unit.
+	// Replaces the root pre-run, which would create a data dir the operator has not
+	// consented to yet. Cobra runs only the nearest hook, so the rest of the root
+	// one has to be repeated: without resolvePathDefaults an unset --config or
+	// --data would bake an empty path into the unit.
 	PersistentPreRunE: servicePathPreRun,
 }
 
-// servicePathPreRun is the pre-run for commands that describe a data dir they are
-// about to bake into a unit rather than one they write to now. Shared with
-// `runwisp takeover`, which installs the same unit from outside this subtree.
+// servicePathPreRun is for commands that bake a data dir into a unit rather than
+// write to it now.
 func servicePathPreRun(cmd *cobra.Command, _ []string) error {
 	if err := resolveLogConfig(); err != nil {
 		return err
 	}
-	// The port is baked into the unit, so the RUNWISP_PORT fallback has to
-	// apply here too: without it `RUNWISP_PORT=8080 sudo runwisp takeover`
-	// writes a unit pinned to a port the operator never asked for, and the
-	// daemon it starts binds somewhere they aren't looking.
+	// The port is baked into the unit, so the RUNWISP_PORT fallback has to apply
+	// here too.
 	if err := resolvePortConfig(cmd); err != nil {
 		return err
 	}

@@ -9,8 +9,6 @@ import (
 	"context"
 	"strings"
 	"time"
-
-	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
 
 const claimExpiredSoftDeletes = `-- name: ClaimExpiredSoftDeletes :many
@@ -39,62 +37,6 @@ func (q *Queries) ClaimExpiredSoftDeletes(ctx context.Context, deletedAt *time.T
 	items := []ClaimExpiredSoftDeletesRow{}
 	for rows.Next() {
 		var i ClaimExpiredSoftDeletesRow
-		if err := rows.Scan(&i.ID, &i.TaskName, &i.CreatedAt); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const resolveSelectorIDsByIDs = `-- name: ResolveSelectorIDsByIDs :many
-SELECT id, task_name, created_at FROM runs
-WHERE deleted_at IS NULL
-  AND (?1 IS NULL OR status = ?1)
-  AND id IN (/*SLICE:ids*/?)
-`
-
-type ResolveSelectorIDsByIDsParams struct {
-	BulkStatusFilter interface{} `json:"bulk_status_filter"`
-	Ids              []string    `json:"ids"`
-}
-
-type ResolveSelectorIDsByIDsRow struct {
-	ID        string    `json:"id"`
-	TaskName  string    `json:"task_name"`
-	CreatedAt time.Time `json:"created_at"`
-}
-
-// Slice must come AFTER scalar args. sqlc emits `?N` for named scalars and
-// positional `?` for slices; it appends scalar params to queryParams first,
-// then expands the slice. Putting `id IN (?, ?...)` first would shift the
-// `?N` positions, so the slice is placed at the end.
-func (q *Queries) ResolveSelectorIDsByIDs(ctx context.Context, arg ResolveSelectorIDsByIDsParams) ([]ResolveSelectorIDsByIDsRow, error) {
-	query := resolveSelectorIDsByIDs
-	var queryParams []interface{}
-	queryParams = append(queryParams, arg.BulkStatusFilter)
-	if len(arg.Ids) > 0 {
-		for _, v := range arg.Ids {
-			queryParams = append(queryParams, v)
-		}
-		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(arg.Ids))[1:], 1)
-	} else {
-		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
-	}
-	rows, err := q.db.QueryContext(ctx, query, queryParams...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ResolveSelectorIDsByIDsRow{}
-	for rows.Next() {
-		var i ResolveSelectorIDsByIDsRow
 		if err := rows.Scan(&i.ID, &i.TaskName, &i.CreatedAt); err != nil {
 			return nil, err
 		}
@@ -171,61 +113,6 @@ func (q *Queries) RestoreRunsByIDs(ctx context.Context, ids []string) ([]Run, er
 			&i.Message,
 			&i.WaitingSince,
 		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const softDeleteRunsByIDs = `-- name: SoftDeleteRunsByIDs :many
-UPDATE runs SET deleted_at = ?1
-WHERE deleted_at IS NULL AND purge_pending = 0
-  AND status = ?2
-  AND id IN (/*SLICE:ids*/?)
-RETURNING id, task_name, created_at
-`
-
-type SoftDeleteRunsByIDsParams struct {
-	DeletedAt   *time.Time     `json:"deleted_at"`
-	StatusPhase model.RunPhase `json:"status_phase"`
-	Ids         []string       `json:"ids"`
-}
-
-type SoftDeleteRunsByIDsRow struct {
-	ID        string    `json:"id"`
-	TaskName  string    `json:"task_name"`
-	CreatedAt time.Time `json:"created_at"`
-}
-
-func (q *Queries) SoftDeleteRunsByIDs(ctx context.Context, arg SoftDeleteRunsByIDsParams) ([]SoftDeleteRunsByIDsRow, error) {
-	query := softDeleteRunsByIDs
-	var queryParams []interface{}
-	queryParams = append(queryParams, arg.DeletedAt)
-	queryParams = append(queryParams, arg.StatusPhase)
-	if len(arg.Ids) > 0 {
-		for _, v := range arg.Ids {
-			queryParams = append(queryParams, v)
-		}
-		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(arg.Ids))[1:], 1)
-	} else {
-		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
-	}
-	rows, err := q.db.QueryContext(ctx, query, queryParams...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []SoftDeleteRunsByIDsRow{}
-	for rows.Next() {
-		var i SoftDeleteRunsByIDsRow
-		if err := rows.Scan(&i.ID, &i.TaskName, &i.CreatedAt); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

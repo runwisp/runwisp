@@ -19,19 +19,16 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/netguard"
 )
 
-// blockedMetadataHosts are well-known cloud-metadata endpoints that must never
-// be reachable from user-authored tasks. This is a hostname-string guard; the
-// IP-literal metadata addresses (169.254.169.254, 100.100.100.200, 192.0.0.192)
-// are all inside netguard's blocked prefixes and rejected at IP resolution.
+// blockedMetadataHosts are cloud metadata names tasks must never reach. The
+// metadata IPs are also in netguard's blocked prefixes.
 var blockedMetadataHosts = []string{"metadata.google.internal", "169.254.169.254"}
 
-// validateHTTPURL blocks requests to private/internal network addresses (SSRF protection).
+// validateHTTPURL is the SSRF guard: no private or internal addresses.
 func validateHTTPURL(rawURL string) error {
 	parsed, err := url.Parse(rawURL)
 	if err != nil {
-		// url.Parse errors may include the full input string, including a
-		// credential-bearing query. The caller surfaces validation errors in run
-		// records, so keep parser details out of the error.
+		// A url.Parse error may include the URL with a credential in its query, and
+		// this error lands in the run record.
 		return errors.New("invalid URL")
 	}
 
@@ -50,91 +47,19 @@ func validateHTTPURL(rawURL string) error {
 		}
 	}
 
-	// Resolve and check for private/loopback IPs
 	ips, err := net.LookupHost(hostname)
 	if err != nil {
 		return fmt.Errorf("failed to resolve host %q: %w", hostname, err)
 	}
-	for _, ipStr := range ips {
-		if err := rejectPrivateIP(hostname, ipStr); err != nil {
-			return err
-		}
-	}
-
-	return nil
+	return netguard.CheckAddresses(hostname, ips, false)
 }
 
-// rejectPrivateIP returns an error unless ipStr is a publicly routable unicast
-// address, delegating the range checks to the shared netguard validator.
-func rejectPrivateIP(hostname, ipStr string) error {
-	ip := net.ParseIP(ipStr)
-	if ip == nil {
-		return fmt.Errorf("failed to parse IP %q for host %s", ipStr, hostname)
-	}
-	if err := netguard.RejectNonPublicIP(ip); err != nil {
-		return fmt.Errorf("requests to %s (%s) are blocked: %w", hostname, ipStr, err)
-	}
-	return nil
-}
-
-// ssrfSafeDialer returns a DialContext that resolves the hostname at connection
-// time and validates all resolved IPs before dialing, preventing DNS rebinding attacks.
-// Go's http.Transport still uses the original hostname for TLS SNI and certificate
-// verification even though the TCP connection targets the pre-resolved IP.
-func ssrfSafeDialer() func(ctx context.Context, network, addr string) (net.Conn, error) {
-	base := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
-	return func(ctx context.Context, network, addr string) (net.Conn, error) {
-		host, port, err := net.SplitHostPort(addr)
-		if err != nil {
-			return nil, err
-		}
-
-		ips, err := net.DefaultResolver.LookupHost(ctx, host)
-		if err != nil {
-			return nil, fmt.Errorf("failed to resolve host %q: %w", host, err)
-		}
-		if len(ips) == 0 {
-			return nil, fmt.Errorf("no addresses found for host %q", host)
-		}
-
-		for _, ipStr := range ips {
-			if err := rejectPrivateIP(host, ipStr); err != nil {
-				return nil, err
-			}
-		}
-
-		// Dial the pre-resolved IPs directly; the Transport manages TLS using
-		// the original hostname for SNI and certificate verification.
-		return dialAny(ctx, base.DialContext, network, ips, port)
-	}
-}
-
-// dialAny tries each validated IP in order and returns the first connection, so
-// a multi-record host whose first address is unreachable (a down server, a
-// broken IPv6 route) still connects through a later one like a plain net.Dial.
-func dialAny(ctx context.Context, dial func(ctx context.Context, network, addr string) (net.Conn, error), network string, ips []string, port string) (net.Conn, error) {
-	var errs []error
-	for _, ip := range ips {
-		conn, err := dial(ctx, network, net.JoinHostPort(ip, port))
-		if err == nil {
-			return conn, nil
-		}
-		errs = append(errs, err)
-		if ctx.Err() != nil {
-			break
-		}
-	}
-	return nil, errors.Join(errs...)
-}
-
-// HTTPBackend executes HTTP requests and streams the response as output.
 type HTTPBackend struct {
 	Client *http.Client
 }
 
-// Start runs def with its `${NAME}` references resolved against the run's
-// env (see interpolateHTTP). The resolved values print in the request dump
-// like any other output, so the executor's redactor masks a secret's value.
+// Start resolves def's `${NAME}` references against the run's env. The values
+// print in the request dump, where the executor's redactor masks secrets.
 func (b *HTTPBackend) Start(ctx context.Context, task *model.Task, run *model.Run, def model.ExecutionDef) (*Process, error) {
 	httpDef, ok := def.(*model.HTTPExecution)
 	if !ok {
@@ -158,9 +83,8 @@ func (b *HTTPBackend) Start(ctx context.Context, task *model.Task, run *model.Ru
 // envRefPattern matches `$${` (an escaped literal `${`) or a `${NAME}` reference.
 var envRefPattern = regexp.MustCompile(`\$\$\{|\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
 
-// interpolateEnv replaces each `${NAME}` in s with env's NAME and each `$${`
-// with `${`. A NAME env doesn't hold stays as written, so text that already
-// contained `${...}` before references existed is unchanged.
+// interpolateEnv replaces `${NAME}` with env's NAME and `$${` with `${`. An
+// unknown NAME stays as written.
 func interpolateEnv(s string, env map[string]string) string {
 	if !strings.Contains(s, "${") {
 		return s
@@ -176,8 +100,8 @@ func interpolateEnv(s string, env map[string]string) string {
 	})
 }
 
-// interpolateHTTP returns a copy of def with env references resolved in its
-// URL, header values, JSON body and form field values. Keys stay literal.
+// interpolateHTTP resolves references in the URL, header values, JSON body and
+// form values. Keys stay literal.
 func interpolateHTTP(def *model.HTTPExecution, env map[string]string) *model.HTTPExecution {
 	out := *def
 	out.URL = interpolateEnv(def.URL, env)
@@ -202,10 +126,8 @@ func interpolateValues(in []model.KeyValue, env map[string]string) []model.KeyVa
 	return out
 }
 
-// startProcess wires up a pipe, kicks off the execute goroutine, and packages
-// the result into a Process. Extracted from Start so unit tests can exercise
-// the goroutine/Process bookkeeping without going through validateHTTPURL,
-// which rejects loopback addresses used by httptest.
+// startProcess runs the request behind a pipe. It is apart from Start so tests
+// can skip validateHTTPURL, which rejects httptest's loopback addresses.
 func (b *HTTPBackend) startProcess(ctx context.Context, httpDef *model.HTTPExecution) *Process {
 	pr, pw := io.Pipe()
 	var exitCode int
@@ -305,11 +227,9 @@ func (b *HTTPBackend) buildBody(body *model.HTTPBody) (io.Reader, string, error)
 	}
 }
 
-// redactURL removes URL credentials before they reach a run log. Query values
-// often carry API keys, signatures, or access tokens, so only the parameter
-// names stay visible; the path stays so tasks hitting one host remain
-// distinguishable. The URL was already validated by validateHTTPURL; returning
-// the raw string on parse error would leak, so the whole value is blanked.
+// redactURL hides query values, which often carry API keys, before the URL
+// reaches a run log. The parameter names and path stay to tell requests apart.
+// A URL that doesn't parse is blanked whole.
 func redactURL(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil {
@@ -325,16 +245,14 @@ func redactURL(raw string) string {
 		}
 		u.RawQuery = query.Encode()
 	}
-	// Usernames often hold API keys when a URL omits a password. URL.Redacted
-	// only masks the password, so remove all userinfo before logging.
+	// URL.Redacted only masks the password, but usernames often hold API keys.
 	u.User = nil
 	u.Fragment = ""
 	return u.Redacted()
 }
 
-// redactRequestError removes the URL carried by net/http's url.Error. Query
-// values can contain credentials and are already printed separately in
-// redacted form above; emitting url.Error directly would persist them.
+// redactRequestError drops the URL from net/http's url.Error, since its query
+// can hold credentials.
 func redactRequestError(err error) string {
 	if urlErr, ok := errors.AsType[*url.Error](err); ok {
 		return fmt.Sprintf("%s: %v", urlErr.Op, urlErr.Err)
@@ -342,9 +260,8 @@ func redactRequestError(err error) string {
 	return err.Error()
 }
 
-// redactHeaderValue hides the values of headers that commonly carry
-// credentials, so request/response header dumps in the run log don't persist
-// bearer tokens, cookies, or API keys to disk (viewable over API/SSE).
+// redactHeaderValue hides headers that carry credentials from the run log,
+// which is stored on disk and served over the API.
 func redactHeaderValue(key, value string) string {
 	switch strings.ToLower(key) {
 	case "location", "content-location", "referer":
@@ -373,8 +290,8 @@ func (b *HTTPBackend) httpClient() *http.Client {
 	}
 	return &http.Client{
 		Timeout:   5 * time.Minute,
-		Transport: &http.Transport{DialContext: ssrfSafeDialer()},
-		// Re-validate each redirect destination to prevent redirect-based SSRF.
+		Transport: &http.Transport{DialContext: netguard.DialContext("")},
+		// Every redirect target is checked too, or a redirect gets around the guard.
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 10 {
 				return fmt.Errorf("stopped after 10 redirects")
@@ -387,10 +304,9 @@ func (b *HTTPBackend) httpClient() *http.Client {
 	}
 }
 
-// stripCrossHostHeaders drops credential-looking headers and the Referer before
-// a redirect leaves the configured host. net/http strips only Authorization and
-// Cookie there, so a custom X-API-Key would otherwise follow an open redirect,
-// and its Referer would carry the original URL's query to the new host.
+// stripCrossHostHeaders drops credential headers and the Referer when a
+// redirect leaves the host. net/http strips only Authorization and Cookie, so
+// an X-API-Key or the original URL's query would follow an open redirect.
 func stripCrossHostHeaders(h http.Header) {
 	for key := range h {
 		if isSensitiveHeader(key) || strings.EqualFold(key, "Referer") {

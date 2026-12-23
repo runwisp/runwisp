@@ -1,10 +1,9 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Package configload turns a parsed config.NotifyConfig into the runtime
-// objects the notify.Service needs: channel.NotifierSpec values and compiled
-// notify.Rule predicates. The split exists so the internal/config package
-// stays free of runtime types.
+// Package configload turns a parsed config.NotifyConfig into the notifier specs
+// and routing rules notify.Service needs, so internal/config stays free of
+// runtime types.
 package configload
 
 import (
@@ -16,19 +15,13 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/notify/render"
 )
 
-// ResolvedNotify carries everything the daemon needs to construct a
-// notify.Service: notifier specs and compiled routing rules.
 type ResolvedNotify struct {
 	Notifiers []channel.NotifierSpec
 	Rules     []notify.Rule
 }
 
-// Resolve takes the post-parse config and produces a ready-to-use
-// ResolvedNotify. Secret values (webhook URLs, tokens, passwords) arrive
-// final — ${VAR} / ${file:...} substitution already ran at config load. The
-// renderCtx carries per-daemon values (external URL, fingerprint, output-tail
-// reader) that bind into each channel's template func map. Route-to-notifier
-// references were already validated at config load.
+// Resolve builds the specs and rules. Secrets are already substituted and
+// route-to-notifier references validated at config load.
 func Resolve(cfg config.NotifyConfig, renderCtx render.TemplateContext) ResolvedNotify {
 	specs := make([]channel.NotifierSpec, 0, len(cfg.Notifiers))
 	for _, n := range cfg.Notifiers {

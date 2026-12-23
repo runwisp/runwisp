@@ -11,27 +11,19 @@ import (
 	"strings"
 )
 
-// ResolveBinaryOptions configures ResolveBinary.
 type ResolveBinaryOptions struct {
-	// ExecutablePath is os.Executable() — injected for testability.
 	ExecutablePath string
-	// EvalSymlinks resolves symlinks (typically filepath.EvalSymlinks).
-	EvalSymlinks func(string) (string, error)
-	// HomeDir is the user's home directory (injected for tests).
-	HomeDir string
-	// Stat reports the resolved binary's file info (typically os.Stat). When
-	// non-nil, ResolveBinary requires the resolved path to be a regular,
-	// executable file — the unit bakes this path into a root-run ExecStart, so
-	// a dangling symlink or a non-executable target must fail the install rather
-	// than be written and boot-looped. Left nil only by pure unit tests that
-	// exercise path logic without a real filesystem.
+	EvalSymlinks   func(string) (string, error)
+	HomeDir        string
+	// Stat, when non-nil, makes ResolveBinary require a regular, executable
+	// file: the unit bakes the path into a root-run ExecStart. Nil only in
+	// tests without a real filesystem.
 	Stat func(string) (os.FileInfo, error)
 }
 
-// ResolveBinary picks the binary path baked into the unit. It rejects
-// transient locations outright (no --force escape) and warns on
-// awkward-but-acceptable ones. The returned warning is non-empty when
-// the caller should surface a "consider copying to ~/.local/bin" hint.
+// ResolveBinary picks the binary path baked into the unit. It rejects transient
+// locations outright (--force doesn't help) and returns a warning for awkward
+// but acceptable ones.
 func ResolveBinary(opts ResolveBinaryOptions) (path, warning string, err error) {
 	exe := opts.ExecutablePath
 	if exe == "" {
@@ -39,9 +31,7 @@ func ResolveBinary(opts ResolveBinaryOptions) (path, warning string, err error) 
 	}
 	resolved := exe
 	if opts.EvalSymlinks != nil {
-		// Fail closed: a symlink-resolution error means the executable path does
-		// not resolve to a real file. Tolerating it would bake an unresolvable
-		// (or dangling) path into a root-run ExecStart.
+		// Fail closed: this path ends up in a root-run ExecStart.
 		r, err := opts.EvalSymlinks(exe)
 		if err != nil {
 			return "", "", fmt.Errorf("resolve binary %q: %w", exe, err)
@@ -82,11 +72,9 @@ func ResolveBinary(opts ResolveBinaryOptions) (path, warning string, err error) 
 	return resolved, warning, nil
 }
 
-// homebrewOptPath swaps a versioned Homebrew keg path
-// (<prefix>/Cellar/runwisp/<version>/bin/runwisp) for its stable
-// <prefix>/opt/runwisp/bin/runwisp symlink. The keg is deleted by the
-// cleanup after `brew upgrade`, so a unit pointing into it would stop
-// booting after the first upgrade.
+// homebrewOptPath swaps a versioned Homebrew keg path for its stable
+// <prefix>/opt symlink. `brew upgrade` deletes the old keg, which would leave
+// the unit pointing at nothing.
 func homebrewOptPath(p string) string {
 	prefix, rest, ok := strings.Cut(p, "/Cellar/runwisp/")
 	if !ok {
@@ -99,26 +87,20 @@ func homebrewOptPath(p string) string {
 	return prefix + "/opt/runwisp/" + inKeg
 }
 
-// transientBinaryReason returns a short reason string when the path
-// lives in a location that will not survive a reboot (or the next
-// `go run`). Empty means "no hard reject".
+// transientBinaryReason says why p won't survive a reboot (or the next
+// `go run`). Empty means it will.
 func transientBinaryReason(p string) string {
-	// `go run` first — a typical path lives under /tmp/, so the
-	// /tmp branch would otherwise swallow the more specific reason.
+	// First, because `go run` paths usually live under /tmp too.
 	if strings.Contains(p, "/go-build") && strings.Contains(p, "/exe/") {
 		return "this looks like a `go run` cache path"
 	}
 	return transientPathReason(p, "/var/tmp is not a durable install location")
 }
 
-// transientPathReason returns a short reason string when p lives in a
-// location that will not survive a reboot. Empty means "no hard reject".
-// varTmpReason lets callers phrase the /var/tmp case for their own risk (a
-// binary needs it durable across reboots; a data dir just needs it to survive
-// tmpwatch).
+// transientPathReason says why p won't survive a reboot. Empty means it will.
+// varTmpReason is the caller's own wording for the /var/tmp case.
 func transientPathReason(p, varTmpReason string) string {
-	// On macOS /tmp and /var are symlinks into /private, so a resolved path
-	// (the running binary, after EvalSymlinks) names /private/tmp/...
+	// macOS resolves /tmp and /var to /private/tmp and /private/var.
 	if rest, ok := strings.CutPrefix(p, "/private/"); ok {
 		p = "/" + rest
 	}
@@ -133,8 +115,7 @@ func transientPathReason(p, varTmpReason string) string {
 	return ""
 }
 
-// awkwardBinaryWarning returns a non-empty hint when the path will
-// work but is unfortunate (under ~/go/bin, ~/.cache, contains spaces).
+// awkwardBinaryWarning returns a hint when the path works but is unfortunate.
 func awkwardBinaryWarning(p, home string) string {
 	if strings.Contains(p, " ") {
 		return "binary path contains spaces; consider copying to ~/.local/bin/runwisp"
@@ -150,65 +131,45 @@ func awkwardBinaryWarning(p, home string) string {
 	return ""
 }
 
-// ResolveDataDirOptions configures ResolveDataDir.
 type ResolveDataDirOptions struct {
-	// Explicit is the value the user passed via --data (or "" / ".runwisp"
-	// for the default).
+	// Explicit is the --data value ("" or ".runwisp" for the default).
 	Explicit string
-	// ExplicitSet is true when the user actually set --data (vs.
-	// taking the cobra default of ".runwisp"). Cobra doesn't expose
-	// "was set", so the caller checks Changed() and passes it in.
+	// ExplicitSet is true when the user actually passed --data.
 	ExplicitSet bool
 
-	// HomeDir, XDGDataHome — injected for tests.
 	HomeDir     string
 	XDGDataHome string
 
-	// Existing tells us whether the default ./.runwisp dir holds a real DB.
-	// Injected by the caller (which has the FileSystem) so this function
-	// stays free of I/O dependencies.
+	// BareDefaultHasDB says whether ./.runwisp holds a real DB. Injected so
+	// ResolveDataDir does no I/O.
 	BareDefaultHasDB bool
 }
 
-// ResolveDataDirResult breaks the resolution into "what to use" plus
-// any guidance the caller should surface (prompt / warn / error).
 type ResolveDataDirResult struct {
-	// Path is the resolved absolute data dir.
-	Path string
-	// Action describes what the caller should do before accepting Path.
+	Path   string
 	Action ResolveAction
-	// Detail is a human-readable explanation tied to Action. For
-	// ResolveActionPrompt it is the full Y/n question to ask.
+	// Detail explains Action; for ResolveActionPrompt it is the Y/n question.
 	Detail string
 }
 
-// ResolveAction tells the caller what to do with the resolved path.
 type ResolveAction int
 
 const (
-	// ResolveActionAccept means the path can be used silently.
 	ResolveActionAccept ResolveAction = iota
-	// ResolveActionPrompt means the caller should ask the Y/n question
-	// in Detail (defaults to yes). Used both for "keep existing data
-	// at <abs>?" and "use default location <xdg>?".
+	// ResolveActionPrompt means ask the question in Detail (default yes).
 	ResolveActionPrompt
-	// ResolveActionReject means the caller should error out.
 	ResolveActionReject
-	// ResolveActionWarn means the caller should print Detail and proceed.
+	// ResolveActionWarn means print Detail as a warning and proceed.
 	ResolveActionWarn
-	// ResolveActionNotice means the caller should print Detail as a neutral,
-	// informational line (not a warning) and proceed. Used when a relative
-	// --data is silently resolved to an absolute path.
+	// ResolveActionNotice means print Detail as a neutral line and proceed.
 	ResolveActionNotice
 )
 
-// defaultDataDirFlag matches cmd_root.go default value for --data.
+// defaultDataDirFlag must match the --data default in cmd_root.go.
 const defaultDataDirFlag = ".runwisp"
 
-// configFileName is the canonical RunWisp config filename.
 const configFileName = "runwisp.toml"
 
-// xdgDataDir returns the XDG-conformant data dir for RunWisp.
 func xdgDataDir(home, xdg string) string {
 	if xdg != "" {
 		return filepath.Join(xdg, "runwisp")
@@ -219,17 +180,13 @@ func xdgDataDir(home, xdg string) string {
 	return ""
 }
 
-// ResolveDataDir decides where the unit should point. It does not
-// touch the filesystem — callers feed it the "DB exists at default
-// path" signal so this function stays pure.
+// ResolveDataDir decides which data dir the unit uses. Pure: callers do the
+// filesystem checks.
 func ResolveDataDir(opts ResolveDataDirOptions) (ResolveDataDirResult, error) {
 	xdg := xdgDataDir(opts.HomeDir, opts.XDGDataHome)
 
 	if opts.ExplicitSet && opts.Explicit != "" && opts.Explicit != defaultDataDirFlag {
-		// A relative --data (e.g. ".") is resolved to an absolute path — a
-		// boot-launched unit runs with cwd=/, so the absolute form is what we
-		// bake in. This mirrors ResolveConfigPath and makes "install into the
-		// current directory" (--data .) just work.
+		// The unit runs with cwd=/, so a relative --data must be made absolute.
 		abs := opts.Explicit
 		relative := !filepath.IsAbs(abs)
 		if relative {
@@ -257,7 +214,6 @@ func ResolveDataDir(opts ResolveDataDirOptions) (ResolveDataDirResult, error) {
 		return res, nil
 	}
 
-	// Default (or empty) — the user did not pin a data dir.
 	if opts.BareDefaultHasDB {
 		abs, err := filepath.Abs(defaultDataDirFlag)
 		if err != nil {
@@ -280,25 +236,21 @@ func ResolveDataDir(opts ResolveDataDirOptions) (ResolveDataDirResult, error) {
 	}, nil
 }
 
-// transientDataDirReason mirrors transientBinaryReason for data dirs.
 func transientDataDirReason(p string) string {
 	return transientPathReason(p, "/var/tmp may be cleaned by tmpwatch")
 }
 
-// ResolveConfigOptions configures ResolveConfigPath.
 type ResolveConfigOptions struct {
 	Explicit    string
 	ExplicitSet bool
 	HomeDir     string
 	XDGConfHome string
-	// XDGExists / BareExists are injected by the caller.
-	XDGExists  bool
-	BareExists bool
+	XDGExists   bool
+	BareExists  bool
 }
 
-// ResolveConfigPath returns the runwisp.toml path baked into the unit.
-// The caller is responsible for verifying the file actually exists
-// (autostart never creates config files).
+// ResolveConfigPath returns the runwisp.toml path baked into the unit. The
+// caller must check that the file exists.
 func ResolveConfigPath(opts ResolveConfigOptions) (string, error) {
 	xdg := XDGConfigPath(opts.HomeDir, opts.XDGConfHome)
 
@@ -307,8 +259,7 @@ func ResolveConfigPath(opts ResolveConfigOptions) (string, error) {
 	case opts.ExplicitSet && opts.Explicit != "" && opts.Explicit != configFileName:
 		path = opts.Explicit
 	case opts.XDGExists, !opts.BareExists && xdg != "":
-		// When neither exists, the XDG path makes the error message point the
-		// user at a sensible default.
+		// Neither exists: name the XDG path so the error suggests a good default.
 		return xdg, nil
 	}
 	if filepath.IsAbs(path) {
@@ -321,8 +272,7 @@ func ResolveConfigPath(opts ResolveConfigOptions) (string, error) {
 	return abs, nil
 }
 
-// XDGConfigPath returns the XDG-conformant runwisp.toml path for the
-// given home / XDG_CONFIG_HOME. Empty when both are empty.
+// XDGConfigPath is empty when both arguments are.
 func XDGConfigPath(home, xdg string) string {
 	if xdg != "" {
 		return filepath.Join(xdg, "runwisp", configFileName)
@@ -333,14 +283,11 @@ func XDGConfigPath(home, xdg string) string {
 	return ""
 }
 
-// WSLDetectInput is the input to DetectWSL — split out so tests can
-// supply synthetic values instead of touching real env / /proc.
 type WSLDetectInput struct {
 	WSLDistroName string
 	OSRelease     string
 }
 
-// DetectWSL reports whether the current environment is WSL.
 func DetectWSL(in WSLDetectInput) bool {
 	if in.WSLDistroName != "" {
 		return true
@@ -349,7 +296,6 @@ func DetectWSL(in WSLDetectInput) bool {
 	return strings.Contains(lower, "microsoft") || strings.Contains(lower, "wsl")
 }
 
-// DetectWSLFromEnv reads the conventional signals from the host.
 func DetectWSLFromEnv() bool {
 	data, _ := os.ReadFile("/proc/sys/kernel/osrelease")
 	return DetectWSL(WSLDetectInput{
@@ -358,9 +304,8 @@ func DetectWSLFromEnv() bool {
 	})
 }
 
-// envPathOrDefault returns $PATH, or fallback when it's unset — a
-// non-interactive service manager may not propagate a login PATH to the unit
-// it launches.
+// envPathOrDefault returns $PATH, or fallback when it is unset, as it may be
+// under a non-interactive service manager.
 func envPathOrDefault(fallback string) string {
 	if p := os.Getenv("PATH"); p != "" {
 		return p

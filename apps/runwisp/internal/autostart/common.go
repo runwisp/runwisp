@@ -18,9 +18,7 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/netguard"
 )
 
-// hostDescription renders bind hosts as a one-line annotation for the
-// install banner, so the operator immediately knows whether the unit
-// will expose the daemon to the network.
+// hostDescription says whether a bind host exposes the daemon to the network.
 func hostDescription(host string) string {
 	if host == "" || netguard.IsLoopbackHost(host) {
 		return "loopback only"
@@ -33,11 +31,8 @@ func hostDescription(host string) string {
 	}
 }
 
-// renderInstallBanner prints the confirmation banner shown before an
-// install — steps, resolved settings, and a diff on PlanUpdate. Shared
-// across systemd and launchd installers. `runwisp takeover` routes through
-// here too, so the headline names the consequence (taking over from cron)
-// rather than the command.
+// renderInstallBanner prints the confirmation banner. `runwisp takeover` uses
+// it too, so the headline names the consequence rather than the command.
 func renderInstallBanner(out io.Writer, plan Plan, opts InstallOptions) {
 	if opts.TakeOverCron && plan.CronUnit != "" {
 		fmt.Fprintf(out, "RunWisp is taking over from %s — about to perform these actions:\n", plan.CronUnit)
@@ -61,7 +56,6 @@ func renderInstallBanner(out io.Writer, plan Plan, opts InstallOptions) {
 	}
 }
 
-// renderUninstallBanner is the symmetric counterpart of renderInstallBanner.
 func renderUninstallBanner(out io.Writer, plan Plan, opts UninstallOptions) {
 	fmt.Fprintln(out, "RunWisp service uninstall — about to perform these actions:")
 	fmt.Fprintln(out)
@@ -74,9 +68,8 @@ func renderUninstallBanner(out io.Writer, plan Plan, opts UninstallOptions) {
 	fmt.Fprintln(out)
 }
 
-// isDirWritable answers the "Data dir writable?" question in
-// `service status`. We probe by creating and removing a small file
-// rather than reading mode bits — those lie under ACLs / SELinux.
+// isDirWritable probes by creating a file, because mode bits lie under ACLs
+// and SELinux.
 func isDirWritable(dir string) bool {
 	probe := filepath.Join(dir, ".runwisp-writable-probe")
 	f, err := os.OpenFile(probe, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
@@ -88,7 +81,6 @@ func isDirWritable(dir string) bool {
 	return true
 }
 
-// fileSHA hashes the file at path; ok is false when it cannot be read.
 func fileSHA(path string) (sha string, ok bool) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -97,8 +89,7 @@ func fileSHA(path string) (sha string, ok bool) {
 	return hashContent(data), true
 }
 
-// binaryCopyNeeded reports whether opts asks for a binary copy that has not
-// already happened: a re-run against an identical target copies nothing.
+// binaryCopyNeeded is false when the target already holds an identical copy.
 func binaryCopyNeeded(opts InstallOptions) bool {
 	if opts.CopyBinaryFrom == "" {
 		return false
@@ -108,11 +99,9 @@ func binaryCopyNeeded(opts InstallOptions) bool {
 	return !ok || src != dst
 }
 
-// copyBinary installs src at dst, mode 0755, owned by whoever runs this (root,
-// for the system unit that asks for it). It writes a temp file beside dst and
-// renames it into place: dst may be the binary the running service executes,
-// which cannot be opened for writing ("text file busy"), and a reader must
-// never see half a file.
+// copyBinary installs src at dst, mode 0755, through a temp file and rename:
+// dst may be the running service's binary, which can't be opened for writing,
+// and a reader must never see half a file.
 func copyBinary(src, dst string) error {
 	data, err := os.ReadFile(src)
 	if err != nil {
@@ -124,15 +113,13 @@ func copyBinary(src, dst string) error {
 	return atomicfile.Write(dst, data, 0o755)
 }
 
-// sudoOwner is the account that ran sudo: whose home a copied binary may have
-// come from, and who should own the link left in its place.
+// sudoOwner is the account that ran sudo.
 type sudoOwner struct {
 	Home     string
 	UID, GID int
 }
 
-// sudoOwnerFromEnv reads the account sudo ran for from SUDO_USER/SUDO_UID/
-// SUDO_GID. ok is false when this isn't a sudo run.
+// sudoOwnerFromEnv has ok false when this isn't a sudo run.
 func sudoOwnerFromEnv() (sudoOwner, bool) {
 	name := os.Getenv("SUDO_USER")
 	uid, uidErr := strconv.Atoi(os.Getenv("SUDO_UID"))
@@ -147,11 +134,9 @@ func sudoOwnerFromEnv() (sudoOwner, bool) {
 	return sudoOwner{Home: u.HomeDir, UID: uid, GID: gid}, true
 }
 
-// linkUserCopy replaces src, the binary the system unit was copied from, with a
-// symlink to dst when src lives in owner's home (~/.local/bin/runwisp from the
-// installer). Otherwise `runwisp` and `sudo runwisp` run two binaries, and
-// `runwisp upgrade` upgrades the one the service never starts. Only an exact
-// copy is replaced, and the link is owned by owner like the file it replaces.
+// linkUserCopy replaces src with a symlink to dst when src is an exact copy in
+// owner's home. Otherwise `runwisp upgrade` would upgrade a binary the service
+// never starts. The link is owned by owner, like the file it replaces.
 func linkUserCopy(src, dst string, owner sudoOwner) (bool, error) {
 	if owner.Home == "" || !strings.HasPrefix(src, owner.Home+string(filepath.Separator)) {
 		return false, nil
@@ -193,8 +178,6 @@ func (st *Status) fillDataDir(fsys FileSystem, dir string) {
 	}
 }
 
-// requireConfig returns ErrConfigMissing when the unit would point at a config
-// that does not exist.
 func requireConfig(fsys FileSystem, path string) error {
 	if _, err := fsys.Stat(path); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -205,7 +188,6 @@ func requireConfig(fsys FileSystem, path string) error {
 	return nil
 }
 
-// confirmProceed asks before a plan is carried out; a no is ErrAborted.
 func confirmProceed(p Prompter) error {
 	ok, err := p.Confirm("Proceed?", false)
 	if err == nil && !ok {
@@ -214,7 +196,6 @@ func confirmProceed(p Prompter) error {
 	return err
 }
 
-// confirmUninstall is confirmProceed, plus the --purge question.
 func confirmUninstall(p Prompter, opts UninstallOptions) error {
 	if err := confirmProceed(p); err != nil || !opts.Purge {
 		return err
@@ -222,8 +203,7 @@ func confirmUninstall(p Prompter, opts UninstallOptions) error {
 	return confirmPurge(p, opts.DataDir)
 }
 
-// confirmPurge is the --purge footgun guard: the operator must type the word,
-// and --yes does not answer for them.
+// confirmPurge makes the operator type the word; --yes does not answer it.
 func confirmPurge(p Prompter, dataDir string) error {
 	return p.ConfirmLiteral(
 		fmt.Sprintf("Type 'delete' to permanently remove the data dir %s:", dataDir),

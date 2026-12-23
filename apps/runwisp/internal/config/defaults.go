@@ -13,41 +13,29 @@ import (
 )
 
 // TLS modes for [daemon] tls. TLSModeAuto serves HTTP on loopback and
-// self-signed HTTPS on a non-loopback bind; TLSModeOff is plain HTTP on every
-// bind (operator terminates TLS upstream or trusts the network) and is the
-// default.
+// self-signed HTTPS on any other bind; TLSModeOff (the default) is always plain
+// HTTP.
 const (
 	TLSModeAuto = "auto"
 	TLSModeOff  = "off"
 )
 
-// Built-in defaults applied by ApplyDefaults when a field is omitted entirely.
 const (
 	DefaultGracefulStop   = 5 * time.Second
 	DefaultRetryDelay     = 5 * time.Second
 	DefaultDaemonShutdown = 8 * time.Second
-	// DefaultMaxAgents keeps a burst of agent tasks from filling a small box:
-	// one agent CLI takes 200 to 400 MB while it works.
+	// DefaultMaxAgents is low because one agent CLI takes 200 to 400 MB.
 	DefaultMaxAgents    = 2
 	DefaultHealthyAfter = 60 * time.Second
-	// DefaultStartRetries is the number of consecutive fast failures a service
-	// instance may accrue before the supervisor marks it FATAL and stops
-	// restarting it. Applied when neither the service nor [defaults] sets
-	// restart_attempts. With the default 1s exponential backoff capped at 60s,
-	// 10 attempts keep a service trying for about 5 minutes, long enough to ride
-	// out a database restart.
+	// DefaultStartRetries is how many consecutive fast failures mark a service
+	// FATAL. With the default backoff (1s, doubling to 60s) that is about 5
+	// minutes, long enough to ride out a database restart.
 	DefaultStartRetries = 10
-	// DefaultStopSignal is the first signal of the stop ladder when neither the
-	// task nor [defaults] selects one. The daemon always follows with SIGKILL
-	// after graceful_stop.
-	DefaultStopSignal = "SIGTERM"
+	DefaultStopSignal   = "SIGTERM"
 )
 
-// ApplyDefaults fills in zero-valued fields with sensible defaults. The
-// scheduler timezone, in particular, falls back to the host's system zone
-// when the operator left [daemon] timezone unset — so a fresh install
-// just works without an explicit choice, while the resolved zone is still
-// surfaced in the TUI banner and Web UI header.
+// ApplyDefaults fills in omitted fields. An unset timezone falls back to the
+// host's system zone.
 func ApplyDefaults(cfg *Config) {
 	if cfg.Scheduler.Timezone == "" {
 		cfg.Scheduler.Timezone = ResolveSystemTimezone()
@@ -58,10 +46,8 @@ func ApplyDefaults(cfg *Config) {
 
 	cfg.Daemon.ShutdownTimeout = cmp.Or(cfg.Daemon.ShutdownTimeout, DefaultDaemonShutdown)
 	cfg.Daemon.MaxAgents = cmp.Or(cfg.Daemon.MaxAgents, DefaultMaxAgents)
-	// An unset tls defaults to "off", unless the operator already supplied a
-	// cert/key pair: leave it as "" there so validateTLS can still tell "never
-	// wrote tls" apart from an explicit tls = "off", which contradicts the
-	// cert override and is rejected.
+	// Stay "" when a cert/key pair is set, so validateTLS can tell "never wrote
+	// tls" from an explicit tls = "off", which contradicts the pair.
 	if cfg.Daemon.TLS == "" && (cfg.Daemon.TLSCert == "" || cfg.Daemon.TLSKey == "") {
 		cfg.Daemon.TLS = TLSModeOff
 	}
@@ -74,11 +60,9 @@ func ApplyDefaults(cfg *Config) {
 	}
 }
 
-// ApplyUnitDefaults fills one task's or service's omitted fields from d, then
-// from the built-in defaults. ApplyDefaults runs it on every config unit; the
-// station client runs it with an empty Defaults on the units the control plane
-// declares, which have no [defaults] block but must get the same built-ins
-// (graceful_stop, stop_signal, the log cap, ...) a config unit gets.
+// ApplyUnitDefaults fills one unit's omitted fields from d, then from the
+// built-in defaults. The station client calls it with an empty Defaults for the
+// units the control plane declares.
 func ApplyUnitDefaults(task *model.Task, d Defaults) {
 	if task.Kind.IsService() {
 		applyServiceDefaults(task, d)
@@ -89,21 +73,14 @@ func ApplyUnitDefaults(task *model.Task, d Defaults) {
 	applyHealthCheckDefaults(task, d)
 }
 
-// applyInheritedDefaults copies [defaults] values into unit fields that were
-// not explicitly set in TOML, then fills in absolute built-in fallbacks. Each
-// scalar cascade is one cmp.Or call (unit value, else [defaults], else
-// builtin); the pointer field (KeepRuns) and the two special cases (stop_signal
-// canonicalization, failures delta-resolution) keep their own helpers.
+// applyInheritedDefaults cascades each field: unit value, then [defaults], then
+// built-in.
 func applyInheritedDefaults(task *model.Task, d Defaults) {
-	// Timeout/Jitter are pointers so an explicit `= "0s"` (opt out — no timeout /
-	// no jitter) is distinguishable from an omitted key. Only a nil (omitted)
-	// unit value inherits the [defaults]; an explicit value, including 0, wins.
+	// Pointers, so an explicit "0s" opts out while an omitted key inherits.
 	if task.Timeout == nil && d.Timeout > 0 {
 		task.Timeout = new(d.Timeout)
 	}
-	// Jitter is task-only: a service never inherits [defaults] jitter (it starts
-	// every instance at boot, so there's no fire time to spread). An explicit
-	// [services.x] jitter is rejected earlier by DisallowUnknownFields.
+	// A service starts every instance at boot, so there is nothing to spread.
 	if !task.Kind.IsService() && task.Jitter == nil && d.Jitter > 0 {
 		task.Jitter = new(d.Jitter)
 	}
@@ -117,9 +94,8 @@ func applyInheritedDefaults(task *model.Task, d Defaults) {
 	task.KeepRuns = cmp.Or(task.KeepRuns, d.KeepRuns)
 	task.KeepSkips = cmp.Or(task.KeepSkips, d.KeepSkips)
 	task.KeepFor = cmp.Or(task.KeepFor, d.KeepFor)
-	// catch_up is a cron-task concept; a service must not inherit a [defaults]
-	// catch_up (a multi-run value against its on_overlap = skip would then be
-	// rejected). Services still resolve to the builtin so the field is always set.
+	// A service must not inherit [defaults] catch_up: a multi-run value would
+	// be rejected against its on_overlap = skip.
 	catchUpDefault := d.CatchUp
 	if task.Kind.IsService() {
 		catchUpDefault = nil
@@ -131,10 +107,8 @@ func applyInheritedDefaults(task *model.Task, d Defaults) {
 	task.Secrets = mergeEnv(d.Secrets, task.Secrets)
 }
 
-// applyInheritedStopSignal inherits stop_signal from defaults, then falls back
-// to SIGTERM. An already-SIG-prefixed name is upper-cased so "sigterm" stores
-// as "SIGTERM"; a bare or unrecognised value survives unchanged so Validate can
-// reject it with a clear error.
+// applyInheritedStopSignal upper-cases a SIG-prefixed name. A bare or unknown
+// one is left as is, so Validate can reject it with a clear error.
 func applyInheritedStopSignal(task *model.Task, d Defaults) {
 	task.StopSignal = cmp.Or(task.StopSignal, d.StopSignal, DefaultStopSignal)
 	up := strings.ToUpper(strings.TrimSpace(task.StopSignal))
@@ -143,13 +117,10 @@ func applyInheritedStopSignal(task *model.Task, d Defaults) {
 	}
 }
 
-// applyInheritedFailures resolves the task's failure matcher. A task with no
-// `failures` key (nil spec) inherits the resolved [defaults] matcher wholesale;
-// one with a key resolves its spec — a bare list replaces the inherited set, a
-// +/- delta adjusts it — against that same [defaults] base. toDefaults always
-// leaves the defaults matcher non-nil, so downstream readers never see nil.
-// The nil-spec/nil-reasons guard leaves a Task built outside the loader (which
-// may set Failures directly) untouched.
+// applyInheritedFailures resolves the task's failure matcher against the
+// [defaults] one, which is never nil: no `failures` key inherits it, a bare list
+// replaces it, a +/- delta adjusts it. A Task built outside the loader with
+// Failures set directly is left alone.
 func applyInheritedFailures(task *model.Task, d Defaults) {
 	if task.FailureSpec == nil {
 		if task.Failures.Reasons == nil {
@@ -162,10 +133,8 @@ func applyInheritedFailures(task *model.Task, d Defaults) {
 	task.FailureSpec = nil
 }
 
-// mergeEnv returns a map containing every key in base then in overlay, with
-// overlay winning on collision. Returns nil when both inputs are empty so the
-// executor can keep its "no env overlay → inherit parent" fast path. The
-// inputs are never mutated.
+// mergeEnv merges overlay over base into a new map. It returns nil when both
+// are empty, which the executor reads as "inherit the parent env".
 func mergeEnv(base, overlay map[string]string) map[string]string {
 	if len(base) == 0 && len(overlay) == 0 {
 		return nil
@@ -176,10 +145,8 @@ func mergeEnv(base, overlay map[string]string) map[string]string {
 	return out
 }
 
-// resolveDefault fills an unset (nil) unit-level pointer from [defaults], then
-// from a built-in fallback, without ever colliding an explicit zero at either
-// level with "unset" (the whole point of pointer fields like RestartAttempts).
-// Always returns non-nil.
+// resolveDefault picks unit, then [defaults], then builtin. Pointers keep an
+// explicit zero apart from "unset". Never returns nil.
 func resolveDefault[T any](unit, fromDefaults *T, builtin T) *T {
 	return cmp.Or(unit, fromDefaults, &builtin)
 }

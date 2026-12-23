@@ -10,8 +10,8 @@ import (
 	"strings"
 )
 
-// ParseByteSize parses a human-readable byte size string (e.g. "100mb", "5gb", "1024").
-// Supported units: b, kb, mb, gb, tb (case-insensitive). Plain numbers are bytes.
+// ParseByteSize parses "100mb", "5gb" or "1024" (plain bytes). Units are b, kb,
+// mb, gb and tb, case-insensitive.
 func ParseByteSize(s string) (int64, error) {
 	s = strings.TrimSpace(strings.ToLower(s))
 	if s == "" || s == "0" {
@@ -22,7 +22,7 @@ func ParseByteSize(s string) (int64, error) {
 		suffix string
 		mult   int64
 	}
-	// Longest suffix first to avoid "b" matching "gb"
+	// Longest suffix first, or "b" would match "gb".
 	units := []unit{
 		{"tb", 1 << 40},
 		{"gb", 1 << 30},
@@ -47,9 +47,7 @@ func ParseByteSize(s string) (int64, error) {
 	return n, nil
 }
 
-// parseByteSizeWithUnit tries to parse s as a float followed by the given unit
-// suffix. Returns (result, true, err) when the suffix matches, (0, false, nil)
-// when it does not.
+// parseByteSizeWithUnit returns false when s doesn't have the unit suffix.
 func parseByteSizeWithUnit(s, suffix string, mult int64) (int64, bool, error) {
 	if !strings.HasSuffix(s, suffix) {
 		return 0, false, nil
@@ -62,10 +60,8 @@ func parseByteSizeWithUnit(s, suffix string, mult int64) (int64, bool, error) {
 	if err != nil {
 		return 0, true, fmt.Errorf("invalid byte size %q: %w", s, err)
 	}
-	// ParseFloat accepts "inf", "nan", and out-of-range magnitudes. Reject the
-	// non-finite forms outright: they would otherwise slip past the n < 0 guard
-	// and produce a garbage int64 (float→int64 overflow is platform-dependent),
-	// silently disabling or inverting the disk-full and retention guards.
+	// ParseFloat accepts "inf" and "nan". They would slip past the n < 0 guard
+	// and become a garbage int64, silently disabling the disk guards.
 	if math.IsInf(n, 0) || math.IsNaN(n) {
 		return 0, true, fmt.Errorf("invalid byte size %q: must be a finite number", s)
 	}

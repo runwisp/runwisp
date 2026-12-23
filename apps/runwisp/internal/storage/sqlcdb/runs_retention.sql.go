@@ -116,7 +116,7 @@ func (q *Queries) NthNewestRealRunCreatedAt(ctx context.Context, arg NthNewestRe
 
 const selectOldRunsByAge = `-- name: SelectOldRunsByAge :many
 
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason, signal, chat_id, agent_session, message, waiting_since FROM runs
+SELECT id FROM runs
 WHERE task_name = ? AND created_at < ? AND status = 'ended' AND deleted_at IS NULL AND purge_pending = 0
 ORDER BY created_at ASC
 LIMIT ?
@@ -134,50 +134,19 @@ type SelectOldRunsByAgeParams struct {
 // pending or running must never have its row or live log files removed.
 // ORDER BY created_at ASC so a backlog larger than the retention batch size
 // evicts the oldest runs first, rather than an arbitrary LIMIT slice.
-func (q *Queries) SelectOldRunsByAge(ctx context.Context, arg SelectOldRunsByAgeParams) ([]Run, error) {
+func (q *Queries) SelectOldRunsByAge(ctx context.Context, arg SelectOldRunsByAgeParams) ([]string, error) {
 	rows, err := q.db.QueryContext(ctx, selectOldRunsByAge, arg.TaskName, arg.CreatedAt, arg.Limit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []Run{}
+	items := []string{}
 	for rows.Next() {
-		var i Run
-		if err := rows.Scan(
-			&i.ID,
-			&i.ExecutionID,
-			&i.TaskName,
-			&i.Status,
-			&i.EndReason,
-			&i.ExitCode,
-			&i.StartedAt,
-			&i.EndedAt,
-			&i.TriggeredBy,
-			&i.CreatedAt,
-			&i.RetryAttempt,
-			&i.RetryOfRunID,
-			&i.InstanceIndex,
-			&i.ParamsJson,
-			&i.DeletedAt,
-			&i.IsFailure,
-			&i.PeakMemoryBytes,
-			&i.CpuTimeMs,
-			&i.StdoutLines,
-			&i.StderrLines,
-			&i.Pgid,
-			&i.ProcessStart,
-			&i.PurgePending,
-			&i.StreakID,
-			&i.SkipReason,
-			&i.Signal,
-			&i.ChatID,
-			&i.AgentSession,
-			&i.Message,
-			&i.WaitingSince,
-		); err != nil {
+		var id string
+		if err := rows.Scan(&id); err != nil {
 			return nil, err
 		}
-		items = append(items, i)
+		items = append(items, id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -189,7 +158,7 @@ func (q *Queries) SelectOldRunsByAge(ctx context.Context, arg SelectOldRunsByAge
 }
 
 const selectOldRunsByCount = `-- name: SelectOldRunsByCount :many
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason, signal, chat_id, agent_session, message, waiting_since FROM runs
+SELECT id FROM runs
 WHERE task_name = ?1 AND status = 'ended' AND deleted_at IS NULL AND purge_pending = 0
   AND message IS NULL
   AND COALESCE(end_reason IN ('skipped', 'dst_skipped', 'queue_full') AND is_failure = 0, 0) = ?2
@@ -209,7 +178,7 @@ type SelectOldRunsByCountParams struct {
 // model.IsSkipBucket) and real runs are counted apart, so skips never push
 // real history out. Replies to an agent chat (message IS NOT NULL) don't count
 // at all; see SelectRepliesBefore.
-func (q *Queries) SelectOldRunsByCount(ctx context.Context, arg SelectOldRunsByCountParams) ([]Run, error) {
+func (q *Queries) SelectOldRunsByCount(ctx context.Context, arg SelectOldRunsByCountParams) ([]string, error) {
 	rows, err := q.db.QueryContext(ctx, selectOldRunsByCount,
 		arg.TaskName,
 		arg.Skipped,
@@ -220,44 +189,13 @@ func (q *Queries) SelectOldRunsByCount(ctx context.Context, arg SelectOldRunsByC
 		return nil, err
 	}
 	defer rows.Close()
-	items := []Run{}
+	items := []string{}
 	for rows.Next() {
-		var i Run
-		if err := rows.Scan(
-			&i.ID,
-			&i.ExecutionID,
-			&i.TaskName,
-			&i.Status,
-			&i.EndReason,
-			&i.ExitCode,
-			&i.StartedAt,
-			&i.EndedAt,
-			&i.TriggeredBy,
-			&i.CreatedAt,
-			&i.RetryAttempt,
-			&i.RetryOfRunID,
-			&i.InstanceIndex,
-			&i.ParamsJson,
-			&i.DeletedAt,
-			&i.IsFailure,
-			&i.PeakMemoryBytes,
-			&i.CpuTimeMs,
-			&i.StdoutLines,
-			&i.StderrLines,
-			&i.Pgid,
-			&i.ProcessStart,
-			&i.PurgePending,
-			&i.StreakID,
-			&i.SkipReason,
-			&i.Signal,
-			&i.ChatID,
-			&i.AgentSession,
-			&i.Message,
-			&i.WaitingSince,
-		); err != nil {
+		var id string
+		if err := rows.Scan(&id); err != nil {
 			return nil, err
 		}
-		items = append(items, i)
+		items = append(items, id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -269,7 +207,7 @@ func (q *Queries) SelectOldRunsByCount(ctx context.Context, arg SelectOldRunsByC
 }
 
 const selectRepliesBefore = `-- name: SelectRepliesBefore :many
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason, signal, chat_id, agent_session, message, waiting_since FROM runs
+SELECT id FROM runs
 WHERE task_name = ?1 AND status = 'ended' AND deleted_at IS NULL AND purge_pending = 0
   AND message IS NOT NULL AND created_at < ?2
 ORDER BY created_at ASC
@@ -283,50 +221,19 @@ type SelectRepliesBeforeParams struct {
 }
 
 // Replies to agent chats older than the oldest kept real run.
-func (q *Queries) SelectRepliesBefore(ctx context.Context, arg SelectRepliesBeforeParams) ([]Run, error) {
+func (q *Queries) SelectRepliesBefore(ctx context.Context, arg SelectRepliesBeforeParams) ([]string, error) {
 	rows, err := q.db.QueryContext(ctx, selectRepliesBefore, arg.TaskName, arg.Before, arg.Lim)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []Run{}
+	items := []string{}
 	for rows.Next() {
-		var i Run
-		if err := rows.Scan(
-			&i.ID,
-			&i.ExecutionID,
-			&i.TaskName,
-			&i.Status,
-			&i.EndReason,
-			&i.ExitCode,
-			&i.StartedAt,
-			&i.EndedAt,
-			&i.TriggeredBy,
-			&i.CreatedAt,
-			&i.RetryAttempt,
-			&i.RetryOfRunID,
-			&i.InstanceIndex,
-			&i.ParamsJson,
-			&i.DeletedAt,
-			&i.IsFailure,
-			&i.PeakMemoryBytes,
-			&i.CpuTimeMs,
-			&i.StdoutLines,
-			&i.StderrLines,
-			&i.Pgid,
-			&i.ProcessStart,
-			&i.PurgePending,
-			&i.StreakID,
-			&i.SkipReason,
-			&i.Signal,
-			&i.ChatID,
-			&i.AgentSession,
-			&i.Message,
-			&i.WaitingSince,
-		); err != nil {
+		var id string
+		if err := rows.Scan(&id); err != nil {
 			return nil, err
 		}
-		items = append(items, i)
+		items = append(items, id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -338,7 +245,7 @@ func (q *Queries) SelectRepliesBefore(ctx context.Context, arg SelectRepliesBefo
 }
 
 const selectSkippedRunsBefore = `-- name: SelectSkippedRunsBefore :many
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason, signal, chat_id, agent_session, message, waiting_since FROM runs
+SELECT id FROM runs
 WHERE task_name = ?1 AND status = 'ended' AND deleted_at IS NULL AND purge_pending = 0
   AND COALESCE(end_reason IN ('skipped', 'dst_skipped', 'queue_full') AND is_failure = 0, 0) = 1
   AND created_at < ?2
@@ -353,50 +260,19 @@ type SelectSkippedRunsBeforeParams struct {
 }
 
 // Skipped runs older than the oldest kept real run.
-func (q *Queries) SelectSkippedRunsBefore(ctx context.Context, arg SelectSkippedRunsBeforeParams) ([]Run, error) {
+func (q *Queries) SelectSkippedRunsBefore(ctx context.Context, arg SelectSkippedRunsBeforeParams) ([]string, error) {
 	rows, err := q.db.QueryContext(ctx, selectSkippedRunsBefore, arg.TaskName, arg.Before, arg.Lim)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []Run{}
+	items := []string{}
 	for rows.Next() {
-		var i Run
-		if err := rows.Scan(
-			&i.ID,
-			&i.ExecutionID,
-			&i.TaskName,
-			&i.Status,
-			&i.EndReason,
-			&i.ExitCode,
-			&i.StartedAt,
-			&i.EndedAt,
-			&i.TriggeredBy,
-			&i.CreatedAt,
-			&i.RetryAttempt,
-			&i.RetryOfRunID,
-			&i.InstanceIndex,
-			&i.ParamsJson,
-			&i.DeletedAt,
-			&i.IsFailure,
-			&i.PeakMemoryBytes,
-			&i.CpuTimeMs,
-			&i.StdoutLines,
-			&i.StderrLines,
-			&i.Pgid,
-			&i.ProcessStart,
-			&i.PurgePending,
-			&i.StreakID,
-			&i.SkipReason,
-			&i.Signal,
-			&i.ChatID,
-			&i.AgentSession,
-			&i.Message,
-			&i.WaitingSince,
-		); err != nil {
+		var id string
+		if err := rows.Scan(&id); err != nil {
 			return nil, err
 		}
-		items = append(items, i)
+		items = append(items, id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

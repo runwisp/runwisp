@@ -6,6 +6,7 @@ package configedit
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -343,7 +344,7 @@ func TestPlanCronCommentOuts_MatchesWhatPromoteWouldDo(t *testing.T) {
 func TestCommentOutCronLines_PreservesCRLF(t *testing.T) {
 	data := []byte("0 1 * * * one.sh\r\n0 2 * * * two.sh\r\n0 3 * * * three.sh\r\n")
 
-	got := commentOutCronLines(splitCronLinesKeepEnds(data), map[int]bool{2: true}, "/etc/runwisp.toml")
+	got := commentOutCronLines(slices.Collect(strings.Lines(string(data))), map[int]bool{2: true}, "/etc/runwisp.toml")
 
 	assert.Equal(t,
 		"0 1 * * * one.sh\r\n"+
@@ -360,7 +361,7 @@ func TestCommentOutCronLines_PreservesCRLF(t *testing.T) {
 func TestCommentOutCronLines_FinalLineWithoutTrailingNewline(t *testing.T) {
 	data := []byte("0 1 * * * one.sh\n0 2 * * * two.sh")
 
-	commentLast := commentOutCronLines(splitCronLinesKeepEnds(data), map[int]bool{2: true}, "/etc/runwisp.toml")
+	commentLast := commentOutCronLines(slices.Collect(strings.Lines(string(data))), map[int]bool{2: true}, "/etc/runwisp.toml")
 	assert.Equal(t,
 		"0 1 * * * one.sh\n"+
 			"# runwisp: this job was promoted to /etc/runwisp.toml\n"+
@@ -368,7 +369,7 @@ func TestCommentOutCronLines_FinalLineWithoutTrailingNewline(t *testing.T) {
 		string(commentLast),
 		"commenting the unterminated final line keeps it unterminated and leaves the earlier line as it was")
 
-	commentFirst := commentOutCronLines(splitCronLinesKeepEnds(data), map[int]bool{1: true}, "/etc/runwisp.toml")
+	commentFirst := commentOutCronLines(slices.Collect(strings.Lines(string(data))), map[int]bool{1: true}, "/etc/runwisp.toml")
 	assert.Equal(t,
 		"# runwisp: this job was promoted to /etc/runwisp.toml\n"+
 			"#0 1 * * * one.sh\n"+
@@ -381,7 +382,7 @@ func TestCommentOutCronLines_FinalLineWithoutTrailingNewline(t *testing.T) {
 // never ran again once RunWisp was gone. Restoring undoes promote exactly.
 func TestPlanPromotedCronRestores_UndoesPromote(t *testing.T) {
 	original := "MAILTO=\"\"\n0 1 * * * one.sh\n# 2am, keep\n0 2 * * * two.sh\r\n0 3 * * * three.sh"
-	promoted := commentOutCronLines(splitCronLinesKeepEnds([]byte(original)), map[int]bool{2: true, 4: true, 5: true}, "/etc/runwisp.toml")
+	promoted := commentOutCronLines(slices.Collect(strings.Lines(original)), map[int]bool{2: true, 4: true, 5: true}, "/etc/runwisp.toml")
 	file := filepath.Join(t.TempDir(), "root")
 	require.NoError(t, os.WriteFile(file, promoted, 0o600))
 

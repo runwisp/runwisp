@@ -23,27 +23,24 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
 
-// ImageBuilder handles Docker image creation from execution definitions.
 type ImageBuilder struct {
 	docker dockerClient
 }
 
-// imageLabel marks every image the daemon builds with its tag, so pruning can
-// tell this daemon's builds of one task from everything else on the engine.
+// imageLabel marks an image with its tag, so pruning can tell this daemon's
+// builds of one task from everything else on the engine.
 const imageLabel = "com.runwisp.image"
 
-// imageTag names the image a task's container runs from: one per task and
-// daemon (scope is the daemon's fingerprint), so a rerun of an unchanged
-// script finds every layer cached and a changed script's build takes over the
-// tag from the one before. Hex keeps it lowercase, as repository names must be.
+// imageTag names a task's image, one per task and daemon (scope), so an
+// unchanged script finds every layer cached. Hex, as repository names must be
+// lowercase.
 func imageTag(scope, taskName string) string {
 	sum := sha256.Sum256([]byte(scope + "\x00" + taskName))
 	return "runwisp-task-" + hex.EncodeToString(sum[:10])
 }
 
-// Build builds ctr's image under tag and returns the ID of the image it built,
-// or tag when the engine didn't report one. Callers run the ID: tag may move
-// to a newer build of the task while this run is still starting.
+// Build builds ctr's image under tag and returns its ID. Run the ID, not the
+// tag: the tag may move to a newer build while this run is starting.
 func (b *ImageBuilder) Build(ctx context.Context, ctr *model.ContainerExecution, tag string) (string, error) {
 	buildCtx, err := BuildContext(ctr)
 	if err != nil {
@@ -61,9 +58,8 @@ func (b *ImageBuilder) Build(ctx context.Context, ctr *model.ContainerExecution,
 	}
 
 	defer buildResp.Body.Close()
-	// The build's own output goes into the run's log as it arrives, so a slow
-	// build shows progress and a failed one shows why (the apk/apt error the
-	// final error message leaves out).
+	// Goes into the run's log as it arrives: a failed build shows why there (the
+	// apk or apt error the final message leaves out).
 	out := &buildLog{emit: runLogFrom(ctx)}
 	defer out.flush()
 	decoder := json.NewDecoder(buildResp.Body)
@@ -79,9 +75,8 @@ func (b *ImageBuilder) Build(ctx context.Context, ctr *model.ContainerExecution,
 			if err == io.EOF {
 				break
 			}
-			// A non-EOF decode error means the stream is malformed; the decoder
-			// does not advance past a syntax error, so continuing would busy-loop
-			// forever on the same bytes. Bail out and surface the failure.
+			// The decoder does not advance past a syntax error, so going on would loop
+			// forever on the same bytes.
 			return "", cmp.Or(buildInterrupted(ctx), fmt.Errorf("docker build: decode response stream: %w", err))
 		}
 		out.write(msg.Stream)
@@ -98,10 +93,9 @@ func (b *ImageBuilder) Build(ctx context.Context, ctr *model.ContainerExecution,
 	return imageID, nil
 }
 
-// buildInterrupted explains a build cut short by ctx, where the engine's own
-// error says only "context canceled"; nil when ctx is still live. Only a stop
-// (or a policy kill) ends a build early: the task's timeout starts with the
-// container, after the build.
+// buildInterrupted explains a build cut short by a stop, where the engine only
+// says "context canceled"; nil when ctx is live. The timeout starts after the
+// build.
 func buildInterrupted(ctx context.Context) error {
 	if ctx.Err() == nil {
 		return nil
@@ -109,15 +103,13 @@ func buildInterrupted(ctx context.Context) error {
 	return errors.New("stopped during the image build")
 }
 
-// buildLogPrefix marks a run log line as image build output.
 const buildLogPrefix = "[build] "
 
-// maxBuildLogLine bounds the unterminated line buildLog holds, so a build
-// step drawing a progress bar with no newline can't grow it without limit.
+// maxBuildLogLine bounds the unterminated line buildLog holds (a progress bar
+// with no newline).
 const maxBuildLogLine = 64 * 1024
 
-// buildLog splits the build stream, whose chunks need not end on a line
-// boundary, into one run log line per output line.
+// buildLog splits the build stream, whose chunks may end anywhere, into lines.
 type buildLog struct {
 	emit    func(string)
 	partial string
@@ -139,7 +131,6 @@ func (l *buildLog) write(chunk string) {
 	}
 }
 
-// flush emits the unterminated rest, if any.
 func (l *buildLog) flush() {
 	if l.partial != "" {
 		l.line(l.partial)
@@ -147,8 +138,8 @@ func (l *buildLog) flush() {
 	}
 }
 
-// line emits one line as a terminal would show it: a carriage return
-// overwrites what came before it (a progress bar), and a blank line is dropped.
+// line emits a line as a terminal would show it: a carriage return overwrites
+// what came before it. Blank lines are dropped.
 func (l *buildLog) line(s string) {
 	s = strings.TrimRight(s, "\r")
 	if i := strings.LastIndexByte(s, '\r'); i >= 0 {
@@ -159,9 +150,8 @@ func (l *buildLog) line(s string) {
 	}
 }
 
-// remove deletes the image tag names, with the parent layers only it used.
-// Not forced: an image a container still uses stays. An image that was never
-// built (or is already gone) is not an error.
+// remove deletes the image tag names. Not forced: an image a container still
+// uses stays. A missing image is not an error.
 func (b *ImageBuilder) remove(ctx context.Context, tag string) {
 	_, err := b.docker.ImageRemove(ctx, tag, client.ImageRemoveOptions{PruneChildren: true})
 	if err != nil && !cerrdefs.IsNotFound(err) {
@@ -169,12 +159,9 @@ func (b *ImageBuilder) remove(ctx context.Context, tag string) {
 	}
 }
 
-// prune removes the task's superseded builds. A build that changed the
-// script took the tag from the image before it, leaving that image dangling
-// along with the layers only it used; the label filter keeps the prune to
-// those. An image a running container still uses is skipped by the engine and
-// goes on the task's next build. The image the tag names stays: it is the
-// layer cache for the next unchanged run.
+// prune removes the task's superseded builds, which lost their tag to a newer
+// one. The label filter keeps it to those. The engine skips an image still in
+// use; the next build gets it.
 func (b *ImageBuilder) prune(ctx context.Context, tag string) {
 	filters := make(client.Filters).Add("dangling", "true").Add("label", imageLabel+"="+tag)
 	if _, err := b.docker.ImagePrune(ctx, client.ImagePruneOptions{Filters: filters}); err != nil {
@@ -182,8 +169,6 @@ func (b *ImageBuilder) prune(ctx context.Context, tag string) {
 	}
 }
 
-// BuildContext creates a tar archive containing the Dockerfile and script
-// for the given container execution.
 func BuildContext(ctr *model.ContainerExecution) (io.Reader, error) {
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)

@@ -13,25 +13,18 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/views/home"
 )
 
-// coalesceInterval bounds how often a burst of non-input messages (log lines,
-// SSE events, mouse motion/wheel) forces a full view rebuild (~60fps). Bubble
-// Tea rebuilds the view after every message, so without this a chatty log
-// stream or a trackpad flood rebuilds the whole screen many times per frame.
+// coalesceInterval gives ~60fps. Bubble Tea rebuilds the view after every
+// message, so a chatty log or a trackpad flood would otherwise rebuild the screen
+// many times per frame.
 const coalesceInterval = 16 * time.Millisecond
 
-// coalesceFlushMsg ends a coalesce window and forces the next frame to rebuild.
 type coalesceFlushMsg struct{}
 
-// coalesced throttles full view rebuilds to ~60fps without adding input latency.
-// The first event after an idle gap (≥ coalesceInterval since the last frame)
-// rebuilds immediately, so a lone scroll notch or log line paints at once. Events
-// arriving inside that window reuse the cached frame and arm a single trailing
-// rebuild tick, so a momentum flood rebuilds ~60×/s instead of per-event. State
-// changes from every event are applied regardless; only the redundant rebuilds
-// are dropped.
+// coalesced throttles view rebuilds. The first event after an idle gap rebuilds
+// at once; later ones within coalesceInterval reuse the cached frame and arm one
+// trailing rebuild. State changes always apply, only rebuilds are dropped.
 func (m Model) coalesced(cmd tea.Cmd) (tea.Model, tea.Cmd) {
 	if now := time.Now(); now.Sub(m.lastRenderAt) >= coalesceInterval {
-		// Idle long enough — render this event now for instant feedback.
 		m.lastRenderAt = now
 		return m, cmd
 	}
@@ -44,7 +37,6 @@ func (m Model) coalesced(cmd tea.Cmd) (tea.Model, tea.Cmd) {
 	return m, tea.Batch(cmd, tick)
 }
 
-// handleMouse processes mouse clicks and motion on sidebar, Run Now button, and exec list.
 func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	x, y := msg.Mouse().X, msg.Mouse().Y
 	m.mouse.hoverX = x
@@ -62,7 +54,6 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, cmd
 	case tea.MouseMotionMsg:
-		// Hover-only; Update coalesces the frame.
 		return m, nil
 	case tea.MouseClickMsg:
 		if msg.Button != tea.MouseLeft {
@@ -76,20 +67,20 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		if m.sidebar.VersionRowAt(y) {
 			m.sidebar.FocusVersion()
 			m.dialogs.Show(dlgNewRelease, NewNewReleaseDialog(m.info.Version, m.sidebar.LatestVersion()))
-			return m, m.focusSidebar()
+			m.focusSidebar()
+			return m, nil
 		}
 		prevPage := m.sidebar.ActivePage()
 		prevTask := m.sidebar.ActiveTask()
 		m.sidebar.HandleClick(y)
-		focusCmd := m.focusSidebar()
-		return m, tea.Batch(focusCmd, m.applySidebarSelectionChange(prevPage, prevTask))
+		m.focusSidebar()
+		return m, m.applySidebarSelectionChange(prevPage, prevTask)
 	}
 
 	return m.handleMainPanelClick(x, y)
 }
 
-// scrollWheel scrolls what the main panel shows by a wheel notch, up (dir -1)
-// or down (dir 1).
+// scrollWheel scrolls the main panel by a wheel notch, up (dir -1) or down (1).
 func (m *Model) scrollWheel(x, dir int) tea.Cmd {
 	rows := 3 * dir
 	page := m.sidebar.ActivePage()
@@ -129,29 +120,26 @@ func (m Model) handleMainPanelClick(x, y int) (tea.Model, tea.Cmd) {
 	case uikit.PageHome:
 		return m.handleHomePageClick(x, y)
 	case uikit.PageRuns:
-		return m.handleExecListClick(y, m.focusMainPanel())
+		return m.handleExecListClick(y)
 	case uikit.PageNotifications:
 		return m.handleNotificationsClick(y)
 	}
 	return m, nil
 }
 
-// handleNotificationsClick focuses the notification under the pointer; a
-// double-click opens its run.
 func (m Model) handleNotificationsClick(y int) (tea.Model, tea.Cmd) {
-	focusCmd := m.focusMainPanel()
+	m.focusMainPanel()
 	if m.notifications.SelectAt(y) && m.detectDoubleClick(y) {
 		newM, cmd, _ := handleKeyEnterNotifications(m)
-		return newM, tea.Batch(focusCmd, cmd)
+		return newM, cmd
 	}
-	return m, focusCmd
+	return m, nil
 }
 
 func (m Model) handleHomePageClick(x, y int) (tea.Model, tea.Cmd) {
 	if name := m.sidebar.ActiveTask(); name != "" {
 		if y == m.layout.taskBtnY {
-			// The buttons belong to the header's task, not to wherever the
-			// sidebar cursor happens to sit (resolveTaskName's pick).
+			// The buttons belong to the header's task, not to the sidebar cursor's.
 			switch m.taskHeader(name).ButtonAt(x-m.contentLeft(), m.contentWidth()) {
 			case home.TaskButtonRun:
 				return m, m.triggerRun(name)
@@ -174,50 +162,51 @@ func (m Model) handleHomePageClick(x, y int) (tea.Model, tea.Cmd) {
 		fields := home.Fields(m.info, m.hasLaunchTicket())
 		fieldIdx := cy - m.layout.homeFieldsY
 		if fieldIdx >= 0 && fieldIdx < len(fields) {
-			focusCmd := m.focusHomeField(fieldIdx)
+			m.focusHomeField(fieldIdx)
 			if m.detectDoubleClick(y) {
 				return m, m.activateHomeField()
 			}
-			return m, focusCmd
+			return m, nil
 		}
 		return m.handleDashboardClick(x, y)
 	}
-	return m.handleExecListClick(y, m.focusMainPanel())
+	return m.handleExecListClick(y)
 }
 
-// handleDashboardClick focuses the dashboard row under the pointer; a click
-// on the row that already has focus, or a double-click, opens it. Tabs and
-// links act on the first click, since focusing them alone does nothing.
+// handleDashboardClick focuses the row under the pointer and opens it when it
+// already has focus or on a double-click. Tabs and links act on the first click,
+// since focusing them does nothing.
 func (m Model) handleDashboardClick(x, y int) (tea.Model, tea.Cmd) {
 	t, ok := m.dashboard.TargetAt(x-m.contentLeft(), y-m.mainHeaderHeight())
 	if !ok {
-		return m, m.focusMainPanel()
+		m.focusMainPanel()
+		return m, nil
 	}
 	open := t.Kind == dashboard.TargetTab || t.Kind == dashboard.TargetMore ||
 		t.Kind == dashboard.TargetNotifications ||
 		m.dashboardFocused() && m.dashboard.IsCurrent(t)
-	focusCmd := m.focusMainPanel()
+	m.focusMainPanel()
 	m.dashboard.Select(t)
 	if open || m.detectDoubleClick(y) {
-		return m, tea.Batch(focusCmd, m.activateDashboardTarget(t))
+		return m, m.activateDashboardTarget(t)
 	}
-	return m, focusCmd
+	return m, nil
 }
 
-func (m Model) handleExecListClick(y int, focusCmd tea.Cmd) (tea.Model, tea.Cmd) {
+func (m Model) handleExecListClick(y int) (tea.Model, tea.Cmd) {
+	m.focusMainPanel()
 	localY := y - m.mainHeaderHeight()
 	if localY < 0 {
-		return m, focusCmd
+		return m, nil
 	}
 	if m.execList.HandleClick(localY) && m.detectDoubleClick(y) {
 		if run := m.execList.SelectedRun(); run != nil {
-			return m, tea.Batch(focusCmd, m.openExecView(run))
+			return m, m.openExecView(run)
 		}
 	}
-	return m, focusCmd
+	return m, nil
 }
 
-// updateHoverState computes hover highlights for all UI zones based on mouse position.
 func (m *Model) updateHoverState(x, y int) {
 	if x < uikit.SidebarWidth {
 		m.sidebar.SetHovered(m.sidebar.RowIndexAt(y))
@@ -232,7 +221,6 @@ func (m *Model) updateHoverState(x, y int) {
 
 	m.sidebar.SetHovered(-1)
 
-	// Exec view button hover — use precise X ranges.
 	if m.execView != nil {
 		m.execView.HoveredHeader = m.execView.HitAt(x, y)
 		if m.execView.ShowsChat() {
@@ -258,15 +246,14 @@ func (m *Model) updateHoverState(x, y int) {
 	}
 }
 
-// handleExecViewClick handles clicks on buttons and meta fields inside the exec view.
 func (m Model) handleExecViewClick(x, y int) (tea.Model, tea.Cmd) {
 	if m.currentRun() == nil {
 		return m, nil
 	}
-	// Clear keyboard header focus on any click.
 	m.execView.HeaderFocus = execlist.HeaderFocusNone
 	if chatX, chatY := m.execView.ChatPos(x, y); m.execView.ShowsChat() && chatY >= 0 {
-		return m, tea.Batch(m.focusMainPanel(), m.execView.Chat.Click(chatX, chatY))
+		m.focusMainPanel()
+		return m, m.execView.Chat.Click(chatX, chatY)
 	}
 
 	return m, m.activateHeader(m.execView.HitAt(x, y))

@@ -10,9 +10,8 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
 
-// RunTrigger is what the scheduler and the boot helpers (catch-up, run_on_start)
-// drive, so they can be tested without a real executor, event bus, or database.
-// Method contracts are documented on defaultTaskManager.
+// RunTrigger is what the scheduler and the boot helpers drive. Its contracts are
+// documented on defaultTaskManager.
 type RunTrigger interface {
 	TriggerRunWithOptions(taskName string, options TriggerRunOptions) (*model.Run, error)
 	ScheduleJitteredRun(taskName string, tick, slot time.Time, window time.Duration)
@@ -20,7 +19,7 @@ type RunTrigger interface {
 	RecordMissedRun(taskName string, scheduledAt time.Time, reason string) error
 }
 
-// TaskRunner is the subset of TaskManager consumed by the server package.
+// TaskRunner is what the server package needs of TaskManager.
 type TaskRunner interface {
 	RunTrigger
 	UpsertTask(task *model.Task)
@@ -30,7 +29,6 @@ type TaskRunner interface {
 	StopTask(taskName string) error
 	Reply(prev *model.Run, reply model.ChatReply, triggeredBy model.TriggeredBy) (*model.Run, error)
 
-	// Service supervision, driven at daemon boot, by REST, and by station.
 	StartServiceInstances(taskName string, triggeredBy model.TriggeredBy) error
 	StartService(taskName string) error
 	StopService(taskName string) error
@@ -38,9 +36,6 @@ type TaskRunner interface {
 	ServiceSnapshot(taskName string) (model.ServiceSnapshot, bool)
 }
 
-// TaskManager is the full lifecycle interface for task management.
-// Daemon bootstrap code and station use this; the server uses the narrower
-// TaskRunner.
 type TaskManager interface {
 	TaskRunner
 	GetTask(taskName string) (*model.Task, bool)

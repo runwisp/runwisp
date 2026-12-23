@@ -45,13 +45,12 @@ func claudeArgs(t Turn) []string {
 	return args
 }
 
-// claudeEvent is the part of a stream-json line RunWisp reads. Everything else,
-// and every type not handled below, is ignored.
+// claudeEvent is the part of a stream-json line RunWisp reads.
 type claudeEvent struct {
 	Type      string `json:"type"`
 	SessionID string `json:"session_id"`
-	// ParentToolUseID is set on what a subagent does; its own tool call already
-	// stands for all of it.
+	// ParentToolUseID is set on what a subagent does, which is not shown: its own
+	// tool call stands for all of it.
 	ParentToolUseID *string `json:"parent_tool_use_id"`
 
 	// stream_event
@@ -101,16 +100,15 @@ type claudeContent struct {
 	IsError   bool            `json:"is_error"`
 }
 
-// claudeErrors maps the CLI's error names to the ones a person can act on.
 var claudeErrors = map[string]model.ChatErrorCode{
 	"authentication_failed": model.ChatSignedOut,
 	"rate_limit":            model.ChatUsageLimit,
 	"billing_error":         model.ChatUsageLimit,
 }
 
-// runClaude sends the message and reads events until the CLI exits. A result
-// ends the turn, but the CLI may go on after one, when a command it left in the
-// background finishes: the last result is the one that counts.
+// runClaude sends the message and reads events until the CLI exits. The CLI may
+// go on after a result, when a background command finishes, so the last result
+// counts.
 func runClaude(t Turn, stdin io.WriteCloser, stdout io.Reader, b *blocks) error {
 	defer stdin.Close()
 	err := send(stdin, map[string]any{
@@ -151,16 +149,15 @@ func runClaude(t Turn, stdin io.WriteCloser, stdout io.Reader, b *blocks) error 
 	}
 }
 
-// claudeTurn folds the CLI's events into blocks.
 type claudeTurn struct {
 	blocks *blocks
 	asks   *asks
 	// asked maps the CLI's request IDs to the blocks that wait on them.
 	asked map[string]string
 	stdin io.WriteCloser
-	// closed: stdin is, so nothing can be answered any more.
+	// closed means stdin is closed, so nothing can be answered any more.
 	closed bool
-	// session and message are the IDs last announced; message prefixes the IDs of
+	// session and message are the IDs last announced. message prefixes the IDs of
 	// its content blocks, which are only numbered.
 	session, message string
 	errorName        string
@@ -212,8 +209,8 @@ func (c *claudeTurn) handle(line json.RawMessage) error {
 	return nil
 }
 
-// permission puts a tool call to a person. A subagent's call has no block of its
-// own yet, so the question becomes one.
+// permission puts a tool call to a person. A subagent's call has no block yet,
+// so the question becomes one.
 func (c *claudeTurn) permission(ev claudeEvent) error {
 	req := ev.Request
 	if c.closed {
@@ -268,8 +265,8 @@ func (c *claudeTurn) stream(ev claudeEvent) {
 	}
 }
 
-// toolCalls opens a block per tool the message calls. Its text was streamed
-// already; a message with an error only repeats what the result says.
+// toolCalls opens a block per tool call in the message. Its text was streamed
+// already; an error message only repeats the result.
 func (c *claudeTurn) toolCalls(ev claudeEvent) {
 	for _, part := range claudeParts(ev.Message.Content) {
 		if part.Type != "tool_use" {
@@ -322,16 +319,15 @@ func (c *claudeTurn) outcome(ev claudeEvent) error {
 	return &Error{Code: code, Message: msg}
 }
 
-// claudeParts is a message's content as a list; a plain string has no parts
-// RunWisp shows.
+// claudeParts is a message's content as a list. A plain string has no parts to
+// show.
 func claudeParts(raw json.RawMessage) []claudeContent {
 	var parts []claudeContent
 	_ = json.Unmarshal(raw, &parts)
 	return parts
 }
 
-// claudeEdit shows what an edit or a new file changes, as diff lines. Empty for
-// every other tool.
+// claudeEdit is an edit or new file as diff lines, empty for other tools.
 func claudeEdit(input json.RawMessage) string {
 	var edit struct {
 		FilePath  string  `json:"file_path"`

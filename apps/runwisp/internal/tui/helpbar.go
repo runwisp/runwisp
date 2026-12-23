@@ -20,18 +20,16 @@ const (
 	prioHelp                   // `? help`, never dropped: it leads to every other key
 )
 
-// helpSeg is one whole hint; the bar drops segments, never cuts one.
+// A segment is one whole hint; the bar drops segments, never cuts one.
 type helpSeg struct {
 	text string
 	prio helpPrio
 }
 
-// helpBar is the bottom bar's hints in display order.
 type helpBar []helpSeg
 
 const helpBarSep = "  "
 
-// add appends texts at prio, skipping empty ones.
 func (b helpBar) add(prio helpPrio, texts ...string) helpBar {
 	for _, t := range texts {
 		if t != "" {
@@ -49,9 +47,8 @@ func (b helpBar) String() string {
 	return strings.Join(texts, helpBarSep)
 }
 
-// fit returns the bar within width cells, dropping the lowest-priority
-// segment (rightmost first among equals) until it fits. prioHelp segments are
-// never dropped, so a bar too narrow even for them still shows them.
+// fit drops the lowest-priority segment (rightmost among equals) until the bar
+// fits. prioHelp segments are never dropped, even when they don't fit.
 func (b helpBar) fit(width int) string {
 	keep := slices.Clone(b)
 	for lipgloss.Width(keep.String()) > width {

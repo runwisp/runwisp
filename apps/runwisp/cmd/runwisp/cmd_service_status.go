@@ -14,7 +14,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// Exit codes — referenced by docs.
+// Exit codes are documented for users.
 const (
 	serviceStatusExitHealthy      = 0
 	serviceStatusExitDegraded     = 1
@@ -73,8 +73,6 @@ func runServiceStatus(cmd *cobra.Command, f Flags) error {
 	return nil
 }
 
-// managedInstaller finds which unit a read/control command acts on (see
-// resolveManagedScope) and the options to probe it with.
 func managedInstaller(cmd *cobra.Command, f Flags, local bool) (autostart.Installer, autostart.InstallOptions, error) {
 	deps, err := autostart.DefaultDeps(cmd.OutOrStdout(), os.Stdin, true)
 	if err != nil {
@@ -92,13 +90,9 @@ func managedInstaller(cmd *cobra.Command, f Flags, local bool) (autostart.Instal
 	return installer, opts, err
 }
 
-// resolveStatusOptions is the lighter-weight cousin of
-// resolveServiceOptions used by `service install`. Status does not
-// prompt — it tolerates ambiguous defaults and only complains when a
-// caller-supplied explicit value is invalid. Also reused by
-// `runwisp stop` / `runwisp restart` for their service-managed probe.
-// systemWide comes from resolveManagedScope — it picks the unit path and
-// the systemctl scope, not just a display detail.
+// resolveStatusOptions never prompts: it tolerates ambiguous defaults and only
+// rejects an invalid explicit value. systemWide picks the unit path and the
+// systemctl scope.
 func resolveStatusOptions(f Flags, systemWide bool) (autostart.InstallOptions, error) {
 	exe, err := os.Executable()
 	if err != nil {
@@ -107,10 +101,9 @@ func resolveStatusOptions(f Flags, systemWide bool) (autostart.InstallOptions, e
 	return unitOptions(f, exe, systemWide), nil
 }
 
-// withInstalledUnitArgs checks the system unit against what it runs. With no
-// flags of its own, the caller's defaults (./runwisp.toml for a normal user)
-// say nothing about the unit, and comparing against them reported DRIFT on a
-// fresh install.
+// withInstalledUnitArgs checks the system unit against what it runs. The caller's
+// defaults (./runwisp.toml for a normal user) say nothing about the unit and
+// would report DRIFT on a fresh install.
 func withInstalledUnitArgs(opts autostart.InstallOptions) autostart.InstallOptions {
 	unit, ok := installedUnitArgs()
 	if !ok {
@@ -121,9 +114,8 @@ func withInstalledUnitArgs(opts autostart.InstallOptions) autostart.InstallOptio
 	return opts
 }
 
-// explicitServiceFlags reports that the caller named the settings a unit is
-// built from, by flag or by RUNWISP_* variable, so they are what to check the
-// unit against.
+// explicitServiceFlags reports that the caller named the unit's settings by flag
+// or RUNWISP_* variable, so the unit is checked against those.
 func explicitServiceFlags(cmd *cobra.Command) bool {
 	for _, name := range []string{"config", "data", "host", "port"} {
 		if cmd.Flags().Changed(name) || os.Getenv("RUNWISP_"+strings.ToUpper(name)) != "" {
@@ -244,10 +236,8 @@ func renderLingerLine(w io.Writer, st autostart.Status) bool {
 	return true
 }
 
-// renderCronLine shows the standing post-cutover check once this instance
-// has recorded a take-over marker. Omitted entirely for an operator who
-// never retired cron — there is nothing to report and nothing
-// was probed to find that out.
+// renderCronLine shows the post-cutover cron check, only once this instance has
+// recorded a take-over.
 func renderCronLine(w io.Writer, st autostart.Status) bool {
 	if st.CronUnit == "" {
 		return false

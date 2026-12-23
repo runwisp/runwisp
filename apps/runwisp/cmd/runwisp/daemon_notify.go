@@ -24,9 +24,8 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/storage"
 )
 
-// liveNotify owns the running notify.Service and swaps it when a reload changes
-// the notification settings. The in-app Hub is created once and outlives every
-// swap, so open notification streams stay attached across reloads.
+// liveNotify owns the running notify.Service and swaps it on reload. The in-app
+// Hub outlives every swap, so open notification streams stay attached.
 type liveNotify struct {
 	Hub *inapp.Hub
 
@@ -34,16 +33,13 @@ type liveNotify struct {
 	service *notify.Service // nil when nothing is configured
 	stopped bool
 
-	// templates holds the template_path bodies the current service was built
-	// from (see readNotifyTemplates), so a reload notices an edited template
-	// even when runwisp.toml is unchanged. Written at boot and by a reload's
-	// commit; the reconciler serialises reloads.
+	// templates holds the template_path bodies the current service was built from, so
+	// a reload notices an edited template. The reconciler serialises writes.
 	templates map[string]string
 
-	// retiring tracks services a swap replaced that are still draining, so Stop
-	// can wait for them. shutdownCtx ends when Stop begins, cutting their
-	// retries; cancelRetire cuts their drain short when the shutdown deadline
-	// passes.
+	// retiring tracks replaced services that are still draining, so Stop can wait for
+	// them. shutdownCtx cuts their retries when Stop begins; cancelRetire cuts their
+	// drain when the shutdown deadline passes.
 	retiring      sync.WaitGroup
 	shutdownCtx   context.Context
 	beginShutdown context.CancelFunc
@@ -58,13 +54,10 @@ func newLiveNotify() *liveNotify {
 	return l
 }
 
-// swap starts next (nil means no notifications) and retires the service it
-// replaces. next subscribes before the old one detaches, both here, so only an
-// event published between those two calls can be delivered twice, and none is
-// dropped. The old service drains what it already accepted in the background
-// under its own retry budget (until a daemon shutdown cuts it), sending any
-// coalescing window it still holds as an early summary, and Stop waits for
-// that. After Stop, swap is a no-op.
+// swap starts next (nil means no notifications) and retires the old service,
+// which drains in the background. next subscribes before the old one detaches, so
+// an event in between may be delivered twice but none is dropped. After Stop,
+// swap is a no-op.
 func (l *liveNotify) swap(next *notify.Service) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -86,11 +79,9 @@ func (l *liveNotify) swap(next *notify.Service) {
 	}
 }
 
-// Stop shuts the current service down for daemon exit and waits for any
-// service a reload replaced to finish draining. Deliveries get their current
-// attempt but no further retries, and both are bounded by ctx: at its
-// deadline, pending deliveries are cancelled. Nil-safe so callers that never
-// wired notify can call it unconditionally.
+// Stop shuts down the current service and waits for any still draining.
+// Deliveries get their current attempt but no retries, and at ctx's deadline they
+// are cancelled. Nil-safe.
 func (l *liveNotify) Stop(ctx context.Context) {
 	if l == nil {
 		return
@@ -109,12 +100,9 @@ func (l *liveNotify) Stop(ctx context.Context) {
 	l.retiring.Wait()
 }
 
-// initNotify builds (but does not start) the notification service for cfg,
-// delivering in-app notifications to hub. templates holds each notifier's
-// template_path body, as read by readNotifyTemplates. detected supplies the
-// link base when external_url is unset (nil disables that fallback). Returns nil when there
-// are no notifiers and no routes; the daemon then runs without notifications
-// wired.
+// initNotify builds but does not start the notification service. templates holds
+// the template_path bodies, detected the link base when external_url is unset
+// (nil disables that). Returns nil when there are no notifiers and no routes.
 func initNotify(
 	cfg *config.Config,
 	templates map[string]string,
@@ -138,14 +126,12 @@ func initNotify(
 		OutputTail:  render.NewOutputTail(),
 	}
 	resolved := configload.Resolve(notifyCfg, renderCtx)
-	// Resolve keeps the notifiers in config order.
 	for i, n := range notifyCfg.Notifiers {
 		resolved.Notifiers[i].Template = templates[n.TemplatePath]
 	}
 
-	// No notifiers and no rules: nothing to do. Skip every goroutine and the
-	// bus subscription. The server's notification routes still respond from
-	// the persistent repo, and the Hub stays attached for a later reload.
+	// The server's notification routes still answer from the persistent repo, and the
+	// Hub stays attached for a later reload.
 	if len(resolved.Notifiers) == 0 && len(resolved.Rules) == 0 {
 		return nil, nil
 	}
@@ -154,9 +140,8 @@ func initNotify(
 		for i := range resolved.Notifiers {
 			t := override()
 			resolved.Notifiers[i].Transport = t
-			// SMTP/sendmail don't go through Transport at all, so the override
-			// must also be threaded through as a plain BackoffConfig or
-			// retry_budget silently has no effect on those channels.
+			// SMTP and sendmail don't go through Transport, so without this retry_budget
+			// silently has no effect on them.
 			resolved.Notifiers[i].Backoff = t.Backoff
 		}
 	}
@@ -166,8 +151,8 @@ func initNotify(
 	var inappCh *inapp.Channel
 	if inappWanted {
 		coalescerCfg := inapp.CoalescerConfig{
-			// The in-app coalescer always applies a window: nil/zero falls back to
-			// its built-in default. coalesce_window = "0s" only disables outbound.
+			// nil and zero fall back to the coalescer's default window: "0s" only disables
+			// outbound coalescing.
 			Window:        model.OrDefault(notifyCfg.CoalesceWindow, 0),
 			CoalesceLimit: notifyCfg.CoalesceLimit,
 		}
@@ -182,19 +167,16 @@ func initNotify(
 		channels = append(channels, inappCh)
 	}
 
-	// Outbound coalescing is on unless the operator sets coalesce_window = "0s".
-	// An omitted window (nil) or a positive value both keep it on; coalesce.New
-	// applies its own 1h default when the window is zero.
+	// On unless coalesce_window = "0s". An omitted window gets coalesce.New's own
+	// default.
 	outboundCoalesce := notifyCfg.CoalesceWindow == nil || *notifyCfg.CoalesceWindow > 0
 	coalesceCfg := coalesce.Config{
 		Window:        model.OrDefault(notifyCfg.CoalesceWindow, 0),
 		CoalesceLimit: notifyCfg.CoalesceLimit,
 	}
 
-	// The in-app channel is the failure sink for permanently-failed outbound
-	// deliveries. Compute it before building the outbound channels so a
-	// coalesce-wrapped channel can surface its async window-close failures
-	// through it too (not just the dispatcher's synchronous path).
+	// Computed before the outbound channels, so a coalesce-wrapped one can report its
+	// asynchronous window-close failures through it too.
 	var failureSink notify.SyntheticIngester
 	if inappCh != nil {
 		failureSink = inappCh
@@ -219,9 +201,8 @@ func initNotify(
 	}), nil
 }
 
-// backoffOverride returns a transport-builder that shrinks the outbound retry
-// budget when retry_budget is set in TOML. A separate transport is
-// constructed per-channel so per-channel Body429Fn customisation still applies.
+// backoffOverride shrinks the outbound retry budget when retry_budget is set. It
+// builds a transport per channel, so per-channel Body429Fn still applies.
 func backoffOverride(d time.Duration, logger *slog.Logger) func() *notify.HTTPProvider {
 	if d <= 0 {
 		return nil
@@ -238,10 +219,8 @@ func backoffOverride(d time.Duration, logger *slog.Logger) func() *notify.HTTPPr
 			bo.MaxInterval = d
 		}
 		t.Backoff = bo
-		// The client's own per-request timeout must not outlive the budget: the retry
-		// loop only checks MaxElapsedTime between attempts, so an unbounded (or
-		// merely larger) per-request timeout lets one hanging request alone block
-		// past a budget the operator asked for.
+		// The retry loop checks the budget only between attempts, so one hanging request
+		// must not be allowed to outlive it.
 		if t.Client.Timeout > d {
 			t.Client.Timeout = d
 		}
@@ -249,9 +228,6 @@ func backoffOverride(d time.Duration, logger *slog.Logger) func() *notify.HTTPPr
 	}
 }
 
-// routesReferenceInapp reports whether any resolved route targets the
-// special "inapp" channel. The inapp Hub and Channel only need to exist if
-// something is actually going to be delivered to them.
 func routesReferenceInapp(routes []config.NotificationRoute) bool {
 	return slices.ContainsFunc(routes, func(r config.NotificationRoute) bool {
 		return slices.Contains(r.NotifierID, "inapp")

@@ -23,34 +23,24 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/textutil"
 )
 
-// composeAvailableTimeout caps the `docker compose version` probe we use to
-// decide whether the backend is wired up at all. A missing CLI or plugin fails
-// fast, so the cap only bites on a slow or hung CLI, and a probe that runs out
-// fails the run (a service's failed start counts toward restart_attempts).
-// The call execs the docker CLI and the compose plugin, two large binaries
-// that a busy or cold machine (a Raspberry Pi booting off an SD card) can take
-// seconds to load, so leave generous headroom.
+// composeAvailableTimeout caps the `docker compose version` probe, which only
+// bites on a slow CLI: a missing one fails fast. The two large binaries can
+// take seconds to load on a cold Raspberry Pi, hence the headroom.
 const composeAvailableTimeout = 10 * time.Second
 
-// composeHousekeepingTimeout bounds the `docker ps`/`docker rm -f` calls made by
-// reclaim-on-start and Process.Cleanup (both via removeManagedRun). Without
-// a deadline a hung (not merely unreachable, that fails fast) Docker/Podman
-// engine would stall a run before it launches, or stall shutdown: Cleanup runs
-// in the goroutine the shutdown coordinator waits on after ForceKill. A var (not
-// const) so tests can shrink it instead of waiting out the real 10s.
+// composeHousekeepingTimeout bounds the `docker ps` and `docker rm -f` calls. A
+// hung engine would otherwise stall a run's start, or shutdown, which waits for
+// Cleanup. A var so tests can shrink it.
 var composeHousekeepingTimeout = 10 * time.Second
 
-// composeExecShell is the interpreter exec-mode hands the script to *inside the
-// target container*. It is not the daemon's `shell` setting: that key is
-// rejected on compose-backed units because it configures a host process, and
-// the host's shell path says nothing about what exists in someone else's image.
-// /bin/sh is the one path a POSIX image is required to provide.
+// composeExecShell runs an exec unit's script inside the target container. It
+// is not the daemon's `shell` setting, which describes the host; /bin/sh is the
+// one path a POSIX image must provide.
 const composeExecShell = "/bin/sh"
 
-// Ownership labels stamped on every services-mode container so the daemon can
-// recognise and reclaim containers it launched in a previous lifetime. The
-// instance-fp label scopes reclaim/cleanup to *this* daemon, so two daemons
-// that share a compose project name never delete each other's containers.
+// Ownership labels on every run-mode container, so the daemon can reclaim what
+// an earlier life of it left behind. The fingerprint label keeps two daemons
+// that share a project name from deleting each other's containers.
 const (
 	labelManaged    = "com.runwisp.managed"
 	labelTask       = "com.runwisp.task"
@@ -59,75 +49,63 @@ const (
 	labelRun        = "com.runwisp.run"
 )
 
-// composeCLIs are the CLIs the probe tries, in order: Docker, then Podman, whose
-// `podman compose` hands the call to docker-compose or podman-compose.
+// composeCLIs are the CLIs to probe, in order. `podman compose` hands the call
+// to docker-compose or podman-compose.
 var composeCLIs = []string{"docker", "podman"}
 
-// podmanComposeQuiet silences the "Executing external compose provider" banner
-// `podman compose` prints on every call, which would otherwise open every run
-// log. Docker ignores it.
+// podmanComposeQuiet hides the banner `podman compose` prints on every call,
+// which would open every run log. Docker ignores it.
 const podmanComposeQuiet = "PODMAN_COMPOSE_WARNING_LOGS=false"
 
-// ComposeBackend executes docker-compose-declared services by shelling out to
-// the `docker compose` (or `podman compose`) CLI. The CLI gates this entirely: composespec is used
-// at config-load to enumerate services (offline), but every actual container
-// spawn goes through `docker compose run --rm` (or `up` in stack mode).
+// ComposeBackend runs compose services through the `docker compose` (or `podman
+// compose`) CLI: `run --rm`, `up` in stack mode, `exec` in exec mode.
 type ComposeBackend struct {
-	// dockerCmd is the container CLI, "docker" or "podman"; empty until the
-	// probe finds one that runs compose. Tests set it to pin the CLI.
+	// dockerCmd is "docker" or "podman"; empty until the probe finds one that runs
+	// compose. Tests set it to pin the CLI.
 	dockerCmd string
-	// podmanCompose is set by the probe when compose is the podman-compose
-	// provider, whose run and up flags differ (see appendComposeRunArgs).
+	// podmanCompose means compose is the podman-compose provider, whose flags
+	// differ (see appendPodmanComposeRunArgs).
 	podmanCompose bool
-	// fingerprint identifies this daemon instance; stamped on managed
-	// containers and used to scope reclaim/cleanup to our own containers.
+	// fingerprint identifies this daemon on the containers it owns.
 	fingerprint string
 
-	// probeMu guards avail, dockerCmd and podmanCompose. The probe runs under it so concurrent first starts
-	// share one `docker compose version` call.
+	// probeMu guards avail, dockerCmd and podmanCompose. It is held during the
+	// probe, so concurrent first starts share one.
 	probeMu sync.Mutex
 	avail   bool
 
-	// selfMu guards selfProject, the compose project of RunWisp's own
-	// container (see ownProject). selfRefs lists what names that container;
-	// nil means the real /proc lookup, tests inject a fixed list.
+	// selfMu guards selfProject (see ownProject). selfRefs lists what names
+	// RunWisp's own container; nil means the real /proc lookup.
 	selfMu      sync.Mutex
 	selfProject string
 	selfRefs    func() []string
 
-	// mu guards the maps below, which are created lazily so a bare struct
-	// literal is usable.
+	// mu guards the maps below, which are created lazily.
 	mu sync.Mutex
-	// namesInUse holds the container names of runs this backend has started and
-	// not yet cleaned up, so an overlapping run of the same slot picks another.
+	// namesInUse holds the container names of runs not yet cleaned up, so an
+	// overlapping run of the same slot picks another.
 	namesInUse map[string]bool
-	// slots serialises each (task, instance) slot's reclaim of stale
-	// containers and tracks what is live and what is left to reclaim.
+	// slots is keyed by task and instance.
 	slots map[string]*composeSlot
 }
 
-// composeSlot counts a slot's runs between reclaim and cleanup, and holds the
-// runs whose cleanup failed to remove their container (run ID to the name the
-// container may still hold).
+// composeSlot counts a slot's live runs. orphans are the runs whose container
+// could not be removed, by run ID, with the name it may still hold.
 type composeSlot struct {
 	mu      sync.Mutex
 	live    int
 	orphans map[string]string
 }
 
-// NewComposeBackend returns a ComposeBackend ready for use. Availability is
-// probed on the first Start, not here, so the daemon boots even when the docker
-// CLI is missing or slow. fingerprint scopes managed-container reclaim to this
-// daemon instance.
+// NewComposeBackend doesn't probe for the CLI; the first Start does, so the
+// daemon boots even when Docker is missing or slow.
 func NewComposeBackend(fingerprint string) *ComposeBackend {
 	return &ComposeBackend{fingerprint: fingerprint}
 }
 
-// available probes `docker compose version`, then `podman compose version`,
-// with a short timeout, and keeps the first CLI that answers. Returns false
-// when neither does within composeAvailableTimeout. Only success is cached: a transient failure
-// (docker still coming up) must not disable compose for the daemon's lifetime,
-// so it re-probes until the probe passes.
+// available finds the first CLI that runs compose. Only success is cached: a
+// transient failure (Docker still coming up) must not disable compose for the
+// daemon's lifetime.
 func (b *ComposeBackend) available(ctx context.Context) bool {
 	b.probeMu.Lock()
 	defer b.probeMu.Unlock()
@@ -153,9 +131,8 @@ func (b *ComposeBackend) available(ctx context.Context) bool {
 var errComposeCLIMissing = errors.New("docker compose unavailable: install Docker with the compose plugin, or Podman with docker-compose or podman-compose, " +
 	"and check that `docker compose version` or `podman compose version` succeeds")
 
-// Probe checks what a compose run needs: the CLI, and an engine it reaches.
-// `docker compose version` alone succeeds without one, so `docker version`,
-// which fails when the server is unreachable, checks the engine.
+// Probe checks what a compose run needs: the CLI and a reachable engine.
+// `docker compose version` succeeds without one; `docker version` doesn't.
 func (b *ComposeBackend) Probe(ctx context.Context) error {
 	if !b.available(ctx) {
 		return errComposeCLIMissing
@@ -166,8 +143,8 @@ func (b *ComposeBackend) Probe(ctx context.Context) error {
 	return nil
 }
 
-// withOwnProject fills in the project of RunWisp's own container for a unit
-// with no compose file, and returns any other unit unchanged.
+// withOwnProject fills in RunWisp's own compose project for a unit with no
+// compose file.
 func (b *ComposeBackend) withOwnProject(ctx context.Context, ce *model.ComposeExecution) (*model.ComposeExecution, error) {
 	if ce.File != "" {
 		return ce, nil
@@ -181,8 +158,8 @@ func (b *ComposeBackend) withOwnProject(ctx context.Context, ce *model.ComposeEx
 	return &own, nil
 }
 
-// claimRunSlot reclaims the previous daemon life's container for this slot and
-// picks the deterministic name for the new one (services mode only).
+// claimRunSlot reclaims the slot's leftover containers and picks the name for
+// the new one (run mode only).
 func (b *ComposeBackend) claimRunSlot(ctx context.Context, ce *model.ComposeExecution, task *model.Task, instanceIndex int, runID string) (*composeSlot, string) {
 	reclaimCtx, cancel := context.WithTimeout(ctx, composeHousekeepingTimeout)
 	slot := b.reclaim(reclaimCtx, task.Name, instanceIndex)
@@ -193,8 +170,6 @@ func (b *ComposeBackend) claimRunSlot(ctx context.Context, ce *model.ComposeExec
 	return slot, b.claimName(composeContainerName(prefix, ce.Service, instanceIndex), runID)
 }
 
-// resolve checks that a compose unit can start here and returns it with its
-// project filled in.
 func (b *ComposeBackend) resolve(ctx context.Context, def model.ExecutionDef) (*model.ComposeExecution, error) {
 	ce, ok := def.(*model.ComposeExecution)
 	if !ok {
@@ -221,17 +196,13 @@ func (b *ComposeBackend) Start(ctx context.Context, task *model.Task, run *model
 
 	instanceIndex, runID := runSlot(run)
 
-	// A service whose container `docker compose up` already runs is attached
-	// to rather than started twice (see attach).
 	if c, ok := b.composeUpContainer(ctx, ce, task, instanceIndex); ok {
 		return b.attach(ctx, task, c)
 	}
 
-	// Services mode uses a deterministic --name; reclaim any container our
-	// previous daemon life left behind for this slot before launching, so a
-	// kill -9 / restart can't collide with our own orphan. Label-scoped to this
-	// daemon's fingerprint, so a user's unrelated same-named container is never
-	// touched. Stack mode lets compose own container lifecycle, so it is exempt.
+	// Remove what a previous daemon life left in this slot first, so a restart
+	// after kill -9 can't collide with our own orphan. In stack mode compose owns
+	// the containers.
 	containerName := ""
 	var slot *composeSlot
 	if ce.Mode == model.ComposeModeRun {
@@ -244,13 +215,10 @@ func (b *ComposeBackend) Start(ctx context.Context, task *model.Task, run *model
 		cmd.Dir = ce.WorkingDir
 	}
 
-	// Compose CLI inherits the daemon's env (minus RUNWISP_* daemon secrets,
-	// which buildProcessEnv strips) so users' DOCKER_HOST etc. work without
-	// leaking the admin password / station token into every container's build
-	// environment. Task env/secrets/params are then appended so the value-less
-	// `-e KEY` flags (see buildComposeArgs) resolve their values from the CLI's
-	// own environment — keeping secret values off argv (and out of `ps` output).
-	// Stack mode forwards env via compose itself, not `-e`, so it's exempt.
+	// The CLI inherits the daemon's env (DOCKER_HOST etc.) minus its RUNWISP_*
+	// secrets, which must not reach containers. The task's values are added for the
+	// value-less `-e KEY` flags to read, which keeps secrets off argv and out of
+	// `ps`. Stack mode doesn't use `-e`.
 	cmd.Env = append(buildProcessEnv(os.Environ()), podmanComposeQuiet)
 	if ce.Mode != model.ComposeModeStack {
 		cmd.Env = append(cmd.Env, composeEnv(task, run)...)
@@ -263,22 +231,17 @@ func (b *ComposeBackend) Start(ctx context.Context, task *model.Task, run *model
 		}
 		return nil, err
 	}
-	// The process tree here is only the compose CLI; the workload lives in the
-	// container, so there is nothing meaningful to measure.
+	// This is only the compose CLI; the workload runs in the container.
 	proc.Pid, proc.Rusage = 0, nil
 
-	// Force-remove the container on exit, mirroring ContainerBackend's cleanup.
-	// `--rm` already covers the clean-exit case; this catches the SIGKILL /
-	// graceful-stop overrun where `docker compose run` is killed and `--rm`
-	// never fires. Background context: the run's ctx is already cancelled by the
-	// time cleanup runs. Reclaim-on-start (above) is the backstop for kill -9 of
-	// the daemon itself, where cleanup never gets to run.
+	// `--rm` covers a clean exit. This covers a killed `docker compose run`, where
+	// it never fires. The run's ctx is already cancelled by now, hence the
+	// background one.
 	if ce.Mode == model.ComposeModeRun {
 		taskName := task.Name
 		proc.Cleanup = func() {
 			var err error
-			// Without a run ID the label filter would match the whole slot,
-			// overlapping runs included; production runs always carry one.
+			// Without a run ID the filter would match overlapping runs of the slot too.
 			if runID != "" {
 				cleanupCtx, cancel := context.WithTimeout(context.Background(), composeHousekeepingTimeout)
 				defer cancel()
@@ -291,10 +254,9 @@ func (b *ComposeBackend) Start(ctx context.Context, task *model.Task, run *model
 	return proc, nil
 }
 
-// claimName returns the --name for a run of one slot: the plain name unless an
-// earlier run of the slot still holds it (an overlapping run, or a retry that
-// starts before the previous attempt is reaped), in which case the run ID is
-// appended so the two never share, and never remove, one container.
+// claimName returns the --name for a run: base, plus the run ID when an earlier
+// run of the slot still holds base, so the two never share or remove one
+// container.
 func (b *ComposeBackend) claimName(base, runID string) string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -330,16 +292,14 @@ func (b *ComposeBackend) slot(taskName string, instanceIndex int) *composeSlot {
 	return slot
 }
 
-// reclaim removes the slot's stale containers before a start and counts the
-// start as live. While no run of this process is live in the slot, every
-// container carrying its labels is stale (a prior daemon life's, or one whose
-// cleanup failed), so all go. Otherwise those may be live overlapping runs,
-// whose own Cleanup handles them, and only failed cleanups are retried. Docker
-// failures leave the work for the next start.
+// reclaim removes the slot's stale containers and counts the coming start as
+// live. With no run live in the slot, every container with its labels is stale.
+// Otherwise they may be live overlapping runs, so only failed cleanups are
+// retried. A Docker failure leaves the work for the next start.
 func (b *ComposeBackend) reclaim(ctx context.Context, taskName string, instanceIndex int) *composeSlot {
 	slot := b.slot(taskName, instanceIndex)
-	// Held across the reclaim so a concurrent start of the same slot cannot
-	// launch its container while this one is still listing.
+	// Held throughout, so a concurrent start of this slot cannot launch its
+	// container while this one is still listing.
 	slot.mu.Lock()
 	defer slot.mu.Unlock()
 	if slot.live == 0 && b.removeManagedRun(ctx, taskName, instanceIndex, "") == nil {
@@ -358,9 +318,9 @@ func (b *ComposeBackend) reclaim(ctx context.Context, taskName string, instanceI
 	return slot
 }
 
-// finishRun ends a run's hold on its slot. When removing its container failed,
-// the container may still hold the name, so the name stays claimed (the next
-// run picks another) until a later reclaim removes it.
+// finishRun ends a run's hold on its slot. If its container could not be
+// removed it may still hold the name, so the name stays claimed until a later
+// reclaim.
 func (b *ComposeBackend) finishRun(slot *composeSlot, runID, containerName string, removeErr error) {
 	slot.mu.Lock()
 	defer slot.mu.Unlock()
@@ -375,14 +335,10 @@ func (b *ComposeBackend) finishRun(slot *composeSlot, runID, containerName strin
 	slot.orphans[runID] = containerName
 }
 
-// removeManagedRun force-removes the containers this daemon launched for
-// (task, instanceIndex). With a runID it removes only that run's container
-// (cleanup-on-exit, when `--rm` never fired); with "" it removes every one of
-// the slot's containers (reclaim-on-start of a prior life's orphans). The label
-// filter, including this daemon's fingerprint, guarantees it only ever removes
-// RunWisp's own containers; a genuine name clash with a non-managed container
-// still fails loudly at create, which is correct. A docker failure is logged
-// and returned; reclaim is best-effort and must never block a run.
+// removeManagedRun force-removes this daemon's containers of a slot, or with a
+// runID only that run's. The label filter, including the fingerprint,
+// guarantees it never removes anyone else's: a name clash with those fails at
+// create.
 func (b *ComposeBackend) removeManagedRun(ctx context.Context, taskName string, instanceIndex int, runID string) error {
 	ids, err := b.listManagedContainers(ctx, taskName, instanceIndex, runID)
 	if err != nil || len(ids) == 0 {
@@ -391,9 +347,6 @@ func (b *ComposeBackend) removeManagedRun(ctx context.Context, taskName string, 
 	return b.removeContainers(ctx, ids)
 }
 
-// listManagedContainers returns the IDs of containers carrying this daemon's
-// ownership labels for (task, instanceIndex), narrowed to one run when runID is
-// set.
 func (b *ComposeBackend) listManagedContainers(ctx context.Context, taskName string, instanceIndex int, runID string) ([]string, error) {
 	args := []string{"ps", "-aq",
 		"--filter", "label=" + labelTask + "=" + taskName,
@@ -412,7 +365,6 @@ func (b *ComposeBackend) listManagedContainers(ctx context.Context, taskName str
 	return strings.Fields(string(out)), nil
 }
 
-// removeContainers force-removes the given container IDs in one `docker rm -f`.
 func (b *ComposeBackend) removeContainers(ctx context.Context, ids []string) error {
 	args := append([]string{"rm", "-f"}, ids...)
 	err := exec.CommandContext(ctx, b.dockerCmd, args...).Run()
@@ -423,15 +375,8 @@ func (b *ComposeBackend) removeContainers(ctx context.Context, ids []string) err
 	return err
 }
 
-// buildComposeArgs assembles the argv tail (after the docker binary) for
-// either per-service (`run --rm`) or stack-mode (`up --abort-on-container-exit`)
-// invocations. RUNWISP_INSTANCE_INDEX + task.Env + task.Secrets flow into
-// the target container via repeated value-less `-e KEY` flags, deterministically
-// ordered; docker resolves each value from the CLI's environment (injected in
-// Start), so no value ever appears on argv.
-// fingerprint scopes the ownership labels stamped on the container, and
-// containerName is the --name used in run mode. podmanCompose selects the
-// podman-compose provider's flags.
+// buildComposeArgs assembles the argv after the docker binary. Variables go in
+// as value-less `-e KEY` flags, so no value ever appears on argv.
 func buildComposeArgs(ce *model.ComposeExecution, task *model.Task, run *model.Run, fingerprint, containerName string, podmanCompose bool) []string {
 	args := composeProjectArgs(ce)
 	switch {
@@ -450,8 +395,6 @@ func buildComposeArgs(ce *model.ComposeExecution, task *model.Task, run *model.R
 	return args
 }
 
-// composeProjectArgs is the `compose -f … [-p …] [--profile …] [--env-file …]`
-// prefix that selects the project, shared by every compose subcommand.
 func composeProjectArgs(ce *model.ComposeExecution) []string {
 	args := []string{"compose"}
 	if ce.File != "" {
@@ -469,21 +412,10 @@ func composeProjectArgs(ce *model.ComposeExecution) []string {
 	return args
 }
 
-// appendComposeExecArgs appends the `compose exec`-specific flags: the command
-// runs inside the service's already-running container, so none of the
-// create-time flags (--rm, --name, --label, --service-ports, --pull, --no-deps)
-// apply and none are passed.
-//
-// -T is explicit rather than implied. Compose does detect the absent TTY on its
-// own, but a RunWisp run has no terminal and we never want to depend on that
-// detection: with a TTY allocated, stderr folds into stdout and every captured
-// line gains a trailing \r, which would corrupt the run log.
-//
-// The command goes through `sh -e -c` for the same reason the host shell backend
-// does it (see executor.shellArgs): a multi-line script whose middle line fails
-// must fail the run rather than inherit the last command's exit code. That makes
-// fail-fast uniform across backends — the target container needs a POSIX `sh`,
-// which every image carrying a shell has.
+// appendComposeExecArgs appends the `compose exec` flags. -T is explicit
+// because with a TTY stderr folds into stdout and every line gains a trailing
+// \r. `sh -e` makes a script fail at its first failing line, as in the shell
+// backend.
 func appendComposeExecArgs(args []string, ce *model.ComposeExecution, task *model.Task, run *model.Run) []string {
 	args = append(args, "exec", "-T")
 
@@ -491,10 +423,8 @@ func appendComposeExecArgs(args []string, ce *model.ComposeExecution, task *mode
 		args = append(args, "-e", kv)
 	}
 
-	// Arg/option/flag parameters are appended to the script text shell-quoted,
-	// exactly as the host shell backend does it (executor.appendArgTokens), so a
-	// task reads the same whether it runs on the host or inside a container.
-	// composeExecShell is POSIX, so appendArgTokens cannot refuse the tokens.
+	// Parameters are appended shell-quoted, as in the shell backend. sh is POSIX,
+	// so appendArgTokens cannot refuse them.
 	script, _ := appendArgTokens(composeExecShell, ce.Command, model.ParamArgTokens(task.Parameters, runParams(run)))
 
 	if _, runID := runSlot(run); runID != "" {
@@ -503,10 +433,6 @@ func appendComposeExecArgs(args []string, ce *model.ComposeExecution, task *mode
 	return append(args, ce.Service, composeExecShell, "-e", "-c", script)
 }
 
-// appendComposeRunArgs appends the `compose run`-specific flags (one-off
-// container): teardown, deps/pull policy, the daemon-owned container name and
-// ownership labels, per-execution env, the service, and the per-execution
-// arg/option/flag tokens.
 func appendComposeRunArgs(args []string, ce *model.ComposeExecution, task *model.Task, run *model.Run, fingerprint, containerName string) []string {
 	args = append(args, "run", "--rm")
 	if ce.ServicePorts {
@@ -527,20 +453,17 @@ func appendComposeRunArgs(args []string, ce *model.ComposeExecution, task *model
 		args = append(args, "-e", k)
 	}
 	args = append(args, ce.Service)
-	// NOTE: these are not the append-to-the-command semantics the shell and
-	// exec-mode backends have. `compose run SERVICE [COMMAND] [ARGS…]` treats the
-	// first positional after the service as COMMAND, so these tokens replace the
-	// service's compose-declared command (and land as arguments to the image's
-	// ENTRYPOINT when it has one). Documented on the tasks config page.
+	// Unlike in the shell and exec backends, these tokens replace the service's
+	// declared command: `compose run` takes the first word after the service as
+	// COMMAND. This is documented on the tasks config page.
 	return append(args, model.ParamArgTokens(task.Parameters, runParams(run))...)
 }
 
-// appendPodmanComposeRunArgs is appendComposeRunArgs for the podman-compose
-// provider, which ignores `run --label`, crashes on a value-less `-e KEY`, has
-// no --pull or --use-aliases, and allocates a TTY unless given -T. Labels, env
-// names and pull go to `podman run` itself through --podman-run-args (a global
-// option, so it precedes `run`), where `--env KEY` still reads its value from
-// the CLI's environment and keeps it off argv.
+// appendPodmanComposeRunArgs works around podman-compose, which ignores `run
+// --label`, crashes on a value-less `-e KEY`, has no --pull or --use-aliases,
+// and allocates a TTY without -T. --podman-run-args (a global option, so it
+// precedes `run`) hands these to `podman run`, where `--env KEY` keeps values
+// off argv.
 func appendPodmanComposeRunArgs(args []string, ce *model.ComposeExecution, task *model.Task, run *model.Run, fingerprint, containerName string) []string {
 	instanceIndex, runID := runSlot(run)
 	// podman-compose splits this string with shlex, so each token is quoted.
@@ -565,10 +488,6 @@ func appendPodmanComposeRunArgs(args []string, ce *model.ComposeExecution, task 
 	return append(args, model.ParamArgTokens(task.Parameters, runParams(run))...)
 }
 
-// composeManagedLabels returns the ordered ownership labels stamped on every
-// services-mode container. instanceFP scopes reclaim/cleanup to this daemon so
-// two daemons sharing a compose project never delete each other's containers.
-// Ordering is fixed so argv stays stable for tests.
 func composeManagedLabels(taskName string, instanceIndex int, instanceFP, runID string) []string {
 	labels := []string{
 		labelManaged + "=true",
@@ -582,47 +501,31 @@ func composeManagedLabels(taskName string, instanceIndex int, instanceFP, runID 
 	return labels
 }
 
-// composeContainerName mirrors docker compose's own naming (`<project>_<svc>_<index>`)
-// so `docker compose ps` shows each RunWisp instance as a separately named
-// container. Falls back to shorter names if the project or service is empty.
+// composeContainerName mirrors docker compose's own naming, so `docker compose
+// ps` shows each instance as its own container.
 func composeContainerName(project, service string, idx int) string {
-	switch {
-	case project == "" && service == "":
-		return ""
-	case project == "":
-		return fmt.Sprintf("%s_%d", service, idx)
-	case service == "":
+	if service == "" {
 		return fmt.Sprintf("%s_%d", project, idx)
-	default:
-		return fmt.Sprintf("%s_%s_%d", project, service, idx)
 	}
+	return fmt.Sprintf("%s_%s_%d", project, service, idx)
 }
 
-// composeMergedEnv builds the deterministic variable set forwarded into the
-// target container. RUNWISP_INSTANCE_INDEX is always injected; task.Env wins
-// over the daemon's environment because we only forward the user's declared
-// variables, not os.Environ(). Secrets override plain env, and the per-run
-// param env layer is applied last so manual intent wins (collisions are
-// rejected at config load, so order is immaterial in valid configs).
+// composeMergedEnv is what the target container gets: the instance index and
+// the variables the user declared, never the daemon's environment.
 func composeMergedEnv(task *model.Task, run *model.Run) map[string]string {
 	merged := InstanceIndexEnv(run)
 	maps.Copy(merged, task.EnvOverlay(runParams(run)))
 	return merged
 }
 
-// composeEnvFlags returns the deterministically ordered variable NAMES to
-// forward into the container as value-less `-e KEY` flags. Docker's `-e KEY`
-// form reads each value from the calling process's environment — which Start
-// populates via composeEnv — so secret values never appear on argv (and thus
-// never in `ps` output).
+// composeEnvFlags returns the sorted variable names for `-e KEY` flags. Docker
+// reads the values from the CLI's environment (see composeEnv).
 func composeEnvFlags(task *model.Task, run *model.Run) []string {
 	return slices.Sorted(maps.Keys(composeMergedEnv(task, run)))
 }
 
-// composeEnv returns the forwarded variables as deterministically ordered
-// KEY=VALUE pairs, for appending to the docker CLI child process's environment
-// in Start. Pairing with composeEnvFlags' value-less `-e KEY` flags, this is
-// how the actual values reach the container without ever touching argv.
+// composeEnv returns the same variables as sorted KEY=VALUE pairs, for the
+// CLI's environment.
 func composeEnv(task *model.Task, run *model.Run) []string {
 	merged := composeMergedEnv(task, run)
 	keys := slices.Sorted(maps.Keys(merged))

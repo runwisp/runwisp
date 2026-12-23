@@ -20,23 +20,17 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/procstat"
 )
 
-// appStreamPingInterval is how often pumpAppStream sends a keepalive ping
-// (and roughly how often a system sample arrives) on an otherwise idle
-// connection — the longest gap sseWriteTimeout below must cover.
+// appStreamPingInterval is the keepalive on an idle app stream, and so the longest
+// gap between sends.
 const appStreamPingInterval = 30 * time.Second
 
-// sse.WriteTimeout is a per-send write deadline that huma's sse package sets
-// on every message and never clears — in practice it caps the max gap
-// between sends on a stream, not any one write's duration. Its 5s default
-// raced the 5s system-metrics sample (internal/server/server.go) and reset
-// the HTTP/2 stream every few seconds on an otherwise idle connection,
-// flashing the Web UI "offline". It's a package-level global (set once, not
-// per-server) to avoid a data race across parallel servers/tests.
+// huma sets sse.WriteTimeout as a deadline at each send and never clears it, so it
+// really caps the gap between sends. Its 5s default would reset idle streams. It
+// is a global, set once here to avoid a race between servers in tests.
 func init() {
 	sse.WriteTimeout = 2 * appStreamPingInterval
 }
 
-// op is an operation that needs no more than a name, a route and a tag.
 func op(id, method, path, summary, tag string) huma.Operation {
 	return huma.Operation{OperationID: id, Method: method, Path: path, Summary: summary, Tags: []string{tag}}
 }
@@ -193,12 +187,8 @@ func (srv *Server) registerProtectedHumaRoutes(r chi.Router) {
 		Summary:     "Download the run's full log as text/plain",
 		Description: "Concatenates the rotated-away segment (`.log.prev`) and current segment so a single download captures the operator-visible byte stream.",
 		Tags:        []string{"Logs"},
-		// humaGetLogRaw returns a huma.StreamResponse (see logs.go) so it can
-		// copy the log straight to the response writer instead of buffering it;
-		// huma has no field to reflect a schema/content-type from in that case,
-		// so both are declared explicitly here, the same way sse.Register
-		// documents its own streamed responses. `format: binary` is the
-		// standard OpenAPI way to describe an opaque byte stream body.
+		// huma can't reflect a schema from a StreamResponse, so declare it.
+		// `format: binary` is OpenAPI's opaque byte stream.
 		Responses: map[string]*huma.Response{
 			"200": {
 				Description: "The full log as plain text.",
@@ -263,7 +253,7 @@ func (srv *Server) humaListRuns(ctx context.Context, input *RunsQueryInput) (*Ru
 }
 
 func (srv *Server) humaGetRunSummary(ctx context.Context, input *struct{}) (*RunSummaryOutput, error) {
-	summary, err := srv.db.GetRunSummary(ctx)
+	summary, err := srv.opts.DB.GetRunSummary(ctx)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("Failed to get run summary")
 	}
@@ -275,17 +265,16 @@ func (srv *Server) humaGetRunActivity(ctx context.Context, input *RunActivityInp
 	if since.IsZero() {
 		since = time.Now().Truncate(time.Hour).Add(-time.Duration(input.Hours-1) * time.Hour)
 	}
-	activity, err := srv.db.GetRunActivity(ctx, since, input.Hours)
+	activity, err := srv.opts.DB.GetRunActivity(ctx, since, input.Hours)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("Failed to get run activity")
 	}
 	return &RunActivityOutput{Body: *activity}, nil
 }
 
-// The four control operations are defined once and registered twice: as the
-// session routes above, and through hookOperation as their token-authenticated
-// /api/hooks mirrors (see hooks.go). They are functions, not shared vars, so
-// each registration gets its own copy for huma to fill in.
+// The four control operations are registered twice, as session routes and through
+// hookOperation as hooks. They are functions so huma gets a fresh copy to fill in
+// each time.
 
 func runTaskOperation() huma.Operation {
 	return huma.Operation{
@@ -341,7 +330,7 @@ func (srv *Server) humaTriggerRun(ctx context.Context, input *TriggerRunInput) (
 		params = input.Body.Params
 	}
 	if !srv.repliesAllowed(ctx) {
-		task, _ := srv.tasks.Get(input.TaskName)
+		task, _ := srv.opts.Tasks.Get(input.TaskName)
 		if param := task.PromptText(params); param != "" {
 			return nil, huma.Error403Forbidden(fmt.Sprintf(
 				"%s goes into the agent's prompt, which network clients can't write while RUNWISP_AUTH=off; set RUNWISP_ALLOW=agent-replies to allow it", param))
@@ -390,8 +379,8 @@ func (srv *Server) humaGetRun(ctx context.Context, input *RunIDInput) (*RunOutpu
 	return &RunOutput{Body: *run}, nil
 }
 
-// usagePointsWanted is what a long CPU and memory history is merged down to;
-// the response can hold up to about twice as many.
+// usagePointsWanted is what a long usage history is merged down to; the response
+// can hold up to about twice as many.
 const usagePointsWanted = 500
 
 func (srv *Server) humaGetRunUsage(ctx context.Context, input *RunUsageInput) (*RunUsageOutput, error) {
@@ -399,12 +388,12 @@ func (srv *Server) humaGetRunUsage(ctx context.Context, input *RunUsageInput) (*
 	if err != nil {
 		return nil, mapDomainError(ctx, err, "Failed to fetch run")
 	}
-	chunks, err := srv.usageChunks(ctx, run.ID)
+	chunks, err := srv.opts.UsageChunks(ctx, run.ID)
 	if err != nil {
 		return nil, mapDomainError(ctx, err, "Failed to fetch run usage")
 	}
-	// Chunks come oldest first: one whose successor starts by since ends before
-	// it, so a long-running service's older history isn't decoded at all.
+	// Chunks are oldest first. One whose successor starts by since ends before
+	// it, so older history isn't decoded at all.
 	for len(chunks) > 1 && !input.Since.IsZero() && chunks[1].StartMs <= input.Since.UnixMilli() {
 		chunks = chunks[1:]
 	}
@@ -428,8 +417,7 @@ func (srv *Server) humaGetRunUsage(ctx context.Context, input *RunUsageInput) (*
 	return &RunUsageOutput{Body: RunUsageBody{Points: procstat.Downsample(points, usagePointsWanted)}}, nil
 }
 
-// maxUsageRange is the longest range the machine history is asked for: what it
-// keeps, and a day of slack.
+// maxUsageRange is what the machine history keeps, plus a day.
 const maxUsageRange = 31 * 24 * time.Hour
 
 func (srv *Server) humaGetUsageHistory(ctx context.Context, input *UsageHistoryInput) (*UsageHistoryOutput, error) {
@@ -444,7 +432,7 @@ func (srv *Server) humaGetUsageHistory(ctx context.Context, input *UsageHistoryI
 	if !since.Before(until) || until.Sub(since) > maxUsageRange {
 		return nil, huma.Error400BadRequest("since must be before until, at most 31 days apart")
 	}
-	h, err := srv.usageHistory(ctx, since, until)
+	h, err := srv.opts.UsageHistory(ctx, since, until)
 	if err != nil {
 		return nil, mapDomainError(ctx, err, "Failed to fetch usage history")
 	}
@@ -491,19 +479,15 @@ func (srv *Server) humaBulkRerunRuns(ctx context.Context, input *BulkRunSelector
 	return &BulkRerunOutput{Body: BulkRerunBody{Triggered: triggered}}, nil
 }
 
-// AppStreamInput carries the resume cursor for the app-event SSE stream. A
-// browser reconnecting the same EventSource resends Last-Event-ID natively; a
-// freshly opened EventSource (e.g. after a cross-tab leader handoff) has an
-// empty Last-Event-ID, so the client passes the last id it saw as a query
-// param instead. The header wins when both are present.
+// AppStreamInput carries the resume cursor. A browser resends Last-Event-ID when
+// it reconnects, but a new EventSource (another tab taking over) can't, so it
+// passes the last id as a query param. The header wins.
 type AppStreamInput struct {
 	LastEventID    string `header:"Last-Event-ID" doc:"Native SSE resume cursor; takes precedence over the lastEventId query"`
 	LastEventQuery string `query:"lastEventId" doc:"Explicit resume id for a fresh EventSource whose native Last-Event-ID is empty (cross-tab leader handoff)"`
 }
 
-// resolveResumeID picks the SSE resume cursor: the native Last-Event-ID header
-// when present and valid, else the lastEventId query fallback, else 0 (start
-// from live with no replay).
+// resolveResumeID returns 0, live events only, when neither value is valid.
 func resolveResumeID(header, query string) int {
 	if n, ok := parseResumeID(header); ok {
 		return int(n)
@@ -542,26 +526,19 @@ func (srv *Server) registerAppStreamSSE(api huma.API) {
 	}, srv.appStreamHandler)
 }
 
-// appStreamHandler is the SSE callback for the unified app event stream. It
-// subscribes to the live feed (via the shared appEventLog) and, when notify is
-// enabled, the notification hub, then flushes headers, replays any events the client missed since its
-// Last-Event-ID, and relays everything plus periodic pings over the one
-// connection until the client disconnects. Folding these onto a single stream
-// is what keeps a browser tab to one EventSource instead of three.
+// appStreamHandler puts bus events, notifications and pings on one connection, so
+// a browser tab needs a single EventSource.
 func (srv *Server) appStreamHandler(ctx context.Context, input *AppStreamInput, send sse.Sender) {
 	ctx, cancelShutdown := srv.withShutdown(ctx)
 	defer cancelShutdown()
 
-	// Subscribe to both feeds before any write: the initial ping and the
-	// replay flush below can block on network writes, the hub has no replay
-	// of its own, and a fresh client (no Last-Event-ID) gets no appEvents
-	// replay either. Anything published during those writes would otherwise
-	// reach nobody; subscribing first queues it in this subscriber's buffered
-	// channels instead. Clients treat the ping as "connected", so everything
-	// published after they see it must reach them.
+	// Subscribe before any write. The ping and the replay can block on the
+	// network, and a new client or the notification hub has no replay, so what is
+	// published meanwhile would be lost. Clients take the ping as "connected":
+	// everything after it must reach them.
 	var notifyCh <-chan inapp.Update
-	if srv.notifyHub != nil {
-		nsub, unsubscribe := srv.notifyHub.Subscribe()
+	if srv.opts.NotificationHub != nil {
+		nsub, unsubscribe := srv.opts.NotificationHub.Subscribe()
 		defer unsubscribe()
 		notifyCh = nsub.Channel()
 	}
@@ -570,19 +547,15 @@ func (srv *Server) appStreamHandler(ctx context.Context, input *AppStreamInput, 
 	replay, sub, unsub := srv.appEvents.subscribe(resumeID)
 	defer unsub()
 
-	// Flush response headers immediately so SSE clients (e.g. EventSource
-	// polyfill using fetch) receive the 200 + text/event-stream header
-	// without waiting for the first real event. No id: this ping is outside
-	// the event sequence and must not perturb the browser's lastEventId.
+	// Sends the headers before the first real event. No id, so it doesn't move
+	// the browser's lastEventId.
 	if err := send(sse.Message{Data: PingEvent{}}); err != nil {
 		return
 	}
 
-	// The client lost events no replay can restore and must refetch its state:
-	// its cursor is gone (daemon restarted, or the gap outgrew the ring), or it
-	// is resuming while notifications are on, which ride the stream without ids
-	// or replay (a cross-tab leader handoff never looks like a disconnect).
-	// No id, like ping, so it never moves the browser's lastEventId.
+	// Events were lost that no replay restores: the cursor is gone (restart, or
+	// too long a gap), or a client resumes while notifications, which have no ids
+	// or replay, are on. No id, like the ping.
 	if sub.resync || (resumeID > 0 && notifyCh != nil) {
 		if err := send(sse.Message{Data: ResyncEvent{}}); err != nil {
 			return
@@ -598,11 +571,8 @@ func (srv *Server) appStreamHandler(ctx context.Context, input *AppStreamInput, 
 	srv.pumpAppStream(ctx, sub, notifyCh, send)
 }
 
-// pumpAppStream relays live bus events (with their sequence id), in-app
-// notifications, and periodic keepalive pings to the SSE client, returning when
-// the context is cancelled, the subscriber overflows, or a send fails. notifyCh
-// is nil when notify is disabled (a nil channel blocks forever in select, so
-// that arm simply never fires).
+// pumpAppStream relays events until ctx ends, the subscriber overflows or a send
+// fails. notifyCh is nil when notify is off, and then never fires.
 func (srv *Server) pumpAppStream(ctx context.Context, sub *appSub, notifyCh <-chan inapp.Update, send sse.Sender) {
 	ticker := time.NewTicker(appStreamPingInterval)
 	defer ticker.Stop()
@@ -612,8 +582,7 @@ func (srv *Server) pumpAppStream(ctx context.Context, sub *appSub, notifyCh <-ch
 		case <-ctx.Done():
 			return
 		case <-sub.dead:
-			// Overflowed: the client fell behind. Drop the connection so it
-			// reconnects and replays from its last id rather than losing events.
+			// The client fell behind. Drop it, so it reconnects and replays.
 			return
 		case e := <-sub.ch:
 			if err := send(sse.Message{IDString: strconv.Itoa(e.id), Data: toSSEEventData(e.ev)}); err != nil {
@@ -624,8 +593,7 @@ func (srv *Server) pumpAppStream(ctx context.Context, sub *appSub, notifyCh <-ch
 				notifyCh = nil
 				continue
 			}
-			// Notifications ride a separate DB-backed hub; no id so they stay
-			// out of the event sequence the browser resumes from.
+			// No id: notifications aren't part of the resumable sequence.
 			if err := send(sse.Message{Data: notifyUpdateToPayload(u)}); err != nil {
 				return
 			}
@@ -637,8 +605,7 @@ func (srv *Server) pumpAppStream(ctx context.Context, sub *appSub, notifyCh <-ch
 	}
 }
 
-// toSSEEventData converts an internal event to the correct SSE wrapper type
-// so that huma/sse emits the right event name.
+// toSSEEventData wraps an event in the type huma/sse derives its name from.
 func toSSEEventData(event events.Event) any {
 	switch d := event.Data.(type) {
 	case events.RunDeletedEvent:

@@ -20,8 +20,6 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/server/auth"
 )
 
-// validateDefaults checks the [defaults] section: enum membership, ranges, and
-// caps for the values inherited by tasks that omit them.
 func validateDefaults(d *Defaults) error {
 	if err := cmp.Or(
 		requireOneOf("defaults.log_on_full", d.LogOnFull, validLogOnFull, true),
@@ -37,9 +35,8 @@ func validateDefaults(d *Defaults) error {
 	}
 	return cmp.Or(
 		validateRestartAttempts("defaults.restart_attempts", d.RestartAttempts),
-		// warn_after and restart_delay are inherited by only one kind of unit (and
-		// a negative warn_after not at all), so a bad value would otherwise load
-		// without a word; graceful_stop is checked here so the error names [defaults].
+		// Checked here because these don't reach every unit, so a bad value would
+		// otherwise load silently or be blamed on a unit.
 		checkNotNegative("defaults.warn_after", d.WarnAfter),
 		checkNotNegative("defaults.restart_delay", model.OrDefault(d.RestartDelay, 0)),
 		checkNotNegative("defaults.graceful_stop", model.OrDefault(d.GracefulStop, 0)),
@@ -48,14 +45,10 @@ func validateDefaults(d *Defaults) error {
 	)
 }
 
-// validateTLS checks the [daemon] TLS keys: the mode must be a known literal,
-// and tls_cert/tls_key are all-or-nothing — supplying one without the other is
-// a config error, not a silent half-configuration. When both are set the files
-// must exist and load as a usable key pair, so a typo'd path fails at boot
-// rather than when the first HTTPS request arrives.
+// validateTLS requires tls_cert and tls_key together and loads the pair, so a
+// wrong path fails at boot rather than on the first HTTPS request.
 func validateTLS(d *Daemon) error {
-	// "" is the not-yet-defaulted state (ApplyDefaults fills it with "off");
-	// accept it so Validate is order-independent with respect to ApplyDefaults.
+	// "" means not defaulted yet, so this works before ApplyDefaults too.
 	switch d.TLS {
 	case "", TLSModeAuto, TLSModeOff:
 	default:
@@ -67,9 +60,8 @@ func validateTLS(d *Daemon) error {
 	case d.TLSCert == "" || d.TLSKey == "":
 		return fmt.Errorf("invalid [daemon]: tls_cert and tls_key must be set together")
 	}
-	// tls = "off" alongside a cert/key pair is a contradiction, not a silent
-	// "cert wins". An unset tls with a cert/key pair is fine: ApplyDefaults
-	// leaves it "" rather than "off".
+	// ApplyDefaults leaves an unset tls "" next to a cert/key pair, so "off"
+	// here was written by the operator.
 	if d.TLS == TLSModeOff {
 		return fmt.Errorf("invalid [daemon]: tls = \"off\" cannot be combined with tls_cert/tls_key; remove tls_cert and tls_key, or set tls to \"auto\" or leave it unset")
 	}
@@ -79,48 +71,26 @@ func validateTLS(d *Daemon) error {
 	return nil
 }
 
-// Validate checks for invalid configuration values. Durations and byte sizes
-// have already been parsed at this point; only enum membership, ranges, and
-// required fields remain.
-//
-// It collects every problem rather than returning at the first, so `runwisp
-// validate` reports them all in one pass (one entry per offending task, plus
-// each top-level check), joined via errors.Join.
+// Validate checks a config after defaults. It collects every problem instead of
+// stopping at the first.
 func Validate(cfg *Config) error {
-	var errs []error
-	if err := validateDefaults(&cfg.Defaults); err != nil {
-		errs = append(errs, err)
-	}
+	errs := []error{validateDefaults(&cfg.Defaults)}
 	if cfg.Daemon.ShutdownTimeout < 0 {
 		errs = append(errs, fmt.Errorf("invalid daemon.shutdown_timeout: must be a positive duration"))
 	}
-	if err := validateTLS(&cfg.Daemon); err != nil {
-		errs = append(errs, err)
-	}
-	if _, err := ResolveTimezone("daemon.timezone", cfg.Scheduler.Timezone); err != nil {
-		errs = append(errs, err)
-	}
+	_, tzErr := ResolveTimezone("daemon.timezone", cfg.Scheduler.Timezone)
+	errs = append(errs, validateTLS(&cfg.Daemon), tzErr)
 
 	seen := make(map[string]struct{}, len(cfg.Tasks))
 	for i := range cfg.Tasks {
-		if err := validateTask(&cfg.Tasks[i], seen); err != nil {
-			errs = append(errs, err)
-		}
+		errs = append(errs, validateTask(&cfg.Tasks[i], seen))
 	}
-	if err := validateServiceDependencies(cfg); err != nil {
-		errs = append(errs, err)
-	}
-	if err := validateNotify(&cfg.Notify); err != nil {
-		errs = append(errs, err)
-	}
+	errs = append(errs, validateServiceDependencies(cfg), validateNotify(&cfg.Notify))
 	return errors.Join(errs...)
 }
 
-// validateServiceDependencies checks every service's depends_on graph: each ref
-// must name a known service (not a task, not itself), and the graph must be
-// acyclic. It runs after the per-task loop because it needs the whole task set.
-// depends_on is boot ordering only, so the only structural failure is a cycle —
-// which would otherwise deadlock the gated launcher.
+// validateServiceDependencies checks that depends_on names other known services
+// and has no cycle, which would deadlock the boot launcher.
 func validateServiceDependencies(cfg *Config) error {
 	byName := make(map[string]*model.Task, len(cfg.Tasks))
 	for i := range cfg.Tasks {
@@ -147,14 +117,11 @@ func validateServiceDependencies(cfg *Config) error {
 	return detectDependencyCycle(byName)
 }
 
-// detectDependencyCycle reports the first dependency cycle among services via
-// DFS, naming the path (e.g. "a -> b -> a") so the operator can see which edges
-// to cut. Only service nodes participate; non-services have no depends_on.
+// detectDependencyCycle returns an error naming the path, e.g. "a -> b -> a".
 func detectDependencyCycle(byName map[string]*model.Task) error {
 	walk := &depCycleWalk{byName: byName, state: make(map[string]int, len(byName))}
 
-	// Sort the roots so the reported cycle is deterministic regardless of map
-	// iteration order.
+	// Sorted, so the reported cycle is deterministic.
 	for _, name := range slices.Sorted(maps.Keys(byName)) {
 		if walk.state[name] == depStateUnseen {
 			if err := walk.visit(name); err != nil {
@@ -171,17 +138,14 @@ const (
 	depStateDone     = 2
 )
 
-// depCycleWalk carries the DFS state (per-node colour + the active path stack)
-// for detectDependencyCycle so the recursion is a plain method rather than a
-// closure capturing mutable locals.
+// depCycleWalk is the DFS state for detectDependencyCycle.
 type depCycleWalk struct {
 	byName map[string]*model.Task
 	state  map[string]int
 	stack  []string
 }
 
-// visit performs one DFS step, returning a cycle error naming the path if it
-// reaches a node already on the active stack.
+// visit fails when it reaches a node already on the active stack.
 func (w *depCycleWalk) visit(name string) error {
 	w.state[name] = depStateVisiting
 	w.stack = append(w.stack, name)
@@ -206,8 +170,6 @@ func (w *depCycleWalk) visit(name string) error {
 	return nil
 }
 
-// unitKind returns "service" or "task" so validation messages emitted from the
-// shared validateTask path name the unit correctly for both kinds.
 func unitKind(task *model.Task) string {
 	if task.Kind.IsService() {
 		return "service"
@@ -222,56 +184,34 @@ func validateTask(task *model.Task, seen map[string]struct{}) error {
 	return validateUnit(task)
 }
 
-// validateUnit runs every check an executable unit gets apart from its
-// identity (name shape and uniqueness): a task or service, and a service's
-// health_check probe, which has no registered name of its own.
+// validateUnit runs every check but identity (name shape and uniqueness), so it
+// also fits a health_check probe, which has no name of its own.
 func validateUnit(task *model.Task) error {
-	if err := validateTaskCommand(task); err != nil {
-		return err
-	}
-	if err := validateTaskShell(task); err != nil {
-		return err
-	}
-	if err := validateTaskStopSignal(task); err != nil {
-		return err
-	}
-	if err := validateTaskRunUser(task); err != nil {
-		return err
-	}
-	if err := validateTaskLimits(task); err != nil {
-		return err
-	}
-	if err := validateTaskEnums(task); err != nil {
-		return err
-	}
-	if err := validateCatchUpOverlap(task); err != nil {
-		return err
-	}
-	if err := validateTaskEnv(task); err != nil {
-		return err
-	}
-	if err := validateTaskParams(task); err != nil {
-		return err
-	}
-	if err := validateTaskHookTokens(task); err != nil {
-		return err
-	}
-	if task.Kind.IsService() {
-		if err := validateServiceTask(task); err != nil {
+	for _, check := range []func(*model.Task) error{
+		validateTaskCommand,
+		validateTaskShell,
+		validateTaskStopSignal,
+		validateTaskRunUser,
+		validateTaskLimits,
+		validateTaskEnums,
+		validateCatchUpOverlap,
+		validateTaskEnv,
+		validateTaskParams,
+		validateTaskHookTokens,
+		validateServiceTask,
+		validateTaskRetention,
+		validateTaskCron,
+	} {
+		if err := check(task); err != nil {
 			return err
 		}
 	}
-	if err := validateTaskRetention(task); err != nil {
-		return err
-	}
-	return validateTaskCron(task)
+	return nil
 }
 
-// validateTaskCron rejects cron expressions the scheduler would refuse at
-// boot, so `runwisp validate` and daemon startup fail identically. Runs after
-// validateTaskRetention so an invalid per-task timezone surfaces as the
-// friendlier timezone error rather than a CRON_TZ parse failure. An empty
-// cron is a trigger-only task and is allowed.
+// validateTaskCron rejects what the scheduler would refuse at boot. It runs
+// after validateTaskRetention, whose timezone error is friendlier than a CRON_TZ
+// parse failure. An empty cron is a trigger-only task.
 func validateTaskCron(task *model.Task) error {
 	if task.Cron == "" {
 		return nil
@@ -284,14 +224,12 @@ func validateTaskCron(task *model.Task) error {
 	return nil
 }
 
-// minTokenLength is long enough that guessing a token over HTTP is
-// infeasible; the server's per-IP failure limiters on hook and API tokens only
-// have to stop scanners.
+// minTokenLength makes guessing a token over HTTP infeasible, so the per-IP
+// failure limiters only have to stop scanners.
 const minTokenLength = 32
 
-// checkToken rejects a token too short to resist guessing, or with whitespace
-// (a pasted newline would never match a header). where names the key for the
-// error; the token value itself never appears in it.
+// checkToken rejects a short token, or one with whitespace (a pasted newline
+// would never match a header). The error never contains the token.
 func checkToken(where, token string) error {
 	if len(token) < minTokenLength {
 		return fmt.Errorf("%s is %d characters; use at least %d (e.g. `openssl rand -hex 32`)",
@@ -303,12 +241,9 @@ func checkToken(where, token string) error {
 	return nil
 }
 
-// validateAPITokens applies checkToken to [daemon] api_tokens and
-// viewer_api_tokens and rejects a token listed twice, within a list or across
-// both (one token can't be both operator and viewer). A token shaped like a
-// session token is refused too: the server counts only failed bearer tokens
-// without that shape toward its API token lockout, so an expired session never
-// locks a client out.
+// validateAPITokens also rejects a token listed twice, and one shaped like a
+// session token: the server doesn't count failures of that shape toward its API
+// token lockout, so that an expired session never locks a client out.
 func validateAPITokens(operator, viewer []string) error {
 	seen := make(map[string]string)
 	for _, list := range []struct {
@@ -332,10 +267,9 @@ func validateAPITokens(operator, viewer []string) error {
 	return nil
 }
 
-// validateTaskHookTokens rejects weak hook tokens (see checkToken) and allow
-// lists naming an action the unit doesn't support. manual_trigger does not
-// gate hooks, so it isn't consulted here. Token values never appear in errors,
-// only their position.
+// validateTaskHookTokens rejects weak tokens and actions the unit doesn't
+// support. manual_trigger does not gate hooks. Errors name a token by its
+// position, never by value.
 func validateTaskHookTokens(task *model.Task) error {
 	supported := model.HookActionsFor(task.Kind)
 	for i, h := range task.HookTokens {
@@ -354,14 +288,11 @@ func validateTaskHookTokens(task *model.Task) error {
 	return nil
 }
 
-// EnvKeyPattern is the POSIX-ish shape required for environment variable
-// names: letters, digits, and underscores; not starting with a digit.
+// EnvKeyPattern is the shape of an environment variable name.
 var EnvKeyPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-// validateTaskEnv enforces shape and size limits on env and secrets. Both maps
-// are validated with the same rules and counted against one combined cap so
-// the merged process env can safely be turned into KEY=VALUE strings without
-// producing malformed entries.
+// validateTaskEnv counts env and secrets against one combined cap, since they
+// end up in the same process env.
 func validateTaskEnv(task *model.Task) error {
 	scope := fmt.Sprintf("env for %s %s", unitKind(task), task.Name)
 	if err := validateEnvMap(scope, task.Env); err != nil {
@@ -377,9 +308,7 @@ func validateTaskEnv(task *model.Task) error {
 	return nil
 }
 
-// validateEnvMap is reusable across inline env and env_file values. Scope is a
-// human-readable label embedded in error messages (e.g. "env for task foo" or
-// "env_file /etc/runwisp/secrets.env").
+// validateEnvMap checks one map; scope names it in errors ("env for task foo").
 func validateEnvMap(scope string, env map[string]string) error {
 	if len(env) > EnvMaxEntries {
 		return fmt.Errorf("invalid %s: %d entries exceeds the cap of %d", scope, len(env), EnvMaxEntries)
@@ -398,13 +327,9 @@ func validateEnvMap(scope string, env map[string]string) error {
 	return nil
 }
 
-// validateTaskParams enforces the [tasks.*.params] rules: identity shape,
-// modifier compatibility, default coercion, intra-task uniqueness, env/secret
-// collisions, positional ordering, and the auto-scheduled required-without-
-// default rule. It runs after validateTaskEnv so task.Env/task.Secrets are
-// fully merged (inline + env_file + defaults) when the collision check reads
-// them. Kind/key derivation and the single-identity rule are already enforced
-// at wire-mapping time (toTaskParams).
+// validateTaskParams runs after validateTaskEnv, so env and secrets are fully
+// merged when it checks for collisions. The single-identity rule is already
+// enforced in toTaskParams.
 func validateTaskParams(task *model.Task) error {
 	if len(task.Parameters) == 0 {
 		return nil
@@ -430,20 +355,15 @@ func validateTaskParams(task *model.Task) error {
 	return nil
 }
 
-// validateParamEntry runs every per-parameter check for one declaration.
-// optionalPositionalSeen reports whether an earlier optional positional arg has
-// already appeared, which would make a later required positional ambiguous.
+// validateParamEntry checks one parameter. optionalPositionalSeen means an
+// earlier positional was optional, which makes a later required one ambiguous.
 func validateParamEntry(scope string, p *model.TaskParam, task *model.Task, autoScheduled, optionalPositionalSeen bool) error {
-	if err := validateParamIdentity(scope, p); err != nil {
-		return err
-	}
-	if err := validateParamModifiers(scope, p); err != nil {
-		return err
-	}
-	if err := validateParamDefault(scope, p); err != nil {
-		return err
-	}
-	if err := validateParamEnvCollision(scope, p, task); err != nil {
+	if err := cmp.Or(
+		validateParamIdentity(scope, p),
+		validateParamModifiers(scope, p),
+		validateParamDefault(scope, p),
+		validateParamEnvCollision(scope, p, task),
+	); err != nil {
 		return err
 	}
 	if p.Kind == model.ParamArg && p.Required && optionalPositionalSeen {
@@ -455,8 +375,6 @@ func validateParamEntry(scope string, p *model.TaskParam, task *model.Task, auto
 	return nil
 }
 
-// validateParamIdentity checks the canonical key shape per kind: env/arg names
-// must be valid identifiers; option/flag tokens must start with a dash.
 func validateParamIdentity(scope string, p *model.TaskParam) error {
 	switch p.Kind {
 	case model.ParamEnv, model.ParamArg:
@@ -474,8 +392,6 @@ func validateParamIdentity(scope string, p *model.TaskParam) error {
 	return nil
 }
 
-// validateParamModifiers checks type / choices / allow_custom compatibility with
-// the kind.
 func validateParamModifiers(scope string, p *model.TaskParam) error {
 	if p.Type != "" && p.Type != model.ParamTypeString && p.Type != model.ParamTypeNumber {
 		return fmt.Errorf("invalid %s: type %q must be %q or %q", scope, p.Type, model.ParamTypeString, model.ParamTypeNumber)
@@ -489,8 +405,6 @@ func validateParamModifiers(scope string, p *model.TaskParam) error {
 	return validateChoiceValues(scope, p)
 }
 
-// validateFlagModifiers rejects modifiers that have no meaning on a flag — its
-// value is always boolean, so type/choices/allow_custom/required don't apply.
 func validateFlagModifiers(scope string, p *model.TaskParam) error {
 	if p.Type != "" {
 		return fmt.Errorf("invalid %s: type is not valid on a flag (boolean is implied)", scope)
@@ -507,9 +421,8 @@ func validateFlagModifiers(scope string, p *model.TaskParam) error {
 	return nil
 }
 
-// validateChoiceValues checks each declared choice is well-formed: never a NUL
-// byte, and parseable as a number when the param's type is number (so
-// resolve-time enum membership implies the value is numeric).
+// validateChoiceValues rejects NUL bytes, and non-numbers for a number param, so
+// matching a choice at run time implies the value is numeric.
 func validateChoiceValues(scope string, p *model.TaskParam) error {
 	for _, c := range p.Choices {
 		if strings.ContainsRune(c, 0) {
@@ -524,9 +437,6 @@ func validateChoiceValues(scope string, p *model.TaskParam) error {
 	return nil
 }
 
-// validateParamDefault checks that a declared default satisfies the kind/type:
-// flag → boolean, enum → member (unless allow_custom), number → parses; and the
-// NUL/length guards shared with env values.
 func validateParamDefault(scope string, p *model.TaskParam) error {
 	if p.Default == nil {
 		return nil
@@ -556,9 +466,8 @@ func validateParamDefault(scope string, p *model.TaskParam) error {
 	return nil
 }
 
-// validateParamEnvCollision rejects an env-kind parameter whose name also
-// appears in the task's env or secrets — two mechanisms writing one variable is
-// exactly the silent behaviour the product forbids.
+// validateParamEnvCollision rejects an env parameter that is also set in the
+// task's env or secrets: two sources would silently write one variable.
 func validateParamEnvCollision(scope string, p *model.TaskParam, task *model.Task) error {
 	if p.Kind != model.ParamEnv {
 		return nil

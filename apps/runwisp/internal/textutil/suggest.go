@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Package textutil holds small string helpers shared across the daemon and
-// CLI, kept dependency-free so any package can import it.
+// Package textutil holds small string helpers for the daemon and CLI, free of
+// dependencies so any package can import it.
 package textutil
 
 import (
@@ -10,8 +10,6 @@ import (
 	"strings"
 )
 
-// Pluralize returns singular when n == 1, otherwise plural. Use Count instead
-// when the sentence also needs to print n itself.
 func Pluralize(n int, singular, plural string) string {
 	if n == 1 {
 		return singular
@@ -19,8 +17,7 @@ func Pluralize(n int, singular, plural string) string {
 	return plural
 }
 
-// Count renders n alongside the correctly pluralized noun, e.g.
-// Count(1, "task", "tasks") == "1 task".
+// Count renders "1 task" or "3 tasks".
 func Count(n int, singular, plural string) string {
 	return fmt.Sprintf("%d %s", n, Pluralize(n, singular, plural))
 }
@@ -33,12 +30,9 @@ func JoinAnd(items []string) string {
 	return strings.Join(items[:len(items)-1], ", ") + " and " + items[len(items)-1]
 }
 
-// Closest returns the candidate closest to target by levenshtein distance,
-// or "" when nothing is within the typo threshold of max(2, len/3).
-// Case-insensitive, so SCHEDLUE still suggests schedule. A candidate also
-// scores by its stem (the part before the first "_") plus one, so `retrys`
-// finds retry_attempts, eight edits away as a whole. A full-key match still
-// wins, and on a tie the earlier candidate does.
+// Closest returns the nearest candidate by edit distance, ignoring case, or ""
+// past the typo threshold of max(2, len/3). A candidate also scores by its stem
+// (before the first "_") plus one, so `retrys` finds retry_attempts.
 func Closest(target string, candidates []string) string {
 	lowered := strings.ToLower(target)
 	threshold := max(2, len(lowered)/3)
@@ -56,9 +50,7 @@ func Closest(target string, candidates []string) string {
 	return best
 }
 
-// levenshtein computes edit distance with the classic two-row algorithm.
-// Inputs are config keys and task names (short ASCII), so byte-wise
-// comparison is fine.
+// levenshtein compares bytes: its inputs are short ASCII keys and names.
 func levenshtein(a, b string) int {
 	if a == b {
 		return 0

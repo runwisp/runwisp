@@ -1,17 +1,9 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Package tlscert generates and persists the daemon's self-signed TLS
-// certificate. It is the offline-complete alternative to ACME: a long-lived
-// ECDSA cert with SANs for the bind host and loopback, written to the data dir
-// with the same 0600/symlink-guarded primitive as every other daemon secret.
-// The cert is identified out-of-band by its SHA-256 fingerprint, which the
-// remote CLI pins (TOFU) and the operator verifies from the startup banner.
-//
-// Everything here is pure given (dataDir, hosts) and a clock — generation,
-// SAN classification, and fingerprinting are independently testable. The one
-// impure helper, DefaultHosts, lives at the call boundary so the rest stays
-// deterministic.
+// Package tlscert generates and persists the daemon's self-signed TLS certificate,
+// which works offline where ACME doesn't. The remote CLI pins its SHA-256
+// fingerprint on first use and the operator verifies it from the startup banner.
 package tlscert
 
 import (
@@ -35,16 +27,12 @@ import (
 )
 
 const (
-	// certValidity is how long a freshly minted cert stays valid. Long because
-	// rotation here means "browser shows a new warning + every pinned client
-	// re-pins" — friction we want to incur rarely, not annually. The cert is
-	// self-signed and pinned by fingerprint, so a long lifetime carries none of
-	// the revocation risk a public CA cert would.
+	// Long, because rotating means a new browser warning and every pinned client
+	// re-pinning. A cert pinned by fingerprint has no revocation risk.
 	certValidity = 10 * 365 * 24 * time.Hour
 
-	// renewBefore triggers regeneration once a cert is within this window of
-	// expiry, so a daemon that has been running (or sitting stopped) for years
-	// rolls over before clients start rejecting an expired cert.
+	// renewBefore regenerates a cert this close to expiry, before clients start
+	// rejecting it.
 	renewBefore = 30 * 24 * time.Hour
 
 	certFileName = "cert.pem"
@@ -52,13 +40,9 @@ const (
 	tlsDirName   = "tls"
 )
 
-// EnsureSelfSigned returns paths to a usable cert/key pair under dataDir/tls,
-// generating them if missing, expired (or near expiry), or if the existing
-// cert doesn't cover every host in hosts (e.g. the operator changed --host).
-// hosts is the full desired SAN set; callers typically build it with
-// DefaultHosts. Files are persisted via datadir.WriteSecretFile (0600,
-// symlink-guarded) inside a 0700 directory, so the key never leaks to other
-// local users — and a fresh pair is recoverable after any crash.
+// EnsureSelfSigned returns a usable cert/key pair under dataDir/tls. It generates
+// one if it is missing, near expiry, or doesn't cover every host in hosts (see
+// DefaultHosts). The files are 0600 inside a 0700 directory.
 func EnsureSelfSigned(dataDir string, hosts []string) (certPath, keyPath string, err error) {
 	return ensureSelfSigned(dataDir, hosts, time.Now())
 }
@@ -88,17 +72,11 @@ func ensureSelfSigned(dataDir string, hosts []string, now time.Time) (certPath, 
 	return certPath, keyPath, nil
 }
 
-// usableCert reports whether the on-disk pair can be reused as-is: both files
-// load, the cert and key actually pair up, the cert is in its validity window
-// (with renewBefore margin), and it covers every requested host. Any failure
-// falls through to regeneration — the on-disk pair is fully owned by the
-// daemon, so replacing it is safe.
+// usableCert reports whether the pair on disk can be reused. On any failure it is
+// regenerated, which is safe because the daemon owns both files.
 //
-// The pairing check matters because the cert and key are written via two
-// separate WriteSecretFile calls: a crash between them (cert written, key
-// not yet written to its new value) would otherwise leave a cert paired with
-// a stale key from a previous generation, silently passing every other check
-// here and only failing later when the HTTP server loads them for TLS.
+// The two files are written separately, so a crash in between can leave a new cert
+// with an old key. Loading them as a pair catches that.
 func usableCert(certPath, keyPath string, hosts []string, now time.Time) bool {
 	if _, err := os.Stat(keyPath); err != nil {
 		return false
@@ -117,9 +95,8 @@ func usableCert(certPath, keyPath string, hosts []string, now time.Time) bool {
 	return err == nil
 }
 
-// coversHosts reports whether leaf's SANs include every host requested. A miss
-// (operator added a new --host) forces a regen so the new address is reachable
-// over TLS without manual cert surgery.
+// coversHosts reports whether leaf's SANs include every host, so a new --host forces
+// a new cert.
 func coversHosts(leaf *x509.Certificate, hosts []string) bool {
 	for _, h := range hosts {
 		if h == "" {
@@ -132,9 +109,7 @@ func coversHosts(leaf *x509.Certificate, hosts []string) bool {
 	return true
 }
 
-// generate mints a self-signed ECDSA P-256 cert + key for hosts, returned as
-// PEM. IP-shaped hosts land in IPAddresses, the rest in DNSNames; duplicates
-// and empties are dropped.
+// generate mints a self-signed ECDSA P-256 cert and key for hosts, as PEM.
 func generate(hosts []string, now time.Time) (certPEM, keyPEM []byte, err error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -173,8 +148,8 @@ func generate(hosts []string, now time.Time) (certPEM, keyPEM []byte, err error)
 	return certPEM, keyPEM, nil
 }
 
-// classifyHosts splits a host list into DNS names and IP addresses, dropping
-// empties and duplicates while preserving first-seen order.
+// classifyHosts splits hosts into DNS names and IP addresses, dropping empties and
+// duplicates and keeping the order.
 func classifyHosts(hosts []string) (dnsNames []string, ipAddrs []net.IP) {
 	seen := make(map[string]struct{}, len(hosts))
 	for _, h := range hosts {
@@ -194,11 +169,8 @@ func classifyHosts(hosts []string) (dnsNames []string, ipAddrs []net.IP) {
 	return dnsNames, ipAddrs
 }
 
-// DefaultHosts builds the SAN set for a daemon binding to bindHost: the bind
-// address itself plus loopback aliases and the machine hostname, so the same
-// cert serves loopback probes, the bind address, and a hostname-based URL.
-// Impure (reads os.Hostname) by design — kept at the boundary so EnsureSelfSigned
-// stays deterministic.
+// DefaultHosts is the SAN set for a daemon binding to bindHost: that address, the
+// loopback aliases and the machine's hostname.
 func DefaultHosts(bindHost string) []string {
 	hosts := []string{bindHost, "127.0.0.1", "::1", "localhost"}
 	if hn, err := os.Hostname(); err == nil && hn != "" {
@@ -207,10 +179,8 @@ func DefaultHosts(bindHost string) []string {
 	return hosts
 }
 
-// Fingerprint returns the SHA-256 of the leaf certificate's DER bytes as lower
-// case hex. It is the value the remote CLI pins and the operator verifies from
-// the startup banner; FingerprintDER computes the same value from a live
-// connection's certificate.
+// Fingerprint returns the certificate's SHA-256 over its DER bytes as lower-case
+// hex. This is the value the remote CLI pins.
 func Fingerprint(certPath string) (string, error) {
 	leaf, err := loadLeaf(certPath)
 	if err != nil {
@@ -219,14 +189,13 @@ func Fingerprint(certPath string) (string, error) {
 	return FingerprintDER(leaf.Raw), nil
 }
 
-// FingerprintDER returns the lower-case hex SHA-256 of a certificate's raw DER
-// bytes (x509.Certificate.Raw), matching what Fingerprint reads off disk.
+// FingerprintDER is Fingerprint for a certificate's raw DER bytes, as taken from a
+// live connection.
 func FingerprintDER(der []byte) string {
 	sum := sha256.Sum256(der)
 	return hex.EncodeToString(sum[:])
 }
 
-// loadLeaf reads and parses the first certificate in a PEM file.
 func loadLeaf(certPath string) (*x509.Certificate, error) {
 	data, err := os.ReadFile(certPath)
 	if err != nil {

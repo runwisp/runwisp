@@ -11,11 +11,10 @@ import (
 	"path/filepath"
 )
 
-// Write replaces path with a file holding data, mode perm, owned by the caller.
-// The data lands in a temp file in the same directory (so the rename is
-// same-filesystem), is fsync'd, and only then takes over the name: on any
-// failure path is left untouched. The rename never follows a symlink at path,
-// and it works on a binary that is being executed.
+// Write replaces path with data, owned by the caller. The temp file is in the
+// same directory (rename needs one filesystem) and fsync'd before the rename; on
+// failure path is untouched. The rename never follows a symlink at path and
+// works on a binary that is being executed.
 func Write(path string, data []byte, perm fs.FileMode) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
 	if err != nil {
@@ -36,7 +35,7 @@ func fill(f *os.File, data []byte, perm fs.FileMode) error {
 	if _, err := f.Write(data); err != nil {
 		return err
 	}
-	// CreateTemp already made it 0600, and some filesystems (vfat) refuse any chmod.
+	// CreateTemp made it 0600 already, and some filesystems (vfat) refuse any chmod.
 	if perm != 0o600 {
 		if err := f.Chmod(perm); err != nil {
 			return err

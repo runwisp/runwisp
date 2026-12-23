@@ -12,15 +12,10 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/textutil"
 )
 
-// LocatedError is a config error that carries a structured source location
-// alongside its human message. `runwisp validate --json` surfaces these fields
-// so an agent can jump straight to the offending site instead of parsing the
-// prose. Line/Column are 1-based TOML source positions (0 = unknown); Key is
-// the dotted key path (e.g. "tasks.backup.cron") when the parser knows it.
-//
-// Only parse-time errors (malformed TOML, unknown keys, type mismatches) carry
-// a location today — that is the class an agent hits editing runwisp.toml by
-// hand. Semantic validation errors remain message-only.
+// LocatedError is a config error with a source location, for `runwisp validate
+// --json`. Line and Column are 1-based (0 = unknown); Key is the dotted key
+// path when known. Only parse-time errors carry one; semantic validation errors
+// are message-only.
 type LocatedError struct {
 	Msg    string
 	Key    string
@@ -30,21 +25,16 @@ type LocatedError struct {
 
 func (e *LocatedError) Error() string { return e.Msg }
 
-// keyPath renders a go-toml key as a dotted path, e.g. tasks.backup.cron.
 func keyPath(key toml.Key) string {
 	return strings.Join([]string(key), ".")
 }
 
-// formatDecodeError converts pelletier's strict-mode and type errors into
-// messages an operator can read, wrapped in a LocatedError so the source
-// position travels with the message. The strict-mode message in the upstream
-// library doesn't surface the field name; we walk the wrapped DecodeError
-// list to pull it out.
+// formatDecodeError turns go-toml's errors into errors an operator can
+// read. The library's strict-mode message doesn't name the field, so it is
+// pulled out of the wrapped error list.
 func formatDecodeError(err error, located bool) error {
 	if strict, ok := errors.AsType[*toml.StrictMissingError](err); ok {
-		// Surface every unknown key as its own located error so `validate --json`
-		// reports all offending sites, not just the first. Each message carries
-		// its own line/column/key.
+		// One located error per unknown key, so `validate --json` reports them all.
 		if len(strict.Errors) > 0 {
 			errs := make([]error, 0, len(strict.Errors))
 			for i := range strict.Errors {
@@ -77,8 +67,7 @@ func formatDecodeError(err error, located bool) error {
 	return fmt.Errorf("failed to parse config file: %w", err)
 }
 
-// position is the error's line and column, or 0, 0 when they point into TOML
-// the operator never saw.
+// position returns 0, 0 when the error points into TOML the operator never saw.
 func position(de toml.DecodeError, located bool) (row, col int) {
 	if !located {
 		return 0, 0
@@ -86,17 +75,14 @@ func position(de toml.DecodeError, located bool) (row, col int) {
 	return de.Position()
 }
 
-// formatOneStrictMissing renders a single unknown-key decode error, including
-// the leading "\n  " indent, a did-you-mean suggestion, and a section hint when
-// available.
+// formatOneStrictMissing renders one unknown-key error with its leading
+// "\n  " indent and any suggestion or hint.
 func formatOneStrictMissing(de toml.DecodeError, located bool) string {
 	key := de.Key()
 	field := keyTail(key)
 	var candidates []string
-	// Prefer the segment that actually failed to match: for a typo'd
-	// table name ([taks.foo]) the tail is "foo" but the problem is
-	// "taks". The walker also yields the valid keys at that level for
-	// a did-you-mean hint.
+	// Prefer the segment that failed to match: for [taks.foo] the tail is
+	// "foo" but the problem is "taks".
 	if seg, cands, ok := unknownKeyInfo(key); ok {
 		field, candidates = seg, cands
 	}

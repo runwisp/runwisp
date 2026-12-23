@@ -12,10 +12,9 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/afterfunc"
 )
 
-// heldRun is one submitted-but-not-yet-triggered jittered fire. slot is the
-// deadline — the latest the start may slip — and doubles as the release order
-// when the gate frees. horizon is the task's window length: an in-flight
-// jittered run older than this no longer blocks the task.
+// heldRun is a jittered fire not triggered yet. slot is its deadline and the
+// release order. horizon is the task's window length: a gate run older than that
+// no longer blocks the task.
 type heldRun struct {
 	taskName string
 	tick     time.Time         // cron tick, backdated onto the run's CreatedAt
@@ -24,18 +23,13 @@ type heldRun struct {
 	timer    afterfunc.Stopper // breach timer; nil once triggered
 }
 
-// jitterGate is a daemon-wide, work-conserving gate that targets one in-flight
-// jittered run at a time. A submitted fire runs at min(when the gate frees for
-// it, its slot): pulled forward and run back-to-back when the box is idle (no
-// wasted delay), or released on its staggered slot when the gate is congested
-// (so a backlog drains spread-out instead of bursting). Only jittered cron runs
-// participate — services and plain tasks never gate.
+// jitterGate aims at one jittered run in flight across the daemon. A fire starts
+// when the gate frees for it or at its slot, whichever is first: back-to-back when
+// the box is idle, spread out when it isn't. Only jittered cron runs take part.
 //
-// It is owned by defaultTaskManager and reuses its clock and run-trigger path.
-// The gate holds its own mutex; the lock order is always gateMu → manager mu
-// (trigger re-acquires the manager lock), never the reverse — onComplete is
-// invoked only after the manager lock is released. trigger may also take the
-// scheduler's lock (its pause check), which is a leaf: gateMu → scheduler mutex.
+// Lock order: gateMu, then the manager's mu (trigger takes it), never the reverse,
+// so onComplete is called only after the manager lock is released. trigger may
+// also take the scheduler's mutex, which is a leaf.
 type jitterGate struct {
 	now     func() time.Time
 	after   afterfunc.Func
@@ -47,9 +41,8 @@ type jitterGate struct {
 	closed   bool
 }
 
-// gateRun is one in-flight gate-triggered run. slot is the deadline it held;
-// while start is before it the run was pulled forward and still owns that
-// later deadline, which a same-tick peer can take over (see swapSlot).
+// gateRun is a gate-triggered run in flight. While start is before slot, the run
+// was pulled forward and a same-tick peer can take its slot over (see swapSlot).
 type gateRun struct {
 	start time.Time
 	slot  time.Time
@@ -64,10 +57,8 @@ func newJitterGate(now func() time.Time, trigger func(string, time.Time) (string
 	}
 }
 
-// submit enqueues a jittered fire and either pulls it forward immediately (the
-// gate is free) or holds it with a breach timer armed to its slot. tick is the
-// cron tick (for CreatedAt backdating), slot the deadline, window the free
-// check horizon.
+// submit starts a fire at once if the gate is free, or holds it with a timer set
+// to its slot. tick becomes CreatedAt.
 func (g *jitterGate) submit(taskName string, tick, slot time.Time, window time.Duration) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -81,25 +72,19 @@ func (g *jitterGate) submit(taskName string, tick, slot time.Time, window time.D
 	}
 	g.insert(h)
 
-	// Arm the breach timer before advancing: if advance pulls h (or an
-	// earlier-slot peer) forward, it stops the timer; if not, the timer
-	// releases h at its deadline. A delay of 0 (offset-0 task that can't be
-	// pulled forward) breaches almost immediately — its deadline is the tick.
+	// Arm the timer before advancing: advance stops it if it pulls h forward.
 	delay := max(h.slot.Sub(g.now()), 0)
 	h.timer = g.after(delay, func() { g.breach(taskName) })
 
 	g.advance()
 }
 
-// swapSlot fixes the arrival race between fires of the same tick. The cron
-// loop hands them to the gate in no particular order, so a later-slot fire can
-// find the gate idle and start first; an earlier-slot peer arriving after it
-// would find its deadline already due and breach at once, putting two runs on
-// the box at the tick. So the peer takes over the deadline the pulled-forward
-// run no longer needs (capped at its own window) and hands it its own earlier
-// one: the tick's deadlines stay spread across the window, each used once. A
-// fire from a later tick may take one over too; it still starts within its own
-// window. Assumes the lock is held.
+// swapSlot fixes a race between fires of one tick, which arrive in no particular
+// order. If a later-slot fire found the gate idle and started, an earlier-slot
+// peer would breach at once and two runs would start at the tick. So the peer
+// takes over the slot the started run no longer needs (capped at its own window)
+// and hands it its own. A fire from a later tick may take one over too. The lock
+// must be held.
 func (g *jitterGate) swapSlot(h *heldRun) {
 	id := ""
 	for rid, r := range g.inflight {
@@ -123,23 +108,19 @@ func minTime(a, b time.Time) time.Time {
 	return a
 }
 
-// cmpHeld orders held runs by slot deadline, then name — the EDF release order.
 func cmpHeld(a, b *heldRun) int {
 	return cmp.Or(a.slot.Compare(b.slot), cmp.Compare(a.taskName, b.taskName))
 }
 
-// insert places h into pending keeping the slot-then-name order. Assumes the
-// lock is held.
+// insert keeps pending in cmpHeld order. The lock must be held.
 func (g *jitterGate) insert(h *heldRun) {
 	i, _ := slices.BinarySearchFunc(g.pending, h, cmpHeld)
 	g.pending = slices.Insert(g.pending, i, h)
 }
 
-// advance pulls forward every pending fire the gate is currently free for,
-// earliest slot first. Each trigger marks the gate occupied (a fresh run blocks
-// any task whose horizon is positive), so under steady state this releases one
-// run per drained gate; an overrun that has aged past a waiter's horizon frees
-// that waiter too. Assumes the lock is held.
+// advance starts every pending fire the gate is free for, earliest slot first.
+// Each start usually blocks the rest, so one run is released at a time. The lock
+// must be held.
 func (g *jitterGate) advance() {
 	for len(g.pending) > 0 {
 		h := g.pending[0]
@@ -154,11 +135,9 @@ func (g *jitterGate) advance() {
 	}
 }
 
-// breach releases a held fire at its slot deadline even though the gate is
-// congested — it may then run concurrently with the in-flight run. A no-op if
-// the fire was already pulled forward (removed from pending) or the gate is
-// closed; the "still pending" check guards against a Stop() that lost the race
-// with a fired timer. Acquires the lock.
+// breach starts a held fire at its slot though the gate is congested. It may lose
+// a race with advance or shutdown, hence the "still pending" check. Takes the
+// lock.
 func (g *jitterGate) breach(taskName string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -172,10 +151,9 @@ func (g *jitterGate) breach(taskName string) {
 	g.fire(h)
 }
 
-// fire triggers the run and, if it actually started (or queued), records it as
-// in-flight so it blocks peers until it completes. A refused trigger (shutdown)
-// or an immediately-rejected run is not tracked — it never reaches onComplete.
-// Assumes the lock is held; trigger re-acquires the manager lock beneath it.
+// fire triggers the run and tracks it if it started or queued. A refused or
+// rejected run is not tracked, since it never reaches onComplete. The lock must be
+// held.
 func (g *jitterGate) fire(h *heldRun) {
 	runID, started := g.trigger(h.taskName, h.tick)
 	if !started {
@@ -184,9 +162,8 @@ func (g *jitterGate) fire(h *heldRun) {
 	g.inflight[runID] = gateRun{start: g.now(), slot: h.slot}
 }
 
-// freeFor reports whether no in-flight jittered run started within the given
-// horizon — i.e. every gate run either finished or has overrun this task's
-// window and so no longer blocks it. Assumes the lock is held.
+// freeFor reports whether every gate run has finished or is older than horizon.
+// The lock must be held.
 func (g *jitterGate) freeFor(horizon time.Duration) bool {
 	now := g.now()
 	for _, r := range g.inflight {
@@ -197,8 +174,7 @@ func (g *jitterGate) freeFor(horizon time.Duration) bool {
 	return true
 }
 
-// remove drops the pending entry for taskName and stops its breach timer,
-// reporting whether it was found. Assumes the lock is held.
+// remove drops the pending entry and stops its timer. The lock must be held.
 func (g *jitterGate) remove(taskName string) (*heldRun, bool) {
 	for i, h := range g.pending {
 		if h.taskName == taskName {
@@ -212,11 +188,8 @@ func (g *jitterGate) remove(taskName string) (*heldRun, bool) {
 	return nil, false
 }
 
-// onComplete retires a finished run from the in-flight set and, once no gate
-// run remains, pulls the earliest-slot pending fire forward. A no-op for runs
-// the gate never triggered (services, plain tasks, manual/API runs of a
-// jittered task), so it can be called for every completion. Acquires the lock;
-// the manager lock must already be released to preserve the gateMu → mu order.
+// onComplete is called for every finished run and ignores those the gate didn't
+// trigger. Takes the lock; the manager lock must already be released.
 func (g *jitterGate) onComplete(runID string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -229,10 +202,8 @@ func (g *jitterGate) onComplete(runID string) {
 	}
 }
 
-// shutdown abandons every pending fire and stops its timer so no held task ever
-// starts a run after the daemon begins shutting down. In-flight runs are
-// cancelled by the manager's own shutdown pass; with pending cleared, their
-// completions advance nothing. Acquires the lock.
+// shutdown drops every pending fire, so no held task starts a run once the daemon
+// shuts down. Takes the lock.
 func (g *jitterGate) shutdown() {
 	g.mu.Lock()
 	defer g.mu.Unlock()

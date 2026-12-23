@@ -1348,24 +1348,19 @@ func TestHandleKeyUpHome_CursorTopBoundary(t *testing.T) {
 	}
 }
 
-// TestHandleKey_ExtraCmdWithUnhandled covers the `extraCmd != nil && !handled`
-// branch in handleKey. Only handleKeyEnter takes this path (Sidebar focus with
-// an open fullscreen exec view: closeExecView() shifts the mouse state and
-// returns a non-nil EnableMouseAllMotion cmd alongside handled=false so the
-// sidebar can also react to Enter).
-func TestHandleKey_ExtraCmdWithUnhandled(t *testing.T) {
+// TestHandleKey_EnterInSidebarClosesFullscreenExec: Enter in the sidebar
+// closes the open exec view, which turns mouse tracking back on, and still
+// reaches the sidebar.
+func TestHandleKey_EnterInSidebarClosesFullscreenExec(t *testing.T) {
 	m := newTestModel(nil)
 	m.execView = new(execlist.NewExecView(&model.Run{ID: "r-1", TaskName: "t1", Status: model.PhaseRunning}))
-	// Toggle fullscreen + sync mouse state so the dialog manager records
-	// mouseDisabled=true; the subsequent closeExecView then emits a non-nil
-	// EnableMouseAllMotion cmd, satisfying `extraCmd != nil`.
 	m.execView.ToggleFullscreen()
-	if cmd := m.syncMouseState(); cmd != nil {
-		_ = cmd()
-	}
 	m.panelFocus = uikit.PanelSidebar
+	if m.View().MouseMode != tea.MouseModeNone {
+		t.Fatal("expected mouse tracking off in a fullscreen log")
+	}
 
-	newM, cmd := m.handleKey(keyMsgSpecial(tea.KeyEnter))
+	newM, _ := m.handleKey(keyMsgSpecial(tea.KeyEnter))
 	got, ok := newM.(Model)
 	if !ok {
 		t.Fatalf("expected Model, got %T", newM)
@@ -1373,8 +1368,8 @@ func TestHandleKey_ExtraCmdWithUnhandled(t *testing.T) {
 	if got.execView != nil {
 		t.Fatal("expected execView cleared via closeExecView path")
 	}
-	if cmd == nil {
-		t.Fatal("expected non-nil cmd from extraCmd batch (mouse re-enable)")
+	if got.View().MouseMode != tea.MouseModeAllMotion {
+		t.Fatal("expected mouse tracking back on")
 	}
 }
 
@@ -1505,7 +1500,7 @@ func TestHandleLogSearchSelect_OpensRunWhenNotAlreadyOpen(t *testing.T) {
 	ls := logsearch.New(m.streams.client, "task-x")
 	m.logSearch = &ls
 
-	newM, cmd := m.handleLogSearchSelect(logsearch.SelectMsg{TaskName: "task-x", RunID: "r-other", Line: 42})
+	newM, cmd := m.handleLogSearchSelect(logsearch.SelectMsg{RunID: "r-other", Line: 42})
 	got := newM.(Model)
 	if got.logSearch != nil {
 		t.Fatal("expected overlay cleared")
@@ -1528,7 +1523,7 @@ func TestHandleLogSearchSelect_JumpsInPlaceIfSameRunOpen(t *testing.T) {
 	}
 	m.execView = &ev
 
-	newM, cmd := m.handleLogSearchSelect(logsearch.SelectMsg{TaskName: "task-x", RunID: "r-here", Line: 7})
+	newM, cmd := m.handleLogSearchSelect(logsearch.SelectMsg{RunID: "r-here", Line: 7})
 	if cmd != nil {
 		t.Fatal("expected no cmd when run is already open")
 	}

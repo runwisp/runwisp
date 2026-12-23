@@ -12,7 +12,7 @@ import (
 )
 
 func newSupervisorForTest(name string, instances int) *Supervisor {
-	return NewSupervisor(name, instances, 0, false, nil)
+	return NewSupervisor(name, instances, time.Minute, false, nil)
 }
 
 // recordExitBackoff drives RecordExit for the restart-backoff tests: each exit

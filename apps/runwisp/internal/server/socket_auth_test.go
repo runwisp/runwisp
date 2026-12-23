@@ -103,9 +103,9 @@ func TestSocketServer_StartUnlinksSocketOnShutdown(t *testing.T) {
 	s, _, _, _ := setupServerWithSocket(t)
 	// Pick an ephemeral port for the TCP side so multiple tests can run in
 	// parallel without colliding.
-	s.port = testutil.PickFreePort(t)
+	s.opts.Port = testutil.PickFreePort(t)
 
-	socketPath := s.socketPath
+	socketPath := s.opts.SocketPath
 
 	errCh := make(chan error, 1)
 	go func() { errCh <- s.Start() }()
@@ -144,7 +144,7 @@ func TestSocketServer_StartUnlinksSocketOnShutdown(t *testing.T) {
 // the server is actually serving, so readiness probes don't race the bind.
 func TestServer_ReadySignalsAfterListenersBound(t *testing.T) {
 	s, _, _, _ := setupServerWithSocket(t)
-	s.port = testutil.PickFreePort(t)
+	s.opts.Port = testutil.PickFreePort(t)
 
 	// Not ready before Start.
 	select {
@@ -159,7 +159,7 @@ func TestServer_ReadySignalsAfterListenersBound(t *testing.T) {
 	await.Recv(t, s.Ready(), 3*time.Second, "Ready() did not close after Start()")
 
 	// Once Ready is closed the socket must actually accept connections.
-	requireSocketReady(t, s.socketPath, 2*time.Second)
+	requireSocketReady(t, s.opts.SocketPath, 2*time.Second)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -171,15 +171,15 @@ func TestServer_ReadySignalsAfterListenersBound(t *testing.T) {
 // while the socket (TUI, CLI) still answers, and Start returns on Shutdown.
 func TestServer_NoHTTPServesOnlyTheSocket(t *testing.T) {
 	s, _, _, _ := setupServerWithSocket(t)
-	s.port = testutil.PickFreePort(t)
-	s.noHTTP = true
+	s.opts.Port = testutil.PickFreePort(t)
+	s.opts.NoHTTP = true
 
 	errCh := make(chan error, 1)
 	go func() { errCh <- s.Start() }()
 	await.Recv(t, s.Ready(), 3*time.Second, "Ready() did not close after Start()")
-	requireSocketReady(t, s.socketPath, 2*time.Second)
+	requireSocketReady(t, s.opts.SocketPath, 2*time.Second)
 
-	conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", s.port), 500*time.Millisecond)
+	conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", s.opts.Port), 500*time.Millisecond)
 	if err == nil {
 		conn.Close()
 		t.Fatal("TCP port accepted a connection under NoHTTP")

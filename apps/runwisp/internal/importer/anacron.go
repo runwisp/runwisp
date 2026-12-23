@@ -11,55 +11,50 @@ import (
 	"strings"
 )
 
-// AnacrontabPath is the table anacron reads. On Debian, Ubuntu and Fedora it,
-// not /etc/crontab, is what runs /etc/cron.daily, cron.weekly and cron.monthly:
-// the /etc/crontab lines for those step aside when anacron is installed.
+// AnacrontabPath is the table anacron reads. On Debian, Ubuntu and Fedora it runs
+// /etc/cron.daily, weekly and monthly: the /etc/crontab lines for those step
+// aside when anacron is installed.
 const AnacrontabPath = "/etc/anacrontab"
 
-// IsAnacrontab reports whether path is in anacrontab format rather than crontab
-// format, which is decided by its name the way crond decides a system crontab
-// by its directory.
+// IsAnacrontab decides by the file's name whether path is in anacrontab format.
 func IsAnacrontab(path string) bool {
 	return filepath.Base(path) == "anacrontab"
 }
 
-// AnacronOwnsPath reports whether a live anacron reads this file itself. The
-// anacrontab counterpart of CronOwnsPath, for the same hold decision.
+// AnacronOwnsPath reports whether a live anacron reads this file itself, like
+// CronOwnsPath for cron.
 func AnacronOwnsPath(path string) bool {
 	return path != "" && filepath.Clean(path) == AnacrontabPath
 }
 
-// AnacronUnits are the systemd units that run anacron: the hourly timer and the
-// service it starts (which is also enabled to run once at boot). Like CronUnits,
-// one list for both the hold probe and the take-over mask.
+// AnacronUnits are the systemd units that run anacron. Like CronUnits, one list
+// for both the hold probe and the take-over mask.
 func AnacronUnits() []string {
 	return []string{"anacron.timer", "anacron.service"}
 }
 
-// anacronDefaultHour is when an anacron job lands without START_HOURS_RANGE.
-// Debian's anacron.timer first fires at 07:30, so 07:00 + the job's delay is
-// about when anacron would have started it on a machine that was on.
+// anacronDefaultHour applies without START_HOURS_RANGE. Debian's anacron.timer
+// first fires at 07:30, so 07:00 plus the job's delay is about when anacron would
+// have started it.
 const anacronDefaultHour = 7
 
-// ParseAnacrontab converts an anacrontab into a *Result, the same shape
-// ParseCrontab produces, so include_cron and `runwisp import cron` treat both
-// alike. Each `period delay job-id command` line becomes a cron task named
+// ParseAnacrontab converts an anacrontab into the same Result shape as
+// ParseCrontab. Each `period delay job-id command` line becomes a cron task named
 // after its job-id:
 //
 //   - the period becomes a schedule at START_HOURS_RANGE's first hour (07:00
 //     without one) plus the delay in minutes: daily, Mondays for 7 days, the 1st
 //     for @monthly, January 1st for @yearly;
-//   - catch_up = 1, which is anacron's whole point: a machine that was off when
-//     the job was due runs it once when it comes back.
+//   - catch_up = 1, so a job that was due while the machine was off runs once
+//     when it comes back, as with anacron.
 //
-// Jobs run as opts.User: root for the system /etc/anacrontab, the caller's own
-// account for a user anacrontab (`anacron -t`). RANDOM_DELAY is not carried over.
+// Jobs run as opts.User. RANDOM_DELAY is not carried over.
 func ParseAnacrontab(r io.Reader, opts CronOptions) (*Result, error) {
 	data, err := io.ReadAll(r)
 	if err != nil {
 		return nil, err
 	}
-	// An anacrontab has no user column and nothing to sniff for one.
+	// An anacrontab has no user column.
 	opts.System, opts.Detect = false, false
 	res := &Result{}
 	cp := &crontabParser{
@@ -83,9 +78,8 @@ func ParseAnacrontab(r io.Reader, opts CronOptions) (*Result, error) {
 	return cp.res, nil
 }
 
-// feedAnacronLine routes one anacrontab line: comments and environment lines
-// mean what they mean in a crontab, anacron's own two settings are consumed,
-// and a job line is rewritten into the crontab job it schedules like.
+// feedAnacronLine handles comments and environment lines as in a crontab, and
+// rewrites a job line into the crontab job it schedules like.
 func (cp *crontabParser) feedAnacronLine(raw string, hour int) {
 	line := strings.TrimSpace(raw)
 	if line == "" || strings.HasPrefix(line, "#") {
@@ -93,8 +87,7 @@ func (cp *crontabParser) feedAnacronLine(raw string, hour int) {
 		return
 	}
 	if name, _, ok := cronEnvLine(line); ok {
-		// START_HOURS_RANGE and RANDOM_DELAY are anacron's own settings, not the
-		// jobs' environment.
+		// Anacron's own settings, not the jobs' environment.
 		if name != "START_HOURS_RANGE" && name != "RANDOM_DELAY" {
 			cp.feedLine(raw)
 		}
@@ -114,9 +107,9 @@ func (cp *crontabParser) feedAnacronLine(raw string, hour int) {
 	cp.jobName, cp.approxPeriod = "", false
 }
 
-// anacronSchedule maps an anacron period and delay onto a cron expression.
-// exact is false for an N-day period other than 1 and 7, which cron can only
-// approximate as every Nth day of the month.
+// anacronSchedule maps a period and delay onto a cron expression. exact is false
+// for an N-day period other than 1 and 7, which cron can only approximate as
+// every Nth day of the month.
 func anacronSchedule(fields []string, hour int) (schedule string, exact bool) {
 	if len(fields) < 3 {
 		return "", false
@@ -143,8 +136,8 @@ func anacronSchedule(fields []string, hour int) (schedule string, exact bool) {
 	return at + " */" + strconv.Itoa(days) + " * *", false
 }
 
-// anacronStartHour is the first hour of START_HOURS_RANGE (e.g. `3-22` on
-// Fedora), the earliest anacron starts anything, or anacronDefaultHour.
+// anacronStartHour is the first hour of START_HOURS_RANGE (`3-22` on Fedora), or
+// anacronDefaultHour.
 func anacronStartHour(data string) int {
 	for _, raw := range strings.Split(data, "\n") {
 		name, value, ok := cronEnvLine(strings.TrimSpace(raw))

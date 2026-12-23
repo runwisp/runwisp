@@ -33,8 +33,8 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/version"
 )
 
-// startStationClient creates and runs the station client in a background goroutine.
-// Only called in station mode — the scheduler is nil, so no local scheduler teardown.
+// startStationClient does nothing when the config leaves the station off, as it
+// always is outside station mode.
 func startStationClient(
 	ctx context.Context,
 	cfg *daemonConfig,
@@ -82,8 +82,8 @@ func startStationClient(
 		return cancelStation, &stationWG
 	}
 
-	// Outlives stationCtx: runs that end during the shutdown drain still get
-	// their updates stored (gracefulShutdown stops it after the drain).
+	// Outlives stationCtx: runs that end during the shutdown drain still get their
+	// updates stored.
 	svc.StopStationBridge = stationClient.StartBridge(stationCtx)
 	stationWG.Go(func() {
 		defer crashguard.Guard()
@@ -98,18 +98,14 @@ func startStationClient(
 	return cancelStation, &stationWG
 }
 
-// errRestartRequested is the exit cause for a Station agent:restart. It exits
-// non-zero on purpose: systemd (Restart=on-failure) and launchd (KeepAlive
-// SuccessfulExit=false) only bring back a daemon that did not exit cleanly.
+// errRestartRequested exits non-zero on purpose: systemd and launchd only bring
+// back a daemon that did not exit cleanly.
 var errRestartRequested = errors.New("restart requested by station; exiting so the service manager starts RunWisp again")
 
-// requestSelfRestart honours a Station agent:restart via exitNonZero: the same
-// graceful shutdown a `runwisp stop` runs, but ending in a non-zero exit so the
-// service manager brings the daemon back. It is refused when the daemon is not
-// service-managed, since exiting would then stop the agent for good rather than
-// restart it, and when the operator hasn't opted into station dispatch —
-// restarting the daemon process is at least as sensitive as the ad-hoc task
-// execution that flag already gates.
+// requestSelfRestart shuts down gracefully with a non-zero exit, so the service
+// manager starts the daemon again. Refused when no service manager would (it
+// would stop for good), and without the operator's station-dispatch opt-in, as a
+// restart is at least as sensitive as an ad-hoc run.
 func requestSelfRestart(allowStationDispatch bool, fatalCh chan<- error) error {
 	if err := selfRestartBlocker(allowStationDispatch); err != nil {
 		return err
@@ -121,9 +117,8 @@ func requestSelfRestart(allowStationDispatch bool, fatalCh chan<- error) error {
 	return nil
 }
 
-// selfRestartBlocker says why requestSelfRestart would refuse, or nil when it
-// would restart. The station client advertises it at connect, so the
-// dashboard can explain a restart it can't do instead of sending one.
+// selfRestartBlocker says why requestSelfRestart would refuse, or nil. The
+// station client advertises it at connect, so the dashboard can explain it.
 func selfRestartBlocker(allowStationDispatch bool) error {
 	if !allowStationDispatch {
 		return station.DisabledError{Reason: "station dispatch disabled (set RUNWISP_ALLOW=station-dispatch to enable)"}
@@ -134,14 +129,11 @@ func selfRestartBlocker(allowStationDispatch bool) error {
 	return nil
 }
 
-// errUpgradeRestart is the exit cause after a station agent:upgrade replaced
-// the binary; non-zero so the service manager starts the new one.
 var errUpgradeRestart = errors.New("upgraded by the station; exiting so the service manager starts the new release")
 
-// stationUpgradeBlocker says why a station agent:upgrade would be refused, or
-// nil when it would upgrade: the operator must opt in, the binary must be a
-// release RunWisp replaces itself (not a package manager's), and a service
-// manager must be there to start the new one.
+// stationUpgradeBlocker says why a station upgrade would be refused, or nil. The
+// operator must opt in, the binary must be one RunWisp replaces itself, and a
+// service manager must be there to start the new one.
 func stationUpgradeBlocker(allowStationUpgrade bool) error {
 	if !allowStationUpgrade {
 		return station.DisabledError{Reason: "station upgrades disabled (set RUNWISP_ALLOW=station-upgrade to enable)"}
@@ -187,16 +179,12 @@ func stationUpgrade(ctx context.Context, tag string, fatalCh chan<- error) (func
 const (
 	// inputDrainTimeout bounds the input layer (HTTP handlers, station link).
 	inputDrainTimeout = 3 * time.Second
-	// fallbackTaskTimeout stands in for an unset [daemon] shutdown_timeout to
-	// keep developer setups responsive.
+	// fallbackTaskTimeout stands in for an unset [daemon] shutdown_timeout.
 	fallbackTaskTimeout = 3 * time.Second
-	// drainKillMargin is the safety-net slack added on top of the shutdown
-	// deadline, covering the force-kill and the reaping of survivors.
+	// drainKillMargin covers the force-kill and reaping after the deadline.
 	drainKillMargin = 5 * time.Second
 )
 
-// effectiveTaskTimeout is the [daemon] shutdown_timeout gracefulShutdown
-// actually applies.
 func effectiveTaskTimeout(taskTimeout time.Duration) time.Duration {
 	if taskTimeout <= 0 {
 		return fallbackTaskTimeout
@@ -204,38 +192,31 @@ func effectiveTaskTimeout(taskTimeout time.Duration) time.Duration {
 	return taskTimeout
 }
 
-// shutdownBudget is the longest gracefulShutdown can take for a given
-// [daemon] shutdown_timeout: survivors are killed one timeout after shutdown
-// begins (or once the shorter input drain ends, if that is later), plus the
-// kill margin. `runwisp stop`/`restart` size their wait from it.
+// shutdownBudget is the longest gracefulShutdown can take: survivors are killed
+// after taskTimeout (or the input drain, if longer), plus the kill margin.
+// `runwisp stop` and `restart` size their wait from it.
 func shutdownBudget(taskTimeout time.Duration) time.Duration {
 	return max(inputDrainTimeout, effectiveTaskTimeout(taskTimeout)) + drainKillMargin
 }
 
-// gracefulShutdown tears down all daemon subsystems. Every run gets the same
-// deadline, [daemon] shutdown_timeout from the moment shutdown begins: cron
-// runs get their stop signal at once, services stop layer by layer in
-// reverse-dependency order meanwhile, and whatever is still running at the
-// deadline is SIGKILLed (at once with KillOnShutdown). The input layer (HTTP server, station connection)
-// drains alongside under its own short deadline. Both runHeadless and
-// runWithTUI funnel through here.
+// gracefulShutdown gives every run one shared deadline, taskTimeout from now.
+// Cron runs get their stop signal at once, services stop layer by layer in
+// reverse-dependency order, and survivors are SIGKILLed at the deadline. The
+// input layer drains alongside under its own short deadline.
 func gracefulShutdown(cancelStation context.CancelFunc, stationWG *sync.WaitGroup, svc *daemonServices, srv *server.Server) {
 	taskTimeout := effectiveTaskTimeout(time.Duration(svc.TaskShutdownTimeout.Load()))
 	if svc.KillOnShutdown {
-		// A deadline of now: no service gets its graceful stop, and finishDrain
-		// SIGKILLs every survivor straight away.
+		// A deadline of now makes finishDrain SIGKILL every survivor straight away.
 		taskTimeout = 0
 	}
 	deadline := time.Now().Add(taskTimeout)
 
 	cancelStation()
-	// Abort any depends_on launcher still waiting on a dependency so it can't
-	// start a service mid-teardown.
+	// Abort any depends_on launcher so it can't start a service mid-teardown.
 	if svc.ServiceLaunchCancel != nil {
 		svc.ServiceLaunchCancel()
 	}
-	// RetentionCleaner.Stop only cancels its loop's context — non-blocking,
-	// so it's safe to call outside the deadline-bounded waits below.
+	// Stop only cancels a context and doesn't block.
 	svc.RetentionCleaner.Stop()
 	if svc.SoftDeletePurger != nil {
 		svc.SoftDeletePurger.Stop()
@@ -243,16 +224,12 @@ func gracefulShutdown(cancelStation context.CancelFunc, stationWG *sync.WaitGrou
 	if svc.MemoryReclaimer != nil {
 		svc.MemoryReclaimer.Stop()
 	}
-	// nil receiver when the pprof endpoint was never enabled — Close handles it.
 	svc.DebugServer.Close()
 
-	// Stopping runs overlaps the input drain: once BeginShutdown has run, a
-	// request still in flight can't start one (a trigger, an operator's service
-	// start, or a reload's new service is refused), and the scheduler's mutators
-	// are no-ops on a stopped cron. The final teardown (finishDrain) waits for
-	// the input drain, though: a reload in flight can still swap the notifier
-	// Notify.Stop would be stopping, and a handler can still hand the task
-	// manager a write its persistence shutdown would drop.
+	// Stopping runs may overlap the input drain, because after BeginShutdown no
+	// request can start a run. finishDrain must wait for it, though: a reload in
+	// flight can still swap the notifier, and a handler can still write through the
+	// task manager.
 	beginDrain(svc, taskTimeout)
 	stopCtx, cancelStop := context.WithDeadline(context.Background(), deadline)
 	defer cancelStop()
@@ -278,10 +255,8 @@ func gracefulShutdown(cancelStation context.CancelFunc, stationWG *sync.WaitGrou
 	}
 }
 
-// waitInput waits for the request-accepting layer to quiesce: HTTP server
-// drains in-flight handlers; station client returns from Run after stationCtx is
-// cancelled. Once both return, downstream subsystems are no longer being
-// called into and can be torn down without racing.
+// waitInput waits until the HTTP server and the station client have quiesced, so
+// the subsystems they call into can be torn down without racing.
 func waitInput(ctx context.Context, stationWG *sync.WaitGroup, srv *server.Server) {
 	slog.Info("draining HTTP requests and closing station connection")
 	var wg sync.WaitGroup
@@ -297,10 +272,8 @@ func waitInput(ctx context.Context, stationWG *sync.WaitGroup, srv *server.Serve
 	awaitOrLog(ctx, &wg, "input layer")
 }
 
-// beginDrain stops new work and signals cron runs: the scheduler stops, the
-// task manager refuses every new run, and each active non-service run gets its
-// stop signal now rather than after the services, so its graceful_stop runs
-// alongside theirs inside the one shutdown deadline.
+// beginDrain stops new work and signals every non-service run now, not after the
+// services, so its graceful_stop shares the one shutdown deadline.
 func beginDrain(svc *daemonServices, taskTimeout time.Duration) {
 	if inflight := inflightRunCount(svc); inflight > 0 {
 		slog.Info("stopping scheduler and waiting for in-flight runs",
@@ -309,32 +282,27 @@ func beginDrain(svc *daemonServices, taskTimeout time.Duration) {
 		slog.Info("stopping scheduler", "timeout", taskTimeout)
 	}
 
-	// No new cron firings from here on. Stop returns once the cron loop has
-	// halted and any tick already firing has handed off its run.
+	// Stop returns once any tick already firing has handed off its run.
 	if svc.Scheduler != nil {
 		svc.Scheduler.Stop()
 	}
-	// Nor any other new run: a held jittered fire, a retry or a queued run
-	// would otherwise start while services stop.
+	// A held jittered fire, a retry or a queued run would otherwise start while
+	// services stop.
 	svc.TaskManager.BeginShutdown()
 	svc.TaskManager.CancelTaskRuns()
 }
 
-// finishDrain stops notifications and the task manager once the service pass
-// is over. The task manager cancels anything left and SIGKILLs survivors at
-// deadline, recording them as ReasonDaemonStopped.
+// finishDrain stops notifications, then the task manager, which SIGKILLs
+// survivors at deadline and records them as ReasonDaemonStopped.
 func finishDrain(svc *daemonServices, deadline time.Time) {
-	// The task manager enforces the deadline itself (SIGKILL on survivors, then
-	// it waits for them to be reaped). The outer wait only has to outlast that;
-	// a timer of the same length would fire first and let the daemon exit
-	// before the kill landed.
+	// The task manager enforces the deadline itself. This outer wait has to outlast
+	// it, or the daemon could exit before the kill landed.
 	ctx, cancel := context.WithDeadline(context.Background(), deadline.Add(drainKillMargin))
 	defer cancel()
-	// At least a moment, never 0: ShutdownWithDeadline(0) waits forever, and
-	// the input drain can outlast a short shutdown_timeout.
+	// Never 0: ShutdownWithDeadline(0) waits forever, and the input drain can outlast
+	// a short shutdown_timeout.
 	remaining := max(time.Until(deadline), time.Millisecond)
-	// Before the task manager drains its writes: what the machine history still
-	// holds goes in that queue.
+	// Must come before the task manager drains its writes, as this adds to them.
 	if svc.UsageHistory != nil {
 		svc.UsageHistory.End()
 	}
@@ -345,9 +313,6 @@ func finishDrain(svc *daemonServices, deadline time.Time) {
 	awaitOrLog(ctx, &wg, "drain layer")
 }
 
-// inflightRunCount sums active runs across all tasks. Cheap enough at shutdown
-// (one short read-locked count per task) to narrate what the drain is waiting
-// on without adding a dedicated counter to the TaskManager interface.
 func inflightRunCount(svc *daemonServices) int {
 	total := 0
 	for name := range svc.Tasks.Snapshot() {
@@ -356,10 +321,9 @@ func inflightRunCount(svc *daemonServices) int {
 	return total
 }
 
-// stopServiceLayers stops services layer by layer (see serviceStopLayers):
-// every service in a layer gets its stop signal at once, and the next layer
-// starts once all of them are idle. The whole pass shares ctx's deadline;
-// whatever hasn't stopped by then is killed by finishDrain.
+// stopServiceLayers signals a whole layer at once and starts the next one when
+// all of it is idle. Whatever hasn't stopped by ctx's deadline is left to
+// finishDrain.
 func stopServiceLayers(ctx context.Context, svc *daemonServices) {
 	for _, layer := range serviceStopLayers(svc.Tasks.Snapshot()) {
 		if ctx.Err() != nil {
@@ -388,18 +352,14 @@ func awaitOrLog(ctx context.Context, wg *sync.WaitGroup, label string) {
 	}
 }
 
-// daemonRuntime carries the long-lived daemon state that the headless and TUI
-// shutdown paths both need: the pre-armed signal channel, the services bundle,
-// the HTTP server, log routing handles, and the station cancel/wait pair.
-// Bundling them keeps runHeadless / runWithTUI signatures narrow while leaving
-// each field individually named.
+// daemonRuntime is the state the headless and TUI shutdown paths share.
 type daemonRuntime struct {
 	sigCh   <-chan os.Signal
 	svc     *daemonServices
 	srv     *server.Server
 	fatalCh chan error
-	// panicked reports a panic a crashguard.Guard recovered (crashguard.Panicked
-	// in production); nil means none. Injected so tests don't share the latch.
+	// panicked reports a panic a crashguard.Guard recovered; nil means none. Injected
+	// so tests don't share the latch.
 	panicked      func() error
 	reload        func() (model.ReloadResult, error)
 	debugWriter   *tui.DebugLogWriter
@@ -409,14 +369,12 @@ type daemonRuntime struct {
 	// output mirrors job output to the daemon's stdout/stderr when
 	// [daemon] log_output is on.
 	output *runlog.OutputMirror
-	// restart is set by requestRestart: the shutdown under way ends in a
-	// restart in place.
+	// restart is set by requestRestart: the shutdown ends in a restart in place.
 	restart atomic.Bool
 }
 
-// subscribeRunLogs starts narrating runs on the daemon's own log streams: one
-// line per lifecycle transition, plus the jobs' output when log_output is on.
-// It returns the func that stops both.
+// subscribeRunLogs logs one line per run transition, plus the jobs' output when
+// log_output is on. The returned func stops both.
 func (rt *daemonRuntime) subscribeRunLogs() func() {
 	stopLifecycle := runlog.Subscribe(rt.svc.EventBus)
 	stopOutput := rt.output.Subscribe(rt.svc.EventBus)
@@ -426,13 +384,9 @@ func (rt *daemonRuntime) subscribeRunLogs() func() {
 	}
 }
 
-// runHeadless blocks until SIGINT/SIGTERM or restartSignal, then gracefully
-// shuts down. The
-// banner (or its non-TTY summary) already conveys "ready, listening" and, when
-// no TUI is attached, a dim "Press Ctrl+C to stop." line — no slog cue here.
-// sigCh is owned by runDaemon, which installs signal.Notify before any
-// goroutine could self-signal — closing the race where a SIGTERM arriving
-// during early init would terminate the process unhandled.
+// runHeadless blocks until SIGINT, SIGTERM or restartSignal, then shuts down.
+// sigCh is armed by runDaemon before any goroutine could self-signal, so an early
+// SIGTERM can't kill the process unhandled.
 func runHeadless(rt *daemonRuntime) error {
 	for sig := range rt.sigCh {
 		if sig == syscall.SIGHUP {
@@ -444,9 +398,7 @@ func runHeadless(rt *daemonRuntime) error {
 		}
 
 		start := time.Now()
-		// A self-triggered teardown (exitNonZero, crashguard) arrives as
-		// SIGTERM too; when that's the cause, log it as such instead of
-		// implying a phantom external signal.
+		// A self-triggered teardown also arrives as SIGTERM; log its real cause.
 		cause := rt.exitCause()
 		if cause != nil {
 			slog.Error("shutting down, will exit non-zero", "cause", cause)
@@ -463,10 +415,9 @@ func runHeadless(rt *daemonRuntime) error {
 	return nil
 }
 
-// exitCause is why the daemon is shutting down itself, nil for an operator's
-// SIGINT/SIGTERM. runDaemon returns it, so a non-nil cause exits 1: a fatal
-// daemon failure must look like one to a service manager, or systemd's
-// Restart=on-failure and OnFailure= never see it. Consumes fatalCh.
+// exitCause is why the daemon is shutting itself down, nil for an operator's
+// signal. Non-nil exits 1, or systemd's Restart=on-failure would never see the
+// failure. Consumes fatalCh.
 func (rt *daemonRuntime) exitCause() error {
 	if err := readFatal(rt.fatalCh); err != nil {
 		return err
@@ -481,9 +432,8 @@ func (rt *daemonRuntime) panicCause() error {
 	return rt.panicked()
 }
 
-// readFatal non-blockingly reads a fatal server error if one is pending. Nil
-// means the shutdown was triggered by a genuine external signal, not a
-// self-signalled server failure.
+// readFatal returns a pending fatal server error without blocking, or nil when an
+// external signal caused the shutdown.
 func readFatal(ch <-chan error) error {
 	select {
 	case err := <-ch:
@@ -493,10 +443,8 @@ func readFatal(ch <-chan error) error {
 	}
 }
 
-// handleReloadSignal services a SIGHUP by reconciling runwisp.toml against the
-// live task set. A reload failure (bad config or a restart-only change) is
-// logged and the daemon keeps running on its current set — SIGHUP never tears
-// the process down. A nil reload func makes this a logged no-op.
+// handleReloadSignal reloads on SIGHUP. A failed reload is logged and the daemon
+// keeps running on its current config.
 func handleReloadSignal(rt *daemonRuntime) {
 	if rt.reload == nil {
 		slog.Warn("received SIGHUP but reload is not available in this mode")
@@ -513,23 +461,18 @@ func handleReloadSignal(rt *daemonRuntime) {
 		"settings", result.Settings)
 }
 
-// runWithTUI starts the interactive TUI and shuts the daemon down once it
-// exits. The daemon lives exactly as long as this process; always-on is what
-// `runwisp service install` or Docker is for.
+// runWithTUI runs the TUI and shuts the daemon down once it exits.
 func runWithTUI(rt *daemonRuntime, info uikit.StartupInfo, f Flags) error {
 	client := apiclient.NewUnix(daemonSocketPath(f))
 	if rt.srv != nil {
-		// Wait for the listeners to bind first so a slow boot doesn't trip a
-		// spurious health-check warning (same race emitReadiness guards).
 		waitServerReady(rt, serverReadyTimeout)
 		if err := pollHealth(client, 3*time.Second); err != nil {
 			slog.Warn("Health check did not pass before TUI start", "err", err)
 		}
 	}
 
-	// The quit dialog's spinner runs the shutdown; a force quit (ctrl+c, a
-	// killed TUI) skips it, so it runs here after the TUI is gone. Once makes
-	// the second call wait for the first instead of shutting down twice.
+	// The quit dialog runs the shutdown behind its spinner; a force quit skips that,
+	// so it runs here. Once makes the second call wait for the first.
 	var once sync.Once
 	shutdown := func() error {
 		once.Do(func() { gracefulShutdown(rt.cancelStation, rt.stationWG, rt.svc, rt.srv) })
@@ -562,11 +505,9 @@ func runWithTUI(rt *daemonRuntime, info uikit.StartupInfo, f Flags) error {
 	return rt.exitCause()
 }
 
-// serveReloadSignals answers SIGHUP with a config reload while the TUI owns
-// the terminal, the way runHeadless does without one. restartSignal quits the
-// TUI through SIGTERM, which it handles, and runWithTUI's shutdown then ends in
-// a restart in place. SIGINT/SIGTERM are left to the TUI. The returned func
-// stops serving.
+// serveReloadSignals answers SIGHUP with a reload while the TUI owns the
+// terminal. restartSignal quits the TUI through SIGTERM, and runWithTUI then
+// restarts in place. SIGINT and SIGTERM are left to the TUI.
 func serveReloadSignals(rt *daemonRuntime) func() {
 	done := make(chan struct{})
 	go func() {

@@ -13,20 +13,18 @@ import (
 	"github.com/go-chi/httprate"
 )
 
-// tokenMaxFailures rejected tokens per client IP within tokenFailureWindow
-// lock that IP out until the window slides. Only rejections count, so a caller
-// with a valid token never gets throttled; the cap exists to shut down scanners
-// and runaway misconfigured callers. Hook tokens and API tokens each get their
-// own failureLimiter with these numbers.
+// tokenMaxFailures rejected tokens per IP within tokenFailureWindow lock that IP
+// out. Valid tokens never count, so a working caller isn't throttled. Hook tokens
+// and API tokens each have their own failureLimiter.
 const (
 	tokenMaxFailures   = 20
 	tokenFailureWindow = time.Minute
 )
 
-// failureLimiter counts rejected credentials per client IP. Once an IP reaches
-// tokenMaxFailures in the window it is refused, even with a valid credential,
-// otherwise the lockout wouldn't stop guessing. The client IP is r.RemoteAddr,
-// which resolveClientIP has already rewritten when a trusted proxy relayed it.
+// failureLimiter counts rejected credentials per client IP. A locked-out IP is
+// refused even with a valid credential, or the lockout wouldn't stop guessing.
+// r.RemoteAddr is the client: resolveClientIP already rewrote it behind a trusted
+// proxy.
 type failureLimiter struct {
 	rl   *httprate.RateLimiter
 	what string // the credential, for the 429 body and the log line
@@ -40,11 +38,9 @@ func failureKey(r *http.Request) string {
 	return httprate.CanonicalizeIP(hostFromAddr(r.RemoteAddr))
 }
 
-// failures is the IP's failure count as the counter itself sees it: the
-// sliding-window rate rounded to a whole number. OnLimit stops incrementing
-// once the rounded rate reaches the cap, so comparing the raw rate here would
-// leave a band just under the cap (19.5 to 20) where neither refuse nor fail
-// takes effect and every attempt is free.
+// failures is the count as the counter itself sees it, rounded. OnLimit stops
+// counting once the rounded rate reaches the cap, so comparing the raw rate would
+// leave a band (19.5 to 20) in which every attempt is free.
 func (l *failureLimiter) failures(key string) float64 {
 	_, rate, err := l.rl.Status(key)
 	if err != nil {
@@ -53,7 +49,7 @@ func (l *failureLimiter) failures(key string) float64 {
 	return math.Round(rate)
 }
 
-// refuse answers 429 and reports true when r's IP is locked out.
+// refuse answers 429 and returns true when r's IP is locked out.
 func (l *failureLimiter) refuse(w http.ResponseWriter, r *http.Request) bool {
 	if l.failures(failureKey(r)) < tokenMaxFailures {
 		return false
@@ -63,10 +59,9 @@ func (l *failureLimiter) refuse(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
-// fail counts one rejected credential from r's IP, after the response is
-// written: OnLimit is the counter's only public increment, and the headers it
-// sets are moot by then. The failure that locks the IP out is logged, so one
-// lockout is one line; the credential itself is never logged.
+// fail counts a rejection after the response is written: OnLimit is the only
+// public increment, and the headers it sets no longer matter then. Only the
+// failure that locks the IP out is logged, never the credential.
 func (l *failureLimiter) fail(w http.ResponseWriter, r *http.Request) {
 	key := failureKey(r)
 	before := l.failures(key)

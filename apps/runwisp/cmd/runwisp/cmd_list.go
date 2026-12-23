@@ -67,9 +67,7 @@ func runList(ctx context.Context, out io.Writer, f Flags, rf remoteFlags, asJSON
 	if err := writeTaskList(out, tasks, asJSON); err != nil || asJSON {
 		return err
 	}
-	// The staged tasks are already marked in --json; the table gets a footer
-	// instead of a column, both to keep its shape stable for anything parsing it
-	// and because the useful part is the command, not a per-row flag.
+	// A footer, not a column, so the table's shape stays stable for parsers.
 	if footer := promoteStagedFooter(cfg, f.CfgFile); footer != "" {
 		fmt.Fprintf(out, "\n%s\n", footer)
 	}
@@ -81,8 +79,8 @@ func runList(ctx context.Context, out io.Writer, f Flags, rf remoteFlags, asJSON
 	return nil
 }
 
-// listFromApp lists a daemon whose config an app supplies: there is no
-// runwisp.toml, so the live task list is the only one.
+// listFromApp lists a daemon whose config an app supplies: with no runwisp.toml,
+// the live task list is the only one.
 func listFromApp(ctx context.Context, out io.Writer, f Flags, asJSON bool) error {
 	tasks, err := apiclient.NewUnix(localAPISocketPath(f)).ListTasks(ctx)
 	if err != nil {
@@ -94,11 +92,8 @@ func listFromApp(ctx context.Context, out io.Writer, f Flags, asJSON bool) error
 	return writeTaskList(out, tasks, asJSON)
 }
 
-// listFailed emits the --json error document, so an agent learns of the
-// failure from the JSON and not from stderr text, then returns err to drive
-// exit 1. Tasks is an explicit empty slice (not nil) so the error document
-// still emits "tasks": [], matching the success path and the sibling
-// status/validate commands rather than a lone "tasks": null.
+// listFailed emits the --json error document, so an agent learns of the failure
+// from the JSON. Tasks is an empty slice, not nil, so it still emits "tasks": [].
 func listFailed(out io.Writer, asJSON bool, err error) error {
 	if asJSON {
 		if werr := writeJSON(out, listJSONDoc{SchemaVersion: jsonSchemaVersion, Tasks: []listTaskJSON{}, Error: err.Error()}); werr != nil {
@@ -108,7 +103,6 @@ func listFailed(out io.Writer, asJSON bool, err error) error {
 	return err
 }
 
-// writeTaskList writes tasks as the table, or as the --json document.
 func writeTaskList(out io.Writer, tasks []model.TaskResponse, asJSON bool) error {
 	if !asJSON {
 		return renderTaskTable(out, tasks)
@@ -124,10 +118,9 @@ func writeTaskList(out io.Writer, tasks []model.TaskResponse, asJSON bool) error
 // holds up a listing the config alone can answer.
 const liveStateTimeout = 2 * time.Second
 
-// liveState asks the local daemon, when one answers, for each service's
-// supervisor state, keyed by name, and the crontabs changed since it loaded
-// them. Both nil when no daemon is running or it does not answer in time: list
-// then shows the config alone.
+// liveState asks the local daemon for each service's supervisor state and the
+// crontabs changed since it loaded them. Both are nil when no daemon answers in
+// time; list then shows the config alone.
 func liveState(ctx context.Context, f Flags) (map[string]*model.ServiceStatus, []string) {
 	ctx, cancel := context.WithTimeout(ctx, liveStateTimeout)
 	defer cancel()
@@ -147,9 +140,6 @@ func liveState(ctx context.Context, f Flags) (map[string]*model.ServiceStatus, [
 	return live, cronChanged
 }
 
-// renderTaskTable writes the human-readable task listing (the default,
-// non-JSON view) as an aligned table. A service whose live state is known
-// shows it after the instance count.
 func renderTaskTable(out io.Writer, tasks []model.TaskResponse) error {
 	if len(tasks) == 0 {
 		fmt.Fprintln(out, "No tasks configured.")
@@ -177,9 +167,8 @@ func renderTaskTable(out io.Writer, tasks []model.TaskResponse) error {
 			schedule = "(manual)"
 		}
 
-		// TRIGGER is specifically about manual run-triggering, a task-only
-		// concept: a service's manual_trigger locks stop/restart/start
-		// instead, called out via "[locked]" in SCHEDULE above.
+		// TRIGGER is a task-only concept: a service's manual_trigger locks stop, restart
+		// and start instead, shown as "[locked]" in SCHEDULE.
 		trigger := "no"
 		policy := string(task.OnOverlap)
 		if task.Kind.IsService() {

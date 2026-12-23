@@ -36,9 +36,8 @@ var runFlags struct {
 	Params     []string
 }
 
-// runLineOut is where a run's stdout-stream log lines are written. In --json
-// mode they go to stderr so stdout carries only the final runJSONDoc; stderr-
-// stream lines always go to os.Stderr regardless.
+// runLineOut is where a run's stdout lines go: stderr in --json mode, so stdout
+// carries only the final document.
 func runLineOut(asJSON bool) io.Writer {
 	if asJSON {
 		return os.Stderr
@@ -46,11 +45,8 @@ func runLineOut(asJSON bool) io.Writer {
 	return os.Stdout
 }
 
-// runCmd runs a task and streams its output to stdout/stderr. It auto-detects
-// whether a daemon owns this data dir: if one is running, the request is
-// dispatched over the REST API; otherwise the task runs in-process. The user
-// can pin the choice with --daemon or --standalone, or target a remote daemon
-// over the network with --url.
+// runCmd dispatches over the REST API when a daemon owns this data dir, and
+// otherwise runs the task in-process.
 var runCmd = &cobra.Command{
 	Use:   "run <task-name>",
 	Short: "Run a task and stream its output",
@@ -93,11 +89,8 @@ are diverted to stderr so stdout stays machine-readable.`,
 	},
 }
 
-// runTaskCLI is the run command's RunE body, factored out so it can be unit
-// tested without going through cobra: validates the flag combination, runs the
-// task, and on failure writes the --json error document to w (the run never
-// produced its own document, so stdout stays a single valid JSON document even
-// on failure) before propagating the error.
+// runTaskCLI writes the --json error document to w on failure, since the run
+// never produced its own.
 func runTaskCLI(ctx context.Context, w io.Writer, taskName string, f Flags) (int, error) {
 	var exitCode int
 	var err error
@@ -125,12 +118,9 @@ func init() {
 	runCmd.Flags().StringArrayVar(&runFlags.Params, "param", nil, "supply a task parameter as key=value (repeatable); unset parameters use their declared default")
 }
 
-// parseParamFlags turns repeated --param key=value flags into the
-// map[string]*string that TriggerRun/TriggerRunOptions expect. A key not
-// mentioned is simply absent from the map, which model.ResolveParamValues
-// resolves to the task's declared default — the CLI has no syntax for the
-// REST/UI "explicit omit" case (a present key mapped to nil), since that only
-// matters for overriding a default from a pre-filled form.
+// parseParamFlags leaves unmentioned keys out of the map, so they resolve to the
+// task's declared default. The CLI has no syntax for the API's explicit omit (a
+// key mapped to nil).
 func parseParamFlags(raw []string) (map[string]*string, error) {
 	if len(raw) == 0 {
 		return nil, nil
@@ -174,17 +164,13 @@ func runExec(ctx context.Context, taskName string, f Flags) (int, error) {
 	return runExecStandalone(taskName, f, params, runFlags.JSON)
 }
 
-// isDaemonRunning reports whether a daemon currently owns this data dir.
-// Two writers on one SQLite file would corrupt state, so the standalone
-// path must defer to the daemon when one is alive. It checks the lock, not the
-// PID, because a starting daemon holds the lock before it writes its PID.
+// isDaemonRunning guards the standalone path, as two writers on one SQLite file
+// would corrupt state. It checks the lock, not the PID, because a starting
+// daemon holds the lock before it writes its PID.
 func isDaemonRunning(f Flags) bool {
 	return datadir.PidFileLocked(datadir.PidFilePath(clientDataDir(f)))
 }
 
-// runExecViaDaemon dispatches the run through the running daemon's REST API
-// (via its local Unix socket) and follows its SSE log stream until the run
-// reaches a terminal state.
 func runExecViaDaemon(ctx context.Context, taskName string, f Flags, params map[string]*string, asJSON bool) (int, error) {
 	client, err := connectLocal(ctx, f)
 	if err != nil {
@@ -203,48 +189,29 @@ func runExecViaDaemon(ctx context.Context, taskName string, f Flags, params map[
 	return followToOutcome(ctx, client, taskName, run.ID, asJSON)
 }
 
-// followToOutcome streams a triggered run to its end and reports how it went,
-// as a log line or as the --json document.
 func followToOutcome(ctx context.Context, client *apiclient.Client, taskName, runID string, asJSON bool) (int, error) {
-	exitCode, final, err := followRun(ctx, client, taskName, runID, defaultFollowPace, runLineOut(asJSON))
+	final, err := followRun(ctx, client, taskName, runID, defaultFollowPace, runLineOut(asJSON))
 	if err != nil {
-		return exitCode, err
+		return 0, err
 	}
+	return reportOutcome(taskName, final, asJSON)
+}
+
+func reportOutcome(taskName string, run *model.Run, asJSON bool) (int, error) {
 	if asJSON {
-		return exitCode, finishExecJSON(ctx, os.Stdout, client, taskName, runID, final)
+		return exitCodeFromRun(run), writeJSON(os.Stdout, newExecJSONDoc(taskName, run))
 	}
-	logRunOutcome(taskName, final)
-	return exitCode, nil
+	logRunOutcome(taskName, run)
+	return exitCodeFromRun(run), nil
 }
 
-// finishExecJSON writes the runJSONDoc for the run to w. It is the shared
-// --json tail for the daemon and remote follow paths. When followRun already
-// fetched the terminal run (the normal case), it is reused directly — a fresh
-// GetRun here that failed would return an error and mask the exit code already
-// in hand (see runTaskCLI), turning a known success into a spurious failure.
-// final is nil only on an interrupted follow that produced no terminal state,
-// where a fetch is the only way to report an outcome at all.
-func finishExecJSON(ctx context.Context, w io.Writer, client *apiclient.Client, taskName, runID string, final *model.Run) error {
-	if final == nil {
-		var err error
-		final, err = client.GetRun(ctx, runID)
-		if err != nil {
-			return fmt.Errorf("fetch final run state: %w", err)
-		}
-	}
-	return writeJSON(w, newExecJSONDoc(taskName, final))
-}
-
-// dialRemote returns a pinned client for a remote daemon after a health check,
-// surfacing a cert-pin mismatch or unreachability with the same guidance on
-// every --url command. It does not authenticate.
+// dialRemote returns a cert-pinned client for a remote daemon after a health
+// check. It does not authenticate.
 func dialRemote(ctx context.Context, baseURL, password string) (*apiclient.Client, error) {
 	client := apiclient.NewPinned(baseURL, password, certPinStore{})
 
-	// Health is a public endpoint — probe it before auth so an unreachable
-	// daemon reports as such rather than as a login failure. A pinned-cert
-	// mismatch also surfaces here (it fails the TLS handshake), so translate it
-	// into known-hosts-style guidance instead of a generic "unreachable".
+	// Health is public, so probing it first reports an unreachable daemon as such
+	// rather than as a login failure. A pinned-cert mismatch also surfaces here.
 	if err := client.HealthCheck(ctx); err != nil {
 		if mismatch, ok := errors.AsType[*apiclient.CertPinMismatchError](err); ok {
 			return nil, certPinMismatchError(baseURL, mismatch)
@@ -254,17 +221,16 @@ func dialRemote(ctx context.Context, baseURL, password string) (*apiclient.Clien
 	return client, nil
 }
 
-// connectRemote dials a remote daemon (see dialRemote), then reuses a cached
-// session token or logs in via CHAP if the caller supplies a password. Shared
-// by run --url and the stop/restart/start --url control commands.
+// connectRemote dials a remote daemon, then reuses a cached session token or
+// logs in with password.
 func connectRemote(ctx context.Context, baseURL, password string) (*apiclient.Client, error) {
 	client, err := dialRemote(ctx, baseURL, password)
 	if err != nil {
 		return nil, err
 	}
 
-	// Optimistically reuse a cached session; an expired token surfaces as a
-	// 401 on the first real call, which the caller re-authenticates and retries.
+	// An expired token surfaces as a 401 on the first real call, which the caller
+	// re-authenticates and retries.
 	if cached := loadCachedToken(baseURL); cached != "" {
 		client.SetToken(cached)
 		return client, nil
@@ -275,9 +241,6 @@ func connectRemote(ctx context.Context, baseURL, password string) (*apiclient.Cl
 	return client, nil
 }
 
-// runExecViaRemote dispatches the run to a remote daemon over the network. It
-// reuses a cached session token when one is valid, falling back to a CHAP handshake, and
-// (unless detached) follows the SSE log stream to propagate the exit code.
 func runExecViaRemote(ctx context.Context, taskName, baseURL, password string, detach, asJSON bool, params map[string]*string) (int, error) {
 	client, err := connectRemote(ctx, baseURL, password)
 	if err != nil {
@@ -301,8 +264,6 @@ func runExecViaRemote(ctx context.Context, taskName, baseURL, password string, d
 	return followToOutcome(ctx, client, taskName, run.ID, asJSON)
 }
 
-// authenticateRemote runs the CHAP handshake and caches the resulting session
-// token. It maps auth failures to user-facing errors.
 func authenticateRemote(ctx context.Context, client *apiclient.Client, baseURL, password string) error {
 	if password == "" {
 		return remoteAuthRequiredError(baseURL)
@@ -314,7 +275,6 @@ func authenticateRemote(ctx context.Context, client *apiclient.Client, baseURL, 
 	return nil
 }
 
-// remoteLoginError maps a failed CHAP login to its user-facing error.
 func remoteLoginError(err error, baseURL string) error {
 	if authErr := remoteAuthError(err, baseURL); authErr != nil {
 		return authErr
@@ -322,9 +282,9 @@ func remoteLoginError(err error, baseURL string) error {
 	return fmt.Errorf("authenticate with %s: %w", baseURL, err)
 }
 
-// withSessionRetry runs call, re-authenticating once and retrying if a cached
-// remote session has expired (401), and maps a final 401/429 to its user-
-// facing error. baseURL is empty for the local socket, which has no session.
+// withSessionRetry runs call, logging in again and retrying once if a cached
+// session expired (401). baseURL is empty for the local socket, which has no
+// session.
 func withSessionRetry(ctx context.Context, client *apiclient.Client, baseURL, password string, call func() error) error {
 	err := call()
 	if baseURL != "" && errors.Is(err, apiclient.ErrUnauthorized) {
@@ -339,8 +299,6 @@ func withSessionRetry(ctx context.Context, client *apiclient.Client, baseURL, pa
 	return err
 }
 
-// triggerRemote triggers the run via withSessionRetry and maps the daemon's
-// error codes to user-facing messages.
 func triggerRemote(ctx context.Context, client *apiclient.Client, taskName, baseURL, password string, params map[string]*string) (*model.Run, error) {
 	var run *model.Run
 	err := withSessionRetry(ctx, client, baseURL, password, func() (err error) {
@@ -360,12 +318,7 @@ func triggerRemote(ctx context.Context, client *apiclient.Client, taskName, base
 	return run, nil
 }
 
-// followRun streams the run's logs to lineOut until it reaches a terminal state,
-// returning the exit code and — when it fetched one — the terminal run so a
-// caller can render --json without re-fetching. final may be nil only alongside
-// a non-nil error (or an interrupt), never on a clean terminal outcome.
-func followRun(ctx context.Context, client *apiclient.Client, taskName, runID string, pace followPace, lineOut io.Writer) (int, *model.Run, error) {
-	// An interrupt/SIGTERM cancels ctx so Ctrl+C stops the stream.
+func followRun(ctx context.Context, client *apiclient.Client, taskName, runID string, pace followPace, lineOut io.Writer) (*model.Run, error) {
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -374,43 +327,34 @@ func followRun(ctx context.Context, client *apiclient.Client, taskName, runID st
 		writeLogLine(lineOut, os.Stderr, l.Stream, l.Text, "")
 	})
 	if err != nil && !errors.Is(err, errLogStreamStalled) {
-		return 0, nil, err
+		return nil, err
 	}
 	if done {
 		run, getErr := fetchTerminalRun(context.Background(), client, taskName, runID)
 		if getErr != nil {
-			return 0, nil, fmt.Errorf("fetch final run state: %w", getErr)
+			return nil, fmt.Errorf("fetch final run state: %w", getErr)
 		}
-		return exitCodeFromRun(run), run, nil
+		return run, nil
 	}
-	// Stream never delivered a Done event (interrupted, or the run never became
-	// streamable); fall back to the persisted terminal state for the exit code.
-	// A fresh, uncancelled context: ctx is the interrupt-cancelled one, and the
-	// whole point is to still report an accurate exit code after Ctrl+C.
+	// The stream never delivered a Done event, so take the exit code from the
+	// persisted state. ctx is cancelled after Ctrl+C, hence the fresh context.
 	final, err := client.GetRun(context.Background(), runID)
 	if err != nil {
-		return 0, nil, fmt.Errorf("fetch final run state: %w", err)
+		return nil, fmt.Errorf("fetch final run state: %w", err)
 	}
-	return exitCodeFromRun(final), final, nil
+	return final, nil
 }
 
-// terminalFetchAttempts and terminalFetchBackoff bound the re-read below: one
-// second in total, far longer than a single row write needs.
+// One second in total, far longer than a single row write needs.
 const (
 	terminalFetchAttempts = 20
 	terminalFetchBackoff  = 50 * time.Millisecond
 )
 
-// fetchTerminalRun fetches the run behind an SSE Done event, re-reading while
-// the row still reads non-terminal (or cannot be read at all).
-//
-// Done means the run has ended, so a non-terminal row is a write that has not
-// become visible yet — never the truth. Trusting it would report status
-// "running" with a nil end_reason, and exitCodeFromRun reads a nil end_reason
-// as success: a run that failed with exit 7 would exit 0 and a script chained
-// on `runwisp run` would sail past the failure. The daemon flushes persistence
-// before publishing a terminal event, so this normally succeeds on the first
-// read; it stays as a belt against any path that publishes without the barrier.
+// fetchTerminalRun fetches the run behind an SSE Done event, re-reading while the
+// row reads non-terminal. Such a row is a write not visible yet; trusting its nil
+// end_reason would exit 0 for a failed run. The daemon flushes before publishing,
+// so the first read normally succeeds.
 func fetchTerminalRun(ctx context.Context, client *apiclient.Client, taskName, runID string) (*model.Run, error) {
 	var run *model.Run
 	var err error
@@ -430,15 +374,12 @@ func fetchTerminalRun(ctx context.Context, client *apiclient.Client, taskName, r
 	if err != nil {
 		return nil, err
 	}
-	// Out of budget with a still-non-terminal row. Report what we have rather
-	// than fail, but say so — a wrong exit code must not pass unremarked.
+	// A wrong exit code must not pass unremarked.
 	slog.Warn("Run reported done but its state still reads non-terminal; exit code may be wrong",
 		"task", taskName, "run", runID, "status", run.Status)
 	return run, nil
 }
 
-// daemonTaskNames fetches the daemon's task list for the unknown-task
-// suggestion. Best-effort: a failed fetch just means no list in the error.
 func daemonTaskNames(ctx context.Context, client *apiclient.Client) []string {
 	tasks, err := client.ListTasks(ctx)
 	if err != nil {
@@ -455,10 +396,9 @@ func responseNames(tasks []model.TaskResponse) []string {
 	return names
 }
 
-// exitCodeFromRun maps a finished run to the CLI exit code: the process's own
-// code when it failed, and 1 when RunWisp ended the run as unsuccessful even
-// though the process exited 0 or never ran (a `failures` pattern match, a
-// timeout or stop the task handled gracefully, a skipped or rejected run).
+// exitCodeFromRun returns the process's own code when it failed, and 1 when
+// RunWisp ended the run as unsuccessful although the process exited 0 or never
+// ran (a `failures` match, a handled timeout or stop, a skipped run).
 func exitCodeFromRun(run *model.Run) int {
 	if run == nil || run.EndReason == nil || *run.EndReason == model.ReasonSuccess {
 		return 0
@@ -469,8 +409,8 @@ func exitCodeFromRun(run *model.Run) int {
 	return run.ExitCode
 }
 
-// runExecStandalone runs the task in this CLI process. The data dir must not
-// already be owned by a daemon (isDaemonRunning's caller has confirmed that).
+// runExecStandalone requires that no daemon owns the data dir; the caller has
+// checked isDaemonRunning.
 func runExecStandalone(taskName string, f Flags, params map[string]*string, asJSON bool) (int, error) {
 	cfg, err := config.Load(f.CfgFile)
 	if err != nil {
@@ -488,10 +428,8 @@ func runExecStandalone(taskName string, f Flags, params map[string]*string, asJS
 	if target == nil {
 		return 0, unknownTaskError(taskName, names)
 	}
-	// Standalone talks to the run manager directly, bypassing the daemon/station
-	// guard in internal/server.runService.TriggerRun — so it must enforce the
-	// same rule itself (model.Task.CheckTrigger), or manual_trigger=false and
-	// services stop being cron/API-triggerable-only everywhere as documented.
+	// Standalone bypasses the server's trigger guard, so it must enforce
+	// manual_trigger and the service rule itself.
 	switch target.CheckTrigger() {
 	case model.TriggerBlockedService:
 		return 0, fmt.Errorf("task %q: %w", taskName, server.ErrServiceNotRunnable)
@@ -503,9 +441,8 @@ func runExecStandalone(taskName string, f Flags, params map[string]*string, asJS
 	}
 
 	eventBus := events.NewEventBus()
-	// One-shot CLI run carries no daemon fingerprint; an empty one keeps its
-	// managed-container labels distinct from any running daemon's, so the CLI run
-	// never reclaims a live daemon's container for the same slot.
+	// An empty fingerprint keeps this run's container labels distinct from any
+	// daemon's, so it never reclaims a live daemon's container.
 	exec := initExecutor(cfg, eventBus, f.LogDir(), "", nil, nil)
 
 	taskManager := runtime.NewTaskManager(exec, eventBus, time.Now)
@@ -535,18 +472,9 @@ func runExecStandalone(taskName string, f Flags, params map[string]*string, asJS
 
 	result := <-done
 
-	if asJSON {
-		if err := writeJSON(os.Stdout, newExecJSONDoc(taskName, result.Run)); err != nil {
-			return 0, err
-		}
-	} else {
-		logRunOutcome(taskName, result.Run)
-	}
-	return exitCodeFromRun(result.Run), nil
+	return reportOutcome(taskName, result.Run, asJSON)
 }
 
-// logRunOutcome closes a run's output with how it ended: the output alone
-// doesn't say whether a quiet run timed out, failed or succeeded.
 func logRunOutcome(taskName string, run *model.Run) {
 	level, msg, args := runOutcomeLog(taskName, run)
 	if msg != "" {
@@ -566,7 +494,6 @@ func runOutcomeLog(taskName string, run *model.Run) (slog.Level, string, []any) 
 	case *run.EndReason == model.ReasonSuccess:
 		return slog.LevelInfo, "Task completed", args
 	case run.NeverStarted():
-		// No process, so no exit code to quote; the command still exits 1.
 		return slog.LevelError, "Task didn't start", args
 	case run.IsFailure:
 		return slog.LevelError, "Task failed", append(args, "exit", exitCodeFromRun(run))

@@ -8,20 +8,16 @@ import (
 	"strings"
 )
 
-// noopGuard reports whether a crontab command is a distro guard that skips its
-// job on this host, and why. Debian and Ubuntu ship cron lines that hand their
-// work to something else when it is present:
+// noopGuard reports whether a command is a distro guard that skips its job on this
+// host, and why. Debian and Ubuntu ship lines such as:
 //
 //	test -x /usr/sbin/anacron || ( cd / && run-parts --report /etc/cron.daily )
 //	test -e /run/systemd/system || SERVICE_MODE=1 /sbin/e2scrub_all -A -r
 //	if [ -x /etc/init.d/anacron ] && ! [ -d /run/systemd/system ]; then …; fi
 //
-// On a systemd box with anacron, every one of those runs, does nothing, and
-// exits 0. Importing them fills the task list with jobs that can never do
-// anything, which buries the ones that do.
-//
-// stat answers the file tests; it is the host's os.Stat for this machine's own
-// crontabs, and nil means "not this machine's", where no guard is evaluated.
+// On a systemd box with anacron these do nothing and exit 0, and importing them
+// would bury the real jobs. A nil stat means the crontab isn't this machine's, so
+// no guard is evaluated.
 //
 // ponytail: recognizes only the two stock shapes above (a leading `test`/`[`
 // guard before `||`, and `if <tests joined by &&>; then … fi`) with -e/-d/-f/-x.
@@ -35,8 +31,7 @@ func noopGuard(command string, stat func(string) (fs.FileInfo, error)) (reason s
 		return ifGuard(tokens[1:], stat)
 	}
 	t, next, ok := parseFileTest(tokens)
-	// A negated test before `||` is no stock distro guard; it is imported as
-	// written and the guard decides at run time.
+	// No stock distro guard negates the test before `||`; import it as written.
 	if !ok || t.negated || next >= len(tokens) || tokens[next] != "||" {
 		return "", false
 	}
@@ -46,8 +41,8 @@ func noopGuard(command string, stat func(string) (fs.FileInfo, error)) (reason s
 	return "", false
 }
 
-// ifGuard handles `if T1 && T2 …; then …; fi`: the body never runs when any
-// test in the condition is false.
+// ifGuard handles `if T1 && T2 …; then …; fi`: the body never runs when any test
+// is false.
 func ifGuard(tokens []string, stat func(string) (fs.FileInfo, error)) (string, bool) {
 	for {
 		t, next, ok := parseFileTest(tokens)
@@ -67,17 +62,16 @@ func ifGuard(tokens []string, stat func(string) (fs.FileInfo, error)) (string, b
 	}
 }
 
-// fileTest is one `[ -op path ]` / `test -op path`, optionally `!`-negated.
 type fileTest struct {
 	op, path string
 	negated  bool
-	// ended is set when the test's last token carried a `;`, which closes an
-	// if-condition.
+	// ended is set when the test's last token carried a `;`, which closes the
+	// condition.
 	ended bool
 }
 
-// parseFileTest reads one file test from the front of tokens and returns the
-// index of the token after it.
+// parseFileTest reads one file test from the front of tokens. next is the index of
+// the token after it.
 func parseFileTest(tokens []string) (t fileTest, next int, ok bool) {
 	i := 0
 	if i < len(tokens) && tokens[i] == "!" {
@@ -111,7 +105,7 @@ func parseFileTest(tokens []string) (t fileTest, next int, ok bool) {
 	return t, next, true
 }
 
-// eval reports whether the test, ignoring negation, is true on this host.
+// eval returns the test's result on this host, ignoring negation.
 func (t fileTest) eval(stat func(string) (fs.FileInfo, error)) bool {
 	info, err := stat(t.path)
 	if err != nil {
@@ -128,7 +122,6 @@ func (t fileTest) eval(stat func(string) (fs.FileInfo, error)) bool {
 	return true
 }
 
-// describe says what the host looks like, given the un-negated result.
 func (t fileTest) describe(holds bool) string {
 	what := map[string][2]string{
 		"-e": {"exists", "does not exist"},

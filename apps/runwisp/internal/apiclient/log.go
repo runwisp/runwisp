@@ -14,9 +14,8 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/server"
 )
 
-// GetLogPage fetches a JSON page of log lines. A negative `from` counts from
-// the end (e.g. -1000 returns the tail). A positive `from` is interpreted as
-// an absolute line anchor. limit <= 0 lets the server pick its default.
+// GetLogPage fetches log lines from absolute line from; a negative one counts
+// from the end. limit <= 0 lets the server pick.
 func (c *Client) GetLogPage(ctx context.Context, runID string, from, limit int64) (server.LogPageBody, error) {
 	q := url.Values{}
 	q.Set("from", strconv.FormatInt(from, 10))
@@ -28,9 +27,7 @@ func (c *Client) GetLogPage(ctx context.Context, runID string, from, limit int64
 	return page, err
 }
 
-// GetLogRaw streams the raw concatenated log file. The caller MUST close the
-// returned reader. Use this for export / `cat` ergonomics — never as a
-// streaming primitive.
+// GetLogRaw streams the whole raw log. The caller must close it.
 func (c *Client) GetLogRaw(ctx context.Context, runID string) (io.ReadCloser, error) {
 	path := fmt.Sprintf("/api/runs/%s/log/raw", runID)
 	resp, err := c.doRequest(ctx, http.MethodGet, path, nil)
@@ -40,9 +37,8 @@ func (c *Client) GetLogRaw(ctx context.Context, runID string) (io.ReadCloser, er
 	return resp.Body, nil
 }
 
-// GetLogLineHistory fetches the prior whole-region frames a settled progress
-// bar or multi-line redraw passed through before committing line n. Returns an
-// empty slice when the line has no recorded history.
+// GetLogLineHistory fetches the earlier frames of the progress bar or redraw
+// that settled at line n, or an empty slice.
 func (c *Client) GetLogLineHistory(ctx context.Context, runID string, n int64) ([][]string, error) {
 	path := fmt.Sprintf("/api/runs/%s/log/line/%d/history", runID, n)
 	body, err := doJSONAs[server.LogLineHistoryBody](ctx, c, http.MethodGet, path, nil)
@@ -52,8 +48,8 @@ func (c *Client) GetLogLineHistory(ctx context.Context, runID string, n int64) (
 	return body.Frames, nil
 }
 
-// SearchLogsOptions parameterises a SearchLogs call. Zero values pick the
-// server defaults: substring match, case-insensitive, 200-hit page.
+// SearchLogsOptions: zero values pick the server defaults (substring match,
+// case-insensitive, 200 hits).
 type SearchLogsOptions struct {
 	Query         string
 	Regex         bool
@@ -63,8 +59,8 @@ type SearchLogsOptions struct {
 	Cursor        string // opaque continuation token from a previous response
 }
 
-// SearchLogs runs an on-demand log search and returns the parsed body. The
-// returned cursor is empty when the scan reached the end of available runs.
+// SearchLogs searches a task's logs. The returned cursor is empty when the scan
+// reached the last run.
 func (c *Client) SearchLogs(ctx context.Context, taskName string, opts SearchLogsOptions) (server.LogSearchBody, error) {
 	q := url.Values{}
 	q.Set("q", opts.Query)

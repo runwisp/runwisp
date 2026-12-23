@@ -15,22 +15,14 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/logutil"
 )
 
-// outputBuffer bounds the lines waiting for the writer. A full buffer drops
-// lines (counted, and reported once the writer catches up) rather than blocking
-// the executor: the stored run log is the record, this is a copy.
+// outputBuffer bounds the lines waiting for the writer. When full, lines are
+// dropped and counted rather than blocking the executor: the stored log is the
+// record, this is a copy.
 const outputBuffer = 4096
 
-// OutputMirror copies the output lines of every run to the daemon's own stdout
-// and stderr, so `docker logs` and `journalctl` show what the jobs printed. It
-// is the counterpart of supervisord's `stdout_logfile=/dev/stdout`.
-//
-// Lines are already secret-redacted when they reach the event bus. Text format
-// prefixes each line with its task name; JSON format writes one object per
-// line. A line from the task's stderr goes to the daemon's stderr, the rest to
-// its stdout.
-//
-// It is off by default; SetEnabled flips it live, which is how a reload of
-// [daemon] log_output takes effect.
+// OutputMirror copies every run's output to the daemon's stdout and stderr, for
+// `docker logs` and `journalctl`. Lines are already redacted when they reach the
+// event bus. Text lines start with the task name; JSON is one object per line.
 type OutputMirror struct {
 	stdout, stderr io.Writer
 	jsonFormat     bool
@@ -39,8 +31,6 @@ type OutputMirror struct {
 	dropped        atomic.Int64
 }
 
-// NewOutputMirror returns a mirror writing to stdout and stderr, in JSON when
-// jsonFormat is set.
 func NewOutputMirror(stdout, stderr io.Writer, jsonFormat, enabled bool) *OutputMirror {
 	m := &OutputMirror{
 		stdout:     stdout,
@@ -52,11 +42,9 @@ func NewOutputMirror(stdout, stderr io.Writer, jsonFormat, enabled bool) *Output
 	return m
 }
 
-// SetEnabled turns the mirror on or off.
 func (m *OutputMirror) SetEnabled(on bool) { m.enabled.Store(on) }
 
-// Subscribe starts mirroring bus's log lines and returns the func that stops it
-// and waits for the writer to finish.
+// Subscribe starts the mirror. stop waits for the writer to finish.
 func (m *OutputMirror) Subscribe(bus *events.Bus) (stop func()) {
 	unsub := bus.Subscribe(events.EventLogLine, m.enqueue)
 	done := make(chan struct{})
@@ -73,7 +61,6 @@ func (m *OutputMirror) Subscribe(bus *events.Bus) (stop func()) {
 	}
 }
 
-// enqueue runs inside the executor's Publish call, so it never blocks.
 func (m *OutputMirror) enqueue(e events.Event) {
 	if !m.enabled.Load() {
 		return
@@ -95,7 +82,6 @@ func (m *OutputMirror) write(done <-chan struct{}) {
 		case line := <-m.lines:
 			m.print(line)
 		case <-done:
-			// Finish what is already queued, then stop.
 			for {
 				select {
 				case line := <-m.lines:

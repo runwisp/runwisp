@@ -13,26 +13,16 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/config"
 )
 
-// ErrIncludeNeedsManualWiring signals that the root config already declares a
-// [daemon].include that does not cover the staging file. RunWisp will not
-// rewrite an operator's hand-maintained include list, so the caller must refuse
-// cleanly (writing nothing) and tell the operator what to add.
+// ErrIncludeNeedsManualWiring means the operator's own [daemon].include doesn't
+// cover the staging file. RunWisp never rewrites that list, so the caller must
+// write nothing and say what to add.
 var ErrIncludeNeedsManualWiring = errors.New("daemon.include needs manual wiring")
 
-// EnsureStagingInclude returns rootTOML with the runwisp.d staging glob wired into
-// [daemon].include, plus whether a change was needed. It is a surgical text edit
-// that never reformats or reorders the operator's existing bytes:
-//
-//   - if the existing include already covers the staging file, the input is
-//     returned unchanged (changed=false);
-//   - if there is a [daemon] table but no include key, an include line is
-//     inserted right after the header;
-//   - if there is no [daemon] table, a fresh one is appended;
-//   - if the root declares a custom include that doesn't cover staging, it
-//     returns ErrIncludeNeedsManualWiring rather than touch the operator's array.
-//
-// rootDir is the directory the root config lives in, used to resolve include
-// patterns and locate the staging file.
+// EnsureStagingInclude wires the runwisp.d glob into [daemon].include as a text
+// edit that leaves the operator's other bytes alone. It inserts the key or
+// appends a [daemon] table; changed is false when the include already covers the
+// staging file, and an include that doesn't is ErrIncludeNeedsManualWiring.
+// rootDir anchors relative patterns.
 func EnsureStagingInclude(rootTOML []byte, rootDir string) (out []byte, changed bool, err error) {
 	staging := config.StagingFilePath(rootDir)
 
@@ -48,8 +38,7 @@ func EnsureStagingInclude(rootTOML []byte, rootDir string) (out []byte, changed 
 	if includeCovers(probe.Daemon.Include, rootDir, staging) {
 		return rootTOML, false, nil
 	}
-	// A present-but-non-covering include (nil means the key is absent) is the
-	// operator's own list — don't rewrite it.
+	// nil means the key is absent; anything else is the operator's own list.
 	if probe.Daemon.Include != nil {
 		return nil, false, ErrIncludeNeedsManualWiring
 	}
@@ -57,15 +46,12 @@ func EnsureStagingInclude(rootTOML []byte, rootDir string) (out []byte, changed 
 	return insertDaemonKey(rootTOML, stagingIncludeLine()), true, nil
 }
 
-// stagingIncludeLine is the include declaration wired into the root config.
 func stagingIncludeLine() string {
 	return fmt.Sprintf("include = [%q]\n", config.StagingIncludeGlob)
 }
 
-// includeCovers reports whether any of the include patterns would match the
-// staging file, resolving relative patterns against rootDir. It matches on
-// patterns rather than the filesystem so coverage can be decided before the
-// staging file exists.
+// includeCovers matches on patterns rather than on the filesystem, because the
+// staging file may not exist yet.
 func includeCovers(patterns []string, rootDir, stagingAbs string) bool {
 	for _, p := range patterns {
 		abs := p
@@ -82,11 +68,8 @@ func includeCovers(patterns []string, rootDir, stagingAbs string) bool {
 	return false
 }
 
-// daemonHeaderEnd returns the byte offset just past the `[daemon]` table header
-// line (including its newline), so an inserted key becomes the table's first
-// entry. ok is false when there is no `[daemon]` header. Lines inside a
-// multi-line string are skipped, so a `run = """ … [daemon] … """` body can't
-// lure the insertion into the middle of a value.
+// daemonHeaderEnd returns the offset just past the `[daemon]` header line.
+// Lines inside a multi-line string are skipped.
 func daemonHeaderEnd(text string) (int, bool) {
 	for _, ln := range scanTOMLLines(text) {
 		if !ln.Code {
@@ -99,8 +82,8 @@ func daemonHeaderEnd(text string) (int, bool) {
 	return 0, false
 }
 
-// ensureTrailingNewline appends a newline when text doesn't end with one, so
-// surgical insertions never fuse two lines. An empty string is left empty.
+// ensureTrailingNewline keeps an insertion from fusing two lines. Empty stays
+// empty.
 func ensureTrailingNewline(text string) string {
 	if text == "" || strings.HasSuffix(text, "\n") {
 		return text
@@ -108,9 +91,8 @@ func ensureTrailingNewline(text string) string {
 	return text + "\n"
 }
 
-// insertDaemonKey inserts keyLine into rootTOML's [daemon] table — right after
-// the header when one exists, or into a freshly appended table otherwise. It
-// never reformats or reorders the operator's existing bytes.
+// insertDaemonKey inserts keyLine right after the [daemon] header, or in a new
+// table at the end.
 func insertDaemonKey(rootTOML []byte, keyLine string) []byte {
 	text := ensureTrailingNewline(string(rootTOML))
 	if end, ok := daemonHeaderEnd(text); ok {

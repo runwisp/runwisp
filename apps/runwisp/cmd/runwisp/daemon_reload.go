@@ -20,9 +20,9 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/update"
 )
 
-// settingsApplier is the reconciler's SettingsHook: it swaps the daemon-wide
-// settings a reload changed into the running subsystems. srv is set once the
-// server exists, before any listener can deliver a reload.
+// settingsApplier is the reconciler's SettingsHook: it swaps changed daemon-wide
+// settings into the running subsystems. srv is set before any listener can
+// deliver a reload.
 type settingsApplier struct {
 	svc         *daemonServices
 	fingerprint string
@@ -35,11 +35,9 @@ type settingsApplier struct {
 	readFile func(string) ([]byte, error)
 }
 
-// readNotifyTemplates reads every notifier's template_path, keyed by path. The
-// notification service is built from exactly these bodies, so a reload that
-// compares them sees the same bytes it would build from. An unreadable file is
-// left out of the map and reported in the error, so a file that stays
-// unreadable doesn't count as a change.
+// readNotifyTemplates reads every template_path, keyed by path. An unreadable
+// file is reported and left out, so one that stays unreadable doesn't count as a
+// change.
 func readNotifyTemplates(cfg config.NotifyConfig, read func(string) ([]byte, error)) (map[string]string, error) {
 	out := make(map[string]string)
 	var errs []error
@@ -57,12 +55,10 @@ func readNotifyTemplates(cfg config.NotifyConfig, read func(string) ([]byte, err
 	return out, errors.Join(errs...)
 }
 
-// prepare builds everything that can fail (today only the notification
-// service) without touching live state. It returns the TOML keys this reload
-// changes and the commit that applies exactly those, so a key is never
-// reported without being applied. Notify is rebuilt only when its inputs
-// changed, template files included, so an unrelated reload leaves coalescing
-// windows and in-flight retries alone.
+// prepare builds everything that can fail without touching live state. It returns
+// the TOML keys this reload changes and the commit that applies exactly those.
+// Notify is rebuilt only when its inputs changed, so other reloads leave
+// coalescing windows and retries alone.
 func (a *settingsApplier) prepare(old, updated *config.Config) ([]string, func(), error) {
 	if err := checkAPITokensNeedAuth(a.noAuth, updated.Daemon); err != nil {
 		return nil, nil, err
@@ -133,8 +129,7 @@ func (a *settingsApplier) prepare(old, updated *config.Config) ([]string, func()
 		for _, step := range steps {
 			step()
 		}
-		// /api/daemon mirrors the applied config, timezone included (the
-		// reconciler re-bases the schedules). Idempotent, so it isn't keyed.
+		// Idempotent, so it isn't keyed.
 		if a.srv != nil {
 			a.srv.UpdateDaemonInfo(func(info *model.DaemonInfo) {
 				info.Name = updated.Daemon.Name
@@ -147,10 +142,10 @@ func (a *settingsApplier) prepare(old, updated *config.Config) ([]string, func()
 	}, nil
 }
 
-// prepareNotify builds the replacement notification service when its inputs
-// changed: [notify], notifiers and routes, the template_path bodies, or the
-// external URL baked into every notifier's links. changed reports the first
-// three (the "notifications" key); swap is nil when nothing needs rebuilding.
+// prepareNotify builds a replacement notification service when its inputs
+// changed. changed covers settings and template bodies, but not the external URL
+// and daemon name, which are baked in too. swap is nil when nothing needs
+// rebuilding.
 func (a *settingsApplier) prepareNotify(old, updated *config.Config) (changed bool, swap func(), err error) {
 	read := a.readFile
 	if read == nil {

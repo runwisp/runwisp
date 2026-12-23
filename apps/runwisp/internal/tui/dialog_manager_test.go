@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
@@ -188,80 +189,6 @@ func TestDialogManager_ClearFlashIfExpired(t *testing.T) {
 	}
 }
 
-func TestDialogManager_SyncMouseState(t *testing.T) {
-	var dm DialogManager
-
-	// No dialog -> no command.
-	cmd := dm.SyncMouseState()
-	if cmd != nil {
-		t.Fatal("expected nil cmd when no dialog and mouse not disabled")
-	}
-
-	// Show copy dialog -> should disable mouse.
-	dm.Show(dlgCopy, NewCopyDialog("Test", "val"))
-	cmd = dm.SyncMouseState()
-	if cmd == nil {
-		t.Fatal("expected non-nil cmd to disable mouse")
-	}
-	if !dm.mouseDisabled {
-		t.Fatal("expected mouseDisabled=true")
-	}
-
-	// Already disabled -> no cmd.
-	cmd = dm.SyncMouseState()
-	if cmd != nil {
-		t.Fatal("expected nil cmd when already disabled")
-	}
-
-	// Dismiss dialog -> should re-enable mouse.
-	dm.Dismiss(dlgCopy)
-	cmd = dm.SyncMouseState()
-	if cmd == nil {
-		t.Fatal("expected non-nil cmd to re-enable mouse")
-	}
-	if dm.mouseDisabled {
-		t.Fatal("expected mouseDisabled=false")
-	}
-}
-
-func TestDialogManager_SyncMouseState_Hold(t *testing.T) {
-	var dm DialogManager
-
-	// Hold alone disables the mouse even with no dialog.
-	dm.SetMouseHold(true)
-	cmd := dm.SyncMouseState()
-	if cmd == nil {
-		t.Fatal("expected disable-mouse cmd when hold is set")
-	}
-	if !dm.mouseDisabled {
-		t.Fatal("expected mouseDisabled=true under hold")
-	}
-
-	// Releasing the hold re-enables the mouse.
-	dm.SetMouseHold(false)
-	cmd = dm.SyncMouseState()
-	if cmd == nil {
-		t.Fatal("expected enable-mouse cmd when hold is released")
-	}
-	if dm.mouseDisabled {
-		t.Fatal("expected mouseDisabled=false after releasing hold")
-	}
-
-	// Copy dialog + hold together: still disabled; releasing hold while copy
-	// dialog is open must keep mouse disabled.
-	dm.SetMouseHold(true)
-	_ = dm.SyncMouseState()
-	dm.Show(dlgCopy, NewCopyDialog("Test", "val"))
-	dm.SetMouseHold(false)
-	cmd = dm.SyncMouseState()
-	if cmd != nil {
-		t.Fatal("expected no cmd: copy dialog still holds mouse disabled")
-	}
-	if !dm.mouseDisabled {
-		t.Fatal("expected mouseDisabled to remain true while copy dialog open")
-	}
-}
-
 func TestDialogManager_RenderOverlays_NoDialog(t *testing.T) {
 	var dm DialogManager
 	base := "hello world"
@@ -320,16 +247,13 @@ func TestDialogManager_UpdateSpinner_WithDialog(t *testing.T) {
 	var dm DialogManager
 	d := NewConfirmDialog("Quit?", "Stopping...", func() tea.Msg { return nil })
 	dm.Show(dlgConfirm, d)
-	dm.StartShutdown() //nolint:errcheck
-
-	// Produce a real spinner tick; the model unwraps it before forwarding.
-	tick, ok := dm.confirm().spinnerTick()().(uikit.SpinnerTickMsg)
+	tick, ok := dm.StartShutdown()().(spinner.TickMsg)
 	if !ok {
-		t.Fatal("spinnerTick must produce a SpinnerTickMsg")
+		t.Fatal("StartShutdown must start the spinner ticking")
 	}
 
 	// Forwarded to the shutting-down dialog, the tick schedules the next one.
-	if dm.UpdateSpinner(tick.Inner) == nil {
+	if dm.UpdateSpinner(tick) == nil {
 		t.Fatal("expected the next spinner tick")
 	}
 }

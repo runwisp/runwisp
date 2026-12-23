@@ -22,7 +22,6 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/config"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/events"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/server"
-	"github.com/runwisp/runwisp/apps/runwisp/internal/station"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil/await"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
@@ -262,24 +261,6 @@ func TestConfigureBootLogRouting_TUIReturnsNonNilWriter(t *testing.T) {
 	buf := server.NewDaemonLogBuffer(8)
 	dw := configureBootLogRouting(buf, Flags{}, false)
 	assert.NotNil(t, dw)
-}
-
-func TestStartStationIfEnabled_StandaloneReturnsNoOps(t *testing.T) {
-	t.Parallel()
-	cancel, wg := startStationIfEnabled(modeStandalone, nil, nil, nil, nil)
-	require.NotNil(t, cancel)
-	require.NotNil(t, wg)
-	cancel() // must not panic
-}
-
-func TestStartStationIfEnabled_StationWithDisabledConfigShortCircuits(t *testing.T) {
-	t.Parallel()
-	cfg := &daemonConfig{StationConfig: station.Config{Enabled: false}}
-	cancel, wg := startStationIfEnabled(modeStation, cfg, nil, nil, nil)
-	require.NotNil(t, cancel)
-	require.NotNil(t, wg)
-	cancel()
-	wg.Wait() // empty, returns immediately
 }
 
 func TestSuperviseServerStart_SelfSignalsOnStartError(t *testing.T) {

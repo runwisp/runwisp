@@ -14,27 +14,20 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/storage"
 )
 
-// SoftDeleteTTL is the server-side window between a run being soft-deleted
-// and the purger reclaiming it. The UI exposes a 5 s undo affordance; the
-// 2 s buffer here absorbs edge-of-window clicks.
+// SoftDeleteTTL is the UI's 5 s undo window plus 2 s for late clicks.
 const SoftDeleteTTL = 7 * time.Second
 
-// softDeletePurgeInterval is the cadence at which the purger sweeps while
-// soft-deleted runs may be waiting. Tight enough that the on-disk log file
-// disappears promptly after the undo window.
+// softDeletePurgeInterval is the pace while deleted runs may be waiting.
 const softDeletePurgeInterval = 2 * time.Second
 
-// softDeleteIdleInterval is the cadence once nothing is waiting. A delete wakes
-// the purger, so this sweep only catches what a wall-clock step hid from the
-// active ones. Sweeping every 2 s forever would keep the whole SQLite engine
-// paged in (about 6 MB) on a daemon that has nothing to do.
+// softDeleteIdleInterval is the pace once nothing waits. A delete wakes the
+// purger, so this only catches what a clock step hid. Sweeping every 2 s forever
+// would keep SQLite's 6 MB paged in on an idle daemon.
 const softDeleteIdleInterval = time.Hour
 
-// SoftDeletePurger reclaims rows whose deleted_at is older than SoftDeleteTTL
-// and removes their log files from disk. The undo window is a UI affordance,
-// not a persistence contract: on boot, every still-soft-deleted row is drained
-// before the loop starts. The loop sweeps while deletes are pending and sleeps
-// otherwise.
+// SoftDeletePurger removes runs deleted longer than SoftDeleteTTL ago, logs
+// included. Undo is a UI affordance, not a persistence promise: boot purges every
+// deleted run still there.
 type SoftDeletePurger struct {
 	db     storage.RunRepository
 	logDir string
@@ -42,13 +35,10 @@ type SoftDeletePurger struct {
 	cancel context.CancelFunc
 }
 
-// NewSoftDeletePurger wires the purger but does not start it.
 func NewSoftDeletePurger(db storage.RunRepository, logDir string, bus *events.Bus) *SoftDeletePurger {
 	return &SoftDeletePurger{db: db, logDir: logDir, bus: bus}
 }
 
-// Start drains any leftover soft-deletes from a previous run and then begins
-// sweeping for new ones.
 func (p *SoftDeletePurger) Start() {
 	ctx, cancel := context.WithCancel(context.Background())
 	wake := make(chan struct{}, 1)
@@ -69,15 +59,15 @@ func (p *SoftDeletePurger) Start() {
 	}()
 }
 
-// Stop halts the sweeps. Safe to call before Start.
+// Stop is safe to call before Start.
 func (p *SoftDeletePurger) Stop() {
 	if p.cancel != nil {
 		p.cancel()
 	}
 }
 
-// loop sweeps every softDeletePurgeInterval until the newest delete is past its
-// undo window and a sweep leaves nothing behind, then idles until wake.
+// loop sweeps until the newest delete is past its undo window and a sweep leaves
+// nothing behind, then idles until wake.
 func (p *SoftDeletePurger) loop(ctx context.Context, wake <-chan struct{}) {
 	timer := time.NewTimer(softDeletePurgeInterval)
 	defer timer.Stop()
@@ -106,8 +96,7 @@ func (p *SoftDeletePurger) loop(ctx context.Context, wake <-chan struct{}) {
 	}
 }
 
-// purge reclaims every run soft-deleted longer than ttl ago. It reports false
-// when some of them could not be reclaimed and need another sweep.
+// purge returns false when some runs could not be removed and need another sweep.
 func (p *SoftDeletePurger) purge(ctx context.Context, ttl time.Duration) bool {
 	refs, err := p.db.ClaimExpiredSoftDeletes(ctx, ttl)
 	if err != nil {

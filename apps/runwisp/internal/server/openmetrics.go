@@ -16,20 +16,16 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/version"
 )
 
-// openMetricsContentType is the OpenMetrics 1.0 text exposition content type.
-// Prometheus negotiates this via Accept; emitting it unconditionally is fine
-// because Prometheus also parses it without explicit negotiation.
+// openMetricsContentType is sent whatever the Accept header says; Prometheus
+// parses it anyway.
 const openMetricsContentType = "application/openmetrics-text; version=1.0.0; charset=utf-8"
 
-// handleOpenMetrics renders the daemon's run/task/process state as an
-// OpenMetrics text payload. It is registered outside the protected router
-// group so external scrapers can hit it without a session token — operators bind to
-// loopback or firewall the port to keep it private.
+// handleOpenMetrics is served without authentication, so operators bind it to
+// loopback or firewall the port.
 func (srv *Server) handleOpenMetrics(w http.ResponseWriter, r *http.Request) {
-	// Query before the first byte: once the 200 header is out, a DB failure can
-	// only be reported as zeroed counters, which a scraper reads as a counter
-	// reset rather than a failed scrape.
-	summary, err := srv.db.GetRunSummary(r.Context())
+	// Query before the first byte: after the 200 a failure could only show as
+	// zeroed counters, which a scraper reads as a counter reset.
+	summary, err := srv.opts.DB.GetRunSummary(r.Context())
 	if err != nil {
 		slog.Error("metrics: run summary query failed", "err", err)
 		http.Error(w, "run summary unavailable", http.StatusInternalServerError)
@@ -38,8 +34,7 @@ func (srv *Server) handleOpenMetrics(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", openMetricsContentType)
 	w.WriteHeader(http.StatusOK)
 
-	// Live registry, not the boot-time DaemonInfo list: a reload adds and
-	// removes tasks (see humaGetInfo).
+	// The live registry, since a reload adds and removes tasks.
 	tasks := srv.currentTasks()
 	if tasks == nil {
 		tasks = srv.stats.GetDaemonInfo().Tasks
@@ -50,8 +45,7 @@ func (srv *Server) handleOpenMetrics(w http.ResponseWriter, r *http.Request) {
 	writeHelpType(w, "runwisp_runs_total", "counter", "Total runs that reached a terminal status, partitioned by status.")
 	writeSample(w, "runwisp_runs_total", []labelPair{{"status", "success"}}, float64(summary.Success))
 	writeSample(w, "runwisp_runs_total", []labelPair{{"status", "failed"}}, float64(summary.Failed))
-	// 'missed' is its own status label, not folded into 'failed': a scheduled
-	// run that never executed is a distinct signal from one that ran and failed.
+	// Apart from 'failed': a run that never executed is another signal.
 	writeSample(w, "runwisp_runs_total", []labelPair{{"status", "missed"}}, float64(summary.Missed))
 
 	if summary.LastFailure != nil {
@@ -61,12 +55,12 @@ func (srv *Server) handleOpenMetrics(w http.ResponseWriter, r *http.Request) {
 
 	writeHelpType(w, "runwisp_task_active_runs", "gauge", "Currently active runs per task.")
 	for _, task := range tasks {
-		count := srv.taskManager.GetActiveRunCount(task.Name)
+		count := srv.opts.TaskManager.GetActiveRunCount(task.Name)
 		writeSample(w, "runwisp_task_active_runs", taskLabels(task), float64(count))
 	}
 
-	// Only tasks with a measured running shell run appear: an absent series
-	// means "not running", not "using nothing".
+	// Only running shell runs: a missing series means "not running", not "using
+	// nothing".
 	usage := srv.runService.taskUsage()
 	writeHelpType(w, "runwisp_task_cpu_percent", "gauge", "Live CPU use of a task's running processes, as a percentage of the whole machine (100 = every core busy).")
 	for _, task := range tasks {
@@ -103,7 +97,6 @@ type labelPair struct {
 	name, value string
 }
 
-// taskLabels identifies a task series; kind defaults to "task" like the TOML.
 func taskLabels(task model.Task) []labelPair {
 	kind := string(task.Kind)
 	if kind == "" {
@@ -142,10 +135,8 @@ func formatFloat(v float64) string {
 	return strconv.FormatFloat(v, 'g', -1, 64)
 }
 
-// labelValueEscaper escapes the three characters OpenMetrics requires for
-// label values: backslash, double quote, and newline.
+// Label values need these three escaped.
 var labelValueEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`)
 
-// helpEscaper escapes backslash and newline in HELP text (double quotes are
-// allowed unescaped in HELP per the OpenMetrics spec).
+// HELP text, unlike a label value, may hold a plain double quote.
 var helpEscaper = strings.NewReplacer(`\`, `\\`, "\n", `\n`)

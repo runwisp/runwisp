@@ -10,61 +10,43 @@ import (
 	"strings"
 )
 
-// This file moves whole entries between config files as text. `runwisp promote`
-// graduates an imported task out of the machine-owned staging file into the
-// operator's own runwisp.toml, and it does that by cutting the task's bytes out
-// of one file and appending those exact bytes to the other — never by
-// re-rendering a parsed document. That is the point: the importer's inline
-// `# TODO:` notes, the operator's own comments, and their formatting all survive
-// the move, because nothing here looks at values at all.
-//
-// Every boundary decision walks lines through scanTOMLLines, so a `[`-line
-// inside a `run = """ … """` body is never mistaken for the start of the next
-// table.
+// Moving whole entries between config files as text. `runwisp promote` cuts a
+// task's bytes out of the staging file and appends exactly those bytes to the
+// operator's runwisp.toml, so comments and formatting survive.
 
-// entryTables are the two table families an entry can live under. A staged entry
-// is always one or the other; [compose.*] tables generate tasks but are never
-// written by `import`, so they are not promotable (see HasEntries, which counts
-// them for the "is this file still needed" question).
+// entryTables are the families an entry can live under. `import` never writes
+// [compose.*], so those aren't promotable.
 var entryTables = []string{"tasks", "services"}
 
 // Block is one entry's TOML text, cut verbatim out of a document.
 type Block struct {
-	// Name is the entry name, e.g. "backup".
 	Name string
-	// Table is the family it was declared under: "tasks" or "services".
+	// Table is "tasks" or "services".
 	Table string
-	// Text is the block's bytes — its lead comments, its header, its fields, and
-	// any child tables such as [tasks.backup.env] — with no trailing blank lines.
+	// Text includes the lead comments and child tables such as
+	// [tasks.backup.env], without trailing blank lines.
 	Text string
 }
 
-// EntryNotFoundError reports that a document declares no [tasks.NAME] or
-// [services.NAME] table.
 type EntryNotFoundError struct{ Name string }
 
 func (e *EntryNotFoundError) Error() string {
 	return fmt.Sprintf("no [tasks.%s] or [services.%s] table found", e.Name, e.Name)
 }
 
-// AmbiguousEntryError reports a name declared as both a task and a service in
-// one document. A config in that state doesn't load, so this is unreachable via
-// the CLI — but the extractor refuses rather than picking one at random.
+// AmbiguousEntryError reports a name declared as both a task and a service.
+// Such a config doesn't load, so this only guards against picking one at random.
 type AmbiguousEntryError struct{ Name string }
 
 func (e *AmbiguousEntryError) Error() string {
 	return fmt.Sprintf("%q is declared as both a task and a service", e.Name)
 }
 
-// ExtractBlocks cuts the named entries out of doc and returns what is left plus
-// the extracted blocks, in the order they appeared in the document. Every range
-// is located before anything is spliced, so extracting several names in one call
-// can't invalidate its own offsets.
+// ExtractBlocks cuts the named entries out of doc, in document order. Every
+// range is located before anything is spliced, so the offsets stay valid.
 //
-// The remainder is the caller's file minus those bytes, with runs of blank lines
-// collapsed so the hole a block left behind doesn't accumulate. That tidying is
-// only ever applied to the *source* of a move — the machine-owned staging file —
-// never to a file the operator maintains.
+// It collapses runs of blank lines in the remainder, so only use it on the
+// machine-owned staging file.
 func ExtractBlocks(doc []byte, names []string) (remaining []byte, blocks []Block, err error) {
 	text := string(doc)
 	lines := scanTOMLLines(text)
@@ -98,9 +80,8 @@ func ExtractBlocks(doc []byte, names []string) (remaining []byte, blocks []Block
 	return []byte(collapseBlankLines(kept.String())), blocks, nil
 }
 
-// AppendBlocks appends blocks to the end of doc, separated by one blank line and
-// otherwise byte-for-byte. Appending a table at the end of a document is always
-// structurally safe in TOML: it can't land inside another table's key list.
+// AppendBlocks appends blocks byte for byte. The end of a document is always a
+// safe place in TOML: it can't land inside another table's keys.
 func AppendBlocks(doc []byte, blocks []Block) []byte {
 	var sb strings.Builder
 	sb.WriteString(ensureTrailingNewline(string(doc)))
@@ -112,9 +93,8 @@ func AppendBlocks(doc []byte, blocks []Block) []byte {
 	return []byte(sb.String())
 }
 
-// HasEntries reports whether doc still declares any task, service, or compose
-// table. `promote` uses it to decide whether the staging file has any reason to
-// exist once the promoted blocks are gone.
+// HasEntries reports whether doc still declares any task, service or compose
+// table, i.e. whether the staging file is still needed.
 func HasEntries(doc []byte) bool {
 	for _, ln := range scanTOMLLines(string(doc)) {
 		if !ln.Code {
@@ -136,9 +116,7 @@ func HasEntries(doc []byte) bool {
 	return false
 }
 
-// EntryNames lists the entries doc declares a top-level [tasks.NAME] or
-// [services.NAME] table for, in document order: the names ExtractBlocks can
-// cut. A child table ([tasks.x.env]) names no new entry.
+// EntryNames lists the names ExtractBlocks can cut, in document order.
 func EntryNames(doc []byte) []string {
 	var names []string
 	for _, ln := range scanTOMLLines(string(doc)) {
@@ -149,20 +127,15 @@ func EntryNames(doc []byte) []string {
 	return names
 }
 
-// blockSpan is one entry's byte range in a document.
 type blockSpan struct {
 	name, table string
 	start, end  int
 }
 
-// sortSpans orders spans by their start offset so the splice walks the document
-// forward exactly once.
 func sortSpans(spans []blockSpan) {
 	slices.SortFunc(spans, func(a, b blockSpan) int { return cmp.Compare(a.start, b.start) })
 }
 
-// findBlock locates the named entry's full byte range: its lead comments, its
-// header line, its fields, and any child table (e.g. [tasks.x.env]).
 func findBlock(lines []tomlLine, name string) (blockSpan, error) {
 	header := -1
 	span := blockSpan{name: name}
@@ -185,10 +158,8 @@ func findBlock(lines []tomlLine, name string) (blockSpan, error) {
 	return span, nil
 }
 
-// entryHeader reports whether a line is an entry's top-level header, returning
-// the table family it was declared under and its name. A line inside a multi-line
-// string is never structure, and an array-of-tables header ([[…]]) is never an
-// entry.
+// entryHeader returns the family and name when ln is an entry's top-level
+// header. An array-of-tables header ([[…]]) never is.
 func entryHeader(ln tomlLine) (table, name string, ok bool) {
 	if !ln.Code {
 		return "", "", false
@@ -204,10 +175,8 @@ func entryHeader(ln tomlLine) (table, name string, ok bool) {
 	return segs[0], segs[1], true
 }
 
-// leadStart walks back from a header over the comment lines attached to it and
-// returns the index the block starts at. It stops at a blank line, at any
-// non-comment line, and at the `#:schema` directive — so a block that happens to
-// be first in the file never drags the file's own header comments along with it.
+// leadStart walks back over the comment lines attached to a header. It stops at
+// the `#:schema` directive, so the first block doesn't take it along.
 func leadStart(lines []tomlLine, header int) int {
 	start := header
 	for i := header - 1; i >= 0; i-- {
@@ -223,17 +192,14 @@ func leadStart(lines []tomlLine, header int) int {
 	return start
 }
 
-// isSchemaDirective reports whether a comment line is the `#:schema` editor
-// directive that belongs to the file, not to any one table.
+// isSchemaDirective matches the `#:schema` editor directive, which belongs to
+// the file rather than to a table.
 func isSchemaDirective(trimmed string) bool {
 	return strings.HasPrefix(strings.TrimSpace(strings.TrimPrefix(trimmed, "#")), ":schema")
 }
 
-// blockEnd returns the offset the block ends at: just past its last non-blank
-// line, stopping before the next table that isn't one of this entry's own child
-// tables — and before *that* table's lead comments, which belong to it and not
-// to us. Trailing blank lines stay with the source document, so the block itself
-// carries no padding.
+// blockEnd returns the offset just past the block's last non-blank line. The
+// lead comments of the next table belong to that table.
 func blockEnd(lines []tomlLine, header int, table, name string) int {
 	limit := len(lines)
 	for i := header + 1; i < len(lines); i++ {
@@ -252,9 +218,8 @@ func blockEnd(lines []tomlLine, header int, table, name string) int {
 	return end
 }
 
-// isForeignHeader reports whether a line opens a table that does not belong to
-// the given entry — i.e. any header other than [table.name] itself or one of its
-// children [table.name.*].
+// isForeignHeader reports whether a line opens a table other than [table.name]
+// or one of its children.
 func isForeignHeader(ln tomlLine, table, name string) bool {
 	raw, _, ok := tableHeader(ln.Text)
 	if !ok {
@@ -268,13 +233,9 @@ func isForeignHeader(ln tomlLine, table, name string) bool {
 	return len(segs) < 2 || segs[0] != table || segs[1] != name
 }
 
-// collapseBlankLines squeezes runs of blank lines down to one and trims the
-// leading and trailing padding, so a file a block was cut out of doesn't grow a
-// gap where it used to be.
-//
-// It walks lines through the scanner rather than pattern-matching the text,
-// because blank lines inside a multi-line string are part of a task's `run`
-// script: collapsing those would quietly rewrite what the task executes.
+// collapseBlankLines squeezes runs of blank lines down to one. It uses the
+// scanner because blank lines inside a multi-line string are part of a `run`
+// script and must stay.
 func collapseBlankLines(text string) string {
 	var sb strings.Builder
 	prevBlank := true // start-of-file counts as blank, so leading padding is dropped

@@ -18,9 +18,8 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/server/auth"
 )
 
-// hookFailureLimiter answers 429 to a client IP that has burned through its
-// rejected hook tokens (see failureLimiter), and counts every 401 the wrapped
-// handler returns.
+// hookFailureLimiter counts every 401 of the wrapped handler as a rejected hook
+// token (see failureLimiter).
 func hookFailureLimiter() func(http.Handler) http.Handler {
 	l := newFailureLimiter("hook token")
 	return func(next http.Handler) http.Handler {
@@ -37,9 +36,7 @@ func hookFailureLimiter() func(http.Handler) http.Handler {
 	}
 }
 
-// registerHookRoutes wires the token-authenticated control routes onto r, a
-// chi sub-router outside the session (token/CSRF) group, sharing the main
-// OpenAPI document (see subAPI).
+// registerHookRoutes' r must be outside the session group.
 func (srv *Server) registerHookRoutes(r chi.Router) {
 	hookAPI := srv.subAPI(r)
 
@@ -49,10 +46,9 @@ func (srv *Server) registerHookRoutes(r chi.Router) {
 	huma.Register(hookAPI, hookOperation(stopTaskOperation()), srv.humaHookStop)
 }
 
-// hookOperation derives a session operation's hook mirror, and with it the
-// naming rule every hook follows: path /api/<x> becomes /api/hooks/<x>, the
-// OperationID gains a "hook" prefix (runTask -> hookRunTask), and the
-// behavior is the session route's, authenticated by a hook token instead.
+// hookOperation derives an operation's hook mirror: /api/<x> becomes
+// /api/hooks/<x> and runTask becomes hookRunTask. It behaves the same, with a hook
+// token in place of a session.
 func hookOperation(op huma.Operation) huma.Operation {
 	op.Path = "/api/hooks/" + strings.TrimPrefix(op.Path, "/api/")
 	op.OperationID = "hook" + strings.ToUpper(op.OperationID[:1]) + op.OperationID[1:]
@@ -68,11 +64,10 @@ func hookOperation(op huma.Operation) huma.Operation {
 	return op
 }
 
-// authorizeHook resolves the unit a hook request targets and checks its token
-// grants action. Every way of not presenting a valid token for an existing
-// unit looks the same (401), so the routes can't be used to enumerate names.
+// authorizeHook returns the unit when the token grants action. A bad token and an
+// unknown unit both answer 401, so the routes can't be used to find names.
 func (srv *Server) authorizeHook(name string, auth HookAuthInput, action model.HookAction) (*model.Task, error) {
-	task, ok := srv.tasks.Get(name)
+	task, ok := srv.opts.Tasks.Get(name)
 	var tokens []model.HookToken
 	if ok {
 		tokens = task.HookTokens
@@ -142,9 +137,8 @@ func (srv *Server) humaHookStop(ctx context.Context, input *HookControlInput) (*
 	return nil, mapDomainError(ctx, srv.runService.stop(ctx, task, input.duration()), "Failed to stop task")
 }
 
-// presentedToken picks the caller's token: the Authorization header when one
-// is sent (a malformed one yields "" rather than falling back to the query),
-// else the ?token= query parameter.
+// presentedToken prefers the Authorization header. A malformed one yields "" and
+// doesn't fall back to ?token=.
 func presentedToken(authorization, query string) string {
 	if authorization == "" {
 		return query
@@ -152,10 +146,8 @@ func presentedToken(authorization, query string) string {
 	return auth.BearerToken(authorization)
 }
 
-// matchHookToken returns the entry whose token equals presented. Both sides
-// are hashed first so the constant-time compare doesn't leak length, and every
-// entry is checked without branching on the result so timing doesn't reveal
-// which one (or whether any) matched.
+// matchHookToken hashes both sides, so the constant-time compare doesn't leak the
+// length, and checks every entry, so timing doesn't reveal a match.
 func matchHookToken(presented string, tokens []model.HookToken) (model.HookToken, bool) {
 	if presented == "" {
 		return model.HookToken{}, false

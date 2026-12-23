@@ -12,8 +12,8 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/storage/sqlcdb"
 )
 
-// SaveUsageChunks stores chunks of runs' CPU and memory history in one
-// transaction, each replacing the shorter version of it stored before.
+// SaveUsageChunks stores chunks of runs' usage history in one transaction. Each
+// replaces the shorter version stored before.
 func (db *SQLiteDatabase) SaveUsageChunks(ctx context.Context, chunks []model.UsageChunk) error {
 	return db.inTx(ctx, func(q *sqlcdb.Queries) error {
 		for _, c := range chunks {
@@ -30,8 +30,8 @@ func (db *SQLiteDatabase) SaveUsageChunks(ctx context.Context, chunks []model.Us
 	})
 }
 
-// UsageChunks returns the stored chunks of a run's history, oldest first. A
-// running run has more in memory: procstat.Sampler.Chunks adds it.
+// UsageChunks returns a run's stored history, oldest first. A running run has more
+// in memory, which procstat.Sampler.Chunks adds.
 func (db *SQLiteDatabase) UsageChunks(ctx context.Context, runID string) ([]model.UsageChunk, error) {
 	rows, err := db.q.ListUsageChunks(ctx, runID)
 	if err != nil {
@@ -44,8 +44,8 @@ func (db *SQLiteDatabase) UsageChunks(ctx context.Context, runID string) ([]mode
 	return chunks, nil
 }
 
-// SaveUsageHistory stores a write of the machine history in one transaction:
-// its chunks, then the expiry of old ones.
+// SaveUsageHistory stores the chunks and then expires old ones, in one
+// transaction.
 func (db *SQLiteDatabase) SaveUsageHistory(ctx context.Context, w model.UsageHistoryWrite) error {
 	return db.inTx(ctx, func(q *sqlcdb.Queries) error {
 		for _, c := range w.Chunks {
@@ -72,8 +72,8 @@ func (db *SQLiteDatabase) SaveUsageHistory(ctx context.Context, w model.UsageHis
 	})
 }
 
-// UsageHistory returns the stored chunks of the machine history with buckets
-// intervalS seconds long that start in [fromMs, toMs).
+// UsageHistory returns the machine history's chunks with buckets of intervalS
+// seconds that start in [fromMs, toMs).
 func (db *SQLiteDatabase) UsageHistory(ctx context.Context, intervalS, fromMs, toMs int64) ([]model.UsageChunk, error) {
 	rows, err := db.q.ListUsageHistory(ctx, sqlcdb.ListUsageHistoryParams{IntervalS: intervalS, StartMs: fromMs, StartMs_2: toMs})
 	if err != nil {

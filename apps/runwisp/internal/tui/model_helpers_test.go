@@ -634,10 +634,8 @@ func TestApplySidebarSelectionChange_TaskChangedFiresFetchAndResetsCursor(t *tes
 	prevTask := m.sidebar.ActiveTask()
 	selectSidebarItem(&m, 3)
 
-	cmd := m.applySidebarSelectionChange(prevPage, prevTask)
-	// fetchExecWindow returns nil here (no client), but the batched cmd from
-	// dialogs.SyncMouseState may also be nil. Verify state mutations instead.
-	_ = cmd
+	// fetchExecWindow returns nil here (no client). Verify state mutations instead.
+	m.applySidebarSelectionChange(prevPage, prevTask)
 	if m.homeCursor != -1 {
 		t.Fatalf("expected homeCursor=-1 after task change, got %d", m.homeCursor)
 	}

@@ -12,9 +12,8 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/crashguard"
 )
 
-// startTicker launches a goroutine that calls onTick every interval until ctx
-// is cancelled, logging stopMsg at debug level on exit. It owns the ticker and
-// the goroutine; the caller owns ctx's cancellation (and therefore Stop()).
+// startTicker calls onTick every interval until ctx is cancelled, then logs
+// stopMsg.
 func startTicker(ctx context.Context, interval time.Duration, stopMsg string, onTick func(context.Context)) {
 	go func() {
 		defer crashguard.Guard()

@@ -4,6 +4,7 @@
 package runtime
 
 import (
+	"errors"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -778,6 +779,45 @@ func TestServiceCleanExitBeforeHealthyGoesFatal(t *testing.T) {
 		return djm.tasks["daemonizer"].supervisor.IsFatal(0)
 	}, 2*time.Second, 5*time.Millisecond, "a service that keeps exiting 0 at once must reach FATAL")
 	assert.Equal(t, int64(3), execCalls.Load())
+}
+
+// healthy_after = 0 is healthy at once, so quick exits never add up to FATAL. A
+// process that never started was not healthy even then.
+func TestServiceZeroHealthyAfter(t *testing.T) {
+	const starts = 6 // past the restart_attempts budget of 2
+	for name, tc := range map[string]struct {
+		result    executor.ExecuteResult
+		wantFatal bool
+	}{
+		"quick failure keeps restarting": {executor.ExecuteResult{ExitCode: 1, StdoutLines: new(int64(0))}, false},
+		"never started goes fatal":       {executor.ExecuteResult{ExitCode: -1, Error: errors.New("no such directory")}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			exec := new(testutil.MockExecutor)
+			jm := NewTaskManager(exec, events.NewEventBus(), time.Now)
+			defer jm.Shutdown()
+			task := serviceTask("svc", 1)
+			task.RestartAttempts = new(2)
+			task.HealthyAfter = new(time.Duration(0))
+			jm.UpsertTask(task)
+
+			var calls atomic.Int64
+			exec.On("Execute", mock.Anything, task, mock.Anything).
+				Run(func(mock.Arguments) { calls.Add(1) }).
+				Return(&tc.result, time.Millisecond)
+			require.NoError(t, jm.StartServiceInstances("svc", model.TriggeredByService))
+
+			djm := jm.(*defaultTaskManager)
+			isFatal := func() bool {
+				djm.mu.RLock()
+				defer djm.mu.RUnlock()
+				return djm.tasks["svc"].supervisor.IsFatal(0)
+			}
+			require.Eventually(t, func() bool { return isFatal() || calls.Load() >= starts },
+				5*time.Second, 5*time.Millisecond)
+			assert.Equal(t, tc.wantFatal, isFatal())
+		})
+	}
 }
 
 // A reload can remove a service while one of its restarts waits out the

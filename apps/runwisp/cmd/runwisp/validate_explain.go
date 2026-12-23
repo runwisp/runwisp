@@ -14,14 +14,11 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/textutil"
 )
 
-// explainFirings is how many upcoming firings `validate --explain` lists per
-// task. Fall-back repeats the scheduler would drop are listed too, marked, but
-// don't count toward it.
+// Fall-back repeats the scheduler would drop are listed too, marked, but don't
+// count toward explainFirings.
 const explainFirings = 3
 
-// explainSchedules describes every schedulable task: its cron in words and its
-// next firings in the zone the scheduler will evaluate it in, DST effects
-// marked. Held tasks are left out (their schedule belongs to cron for now).
+// explainSchedules leaves out held tasks, whose schedule belongs to cron for now.
 func explainSchedules(cfg *config.Config, now time.Time) []scheduleJSON {
 	var out []scheduleJSON
 	for i := range cfg.Tasks {

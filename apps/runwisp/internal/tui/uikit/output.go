@@ -10,23 +10,22 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
 
-// OutputBand is the range of output a task's runs usually print, in lines:
-// its 10th and 90th percentile. Mirrors the web UI's outputBand.
+// OutputBand is the 10th and 90th percentile of lines a task's runs print.
+// Mirrors the web UI's outputBand.
 type OutputBand struct {
 	P10, P90 int64
 }
 
 const (
-	// outputBandMinRuns is how many finished runs a task needs before a run is
-	// judged against its band; fewer say little about what is usual.
+	// outputBandMinRuns is how many finished runs a task needs before a run is judged
+	// against its band.
 	outputBandMinRuns = 10
-	// outputBandSlack is the fewest lines a run must be past the band's edge,
+	// outputBandSlack is the fewest lines past the band's edge that count as unusual,
 	// so 3 lines against a usual 1 isn't flagged.
 	outputBandSlack = 5
 )
 
-// UsualOutput is the output band over the finished runs given; false when
-// fewer than outputBandMinRuns have line counts.
+// UsualOutput is false when fewer than outputBandMinRuns runs have line counts.
 func UsualOutput(runs []model.Run) (OutputBand, bool) {
 	var lines []int64
 	for i := range runs {
@@ -47,10 +46,9 @@ func nearestRank(sorted []int64, p int) int64 {
 	return sorted[max(rank, 1)-1]
 }
 
-// Unusual reports whether a run's line count is clearly outside the band:
-// more than twice its 90th percentile or under half its 10th, and at least
-// outputBandSlack lines past it. A task that is silent nearly every time is
-// flagged by any output at all.
+// Unusual: more than twice the 90th percentile or under half the 10th, and at
+// least outputBandSlack lines past it. A task that is nearly always silent is
+// flagged by any output.
 func (b OutputBand) Unusual(lines int64) bool {
 	if b.P90 == 0 {
 		return lines > 0
@@ -60,8 +58,7 @@ func (b OutputBand) Unusual(lines int64) bool {
 	return high || low
 }
 
-// FormatLines renders a line count for a column: "1 line", "37 lines",
-// "1.2K lines", "1.3M lines".
+// FormatLines renders "1 line", "37 lines", "1.2K lines", "1.3M lines".
 func FormatLines(n int64) string {
 	switch {
 	case n == 1:

@@ -7,7 +7,6 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
 
-// PendingRunsResult summarises what happened when resuming pending runs.
 type PendingRunsResult struct {
 	Resumed int
 	Queued  int
@@ -15,14 +14,11 @@ type PendingRunsResult struct {
 	Failed  int
 }
 
-// LoadPendingRuns re-queues runs that were pending when the system stopped.
-// Service instances are never resumed — the supervisor spawns fresh runs at
-// the configured Instances count instead. Pending service rows are marked
-// failed so they don't linger in the database.
+// LoadPendingRuns re-queues the runs that were pending when the daemon stopped.
+// Service instances are marked failed instead: the supervisor starts fresh ones.
 func (m *defaultTaskManager) LoadPendingRuns(runs []model.Run) PendingRunsResult {
-	// A pending run this pass ends without resuming gets its terminal event
-	// published after m.mu is released, like every other path that ends a run
-	// without executing it (see TriggerRunWithOptions).
+	// Runs ended here are published after m.mu is released (see
+	// TriggerRunWithOptions).
 	var endedRuns []*model.Run
 	defer func() {
 		for _, r := range endedRuns {
@@ -36,8 +32,8 @@ func (m *defaultTaskManager) LoadPendingRuns(runs []model.Run) PendingRunsResult
 	for _, r := range runs {
 		ts, exists := m.tasks[r.TaskName]
 		if !exists {
-			// Ended rather than left behind: retention only sweeps ended runs, so
-			// a pending row of a task that's gone would linger forever.
+			// Its task is gone. Retention only sweeps ended runs, so a pending row
+			// would stay forever.
 			m.endUnstarted(nil, &r, model.ReasonSkipped)
 			endedRuns = append(endedRuns, &r)
 			result.Skipped++
@@ -50,20 +46,17 @@ func (m *defaultTaskManager) LoadPendingRuns(runs []model.Run) PendingRunsResult
 	return result
 }
 
-// endUnstarted ends and saves a run that never executed. task is nil when it is
-// no longer defined. The caller publishes the terminal event once m.mu is
-// released. Caller holds m.mu.
+// endUnstarted ends and saves a run that never executed; task is nil when it is no
+// longer defined. The caller holds m.mu and publishes the terminal event after
+// releasing it.
 func (m *defaultTaskManager) endUnstarted(task *model.Task, r *model.Run, reason model.EndReason) {
 	r.End(task, reason, -1, m.clock())
 	m.persistence.PersistExisting(r)
 }
 
-// resumePendingRun applies the per-run policy from LoadPendingRuns: services
-// are marked failed (the supervisor spawns fresh instances on boot), queued
-// tasks rejoin their queue (or fail when it is full), and concurrent tasks
-// either restart immediately or fail when capacity is exhausted. It returns
-// the run if it ended immediately (for the caller to publish once m.mu is
-// released), or nil if it started or joined the queue instead.
+// resumePendingRun starts the run, puts it back in the queue, or ends it: a
+// service instance, a full queue, no free capacity. It returns the run if it ended
+// it, for the caller to publish once m.mu is released.
 func (m *defaultTaskManager) resumePendingRun(ts *taskState, r *model.Run, result *PendingRunsResult) *model.Run {
 	if ts.task.Kind.IsService() {
 		m.endUnstarted(ts.task, r, model.ReasonFailed)

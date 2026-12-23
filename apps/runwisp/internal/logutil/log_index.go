@@ -16,14 +16,13 @@ import (
 )
 
 const (
-	// ScanBufferSize is the buffer size for scanning log files.
 	ScanBufferSize = 32 * 1024
 	// maxLogLineSize is the longest log line newLineScanner accepts.
 	maxLogLineSize = 1024 * 1024
 )
 
-// newLineScanner returns a line scanner over r sized for log files. buf, if
-// not nil, is its starting buffer, so one buffer can serve many scans.
+// newLineScanner scans the lines of a log. buf, if not nil, is its starting
+// buffer, so one buffer can serve many scans.
 func newLineScanner(r io.Reader, buf []byte) *bufio.Scanner {
 	if buf == nil {
 		buf = make([]byte, ScanBufferSize)
@@ -33,23 +32,16 @@ func newLineScanner(r io.Reader, buf []byte) *bufio.Scanner {
 	return scanner
 }
 
-// Stream identifiers used in LogLineEvent payloads and on-disk prefix mapping.
-// These match the values published on the wire ("stdout" / "stderr" / "system").
+// Stream names, as published on the wire.
 const (
 	StreamStdout = "stdout"
 	StreamStderr = "stderr"
 	StreamSystem = "system"
 )
 
-// FormatLine returns the on-disk representation of a single line for the given
-// stream. Output is always exactly one '\n'-terminated line.
-//
-//   - stdout: text + "\n"
-//   - stderr: "[ERR] " + text + "\n"
-//   - anything else (system, custom prefixes): "[" + uppercase(stream) + "] " + text + "\n"
-//
-// `text` should be the raw content WITHOUT trailing newline. Existing trailing
-// newlines are tolerated and stripped before re-appending exactly one.
+// FormatLine is a line as stored on disk: stdout as it is, stderr after "[ERR] ",
+// any other stream after its upper-case name in brackets. It always ends in
+// exactly one newline.
 func FormatLine(text, stream string) string {
 	trimmed := strings.TrimSuffix(text, "\n")
 	switch stream {
@@ -62,17 +54,10 @@ func FormatLine(text, stream string) string {
 	}
 }
 
-// ParseStreamPrefix splits an on-disk log line into its (stream, text) parts.
-// Recognized prefixes:
-//   - "[ERR] foo" → ("stderr", "foo")
-//   - "[<ts>] [SYSTEM] foo" → ("system", "foo") (timestamp prefix tolerated)
-//   - "[SYSTEM] foo" → ("system", "foo")
-//   - anything else → ("stdout", line as-is)
-//
-// The trailing newline (if any) is stripped from the returned text.
-//
-// It takes a string or bytes alike, so a scan can parse the scanner's buffer
-// without copying it.
+// ParseStreamPrefix splits a line as stored on disk into stream and text: the
+// reverse of FormatLine for stderr and system (with or without a timestamp
+// before "[SYSTEM] "), and stdout for anything else. It takes bytes too, so a
+// scan needn't copy its buffer.
 func ParseStreamPrefix[S ~string | ~[]byte](line S) (stream string, text S) {
 	if n := len(line); n > 0 && line[n-1] == '\n' {
 		line = line[:n-1]
@@ -86,8 +71,7 @@ func ParseStreamPrefix[S ~string | ~[]byte](line S) (stream string, text S) {
 	return StreamStdout, line
 }
 
-// SystemLine formats msg as a run log's system line, the form
-// ParseStreamPrefix reads back as StreamSystem.
+// SystemLine formats msg as a system line of a run log.
 func SystemLine(now time.Time, msg string) string {
 	return fmt.Sprintf("[%s] [SYSTEM] %s\n", now.Format("2006-01-02 15:04:05"), msg)
 }
@@ -103,8 +87,7 @@ func AppendSystemLine(logPath string, now time.Time, msg string) error {
 	return errors.Join(err, f.Close())
 }
 
-// stripSystemPrefix peels an optional "[<ts>] " prefix followed by "[SYSTEM] ".
-// Returns (rest, true) on match, (zero, false) otherwise. Never panics.
+// stripSystemPrefix peels an optional "[<ts>] " and then "[SYSTEM] ".
 func stripSystemPrefix[S ~string | ~[]byte](line S) (rest S, ok bool) {
 	rest = line
 	if len(rest) > 0 && rest[0] == '[' {
@@ -124,7 +107,6 @@ func stripSystemPrefix[S ~string | ~[]byte](line S) (rest S, ok bool) {
 	return rest[:0], false
 }
 
-// cutPrefix is strings.CutPrefix for a string or bytes.
 func cutPrefix[S ~string | ~[]byte](s S, prefix string) (S, bool) {
 	if len(s) < len(prefix) || string(s[:len(prefix)]) != prefix {
 		return s, false
@@ -132,31 +114,17 @@ func cutPrefix[S ~string | ~[]byte](s S, prefix string) (S, bool) {
 	return s[len(prefix):], true
 }
 
-// LogLineRecord is one line read back from disk by ReadLineRange. LineNum is
-// the absolute line index (= rotated_lines + offset_within_segment), Stream
-// and Text are the parsed parts of the on-disk representation.
+// LogLineRecord is one line read back from disk; LineNum is absolute.
 type LogLineRecord struct {
 	LineNum int64
 	Stream  string
 	Text    string
 }
 
-// ReadLineRange returns up to `limit` lines starting at the absolute line
-// number `from`. When `from` is negative, the request is interpreted as a
-// tail: the last (-from) lines available. The returned slice is sorted by
-// ascending LineNum.
-//
-// firstAvailable is the lowest line number that survives on disk (lines below
-// this were rotated away). totalLines is the total number of lines produced
-// across all segments.
-//
-// When a `.log.prev` segment is present, requests that reach back that far are
-// served from it — numbered from meta.PrevStart, per its doc — before falling
-// through to the current segment, the same two-segment order ScanLines uses.
-// Only lines below PrevStart (or RotatedLines, absent a `.prev`) are treated
-// as genuinely gone.
-//
-// limit > 0 caps the returned slice; pass 0 for an internal default.
+// ReadLineRange returns up to limit lines (0 means a default) from absolute line
+// from, or the last -from lines when it is negative, across the `.prev` and the
+// current segment. firstAvailable is the oldest line still on disk, totalLines
+// the number ever written.
 func ReadLineRange(logPath string, from, limit int64) (lines []LogLineRecord, firstAvailable, totalLines int64, err error) {
 	if limit <= 0 {
 		limit = 1000
@@ -193,39 +161,26 @@ func ReadLineRange(logPath string, from, limit int64) (lines []LogLineRecord, fi
 		return nil, firstAvailable, totalLines, nil
 	}
 
-	// Either starting directly in the current segment, or continuing into it
-	// right after the .prev segment ended, which lines up at RotatedLines
-	// (see rotateTail) even when .prev yielded nothing.
-	currentStart := startLine
+	visit := func(n int64, stream string, text []byte) bool {
+		lines = append(lines, LogLineRecord{LineNum: n, Stream: stream, Text: string(text)})
+		return int64(len(lines)) < limit
+	}
 	if prevExists && startLine < meta.RotatedLines {
-		lines, err = readSegmentRange(prevPath, meta.PrevStart, startLine, limit)
-		if err != nil {
+		done, err := scanSegment(context.Background(), prevPath, nil, meta.PrevStart, startLine, nil, visit)
+		if err != nil || done {
 			return lines, firstAvailable, totalLines, err
 		}
-		if int64(len(lines)) >= limit {
-			return lines, firstAvailable, totalLines, nil
-		}
-		currentStart = meta.RotatedLines
 	}
-
-	more, scanErr := readCurrentSegment(file, indices, meta, currentStart, limit-int64(len(lines)))
-	lines = append(lines, more...)
-	return lines, firstAvailable, totalLines, scanErr
+	// Rewind the open file rather than open the path again: a rotation since could
+	// hand us a newer segment that meta doesn't number.
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return lines, firstAvailable, totalLines, err
+	}
+	_, err = scanFile(context.Background(), file, indices, meta.RotatedLines, startLine, nil, visit)
+	return lines, firstAvailable, totalLines, err
 }
 
-// readCurrentSegment reads up to limit lines of the current segment starting at
-// absolute line startLine, seeking through the sidecar index.
-func readCurrentSegment(file *os.File, indices []int64, meta LogMeta, startLine, limit int64) ([]LogLineRecord, error) {
-	startOffset := CalculateLineOffset(file, indices, int(startLine), meta)
-	if _, err := file.Seek(startOffset, io.SeekStart); err != nil {
-		return nil, err
-	}
-	scanner := newLineScanner(file, nil)
-	return collectLines(scanner, startLine, limit)
-}
-
-// resolvePrevSegment reports whether logPath has a `.log.prev` segment and
-// returns the resulting firstAvailable: numbered from meta.PrevStart when a
+// resolvePrevSegment also returns the oldest line on disk: meta.PrevStart when a
 // `.prev` survives, else meta.RotatedLines.
 func resolvePrevSegment(logPath string, meta LogMeta) (prevPath string, exists bool, firstAvailable int64) {
 	prevPath = PrevPath(logPath)
@@ -238,9 +193,8 @@ func resolvePrevSegment(logPath string, meta LogMeta) (prevPath string, exists b
 	return prevPath, exists, firstAvailable
 }
 
-// Segments returns a run's on-disk log files in line order (the `.prev`
-// segment, if any, then the current one) and the absolute line the first one
-// starts at. Joined, they are every line the daemon still holds.
+// Segments returns a run's log files in line order and the absolute line the
+// first one starts at.
 func Segments(logPath string) (paths []string, firstLine int64) {
 	prevPath, prevExists, firstLine := resolvePrevSegment(logPath, ReadLogMeta(logPath))
 	if prevExists {
@@ -249,9 +203,8 @@ func Segments(logPath string) (paths []string, firstLine int64) {
 	return []string{logPath}, firstLine
 }
 
-// ResolveStartLine converts `from` into an absolute line number: negative
-// values count back from totalLines (a tail request), then the result is
-// clamped to the oldest surviving line, firstAvailable.
+// ResolveStartLine makes from absolute (a negative one counts back from
+// totalLines), and no lower than firstAvailable.
 func ResolveStartLine(from, firstAvailable, totalLines int64) int64 {
 	start := from
 	if start < 0 {
@@ -263,65 +216,8 @@ func ResolveStartLine(from, firstAvailable, totalLines int64) int64 {
 	return start
 }
 
-// collectLines scans up to `limit` lines from scanner, numbering them
-// sequentially from startLineNum. Shared by ReadLineRange's current-segment
-// read and readSegmentRange's `.prev` read.
-func collectLines(scanner *bufio.Scanner, startLineNum, limit int64) ([]LogLineRecord, error) {
-	var lines []LogLineRecord
-	current := startLineNum
-	for scanner.Scan() && int64(len(lines)) < limit {
-		stream, text := ParseStreamPrefix(scanner.Text())
-		lines = append(lines, LogLineRecord{LineNum: current, Stream: stream, Text: text})
-		current++
-	}
-	return lines, scanner.Err()
-}
-
-// readSegmentRange reads up to `limit` lines from a single segment file
-// starting at the absolute line number `startAt`, which must be >=
-// segmentStart (the absolute line number the segment's first line
-// represents). The segment has no byte-offset index of its own (that index is
-// reset on rotation), so the skip is a linear scan — acceptable since this
-// only runs for reads reaching back into `.prev`, not the common current-
-// segment path, which still uses the sidecar index via CalculateLineOffset.
-func readSegmentRange(path string, segmentStart, startAt, limit int64) ([]LogLineRecord, error) {
-	f, start, err := openSegmentAt(path, nil, segmentStart, startAt)
-	if f == nil {
-		return nil, err
-	}
-	defer f.Close()
-	return collectLines(newLineScanner(f, nil), start, limit)
-}
-
-// openSegmentAt opens a segment whose first line is absolute line segmentStart
-// and seeks to absolute line max(line, segmentStart), returned as start.
-// indices is the segment's sidecar index, or nil to skip linearly. A missing
-// segment returns a nil file and nil error.
-func openSegmentAt(path string, indices []int64, segmentStart, line int64) (f *os.File, start int64, err error) {
-	f, err = os.Open(path)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			err = nil
-		}
-		return nil, 0, err
-	}
-	start = max(line, segmentStart)
-	if start > segmentStart {
-		offset, err := calculateLineOffset(f, indices, start-segmentStart)
-		if err == nil || errors.Is(err, io.EOF) {
-			_, err = f.Seek(offset, io.SeekStart)
-		}
-		if err != nil {
-			f.Close()
-			return nil, 0, err
-		}
-	}
-	return f, start, nil
-}
-
-// ScanLines streams a run's surviving lines starting at firstN, in display
-// order. Line numbers are absolute across both segments. A false return from
-// visit stops the scan successfully.
+// ScanLines visits a run's surviving lines from absolute line firstN, in order,
+// until visit returns false.
 func ScanLines(ctx context.Context, logPath string, firstN int64, visit func(LogLineRecord) bool) error {
 	return ScanLineBytes(ctx, logPath, firstN, nil, func(n int64, stream string, text []byte) bool {
 		return visit(LogLineRecord{LineNum: n, Stream: stream, Text: string(text)})
@@ -348,13 +244,24 @@ func ScanLineBytes(ctx context.Context, logPath string, firstN int64, buf []byte
 }
 
 // scanSegment returns done when visit asked to stop. A missing segment is
-// skipped, since there may be no .prev or the run may have been pruned.
+// skipped: there may be no .prev, or the run may have been pruned.
 func scanSegment(ctx context.Context, path string, indices []int64, segmentStart, firstN int64, buf []byte, visit func(n int64, stream string, text []byte) bool) (bool, error) {
-	f, current, err := openSegmentAt(path, indices, segmentStart, firstN)
-	if f == nil {
+	f, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
 		return false, err
 	}
 	defer f.Close()
+	return scanFile(ctx, f, indices, segmentStart, firstN, buf, visit)
+}
+
+func scanFile(ctx context.Context, f io.ReadSeeker, indices []int64, segmentStart, firstN int64, buf []byte, visit func(n int64, stream string, text []byte) bool) (bool, error) {
+	current, err := seekToLine(f, indices, segmentStart, firstN)
+	if err != nil {
+		return false, err
+	}
 	scanner := newLineScanner(f, buf)
 	for scanner.Scan() {
 		if err := ctx.Err(); err != nil {
@@ -372,8 +279,8 @@ func scanSegment(ctx context.Context, path string, indices []int64, segmentStart
 	return false, nil
 }
 
-// ScanOffset scans a reader from startPos, counting newlines.
-// If linesToSkip < 0, counts all remaining lines.
+// ScanOffset counts newlines from startPos, up to linesToSkip or, when that is
+// negative, to the end. It returns the offset reached and the count.
 func ScanOffset(rs io.ReadSeeker, startPos int64, linesToSkip int) (int64, int, error) {
 	if _, err := rs.Seek(startPos, io.SeekStart); err != nil {
 		return startPos, 0, err
@@ -384,9 +291,8 @@ func ScanOffset(rs io.ReadSeeker, startPos int64, linesToSkip int) (int64, int, 
 	return scanToLine(rs, startPos, linesToSkip)
 }
 
-// scanAllLines counts all remaining lines from the current reader position:
-// every newline, plus one for a trailing line that has no newline yet (a run
-// still writing). Unlike bufio.Scanner it has no per-line length limit.
+// scanAllLines counts the lines left, including a last one without a newline yet
+// (a run still writing). Unlike bufio.Scanner it has no line length limit.
 func scanAllLines(rs io.Reader, startPos int64) (int64, int, error) {
 	buf := make([]byte, ScanBufferSize)
 	pos := startPos
@@ -411,8 +317,7 @@ func scanAllLines(rs io.Reader, startPos int64) (int64, int, error) {
 	}
 }
 
-// scanToLine advances through the reader counting newlines until linesToSkip
-// have been passed, returning the byte offset after the last counted newline.
+// scanToLine returns the byte offset after the linesToSkip-th newline.
 func scanToLine(rs io.ReadSeeker, startPos int64, linesToSkip int) (int64, int, error) {
 	currentPos := startPos
 	linesFound := 0
@@ -435,10 +340,8 @@ func scanToLine(rs io.ReadSeeker, startPos int64, linesToSkip int) (int64, int, 
 	return currentPos, linesFound, nil
 }
 
-// countNewlinesInBuf scans buf for newlines, stopping when linesToSkip have
-// been seen in total. Returns the byte offset after the linesToSkip-th newline
-// within buf and the updated total count; offset is -1 when buf did not
-// contain enough newlines to reach linesToSkip.
+// countNewlinesInBuf returns the offset after the linesToSkip-th newline, -1 when
+// buf ends before it, and the updated count.
 func countNewlinesInBuf(buf []byte, linesFound, linesToSkip int) (offset, newLinesFound int) {
 	for i, b := range buf {
 		if b != '\n' {
@@ -452,8 +355,6 @@ func countNewlinesInBuf(buf []byte, linesFound, linesToSkip int) (offset, newLin
 	return -1, linesFound
 }
 
-// CalculateTotalLines returns the total number of lines across rotated
-// and current log segments.
 func CalculateTotalLines(rs io.ReadSeeker, indices []int64, fileSize int64, meta LogMeta) (int, error) {
 	if meta.Finalized {
 		return int(meta.RotatedLines + meta.FinalLines), nil
@@ -480,9 +381,19 @@ func CalculateTotalLines(rs io.ReadSeeker, indices []int64, fileSize int64, meta
 	return int(meta.RotatedLines) + currentLines, nil
 }
 
-func CalculateLineOffset(rs io.ReadSeeker, indices []int64, line int, meta LogMeta) int64 {
-	offset, _ := calculateLineOffset(rs, indices, max(0, int64(line)-meta.RotatedLines))
-	return offset
+// seekToLine moves f, at the start of a segment whose first line is absolute
+// line segmentStart, to absolute line max(line, segmentStart), returned as
+// start. indices is the segment's sidecar index, or nil to skip linearly.
+func seekToLine(f io.ReadSeeker, indices []int64, segmentStart, line int64) (start int64, err error) {
+	start = max(line, segmentStart)
+	if start == segmentStart {
+		return start, nil
+	}
+	offset, err := calculateLineOffset(f, indices, start-segmentStart)
+	if err == nil || errors.Is(err, io.EOF) {
+		_, err = f.Seek(offset, io.SeekStart)
+	}
+	return start, err
 }
 
 func calculateLineOffset(rs io.ReadSeeker, indices []int64, localLine int64) (int64, error) {

@@ -15,10 +15,9 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
 
-// populatePlatformSample reads real host CPU and memory usage from /proc.
-// Memory used is total minus MemAvailable. CPU time comes from /proc/stat, which
-// the collector turns into a percentage between two readings; until there are
-// two, CPU is the 1-minute load average over the core count, capped at 100.
+// populatePlatformSample reads /proc. Used memory is total minus MemAvailable. The
+// collector turns the CPU time into a percentage between two readings; until then
+// CPU is the load average over the core count.
 func populatePlatformSample(s *model.MetricsSample) {
 	memTotal, memAvailable := getMemInfo()
 	if memTotal > 0 {
@@ -34,14 +33,12 @@ func populatePlatformSample(s *model.MetricsSample) {
 	s.CPUBusy, s.CPUTotal = getCPUTimes()
 }
 
-// memStallLimit is how much of the last 10 s some process spent waiting for
-// memory, in percent, before the machine counts as short of it.
+// memStallLimit is the percentage of the last 10 s some process waited for memory
+// at which the machine counts as short of it.
 const memStallLimit = 10.0
 
-// memPressureFiles are where the memory pressure is read, first found wins: the
-// cgroup v2 root as the daemon sees it, which in a container is the container,
-// so its memory limit counts (on a host it is the whole system), then the
-// system's.
+// memPressureFiles are tried in order. The cgroup v2 root is, in a container, the
+// container itself, so its memory limit counts.
 var memPressureFiles = []string{"/sys/fs/cgroup/memory.pressure", "/proc/pressure/memory"}
 
 // readMemPressure is nil on a kernel without PSI, or booted with psi=0.
@@ -54,8 +51,7 @@ func readMemPressure() *bool {
 	return nil
 }
 
-// memPressure reads the "some avg10" of a PSI memory.pressure file; nil if it
-// isn't there.
+// memPressure reads the "some avg10" of a PSI file; nil if it isn't there.
 func memPressure(psi string) *bool {
 	line, _, _ := strings.Cut(psi, "\n")
 	fields := strings.Fields(line)
@@ -75,9 +71,8 @@ func memPressure(psi string) *bool {
 // daemon runs on.
 const clockTick = 10 * time.Millisecond
 
-// getCPUTimes sums the host's busy and total CPU time from the first line of
-// /proc/stat: user nice system idle iowait irq softirq steal (guest time is
-// already in user and nice).
+// getCPUTimes reads the first line of /proc/stat: user nice system idle iowait irq
+// softirq steal (guest time is already in user and nice).
 func getCPUTimes() (busy, total time.Duration) {
 	data, err := os.ReadFile("/proc/stat")
 	if err != nil {

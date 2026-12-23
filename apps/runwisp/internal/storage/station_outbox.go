@@ -9,8 +9,8 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/storage/sqlcdb"
 )
 
-// OutboxUpdate is one stored execution update waiting for the station's ack.
-// Payload is the update's JSON without its seq, which is the row key.
+// OutboxUpdate is an execution update waiting for the station's ack. Payload is its
+// JSON without the seq, which is the row key.
 type OutboxUpdate struct {
 	Seq         int64
 	ExecutionID string
@@ -18,27 +18,26 @@ type OutboxUpdate struct {
 	Payload     []byte
 }
 
-// OutboxExecution is one execution with updates still in the outbox; Finished
-// is set when one of them reports it finished.
+// OutboxExecution has updates still in the outbox. Finished means one of them
+// reports its end.
 type OutboxExecution struct {
 	ExecutionID string
 	Finished    bool
 }
 
-// StationOutboxRepository stores execution updates until the station acks
-// them. Seq numbers only ever grow, across deletes and restarts.
+// StationOutboxRepository keeps execution updates until the station acks them. Seq
+// numbers only ever grow, across deletes and restarts.
 type StationOutboxRepository interface {
-	// AppendOutboxUpdate stores an update and returns the seq it was assigned.
+	// AppendOutboxUpdate returns the update's seq.
 	AppendOutboxUpdate(ctx context.Context, executionID string, finished bool, payload []byte) (int64, error)
 	// ListOutboxUpdates returns up to limit updates with seq > after, in order.
 	ListOutboxUpdates(ctx context.Context, after int64, limit int) ([]OutboxUpdate, error)
-	// AckOutboxUpdates deletes every update with seq <= seq.
+	// AckOutboxUpdates deletes every update up to and including seq.
 	AckOutboxUpdates(ctx context.Context, seq int64) error
-	// ListOutboxExecutions returns each execution with stored updates, oldest
-	// (by its first stored update) first.
+	// ListOutboxExecutions goes by each execution's first stored update, oldest
+	// first.
 	ListOutboxExecutions(ctx context.Context) ([]OutboxExecution, error)
-	// FirstOutboxSeq returns the lowest seq still stored for executionID, 0
-	// when none is.
+	// FirstOutboxSeq returns the lowest stored seq of executionID, 0 for none.
 	FirstOutboxSeq(ctx context.Context, executionID string) (int64, error)
 }
 
@@ -82,9 +81,9 @@ func (db *SQLiteDatabase) FirstOutboxSeq(ctx context.Context, executionID string
 	return db.q.FirstOutboxSeq(ctx, executionID)
 }
 
-// ResetStationInstall stores installID under key and, in the same
-// transaction, forgets everything the old install owed its station: the
-// unacked updates, the pending log uploads and the runs' execution ids.
+// ResetStationInstall stores installID under key and, in the same transaction,
+// forgets what the old install owed its station: unacked updates, pending log
+// uploads and the runs' execution ids.
 func (db *SQLiteDatabase) ResetStationInstall(ctx context.Context, key, installID string) error {
 	return db.inTx(ctx, func(q *sqlcdb.Queries) error {
 		for _, step := range []func(context.Context) error{q.DeleteAllOutboxUpdates, q.DeleteAllPendingLogUploads, q.ClearExecutionIDs} {

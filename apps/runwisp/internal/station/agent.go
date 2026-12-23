@@ -26,7 +26,6 @@ const (
 	featureUsageSeries  = "usage.series"
 )
 
-// execTypes maps each execution spec type to its feature name.
 var execTypes = map[string]string{
 	"shell":     "exec.shell",
 	"container": "exec.container",
@@ -35,14 +34,11 @@ var execTypes = map[string]string{
 	"config":    "exec.config",
 }
 
-// featureForExecType names the feature an execution spec type needs; known is
-// false for a type this daemon doesn't understand.
 func featureForExecType(execType string) (name string, known bool) {
 	name, known = execTypes[execType]
 	return name, known
 }
 
-// features reports every optional feature and whether it can be used now.
 func (client *Client) features() map[string]*protocol.FeatureStatus {
 	out := make(map[string]*protocol.FeatureStatus, len(execTypes)+4)
 	avail := client.handler.liveAvailability()
@@ -86,9 +82,8 @@ func backendFeature(s executor.BackendStatus) *protocol.FeatureStatus {
 	}
 }
 
-// missingFeatures refuses the command when this daemon lacks a required
-// feature or can't use it right now: forbidden when every one missing is
-// disabled by the operator, else unsupported. nil when it has them all.
+// missingFeatures refuses a command that needs features this daemon lacks:
+// forbidden when the operator disabled every one of them, else unsupported.
 func (client *Client) missingFeatures(requires []string) error {
 	have := client.features()
 	var missing []string
@@ -111,8 +106,6 @@ func (client *Client) missingFeatures(requires []string) error {
 	return newError(code, "missing required features: %s", strings.Join(missing, ", "))
 }
 
-// blockedError refuses a command whose feature is blocked: forbidden when the
-// operator turned it off, unsupported when this daemon can't provide it.
 func blockedError(blocker error) error {
 	if errors.As(blocker, new(DisabledError)) {
 		return newError(protocol.ErrorCodeForbidden, "%s", blocker.Error())
@@ -120,7 +113,6 @@ func blockedError(blocker error) error {
 	return newError(protocol.ErrorCodeUnsupported, "%s", blocker.Error())
 }
 
-// agentInfo identifies this daemon in hello and agent:update.
 func (client *Client) agentInfo() *protocol.AgentInfo {
 	host, _ := os.Hostname()
 	info := &protocol.AgentInfo{
@@ -171,8 +163,8 @@ func (client *Client) restart() (any, error) {
 	}}, nil
 }
 
-// upgrade answers agent:upgrade: it installs version from the daemon's own
-// release source, answers, then restarts onto it. One upgrade runs at a time.
+// upgrade answers agent:upgrade. It installs only from the daemon's own release
+// source, answers, then restarts onto the new version. One runs at a time.
 func (client *Client) upgrade(ctx context.Context, version string) (any, error) {
 	tag := "v" + strings.TrimPrefix(strings.TrimSpace(version), "v")
 	// IsRelease only checks the core version; the whole tag must be semver

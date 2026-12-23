@@ -1,12 +1,9 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Package smtp implements the email (SMTP) notify channel. It assembles a
-// multipart/alternative message — HTML rendered from the embedded template,
-// plus a plain-text alternative auto-derived from the HTML — and delivers it
-// via a transient connection per send. Connection reuse is intentionally
-// skipped: notification volume is tiny, per-send dials simplify TLS-mode
-// switching, and a fresh dial recovers cleanly from transient relay restarts.
+// Package smtp sends notifications through an SMTP relay as
+// multipart/alternative mail (HTML plus derived plain text). Every send opens a
+// new connection, which is simple and survives relay restarts.
 package smtp
 
 import (
@@ -33,12 +30,10 @@ const (
 	tlsModeOff      = "off"
 )
 
-// Channel is an SMTP notifier. cfg is the operator's config as New resolved it.
 type Channel struct {
 	cfg Config
 }
 
-// Config is the inputs the factory needs to build an SMTP Channel.
 type Config struct {
 	ID            string
 	Host          string
@@ -54,21 +49,15 @@ type Config struct {
 	BCC           []string
 	Backoff       notify.BackoffConfig
 	Renderer      render.Renderer
-	// NewClient is the dial-and-send seam. Tests substitute a stub that hits a
-	// local listener; nil means the default go-mail client.
+	// NewClient replaces the go-mail client; nil uses the real one.
 	NewClient func(host string, port int, tlsMode string, tlsSkipVerify bool, username, password string) (sender, error)
 }
 
-// sender is the subset of *gomail.Client the channel actually uses. Defining
-// it explicitly lets unit tests substitute a fake without standing up a real
-// SMTP server.
 type sender interface {
 	DialAndSendWithContext(ctx context.Context, messages ...*gomail.Msg) error
 }
 
-// New constructs an SMTP channel and validates the static configuration. The
-// dial happens later, on Execute — startup-time errors are restricted to
-// config-shape problems the loader is supposed to catch.
+// New only validates the config; the relay is first dialled in Execute.
 func New(cfg Config) (*Channel, error) {
 	if strings.TrimSpace(cfg.Host) == "" {
 		return nil, fmt.Errorf("smtp channel %q: host is required", cfg.ID)
@@ -101,9 +90,6 @@ func (c *Channel) ID() string                  { return c.cfg.ID }
 func (c *Channel) Close(context.Context) error { return nil }
 func (c *Channel) String() string              { return "smtp:" + c.cfg.ID }
 
-// Execute renders the event, assembles a multipart/alternative message, and
-// dials the relay. Retries are gated by SendError.IsTemp() — 4xx temporary
-// codes loop; 5xx and config-shape errors are returned as permanent.
 func (c *Channel) Execute(ctx context.Context, ev *notify.Event) error {
 	rendered, err := c.cfg.Renderer.Render(ev)
 	if err != nil {
@@ -147,8 +133,7 @@ func (c *Channel) buildMsg(subject, htmlBody, textBody string) (*gomail.Msg, err
 		return nil, err
 	}
 	m.Subject(subject)
-	// Plain text first; HTML supplied as the preferred alternative. RFC 2046
-	// requires the most preferred alternative last in multipart/alternative.
+	// RFC 2046 wants the most preferred alternative last, so HTML follows text.
 	m.SetBodyString(gomail.TypeTextPlain, textBody)
 	m.AddAlternativeString(gomail.TypeTextHTML, htmlBody)
 	m.SetGenHeader(gomail.HeaderUserAgent, "runwisp-notify/1")
@@ -157,7 +142,6 @@ func (c *Channel) buildMsg(subject, htmlBody, textBody string) (*gomail.Msg, err
 	return m, nil
 }
 
-// setAddresses populates the From/To/Cc/Bcc/Reply-To headers on m.
 func (c *Channel) setAddresses(m *gomail.Msg) error {
 	if err := m.From(c.cfg.From); err != nil {
 		return fmt.Errorf("from %q: %w", c.cfg.From, err)
@@ -201,10 +185,8 @@ func defaultClient(host string, port int, tlsMode string, tlsSkipVerify bool, us
 		opts = append(opts, gomail.WithTLSPolicy(gomail.TLSMandatory))
 	}
 	if tlsSkipVerify {
-		// Acceptable in operator-controlled environments only; surfaced via
-		// the tls_skip_verify TOML flag so it is never silently on. The
-		// MinVersion floor keeps the rest of the connection hardened even
-		// when the operator opts out of cert/hostname validation.
+		// Only the operator's tls_skip_verify turns certificate checks off. The
+		// MinVersion floor still applies then.
 		opts = append(opts, gomail.WithTLSConfig(&tls.Config{ //nolint:gosec // NOSONAR S4830,S5527: operator-opted-in via tls_skip_verify
 			MinVersion:         tls.VersionTLS12,
 			InsecureSkipVerify: tlsSkipVerify,
@@ -222,14 +204,9 @@ func defaultClient(host string, port int, tlsMode string, tlsSkipVerify bool, us
 	return gomail.NewClient(host, opts...)
 }
 
-// classify maps a go-mail SendError or net/smtp textproto.Error into the
-// retry loop's transient / permanent distinction. SendError carries an
-// explicit IsTemp() flag. textproto.Error is what bubbles up from go-mail's
-// dial sequence (HELO/STARTTLS/AUTH/MAIL/RCPT/DATA) when the server returns a
-// 4xx/5xx reply — go-mail wraps it as "dial failed: SMTP AUTH failed: ..."
-// without going through SendError, so we check both shapes. Anything else is
-// treated as transient (network blip, dial timeout) so the retry loop gets a
-// chance.
+// classify marks an error permanent or transient for the retry loop. A 4xx/5xx
+// reply while go-mail dials (HELO, STARTTLS, AUTH) arrives as a textproto.Error
+// without a SendError, so both are checked. Anything else is transient.
 func classify(err error) error {
 	if sendErr, ok := errors.AsType[*gomail.SendError](err); ok {
 		if sendErr.IsTemp() {
@@ -243,9 +220,8 @@ func classify(err error) error {
 	return err
 }
 
-// normalizeTLSMode resolves the operator-supplied tls knob, falling back to a
-// port-derived default when empty. 465 → implicit; everything else →
-// starttls (including 25 and 587).
+// normalizeTLSMode derives an empty tls setting from the port: 465 is implicit
+// TLS, everything else STARTTLS.
 func normalizeTLSMode(mode string, port int) string {
 	mode = strings.ToLower(strings.TrimSpace(mode))
 	switch mode {
@@ -258,27 +234,14 @@ func normalizeTLSMode(mode string, port int) string {
 	return tlsModeSTARTTLS
 }
 
-// tagRE strips HTML element boundaries; the auto-derived plain-text
-// alternative does not need to preserve markup.
 var tagRE = regexp.MustCompile(`<[^>]+>`)
 
-// wsRE collapses runs of horizontal whitespace introduced by tag removal.
 var wsRE = regexp.MustCompile(`[ \t]+`)
 
-// blankLineRE collapses runs of blank lines down to one, so a stripped layout
-// reads as paragraphs rather than a half-broken wall.
 var blankLineRE = regexp.MustCompile(`\n{3,}`)
 
-// htmlToText derives a usable plain-text alternative from the HTML body.
-// Strategy:
-//   - convert <br>, <p>, </p>, </div>, </h?>, </li> to line breaks first;
-//   - drop every other tag;
-//   - decode HTML entities;
-//   - collapse runs of whitespace and blank lines.
-//
-// The result is not a faithful rendering — it is the safety net for terminal
-// MUAs that have no HTML pipeline. Operators with stricter requirements
-// supply a template_path.
+// htmlToText derives the plain-text alternative for mail clients that don't
+// render HTML. It is not a faithful rendering; template_path is there for more.
 func htmlToText(s string) string {
 	r := strings.NewReplacer(
 		"<br>", "\n",

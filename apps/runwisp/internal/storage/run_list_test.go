@@ -188,7 +188,7 @@ func TestRunFilterMeansTheSameEverywhere(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, idsWhere(f, ended), sorted(refIDs(refs)), "resolve ended")
 
-			alreadyDeleted, err := db.matchAllRefs(ctx, sel, sqlPart{sql: "deleted_at IS NOT NULL"})
+			alreadyDeleted, err := db.selectorRefs(ctx, sel, sqlPart{sql: "deleted_at IS NOT NULL"})
 			require.NoError(t, err)
 			refs, err = db.SoftDeleteRuns(ctx, sel, time.Now())
 			require.NoError(t, err)

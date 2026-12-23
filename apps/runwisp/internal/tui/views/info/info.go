@@ -1,12 +1,12 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+// Package info renders the TUI's Info page about the daemon and its config.
 package info
 
 import (
 	"fmt"
 	"strings"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -15,36 +15,20 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
 )
 
-// InfoView displays the daemon's identity, configuration, tasks and warnings.
 type InfoView struct {
-	info   uikit.StartupInfo
-	loc    *time.Location // the daemon's timezone
 	width  int
 	height int
 	scroll int
 
-	taskUsage map[string]model.ResourceUsage
-
 	contentHeight int
 }
 
-func NewInfoView(info uikit.StartupInfo) InfoView {
-	return InfoView{info: info, loc: uikit.ResolveLocation(info.Timezone)}
-}
-
-// SetSize updates dimensions and resets scroll if needed.
 func (v *InfoView) SetSize(w, h int) {
 	v.width = w
 	v.height = h
 	v.scroll = min(v.scroll, v.maxScroll())
 }
 
-// SetTaskUsage replaces the live per-task CPU and memory shown in the task list.
-func (v *InfoView) SetTaskUsage(usage map[string]model.ResourceUsage) {
-	v.taskUsage = usage
-}
-
-// Update handles keyboard input for scrolling.
 func (v *InfoView) Update(msg tea.KeyPressMsg) {
 	switch msg.String() {
 	case "up", "k":
@@ -62,7 +46,6 @@ func (v *InfoView) Update(msg tea.KeyPressMsg) {
 	}
 }
 
-// ScrollBy scrolls by n lines, up when n is negative.
 func (v *InfoView) ScrollBy(n int) {
 	v.scroll += n
 	if n < 0 {
@@ -72,26 +55,25 @@ func (v *InfoView) ScrollBy(n int) {
 	}
 }
 
-func (v *InfoView) View() string {
+// View renders info, which must be the live one: a reload changes it.
+func (v *InfoView) View(info *uikit.StartupInfo) string {
 	w := v.width
 
-	lines := v.renderQuickInfoSection(w)
+	lines := renderQuickInfoSection(info, w)
 	lines = append(lines, sectionDivider(w)...)
-	lines = append(lines, v.renderConfigSection(w)...)
+	lines = append(lines, renderConfigSection(info, w)...)
 	lines = append(lines, sectionDivider(w)...)
-	lines = append(lines, v.renderTasksSection(w)...)
+	lines = append(lines, renderTasksSection(info, w)...)
 
-	if len(v.info.ScheduleWarnings) > 0 {
+	if len(info.ScheduleWarnings) > 0 {
 		lines = append(lines, sectionDivider(w)...)
-		lines = append(lines, v.renderWarningsSection(w)...)
+		lines = append(lines, renderWarningsSection(info, w)...)
 	}
 
 	lines = append(lines, uikit.PadLine("", w, uikit.ColorBg))
 	v.contentHeight = len(lines)
-
-	if v.scroll > 0 && v.scroll < len(lines) {
-		lines = lines[v.scroll:]
-	}
+	v.scroll = min(v.scroll, v.maxScroll())
+	lines = lines[v.scroll:]
 	if len(lines) > v.height {
 		lines = lines[:v.height]
 	}
@@ -106,28 +88,26 @@ func (v *InfoView) maxScroll() int {
 	return max(v.contentHeight-v.height, 0)
 }
 
-func (v *InfoView) renderQuickInfoSection(w int) []string {
+func renderQuickInfoSection(info *uikit.StartupInfo, w int) []string {
 	fields := []field{
-		{"Version", v.info.Version},
-		{"Web UI", v.info.WebURL()},
+		{"Version", info.Version},
+		{"Web UI", info.WebURL()},
 	}
-	if v.info.StationEnabled {
+	if info.StationEnabled {
 		fields = append(fields, field{"Station", "Connected"})
 	}
 	lines := append(sectionHead("Daemon", w), fieldLines(fields, w)...)
 
-	// Capabilities describe what a Station peer may dispatch, not what local
-	// TOML tasks can use, so they mean nothing without Station.
-	if v.info.StationEnabled && len(v.info.Capabilities) > 0 {
-		lines = append(lines, v.renderCapabilitiesLines(v.info.Capabilities, w)...)
+	// Capabilities describe what a Station peer may dispatch, so they mean nothing
+	// without Station.
+	if info.StationEnabled && len(info.Capabilities) > 0 {
+		lines = append(lines, renderCapabilitiesLines(info.Capabilities, w)...)
 	}
 
 	return lines
 }
 
-// renderCapabilitiesLines lists which task types (shell, container, compose,
-// http, ...) a Station peer may dispatch, labelled like the rows above it.
-func (v *InfoView) renderCapabilitiesLines(caps []model.CapInfo, w int) []string {
+func renderCapabilitiesLines(caps []model.CapInfo, w int) []string {
 	label := uikit.InfoLabelStyle.Render("Dispatch")
 	var capStrs []string
 	for _, capInfo := range caps {
@@ -149,30 +129,30 @@ func (v *InfoView) renderCapabilitiesLines(caps []model.CapInfo, w int) []string
 	return lines
 }
 
-func (v *InfoView) renderConfigSection(w int) []string {
+func renderConfigSection(info *uikit.StartupInfo, w int) []string {
 	return append(sectionHead("Configuration", w), fieldLines([]field{
-		{"Config", v.info.ConfigPath},
-		{"Data Dir", v.info.DataDir},
-		{"Database", v.info.DBPath},
-		{"Log Dir", v.info.LogDir},
-		{"Name", v.info.Name},
-		{"Fingerprint", v.info.Fingerprint},
+		{"Config", info.ConfigPath},
+		{"Data Dir", info.DataDir},
+		{"Database", info.DBPath},
+		{"Log Dir", info.LogDir},
+		{"Name", info.Name},
+		{"Fingerprint", info.Fingerprint},
 	}, w)...)
 }
 
-func (v *InfoView) renderTasksSection(w int) []string {
-	lines := sectionHead(fmt.Sprintf("Tasks (%d)", len(v.info.Tasks)), w)
+func renderTasksSection(info *uikit.StartupInfo, w int) []string {
+	lines := sectionHead(fmt.Sprintf("Tasks (%d)", len(info.Tasks)), w)
 
 	nameW := 0
-	for _, task := range v.info.Tasks {
+	for _, task := range info.Tasks {
 		nameW = max(nameW, lipgloss.Width(task.Name))
 	}
-	for _, task := range v.info.Tasks {
+	for _, task := range info.Tasks {
 		sched := uikit.ScheduleLabel(&task)
 		name := uikit.OnBg(uikit.ColorBg, uikit.ColorTextBright).Bold(true).Style().Width(nameW).Render(task.Name)
 		schedStyle := uikit.OnBg(uikit.ColorBg, uikit.ColorTextMuted).Render(sched)
 		line := bgIndent() + name + bgIndent() + schedStyle
-		if u, ok := v.taskUsage[task.Name]; ok {
+		if u, ok := info.TaskUsage[task.Name]; ok {
 			line += bgIndent() + uikit.OnBg(uikit.ColorBg, uikit.ColorRunning).Render(uikit.FormatUsage(u))
 		}
 		lines = append(lines, uikit.PadLine(line, w, uikit.ColorBg))
@@ -181,10 +161,10 @@ func (v *InfoView) renderTasksSection(w int) []string {
 	return lines
 }
 
-func (v *InfoView) renderWarningsSection(w int) []string {
+func renderWarningsSection(info *uikit.StartupInfo, w int) []string {
 	lines := sectionHead("Warnings", w)
 
-	for _, warn := range v.info.ScheduleWarnings {
+	for _, warn := range info.ScheduleWarnings {
 		warnStyle := uikit.OnBg(uikit.ColorBg, uikit.ColorWarning).Render("⚠ " + warn)
 		lines = append(lines, uikit.PadLine(bgIndent()+warnStyle, w, uikit.ColorBg))
 	}
@@ -192,7 +172,6 @@ func (v *InfoView) renderWarningsSection(w int) []string {
 	return lines
 }
 
-// sectionHead is a section's title with a blank line above and below.
 func sectionHead(title string, w int) []string {
 	return []string{
 		uikit.PadLine("", w, uikit.ColorBg),
@@ -208,7 +187,6 @@ func sectionDivider(w int) []string {
 
 type field struct{ label, value string }
 
-// fieldLines draws one labelled row per field that has a value.
 func fieldLines(fields []field, w int) []string {
 	var lines []string
 	for _, f := range fields {
@@ -221,7 +199,6 @@ func fieldLines(fields []field, w int) []string {
 	return lines
 }
 
-// bgIndent is the two-column left indent on the page background.
 func bgIndent() string {
 	return lipgloss.NewStyle().Background(uikit.ColorBg).Render("  ")
 }

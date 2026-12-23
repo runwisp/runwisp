@@ -13,31 +13,23 @@ import (
 	"math"
 )
 
-// An archive is one gzip member (browsers' DecompressionStream rejects more)
-// whose deflate stream restarts every blockMinRaw raw bytes, at the end of a
-// line: each block is deflated by a fresh compressor, and every block but the
-// last ends with a sync flush, so it starts byte-aligned, refers to nothing
-// before it and inflates on its own from its offset. A reader reads a block's
-// raw length from it; past that the stream runs into the next block (or, cut
-// at its compressed length, ends without a final block).
+// An archive is one gzip member (browsers' DecompressionStream rejects more).
+// After every blockMinRaw raw bytes, at a line end, its deflate stream restarts
+// with a sync flush, so each block starts byte-aligned and inflates on its own.
 //
-// The block table rides in the gzip header's FEXTRA field as subfield "RB",
-// which gunzip and other readers skip: byte rbVersion, then per block
-// uvarint(compressed length) and uvarint(raw length). Compressed lengths
-// count from the first deflate byte, right after the header. An archive with
-// too many blocks for FEXTRA's 64 KiB keeps the layout and drops the table.
+// The block table is the gzip header's FEXTRA subfield "RB", which other
+// readers skip: byte rbVersion, then per block uvarint(compressed length) and
+// uvarint(raw length), counted from the first deflate byte. It is dropped when
+// it outgrows FEXTRA's 64 KiB.
 const (
 	blockMinRaw = 4 << 20
 	rbVersion   = 1
 )
 
-// archiveBlock is one entry of the RB table.
 type archiveBlock struct {
 	compressed, raw int64
 }
 
-// deflateBlocks deflates src into dst block by block and returns the block
-// table, the CRC-32 of src and its length.
 func deflateBlocks(dst io.Writer, src io.Reader) ([]archiveBlock, uint32, int64, error) {
 	buffered := bufio.NewWriter(dst)
 	out := &countingWriter{w: buffered}
@@ -70,8 +62,8 @@ func deflateBlocks(dst io.Writer, src io.Reader) ([]archiveBlock, uint32, int64,
 	return blocks, crc.Sum32(), total, buffered.Flush()
 }
 
-// copyBlock copies one block's raw bytes: blockMinRaw, then on to the end of
-// that line. eof reports nothing follows it.
+// copyBlock copies blockMinRaw bytes and on to the end of that line. eof
+// reports nothing follows.
 func copyBlock(dst io.Writer, in *bufio.Reader) (n int64, eof bool, err error) {
 	n, err = io.CopyN(dst, in, blockMinRaw)
 	if errors.Is(err, io.EOF) {
@@ -98,8 +90,6 @@ func copyBlock(dst io.Writer, in *bufio.Reader) (n int64, eof bool, err error) {
 	}
 }
 
-// gzipHeader is a gzip member header (no name, comment, mtime or header CRC)
-// carrying the RB block table when it fits.
 func gzipHeader(blocks []archiveBlock) []byte {
 	header := []byte{0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255} // ID1 ID2 CM=deflate FLG MTIME XFL OS=unknown
 	table := []byte{rbVersion}
@@ -118,7 +108,6 @@ func gzipHeader(blocks []archiveBlock) []byte {
 	return append(header, table...)
 }
 
-// gzipTrailer is a gzip member trailer: CRC-32 and size mod 2^32.
 func gzipTrailer(crc uint32, size int64) []byte {
 	trailer := binary.LittleEndian.AppendUint32(nil, crc)
 	return binary.LittleEndian.AppendUint32(trailer, uint32(size)) // ISIZE is the size mod 2^32

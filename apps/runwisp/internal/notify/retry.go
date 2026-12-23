@@ -24,7 +24,6 @@ type BackoffConfig struct {
 	Multiplier      float64
 }
 
-// DefaultBackoff is 1s → 60s per attempt with a 5m total budget.
 func DefaultBackoff() BackoffConfig {
 	return BackoffConfig{
 		InitialInterval: time.Second,
@@ -34,8 +33,8 @@ func DefaultBackoff() BackoffConfig {
 	}
 }
 
-// orDefaults fills every unset field from DefaultBackoff, so an omitted knob
-// never means "retry forever".
+// orDefaults fills unset fields, so an omitted setting never means "retry
+// forever".
 func (c BackoffConfig) orDefaults() BackoffConfig {
 	d := DefaultBackoff()
 	return BackoffConfig{
@@ -46,8 +45,8 @@ func (c BackoffConfig) orDefaults() BackoffConfig {
 	}
 }
 
-// ParseRetryAfterHeader extracts a delay from an HTTP Retry-After header.
-// Returns 0 when the header is absent, malformed, or a date in the past.
+// ParseRetryAfterHeader returns the Retry-After delay, 0 when it is absent,
+// malformed or in the past.
 func ParseRetryAfterHeader(h http.Header) time.Duration {
 	v := strings.TrimSpace(h.Get("Retry-After"))
 	if v == "" {
@@ -64,11 +63,9 @@ func ParseRetryAfterHeader(h http.Header) time.Duration {
 	return 0
 }
 
-// clampRetryAfter bounds a remote-supplied Retry-After / retry_after delay so a
-// hostile or misconfigured endpoint cannot stall a channel worker (and every
-// notification queued behind it) for an arbitrary duration. The honored delay
-// is capped at MaxInterval when set, otherwise MaxElapsedTime — keeping a 429
-// backoff within the same budget the exponential backoff already enforces.
+// clampRetryAfter caps a delay the remote asked for, so a hostile or
+// misconfigured endpoint can't stall a channel's worker and everything queued
+// behind it.
 func clampRetryAfter(d time.Duration, cfg BackoffConfig) time.Duration {
 	limit := cfg.MaxInterval
 	if limit <= 0 {
@@ -80,56 +77,42 @@ func clampRetryAfter(d time.Duration, cfg BackoffConfig) time.Duration {
 	return d
 }
 
-// IsPermanentHTTPStatus reports whether an HTTP response status should cause
-// the dispatcher to give up immediately (no further retries).
 func IsPermanentHTTPStatus(code int) bool {
 	return code >= 400 && code < 500 &&
 		code != http.StatusRequestTimeout && code != http.StatusTooManyRequests
 }
 
-// permanentError marks an error RetryWithBackoff must not retry.
 type permanentError struct{ err error }
 
 func (e *permanentError) Error() string { return e.err.Error() }
 func (e *permanentError) Unwrap() error { return e.err }
 
-// Permanent wraps err so RetryWithBackoff gives up immediately and returns err
-// itself (without the wrapper).
+// Permanent wraps err so RetryWithBackoff gives up at once and returns err
+// itself.
 func Permanent(err error) error { return &permanentError{err: err} }
 
-// retryOverrideKey is the context.Value key RetryWithBackoff uses to expose
-// its next-delay override to op, so op can call SetNextRetryInterval.
 type retryOverrideKey struct{}
 
-// SetNextRetryInterval overrides the delay RetryWithBackoff's retry loop
-// waits before its next call to op, using the ctx that RetryWithBackoff
-// passed into op. Intended for a server-supplied delay (e.g. HTTP 429
-// Retry-After) that op has already decided to honor: the loop then waits
-// exactly that long, once, instead of its own exponential interval. d <= 0, or
-// a ctx not sourced from RetryWithBackoff, is a no-op.
+// SetNextRetryInterval makes RetryWithBackoff wait d, once, before its next
+// attempt (e.g. for Retry-After). ctx is the one it passed to op. A no-op for d
+// <= 0 or any other ctx.
 func SetNextRetryInterval(ctx context.Context, d time.Duration) {
 	if override, ok := ctx.Value(retryOverrideKey{}).(*time.Duration); ok && d > 0 {
 		*override = d
 	}
 }
 
-// stopRetriesKey is the context.Value key for the channel withStopRetries
-// attaches; once it's closed, RetryWithBackoff stops scheduling retries.
 type stopRetriesKey struct{}
 
-// withStopRetries returns ctx carrying stop. After stop closes,
-// RetryWithBackoff still lets the attempt in flight finish but gives up instead
-// of waiting to retry, so a dead endpoint can't hold Service.Stop for its whole
-// deadline.
+// withStopRetries returns a ctx under which RetryWithBackoff gives up instead
+// of waiting once stop closes. The attempt in flight still finishes.
 func withStopRetries(ctx context.Context, stop <-chan struct{}) context.Context {
 	return context.WithValue(ctx, stopRetriesKey{}, stop)
 }
 
 // RetryWithBackoff runs op until it succeeds, returns a Permanent error, ctx
-// ends, retries are stopped (see withStopRetries), or the next wait would
-// exceed cfg.MaxElapsedTime. Waits follow cfg's
-// exponential curve with ±50% jitter. op is called with a context derived from
-// ctx that carries the loop's override slot (see SetNextRetryInterval).
+// ends, retries are stopped, or the next wait would exceed cfg.MaxElapsedTime.
+// op may call SetNextRetryInterval with the ctx it gets.
 func RetryWithBackoff(ctx context.Context, cfg BackoffConfig, op func(ctx context.Context) error) error {
 	cfg = cfg.orDefaults()
 	curve := backoff.Exponential{Initial: cfg.InitialInterval, Max: cfg.MaxInterval, Multiplier: cfg.Multiplier, Jitter: 0.5}
@@ -165,15 +148,13 @@ func RetryWithBackoff(ctx context.Context, cfg BackoffConfig, op func(ctx contex
 	}
 }
 
-// redactedError wraps err so Error() has secrets redacted from its message
-// while Unwrap() still exposes the original error for errors.Is/As.
 type redactedError struct {
 	err    error
 	secret string
 }
 
-// Error replaces every occurrence of the secret with "[redacted]". An empty
-// secret (e.g. an auth-less SMTP relay) leaves the message unchanged.
+// Error leaves the message alone when there is no secret (an auth-less relay):
+// replacing "" would mangle it.
 func (r *redactedError) Error() string {
 	if r.secret == "" {
 		return r.err.Error()
@@ -182,7 +163,6 @@ func (r *redactedError) Error() string {
 }
 func (r *redactedError) Unwrap() error { return r.err }
 
-// RedactError redacts secret from err's message while keeping the Unwrap
-// chain, so errors.Is still sees context.Canceled / DeadlineExceeded during
-// shutdown.
+// RedactError hides secret in err's message but keeps the Unwrap chain, so
+// errors.Is still sees a cancelled ctx.
 func RedactError(err error, secret string) error { return &redactedError{err: err, secret: secret} }

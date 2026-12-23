@@ -91,13 +91,13 @@ func TestToSSEEventData_DispatchesByEventType(t *testing.T) {
 func TestAppStreamHandler_NotifyHubSubscribedBeforeReplayFlush(t *testing.T) {
 	s, _, _, _ := setupServer(t)
 	hub := inapp.NewHub(32)
-	s.notifyHub = hub
+	s.opts.NotificationHub = hub
 
 	// Two ring events give the replay loop below a non-empty backlog: an
 	// empty backlog (a fresh, non-reconnecting client) completes instantly and
 	// never gives a concurrent publish a window to land in.
-	s.eventBus.Publish(events.EventRunCreated, events.RunEvent{Run: &model.Run{ID: ulid.Make().String()}})
-	s.eventBus.Publish(events.EventRunCreated, events.RunEvent{Run: &model.Run{ID: ulid.Make().String()}})
+	s.opts.EventBus.Publish(events.EventRunCreated, events.RunEvent{Run: &model.Run{ID: ulid.Make().String()}})
+	s.opts.EventBus.Publish(events.EventRunCreated, events.RunEvent{Run: &model.Run{ID: ulid.Make().String()}})
 
 	var mu sync.Mutex
 	var messages []sse.Message
@@ -169,7 +169,7 @@ func TestAppStreamHandler_SubscribedBeforeInitialPing(t *testing.T) {
 		first = false
 		mu.Unlock()
 		if isFirst {
-			s.eventBus.Publish(events.EventRunCreated, events.RunEvent{Run: &model.Run{ID: runID}})
+			s.opts.EventBus.Publish(events.EventRunCreated, events.RunEvent{Run: &model.Run{ID: runID}})
 		}
 		return nil
 	}
@@ -241,7 +241,7 @@ func TestAppStreamHandler_ResyncAfterPingWhenCursorUnsatisfiable(t *testing.T) {
 // the client is told to resync even when the event ring covers its cursor.
 func TestAppStreamHandler_ResumeWithNotificationsResyncs(t *testing.T) {
 	s, _, _, _ := setupServer(t)
-	s.notifyHub = inapp.NewHub(32)
+	s.opts.NotificationHub = inapp.NewHub(32)
 	s.appEvents = newAppEventLog(fakeclock.New(time.Unix(0, 0)).Now)
 	s.appEvents.ingest(events.Event{Type: events.EventRunCreated, Data: events.RunEvent{Run: &model.Run{ID: ulid.Make().String()}}})
 
@@ -270,7 +270,7 @@ func TestAppStreamHandler_NoResyncForSatisfiableCursor(t *testing.T) {
 func TestHumaGetRunActivity(t *testing.T) {
 	t.Run("explicit since goes through", func(t *testing.T) {
 		repo := new(testutil.MockRunRepository)
-		srv := &Server{db: repo}
+		srv := &Server{opts: Options{DB: repo}}
 		since := time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC)
 		want := &model.RunActivity{Since: since, Buckets: make([]model.RunActivityBucket, 3)}
 		repo.On("GetRunActivity", mock.Anything, since, 3).Return(want, nil)
@@ -282,7 +282,7 @@ func TestHumaGetRunActivity(t *testing.T) {
 
 	t.Run("zero since defaults to the hour hours-1 back", func(t *testing.T) {
 		repo := new(testutil.MockRunRepository)
-		srv := &Server{db: repo}
+		srv := &Server{opts: Options{DB: repo}}
 		repo.On("GetRunActivity", mock.Anything, mock.MatchedBy(func(since time.Time) bool {
 			first := time.Now().Truncate(time.Hour).Add(-23 * time.Hour)
 			return since.Equal(first) || since.Equal(first.Add(-time.Hour)) // an hour boundary may pass mid-test
@@ -295,7 +295,7 @@ func TestHumaGetRunActivity(t *testing.T) {
 
 	t.Run("a failed query is a 500", func(t *testing.T) {
 		repo := new(testutil.MockRunRepository)
-		srv := &Server{db: repo}
+		srv := &Server{opts: Options{DB: repo}}
 		repo.On("GetRunActivity", mock.Anything, mock.Anything, 24).Return(nil, assert.AnError)
 
 		_, err := srv.humaGetRunActivity(context.Background(), &RunActivityInput{Hours: 24})

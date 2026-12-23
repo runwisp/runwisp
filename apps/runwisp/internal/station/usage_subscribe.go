@@ -8,22 +8,21 @@ import (
 	"encoding/base64"
 	"time"
 
+	"github.com/runwisp/runwisp/apps/runwisp/internal/events"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/generated/protocol"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/procstat"
 )
 
 const (
-	// usagePollInterval is how often a follow looks for new buckets before the
-	// run has any; afterwards it waits one bucket.
-	usagePollInterval = 2 * time.Second
-	// chunkFrameOverhead is a generous estimate of one usage chunk's JSON
-	// framing beyond its data.
+	// usagePollInterval applies until the run has a bucket; then a follow waits one
+	// bucket.
+	usagePollInterval  = 2 * time.Second
 	chunkFrameOverhead = 128
 )
 
-// usageSubscription is one usage:subscribe: it sends a run's CPU and memory
-// history from byte offset of chunk on, each byte once.
+// usageSubscription sends a run's usage history from the cursor on, each byte
+// once.
 type usageSubscription struct {
 	sess    *session
 	replyTo string
@@ -32,8 +31,8 @@ type usageSubscription struct {
 	offset  int
 }
 
-// streamUsage serves usage:subscribe. The history only ever grows at its end,
-// so a live follow is the same read again, from where the last one stopped.
+// streamUsage serves usage:subscribe. The history only grows at its end, so a
+// follow is the same read again from where the last one stopped.
 func (s *session) streamUsage(ctx context.Context, id string, req protocol.UsageSubscribe) (any, error) {
 	if s.client.deps.UsageChunks == nil {
 		return nil, newError(protocol.ErrorCodeUnsupported, "this daemon keeps no usage history")
@@ -51,7 +50,7 @@ func (s *session) streamUsage(ctx context.Context, id string, req protocol.Usage
 	}
 	defer done()
 
-	finished, stop := followEnd(s.client.deps.EventBus, run.ID)
+	finished, stop := events.RunEnded(s.client.deps.EventBus, run.ID)
 	defer stop()
 	// Read before the history: a run that ended has all of it stored.
 	ended := s.client.runEnded(ctx, run)
@@ -79,8 +78,8 @@ func (s *session) streamUsage(ctx context.Context, id string, req protocol.Usage
 	}
 }
 
-// sendNew sends what the history gained past the cursor, and returns how long
-// its newest buckets are.
+// sendNew sends what is past the cursor and returns how long the newest buckets
+// are.
 func (sub *usageSubscription) sendNew(ctx context.Context) (wait time.Duration, err error) {
 	chunks, err := sub.sess.client.deps.UsageChunks(ctx, sub.runID)
 	if err != nil {
@@ -114,7 +113,6 @@ func (sub *usageSubscription) sendNew(ctx context.Context) (wait time.Duration, 
 	return wait, sub.send(batch)
 }
 
-// take returns the part of c past the cursor and moves the cursor behind it.
 func (sub *usageSubscription) take(c model.UsageChunk) (out protocol.UsageChunk, ok bool) {
 	from := 0
 	if c.Seq == sub.chunk {

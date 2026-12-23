@@ -15,7 +15,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// stopLocal backs --local.
 var stopLocal bool
 
 var stopCmd = &cobra.Command{
@@ -117,8 +116,8 @@ func runStop(cmd *cobra.Command, args []string, f Flags, attach bool) error {
 	return nil
 }
 
-// stopViaService delegates the stop to systemd/launchd and waits for the
-// process to actually exit (launchctl kill returns before the job dies).
+// stopViaService waits for the process to exit, as launchctl kill returns before
+// the job dies.
 func stopViaService(out io.Writer, installer autostart.Installer, opts autostart.InstallOptions, st autostart.Status, f Flags) error {
 	fmt.Fprintf(out, "Daemon is managed by %s — stopping %s...\n", serviceManagerName(st), filepath.Base(st.UnitPath))
 	if err := installer.Stop(context.Background(), opts); err != nil {
@@ -134,8 +133,8 @@ func stopViaService(out io.Writer, installer autostart.Installer, opts autostart
 	return nil
 }
 
-// warnCronMasked says so when a stop leaves the box with no scheduler at all:
-// the take-over masked cron, so none of those jobs run until RunWisp is back.
+// warnCronMasked says when a stop leaves the box with no scheduler: the take-over
+// masked cron, so its jobs wait until RunWisp is back.
 func warnCronMasked(out io.Writer, st autostart.Status) {
 	if st.CronUnit == "" || !st.CronMasked {
 		return

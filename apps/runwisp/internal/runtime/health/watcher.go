@@ -1,11 +1,9 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Package health decides, from a service's [services.*.health_check] probe,
-// when one live instance is healthy and when it has to be stopped as
-// unhealthy. It is pure policy: running the probe, reading the clock,
-// sleeping, and acting on the verdict are all injected, so the whole decision
-// sequence is deterministic under test.
+// Package health decides from a service's health_check when one instance is
+// healthy and when it must be stopped as unhealthy. The probe, clock, sleep and
+// the actions are injected, so the decisions are deterministic under test.
 package health
 
 import (
@@ -21,16 +19,12 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/runtime/retry"
 )
 
-// Watcher watches one service instance through its health-check probe.
+// Watcher watches one service instance.
 //
-// Before the probe first passes, failures are only reported: the instance is
-// still starting. It has until Started+HealthyAfter for that first pass — no
-// probe starts after the deadline — and missing it makes the instance
-// unhealthy. After the first pass, a failed check is retried the way a failed
-// task run is (Probe's retry_attempts / retry_delay / retry_backoff), and a
-// check still failing once the retries run out makes the instance unhealthy.
-// Checks follow Probe's cron; ticks that fall while a check or a retry chain
-// is running are skipped, never queued.
+// Failures before the first pass are only reported. That pass must come by
+// Started+HealthyAfter, and no probe starts later. After it, a failed check goes
+// through Probe's retry chain, and the instance is unhealthy once that runs out.
+// Ticks that fall during a check or a retry chain are skipped, never queued.
 type Watcher struct {
 	Probe        *model.Task
 	Schedule     cron.Schedule
@@ -38,19 +32,18 @@ type Watcher struct {
 	HealthyAfter time.Duration
 
 	Now func() time.Time
-	// Sleep blocks for d and reports whether ctx is still live afterwards.
+	// Sleep reports whether ctx is still live afterwards.
 	Sleep func(ctx context.Context, d time.Duration) bool
-	// Check runs the probe once.
 	Check func(ctx context.Context) executor.ProbeResult
 
-	// OnHealthy is called once, when the probe first passes.
+	// OnHealthy is called once.
 	OnHealthy func()
-	// Annotate reports what the watcher observed, for the instance's log.
+	// Annotate writes to the instance's log.
 	Annotate func(msg string)
 }
 
-// Watch runs until ctx ends, returning false, or until the instance has to be
-// stopped as unhealthy, returning true. The reason has been annotated by then.
+// Watch returns true when the instance must be stopped as unhealthy (the reason is
+// already annotated), false when ctx ended.
 func (w *Watcher) Watch(ctx context.Context) (unhealthy bool) {
 	if !w.awaitFirstPass(ctx) {
 		return ctx.Err() == nil
@@ -72,9 +65,7 @@ func (w *Watcher) Watch(ctx context.Context) (unhealthy bool) {
 	}
 }
 
-// awaitFirstPass checks until the probe first passes, reporting whether it
-// did. A false return with ctx still live means the healthy_after deadline
-// went by first (already annotated). Failures until then are only reported.
+// awaitFirstPass returns false with a live ctx when the deadline passed.
 func (w *Watcher) awaitFirstPass(ctx context.Context) bool {
 	deadline := w.Started.Add(w.HealthyAfter)
 	for {
@@ -100,9 +91,8 @@ func (w *Watcher) awaitFirstPass(ctx context.Context) bool {
 	}
 }
 
-// recovers runs the retry chain after a failed check on a healthy instance,
-// reporting whether a retry passed. A false return with ctx still live means
-// every retry failed and the instance is unhealthy (already annotated).
+// recovers runs the retry chain after a failed check. False with a live ctx means
+// every retry failed.
 func (w *Watcher) recovers(ctx context.Context, res executor.ProbeResult) bool {
 	checks := w.Probe.RetryAttempts + 1
 	w.Annotate(fmt.Sprintf("health check failed (1/%d): %s", checks, w.describe(res)))
@@ -124,21 +114,17 @@ func (w *Watcher) recovers(ctx context.Context, res executor.ProbeResult) bool {
 	return false
 }
 
-// check runs the probe once. done reports that ctx ended meanwhile: the probe
-// was cut short by the instance going away, so its result means nothing.
+// check's done means ctx ended during the probe, so the result says nothing.
 func (w *Watcher) check(ctx context.Context) (res executor.ProbeResult, done bool) {
 	res = w.Check(ctx)
 	return res, ctx.Err() != nil
 }
 
-// passed applies the probe's own `failures` policy, exactly as for a task run:
-// any outcome it doesn't classify as a failure is a pass.
+// passed applies the probe's own `failures` policy, as for a task run.
 func (w *Watcher) passed(res executor.ProbeResult) bool {
 	return !w.Probe.IsFailureReason(res.EndReason(), res.ExitCode, res.OutputMatched)
 }
 
-// describe renders one probe outcome for a log line: why it ended, then what
-// it printed, folded onto that one line.
 func (w *Watcher) describe(res executor.ProbeResult) string {
 	var outcome string
 	switch {
@@ -157,7 +143,6 @@ func (w *Watcher) describe(res executor.ProbeResult) string {
 	return outcome
 }
 
-// Sleep is the production Watcher.Sleep: a context-aware wait.
 func Sleep(ctx context.Context, d time.Duration) bool {
 	if d <= 0 {
 		return ctx.Err() == nil

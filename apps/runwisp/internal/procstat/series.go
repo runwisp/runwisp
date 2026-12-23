@@ -18,49 +18,42 @@ import (
 //	[0x02 version][interval_ms uvarint][cores uvarint]
 //	then per bucket [ΔCPU zz-varint][ΔRSS zz-varint]
 //
-// up to the end of the data. CPU is the average over the bucket in 0.1% of one
-// core, which a reader divides by cores for the share of the whole machine;
-// RSS is the highest reading inside it in KiB. Each is stored as the difference
-// from the bucket before it (from 0 for a chunk's first). Averages add up, so
-// the tasks of the machine history stack to its total. Buckets follow one
-// another without gaps from the chunk's start; where nothing was measured, a
-// new chunk starts.
+// CPU is the average over the bucket in 0.1% of one core; readers divide by cores.
+// RSS is the highest reading in it, in KiB. Each is the difference from the bucket
+// before (from 0 for the first). Buckets have no gaps; where nothing was measured,
+// a new chunk starts.
 //
-// The station stores and decodes the same bytes, so the format is part of its
-// protocol too: packages/asyncapi/asyncapi.yaml, "Usage series".
+// The station decodes the same bytes, so this is part of its protocol:
+// packages/asyncapi/asyncapi.yaml, "Usage series".
 const (
-	// seriesVersion 1 only ever came from unreleased builds, before the header
-	// carried the core count.
+	// Version 1 only existed in unreleased builds.
 	seriesVersion = 2
 
-	// Buckets get longer as a run ages: firstInterval for the first 30 of them,
-	// then twice as long for the next 30, and so on up to maxInterval.
+	// Buckets get longer as a run ages: firstInterval for the first 30, twice as
+	// long for the next 30, and so on up to maxInterval.
 	firstInterval = 2 * time.Second
 	maxInterval   = 64 * time.Second
 	bucketsPer    = 30
 
 	// maxChunkBytes keeps a chunk's row on one 4 KiB SQLite page.
 	maxChunkBytes = 3900
-	// flushEvery is how many new buckets a chunk gathers before it is stored.
-	flushEvery = 10
+	flushEvery    = 10
 )
 
-// sample is one stored bucket.
 type sample struct {
 	cpu int64 // 0.1% of one core
 	rss int64 // KiB
 }
 
-// bucket is a bucket still open: the CPU time used in it so far and the highest
-// RSS read.
+// bucket is a bucket still open: the CPU time used so far and the highest RSS.
 type bucket struct {
 	cpu time.Duration
 	rss int64 // KiB
 }
 
-// cpuUnits is CPU time used over dt in 0.1% of one core, rounded up and capped
-// at every core busy. Any change counts as at least 1, so 0 always means idle:
-// even a total that fell did so because a process that had used CPU exited.
+// cpuUnits is CPU time over dt in 0.1% of one core, rounded up and capped at every
+// core busy. Any change counts as at least 1, so 0 always means idle. A total only
+// falls when a process that had used CPU exited.
 func cpuUnits(used, dt time.Duration, cores int) int64 {
 	if used == 0 {
 		return 0
@@ -80,10 +73,9 @@ func intervalFor(age time.Duration) time.Duration {
 	return interval
 }
 
-// series builds one history: the chunk being filled and the bucket still open
-// after it. A run's buckets start at the run's start and get longer as it ages;
-// a fixed series (the machine history, history.go) has buckets of one length,
-// aligned to multiples of it since the epoch.
+// series builds one history: the chunk being filled and the open bucket. A run's
+// buckets start at its start and get longer; a fixed series (history.go) has one
+// length, aligned to multiples of it since the epoch.
 type series struct {
 	key      string // run ID, or a machine history series
 	seq      int
@@ -97,7 +89,7 @@ type series struct {
 	nonzero  bool
 
 	// fixed only: a chunk never runs over a multiple of span, so storage knows
-	// how far back one can reach; one that is all zeros is never stored.
+	// how far back one can reach. An all-zero chunk is never stored.
 	fixed bool
 	span  time.Duration
 
@@ -111,13 +103,12 @@ func newSeries(runID string, started time.Time, cores int) series {
 	return s
 }
 
-// newFixedSeries starts a series of the machine history; every chunk it writes
-// has seq as its Seq.
+// newFixedSeries starts a series of the machine history; its chunks all have seq as
+// their Seq.
 func newFixedSeries(key string, interval, span time.Duration, cores, seq int) series {
 	return series{key: key, seq: seq, fixed: true, interval: interval, span: span, cores: max(1, cores)}
 }
 
-// begin starts an empty chunk.
 func (s *series) begin(startMs int64, interval time.Duration) {
 	s.startMs, s.interval = startMs, interval
 	s.buckets, s.last, s.nonzero = 0, sample{}, false
@@ -125,8 +116,8 @@ func (s *series) begin(startMs int64, interval time.Duration) {
 	s.data = binary.AppendUvarint(s.data, uint64(s.cores))
 }
 
-// Synthesize builds the history a run would have left had each of its buckets
-// measured what at returns for that bucket's start. For demo data.
+// Synthesize builds the history a run would have left if each bucket had measured
+// what at returns, for demo data.
 func Synthesize(runID string, start, end time.Time, cores int, at func(age time.Duration) (cpuPercent float64, memoryBytes int64)) []model.UsageChunk {
 	var chunks []model.UsageChunk
 	keep := func(c model.UsageChunk) {
@@ -146,16 +137,15 @@ func Synthesize(runID string, start, end time.Time, cores int, at func(age time.
 	return chunks
 }
 
-// add takes one reading at a run's age (ignored by a fixed series): the CPU time
-// used since the reading before and the RSS in KiB. flush may be nil.
+// add takes one reading at a run's age, which a fixed series ignores: the CPU time
+// since the one before and the RSS in KiB. flush may be nil.
 func (s *series) add(now time.Time, age, used time.Duration, rss int64, flush func(model.UsageChunk)) {
 	nowMs := now.UnixMilli()
 	next := s.intervalAt(age)
 	if s.data == nil {
 		s.begin(s.align(nowMs, next), next)
 	}
-	// Where the open bucket starts, and how far past it this reading is. The
-	// wall clock can step back, or jump over buckets when the host sleeps.
+	// The wall clock can step back, or jump over buckets when the host sleeps.
 	step := s.interval.Milliseconds()
 	openMs := s.startMs + int64(s.buckets)*step
 	since := nowMs - openMs
@@ -186,8 +176,8 @@ func (s *series) intervalAt(age time.Duration) time.Duration {
 	return intervalFor(age)
 }
 
-// align is where a chunk starting at ms begins: there for a run, at the start of
-// the bucket ms falls in for a fixed series.
+// align is where a chunk starting at ms begins: at ms for a run, at the start of
+// its bucket for a fixed series.
 func (s *series) align(ms int64, interval time.Duration) int64 {
 	if !s.fixed {
 		return ms
@@ -195,12 +185,11 @@ func (s *series) align(ms int64, interval time.Duration) int64 {
 	return floorMs(ms, interval.Milliseconds())
 }
 
-// floorMs is ms rounded down to a multiple of step, before the epoch too.
+// floorMs rounds ms down to a multiple of step, before the epoch too.
 func floorMs(ms, step int64) int64 {
 	return ms - ((ms%step)+step)%step
 }
 
-// close appends the open bucket to the chunk.
 func (s *series) close(flush func(model.UsageChunk)) {
 	b := sample{cpu: cpuUnits(s.open.cpu, s.interval, s.cores), rss: s.open.rss}
 	s.data = binary.AppendVarint(s.data, b.cpu-s.last.cpu)
@@ -216,7 +205,6 @@ func (s *series) close(flush func(model.UsageChunk)) {
 	}
 }
 
-// seal stores the chunk and begins the next.
 func (s *series) seal(startMs int64, interval time.Duration, flush func(model.UsageChunk)) {
 	if s.buckets > 0 {
 		s.store(flush)
@@ -227,7 +215,6 @@ func (s *series) seal(startMs int64, interval time.Duration, flush func(model.Us
 	s.begin(startMs, interval)
 }
 
-// end closes the open bucket and stores what is left.
 func (s *series) end(flush func(model.UsageChunk)) {
 	if s.hasOpen {
 		s.close(flush)
@@ -248,7 +235,7 @@ func (s *series) store(flush func(model.UsageChunk)) {
 	}
 }
 
-// chunk copies out the chunk being filled; ok is false while it has no closed
+// chunk copies out the chunk being filled. ok is false while it has no closed
 // bucket.
 func (s *series) chunk() (c model.UsageChunk, ok bool) {
 	if s.buckets == 0 {
@@ -257,8 +244,8 @@ func (s *series) chunk() (c model.UsageChunk, ok bool) {
 	return model.UsageChunk{Series: s.key, Seq: s.seq, StartMs: s.startMs, Data: slices.Clone(s.data)}, true
 }
 
-// Interval is how long a chunk's buckets are; ok is false for data that isn't a
-// chunk of a known version.
+// Interval is how long a chunk's buckets are. ok is false for data of an unknown
+// version.
 func Interval(c model.UsageChunk) (interval time.Duration, ok bool) {
 	ms, _, _, err := header(c.Data)
 	return time.Duration(ms) * time.Millisecond, err == nil
@@ -266,7 +253,6 @@ func Interval(c model.UsageChunk) (interval time.Duration, ok bool) {
 
 var errTruncated = errors.New("usage chunk is cut short")
 
-// Decode returns a chunk's buckets.
 func Decode(c model.UsageChunk) ([]model.UsagePoint, error) {
 	interval, cores, rest, err := header(c.Data)
 	if err != nil {
@@ -294,8 +280,7 @@ func Decode(c model.UsageChunk) ([]model.UsagePoint, error) {
 	return points, nil
 }
 
-// header splits a chunk into its bucket length in ms, the machine's core count
-// and its buckets.
+// header splits a chunk into its bucket length in ms, core count and buckets.
 func header(data []byte) (intervalMs, cores int64, buckets []byte, err error) {
 	if len(data) == 0 {
 		return 0, 0, nil, errTruncated
@@ -314,9 +299,9 @@ func header(data []byte) (intervalMs, cores int64, buckets []byte, err error) {
 	return int64(ms), int64(c), data[1+n+m:], nil
 }
 
-// Downsample merges neighbouring points until each covers about 1/n of the
-// whole: CPU averaged over the time merged, memory the highest. It never merges
-// across a gap. The result can hold up to about 2n points, plus one per gap.
+// Downsample merges neighbouring points until each covers about 1/n of the whole:
+// CPU averaged, memory the highest. It never merges across a gap, so the result can
+// hold up to about 2n points plus one per gap.
 func Downsample(points []model.UsagePoint, n int) []model.UsagePoint {
 	if len(points) <= n {
 		return points

@@ -14,31 +14,23 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
 
-// daemonEnvPrefix marks daemon-internal environment variables (the admin
-// password, station token, and any future RUNWISP_* secret). They live in the
-// daemon's own process env but must never be inherited by a task child —
-// especially not by a run_user privilege drop. buildProcessEnv strips them
-// from the parent base so shell tasks match the container/compose backends,
-// which build env from task.Env/Secrets only.
+// daemonEnvPrefix marks the daemon's own variables (the admin password, the
+// station token). A task must never inherit them, least of all one running as
+// another user, so buildProcessEnv strips them from the parent.
 const daemonEnvPrefix = "RUNWISP_"
 
-// instanceIndexEnvKey names the variable holding a run's instance slot.
 const instanceIndexEnvKey = "RUNWISP_INSTANCE_INDEX"
 
-// InstanceIndexEnv is the layer that tells a run which instance slot it holds
-// (0 for tasks and single-instance services). Every backend layers it beneath
-// task.Env, so a task can still override it.
+// InstanceIndexEnv tells a run which instance slot it holds. Every backend
+// layers it beneath task.Env, so a task can override it.
 func InstanceIndexEnv(run *model.Run) map[string]string {
 	idx, _ := runSlot(run)
 	return map[string]string{instanceIndexEnvKey: strconv.Itoa(idx)}
 }
 
-// cleanEnvBase is the environment a host shell run with env_base = "clean"
-// starts from: the variables crond guarantees a job, and nothing else.
-//
-// HOME/USER/LOGNAME describe the account the child will actually run as. The
-// daemon's own account is the right answer here because a run-as identity, when
-// there is one, is layered over this base by the caller and wins.
+// cleanEnvBase is what a shell run with env_base = "clean" starts from: only
+// the variables crond guarantees a job. HOME, USER and LOGNAME are the daemon's
+// account; a run-as identity is layered on top by the caller.
 func cleanEnvBase(shellPath string) []string {
 	env := []string{"PATH=" + model.CleanEnvPath}
 	if shellPath != "" {
@@ -46,20 +38,17 @@ func cleanEnvBase(shellPath string) []string {
 	}
 	u, err := user.Current()
 	if err != nil {
-		// Not fatal: the run is still better off with a clean PATH than with the
-		// daemon's whole environment. Loud, though — a job that reads $HOME will
-		// behave differently and this is the only warning of it.
+		// Not fatal, but loud: a job that reads $HOME will behave differently, and this
+		// is the only warning of it.
 		slog.Warn("env_base=clean: cannot resolve the daemon's own account; this run gets no HOME/USER/LOGNAME", "err", err)
 		return env
 	}
 	return append(env, identityEnv(u.Username, u.HomeDir)...)
 }
 
-// buildProcessEnv merges KEY=VALUE entries from parent with successive overlay
-// maps. Later overlays override earlier ones; parent acts as the initial layer.
-// RUNWISP_*-prefixed keys are dropped from the parent base (daemon internals);
-// an overlay layer may still set one explicitly. Output is "KEY=VALUE" strings
-// sorted by key for deterministic process env.
+// buildProcessEnv merges overlay layers onto parent; later ones win. RUNWISP_*
+// keys are dropped from parent only, so a layer may still set one. Sorted by
+// key.
 func buildProcessEnv(parent []string, layers ...map[string]string) []string {
 	merged := make(map[string]string, len(parent))
 	for _, entry := range parent {
@@ -82,9 +71,7 @@ func buildProcessEnv(parent []string, layers ...map[string]string) []string {
 	return out
 }
 
-// splitEnvEntry parses a "KEY=VALUE" string. Entries without an '=' are
-// dropped: they aren't valid env syntax and the kernel would refuse them
-// anyway. An "=" inside the value is kept verbatim.
+// splitEnvEntry parses "KEY=VALUE"; ok is false without an '='.
 func splitEnvEntry(entry string) (key, value string, ok bool) {
 	idx := strings.IndexByte(entry, '=')
 	if idx <= 0 {

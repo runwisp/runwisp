@@ -233,18 +233,20 @@ func TestHandleHomePageClick_StarButtonOpensRepo(t *testing.T) {
 func TestHandleExecListClick_LocalYNegativeReturnsFocusOnly(t *testing.T) {
 	m := newTestModel(nil)
 	m.layout.homeH = 100 // mainHeaderHeight will exceed y
-	focusCmd := tea.Cmd(func() tea.Msg { return uikit.DebugLogMsg{Message: "focus"} })
-	_, cmd := m.handleExecListClick(0, focusCmd)
-	if cmd == nil {
-		t.Fatal("expected focusCmd to be returned when localY < 0")
+	newM, cmd := m.handleExecListClick(0)
+	if got, ok := newM.(Model); !ok || got.panelFocus != uikit.PanelMain {
+		t.Fatal("expected the main panel focused when localY < 0")
+	}
+	if cmd != nil {
+		t.Fatal("expected no command when localY < 0")
 	}
 }
 
 func TestHandleExecListClick_NoSelectedRunReturnsFocusOnly(t *testing.T) {
 	m := newTestModel(nil)
 	m.layout.homeH = 0
-	_, cmd := m.handleExecListClick(1, nil)
-	// No selected run → just focus cmd (nil here).
+	_, cmd := m.handleExecListClick(1)
+	// No selected run → just focus.
 	if cmd != nil {
 		t.Fatalf("expected nil cmd, got %v", cmd)
 	}
@@ -302,7 +304,7 @@ func TestHandleMouse_WheelDownPress(t *testing.T) {
 func TestCoalesced_BurstsRebuildOncePerWindow(t *testing.T) {
 	for name, msg := range map[string]tea.Msg{
 		"wheel":      tea.MouseWheelMsg{Button: tea.MouseWheelDown, X: 100, Y: 5},
-		"log line":   uikit.LogLineMsg{RunID: "r1"},
+		"log line":   uikit.LogStreamMsg{RunID: "r1"},
 		"daemon log": uikit.DaemonLogLineMsg{Line: "x"},
 	} {
 		t.Run(name, func(t *testing.T) {

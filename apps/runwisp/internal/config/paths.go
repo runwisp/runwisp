@@ -10,11 +10,8 @@ import (
 	"strings"
 )
 
-// resolvePath turns an operator-written path into an absolute one using a
-// single set of semantics shared by ${file:...} substitution, env_file /
-// secrets_file loading, and compose file resolution: absolute paths pass
-// through, "~" / "~/..." expands to the user's home directory, and anything
-// else joins onto baseDir (the declaring config file's directory).
+// resolvePath is the one rule for every path in the config: absolute stays, "~"
+// is the user's home, anything else joins onto baseDir.
 func resolvePath(baseDir, path string) (string, error) {
 	if filepath.IsAbs(path) {
 		return path, nil

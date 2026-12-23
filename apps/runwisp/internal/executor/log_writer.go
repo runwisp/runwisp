@@ -23,20 +23,13 @@ import (
 )
 
 const (
-	// defaultDiskCheckInterval is how many bytes between disk-space probes.
 	defaultDiskCheckInterval int64 = 10 * 1024 * 1024 // 10 MB
 )
 
-// LogWriter writes log output to a plain-text `.log` file, accompanied by a
-// single hidden sidecar container (see logutil.MetaPath) that holds the line
-// index, rotation metadata and progress-bar frame history.
-//
-// The container is created lazily: nothing is written to it until the run
-// produces something worth recording — the segment crosses LogIndexInterval
-// lines (1024), an in-place frame group settles, or the run closes (final
-// metadata). A short ten-line cron run therefore leaves just its `.log` plus a
-// container holding a single metadata record, and a plain `ls` of the log
-// directory shows only the `.log`.
+// LogWriter writes a plain-text `.log` file and a hidden sidecar next to it
+// (see logutil.MetaPath) with the line index, rotation metadata, frame history
+// and chat. The sidecar is opened on its first record, so a short run writes
+// just one at Close.
 type LogWriter struct {
 	mu       sync.Mutex
 	mainPath string
@@ -45,17 +38,14 @@ type LogWriter struct {
 	file     *os.File
 	metaFile *os.File // nil until the first sidecar record is appended
 
-	// indexStarted reports whether the current segment has begun recording the
-	// line index (i.e. crossed LogIndexInterval lines and backfilled the chunk-0
-	// entry). Reset to false on rotation.
+	// indexStarted is whether this segment has begun its line index. Reset on
+	// rotation.
 	indexStarted bool
 
-	// Size limiting
 	maxSize  int64  // 0 = unlimited
 	overflow string // model.LogOverflow* constants
 	kill     func() // stops the run as log_overflow, for kill mode
 
-	// Disk space monitoring
 	minFreeDisk       int64  // 0 = disabled
 	logDir            string // for statfs calls
 	lastDiskCheck     int64  // offset at last disk check
@@ -64,63 +54,52 @@ type LogWriter struct {
 	onDiskPressure    func(free, min int64, killedTask bool)
 	freeDisk          func(dir string) int64 // injected for tests; defaults to freeDiskSpace
 
-	// createSegment creates the fresh log file after a drop_old rotation moves
-	// the old segment into .prev. Injected for tests to simulate a create
-	// failure (e.g. ENOSPC) immediately following a successful rename;
-	// defaults to os.Create.
+	// createSegment is os.Create; tests inject a failure.
 	createSegment func(path string) (*os.File, error)
 
-	// renameFile moves the current segment into its .prev slot during
-	// rotation. Injected for tests to simulate a rename failure; defaults to
-	// os.Rename.
+	// renameFile is os.Rename; tests inject a failure.
 	renameFile func(oldpath, newpath string) error
 
-	// State
 	currentOffset int64
 	lineCount     int64
 	totalProduced int64 // total bytes the process output (before any truncation)
-	// stdoutLines and stderrLines count the process's lines per stream, dropped
-	// ones included, like totalProduced.
+	// The process's lines per stream, dropped ones included.
 	stdoutLines atomic.Int64
 	stderrLines atomic.Int64
 	truncated   bool
 	stopped     bool // drop_new mode or disk-full: no more writes accepted
 
-	// Rotation bookkeeping: cumulative counts from rotated-away files
+	// Cumulative counts from rotated-away segments.
 	rotatedLines int64
 	rotatedBytes int64
-	// prevSegmentStart is the global line number the segment currently sitting in
-	// the .prev slot started at (rotatedLines just before the most recent
-	// rotation). Persisted so readers number .prev correctly after 2+ rotations.
+	// prevSegmentStart is the global line number the .prev segment starts at, so
+	// readers number it correctly after more than one rotation.
 	prevSegmentStart int64
 
 	now func() time.Time // injected wall-clock; never call time.Now() inline
 }
 
-// LogWriterOpts configures a LogWriter.
 type LogWriterOpts struct {
 	LogPath  string
 	MaxSize  int64  // 0 = unlimited
 	Overflow string // model.LogOverflow* constants; defaults to drop_old
-	// Kill stops the run for kill mode (log_max_size and disk-pressure). The
-	// executor records the run as log_overflow, not stopped.
+	// Kill stops the run in kill mode. The executor records it as log_overflow.
 	Kill        func()
 	MinFreeDisk int64 // 0 = disabled
 	LogDir      string
-	// OnDiskPressure fires once per writer when min_free_space first trips.
-	// killedTask reports whether the writer also cancelled the task because
-	// Overflow == kill. Invoked synchronously under the writer's mutex,
-	// so the callback must not block.
+	// OnDiskPressure fires once, when min_free_space first trips. killedTask means
+	// the run was also stopped (kill mode). It is called under the writer's mutex,
+	// so it must not block.
 	OnDiskPressure func(free, min int64, killedTask bool)
-	// Now is the wall-clock source for system lines; nil defaults to time.Now.
+	// Now stamps system lines; nil means time.Now.
 	Now func() time.Time
 }
 
 func NewLogWriter(opts LogWriterOpts) (*LogWriter, error) {
 	f, err := os.Create(opts.LogPath)
 	if errors.Is(err, fs.ErrNotExist) {
-		// The caller made the directory just before this, but a retention or
-		// purge sweep may have removed it again as empty. Recreate it once.
+		// A retention sweep may just have removed the directory as empty. Recreate it
+		// once.
 		if os.MkdirAll(filepath.Dir(opts.LogPath), 0755) == nil {
 			f, err = os.Create(opts.LogPath)
 		}
@@ -134,8 +113,7 @@ func NewLogWriter(opts LogWriterOpts) (*LogWriter, error) {
 		now = time.Now
 	}
 
-	// The sidecar container is created lazily. Make sure no stale container or
-	// rotated-away segment from a prior run lingers at the same paths.
+	// The sidecar is created lazily, so remove a stale one from the same path.
 	metaPath := logutil.MetaPath(opts.LogPath)
 	_ = os.Remove(metaPath)
 	_ = os.Remove(logutil.PrevPath(opts.LogPath))
@@ -158,12 +136,9 @@ func NewLogWriter(opts LogWriterOpts) (*LogWriter, error) {
 	}, nil
 }
 
-// WriteLineEvent appends a single line for the given stream and returns the
-// absolute line number assigned by the writer (rotated_lines + line_count).
-// Returns -1 when the line is silently dropped (writer stopped, drop_new,
-// kill, disk-low, write error). The returned number is monotonically
-// non-decreasing across rotations and is the canonical `n` for log events on
-// the bus.
+// WriteLineEvent appends one line and returns its absolute line number, or -1
+// when the line was dropped. The number never goes back across rotations and is
+// the `n` of log events on the bus.
 func (w *LogWriter) WriteLineEvent(text, stream string) (int64, error) {
 	switch stream {
 	case logutil.StreamStdout:
@@ -176,17 +151,14 @@ func (w *LogWriter) WriteLineEvent(text, stream string) (int64, error) {
 	return lineNum, err
 }
 
-// OutputLines reports how many lines the process printed on stdout and on
-// stderr, counting lines the log dropped. System lines are not counted.
+// OutputLines counts the lines the process printed per stream, dropped ones
+// included and system lines not.
 func (w *LogWriter) OutputLines() (stdout, stderr int64) {
 	return w.stdoutLines.Load(), w.stderrLines.Load()
 }
 
-// WriteFrameHistory appends the whole-region frame history for a settled commit
-// group, keyed to the group's first committed line number (anchor). The sidecar
-// container is opened lazily on the first call, so logs without any in-place
-// output never create one. Best-effort and supplementary: a write failure is
-// returned but never affects the durable log.
+// WriteFrameHistory stores the frame history of a commit group under its first
+// line's number (anchor). Best-effort: a failure never affects the log.
 func (w *LogWriter) WriteFrameHistory(anchor int64, frames [][]string) error {
 	if len(frames) == 0 {
 		return nil
@@ -211,9 +183,8 @@ func (w *LogWriter) WriteFrameHistory(anchor int64, frames [][]string) error {
 	return nil
 }
 
-// WriteChatBlock records the current state of a chat block. It goes on after the
-// log has hit its size limit: a noisy command must not cost the operator the
-// agent's answer. Best-effort, like every sidecar record.
+// WriteChatBlock records a chat block's current state. It goes on after the
+// size limit: a noisy command must not cost the operator the agent's answer.
 func (w *LogWriter) WriteChatBlock(block model.ChatBlock) {
 	rec, err := logutil.ChatRecord(block)
 	if err != nil {
@@ -228,10 +199,8 @@ func (w *LogWriter) WriteChatBlock(block model.ChatBlock) {
 	w.appendRecord(rec)
 }
 
-// writeOneLine is the single mutex-guarded write path. Returns the absolute
-// line number assigned (or -1 if the line was dropped, including a genuine
-// write error, which is treated as a drop like disk-pressure and size-overflow
-// rather than surfaced to the caller) plus the bytes written (len(p) for drops).
+// writeOneLine is the single write path. It returns the line's number, or -1
+// when it was dropped, a write error included.
 func (w *LogWriter) writeOneLine(p []byte) (lineNum int64, written int, err error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -250,18 +219,13 @@ func (w *LogWriter) writeOneLine(p []byte) (lineNum int64, written int, err erro
 		return -1, len(p), nil
 	}
 
-	// Capture the assigned line number AFTER any rotation (which may have
-	// reset lineCount and bumped rotatedLines), BEFORE the write+increment.
+	// Read after any rotation, which changes both counters, and before the write.
 	assignedN := w.rotatedLines + w.lineCount
 
 	n, err := w.file.Write(p)
 	if err != nil {
-		// A genuine write error gets the same treatment as disk-pressure and
-		// size-overflow: stop the writer so every later line drops cheaply
-		// instead of repeating the same failing syscall for the rest of the
-		// run, and leave a SYSTEM line marking where output was lost (best
-		// effort — if the file is truly unusable this write fails too and is
-		// swallowed, same as any other writeSystemLine caller).
+		// Stop the writer, so later lines drop cheaply instead of repeating the failing
+		// syscall, and try to mark where output was lost.
 		w.stopped = true
 		w.truncated = true
 		w.writeSystemLine(fmt.Sprintf("Log output stopped: write error (%v). Process continues running.", err))
@@ -277,10 +241,8 @@ func (w *LogWriter) writeOneLine(p []byte) (lineNum int64, written int, err erro
 	return assignedN, n, nil
 }
 
-// checkDiskPressure periodically samples free disk space and stops the writer
-// when it drops below minFreeDisk. Fires OnDiskPressure once per writer
-// instance on the first threshold crossing. Must be called with mu held.
-// Returns true when the caller should drop the current write.
+// checkDiskPressure samples free disk space now and then and stops the writer
+// when it is low. True means drop this write. Caller holds mu.
 func (w *LogWriter) checkDiskPressure() bool {
 	if w.minFreeDisk <= 0 || w.currentOffset-w.lastDiskCheck <= w.diskCheckInterval {
 		return false
@@ -314,9 +276,8 @@ func (w *LogWriter) checkDiskPressure() bool {
 	return true
 }
 
-// handleSizeOverflow checks whether writing p would exceed the per-run maxSize
-// cap and enforces the configured overflow policy. Must be called with mu held.
-// Returns true when the caller should drop the current write.
+// handleSizeOverflow applies the overflow policy when p would exceed maxSize.
+// True means drop this write. Caller holds mu.
 func (w *LogWriter) handleSizeOverflow(p []byte) bool {
 	if w.maxSize <= 0 || w.currentOffset+int64(len(p)) <= w.maxSize {
 		return false
@@ -343,9 +304,8 @@ func (w *LogWriter) handleSizeOverflow(p []byte) bool {
 		if err := w.rotateTail(); err != nil {
 			slog.Error("Failed to rotate log file; log capture stopped", "err", err)
 		}
-		// rotateTail sets w.stopped on every rotation failure, even when w.file
-		// is still writable, since a broken rotation can no longer enforce
-		// log_max_size. Drop the current write like any other post-stop write.
+		// rotateTail stops the writer on every failure: a broken rotation can no longer
+		// enforce log_max_size.
 		if w.stopped {
 			return true
 		}
@@ -353,10 +313,8 @@ func (w *LogWriter) handleSizeOverflow(p []byte) bool {
 	return false
 }
 
-// ensureContainer lazily opens the sidecar container for appending. Returns
-// false (logging once) when the container cannot be created; callers then skip
-// the record — sidecar data is best-effort and its loss never affects the log.
-// Caller must hold mu.
+// ensureContainer opens the sidecar if needed. When it can't, the record is
+// skipped and the log goes on. Caller holds mu.
 func (w *LogWriter) ensureContainer() bool {
 	if w.metaFile != nil {
 		return true
@@ -370,8 +328,7 @@ func (w *LogWriter) ensureContainer() bool {
 	return true
 }
 
-// appendRecord appends one framed sidecar record, opening the container if
-// needed. Best-effort: failures are logged and swallowed. Caller must hold mu.
+// appendRecord appends one sidecar record, best-effort. Caller holds mu.
 func (w *LogWriter) appendRecord(rec []byte) {
 	if len(rec) == 0 || !w.ensureContainer() {
 		return
@@ -381,12 +338,10 @@ func (w *LogWriter) appendRecord(rec []byte) {
 	}
 }
 
-// updateSidecarsAfterWrite records line-index entries following a successful
-// line write. Must be called with mu held, before lineCount is incremented.
+// updateSidecarsAfterWrite must run before lineCount is incremented. Caller
+// holds mu.
 func (w *LogWriter) updateSidecarsAfterWrite() {
-	// Index policy: record a chunk offset only once the segment has produced a
-	// full chunk. Below that, the container holds no index records. The first
-	// crossing backfills the chunk-0 index entry.
+	// Index only full chunks, so a short log has no index records.
 	if w.lineCount > 0 && w.lineCount%logutil.LogIndexInterval == 0 {
 		w.ensureIndexBackfill()
 		if w.indexStarted {
@@ -395,14 +350,12 @@ func (w *LogWriter) updateSidecarsAfterWrite() {
 	}
 }
 
-// ensureIndexBackfill writes the chunk-0 index record the first time the segment
-// crosses LogIndexInterval lines, so readers can still locate line 0.
-// Subsequent calls are no-ops. Caller must hold mu.
+// ensureIndexBackfill writes the index record of line 0 when the first full
+// chunk is indexed. Caller holds mu.
 func (w *LogWriter) ensureIndexBackfill() {
 	if w.indexStarted {
 		return
 	}
-	// Chunk-0 index: line 0 sits at offset 0 in the segment.
 	w.appendRecord(logutil.IndexRecord(0))
 	w.indexStarted = true
 }
@@ -417,14 +370,10 @@ func (w *LogWriter) writeSystemLine(msg string) {
 	w.lineCount++
 }
 
-// rotateTail rotates the current log file to keep only the most recent output.
-// The rotated-away segment is renamed to its hidden .prev slot. The sidecar
-// container is rewritten to preserve run-scoped frame history while resetting
-// the segment-scoped line index; the new segment re-records its index lazily if
-// and when it crosses the threshold. Caller must hold mu.
+// rotateTail moves the current segment to its hidden .prev slot, replacing the
+// one there, and starts a new one. Caller holds mu.
 func (w *LogWriter) rotateTail() error {
-	// The segment about to move into .prev started at the current cumulative
-	// count; capture it before folding this segment's lines into the total.
+	// This segment starts at the count before its own lines are added.
 	w.prevSegmentStart = w.rotatedLines
 	w.rotatedLines += w.lineCount
 	w.rotatedBytes += w.currentOffset
@@ -436,12 +385,11 @@ func (w *LogWriter) rotateTail() error {
 		slog.Warn("Failed to close log file before rotation", "err", err)
 	}
 
-	// os.Rename atomically replaces an existing prevPath, so it is not removed
-	// first: that would destroy the previous segment if the rename then fails.
+	// Rename replaces prevPath atomically. Removing it first would lose the
+	// previous segment if the rename then fails.
 	prevPath := logutil.PrevPath(w.mainPath)
 
 	if err := w.renameFile(w.mainPath, prevPath); err != nil {
-		// Undo accumulation and re-open the original log for appending.
 		w.rotatedLines -= w.lineCount
 		w.rotatedBytes -= w.currentOffset
 		var reopenErr error
@@ -451,9 +399,8 @@ func (w *LogWriter) rotateTail() error {
 			slog.Error("Failed to re-open log file after rotation failure", "err", reopenErr)
 			return fmt.Errorf("failed to rotate log: %w", err)
 		}
-		// The file is writable again, but rotation (what enforces log_max_size)
-		// is broken, so continuing would grow the log past the cap. Stop capture
-		// and say so inline, the same treatment a write error gets.
+		// The file is writable again, but without rotation it would grow past the cap,
+		// so stop and say so inline.
 		w.stopped = true
 		w.truncated = true
 		w.writeSystemLine(fmt.Sprintf("Log output stopped: log rotation failed (%v). Process continues running.", err))
@@ -462,9 +409,7 @@ func (w *LogWriter) rotateTail() error {
 
 	f, err := w.createSegment(w.mainPath)
 	if err != nil {
-		// The old segment is already in .prev and w.file is closed, so every
-		// later write would fail against the closed handle. Stop the writer,
-		// mirroring the reopen-failure branch above.
+		// w.file is closed, so every later write would fail.
 		w.stopped = true
 		w.truncated = true
 		slog.Error("Failed to create new log file after rotation; log writer stopped", "err", err)
@@ -473,14 +418,11 @@ func (w *LogWriter) rotateTail() error {
 	w.file = f
 	w.currentOffset = 0
 	w.lineCount = 0
-	// lastDiskCheck tracks currentOffset, so reset it too or the
-	// (currentOffset - lastDiskCheck) throttle stays negative and disk-pressure
-	// checks never fire again for the rest of the run.
+	// It tracks currentOffset. Left as is, the throttle would stay negative and the
+	// disk would never be checked again in this run.
 	w.lastDiskCheck = 0
 	w.truncated = true
 
-	// Rewrite the container: keep frame history, reset the index, persist the
-	// new rotation counts so readers can compute virtual offsets.
 	if err := w.rewriteContainerForRotation(); err != nil {
 		slog.Warn("Failed to rewrite log sidecar after rotation", "err", err)
 	}
@@ -492,11 +434,9 @@ func (w *LogWriter) rotateTail() error {
 	return nil
 }
 
-// rewriteContainerForRotation truncates the sidecar container and rewrites it
-// with the run-scoped frame history and chat (which span the whole run) plus a
-// fresh rotation-metadata record. Segment-scoped index records are dropped; the new
-// segment re-records them lazily. This keeps the container from growing
-// without bound across repeated rotations. Caller must hold mu.
+// rewriteContainerForRotation keeps the sidecar's frame history and chat, which
+// span the whole run, and drops the old segment's index, so repeated rotations
+// don't grow it without bound. Caller holds mu.
 func (w *LogWriter) rewriteContainerForRotation() error {
 	old := logutil.ReadSidecar(w.mainPath)
 
@@ -542,12 +482,9 @@ func (w *LogWriter) Close() error {
 
 	w.writeTotalProducedLine()
 
-	// Persist finalized metadata so readers never need to scan the file. This
-	// also creates the container for short runs that produced no index/frames.
-	// PrevStart must be carried forward from the last rotation (see
-	// rewriteContainerForRotation) — sidecar records are last-write-wins, so
-	// omitting it here would zero out the .prev segment's real start line the
-	// moment the run ends.
+	// Final metadata saves readers from scanning the file. PrevStart must be
+	// repeated: the last record wins, so leaving it out would reset where the .prev
+	// segment starts.
 	w.appendRecord(logutil.MetaRecord(logutil.LogMeta{
 		RotatedLines: w.rotatedLines,
 		RotatedBytes: w.rotatedBytes,
@@ -556,18 +493,13 @@ func (w *LogWriter) Close() error {
 		Finalized:    true,
 	}))
 
-	// The `.prev` segment (if any) is NOT removed here: retention accounts
-	// for its size and deletes it with the run (see
-	// internal/runtime/retention.go, softdelete_purger.go), and a station
-	// run's log archive includes it before the upload deletes it
-	// (logutil.Segments). Deleting it on every Close would destroy the
-	// pre-rotation output of a run the instant it ends, before an operator
-	// can ever view or download it.
+	// The .prev segment must stay: it is part of the run's output until retention
+	// deletes the run, and a Station run's log archive includes it.
 
 	return errors.Join(append(syncAndClose(w.file), syncAndClose(w.metaFile)...)...)
 }
 
-// syncAndClose flushes f to disk and closes it. A nil f was never opened.
+// syncAndClose accepts a nil f, which was never opened.
 func syncAndClose(f *os.File) []error {
 	if f == nil {
 		return nil
@@ -575,8 +507,8 @@ func syncAndClose(f *os.File) []error {
 	return []error{f.Sync(), f.Close()}
 }
 
-// writeTotalProducedLine appends a system summary of total bytes produced when
-// any output was truncated. Caller must hold mu.
+// writeTotalProducedLine says how much was produced when any of it was dropped.
+// Caller holds mu.
 func (w *LogWriter) writeTotalProducedLine() {
 	if !w.truncated {
 		return
@@ -592,8 +524,7 @@ func (w *LogWriter) writeTotalProducedLine() {
 	}
 }
 
-// freeDiskSpace returns available bytes on the filesystem containing path,
-// or -1 if the check fails.
+// freeDiskSpace returns the bytes available at path, or -1 if the check fails.
 func freeDiskSpace(path string) int64 {
 	var stat syscall.Statfs_t
 	if err := syscall.Statfs(path, &stat); err != nil {

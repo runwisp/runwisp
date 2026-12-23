@@ -11,27 +11,22 @@ import (
 	"strings"
 )
 
-// ErrAborted is returned from a Prompter when the user declined.
 var ErrAborted = errors.New("autostart: aborted by user")
 
-// ErrNeedsYes is returned when stdin is not a TTY and --yes is missing.
 var ErrNeedsYes = errors.New("autostart: requires --yes when stdin is not a terminal")
 
 // ErrNeedsTerminal is ConfirmLiteral's refusal without a TTY: --yes doesn't
 // skip a literal-word prompt, so pointing at --yes would be a dead end.
 var ErrNeedsTerminal = errors.New("autostart: this asks you to type a word to confirm, so it needs a terminal")
 
-// Prompter is the user-confirmation seam. Production uses a TTY-aware
-// implementation; tests use autostarttest.ScriptedPrompter.
+// Prompter is the user-confirmation seam.
 type Prompter interface {
-	// Confirm asks a yes/no question. The default fires on bare Enter.
+	// Confirm asks a yes/no question. defaultYes is what a bare Enter answers.
 	Confirm(question string, defaultYes bool) (bool, error)
-	// ConfirmLiteral asks the user to type expected verbatim. Used
-	// for footgun guards like --purge.
+	// ConfirmLiteral asks the user to type expected verbatim.
 	ConfirmLiteral(question, expected string) error
 }
 
-// stdioPrompter is the production Prompter.
 type stdioPrompter struct {
 	in     *bufio.Reader
 	out    io.Writer
@@ -39,9 +34,9 @@ type stdioPrompter struct {
 	autoOK bool // --yes / non-interactive consent
 }
 
-// NewStdioPrompter wraps in/out. autoOK=true makes Confirm succeed without
-// reading from in (for --yes CI runs); without it, isTTY=false returns
-// ErrNeedsYes. ConfirmLiteral ignores autoOK and always needs a terminal.
+// NewStdioPrompter wraps in/out. autoOK makes Confirm succeed without reading;
+// otherwise isTTY=false returns ErrNeedsYes. ConfirmLiteral ignores autoOK and
+// always needs a terminal.
 func NewStdioPrompter(in io.Reader, out io.Writer, isTTY, autoOK bool) Prompter {
 	return &stdioPrompter{
 		in:     bufio.NewReader(in),
@@ -79,8 +74,6 @@ func (p *stdioPrompter) Confirm(question string, defaultYes bool) (bool, error) 
 }
 
 func (p *stdioPrompter) ConfirmLiteral(question, expected string) error {
-	// --yes does NOT skip the literal prompt — that's the whole
-	// point of the footgun guard.
 	if !p.isTTY {
 		return ErrNeedsTerminal
 	}

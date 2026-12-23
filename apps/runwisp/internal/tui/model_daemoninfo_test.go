@@ -86,6 +86,32 @@ func TestHandleReloadResult_AdoptsNewTimezone(t *testing.T) {
 	}
 }
 
+// The open Info page must show what a reload changed, not what the TUI started with.
+func TestHandleReloadResult_RefreshesInfoPage(t *testing.T) {
+	m := newTestModel([]model.Task{{Name: "old-task"}})
+	m.handleWindowSize(tea.WindowSizeMsg{Width: 120, Height: 60})
+	if !m.sidebar.Select(uikit.PageInfo, "") {
+		t.Fatal("Info page missing from the sidebar")
+	}
+	updated, _ := m.handleReloadResult(uikit.ReloadResultMsg{
+		Result: &model.ReloadResult{},
+		Info:   &model.DaemonInfo{Name: "renamed", Tasks: []model.Task{{Name: "new-task", Cron: "5 4 * * *"}}},
+	})
+	got, ok := updated.(Model)
+	if !ok {
+		t.Fatal("expected Model")
+	}
+	page := got.renderMainContent()
+	for _, want := range []string{"renamed", "Tasks (1)", "new-task"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("Info page lacks %q after a reload:\n%s", want, page)
+		}
+	}
+	if strings.Contains(page, "old-task") {
+		t.Error("Info page still lists the removed task")
+	}
+}
+
 // A poll that brings the first config warning adds a header row; the layout
 // must re-measure or the view overflows the screen and clicks land a row off.
 func TestHandleDaemonInfo_NewWarningRemeasuresHeader(t *testing.T) {

@@ -8,38 +8,31 @@ import (
 	"time"
 )
 
-// Shutdown terminates all active runs and waits for them to drain. Equivalent
-// to ShutdownWithDeadline(0) — no upper bound, runs settle on their own
-// per-task graceful_stop ladders.
+// Shutdown has no upper bound: each run settles on its graceful_stop.
 func (m *defaultTaskManager) Shutdown() {
 	m.ShutdownWithDeadline(0)
 }
 
-// BeginShutdown refuses every new run from here on (triggers, retries, queued
-// runs, held jittered fires) and leaves active runs alone. The daemon calls it
-// before stopping services; ShutdownWithDeadline calls it too. Idempotent.
+// BeginShutdown refuses every new run (triggers, retries, queued runs, held
+// jittered fires) and leaves active ones alone, so the daemon can call it before
+// it stops services. Idempotent.
 func (m *defaultTaskManager) BeginShutdown() {
 	m.isShutdown.Store(true)
-	// Cancel before the wg drain so any goroutine parked in waitForDelay exits
-	// now instead of holding the drain open.
+	// Before the wg drain, or a goroutine parked in waitForDelay would hold it
+	// open.
 	m.shutdownCancel()
-	// Abandon pending jittered fires and stop their breach timers so no held
-	// task starts a run after shutdown begins. Takes only the gate lock (no
-	// manager lock held here), preserving the gateMu → mu order.
+	// No manager lock is held here, which keeps the gateMu, then mu order.
 	m.gate.shutdown()
 }
 
-// CancelTaskRuns sends the stop signal to every active run of a non-service
-// task, so cron jobs start their graceful_stop at once while the daemon stops
-// services in dependency order. Call it after BeginShutdown. Queued runs stay
-// queued (BeginShutdown keeps them from starting) and services are left to
-// StopService; ShutdownWithDeadline cancels whatever remains.
+// CancelTaskRuns stops every active non-service run, so cron jobs start their
+// graceful_stop while the daemon stops services in dependency order. Call it after
+// BeginShutdown, which keeps queued runs from starting.
 func (m *defaultTaskManager) CancelTaskRuns() {
 	m.cancelActive(false)
 }
 
-// cancelActive cancels the active runs of every task, or of every non-service
-// task, and wakes the queue loops so they see the shutdown flag.
+// cancelActive also wakes the queue loops, so they see the shutdown flag.
 func (m *defaultTaskManager) cancelActive(withServices bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -54,11 +47,9 @@ func (m *defaultTaskManager) cancelActive(withServices bool) {
 	}
 }
 
-// ShutdownWithDeadline cancels every active run, waits up to deadline for
-// goroutines to exit cleanly, and on timeout SIGKILLs survivors so the
-// daemon can exit without leaving orphaned processes behind. Surviving runs
-// are recorded with ReasonDaemonStopped via the deadlineExceeded flag.
-// deadline <= 0 means "wait indefinitely".
+// ShutdownWithDeadline cancels every active run and waits. At the deadline it
+// SIGKILLs the rest, recorded as ReasonDaemonStopped, so no process is orphaned.
+// deadline <= 0 waits forever.
 func (m *defaultTaskManager) ShutdownWithDeadline(deadline time.Duration) {
 	m.BeginShutdown()
 	m.cancelActive(true)
@@ -80,10 +71,8 @@ func (m *defaultTaskManager) ShutdownWithDeadline(deadline time.Duration) {
 
 	select {
 	case <-done:
-		// All goroutines exited within the deadline.
 	case <-timer.C:
-		// Set the latch BEFORE force-killing so any goroutine that observes
-		// its own outcome after the kill records ReasonDaemonStopped.
+		// Set BEFORE the kill, so the runs it ends record ReasonDaemonStopped.
 		m.deadlineExceeded.Store(true)
 		m.forceKillSurvivors()
 		<-done
@@ -92,9 +81,7 @@ func (m *defaultTaskManager) ShutdownWithDeadline(deadline time.Duration) {
 	m.persistence.Shutdown()
 }
 
-// forceKillSurvivors fires the ForceKill closure on every active run so the
-// underlying processes die immediately, unblocking their executor.Wait
-// goroutines. Must be called only after m.deadlineExceeded is set.
+// forceKillSurvivors must be called only after deadlineExceeded is set.
 func (m *defaultTaskManager) forceKillSurvivors() {
 	m.mu.Lock()
 	defer m.mu.Unlock()

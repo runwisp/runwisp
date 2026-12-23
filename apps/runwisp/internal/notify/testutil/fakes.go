@@ -1,9 +1,7 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Package testutil holds fakes used across notify subpackages. They live in
-// their own package so unit tests can wire them up without exporting
-// implementation details from production code.
+// Package testutil holds the fakes shared by the notify subpackages' tests.
 package testutil
 
 import (
@@ -18,8 +16,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// NewFastBackoff returns a backoff tuned for tests: tiny intervals so retry
-// paths exercise their logic in milliseconds instead of seconds.
 func NewFastBackoff() notify.BackoffConfig {
 	return notify.BackoffConfig{
 		InitialInterval: 5 * time.Millisecond,
@@ -29,9 +25,6 @@ func NewFastBackoff() notify.BackoffConfig {
 	}
 }
 
-// NewFastTransport returns an HTTPProvider with a short client timeout and the
-// fast test backoff. Shared by every HTTP-backed channel test so the
-// transport shape lives in one place.
 func NewFastTransport() *notify.HTTPProvider {
 	return &notify.HTTPProvider{
 		Client:    &http.Client{Timeout: 2 * time.Second},
@@ -40,8 +33,6 @@ func NewFastTransport() *notify.HTTPProvider {
 	}
 }
 
-// NewTestRenderer builds a TemplateRenderer from the default template for the
-// given channel kind.
 func NewTestRenderer(t *testing.T, kind string) render.Renderer {
 	t.Helper()
 	body, err := render.LoadDefaultTemplate(kind)
@@ -51,8 +42,7 @@ func NewTestRenderer(t *testing.T, kind string) render.Renderer {
 	return r
 }
 
-// FakeChannel records every Execute call. Optionally returns a configured
-// error to simulate transient or permanent failures.
+// FakeChannel records every Execute call and can return a configured error.
 type FakeChannel struct {
 	IDValue string
 	Err     error
@@ -86,7 +76,6 @@ func (f *FakeChannel) Close(context.Context) error {
 	return nil
 }
 
-// Received returns a copy of every event Execute observed, in arrival order.
 func (f *FakeChannel) Received() []*notify.Event {
 	f.mu.Lock()
 	defer f.mu.Unlock()

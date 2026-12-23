@@ -8,9 +8,8 @@ import (
 	"net"
 )
 
-// probePortAvailable reports whether we can bind to host:port right now.
-// Returns nil if the port is free, or the bind error (typically EADDRINUSE).
-// The listener is closed immediately on success.
+// probePortAvailable returns nil when host:port can be bound right now, else the
+// bind error.
 func probePortAvailable(host string, port int) error {
 	ln, err := net.Listen("tcp", fmt.Sprintf("%s:%d", bindHost(host), port))
 	if err != nil {
@@ -19,7 +18,6 @@ func probePortAvailable(host string, port int) error {
 	return ln.Close()
 }
 
-// freePort asks the OS for a TCP port that is free on host right now.
 func freePort(host string) (int, error) {
 	ln, err := net.Listen("tcp", net.JoinHostPort(bindHost(host), "0"))
 	if err != nil {
@@ -29,8 +27,7 @@ func freePort(host string) (int, error) {
 	return ln.Addr().(*net.TCPAddr).Port, nil
 }
 
-// bindHost fills in the loopback address RunWisp binds by default, so an
-// empty --host still names something an operator can act on.
+// bindHost fills in the loopback address RunWisp binds by default.
 func bindHost(host string) string {
 	if host == "" {
 		return "127.0.0.1"
@@ -38,8 +35,7 @@ func bindHost(host string) string {
 	return host
 }
 
-// portConflictError builds the user-facing message shown when something
-// other than a RunWisp daemon is holding the configured port.
+// portConflictError is for a port held by something other than a RunWisp daemon.
 func portConflictError(host string, port int, cause error) error {
 	return &userFacingError{
 		title: fmt.Sprintf("port %d on %s is already in use by another process (%v)", port, bindHost(host), cause),

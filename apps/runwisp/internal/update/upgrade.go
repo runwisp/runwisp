@@ -24,23 +24,18 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/atomicfile"
 )
 
-// ReleasesURL is where release assets live, the same place get.runwisp.com
-// downloads from.
+// ReleasesURL is where release assets live.
 const ReleasesURL = "https://github.com/runwisp/runwisp/releases"
 
-// maxArchiveSize bounds a release download held in memory; real archives are
-// a fraction of this.
+// maxArchiveSize bounds a release download held in memory.
 const maxArchiveSize = 256 << 20
 
-// Method decides how to upgrade a binary installed via source (InstallSource)
-// that lives at exe (Executable). A non-nil argv is the package-manager command
-// that upgrades it; a non-empty refusal explains why `runwisp upgrade` can't;
-// both empty means the binary is ours to replace in place (SelfReplace). root
-// says whether we already run as root; the system package managers need it.
+// Method decides how to upgrade the binary at exe, installed via source. A non-nil
+// argv is the package manager's command, a non-empty refusal says why we can't, and
+// both empty means SelfReplace. root says whether we already run as root.
 //
-// npm-family installs are told apart by path rather than recorded at install
-// time: bun and pnpm skip lifecycle scripts by default, so the npm wrapper has
-// no install hook, but each manager's global tree has a fixed shape.
+// npm-family installs are told apart by path, because bun and pnpm skip lifecycle
+// scripts and leave no install hook to record it.
 func Method(source, exe string, root bool) (argv []string, refusal string) {
 	p := filepath.ToSlash(exe)
 	switch source {
@@ -74,7 +69,6 @@ func Method(source, exe string, root bool) (argv []string, refusal string) {
 	return nil, ""
 }
 
-// asRoot prefixes argv with sudo unless we already run as root.
 func asRoot(root bool, argv ...string) []string {
 	if root {
 		return argv
@@ -82,9 +76,8 @@ func asRoot(root bool, argv ...string) []string {
 	return append([]string{"sudo"}, argv...)
 }
 
-// LatestVersion returns the tag of the newest stable release (e.g. "v1.6.0").
-// GitHub answers /releases/latest with a redirect to /releases/tag/<tag> and
-// never points it at a draft or prerelease.
+// LatestVersion returns the newest stable tag ("v1.6.0"). GitHub redirects
+// /releases/latest to /releases/tag/<tag> and never to a draft or prerelease.
 func LatestVersion(ctx context.Context, client *http.Client, releasesURL string) (string, error) {
 	noFollow := *client
 	noFollow.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
@@ -106,10 +99,9 @@ func LatestVersion(ctx context.Context, client *http.Client, releasesURL string)
 	return tag, nil
 }
 
-// SelfReplace downloads the release archive for tag and goos/goarch, verifies
-// it against the release's checksums-sha256.txt, and atomically swaps the
-// runwisp binary inside it over exe. On any error exe is left untouched. A
-// running daemon keeps executing its old inode until it restarts.
+// SelfReplace downloads the release archive, verifies it against
+// checksums-sha256.txt, and atomically swaps the binary over exe. On any error exe
+// is left untouched. A running daemon keeps its old inode until it restarts.
 func SelfReplace(ctx context.Context, client *http.Client, releasesURL, tag, goos, goarch, exe string) error {
 	asset, err := assetName(goos, goarch)
 	if err != nil {
@@ -138,8 +130,8 @@ func SelfReplace(ctx context.Context, client *http.Client, releasesURL, tag, goo
 	return atomicfile.Write(exe, bin, 0o755)
 }
 
-// assetName maps Go's platform names onto the release archive naming
-// (runwisp-linux-x64.tar.gz, …).
+// assetName maps Go's platform names onto the archive names
+// (runwisp-linux-x64.tar.gz).
 func assetName(goos, goarch string) (string, error) {
 	arch := map[string]string{"amd64": "x64", "arm64": "arm64"}[goarch]
 	if (goos != "linux" && goos != "darwin") || arch == "" {
@@ -164,7 +156,6 @@ func fetch(ctx context.Context, client *http.Client, url string) ([]byte, error)
 	return io.ReadAll(io.LimitReader(res.Body, maxArchiveSize))
 }
 
-// checksumFor finds asset's hash in `sha256sum` output ("<hex>  <file>").
 func checksumFor(sums []byte, asset string) (string, error) {
 	sc := bufio.NewScanner(bytes.NewReader(sums))
 	for sc.Scan() {
@@ -175,7 +166,6 @@ func checksumFor(sums []byte, asset string) (string, error) {
 	return "", fmt.Errorf("no checksum for %s in checksums-sha256.txt", asset)
 }
 
-// extractBinary returns the "runwisp" member of a release .tar.gz.
 func extractBinary(archive []byte) ([]byte, error) {
 	gz, err := gzip.NewReader(bytes.NewReader(archive))
 	if err != nil {

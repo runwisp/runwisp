@@ -35,8 +35,8 @@ The local scheduler is not started — task scheduling is managed by the Station
 		if err := resolveStationEnv(stationFlags.EnvFile, cmd.Flags().Changed("env-file"), stationFlags.Token, stationFlags.URL); err != nil {
 			return err
 		}
-		// Without a terminal a station runner is headless by design (Docker,
-		// systemd), so don't let runDaemon log the "pass --no-tui" hint.
+		// Without a terminal a station runner is headless by design, so skip runDaemon's
+		// "pass --no-tui" hint.
 		if noTUI || !isInteractiveTerminal() {
 			return runDaemon(modeStation, flags, true)
 		}
@@ -54,17 +54,15 @@ data directory was copied from the same one keep disconnecting each other
 station sees the copy as a new install once it connects. The run updates and
 log uploads the old id still owed the station are dropped.`,
 	Args: cobra.NoArgs,
-	// Changes an existing data dir only, so it must not create one the way
-	// the root hook does.
+	// Changes an existing data dir only, so it must not create one.
 	PersistentPreRunE: func(cmd *cobra.Command, _ []string) error { return resolveFlags(cmd) },
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		return resetStationInstallID(cmd.Context(), cmd.OutOrStdout(), flags.DataDir)
 	},
 }
 
-// resetStationInstallID stores a fresh install id in dataDir's database. It
-// holds the daemon lock while it does, so it refuses while a daemon runs on
-// dataDir (which read the old id at boot and would keep presenting it) and
+// resetStationInstallID stores a fresh install id. It holds the daemon lock, so
+// it refuses while a daemon runs (which would keep presenting the old id) and
 // keeps one from starting halfway.
 func resetStationInstallID(ctx context.Context, out io.Writer, dataDir string) error {
 	dbPath := datadir.DBPath(dataDir)
@@ -89,9 +87,6 @@ func resetStationInstallID(ctx context.Context, out io.Writer, dataDir string) e
 	return nil
 }
 
-// runStationInteractive boots station mode the same way the bare `runwisp`
-// command boots standalone mode: attach to a daemon already running on this
-// data dir, or run one in this process with the TUI in front of it.
 func runStationInteractive(ctx context.Context, f Flags) error {
 	client := apiclient.NewUnix(localAPISocketPath(f))
 	if client.HealthCheck(ctx) == nil {
@@ -100,9 +95,8 @@ func runStationInteractive(ctx context.Context, f Flags) error {
 	return runDaemon(modeStation, f, false)
 }
 
-// resolveStationEnv loads the .env file (if present) and applies the --token /
-// --url overrides into the process environment, then requires a station token.
-// Shared by the `station` command and `demo --station`.
+// resolveStationEnv loads the .env file, applies the --token and --url overrides
+// to the process environment, then requires a station token.
 func resolveStationEnv(envFile string, envFileExplicit bool, token, url string) error {
 	if err := loadEnvFileInto(envFile, envFileExplicit); err != nil {
 		return err
@@ -127,10 +121,8 @@ func init() {
 	stationCmd.AddCommand(stationResetIDCmd)
 }
 
-// loadEnvFileInto loads the RUNWISP_* variables from the .env file into the
-// process environment, without overriding variables that are already set. If
-// the file is missing and was explicitly requested, an error is returned; a
-// missing default ".env" is silently ignored.
+// loadEnvFileInto never overrides variables that are already set. A missing file
+// is an error only when it was explicitly requested.
 func loadEnvFileInto(envFile string, envFileExplicit bool) error {
 	data, err := os.ReadFile(envFile)
 	if errors.Is(err, fs.ErrNotExist) && !envFileExplicit {
@@ -150,11 +142,8 @@ func loadEnvFileInto(envFile string, envFileExplicit bool) error {
 }
 
 // parseRunwispDotenv returns the RUNWISP_* assignments in a dotenv file. The
-// default .env usually belongs to the surrounding project, so every other
-// line, whatever its syntax, is skipped rather than rejected. Values follow
-// the common dotenv forms: an optional `export ` prefix, a double-quoted value
-// (with \n, \" and \\ escapes) or single-quoted value, either followed by an
-// optional comment, or an unquoted value ending at a ` #` comment.
+// default .env usually belongs to the surrounding project, so other lines are
+// skipped, never rejected.
 func parseRunwispDotenv(data string) map[string]string {
 	out := make(map[string]string)
 	for line := range strings.Lines(data) {
@@ -170,8 +159,8 @@ func parseRunwispDotenv(data string) map[string]string {
 	return out
 }
 
-// dotenvValue unquotes one trimmed dotenv value. An unterminated quote is
-// read as an unquoted value.
+// dotenvValue unquotes one trimmed value. An unterminated quote is read as an
+// unquoted value, which ends at a ` #` comment.
 func dotenvValue(v string) string {
 	if quoted, ok := dotenvUnquote(v); ok {
 		return quoted
@@ -185,9 +174,8 @@ func dotenvValue(v string) string {
 	return strings.TrimSpace(v)
 }
 
-// dotenvUnquote reads a value opening with ' or ", up to its closing quote.
-// Double quotes take \n, \" and \\ escapes. ok is false when v isn't quoted
-// or the quote never closes.
+// dotenvUnquote reads a quoted value. Double quotes take \n, \" and \\ escapes.
+// ok is false when v isn't quoted or the quote never closes.
 func dotenvUnquote(v string) (string, bool) {
 	if v == "" || (v[0] != '"' && v[0] != '\'') {
 		return "", false

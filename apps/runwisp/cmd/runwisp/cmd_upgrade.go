@@ -33,7 +33,6 @@ const (
 	restartLater = "later"
 )
 
-// idlePollInterval is how often `--restart=idle` re-checks for active runs.
 const idlePollInterval = 2 * time.Second
 
 // upgradeHTTP bounds every release request, the archive download included.
@@ -140,8 +139,7 @@ func runUpgrade(cmd *cobra.Command, f Flags, yesFlag bool, restartFlag string) e
 	return restartAfterUpgrade(cmd, f, choice, latest)
 }
 
-// isReleaseBuild reports whether this binary is a published release, the only
-// kind `runwisp upgrade` replaces.
+// isReleaseBuild: only a published release can be replaced by `runwisp upgrade`.
 func isReleaseBuild(current string) bool {
 	return version.IsOfficial() && update.IsRelease(current)
 }
@@ -175,8 +173,8 @@ func upgradeBinary(ctx context.Context, cmd *cobra.Command, argv []string, lates
 	return nil
 }
 
-// restartable reports whether there's a daemon here that upgrade can restart,
-// and otherwise prints how it gets the new version.
+// restartable reports whether upgrade can restart a daemon here, and otherwise
+// prints how it gets the new version.
 func restartable(cmd *cobra.Command, f Flags, latest string) bool {
 	ctx, out := cmd.Context(), cmd.OutOrStdout()
 	if !isDaemonRunning(f) {
@@ -192,8 +190,8 @@ func restartable(cmd *cobra.Command, f Flags, latest string) bool {
 	return true
 }
 
-// resolveRestartChoice returns flag when set, asks on a terminal, and falls
-// back to "later" otherwise so a script never restarts a daemon unasked.
+// resolveRestartChoice returns flag when set, asks on a terminal, and else says
+// "later", so a script never restarts a daemon unasked.
 func resolveRestartChoice(flag string, in io.Reader, out io.Writer, isTTY bool, latest string) (string, error) {
 	if flag != "" {
 		return flag, nil
@@ -237,8 +235,6 @@ func restartAfterUpgrade(cmd *cobra.Command, f Flags, choice, latest string) err
 	return nil
 }
 
-// waitForIdle blocks until no task runs are pending or running, printing the
-// runs it waits on whenever that set changes.
 func waitForIdle(ctx context.Context, client *apiclient.Client, out io.Writer, interval time.Duration) error {
 	var last string
 	for {

@@ -66,7 +66,7 @@ func TestFind_JumpMovesHighlight(t *testing.T) {
 // shown: the pane only held the tail and the jump silently did nothing.
 func TestLogSearchSelect_HitBeforeLoadedTailPagesOlderLinesIn(t *testing.T) {
 	m := openLog(newTestModel(nil), 2000, 2999)
-	updated, cmd := m.handleLogSearchSelect(logsearch.SelectMsg{TaskName: "t1", RunID: "r-1", Line: 101})
+	updated, cmd := m.handleLogSearchSelect(logsearch.SelectMsg{RunID: "r-1", Line: 101})
 	m = updated.(Model)
 	require.NotNil(t, cmd, "expected a fetch for the older lines")
 	assert.True(t, m.execView.LoadingOlder)

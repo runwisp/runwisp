@@ -12,8 +12,6 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/storage/sqlcdb"
 )
 
-// runFromRow maps a storage row to model.Run, dropping DeletedAt and decoding
-// params_json (corrupt JSON degrades to nil params, see decodeParams).
 func runFromRow(s sqlcdb.Run) model.Run {
 	return model.Run{
 		ID:            s.ID,
@@ -53,7 +51,6 @@ func runPtrFromRow(s sqlcdb.Run) *model.Run {
 	return &r
 }
 
-// runsFromRows maps a slice of storage rows to domain runs.
 func runsFromRows(rows []sqlcdb.Run) []model.Run {
 	out := make([]model.Run, 0, len(rows))
 	for _, r := range rows {
@@ -62,15 +59,6 @@ func runsFromRows(rows []sqlcdb.Run) []model.Run {
 	return out
 }
 
-// collectRunsByID maps storage rows into dst keyed by run ID. Used by retention,
-// which unions runs matched by age and by count into one dedup map.
-func collectRunsByID(dst map[string]model.Run, rows []sqlcdb.Run) {
-	for _, r := range rows {
-		dst[r.ID] = runFromRow(r)
-	}
-}
-
-// runToCreateParams maps a domain Run into sqlc CreateRun parameters.
 func runToCreateParams(r *model.Run) sqlcdb.CreateRunParams {
 	return sqlcdb.CreateRunParams{
 		ID:            r.ID,
@@ -102,7 +90,6 @@ func runToCreateParams(r *model.Run) sqlcdb.CreateRunParams {
 	}
 }
 
-// runToUpdateParams maps a domain Run into sqlc UpdateRun parameters.
 func runToUpdateParams(r *model.Run) sqlcdb.UpdateRunParams {
 	return sqlcdb.UpdateRunParams{
 		ExecutionID:   r.ExecutionID,
@@ -137,8 +124,7 @@ func runToUpdateParams(r *model.Run) sqlcdb.UpdateRunParams {
 	}
 }
 
-// signalColumn encodes Run.Signal for the nullable signal column: 0 (no
-// signal) stores NULL, which runFromRow reads back as 0.
+// signalColumn stores 0 (no signal) as NULL.
 func signalColumn(sig int) *int64 {
 	if sig <= 0 {
 		return nil
@@ -146,9 +132,8 @@ func signalColumn(sig int) *int64 {
 	return new(int64(sig))
 }
 
-// utcPtr normalizes a nullable time to UTC before it reaches SQLite, which
-// stores the offset verbatim, so TEXT comparisons (created_at >= ?) only order
-// correctly when every row shares one offset.
+// utcPtr converts to UTC. SQLite stores the offset as given, so comparisons as
+// text only order correctly when all rows share one.
 func utcPtr(t *time.Time) *time.Time {
 	if t == nil {
 		return nil
@@ -157,8 +142,6 @@ func utcPtr(t *time.Time) *time.Time {
 	return &u
 }
 
-// boolToInt64 encodes a flag for an INTEGER column (SQLite has no native
-// boolean); readers decode it with `!= 0`.
 func boolToInt64(b bool) int64 {
 	if b {
 		return 1
@@ -166,9 +149,7 @@ func boolToInt64(b bool) int64 {
 	return 0
 }
 
-// encodeParams serialises the resolved per-run parameter map for the
-// params_json column. An empty map stores NULL so zero-param runs round-trip
-// to nil. Marshalling a map[string]string cannot fail, so no error is surfaced.
+// encodeParams stores an empty map as NULL.
 func encodeParams(params map[string]string) *string {
 	if len(params) == 0 {
 		return nil
@@ -181,10 +162,8 @@ func encodeParams(params map[string]string) *string {
 	return &s
 }
 
-// decodeParams parses the params_json column back into a map. NULL/empty yields
-// a nil map (the zero-param case). A malformed value never fails the row: the
-// run still exists, only its params are unreadable, so it degrades to nil with
-// a warning rather than wedging an entire batch (e.g. GetPendingRuns on boot).
+// decodeParams turns NULL into nil. A malformed value only costs the params, with a
+// warning, or one row would block a whole batch such as GetPendingRuns at boot.
 func decodeParams(raw *string, runID string) map[string]string {
 	if raw == nil || *raw == "" {
 		return nil
@@ -197,8 +176,6 @@ func decodeParams(raw *string, runID string) map[string]string {
 	return m
 }
 
-// notificationFromSqlcdb maps a sqlcdb.Notification row to the public
-// Notification shape, decoding the occurrences JSON column.
 func notificationFromSqlcdb(s sqlcdb.Notification) (*Notification, error) {
 	occ, err := decodeOccurrences(s.OccurrencesJson)
 	if err != nil {
@@ -221,8 +198,6 @@ func notificationFromSqlcdb(s sqlcdb.Notification) (*Notification, error) {
 	}, nil
 }
 
-// pendingLogUploadFromRow maps a sqlcdb.PendingLogUpload row to the public
-// model.PendingLogUpload shape.
 func pendingLogUploadFromRow(s sqlcdb.PendingLogUpload) model.PendingLogUpload {
 	return model.PendingLogUpload{
 		ExecutionID: s.ExecutionID,

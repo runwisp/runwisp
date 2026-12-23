@@ -16,11 +16,9 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
 )
 
-// paramField is one editable row in the param form. Exactly one of the input
-// modes is active, decided by the declared parameter kind: flags toggle a
-// boolean, strict choices cycle a fixed list, combos cycle a fixed list plus a
-// trailing "custom" slot that reveals a free-text input, everything else edits
-// free text.
+// paramField is one editable row. Its declared kind decides the input: flags
+// toggle, strict choices cycle a fixed list, combos cycle a list plus a "custom"
+// slot with a free-text input, everything else is free text.
 type paramField struct {
 	param  model.TaskParam
 	input  textinput.Model // free text, and the combo "custom" value
@@ -29,20 +27,14 @@ type paramField struct {
 	combo  bool            // choices set and allow_custom == true (choices + custom slot)
 	opts   []string        // strict/combo choice options ("" = leave unset)
 	selIdx int             // index into opts; for a combo, len(opts) is the custom slot
-	// includeOverride sticks the operator's explicit include/omit choice for a
-	// free-text value field, made with ctrl+t. Nil means "auto": a blank field
-	// is omitted, a filled one is sent. Once set it no longer tracks emptiness,
-	// so the operator can force an empty string (include + blank) or drop a
-	// filled value (omit). Unused by flags and strict selectors.
+	// includeOverride is the operator's explicit ctrl+t choice for a free-text field.
+	// Nil means auto: blank is omitted, filled is sent. Unused by flags and strict
+	// selectors.
 	includeOverride *bool
 }
 
-// onCustom reports whether a combo selector sits on its trailing "custom" slot,
-// where the free-text input is active.
 func (f *paramField) onCustom() bool { return f.combo && f.selIdx == len(f.opts) }
 
-// cycleSel steps a combo/strict selector across its options and (for combos) the
-// custom slot, wrapping at both ends.
 func (f *paramField) cycleSel(delta int) {
 	n := len(f.opts)
 	if f.combo {
@@ -51,10 +43,7 @@ func (f *paramField) cycleSel(delta int) {
 	f.selIdx = (f.selIdx + delta + n) % n
 }
 
-// comboLabel is the text shown in the selector for a combo's current position:
-// the custom slot, an explicit "(unset)" for the optional empty slot, or the
-// chosen option verbatim.
-func (f *paramField) comboLabel() string {
+func (f *paramField) choiceLabel() string {
 	if f.onCustom() {
 		return "✎ custom…"
 	}
@@ -64,11 +53,9 @@ func (f *paramField) comboLabel() string {
 	return "(unset)"
 }
 
-// focusPart distinguishes the two focus stops a field can offer. Every field has
-// a focusMain stop (flag toggle / strict selector / combo selector / plain text
-// input); a combo sitting on its custom slot adds a focusCustom stop for the
-// revealed free-text input, so ←/→ there move the text cursor instead of cycling
-// the selector.
+// focusPart tells apart the two focus stops of a combo on its custom slot: the
+// selector, where ←/→ cycle, and the text input, where they move the cursor.
+// Every other field has only focusMain.
 type focusPart int
 
 const (
@@ -76,11 +63,9 @@ const (
 	focusCustom
 )
 
-// ParamFormDialog collects operator-supplied values for a task's declared
-// parameters before a manual trigger. It never *defines* parameters — kinds,
-// keys, choices and defaults all come from runwisp.toml; the form only gathers
-// values, mirroring the daemon's resolve rules so mistakes surface before the
-// request is sent.
+// ParamFormDialog collects values for a task's declared parameters before a
+// manual trigger. It mirrors the daemon's resolve rules, so mistakes surface
+// before the request is sent.
 type ParamFormDialog struct {
 	taskName string
 	fields   []paramField
@@ -88,15 +73,14 @@ type ParamFormDialog struct {
 	part     focusPart
 	submit   func(map[string]*string) tea.Cmd
 	errLine  string
-	// zones maps screen rows to fields for mouse hit-testing; rebuilt every
-	// View(). One entry per field, with absolute Y coordinates.
+	// zones is for mouse hit-testing, rebuilt every View(): one entry per field, in
+	// absolute rows.
 	zones []paramZone
 }
 
-// paramZone is a field's clickable screen region, in absolute rows. top..bottom
-// spans the whole field (label + value [+ custom] [+ description]); valueY is the
-// value row (click there activates flags/selectors); customY is the combo
-// custom-input row, or -1.
+// paramZone is a field's clickable region in absolute rows. top..bottom spans the
+// whole field, valueY is the value row, customY the combo's custom-input row or
+// -1.
 type paramZone struct {
 	field   int
 	top     int
@@ -105,8 +89,8 @@ type paramZone struct {
 	customY int
 }
 
-// NewParamFormDialog builds a form for the task's parameters. submit is invoked
-// with the collected identity→value map when the operator confirms a valid form.
+// NewParamFormDialog calls submit with the collected values when the operator
+// confirms a valid form.
 func NewParamFormDialog(taskName string, params []model.TaskParam, submit func(map[string]*string) tea.Cmd) *ParamFormDialog {
 	fields := make([]paramField, 0, len(params))
 	for _, p := range params {
@@ -123,8 +107,7 @@ func newParamField(p model.TaskParam) paramField {
 	case p.Kind == model.ParamFlag:
 		f.flagOn = p.Default != nil && *p.Default == "true"
 	case len(p.Choices) > 0:
-		// Optional choices get a leading "unset" slot so the operator can
-		// decline to supply a value; required ones must pick a member.
+		// Optional choices get a leading "unset" slot; required ones must pick a member.
 		if !p.Required {
 			f.opts = append(f.opts, "")
 		}
@@ -134,10 +117,6 @@ func newParamField(p model.TaskParam) paramField {
 			f.selIdx = max(optionIndex(f.opts, p.Default), 0)
 			break
 		}
-		// A selector over the declared choices plus a trailing "custom" slot: while
-		// a choice is selected the value is that choice; selecting custom reveals a
-		// free-text input the operator fills in. The TUI counterpart of the web
-		// ComboBox — pick or type, no floating popup.
 		f.combo = true
 		f.input = newTextInput(nil)
 		seedCombo(&f, p.Default)
@@ -147,10 +126,9 @@ func newParamField(p model.TaskParam) paramField {
 	return f
 }
 
-// seedCombo positions a combo field's selector from its declared default: a
-// default naming a listed choice highlights it; any other non-empty default is
-// taken as a custom value (selector on the custom slot, input pre-filled); an
-// absent/empty default starts on the first slot.
+// seedCombo positions a combo from its declared default: a listed choice is
+// highlighted, any other value pre-fills the custom slot, and no default starts
+// on the first slot.
 func seedCombo(f *paramField, def *string) {
 	if def == nil || *def == "" {
 		f.selIdx = 0
@@ -165,8 +143,6 @@ func seedCombo(f *paramField, def *string) {
 	f.input.CursorEnd()
 }
 
-// optionIndex returns the index of def within opts, or -1 when def is nil or
-// not a listed choice.
 func optionIndex(opts []string, def *string) int {
 	if def == nil {
 		return -1
@@ -185,10 +161,8 @@ func newTextInput(def *string) textinput.Model {
 	return ti
 }
 
-// supplied collects the operator-supplied map. Every declared parameter gets a
-// key so a blank field reads as an explicit omit (nil) rather than an absent key
-// the daemon would fill from the default — clearing a field means "don't pass
-// it", not "use the default".
+// supplied gives every declared parameter a key, so a blank field is an explicit
+// omit (nil). The daemon would fill an absent key from the default.
 func (d *ParamFormDialog) supplied() map[string]*string {
 	out := make(map[string]*string, len(d.fields))
 	for i := range d.fields {
@@ -197,10 +171,8 @@ func (d *ParamFormDialog) supplied() map[string]*string {
 	return out
 }
 
-// suppliedValue returns the pointer to send for a field: nil omits the parameter
-// (not passed at all), a non-nil pointer is the exact value to send including the
-// empty string. Flags always send "true"/"false"; an unset selector omits; a
-// free-text field auto-omits when blank unless the operator forced inclusion.
+// suppliedValue is what to send for a field: nil omits the parameter, any other
+// value, "" included, is sent as is.
 func (f *paramField) suppliedValue() *string {
 	switch {
 	case f.param.Kind == model.ParamFlag:
@@ -219,22 +191,12 @@ func (f *paramField) suppliedValue() *string {
 	}
 }
 
-// supportsInclude reports whether a field offers the ctrl+t include/omit toggle —
-// only free-text value fields (plain text, or a combo sitting on its custom slot),
-// where a blank value is ambiguous between "omit" and "empty string". Flags are
-// already a single on/off control; strict selectors omit via their "(unset)" slot.
+// supportsInclude: only free-text fields offer ctrl+t, as a blank there could mean
+// "omit" or "empty string".
 func (f *paramField) supportsInclude() bool {
-	if f.param.Kind == model.ParamFlag || f.strict {
-		return false
-	}
-	if f.combo {
-		return f.onCustom()
-	}
-	return true
+	return f.param.Kind != model.ParamFlag && !f.strict && (!f.combo || f.onCustom())
 }
 
-// included reports whether a free-text field's value is sent. The sticky override
-// wins; otherwise it auto-tracks emptiness (blank → omit).
 func (f *paramField) included() bool {
 	if f.includeOverride != nil {
 		return *f.includeOverride
@@ -242,15 +204,12 @@ func (f *paramField) included() bool {
 	return strings.TrimSpace(f.input.Value()) != ""
 }
 
-// toggleInclude flips and sticks the field's include/omit state, so a blank field
-// can be forced to send an empty string or a filled one dropped.
 func (f *paramField) toggleInclude() {
 	f.includeOverride = new(!f.included())
 }
 
-// includeMarker annotates a free-text field's value line with what it will send:
-// nothing for a plain value, "(omitted)" when dropped, "(empty)" when an empty
-// string is explicitly included.
+// includeMarker says what a free-text field will send: "(omitted)" when dropped,
+// "(empty)" for an included empty string, else nothing.
 func (f *paramField) includeMarker() string {
 	if !f.supportsInclude() {
 		return ""
@@ -264,8 +223,7 @@ func (f *paramField) includeMarker() string {
 	return ""
 }
 
-// Update dispatches input to the form. Returns a command (the submit command
-// when the operator confirms a valid form) and whether the dialog should close.
+// Update returns a command and whether the dialog should close.
 func (d *ParamFormDialog) Update(msg tea.Msg) (tea.Cmd, bool) {
 	switch msg := msg.(type) {
 	case tea.KeyPressMsg:
@@ -303,9 +261,6 @@ func (d *ParamFormDialog) handleKeyMsg(keyMsg tea.KeyPressMsg) (tea.Cmd, bool) {
 	return d.handleFieldKey(keyMsg)
 }
 
-// handleClick focuses the field under the click and, when the value row itself is
-// clicked, activates its control (toggle a flag, advance a selector). Clicking a
-// combo's custom-input row focuses that stop. A text field just gains focus.
 func (d *ParamFormDialog) handleClick(_, y int) {
 	for _, z := range d.zones {
 		if y < z.top || y > z.bottom {
@@ -325,11 +280,8 @@ func (d *ParamFormDialog) handleClick(_, y int) {
 	}
 }
 
-// activateOnClick advances the clicked control the way its primary key would:
-// flags toggle, strict/combo selectors step forward (wrapping). The combo
-// selector row (‹ … ›) stays clickable even on the custom slot — that's how you
-// click your way back off custom; the revealed custom input is a separate row
-// (customY), left to the keyboard. Plain text fields just gain focus.
+// activateOnClick acts like the control's primary key. A combo's selector row
+// stays clickable on the custom slot, as that is how a click leaves it.
 // ponytail: selectors only cycle forward on click; the wheel and ←/→ go back.
 func (d *ParamFormDialog) activateOnClick(i int) {
 	f := &d.fields[i]
@@ -346,15 +298,11 @@ func (d *ParamFormDialog) handleFieldKey(keyMsg tea.KeyPressMsg) (tea.Cmd, bool)
 		return nil, false
 	}
 	f := &d.fields[d.focus]
-	// ctrl+t toggles include/omit for a free-text field, before the textinput
-	// sees the key, so it never collides with editing. Lets the operator force an
-	// empty string (include + blank) or drop a filled value (omit).
+	// Before the textinput sees the key, so it never collides with editing.
 	if keyMsg.String() == "ctrl+t" && f.supportsInclude() {
 		f.toggleInclude()
 		return nil, false
 	}
-	// On the custom input stop every key edits text: ←/→ move the cursor like
-	// any other text field.
 	if d.part == focusCustom {
 		var cmd tea.Cmd
 		f.input, cmd = f.input.Update(keyMsg)
@@ -363,10 +311,8 @@ func (d *ParamFormDialog) handleFieldKey(keyMsg tea.KeyPressMsg) (tea.Cmd, bool)
 	return f.handleMainKey(keyMsg), false
 }
 
-// handleMainKey routes a key on a field's primary stop by kind: flags toggle,
-// strict and combo selectors cycle on ←/→, and a plain text field edits. A combo
-// selector only cycles here — its custom input lives on a separate stop, so ←/→
-// are never overloaded.
+// handleMainKey routes a key on a field's primary stop by kind. A combo only
+// cycles here; its custom input is a separate stop.
 func (f *paramField) handleMainKey(keyMsg tea.KeyPressMsg) tea.Cmd {
 	key := keyMsg.String()
 	switch {
@@ -387,10 +333,8 @@ func (f *paramField) handleMainKey(keyMsg tea.KeyPressMsg) tea.Cmd {
 	return nil
 }
 
-// toggleFlag flips a flag field. A flag is binary, so every key an operator
-// instinctively reaches for on a checkbox flips it: space/x, and the same
-// left/right (vim h/l) that cycle the neighbouring selectors — so the footer's
-// arrow hint is honest for flags too.
+// toggleFlag accepts space, x and the arrow keys that cycle selectors, so the
+// footer's arrow hint holds for flags too.
 func (f *paramField) toggleFlag(key string) {
 	switch key {
 	case "space", "x", "left", "right", "h", "l":
@@ -398,9 +342,8 @@ func (f *paramField) toggleFlag(key string) {
 	}
 }
 
-// trySubmit validates the collected values the same way the daemon will. On
-// success it returns the submit command and signals close; on failure it shows
-// the error inline and keeps the form open.
+// trySubmit validates like the daemon does. On failure it shows the error inline
+// and keeps the form open.
 func (d *ParamFormDialog) trySubmit() (tea.Cmd, bool) {
 	supplied := d.supplied()
 	if _, err := model.ResolveParamValues(d.paramList(), supplied); err != nil {
@@ -418,20 +361,11 @@ func (d *ParamFormDialog) paramList() []model.TaskParam {
 	return params
 }
 
-// hasCustomRow reports whether field i currently offers a second focus stop: a
-// combo sitting on its custom slot, whose revealed input is independently
-// focusable.
-func (d *ParamFormDialog) hasCustomRow(i int) bool {
-	return d.fields[i].combo && d.fields[i].onCustom()
-}
-
-// focusNext advances one focus stop: from a combo's selector into its revealed
-// custom input, otherwise to the next field's main stop (wrapping).
 func (d *ParamFormDialog) focusNext() {
 	if len(d.fields) == 0 {
 		return
 	}
-	if d.part == focusMain && d.hasCustomRow(d.focus) {
+	if d.part == focusMain && d.fields[d.focus].onCustom() {
 		d.part = focusCustom
 	} else {
 		d.focus = (d.focus + 1) % len(d.fields)
@@ -440,8 +374,6 @@ func (d *ParamFormDialog) focusNext() {
 	d.syncFocus()
 }
 
-// focusPrev steps back one focus stop: from a custom input back to its selector,
-// otherwise to the previous field, landing on its custom input when it has one.
 func (d *ParamFormDialog) focusPrev() {
 	if len(d.fields) == 0 {
 		return
@@ -450,17 +382,14 @@ func (d *ParamFormDialog) focusPrev() {
 		d.part = focusMain
 	} else {
 		d.focus = (d.focus - 1 + len(d.fields)) % len(d.fields)
-		if d.hasCustomRow(d.focus) {
+		if d.fields[d.focus].onCustom() {
 			d.part = focusCustom
 		}
 	}
 	d.syncFocus()
 }
 
-// syncFocus focuses the text input hosting the active stop and blurs the rest,
-// so only one cursor is ever visible. A plain text field hosts its input on the
-// main stop; a combo hosts its custom input on the custom stop. Flags and strict
-// selectors have no input.
+// syncFocus focuses only the text input of the active stop, so one cursor shows.
 func (d *ParamFormDialog) syncFocus() {
 	for i := range d.fields {
 		f := &d.fields[i]
@@ -484,14 +413,11 @@ func (d *ParamFormDialog) View(screenWidth, screenHeight int) string {
 
 	lines := modalHeader("Run "+d.taskName, innerWidth, uikit.ColorTextBright)
 	d.zones = d.zones[:0]
-	// Track the running *visual* row, not the slice length: a long value or
-	// description wraps inside modalLeftLine into several terminal rows, so one
-	// slice element can span multiple rows. Mapping clicks by slice index shifts
-	// every field below the first wrap.
+	// Track the visual row, not the slice index: a long value wraps into several
+	// rows, which would shift every click zone below it.
 	visual := visualRows(lines)
 	for i := range d.fields {
-		// Fit the input to the card: the custom row's 6-cell indent, the "> "
-		// prompt and the cursor cell.
+		// The custom row's 6-cell indent, the "> " prompt and the cursor cell.
 		d.fields[i].input.SetWidth(max(innerWidth-6-2-1, 8))
 		fieldLines := d.renderField(i, innerWidth)
 		top := visual
@@ -502,7 +428,7 @@ func (d *ParamFormDialog) View(screenWidth, screenHeight int) string {
 		}
 		lines = append(lines, fieldLines...)
 		visual = visualRows(lines)
-		// Card-line rows for now; shifted to absolute screen rows once laid out.
+		// Card rows for now, shifted to screen rows once laid out.
 		d.zones = append(d.zones, paramZone{
 			field: i, top: top, bottom: visual - 1, valueY: valueY, customY: customY,
 		})
@@ -515,7 +441,7 @@ func (d *ParamFormDialog) View(screenWidth, screenHeight int) string {
 	lines = append(lines, modalFooter(d.footerHint(), innerWidth)...)
 
 	box := renderModalBox(screenWidth, screenHeight, dialogWidth, uikit.ColorPrimary, lines)
-	// Card visual row r sits at screen row box.top+1+r (row 0 is the accent bar).
+	// Row 0 of the card is the accent bar.
 	off := box.top + 1
 	for k := range d.zones {
 		d.zones[k].top += off
@@ -528,10 +454,8 @@ func (d *ParamFormDialog) View(screenWidth, screenHeight int) string {
 	return box.view
 }
 
-// footerHint builds the dialog's key legend, leading with the action that
-// applies to the focused field's active stop so the bar never advertises a key
-// that does nothing here. The always-present keys (move, run, cancel) trail
-// every variant.
+// footerHint leads with the action of the focused stop, so it never advertises a
+// key that does nothing there.
 func (d *ParamFormDialog) footerHint() string {
 	const tail = "↑/↓ move · enter run · esc cancel"
 	lead := ""
@@ -567,8 +491,7 @@ func (d *ParamFormDialog) renderField(i, innerWidth int) []string {
 		prefix = "▶ "
 	}
 
-	// The include marker ("(omitted)" / "(empty)") rides the label row: on the
-	// value row it would sit past the input's padded width, far from the field.
+	// On the value row the marker would sit past the input's padded width.
 	out := []string{modalLeftLineRich(innerWidth,
 		modalSeg(prefix+label, labelFg),
 		modalSeg(f.includeMarker(), uikit.ColorTextMuted),
@@ -577,8 +500,6 @@ func (d *ParamFormDialog) renderField(i, innerWidth int) []string {
 	var value string
 	switch {
 	case f.param.Kind == model.ParamFlag:
-		// The label line already names the flag; the value line only shows its
-		// on/off state so the key isn't repeated.
 		box := "[ ]"
 		state := "off"
 		if f.flagOn {
@@ -586,21 +507,13 @@ func (d *ParamFormDialog) renderField(i, innerWidth int) []string {
 			state = "on"
 		}
 		value = box + " " + state
-	case f.strict:
-		cur := f.opts[f.selIdx]
-		if cur == "" {
-			cur = "(unset)"
-		}
-		value = "‹ " + cur + " ›"
-	case f.combo:
-		value = "‹ " + f.comboLabel() + " ›"
+	case f.strict, f.combo:
+		value = "‹ " + f.choiceLabel() + " ›"
 	default:
 		value = f.input.View()
 	}
 	if focused && f.param.Kind == model.ParamFlag {
-		// A focused flag carries its toggle keys inline, right at the control, so
-		// the operator never has to discover them by trial — the muted cue sits
-		// beside the [x]/[ ] state and disappears once focus moves on.
+		// Only the focused flag shows its toggle keys.
 		out = append(out, modalLeftLineRich(innerWidth,
 			modalSeg("    "+value, uikit.ColorText),
 			modalSeg("      space / ←→ toggle", uikit.ColorTextMuted),
@@ -610,9 +523,6 @@ func (d *ParamFormDialog) renderField(i, innerWidth int) []string {
 	}
 
 	if f.onCustom() {
-		// The custom slot reveals a fillable text input directly beneath the
-		// selector — its own focus stop, so it carries a caret when focused
-		// (alongside the input's own blinking cursor).
 		rowPrefix := "      "
 		if focused && d.part == focusCustom {
 			rowPrefix = "    ▸ "
@@ -625,9 +535,7 @@ func (d *ParamFormDialog) renderField(i, innerWidth int) []string {
 	return out
 }
 
-// visualRows counts the terminal rows a slice of rendered card lines occupies,
-// summing each element's wrapped height so click zones map to on-screen rows
-// rather than slice indices.
+// visualRows counts the terminal rows the lines occupy once wrapped.
 func visualRows(lines []string) int {
 	n := 0
 	for _, ln := range lines {
@@ -636,8 +544,6 @@ func visualRows(lines []string) int {
 	return n
 }
 
-// modalLeftLine renders a left-aligned full-width line on the modal surface,
-// the form counterpart to the centered modalSurfaceLine.
 func modalLeftLine(text string, innerWidth int, fg color.Color) string {
 	return uikit.OnBg(uikit.ColorBgLight, fg).
 		Style().Width(innerWidth).
@@ -645,8 +551,7 @@ func modalLeftLine(text string, innerWidth int, fg color.Color) string {
 		Render(text)
 }
 
-// modalIndentedLine is modalLeftLine with a hanging indent: text that wraps
-// continues under its own first column instead of the card's left edge.
+// modalIndentedLine is modalLeftLine with a hanging indent for wrapped text.
 func modalIndentedLine(indent int, text string, innerWidth int, fg color.Color) string {
 	return uikit.OnBg(uikit.ColorBgLight, fg).
 		Style().Width(innerWidth).
@@ -654,10 +559,7 @@ func modalIndentedLine(indent int, text string, innerWidth int, fg color.Color) 
 		Render(text)
 }
 
-// modalLeftLineRich renders a left-aligned full-width modal line built from
-// independently coloured segments (see modalSeg), padding the remainder to
-// innerWidth on the modal surface. The two-tone counterpart to modalLeftLine,
-// for rows where a value and a muted hint share one line.
+// modalLeftLineRich is modalLeftLine built from separately coloured segments.
 func modalLeftLineRich(innerWidth int, segments ...string) string {
 	return lipgloss.NewStyle().
 		Background(uikit.ColorBgLight).

@@ -19,20 +19,16 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
 )
 
-// This file owns how an import *reads*: the counts, the per-job rows, the
-// file-level notes, the verdict, and the epilogue that tells the operator where
-// their jobs landed and what to do next. An import that silently drops a job is
-// a bug, so every row the parser opened has to reach this output. The layout
-// itself lives in
-// import_report.go, which is pure; this file is the part that writes.
+// This file owns how an import reads. Every row the parser opened has to reach
+// this output, or a job would be dropped silently. The layout itself lives in
+// import_report.go.
 
-// importStyles carries the small palette shared by the import summaries.
 type importStyles struct {
 	ok, changed, attn, dim lipgloss.Style
 }
 
-// newImportStyles builds the shared palette from uikit's terminal shades,
-// which read on a light or a dark terminal without probing it.
+// newImportStyles uses uikit's terminal shades, which read on a light or a dark
+// terminal without probing it.
 func newImportStyles() importStyles {
 	return importStyles{
 		ok:      lipgloss.NewStyle().Foreground(uikit.ColorTermSuccess),
@@ -42,21 +38,16 @@ func newImportStyles() importStyles {
 	}
 }
 
-// importSource is what an import read from. It carries both the label the summary
-// names and the advice for retiring that source, so adding a third one can't
-// teach half the output about it and leave the other half silent.
+// importSource is what an import read from: its label, and the advice for
+// retiring it.
 type importSource struct {
 	label string
-	// stillRuns is the warning that importing did not retire the source. An import
-	// copies definitions; it does not disable anything, so until the operator turns
-	// the old scheduler off, both are running the same jobs. That is the most
-	// expensive thing this command can fail to mention — a backup that runs twice
-	// at 3am costs real money, and nothing else in the output implies cron stopped.
-	// It is given the result so it can name the exact units to turn off.
+	// stillRuns warns that importing did not disable the source, so until the
+	// operator turns it off both schedulers run the same jobs. It takes the result to
+	// name the exact units.
 	stillRuns func(*importer.Result) []string
 }
 
-// fixedLines is a stillRuns that says the same thing whatever was imported.
 func fixedLines(lines ...string) func(*importer.Result) []string {
 	return func(*importer.Result) []string { return lines }
 }
@@ -96,8 +87,8 @@ var (
 )
 
 // systemdStillRuns names the units to disable: the timer for a timer import,
-// since a timer-run service is static and can't be disabled itself, and the
-// service otherwise. A unit read from stdin has no name to give.
+// since its service is static and can't be disabled, else the service. A unit
+// read from stdin has no name to give.
 func systemdStillRuns(res *importer.Result) []string {
 	var units []string
 	for _, it := range res.Items() {
@@ -115,26 +106,18 @@ func systemdStillRuns(res *importer.Result) []string {
 	}
 }
 
-// importReport is everything the summary renders: the parsed result, what it was
-// parsed from, and whether the generated config actually loads. validationErr
-// lives here rather than only inside the epilogue closure because the verdict
-// line needs it too — see importFooterLine.
+// validationErr is why the generated config doesn't load, nil when it does.
 type importReport struct {
 	res           *importer.Result
 	source        importSource
 	validationErr error
-	// unloadable are the rows whose own TOML fails to load, found only when
-	// validationErr is set. Empty with validationErr set means no single row is
-	// to blame, so the raw error is the only clue.
+	// unloadable are the rows whose own TOML fails to load. Empty with validationErr
+	// set means no single row is to blame.
 	unloadable []importer.Item
 }
 
-// writeStillRuns prints the "the old scheduler is still running these" warning.
-//
-// It is gated twice, because the warning is only true when RunWisp is about to
-// run something: an invalid config runs nothing, and an import that emitted
-// nothing has nothing to double up on. In both cases there is no duplication to
-// warn about yet — and in the first, the operator has a nearer problem on screen.
+// writeStillRuns prints the "old scheduler is still running these" warning, but
+// not for an invalid config or an empty import, where RunWisp would run nothing.
 func (rep importReport) writeStillRuns(w io.Writer, st importStyles) {
 	tasks, services := rep.emitted()
 	if rep.validationErr != nil || tasks+services == 0 || rep.source.stillRuns == nil {
@@ -148,17 +131,15 @@ func (rep importReport) writeStillRuns(w io.Writer, st importStyles) {
 	}
 }
 
-// emitted is what this import actually produced: the tasks and services that
-// landed in a file. A skipped job produced nothing, so counting it would
-// overstate what happened.
+// emitted counts the tasks and services that landed in a file, without skipped
+// jobs.
 func (rep importReport) emitted() (tasks, services int) {
 	t := rep.res.Tally()
 	return t.Tasks, t.Services
 }
 
-// writeLoadError prints config.Load's own words for why the config doesn't
-// load, unless the verdict already named the rows to blame, in which case the
-// rows' notes say it in the terms of the operator's own file.
+// writeLoadError prints config.Load's own error, unless the verdict already named
+// the rows to blame.
 func (rep importReport) writeLoadError(w io.Writer, st importStyles) bool {
 	if rep.validationErr == nil || len(rep.unloadable) > 0 {
 		return false
@@ -168,15 +149,10 @@ func (rep importReport) writeLoadError(w io.Writer, st importStyles) bool {
 	return true
 }
 
-// printImportSummary writes the human-friendly overview to stderr: the counts, a
-// row per job with the command that will run, the file-level notes, the verdict,
-// and then the epilogue for however this import was delivered — the one part
-// that differs between stdout, -o, and the two-tier layout.
-//
-// --quiet silences the inventory, not the alarm. A clean import prints nothing,
-// but one that needs a fix still names the jobs that need it: writing a config
-// that won't load and saying nothing is exactly the silent failure this command
-// exists to prevent, and --quiet is the flag most likely to be in a script.
+// printImportSummary writes the counts, rows, notes and verdict to stderr, then
+// the epilogue for how the import was delivered. --quiet still names the jobs
+// that need a fix, as scripts use it and a config that won't load must not pass
+// silently.
 func printImportSummary(w io.Writer, rep importReport, opts importOpts, epilogue func(io.Writer, importStyles)) {
 	width := terminalWidth(w)
 	w = colorprofile.NewWriter(w, os.Environ())
@@ -208,17 +184,14 @@ func printImportSummary(w io.Writer, rep importReport, opts importOpts, epilogue
 	epilogue(w, st)
 }
 
-// writeLines writes pre-formatted lines, each of which already carries its own
-// indentation.
 func writeLines(w io.Writer, lines []string) {
 	for _, line := range lines {
 		fmt.Fprintln(w, line)
 	}
 }
 
-// singleFileEpilogue reports a standalone import: printed to stdout (target "")
-// or saved to the -o path. Neither is loaded by the daemon yet, so both point at
-// `runwisp validate`.
+// singleFileEpilogue reports a standalone import: stdout (target "") or -o. The
+// daemon loads neither yet, so both point at `runwisp validate`.
 func singleFileEpilogue(rep importReport, target string) func(io.Writer, importStyles) {
 	return func(w io.Writer, st importStyles) {
 		if rep.validationErr != nil {
@@ -238,10 +211,8 @@ func singleFileEpilogue(rep importReport, target string) func(io.Writer, importS
 	}
 }
 
-// wiringMood is the tense the two-tier epilogues speak in: a real write reports
-// what it did, a dry run what it would do. Holding the two as data over one
-// shared switch is what keeps "Would wire" from drifting away from "Wired" the
-// next time either gets reworded.
+// wiringMood is the tense of the two-tier epilogues: what a write did, or what a
+// dry run would do.
 type wiringMood struct {
 	created string // RootCreated: two format args, root path then glob
 	wired   string // RootWired: same two
@@ -252,8 +223,7 @@ var (
 	moodWould = wiringMood{created: "Would create %s and wire it to load %s.", wired: "Would wire %s to load %s."}
 )
 
-// line phrases one root outcome. RootAlreadyIncluded is tenseless — the file is
-// left alone in either mood — so it isn't part of the mood.
+// line phrases one root outcome. RootAlreadyIncluded reads the same in both moods.
 func (m wiringMood) line(outcome configedit.RootOutcome, rootPath string) string {
 	glob := config.StagingIncludeGlob
 	switch outcome {
@@ -266,8 +236,6 @@ func (m wiringMood) line(outcome configedit.RootOutcome, rootPath string) string
 	}
 }
 
-// twoTierEpilogue reports a two-tier `--write`: where the staging file landed,
-// what happened to the root config, and the nudge toward `runwisp promote`.
 func twoTierEpilogue(rep importReport, staged configedit.StageResult, layout configedit.Layout) func(io.Writer, importStyles) {
 	return func(w io.Writer, st importStyles) {
 		fmt.Fprintf(w, "Staged %s in %s\n", pluralizeCounts(rep.emitted()), staged.StagingPath)
@@ -284,8 +252,8 @@ func twoTierEpilogue(rep importReport, staged configedit.StageResult, layout con
 	}
 }
 
-// writeStagingMerge says what happened to the entries earlier imports staged:
-// kept alongside this one, or replaced because this import uses their name.
+// writeStagingMerge says whether entries staged by earlier imports were kept, or
+// replaced because this import uses their name.
 func writeStagingMerge(w io.Writer, res configedit.StageResult, dryRun bool) {
 	kept, replaced := "Kept", "Replaced"
 	if dryRun {
@@ -301,14 +269,8 @@ func writeStagingMerge(w io.Writer, res configedit.StageResult, dryRun bool) {
 	}
 }
 
-// singleFilePlanEpilogue is --dry-run for -o: the one file a real run would
-// write, and whether it would be allowed to.
-//
-// wouldOverwrite is decided by the caller, which is the half of this that has to
-// touch the filesystem. A dry run neither prompts nor errors on an existing
-// target — refusing to describe the import over a file it isn't going to touch
-// would answer a question nobody asked — but it does say that a real run needs
-// --force, because that's the run the operator is about to type.
+// singleFilePlanEpilogue is --dry-run for -o. An existing target is no error
+// here, but it does say that a real run needs --force.
 func singleFilePlanEpilogue(rep importReport, target string, wouldOverwrite bool) func(io.Writer, importStyles) {
 	return func(w io.Writer, st importStyles) {
 		if wouldOverwrite {
@@ -320,8 +282,6 @@ func singleFilePlanEpilogue(rep importReport, target string, wouldOverwrite bool
 	}
 }
 
-// twoTierPlanEpilogue is --dry-run for --write: both files a real run would
-// touch, the root one phrased in the same three moods the real epilogue uses.
 func twoTierPlanEpilogue(rep importReport, plan configedit.StageResult, layout configedit.Layout) func(io.Writer, importStyles) {
 	return func(w io.Writer, st importStyles) {
 		fmt.Fprintf(w, "Would stage %s in %s\n", pluralizeCounts(rep.emitted()), plan.StagingPath)
@@ -329,16 +289,13 @@ func twoTierPlanEpilogue(rep importReport, plan configedit.StageResult, layout c
 		fmt.Fprintln(w, moodWould.line(plan.Root, layout.RootPath))
 
 		if plan.PreLoadErr != nil {
-			// The one merge failure a dry run can see coming, and it isn't the import's
-			// fault — a real run refuses on it, so saying so here saves that round trip.
+			// A real run refuses on this too, so saying it here saves a round trip.
 			fmt.Fprintln(w)
 			fmt.Fprintf(w, "%s %s doesn't load as it stands, so a real run would refuse:\n  %s\n",
 				st.attn.Render("!"), filepath.Base(layout.RootPath), plan.PreLoadErr.Error())
 		} else if rep.validationErr == nil {
-			// A plan with nothing flagged reads as "this will work", and there is one
-			// thing it didn't check. Naming the gap is the difference between a
-			// guarantee and an implication — proving it would mean writing both files
-			// and loading the result, which is the thing --dry-run exists to defer.
+			// Name the one thing a dry run can't check: proving the merge loads would mean
+			// writing both files.
 			fmt.Fprintln(w)
 			fmt.Fprintln(w, "Not checked: whether these merge with the tasks you already have.")
 			fmt.Fprintln(w, "A real run checks that, and rolls both files back if it fails.")
@@ -347,9 +304,8 @@ func twoTierPlanEpilogue(rep importReport, plan configedit.StageResult, layout c
 	}
 }
 
-// planTail closes both dry-run epilogues: the raw validation error when the rows
-// above didn't already explain it, and then the promise that makes --dry-run
-// worth typing.
+// planTail prints the validation error, unless the rows explained it, and says
+// that nothing was written.
 func planTail(w io.Writer, st importStyles, rep importReport) {
 	if rep.validationErr != nil && len(rep.unloadable) == 0 {
 		fmt.Fprintln(w)
@@ -360,8 +316,6 @@ func planTail(w io.Writer, st importStyles, rep importReport) {
 	fmt.Fprintln(w, "Nothing was written.")
 }
 
-// pluralizeCounts names a count of tasks and services, shared by import and
-// promote so the two phrase "what moved" identically.
 func pluralizeCounts(tasks, services int) string {
 	var parts []string
 	if tasks > 0 {

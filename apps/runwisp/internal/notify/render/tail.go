@@ -34,23 +34,9 @@ func agentAnswer(logPath string) string {
 	return strings.TrimSpace(strings.ToValidUTF8(text[:maxAnswer], "")) + "…"
 }
 
-// NewOutputTail returns the captured-output tail closure consumed by the
-// notify renderer. It reads the last maxLines from the on-disk log file at
-// logPath and caps the joined result at maxBytes. Empty/missing logs yield
-// "" so the template branch that wraps the tail in <blockquote> / Slack
-// code-fence collapses cleanly.
-//
-// Truncation rules:
-//   - empty/whitespace-only lines are skipped (they add no signal but eat
-//     budget),
-//   - bytes are counted across joined "\n"-separated lines,
-//   - when the budget is exceeded mid-line, the cut is taken from the front
-//     (keeping the tail of the tail) and prefixed with an ellipsis so the
-//     reader knows there's more.
-//
-// The closure does not HTML-escape its output — the consuming template
-// applies tgEscape / jsonEscape before placing the body inside a blockquote
-// or code block.
+// NewOutputTail returns the template function that quotes the end of a run's
+// log: the last maxLines without blank ones, cut from the front to maxBytes. It
+// returns "" for a missing log. The template must escape the result.
 func NewOutputTail() func(logPath string, maxLines, maxBytes int) string {
 	return func(logPath string, maxLines, maxBytes int) string {
 		if logPath == "" || maxLines <= 0 || maxBytes <= 0 {
@@ -68,8 +54,6 @@ func NewOutputTail() func(logPath string, maxLines, maxBytes int) string {
 	}
 }
 
-// cleanTailLines trims trailing whitespace from each record and drops the
-// empty/whitespace-only lines (they add no signal but eat budget).
 func cleanTailLines(lines []logutil.LogLineRecord) []string {
 	cleaned := make([]string, 0, len(lines))
 	for _, rec := range lines {
@@ -82,10 +66,8 @@ func cleanTailLines(lines []logutil.LogLineRecord) []string {
 	return cleaned
 }
 
-// truncateTail caps joined at maxBytes. When the budget is exceeded it keeps the
-// tail of the tail (the *last* maxBytes-len(ellipsis) bytes) and prefixes an
-// ellipsis so the reader sees the truncation marker. A budget too small to fit
-// anything after the ellipsis collapses to the ellipsis alone.
+// truncateTail keeps the end of joined within maxBytes, with a leading ellipsis
+// when it cuts.
 func truncateTail(joined string, maxBytes int) string {
 	if len(joined) <= maxBytes {
 		return joined
@@ -96,8 +78,7 @@ func truncateTail(joined string, maxBytes int) string {
 		return ellipsis
 	}
 	cut := joined[len(joined)-budget:]
-	// The byte cut may land mid-rune; drop leading continuation bytes so we never
-	// emit invalid UTF-8 (which renders as � in Slack/Telegram/email bodies).
+	// The cut may land inside a rune; drop its remaining bytes to keep valid UTF-8.
 	for len(cut) > 0 && !utf8.RuneStart(cut[0]) {
 		cut = cut[1:]
 	}

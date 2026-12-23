@@ -13,21 +13,14 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
 
-// The sidecar container is a single hidden file per run holding everything that
-// is not the log body itself: rotation metadata, the line index, progress-bar
-// frame history and an agent's chat, so a plain `ls` of a log directory shows only the
-// `.log` files.
-//
-// The container is an append-only stream of typed records:
+// The sidecar is one hidden file per run with everything but the log body:
+// rotation metadata, line index, frame history and agent chat. It is an
+// append-only stream of typed records, in any order:
 //
 //	[type:1][length:uint32 LE][payload:length]
 //
-// Append-only matches the writer's incremental model (index entries are appended
-// as the log grows) and is crash-safe: a torn trailing record after a kill -9
-// is silently ignored on read and never affects the durable `.log`. Records of
-// different types interleave freely; a reader
-// buckets them by type. For metadata the last `m` record wins, so the writer
-// "rewrites" meta by appending a fresh record.
+// A torn last record after a kill -9 is ignored on read. Of the metadata
+// records the last one wins.
 const (
 	recMeta  byte = 'm' // payload: JSON LogMeta
 	recIndex byte = 'i' // payload: 8-byte LE byte offset (one per LogIndexInterval lines)
@@ -35,20 +28,14 @@ const (
 	recChat  byte = 'c' // payload: JSON model.ChatBlock
 )
 
-// sidecarRecordHeaderSize is the fixed per-record header: 1 type byte + a
-// uint32 little-endian payload length.
+// A type byte plus the payload length.
 const sidecarRecordHeaderSize = 5
 
-// maxSidecarRecord caps a single record's payload to bound allocation when the
-// container is corrupt. Legitimate index/meta records are tiny; frame-history
-// records can be large (many rows at full terminal width) but never approach
-// this ceiling. A record claiming more is treated as corruption and stops the
-// scan, degrading to "no further sidecar data".
+// maxSidecarRecord bounds allocation when the file is corrupt; no real record
+// comes close. A record claiming more ends the scan.
 const maxSidecarRecord = 32 * 1024 * 1024
 
-// Sidecar is the decoded contents of a run's consolidated container. Any field
-// is empty/zero when the corresponding records are absent (e.g. a short run that
-// never crossed the index threshold, or a run with no in-place output).
+// Sidecar is a decoded sidecar file; fields without records are zero.
 type Sidecar struct {
 	Meta   LogMeta
 	Index  []int64              // byte offsets, one per LogIndexInterval lines (current segment)
@@ -56,7 +43,6 @@ type Sidecar struct {
 	Chat   []json.RawMessage    // chat blocks as written; see ReadChat
 }
 
-// EncodeSidecarRecord frames one typed record ready to append to the container.
 func EncodeSidecarRecord(typ byte, payload []byte) []byte {
 	buf := make([]byte, sidecarRecordHeaderSize+len(payload))
 	buf[0] = typ
@@ -65,7 +51,6 @@ func EncodeSidecarRecord(typ byte, payload []byte) []byte {
 	return buf
 }
 
-// MetaRecord encodes a rotation/finalization metadata record.
 func MetaRecord(m LogMeta) []byte {
 	payload, err := json.Marshal(m)
 	if err != nil {
@@ -74,16 +59,15 @@ func MetaRecord(m LogMeta) []byte {
 	return EncodeSidecarRecord(recMeta, payload)
 }
 
-// IndexRecord encodes a line-index record holding the byte offset of a chunk
-// boundary. The Nth index record in the current segment is chunk N.
+// IndexRecord holds the byte offset of a chunk boundary. The Nth one in the
+// current segment is chunk N.
 func IndexRecord(offset int64) []byte {
 	var payload [8]byte
 	binary.LittleEndian.PutUint64(payload[:], uint64(offset))
 	return EncodeSidecarRecord(recIndex, payload[:])
 }
 
-// FrameRecord encodes one settled commit group's frame history, keyed to its
-// anchor (first committed) line number.
+// FrameRecord is one settled group's frame history, keyed to its first line.
 func FrameRecord(anchor int64, frames [][]string) ([]byte, error) {
 	payload, err := json.Marshal(frameHistoryEntry{N: anchor, Frames: frames})
 	if err != nil {
@@ -107,8 +91,8 @@ func RawChatRecord(payload json.RawMessage) []byte {
 	return EncodeSidecarRecord(recChat, payload)
 }
 
-// ReadChat is the agent chat recorded in a run's container, each block in its
-// latest version, in the order the blocks first appeared.
+// ReadChat returns a run's agent chat, each block in its latest version, in the
+// order the blocks first appeared.
 func ReadChat(logPath string) []model.ChatBlock {
 	var blocks []model.ChatBlock
 	for _, payload := range ReadSidecar(logPath).Chat {
@@ -120,10 +104,8 @@ func ReadChat(logPath string) []model.ChatBlock {
 	return blocks
 }
 
-// ReadSidecar loads a run's container. A missing file yields a zero-value
-// Sidecar (no rotation has occurred / no sidecar data was produced). Scanning
-// stops at the first short or oversized record, so a torn trailing write is
-// tolerated.
+// ReadSidecar stops at the first short or oversized record, so a torn trailing
+// write is tolerated. A missing file is a zero Sidecar.
 func ReadSidecar(logPath string) Sidecar {
 	sc := Sidecar{Frames: map[int64][][]string{}}
 	f, err := os.Open(MetaPath(logPath))
@@ -151,8 +133,7 @@ func ReadSidecar(logPath string) Sidecar {
 	return sc
 }
 
-// apply folds one decoded record into the Sidecar. Malformed payloads are
-// skipped individually so one bad record never discards the rest.
+// apply skips a malformed payload, so one bad record never discards the rest.
 func (sc *Sidecar) apply(typ byte, payload []byte) {
 	switch typ {
 	case recMeta:

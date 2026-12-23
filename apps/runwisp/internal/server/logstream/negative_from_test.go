@@ -31,7 +31,7 @@ func TestStreamLoop_LargeNegativeFromReplaysTail(t *testing.T) {
 	require.NoError(t, os.WriteFile(logPath, []byte(b.String()), 0o600))
 
 	m := &mockSender{}
-	s := newStreamer(m, logPath)
+	s := newStreamer(m.send, logPath)
 	bus := events.NewEventBus()
 	s.streamLoop(context.Background(), "run1", bus, nil, -8000, 5000, true)
 

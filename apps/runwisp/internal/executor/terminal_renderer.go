@@ -13,23 +13,15 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// TerminalRenderer interprets a single output stream's bytes as a simplified
-// terminal would, so carriage-return overwrites (progress bars) and multi-line
-// ANSI redraws turn into clean log lines instead of raw escape soup.
+// TerminalRenderer interprets one output stream as a simple terminal would, so
+// progress bars and multi-line ANSI redraws become clean log lines.
 //
-// It is fed raw byte chunks via Write and emits through two callbacks:
-//
-//   - onCommit(lines, frames): a finalized commit group. A plain line commits as
-//     a group of one on '\n'; a multi-line redraw commits all its region rows
-//     when it settles (screen clear, EOF). frames is the throttled history of
-//     prior whole-region snapshots (nil for plain output), excluding the final
-//     state; the caller persists it keyed to the group's first line.
-//   - onProvisional(epoch, rows): the current live region for in-place display,
-//     never written to disk. Each snapshot replaces the previous one for the
-//     same epoch; epoch increments when the region is reset, so a stale
-//     snapshot never paints over a fresh region.
-//
-// One renderer handles one stream (stdout or stderr).
+//   - onCommit(lines, frames) gets a finalized commit group: one line on '\n',
+//     or all rows of a redraw once it settles. frames is the throttled history
+//     of earlier region snapshots, without the final state.
+//   - onProvisional(epoch, rows) gets the live region, which never goes to disk.
+//     It replaces the last one of the same epoch. A region reset raises epoch,
+//     so a stale snapshot never paints over a fresh region.
 type TerminalRenderer struct {
 	onCommit      func(lines []committedLine, frames [][]string)
 	onProvisional func(epoch int, rows []string)
@@ -45,38 +37,33 @@ type TerminalRenderer struct {
 	savedRow, savedCol int
 	hasSaved           bool
 
-	// screenLocked is true once the stream has moved the cursor up or addressed
-	// an absolute position, i.e. it is redrawing in place across multiple rows.
-	// While locked, '\n' does not finalize rows; the whole region is retained
-	// and rendered as a live overlay until it scrolls past maxRegionRows, the
-	// screen is cleared, or the stream ends.
+	// screenLocked is set once the stream moves the cursor up or to an absolute
+	// position. '\n' then doesn't finalize rows: the region stays a live overlay
+	// until it outgrows maxRegionRows, the screen is cleared or the stream ends.
 	screenLocked bool
 
-	// curPen is the interned id of the SGR state applied to subsequently written
-	// cells. pen 0 is the default (no styling).
+	// curPen is the interned id of the current SGR state; 0 is unstyled.
 	curPen   uint16
 	penText  string // raw accumulated SGR string for curPen (best-effort round-trip)
 	pens     []string
 	penIndex map[string]uint16
 
-	// pendingContinued marks that the next finalized line continues an oversized
-	// line that was force-committed without a newline (events.Continued).
+	// pendingContinued means the next line continues an oversized one that was
+	// committed without a newline (events.Continued).
 	pendingContinued bool
 
 	epoch       int
 	dirty       bool // region changed since the last provisional snapshot
 	lastSnapLen int  // rows in the last provisional snapshot (to detect shrink)
 
-	// regionFrames is the throttled history of whole-region snapshots since the
-	// current commit group started — the prior states a `\r` bar or multi-line
-	// redraw passed through. It is attached to the next commit group and reset.
+	// regionFrames is the throttled history of region snapshots for the next commit
+	// group.
 	regionFrames    [][]string
 	lastFrameMs     int64 // nowMs of the last captured frame
 	frameIntervalMs int64 // min ms between captures; doubles on decimation
 }
 
-// committedLine is one finalized line in a commit group: its rendered text plus
-// the oversized-split Continued flag.
+// committedLine is one finalized line; continued marks an oversized split.
 type committedLine struct {
 	text      string
 	continued bool
@@ -92,30 +79,23 @@ type termRow struct {
 }
 
 const (
-	// maxRegionRows bounds how tall an in-place redraw region may grow before
-	// the topmost row scrolls out and is finalized. It is the supported
-	// multi-line redraw depth and the cap on uncommitted (in-memory) rows.
+	// maxRegionRows bounds a redraw region, and so the rows held in memory. Beyond
+	// it the top row scrolls out and is finalized.
 	maxRegionRows = 64
-	// maxRowCells caps a single row before it is force-committed as an oversized
-	// split.
+	// maxRowCells caps a row before it is committed as an oversized split.
 	maxRowCells = MaxLineBufferSize
-	// maxPenLen bounds the accumulated SGR string so a stream that never resets
-	// its colours cannot grow it without limit.
+	// maxPenLen bounds the SGR string of a stream that never resets its colours.
 	maxPenLen = 256
-	// maxHistoryFrames caps how many prior frames one commit group retains. On
-	// overflow the history is decimated (every other frame kept), preserving the
-	// full timespan at half the resolution instead of dropping the start.
+	// maxHistoryFrames caps the frames of one commit group. Beyond it every other
+	// frame is dropped, which keeps the full timespan.
 	maxHistoryFrames = 40
-	// defaultFrameIntervalMs is the minimum wall-clock gap between captured
-	// frames. It collapses an instant burst (a bar that prints every percentage
-	// in one chunk) to ~1 frame while sampling a real animation about 4×/second.
+	// defaultFrameIntervalMs is the least time between captured frames. A bar that
+	// prints every percentage at once collapses to about one.
 	defaultFrameIntervalMs = 250
 )
 
-// NewTerminalRenderer creates a renderer for one stream. onCommit must not be
-// nil; onProvisional may be nil if the caller does not stream a live overlay.
-// nowMs supplies wall-clock milliseconds for history throttling; nil defaults
-// to time.Now so callers that don't inject a clock still behave sanely.
+// NewTerminalRenderer creates a renderer for one stream. onProvisional may be
+// nil; a nil nowMs means time.Now.
 func NewTerminalRenderer(onCommit func(lines []committedLine, frames [][]string), onProvisional func(epoch int, rows []string), nowMs func() int64) *TerminalRenderer {
 	if nowMs == nil {
 		nowMs = func() int64 { return time.Now().UnixMilli() }
@@ -131,9 +111,8 @@ func NewTerminalRenderer(onCommit func(lines []committedLine, frames [][]string)
 	}
 }
 
-// Write feeds a chunk of raw stream bytes. Incomplete escape sequences or UTF-8
-// graphemes at the end of the chunk are buffered and combined with the next
-// chunk. It never fails; the results make the renderer an io.Writer.
+// Write feeds raw bytes. An escape sequence or character cut off at the end
+// waits for the next chunk. It never fails.
 func (tr *TerminalRenderer) Write(chunk []byte) (int, error) {
 	if len(chunk) == 0 {
 		return 0, nil
@@ -161,8 +140,7 @@ func (tr *TerminalRenderer) Write(chunk []byte) (int, error) {
 	return len(chunk), nil
 }
 
-// Close flushes the renderer at end of stream: any buffered incomplete bytes
-// are treated as printable, then every remaining region row is finalized.
+// Close treats buffered incomplete bytes as printable and finalizes the rest.
 func (tr *TerminalRenderer) Close() {
 	if len(tr.pending) > 0 {
 		for _, r := range string(tr.pending) {
@@ -179,15 +157,14 @@ func (tr *TerminalRenderer) Close() {
 	}
 }
 
-// commitAll finalizes every region row in order, dropping a trailing run of
-// empty rows (a fresh post-newline tail or cursor-rest row is not a real line).
+// commitAll finalizes every region row but the trailing empty ones.
 func (tr *TerminalRenderer) commitAll() {
 	end := len(tr.rows)
 	for end > 0 && len(tr.rows[end-1].cells) == 0 {
 		end--
 	}
 	if end == 0 {
-		// Region settled with nothing drawn: no line to anchor history to.
+		// Nothing drawn: no line to anchor the history to.
 		tr.takeFrames(nil)
 		return
 	}
@@ -203,7 +180,7 @@ func (tr *TerminalRenderer) handleToken(seq []byte) {
 		tr.handleCSI()
 	case ansi.HasOscPrefix(seq), ansi.HasDcsPrefix(seq), ansi.HasApcPrefix(seq),
 		ansi.HasSosPrefix(seq), ansi.HasPmPrefix(seq):
-		// String sequences (titles, hyperlinks, etc): consume and ignore.
+		// String sequences (titles, hyperlinks) are ignored.
 	case ansi.HasEscPrefix(seq):
 		tr.handleESC(seq)
 	case len(seq) == 1 && (seq[0] < 0x20 || seq[0] == 0x7f):
@@ -232,7 +209,6 @@ func (tr *TerminalRenderer) handleControl(c byte) {
 			tr.writeRune(' ')
 		}
 	}
-	// Other C0/C1 controls are ignored.
 }
 
 func (tr *TerminalRenderer) handleESC(seq []byte) {
@@ -252,7 +228,6 @@ func (tr *TerminalRenderer) handleESC(seq []byte) {
 func (tr *TerminalRenderer) handleCSI() {
 	cmd := ansi.Cmd(tr.parser.Command())
 	if cmd.Prefix() != 0 {
-		// Private DEC modes. We act on a few that signal in-place redraw intent.
 		if cmd.Prefix() == '?' && (cmd.Final() == 'h' || cmd.Final() == 'l') {
 			tr.handlePrivateMode(cmd.Final() == 'h')
 		}
@@ -293,9 +268,8 @@ func (tr *TerminalRenderer) handleCSI() {
 	}
 }
 
-// handlePrivateMode acts on the private DEC modes that signal in-place redraw
-// intent (alt-screen enter and cursor show/hide). set is true for `h` (enable),
-// false for `l` (disable).
+// handlePrivateMode acts on the private DEC modes that signal an in-place
+// redraw. set is true for `h`, false for `l`.
 func (tr *TerminalRenderer) handlePrivateMode(set bool) {
 	for i := 0; ; i++ {
 		p, ok := tr.parser.Param(i, 0)
@@ -304,20 +278,18 @@ func (tr *TerminalRenderer) handlePrivateMode(set bool) {
 		}
 		switch {
 		case (p == 1049 || p == 47 || p == 1047) && set:
-			// Entering the alternate screen: clear and redraw in place.
+			// Entering the alternate screen.
 			tr.resetScreen()
 			tr.screenLocked = true
 		case (p == 1049 || p == 47 || p == 1047) && !set:
-			// Exiting the alternate screen: finalize whatever it left showing
-			// and return to durable forward output, or everything printed
-			// afterwards would stay provisional and never be persisted.
+			// Leaving it returns to forward output. Otherwise everything printed afterwards
+			// would stay provisional and never be persisted.
 			tr.resetScreen()
 		case p == 25 && !set:
 			// Hiding the cursor almost always precedes an in-place redraw.
 			tr.screenLocked = true
 		case p == 25 && set:
-			// Showing the cursor again typically ends the redraw: finalize the
-			// region and return to durable forward output.
+			// Showing the cursor again usually ends it.
 			tr.resetScreen()
 		}
 	}
@@ -331,14 +303,12 @@ func (tr *TerminalRenderer) param(i, def int) int {
 	return v
 }
 
-// --- cursor / region operations ---
-
 func (tr *TerminalRenderer) cur() *termRow {
 	if tr.curRow < 0 {
 		tr.curRow = 0
 	}
-	// Clamp here as a backstop for every cursor move: a hostile or corrupted
-	// escape sequence ("CSI 999999999H") must not allocate unbounded rows.
+	// The backstop for every cursor move: a hostile "CSI 999999999H" must not
+	// allocate unbounded rows.
 	if tr.curRow > maxRegionRows {
 		tr.curRow = maxRegionRows
 	}
@@ -348,8 +318,8 @@ func (tr *TerminalRenderer) cur() *termRow {
 	return tr.rows[tr.curRow]
 }
 
-// advanceCol moves the cursor right by n columns, clamped to maxRowCells so a
-// huge CSI C parameter cannot allocate unbounded padding.
+// advanceCol moves the cursor right, clamped so a huge CSI C cannot allocate
+// unbounded padding.
 func (tr *TerminalRenderer) advanceCol(n int) {
 	if n > maxRowCells || tr.curCol > maxRowCells-n {
 		tr.curCol = maxRowCells
@@ -374,8 +344,7 @@ func (tr *TerminalRenderer) writeRune(r rune) {
 	tr.curCol++
 	tr.dirty = true
 	if len(row.cells) > maxRowCells {
-		// Oversized line: force-commit and continue on a fresh row. No history —
-		// this is a hard split mid-line, not a settled redraw.
+		// Oversized: commit without history, since the redraw hasn't settled.
 		tr.commitRows([]*termRow{row}, false)
 		tr.pendingContinued = true
 		*row = termRow{}
@@ -385,8 +354,7 @@ func (tr *TerminalRenderer) writeRune(r rune) {
 
 func (tr *TerminalRenderer) newline() {
 	if !tr.screenLocked {
-		// Forward mode: finalize the row we are leaving and reuse it as the new
-		// empty tail. The region stays a single live row (the unterminated tail).
+		// Forward mode: finalize the row and start a new empty tail.
 		row := tr.rows[tr.curRow]
 		tr.commitRows([]*termRow{row}, true)
 		*row = termRow{}
@@ -394,7 +362,7 @@ func (tr *TerminalRenderer) newline() {
 		tr.dirty = true
 		return
 	}
-	// Locked (redraw) mode: move down a row, scrolling the region if it overflows.
+	// Redraw mode: move down, scrolling when the region overflows.
 	tr.curRow++
 	tr.curCol = 0
 	tr.cur()
@@ -404,8 +372,7 @@ func (tr *TerminalRenderer) newline() {
 
 func (tr *TerminalRenderer) scrollIfNeeded() {
 	for len(tr.rows) > maxRegionRows {
-		// Scroll-off: emit the top row mid-redraw. No history attached and the
-		// frame buffer is left intact so the region that survives keeps animating.
+		// The top row leaves mid-redraw. The history stays with the region.
 		tr.commitRows(tr.rows[:1], false)
 		tr.rows = tr.rows[1:]
 		if tr.curRow > 0 {
@@ -500,8 +467,8 @@ func (tr *TerminalRenderer) eraseDisplay(mode int) {
 	tr.dirty = true
 }
 
-// resetScreen finalizes whatever is currently visible, then starts a fresh
-// region under a new epoch so a clear/redraw does not lose the last shown state.
+// resetScreen finalizes what is visible, so a clear doesn't lose it, and starts
+// a fresh region under a new epoch.
 func (tr *TerminalRenderer) resetScreen() {
 	tr.commitAll()
 	tr.rows = []*termRow{{}}
@@ -513,7 +480,7 @@ func (tr *TerminalRenderer) resetScreen() {
 }
 
 func (tr *TerminalRenderer) applySGR() {
-	// Reset (CSI m or CSI 0 m) clears the pen; anything else accumulates.
+	// CSI m and CSI 0 m clear the pen; anything else accumulates.
 	first, ok := tr.parser.Param(0, 0)
 	if !ok || (first == 0 && !hasSecondParam(tr.parser)) {
 		tr.penText = ""
@@ -537,7 +504,7 @@ func hasSecondParam(p *ansi.Parser) bool {
 	return ok
 }
 
-// encodeSGR rebuilds the raw SGR escape ("\x1b[...m") from the parser's params.
+// encodeSGR rebuilds the raw SGR escape from the parser's params.
 func encodeSGR(p *ansi.Parser) string {
 	var b strings.Builder
 	b.WriteString("\x1b[")
@@ -578,16 +545,11 @@ func (tr *TerminalRenderer) penString(id uint16) string {
 	return tr.pens[id-1]
 }
 
-// --- commit & provisional emission ---
-
-// commitRows finalizes rows as a single commit group. When withHistory is set,
-// the accumulated whole-region frame history is attached (and reset) — used when
-// a `\r` line or a multi-line redraw settles. Scroll-off and oversized splits
-// pass withHistory=false: they emit a line mid-animation, so the region and its
-// still-growing history must survive into the eventual settling commit.
+// commitRows finalizes rows as one commit group. withHistory attaches and
+// resets the frame history. It must be false for a scroll-off or oversized
+// split, whose region goes on and still needs its history when it settles.
 func (tr *TerminalRenderer) commitRows(rows []*termRow, withHistory bool) {
-	// pendingContinued describes only the next finalized line; consume it here so
-	// a split during a locked redraw can't stamp every later commit.
+	// Used up here, so a split during a redraw can't mark every later commit.
 	continued := tr.pendingContinued
 	tr.pendingContinued = false
 	lines := make([]committedLine, len(rows))
@@ -604,12 +566,9 @@ func (tr *TerminalRenderer) commitRows(rows []*termRow, withHistory bool) {
 	tr.onCommit(lines, frames)
 }
 
-// recordRegionFrame snapshots the whole current region into the frame history,
-// throttled to one capture per frameIntervalMs. It is called at the top of every
-// destructive op (carriage return, cursor move, erase) before the mutation, so
-// the history holds the states the region passed through. Instant bursts (a bar
-// that prints every percentage in one chunk) collapse to ~1 frame; real
-// animations are sampled about 4×/second.
+// recordRegionFrame adds the region to the frame history, at most once per
+// frameIntervalMs. Call it before every destructive op (carriage return, cursor
+// move, erase).
 func (tr *TerminalRenderer) recordRegionFrame() {
 	now := tr.nowMs()
 	if len(tr.regionFrames) > 0 && now-tr.lastFrameMs < tr.frameIntervalMs {
@@ -629,8 +588,7 @@ func (tr *TerminalRenderer) recordRegionFrame() {
 	}
 }
 
-// snapshotRows renders every current region row, dropping a trailing run of
-// empty rows so a snapshot reflects only the drawn area.
+// snapshotRows renders the region's rows but the trailing empty ones.
 func (tr *TerminalRenderer) snapshotRows() []string {
 	out := make([]string, 0, len(tr.rows))
 	for _, row := range tr.rows {
@@ -642,9 +600,8 @@ func (tr *TerminalRenderer) snapshotRows() []string {
 	return out
 }
 
-// decimateFrames halves the retained history (keeping every other frame) and
-// doubles the capture interval, preserving the full timespan at lower resolution
-// instead of dropping the oldest frames once the cap is hit.
+// decimateFrames drops every other frame and doubles the capture interval,
+// which keeps the full timespan.
 func (tr *TerminalRenderer) decimateFrames() {
 	kept := make([][]string, 0, len(tr.regionFrames)/2+1)
 	for i := 0; i < len(tr.regionFrames); i += 2 {
@@ -654,9 +611,9 @@ func (tr *TerminalRenderer) decimateFrames() {
 	tr.frameIntervalMs *= 2
 }
 
-// takeFrames returns the captured history for a settling commit group and resets
-// the capture state for the next group. The trailing frame(s) equal to the
-// committed final rows are dropped: the final state is not a "prior" state.
+// takeFrames returns and resets the history for a settling commit group.
+// Trailing frames equal to the final rows are dropped: they aren't a prior
+// state.
 func (tr *TerminalRenderer) takeFrames(finalRows []string) [][]string {
 	frames := tr.regionFrames
 	tr.regionFrames = nil
@@ -705,8 +662,6 @@ func (tr *TerminalRenderer) emitProvisional() {
 		return
 	}
 	tr.dirty = false
-	// snapshotRows drops the empty tail row, so a fully-committed forward line
-	// does not leave a blank overlay row.
 	snap := tr.snapshotRows()
 	if len(snap) == 0 && tr.lastSnapLen == 0 {
 		return

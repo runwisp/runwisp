@@ -10,29 +10,26 @@ import (
 )
 
 const (
-	// freeLoginFailures wrong passwords per client IP cost nothing; each one
-	// after that doubles the wait before the next try, from 2s up to
-	// maxLoginDelay. A typo never locks anyone out for long, while a guesser
-	// is held to one try per maxLoginDelay (960 a day per IP).
+	// freeLoginFailures wrong passwords cost nothing. Each further one doubles
+	// the wait, from 2s up to maxLoginDelay, which holds a guesser to 960 tries a
+	// day.
 	freeLoginFailures = 5
 	maxLoginDelay     = 90 * time.Second
 
-	// loginFailureMemory is how long an IP's failures are remembered after its
-	// last one. A successful login forgets them at once.
+	// loginFailureMemory is how long failures count after the last one. An
+	// operator login forgets them at once.
 	loginFailureMemory = 15 * time.Minute
 
-	// maxChallengesPerMinute caps challenge nonces minted per IP, so one client
-	// can't churn the bounded nonce store. Every login needs one, so the cap
-	// sits far above what a person or a script logging in would ever use.
+	// maxChallengesPerMinute caps nonces per IP, so one client can't churn the
+	// bounded nonce store.
 	maxChallengesPerMinute = 60
 
-	// maxConcurrentPasswordChecks caps password checks running at once across
-	// every client. Each is a 600k-round PBKDF2 (two with a viewer password),
-	// and the per-IP throttle can't stop many addresses (an IPv6 /48 holds 65k
-	// /64s, each with its free tries) from keeping every core busy and starving
-	// the tasks. A login past the cap waits up to passwordCheckWait for a slot.
-	// Browsers that signed in before get their own slot (knownDeviceChecks),
-	// so a flood from new clients never keeps them out.
+	// maxConcurrentPasswordChecks caps checks across all clients. Each is a
+	// 600k-round PBKDF2 (two with a viewer password), and the per-IP throttle
+	// can't stop many addresses, such as an IPv6 /48, from keeping every core
+	// busy. A login past the cap waits up to passwordCheckWait. Browsers that
+	// signed in before have their own slot (knownDeviceChecks), so a flood never
+	// keeps them out.
 	maxConcurrentPasswordChecks = 2
 	knownDeviceChecks           = 1
 	passwordCheckWait           = 10 * time.Second
@@ -41,14 +38,10 @@ const (
 	throttleSweepAt = 1024
 )
 
-// loginThrottle slows password guessing per client: per IP, or per device for
-// a browser holding a device cookie from an earlier login, so a guesser on the
-// same IP or proxy can't slow down a browser that already knows the password.
-// Only a wrong password
-// counts: a bad nonce or launch ticket never tests the password, so it can't
-// help a guesser. It also runs one password check per IP at a time, so a burst
-// of parallel guesses can't all start before the first failure is recorded.
-// Other IPs never wait on each other.
+// loginThrottle slows password guessing per IP, or per device for a browser with a
+// device cookie, so a guesser behind the same proxy can't slow that browser down.
+// Only a wrong password counts: a bad nonce never tests one. Checks of one client
+// run one at a time, so a burst can't start before its first failure is recorded.
 type loginThrottle struct {
 	now func() time.Time
 
@@ -69,7 +62,6 @@ type loginState struct {
 	lastFail time.Time
 }
 
-// loginOutcome is what a login attempt told the throttle.
 type loginOutcome int
 
 const (
@@ -89,9 +81,9 @@ func newLoginThrottle(now func() time.Time) *loginThrottle {
 	}
 }
 
-// checkSlot waits for a global password-check slot, from the reserved pool
-// when knownDevice. It returns release, which the caller must call once the
-// check is over, or nil when no slot freed up in time or ctx ended first.
+// checkSlot waits for a global password-check slot, a reserved one for a
+// knownDevice. The caller must call release; it is nil when no slot came free in
+// time or ctx ended.
 func (t *loginThrottle) checkSlot(ctx context.Context, knownDevice bool) (release func()) {
 	slots := t.checks
 	if knownDevice {
@@ -108,7 +100,7 @@ func (t *loginThrottle) checkSlot(ctx context.Context, knownDevice bool) (releas
 	return nil
 }
 
-// loginDelay is the wait required after a client's failures-th wrong password.
+// loginDelay is the wait after a client's failures-th wrong password.
 func loginDelay(failures int) time.Duration {
 	if failures < freeLoginFailures {
 		return 0
@@ -119,9 +111,9 @@ func loginDelay(failures int) time.Duration {
 	return min(2*time.Second<<(failures-freeLoginFailures), maxLoginDelay)
 }
 
-// acquire waits for client's turn to check a password; client is an IP or a
-// device key. It returns done, which the caller must call with the outcome, or
-// a nil done and the time left when client must wait before trying again.
+// acquire waits for the client's turn (client is an IP or a device key). The
+// caller must call done with the outcome. A nil done means the client must wait
+// retryAfter first.
 func (t *loginThrottle) acquire(client string) (done func(loginOutcome), retryAfter time.Duration) {
 	t.mu.Lock()
 	st := t.clients[client]
@@ -171,7 +163,7 @@ func (t *loginThrottle) releaseLocked(client string, st *loginState) {
 	}
 }
 
-// sweepLocked drops idle clients whose failures are past loginFailureMemory.
+// sweepLocked drops idle clients whose failures are forgotten.
 // ponytail: O(n) scan once the map reaches throttleSweepAt; a guesser rotating
 // through many /64s within loginFailureMemory still grows it, as httprate did.
 func (t *loginThrottle) sweepLocked() {

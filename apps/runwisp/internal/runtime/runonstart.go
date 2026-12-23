@@ -14,28 +14,19 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/storage"
 )
 
-// RunOnStartResult summarises run_on_start firings performed at daemon boot.
 type RunOnStartResult struct {
 	Triggered int
 	Errors    int
 }
 
-// RunStartupTasks fires every run_on_start task once at daemon boot,
-// independent of cron, catch-up, and the catch_up cap.
+// RunStartupTasks fires every run_on_start task once at daemon boot, in name order.
 //
 // A "boot" task (cron's @reboot) fires only when bootID differs from the boot it
-// last fired in, so a restart within the same boot does not repeat it. An empty
-// bootID falls back to firing on every daemon start. The boot is recorded after
-// the trigger succeeds: a crash in between re-fires it, which beats a boot task
-// that silently never ran.
+// last fired in; an empty bootID fires it on every start. The boot is recorded
+// after the trigger, so a crash in between fires it again rather than never.
 //
-// Skipped: services (they start at boot anyway), paused tasks, and held tasks.
-// This checks Held rather than Schedulable because an imported @reboot line has
-// no cron, so the clock-based predicate would let it through while a live cron
-// daemon fires the same line itself.
-//
-// Tasks are visited in name order so the firing sequence is deterministic; the
-// function reads no clock, filesystem, or randomness (bootID is injected).
+// Services, paused and held tasks are skipped. It checks Held, not Schedulable: an
+// imported @reboot line has no cron, and a live cron daemon fires it itself.
 func RunStartupTasks(ctx context.Context, tasks map[string]*model.Task, runner RunTrigger, db storage.RunRepository, bootID string, paused func(string) bool) RunOnStartResult {
 	var result RunOnStartResult
 	if bootID == "" {
@@ -65,9 +56,8 @@ func RunStartupTasks(ctx context.Context, tasks map[string]*model.Task, runner R
 	return result
 }
 
-// skipStartupRun reports that an otherwise eligible run_on_start task must not
-// fire at this start: its schedule is paused, or it is a "boot" task that
-// already ran this boot.
+// skipStartupRun reports that the task is paused, or a "boot" task that already
+// ran this boot.
 func skipStartupRun(ctx context.Context, db storage.RunRepository, name, bootID string, perBoot bool, paused func(string) bool) bool {
 	if paused != nil && paused(name) {
 		slog.Info("Skipped run_on_start: schedule paused", "task", name)
@@ -96,9 +86,8 @@ func recordBoot(ctx context.Context, db storage.RunRepository, name, bootID stri
 	}
 }
 
-// alreadyRanThisBoot reports whether name last fired in bootID. A read error
-// counts as "no": firing twice is visible in the run history, never firing is
-// not.
+// alreadyRanThisBoot answers no on a read error: firing twice shows in the run
+// history, never firing doesn't.
 func alreadyRanThisBoot(ctx context.Context, db storage.RunRepository, name, bootID string) bool {
 	last, err := db.GetTaskBootID(ctx, name)
 	if err != nil {

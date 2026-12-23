@@ -23,19 +23,17 @@ const (
 	// logStreamInterval is how often a streaming run's new output is shipped.
 	// A run that ends sooner never streams: its archive covers it.
 	logStreamInterval = 5 * time.Second
-	// logChunkMaxBytes caps one chunk's raw size; a firehose ships several
-	// chunks per tick instead of one huge upload.
+	// logChunkMaxBytes caps one chunk's raw size; a firehose ships several per
+	// tick.
 	logChunkMaxBytes = 4 << 20
-	// logChunkBatch is how many chunk targets one upload:request asks for.
-	logChunkBatch = 20
-	// logChunkRequestRetry spaces out asking again after a request failed
-	// (typically while disconnected).
+	logChunkBatch    = 20
+	// logChunkRequestRetry spaces out asking again after a failed request.
 	logChunkRequestRetry = 30 * time.Second
 	logChunkPutTimeout   = 30 * time.Second
 )
 
-// chunkStream is one streaming run's incremental upload. It is owned by its
-// stream goroutine, and by StopStream once that goroutine is gone.
+// chunkStream is one run's incremental upload, owned by its stream goroutine
+// and, once that is gone, by StopStream.
 type chunkStream struct {
 	executionID string
 	path        string
@@ -48,13 +46,13 @@ type chunkStream struct {
 	chunk    int                     // next chunk to upload == chunks uploaded so far
 	failedAt time.Time               // last failed upload:request
 	stopped  bool                    // the station refused more targets, or a fresh one was refused too
-	// renewed is set when the targets were dropped after a 401/403 and asked
-	// for again; a second 401/403 before a chunk goes up stops the stream.
+	// renewed is set once targets were asked for again after a 401/403; a second
+	// one before a chunk goes up stops the stream.
 	renewed bool
 }
 
-// StartStream begins shipping a running execution's log in chunks when its
-// dispatch asked for logUpload stream. A no-op otherwise, or when already streaming.
+// StartStream ships a running execution's log in chunks if its dispatch asked
+// for that. A no-op otherwise.
 func (u *LogUploader) StartStream(ctx context.Context, executionID, logFilePath string) {
 	if !u.wantsStream(executionID) {
 		return
@@ -73,8 +71,7 @@ func (u *LogUploader) StartStream(ctx context.Context, executionID, logFilePath 
 func (u *LogUploader) runStream(ctx context.Context, s *chunkStream) {
 	defer crashguard.Guard()
 	defer close(s.done)
-	// No chunk is asked for before the station has recorded the run (it would
-	// refuse it for good); a stream stopped meanwhile leaves it to the archive.
+	// The station refuses chunks for good until it has recorded the run, so wait.
 	waitCtx, cancel := context.WithCancel(ctx)
 	go func() {
 		select {
@@ -102,10 +99,9 @@ func (u *LogUploader) runStream(ctx context.Context, s *chunkStream) {
 	}
 }
 
-// StopStream ends executionID's stream and returns how many chunks were
-// uploaded, nil when the run never streamed. A stream that already shipped
-// something ships its tail too, so the chunks alone hold the whole log should
-// the archive fail.
+// StopStream returns how many chunks were uploaded, nil when the run never
+// streamed. It ships the tail too, so the chunks hold the whole log should the
+// archive fail.
 func (u *LogUploader) StopStream(ctx context.Context, executionID string) *int {
 	u.mu.Lock()
 	s, ok := u.streams[executionID]
@@ -125,12 +121,12 @@ func (u *LogUploader) StopStream(ctx context.Context, executionID string) *int {
 	return new(s.chunk)
 }
 
-// errSegmentSkipped means the log rotated more than once since the last read:
-// the segment in between is gone, so chunks would have a hole.
+// errSegmentSkipped means the log rotated twice since the last read: a segment
+// is gone, so the chunks would have a hole.
 var errSegmentSkipped = errors.New("log rotated past the held segment")
 
-// flushChunks uploads everything new in the log file, one chunk per target.
-// A failed upload leaves the offset alone so the next tick retries the chunk.
+// flushChunks uploads everything new. A failed upload leaves the offset alone,
+// so the next tick retries the chunk.
 func (u *LogUploader) flushChunks(ctx context.Context, s *chunkStream, final bool) {
 	for !s.stopped {
 		data, rotated, err := s.next(final)
@@ -142,7 +138,6 @@ func (u *LogUploader) flushChunks(ctx context.Context, s *chunkStream, final boo
 			if !rotated {
 				return
 			}
-			// The old segment is drained; continue with the new file.
 			_ = s.file.Close()
 			s.file, s.off = nil, 0
 			continue
@@ -179,10 +174,9 @@ func (s *chunkStream) readFailed(err error) {
 	slog.Debug("log stream read failed", "executionId", s.executionID, "err", err)
 }
 
-// renewAfter handles a failed chunk upload; true means ask for fresh targets
-// from the same chunk now. Only a first 401/403 (the signed link expired or
-// was revoked) does: a second one in a row stops the stream, and any other
-// failure is retried with the same target next tick.
+// renewAfter reports whether to ask for fresh targets now. Only a first 401/403
+// (an expired or revoked link) does; a second in a row stops the stream, and
+// anything else is retried with the same target.
 func (s *chunkStream) renewAfter(err error) bool {
 	if !authRefused(err) {
 		return false
@@ -196,19 +190,14 @@ func (s *chunkStream) renewAfter(err error) bool {
 	return true
 }
 
-// authRefused reports an upload the target answered 401 or 403.
 func authRefused(err error) bool {
 	perm, ok := errors.AsType[*logarchive.PermanentError](err)
 	return ok && (perm.StatusCode == http.StatusUnauthorized || perm.StatusCode == http.StatusForbidden)
 }
 
-// next reads the next chunk from the held log file. Unless final, it stops at
-// the last complete line so a chunk never splits one; only a single line
-// longer than a whole chunk is cut. rotated reports that the
-// log path now names a different file (drop_old moved this one to .prev): the
-// held handle still reads the old segment to its end before switching. A
-// held file that isn't .prev either was rotated away twice:
-// errSegmentSkipped.
+// next reads the next chunk. Unless final it ends at a complete line; only a
+// line longer than a whole chunk is cut. rotated means the path now names
+// another file: the held handle still reads the old one to its end first.
 func (s *chunkStream) next(final bool) ([]byte, bool, error) {
 	if s.file == nil {
 		f, err := os.Open(s.path)
@@ -246,8 +235,8 @@ func (s *chunkStream) next(final bool) ([]byte, bool, error) {
 	return buf, rotated, nil
 }
 
-// rotated reports whether the log path names another file than held, the
-// file the stream holds: errSegmentSkipped unless held is now .prev.
+// rotated reports whether the log path names another file than held. If held
+// isn't .prev either, it was rotated twice: errSegmentSkipped.
 func (s *chunkStream) rotated(held os.FileInfo) (bool, error) {
 	cur, err := os.Stat(s.path)
 	if err != nil || os.SameFile(held, cur) {
@@ -259,10 +248,8 @@ func (s *chunkStream) rotated(held os.FileInfo) (bool, error) {
 	return true, nil
 }
 
-// nextTarget returns the target for the next chunk, asking the station for a
-// batch when none is left. A short batch only means asking again once it runs
-// out; an empty one or a non-retryable error stops the stream. A target for
-// any chunk but the one being sent is dropped.
+// nextTarget returns the target for the next chunk, asking for a batch when
+// none is left. An empty batch or a final refusal stops the stream.
 func (u *LogUploader) nextTarget(ctx context.Context, s *chunkStream) (protocol.UploadTarget, bool) {
 	s.dropMismatched()
 	if len(s.targets) == 0 && !s.stopped && time.Since(s.failedAt) >= logChunkRequestRetry {
@@ -286,7 +273,6 @@ func (u *LogUploader) nextTarget(ctx context.Context, s *chunkStream) (protocol.
 	return s.targets[0], true
 }
 
-// dropMismatched drops leading targets that aren't for the chunk being sent.
 func (s *chunkStream) dropMismatched() {
 	for len(s.targets) > 0 && (s.targets[0].Chunk == nil || *s.targets[0].Chunk != s.chunk) {
 		s.targets = s.targets[1:]

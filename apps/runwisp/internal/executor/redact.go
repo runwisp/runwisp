@@ -8,15 +8,10 @@ import (
 	"strings"
 )
 
-// redactMask is what a matched secret value is rewritten to in captured output.
 const redactMask = "[redacted]"
 
-// secretRedactor scrubs known secret values out of a run's captured output
-// before it reaches disk, the event bus (SSE / REST), or the station push. It is
-// built once per run from the task's resolved [tasks.*.secrets] values, so the
-// promise that secret values never leave the daemon holds at the one point
-// every downstream consumer reads from.
-//
+// secretRedactor masks the task's secret values in captured output before it
+// reaches the disk, the event bus or Station.
 // ponytail: whole-string substring match only. A secret split across two output
 // lines, transformed (base64/url-encoded), or only partially printed is not
 // caught — this keeps a value that lands verbatim in stdout/stderr out of the
@@ -25,9 +20,8 @@ type secretRedactor struct {
 	values []string
 }
 
-// newSecretRedactor returns a redactor for the given secret values, or nil when
-// there is nothing to redact (the common case — a nil *secretRedactor is a safe
-// no-op through all its methods, so callers never branch).
+// newSecretRedactor returns nil when there is nothing to redact; all methods
+// are no-ops on nil.
 func newSecretRedactor(secrets map[string]string) *secretRedactor {
 	var values []string
 	for _, v := range secrets {
@@ -41,10 +35,8 @@ func newSecretRedactor(secrets map[string]string) *secretRedactor {
 	return &secretRedactor{values: values}
 }
 
-// text returns t with every secret value replaced by the mask. It masks the
-// union of every occurrence of every secret, so secrets that overlap (one a
-// prefix of another, or one starting inside another) are hidden whole; a
-// left-to-right replacer would mask the first and print the rest of the other.
+// text masks every occurrence of every secret, also where they overlap. A
+// left-to-right replacer would mask one and print the rest of the other.
 func (s *secretRedactor) text(t string) string {
 	if s == nil {
 		return t
@@ -79,8 +71,7 @@ func (s *secretRedactor) text(t string) string {
 	return out.String()
 }
 
-// rows returns a redacted copy of a region's rows, leaving the input untouched
-// (the terminal renderer keeps ownership of the original slice).
+// rows returns a redacted copy: the terminal renderer still owns in.
 func (s *secretRedactor) rows(in []string) []string {
 	if s == nil {
 		return in
@@ -92,7 +83,6 @@ func (s *secretRedactor) rows(in []string) []string {
 	return out
 }
 
-// frames returns a redacted copy of a commit group's frame history.
 func (s *secretRedactor) frames(in [][]string) [][]string {
 	if s == nil {
 		return in

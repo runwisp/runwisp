@@ -21,7 +21,7 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/storage"
 )
 
-// RetentionCleaner periodically prunes old runs and their logs.
+// RetentionCleaner prunes old runs and their logs.
 type RetentionCleaner struct {
 	db           storage.RunRepository
 	tasks        *TaskRegistry
@@ -32,11 +32,8 @@ type RetentionCleaner struct {
 	eventBus     *events.Bus
 }
 
-// NewRetentionCleaner builds a cleaner with the given cadence. tasks is the
-// live registry: the cleaner's background ticker ranges it under the read lock,
-// so a reload that adds or removes tasks is picked up on the next pass.
-// eventBus may be nil (tests that don't care about the resulting SSE fan-out);
-// a nil bus just means no run.deleted event is published.
+// NewRetentionCleaner reads tasks on every pass, so reloads are picked up.
+// eventBus may be nil.
 func NewRetentionCleaner(db storage.RunRepository, tasks *TaskRegistry, interval time.Duration, logDir string, maxTotalSize int64, eventBus *events.Bus) *RetentionCleaner {
 	if interval == 0 {
 		interval = time.Hour
@@ -53,15 +50,12 @@ func NewRetentionCleaner(db storage.RunRepository, tasks *TaskRegistry, interval
 	return cleaner
 }
 
-// SetMaxTotalSize changes [storage] max_size; the next pass enforces it.
 func (cleaner *RetentionCleaner) SetMaxTotalSize(n int64) {
 	cleaner.maxTotalSize.Store(n)
 }
 
-// publishDeleted emits run.deleted for a run this cleaner just removed, so
-// clients tracking a live total-runs count (the dashboard) stay in sync
-// instead of only learning about it on their next full refetch. Mirrors
-// runService.publishDeleted in internal/server.
+// publishDeleted lets clients that count runs live, like the dashboard, stay in
+// sync. It mirrors runService.publishDeleted in internal/server.
 func (cleaner *RetentionCleaner) publishDeleted(runID, taskName string) {
 	cleaner.eventBus.Publish(events.EventRunDeleted, events.RunDeletedEvent{
 		RunID:    runID,
@@ -69,8 +63,8 @@ func (cleaner *RetentionCleaner) publishDeleted(runID, taskName string) {
 	})
 }
 
-// deleteClaimedRuns finishes durable cleanup claims. Files come off disk
-// first so a failed delete or a crash leaves a claim the next sweep can retry.
+// deleteClaimedRuns finishes durable cleanup claims. Files go before rows, so a
+// failed delete or a crash leaves a claim the next sweep can retry.
 func deleteClaimedRuns(ctx context.Context, db storage.RunRepository, logDir string, refs []storage.RunRef) []storage.RunRef {
 	var ids []string
 	var removed []storage.RunRef
@@ -108,9 +102,7 @@ func (cleaner *RetentionCleaner) deleteAndPublish(ctx context.Context, refs []st
 func (cleaner *RetentionCleaner) Start() {
 	ctx, cancel := context.WithCancel(context.Background())
 	cleaner.cancel = cancel
-	// Run the first pass synchronously so a cleanup is observably complete by
-	// the time Start returns; the goroutine then only services the ticker.
-	// Tests can assert on the initial pass without sleeping for the goroutine.
+	// The first pass is synchronous, so a cleanup is complete when Start returns.
 	cleaner.cleanOldRuns(ctx)
 	startTicker(ctx, cleaner.interval, "Stopping retention cleaner", cleaner.cleanOldRuns)
 }
@@ -156,10 +148,8 @@ func (cleaner *RetentionCleaner) cleanOldRuns(ctx context.Context) {
 		sizeDeleted = cleaner.enforceMaxTotalSize(ctx)
 	}
 
-	// Return freed pages to the OS only after an actual cleanup, so RSS drops
-	// from the high-water mark a large batch left behind. Routine idle reclaim
-	// lives in runtime.MemoryReclaimer — no point forcing a full GC on every
-	// empty pass.
+	// Only after an actual cleanup: MemoryReclaimer covers the idle case, and a
+	// full GC on every empty pass gains nothing.
 	if totalDeleted > 0 || sizeDeleted > 0 {
 		rdebug.FreeOSMemory()
 	}
@@ -168,34 +158,28 @@ func (cleaner *RetentionCleaner) cleanOldRuns(ctx context.Context) {
 func (cleaner *RetentionCleaner) selectRetentionCandidates(ctx context.Context) []string {
 	var allIDs []string
 	cleaner.tasks.Range(func(_ string, task *model.Task) bool {
-		// KeepRuns, KeepSkips: nil = no cap; 0 = keep none; >0 = cap.
-		// KeepFor: 0 = no cap; >0 = cap. Any of them enables retention.
+		// For KeepRuns and KeepSkips nil is no cap and 0 keeps none; for KeepFor 0
+		// is no cap.
 		if task.KeepFor <= 0 && task.KeepRuns == nil && task.KeepSkips == nil {
 			return true
 		}
 
-		oldRuns, err := cleaner.db.SelectOldRuns(ctx, task)
+		ids, err := cleaner.db.SelectOldRunIDs(ctx, task)
 		if err != nil {
 			slog.Error("Failed to select old runs", "task", task.Name, "err", err)
 			return true
 		}
 
-		for _, run := range oldRuns {
-			allIDs = append(allIDs, run.ID)
-		}
+		allIDs = append(allIDs, ids...)
 		return true
 	})
 
 	return allIDs
 }
 
-// enforceMaxTotalSize deletes the oldest completed runs when the log directory
-// exceeds the configured storage cap. Returns the number of runs deleted.
-//
-// Only completed runs' files can be reclaimed. When the rest (active runs'
-// logs, files no run owns) already exceeds the cap, deleting every completed
-// run still would not get under it, so it deletes nothing and warns instead of
-// wiping history for no gain.
+// enforceMaxTotalSize deletes the oldest completed runs while the log directory
+// exceeds the cap, and returns how many. When active runs' logs and stray files
+// alone exceed it, deleting history wouldn't help, so it only warns.
 func (cleaner *RetentionCleaner) enforceMaxTotalSize(ctx context.Context) int {
 	limit := cleaner.maxTotalSize.Load()
 	if limit <= 0 || cleaner.logDir == "" {
@@ -223,7 +207,7 @@ func (cleaner *RetentionCleaner) enforceMaxTotalSize(ctx context.Context) int {
 	slog.Warn("Log storage exceeds storage.max_size, purging oldest runs",
 		"current", config.FormatByteSize(totalSize), "limit", config.FormatByteSize(limit))
 
-	// Take the shortest oldest-first prefix that gets under the cap.
+	// The shortest oldest-first prefix that gets under the cap.
 	var ids []string
 	for _, run := range deletable {
 		if totalSize <= limit {
@@ -244,14 +228,14 @@ func (cleaner *RetentionCleaner) enforceMaxTotalSize(ctx context.Context) int {
 	return deleted
 }
 
-// sizedRun is a completed run's id and the bytes its log files take.
+// sizedRun is a completed run and the bytes of its log files.
 type sizedRun struct {
 	id    string
 	bytes int64
 }
 
-// deletableRuns lists the completed runs that still have log files on disk,
-// oldest first, and the bytes deleting all of them would free.
+// deletableRuns lists the completed runs that still have log files, oldest first,
+// and their total size.
 func (cleaner *RetentionCleaner) deletableRuns(ctx context.Context) ([]sizedRun, int64, error) {
 	const pageSize = 100
 	var (
@@ -283,8 +267,7 @@ func (cleaner *RetentionCleaner) deletableRuns(ctx context.Context) ([]sizedRun,
 	}
 }
 
-// runLogBytes is the size of a run's log files: everything RemoveRunLogs
-// deletes, and dirSize counted.
+// runLogBytes counts exactly the files RemoveRunLogs deletes and dirSize counted.
 func (cleaner *RetentionCleaner) runLogBytes(run model.Run) int64 {
 	var total int64
 	for _, p := range logutil.LogFiles(logutil.ResolveRunLogPath(cleaner.logDir, run.TaskName, run.ID, run.CreatedAt)) {
@@ -295,7 +278,6 @@ func (cleaner *RetentionCleaner) runLogBytes(run model.Run) int64 {
 	return total
 }
 
-// dirSize returns the total size in bytes of all files under dir (recursive).
 func dirSize(dir string) int64 {
 	var total int64
 	filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {

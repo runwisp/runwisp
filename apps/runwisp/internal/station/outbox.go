@@ -13,21 +13,18 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/storage"
 )
 
-// outboxBatch is how many stored updates one read pulls for sending.
 const outboxBatch = 100
 
-// outbox is the durable queue of execution updates: each one is stored (and
-// gets its seq) before it is sent, and stays until the station acks it. A
-// session streams it in seq order from the start after every welcome, so an
-// update survives a dropped socket, a station restart and a daemon restart.
+// outbox is the durable queue of execution updates. Each is stored before it is
+// sent and stays until the station acks it, so it survives a dropped socket, a
+// station restart and a daemon restart.
 type outbox struct {
 	repo storage.StationOutboxRepository
-	// wake nudges the attached session's sender after an append.
 	wake chan struct{}
 
 	mu sync.Mutex
-	// acked is the highest seq the station acked since boot; ackedCh is
-	// closed and replaced on every ack, waking waitApplied.
+	// acked is the highest seq acked since boot; ackedCh is closed and replaced on
+	// every ack.
 	acked   int64
 	ackedCh chan struct{}
 }
@@ -36,8 +33,8 @@ func newOutbox(repo storage.StationOutboxRepository) *outbox {
 	return &outbox{repo: repo, wake: make(chan struct{}, 1), ackedCh: make(chan struct{})}
 }
 
-// append stores update and wakes the sender. A failed write is logged: the
-// execution then shows up in no inventory, and the station marks it lost.
+// append stores update and wakes the sender. A failed write is only logged: the
+// station then finds the execution in no inventory and marks it lost.
 func (o *outbox) append(update *protocol.ExecutionUpdate) {
 	if update == nil {
 		return
@@ -57,8 +54,6 @@ func (o *outbox) append(update *protocol.ExecutionUpdate) {
 	}
 }
 
-// read returns up to outboxBatch updates after seq, each carrying its seq,
-// and the seq to read after next time.
 func (o *outbox) read(ctx context.Context, after int64) ([]protocol.ExecutionUpdate, int64, error) {
 	rows, err := o.repo.ListOutboxUpdates(ctx, after, outboxBatch)
 	if err != nil {
@@ -78,7 +73,6 @@ func (o *outbox) read(ctx context.Context, after int64) ([]protocol.ExecutionUpd
 	return out, after, nil
 }
 
-// ack drops every update up to seq: the station applied them durably.
 func (o *outbox) ack(seq int64) {
 	if err := o.repo.AckOutboxUpdates(context.Background(), seq); err != nil {
 		slog.Warn("failed to drop acked execution updates; they will be resent", "seq", seq, "err", err)
@@ -90,11 +84,9 @@ func (o *outbox) ack(seq int64) {
 	o.mu.Unlock()
 }
 
-// waitApplied blocks until the station has applied (acked) the oldest update
-// of executionID still stored, so it has recorded the execution: it answers
-// upload:request for one it hasn't recorded with a final not_found. It
-// returns at once when none is stored (all acked, or the execution never had
-// one), and ctx's error when ctx ends first.
+// waitApplied blocks until the oldest stored update of executionID is acked, so
+// the station has recorded the execution: it refuses an upload:request for an
+// unknown one for good. It returns at once when none is stored.
 func (o *outbox) waitApplied(ctx context.Context, executionID string) error {
 	seq, err := o.repo.FirstOutboxSeq(ctx, executionID)
 	if err != nil {

@@ -24,25 +24,22 @@ import (
 )
 
 const (
-	// maxInboundFrameBytes caps one frame from the station.
-	maxInboundFrameBytes int64 = 16 << 20
-	writeTimeout               = 10 * time.Second
-	outboundQueueSize          = 256
-	// Session parameters used when welcome leaves them out.
-	defaultHeartbeatInterval = 15 * time.Second
-	defaultHeartbeatTimeout  = 45 * time.Second
-	defaultMaxFrameBytes     = 4 << 20
-	// minMaxFrameBytes is welcome.maxFrameBytes' minimum. Half of it is a
-	// log:lines batch's budget, which holds a whole plain line (65537 cells
-	// of at most 6 JSON bytes each, see executor.MaxLineBufferSize).
+	maxInboundFrameBytes     int64 = 16 << 20
+	writeTimeout                   = 10 * time.Second
+	outboundQueueSize              = 256
+	defaultHeartbeatInterval       = 15 * time.Second
+	defaultHeartbeatTimeout        = 45 * time.Second
+	defaultMaxFrameBytes           = 4 << 20
+	// minMaxFrameBytes is the least welcome.maxFrameBytes allowed. Half of it is a
+	// log:lines batch's budget, which holds a whole plain line (65537 cells of at
+	// most 6 JSON bytes, see executor.MaxLineBufferSize).
 	minMaxFrameBytes = 1 << 20
-	// minInterval is the least heartbeat interval, heartbeat timeout and
-	// stats interval the spec allows; a smaller one is raised to it.
-	minInterval = time.Second
-	// goodbyeTimeout bounds the goodbye the daemon sends on shutdown.
+	// minInterval is the least heartbeat or stats interval; a smaller one is
+	// raised.
+	minInterval    = time.Second
 	goodbyeTimeout = time.Second
-	// maxAsyncCommands caps the async commands (log subscriptions, searches,
-	// an upgrade) one session runs at once; each holds a goroutine and buffers.
+	// maxAsyncCommands caps the async commands of one session: each holds a
+	// goroutine and buffers.
 	maxAsyncCommands = 64
 )
 
@@ -51,19 +48,16 @@ var (
 	errHeartbeatTimeout = errors.New("heartbeat timeout: nothing heard from the station")
 )
 
-// sessionParams are the welcome's knobs.
 type sessionParams struct {
 	heartbeatInterval time.Duration
 	heartbeatTimeout  time.Duration
 	statsInterval     time.Duration
 	maxFrameBytes     int
-	// maxUnacked caps the execution updates sent and not yet acked; 0 = none.
-	maxUnacked int
-	// connectionID is the station's id for this session, logged so the two
-	// sides' logs can be matched.
+	maxUnacked        int
+	// connectionID is the station's id for this session, logged to match both
+	// sides' logs.
 	connectionID string
-	// runnerID is the station's id for this runner, for links to its page.
-	runnerID string
+	runnerID     string
 }
 
 func paramsFromWelcome(w protocol.Welcome) sessionParams {
@@ -90,8 +84,6 @@ func paramsFromWelcome(w protocol.Welcome) sessionParams {
 	return p
 }
 
-// atLeastInterval is ms as a duration raised to minInterval; 0 (or less)
-// stays 0, unset.
 func atLeastInterval(ms int) time.Duration {
 	if ms <= 0 {
 		return 0
@@ -100,30 +92,26 @@ func atLeastInterval(ms int) time.Duration {
 }
 
 type outFrame struct {
-	data []byte
-	// written, when set, receives the write's outcome.
+	data    []byte
 	written chan error
 }
 
-// session is one accepted connection: from welcome until either side closes.
 type session struct {
-	client *Client
-	conn   *channel
-	ctx    context.Context
-	cancel context.CancelCauseFunc
-	out    chan outFrame
-	// params never change once the session starts.
+	client       *Client
+	conn         *channel
+	ctx          context.Context
+	cancel       context.CancelCauseFunc
+	out          chan outFrame
 	params       sessionParams
 	lastReceived atomic.Int64
 	nextID       atomic.Uint64
-	// acked is the highest seq the station acked; ackWake nudges an outbox
-	// loop waiting for room under params.maxUnacked. sent is the highest seq
-	// this session sent (or skipped as unsendable), which caps an ack.
+	// acked is the highest seq the station acked; ackWake wakes an outbox loop
+	// waiting for room. sent is the highest seq sent or skipped, which caps an ack.
 	acked   atomic.Int64
 	sent    atomic.Int64
 	ackWake chan struct{}
-	// synced closes once the catalog sync after welcome is settled; the
-	// outbox and service loops wait for it (see afterWelcome).
+	// synced closes once the catalog sync after welcome is settled; the outbox and
+	// service loops wait for it.
 	synced chan struct{}
 
 	mu          sync.Mutex
@@ -136,7 +124,6 @@ type session struct {
 	asyncSlots  chan struct{} // one per async command in flight
 }
 
-// advertisedAgent is the part of hello that agent:update can change.
 type advertisedAgent struct {
 	agent    protocol.AgentInfo
 	features map[string]*protocol.FeatureStatus
@@ -144,7 +131,7 @@ type advertisedAgent struct {
 
 func newSession(parent context.Context, client *Client, conn *channel, welcome protocol.Welcome, hello protocol.Hello) *session {
 	// Not cancelled with parent: a cancelled read closes the socket, and on
-	// shutdown the goodbye must go out first. run ends the session itself.
+	// shutdown the goodbye must go out first.
 	ctx, cancel := context.WithCancelCause(context.WithoutCancel(parent))
 	s := &session{
 		client:      client,
@@ -166,8 +153,7 @@ func newSession(parent context.Context, client *Client, conn *channel, welcome p
 	return s
 }
 
-// run drives the session until it ends and returns why. The session is
-// attached (live sends reach it) only while its loops run.
+// run drives the session until it ends and returns why.
 func (s *session) run(parent context.Context) error {
 	var wg sync.WaitGroup
 	loop := func(fn func() error) {
@@ -204,19 +190,15 @@ func (s *session) run(parent context.Context) error {
 		return nil
 	}
 	if status := websocket.CloseStatus(cause); status == websocket.StatusNormalClosure || status == websocket.StatusGoingAway {
-		// Never silent: an idle-kill loop on the station side looks like this.
 		slog.Warn("station closed the session", "status", status.String())
 		return nil
 	}
 	return cause
 }
 
-// afterWelcome does the post-welcome work that needs the loops running:
-// agent:update if a reload changed features since hello, tasks:sync when the
-// station doesn't know the catalog (or a reload changed it since hello),
-// then the archives still waiting for upload targets. Execution updates and
-// service statuses wait until the sync is settled, so the station knows a
-// TOML service before it hears of its runs.
+// afterWelcome syncs features and the catalog if they changed, then uploads the
+// archives still waiting. Updates and service statuses wait for the sync, so
+// the station knows a TOML service before it hears of its runs.
 func (s *session) afterWelcome() {
 	defer crashguard.Guard()
 	s.sendAgentUpdateIfChanged()
@@ -225,8 +207,7 @@ func (s *session) afterWelcome() {
 	s.client.uploader.RetryPending(s.ctx, s.client.tracker.Known)
 }
 
-// waitSynced blocks until afterWelcome settled the catalog sync; false when
-// the session ended first.
+// waitSynced returns false when the session ended before the sync settled.
 func (s *session) waitSynced() bool {
 	select {
 	case <-s.synced:
@@ -236,8 +217,8 @@ func (s *session) waitSynced() bool {
 	}
 }
 
-// sayGoodbye tells the station the daemon is shutting down, so it marks the
-// runner offline at once instead of waiting out the heartbeat.
+// sayGoodbye lets the station mark the runner offline at once instead of
+// waiting out the heartbeat.
 func (s *session) sayGoodbye() {
 	frame, err := encodeFrame(protocol.Envelope{Type: typeGoodbye}, protocol.Goodbye{Code: protocol.GoodbyeCodeShutdown, Message: "daemon shutting down", Retry: true})
 	if err != nil {
@@ -280,7 +261,6 @@ func (s *session) writeLoop() error {
 	}
 }
 
-// timersLoop sends pings and agent:stats and closes a silent session.
 func (s *session) timersLoop() error {
 	p := s.params
 	ping := time.NewTicker(p.heartbeatInterval)
@@ -298,8 +278,8 @@ func (s *session) timersLoop() error {
 		case <-s.ctx.Done():
 			return nil
 		case <-ping.C:
-			// A dropped ping is harmless: a full queue means the station is
-			// hearing from us anyway.
+			// A dropped ping is harmless: a full queue means the station hears from us
+			// anyway.
 			s.trySend(typePing, nil)
 		case <-stats:
 			s.trySend(typeAgentStats, toAgentStats(s.client.deps.SystemStats(), time.Since(s.client.startedAt)))
@@ -311,9 +291,8 @@ func (s *session) timersLoop() error {
 	}
 }
 
-// outboxLoop streams the outbox in seq order: everything unacked right after
-// welcome, then each update as it is stored, keeping at most
-// params.maxUnacked of them unacked.
+// outboxLoop streams the outbox in seq order, with at most params.maxUnacked
+// updates unacked.
 func (s *session) outboxLoop() error {
 	if !s.waitSynced() {
 		return nil
@@ -345,11 +324,10 @@ func (s *session) outboxLoop() error {
 	}
 }
 
-// sendUpdates sends updates in order, each once params.maxUnacked leaves room
-// for it, and returns the seqs still unacked. false means the session ended.
-// An update that can't be sent (over the frame limit) is skipped, not retried:
-// it would block every later one, in this session and the next. It stays
-// stored until an ack of a later seq drops it.
+// sendUpdates returns the seqs still unacked; false means the session ended. An
+// update over the frame limit is skipped, not retried: it would block every
+// later one, in this session and the next. A later ack drops it from the
+// outbox.
 func (s *session) sendUpdates(updates []protocol.ExecutionUpdate, unacked []int64) ([]int64, bool) {
 	for _, u := range updates {
 		var ok bool
@@ -372,8 +350,8 @@ func (s *session) sendUpdates(updates []protocol.ExecutionUpdate, unacked []int6
 	return unacked, true
 }
 
-// awaitAckRoom drops the acked seqs from unacked and waits while it still
-// holds params.maxUnacked of them. false means the session ended.
+// awaitAckRoom drops the acked seqs and waits while maxUnacked are left. false
+// means the session ended.
 func (s *session) awaitAckRoom(unacked []int64) ([]int64, bool) {
 	for {
 		acked := s.acked.Load()
@@ -393,10 +371,8 @@ func (s *session) awaitAckRoom(unacked []int64) ([]int64, bool) {
 	}
 }
 
-// probeLoop re-checks the container engines every
-// availabilityReprobeInterval while one is unavailable, so a Docker that
-// started after the daemon is picked up without a reconnect, and sends
-// agent:update when that changed a feature. An engine that goes away
+// probeLoop re-checks an unavailable container engine, so a Docker started
+// after the daemon is picked up without a reconnect. One that goes away
 // mid-session shows at the next connect.
 func (s *session) probeLoop() error {
 	if s.client.deps.ProbeAvailability == nil {
@@ -419,16 +395,14 @@ func (s *session) probeLoop() error {
 	}
 }
 
-// engineDown reports a backend this host can't provide right now, as
-// opposed to one available or turned off by the operator.
+// engineDown is false for a backend the operator turned off.
 func engineDown(b executor.BackendStatus) bool {
 	return !b.Available && !b.Policy
 }
 
-// servicesLoop sends every service's status after welcome, then the latest
-// status of each service that changed. Snapshots coalesce, so a burst of
-// lifecycle events sends one frame per service. A service it reported that
-// no longer exists gets one last status with state removed.
+// servicesLoop sends every service's status after welcome, then the latest of
+// each one that changed, so a burst of events is one frame. A service that is
+// gone gets one last status with state removed.
 func (s *session) servicesLoop() error {
 	if !s.waitSynced() {
 		return nil
@@ -453,8 +427,8 @@ func (s *session) servicesLoop() error {
 	}
 }
 
-// dueServices takes the services to report on: the changed ones, and after a
-// rescan every service plus every one reported (some may be gone).
+// dueServices takes the services to report: the changed ones, and after a
+// rescan all of them plus those reported before, which may be gone.
 func (s *session) dueServices(reported map[string]serviceRef) map[string]struct{} {
 	s.mu.Lock()
 	names, rescan := s.dirty, s.rescan
@@ -473,10 +447,8 @@ func (s *session) dueServices(reported map[string]serviceRef) map[string]struct{
 	return names
 }
 
-// serviceStatus is the status to send for service name, keeping reported
-// (the services the station has a status of, by how it was named) up to
-// date. ok is false for a service that's gone and was never reported:
-// there's nothing to send. A gone one is named as it was while it lived.
+// serviceStatus returns the status to send and keeps reported up to date. ok is
+// false for a service that is gone and was never reported.
 func (s *session) serviceStatus(name string, reported map[string]serviceRef) (protocol.ServiceStatus, bool) {
 	if snapshot, ok := s.client.deps.TaskManager.ServiceSnapshot(name); ok {
 		ref := s.client.serviceRefOf(name)
@@ -498,8 +470,8 @@ func (s *session) serviceChanged(name string) {
 	s.wakeServices()
 }
 
-// rescanServices has servicesLoop recheck every service: after an apply, a
-// remove or a reload, which add or drop services without a run event.
+// rescanServices makes servicesLoop recheck every service: an apply, a remove
+// or a reload changes them without a run event.
 func (s *session) rescanServices() {
 	s.mu.Lock()
 	s.rescan = true
@@ -514,11 +486,9 @@ func (s *session) wakeServices() {
 	}
 }
 
-// handleFrame acts on one inbound frame. It is the funnel every peer frame
-// passes through, so the panic guard lives here: the read loop runs on its own
-// goroutine, and an unrecovered panic would take down the whole daemon over
-// one malformed frame from an optional integration. A non-nil error ends the
-// session.
+// handleFrame acts on one inbound frame; an error ends the session. Every peer
+// frame passes here, so it holds the panic guard: one bad frame from an
+// optional integration must not take down the daemon.
 func (s *session) handleFrame(payload []byte) (err error) {
 	var env protocol.Envelope
 	defer func() {
@@ -534,7 +504,6 @@ func (s *session) handleFrame(payload []byte) (err error) {
 		return nil
 	}
 
-	// Any frame, an unsolicited pong included, is liveness (readLoop).
 	switch env.Type {
 	case typePong:
 		return nil
@@ -558,7 +527,6 @@ func (s *session) handleFrame(payload []byte) (err error) {
 		return nil
 	}
 	if env.ID == "" {
-		// Forward-compat: a non-command type this daemon doesn't know.
 		slog.Debug("ignoring station frame", "type", env.Type)
 		return nil
 	}
@@ -571,9 +539,8 @@ func (s *session) handleFrame(payload []byte) (err error) {
 	return nil
 }
 
-// onAck drops the acked updates and wakes an outbox loop waiting for room. An
-// ack past the highest seq sent is capped there: it would drop updates the
-// station never got.
+// onAck caps an ack at the highest seq sent: a higher one would drop updates
+// the station never got.
 func (s *session) onAck(seq int64) {
 	if sent := s.sent.Load(); seq > sent {
 		slog.Warn("station acked execution updates this session never sent; ignoring the excess", "seq", seq, "sent", sent)
@@ -589,9 +556,8 @@ func (s *session) onAck(seq int64) {
 	}
 }
 
-// cancelCommand acts on cancel: it ends the
-// command named target unless the frame failed to decode, and answers the
-// frame if it carries an id.
+// cancelCommand ends the command named target unless the frame failed to
+// decode, and answers a frame that carries an id.
 func (s *session) cancelCommand(env protocol.Envelope, target string, decodeErr error) {
 	if decodeErr == nil {
 		s.unsubscribe(target)
@@ -601,12 +567,10 @@ func (s *session) cancelCommand(env protocol.Envelope, target string, decodeErr 
 	}
 }
 
-// maxCommandIDBytes is the spec's bound on an envelope id.
 const maxCommandIDBytes = 128
 
-// runCommand answers one command with exactly one result. An unknown command,
-// or one requiring a feature this daemon lacks or can't use now, is refused
-// before anything happens.
+// runCommand answers one command with exactly one result. An unknown command or
+// an unusable required feature is refused before anything happens.
 func (s *session) runCommand(env protocol.Envelope) {
 	cmd, known := commands[env.Type]
 	if !known {
@@ -645,15 +609,12 @@ func (s *session) runCommand(env protocol.Envelope) {
 	exec()
 }
 
-// followUp is a command result with work to do once the result is written,
-// such as restarting the daemon.
+// followUp is a result with work to do once it is written, such as a restart.
 type followUp struct {
 	result any
 	then   func()
 }
 
-// reply sends a command's result. waitWritten blocks until the frame is on
-// the wire.
 func (s *session) reply(id string, data any, err error, waitWritten bool) {
 	env := protocol.Envelope{Type: typeResult, ReplyTo: id}
 	if err != nil {
@@ -672,7 +633,6 @@ func (s *session) reply(id string, data any, err error, waitWritten bool) {
 	}
 }
 
-// send queues a frame, waiting while the outbound queue is full.
 func (s *session) send(typ, id, replyTo string, data any) error {
 	frame, err := encodeFrame(protocol.Envelope{Type: typ, ID: id, ReplyTo: replyTo}, data)
 	if err != nil {
@@ -681,13 +641,10 @@ func (s *session) send(typ, id, replyTo string, data any) error {
 	return s.queue(frame, false)
 }
 
-// queue hands an encoded frame to the writer. waitWritten blocks until it is
-// on the wire.
 func (s *session) queue(frame []byte, waitWritten bool) error {
-	// The station closes the socket on a frame over its limit, and the same
-	// frame would go out again after every reconnect: refuse it here instead.
+	// The station closes the socket on a frame over its limit, and the frame would
+	// go out again after every reconnect: refuse it here.
 	if len(frame) > s.params.maxFrameBytes {
-		// Not retryable: the same frame would be refused the same way.
 		return &StationError{Code: protocol.ErrorCodeInternal, Message: fmt.Sprintf("frame is %d bytes, over the station's limit of %d", len(frame), s.params.maxFrameBytes)}
 	}
 	f := outFrame{data: frame}
@@ -710,7 +667,6 @@ func (s *session) queue(frame []byte, waitWritten bool) error {
 	}
 }
 
-// trySend queues a frame, dropping it when the outbound queue is full.
 func (s *session) trySend(typ string, data any) {
 	if s.ctx.Err() != nil {
 		return
@@ -725,7 +681,6 @@ func (s *session) trySend(typ string, data any) {
 	}
 }
 
-// command sends a daemon command and waits for its result.
 func (s *session) command(ctx context.Context, typ string, data any) (protocol.Envelope, error) {
 	id := "d" + strconv.FormatUint(s.nextID.Add(1), 10)
 	ch := make(chan protocol.Envelope, 1)
@@ -764,7 +719,6 @@ func (s *session) deliverResult(env protocol.Envelope) {
 	}
 }
 
-// decodeResult turns a result into T, or into the StationError it carries.
 func decodeResult[T any](env protocol.Envelope) (T, error) {
 	if info := env.Error; info != nil {
 		var zero T
@@ -773,8 +727,8 @@ func decodeResult[T any](env protocol.Envelope) (T, error) {
 	return decodeData[T](env)
 }
 
-// sendAgentUpdateIfChanged reports features or identity that changed since
-// hello (a reload added the first TOML task, renamed the daemon).
+// sendAgentUpdateIfChanged reports what a reload changed since hello: features
+// or the daemon's name.
 func (s *session) sendAgentUpdateIfChanged() {
 	now := advertisedAgent{agent: *s.client.agentInfo(), features: s.client.features()}
 	s.mu.Lock()

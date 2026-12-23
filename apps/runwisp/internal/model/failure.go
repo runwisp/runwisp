@@ -13,33 +13,21 @@ import (
 	"strings"
 )
 
-// ErrUnknownEndReason marks a `failures` token that names an end reason this
-// build doesn't know. A receiver of a newer station's spec refuses it as
-// unsupported, where other parse errors are invalid.
+// ErrUnknownEndReason marks a `failures` token naming an end reason this build
+// doesn't know. A newer station's spec is then unsupported, not invalid.
 var ErrUnknownEndReason = errors.New("unknown end reason")
 
-// FailedExecutionReasons are the end reasons that represent a run which actually
-// executed (or attempted to start) and failed — the only reasons where
-// automatically re-running the command is meaningful. It is the fixed ceiling
-// for auto retry/restart eligibility (runtime/retry.IsFailedExecution): a run
-// only retries/restarts when its reason is also in this set AND the task's
-// `failures` policy (Task.IsFailureReason) classifies it as a failure. It also
-// seeds the default failure classification (DefaultFailureTokens).
-//
-// It is deliberately narrower than Run.IsRetryable (the operator-facing "may I
-// re-run this?" affordance, which also covers stopped/timeout/etc.): promoting
-// `stopped` into a task's `failures` list must never make the daemon
-// automatically re-run a run the operator just stopped, since `stopped` is
-// never in this set.
+// FailedExecutionReasons are the ends after which running the command again makes
+// sense. It is the ceiling for automatic retry and restart: the task's `failures`
+// must also count the run as failed. `stopped` must stay out, or listing it in
+// `failures` would re-run a run the operator just stopped.
 var FailedExecutionReasons = []EndReason{
 	ReasonFailed, ReasonTimeout, ReasonCrashed, ReasonLogOverflow, ReasonStartFailed, ReasonUnhealthy, ReasonContainerDown,
 	ReasonAgentFailed,
 }
 
-// DefaultFailureTokens is the built-in `failures` list used when a task (and
-// [defaults]) leave the key unset: every failed-execution reason, a missed
-// scheduled run and an agent nobody answered. Reason tokens only — no exit ranges or output patterns (the
-// `failed` reason already covers every non-zero exit by default).
+// DefaultFailureTokens is the `failures` list used when neither the task nor
+// [defaults] sets one.
 var DefaultFailureTokens = func() []string {
 	out := make([]string, 0, len(FailedExecutionReasons)+2)
 	for _, r := range FailedExecutionReasons {
@@ -48,10 +36,8 @@ var DefaultFailureTokens = func() []string {
 	return append(out, string(ReasonMissed), string(ReasonNeedsInput))
 }()
 
-// defaultFailureReasons is DefaultFailureTokens parsed once — the single source
-// of the built-in default set. Used as the fallback for a Task built outside the
-// config loader (tests, ad-hoc dispatch) whose FailureReasons map is still nil,
-// and as the base DefaultFailures hands out.
+// defaultFailureReasons is DefaultFailureTokens parsed once. It also serves a
+// Task built outside the config loader, whose FailureReasons is nil.
 var defaultFailureReasons = func() map[EndReason]struct{} {
 	spec, err := ParseFailures(DefaultFailureTokens)
 	if err != nil {
@@ -60,27 +46,23 @@ var defaultFailureReasons = func() map[EndReason]struct{} {
 	return spec.Resolve(FailureMatcher{}).Reasons
 }()
 
-// outputTokenPrefix marks a `failures` token as an output pattern:
-// "output:<RE2 regex>" matches any captured stdout/stderr line.
+// outputTokenPrefix starts an output pattern: "output:<RE2 regex>" matches any
+// captured line.
 const outputTokenPrefix = "output:"
 
-// FailureMatcher is a resolved `failures` list — the concrete classification a
-// task (or [defaults]) applies to terminal runs. See Task.IsFailureReason.
+// FailureMatcher is a resolved `failures` list. See Task.IsFailureReason.
 type FailureMatcher struct {
-	// Reasons holds the end reasons that count as a failure. nil means "not
-	// configured" (a Task built outside the config loader); IsFailureReason then
-	// falls back to the built-in default set.
+	// Reasons is nil on a Task built outside the config loader, which then gets
+	// the built-in set.
 	Reasons map[EndReason]struct{}
-	// ExitRanges are inclusive exit-code ranges that fail a `failed` run.
+	// ExitRanges are inclusive and only judge `failed` runs.
 	ExitRanges [][2]int
-	// OutputPatterns are RE2 sources from "output:" tokens, already validated by
-	// ParseFailures. Kept as strings, not compiled, so config reload's
-	// reflect.DeepEqual task diff stays reliable.
+	// OutputPatterns are validated RE2 sources, not compiled ones, so that
+	// reflect.DeepEqual can diff tasks on reload.
 	OutputPatterns []string
 }
 
-// OutputRegexps compiles OutputPatterns. MustCompile is safe: every pattern
-// entered through ParseFailures, which rejects anything that doesn't compile.
+// OutputRegexps compiles OutputPatterns, all of which ParseFailures accepted.
 func (m FailureMatcher) OutputRegexps() []*regexp.Regexp {
 	res := make([]*regexp.Regexp, len(m.OutputPatterns))
 	for i, p := range m.OutputPatterns {
@@ -89,44 +71,32 @@ func (m FailureMatcher) OutputRegexps() []*regexp.Regexp {
 	return res
 }
 
-// DefaultFailures returns a fresh copy of the built-in failure classification —
-// the resolved form of DefaultFailureTokens. It is both the matcher used when
-// `failures` is omitted and the base a `[defaults]`-level delta adjusts.
+// DefaultFailures returns a fresh copy of the built-in classification.
 func DefaultFailures() FailureMatcher {
 	reasons := make(map[EndReason]struct{}, len(defaultFailureReasons))
 	maps.Copy(reasons, defaultFailureReasons)
 	return FailureMatcher{Reasons: reasons}
 }
 
-// FailureSpec is a parsed `failures` list. It is either an absolute set (bare
-// tokens that replace the inherited base) or a delta (every token prefixed with
-// + or -, mutating the base). Resolve turns it into a concrete matcher; the
-// two-step parse-then-resolve exists because a delta can only be applied once
-// the base it adjusts is known (the built-in default at `[defaults]`, the
-// resolved `[defaults]` matcher at a task).
+// FailureSpec is a parsed `failures` list: a whole set, or a delta of + and -
+// tokens. Resolve is a separate step because a delta needs its base ([defaults],
+// or the built-in set) first.
 type FailureSpec struct {
-	// Delta reports whether the tokens were +/- prefixed. Absolute specs ignore
-	// the base; delta specs add/drop against it.
 	Delta bool
-	// AddReasons/AddRanges/AddPatterns hold the whole set for an absolute spec,
-	// or just the "+" tokens for a delta.
+	// The whole set, or just the "+" tokens of a delta.
 	AddReasons  map[EndReason]struct{}
 	AddRanges   [][2]int
 	AddPatterns []string
-	// DropReasons/DropRanges/DropPatterns hold the "-" tokens; empty for an
-	// absolute spec.
+	// The "-" tokens of a delta.
 	DropReasons  map[EndReason]struct{}
 	DropRanges   [][2]int
 	DropPatterns []string
 }
 
-// ParseFailures parses `failures` TOML tokens into a FailureSpec. A token is a
-// single exit code ("42"), an inclusive exit range ("1-23"), an EndReason
-// name ("failed"), or an output pattern ("output:(?i)error"), optionally prefixed with "+" (add to the inherited set) or
-// "-" (drop from it). A list either uses bare tokens (replace the whole set) or
-// +/- deltas (adjust it) — mixing the two is rejected. Pure and dependency-free
-// so config, the importers, and tests share one grammar. Exit tokens are 1-255
-// (exit 0 can only fail through an output pattern); `succeeded` is rejected as a reason.
+// ParseFailures parses `failures` tokens: an exit code ("42"), an inclusive range
+// ("1-23"), an end reason ("failed") or a pattern ("output:(?i)error"), each with
+// an optional + or -. A list is all bare tokens or all deltas. Codes are 1-255,
+// since exit 0 can only fail through a pattern, and `succeeded` is rejected.
 func ParseFailures(tokens []string) (*FailureSpec, error) {
 	spec := &FailureSpec{
 		AddReasons:  map[EndReason]struct{}{},
@@ -153,10 +123,8 @@ func ParseFailures(tokens []string) (*FailureSpec, error) {
 	return spec, nil
 }
 
-// Strings renders the spec as `failures` tokens in ParseFailures' grammar, so
-// ParseFailures(spec.Strings()) reads back an equal spec. A delta prefixes each
-// token with + or -. An empty spec renders as an empty, non-nil slice: an
-// explicit `failures = []` still means something, unlike an unset key.
+// Strings renders the spec so that ParseFailures reads it back equal. An empty
+// spec is an empty, non-nil slice: `failures = []` differs from an unset key.
 func (s *FailureSpec) Strings() []string {
 	out := []string{}
 	emit := func(drop bool, tok string) {
@@ -190,7 +158,6 @@ func (s *FailureSpec) Strings() []string {
 	return out
 }
 
-// rangeToken renders an inclusive exit-code range as "N" or "N-M".
 func rangeToken(rg [2]int) string {
 	if rg[0] == rg[1] {
 		return strconv.Itoa(rg[0])
@@ -198,8 +165,7 @@ func rangeToken(rg [2]int) string {
 	return fmt.Sprintf("%d-%d", rg[0], rg[1])
 }
 
-// stripFailurePrefix peels an optional leading +/- off a token, reporting
-// whether it was a drop ("-") and whether any prefix was present (delta).
+// stripFailurePrefix peels a leading + or - off a token.
 func stripFailurePrefix(tok string) (rest string, drop, delta bool) {
 	switch tok[0] {
 	case '+':
@@ -211,10 +177,8 @@ func stripFailurePrefix(tok string) (rest string, drop, delta bool) {
 	}
 }
 
-// addToken classifies one prefix-stripped token (output pattern, exit
-// code/range, or reason) and records it in the add or drop set. raw is the
-// original token, used only for error messages. `succeeded`, unknown reasons,
-// and empty or non-compiling output patterns are rejected.
+// addToken records one token, already without its prefix, in the add or drop
+// set. raw is the original, for error messages.
 func (s *FailureSpec) addToken(tok, raw string, drop bool) error {
 	if tok == "" {
 		return fmt.Errorf("failures: %q is not a valid token", raw)
@@ -249,8 +213,7 @@ func (s *FailureSpec) addToken(tok, raw string, drop bool) error {
 	return nil
 }
 
-// addPattern validates an "output:" token's RE2 pattern and records it in the
-// add or drop set. An empty pattern is rejected: it would match every line.
+// addPattern rejects an empty pattern: it would match every line.
 func (s *FailureSpec) addPattern(pattern, raw string, drop bool) error {
 	if pattern == "" {
 		return fmt.Errorf("failures: %q needs a pattern after %q", raw, outputTokenPrefix)
@@ -266,13 +229,9 @@ func (s *FailureSpec) addPattern(pattern, raw string, drop bool) error {
 	return nil
 }
 
-// Resolve turns the spec into a concrete failure matcher. An absolute spec
-// returns its own set (copied, so callers may mutate); a delta returns base
-// unioned with the "+" tokens and minus the "-" tokens — the drop applies to
-// both the base ranges/patterns and this same delta's own added ones, so
-// "+30-35", "-30-35" in one list correctly cancels out, matching reason
-// tokens. An exit-range or output-pattern drop removes only an entry exactly
-// equal to it — no interval splitting, no regex reasoning.
+// Resolve returns the matcher: a copy of an absolute set, or base plus the added
+// and minus the dropped tokens. A drop also cancels the same delta's own adds. It
+// removes only an equal range or pattern, it never splits one.
 func (s *FailureSpec) Resolve(base FailureMatcher) FailureMatcher {
 	if !s.Delta {
 		reasons := make(map[EndReason]struct{}, len(s.AddReasons))
@@ -296,8 +255,7 @@ func (s *FailureSpec) Resolve(base FailureMatcher) FailureMatcher {
 	}
 }
 
-// applyDelta returns base followed by add, minus every entry equal to one in
-// drop. nil when nothing survives, so an unset list stays nil.
+// applyDelta returns nil when nothing survives, so an unset list stays nil.
 func applyDelta[T comparable](base, add, drop []T) []T {
 	var out []T
 	for _, v := range slices.Concat(base, add) {
@@ -308,11 +266,8 @@ func applyDelta[T comparable](base, add, drop []T) []T {
 	return out
 }
 
-// parseExitToken reports whether tok is an exit-code token and, if so, its
-// inclusive [lo, hi] range. A token that does not begin with a digit is not an
-// exit token (isExit=false, no error) so it falls through to reason parsing; a
-// token that begins with a digit but is malformed or out of the 1-255 range is
-// an error.
+// parseExitToken parses an exit code or range. A token that doesn't start with a
+// digit is no exit token and no error; it may be a reason.
 func parseExitToken(tok string) (lo, hi int, isExit bool, err error) {
 	if tok[0] < '0' || tok[0] > '9' {
 		return 0, 0, false, nil

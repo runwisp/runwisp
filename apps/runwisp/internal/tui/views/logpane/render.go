@@ -12,10 +12,8 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
 )
 
-// RenderLines renders the visible log lines into the given strings.Builder.
-// dimContent controls whether log text uses a dimmed color (e.g. during header
-// focus). When loadingOlder is true, a "Loading older logs…" indicator is
-// shown at the top.
+// RenderLines dims the log text when dimContent is set, e.g. while the header has
+// focus.
 func (p *Pane) RenderLines(b *strings.Builder, dimContent, loadingOlder bool) {
 	w := p.Width
 	visibleLines := p.VisibleLines()
@@ -44,15 +42,13 @@ func (p *Pane) RenderLines(b *strings.Builder, dimContent, loadingOlder bool) {
 		uikit.WriteLine(b, loadingStyle.Render("  Loading older logs…"), w, uikit.ColorBg)
 	}
 
-	// Committed lines occupy [start, committed); render only the part inside
-	// the scroll window.
 	cEnd := min(end, committed)
 	opts := lineRenderOpts{
 		b: b, start: start, end: cEnd,
 		padStyle: padStyle, stdoutStyle: stdoutStyle,
 		stderrStyle: stderrStyle, systemStyle: systemStyle,
-		// Base SGR per stream, so an embedded reset in captured output
-		// re-inherits the pane colours instead of the terminal default.
+		// Per stream, so an embedded reset falls back to the pane's colours, not the
+		// terminal default.
 		stdoutBase: uikit.BaseSGR(logFg, uikit.ColorBg, false),
 		stderrBase: uikit.BaseSGR(uikit.ColorError, uikit.ColorBg, false),
 		systemBase: uikit.BaseSGR(uikit.ColorTextMuted, uikit.ColorBg, true),
@@ -65,8 +61,7 @@ func (p *Pane) RenderLines(b *strings.Builder, dimContent, loadingOlder bool) {
 		}
 	}
 
-	// Live overlay rows occupy [committed, total); render the windowed slice
-	// with a blank gutter so they read as an in-place animating tail.
+	// The live overlay gets a blank gutter, so it reads as an in-place tail.
 	if end > committed {
 		gutter := padStyle.Render("  ")
 		if p.Cfg.LineNumbers {
@@ -82,8 +77,6 @@ func (p *Pane) RenderLines(b *strings.Builder, dimContent, loadingOlder bool) {
 	}
 }
 
-// lineRenderOpts bundles the styling and geometry arguments shared between
-// renderLinesWithNumbers and renderRows.
 type lineRenderOpts struct {
 	b           *strings.Builder
 	start, end  int
@@ -107,8 +100,6 @@ func styleForStream(stream string, stdout, stderr, system uikit.Ink) uikit.Ink {
 	}
 }
 
-// baseForStream returns the base SGR (see uikit.ReassertResets) matching the
-// stream's text style.
 func (o lineRenderOpts) baseForStream(stream string) string {
 	switch stream {
 	case "stderr":
@@ -135,8 +126,7 @@ func (p *Pane) renderLinesWithNumbers(o lineRenderOpts) {
 
 	highlightBg := uikit.OnBg(uikit.ColorWarning, uikit.ColorBg).Bold(true)
 
-	// Anchor lines (a settled progress bar / redraw with rewindable frames) get
-	// a ↻ marker; the selected anchor under the cursor is shown in reverse.
+	// Anchor lines get a ↻ marker, reversed under the cursor.
 	anchorGutterStyle := uikit.OnBg(uikit.ColorBg, uikit.ColorSecondary)
 
 	cursorGutterStyle := uikit.OnBg(uikit.ColorSecondary, uikit.ColorBg).Bold(true)
@@ -191,16 +181,14 @@ func (p *Pane) renderLinesWithNumbers(o lineRenderOpts) {
 	}
 }
 
-// findMatchStyle tints a find match amber, the web console's colour for it.
-// It closes with a full reset, which composeLineContent turns back into the
-// row's own style.
+// findMatchStyle closes with a full reset, which composeLineContent turns back
+// into the row's own style.
 var findMatchStyle = lipgloss.NewStyle().
 	Background(uikit.ColorFindMatch).
 	Foreground(uikit.ColorTextBright)
 
-// markFindMatches returns text with its find matches marked, and whether it
-// matched. On the current match's row, which is already drawn amber, the
-// matches are drawn in reverse instead. A matching row is drawn from its
+// markFindMatches also reports whether text matched. The current match's row is
+// already amber, so its matches are reversed instead. A matching row is drawn from
 // ANSI-stripped text, so its own colours drop out while the find is active.
 // ponytail: keeping them would mean mapping offsets back through the escapes.
 func (p *Pane) markFindMatches(text string, current bool) (string, bool) {
@@ -227,10 +215,8 @@ func (p *Pane) markFindMatches(text string, current bool) (string, bool) {
 	return b.String(), true
 }
 
-// trimTrailingCellIfClipped frees one display cell off the end of sliced so
-// the "▸" indicator fits in the text-area width. It trims by width, not by
-// rune: a trailing combining mark or variation selector is zero-width, so
-// dropping just that rune would free nothing. No-op when not clipped.
+// trimTrailingCellIfClipped frees a cell for the "▸" indicator. It trims by width,
+// as dropping a zero-width trailing rune would free nothing.
 func trimTrailingCellIfClipped(sliced string, clippedRight bool) string {
 	if !clippedRight {
 		return sliced
@@ -238,7 +224,6 @@ func trimTrailingCellIfClipped(sliced string, clippedRight bool) string {
 	return ansi.Truncate(sliced, max(uikit.VisibleWidth(sliced)-1, 0), "")
 }
 
-// renderRows renders rows without line numbers, each behind the same gutter.
 func (p *Pane) renderRows(o lineRenderOpts, rows []Line, gutter string, leftIndicator bool) {
 	logContentWidth := p.LogContentWidth()
 	textAreaWidth := logContentWidth
@@ -254,9 +239,6 @@ func (p *Pane) renderRows(o lineRenderOpts, rows []Line, gutter string, leftIndi
 	}
 }
 
-// sliceRowText applies horizontal scrolling to a single log row when HScroll
-// is enabled. When the slice is clipped on the right we free one trailing
-// cell so the trailing "▸" indicator fits within the text-area width.
 func (p *Pane) sliceRowText(text string, textAreaWidth int) (sliced string, clippedRight bool) {
 	if !p.Cfg.HScroll {
 		return text, false
@@ -265,14 +247,10 @@ func (p *Pane) sliceRowText(text string, textAreaWidth int) (sliced string, clip
 	return trimTrailingCellIfClipped(sliced, clippedRight), clippedRight
 }
 
-// scrollIndicatorStyle draws the ◂ / ▸ marks shown when a row is scrolled
-// horizontally.
 var scrollIndicatorStyle = uikit.OnBg(uikit.ColorBg, uikit.ColorTextMuted)
 
-// composeLineContent renders one row's pre-padding content: optional left
-// scroll indicator + styled text + optional right scroll indicator. base is the
-// text style's opening SGR, re-asserted after any embedded reset in sliced so
-// captured ANSI output can't bleed the pane background/foreground.
+// composeLineContent re-asserts base, the text style's opening SGR, after any
+// reset in sliced, so captured output can't bleed the pane's colours.
 func composeLineContent(sliced, base string, hasLeftIndicator, clippedRight bool, textStyle uikit.Ink) string {
 	sliced = uikit.ReassertResets(sliced, base)
 	var lineContent string

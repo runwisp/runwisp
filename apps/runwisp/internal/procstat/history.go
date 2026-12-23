@@ -16,34 +16,28 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
 
-// The machine history: CPU and memory of the whole machine, of RunWisp itself
-// and of each task, in the same chunks as a run's history but with buckets of
-// fixed lengths. Every series is kept at each length of tiers at once, each for
-// as long as the range it is shown for, so every range has about as many
-// buckets as a chart has pixels.
+// The machine history: CPU and memory of the whole machine, of RunWisp and of each
+// task, in a run history's chunks but with fixed bucket lengths. Every series is
+// kept at each length of tiers at once, so any range has about as many buckets as
+// a chart has pixels.
 const (
 	HostSeries = "host"
 	SelfSeries = "runwisp"
 	taskPrefix = "task:"
 
-	// historyFlushEvery is how often the stored lengths are written.
 	historyFlushEvery = 10 * time.Minute
-	// While the machine is short of memory (Machine.Pressure, or strainMemory of
-	// it in use where the kernel doesn't say), every closed bucket is written
-	// right away, the in-memory length too, and for urgentFor after so a reading
-	// hovering at the line doesn't flap: an OOM kill then loses seconds, not
-	// minutes. A busy CPU kills nothing, and a task that pegs it every few
-	// minutes would keep the writes going for good.
+	// While the machine is short of memory (Machine.Pressure, or strainMemory in
+	// use where the kernel doesn't say) and for urgentFor after, every closed
+	// bucket is written right away, so an OOM kill loses seconds, not minutes. A
+	// busy CPU doesn't count: it kills nothing and could last forever.
 	strainMemory = 0.9
 	urgentFor    = time.Minute
-	// A task that stopped reading is forgotten once its longest bucket closed.
-	forgetAfter = 31 * time.Minute
-	// maxCells is about how many buckets Read returns.
-	maxCells = 720
+	forgetAfter  = 31 * time.Minute
+	maxCells     = 720
 )
 
-// tier is one bucket length: kept for keep, and a chunk never runs over a
-// multiple of span, so storage knows how far back a chunk can reach.
+// tier is one bucket length, kept for keep. A chunk never runs over a multiple of
+// span, so storage knows how far back one can reach.
 type tier struct {
 	interval, keep, span time.Duration
 	memory               bool // stored only while strained
@@ -57,25 +51,24 @@ var tiers = []tier{
 	{interval: 30 * time.Minute, keep: 30 * 24 * time.Hour, span: 120 * time.Hour},
 }
 
-// Reading is one reading of a series: the CPU time used since the reading
-// before, and the memory held now, in bytes.
+// Reading is one reading of a series: the CPU time used since the one before, and
+// the memory held now, in bytes.
 type Reading struct {
 	CPU time.Duration
 	RSS int64
 }
 
-// Machine is one reading of the whole machine. CPU is its busy time across all
-// cores since some fixed point, so only differences count; CPUTotal, where the
-// system counts it, is all of its CPU time, idle included, since that point.
+// Machine is one reading of the whole machine. CPU is busy time across all cores
+// since some fixed point, so only differences count. CPUTotal, where the system
+// counts it, also includes idle time.
 type Machine struct {
 	CPU         time.Duration
 	CPUTotal    time.Duration
 	Memory      int64
 	MemoryTotal int64
 	Cores       int
-	// Pressure is the kernel's word on whether processes stall waiting for
-	// memory; nil where it has none. A machine that sits at 95% in use
-	// without stalling isn't about to kill anything.
+	// Pressure is whether processes stall waiting for memory, nil where the
+	// kernel doesn't say. A machine at 95% that doesn't stall is fine.
 	Pressure *bool
 }
 
@@ -86,9 +79,7 @@ type chunkID struct {
 	tier    int
 }
 
-// History records the machine history. Record is called on every reading;
-// its writes go to the flush function given to NewHistory. All methods are safe
-// for concurrent use.
+// History records the machine history. All methods are safe for concurrent use.
 type History struct {
 	flush func(model.UsageHistoryWrite)
 
@@ -110,9 +101,9 @@ type History struct {
 	memoryTotal          int64
 }
 
-// NewHistory returns a History that hands what it writes to flush. flush is
-// called with the History locked, so writes arrive in order; it must hand the
-// write off, not store it.
+// NewHistory returns a History that hands its writes to flush. flush is called with
+// the History locked, so writes arrive in order; it must hand them off, not store
+// them.
 func NewHistory(flush func(model.UsageHistoryWrite)) *History {
 	return &History{
 		flush:    flush,
@@ -123,9 +114,9 @@ func NewHistory(flush func(model.UsageHistoryWrite)) *History {
 	}
 }
 
-// Record takes one reading: the machine, RunWisp's own process (its CPU is
-// cumulative, like the machine's) and each task. It reports whether the machine
-// is strained, so the run histories can be written right away too.
+// Record takes one reading; self's CPU is cumulative, like the machine's. It
+// reports whether the machine is strained, so run histories can be written right
+// away too.
 func (h *History) Record(now time.Time, m Machine, self Reading, tasks map[string]Reading) (urgent bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -141,16 +132,13 @@ func (h *History) Record(now time.Time, m Machine, self Reading, tasks map[strin
 	}
 	capacity := now.Sub(h.lastAt) * time.Duration(h.cores)
 	hostUsed, selfUsed := max(0, m.CPU-h.prevHost), max(0, self.CPU-h.prevSelf)
-	// Where the system counts its total CPU time, the host's share is busy over
-	// total, like the dashboard's: this process may see fewer cores than the
-	// machine has (a cpuset), and the host's busy time counts them all.
+	// Busy over total where the system counts it: this process may see fewer
+	// cores than the machine has (a cpuset), and busy time counts them all.
 	if total := m.CPUTotal - h.prevTotal; total > 0 && hostUsed <= total {
 		hostUsed = time.Duration(float64(hostUsed) / float64(total) * float64(capacity))
 	}
-	// More CPU than every core over the interval is impossible: the counter
-	// was reset, or its first read failed and left prevHost at 0 (or the clock
-	// stepped back). Count the interval as idle and adopt the new value, so it
-	// doesn't show as a fake full-load spike.
+	// Impossible, so the counter was reset, its first read failed, or the clock
+	// stepped back. Count the interval as idle rather than as a fake spike.
 	if capacity <= 0 || hostUsed > capacity {
 		hostUsed = 0
 	}
@@ -179,8 +167,8 @@ func (h *History) Record(now time.Time, m Machine, self Reading, tasks map[strin
 	return h.urgent
 }
 
-// idleTasks reads 0 for each task that had no reading now, and forgets the ones
-// idle for forgetAfter, so names of ad-hoc tasks don't pile up.
+// idleTasks reads 0 for each task without a reading now and forgets those idle for
+// forgetAfter, so ad-hoc task names don't pile up.
 func (h *History) idleTasks(now time.Time) {
 	for key, seen := range h.lastSeen {
 		if seen.Equal(now) {
@@ -198,8 +186,8 @@ func (h *History) idleTasks(now time.Time) {
 	}
 }
 
-// store writes the closed buckets every historyFlushEvery, along with the expiry
-// of old ones, and every reading while urgent.
+// store writes the closed buckets and expires old ones every historyFlushEvery, or
+// on every reading while urgent.
 func (h *History) store(now time.Time) {
 	var expire map[int64]int64
 	if !now.Before(h.nextFlush) {
@@ -216,8 +204,8 @@ func (h *History) store(now time.Time) {
 	h.emit(expire)
 }
 
-// End closes every open bucket and writes what is left, on shutdown. Readings
-// after it are ignored.
+// End closes every open bucket and writes what is left, on shutdown. Later readings
+// are ignored.
 func (h *History) End() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -252,7 +240,6 @@ func (h *History) storeAll() {
 	}
 }
 
-// collect takes a chunk of tier i that is due to be written.
 func (h *History) collect(i int) func(model.UsageChunk) {
 	return func(c model.UsageChunk) {
 		id := chunkID{c.Series, c.StartMs, c.Seq, i}
@@ -285,21 +272,20 @@ func (h *History) emit(expire map[int64]int64) {
 	}
 }
 
-// StoredHistory reads the stored chunks of one bucket length (in seconds) that
+// StoredHistory reads the stored chunks of one bucket length, in seconds, that
 // start in [fromMs, toMs).
 type StoredHistory func(ctx context.Context, intervalS, fromMs, toMs int64) ([]model.UsageChunk, error)
 
-// Read returns the machine history from since to until, at the shortest bucket
-// length still kept back to since, merged into about maxCells buckets. Where that
-// length has nothing (before a restart, for the in-memory one), the next one
-// fills in.
+// Read returns the history from since to until in about maxCells buckets, at the
+// shortest bucket length still kept back to since. Where that length has nothing,
+// such as before a restart for the in-memory one, the next one fills in.
 func (h *History) Read(ctx context.Context, since, until time.Time, stored StoredHistory) (model.UsageHistory, error) {
 	h.mu.Lock()
 	total, last := h.memoryTotal, h.lastAt
 	h.mu.Unlock()
-	// A minute of slack: "the last hour" arrives a moment longer than that, and
-	// one cell over maxCells must not double the step. A range that ended a
-	// while ago needs a length kept back to its start.
+	// A minute of slack, because "the last hour" arrives a moment longer than
+	// that and must not double the step. A range that ended a while ago needs a
+	// length kept back to its start.
 	span := until.Sub(since) - time.Minute
 	reach := max(span, last.Sub(since)-time.Minute)
 	ti := len(tiers) - 1
@@ -327,8 +313,7 @@ func (h *History) Read(ctx context.Context, since, until time.Time, stored Store
 	return out, nil
 }
 
-// chunks are tier i's stored chunks from fromMs to toMs, with the ones still in
-// memory over them.
+// chunks are tier i's stored chunks, with the ones still in memory over them.
 func (h *History) chunks(ctx context.Context, i int, fromMs, toMs int64, stored StoredHistory) ([]model.UsageChunk, error) {
 	rows, err := stored(ctx, int64(tiers[i].interval/time.Second), fromMs, toMs)
 	if err != nil {
@@ -362,9 +347,8 @@ func (h *History) chunks(ctx context.Context, i int, fromMs, toMs int64, stored 
 	return slices.Collect(maps.Values(byID)), nil
 }
 
-// grid adds series up into equal cells: CPU averaged over the time the host
-// covers, so a task missing from part of a cell was idle there, and memory the
-// highest.
+// grid adds series up into equal cells: CPU averaged over the time the host covers
+// (a task missing from part of a cell was idle there), memory the highest.
 type grid struct {
 	startMs, endMs, stepMs int64
 	cells                  map[string][]cell
@@ -384,12 +368,12 @@ func newGrid(since, until time.Time, step time.Duration) *grid {
 	return &grid{startMs: start, endMs: start + n*stepMs, stepMs: stepMs, cells: make(map[string][]cell), hostMs: make([]float64, n), primary: make([]bool, n)}
 }
 
-// fill adds chunks in. The length asked for (primary) goes first; a coarser one
-// only fills cells it left without a host reading.
+// fill adds chunks in, the requested length (primary) first. A coarser one only
+// fills cells left without a host reading.
 func (g *grid) fill(chunks []model.UsageChunk, primary bool) {
 	done := slices.Clone(g.primary)
-	// A bucket can come in two chunks: its halves before and after a restart,
-	// or a task forgotten and back. Their CPU adds up.
+	// A bucket can come in two chunks (before and after a restart, or a task
+	// forgotten and back). Their CPU adds up.
 	buckets := make(map[string]map[int64]model.UsagePoint)
 	for _, c := range chunks {
 		points, err := Decode(c)
@@ -421,8 +405,8 @@ func (g *grid) fill(chunks []model.UsageChunk, primary bool) {
 	}
 }
 
-// addPoint spreads one point over the cells it overlaps. done marks the cells
-// the primary length already covered, which a coarser one leaves alone.
+// addPoint spreads one point over the cells it overlaps, except those marked done
+// by the primary length.
 func (g *grid) addPoint(cells []cell, p model.UsagePoint, host, primary bool, done []bool) {
 	for at := max(p.StartAt, g.startMs); at < min(p.EndAt, g.endMs); {
 		j := (at - g.startMs) / g.stepMs
@@ -463,8 +447,7 @@ func (g *grid) result() model.UsageHistory {
 	return out
 }
 
-// series reads one series at the cells idx, which the host covers; used reports
-// whether any of them is non-zero.
+// series reads one series at the cells idx. used means any of them is non-zero.
 func (g *grid) series(key string, idx []int) (s model.UsageSeries, used bool) {
 	s = model.UsageSeries{CPU: make([]float64, len(idx)), Memory: make([]int64, len(idx))}
 	cells := g.cells[key]
@@ -480,8 +463,8 @@ func (g *grid) series(key string, idx []int) (s model.UsageSeries, used bool) {
 	return s, used
 }
 
-// threeDigits rounds to 3 significant digits: plenty for a chart, short in
-// JSON, and light use on many cores stays above 0.
+// threeDigits rounds to 3 significant digits, so light use on many cores stays
+// above 0.
 func threeDigits(v float64) float64 {
 	if v == 0 {
 		return 0
@@ -490,10 +473,9 @@ func threeDigits(v float64) float64 {
 	return math.Round(v*scale) / scale
 }
 
-// SynthesizeHistory builds the stored chunks a series would have left from start
-// to end, had each bucket measured what at returns for it. For demo data; key
-// is HostSeries, SelfSeries or a task name. The 5 s length is included for the
-// last hour, so a freshly seeded demo shows it at full detail too.
+// SynthesizeHistory builds the stored chunks a series would have left from start to
+// end if each bucket had measured what at returns, for demo data. key is
+// HostSeries, SelfSeries or a task name. The last hour also gets the 5 s length.
 func SynthesizeHistory(key string, start, end time.Time, cores int, at func(from, to time.Time) (cpuPercent float64, memoryBytes int64)) []model.UsageChunk {
 	if key != HostSeries && key != SelfSeries {
 		key = taskPrefix + key

@@ -16,10 +16,9 @@ import (
 // app (Laravel, Symfony, CodeIgniter), relative to the app root.
 var appDataDirCandidates = []string{"storage/runwisp", "var/runwisp", "writable/runwisp"}
 
-// daemonSocketPath is where a daemon binds its control socket: the explicit
-// --socket / RUNWISP_SOCKET path when set, otherwise the default inside the
-// data dir. Only `runwisp daemon` uses it; clients go through
-// localAPISocketPath, which may look elsewhere.
+// daemonSocketPath is where a daemon binds its control socket. Only `runwisp
+// daemon` uses it; clients go through localAPISocketPath, which may look
+// elsewhere.
 func daemonSocketPath(f Flags) string {
 	if f.Socket != "" {
 		return f.Socket
@@ -27,9 +26,7 @@ func daemonSocketPath(f Flags) string {
 	return datadir.SocketPath(f.DataDir)
 }
 
-// localAPISocketPath resolves the control socket a CLI subcommand connects to.
-// Every subcommand routes through here, so --socket lets them reach a daemon
-// without also restating --data, and an app's data dir is found without it.
+// localAPISocketPath is the control socket every client subcommand connects to.
 func localAPISocketPath(f Flags) string {
 	if f.Socket != "" {
 		return f.Socket
@@ -37,10 +34,9 @@ func localAPISocketPath(f Flags) string {
 	return datadir.SocketPath(clientDataDir(f))
 }
 
-// clientDataDir is the data dir a CLI subcommand looks for a running daemon in.
-// It is f.DataDir, unless the operator named no data dir at all and the default
-// holds no daemon socket: then it is the first conventional app data dir that
-// does, so `runwisp status` works from an SDK app's root.
+// clientDataDir is f.DataDir, unless none was named and the default holds no
+// socket: then it is the first conventional app data dir that does, so `runwisp
+// status` works from an SDK app's root.
 func clientDataDir(f Flags) string {
 	if os.Getenv("RUNWISP_DATA") != "" || f.DataDir != defaultDataDir(os.Geteuid(), "") {
 		return f.DataDir
@@ -48,10 +44,9 @@ func clientDataDir(f Flags) string {
 	return findAppDataDir(f.DataDir, appDataDirCandidates)
 }
 
-// findAppDataDir returns def when it holds a daemon socket, else the first
-// candidate that does, else def. A socket another user's private data dir
-// hides counts as found: connecting there then says whose daemon it is, where
-// def would only say no daemon runs.
+// findAppDataDir falls back to def. A socket hidden in another user's private
+// data dir counts as found: connecting there says whose daemon it is, where def
+// would only say no daemon runs.
 func findAppDataDir(def string, candidates []string) string {
 	for _, dir := range append([]string{def}, candidates...) {
 		if _, err := os.Stat(datadir.SocketPath(dir)); err == nil || errors.Is(err, fs.ErrPermission) {
@@ -61,10 +56,9 @@ func findAppDataDir(def string, candidates []string) string {
 	return def
 }
 
-// otherUserDaemonError is non-nil when the data dir a client command looks in
-// is another user's: its PID file can't even be looked at, so the lock check
-// would say "no daemon" about a daemon that may well be up, and starting one
-// here would make a second.
+// otherUserDaemonError is non-nil when the data dir is another user's. Its PID
+// file can't be looked at, so the lock check would say "no daemon" and starting
+// one here could make a second.
 func otherUserDaemonError(f Flags) error {
 	dir := clientDataDir(f)
 	if _, err := os.Stat(datadir.PidFilePath(dir)); !errors.Is(err, fs.ErrPermission) {

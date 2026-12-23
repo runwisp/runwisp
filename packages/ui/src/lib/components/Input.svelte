@@ -6,8 +6,7 @@
     import type { HTMLInputAttributes } from "svelte/elements";
     import { CircleAlert } from "@lucide/svelte";
     import FormField from "./FormField.svelte";
-
-    type InputSize = "sm" | "md" | "lg";
+    import { inputClasses, type InputSize } from "./input-styles.js";
 
     interface Props extends Omit<HTMLInputAttributes, "size"> {
         size?: InputSize;
@@ -36,23 +35,6 @@
 
     const generatedId = $props.id();
     const inputId = $derived(id ?? generatedId);
-
-    const sizeClasses: Record<InputSize, string> = {
-        sm: "text-sm px-3 py-1.5",
-        md: "text-sm px-3.5 py-2",
-        lg: "text-base px-4 py-2.5",
-    };
-
-    const inputClasses = `
-		w-full rounded-[3px] border font-mono
-		bg-surface-raised text-on-surface placeholder:text-on-surface-faint
-		focus:outline-none focus:border-ring focus:ring-1 focus:ring-ring
-		disabled:bg-surface-sunken disabled:text-on-surface-muted disabled:cursor-not-allowed
-			`;
-
-    const normalBorder = "border-outline hover:border-outline-hover shadow-sm";
-    const errorBorder =
-        "border-danger-surface focus:border-danger-surface focus:ring-danger-surface";
 </script>
 
 <FormField id={inputId} {label} {hint} {error} class={className}>
@@ -68,9 +50,7 @@
         <input
             id={inputId}
             class="
-				{inputClasses}
-				{sizeClasses[size]}
-				{error ? errorBorder : normalBorder}
+				{inputClasses(size, Boolean(error))}
 				{leadingIcon ? 'pl-10' : ''}
 				{trailingIcon || error ? 'pr-10' : ''}
 			"

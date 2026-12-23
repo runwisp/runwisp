@@ -15,22 +15,16 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// takeoverRequest is the flags `takeover` parses. Its own type rather than a
-// reused installRequest: this command has no --local, no --print, and no separate
-// answer to the cron question — retiring cron *is* the command.
 type takeoverRequest struct {
 	Yes    bool
 	DryRun bool
 	Force  bool
-	// Binary overrides the auto-detected binary path baked into the unit.
 	Binary string
-	// AllowSkippedCronJobs proceeds even though some cron sources won't load.
-	// Those jobs stay stopped.
+	// AllowSkippedCronJobs proceeds although some cron sources won't load. Those jobs
+	// stay stopped.
 	AllowSkippedCronJobs bool
 }
 
-// takeoverOpts holds the flags `takeover` parses. Package-level because cobra
-// owns the singleton lifecycle.
 var takeoverOpts takeoverRequest
 
 var takeoverCmd = &cobra.Command{
@@ -66,14 +60,10 @@ there, use ` + "`runwisp import cron`" + ` and remove the crontab by hand.`,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		return runTakeover(cmd, flags)
 	},
-	// Like the service commands, this describes a data dir it is about to bake
-	// into a unit rather than one it writes to now, so it replaces the root hook
-	// instead of inheriting its EnsureDir. resolvePathDefaults still has to run
-	// or an unset --config/--data bakes an empty path into the unit.
-	//
-	// Only root can take over cron, so anyone else is re-run through sudo first,
-	// before resolvePathDefaults picks the non-root defaults. A dry run too: it
-	// only reads, but without root it cannot read the crontabs it would report.
+	// Replaces the root hook, which would create the data dir this only bakes into a
+	// unit. Only root can take over cron, so others are re-run through sudo before
+	// resolvePathDefaults picks non-root defaults. A dry run too, or it could not
+	// read the crontabs.
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
 		if err := elevateOnLinux(cmd.ErrOrStderr(), "Taking over cron needs root."); err != nil {
 			return err
@@ -91,15 +81,10 @@ func init() {
 	takeoverCmd.Flags().StringVar(&takeoverOpts.Binary, "binary", "", "override the binary path baked into the unit (default: auto-detect)")
 }
 
-// newTakeover is the seam. Resolving the real thing reaches for this host's
-// systemd, its executable path and its euid; a test that wants to describe the
-// command's flow substitutes the machine instead of mocking six functions.
+// newTakeover is a var so tests can substitute the machine.
 var newTakeover = resolveCutover
 
 // runTakeover computes one cutover plan, shows it, asks once, and performs it.
-//
-// Every branch below is a property of that one value: what it found, what it
-// would change, and what it cannot.
 func runTakeover(cmd *cobra.Command, f Flags) error {
 	out := cmd.OutOrStdout()
 
@@ -114,8 +99,7 @@ func runTakeover(cmd *cobra.Command, f Flags) error {
 	}
 	cutover.Render(out, plan)
 
-	// A blocked plan prints what it found but no steps (see cutover.Render) and
-	// then exits non-zero, so a provisioning script cannot mistake it for a
+	// Exit non-zero, so a provisioning script can't mistake a blocked plan for a
 	// take-over that happened.
 	if plan.Blocked() {
 		return blockedCutoverError(plan)
@@ -153,15 +137,10 @@ func runTakeover(cmd *cobra.Command, f Flags) error {
 	return nil
 }
 
-// printTakeoverDone answers what everyone asks next: where the dashboard is and
-// how to get in. The system daemon's socket is root's, so a plain
-// `runwisp password` from the operator's own shell cannot reach it; as root it
-// prints the password the install saved. Every line names binary, the copy the
-// unit runs: `upgrade` replaces the executable it runs from, so the operator's
-// home copy would upgrade a binary the service never starts.
-//
-// Over SSH the loopback dashboard is out of reach from the operator's browser,
-// so the tunnel that reaches it is spelled out.
+// printTakeoverDone says where the dashboard is and how to get in. Every line
+// names binary, the copy the unit runs: the operator's home copy would upgrade a
+// binary the service never starts. Over SSH it also spells out the tunnel, since
+// the dashboard is on loopback.
 func printTakeoverDone(out io.Writer, f Flags, binary string) {
 	url := localBindURL("http", f.Host, f.Port)
 	if cfg, err := config.Load(f.CfgFile); err == nil {

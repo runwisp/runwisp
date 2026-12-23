@@ -18,8 +18,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// promoteOpts holds the promote command's flag values, read at the RunE boundary
-// and passed by value into the logic below.
 type promoteOpts struct {
 	all    bool // --all: promote every staged task
 	reload bool // --reload: reconcile a running daemon afterwards
@@ -63,9 +61,8 @@ func runPromote(cmd *cobra.Command, args []string, f Flags, opts promoteOpts) er
 		return configLoadError(f, err)
 	}
 	if err != nil {
-		// Promote has to know which tasks are staged before it can move anything,
-		// and that answer only exists in a config that loads. Refusing here also
-		// means a broken config is never blamed on the promotion.
+		// A config that doesn't load can't say which tasks are staged. Refusing here
+		// also means a broken config is never blamed on the promotion.
 		return &userFacingError{
 			title:   fmt.Sprintf("can't promote from %s — it doesn't load", f.CfgFile),
 			details: err.Error() + "\n\nFix the config, then re-run. Nothing was written.",
@@ -81,9 +78,7 @@ func runPromote(cmd *cobra.Command, args []string, f Flags, opts promoteOpts) er
 		return promoteSelectError(err, f.CfgFile)
 	}
 	if len(names) == 0 {
-		// Only reachable via --all: nothing is staged, so the config is already
-		// where the operator wants it. Exit 0 so re-running this in a script is a
-		// no-op rather than a failure.
+		// Only reachable via --all. Exit 0 so a script can re-run it.
 		fmt.Fprintln(out, "Nothing to promote — every task in your config is already native.")
 		return nil
 	}
@@ -110,8 +105,6 @@ func runPromote(cmd *cobra.Command, args []string, f Flags, opts promoteOpts) er
 	return nil
 }
 
-// checkPromoteArgs rejects the two ways the invocation itself doesn't make sense,
-// listing what is available so the operator's next command is obvious.
 func checkPromoteArgs(args []string, opts promoteOpts, cfg *config.Config) error {
 	if opts.all && len(args) > 0 {
 		return &userFacingError{
@@ -128,8 +121,6 @@ func checkPromoteArgs(args []string, opts promoteOpts, cfg *config.Config) error
 	return nil
 }
 
-// promotableHint lists what is currently promotable, or says plainly that nothing
-// is.
 func promotableHint(names []string) string {
 	if len(names) == 0 {
 		return "Nothing is promotable right now — everything in your config is already native."
@@ -137,9 +128,8 @@ func promotableHint(names []string) string {
 	return "Promotable tasks:\n  " + strings.Join(names, "\n  ")
 }
 
-// promoteSelectError phrases a refused selection. Naming a task that is already
-// native is an error rather than a silent skip: the operator asked for something
-// specific and deserves to know why it didn't happen.
+// promoteSelectError phrases a refused selection. Naming an already native task
+// is an error, not a silent skip.
 func promoteSelectError(err error, cfgPath string) error {
 	if unknown, ok := errors.AsType[*configedit.UnknownEntryError](err); ok {
 		return &userFacingError{
@@ -184,11 +174,9 @@ func promoteError(err error, layout configedit.Layout) error {
 	return configEditError(err, layout)
 }
 
-// printPromotePlan is --dry-run: exactly what would move, and where to and
-// from, without touching a file. A cron-sourced task has two sides to that
-// move — the block landing in root and the line being commented out in the
-// crontab — and both are shown, or the same refusal a real promote would give
-// is surfaced here instead.
+// printPromotePlan is --dry-run. For a cron-sourced task it shows both sides of
+// the move (the block added to root, the crontab line commented out), or the
+// refusal a real promote would give.
 func printPromotePlan(out io.Writer, layout configedit.Layout, names []string, cfg *config.Config) error {
 	_, blocks, err := configedit.PreviewBlocks(layout, names, cfg)
 	if err != nil {
@@ -220,8 +208,8 @@ func printPromotePlan(out io.Writer, layout configedit.Layout, names []string, c
 	return nil
 }
 
-// reloadCommand is how this operator reloads the daemon: under sudo when they
-// ran this under sudo, or when RunWisp runs as the system service.
+// reloadCommand is under sudo when the operator used sudo, or when RunWisp runs
+// as the system service.
 func reloadCommand(f Flags) string {
 	if (os.Geteuid() == 0 && os.Getenv("SUDO_USER") != "") || systemDaemonElsewhere(f) {
 		return sudoSystemRunwisp("reload")
@@ -230,8 +218,8 @@ func reloadCommand(f Flags) string {
 }
 
 // printPromoted reports a completed move. cronLive says whether a cron daemon
-// still runs, so only the case that applies is described. reload is the
-// command that applies the move, "" when --reload is about to.
+// still runs. reload is the command that applies the move, or "" when --reload
+// is about to.
 func printPromoted(out io.Writer, res configedit.PromoteResult, layout configedit.Layout, cronLive bool, reload string) {
 	tasks, services := countBlocks(res.Promoted)
 	fmt.Fprintf(out, "Promoted %s into %s:\n", pluralizeCounts(tasks, services), layout.RootPath)
@@ -264,8 +252,6 @@ func printPromoted(out io.Writer, res configedit.PromoteResult, layout configedi
 	}
 }
 
-// countBlocks splits promoted blocks into task and service counts for the
-// summary line.
 func countBlocks(blocks []configedit.Block) (tasks, services int) {
 	for _, b := range blocks {
 		if b.Table == "services" {
@@ -277,9 +263,8 @@ func countBlocks(blocks []configedit.Block) (tasks, services int) {
 	return tasks, services
 }
 
-// promoteStagedFooter is the nudge `runwisp list` prints when the config still
-// holds tasks RunWisp derived rather than the operator writing them, so the promote
-// path is discoverable from the command an operator already runs.
+// promoteStagedFooter is the nudge `runwisp list` prints while the config still
+// holds tasks RunWisp derived.
 func promoteStagedFooter(cfg *config.Config, cfgPath string) string {
 	names := configedit.PromotableNames(cfg)
 	if len(names) == 0 {

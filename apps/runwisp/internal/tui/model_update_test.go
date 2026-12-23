@@ -15,6 +15,7 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/apiclient"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/server"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/server/logstream"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/views/execlist"
 	"github.com/stretchr/testify/assert"
@@ -285,6 +286,16 @@ func TestInterceptShuttingDownDialog_CtrlC(t *testing.T) {
 	_, _, intercepted := m.interceptShuttingDownDialog(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
 	if !intercepted {
 		t.Fatal("expected intercepted=true for ctrl+c in shutdown dialog")
+	}
+}
+
+func TestInterceptShuttingDownDialog_SpinnerKeepsTicking(t *testing.T) {
+	m := newTestModel(nil)
+	m.dialogs.Show(dlgConfirm, NewConfirmDialog("Quit?", "", nil))
+	tick := m.dialogs.StartShutdown()()
+
+	if _, next := m.update(tick); next == nil {
+		t.Fatal("expected a tick to schedule the next one")
 	}
 }
 
@@ -839,14 +850,14 @@ func TestHandleLogTailLoaded_PendingHighlightAppliedToMatchingRun(t *testing.T) 
 	}
 }
 
-// ─── handleLogLine ───────────────────────────────────────────────────────────
+// ─── handleLogStream: lines ───────────────────────────────────────────────────────────
 
 func TestHandleLogLine_ViewingRunAppends(t *testing.T) {
 	m := newTestModel(nil)
 	m.execView = new(execlist.NewExecView(&model.Run{ID: "r-1", TaskName: "t1"}))
-	updated, _ := m.handleLogLine(uikit.LogLineMsg{
-		RunID: "r-1",
-		Line:  server.LogLineEntry{N: 1, Text: "hello", Stream: "stdout"},
+	updated, _ := m.handleLogStream(uikit.LogStreamMsg{
+		RunID:        "r-1",
+		LogStreamMsg: apiclient.LogStreamMsg{Line: server.LogLineEntry{N: 1, Text: "hello", Stream: "stdout"}},
 	})
 	lines := updated.(Model).execView.Pane.Lines
 	require.NotEmpty(t, lines)
@@ -868,9 +879,9 @@ func TestHandleLogLine_PendingHighlightNotAppliedToDifferentRun(t *testing.T) {
 	run := &model.Run{ID: "r-b", TaskName: "t1"}
 	m.execView = new(execlist.NewExecView(run))
 
-	updated, _ := m.handleLogLine(uikit.LogLineMsg{
-		RunID: "r-b",
-		Line:  server.LogLineEntry{N: 10, Text: "hello", Stream: "stdout"},
+	updated, _ := m.handleLogStream(uikit.LogStreamMsg{
+		RunID:        "r-b",
+		LogStreamMsg: apiclient.LogStreamMsg{Line: server.LogLineEntry{N: 10, Text: "hello", Stream: "stdout"}},
 	})
 	got := updated.(Model)
 	if got.execView.Pane.HighlightLine != 0 {
@@ -897,9 +908,9 @@ func TestHandleLogLine_PendingHighlightAppliedToMatchingRun(t *testing.T) {
 	for n := range int64(4) {
 		m.execView.Pane.AppendLogLine(n, "stdout", "line", 0)
 	}
-	updated, _ := m.handleLogLine(uikit.LogLineMsg{
-		RunID: "r-a",
-		Line:  server.LogLineEntry{N: 4, Text: "hello", Stream: "stdout"},
+	updated, _ := m.handleLogStream(uikit.LogStreamMsg{
+		RunID:        "r-a",
+		LogStreamMsg: apiclient.LogStreamMsg{Line: server.LogLineEntry{N: 4, Text: "hello", Stream: "stdout"}},
 	})
 	got := updated.(Model)
 	if got.execView.Pane.HighlightLine != 5 {
@@ -911,7 +922,20 @@ func TestHandleLogLine_PendingHighlightAppliedToMatchingRun(t *testing.T) {
 	}
 }
 
-// ─── handleLogRotated ────────────────────────────────────────────────────────
+// ─── handleLogStream: regions ────────────────────────────────────────────────
+
+func TestHandleLogRegion_ViewingRunPaintsOverlay(t *testing.T) {
+	m := newTestModel(nil)
+	m.execView = new(execlist.NewExecView(&model.Run{ID: "r-1", TaskName: "t1"}))
+	m.execView.SetSize(100, 30)
+	updated, _ := m.handleLogStream(uikit.LogStreamMsg{RunID: "r-1", LogStreamMsg: apiclient.LogStreamMsg{
+		Kind:   apiclient.LogStreamMsgKindRegion,
+		Region: logstream.LogRegionSSEEvent{Stream: "stdout", Rows: []string{"42% done"}},
+	}})
+	assert.Contains(t, updated.(Model).execView.View(), "42% done")
+}
+
+// ─── handleLogStream: rotated ────────────────────────────────────────────────────────
 
 func TestHandleLogRotated_ViewingRunEvictsBelow(t *testing.T) {
 	m := newTestModel(nil)
@@ -921,25 +945,33 @@ func TestHandleLogRotated_ViewingRunEvictsBelow(t *testing.T) {
 		ev.Pane.AppendLine(n, "stdout", fmt.Sprint("line ", n))
 	}
 	m.execView = &ev
-	updated, _ := m.handleLogRotated(uikit.LogRotatedMsg{RunID: "r-1", FirstAvailable: 5})
+	updated, _ := m.handleLogStream(uikit.LogStreamMsg{RunID: "r-1", LogStreamMsg: apiclient.LogStreamMsg{
+		Kind:    apiclient.LogStreamMsgKindRotated,
+		Rotated: logstream.LogRotatedEvent{FirstAvailable: 5},
+	}})
 	pane := updated.(Model).execView.Pane
 	assert.Equal(t, 5, pane.FirstLoadedLine)
 	require.Len(t, pane.Lines, 3)
 	assert.Equal(t, "line 5", pane.Lines[0].Text)
 }
 
-// ─── handleLogDropped ────────────────────────────────────────────────────────
+// ─── handleLogStream: dropped ────────────────────────────────────────────────────────
+
+var droppedMsg = uikit.LogStreamMsg{RunID: "r-1", LogStreamMsg: apiclient.LogStreamMsg{
+	Kind:    apiclient.LogStreamMsgKindDropped,
+	Dropped: logstream.LogDroppedEvent{After: 2, Count: 3},
+}}
 
 func TestHandleLogDropped_NotViewingNoop(t *testing.T) {
 	m := newTestModel(nil)
-	updated, _ := m.handleLogDropped(uikit.LogDroppedMsg{RunID: "r-1", After: 2, Count: 3})
+	updated, _ := m.handleLogStream(droppedMsg)
 	assert.Empty(t, lastDebugLine(updated.(Model)), "a drop on a run not on screen is not reported")
 }
 
 func TestHandleLogDropped_ViewingRunAppendsDebugLine(t *testing.T) {
 	m := newTestModel(nil)
 	m.execView = new(execlist.NewExecView(&model.Run{ID: "r-1", TaskName: "t1"}))
-	updated, _ := m.handleLogDropped(uikit.LogDroppedMsg{RunID: "r-1", After: 2, Count: 3})
+	updated, _ := m.handleLogStream(droppedMsg)
 	assert.Contains(t, lastDebugLine(updated.(Model)), "dropped 3 line(s) after #2")
 }
 

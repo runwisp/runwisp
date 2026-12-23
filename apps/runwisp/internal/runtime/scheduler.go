@@ -22,59 +22,46 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/storage"
 )
 
-// ErrNotPausable is returned by Scheduler.Pause for a task whose cron schedule
-// an operator can't pause; the wrapped message names the reason.
+// The wrapped message names the reason.
 var ErrNotPausable = errors.New("schedule cannot be paused")
 
-// ErrInvalidParams rejects a trigger whose supplied parameter values don't fit
-// the task's declared params; the wrapped message names the offending one.
+// ErrInvalidParams rejects values that don't fit the task's declared params; the
+// wrapped message names the offending one.
 var ErrInvalidParams = errors.New("invalid parameters")
 
-// ErrOverlapSkipped and ErrQueueFull reject a trigger because the task is busy:
-// on_overlap = "skip" with a run active, or on_overlap = "queue" at max_queued.
-// The rejected run is still recorded, as skipped or queue_full.
+// ErrOverlapSkipped and ErrQueueFull reject a trigger because the task is busy.
+// The run is still recorded, as skipped or queue_full.
 var (
 	ErrOverlapSkipped = errors.New("task already running, skipping (policy: skip)")
 	ErrQueueFull      = errors.New("queue full")
 )
 
-// ScheduleResult holds the outcome of scheduling tasks.
 type ScheduleResult struct {
 	Scheduled int
-	// Held counts tasks that have a schedule but are owned by something else —
-	// today, crontabs a live system cron daemon is still firing itself. They are
-	// registered nowhere and fire on no clock, so boot has to report the count or
-	// a box with every job held would look identical to one with nothing to do.
+	// Held counts tasks whose schedule a live system cron still fires. Boot
+	// reports it, or a box with every job held would look like one with nothing
+	// to do.
 	Held     int
 	Warnings []string
 }
 
-// Scheduler wraps go-cron to trigger tasks on a schedule. On fall-back
-// DST days, when the wall clock revisits a minute, the second firing is
-// suppressed and recorded with end_reason = "dst_skipped".
+// Scheduler triggers tasks on their cron schedules. When a DST fall-back repeats
+// wall-clock time, the second firing is recorded as "dst_skipped" and not run.
 type Scheduler struct {
 	cron        *cron.Cron
 	location    *time.Location
 	taskManager RunTrigger
 	tasks       map[string]*model.Task
 	entryIDs    map[string]cron.EntryID
-	// firedTicks tracks, per task, every wall-clock second already fired within
-	// the current wall-clock hour (in the task's effective TZ). A firing whose
-	// tuple is already present is the DST fall-back duplicate to suppress. The
-	// set is scoped to one wall hour — reset the moment the hour advances — so a
-	// schedule with several ticks in the rewound hour ("0,30 1 * * *") dedups
-	// every repeat, not just one, while staying bounded to an hour of ticks.
+	// firedTicks holds, per task, the wall-clock seconds already fired in the
+	// current wall hour. A repeat is the DST fall-back duplicate.
 	firedTicks map[string]*firedHour
-	// jitterPlans holds each jittered task's plan (see jitterPlan). Computed in
-	// Start and rebuilt by RecomputeJitter when a reload changes the task set,
-	// so a task lands at the same place every day between reloads. Tasks
-	// without a jitter window are absent and fire immediately.
+	// jitterPlans is rebuilt only when a reload changes the task set, so a task
+	// starts at the same place every day. Tasks without jitter are absent.
 	jitterPlans map[string]jitterPlan
-	// paused maps each task whose schedule an operator paused to when. A paused
-	// task keeps its cron entry (so reloads, holds and jitter placement need no
-	// special case); fireOnce drops its ticks and GetNextRun reports none.
-	// pauses persists it; nil (tests that never call RestorePauses) keeps
-	// pauses in memory only.
+	// paused maps a task to when it was paused. Its cron entry stays, so
+	// reloads, holds and jitter need no special case; fireOnce drops its ticks.
+	// pauses persists this; nil keeps it in memory.
 	paused  map[string]time.Time
 	pauses  *storage.SQLiteDatabase
 	now     func() time.Time
@@ -82,35 +69,30 @@ type Scheduler struct {
 	started bool
 }
 
-// jitterPlan is a task's resolved start-spread: a slot offset within its
-// window, the window length used as the gate's free-check horizon, and the
-// schedule that yields the live gap to the next tick, so both can be clamped
-// per-fire on irregular-cadence schedules.
+// jitterPlan is a task's slot offset and window, and the schedule from which the
+// gap to the next tick is read at every fire, to clamp both.
 type jitterPlan struct {
 	offset   time.Duration
 	window   time.Duration
 	schedule cron.Schedule
 }
 
-// wallSecond is t's wall-clock reading with the zone taken off (written as a UTC
-// time), so two firings compare as "the same wall-clock instant" without
-// depending on UTC offsets, which is the whole point on DST fall-back days.
-// Second granularity matters for 6-field specs: two sub-minute firings in the
-// same minute (e.g. :00 and :30) must not be treated as DST duplicates.
+// wallSecond is t's wall-clock reading as a UTC time, so two firings compare equal
+// across a DST offset change. It keeps seconds: with a 6-field spec, :00 and :30
+// of a minute are not duplicates.
 func wallSecond(t time.Time) time.Time {
 	return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), 0, time.UTC)
 }
 
-// firedHour is the set of wall-clock seconds already fired within one wall
-// hour, the scope over which DST fall-back can rewind and repeat ticks.
+// firedHour is the wall-clock seconds fired within one wall hour, the span a DST
+// fall-back can repeat.
 type firedHour struct {
 	hour  time.Time
 	ticks map[time.Time]struct{}
 }
 
-// repeat records a firing at wall and reports whether wall already fired in
-// its wall hour: the DST fall-back repeat fireOnce suppresses. The set is
-// reset whenever the wall hour moves on.
+// repeat records a firing at wall and reports whether that second already fired in
+// its wall hour. The set resets when the hour changes.
 func (f *firedHour) repeat(wall time.Time) bool {
 	if hour := wall.Truncate(time.Hour); f.ticks == nil || !f.hour.Equal(hour) {
 		f.hour, f.ticks = hour, make(map[time.Time]struct{})
@@ -122,11 +104,8 @@ func (f *firedHour) repeat(wall time.Time) bool {
 	return false
 }
 
-// NewScheduler creates a scheduler. location controls how task cron expressions
-// are interpreted; nil means UTC, which is the project default. clock overrides
-// the scheduler's wall-clock reads; pass nil for time.Now — production always
-// does, and tests inject a fake clock so DST-fall-back firing sequences are
-// deterministic.
+// NewScheduler evaluates crons in location; nil means UTC. A nil clock means
+// time.Now.
 func NewScheduler(taskManager RunTrigger, tasks map[string]*model.Task, location *time.Location, clock func() time.Time) *Scheduler {
 	if location == nil {
 		location = time.UTC
@@ -148,29 +127,21 @@ func NewScheduler(taskManager RunTrigger, tasks map[string]*model.Task, location
 	return scheduler
 }
 
-// newCronEngine builds the go-cron engine the scheduler drives. Its location is
-// UTC on purpose: every entry is a zonedSchedule that evaluates in its own
-// zone, and go-cron runs its own DST fall-back dedup in the engine's location
-// before the job is called. In a zone with DST that dedup drops ticks RunWisp
-// must keep (a UTC-pinned task's hourly tick, every @every tick in the rewound
-// hour) and swallows the repeat fireOnce records as dst_skipped. UTC never
-// falls back, so the engine never dedups and fireOnce stays the only judge.
-// clock is cron.RealClock in production; tests pass a fake.
+// newCronEngine's location is UTC on purpose. go-cron runs its own DST dedup in
+// the engine's location before the job is called. With a DST zone it would drop
+// ticks RunWisp must keep (a UTC task's, or @every in the rewound hour) and hide
+// the repeat fireOnce records. Every entry is a zonedSchedule, so it still
+// evaluates in its own zone.
 func newCronEngine(clock cron.Clock) *cron.Cron {
 	return cron.New(cron.WithLocation(time.UTC), cron.WithParser(cronspec.NewParser()), cron.WithClock(wakeClock{clock}))
 }
 
-// cronWakeInterval is the longest go-cron sleeps before it reads the wall
-// clock again. Its timer runs on the monotonic clock, so without the cap a
-// wall-clock step (date -s, an NTP correction, a VM snapshot restore, a laptop
-// resume) left every entry waiting out the old interval: a forward step fired
-// nothing until the timer armed before it expired, and a backward step stalled
-// entries whose last run now lay in the future. Waking every few seconds lets
-// go-cron see the new time, run what is overdue once, and re-plan from there.
+// cronWakeInterval is the longest go-cron sleeps before it reads the wall clock
+// again. Its timer is monotonic, so after a clock step (date -s, NTP, a laptop
+// resume) entries would wait out the old interval, or stall when the step went
+// backward. Waking lets it run what is overdue once and plan anew.
 const cronWakeInterval = 5 * time.Second
 
-// wakeClock caps every go-cron timer at cronWakeInterval. A wake with nothing
-// due just re-arms, so the cost is one idle loop every few seconds.
 type wakeClock struct{ cron.Clock }
 
 func (c wakeClock) NewTimer(d time.Duration) cron.Timer {
@@ -208,28 +179,17 @@ func (scheduler *Scheduler) Start() (ScheduleResult, error) {
 	return result, nil
 }
 
-// computeJitterPlans levels every jittered task against the others on a 24-hour
-// time-of-day dial and stores each task's resulting slot offset and window
-// length. Called under scheduler.mutex, from Start before the cron loop begins
-// and from RecomputeJitter after a reload. The dial positions come only from
-// the injected clock and the task set, so the same TOML + clock yield the same
-// slots.
+// computeJitterPlans places every jittered task on a 24-hour dial against the
+// others. The caller holds scheduler.mutex. Only the clock and the task set go in,
+// so the same TOML and clock give the same slots.
 //
-// Every jittered task — including the one placed at offset 0 — gets a plan and
-// joins the work-conserving gate, so the earliest-slot task holds its peers
-// while it runs and the gate can pull the next one forward when it finishes.
-//
-// Coordination is over base mod 24h, so "0 3 * * *", "10 3 * * *", and a weekly
-// "0 3 * * 1" all land near 03:00 on the dial and coordinate even though they
-// fire on different absolute days — the dominant fixed-time-of-day batch case.
-// Schedules that don't align to 24h (e.g. @every 7h) still spread within their
-// own window but coordinate only approximately.
+// A task at offset 0 gets a plan too: it joins the gate and holds its peers while
+// it runs. The dial is base mod 24h, so a weekly "0 3 * * 1" is spread against a
+// daily "0 3 * * *". Schedules that don't align to 24h (@every 7h) are spread only
+// approximately.
 func (scheduler *Scheduler) computeJitterPlans() {
-	// Reproject into the daemon timezone before calling Next: a task with no
-	// per-task timezone parses to a schedule whose Location is time.Local, and
-	// go-cron's SpecSchedule.Next then evaluates in the input time's own
-	// Location, so a raw clock reading would use the host OS zone instead of
-	// scheduler.location. Mirrors catchup.go's now.In(loc).
+	// A schedule without its own zone evaluates in its input's location, so a raw
+	// clock reading would use the host zone.
 	now := scheduler.now().In(scheduler.location)
 	var windows []jitter.Window
 	schedules := make(map[string]cron.Schedule)
@@ -243,15 +203,14 @@ func (scheduler *Scheduler) computeJitterPlans() {
 		spec, _ := scheduler.effectiveSpec(task)
 		sched, err := cronspec.NewParser().Parse(spec)
 		if err != nil {
-			// Already surfaced as a scheduling warning by addTask; skip silently.
+			// addTask already warned about it.
 			continue
 		}
 		base := sched.Next(now)
 		gap := sched.Next(base).Sub(base)
 		length := min(jitterWindow, gap-time.Second)
 		if length <= 0 {
-			// Gap too small to spread in (e.g. a sub-minute cadence); the task
-			// just fires immediately.
+			// Too small a gap to spread in: the task just fires at once.
 			continue
 		}
 		phase := time.Duration(base.UnixNano()) % (24 * time.Hour)
@@ -275,11 +234,9 @@ func (scheduler *Scheduler) computeJitterPlans() {
 		"tasks", len(scheduler.jitterPlans))
 }
 
-// RecomputeJitter rebuilds every jittered task's start-spread plan against the
-// given task set. The reconciler calls this after a reload changes the task set
-// so added and rescheduled tasks get their spread without a restart. The dial
-// coordinates all jittered tasks together, so this re-places the whole set; an
-// unchanged task may shift within its window but never onto another tick.
+// RecomputeJitter places the whole set again after a reload, since the dial
+// coordinates all tasks. An unchanged task may move within its window, never onto
+// another tick.
 func (scheduler *Scheduler) RecomputeJitter(tasks map[string]*model.Task) {
 	scheduler.mutex.Lock()
 	defer scheduler.mutex.Unlock()
@@ -288,20 +245,18 @@ func (scheduler *Scheduler) RecomputeJitter(tasks map[string]*model.Task) {
 	scheduler.computeJitterPlans()
 }
 
-// SetLocation re-bases the schedules that follow the daemon timezone, for a
-// reload that changes [daemon] timezone. Only wall-clock tasks with no timezone
-// of their own are re-added, with their DST dedup state dropped since it is
-// wall-clock in the old zone; @every intervals and tasks that pin a timezone
-// keep their entry and their next tick. tasks is the live task set, as for
-// RecomputeJitter. Returns a warning per task that failed to re-schedule.
+// SetLocation applies a new [daemon] timezone. Only wall-clock tasks without their
+// own zone are re-added, and their dedup state is dropped, as it is wall-clock in
+// the old zone. @every and pinned tasks keep their next tick. It returns a warning
+// per task that failed.
 func (scheduler *Scheduler) SetLocation(location *time.Location, tasks map[string]*model.Task) []string {
 	scheduler.mutex.Lock()
 	defer scheduler.mutex.Unlock()
 
 	scheduler.location = location
 	scheduler.tasks = tasks
-	// One snapshot up front: cron.Entry takes a full snapshot through the run
-	// loop per call, which would make this O(n²) under the scheduler mutex.
+	// One snapshot: cron.Entry copies all entries on every call, which would make
+	// this O(n²) under the mutex.
 	schedules := make(map[cron.EntryID]cron.Schedule, len(scheduler.entryIDs))
 	for _, entry := range scheduler.cron.Entries() {
 		schedules[entry.ID] = entry.Schedule
@@ -339,11 +294,8 @@ func (scheduler *Scheduler) Stop() {
 	<-ctx.Done()
 }
 
-// AddTask schedules a single task after the scheduler has started, used by the
-// reconciler when a reload adds a cron task. Tasks the scheduler doesn't own are
-// ignored — a service has no schedule, and a held task's schedule belongs to
-// something else (see model.Task.Schedulable). go-cron's AddFunc is safe to
-// call on a running cron.
+// AddTask schedules a task on the running scheduler. It ignores tasks that aren't
+// Schedulable.
 func (scheduler *Scheduler) AddTask(task *model.Task) error {
 	scheduler.mutex.Lock()
 	defer scheduler.mutex.Unlock()
@@ -353,10 +305,8 @@ func (scheduler *Scheduler) AddTask(task *model.Task) error {
 	return scheduler.addTask(task)
 }
 
-// RemoveTask unschedules a task by name. No-op when the task has no entry (e.g.
-// a service, or a cron task that failed to schedule). cron.Remove is safe on a
-// running cron. The DST dedup state is dropped alongside the entry so a later
-// re-add starts clean.
+// RemoveTask is a no-op when the task has no entry. The dedup state goes with it,
+// so a later re-add starts clean.
 func (scheduler *Scheduler) RemoveTask(name string) {
 	scheduler.mutex.Lock()
 	defer scheduler.mutex.Unlock()
@@ -368,21 +318,17 @@ func (scheduler *Scheduler) RemoveTask(name string) {
 	delete(scheduler.jitterPlans, name)
 }
 
-// effectiveSpec is cronspec.Resolve against the scheduler's default location.
 func (scheduler *Scheduler) effectiveSpec(task *model.Task) (string, *time.Location) {
 	return cronspec.Resolve(task.Cron, task.Timezone, scheduler.location)
 }
 
-// maxDSTRewind is the furthest a fall-back transition turns the clock back.
-// NextFirings starts this far before its from, so it knows which ticks just
-// before from a repeat after it would duplicate.
+// maxDSTRewind is the furthest a fall-back turns the clock back. Walks start this
+// far early, so they know which ticks a later repeat would duplicate.
 const maxDSTRewind = 2 * time.Hour
 
-// NextFirings returns the next n times after from that the scheduler fires
-// task, in its effective timezone (its own, else defaultLoc): spring-forward
-// gap ticks recovered, fall-back repeats dropped as fireOnce drops them. Fewer
-// than n when the schedule stops matching. An @every schedule counts from
-// from, as one added at from would.
+// NextFirings returns the next n times after from that the scheduler fires task,
+// with DST gap ticks recovered and repeats dropped as fireOnce does. Fewer when
+// the schedule stops matching. @every counts from from.
 func NextFirings(task *model.Task, defaultLoc *time.Location, from time.Time, n int) ([]time.Time, error) {
 	spec, loc := cronspec.Resolve(task.Cron, task.Timezone, defaultLoc)
 	schedule, err := cronspec.NewParser().Parse(spec)
@@ -411,10 +357,8 @@ func NextFirings(task *model.Task, defaultLoc *time.Location, from time.Time, n 
 func (scheduler *Scheduler) addTask(task *model.Task) error {
 	taskName := task.Name
 	spec, loc := scheduler.effectiveSpec(task)
-	// Parse here rather than via cron.AddFunc so the firing callback knows
-	// whether it is on a fixed interval, which decides whether the DST
-	// fall-back dedup applies at all. The parser is the one the cron itself was
-	// built with, so the schedule is identical either way.
+	// Parsed here, not by cron.AddFunc, so the callback knows whether the
+	// interval is fixed and the DST dedup doesn't apply.
 	schedule, err := cronspec.NewParser().Parse(spec)
 	if err != nil {
 		return err
@@ -430,11 +374,9 @@ func (scheduler *Scheduler) addTask(task *model.Task) error {
 	return nil
 }
 
-// zonedSchedule evaluates a schedule in loc whatever zone the caller's clock
-// reads in. go-cron fixes its own location at construction, so pinning the
-// zone per entry is what lets SetLocation re-base one entry without rebuilding
-// the cron. A schedule with no timezone of its own otherwise follows the zone
-// of the time handed to Next.
+// zonedSchedule evaluates a schedule in loc, whatever zone go-cron's clock reads
+// in. A zone per entry lets SetLocation re-base one entry without rebuilding the
+// cron.
 type zonedSchedule struct {
 	cron.Schedule
 	loc *time.Location
@@ -442,15 +384,11 @@ type zonedSchedule struct {
 
 func (z zonedSchedule) Next(t time.Time) time.Time { return z.Schedule.Next(t.In(z.loc)) }
 
-// fireOnce is the cron callback for a scheduled task. It dedupes wall-clock
-// duplicates (DST fall-back) by tracking every wall-clock second already
-// fired within the task's current wall hour (see firedHour); a duplicate is
-// recorded as ReasonDSTSkipped and never reaches the executor. fixedInterval
-// tasks (@every) are exempt — see cronspec.IsFixedInterval.
+// fireOnce is the cron callback. A DST fall-back duplicate (see firedHour) is
+// recorded as ReasonDSTSkipped and never executed; fixedInterval tasks are exempt.
 func (scheduler *Scheduler) fireOnce(taskName string, loc *time.Location, fixedInterval bool) {
-	// Runs in go-cron's own goroutine, which has no panic recovery: an
-	// unguarded panic here would crash the process and (with a TUI attached)
-	// leave the terminal in raw mode. Route it through the daemon's shutdown.
+	// go-cron's goroutine has no panic recovery: an unguarded panic would crash
+	// the process and leave an attached TUI's terminal in raw mode.
 	defer crashguard.Guard()
 
 	now := scheduler.now()
@@ -485,12 +423,10 @@ func (scheduler *Scheduler) fireOnce(taskName string, loc *time.Location, fixedI
 		return
 	}
 
-	// Jitter applies only to genuine (non-DST-duplicate) firings. Clamp the
-	// stored offset and window to just under the live gap (computed from now,
-	// since the cron loop has already advanced entry.Next) so a misconfigured
-	// window can never push a slot onto or past the next tick. The gate starts
-	// the fire at min(when it frees, the slot). nowLocal, not now, feeds Next
-	// for the same timezone reason as in computeJitterPlans.
+	// Clamp offset and window to just under the gap to the next tick, so a
+	// window that is too long can't push a slot past it. The gap is computed from
+	// now, since the cron loop has already advanced entry.Next, and from nowLocal
+	// for the reason given in computeJitterPlans.
 	if hasJitter {
 		gapLive := plan.schedule.Next(nowLocal).Sub(nowLocal)
 		limit := max(gapLive-time.Second, 0)
@@ -508,7 +444,7 @@ func (scheduler *Scheduler) fireOnce(taskName string, loc *time.Location, fixedI
 	}
 }
 
-// GetNextRun returns the next scheduled time for the task, if scheduled.
+// GetNextRun is nil when the task isn't scheduled.
 func (scheduler *Scheduler) GetNextRun(taskName string) *time.Time {
 	scheduler.mutex.Lock()
 	defer scheduler.mutex.Unlock()
@@ -522,18 +458,17 @@ func (scheduler *Scheduler) GetNextRun(taskName string) *time.Time {
 	}
 	entry := scheduler.cron.Entry(entryID)
 	if entry.Next.IsZero() {
-		// Not yet placed by the run loop, or a schedule with no next tick.
+		// Not placed by the run loop yet, or no next tick.
 		return nil
 	}
-	// Surface the bare cron tick, even for jittered tasks: with no contention
-	// the gate starts them at the tick, and the slot is only the latest they
-	// could slip.
+	// The bare tick, even with jitter: the slot is only the latest a start may
+	// slip.
 	next := entry.Next.In(scheduler.location)
 	return &next
 }
 
-// pauseClearReason names why a task can't carry a schedule pause, or "" when it
-// can. nil means the task is no longer defined.
+// pauseClearReason names why a task can't be paused, or "" when it can. nil means
+// the task is no longer defined.
 func pauseClearReason(task *model.Task) string {
 	switch {
 	case task == nil:
@@ -548,10 +483,9 @@ func pauseClearReason(task *model.Task) string {
 	return ""
 }
 
-// RestorePauses loads the persisted schedule pauses at boot, before Start, and
-// clears any the current config no longer allows (see PrunePauses). store
-// becomes the write-through target for later Pause/Resume calls. The returned
-// strings describe the cleared pauses, for the boot warnings.
+// RestorePauses loads the stored pauses at boot, before Start, and clears those
+// the config no longer allows, described in the returned strings. Later pauses are
+// written to store.
 func (scheduler *Scheduler) RestorePauses(ctx context.Context, store *storage.SQLiteDatabase) ([]string, error) {
 	paused, err := store.ListPausedTaskSchedules(ctx)
 	scheduler.mutex.Lock()
@@ -568,12 +502,9 @@ func (scheduler *Scheduler) RestorePauses(ctx context.Context, store *storage.SQ
 	return cleared, nil
 }
 
-// Pause stops the task's cron ticks from firing until Resume. The cron entry
-// stays registered, so a reload that reschedules or re-plans the task keeps
-// the pause. Pausing an already-paused task is a no-op that keeps the original
-// pause time. Validated against the scheduler's own task set under its lock, so
-// a reload racing the request can't slip a pause onto a task it just locked.
-//
+// Pause stops the task's ticks until Resume. The cron entry stays, so the pause
+// survives a reload. Pausing twice keeps the first time. The check runs under the
+// scheduler's lock, so a racing reload can't leave a pause on a task it locked.
 // ponytail: the single-row SQLite write runs under the scheduler lock; move it
 // to a dedicated pause lock if it ever shows up in fire latency.
 func (scheduler *Scheduler) Pause(ctx context.Context, name string) error {
@@ -600,9 +531,8 @@ func (scheduler *Scheduler) Pause(ctx context.Context, name string) error {
 	return nil
 }
 
-// adoptPause records in memory a pause the task's first registration already
-// persisted (autostart = false), so a reload-added or unheld task starts
-// paused without waiting for the next boot's RestorePauses.
+// adoptPause records a pause that the task's first registration already stored
+// (autostart = false), so it applies before the next boot's RestorePauses.
 func (scheduler *Scheduler) adoptPause(name string, at time.Time) {
 	scheduler.mutex.Lock()
 	defer scheduler.mutex.Unlock()
@@ -610,8 +540,8 @@ func (scheduler *Scheduler) adoptPause(name string, at time.Time) {
 	slog.Info("Cron schedule starts paused (autostart = false)", "task", name)
 }
 
-// Resume lets the task's cron ticks fire again from the next tick on. Ticks
-// that fell inside the pause are not caught up. A no-op when not paused.
+// Resume continues from the next tick; ticks inside the pause are not caught up. A
+// no-op when not paused.
 func (scheduler *Scheduler) Resume(ctx context.Context, name string) error {
 	scheduler.mutex.Lock()
 	defer scheduler.mutex.Unlock()
@@ -628,7 +558,7 @@ func (scheduler *Scheduler) Resume(ctx context.Context, name string) error {
 	return nil
 }
 
-// PausedAt reports when the task's schedule was paused, or nil if it isn't.
+// PausedAt is nil when the task isn't paused.
 func (scheduler *Scheduler) PausedAt(name string) *time.Time {
 	scheduler.mutex.Lock()
 	defer scheduler.mutex.Unlock()
@@ -639,7 +569,6 @@ func (scheduler *Scheduler) PausedAt(name string) *time.Time {
 	return &at
 }
 
-// IsPaused reports whether the task's schedule is paused.
 func (scheduler *Scheduler) IsPaused(name string) bool {
 	scheduler.mutex.Lock()
 	defer scheduler.mutex.Unlock()
@@ -647,10 +576,9 @@ func (scheduler *Scheduler) IsPaused(name string) bool {
 	return ok
 }
 
-// PrunePauses clears every pause whose task the given (reloaded) task set no
-// longer allows to be paused: removed, turned into a service, stripped of its
-// cron, or locked with manual_trigger = false. TOML wins. Returns one notice
-// per cleared pause for the reload result.
+// PrunePauses clears the pauses the given task set no longer allows (task removed,
+// now a service, no cron, manual_trigger = false): TOML wins. It returns a notice
+// for each.
 func (scheduler *Scheduler) PrunePauses(tasks map[string]*model.Task) []string {
 	scheduler.mutex.Lock()
 	defer scheduler.mutex.Unlock()
@@ -659,15 +587,14 @@ func (scheduler *Scheduler) PrunePauses(tasks map[string]*model.Task) []string {
 
 func (scheduler *Scheduler) prunePausesLocked(ctx context.Context, tasks map[string]*model.Task) []string {
 	var cleared []string
-	// Name order, so the reload notices read the same on every run.
+	// Name order, so notices read the same every time.
 	for _, name := range slices.Sorted(maps.Keys(scheduler.paused)) {
 		reason := pauseClearReason(tasks[name])
 		if reason == "" {
 			continue
 		}
-		// Drop the in-memory pause even if the write fails: the config says
-		// this task can't be paused, so it must not stay paused. A failed clear
-		// is retried by the next boot's RestorePauses.
+		// Drop it from memory even if the write fails: the config says it can't be
+		// paused. The next boot's RestorePauses tries the write again.
 		if scheduler.pauses != nil {
 			if err := scheduler.pauses.ResumeTaskSchedule(ctx, name, scheduler.now()); err != nil {
 				slog.Error("Failed to persist cleared schedule pause", "task", name, "err", err)

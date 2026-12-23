@@ -20,36 +20,29 @@ import (
 
 const (
 	// collisionThreshold is how many un-jittered tasks sharing one instant
-	// counts as a pile-up. Two jobs at midnight are routine; three starting
-	// together is where a small VPS or Pi starts to feel it.
+	// count as a pile-up. Three starting together is where a small VPS or Pi
+	// starts to feel it.
 	collisionThreshold = 3
-	// collisionHorizon is how far ahead schedules are compared. A week covers
-	// every weekly job meeting the daily ones.
+	// collisionHorizon of a week covers every weekly job meeting the daily ones.
 	collisionHorizon = 7 * 24 * time.Hour
 	// collisionMaxFirings bounds the walk per task.
 	// ponytail: a task firing more than ~2000 times a week is only compared over
 	// the start of the window; raise the cap if that ever hides a real pile-up.
 	collisionMaxFirings = 2016
-	// collisionNamesShown caps the task names listed in one warning.
 	collisionNamesShown = 5
 )
 
-// scheduleCollisionWarnings reports groups of collisionThreshold or more
-// schedulable tasks that fire at the same second within collisionHorizon and
-// have no jitter to spread them. Pure: the clock is passed in so the same
-// config and instant always give the same answer.
-//
-// Each distinct group is reported once; a group wholly contained in a larger
-// one is dropped, since the larger warning already names it.
+// scheduleCollisionWarnings reports collisionThreshold or more tasks that fire
+// at the same second within collisionHorizon with no jitter to spread them.
+// Pure: the clock is passed in.
 func scheduleCollisionWarnings(tasks []model.Task, defaultLoc *time.Location, now time.Time) []string {
 	pending, at := firingInstants(tasks, defaultLoc, now)
 	groups := collisionGroups(at)
 	if len(groups) == 0 {
 		return nil
 	}
-	// One line however many groups there are: a few */5 and hourly tasks make
-	// several, and a line per group on every validate, reload and boot is noise
-	// nobody reads. The biggest group (the earliest on a tie) names the worst.
+	// One line however many groups there are, naming the biggest (the earliest
+	// on a tie): a line per group on every reload is noise.
 	g := slices.MaxFunc(groups, func(a, b *collisionGroup) int { return cmp.Compare(len(a.who), len(b.who)) })
 	listed := make([]string, 0, len(g.who))
 	allSDK := true
@@ -67,8 +60,7 @@ func scheduleCollisionWarnings(tasks []model.Task, defaultLoc *time.Location, no
 	if n := len(groups) - 1; n > 0 {
 		others = fmt.Sprintf(" (plus %d other %s of tasks that start together)", n, textutil.Pluralize(n, "group", "groups"))
 	}
-	// An SDK app has no TOML to write `jitter = "5m"` in: it sets the key in
-	// each task's options.
+	// An SDK app has no TOML line to write.
 	fix := `set jitter on them (e.g. jitter = "5m")`
 	if allSDK {
 		fix = "set `jitter` in each task's options"
@@ -79,10 +71,8 @@ func scheduleCollisionWarnings(tasks []model.Task, defaultLoc *time.Location, no
 }
 
 // firingInstants lists the un-jittered schedulable tasks (in config order) and,
-// per unix second, which of them fire then within the horizon.
-//
-// A task read live from a crontab is left out: there is no jitter key to set on a
-// crontab line, and cron started those jobs together too.
+// per unix second, which of them fire then. A task read live from a crontab is
+// left out: a crontab line has no jitter key to set.
 func firingInstants(tasks []model.Task, defaultLoc *time.Location, now time.Time) (listed []*model.Task, at map[int64][]int) {
 	at = map[int64][]int{}
 	for i := range tasks {
@@ -107,8 +97,8 @@ func firingInstants(tasks []model.Task, defaultLoc *time.Location, now time.Time
 	return listed, at
 }
 
-// firingSeconds lists, as unix seconds, the ticks of sched within the horizon
-// that the scheduler would actually run (DST fall-back repeats are dropped).
+// firingSeconds lists the ticks the scheduler would actually run: DST fall-back
+// repeats are dropped.
 func firingSeconds(sched cron.Schedule, loc *time.Location, now time.Time) []int64 {
 	var secs []int64
 	for f := range cronspec.Firings(sched, loc, now) {
@@ -129,9 +119,8 @@ type collisionGroup struct {
 	who   []int
 }
 
-// collisionGroups picks, from the per-second firing sets, each distinct set of
-// collisionThreshold or more tasks once (at its earliest instant), drops sets
-// contained in a larger one, and orders the rest by instant.
+// collisionGroups picks each distinct set of collisionThreshold or more tasks
+// once, drops sets contained in a larger one, and orders the rest by instant.
 func collisionGroups(at map[int64][]int) []*collisionGroup {
 	byWho := map[string]*collisionGroup{}
 	for sec, who := range at {
@@ -159,7 +148,6 @@ func collisionGroups(at map[int64][]int) []*collisionGroup {
 	return groups
 }
 
-// coveredByLarger reports whether some other group names every task in g.
 func coveredByLarger(g *collisionGroup, all map[string]*collisionGroup) bool {
 	for _, other := range all {
 		if len(other.who) > len(g.who) && isSubset(g.who, other.who) {
@@ -169,7 +157,7 @@ func coveredByLarger(g *collisionGroup, all map[string]*collisionGroup) bool {
 	return false
 }
 
-// isSubset reports whether every element of small (sorted) is in big (sorted).
+// isSubset expects both slices sorted.
 func isSubset(small, big []int) bool {
 	for _, v := range small {
 		if _, found := slices.BinarySearch(big, v); !found {

@@ -20,10 +20,8 @@ func ShellWord(s string) string {
 	return s
 }
 
-// ShellQuote single-quote-wraps a token for /bin/sh, rendering an embedded
-// single quote as close-quote, escaped quote, reopen. Single quotes suppress
-// every shell metacharacter, so a value like `'; rm -rf /` becomes an inert
-// literal.
+// ShellQuote single-quotes a token for /bin/sh. That suppresses every
+// metacharacter, so a value like `'; rm -rf /` stays a literal.
 func ShellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

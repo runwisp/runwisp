@@ -12,31 +12,21 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
 
-// runAs is a resolved run-as identity: the process credential the child is
-// started with, plus the HOME/USER/LOGNAME identity env seeded beneath the
-// task's own env so the dropped process looks like a real login for that user.
-//
-// Like signal.go, this lives without a build tag: the executor package is
-// already host-Unix only (it relies on syscall.Kill / Setpgid), and
-// syscall.Credential + os/user are available on every supported platform
-// (Linux, macOS, WSL). A !unix stub would guard a build that never compiles.
+// runAs is a resolved run-as identity: the process credential, and the HOME,
+// USER and LOGNAME seeded beneath the task's own env.
 type runAs struct {
 	cred     *syscall.Credential
 	identity []string
-	// home is the target account's home directory, used to expand a
-	// working_dir of `~` — see resolveWorkingDir. Empty when the spec was a bare
-	// numeric uid with no account entry.
+	// home expands a working_dir of `~`. Empty for a bare numeric uid with no
+	// account.
 	home string
-	// name is the account name, for messages about it (its home is missing).
+	// name is the account name, for messages.
 	name string
 }
 
-// resolveRunAs turns a `user` / `user:group` spec into a syscall.Credential and
-// the matching identity environment. Resolution happens at run time (not config
-// load) because the target account may not exist when the config is validated.
-// A digit-only field is treated as a numeric id; otherwise it is looked up by
-// name. Any failure is returned to the caller, which surfaces it as a failed
-// start — never a silent fallback to the daemon's own uid.
+// resolveRunAs resolves a `user` or `user:group` spec; digits are a numeric id.
+// It happens at run time because the account may not exist at config load. Any
+// error must fail the start, never fall back to the daemon's own uid.
 func resolveRunAs(spec string) (*runAs, error) {
 	userPart, groupPart, err := model.ParseRunUserSpec(spec)
 	if err != nil {
@@ -71,9 +61,8 @@ func resolveRunAs(spec string) (*runAs, error) {
 	return &runAs{cred: cred, identity: identityEnv(ru.username, ru.home), home: ru.home, name: ru.username}, nil
 }
 
-// resolvedUser carries the run-as user resolution. entry is nil when the spec
-// is a bare numeric uid with no matching account, in which case gidKnown is
-// false unless the caller supplies an explicit group.
+// resolvedUser is the run-as user. entry is nil for a bare numeric uid with no
+// account, and gidKnown is then false unless the spec names a group.
 type resolvedUser struct {
 	uid      uint32
 	gid      uint32
@@ -87,8 +76,7 @@ func lookupRunAsUser(part string) (resolvedUser, error) {
 	if isAllDigits(part) {
 		entry, err := user.LookupId(part)
 		if err != nil {
-			// No account entry for this numeric uid — run with the bare id. The
-			// caller requires an explicit group (gidKnown stays false).
+			// No account for this uid: the caller requires an explicit group.
 			n, convErr := strconv.ParseUint(part, 10, 32)
 			if convErr != nil {
 				return resolvedUser{}, fmt.Errorf("invalid numeric uid %q: %w", part, convErr)
@@ -142,18 +130,12 @@ func lookupRunAsGid(part string) (uint32, error) {
 	return uint32(n), nil
 }
 
-// applySupplementaryGroups fills the credential's supplementary group list from
-// the resolved user's memberships. When the user is a bare numeric id (no
-// account entry) we leave Groups nil with NoSetGroups=false, so the child's
-// supplementary groups are cleared to just the primary gid rather than
-// inheriting the daemon's — the secure default when dropping privileges.
+// applySupplementaryGroups sets the user's own groups. Without an account
+// Groups stays nil, which clears them to just the primary gid.
 //
-// A failure to enumerate the target user's groups aborts the run. Fail-open
-// here (leaving the daemon's group set in place via NoSetGroups) would let a
-// task nominally dropped to an unprivileged user keep the daemon's
-// supplementary groups — docker, disk, or another sensitive group — which is a
-// privilege-escalation path (docker-group membership is effectively root). A
-// privilege drop must never silently retain more groups than it dropped to.
+// If they can't be looked up the run must fail: keeping the daemon's groups
+// would be a privilege escalation, as membership in docker or disk is
+// effectively root.
 func applySupplementaryGroups(cred *syscall.Credential, entry *user.User, label string) error {
 	if entry == nil {
 		return nil
@@ -174,9 +156,8 @@ func applySupplementaryGroups(cred *syscall.Credential, entry *user.User, label 
 	return nil
 }
 
-// identityEnv returns the HOME/USER/LOGNAME entries for the target user. A
-// dropped process otherwise inherits the daemon's HOME (often /root), which
-// breaks tools that write under $HOME. Empty fields are skipped.
+// identityEnv returns HOME, USER and LOGNAME of the target user, who would
+// otherwise get the daemon's HOME (often /root). Empty ones are skipped.
 func identityEnv(username, home string) []string {
 	var env []string
 	if username != "" {

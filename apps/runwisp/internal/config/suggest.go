@@ -10,10 +10,8 @@ import (
 	"github.com/pelletier/go-toml/v2"
 )
 
-// misplacedKeyHints maps "<table>.<key>" to guidance for keys operators
-// commonly put in the wrong section. Same-level did-you-mean (unknownKeyInfo)
-// can't catch these because the key is valid *somewhere else* in the schema.
-// Keyed on the failing key's immediate table + leaf name.
+// misplacedKeyHints maps "<table>.<key>" to guidance for keys that are valid
+// somewhere else in the schema, which same-level did-you-mean can't catch.
 var misplacedKeyHints = map[string]string{
 	"defaults.on_overlap":           "on_overlap is a per-task setting — move it under [tasks.<name>] or [services.<name>]",
 	"defaults.timezone":             "set the daemon-wide timezone in [daemon] timezone, or a per-task timezone under [tasks.<name>]",
@@ -25,23 +23,17 @@ var misplacedKeyHints = map[string]string{
 	"notify.coalesce_every":         "coalesce_every was renamed to coalesce_limit",
 }
 
-// removedTableHints maps a whole removed top-level table name to guidance on
-// where its keys live now. Unlike misplacedKeyHints, an entirely unknown table
-// decodes as a single-segment key (the table name only — go-toml collapses
-// every key inside it into one error), so it needs its own lookup rather than
-// the table+leaf shape sectionHint otherwise uses.
+// removedTableHints maps a removed top-level table to where its keys live now.
+// go-toml reports an unknown table as one single-segment key, so it needs its
+// own lookup.
 var removedTableHints = map[string]string{
 	"scheduler": "[scheduler] was folded into [daemon] — set timezone under [daemon] instead",
 }
 
-// crossKindKeyHints maps a leaf key name to guidance when it's found under the
-// wrong unit kind — a [services.*]-only key on [tasks.*], or vice versa. It is
-// keyed on the bare leaf name (not "<table>.<leaf>") because for a map-valued
-// table like [tasks.mytask], the key segment immediately before the leaf is
-// the operator-chosen task name, not the literal "tasks" — so sectionHint
-// special-cases key[0] to reach this table instead.
+// crossKindKeyHints is keyed on the bare leaf: in [tasks.mytask] the segment
+// before the leaf is the operator's task name, not "tasks".
 var crossKindKeyHints = map[string]string{
-	// Service-only keys, mistakenly set on a task.
+	// Set on a task by mistake.
 	"restart":          "restart is only valid on [services.*] — to re-run a failed task use retry_attempts/retry_delay/retry_backoff",
 	"restart_attempts": "restart_attempts is only valid on [services.*] — bound task re-runs with retry_attempts",
 	"restart_delay":    "restart_delay is only valid on [services.*]",
@@ -52,7 +44,7 @@ var crossKindKeyHints = map[string]string{
 	"depends_on":       "depends_on is only valid on [services.*]",
 	"health_check":     "health_check is only valid on [services.*]",
 
-	// Task-only keys, mistakenly set on a service.
+	// Set on a service by mistake.
 	"cron":           "cron is only valid on [tasks.*] — services are not cron-driven",
 	"jitter":         "jitter is only valid on [tasks.*]",
 	"catch_up":       "catch_up is only valid on [tasks.*]",
@@ -66,19 +58,9 @@ var crossKindKeyHints = map[string]string{
 	"params":         "params is only valid on [tasks.*] (services are not manually triggered)",
 }
 
-// sectionHint returns curated cross-section guidance for a misplaced key, or ""
-// when none applies.
-//
-// A single-segment key means an entire top-level table failed to match (see
-// removedTableHints). Otherwise, when the key is a direct child of a
-// [tasks.<name>] or [services.<name>] table, the segment right before the leaf
-// is the operator's own task/service name rather than the literal table name,
-// so cross-kind guidance is matched on the leaf alone (crossKindKeyHints).
-// Deeper keys (inside [services.<name>.health_check]) are not unit keys, so
-// they get no cross-kind hint — did-you-mean covers them. Every other case
-// matches on the failing key's immediate table and leaf name (e.g.
-// "defaults"+"on_overlap") via misplacedKeyHints — a correctly-placed key
-// never has a strict-mode error to begin with.
+// sectionHint returns guidance for a misplaced key, or "". A single segment is
+// an unknown top-level table, and a direct child of a task or service gets the
+// cross-kind hint. Deeper keys (health_check) are not unit keys and get none.
 func sectionHint(key toml.Key) string {
 	if len(key) == 1 {
 		return removedTableHints[key[0]]
@@ -96,12 +78,9 @@ func sectionHint(key toml.Key) string {
 	return misplacedKeyHints[table+"."+leaf]
 }
 
-// unknownKeyInfo walks the wire-struct tree along a strict-mode error's key
-// path and pinpoints the segment that failed to match, plus the valid keys at
-// that level. Candidates come from reflecting `toml:` tags, so they can never
-// drift from the actual decode surface. ok is false when the path runs
-// through free-form territory (env maps, [compose.*] blocks) or matches
-// fully — no suggestion is possible there.
+// unknownKeyInfo finds the segment of a key path that failed to match and the
+// valid keys at that level, read from the `toml:` tags. ok is false in free-form
+// tables (env, [compose.*]) and when the path matches fully.
 func unknownKeyInfo(key toml.Key) (segment string, candidates []string, ok bool) {
 	current := reflect.TypeFor[tomlConfig]()
 	for _, seg := range key {
@@ -114,20 +93,17 @@ func unknownKeyInfo(key toml.Key) (segment string, candidates []string, ok bool)
 			}
 			current = field
 		case reflect.Map:
-			// Map keys are operator-chosen (task names, env keys) — any
-			// segment matches; descend into the element type.
+			// Map keys are the operator's own names, so any segment matches.
 			current = current.Elem()
 		default:
-			// Interface (free-form compose blocks) or scalar with leftover
-			// path segments — nothing to suggest.
+			// A free-form block or a scalar: nothing to suggest.
 			return "", nil, false
 		}
 	}
 	return "", nil, false
 }
 
-// unwrap strips pointers and slices: array-of-table paths ([[route]]) carry
-// no index segment, so the element type is matched directly.
+// unwrap strips pointers and slices; [[route]] paths carry no index segment.
 func unwrap(t reflect.Type) reflect.Type {
 	for t.Kind() == reflect.Pointer || t.Kind() == reflect.Slice {
 		t = t.Elem()
@@ -135,9 +111,7 @@ func unwrap(t reflect.Type) reflect.Type {
 	return t
 }
 
-// tomlTags returns the TOML key names declared on a wire struct,
-// recursing into anonymous (embedded) fields whose promoted keys are
-// part of the decode surface.
+// tomlTags includes the keys promoted from embedded structs.
 func tomlTags(t reflect.Type) []string {
 	var tags []string
 	for i := 0; i < t.NumField(); i++ {
@@ -153,8 +127,6 @@ func tomlTags(t reflect.Type) []string {
 	return tags
 }
 
-// fieldByTag resolves a TOML key name to the corresponding field type,
-// recursing into anonymous (embedded) fields.
 func fieldByTag(t reflect.Type, name string) (reflect.Type, bool) {
 	for i := 0; i < t.NumField(); i++ {
 		f := t.Field(i)

@@ -14,21 +14,16 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
 )
 
-// windowSize is the number of items loaded into the sliding window.
-// 200 items ≈ 60-80 KB of Run structs — low memory, but enough to scroll
-// several pages without needing an immediate fetch.
+// windowSize is about 60-80 KB of Run structs, enough to scroll several pages
+// without a fetch.
 const windowSize = 200
 
-// fetchAheadMargin triggers a fetch when the viewport is within this many rows
-// of the window boundary.
+// fetchAheadMargin is in rows from the window's edge.
 const fetchAheadMargin = 30
 
-// ExecWindow is a virtual-scrolling data source for executions.
-// It maintains a sliding window of items loaded from the API, backed by a known
-// total count. Only the window slice lives in memory at any time.
-//
-// Real-time SSE events are inserted at position 0 (newest-first), temporarily
-// expanding the window. The window is re-anchored on the next fetch.
+// ExecWindow is a virtual-scrolling source: only a sliding window of the rows is
+// in memory, next to the known total. Live runs are prepended, growing the window
+// until the next fetch re-anchors it.
 type ExecWindow struct {
 	mu           sync.Mutex
 	client       *apiclient.Client
@@ -40,17 +35,14 @@ type ExecWindow struct {
 	items        []uikit.ExecListItem
 	loading      bool
 	loc          *time.Location // daemon zone for TimeAgo labels; nil = process zone
-	// gen counts window resets (a task or status filter change). A fetch is
-	// stamped with the generation it was issued under, and IsCurrent lets the
-	// caller drop one that lands after the filter moved on.
+	// gen counts filter changes. IsCurrent uses it to drop a fetch that lands after
+	// the filter moved on.
 	gen uint64
-	// baselines caches Baselines, which every frame reads; nil once the loaded
-	// runs changed.
+	// baselines caches Baselines, which every frame reads. Nil once the loaded runs
+	// changed.
 	baselines map[string]rowBaselines
 }
 
-// FetchResult is a page loaded by FetchAroundCmd, stamped with the generation
-// it was fetched under.
 type FetchResult struct {
 	Items  []uikit.ExecListItem
 	Offset int
@@ -58,23 +50,13 @@ type FetchResult struct {
 	Gen    uint64
 }
 
-// statusFilterCycle is the run-status filter the list cycles through with `f`.
-// It mirrors the web UI's five run-status buckets (Running / Succeeded / Failed
-// / Skipped / Stopped); the empty string means "no filter". Each entry is the
-// bucket's label — a clean one-word banner token that also keys StatusStyle —
-// which statusFilterWire expands to the full multi-status set sent to the
-// server, so the buckets match the web UI exactly (not just the literal token).
+// statusFilterCycle holds the labels `f` cycles through, the web UI's five status
+// buckets. "" means no filter.
 var statusFilterCycle = []string{"", "running", "succeeded", "failed", "skipped", "stopped"}
 
-// statusFilterWire maps each statusFilterCycle label to the comma-separated set
-// of run statuses (phases + end reasons) sent to the server, mirroring the web
-// UI's STATUS_BUCKETS (packages/ui .../run-filters.ts). Without this the TUI
-// "Failed" filter matched only literal "failed" and silently dropped
-// crashed/timeout/log_overflow/start_failed/unhealthy/missed; likewise Running dropped
-// pending, Skipped dropped dst_skipped/queue_full, Stopped dropped
-// daemon_stopped. The "failed" set must stay in sync with the web UI's
-// NEEDS_ATTENTION_STATUSES (the "Failed" browse bucket in run-filters.ts). This
-// is a status-string browse filter, separate from a run's is_failure bit.
+// statusFilterWire expands each label to the run statuses sent to the server.
+// Keep it in sync with STATUS_BUCKETS in the web UI's run-filters.ts. This filters
+// on status, not on a run's is_failure bit.
 var statusFilterWire = map[string]string{
 	"":          "",
 	"running":   "pending,running",
@@ -84,8 +66,8 @@ var statusFilterWire = map[string]string{
 	"stopped":   "stopped,daemon_stopped",
 }
 
-// runSort is one order the list cycles through with `o`. The label names it in
-// the banner; the first entry, newest first, is the default and has none.
+// runSort is one order `o` cycles through. The first entry, newest first, is the
+// default and has no label.
 type runSort struct{ label, field, direction string }
 
 var sortCycle = []runSort{
@@ -106,15 +88,14 @@ func newExecListItem(run model.Run) uikit.ExecListItem {
 	}
 }
 
-// SetLocation sets the zone used for the list's absolute time labels (the
-// daemon's timezone). Call it before the first fetch.
+// SetLocation must be called before the first fetch.
 func (w *ExecWindow) SetLocation(loc *time.Location) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.loc = loc
 }
 
-// Location returns the zone run times are shown in; nil means the process zone.
+// Location returns nil for the process zone.
 func (w *ExecWindow) Location() *time.Location {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -127,8 +108,7 @@ func (w *ExecWindow) TotalCount() int {
 	return w.totalCount
 }
 
-// SetFilter changes the task-name filter and clears the window. The caller must
-// trigger a fetch afterward.
+// SetFilter clears the window, so the caller must trigger a fetch.
 func (w *ExecWindow) SetFilter(taskName string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -139,20 +119,17 @@ func (w *ExecWindow) SetFilter(taskName string) {
 	w.clearLocked()
 }
 
-// CurrentFilter returns the read-side filter describing the rows the list is
-// currently showing. Bulk "select all matching" reuses it so a MatchAll
-// selector targets exactly the population on screen (same task + status filter).
+// CurrentFilter describes the rows on screen, so a MatchAll selector built from it
+// targets exactly those.
 func (w *ExecWindow) CurrentFilter() model.RunFilter {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return model.RunFilter{Status: statusFilterWire[w.statusFilter], TaskName: w.filterTask}
 }
 
-// clearLocked resets the loaded window so the next NeedsFetch returns true. The
-// caller must hold w.mu.
+// clearLocked needs w.mu held.
 func (w *ExecWindow) clearLocked() {
-	// A fetch in flight belongs to the old filter: orphan it (IsCurrent turns
-	// false) and let the new filter start its own fetch right away.
+	// Orphan a fetch in flight for the old filter and let the new one start its own.
 	w.gen++
 	w.loading = false
 	w.items = nil
@@ -161,8 +138,7 @@ func (w *ExecWindow) clearLocked() {
 	w.totalCount = 0
 }
 
-// CycleStatusFilter advances to the next run-status filter and clears the window.
-// The caller must trigger a fetch afterward.
+// CycleStatusFilter clears the window, so the caller must trigger a fetch.
 func (w *ExecWindow) CycleStatusFilter() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -170,8 +146,7 @@ func (w *ExecWindow) CycleStatusFilter() {
 	w.clearLocked()
 }
 
-// CycleSort advances to the next order in sortCycle and clears the window. The
-// caller must trigger a fetch afterward.
+// CycleSort clears the window, so the caller must trigger a fetch.
 func (w *ExecWindow) CycleSort() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -179,38 +154,31 @@ func (w *ExecWindow) CycleSort() {
 	w.clearLocked()
 }
 
-// SortLabel names the active order, e.g. "longest first", or "" for the
-// default newest first.
+// SortLabel names the active order, e.g. "longest first", or "" for the default.
 func (w *ExecWindow) SortLabel() string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return sortCycle[w.sort].label
 }
 
-// HasStatusFilter reports whether a run-status filter is active (i.e. the list
-// is showing a subset rather than all runs).
 func (w *ExecWindow) HasStatusFilter() bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.statusFilter != ""
 }
 
-// StatusFilter returns the raw active status filter (one of statusFilterCycle,
-// e.g. "running"/"succeeded"/"failed"/"skipped"/"stopped"), or "" when no filter
-// is active.
 func (w *ExecWindow) StatusFilter() string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.statusFilter
 }
 
-// next returns the element after cur in cycle, wrapping around. If cur is not in
-// cycle, the first element is returned.
+// next wraps around, and returns the first element when cur is not in cycle.
 func next(cycle []string, cur string) string {
 	return cycle[(slices.Index(cycle, cur)+1)%len(cycle)]
 }
 
-// Item returns the uikit.ExecListItem at virtual index i, or nil if outside the loaded window.
+// Item returns nil when virtual index i is outside the loaded window.
 func (w *ExecWindow) Item(i int) *uikit.ExecListItem {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -221,8 +189,6 @@ func (w *ExecWindow) Item(i int) *uikit.ExecListItem {
 	return &w.items[local]
 }
 
-// NeedsFetch returns true if the viewport (scroll..scroll+vpH) is close to
-// the window boundary and a fetch should be triggered.
 func (w *ExecWindow) NeedsFetch(scroll, vpH int) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -234,16 +200,13 @@ func (w *ExecWindow) NeedsFetch(scroll, vpH int) bool {
 	}
 	viewEnd := scroll + vpH
 	windowEnd := w.windowStart + len(w.items)
-	// Near the bottom of the window and more items exist.
 	if viewEnd >= windowEnd-fetchAheadMargin && windowEnd < w.totalCount {
 		return true
 	}
-	// Near the top of the window and the window doesn't start at 0.
 	return scroll <= w.windowStart+fetchAheadMargin && w.windowStart > 0
 }
 
-// FetchAroundCmd returns a tea.Msg-producing function that loads items centered
-// on the given scroll position. Safe to call from a tea.Cmd goroutine.
+// FetchAroundCmd returns a function that is safe to call from a tea.Cmd goroutine.
 func (w *ExecWindow) FetchAroundCmd(scroll, vpH int) func() (FetchResult, error) {
 	w.mu.Lock()
 	if w.loading {
@@ -258,7 +221,6 @@ func (w *ExecWindow) FetchAroundCmd(scroll, vpH int) func() (FetchResult, error)
 	w.mu.Unlock()
 
 	return func() (FetchResult, error) {
-		// Center the window on the current scroll position.
 		offset := max(scroll-windowSize/2, 0)
 
 		params := apiclient.RunsParams{
@@ -289,16 +251,14 @@ func (w *ExecWindow) FetchAroundCmd(scroll, vpH int) func() (FetchResult, error)
 	}
 }
 
-// IsCurrent reports whether a fetch stamped with gen still belongs to the
-// window's current filter. A page fetched under an old filter must be dropped:
-// applying it would mix its rows and total into the new filter's window.
+// IsCurrent reports whether a fetch stamped with gen still belongs to the current
+// filter. Applying an old page would mix its rows and total into the new window.
 func (w *ExecWindow) IsCurrent(gen uint64) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.gen == gen
 }
 
-// ApplyFetch sets the window to the result of a successful fetch.
 func (w *ExecWindow) ApplyFetch(items []uikit.ExecListItem, offset, total int) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -309,10 +269,8 @@ func (w *ExecWindow) ApplyFetch(items []uikit.ExecListItem, offset, total int) {
 	w.loading = false
 }
 
-// Baselines is each task's usual run over the loaded runs, keyed by task name:
-// what the list colors a run's DURATION, CPU, RAM and OUTPUT against. Home
-// mixes tasks, so every run is judged against its own task's runs. Like the
-// web UI it judges against the runs on hand rather than a server aggregate.
+// Baselines is each task's usual run by task name, over the loaded runs rather
+// than a server aggregate, like the web UI.
 func (w *ExecWindow) Baselines() map[string]rowBaselines {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -341,8 +299,7 @@ func (w *ExecWindow) Baselines() map[string]rowBaselines {
 	return w.baselines
 }
 
-// UpsertRun handles a real-time SSE event. New runs are prepended.
-// Updated runs are patched in-place if within the window.
+// UpsertRun prepends a new run and patches a known one in place.
 func (w *ExecWindow) UpsertRun(run model.Run) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -357,14 +314,12 @@ func (w *ExecWindow) UpsertRun(run model.Run) {
 		return
 	}
 
-	// A new run only belongs at position 0 in the newest-first view. Under a
-	// status filter or another order its correct position is unknown, so leave
-	// it to the next fetch to place it.
+	// Under a status filter or another order the run's position is unknown, so leave
+	// it to the next fetch.
 	if w.statusFilter != "" || w.sort != 0 {
 		return
 	}
 
-	// New run — prepend when window starts at 0 (i.e. viewing the top).
 	if w.windowStart == 0 {
 		w.items = append([]uikit.ExecListItem{newExecListItem(run)}, w.items...)
 		if len(w.items) > windowSize+50 {
@@ -374,9 +329,8 @@ func (w *ExecWindow) UpsertRun(run model.Run) {
 	w.totalCount++
 }
 
-// RemoveRun drops a deleted run from the loaded window and count. It is a
-// no-op when the run is not in the window, so an optimistic local delete and
-// the server's run.deleted echo cannot decrement the total twice.
+// RemoveRun is a no-op for a run outside the window, so a local delete and the
+// server's run.deleted echo can't decrement the total twice.
 func (w *ExecWindow) RemoveRun(id string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -387,13 +341,11 @@ func (w *ExecWindow) RemoveRun(id string) {
 	}
 }
 
-// indexLocked is the position of the run in the loaded window, -1 when it
-// isn't there. The caller must hold w.mu.
+// indexLocked returns -1 when the run isn't loaded. It needs w.mu held.
 func (w *ExecWindow) indexLocked(id string) int {
 	return slices.IndexFunc(w.items, func(item uikit.ExecListItem) bool { return item.Run.ID == id })
 }
 
-// FindRun returns a copy of the run with the given ID if it exists in the window.
 func (w *ExecWindow) FindRun(id string) *model.Run {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -404,7 +356,6 @@ func (w *ExecWindow) FindRun(id string) *model.Run {
 	return new(w.items[i].Run)
 }
 
-// LatestRunning returns the first running execution for the given task, if in window.
 func (w *ExecWindow) LatestRunning(taskName string) *model.Run {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -417,7 +368,6 @@ func (w *ExecWindow) LatestRunning(taskName string) *model.Run {
 	return nil
 }
 
-// UpdateVisibleTimes refreshes the live runs' Duration in the viewport.
 func (w *ExecWindow) UpdateVisibleTimes(scroll, vpH int) {
 	w.mu.Lock()
 	defer w.mu.Unlock()

@@ -21,23 +21,14 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// This file is the whole adapter between cobra and internal/cutover. Every
-// decision about whether RunWisp can retire cron lives in that package; this one
-// resolves paths, hands over the seams it cannot reach on its own (a real socket,
-// a real port), and turns its refusals into the CLI's error type.
+// This file only adapts cobra to internal/cutover. Whether RunWisp can retire
+// cron is decided there.
 
-// newCutover binds already-resolved install options to internal/cutover's seams.
-//
-// Deliberately cobra-free: the first-run flow builds one of these too and has no
-// *cobra.Command. Where the paths come from is the caller's problem — telling an
-// explicit --data from a default is Flag().Changed, which only a command knows.
-//
-// tweaks adjust the deps before New fills in its defaults: the first run
-// replaces WriteConfig so the scaffold can also import an adjacent
-// docker-compose.yml, and takeover sets AllowSkippedCronJobs.
+// newCutover is cobra-free because the first run has no *cobra.Command. tweaks
+// adjust the deps before New fills in its defaults.
 func newCutover(f Flags, deps autostart.Deps, installer autostart.Installer, opts autostart.InstallOptions, tweaks ...func(*cutover.Deps)) *cutover.Cutover {
-	// The same stable Web UI password `service install` saves. Without it the
-	// daemon makes up a new one, signing everyone out, on every restart.
+	// Without a saved password the daemon makes up a new one on every restart,
+	// signing everyone out.
 	opts.Password = servicePassword(installer)
 	cd := cutover.Deps{
 		Installer: installer,
@@ -59,10 +50,9 @@ func newCutover(f Flags, deps autostart.Deps, installer autostart.Installer, opt
 	return cutover.New(cd)
 }
 
-// markCronBootTasksRan records in dataDir's database that the cron-sourced
-// run_on_start = "boot" tasks in cfgPath already ran this boot: cron ran them
-// when the machine booted, and taking over is not a reboot. The next boot has
-// a new boot ID, so they run then as usual.
+// markCronBootTasksRan records that the cron-sourced run_on_start = "boot" tasks
+// already ran this boot, as cron ran them. The next boot has a new boot ID, so
+// they run then as usual.
 func markCronBootTasksRan(cfgPath, dataDir string) error {
 	boot := bootid.Current()
 	if boot == "" {
@@ -79,8 +69,8 @@ func markCronBootTasksRan(cfgPath, dataDir string) error {
 	if err := datadir.EnsureDir(dataDir); err != nil {
 		return err
 	}
-	// A daemon may already have this database open; WAL and busy_timeout
-	// (storage.New) make a second writer wait instead of fail.
+	// A daemon may already have this database open; WAL and busy_timeout make a
+	// second writer wait instead of fail.
 	db, err := storage.New(datadir.DBPath(dataDir))
 	if err != nil {
 		return err
@@ -94,7 +84,6 @@ func markCronBootTasksRan(cfgPath, dataDir string) error {
 	return nil
 }
 
-// cronBootTasks names the tasks read from a crontab's @reboot lines.
 func cronBootTasks(cfg *config.Config) []string {
 	var names []string
 	for _, t := range cfg.Tasks {
@@ -105,12 +94,9 @@ func cronBootTasks(cfg *config.Config) []string {
 	return names
 }
 
-// resolveCutover builds the cutover for `runwisp takeover`.
-//
-// The scope is not negotiable here: retiring cron means masking a system unit, so
-// the install is system-wide and there is no --local. The privilege and OS
-// checks are Blockers in the plan, not checks here, so `takeover --dry-run` on a
-// non-root macOS box still prints what it found and what would stop it.
+// resolveCutover is always system-wide, since retiring cron masks a system unit.
+// Privilege and OS problems are blockers in the plan, so `takeover --dry-run`
+// still prints what it found.
 func resolveCutover(cmd *cobra.Command, f Flags, req takeoverRequest) (*cutover.Cutover, error) {
 	deps, err := autostart.DefaultDeps(cmd.OutOrStdout(), os.Stdin, req.Yes)
 	if err != nil {
@@ -126,10 +112,8 @@ func resolveCutover(cmd *cobra.Command, f Flags, req takeoverRequest) (*cutover.
 
 	installer, err := autostart.New(deps)
 	if err != nil {
-		// An OS with no installer at all is BlockerNotLinux's job to explain, and
-		// it explains it better — with the manual `import cron` route. The plan
-		// never touches the installer on such a host (see Compute.probeUnits), so
-		// a nil one here is the honest value rather than a landmine.
+		// An OS without an installer is BlockerNotLinux's job to explain. The plan never
+		// touches the installer there, so nil is fine.
 		if runtime.GOOS == "linux" {
 			return nil, err
 		}
@@ -143,12 +127,8 @@ func resolveCutover(cmd *cobra.Command, f Flags, req takeoverRequest) (*cutover.
 	}), nil
 }
 
-// blockedCutoverError turns a blocked plan into the CLI's error type, so a
-// take-over that cannot proceed exits non-zero and renders through the same
-// pretty path as every other refusal.
-//
-// Every blocker is reported, not just the first: a migration where each attempt
-// reveals one more reason is a guessing game.
+// blockedCutoverError reports every blocker at once, so a migration doesn't
+// reveal its reasons one attempt at a time.
 func blockedCutoverError(p cutover.Plan) error {
 	switch len(p.Blockers) {
 	case 0:
@@ -174,8 +154,6 @@ func blockedCutoverError(p cutover.Plan) error {
 	}
 }
 
-// asUserFacing rewraps a cutover refusal so the CLI has exactly one rendering for
-// every failure it prints. Anything else passes through untouched.
 func asUserFacing(err error) error {
 	if ue, ok := errors.AsType[*cutover.UserError](err); ok {
 		return &userFacingError{title: ue.Title, details: ue.Details}
@@ -183,8 +161,6 @@ func asUserFacing(err error) error {
 	return err
 }
 
-// binaryProblem unwraps the refusal text of a rejected unit binary for the plan's
-// blocker, which carries its own title.
 func binaryProblem(err error) error {
 	if err == nil {
 		return nil

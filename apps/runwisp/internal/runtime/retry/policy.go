@@ -1,10 +1,8 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Package retry holds pure policy functions for the runtime's retry and
-// service-restart loops. Everything here is stateless and side-effect free:
-// the runtime decides whether to retry/restart by calling these helpers and
-// owns the timer/goroutine plumbing itself.
+// Package retry holds the stateless policy for retries and service restarts. The
+// runtime asks it whether and when, and owns the timers and goroutines.
 package retry
 
 import (
@@ -15,50 +13,36 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
 
-// RestartBackoffCap caps the exponential restart delay for service instances.
 const RestartBackoffCap = 60 * time.Second
 
-// retryDelayCap caps the retry delay regardless of backoff curve.
 const retryDelayCap = 5 * time.Minute
 
-// IsFailedExecution reports whether the given EndReason represents a run that
-// actually executed (or attempted to start) and failed. It is the fixed
-// model.FailedExecutionReasons set — the ceiling for auto retry / service
-// restart eligibility: a reason promoted into a task's `failures` list (e.g.
-// `stopped`, `missed`) is never re-run automatically no matter what.
+// IsFailedExecution is the fixed ceiling for automatic retry and restart: a reason
+// only added to a task's `failures`, such as `stopped`, is never re-run.
 func IsFailedExecution(reason model.EndReason) bool {
 	return slices.Contains(model.FailedExecutionReasons, reason)
 }
 
-// shouldReRun reports whether a finished run is eligible for an automatic
-// re-run (retry or restart): the reason must sit within the fixed
-// IsFailedExecution ceiling AND the task's own `failures` policy must
-// classify this run as a failure. Narrowing `failures` (an exit-code range, a
-// dropped reason) narrows what gets re-run to match.
+// shouldReRun needs both the ceiling and the task's own `failures` policy to call
+// the run a failure, so narrowing `failures` narrows what is re-run.
 func shouldReRun(task *model.Task, run *model.Run) bool {
 	return run.EndReason != nil &&
 		IsFailedExecution(*run.EndReason) &&
 		task.IsFailureReason(*run.EndReason, run.ExitCode, run.OutputMatched)
 }
 
-// ShouldRestart reports whether a finished run should trigger a restart per
-// the task's restart policy.
 func ShouldRestart(task *model.Task, run *model.Run) bool {
-	// Services are supervisor-managed, so an operator cancel (the Restart button
-	// or a single-instance stop, both exiting with ReasonStopped) must refill the
-	// slot regardless of restart policy — otherwise restarting an on_failure
-	// service just stops it. Whether the service should actually stay down is
-	// decided downstream by the supervisor's operator-stop flag (Stop Service and
-	// task removal set it before cancelling), not here.
+	// An operator's cancel (Restart, or stopping one instance) must refill the
+	// slot whatever the policy, or restarting an on_failure service would just
+	// stop it. Whether the service stays down is up to the supervisor's stop
+	// flag, which Stop Service and task removal set before cancelling.
 	if task.Kind.IsService() && run.EndReason != nil && *run.EndReason == model.ReasonStopped {
 		return true
 	}
 	switch task.Restart {
 	case model.RestartAlways:
-		// restart is a service-only knob (config rejects it on [tasks.*]), so
-		// every instance exit refills the slot, including manual stops and
-		// service-restart cancellations. The daemon-wide shutdown guard
-		// prevents restart loops during teardown.
+		// Every exit refills the slot. The shutdown guard prevents loops during
+		// teardown.
 		return true
 	case model.RestartOnFailure:
 		return shouldReRun(task, run)
@@ -67,34 +51,29 @@ func ShouldRestart(task *model.Task, run *model.Run) bool {
 	}
 }
 
-// ShouldRetry reports whether a finished run is eligible for a retry. Retry is
-// a task-only re-run of a failed run; services re-run via ShouldRestart, and
-// scheduleFollowup consults that first, so a service never reaches here.
+// ShouldRetry is for tasks only. scheduleFollowup asks ShouldRestart first, so a
+// service never gets here.
 func ShouldRetry(task *model.Task, run *model.Run) bool {
 	if task.RetryAttempts <= 0 || !shouldReRun(task, run) || run.IsReply() {
 		return false
 	}
-	// An agent starts only once the command won't be retried, so whatever
-	// failed after that was the agent's: running the command again wouldn't help.
+	// An agent starts only once the command won't be retried, so what failed was
+	// the agent's part and running the command again wouldn't help.
 	if run.ChatID != nil && task.HasCommand() {
 		return false
 	}
 	return run.RetryAttempt < task.RetryAttempts
 }
 
-// ComputeRetryDelay calculates the delay before the next retry attempt. A nil
-// task.RetryDelay (omitted key, or a *model.Task built outside config.Load) falls
-// back to config.DefaultRetryDelay; an explicit zero (retry_delay = "0s") is
-// honored literally so a retry fires with no delay.
+// ComputeRetryDelay treats a nil task.RetryDelay as config.DefaultRetryDelay and
+// an explicit zero as no delay.
 func ComputeRetryDelay(task *model.Task, attempt int) time.Duration {
 	base := model.OrDefault(task.RetryDelay, config.DefaultRetryDelay)
 	return computeBackoff(task.RetryBackoff, base, attempt, retryDelayCap)
 }
 
-// RestartDelay is the delay before respawning a service instance that exited
-// for the given reason. Operator-initiated exits (the Restart button and
-// single-instance stop, both surfacing as ReasonStopped) refill immediately —
-// the restart backoff throttles crash loops, not deliberate operator actions.
+// RestartDelay is zero when an operator ended the instance (ReasonStopped): the
+// backoff throttles crash loops, not people.
 func RestartDelay(task *model.Task, attempt int, reason *model.EndReason) time.Duration {
 	if reason != nil && *reason == model.ReasonStopped {
 		return 0
@@ -102,16 +81,9 @@ func RestartDelay(task *model.Task, attempt int, reason *model.EndReason) time.D
 	return computeRestartDelay(task, attempt)
 }
 
-// computeRestartDelay calculates the delay before a service instance is
-// re-spawned after exiting. attempt is the number of consecutive prior
-// restarts without a healthy run (a run that lived past the supervisor's
-// configured healthy_after).
-//
-// A nil task.RestartDelay (a *model.Task built without going through
-// config.Load — a test literal, a station ephemeral dispatch task) falls back
-// to config.DefaultRestartDelay; an explicit zero (restart_delay = "0s") is
-// honored literally, including through backoff — see computeBackoff's
-// overflow guard, which must not treat a legitimate zero delay as overflow.
+// computeRestartDelay's attempt counts the restarts since the last healthy run.
+// A nil task.RestartDelay means config.DefaultRestartDelay; an explicit zero stays
+// zero at every backoff step.
 func computeRestartDelay(task *model.Task, attempt int) time.Duration {
 	base := model.OrDefault(task.RestartDelay, config.DefaultRestartDelay)
 	if attempt <= 0 {
@@ -130,10 +102,8 @@ func computeBackoff(strategy model.BackoffCurve, base time.Duration, attempt int
 	default:
 		return base
 	}
-	// delay < 0 (not <= 0) so a legitimate zero base — restart_delay = "0s",
-	// meaning "always instant, at any backoff step" — is not clamped up to the
-	// cap; only genuine overflow (a huge base times a huge multiplier
-	// wrapping negative) hits this branch.
+	// delay < 0, not <= 0: a base of zero is legitimate, only an overflow goes
+	// negative.
 	if delay > capDuration || delay < 0 {
 		return capDuration
 	}

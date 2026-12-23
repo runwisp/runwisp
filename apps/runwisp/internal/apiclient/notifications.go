@@ -14,8 +14,8 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/server"
 )
 
-// ListNotifications fetches one page of notifications. Pass before="" for the
-// most recent page; subsequent pages use NextCursor from the previous response.
+// ListNotifications fetches one page, the newest when before is ""; pass the
+// previous response's NextCursor for the next.
 func (c *Client) ListNotifications(ctx context.Context, limit int, before string) (server.NotificationsListBody, error) {
 	q := url.Values{}
 	if limit > 0 {
@@ -35,25 +35,18 @@ func (c *Client) ListNotifications(ctx context.Context, limit int, before string
 	return page, nil
 }
 
-// MarkAllNotificationsRead stamps every currently-unread row as read using the
-// server's clock.
 func (c *Client) MarkAllNotificationsRead(ctx context.Context) error {
 	return c.doJSON(ctx, http.MethodPost, "/api/notifications/read", nil, nil)
 }
 
-// MarkNotificationRead stamps a single notification as read.
 func (c *Client) MarkNotificationRead(ctx context.Context, id string) error {
 	return c.doJSON(ctx, http.MethodPost, "/api/notifications/"+url.PathEscape(id)+"/read", nil, nil)
 }
 
-// MarkNotificationUnread clears the read marker on a single notification so it
-// re-enters the unread set.
 func (c *Client) MarkNotificationUnread(ctx context.Context, id string) error {
 	return c.doJSON(ctx, http.MethodPost, "/api/notifications/"+url.PathEscape(id)+"/unread", nil, nil)
 }
 
-// UnreadNotificationCount returns the number of notifications with read_at IS
-// NULL.
 func (c *Client) UnreadNotificationCount(ctx context.Context) (int64, error) {
 	var resp server.NotificationUnreadBody
 	if err := c.doJSON(ctx, http.MethodGet, "/api/notifications/unread-count", nil, &resp); err != nil {
@@ -62,10 +55,8 @@ func (c *Client) UnreadNotificationCount(ctx context.Context) (int64, error) {
 	return resp.Count, nil
 }
 
-// DecodeNotificationEnvelope unwraps a notification.created or
-// notification.updated event's payload, returning the row and the server's
-// post-mutation unread count. Both event types share the same JSON shape, so
-// server.NotificationCreatedEvent is used as the decode target for both.
+// DecodeNotificationEnvelope decodes a notification.created or
+// notification.updated event; both share one JSON shape.
 func DecodeNotificationEnvelope(data []byte) (server.NotificationCreatedEvent, error) {
 	var env server.NotificationCreatedEvent
 	if err := json.Unmarshal(data, &env); err != nil {
@@ -74,8 +65,6 @@ func DecodeNotificationEnvelope(data []byte) (server.NotificationCreatedEvent, e
 	return env, nil
 }
 
-// DecodeUnreadCountEnvelope unwraps a notification.unreadCountChanged
-// event's payload to a single int64.
 func DecodeUnreadCountEnvelope(data []byte) (int64, error) {
 	var env server.NotificationUnreadCountEvent
 	if err := json.Unmarshal(data, &env); err != nil {

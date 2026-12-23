@@ -66,11 +66,8 @@ func init() {
 	demoCmd.Flags().BoolVar(&demoFlags.SeedOnly, "seed-only", false, "write the demo config to --config and seed --data, then exit without starting a daemon or TUI (for tooling that boots its own daemon)")
 }
 
-// demoPathFlagsRejection reports the error the full demo returns when the
-// operator passed a --config/--data it can't honor: the demo runs against a
-// throwaway temp dir, so honoring either would be a lie. Both unset → nil, and
-// the demo proceeds. --seed-only takes a different path (it writes to the given
-// paths) and never reaches this check.
+// demoPathFlagsRejection is the full demo's error for a --config or --data it
+// can't honor, since it runs in a throwaway temp dir.
 func demoPathFlagsRejection(configChanged, dataChanged bool) error {
 	if !configChanged && !dataChanged {
 		return nil
@@ -79,10 +76,8 @@ func demoPathFlagsRejection(configChanged, dataChanged bool) error {
 		"use `runwisp demo --seed-only --config <path> --data <path>` to seed your own paths instead")
 }
 
-// demoTerminalRejection reports the error the full demo returns when it has no
-// terminal for its TUI, rather than silently running headless. Checked before
-// the temp dir and seeding, so nothing is left behind. --no-tui is the headless
-// path and never needs a terminal.
+// demoTerminalRejection is the full demo's error when it has no terminal for its
+// TUI. Checked before the temp dir and seeding, so nothing is left behind.
 func demoTerminalRejection(noTUI, interactive bool) error {
 	if noTUI || interactive {
 		return nil
@@ -91,15 +86,10 @@ func demoTerminalRejection(noTUI, interactive bool) error {
 		"use `runwisp demo --no-tui` to run it without the TUI")
 }
 
-// runDemo sets up a throwaway temp dir, writes the embedded demo config, seeds
-// history (standalone only), and runs the daemon against the temp dir in this
-// process, deleting the dir once it stops.
 func runDemo(cmd *cobra.Command, f Flags) error {
-	// --seed-only writes the demo config and seeds history into the
-	// caller-supplied --config/--data, then exits. No temp dir, no daemon, no
-	// TUI: the caller (e.g. the docs screenshot harness) boots its own daemon
-	// against those paths. Station mode owns its history, so the two are mutually
-	// exclusive.
+	// --seed-only writes to the caller's --config/--data and exits, for a harness
+	// that boots its own daemon there. Station mode owns its history, so the two are
+	// mutually exclusive.
 	if demoFlags.SeedOnly {
 		if demoFlags.Station {
 			return errors.New("demo: --seed-only cannot be combined with --station")
@@ -107,9 +97,6 @@ func runDemo(cmd *cobra.Command, f Flags) error {
 		return setupDemoDir(context.Background(), cmd, f)
 	}
 
-	// The full demo runs against a throwaway temp dir it deletes on shutdown, so
-	// an explicit --config/--data can't be honored. Reject them and point at
-	// --seed-only, which does write to the supplied paths.
 	if err := demoPathFlagsRejection(cmd.Flags().Changed("config"), cmd.Flags().Changed("data")); err != nil {
 		return err
 	}
@@ -133,15 +120,12 @@ func runDemo(cmd *cobra.Command, f Flags) error {
 	return runDaemon(mode, f, demoFlags.NoTUI)
 }
 
-// prepareDemoDir creates the throwaway demo dir, points f at it and seeds it.
-// The returned cleanup removes the dir and releases its lock.
 func prepareDemoDir(cmd *cobra.Command, f Flags) (Flags, func(), error) {
 	tmp, err := os.MkdirTemp("", demoDirPrefix)
 	if err != nil {
 		return f, nil, fmt.Errorf("create demo temp dir: %w", err)
 	}
-	// Held for the demo's whole life, so another demo's sweep leaves this dir
-	// alone while it is in use.
+	// Held for the demo's whole life, so another demo's sweep leaves this dir alone.
 	lock, err := datadir.AcquireDaemonLock(tmp)
 	if err != nil {
 		_ = os.RemoveAll(tmp)
@@ -153,16 +137,12 @@ func prepareDemoDir(cmd *cobra.Command, f Flags) (Flags, func(), error) {
 	}
 	sweepStaleDemoDirs(os.TempDir(), tmp)
 
-	// Redirect every path the daemon and TUI resolve at the throwaway dir.
-	// These mutate a local copy of Flags, never the package global, so demo
-	// runs stay isolated and tests don't have to snapshot/restore state.
 	f.CfgFile = filepath.Join(tmp, "runwisp.toml")
 	f.DataDir = filepath.Join(tmp, "data")
 	f.Throwaway = true
 
-	// Seeding takes seconds and runs before the daemon arms its own signal
-	// handler, so Ctrl+C here must cancel it rather than kill the process and
-	// skip the cleanup.
+	// Seeding runs before the daemon arms its own signal handler, so Ctrl+C must
+	// cancel it here rather than kill the process and skip the cleanup.
 	setupCtx, stopSetup := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	err = setupDemoDir(setupCtx, cmd, f)
 	interrupted := setupCtx.Err() != nil // before stopSetup, which cancels the ctx
@@ -177,13 +157,11 @@ func prepareDemoDir(cmd *cobra.Command, f Flags) (Flags, func(), error) {
 	return f, cleanup, nil
 }
 
-// demoDirPrefix names the demo's temp dir under os.TempDir.
 const demoDirPrefix = "runwisp-demo-"
 
-// sweepStaleDemoDirs removes demo temp dirs under tmpRoot that a demo killed
-// without cleaning up (SIGKILL, a closed terminal) left behind. A running demo
-// holds the lock on its dir's PID file, and its daemon the one in data/, so a
-// dir with neither held is throwaway. Best effort: errors are ignored.
+// sweepStaleDemoDirs removes demo dirs that a killed demo left behind. A running
+// demo holds the lock on its dir's PID file, and its daemon the one in data/, so
+// a dir with neither held is throwaway. Errors are ignored.
 func sweepStaleDemoDirs(tmpRoot, own string) {
 	dirs, _ := filepath.Glob(filepath.Join(tmpRoot, demoDirPrefix+"*"))
 	for _, dir := range dirs {
@@ -196,9 +174,8 @@ func sweepStaleDemoDirs(tmpRoot, own string) {
 	}
 }
 
-// demoResolvePort fails fast on a port conflict before spawning a daemon that
-// can't bind. A throwaway demo on the default port just moves to a free one; an
-// explicit --port is still honored or rejected.
+// demoResolvePort moves a demo on the default port to a free one when it is
+// taken; an explicit --port is honored or rejected.
 func demoResolvePort(cmd *cobra.Command, f *Flags) error {
 	if f.NoHTTP {
 		return nil
@@ -219,13 +196,10 @@ func demoResolvePort(cmd *cobra.Command, f *Flags) error {
 	return nil
 }
 
-// setupDemoDir writes the embedded config, creates the data/log dirs, and either
-// resolves station credentials (--station) or seeds the fake run history.
 func setupDemoDir(ctx context.Context, cmd *cobra.Command, f Flags) error {
-	// --seed-only backs the screenshot/video tooling, which wants the demo
-	// config's fictional external_url to show a believable operator domain.
-	// The interactive demo wants "Open Web UI" to reach the real throwaway
-	// daemon instead, so it drops external_url.
+	// --seed-only backs the screenshot tooling, which wants the config's fictional
+	// external_url. The interactive demo drops it so "Open Web UI" reaches the real
+	// daemon.
 	if err := demo.WriteConfig(f.CfgFile, demoFlags.SeedOnly); err != nil {
 		return err
 	}
@@ -242,8 +216,6 @@ func setupDemoDir(ctx context.Context, cmd *cobra.Command, f Flags) error {
 	return seedDemoHistory(ctx, f)
 }
 
-// seedDemoHistory loads the just-written demo config and populates the database
-// and log directory with believable historical runs.
 func seedDemoHistory(ctx context.Context, f Flags) error {
 	cfg, err := config.Load(f.CfgFile)
 	if err != nil {
@@ -272,8 +244,7 @@ func seedDemoHistory(ctx context.Context, f Flags) error {
 	return nil
 }
 
-// seedProgressBar redraws one "label [███░░░] 42%  480 runs" line on w, or
-// returns nil when w is not a terminal (the screenshot tooling pipes stderr).
+// seedProgressBar returns nil when w is not a terminal.
 func seedProgressBar(w *os.File, label string) demo.Progress {
 	if !term.IsTerminal(int(w.Fd())) {
 		return nil

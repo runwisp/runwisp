@@ -1,11 +1,9 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Package logfind is the TUI's "find in this run's log" bar. The log pane only
-// holds a window of the log, so matches come from the daemon's search over the
-// whole file; lines that stream in afterwards are matched here and appended.
-// The bar asks the parent to reveal a line with JumpMsg and draws itself in
-// the help-bar row.
+// Package logfind is the TUI's "find in this run's log" bar. The log pane holds
+// only a window of the log, so the daemon searches the whole file; lines that
+// stream in afterwards are matched here.
 package logfind
 
 import (
@@ -24,8 +22,8 @@ import (
 const (
 	debounce = 150 * time.Millisecond
 	pageSize = 1000
-	// maxPages caps one find at 10k matches; past that the count shows "+"
-	// and live matching stops rather than leave a silent gap.
+	// maxPages caps one find at 10k matches. Past that the count shows "+" and live
+	// matching stops rather than leave a silent gap.
 	maxPages = 10
 )
 
@@ -45,8 +43,8 @@ type resultsMsg struct {
 	err     error
 }
 
-// Model is one find session on one run. Owned by the root model; dropped when
-// the find is cleared or the log view closes.
+// Model is one find session on one run, dropped when the find is cleared or the
+// log view closes.
 type Model struct {
 	client   *apiclient.Client
 	taskName string
@@ -66,7 +64,6 @@ type Model struct {
 	seq     int
 }
 
-// New opens the find bar for one run, ready for typing.
 func New(client *apiclient.Client, taskName, runID string) Model {
 	ti := textinput.New()
 	ti.Prompt = ""
@@ -85,24 +82,20 @@ func New(client *apiclient.Client, taskName, runID string) Model {
 	}
 }
 
-// Editing reports whether the query input has the keyboard.
 func (m Model) Editing() bool { return m.editing }
 
-// RunID is the run this find belongs to.
 func (m Model) RunID() string { return m.runID }
 
-// Current is the selected match (0-based line), or -1.
 func (m Model) Current() int64 { return m.current }
 
-// Edit gives the keyboard back to the query input.
 func (m *Model) Edit() tea.Cmd {
 	m.editing = true
 	m.input.CursorEnd()
 	return m.input.Focus()
 }
 
-// Ranges returns the [start, end) byte offsets of matches in text with its
-// ANSI codes removed, for the log pane to highlight. Nil when nothing matches.
+// Ranges returns the [start, end) byte offsets of matches in the ANSI-stripped
+// text, nil when nothing matches.
 func (m Model) Ranges(text string) [][]int {
 	if m.re == nil {
 		return nil
@@ -110,7 +103,6 @@ func (m Model) Ranges(text string) [][]int {
 	return m.re.FindAllStringIndex(logsearch.VisibleText(text), -1)
 }
 
-// Ingest matches a line that just streamed in. It never moves the selection.
 func (m *Model) Ingest(n int64, text string) {
 	if m.re == nil || m.capped || m.errMsg != "" {
 		return
@@ -123,60 +115,44 @@ func (m *Model) Ingest(n int64, text string) {
 	}
 }
 
-// Next selects the match after the current one, wrapping to the first.
 func (m *Model) Next() tea.Cmd {
-	if len(m.matches) == 0 {
-		return nil
-	}
 	i, _ := slices.BinarySearch(m.matches, m.current+1)
 	if m.current < 0 || i >= len(m.matches) {
 		i = 0
 	}
-	return m.selectLine(m.matches[i])
+	return m.selectAt(i)
 }
 
-// Prev selects the match before the current one, wrapping to the last.
 func (m *Model) Prev() tea.Cmd {
-	if len(m.matches) == 0 {
-		return nil
-	}
 	i, _ := slices.BinarySearch(m.matches, m.current)
 	if m.current < 0 || i == 0 {
 		i = len(m.matches)
 	}
-	return m.selectLine(m.matches[i-1])
+	return m.selectAt(i - 1)
 }
 
-// First selects the first match.
-func (m *Model) First() tea.Cmd {
-	if len(m.matches) == 0 {
-		return nil
-	}
-	return m.selectLine(m.matches[0])
-}
+func (m *Model) First() tea.Cmd { return m.selectAt(0) }
 
-// Last selects the last match.
-func (m *Model) Last() tea.Cmd {
-	if len(m.matches) == 0 {
-		return nil
-	}
-	return m.selectLine(m.matches[len(m.matches)-1])
-}
+func (m *Model) Last() tea.Cmd { return m.selectAt(len(m.matches) - 1) }
 
-// Page jumps dir pages of matches, stopping at either end. A page is 10
-// matches or a tenth of them, whichever is more.
+// Page jumps 10 matches or a tenth of them, whichever is more, stopping at either
+// end.
 func (m *Model) Page(dir int) tea.Cmd {
-	if len(m.matches) == 0 {
-		return nil
-	}
 	step := max(10, (len(m.matches)+9)/10)
 	i, _ := slices.BinarySearch(m.matches, m.current)
-	i = min(max(i+dir*step, 0), len(m.matches)-1)
-	return m.selectLine(m.matches[i])
+	return m.selectAt(i + dir*step)
 }
 
-// NavKey moves through the matches for home/end/pgup/pgdown, which work
-// whether or not the query is being edited. ok is false for any other key.
+// selectAt picks the nearest match when i is out of range.
+func (m *Model) selectAt(i int) tea.Cmd {
+	if len(m.matches) == 0 {
+		return nil
+	}
+	return m.selectLine(m.matches[min(max(i, 0), len(m.matches)-1)])
+}
+
+// NavKey handles home/end/pgup/pgdown, also while the query is being edited. ok is
+// false for any other key.
 func (m *Model) NavKey(key string) (cmd tea.Cmd, ok bool) {
 	switch key {
 	case "home":
@@ -197,7 +173,6 @@ func (m *Model) selectLine(n int64) tea.Cmd {
 	return func() tea.Msg { return JumpMsg{RunID: runID, Line: n} }
 }
 
-// Update handles keys while editing, plus the bar's own async messages.
 func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case debounceMsg:
@@ -247,8 +222,7 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	return next, tea.Batch(cmd, search)
 }
 
-// queryChanged recompiles the query, clears the old matches and schedules a
-// search once typing pauses.
+// queryChanged searches only once typing pauses.
 func (m Model) queryChanged() (Model, tea.Cmd) {
 	m.seq++
 	m.matches = nil
@@ -272,9 +246,8 @@ func (m Model) queryChanged() (Model, tea.Cmd) {
 	return m, tea.Tick(debounce, func(time.Time) tea.Msg { return debounceMsg{seq: seq} })
 }
 
-// compile turns a query into the regexp used for live matching and
-// highlighting: a literal substring unless regex, case-insensitive unless
-// caseSensitive, the same reading the daemon's search gives it.
+// compile must read a query the way the daemon's search does: a literal substring
+// unless regex, case-insensitive unless caseSensitive.
 func compile(q string, regex, caseSensitive bool) (*regexp.Regexp, error) {
 	if !regex {
 		q = regexp.QuoteMeta(q)
@@ -285,7 +258,6 @@ func compile(q string, regex, caseSensitive bool) (*regexp.Regexp, error) {
 	return regexp.Compile(q)
 }
 
-// searchCmd pages through the daemon's search of this run in one goroutine.
 func (m Model) searchCmd(seq int) tea.Cmd {
 	client, taskName := m.client, m.taskName
 	opts := apiclient.SearchLogsOptions{
@@ -330,15 +302,14 @@ func (m Model) handleResults(msg resultsMsg) (Model, tea.Cmd) {
 	slices.Sort(msg.lines)
 	m.matches = mergeLines(m.matches, msg.lines)
 	if msg.capped {
-		// Lines streamed in during the search may sit past a gap the cap left
-		// unscanned; keep only what the search itself covered.
+		// Lines streamed in during the search may sit past a gap the cap left unscanned,
+		// so keep only what the search covered.
 		m.matches = slices.DeleteFunc(m.matches, func(n int64) bool { return n > msg.lastHit })
 		m.capped = true
 	}
 	return m, m.First()
 }
 
-// mergeLines merges two ascending line lists, dropping duplicates.
 func mergeLines(a, b []int64) []int64 {
 	return slices.Compact(slices.Sorted(slices.Values(append(slices.Clone(a), b...))))
 }

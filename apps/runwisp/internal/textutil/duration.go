@@ -8,10 +8,9 @@ import (
 	"time"
 )
 
-// FormatDuration renders an elapsed time the way an operator reads it aloud:
-// "0.3s", "12s", "3m 4s", "1h 12m". Zero or negative durations (clock skew)
-// read as "0s". Notification bodies, including the documented webhook
-// payload, use this format, so changing it is user-visible.
+// FormatDuration renders a duration as "0.3s", "12s", "3m 4s" or "1h 12m"; zero
+// and negative ones (clock skew) as "0s". The documented webhook payload uses
+// it, so changing it is visible to users.
 func FormatDuration(d time.Duration) string {
 	if d <= 0 {
 		return "0s"

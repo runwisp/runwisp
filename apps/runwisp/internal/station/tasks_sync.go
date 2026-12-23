@@ -19,9 +19,8 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
 
-// buildTaskDefinitions converts the daemon's task set into tasks:sync rows,
-// sorted by name. daemonTZ is the zone cron tasks without their own timezone
-// run in.
+// buildTaskDefinitions returns the tasks:sync rows, sorted by name. daemonTZ is
+// the zone of cron tasks without their own.
 func buildTaskDefinitions(tasks map[string]*model.Task, daemonTZ string) []protocol.TaskDefinition {
 	defs := make([]protocol.TaskDefinition, 0, len(tasks))
 	for _, name := range slices.Sorted(maps.Keys(tasks)) {
@@ -34,16 +33,15 @@ func buildTaskDefinitions(tasks map[string]*model.Task, daemonTZ string) []proto
 	return defs
 }
 
-// buildTaskDefinition converts one task. ok is false when it has no execution
-// definition or it can't be marshalled.
+// buildTaskDefinition returns ok = false for a task without a usable
+// definition.
 func buildTaskDefinition(t *model.Task, daemonTZ string) (protocol.TaskDefinition, bool) {
 	execDef := t.ResolvedExecutionDef()
 	if execDef == nil {
 		return protocol.TaskDefinition{}, false
 	}
-	// The spec set has no type for a unit that runs in an app on this host, or
-	// for one that is only an agent, so neither is part of the station's catalog
-	// and both are left out of the hash too.
+	// The protocol has no spec type for an app or agent-only unit, so the station's
+	// catalog, and its hash, leave them out.
 	switch execDef.(type) {
 	case *model.SDKExecution, *model.AgentExecution:
 		return protocol.TaskDefinition{}, false
@@ -74,13 +72,12 @@ func buildTaskDefinition(t *model.Task, daemonTZ string) (protocol.TaskDefinitio
 		Compose:       composeRef(t.Compose),
 		SecretNames:   secretNames(t.Secrets),
 	}
-	// Absent is true; false is what CheckTrigger and ManuallyControllable refuse.
 	if !t.ManualTrigger {
 		def.ManualTrigger = new(false)
 	}
 	if t.Kind.IsService() {
-		// Services carry no cron, so they never emit a schedule. A task's
-		// retries are maxRetries alone, so only a service has a restart policy.
+		// A task's retries travel as maxRetries, so only a service has a restart
+		// policy.
 		def.RestartPolicy = protocol.RestartPolicy(cmp.Or(t.Restart, model.RestartNever))
 		def.Service = serviceSettings(t)
 		def.Autostart = t.Autostart
@@ -90,7 +87,6 @@ func buildTaskDefinition(t *model.Task, daemonTZ string) (protocol.TaskDefinitio
 	return def, true
 }
 
-// runOptions reports the task's per-run knobs, nil when none is set.
 func runOptions(t *model.Task) *protocol.RunOptions {
 	opts := protocol.RunOptions{
 		Env:            t.Env,
@@ -105,8 +101,8 @@ func runOptions(t *model.Task) *protocol.RunOptions {
 	return &opts
 }
 
-// secretNames lists the task's secret names, sorted, never their values; nil
-// when it has none, so the field (and the catalog hash) is unchanged then.
+// secretNames lists the names, never the values. nil when there are none, so
+// the catalog hash doesn't change.
 func secretNames(secrets map[string]string) []string {
 	if len(secrets) == 0 {
 		return nil
@@ -114,9 +110,8 @@ func secretNames(secrets map[string]string) []string {
 	return slices.Sorted(maps.Keys(secrets))
 }
 
-// applyScheduleFields fills the cron-task fields: the schedule (disabled for
-// autostart = false, the tasks the daemon starts paused), jitter, and the
-// catch-up policy.
+// applyScheduleFields fills the cron fields. autostart = false makes a disabled
+// schedule.
 func applyScheduleFields(def *protocol.TaskDefinition, t *model.Task, daemonTZ string) {
 	cron := strings.TrimSpace(t.Cron)
 	if cron == "" {
@@ -127,13 +122,10 @@ func applyScheduleFields(def *protocol.TaskDefinition, t *model.Task, daemonTZ s
 		Timezone: cmp.Or(t.Timezone, daemonTZ),
 		Enabled:  !t.StartsPaused(),
 	}}
-	// nil means neither the task nor [defaults] sets jitter: send nothing and
-	// let the station keep its own. An explicit 0 is sent, as "no jitter".
+	// Unset sends nothing, so the station keeps its own. An explicit 0 means none.
 	if t.Jitter != nil {
 		def.JitterMs = new(durationToMillis(*t.Jitter))
 	}
-	// Config load always resolves catch_up (built-in 1 when neither the task nor
-	// [defaults] sets it), so a loaded cron task always reports one.
 	if t.CatchUp != nil {
 		def.CatchUp = catchUpPolicy(*t.CatchUp)
 		if *t.CatchUp > 1 {
@@ -142,9 +134,8 @@ func applyScheduleFields(def *protocol.TaskDefinition, t *model.Task, daemonTZ s
 	}
 }
 
-// catchUpPolicy maps the TOML catch_up count to the station's policy name:
-// 0 re-runs nothing, 1 only the most recent missed tick, N > 1 up to N of them
-// (the cap travels separately as maxCatchUpRuns).
+// catchUpPolicy maps catch_up: 0 re-runs nothing, 1 only the last missed tick,
+// N up to N of them (maxCatchUpRuns carries the cap).
 func catchUpPolicy(n int) protocol.CatchUp {
 	switch {
 	case n <= 0:
@@ -156,8 +147,7 @@ func catchUpPolicy(n int) protocol.CatchUp {
 	}
 }
 
-// taskParams converts declared params into the wire list, in declaration
-// order: arg params are positional in it.
+// taskParams keeps the declaration order: arg params are positional.
 func taskParams(params []model.TaskParam) []protocol.TaskParam {
 	if len(params) == 0 {
 		return nil
@@ -178,7 +168,6 @@ func taskParams(params []model.TaskParam) []protocol.TaskParam {
 	return out
 }
 
-// serviceSettings reports a service's supervision settings.
 func serviceSettings(t *model.Task) *protocol.ServiceSettings {
 	return &protocol.ServiceSettings{
 		Instances:           max(t.Instances, 0),
@@ -195,8 +184,8 @@ func composeRef(c *model.TaskComposeRef) *protocol.ComposeRef {
 	return &protocol.ComposeRef{File: c.File, ProjectName: c.ProjectName, Service: c.Service}
 }
 
-// tasksHash identifies a task catalog: hello carries it so a station that
-// already has this exact catalog skips the tasks:sync.
+// tasksHash identifies a catalog, so a station that already has it skips the
+// sync.
 func tasksHash(catalog protocol.TasksSync) string {
 	catalog.Hash = ""
 	payload, err := json.Marshal(catalog)
@@ -214,8 +203,7 @@ func durationToMillis(d time.Duration) int {
 	return int(d.Milliseconds())
 }
 
-// durationPtrToMillis is durationToMillis for the *time.Duration fields that
-// tell an explicit "0s" apart from unset; so does the wire, unset being nil.
+// durationPtrToMillis keeps an explicit "0s" apart from unset (nil).
 func durationPtrToMillis(d *time.Duration) *int {
 	if d == nil {
 		return nil
@@ -223,7 +211,6 @@ func durationPtrToMillis(d *time.Duration) *int {
 	return new(durationToMillis(*d))
 }
 
-// millisToDuration reads a wire duration that may be unset.
 func millisToDuration(ms *int) *time.Duration {
 	if ms == nil {
 		return nil
@@ -231,9 +218,9 @@ func millisToDuration(ms *int) *time.Duration {
 	return new(time.Duration(max(*ms, 0)) * time.Millisecond)
 }
 
-// TaskDefinition's per-task bounds. runwisp.toml doesn't enforce them, so a
-// task can be past one; a station then leaves it out of its catalog. Service
-// instances are left out: config caps them at the same 64.
+// The protocol's per-task bounds. runwisp.toml doesn't enforce them, and a
+// station leaves out a task past one. Service instances have the same cap in
+// config.
 const (
 	maxTaskDescriptionBytes = 16384
 	maxTaskSpecBytes        = 256 << 10
@@ -241,8 +228,8 @@ const (
 	maxTaskSchedules        = 100
 )
 
-// warnPastBounds logs, once per sync, the tasks a station will leave out for
-// being past a bound, so the operator sees why they are missing.
+// warnPastBounds logs the tasks a station will leave out for being past a
+// bound.
 func warnPastBounds(defs []protocol.TaskDefinition) {
 	var names []string
 	for _, def := range defs {

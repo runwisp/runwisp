@@ -93,7 +93,7 @@ func (f *chatFixture) record(t *testing.T, run model.Run, blocks ...model.ChatBl
 		require.NoError(t, err)
 		data = append(data, record...)
 	}
-	path := logutil.MetaPath(logutil.ResolveRunLogPath(f.srv.logDir, run.TaskName, run.ID, run.CreatedAt))
+	path := logutil.MetaPath(logutil.ResolveRunLogPath(f.srv.opts.LogDir, run.TaskName, run.ID, run.CreatedAt))
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
 	require.NoError(t, os.WriteFile(path, data, 0o600))
 }
@@ -101,7 +101,7 @@ func (f *chatFixture) record(t *testing.T, run model.Run, blocks ...model.ChatBl
 func (f *chatFixture) do(method, path, body string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, "/api/runs/"+path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	if !f.srv.noAuth {
+	if !f.srv.opts.NoAuth {
 		addAuth(req, f.srv)
 	}
 	w := httptest.NewRecorder()
@@ -240,9 +240,9 @@ func TestStreamChatFollowsALiveRun(t *testing.T) {
 	var got []any
 	err := f.srv.streamChat(t.Context(), run.ID, func(v any) error {
 		if len(got) == 0 { // the snapshot is out: the rest arrives over the bus
-			f.srv.eventBus.Publish(events.EventChatBlock, events.ChatBlockEvent{RunID: turn1, Block: first})
-			f.srv.eventBus.Publish(events.EventChatBlock, events.ChatBlockEvent{RunID: run.ID, Block: second})
-			f.srv.eventBus.Publish(events.EventRunCompleted, events.RunEvent{Run: run})
+			f.srv.opts.EventBus.Publish(events.EventChatBlock, events.ChatBlockEvent{RunID: turn1, Block: first})
+			f.srv.opts.EventBus.Publish(events.EventChatBlock, events.ChatBlockEvent{RunID: run.ID, Block: second})
+			f.srv.opts.EventBus.Publish(events.EventRunCompleted, events.RunEvent{Run: run})
 		}
 		got = append(got, v)
 		return nil
@@ -261,9 +261,9 @@ func TestStreamChatCutsOffASlowViewer(t *testing.T) {
 	_, unwatch := f.srv.watchChat(turn1, func() { overflowed = true })
 	defer unwatch()
 	for range chatStreamBuffer {
-		f.srv.eventBus.Publish(events.EventChatBlock, events.ChatBlockEvent{RunID: turn1})
+		f.srv.opts.EventBus.Publish(events.EventChatBlock, events.ChatBlockEvent{RunID: turn1})
 	}
 	assert.False(t, overflowed)
-	f.srv.eventBus.Publish(events.EventChatBlock, events.ChatBlockEvent{RunID: turn1})
+	f.srv.opts.EventBus.Publish(events.EventChatBlock, events.ChatBlockEvent{RunID: turn1})
 	assert.True(t, overflowed)
 }

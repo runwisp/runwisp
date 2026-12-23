@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Package telegram implements the Telegram bot notify channel. Bot token is
-// secret; chat_id is not. Token is resolved at config load.
+// Package telegram sends notifications through the Telegram bot API. The bot
+// token is secret; chat_id is not.
 package telegram
 
 import (
@@ -19,7 +19,6 @@ import (
 
 const apiBase = "https://api.telegram.org"
 
-// Channel is a Telegram bot notifier.
 type Channel struct {
 	id        string
 	botToken  string
@@ -30,7 +29,6 @@ type Channel struct {
 	renderer  render.Renderer
 }
 
-// Config is the inputs the factory needs to build a Telegram Channel.
 type Config struct {
 	ID        string
 	BotToken  string
@@ -41,7 +39,6 @@ type Config struct {
 	APIBase   string // override for tests
 }
 
-// New constructs a Telegram channel.
 func New(cfg Config) (*Channel, error) {
 	if cfg.BotToken == "" {
 		return nil, fmt.Errorf("telegram channel %q: bot token is required", cfg.ID)
@@ -82,9 +79,6 @@ func (c *Channel) ID() string                  { return c.id }
 func (c *Channel) Close(context.Context) error { return nil }
 func (c *Channel) String() string              { return "telegram:" + c.id }
 
-// Execute renders the event and POSTs to bot/sendMessage. The body uses
-// application/x-www-form-urlencoded; that's the simplest form Telegram
-// accepts for plain text + parse_mode.
 func (c *Channel) Execute(ctx context.Context, ev *notify.Event) error {
 	rendered, err := c.renderer.Render(ev)
 	if err != nil {
@@ -102,8 +96,8 @@ func (c *Channel) Execute(ctx context.Context, ev *notify.Event) error {
 	return nil
 }
 
-// parseTelegramRetryAfter pulls parameters.retry_after out of a 429 body, in
-// seconds. Returns 0 when the body isn't shaped like a Telegram 429.
+// parseTelegramRetryAfter reads parameters.retry_after (seconds) from a 429
+// body, 0 when it has none.
 func parseTelegramRetryAfter(body []byte) time.Duration {
 	var resp struct {
 		OK         bool `json:"ok"`

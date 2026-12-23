@@ -20,37 +20,32 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
 
-// Exec mode (compose_service + run) runs the command in the service's running
-// container with `docker compose exec`. Docker cannot cancel an exec: killing
-// the local client leaves the command running in the container. So a stop or
-// timeout signals the command inside the container (execStop.stop), and the
-// client exits on its own once the command has.
+// Exec mode (compose_service + run) uses `docker compose exec`, which Docker
+// cannot cancel: killing the client leaves the command running. So a stop
+// signals the command inside the container, and the client then exits on its
+// own.
 
-// runIDEnvKey marks every process of an exec run inside the target container.
-// From RunWisp the exec'd process has no PID it can signal, so a stop finds
-// the run's processes by this variable instead. Children inherit it, so the
-// whole tree is found.
+// runIDEnvKey marks every process of an exec run. RunWisp has no PID to signal
+// in the container, so a stop finds the processes by this inherited variable.
 const runIDEnvKey = "RUNWISP_RUN_ID"
 
-// containerDownError is a start failure because the target container is not
-// running. The executor records it as model.ReasonContainerDown.
+// containerDownError means the target container is not running. The executor
+// records it as model.ReasonContainerDown.
 type containerDownError struct{ msg string }
 
 func (e *containerDownError) Error() string { return e.msg }
 
-// startExec runs ce's command in the service's running container.
 func (b *ComposeBackend) startExec(ctx context.Context, task *model.Task, run *model.Run, ce *model.ComposeExecution) (*Process, error) {
 	if err := b.checkRunning(ctx, ce); err != nil {
 		return nil, err
 	}
 	_, runID := runSlot(run)
 
-	// Not cancelled with ctx: a signal to the client never reaches the
-	// command, so the stop ladder below owns stopping the run.
+	// Not cancelled with ctx: a signal to the client never reaches the command, so
+	// execStop owns stopping the run.
 	cmd := exec.CommandContext(context.WithoutCancel(ctx), b.dockerCmd, buildComposeArgs(ce, task, run, b.fingerprint, "", b.podmanCompose)...)
 	cmd.Dir = ce.WorkingDir
-	// Env as in Start: the daemon's minus its secrets, plus the values for the
-	// value-less `-e KEY` flags.
+	// As in Start: no daemon secrets, plus the values for the `-e KEY` flags.
 	cmd.Env = append(buildProcessEnv(os.Environ()), podmanComposeQuiet)
 	cmd.Env = append(cmd.Env, composeEnv(task, run)...)
 
@@ -58,7 +53,7 @@ func (b *ComposeBackend) startExec(ctx context.Context, task *model.Task, run *m
 	if err != nil {
 		return nil, err
 	}
-	// The process tree here is only the compose CLI.
+	// This is only the compose CLI; the workload runs in the container.
 	proc.Pid, proc.Rusage = 0, nil
 
 	s := &execStop{
@@ -82,8 +77,8 @@ func (b *ComposeBackend) startExec(ctx context.Context, task *model.Task, run *m
 	return proc, nil
 }
 
-// checkRunning fails with a containerDownError when the service has no
-// running container. When Docker can't tell, it lets the exec try.
+// checkRunning fails with a containerDownError when the service has no running
+// container. When Docker can't tell, it lets the exec try.
 func (b *ComposeBackend) checkRunning(ctx context.Context, ce *model.ComposeExecution) error {
 	project := ce.ProjectName
 	if project == "" {
@@ -93,8 +88,7 @@ func (b *ComposeBackend) checkRunning(ctx context.Context, ce *model.ComposeExec
 		}
 		project = p.Name
 	}
-	// By compose label rather than `compose ps SERVICE`, which podman-compose
-	// doesn't take; both providers stamp the labels.
+	// By label, since podman-compose doesn't take `compose ps SERVICE`.
 	lookupCtx, cancel := context.WithTimeout(ctx, composeHousekeepingTimeout)
 	defer cancel()
 	out, err := exec.CommandContext(lookupCtx, b.dockerCmd, "ps", "-q",
@@ -106,9 +100,9 @@ func (b *ComposeBackend) checkRunning(ctx context.Context, ce *model.ComposeExec
 	return &containerDownError{msg: notRunningMessage(project, ce, b.dockerCmd)}
 }
 
-// notRunningMessage explains a target with no running container. A project
-// resolved from the wrong directory (the compose file mounted into the RunWisp
-// container at another path) is the usual cause when the stack is up.
+// notRunningMessage explains a target with no running container. When the stack
+// is up, the usual cause is a project resolved from the wrong directory (a
+// compose file mounted into RunWisp's container at another path).
 func notRunningMessage(project string, ce *model.ComposeExecution, dockerCmd string) string {
 	if ce.File == "" {
 		return fmt.Sprintf("No running %q container in compose project %q, the project RunWisp's own container belongs to. "+
@@ -119,7 +113,7 @@ func notRunningMessage(project string, ce *model.ComposeExecution, dockerCmd str
 		"set that name as the top-level `name:` in the compose file.", ce.Service, project, ce.File, dockerCmd)
 }
 
-// eofReader calls done when its reader ends, again on each later read.
+// eofReader calls done when its reader ends, and again on each later read.
 type eofReader struct {
 	io.ReadCloser
 	done func()
@@ -133,7 +127,6 @@ func (r *eofReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// execStop is the stop ladder of one exec run.
 type execStop struct {
 	b       *ComposeBackend
 	ce      *model.ComposeExecution
@@ -145,13 +138,13 @@ type execStop struct {
 	// notices carries system lines about the stop. watch closes it once the
 	// client's output has ended.
 	notices chan string
-	// exited closes when the client's output ends: the command has exited, or
-	// the client was killed.
+	// exited closes when the client's output ends: the command exited, or the
+	// client was killed.
 	exited chan struct{}
 }
 
-// watch runs the stop ladder when ctx ends (a stop, timeout or shutdown)
-// before the command does, then closes notices.
+// watch runs the stop ladder when ctx ends before the command does, then closes
+// notices.
 func (s *execStop) watch(ctx context.Context) {
 	defer func() {
 		<-s.exited
@@ -165,9 +158,9 @@ func (s *execStop) watch(ctx context.Context) {
 	s.stop()
 }
 
-// stop is the stop_signal, graceful_stop, SIGKILL ladder of the shell
-// backend, applied inside the target container. If the command outlives it,
-// RunWisp stops following it and says so.
+// stop is the stop_signal, graceful_stop, SIGKILL ladder inside the target
+// container. If the command outlives it, RunWisp stops following it and says
+// so.
 func (s *execStop) stop() {
 	if !s.signalRun(s.signal) {
 		s.client()
@@ -187,8 +180,6 @@ func (s *execStop) stop() {
 	}
 }
 
-// signalRun sends sig to the run's processes and says so in the run log when
-// it could not.
 func (s *execStop) signalRun(sig string) bool {
 	if err := s.kill(sig); err != nil {
 		s.notices <- fmt.Sprintf("Could not send SIG%s to the command in service %s: %v. It may still be running there.",
@@ -198,10 +189,9 @@ func (s *execStop) signalRun(sig string) bool {
 	return true
 }
 
-// killScript signals every process in the container whose environment holds
-// RUNWISP_RUN_ID=$1, with signal $2, and prints how many it signalled. It
-// needs only sh, tr and grep, so it runs on busybox and on full distros. It
-// skips itself; its pipeline's processes don't carry the marker.
+// killScript sends signal $2 to every process whose environment holds
+// RUNWISP_RUN_ID=$1 and prints how many it hit. It needs only sh, tr and grep,
+// so it runs on busybox too, and skips itself.
 const killScript = `n=0
 for d in /proc/[0-9]*; do
 	p=${d#/proc/}
@@ -212,8 +202,8 @@ for d in /proc/[0-9]*; do
 done
 echo "$n"`
 
-// kill runs killScript in the service's container with a second
-// `compose exec`, which picks the same container as the run's.
+// kill runs killScript with a second `compose exec`, which picks the same
+// container as the run's.
 func (s *execStop) kill(sig string) error {
 	if s.runID == "" {
 		return fmt.Errorf("the run has no ID")
@@ -236,8 +226,8 @@ func (s *execStop) kill(sig string) error {
 	return nil
 }
 
-// signalName is stop_signal as `kill -s` takes it: TERM, not SIGTERM. Empty
-// for an unset or unknown signal.
+// signalName is stop_signal as `kill -s` takes it: TERM, not SIGTERM. Empty for
+// an unset or unknown signal.
 func signalName(stopSignal string) string {
 	canonical, ok := model.NormalizeSignalName(stopSignal)
 	if !ok {

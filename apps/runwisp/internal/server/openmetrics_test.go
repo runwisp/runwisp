@@ -24,10 +24,12 @@ func buildOpenMetricsServer(t *testing.T, info *model.DaemonInfo) (*Server, *tes
 	repo := new(testutil.MockRunRepository)
 	runner := new(mockTaskRunner)
 	srv := &Server{
-		db:          repo,
-		taskManager: runner,
-		stats:       newStatsProvider(info, time.Now().Add(-90*time.Second)),
-		runService:  newRunService(repo, runner, nil, nil, nil),
+		opts: Options{
+			DB:          repo,
+			TaskManager: runner,
+		},
+		stats:      newStatsProvider(info, time.Now().Add(-90*time.Second)),
+		runService: newRunService(repo, runner, nil, nil, nil),
 	}
 	return srv, repo, runner
 }
@@ -164,7 +166,7 @@ func TestOpenMetrics_TaskGaugeTracksLiveRegistry(t *testing.T) {
 	srv, repo, runner := buildOpenMetricsServer(t, &model.DaemonInfo{
 		Tasks: []model.Task{{Name: "removed", Kind: model.KindTask}},
 	})
-	srv.tasks = runtime.NewTaskRegistry(map[string]*model.Task{"added": {Name: "added", Kind: model.KindTask}})
+	srv.opts.Tasks = runtime.NewTaskRegistry(map[string]*model.Task{"added": {Name: "added", Kind: model.KindTask}})
 	repo.On("GetRunSummary", mock.Anything).Return(&model.RunSummary{}, nil)
 	runner.On("GetActiveRunCount", "added").Return(2)
 

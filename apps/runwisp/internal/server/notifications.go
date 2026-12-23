@@ -18,9 +18,6 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/storage"
 )
 
-// NotificationDTO is the JSON shape we expose. The storage type embeds
-// time.Time + a slice; this maps to ISO8601 strings that the TS client can
-// parse directly.
 type NotificationDTO struct {
 	ID             string     `json:"id" doc:"Stable ULID identifier"`
 	Fingerprint    string     `json:"fingerprint" doc:"Coalescing key (FNV1a hex)"`
@@ -59,8 +56,6 @@ func notificationToDTO(n storage.Notification) NotificationDTO {
 	}
 }
 
-// ---------- REST inputs / outputs ----------
-
 type NotificationsListInput struct {
 	Limit  int    `query:"limit" minimum:"1" maximum:"500" default:"50" doc:"Max items per page"`
 	Before string `query:"before" doc:"Cursor: return only items with id < before (descending)"`
@@ -87,12 +82,9 @@ type NotificationByIDInput struct {
 	ID string `path:"notificationId" minLength:"26" maxLength:"26" pattern:"^[0-9A-HJKMNP-TV-Z]{26}$" doc:"Notification ULID"`
 }
 
-// ---------- SSE wrapper types ----------
-// huma/sse dispatches event names by Go type, so the created/updated payloads
-// each need a distinct named type. UnreadCount is the post-mutation count of
-// rows with read_at IS NULL — clients use it as the authoritative badge value
-// instead of delta-tracking. A negative value means the server failed to
-// query and the client should ignore this field.
+// Each event needs its own type, since huma/sse names events by Go type.
+// UnreadCount is the count after the change, which clients use as it is; negative
+// means the query failed and the field must be ignored.
 
 type NotificationCreatedEvent struct {
 	Notification NotificationDTO `json:"notification"`
@@ -104,19 +96,14 @@ type NotificationUpdatedEvent struct {
 	UnreadCount  int64           `json:"unreadCount"`
 }
 
-// NotificationUnreadCountEvent is the body-less count-only event emitted when
-// a mutation changes the unread count without a single notification to ship
-// (e.g. mark-all-read).
+// NotificationUnreadCountEvent is for changes without a single notification to
+// send, such as mark-all-read.
 type NotificationUnreadCountEvent struct {
 	UnreadCount int64 `json:"unreadCount"`
 }
 
-// ---------- Registration ----------
-
-// registerNotificationsRoutes registers the REST shapes. The repository is
-// wired unconditionally so the handlers always succeed. Live updates ride the
-// unified /api/events/stream (see pumpAppStream in runs.go) rather than a
-// dedicated stream here.
+// registerNotificationsRoutes has no stream of its own: live updates use
+// /api/events/stream.
 func (srv *Server) registerNotificationsRoutes(api huma.API) {
 	huma.Register(api, op("listNotifications", http.MethodGet, "/api/notifications", "List in-app notifications", "Notifications"), srv.humaListNotifications)
 
@@ -150,10 +137,8 @@ func (srv *Server) registerNotificationsRoutes(api huma.API) {
 	huma.Register(api, op("getUnreadNotificationCount", http.MethodGet, "/api/notifications/unread-count", "Count notifications with read_at IS NULL", "Notifications"), srv.humaUnreadNotificationCount)
 }
 
-// ---------- Handlers ----------
-
 func (srv *Server) humaListNotifications(ctx context.Context, input *NotificationsListInput) (*NotificationsListOutput, error) {
-	rows, err := srv.notifyRepo.ListNotifications(ctx, input.Limit, input.Before)
+	rows, err := srv.opts.NotificationDB.ListNotifications(ctx, input.Limit, input.Before)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("Failed to list notifications")
 	}
@@ -170,13 +155,12 @@ func (srv *Server) humaListNotifications(ctx context.Context, input *Notificatio
 }
 
 func (srv *Server) humaMarkAllNotificationsRead(ctx context.Context, _ *struct{}) (*struct{}, error) {
-	if err := srv.notifyRepo.MarkAllNotificationsRead(ctx, time.Now()); err != nil {
+	if err := srv.opts.NotificationDB.MarkAllNotificationsRead(ctx, time.Now()); err != nil {
 		return nil, huma.Error500InternalServerError("Failed to mark notifications read")
 	}
-	// Re-query rather than assume 0: a notification created concurrently with
-	// this mutation (after the UPDATE committed) is still unread, and other
-	// subscribers need the real count, not a hardcoded value that ignores it.
-	count, err := srv.notifyRepo.CountUnreadNotifications(ctx)
+	// Count again rather than assume 0: a notification created meanwhile is still
+	// unread.
+	count, err := srv.opts.NotificationDB.CountUnreadNotifications(ctx)
 	if err != nil {
 		count = -1
 	}
@@ -185,7 +169,7 @@ func (srv *Server) humaMarkAllNotificationsRead(ctx context.Context, _ *struct{}
 }
 
 func (srv *Server) humaMarkNotificationRead(ctx context.Context, input *NotificationByIDInput) (*struct{}, error) {
-	updated, err := srv.notifyRepo.MarkNotificationRead(ctx, input.ID, time.Now())
+	updated, err := srv.opts.NotificationDB.MarkNotificationRead(ctx, input.ID, time.Now())
 	if err != nil {
 		return nil, mapDomainError(ctx, err, "Failed to mark notification read")
 	}
@@ -194,7 +178,7 @@ func (srv *Server) humaMarkNotificationRead(ctx context.Context, input *Notifica
 }
 
 func (srv *Server) humaMarkNotificationUnread(ctx context.Context, input *NotificationByIDInput) (*struct{}, error) {
-	updated, err := srv.notifyRepo.MarkNotificationUnread(ctx, input.ID)
+	updated, err := srv.opts.NotificationDB.MarkNotificationUnread(ctx, input.ID)
 	if err != nil {
 		return nil, mapDomainError(ctx, err, "Failed to mark notification unread")
 	}
@@ -203,7 +187,7 @@ func (srv *Server) humaMarkNotificationUnread(ctx context.Context, input *Notifi
 }
 
 func (srv *Server) humaUnreadNotificationCount(ctx context.Context, _ *struct{}) (*NotificationUnreadOutput, error) {
-	count, err := srv.notifyRepo.CountUnreadNotifications(ctx)
+	count, err := srv.opts.NotificationDB.CountUnreadNotifications(ctx)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("Failed to count notifications")
 	}
@@ -212,57 +196,49 @@ func (srv *Server) humaUnreadNotificationCount(ctx context.Context, _ *struct{})
 	return out, nil
 }
 
-// publishNotificationUpdate fans a read-state change out to live SSE
-// subscribers so other surfaces (Web UI, second TUI window) stay in sync.
-// The post-mutation unread count is queried once and shipped on the event so
-// clients never have to delta-track.
+// publishNotificationUpdate keeps other clients in sync. The unread count goes with
+// the event, so they never have to track it.
 func (srv *Server) publishNotificationUpdate(ctx context.Context, n *storage.Notification) {
 	srv.publishNotification(ctx, inapp.UpdateTypeUpdated, n)
 }
 
 func (srv *Server) publishNotification(ctx context.Context, typ string, n *storage.Notification) {
-	if srv.notifyHub == nil || n == nil {
+	if srv.opts.NotificationHub == nil || n == nil {
 		return
 	}
-	count, err := srv.notifyRepo.CountUnreadNotifications(ctx)
+	count, err := srv.opts.NotificationDB.CountUnreadNotifications(ctx)
 	if err != nil {
-		// Ship the row update even if the count query failed; -1 tells the
-		// client to ignore the count field rather than trust a stale value.
+		// Still send the row; -1 tells the client to ignore the count.
 		count = -1
 	}
-	srv.notifyHub.Publish(inapp.Update{Type: typ, Notification: *n, UnreadCount: count})
+	srv.opts.NotificationHub.Publish(inapp.Update{Type: typ, Notification: *n, UnreadCount: count})
 }
 
-// untrustedProxyKind is the kind of the bell notification raised when proxy
-// headers arrive from a peer outside trusted_proxies. The Web UI links it to
-// the reverse-proxy docs.
+// untrustedProxyKind is the notification for proxy headers from a peer outside
+// trusted_proxies. The Web UI links it to the reverse-proxy docs.
 const untrustedProxyKind = "daemon.untrusted_proxy"
 
 const untrustedProxyDocsURL = "https://docs.runwisp.com/operations/auth/#reverse-proxies"
 
-// announceUntrustedProxy puts the untrusted-proxy warning in the bell.
 func (srv *Server) announceUntrustedProxy(ctx context.Context, peer string) {
 	srv.announce(ctx, "untrusted proxy", untrustedProxyKind, "Reverse proxy not in trusted_proxies",
 		"Requests from "+peer+" carry proxy headers, but it isn't in [daemon] trusted_proxies, "+
 			"so every client behind it shares one address for login throttling and logs. "+untrustedProxyDocsURL)
 }
 
-// cronChangedKind is the kind (and fingerprint) of the bell notification
-// raised when a crontab the daemon reads changed on disk.
+// cronChangedKind is the kind and fingerprint of the notification for a crontab
+// that changed on disk.
 const cronChangedKind = "daemon.crontab_changed"
 
-// announceCronChanged puts "a crontab changed, reload to apply it" in the bell.
 func (srv *Server) announceCronChanged(ctx context.Context, files []string) {
 	srv.announce(ctx, "crontab changed", cronChangedKind, "A crontab changed", model.CronChangedNotice(files, os.Geteuid() == 0))
 }
 
 // announce puts a warning of the daemon's own in the bell. It writes to storage
-// directly rather than through the notify routes, so it shows whatever
-// [[route]]s say. A repeat within a day (a restart that is still misconfigured)
-// folds into the same row and marks it unread again. name is what the log calls
-// the notification.
+// directly, so it shows whatever the [[route]]s say. A repeat within a day updates
+// the same row and marks it unread again. name is for the log.
 func (srv *Server) announce(ctx context.Context, name, kind, title, body string) {
-	if srv.notifyRepo == nil {
+	if srv.opts.NotificationDB == nil {
 		return
 	}
 	now := time.Now()
@@ -278,7 +254,7 @@ func (srv *Server) announce(ctx context.Context, name, kind, title, body string)
 		CreatedAt:      now,
 		LastOccurredAt: now,
 	}
-	created, err := srv.notifyRepo.UpsertByFingerprint(ctx, n, 24*time.Hour, inapp.DefaultCoalesceLimit)
+	created, err := srv.opts.NotificationDB.UpsertByFingerprint(ctx, n, 24*time.Hour, inapp.DefaultCoalesceLimit)
 	if err != nil {
 		slog.Error("Failed to store the "+name+" notification", "err", err)
 		return
@@ -290,17 +266,13 @@ func (srv *Server) announce(ctx context.Context, name, kind, title, body string)
 	srv.publishNotification(ctx, typ, n)
 }
 
-// publishUnreadCountChanged fans a count-only update (e.g. mark-all-read) so
-// SSE clients can refresh their badge without a per-row event burst.
 func (srv *Server) publishUnreadCountChanged(count int64) {
-	if srv.notifyHub == nil {
+	if srv.opts.NotificationHub == nil {
 		return
 	}
-	srv.notifyHub.Publish(inapp.Update{Type: inapp.UpdateTypeUnreadCountChanged, UnreadCount: count})
+	srv.opts.NotificationHub.Publish(inapp.Update{Type: inapp.UpdateTypeUnreadCountChanged, UnreadCount: count})
 }
 
-// notifyUpdateToPayload re-shapes a Hub Update into the JSON DTO clients
-// consume on the unified /api/events/stream (pumpAppStream in runs.go).
 func notifyUpdateToPayload(u inapp.Update) any {
 	switch u.Type {
 	case inapp.UpdateTypeCreated:

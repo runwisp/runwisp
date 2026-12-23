@@ -15,10 +15,8 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/views/logpane"
 )
 
-// MaxLogLines caps stored log lines to avoid unbounded memory growth.
 const MaxLogLines = 100_000
 
-// LogTailLines is the initial tail window when opening a run's log stream.
 const LogTailLines = 1000
 
 type HeaderFocusItem int
@@ -30,7 +28,6 @@ const (
 	HeaderFocusStarted
 	HeaderFocusDuration
 	HeaderFocusParams
-	// HeaderFocusView switches between the chat and the log.
 	HeaderFocusView
 	HeaderFocusID
 	HeaderFocusDelete
@@ -42,11 +39,9 @@ const (
 	ActionNone Action = iota
 	ActionStop
 	ActionRetry
-	// ActionStopService cancels every instance of a service and marks
-	// it operator-stopped (in-memory for the daemon's lifetime).
+	// ActionStopService cancels every instance and marks the service operator-stopped,
+	// in memory for the daemon's lifetime.
 	ActionStopService
-	// ActionRestartService re-spawns a stopped service or restarts a
-	// running one.
 	ActionRestartService
 )
 
@@ -86,8 +81,8 @@ func (l *execHeaderLayout) hitAt(x, y int) HeaderFocusItem {
 type ExecView struct {
 	Run  *model.Run
 	Pane logpane.Pane
-	// Chat is the agent chat the run is a turn of, nil when it has none. It shows
-	// in place of the log unless ShowLog is set.
+	// Chat is the agent chat the run is a turn of, nil when it has none. It replaces
+	// the log unless ShowLog is set.
 	Chat           *chatpane.Model
 	ShowLog        bool
 	focused        bool
@@ -97,25 +92,20 @@ type ExecView struct {
 	headerLayout   execHeaderLayout
 	TaskIsService  bool
 	serviceStopped bool
-	// paramsHidden is set by View when the Params chip didn't fit the header
-	// width, so keyboard navigation skips it.
+	// paramsHidden is set by View when the Params chip didn't fit, so keyboard
+	// navigation skips it.
 	paramsHidden bool
 	LoadingOlder bool
-	// InstanceCount is the task's currently configured instance count. When it
-	// exceeds 1 the header shows a 1-based #N instance suffix.
+	// Above 1, the header shows a 1-based #N instance suffix.
 	InstanceCount int
-	// Loc is the daemon's timezone for the header's timestamps; nil means the
-	// process zone.
+	// Loc is the daemon's timezone; nil means the process zone.
 	Loc *time.Location
-	// Usage is the run's live CPU and memory use while it runs; nil when it
-	// isn't running or measured.
+	// Usage is live, nil when the run isn't running or measured.
 	Usage *model.ResourceUsage
-	// ReadOnly drops the Action and Delete buttons: the session can't change
-	// anything.
+	// ReadOnly drops the Action and Delete buttons.
 	ReadOnly bool
 }
 
-// execHeaderHeight is the number of header lines drawn above the log in normal mode.
 const execHeaderHeight = 4
 
 func NewExecView(run *model.Run) ExecView {
@@ -144,17 +134,14 @@ func (v *ExecView) headerHeight() int {
 	return execHeaderHeight
 }
 
-// ShowsChat reports whether the chat is what shows under the header.
 func (v *ExecView) ShowsChat() bool { return v.Chat != nil && !v.ShowLog }
 
-// ChatPos turns a screen position into one in the chat.
 func (v *ExecView) ChatPos(x, y int) (int, int) {
 	return x - uikit.SidebarWidth, y - v.headerHeight()
 }
 
-// ToggleFullscreen flips fullscreen mode. In fullscreen, the header is hidden,
-// line numbers are suppressed, and header focus/hover are cleared so the pane
-// behaves as a plain scrollback buffer suited for native terminal text selection.
+// ToggleFullscreen hides the header and line numbers, so the pane is a plain
+// scrollback suited to native text selection.
 func (v *ExecView) ToggleFullscreen() {
 	v.fullscreen = !v.fullscreen
 	v.Pane.SetLineNumbers(!v.fullscreen)
@@ -217,18 +204,14 @@ func (v *ExecView) Update(msg tea.Msg) {
 	}
 }
 
-// Header focus moves on a two-row grid:
+// Header focus moves on a two-row grid; the bracketed items are optional:
 //
-//	Row 1:  Back .................... ID
-//	Row 2:  Started Duration [Params] ... [Chat/Log] [Action] [Delete]
+// 	Row 1:  Back .................... ID
+// 	Row 2:  Started Duration [Params] ... [Chat/Log] [Action] [Delete]
 //
-// The bracketed ones are optional. Up/Down cross between rows (and into what is
-// under the header); Left/Right walk within a row. The buttons are the right
-// end of row 2 (focus-wise, even when a narrow header draws them on the line
-// below), reachable from row 1 by pressing Down on ID, and from row 2 by
-// walking Right through the meta fields.
+// Up/Down cross between rows and into what is under the header. The buttons are
+// the right end of row 2, even when a narrow header draws them on the line below.
 
-// metaRow lists what row 2 holds right now, left to right.
 func (v *ExecView) metaRow() []HeaderFocusItem {
 	items := []HeaderFocusItem{HeaderFocusStarted, HeaderFocusDuration}
 	if v.hasParams() {
@@ -237,7 +220,6 @@ func (v *ExecView) metaRow() []HeaderFocusItem {
 	return append(items, v.buttons()...)
 }
 
-// buttons lists the header's buttons, left to right.
 func (v *ExecView) buttons() []HeaderFocusItem {
 	var items []HeaderFocusItem
 	if v.Chat != nil {
@@ -305,8 +287,8 @@ func (v *ExecView) handleKeyRight(key string) {
 	}
 }
 
-// walkMetaRow moves along row 2, stopping at its ends. A button that went away
-// under the focus (the run ended) counts as the last one.
+// walkMetaRow stops at the row's ends. A button that went away under the focus
+// (the run ended) counts as the last one.
 func (v *ExecView) walkMetaRow(dir int) {
 	row := v.metaRow()
 	at := slices.Index(row, v.HeaderFocus)
@@ -321,10 +303,8 @@ func (v *ExecView) Action() Action {
 		return ActionNone
 	}
 	if v.TaskIsService {
-		// Per-instance retry is not a thing — the supervisor owns the lifecycle
-		// (manual retry of a single instance is not a valid operation).
-		// The button toggles between stop-the-service and restart-the-service
-		// based on the operator-stopped flag.
+		// A single instance can't be retried, as the supervisor owns the lifecycle. The
+		// button stops or restarts the whole service.
 		if v.serviceStopped {
 			return ActionRestartService
 		}
@@ -342,9 +322,7 @@ func (v *ExecView) Action() Action {
 	return ActionNone
 }
 
-// CanDelete reports whether the run is in a state that allows deletion
-// (terminal, non-service). Delete has its own header button next to the
-// primary Action, so a failed run offers both Retry and Delete.
+// CanDelete is true for ended, non-service runs.
 func (v *ExecView) CanDelete() bool {
 	if v.Run == nil || v.TaskIsService || v.ReadOnly {
 		return false
@@ -352,16 +330,12 @@ func (v *ExecView) CanDelete() bool {
 	return v.Run.Status != model.PhaseRunning && v.Run.Status != model.PhasePending
 }
 
-// SetServiceStopped tells the view whether the parent service has been
-// operator-stopped. The view uses this to flip the Stop/Restart button.
 func (v *ExecView) SetServiceStopped(stopped bool) { v.serviceStopped = stopped }
 
 func (v *ExecView) hasActionButton() bool {
 	return v.Action() != ActionNone
 }
 
-// hasParams reports whether the run carries any resolved parameters worth
-// surfacing as the focusable header chip.
 func (v *ExecView) hasParams() bool {
 	return v.Run != nil && len(v.Run.Params) > 0 && !v.paramsHidden
 }

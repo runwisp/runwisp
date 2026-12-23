@@ -26,14 +26,11 @@ func validateTaskIdentity(task *model.Task, seen map[string]struct{}) error {
 }
 
 func validateTaskCommand(task *model.Task) error {
-	// `run` alongside a compose backend means "run this command in that
-	// service" — exec mode consumes it as the script. It stays an error for the
-	// modes that have no place to put it: stack mode runs the whole project, and
-	// services mode runs the service's own compose-declared command.
+	// With a compose backend `run` is the command for exec mode. The other
+	// modes have no place to put it.
 	if ce, isCompose := task.ExecutionDef.(*model.ComposeExecution); isCompose && strings.TrimSpace(task.Run) != "" {
 		switch ce.Mode {
 		case model.ComposeModeExec:
-			// The script; consumed by ComposeExecution.Command.
 		case model.ComposeModeStack:
 			return fmt.Errorf("task %s sets `run` on a stack-mode compose unit, which brings the whole project up; move the command to its own task", task.Name)
 		default:
@@ -52,15 +49,12 @@ func validateTaskCommand(task *model.Task) error {
 	return nil
 }
 
-// validateTaskShell requires the resolved shell to be an absolute path. A
-// relative name would be resolved against the daemon's PATH at run time, which
-// is non-deterministic. Like working_dir, the shell is never stat-ed here
-// because the daemon may run in a different mount namespace than `runwisp
-// validate`.
+// validateTaskShell requires an absolute path; a bare name would depend on the
+// daemon's PATH. It isn't stat-ed, because `runwisp validate` may run in another
+// mount namespace.
 func validateTaskShell(task *model.Task) error {
 	if task.Shell == "" {
-		// Post-defaults this is always /bin/sh; the executor also falls back to
-		// /bin/sh on empty, so an unset shell is valid.
+		// The executor falls back to /bin/sh.
 		return nil
 	}
 	if strings.ContainsRune(task.Shell, 0) {
@@ -72,18 +66,12 @@ func validateTaskShell(task *model.Task) error {
 	return nil
 }
 
-// validateTaskStopSignal rejects a stop_signal outside the curated allowlist.
-// An empty value is accepted — the executor falls back to SIGTERM, matching the
-// post-defaults resolution. Only the canonical "SIGxxx" spelling is accepted;
-// see validateStopSignal.
 func validateTaskStopSignal(task *model.Task) error {
 	return validateStopSignal(fmt.Sprintf("stop_signal for %s %s", unitKind(task), task.Name), task.StopSignal)
 }
 
-// validateStopSignal is the shared check for per-task and defaults.stop_signal.
-// Only the canonical "SIGxxx" spelling is accepted (case-insensitively); a bare
-// name like "TERM" is rejected. The importer converts foreign bare names to
-// canonical form via NormalizeSignalName before writing them.
+// validateStopSignal accepts only the "SIGxxx" spelling, in any case. Empty
+// means SIGTERM.
 func validateStopSignal(scope, signal string) error {
 	if signal == "" {
 		return nil
@@ -91,15 +79,14 @@ func validateStopSignal(scope, signal string) error {
 	up := strings.ToUpper(strings.TrimSpace(signal))
 	canonical, ok := model.NormalizeSignalName(signal)
 	if !ok || up != canonical {
-		// up != canonical means the operator omitted the SIG prefix (bare form).
+		// The name is known but lacks its SIG prefix.
 		return fmt.Errorf("invalid %s: %q (must be one of %s)", scope, signal, strings.Join(model.StopSignals, ", "))
 	}
 	return nil
 }
 
-// validateTaskRunUser checks the shape of the run-as `user` spec. Only the
-// `user` / `user:group` form is validated here; resolving the name to a uid/gid
-// is deferred to run time (the account may not exist when the config is loaded).
+// validateTaskRunUser only checks the `user` or `user:group` shape. The lookup
+// happens at run time, since the account may not exist here.
 func validateTaskRunUser(task *model.Task) error {
 	if _, _, err := model.ParseRunUserSpec(task.RunUser); err != nil {
 		return fmt.Errorf("invalid user for %s %s: %w", unitKind(task), task.Name, err)
@@ -107,13 +94,8 @@ func validateTaskRunUser(task *model.Task) error {
 	return nil
 }
 
-// validateTaskLimits bounds the numbers and durations of one unit. A negative
-// duration would otherwise parse but then be silently ignored (e.g. the run
-// manager only arms the timeout timer when > 0), dropping the operator's intent
-// without a word.
-//
-// restart_attempts is service-only (validated in validateServiceTask); a
-// [tasks.*] that sets it is already rejected at strict decode.
+// validateTaskLimits bounds one unit's numbers and durations. A negative
+// duration would otherwise parse and then be silently ignored.
 func validateTaskLimits(task *model.Task) error {
 	forUnit := " for " + unitKind(task) + " " + task.Name
 	return cmp.Or(
@@ -133,8 +115,8 @@ func validateTaskLimits(task *model.Task) error {
 
 const zeroOrPositive = "must be zero or a positive duration"
 
-// checkRange rejects v outside 0..limit. negative is what the error says about a
-// value below 0.
+// checkRange rejects v outside 0..limit. negative is the error text for a value
+// below 0.
 func checkRange[T int | time.Duration](scope string, v, limit T, negative string) error {
 	if v < 0 {
 		return fmt.Errorf("invalid %s: %s", scope, negative)
@@ -172,15 +154,9 @@ func validateTaskEnums(task *model.Task) error {
 	return nil
 }
 
-// validateCatchUpOverlap rejects a combination that silently defeats a
-// multi-run catch_up: the runtime replays missed ticks by firing TriggerRun
-// back-to-back, which only lands every replay when on_overlap = "queue"
-// serializes them. Under "skip" all but the first replay is immediately
-// rejected as an overlap (recorded, but not what the operator asked for), and
-// under "kill" each replay cancels the previous one mid-run, wasting the work
-// already done. Only bites when catch_up > 1 (a single re-run has nothing to
-// serialize). Runs after defaults are applied, so both fields hold their
-// effective values.
+// validateCatchUpOverlap rejects a multi-run catch_up without on_overlap =
+// "queue". The missed ticks are replayed back to back, so "skip" would drop all
+// but the first and "kill" would cancel each one mid-run.
 func validateCatchUpOverlap(task *model.Task) error {
 	if task.CatchUpValue() <= 1 {
 		return nil
@@ -207,6 +183,9 @@ func validateTaskRetention(task *model.Task) error {
 }
 
 func validateServiceTask(task *model.Task) error {
+	if !task.Kind.IsService() {
+		return nil
+	}
 	if task.Instances < 1 {
 		return fmt.Errorf("invalid instances for service %s: must be >= 1", task.Name)
 	}
@@ -226,21 +205,14 @@ func validateServiceTask(task *model.Task) error {
 	return validateHealthCheck(task)
 }
 
-// validateRestartAttempts bounds restart_attempts the same way for services,
-// restarting tasks, and [defaults]: negative is meaningless, and
-// StartRetriesCap keeps a misconfigured value from disabling the give-up
-// behaviour in practice. A nil
-// pointer means the key was omitted (inherit/default); an explicit 0 means
-// "give up after the very first failure" and is accepted like any other
-// in-range value. Mirrors validateKeepRuns's nil-vs-zero shape.
+// validateRestartAttempts: nil means omitted, and an explicit 0 (give up after
+// the first failure) is valid.
 func validateRestartAttempts(scope string, attempts *int) error {
 	return checkRange(scope, model.OrDefault(attempts, 0), StartRetriesCap, "must be non-negative")
 }
 
-// ResolveTimezone returns the *time.Location for the given IANA name. An empty
-// string means "fall back to the scheduler default" — callers handle that.
-// Use this for both per-task timezone and the global scheduler timezone so
-// the same error shape is produced everywhere.
+// ResolveTimezone returns nil for an empty name; callers fall back to the
+// scheduler default.
 func ResolveTimezone(scope, name string) (*time.Location, error) {
 	if name == "" {
 		return nil, nil
@@ -252,23 +224,17 @@ func ResolveTimezone(scope, name string) (*time.Location, error) {
 	return loc, nil
 }
 
-// validateKeepRuns rejects negative values and values above the keep_runs cap.
-// A nil pointer means the key was omitted (inherit); an explicit 0 means "keep
-// no completed runs"; any positive integer up to KeepRunsCap is accepted.
+// validateKeepRuns: nil means omitted, and an explicit 0 keeps no completed runs.
 func validateKeepRuns(scope string, n *int) error {
 	return checkRange(scope, model.OrDefault(n, 0), KeepRunsCap, "must be a non-negative integer")
 }
 
-// validateKeepFor rejects negative durations and durations above the keep_for
-// cap. Zero is the post-parse sentinel for "omitted, inherit defaults"; any
-// positive duration up to KeepForCap is accepted.
+// validateKeepFor: zero means omitted.
 func validateKeepFor(scope string, d time.Duration) error {
 	return checkRange(scope, d, KeepForCap, "must be a positive duration")
 }
 
-// requireOneOf returns nil if value is in the allowed set. When emptyOK is
-// true, an empty value is accepted (used for optional enums that fall through
-// to a default).
+// requireOneOf accepts an empty value when emptyOK is set.
 func requireOneOf(scope, value string, allowed []string, emptyOK bool) error {
 	if value == "" {
 		if emptyOK {
@@ -296,46 +262,29 @@ var (
 	validBackoff          = []string{string(model.BackoffConstant), string(model.BackoffLinear), string(model.BackoffExponential)}
 	validLogOnFull        = []string{model.LogOverflowDropNew, model.LogOverflowDropOld, model.LogOverflowKill}
 	defaultTaskLogMaxSize = int64(100 * 1024 * 1024)
-	// DefaultRestartDelay is the delay before a service instance's first
-	// restart when neither the service nor a caller supplies one. Exported so
-	// runtime consumers of a *model.Task built without going through Load
-	// (test literals, station ephemeral dispatch) can fall back to the same
-	// protective default Load would have applied — see DurationOrDefault.
+	// DefaultRestartDelay is exported for tasks built without Load (station
+	// dispatch, tests), so they get the same delay.
 	DefaultRestartDelay = time.Second
 )
 
-// Hard caps for integer config fields. Above-cap values fail config load with
-// a numeric error message — there's no silent clamping. The caps are
-// deliberately generous: any operator who needs more is almost certainly
-// configuring something pathological and should rethink, not raise the cap.
+// Caps on config values. Above-cap values fail the load; nothing is clamped.
 const (
 	MaxConcurrentCap = 1024
 	MaxQueuedCap     = 10000
 	KeepRunsCap      = 1_000_000
 	RetryAttemptsCap = 100
-	// StartRetriesCap bounds restart_attempts. A service that fast-fails this many
-	// times in a row is broken; allowing more just delays the FATAL signal.
-	StartRetriesCap = 100
-	// CatchUpCap bounds catch_up. Unlike the typo-protection caps above, each
-	// catch-up run is a real process spawned in a tight loop at boot — this exists
-	// to stop a misconfigured value from trying to fire tens of thousands of
-	// processes back-to-back after a long outage.
+	StartRetriesCap  = 100
+	// CatchUpCap is not just typo protection: each catch-up run is a process
+	// spawned in a tight loop at boot.
 	CatchUpCap = 10_000
-	// JitterCap bounds the jitter window at a full day. The runtime clamps each
-	// fire to the gap before the next tick, so this is pure typo protection
-	// (e.g. "30h" meant "30m") rather than a correctness limit.
+	// JitterCap is typo protection ("30h" for "30m"). The runtime also clamps
+	// each fire to the gap before the next tick.
 	JitterCap = 24 * time.Hour
-	// KeepForCap bounds keep_for at ~100 years. Like JitterCap this is pure typo
-	// protection (e.g. "999999d" meant "999999s") — it never constrains a real
-	// operator and stays well under time.Duration's ~292-year ceiling.
+	// KeepForCap (about 100 years) is typo protection and stays below
+	// time.Duration's 292-year limit.
 	KeepForCap = 100 * 365 * 24 * time.Hour
 
-	// EnvMaxEntries caps the combined size of a task's inline env and
-	// env_file-derived secret env. Generous enough for any realistic dotenv
-	// while keeping a malformed config from blowing up the daemon's memory.
-	EnvMaxEntries = 256
-	// EnvMaxValueLen re-exports the shared per-value cap that lives on the model
-	// package (env values and supplied param values share one limit so they
-	// never drift). See model.EnvMaxValueLen for the rationale.
+	// EnvMaxEntries caps a task's env and secrets combined.
+	EnvMaxEntries  = 256
 	EnvMaxValueLen = model.EnvMaxValueLen
 )

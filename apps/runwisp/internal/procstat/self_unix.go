@@ -11,9 +11,8 @@ import (
 	"time"
 )
 
-// Self reads RunWisp's own process: CPU used since it started, and the memory
-// the Go runtime holds from the OS (all of the daemon's, SQLite included, since
-// it is pure Go).
+// Self reads RunWisp's own process: CPU used since it started, and the memory the
+// Go runtime holds. That includes SQLite, which is pure Go.
 func Self() Reading {
 	var r Reading
 	var ru syscall.Rusage

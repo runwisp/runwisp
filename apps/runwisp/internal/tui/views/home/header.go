@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+// Package home renders the sidebar and the headers of the Home and task pages.
 package home
 
 import (
@@ -18,7 +19,6 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
 )
 
-// Field identifies a focusable field in the home header.
 type Field int
 
 const (
@@ -27,32 +27,22 @@ const (
 	FieldPassword
 )
 
-// PasswordMaskWidth matches datadir.GeneratePassword's 22-char base62 output
-// so the rendered bullets visually line up with what the operator will see
-// in the copy modal.
+// PasswordMaskWidth matches the length of datadir.GeneratePassword's output.
 const PasswordMaskWidth = 22
 
-// title heads the Home page, named as its sidebar entry.
 const title = "Dashboard"
 
-// RepoURL is where the star button on the Home title row points.
 const RepoURL = "https://github.com/runwisp/runwisp"
 
-// StarButtonY is the header row holding the star button (the title row).
 const StarButtonY = 1
 
-// Star is what the star button knows about the operator's GitHub star.
 type Star int
 
 const (
-	// StarBrowser: no authenticated gh CLI, so the button opens the repo page.
 	StarBrowser Star = iota
-	// StarViaGH: gh is authenticated and the repo is not starred yet, so the
-	// button stars it through gh.
+	// StarViaGH: gh is authenticated and the repo isn't starred yet.
 	StarViaGH
-	// StarStarred: starred from this session; the star turns yellow.
 	StarStarred
-	// StarHidden: already starred when the TUI started; no button at all.
 	StarHidden
 )
 
@@ -63,30 +53,24 @@ func starButtonLabel(star Star) string {
 	return "★ Star"
 }
 
-// starButtonSpan returns the panel columns [from, to) of the star button,
-// right-aligned with a one-column margin like the Run Now button; ok is false
-// when the panel is too narrow to fit it beside the title, or it is hidden.
+// starButtonSpan returns the panel columns [from, to). ok is false when the button
+// is hidden or doesn't fit beside the title.
 func starButtonSpan(w int, star Star) (from, to int, ok bool) {
 	to = w - 1
 	from = to - lipgloss.Width(uikit.BtnBackStyle.Render(starButtonLabel(star)))
 	return from, to, star != StarHidden && from >= 2+lipgloss.Width(title)+2
 }
 
-// StarButtonFits reports whether a header rendered at width w shows the star
-// button.
 func StarButtonFits(w int, star Star) bool {
 	_, _, ok := starButtonSpan(w, star)
 	return ok
 }
 
-// StarButtonAt reports whether panel column x on StarButtonY hits the star
-// button of a header rendered at width w.
 func StarButtonAt(x, w int, star Star) bool {
 	from, to, ok := starButtonSpan(w, star)
 	return ok && x >= from && x < to
 }
 
-// renderStarButton draws the button, with a yellow star once starred.
 func renderStarButton(star Star, highlighted bool) string {
 	style := uikit.BtnBackStyle
 	if highlighted {
@@ -99,11 +83,8 @@ func renderStarButton(star Star, highlighted bool) string {
 		style.PaddingLeft(0).Render(" Starred")
 }
 
-// NoticesY is the header row holding the notices (stale config, held and
-// paused tasks, config warnings) when there are any.
 const NoticesY = 2
 
-// noticesIndent and noticeSep frame the chips on the notices row.
 func noticesIndent() string {
 	return uikit.OnBg(uikit.ColorBgLight, uikit.ColorTextMuted).Render("  ")
 }
@@ -112,8 +93,7 @@ func noticeSep() string {
 	return uikit.OnBg(uikit.ColorBgLight, uikit.ColorTextMuted).Render("  \u00b7  ")
 }
 
-// notices returns the rendered chips of the header's notices row, and the
-// index of the config-warnings chip (-1 when there are no warnings).
+// notices also returns the index of the config-warnings chip, -1 without warnings.
 func notices(info uikit.StartupInfo) (parts []string, warnIdx int) {
 	muted := uikit.OnBg(uikit.ColorBgLight, uikit.ColorTextMuted)
 	warn := uikit.OnBg(uikit.ColorBgLight, uikit.ColorWarning)
@@ -121,31 +101,27 @@ func notices(info uikit.StartupInfo) (parts []string, warnIdx int) {
 		parts = append(parts, muted.Render("Station connected"))
 	}
 	if info.ConfigStale {
-		// Warning color, not muted: a pending config change is actionable.
 		parts = append(parts, warn.Render("\u26a0 "+staleConfigLabel(info)+" changed \u2014 press R to reload"))
 	}
 	if n := HeldTaskCount(info.Tasks); n > 0 {
-		// Warning color: these are the operator's own jobs, loaded and listed, that
-		// RunWisp is deliberately not firing. The chip names the way out.
+		// Warning colour: these are the operator's own jobs, which RunWisp deliberately
+		// isn't firing.
 		parts = append(parts, warn.Render(fmt.Sprintf("⏸ %d held by cron: `runwisp takeover`", n)))
 	}
 	if n := len(info.PausedTasks); n > 0 {
-		// Warning color like held: a forgotten pause silently stops a job.
+		// Warning colour: a forgotten pause silently stops a job.
 		parts = append(parts, warn.Render("⏸ "+textutil.Count(n, "schedule", "schedules")+" paused"))
 	}
 	warnIdx = -1
 	if n := len(info.ConfigWarnings); n > 0 {
-		// Warning color for the same reason as the stale notice: these name jobs the
-		// daemon is not running, and nothing else in the TUI would ever mention them.
-		// Clicking the chip (or w) lists them in full.
+		// Warning colour: these name jobs the daemon isn't running, and nothing else in
+		// the TUI mentions them.
 		warnIdx = len(parts)
 		parts = append(parts, warn.Render("\u26a0 "+textutil.Count(n, "config warning", "config warnings")+": press w to view"))
 	}
 	return parts, warnIdx
 }
 
-// WarningsNoticeAt reports whether panel column x on NoticesY hits the
-// config-warnings chip.
 func WarningsNoticeAt(info uikit.StartupInfo, x int) bool {
 	parts, idx := notices(info)
 	if idx < 0 {
@@ -158,11 +134,9 @@ func WarningsNoticeAt(info uikit.StartupInfo, x int) bool {
 	return x >= from && x < from+lipgloss.Width(parts[idx])
 }
 
-// Fields returns the list of active fields based on the startup info.
-// hasLaunchTicket indicates whether the one-click browser open action is available.
 func Fields(info uikit.StartupInfo, hasLaunchTicket bool) []Field {
-	// The password only gates HTTP logins. Without a port (--no-http) the
-	// socket is the only way in, so there is nothing to show.
+	// The password only gates HTTP logins. Without a port (--no-http) there is nothing
+	// to show.
 	if info.Port <= 0 {
 		return nil
 	}
@@ -171,21 +145,16 @@ func Fields(info uikit.StartupInfo, hasLaunchTicket bool) []Field {
 		fields = append(fields, FieldOpenWebUI)
 	}
 	fields = append(fields, FieldWebUI)
-	// No password row to copy when auth is disabled — the daemon still mints
-	// one internally, but it gates nothing and must not be presented as a
-	// credential.
+	// With auth disabled the daemon still mints a password, but it gates nothing and
+	// must not be shown as a credential.
 	if !info.AuthDisabled && info.PasswordEphemeral && info.Password != "" {
 		fields = append(fields, FieldPassword)
 	}
 	return fields
 }
 
-// RenderHeader renders the server info section for the Home page.
-// homeCursor is the index into the focusable fields; -1 means none focused.
-// homeHover is the index of the hovered field; -1 means none. star is the
-// star button's state; starHighlighted lights it while hovered or focused.
-// Returns the rendered string and the 0-based Y line offset where interactive
-// field rows begin (used for mouse hit-testing).
+// RenderHeader also returns the 0-based line where the field rows begin, for mouse
+// hit-testing. homeCursor and homeHover index the focusable fields, -1 for none.
 func RenderHeader(info uikit.StartupInfo, hasLaunchTicket bool, w, homeCursor, homeHover int, star Star, starHighlighted bool) (string, int) {
 	var b strings.Builder
 	fields := Fields(info, hasLaunchTicket)
@@ -198,9 +167,6 @@ func RenderHeader(info uikit.StartupInfo, hasLaunchTicket bool, w, homeCursor, h
 		Bold(true).
 		Render("  " + title)
 	muted := uikit.OnBg(uikit.ColorBgLight, uikit.ColorTextMuted)
-	// A quiet star button on the title row: no prompt, and dropped when the
-	// panel is too narrow to fit it beside the title. ↑ from the first field
-	// focuses it.
 	if from, _, ok := starButtonSpan(w, star); ok {
 		title += muted.Render(strings.Repeat(" ", from-lipgloss.Width(title))) + renderStarButton(star, starHighlighted)
 	}
@@ -215,10 +181,8 @@ func RenderHeader(info uikit.StartupInfo, hasLaunchTicket bool, w, homeCursor, h
 	uikit.WriteLine(&b, "", w, uikit.ColorBgLight)
 	lineCount++
 
-	// Auth disabled: render a static, non-focusable Password row so the
-	// operator sees the security state at a glance instead of a masked value.
+	// A static row, so the operator sees at a glance that auth is off.
 	authOffRow := info.AuthDisabled && info.Port > 0
-	// No rows (--no-http): skip the spacers around them too.
 	if len(fields) == 0 && !authOffRow {
 		return b.String(), lineCount
 	}
@@ -239,8 +203,6 @@ func RenderHeader(info uikit.StartupInfo, hasLaunchTicket bool, w, homeCursor, h
 	return b.String(), fieldsStartY
 }
 
-// writeFieldRows renders each focusable field row, applying the cursor/hover
-// highlight for the currently selected and hovered indices.
 func writeFieldRows(b *strings.Builder, fields []Field, info uikit.StartupInfo, w, homeCursor, homeHover int) {
 	for i, f := range fields {
 		selected := i == homeCursor
@@ -260,8 +222,6 @@ func writeFieldRows(b *strings.Builder, fields []Field, info uikit.StartupInfo, 
 	}
 }
 
-// rowStyle returns the background and left indicator shared by every
-// selectable home header row, derived from its selected/hovered state.
 func rowStyle(selected, hovered bool) (bg color.Color, indicator string) {
 	bg = uikit.ColorBg
 	if selected {
@@ -277,7 +237,6 @@ func rowStyle(selected, hovered bool) (bg color.Color, indicator string) {
 	return bg, indicator
 }
 
-// renderFieldRow renders a single focusable field row with optional selection highlight.
 func renderFieldRow(b *strings.Builder, label, value string, valueColor color.Color, w int, selected, hovered bool) {
 	bg, indicator := rowStyle(selected, hovered)
 
@@ -295,7 +254,6 @@ func renderFieldRow(b *strings.Builder, label, value string, valueColor color.Co
 	uikit.WriteLine(b, l+sep+v, w, bg)
 }
 
-// renderActionRow renders a primary action row (button-like) with no value — just a label.
 func renderActionRow(b *strings.Builder, label string, labelColor color.Color, w int, selected, hovered bool) {
 	bg, indicator := rowStyle(selected, hovered)
 
@@ -306,7 +264,6 @@ func renderActionRow(b *strings.Builder, label string, labelColor color.Color, w
 	uikit.WriteLine(b, l, w, bg)
 }
 
-// TaskButton identifies a clickable button on the task header's title row.
 type TaskButton int
 
 const (
@@ -316,19 +273,17 @@ const (
 	TaskButtonPause            // Pause or Resume (cron schedule): key p
 )
 
-// TaskHeader is what the task header shows for one task. Its buttons are the
-// task-level actions, and the help bar lists the same set (Hints), so the two
-// never disagree about what r, s and p do.
+// TaskHeader is the header of one task. The help bar lists the same buttons
+// (Hints), so the two never disagree about what the keys do.
 type TaskHeader struct {
-	Name    string
-	Task    *model.Task
-	Paused  bool                 // an operator paused the cron schedule
-	Stopped bool                 // the service is down until started (TaskResponse.ServiceStopped)
-	Usage   *model.ResourceUsage // live CPU and memory of running processes
-	NextRun *time.Time           // the scheduler's next fire, nil when none
-	Loc     *time.Location
-	Hovered TaskButton
-	// ReadOnly hides every button: the session can't change anything.
+	Name     string
+	Task     *model.Task
+	Paused   bool                 // an operator paused the cron schedule
+	Stopped  bool                 // the service is down until started (TaskResponse.ServiceStopped)
+	Usage    *model.ResourceUsage // live CPU and memory of running processes
+	NextRun  *time.Time           // the scheduler's next fire, nil when none
+	Loc      *time.Location
+	Hovered  TaskButton
 	ReadOnly bool
 }
 
@@ -340,9 +295,8 @@ type headerButton struct {
 	hover lipgloss.Style
 }
 
-// buttons lists the title-row buttons left to right. Stop needs a running
-// service that manual_trigger leaves under operator control; Pause needs a
-// pausable schedule that cron doesn't hold (a paused one can always resume).
+// buttons: Stop needs a running service under manual_trigger control. Pause needs
+// a pausable schedule that cron doesn't hold; a paused one can always resume.
 func (h TaskHeader) buttons() []headerButton {
 	if h.ReadOnly {
 		return nil
@@ -369,12 +323,10 @@ func (h TaskHeader) buttons() []headerButton {
 	return btns
 }
 
-// Offers reports whether the header shows button b, i.e. whether its key acts.
 func (h TaskHeader) Offers(b TaskButton) bool {
 	return slices.ContainsFunc(h.buttons(), func(btn headerButton) bool { return btn.id == b })
 }
 
-// Hints is the help-bar hints for the header's buttons, e.g. ["r restart", "s stop"].
 func (h TaskHeader) Hints() []string {
 	btns := h.buttons()
 	hints := make([]string, len(btns))
@@ -384,8 +336,7 @@ func (h TaskHeader) Hints() []string {
 	return hints
 }
 
-// renderButtons renders the buttons one column apart and returns them with
-// each button's panel-column span, right-aligned to w with a one-column margin.
+// renderButtons also returns each button's panel-column span.
 func (h TaskHeader) renderButtons(w int) (string, []buttonSpan) {
 	btns := h.buttons()
 	gap := lipgloss.NewStyle().Background(uikit.ColorBgLight).Render(" ")
@@ -419,8 +370,6 @@ type buttonSpan struct {
 	from, to int
 }
 
-// ButtonAt returns the button at panel column x on the title row of a header
-// rendered at width w, or TaskButtonNone.
 func (h TaskHeader) ButtonAt(x, w int) TaskButton {
 	_, spans := h.renderButtons(w)
 	for _, s := range spans {
@@ -431,9 +380,7 @@ func (h TaskHeader) ButtonAt(x, w int) TaskButton {
 	return TaskButtonNone
 }
 
-// Render draws the task header: the name with the task-level buttons
-// right-aligned on the title row, then the schedule line. btnY is the
-// header-relative row holding the buttons.
+// Render also returns the header-relative row holding the buttons.
 func (h TaskHeader) Render(w int) (out string, btnY int) {
 	var b strings.Builder
 	task := h.Task
@@ -471,13 +418,11 @@ func (h TaskHeader) Render(w int) (out string, btnY int) {
 	schedText := uikit.OnBg(uikit.ColorBgLight, uikit.ColorTextMuted).
 		Render(schedInfo)
 	if held {
-		// A next-run time would be a lie here: the scheduler stood down for cron, so
-		// that tick comes and goes without RunWisp firing anything. This is the only
-		// per-task metadata slot in the TUI, so it is where the fact belongs.
+		// A next-run time would be a lie: the scheduler stood down for cron, so RunWisp
+		// fires nothing at that tick.
 		schedText += uikit.OnBg(uikit.ColorBgLight, uikit.ColorWarning).
 			Render("  ·  ⏸ held — cron still owns this job")
 	} else if h.Paused {
-		// Same slot and tone as held: the schedule is listed but nothing fires.
 		schedText += uikit.OnBg(uikit.ColorBgLight, uikit.ColorWarning).
 			Render("  ·  ⏸ paused")
 	}
@@ -488,10 +433,9 @@ func (h TaskHeader) Render(w int) (out string, btnY int) {
 	return b.String(), 1
 }
 
-// NextRunLabel formats the scheduler's next fire time as "HH:MM:SS (in Xm)",
-// shown in loc (nil means the process zone), or "" when nothing is scheduled.
-// It takes the daemon's own next fire rather than re-deriving it from the
-// schedule: an `@every` interval counts from the last fire, not from now.
+// NextRunLabel reads "HH:MM:SS (in Xm)" in loc (nil means the process zone), or ""
+// when nothing is scheduled. It takes the daemon's own next fire, as an `@every`
+// interval counts from the last fire, not from now.
 func NextRunLabel(next *time.Time, loc *time.Location) string {
 	if next == nil {
 		return ""
@@ -526,10 +470,8 @@ func NextRunLabel(next *time.Time, loc *time.Location) string {
 	return next.In(loc).Format("15:04:05") + " (in " + relative + ")"
 }
 
-// HeldTaskCount counts the tasks a live cron daemon still owns, which the
-// scheduler stood down for. Exported because the header is not the only view that
-// needs the count, and deriving it from the task list rather than a separate field
-// means it can never disagree with the per-task badge.
+// HeldTaskCount counts the tasks a live cron daemon still owns. It is derived from
+// the task list, so it can't disagree with the per-task badge.
 func HeldTaskCount(tasks []model.Task) int {
 	n := 0
 	for _, t := range tasks {

@@ -20,7 +20,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// restartLocal backs --local.
 var restartLocal bool
 
 var restartCmd = &cobra.Command{
@@ -97,9 +96,9 @@ func runRestart(cmd *cobra.Command, args []string, f Flags, attach bool) error {
 	return restartDaemon(cmd, f, restartLocal)
 }
 
-// restartDaemon restarts the local daemon: through systemd/launchd when a unit
-// manages it, otherwise in place, under the same PID, so the terminal or
-// container it runs in keeps it. local pins the per-user unit (restart --local).
+// restartDaemon restarts through systemd/launchd when a unit manages the daemon,
+// otherwise in place under the same PID, so its terminal or container keeps it.
+// local pins the per-user unit.
 func restartDaemon(cmd *cobra.Command, f Flags, local bool) error {
 	out := cmd.OutOrStdout()
 
@@ -123,7 +122,6 @@ func restartDaemon(cmd *cobra.Command, f Flags, local bool) error {
 			details: "Start one with `runwisp` (with the TUI) or `runwisp daemon`, or install it as a service with `runwisp service install`.",
 		}
 	}
-	// The daemon comes back with the --config it runs with, which it reports.
 	cfgPath := runningConfigPath(info, f)
 	if err := validateRestartConfig(cfgPath); err != nil {
 		return err
@@ -134,9 +132,9 @@ func restartDaemon(cmd *cobra.Command, f Flags, local bool) error {
 	return restartInPlace(cmd, f, cfgPath)
 }
 
-// restartInPlace sends the daemon restartSignal: it shuts down gracefully and
-// re-executes itself under the same PID. It returns once the fresh daemon
-// answers, which it tells apart from the old one by its start time.
+// restartInPlace sends restartSignal, on which the daemon shuts down gracefully
+// and re-executes itself under the same PID. The fresh daemon is told apart from
+// the old one by its start time.
 func restartInPlace(cmd *cobra.Command, f Flags, cfgPath string) error {
 	ctx, out := cmd.Context(), cmd.OutOrStdout()
 	client := apiclient.NewUnix(localAPISocketPath(f))
@@ -174,9 +172,8 @@ func restartInPlace(cmd *cobra.Command, f Flags, cfgPath string) error {
 	}
 }
 
-// runningDaemonInfo asks the running daemon about itself, and refuses when it
-// belongs to an SDK app, which restarts it on its own. It is nil when no
-// daemon is running or none answered.
+// runningDaemonInfo is nil when no daemon answered. It refuses a daemon that
+// belongs to an SDK app, which restarts it on its own.
 func runningDaemonInfo(cmd *cobra.Command, f Flags, running bool) (*model.InstanceInfo, error) {
 	if !running {
 		return nil, nil
@@ -188,8 +185,6 @@ func runningDaemonInfo(cmd *cobra.Command, f Flags, running bool) (*model.Instan
 	return info, appDaemonRestartError(info)
 }
 
-// runningConfigPath is the config the running daemon reported, or f.CfgFile
-// when none answered.
 func runningConfigPath(info *model.InstanceInfo, f Flags) string {
 	if info != nil && info.ConfigPath != "" {
 		return info.ConfigPath
@@ -197,10 +192,9 @@ func runningConfigPath(info *model.InstanceInfo, f Flags) string {
 	return f.CfgFile
 }
 
-// validateRestartConfig loads the config the restarted daemon will read, so a
-// broken file is reported while the old daemon is still up. Reload is
-// validate-first; restart has to be too, or the fresh daemon exits on the same
-// error and takes every task and service down with it.
+// validateRestartConfig loads the config the restarted daemon will read, while
+// the old daemon is still up. Otherwise the fresh daemon would exit on a broken
+// file and take every task and service down with it.
 func validateRestartConfig(path string) error {
 	if _, err := config.Load(path); err != nil {
 		return &userFacingError{
@@ -212,8 +206,7 @@ func validateRestartConfig(path string) error {
 }
 
 // appDaemonRestartError refuses to restart a daemon an app started: it would
-// come back reading runwisp.toml instead of the app's config. nil for any
-// other daemon.
+// come back reading runwisp.toml instead of the app's config.
 func appDaemonRestartError(info *model.InstanceInfo) error {
 	if !isAppDaemon(info) {
 		return nil
@@ -224,8 +217,8 @@ func appDaemonRestartError(info *model.InstanceInfo) error {
 	}
 }
 
-// connectedAppDaemon reports whether the local daemon answering on the control
-// socket gets its config from an app. A missing or slow daemon is "no".
+// connectedAppDaemon reports whether the local daemon gets its config from an
+// app. A missing or slow daemon is "no".
 func connectedAppDaemon(ctx context.Context, f Flags) bool {
 	ctx, cancel := context.WithTimeout(ctx, liveStateTimeout)
 	defer cancel()
@@ -233,14 +226,10 @@ func connectedAppDaemon(ctx context.Context, f Flags) bool {
 	return err == nil && isAppDaemon(info)
 }
 
-// isAppDaemon reports whether an SDK app started the daemon, with its own
-// config: only the app can restart it.
 func isAppDaemon(info *model.InstanceInfo) bool {
 	return info != nil && info.ConfigSource == "app"
 }
 
-// restartViaService delegates the restart to systemd/launchd, then waits for
-// the fresh daemon to answer health checks before reporting success.
 func restartViaService(out io.Writer, installer autostart.Installer, opts autostart.InstallOptions, st autostart.Status, f Flags) error {
 	fmt.Fprintf(out, "Daemon is managed by %s — restarting %s...\n", serviceManagerName(st), filepath.Base(st.UnitPath))
 	if err := installer.Restart(context.Background(), opts); err != nil {
@@ -254,10 +243,9 @@ func restartViaService(out io.Writer, installer autostart.Installer, opts autost
 	return nil
 }
 
-// printRestarted confirms the restart and points at the web UI, on the port
-// the daemon reports (it may differ from this command's --port). The URL is
-// best-effort — an unreadable config just drops the suffix, and so does a
-// daemon reporting port 0 (`daemon --no-http`, no web UI to point at).
+// printRestarted uses the port the daemon reports, which may differ from this
+// command's --port. The URL is dropped when the config is unreadable or the port
+// is 0 (`daemon --no-http`).
 func printRestarted(out io.Writer, f Flags) {
 	if info, err := apiclient.NewUnix(localAPISocketPath(f)).GetDaemonInfo(context.Background()); err == nil {
 		if info.Port == 0 {

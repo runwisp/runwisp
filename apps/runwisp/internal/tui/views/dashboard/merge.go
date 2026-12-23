@@ -9,7 +9,6 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
 
-// phaseOrder ranks run phases so a merge never moves a run backwards.
 func phaseOrder(p model.RunPhase) int {
 	switch p {
 	case model.PhaseRunning:
@@ -20,11 +19,9 @@ func phaseOrder(p model.RunPhase) int {
 	return 0
 }
 
-// MergeRuns folds incoming runs (a live event or a fetched snapshot) into
-// existing without ever regressing a run's phase: a snapshot fetched before a
-// run ended still carries it as running, and must not undo the event that
-// ended it. It returns the newest limit runs (by creation) that pass keep (nil
-// keeps all). Mirrors the web's mergeRuns (apps/ui/src/lib/utils/overview-runs.ts).
+// MergeRuns folds incoming runs into existing without moving a run's phase
+// backwards: a snapshot fetched before a run ended must not undo the event that
+// ended it. It returns the newest limit runs that pass keep (nil keeps all).
 func MergeRuns(existing, incoming []model.Run, limit int, keep func(model.Run) bool) []model.Run {
 	merged := slices.Clone(existing)
 	for _, run := range incoming {
@@ -43,5 +40,4 @@ func MergeRuns(existing, incoming []model.Run, limit int, keep func(model.Run) b
 	return merged[:min(len(merged), limit)]
 }
 
-// IsRunning keeps running runs, for the Running now list.
 func IsRunning(r model.Run) bool { return r.Status == model.PhaseRunning }

@@ -14,20 +14,16 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
 )
 
-// ActivityHours is how many hours the chart covers: the last 24, as the Web
-// UI's. A fixed day keeps the title and the totals under it the same at any
+// ActivityHours is fixed, so the chart's title and totals mean the same at any
 // terminal width.
 const ActivityHours = 24
 
-// chartScaleW keeps room after the last bar for the scale labels, any
-// CompactCount.
+// chartScaleW leaves room for the scale labels, any CompactCount.
 const chartScaleW = 5
 
-// ChartHours is how many hours, and how wide each bar, fit a chart width
-// cells wide: all available hours, each bar as wide as the plot allows with a
-// one-cell gap after it. Only a plot too narrow for one-cell bars shows
-// fewer, the latest. The pitch is even, so a few cells may be left over to the
-// right of the labels.
+// ChartHours fits all available hours into width, each bar as wide as the plot
+// allows plus a one-cell gap. Only a plot too narrow for one-cell bars shows
+// fewer, the latest.
 func ChartHours(width, available int) (hours, barW int) {
 	plot := max(width-chartScaleW, 0)
 	pitch := (plot + 1) / max(available, 1)
@@ -37,23 +33,19 @@ func ChartHours(width, available int) (hours, barW int) {
 	return available, pitch - 1
 }
 
-// ActivityWindowStart is the start of the ActivityHours-long window of whole
-// hours that ends with the current one, so the bars line up with the clock.
+// ActivityWindowStart starts on a whole hour, so the bars line up with the clock.
 func ActivityWindowStart(now time.Time) time.Time {
 	return now.Truncate(time.Hour).Add(-(ActivityHours - 1) * time.Hour)
 }
 
-// Counts of one outcome mix: a day's or one hour's.
 type Outcomes struct {
 	Succeeded, Failed, Other int64
 }
 
-// Total is every run counted.
 func (o Outcomes) Total() int64 { return o.Succeeded + o.Failed + o.Other }
 
-// SuccessPercent is the share of finished runs that succeeded, rounded down
-// so 99.6% never reads 100%; ok is false when none finished. Skipped, missed
-// and still-running runs don't count.
+// SuccessPercent is the share of finished runs that succeeded, rounded down so
+// 99.6% never reads 100%. ok is false when none finished.
 func (o Outcomes) SuccessPercent() (int, bool) {
 	finished := o.Succeeded + o.Failed
 	if finished == 0 {
@@ -62,13 +54,11 @@ func (o Outcomes) SuccessPercent() (int, bool) {
 	return int(100 * o.Succeeded / finished), true
 }
 
-// Hour is one bar of the chart.
 type Hour struct {
 	Start time.Time
 	Outcomes
 }
 
-// Hours turns an activity response into one entry per hour.
 func Hours(a *model.RunActivity) []Hour {
 	if a == nil {
 		return nil
@@ -83,7 +73,6 @@ func Hours(a *model.RunActivity) []Hour {
 	return out
 }
 
-// Sum adds up the hours.
 func Sum(hours []Hour) Outcomes {
 	var s Outcomes
 	for _, h := range hours {
@@ -94,8 +83,7 @@ func Sum(hours []Hour) Outcomes {
 	return s
 }
 
-// NiceCeil is the chart's top gridline: the smallest 1, 2 or 5 × 10ⁿ at or
-// above peak.
+// NiceCeil is the smallest 1, 2 or 5 × 10ⁿ at or above peak.
 func NiceCeil(peak int64) int64 {
 	if peak <= 1 {
 		return 1
@@ -109,8 +97,8 @@ func NiceCeil(peak int64) int64 {
 	return 10 * mag
 }
 
-// CompactCount shortens a count so a figure never grows wide: 55653 →
-// "55.6k", 123456 → "123k", 1430092 → "1.4m". Truncated, never rounded up.
+// CompactCount shortens a count, truncated and never rounded up: 55653 → "55.6k",
+// 123456 → "123k", 1430092 → "1.4m".
 func CompactCount(n int64) string {
 	for _, u := range []struct {
 		limit  int64
@@ -128,9 +116,8 @@ func CompactCount(n int64) string {
 	return strconv.FormatInt(n, 10)
 }
 
-// Health splits tasks into healthy (running included), needing attention (a
-// failure, even while running again), and paused or stopped, as the web's
-// health ring.
+// Health counts running tasks as healthy, and a failure as needing attention even
+// while the task runs again. Paused and stopped tasks are in neither.
 func Health(tasks []TaskOverview) (healthy, attention int) {
 	for _, t := range tasks {
 		switch {
@@ -144,26 +131,23 @@ func Health(tasks []TaskOverview) (healthy, attention int) {
 	return healthy, attention
 }
 
-// Chart colours: successes calm teal, failures the one red thing.
 var (
 	colorSucceeded color.Color = uikit.ColorPrimaryDim
 	colorFailed    color.Color = uikit.ColorError
 	colorOther     color.Color = uikit.ColorButtonRaisedHover
 )
 
-// eighths are the partial blocks, index = filled eighths of the cell.
 var eighths = []string{" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"}
 
-// segment is one outcome's slice of a bar, in eighths of a cell from the
-// baseline.
+// segment is one outcome's slice of a bar, in eighths of a cell from the baseline.
 type segment struct {
 	lo, hi int
 	color  color.Color
 }
 
-// barSegments stacks an hour's outcomes into eighths of a height-cell bar,
-// failures on the baseline. Every non-empty outcome gets at least one eighth,
-// so a single failure in a busy hour still shows.
+// barSegments stacks an hour's outcomes, failures on the baseline. Every non-empty
+// outcome gets at least one eighth, so a single failure in a busy hour still
+// shows.
 func barSegments(h Outcomes, scaleTop int64, height int) []segment {
 	total := h.Total()
 	if total == 0 {
@@ -188,14 +172,14 @@ func barSegments(h Outcomes, scaleTop int64, height int) []segment {
 		segs = append(segs, segment{lo, lo + size, p.c})
 		lo += size
 	}
-	// The last segment absorbs rounding so the bar ends exactly at barH (or a
-	// little above when every outcome needed its minimum eighth).
+	// The last segment absorbs rounding so the bar ends at barH, or a little above
+	// when every outcome needed its minimum.
 	segs[len(segs)-1].hi = max(segs[len(segs)-1].hi, barH)
 	return segs
 }
 
-// barCell renders cell row (0 = bottom) of a bar: the lower segment as the
-// foreground block, whatever sits above it inside the cell as background.
+// barCell renders one cell row (0 = bottom): the lower segment as the foreground
+// block, whatever sits above it as background.
 func barCell(segs []segment, row int, bg color.Color) string {
 	base := row * 8
 	for i, s := range segs {
@@ -212,11 +196,8 @@ func barCell(segs []segment, row int, bg color.Color) string {
 	return uikit.OnBg(bg, bg).Render(" ")
 }
 
-// renderChart draws the hours as height rows of stacked bars barW cells wide
-// with one-cell gaps, the scale labelled on the right, then a row of hour
-// marks, all centered in width. ChartHours picks how many hours fit width.
-// The hovered bar (an index into hours, -1 for none) sits on a raised
-// background. left is the first bar's column.
+// renderChart draws stacked bars, a scale on the right and a row of hour marks.
+// hovered is an index into hours, or -1. left is the first bar's column.
 func renderChart(hours []Hour, width, barW, height, hovered int, loc *time.Location) (lines []string, left int) {
 	bg := uikit.ColorBg
 	muted := uikit.OnBg(bg, uikit.ColorTextMuted)
@@ -260,16 +241,15 @@ func renderChart(hours []Hour, width, barW, height, hovered int, loc *time.Locat
 	return lines, left
 }
 
-// hourMarks labels every sixth hour at the start of its column, none close
-// enough to "now" to run into it, with "now" at the right end.
+// hourMarks labels every sixth hour, none so close to "now" that they collide.
 func hourMarks(hours []Hour, pitch, chartW int, loc *time.Location) string {
 	colX := func(i int) int { return i * pitch }
 	marks := []rune(strings.Repeat(" ", chartW))
 	now := []rune("now")
 	const markW = len("15:04")
 	for i, h := range hours {
-		// By cell, not by hour: with 1-cell bars a mark three hours back
-		// still reaches "now". One space must stay between them.
+		// By cell, not by hour: with 1-cell bars a mark three hours back still reaches
+		// "now".
 		if colX(i)+markW >= chartW-len(now) || h.Start.In(loc).Hour()%6 != 0 {
 			continue
 		}
@@ -281,7 +261,6 @@ func hourMarks(hours []Hour, pitch, chartW int, loc *time.Location) string {
 	return string(marks)
 }
 
-// hourDetail describes one bar for the chart's footer: its hour and what ran.
 func hourDetail(h Hour, loc *time.Location) []seg {
 	start := h.Start.In(loc)
 	out := []seg{plain(start.Format("15:04") + "–" + start.Add(time.Hour).Format("15:04"))}

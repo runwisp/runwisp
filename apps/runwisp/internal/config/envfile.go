@@ -13,15 +13,9 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/textutil"
 )
 
-// loadEnvFile resolves path relative to baseDir, parses it literally, and runs
-// the same key/value validation rules as inline `env` blocks. The returned map
-// is suitable for direct merging into Task.Env / Task.Secrets.
-//
-// Values are taken literally: no shell-style expansion, interpolation, or
-// inline-comment stripping. This matters for secrets_file — a password like
-// `Tr0ub4dour$XYZ` or `pass#word` must reach the process unchanged. (godotenv,
-// the obvious library choice, silently expands `$VAR`/`${VAR}` and strips
-// trailing `#` comments, which would corrupt such secrets with no error.)
+// loadEnvFile reads a dotenv file with no expansion and no inline-comment
+// stripping: a password like `Tr0ub4dour$XYZ` or `pass#word` must reach the
+// process unchanged. godotenv would silently corrupt both.
 func loadEnvFile(baseDir, path string) (map[string]string, error) {
 	resolved, err := resolvePath(baseDir, path)
 	if err != nil {
@@ -30,8 +24,8 @@ func loadEnvFile(baseDir, path string) (map[string]string, error) {
 	return ReadEnvFile(resolved)
 }
 
-// ReadEnvFile parses the env file at path literally (see parseEnvFile) and
-// validates it like an inline `env` block. A missing file wraps fs.ErrNotExist.
+// ReadEnvFile parses the file literally and validates it like an inline `env`
+// block. A missing file wraps fs.ErrNotExist.
 func ReadEnvFile(path string) (map[string]string, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -49,11 +43,9 @@ func ReadEnvFile(path string) (map[string]string, error) {
 	return values, nil
 }
 
-// parseEnvFile reads KEY=VALUE lines literally. Blank lines and lines whose
-// first non-blank rune is '#' are skipped; an optional `export ` prefix on the
-// key is ignored. Surrounding whitespace is trimmed, and one pair of matching
-// surrounding quotes (single or double) is stripped — everything inside is kept
-// byte-for-byte, with no expansion or escape processing.
+// parseEnvFile reads KEY=VALUE lines. It skips blank and '#' lines, ignores an
+// `export ` prefix, trims whitespace and strips one pair of matching quotes.
+// Everything inside is kept byte for byte.
 func parseEnvFile(r io.Reader) (map[string]string, error) {
 	values := make(map[string]string)
 	sc := bufio.NewScanner(r)

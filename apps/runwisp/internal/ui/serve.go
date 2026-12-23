@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+// Package ui serves the web dashboard embedded in the binary.
 package ui
 
 import (
@@ -23,10 +24,8 @@ const (
 	errInternal = "internal error"
 )
 
-// Mount registers a handler serving the embedded Svelte dashboard on the given
-// chi router under "/*". The embedded FS is opened once at mount time; daemon
-// startup fails fast if the embedded asset tree is malformed instead of
-// panicking inside an HTTP request hot path.
+// Mount serves the embedded dashboard under "/*". A malformed asset tree fails
+// here at startup, not in a request.
 func Mount(router chi.Router) error {
 	stripped, err := fs.Sub(uiFiles, "dist")
 	if err != nil {
@@ -39,8 +38,6 @@ func Mount(router chi.Router) error {
 }
 
 func serve(stripped fs.FS, w http.ResponseWriter, req *http.Request) {
-	// path.Clean collapses any ".." segments before we touch the FS (embed.FS.Open
-	// also rejects invalid paths).
 	reqPath := strings.TrimPrefix(path.Clean("/"+req.URL.Path), "/")
 	if reqPath == "" || reqPath == "." {
 		reqPath = indexHTML
@@ -59,10 +56,9 @@ func serve(stripped fs.FS, w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	// A path with an extension is only a missing asset when the request does
-	// not accept HTML. Browser navigations (refresh, direct URL entry) always
-	// send Accept: text/html — and task names may legally contain dots, so
-	// /tasks/backup.daily must still reach the SPA fallback.
+	// Browser navigations always accept HTML, and task names may hold dots, so
+	// /tasks/backup.daily must reach the SPA fallback. Other requests with an
+	// extension are missing assets.
 	acceptsHTML := strings.Contains(req.Header.Get("Accept"), "text/html")
 	if strings.HasPrefix(reqPath, "_app/") || (path.Ext(reqPath) != "" && !acceptsHTML) {
 		http.NotFound(w, req)
@@ -75,15 +71,12 @@ func serve(stripped fs.FS, w http.ResponseWriter, req *http.Request) {
 	}
 }
 
-// tryServeFile attempts to serve reqPath from the embedded FS. Returns true
-// if the request was handled (even with an error response), false if the
-// caller should fall through to the SPA index fallback.
+// tryServeFile returns true when it handled the request, even with an error.
 func tryServeFile(stripped fs.FS, w http.ResponseWriter, req *http.Request, reqPath string) bool {
-	// fs.ValidPath is the same guard embed.FS.Open applies internally: it
-	// rejects any name with a "..", leading "/", or "." segment, so a
-	// user-controlled reqPath cannot escape the read-only embedded tree. The
+	// The guard embed.FS.Open applies itself: no "..", leading "/" or "." segment,
+	// so a user-controlled reqPath can't escape the embedded tree. The
 	// //NOSONAR sits on the Open call — the exact sink gosecurity:S2083 flags —
-	// so the suppression stays glued to the sink if this function is ever moved.
+	// so it stays with the sink if this function is moved.
 	if !fs.ValidPath(reqPath) {
 		return false
 	}
@@ -102,8 +95,6 @@ func tryServeFile(stripped fs.FS, w http.ResponseWriter, req *http.Request, reqP
 		return false
 	}
 
-	// Regular files from embed.FS are always seekable. ServeContent sets
-	// Content-Type from the extension (sniffing when it has none).
 	http.ServeContent(w, req, reqPath, stat.ModTime(), f.(io.ReadSeeker))
 	return true
 }

@@ -3,30 +3,25 @@
 
 package notify
 
-// Rule binds a predicate to a list of channel IDs to invoke when the predicate
-// matches. ActionIDs are resolved against the channel map at routing time;
-// unknown IDs are skipped (validation happens at config load).
+// Rule sends matching events to a list of channel IDs. Unknown IDs are skipped;
+// config load validates them.
 type Rule struct {
 	Match     Predicate
 	ActionIDs []string
 }
 
-// Router applies a flat list of rules in declaration order. Each event may
-// match multiple rules; resulting channels are deduplicated.
 type Router struct {
 	rules    []Rule
 	channels map[string]Channel
 }
 
-// NewRouter wires a rule list to the channel map.
 func NewRouter(rules []Rule, channels map[string]Channel) *Router {
 	return &Router{rules: rules, channels: channels}
 }
 
-// Route returns the (deduplicated) Channels whose rule predicates match ev.
-// The synthetic KindNotifyDeliveryFailed event is delivered directly to the
-// in-app channel by the dispatcher and never reaches Route — that's the cycle
-// guard.
+// Route returns each channel with a matching rule once. notify.delivery_failed
+// never gets here: it goes straight to the in-app channel, which prevents
+// cycles.
 func (r *Router) Route(ev *Event) []Channel {
 	seen := make(map[string]struct{}, len(r.rules))
 	out := make([]Channel, 0, len(r.rules))

@@ -1,10 +1,9 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Package notify is the in-process notification subsystem: it consumes run
-// lifecycle events from the daemon's event bus, routes them through
-// configurable predicates, renders provider-specific messages, and surfaces outbound delivery failures back as in-app
-// notifications. See notify.go's Service type for service-level lifecycle.
+// Package notify turns run lifecycle events into notifications: it routes them
+// through predicates, renders and delivers them per channel, and reports
+// delivery failures in-app. Delivery is best effort and never blocks a run.
 package notify
 
 import (
@@ -15,7 +14,6 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/notify/kinds"
 )
 
-// Severity classifies how attention-worthy an event is.
 type Severity string
 
 const (
@@ -24,8 +22,8 @@ const (
 	SevError Severity = "error"
 )
 
-// Kind is the public name for an event class. Stable across releases (matches
-// the SSE event type names exposed to clients).
+// Kind names an event class. It is stable across releases and matches the SSE
+// event type.
 type Kind string
 
 const (
@@ -44,7 +42,6 @@ const (
 	KindNotifyDeliveryFailed Kind = "notify.delivery_failed"
 )
 
-// Title returns the user-facing title fragment for this Kind.
 func (k Kind) Title(ev *Event) string {
 	switch k {
 	case KindRunStarted:
@@ -87,13 +84,10 @@ func (k Kind) Title(ev *Event) string {
 	}
 }
 
-// Outcome returns the route-matching token for this event — the vocabulary a
-// [[route]] match.kinds entry (and a task's `failures` list) uses. For a run
-// event it is the fine-grained end reason (`failed`, `timeout`, `log_overflow`,
-// `stopped`, `daemon_stopped`, `missed`, `succeeded`, …), which is strictly more
-// precise than the collapsed SSE Kind (run.failed lumps failed+log_overflow).
-// For the non-run events and the pre-terminal run.started it is the Kind string
-// (`service.fatal`, `log.disk_pressure`, `started`).
+// Outcome returns the token that match.kinds and a task's `failures` list use:
+// the end reason for a finished run, which is more precise than Kind
+// (run.failed covers both failed and log_overflow), otherwise a token for the
+// event itself.
 func (ev *Event) Outcome() string {
 	if ev == nil {
 		return ""
@@ -116,21 +110,16 @@ func (ev *Event) Outcome() string {
 	return string(ev.Kind)
 }
 
-// ClosedBySuccess reports whether a later success of the same task ends the
-// coalescing group ev belongs to. A failure that comes back after a success is
-// a new incident, so it pages again instead of folding into the old group. A
-// recovery closes too, so the next one is not folded into the last.
+// ClosedBySuccess reports whether a later success of the task ends ev's
+// coalescing group. A failure after a success is a new incident and pages
+// again; a recovery closes too, so the next one isn't folded into the last.
 func ClosedBySuccess(ev *Event) bool {
 	return ev.IsFailure || ev.Kind == KindRunRecovered
 }
 
-// FingerprintKey is the coalescing identity of an event: kind + task name +
-// a discriminator (the run's end reason, or for delivery-failure events the
-// failed channel + original kind). Two events that should fold together share
-// this key. Both coalescers — the in-app dispatcher's and the routing-action
-// window — derive their fold identity from this single function so their
-// semantics can never drift apart. The in-app side hashes the bytes; the
-// routing side uses the string directly.
+// FingerprintKey is the coalescing identity of an event: kind, task and end
+// reason (or the failed channel and original kind). Both the in-app and the
+// outbound coalescer use it, so what they fold together can't drift apart.
 func FingerprintKey(ev *Event) string {
 	if ev == nil {
 		return ""
@@ -147,27 +136,19 @@ func FingerprintKey(ev *Event) string {
 	return string(ev.Kind) + "|" + ev.TaskName + "|" + extra
 }
 
-// Event is the public boundary type the notification subsystem operates on.
-// It is constructed by bridge.go from events.RunEvent or by the dispatcher
-// when synthesizing delivery-failure notifications.
 type Event struct {
 	ID        string
 	Kind      Kind
 	Severity  Severity
 	Timestamp time.Time
 	TaskName  string
-	// IsFailure is the classified failure bit for this event: run events carry
-	// the persisted run.IsFailure (the task's `failures` policy applied at
-	// termination), service.fatal is always a failure, and informational events
-	// (disk pressure, delivery-failed) are not. It is what the built-in failure
-	// route matches on (MatchFailure) — never the raw Kind — so a task that
-	// promotes `stopped` or demotes `missed` re-routes automatically.
+	// IsFailure is the persisted run.IsFailure (the task's `failures` policy at
+	// termination), always true for service.fatal and false for informational
+	// events. The built-in failure route matches on it, never on Kind.
 	IsFailure bool
 	Run       *model.Run
-	// LogPath is the on-disk path of the captured output for this run. It is
-	// sourced from the executor's event envelope (never persisted on the Run
-	// row) and consumed by renderers that need to splice a tail of the log
-	// into the notification body.
+	// LogPath is the run's log on disk, from the executor's event (it isn't stored
+	// on the run row), for renderers that quote the output.
 	LogPath string
 	Reason  string
 	Extra   map[string]any

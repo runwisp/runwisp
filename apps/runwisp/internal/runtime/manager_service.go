@@ -14,11 +14,8 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
 
-// StartServiceInstances brings every instance of a service up to its desired
-// count. Idempotent — already-running instances are left untouched. The
-// triggeredBy argument labels the resulting runs: daemon boot passes
-// TriggeredByService; an operator-initiated REST restart of a stopped service
-// passes TriggeredByAPI.
+// StartServiceInstances fills every empty slot of a service and leaves live ones
+// alone. It does nothing for a stopped service.
 func (m *defaultTaskManager) StartServiceInstances(taskName string, triggeredBy model.TriggeredBy) error {
 	m.mu.RLock()
 	ts, err := m.serviceLocked(taskName)
@@ -47,8 +44,7 @@ func (m *defaultTaskManager) StartServiceInstances(taskName string, triggeredBy 
 	return nil
 }
 
-// serviceLocked looks up a service task, rejecting unknown names and
-// non-services. Caller must hold m.mu (read or write).
+// serviceLocked's caller holds m.mu (either mode).
 func (m *defaultTaskManager) serviceLocked(taskName string) (*taskState, error) {
 	ts, exists := m.tasks[taskName]
 	if !exists {
@@ -60,9 +56,8 @@ func (m *defaultTaskManager) serviceLocked(taskName string) (*taskState, error) 
 	return ts, nil
 }
 
-// StartService clears a service's stop and FATAL flags, then brings it up to
-// its desired instance count (StartServiceInstances alone no-ops on a stopped
-// service). Already-live instances are left untouched; nothing is cancelled.
+// StartService clears the stop and FATAL flags, then fills the empty slots. Live
+// instances are left alone.
 func (m *defaultTaskManager) StartService(taskName string) error {
 	m.mu.Lock()
 	ts, err := m.serviceLocked(taskName)
@@ -82,12 +77,9 @@ func (m *defaultTaskManager) StartService(taskName string) error {
 	return m.StartServiceInstances(taskName, model.TriggeredByAPI)
 }
 
-// RestartServiceInstances brings a service back to its desired instance count.
-// If the service was operator-stopped or had FATAL instances, the stop/FATAL
-// flags are cleared and the empty slots are spawned with a fresh start-retry
-// budget; so are slots whose restart policy left them exited. Every active
-// instance is cancelled and the exit handler refills the freed slots via the
-// supervisor.
+// RestartServiceInstances clears the stop and FATAL flags, starts the slots that
+// have no run, with a fresh start-retry budget, and cancels every live instance,
+// which the exit handler then respawns.
 func (m *defaultTaskManager) RestartServiceInstances(taskName string) error {
 	m.mu.Lock()
 	ts, err := m.serviceLocked(taskName)
@@ -95,8 +87,8 @@ func (m *defaultTaskManager) RestartServiceInstances(taskName string) error {
 		m.mu.Unlock()
 		return err
 	}
-	// Capture FATAL state before MarkRunning clears it: a FATAL or exited slot
-	// has no active run, so it only comes back if we spawn it.
+	// Read before MarkRunning clears it: a FATAL or exited slot has no run whose
+	// exit would refill it.
 	wasStopped := ts.supervisor.IsStopped()
 	hasDeadSlots := ts.supervisor.IsAnyFatal() || ts.supervisor.IsAnyExited()
 	ts.supervisor.MarkRunning()
@@ -111,12 +103,9 @@ func (m *defaultTaskManager) RestartServiceInstances(taskName string) error {
 	return nil
 }
 
-// RecycleServiceInstances lets a reload-changed service definition (new
-// command, env, or instance count) take effect without treating the reload
-// as an operator restart: a stopped or never-autostarted service is left as
-// it is, and a FATAL instance stays FATAL. When the service is running, every
-// live instance is cancelled so the exit handler respawns it under the new
-// definition, and any slots added by an instance-count increase are filled.
+// RecycleServiceInstances applies a reloaded definition: live instances are
+// cancelled and respawned, new slots are filled. Unlike a restart, a stopped
+// service stays stopped and a FATAL instance stays FATAL.
 func (m *defaultTaskManager) RecycleServiceInstances(taskName string) error {
 	m.mu.Lock()
 	ts, err := m.serviceLocked(taskName)
@@ -134,9 +123,8 @@ func (m *defaultTaskManager) RecycleServiceInstances(taskName string) error {
 	return m.StartServiceInstances(taskName, model.TriggeredByService)
 }
 
-// StopService marks the service as operator-stopped (in-memory only, cleared
-// on daemon restart) and cancels every live instance. The exit handler honours
-// the flag and stops refilling slots.
+// StopService cancels every instance and keeps the exit handler from refilling the
+// slots. In memory only, so a daemon restart clears it.
 func (m *defaultTaskManager) StopService(taskName string) error {
 	m.mu.Lock()
 	ts, err := m.serviceLocked(taskName)
@@ -156,18 +144,15 @@ func (m *defaultTaskManager) StopService(taskName string) error {
 	return nil
 }
 
-// publishTasksChanged tells dashboards to refetch /api/tasks after an operator
-// start/stop flipped a service's stopped state (TaskResponse.ServiceStopped).
-// Published here, not in the REST layer, so a station-driven stop shows up too.
-// Callers must not hold m.mu: bus handlers run synchronously.
+// publishTasksChanged makes dashboards refetch /api/tasks. It lives here so a stop
+// from the station shows too. Don't call it with m.mu held: bus handlers run
+// synchronously.
 func (m *defaultTaskManager) publishTasksChanged() {
 	m.eventBus.Publish(events.EventTasksChanged, events.TasksChangedEvent{})
 }
 
-// ServiceHealthy reports whether a service currently has at least one healthy
-// instance (see services.Supervisor.IsHealthy). Non-services and unknown tasks
-// report false. This is the live readiness signal consumed by depends_on boot
-// gating.
+// ServiceHealthy reports whether any instance is healthy; false for unknown tasks
+// and non-services.
 func (m *defaultTaskManager) ServiceHealthy(taskName string) bool {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -178,13 +163,9 @@ func (m *defaultTaskManager) ServiceHealthy(taskName string) bool {
 	return ts.supervisor.IsHealthy()
 }
 
-// WaitServiceHealthy blocks until the named service is healthy, the context is
-// cancelled, or the service can no longer reach healthy without operator
-// intervention (operator-stopped, or every instance exited or went FATAL with
-// no restart coming). It returns nil only on healthy; every other exit is an
-// error so the caller can decide whether to proceed anyway. It polls rather
-// than waiting on a condition variable: uptime-based readiness (healthy_after)
-// crosses its threshold with no state change to signal on.
+// WaitServiceHealthy returns nil once the service is healthy, else an error: ctx
+// ended, or nothing but an operator can bring it back. It polls because uptime
+// crosses healthy_after without any state change to signal on.
 func (m *defaultTaskManager) WaitServiceHealthy(ctx context.Context, taskName string) error {
 	ticker := time.NewTicker(serviceHealthPollInterval)
 	defer ticker.Stop()
@@ -203,9 +184,8 @@ func (m *defaultTaskManager) WaitServiceHealthy(ctx context.Context, taskName st
 	}
 }
 
-// serviceUnrecoverable reports whether a service has no path back to healthy
-// without operator action, so WaitServiceHealthy can stop polling early instead
-// of burning the whole bounded window on a service that will never come up.
+// serviceUnrecoverable reports whether only an operator can bring the service
+// back.
 func (m *defaultTaskManager) serviceUnrecoverable(taskName string) (bool, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -225,9 +205,8 @@ func (m *defaultTaskManager) serviceUnrecoverable(taskName string) (bool, error)
 	return false, nil
 }
 
-// ServiceSnapshot returns the supervisor + live-run view of a service task for
-// reporting to station. ok is false when the task is unknown or not a service.
-// Built under the manager lock so it is a consistent point-in-time.
+// ServiceSnapshot is a consistent view for the station. ok is false when the task
+// is unknown or no service.
 func (m *defaultTaskManager) ServiceSnapshot(taskName string) (model.ServiceSnapshot, bool) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -237,7 +216,6 @@ func (m *defaultTaskManager) ServiceSnapshot(taskName string) (model.ServiceSnap
 		return model.ServiceSnapshot{}, false
 	}
 
-	// Index live runs by instance slot to enrich slots with their start time.
 	liveByIdx := make(map[int]*ActiveRun, len(ts.active))
 	for _, ar := range ts.active {
 		if ar.Run != nil {
@@ -268,21 +246,18 @@ func (m *defaultTaskManager) ServiceSnapshot(taskName string) (model.ServiceSnap
 				st.RunID = ar.Run.ID
 			}
 		case stopped, ts.supervisor.IsExited(i):
-			// Operator-stopped, or its run ended and the restart policy
-			// won't bring it back: down until started either way.
+			// Stopped by an operator, or ended with no restart due: down until
+			// started.
 			st.State = model.ServiceInstanceStopped
 			counts.exited++
 			if ts.supervisor.IsExitFailed(i) {
 				counts.failedExits++
 			}
 		case ts.supervisor.IsFatal(i):
-			// Slot exhausted its start-retry budget; the supervisor has given
-			// up on it and won't respawn without operator intervention.
 			st.State = model.ServiceInstanceFatal
 			counts.fatal++
 		default:
-			// Not live, not operator-stopped, not fatal: between exit and the
-			// next backoff-delayed respawn.
+			// Between an exit and the delayed respawn.
 			st.State = model.ServiceInstanceRestarting
 		}
 		instances = append(instances, st)
@@ -297,9 +272,8 @@ func (m *defaultTaskManager) ServiceSnapshot(taskName string) (model.ServiceSnap
 	}, true
 }
 
-// slotCounts tallies a service's instance slots for its roll-up state. exited
-// counts slots the restart policy won't respawn (operator stop aside);
-// failedExits is the subset whose run failed.
+// slotCounts tallies the slots. exited counts those the restart policy won't
+// refill (operator stop aside); failedExits is the part whose run failed.
 type slotCounts struct {
 	running, fatal, exited, failedExits int
 }
@@ -311,13 +285,11 @@ func serviceRollupState(stopped bool, c slotCounts, desired int) string {
 	case c.running >= desired:
 		return model.ServiceRunning
 	case c.fatal+c.exited >= desired && c.fatal+c.failedExits > 0:
-		// Every slot is down with no respawn coming, at least one after a
-		// failure: the service won't recover on its own. Distinct from
-		// degraded, which is still trying to respawn.
+		// Every slot is down for good, at least one after a failure. Degraded
+		// would still be respawning.
 		return model.ServiceFatal
 	case c.exited >= desired:
-		// Every instance exited cleanly and the restart policy (never, or
-		// on_failure) won't bring it back: down until started, like a stop.
+		// Every instance exited cleanly and the policy won't restart it.
 		return model.ServiceStopped
 	default:
 		return model.ServiceDegraded

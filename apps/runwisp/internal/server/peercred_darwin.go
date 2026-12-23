@@ -12,9 +12,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// peerUID returns the UID of the process on the other end of c. macOS exposes
-// the credential via LOCAL_PEERCRED on SOL_LOCAL, returning an Xucred whose
-// Uid field is the effective UID at the time of connect.
+// peerUID returns the peer's effective UID at the time of connect.
 func peerUID(c *net.UnixConn) (uint32, error) {
 	raw, err := c.SyscallConn()
 	if err != nil {

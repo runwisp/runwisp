@@ -11,12 +11,8 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
 
-// signalFromName resolves a stop_signal name to the syscall.Signal that opens
-// the stop ladder. Config defaulting hands us a canonical "SIGxxx" name and
-// validation has already rejected anything off the allowlist, so an unknown or
-// empty value here just means a unit was constructed directly — fall back to
-// SIGTERM rather than panic. SIGKILL is accepted and means "skip the graceful
-// phase"; startCmd special-cases it.
+// signalFromName resolves a stop_signal name. Config has validated it, so an
+// unknown one means a unit built in code, and gets SIGTERM.
 func signalFromName(name string) syscall.Signal {
 	canonical, _ := model.NormalizeSignalName(name)
 	if sig, ok := signalsByName[canonical]; ok {
@@ -35,17 +31,14 @@ var signalsByName = map[string]syscall.Signal{
 	"SIGUSR2": syscall.SIGUSR2,
 }
 
-// StopOrphanGroup stops process group pgid, which a run started under a daemon
-// that has since died, with task's stop ladder: its stop_signal, then SIGKILL
-// once graceful_stop (capped at limit) has passed with the group still alive.
-// A nil task (one removed from the config since) gets the default ladder. It acts only while the
-// group's leader is still the process that run started: start is the leader's
-// bootid.Process recorded at spawn. A gone leader, a reused pid or an unknown
-// start leaves everything alone, so a stale row can never signal an unrelated
-// process. Reports whether it signalled.
+// StopOrphanGroup stops a process group left by a daemon that died, with task's
+// stop ladder (graceful_stop capped at limit). A nil task, one removed since,
+// gets SIGKILL at once. It reports whether it signalled.
 //
-// The leader's pid can't be reused while it is alive, so a matching start
-// means the group with that id is the run's own.
+// It acts only while the group's leader still has the start recorded at spawn
+// (bootid.Process), so a stale row or reused pid never hits an unrelated
+// process. A live leader's pid can't be reused, so a match means the group is
+// the run's own.
 func StopOrphanGroup(pgid int, start string, task *model.Task, limit time.Duration) bool {
 	if pgid <= 0 || start == "" || bootid.Process(pgid) != start {
 		return false
@@ -67,8 +60,6 @@ func StopOrphanGroup(pgid int, start string, task *model.Task, limit time.Durati
 	return true
 }
 
-// orphanPollInterval is how often StopOrphanGroup checks whether the group has
-// exited during its grace window.
 const orphanPollInterval = 50 * time.Millisecond
 
 func groupAlive(pgid int) bool { return syscall.Kill(-pgid, 0) == nil }

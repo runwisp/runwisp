@@ -1,20 +1,10 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Package crashguard turns a panic in a long-lived daemon goroutine into the
-// daemon's ordinary fatal-shutdown path instead of an unrecovered runtime
-// crash.
-//
-// Why this exists: when a TUI is attached in-process (`runwisp station`, the
-// inline fallback), Bubble Tea owns the terminal in alt-screen + raw mode.
-// Bubble Tea's own panic recovery only covers its own goroutines — a panic in
-// a daemon goroutine crashes the process without restoring the terminal, so the
-// operator is dropped back to a shell full of garbled escape sequences. Routing
-// the panic through SIGTERM (the same self-signal superviseServerStart uses for
-// a fatal server error) lets the TUI tear down cleanly and restore the
-// terminal; in headless mode it drives the normal graceful shutdown. The panic
-// is also latched (Panicked) so that shutdown ends in a non-zero exit, which is
-// what lets a service manager see the failure and restart the daemon.
+// Package crashguard turns a panic in a daemon goroutine into the ordinary
+// SIGTERM shutdown. An unrecovered one would crash the process without letting
+// an attached TUI restore the terminal. The panic is latched (Panicked) so the
+// daemon still exits non-zero and a service manager restarts it.
 package crashguard
 
 import (
@@ -26,12 +16,10 @@ import (
 	"syscall"
 )
 
-// panicked holds the first panic Guard recovered. It is process-wide, like the
-// SIGTERM Guard raises.
 var panicked atomic.Pointer[error]
 
-// Panicked returns the first panic Guard recovered in this process, or nil if
-// none did. The daemon's shutdown path reads it to exit non-zero.
+// Panicked returns the first panic Guard recovered in this process, or nil. The
+// daemon reads it to exit non-zero.
 func Panicked() error {
 	if p := panicked.Load(); p != nil {
 		return *p
@@ -39,19 +27,10 @@ func Panicked() error {
 	return nil
 }
 
-// Guard recovers a panic in the calling goroutine, logs it with its stack,
-// latches it for Panicked, then self-signals SIGTERM to drive a clean daemon shutdown. Defer it at the top of
-// a long-lived daemon goroutine:
-//
-//	go func() {
-//		defer crashguard.Guard()
-//		...
-//	}()
-//
-// After signalling it blocks forever: the process is on its way down, and the
-// goroutine must not return into a half-broken subsystem. The bounded shutdown
-// timeouts in the graceful-shutdown path keep a blocked goroutine from wedging
-// teardown.
+// Guard recovers a panic, logs and latches it, then sends itself SIGTERM. Defer
+// it at the top of every long-lived daemon goroutine. Afterwards it blocks
+// forever, so the goroutine can't return into a half-broken subsystem; the
+// shutdown timeouts bound that.
 func Guard() {
 	r := recover()
 	if r == nil {
@@ -59,7 +38,7 @@ func Guard() {
 	}
 	slog.Error("daemon goroutine panicked; initiating shutdown",
 		"panic", r, "stack", string(debug.Stack()))
-	// Latched before the signal, so the shutdown it triggers sees it.
+	// Latched before the signal, so the shutdown sees it.
 	err := fmt.Errorf("daemon goroutine panicked: %v", r)
 	panicked.CompareAndSwap(nil, &err)
 	if p, err := os.FindProcess(os.Getpid()); err == nil {

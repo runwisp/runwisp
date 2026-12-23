@@ -14,9 +14,8 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/version"
 )
 
-// codexMessage is one JSON-RPC line from `codex app-server`: a response to one
-// of our requests (ID, no Method), a request to us (both), or a notification
-// (Method only).
+// codexMessage is one JSON-RPC line from `codex app-server`: a response (ID, no
+// Method), a request to us (both) or a notification (Method only).
 type codexMessage struct {
 	ID     json.RawMessage `json:"id"`
 	Method string          `json:"method"`
@@ -58,7 +57,6 @@ type codexParams struct {
 	} `json:"turn"`
 }
 
-// itemID is the item a notification is about, if any.
 func (p codexParams) itemID() string {
 	if p.Item != nil {
 		return p.Item.ID
@@ -66,8 +64,8 @@ func (p codexParams) itemID() string {
 	return p.ItemID
 }
 
-// codexItem is the union of the item types RunWisp shows in full. Any other
-// type becomes a step with only its name.
+// codexItem is the union of the item types shown in full. Any other type
+// becomes a step with only its name.
 type codexItem struct {
 	Type   string `json:"type"`
 	ID     string `json:"id"`
@@ -104,7 +102,6 @@ type codexItem struct {
 	Query string `json:"query"` // webSearch
 }
 
-// call says exactly what a command or an edit would do, "" for other items.
 func (item codexItem) call() string {
 	if item.Type == "fileChange" && len(item.Changes) > 0 {
 		changes, _ := json.Marshal(item.Changes)
@@ -113,7 +110,6 @@ func (item codexItem) call() string {
 	return item.Command
 }
 
-// codexErrors maps Codex's error names to the ones a person can act on.
 var codexErrors = map[string]model.ChatErrorCode{
 	"unauthorized":                   model.ChatSignedOut,
 	"usageLimitExceeded":             model.ChatUsageLimit,
@@ -124,7 +120,7 @@ var codexErrors = map[string]model.ChatErrorCode{
 	"organizationSpendLimitExceeded": model.ChatUsageLimit,
 }
 
-// The requests of one turn, answered in this order.
+// One turn's request IDs, answered in this order.
 const (
 	codexInitialize = "1"
 	codexThread     = "2"
@@ -135,7 +131,6 @@ func codexRequest(id, method string, params any) map[string]any {
 	return map[string]any{"id": json.RawMessage(id), "method": method, "params": params}
 }
 
-// codexThreadParams opens or resumes the chat with the turn's permissions.
 func codexThreadParams(t Turn) (method string, params map[string]any) {
 	params = map[string]any{"approvalPolicy": "never", "sandbox": "workspace-write"}
 	switch t.Permissions {
@@ -160,8 +155,7 @@ func codexThreadParams(t Turn) (method string, params map[string]any) {
 	return "thread/resume", params
 }
 
-// runCodex opens the thread, starts the turn and reads notifications until it
-// completes. Closing stdin then ends the server.
+// runCodex runs the turn. Closing stdin afterwards ends the server.
 func runCodex(t Turn, stdin io.WriteCloser, stdout io.Reader, b *blocks) error {
 	defer stdin.Close()
 	err := send(stdin, codexRequest(codexInitialize, "initialize", map[string]any{
@@ -193,20 +187,19 @@ func runCodex(t Turn, stdin io.WriteCloser, stdout io.Reader, b *blocks) error {
 	}
 }
 
-// codexSession is one turn's exchange with the server.
 type codexSession struct {
 	turn   Turn
 	blocks *blocks
 	asks   *asks
 	stdin  io.Writer
 	thread string // "" until the server has opened it
-	// calls is what each announced item would do, by its ID. A block has it too,
-	// but cut to what is worth showing.
+	// calls is what each announced item would do, by item ID. Unlike the block's
+	// copy it is not cut.
 	calls map[string]string
 }
 
-// handle takes one line in. completed reports that it ended the turn, with err
-// when it didn't end well.
+// handle takes one line in. completed means it ended the turn, with err when it
+// didn't end well.
 func (c *codexSession) handle(line json.RawMessage) (completed bool, err error) {
 	var msg codexMessage
 	if json.Unmarshal(line, &msg) != nil {
@@ -266,8 +259,8 @@ func (c *codexSession) startTurn(thread string) error {
 	return send(c.stdin, codexRequest(codexTurn, "turn/start", params))
 }
 
-// scope says where a call would run and what it would be allowed beyond that,
-// as comment lines to go below it.
+// scope says where a call would run and what extra access it would get, as
+// comment lines below it.
 func (p codexParams) scope() string {
 	var s string
 	if p.Cwd != "" {
@@ -283,9 +276,8 @@ func (p codexParams) scope() string {
 }
 
 // approval puts a command or an edit to a person. Every other request is
-// refused, since leaving one open would hang the turn. So are a subagent's edit
-// and input for a running command: the request doesn't say what is changed or
-// typed, so there is nothing to judge.
+// refused, since an open one would hang the turn. So are a subagent's edit and
+// input for a running command: the request doesn't say what is changed or typed.
 func (c *codexSession) approval(msg codexMessage) error {
 	p := msg.Params
 	respond := func(allow bool) error {
@@ -323,8 +315,7 @@ func (c *codexSession) approval(msg codexMessage) error {
 	}, respond)
 }
 
-// refuseCodex answers a request nothing here can, since leaving it open would
-// hang the turn.
+// refuseCodex answers a request nothing here can; left open it hangs the turn.
 func refuseCodex(stdin io.Writer, id json.RawMessage) error {
 	return send(stdin, map[string]any{"id": id, "error": map[string]any{"code": -32601, "message": "nobody is here to answer"}})
 }
@@ -375,7 +366,6 @@ func (b *blocks) codexNotification(msg codexMessage) {
 	}
 }
 
-// codexItem reports an item as it starts and again, complete, as it ends.
 func (b *blocks) codexItem(item codexItem, completed bool) {
 	kind := model.ChatTool
 	switch item.Type {
@@ -397,7 +387,6 @@ func (b *blocks) codexItem(item codexItem, completed bool) {
 	})
 }
 
-// show puts what the item says or does into its block.
 func (item codexItem) show(bl *model.ChatBlock) {
 	switch item.Type {
 	case "agentMessage", "plan":

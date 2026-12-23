@@ -14,9 +14,8 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/storage/sqlcdb"
 )
 
-// Notification is one persistent in-app notification row, possibly representing
-// many coalesced occurrences of the same underlying event. ReadAt is nil when
-// the row is unread; a non-nil pointer is the moment it was marked read.
+// Notification is one in-app notification, possibly many occurrences of the same
+// event. ReadAt is nil while it is unread.
 type Notification struct {
 	ID             string
 	Fingerprint    string
@@ -33,12 +32,10 @@ type Notification struct {
 	ReadAt         *time.Time
 }
 
-// NotificationRepository persists in-app notifications and per-row read state.
 type NotificationRepository interface {
-	// UpsertByFingerprint folds an event into an existing row when one matches
-	// the fingerprint and falls within the coalescing window; otherwise inserts.
-	// ringSize trims the merged occurrence list (0 = no trim). A successful
-	// coalesce clears ReadAt so a fresh occurrence makes the row unread again.
+	// UpsertByFingerprint folds an event into the row with its fingerprint if
+	// that is within window, else inserts one. ringSize trims the occurrence
+	// list (0 = no trim). Folding clears ReadAt, so the row is unread again.
 	UpsertByFingerprint(ctx context.Context, n *Notification, window time.Duration, ringSize int) (created bool, err error)
 	ListNotifications(ctx context.Context, limit int, before string) ([]Notification, error)
 	GetNotificationByID(ctx context.Context, id string) (*Notification, error)
@@ -72,18 +69,14 @@ func decodeOccurrences(s string) ([]time.Time, error) {
 	return ts, nil
 }
 
-// UpsertByFingerprint folds new occurrences into an existing row when one
-// matches the fingerprint and falls within the coalescing window. Otherwise
-// it inserts the supplied notification as a fresh row. The decision and the
-// write happen in a single transaction. A coalesce clears read_at — a new
-// occurrence of a previously-acknowledged event surfaces it again.
+// UpsertByFingerprint decides and writes in one transaction.
 func (db *SQLiteDatabase) UpsertByFingerprint(ctx context.Context, n *Notification, window time.Duration, ringSize int) (bool, error) {
 	if n == nil {
 		return false, errors.New("notification is nil")
 	}
 
-	// Rows are compared as TEXT, so every stored and bound timestamp is UTC
-	// (see utcPtr): the daemon hands in time.Now() in the host's zone.
+	// Rows compare as text, so every timestamp must be UTC (see utcPtr); the
+	// daemon hands in the host's zone.
 	lastOccurredAt := n.LastOccurredAt.UTC()
 	created := false
 	stored := *n
@@ -133,9 +126,8 @@ func (db *SQLiteDatabase) UpsertByFingerprint(ctx context.Context, n *Notificati
 		stored.ID = existing.ID
 		stored.Count = existing.Count + 1
 		stored.Occurrences = merged
-		// Carry the persisted first-seen timestamp so callers (e.g. the in-app
-		// coalescer's SSE payload) match what a later read of the row returns.
-		// run_id follows the newest occurrence, like title and body.
+		// Return what a later read of the row would. run_id follows the newest
+		// occurrence, like title and body.
 		stored.CreatedAt = existing.CreatedAt
 		return q.UpdateNotificationCoalesced(ctx, sqlcdb.UpdateNotificationCoalescedParams{
 			Count:           stored.Count,
@@ -155,9 +147,8 @@ func (db *SQLiteDatabase) UpsertByFingerprint(ctx context.Context, n *Notificati
 	return created, nil
 }
 
-// ListNotifications returns the most recent notifications ordered by id DESC
-// (which is monotonic for ULIDs). When before is non-empty, only rows with
-// id < before are returned (cursor-based pagination).
+// ListNotifications returns the newest first. A non-empty before is the cursor:
+// only rows with a lower id.
 func (db *SQLiteDatabase) ListNotifications(ctx context.Context, limit int, before string) ([]Notification, error) {
 	if limit <= 0 {
 		limit = 50
@@ -201,7 +192,7 @@ func (db *SQLiteDatabase) GetNotificationByID(ctx context.Context, id string) (*
 	return n, nil
 }
 
-// PruneNotificationsByCount keeps the most recent `keep` rows and deletes the rest.
+// PruneNotificationsByCount keeps the newest keep rows.
 func (db *SQLiteDatabase) PruneNotificationsByCount(ctx context.Context, keep int) (int64, error) {
 	if keep <= 0 {
 		return 0, nil
@@ -209,7 +200,7 @@ func (db *SQLiteDatabase) PruneNotificationsByCount(ctx context.Context, keep in
 	return db.q.PruneNotificationsByCount(ctx, int64(keep))
 }
 
-// PruneNotificationsByAge deletes rows whose last_occurred_at is older than the cutoff.
+// PruneNotificationsByAge goes by the last occurrence.
 func (db *SQLiteDatabase) PruneNotificationsByAge(ctx context.Context, olderThan time.Duration) (int64, error) {
 	if olderThan <= 0 {
 		return 0, nil
@@ -218,18 +209,16 @@ func (db *SQLiteDatabase) PruneNotificationsByAge(ctx context.Context, olderThan
 	return db.q.PruneNotificationsByAge(ctx, cutoff)
 }
 
-// CountUnreadNotifications counts rows whose read_at is NULL.
 func (db *SQLiteDatabase) CountUnreadNotifications(ctx context.Context) (int64, error) {
 	return db.q.CountUnreadNotifications(ctx)
 }
 
-// MarkNotificationRead stamps read_at on a single row and returns the updated
-// row. Re-marking an already-read row overwrites the timestamp.
+// MarkNotificationRead returns the updated row. Marking a read row again moves its
+// timestamp.
 func (db *SQLiteDatabase) MarkNotificationRead(ctx context.Context, id string, at time.Time) (*Notification, error) {
 	return db.setNotificationReadAt(ctx, id, &at)
 }
 
-// MarkNotificationUnread clears read_at on a single row and returns it.
 func (db *SQLiteDatabase) MarkNotificationUnread(ctx context.Context, id string) (*Notification, error) {
 	return db.setNotificationReadAt(ctx, id, nil)
 }
@@ -257,7 +246,6 @@ func (db *SQLiteDatabase) setNotificationReadAt(ctx context.Context, id string, 
 	return db.GetNotificationByID(ctx, id)
 }
 
-// MarkAllNotificationsRead stamps read_at on every currently-unread row.
 func (db *SQLiteDatabase) MarkAllNotificationsRead(ctx context.Context, at time.Time) error {
 	return db.q.MarkAllNotificationsRead(ctx, &at)
 }

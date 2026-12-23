@@ -17,26 +17,17 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/textutil"
 )
 
-// Compute answers "what would a cutover do to this box, and what stops it",
-// without touching anything.
-//
-// It returns an error only for a probe that genuinely failed. Every
-// operator-facing "no" is a Blocker inside the value, so --dry-run always
-// prints a plan.
-//
-// Blockers accumulate rather than short-circuit: reporting one at a time turns a
-// migration into a guessing game.
+// Compute answers what a cutover would do to this box and what stops it, without
+// touching anything. It only errors when a probe failed; every operator-facing
+// "no" is a Blocker, and all of them are collected.
 func (c *Cutover) Compute(ctx context.Context) (Plan, error) {
-	// Without systemd as PID 1 (most containers) the install step can only fail
-	// at daemon-reload, after the config and unit are written. Checked before
-	// root, because root cannot fix it.
+	// Without systemd as PID 1 the install would only fail at daemon-reload,
+	// after writing files. Checked before root, because root can't fix it.
 	if c.deps.GOOS == "linux" && !c.deps.SystemdBooted() {
 		return Plan{Opts: c.deps.Opts, Blockers: []Blocker{noSystemdBlocker()}}, nil
 	}
-	// Without root, this process sees only its own crontab and its own
-	// cwd-relative config, so any finding it made would describe a box root
-	// never looks at ("no cron jobs" next to seven of them in /etc/cron.d).
-	// Root is the one thing worth saying.
+	// Without root we would see another config and miss /etc/cron.d, so any
+	// other finding would be wrong.
 	if c.deps.GOOS == "linux" && c.deps.Euid != 0 {
 		return Plan{Opts: c.deps.Opts, Blockers: []Blocker{c.needsRootBlocker()}}, nil
 	}
@@ -52,9 +43,7 @@ func (c *Cutover) Compute(ctx context.Context) (Plan, error) {
 		MasksCron: ev.CronUnit != "",
 		Blockers:  c.blockers(ev),
 	}
-	// The unit plan is what autostart would do, and its steps are the only
-	// description of them anyone should render. Skipped on a blocked plan: it
-	// costs systemctl calls, and a plan nobody can run has no use for it.
+	// Skipped on a blocked plan: it costs systemctl calls nobody needs.
 	if !p.Blocked() {
 		steps, err := c.installStep(ctx, p)
 		if err != nil {
@@ -67,16 +56,14 @@ func (c *Cutover) Compute(ctx context.Context) (Plan, error) {
 	return p, nil
 }
 
-// gatherEvidence takes one look at the machine: the crontabs on it, the config
-// (if any), and the two units that matter. Nothing here decides anything.
+// gatherEvidence looks at the machine. Nothing here decides anything.
 func (c *Cutover) gatherEvidence(ctx context.Context) (Evidence, error) {
 	ev := Evidence{Patterns: config.DefaultCronPatterns(c.deps.Euid, c.deps.Username)}
 
 	cfgPath := c.deps.Opts.Config
 	ev.Scan = c.deps.Scan(ev.Patterns, cfgPath)
 	ev.Sources = DescribeSources(ev.Scan.Files)
-	// Prefer the globs the scan actually resolved, so a scaffolded config names
-	// patterns that mean something on this box.
+	// The globs the scan resolved mean something on this box.
 	if len(ev.Scan.Globs) > 0 {
 		ev.Patterns = ev.Scan.Globs
 	}
@@ -92,29 +79,23 @@ func (c *Cutover) gatherEvidence(ctx context.Context) (Evidence, error) {
 }
 
 // readConfig fills in the config half of the evidence. A config that doesn't
-// load is recorded (ConfigExists true, Cfg nil) rather than returned as an
-// error: it is a blocker, and the plan should still be able to say what it found
-// on the box around it.
-//
-// The order matters. Load runs before anything decides to wire include_cron in,
-// because a surgical edit to a file whose [daemon] header we cannot trust is how
-// you turn a broken config into a differently broken one.
+// load is recorded (ConfigExists true, Cfg nil), not returned as an error: it is
+// a blocker. Load must come before any decision to wire include_cron, so we
+// never edit a file that is already broken.
 func (c *Cutover) readConfig(ev *Evidence, path string) {
 	raw, err := os.ReadFile(path)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		return
 	case err != nil:
-		// Unreadable-but-present (a permission problem, a directory) is evidence,
-		// not a crash: the blocker below names it.
+		// Present but unreadable is evidence for a blocker, not a crash.
 		ev.ConfigExists = true
 		ev.loadErr = err
 		return
 	}
 	ev.ConfigExists = true
 
-	// Whether the operator owns the key is EnsureCronInclude's dry refusal, one
-	// implementation of that probe, in the package that owns the edit.
+	// A dry run of the edit tells whether the operator owns the key.
 	_, adds, err := configedit.EnsureCronInclude(raw, ev.Patterns)
 	ev.CronIncludeDeclared = errors.Is(err, configedit.ErrCronIncludeAlreadySet)
 	ev.CronIncludeAdds = adds
@@ -125,8 +106,7 @@ func (c *Cutover) readConfig(ev *Evidence, path string) {
 		return
 	}
 	ev.Cfg = cfg
-	// "Does this config read crontabs" is answered the only way that can't
-	// drift: ask the loader.
+	// Ask the loader whether this config reads crontabs.
 	ev.ReadFiles = cfg.CronFiles()
 	for _, f := range ev.Scan.Files {
 		if !slices.Contains(ev.ReadFiles, f) {
@@ -135,9 +115,8 @@ func (c *Cutover) readConfig(ev *Evidence, path string) {
 	}
 }
 
-// probeUnits asks the init system about cron and about RunWisp's own service.
-// Skipped entirely on a host that can't do a take-over: there is no systemd to
-// ask, and a plan already carrying BlockerNotLinux has no use for the answer.
+// probeUnits asks the init system about cron and RunWisp's own service. Skipped
+// on a host that can't do a take-over.
 func (c *Cutover) probeUnits(ctx context.Context, ev *Evidence) error {
 	if c.deps.GOOS != "linux" {
 		return nil
@@ -152,20 +131,19 @@ func (c *Cutover) probeUnits(ctx context.Context, ev *Evidence) error {
 	if err != nil {
 		return fmt.Errorf("probe the runwisp service: %w", err)
 	}
-	// The file on disk is not enough: a take-over that failed at daemon-reload
-	// leaves a matching unit systemd never loaded.
+	// The file alone isn't enough: an install that failed at daemon-reload
+	// leaves a unit systemd never loaded.
 	ev.UnitEnabled, ev.ServiceRunning = st.Installed && st.Autostart, st.Running
 	return nil
 }
 
-// blockers is every reason this cutover cannot proceed, in the order an operator
-// would want them explained: the machine first (cheapest and most absolute),
-// then the config, then its contents. Root is settled before this runs.
+// blockers lists every reason not to proceed: the machine first, then the
+// config, then its contents.
 func (c *Cutover) blockers(ev Evidence) []Blocker {
 	var out []Blocker
 
 	if c.deps.GOOS != "linux" {
-		// Nothing below can matter on a host where masking cron is impossible.
+		// Nothing below matters where cron can't be masked.
 		return []Blocker{unsupportedOSBlocker(c.deps.GOOS)}
 	}
 
@@ -184,8 +162,8 @@ func (c *Cutover) blockers(ev Evidence) []Blocker {
 	return out
 }
 
-// needsRootBlocker is the answer for anyone but root: only root can read every
-// crontab, run another account's jobs, and mask cron.
+// needsRootBlocker: only root can read every crontab, run other accounts' jobs
+// and mask cron.
 func (c *Cutover) needsRootBlocker() Blocker {
 	cmd := c.deps.RootCommand
 	if cmd == "" {
@@ -199,9 +177,6 @@ func (c *Cutover) needsRootBlocker() Blocker {
 	}
 }
 
-// unsupportedOSBlocker is the answer on a host where RunWisp cannot retire cron
-// at all. There is nothing to fix, so it names the manual route rather than
-// leaving the operator to find it.
 func unsupportedOSBlocker(goos string) Blocker {
 	details := fmt.Sprintf(
 		"RunWisp retires cron by stopping and masking its systemd unit, and this host runs %s.\n", goos)
@@ -219,9 +194,6 @@ func unsupportedOSBlocker(goos string) Blocker {
 	}
 }
 
-// noSystemdBlocker is the answer on Linux without systemd as PID 1: a container,
-// WSL without systemd, an OpenRC or runit box. There is no unit to install and
-// no cron unit to mask, so it names the by-hand route.
 func noSystemdBlocker() Blocker {
 	return Blocker{
 		Kind:  BlockerNoSystemd,
@@ -237,8 +209,8 @@ func noSystemdBlocker() Blocker {
 	}
 }
 
-// noCronJobsBlocker reports that there is nothing on this box to take over.
-// A missing config is not a blocker: RunWisp writes one itself.
+// noCronJobsBlocker: nothing to take over. A missing config is no blocker,
+// RunWisp writes one itself.
 func noCronJobsBlocker(ev Evidence) Blocker {
 	if ev.CronUnit == "" && !ev.CrontabBinary {
 		return Blocker{
@@ -262,9 +234,8 @@ func noCronJobsBlocker(ev Evidence) Blocker {
 	}
 }
 
-// configBlockers covers the two ways an existing config stops a cutover: it
-// won't load, or it isn't safe to bake into a root-run unit. A missing config is
-// not among them: StepWriteConfig handles it.
+// configBlockers covers a config that won't load or isn't safe to bake into a
+// root-run unit.
 func (c *Cutover) configBlockers(ev Evidence) []Blocker {
 	if !ev.ConfigExists {
 		return nil
@@ -282,8 +253,7 @@ func (c *Cutover) configBlockers(ev Evidence) []Blocker {
 	}
 
 	var out []Blocker
-	// Checked here rather than during path resolution so a --dry-run reports it
-	// alongside everything else instead of dying before it can print a plan.
+	// Checked here so a --dry-run reports it with everything else.
 	if c.deps.Opts.System {
 		if err := c.deps.Trusted(path); err != nil {
 			out = append(out, Blocker{
@@ -302,12 +272,9 @@ func (c *Cutover) configBlockers(ev Evidence) []Blocker {
 	return out
 }
 
-// includeCronMismatchBlocker fires when the operator already maintains an
-// include_cron list and it isn't picking up every crontab on this box.
-//
-// Deliberately not overridable. Masking cron while /etc/cron.d/backup goes
-// unread silently stops that job, which is the one failure mode RunWisp exists
-// to prevent — and the remedy is a paste the blocker prints in full.
+// includeCronMismatchBlocker fires when the operator's own include_cron misses a
+// crontab on this box. Deliberately not overridable: masking cron would silently
+// stop that file's jobs.
 func includeCronMismatchBlocker(path string, ev Evidence) Blocker {
 	return Blocker{
 		Kind: BlockerIncludeCronMissesCrontabs,
@@ -321,20 +288,12 @@ func includeCronMismatchBlocker(path string, ev Evidence) Blocker {
 	}
 }
 
-// cronSourceBlockers reports the cron sources that won't load: the ones refused
-// outright (an untrusted file, an owner this daemon can't become) and the ones
-// skipped job by job. One blocker with one override, because it is one question
-// to the operator — "some of your jobs won't run under RunWisp; hand cron over
-// anyway?"
+// cronSourceBlockers reports the cron sources that won't load, whole files and
+// single jobs, as one blocker with one override.
 //
-// Both halves come from the pre-config scan, which sees them whether or not a
-// runwisp.toml exists yet, so a first `takeover` on a bare box and a re-run
-// reach the same verdict.
-//
-// A loaded config is still consulted, for the skips in a crontab the operator's
-// own include_cron reaches and the machine sweep does not. Deduplicated by the
-// rendered reason: scan and config render the same finding identically, so the
-// same skip counted twice would make the gate disagree with itself.
+// They come from the machine scan, which works without a config, plus the skips
+// only the operator's own include_cron reaches. Deduplicated by reason, since
+// scan and config word the same finding identically.
 func (c *Cutover) cronSourceBlockers(ev Evidence) []Blocker {
 	var out []Blocker
 
@@ -360,10 +319,8 @@ func (c *Cutover) cronSourceBlockers(ev Evidence) []Blocker {
 	return out
 }
 
-// configSteps is the config half of the plan: exactly one of write, wire, or
-// already-done. They are mutually exclusive — configedit refuses to clobber an
-// existing file — so Execute picks its action from the step kind, never from a
-// second look at the disk.
+// configSteps is exactly one of write, wire or already-done. Execute picks its
+// action from the step kind, never from a second look at the disk.
 func (c *Cutover) configSteps(ev Evidence) []Step {
 	sources := "your crontabs"
 	if len(ev.Sources) > 0 {
@@ -391,14 +348,9 @@ func (c *Cutover) configSteps(ev Evidence) []Step {
 	}
 }
 
-// installStep appends the unit half of the plan to the config half.
-//
-// The install is one step carrying autostart's own Plan rather than a restatement
-// of it. A PlanNoop means the unit on disk already matches, which is satisfied
-// only if cron is also already retired: a marker-carrying unit whose cron came
-// back is the reassert case, not "done" (the box would be double-firing). The
-// same goes for a stopped service on a box whose cron is masked: that box runs
-// no jobs at all.
+// installStep carries autostart's own Plan. A matching unit only counts as done
+// when cron is retired and the service runs: a cron that came back fires jobs
+// twice, and a stopped service next to a masked cron fires none.
 func (c *Cutover) installStep(ctx context.Context, p Plan) ([]Step, error) {
 	opts := p.Opts
 	opts.TakeOverCron = p.MasksCron
@@ -412,8 +364,7 @@ func (c *Cutover) installStep(ctx context.Context, p Plan) ([]Step, error) {
 	if p.MasksCron {
 		detail = fmt.Sprintf("Install RunWisp as a system service and retire %s", unitNames(p.Evidence.CronUnit))
 	}
-	// A stopped service is not "done" either: with cron masked, nothing runs the
-	// jobs until RunWisp is back, so a re-run has to start it.
+	// With cron masked, nothing runs the jobs until RunWisp is back.
 	noop := unitPlan.Kind == autostart.PlanNoop && !p.Evidence.CronActive && p.Evidence.UnitEnabled
 	satisfied := noop && (p.Evidence.ServiceRunning || !p.MasksCron)
 	if noop && !satisfied {
@@ -437,8 +388,7 @@ func (c *Cutover) installStep(ctx context.Context, p Plan) ([]Step, error) {
 	return steps, nil
 }
 
-// Indent prefixes every non-empty line of s with pad, and guarantees a trailing
-// newline so callers can concatenate blocks.
+// Indent prefixes every non-empty line with pad and ends with a newline.
 func Indent(s, pad string) string {
 	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
 	for i, ln := range lines {

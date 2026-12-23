@@ -10,7 +10,6 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 )
 
-// RunPhase captures the high-level lifecycle phase of a run.
 type RunPhase string
 
 const (
@@ -19,12 +18,10 @@ const (
 	PhaseEnded   RunPhase = "ended"
 )
 
-// IsTerminal reports whether the phase represents a completed run.
 func (p RunPhase) IsTerminal() bool {
 	return p == PhaseEnded
 }
 
-// EndReason describes why a run ended.
 type EndReason string
 
 const (
@@ -33,76 +30,47 @@ const (
 	ReasonStopped EndReason = "stopped"
 	ReasonTimeout EndReason = "timeout"
 	ReasonCrashed EndReason = "crashed"
-	// ReasonSkipped marks runs that the concurrency policy rejected before
-	// they ever executed (PolicySkip): in the daemon, or in the SDK app when
-	// an sdk unit's previous callback ignored its stop and still runs.
-	// Distinct from ReasonFailed so chronic overlap on a `* * * * *` health
-	// probe doesn't pose as a real failure to retries, notifications, or
-	// dashboards. Exit code is conventionally recorded as -1.
+	// ReasonSkipped: the concurrency policy rejected the run before it executed,
+	// in the daemon or in an SDK app whose previous callback ignored its stop.
+	// Apart from ReasonFailed so overlap doesn't count as a failure. Its exit code
+	// is -1, as for every reason where nothing executed.
 	ReasonSkipped EndReason = "skipped"
-	// ReasonLogOverflow marks runs that log_on_full = "kill" cancelled
-	// because output exceeded log_max_size. Treated as a failure for retry,
-	// notification, and UI purposes — the run failed to stay inside its log
-	// budget — but recorded as a distinct reason so operators can see the
-	// specific cause without inspecting logs.
+	// ReasonLogOverflow: log_on_full = "kill" cancelled a run that printed more
+	// than log_max_size.
 	ReasonLogOverflow EndReason = "log_overflow"
-	// ReasonQueueFull marks runs the queue overflow policy rejected because
-	// the per-task max_queued cap was already full when the firing arrived.
-	// Distinct from ReasonSkipped (which only applies under PolicySkip) so
-	// dashboards can call out queue saturation as its own signal.
+	// ReasonQueueFull: the task's max_queued was already reached.
 	ReasonQueueFull EndReason = "queue_full"
-	// ReasonDSTSkipped marks the suppressed half of a DST fall-back duplicate.
-	// The first wall-clock-equal firing runs normally; the second is recorded
-	// for visibility but never executes — so an operator can see the dedup
-	// happened instead of guessing why the schedule "felt off".
+	// ReasonDSTSkipped: the second half of a DST fall-back duplicate, recorded so
+	// the operator can see it was dropped, never executed.
 	ReasonDSTSkipped EndReason = "dst_skipped"
-	// ReasonDaemonStopped marks runs that were still in flight when the daemon
-	// shut down and exceeded the [daemon] shutdown_timeout window before they
-	// could clean up. Distinct from ReasonStopped (which is operator-initiated
-	// per-run) and ReasonCrashed (which is reserved for unrecoverable kills).
+	// ReasonDaemonStopped: still in flight when [daemon] shutdown_timeout ran out.
+	// ReasonStopped is an operator stopping one run.
 	ReasonDaemonStopped EndReason = "daemon_stopped"
-	// ReasonMissed marks a scheduled cron tick (or a run of consecutive ticks)
-	// that never executed because the daemon was down during its window. It is
-	// detected at restart from persisted history, not at the time of the miss —
-	// a stopped process cannot observe its own absence. The row is a browsable
-	// audit record of the gap, recorded independently of the catch_up re-run
-	// policy (even catch_up = 0 records it). Exit code is conventionally
-	// -1, like other never-executed reasons.
+	// ReasonMissed: one or more cron ticks passed while the daemon was down. Found
+	// at the next boot and recorded whatever catch_up says, 0 included.
 	ReasonMissed EndReason = "missed"
-	// ReasonStartFailed marks the final, FATAL instance run of a service that
-	// fast-failed more than `restart_attempts` times in a row without ever
-	// becoming healthy (reaching `healthy_after` of uptime, or passing its
-	// health_check). The supervisor stops restarting it;
-	// this run row is the durable record of the give-up. Treated as a failure
-	// for retry/notify/station classification.
+	// ReasonStartFailed: the last run of a service instance that failed fast more
+	// than restart_attempts times in a row without getting healthy. The supervisor
+	// no longer restarts it.
 	ReasonStartFailed EndReason = "start_failed"
-	// ReasonUnhealthy marks a service instance its health_check stopped: the
-	// probe never passed within healthy_after, or kept failing (through its
-	// retry_* chain) after it had passed. Treated as a failure, so restart =
-	// "on_failure" restarts it.
+	// ReasonUnhealthy: the health_check stopped the instance. It never passed
+	// within healthy_after, or kept failing through its retry_* chain later on.
 	ReasonUnhealthy EndReason = "unhealthy"
-	// ReasonContainerDown marks a run whose command was to run in a container
-	// that was not running (compose_service with run, while the stack is down
-	// or a deploy is recreating it). Nothing executed. Treated as a failure by
-	// default; `failures = ["-container_down"]` stops it paging.
+	// ReasonContainerDown: a compose_service command had no running container to
+	// run in, e.g. during a deploy. Nothing executed.
 	ReasonContainerDown EndReason = "container_down"
-	// ReasonAgentFailed marks a run whose AI agent could not do its work: it is
-	// signed out, over its usage limit, not installed, or it crashed. The task's
-	// command, if it has one, had succeeded. It is a reason of its own so that
-	// `failures = ["-failed"]`, for a command that often says no, still reports a
-	// dead agent.
+	// ReasonAgentFailed: the AI agent couldn't work (signed out, over its limit,
+	// not installed, crashed) though the task's command succeeded. Its own reason,
+	// so `failures = ["-failed"]` still reports a dead agent.
 	ReasonAgentFailed EndReason = "agent_failed"
-	// ReasonNeedsInput marks a run whose AI agent asked a person to allow
-	// something and got no answer in time. Answering continues the chat in a new
-	// run. Treated as a failure by default, and never retried: the next attempt
-	// would only ask again.
+	// ReasonNeedsInput: the agent asked a person to allow something and got no
+	// answer in time. Answering continues the chat in a new run. Never retried,
+	// since the next attempt would only ask again.
 	ReasonNeedsInput EndReason = "needs_input"
 )
 
-// AllEndReasons is the canonical, ordered list of end-reason values. The order
-// is load-bearing: it determines the enum order in the generated OpenAPI
-// schema and downstream TypeScript types (`packages/common`). Keep new values
-// at the end unless intentionally reordering the API surface.
+// AllEndReasons is ordered: it sets the enum order in the OpenAPI schema and the
+// TypeScript types made from it. Add new values at the end.
 var AllEndReasons = []EndReason{
 	ReasonSuccess,
 	ReasonFailed,
@@ -124,11 +92,8 @@ var AllEndReasons = []EndReason{
 
 const endReasonSchemaName = "EndReason"
 
-// Schema implements huma.SchemaProvider so EndReason appears as a named enum
-// (`components.schemas.EndReason`) in the generated OpenAPI document instead
-// of an inline `enum` repeated at every usage site. Downstream codegen
-// (openapi-typescript → packages/common) picks this up as a single shared
-// type alias.
+// Schema makes EndReason one named enum in the OpenAPI document instead of an
+// inline copy at every use.
 func (EndReason) Schema(r huma.Registry) *huma.Schema {
 	if _, ok := r.Map()[endReasonSchemaName]; !ok {
 		enum := make([]any, len(AllEndReasons))
@@ -144,7 +109,6 @@ func (EndReason) Schema(r huma.Registry) *huma.Schema {
 	return &huma.Schema{Ref: "#/components/schemas/" + endReasonSchemaName}
 }
 
-// TriggeredBy identifies how a run started.
 type TriggeredBy string
 
 const (
@@ -155,29 +119,24 @@ const (
 	TriggeredByStation TriggeredBy = "station"
 	TriggeredByService TriggeredBy = "service"
 	TriggeredByStartup TriggeredBy = "startup"
-	// TriggeredByHook: a caller presented one of the unit's hook_tokens to a
-	// POST /api/hooks/tasks/{name}/<action> route.
+	// TriggeredByHook: a caller used one of the unit's hook_tokens.
 	TriggeredByHook TriggeredBy = "hook"
 )
 
-// Run is the domain representation of an execution. The storage layer keeps a
-// row-shaped twin (sqlcdb.Run with DeletedAt) and converts at the boundary so
-// no consumer outside storage sees row-internal fields.
+// Run is one execution. Storage keeps a row-shaped twin (sqlcdb.Run) and converts
+// at its boundary.
 type Run struct {
 	ID          string     `json:"id"`
 	ExecutionID *string    `json:"executionId,omitempty"`
 	TaskName    string     `json:"taskName"`
 	Status      RunPhase   `json:"status" enum:"pending,running,ended" doc:"Run lifecycle phase"`
 	EndReason   *EndReason `json:"endReason,omitempty"`
-	// IsFailure is the task's failure classification for this run, resolved once
-	// at termination from the task's `failures` policy (Task.IsFailureReason) and
-	// persisted. Every failure-aware consumer — the failed metric, UI attention
-	// badges, notification routing/severity — reads this bit rather than
-	// re-deriving from EndReason, so the classification lives in exactly one place.
+	// IsFailure is the verdict of the task's `failures` policy, set once by End
+	// and stored. Everything that cares about failures reads this bit instead of
+	// judging EndReason again.
 	IsFailure bool `json:"isFailure"`
-	// ExitCode is -1 when the process never ran or was killed by a signal. Signal
-	// is that signal's number, set only for a process killed by one (0 = none).
-	// Persisted for the control plane's execution:update; not exposed over REST.
+	// ExitCode is -1 when the process never ran or a signal killed it. Signal is
+	// that signal's number, 0 for none. Station only, not in REST.
 	ExitCode      int         `json:"exitCode"`
 	Signal        int         `json:"-"`
 	StartedAt     *time.Time  `json:"startedAt,omitempty"`
@@ -187,64 +146,54 @@ type Run struct {
 	RetryAttempt  int         `json:"retryAttempt"`
 	RetryOfRunID  *string     `json:"retryOfRunId,omitempty"`
 	InstanceIndex int         `json:"instanceIndex"`
-	// Params holds the resolved per-execution parameter values used for this
-	// run (identity key → value). Nil for tasks without declared parameters, so
-	// it is omitted from JSON/storage and adds no behaviour for the common case.
+	// Params are the resolved values by parameter key, nil without declared
+	// parameters.
 	Params map[string]string `json:"params,omitempty"`
-	// PeakMemoryBytes and CPUTimeMs are measured for shell runs only (one
-	// process group); nil for other backends, for runs too short to sample,
-	// and for runs recorded before they existed.
+	// PeakMemoryBytes and CPUTimeMs exist for shell runs only; nil when the run
+	// was too short to sample.
 	PeakMemoryBytes *int64 `json:"peakMemoryBytes,omitempty" doc:"Highest resident memory of the run's process group, in bytes. Shell runs only; absent when not measured."`
 	CPUTimeMs       *int64 `json:"cpuTimeMs,omitempty" doc:"User plus system CPU time of the run's processes, in milliseconds. Shell runs only; absent when not measured."`
-	// StdoutLines and StderrLines count the lines the run printed on each
-	// stream, including any the log dropped; nil for runs that never executed
-	// and for runs recorded before they existed.
+	// StdoutLines and StderrLines include lines the log dropped; nil for runs
+	// that never executed.
 	StdoutLines *int64 `json:"stdoutLines,omitempty" doc:"Lines the run printed on stdout, including any the log dropped. Absent for runs that never executed."`
 	StderrLines *int64 `json:"stderrLines,omitempty" doc:"Lines the run printed on stderr, including any the log dropped. Absent for runs that never executed."`
-	// OutputMatched records that a captured output line matched one of the
-	// task's `failures` output patterns. Transient: set by the run manager from
-	// the executor result just before End, which folds it into the persisted
-	// IsFailure bit; never stored or serialized.
+	// OutputMatched: an output line matched one of the task's `failures` patterns.
+	// Never stored: the run manager sets it just before End, which folds it into
+	// IsFailure.
 	OutputMatched bool `json:"-"`
-	// Pgid is the process group the run's process leads and ProcessStart that
-	// leader's boot-qualified start time (bootid.Process), recorded once the
-	// process is up. A daemon booting after a crash uses them to kill a group
-	// the dead daemon left running. Zero/empty for backends without one.
+	// Pgid is the run's process group and ProcessStart its leader's start time
+	// qualified by the boot (bootid.Process). After a crash the next daemon uses
+	// them to kill a group left running. Zero for backends without one.
 	Pgid         int    `json:"-"`
 	ProcessStart string `json:"-"`
-	// StreakID is set on a skipped run (IsSkip): the ID of the first run of
-	// the streak of consecutive skipped runs it belongs to, so lists can show
-	// the streak as one entry. Nil for every other run.
-	StreakID *string `json:"streakId,omitempty" doc:"On a skipped run: the ID of the first run in its streak of consecutive skipped runs. Absent on other runs."`
-	// SkipReason is why the app skipped the run, as an SDK reported it.
+	// StreakID is the first run of the streak a skipped run (IsSkip) belongs to;
+	// nil for every other run.
+	StreakID   *string `json:"streakId,omitempty" doc:"On a skipped run: the ID of the first run in its streak of consecutive skipped runs. Absent on other runs."`
 	SkipReason *string `json:"skipReason,omitempty" doc:"Why the app skipped the run, as the SDK reported it. Absent when the daemon skipped it."`
-	// ChatID is set once an agent worked in the run: the ID of the run that
-	// started the chat, which is the run itself unless it is a reply.
+	// ChatID is set once an agent worked in the run: the run that started the
+	// chat, which is this run unless it is a reply.
 	ChatID *string `json:"chatId,omitempty" doc:"Set when an AI agent worked in this run: the ID of the run that started the chat. Equals the run's own ID unless it is a reply."`
 	// AgentSession is the agent CLI's own session ID, which resumes it.
 	AgentSession *string `json:"-"`
-	// Message is what the operator wrote in an agent chat. Such a run is talk
-	// about the task's work, so it says nothing about the task's health. A late
-	// answer to the agent's question has none: it lets the work itself go on.
+	// Message is what the operator wrote in an agent chat. Such a run says nothing
+	// about the task's health. A late answer to the agent's question has none,
+	// since it lets the work itself go on.
 	Message *string `json:"message,omitempty" doc:"On a reply to an agent chat: what the operator wrote. Absent on other runs, also on one that goes on after a late answer."`
-	// WaitingSince is when the run's agent stopped to ask a person something,
-	// while it waits for the answer.
+	// WaitingSince is when the agent asked a person something; nil once answered.
 	WaitingSince *time.Time `json:"waitingSince,omitempty" doc:"Set while the run's agent waits for a person to allow or refuse something: since when. See the run's chat."`
-	// Reply is what continues the chat in a reply run. Kept only in memory: an
-	// answer the daemon didn't get to is asked for again.
+	// Reply continues the chat in a reply run. In memory only: an answer the
+	// daemon didn't get to is asked for again.
 	Reply *ChatReply `json:"-"`
-	// SkipStreak summarizes the streak this run stands for in a list that
-	// collapses skips (GET /api/runs?collapseSkips=true). Never stored.
+	// SkipStreak is set only in lists that collapse skips; never stored.
 	SkipStreak *SkipStreak `json:"skipStreak,omitempty" doc:"Set when a collapsed list shows this run for a streak of more than one skipped run."`
-	// Overlay adjusts a copy of the task for this run only: the control plane's
-	// overrides of a TOML task (failures, env, log knobs, timeout). Transient
-	// like OutputMatched: never stored, so a run still queued when the daemon
-	// restarts resumes with the TOML values. Nil for every other run.
+	// Overlay adjusts a copy of the task for this run: the station's overrides of
+	// a TOML task. Never stored, so a run still queued at a restart resumes with
+	// the TOML values.
 	Overlay func(*Task) `json:"-"`
 }
 
-// TaskFor returns the task this run executes as: task itself, or a copy with
-// the run's Overlay applied.
+// TaskFor returns the task this run executes as: task, or a copy with Overlay
+// applied.
 func (r *Run) TaskFor(task *Task) *Task {
 	if r.Overlay == nil || task == nil {
 		return task
@@ -254,8 +203,7 @@ func (r *Run) TaskFor(task *Task) *Task {
 	return &cpy
 }
 
-// Duration is EndedAt minus StartedAt; ok is false until the run has both
-// (never started, or still running).
+// Duration's ok is false until the run has both a start and an end.
 func (r *Run) Duration() (d time.Duration, ok bool) {
 	if r.StartedAt == nil || r.EndedAt == nil {
 		return 0, false
@@ -263,11 +211,10 @@ func (r *Run) Duration() (d time.Duration, ok bool) {
 	return r.EndedAt.Sub(*r.StartedAt), true
 }
 
-// NeverStarted reports a failed run whose process never started: the working
-// directory, user or shell couldn't be set up, so there is no exit code (the
-// stored -1 is a placeholder). Displays say "didn't start" instead of a
-// made-up exit code. Only a run whose process started gets line counts, so a
-// process killed by a signal (also -1) still reads as an exit, even silent.
+// NeverStarted reports a failed run whose process never started, because the
+// working directory, user or shell couldn't be set up. The stored -1 is then a
+// placeholder, not an exit code to show. Only a started process gets line counts,
+// which tells it from one killed by a signal (also -1).
 // ponytail: rows recorded before line counts existed also have none, so an
 // old signal kill reads "didn't start"; they age out with retention.
 func (r *Run) NeverStarted() bool {
@@ -277,8 +224,7 @@ func (r *Run) NeverStarted() bool {
 	return *r.EndReason == ReasonFailed || *r.EndReason == ReasonStartFailed
 }
 
-// OutputLines is the number of lines the run printed on stdout and stderr
-// together; ok is false until a finished run has counts.
+// OutputLines counts both streams; ok is false until a finished run has counts.
 func (r *Run) OutputLines() (total int64, ok bool) {
 	if r.Status != PhaseEnded || r.StdoutLines == nil || r.StderrLines == nil {
 		return 0, false
@@ -286,7 +232,6 @@ func (r *Run) OutputLines() (total int64, ok bool) {
 	return *r.StdoutLines + *r.StderrLines, true
 }
 
-// clone copies what p points to. nil stays nil.
 func clone[T any](p *T) *T {
 	if p == nil {
 		return nil
@@ -294,7 +239,7 @@ func clone[T any](p *T) *T {
 	return new(*p)
 }
 
-// Copy creates a deep copy of the Run to prevent data races.
+// Copy is a deep copy, so a reader can't race with the run manager.
 func (r *Run) Copy() *Run {
 	if r == nil {
 		return nil
@@ -320,11 +265,9 @@ func (r *Run) Copy() *Run {
 	return &cpy
 }
 
-// End transitions a run to the ended phase with the given reason and records the
-// task's failure classification (IsFailure) in the same step, so a run can never
-// reach a terminal state without being classified. task may be nil only for a run
-// finalized without an owning task (an orphaned pending run whose task was
-// removed); IsFailure then stays false, which is correct for its ReasonSkipped.
+// End ends the run and records IsFailure in one step, so no run ends without being
+// classified. task is nil only for an orphaned pending run whose task was removed;
+// IsFailure then stays false, which is right for its ReasonSkipped.
 func (r *Run) End(task *Task, reason EndReason, exitCode int, endedAt time.Time) {
 	r.Status = PhaseEnded
 	r.EndReason = &reason
@@ -336,15 +279,14 @@ func (r *Run) End(task *Task, reason EndReason, exitCode int, endedAt time.Time)
 	}
 }
 
-// SkipsPerKeptRun bounds a task's skipped runs when keep_runs is set and
-// keep_skips isn't: at most this many per run keep_runs keeps.
+// SkipsPerKeptRun caps a task's skipped runs per run keep_runs keeps, when
+// keep_skips isn't set.
 const SkipsPerKeptRun = 10
 
-// IsSkip reports a run that ended without executing because a policy or the
-// app chose not to run it (skipped, dst_skipped, queue_full) and that the
-// task doesn't count as a failure. Retention counts these apart from real
-// runs, and consecutive ones form a streak. The SQL in runs_retention.sql,
-// runs.sql and migration 0013 spells out the same set.
+// IsSkip reports a run that a policy or the app chose not to execute and that the
+// task doesn't count as a failure. Retention counts these apart, and consecutive
+// ones form a streak. runs_retention.sql, runs.sql and migration 0013 spell out
+// the same set.
 func (r *Run) IsSkip() bool {
 	if r.Status != PhaseEnded || r.EndReason == nil || r.IsFailure {
 		return false
@@ -357,20 +299,15 @@ func (r *Run) IsSkip() bool {
 	}
 }
 
-// SkipStreak is one collapsed streak of consecutive skipped runs.
 type SkipStreak struct {
 	Count   int64     `json:"count" doc:"Skipped runs in the streak that match the list's filters."`
 	FirstAt time.Time `json:"firstAt" doc:"When the first of them was created."`
 	LastAt  time.Time `json:"lastAt" doc:"When the last of them was created."`
 }
 
-// IsRetryable reports whether a run ended with a reason that warrants
-// re-running it. Skipped runs are excluded — the policy already decided
-// the firing was redundant; another retry just races the original again.
-// Missed runs are excluded too — they never executed, so there is no failed
-// attempt to retry; catch_up already governs whether the tick is re-fired.
-// Queue-full runs are excluded for the same reason as skipped: the queue
-// overflow policy rejected the firing before it ever ran.
+// IsRetryable reports whether running again makes sense. Skipped and queue-full
+// runs are out because the policy already refused the firing; missed runs because
+// nothing was attempted, and catch_up decides about those.
 func (r *Run) IsRetryable() bool {
 	if r.Status != PhaseEnded || r.EndReason == nil {
 		return false
@@ -387,8 +324,8 @@ func (r *Run) IsRetryable() bool {
 // the task's command or count towards its concurrency.
 func (r *Run) IsReply() bool { return r.ChatID != nil && *r.ChatID != r.ID }
 
-// DisplayStatus returns the end reason string when ended, otherwise the phase. A
-// run whose agent waits for an answer reads the same as one that gave up on it.
+// DisplayStatus is the end reason, or the phase of a run that hasn't ended. A run
+// whose agent waits for an answer reads like one that gave up on it.
 func (r *Run) DisplayStatus() string {
 	if r.WaitingSince != nil {
 		return string(ReasonNeedsInput)
@@ -402,23 +339,19 @@ func (r *Run) DisplayStatus() string {
 	return string(r.Status)
 }
 
-// RunActivity counts the runs created in each hour of a window, by outcome,
-// for the dashboard's activity chart. Buckets[i] covers the hour starting
-// Since + i hours.
+// RunActivity counts the runs created in each hour. Buckets[i] is the hour
+// starting Since + i hours.
 type RunActivity struct {
 	Since   time.Time           `json:"since" doc:"Start of the first bucket"`
 	Buckets []RunActivityBucket `json:"buckets" doc:"One bucket per hour, oldest first"`
 }
 
-// RunActivityBucket is one hour of RunActivity.
 type RunActivityBucket struct {
 	Succeeded int64 `json:"succeeded" doc:"Runs that succeeded"`
 	Failed    int64 `json:"failed" doc:"Runs that failed (as in the run summary, missed runs excluded)"`
 	Other     int64 `json:"other" doc:"Every other run: running, skipped, missed, stopped"`
 }
 
-// RunSummary holds aggregate run statistics surfaced by the GET /api/runs
-// summary endpoint.
 type RunSummary struct {
 	Total       int64      `json:"total" doc:"Total number of runs"`
 	Success     int64      `json:"success" doc:"Number of successful runs"`

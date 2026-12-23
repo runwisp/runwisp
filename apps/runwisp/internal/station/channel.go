@@ -3,10 +3,9 @@
 
 package station
 
-// The v1 authentication handshake and the encrypted channel after it (spec:
-// Authentication). The runner token is a pre-shared secret that never crosses
-// the wire, so a forged TLS certificate can neither read the token nor speak
-// for the station.
+// The authentication handshake and the encrypted channel after it. The runner
+// token is a pre-shared secret that never crosses the wire, so a forged TLS
+// certificate can neither read it nor speak for the station.
 
 import (
 	"context"
@@ -27,7 +26,6 @@ const (
 	typeAuthChallenge = "auth:challenge"
 	typeAuthProof     = "auth:proof"
 
-	// maxAuthFrameBytes caps each authentication frame.
 	maxAuthFrameBytes = 4 << 10
 	authNonceBytes    = 32
 )
@@ -38,10 +36,9 @@ var errMalformedToken = errors.New("RUNWISP_STATION_TOKEN is not a runner token 
 // channel is an authenticated connection: every frame is encrypted.
 type channel struct {
 	conn *websocket.Conn
-	// writeMu keeps the send counter and the socket's frame order the same:
-	// a nonce used twice, or frames sent out of counter order, would break
-	// the channel. A one-slot channel rather than a mutex, so a writer
-	// waiting on it (the shutdown goodbye) gives up with its context.
+	// writeMu keeps the send counter and the frame order the same: a reused nonce
+	// or frames out of order would break the channel. A one-slot channel, so a
+	// waiting writer gives up with its context.
 	writeMu chan struct{}
 	send    *psk.Counter
 	// recv is used by one reader at a time: the handshake, then readLoop.
@@ -99,9 +96,8 @@ func unverifiedGoodbye(payload []byte) error {
 	return &goodbyeError{g}
 }
 
-// authenticate runs the three authentication frames on conn and returns the
-// encrypted channel. The station's first encrypted frame is what proves it
-// holds the token key; the caller reads it through the channel.
+// authenticate returns the encrypted channel. The station only proves it holds
+// the token key with its first encrypted frame, which the caller reads.
 func authenticate(ctx context.Context, conn *websocket.Conn, token string) (*channel, error) {
 	org, ok := psk.TokenOrg(token)
 	if !ok {

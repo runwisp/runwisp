@@ -20,15 +20,12 @@ import (
 )
 
 const (
-	// maxTextW keeps prose readable on a wide terminal.
 	maxTextW = 100
 	margin   = 2
-	// askWait is how long the agent waits for an answer (the executor's
-	// agentAskWait).
+	// askWait mirrors the executor's agentAskWait.
 	askWait = 5 * time.Minute
 )
 
-// row is one drawn line of the chat.
 type row struct {
 	text string
 	run  string     // on a turn's first line: its run
@@ -37,7 +34,6 @@ type row struct {
 	log  *model.Run // item opens this run's log instead
 }
 
-// changed has the rows drawn again.
 func (m *Model) changed() {
 	m.rowsW = 0
 	var asked string
@@ -53,7 +49,6 @@ func (m *Model) changed() {
 	}
 }
 
-// SetSize gives the pane w by h cells.
 func (m *Model) SetSize(w, h int) {
 	m.w, m.h = w, h
 	m.input.MaxHeight = min(maxInputH, max(h/3, 1))
@@ -62,12 +57,10 @@ func (m *Model) SetSize(w, h int) {
 
 func (m *Model) textW() int { return max(min(m.w-2*margin, maxTextW), 10) }
 
-// visible is how many rows of the chat show above the bar.
 func (m *Model) visible() int { return max(m.h-len(m.bar()), 1) }
 
 func (m *Model) maxScroll() int { return max(len(m.layout())-m.visible(), 0) }
 
-// View draws the pane, h lines high.
 func (m *Model) View() string {
 	rows := m.layout()
 	if m.reveal != "" && m.chat != nil {
@@ -88,8 +81,8 @@ func (m *Model) View() string {
 	return strings.Join(append(lines, m.bar()...), "\n")
 }
 
-// revealTurn opens a finished turn at its start, where its answer can be read
-// from the top, and one the agent still works on at its end.
+// revealTurn opens a finished turn at its start, so the answer reads from the top,
+// and a running one at its end.
 func (m *Model) revealTurn(rows []row) {
 	m.follow = m.working() && m.last().Run.ID == m.reveal
 	if i := slices.IndexFunc(rows, func(r row) bool { return r.run == m.reveal }); i >= 0 {
@@ -98,7 +91,6 @@ func (m *Model) revealTurn(rows []row) {
 	m.reveal = ""
 }
 
-// layout draws the turns, again only when something changed.
 func (m *Model) layout() []row {
 	if m.rowsW == m.w && m.w > 0 {
 		return m.rows
@@ -118,7 +110,6 @@ func (m *Model) layout() []row {
 	return m.rows
 }
 
-// painter draws turns into rows.
 type painter struct {
 	m    *Model
 	w    int
@@ -136,14 +127,12 @@ func (p *painter) lines(indent int, lines []string) {
 	}
 }
 
-// gap leaves one empty line before what comes next.
 func (p *painter) gap() {
 	if n := len(p.rows); n > 0 && p.rows[n-1].text != "" {
 		p.rows = append(p.rows, row{})
 	}
 }
 
-// text draws plain words as they are.
 func (p *painter) text(text string, fg color.Color) { p.indented(0, text, fg) }
 
 func (p *painter) indented(indent int, text string, fg color.Color) {
@@ -152,8 +141,8 @@ func (p *painter) indented(indent int, text string, fg color.Color) {
 	}
 }
 
-// item draws one line that opens to more: its mark, a name, a summary cut to
-// fit, and at the right what went wrong and a note.
+// item draws one line that opens to more: mark, name, a summary cut to fit, and at
+// the right what went wrong and a note.
 func (p *painter) item(r row, indent int, mark, name, summary, failed, note string) {
 	bg := uikit.ColorBg
 	switch r.item {
@@ -198,7 +187,7 @@ func (p *painter) open(id string, def bool) bool {
 	return def
 }
 
-// endings are how a turn ended when its blocks don't say so themselves.
+// endings are for a turn whose blocks don't say how it ended.
 var endings = map[model.EndReason]string{
 	model.ReasonStopped:       "Stopped.",
 	model.ReasonTimeout:       "Ran out of time.",
@@ -212,10 +201,8 @@ var answered = map[model.ChatAnswer]string{
 	model.ChatDeny:        "Said no.",
 }
 
-// turn draws one turn the way it reads best: the answer first. While the agent
-// works everything shows in order; once it's done, all before its last text
-// folds into one line. A turn without an answer keeps its steps, since they are
-// all there is.
+// turn shows everything in order while the agent works. Once it's done, all before
+// its last text folds into one line. A turn without an answer keeps its steps.
 func (p *painter) turn(t *server.ChatTurn, last bool) {
 	p.gap()
 	first := len(p.rows)
@@ -291,7 +278,6 @@ func (p *painter) command(t *server.ChatTurn, b *model.ChatBlock) {
 	p.item(row{item: t.Run.ID + "/log", log: &t.Run}, 0, "$", "", firstLine(b.Input), failed, note)
 }
 
-// said draws what started the turn: the operator's reply, or the task's prompt.
 func (p *painter) said(t *server.ChatTurn, prompt *model.ChatBlock) {
 	var words string
 	switch {
@@ -348,8 +334,6 @@ func (p *painter) blocks(t *server.ChatTurn, indent int, blocks []model.ChatBloc
 	}
 }
 
-// step draws one thing the agent did: a line that opens to what went in and
-// what came out.
 func (p *painter) step(t *server.ChatTurn, indent int, b *model.ChatBlock) {
 	thinking := b.Kind == model.ChatThinking
 	name, summary := b.Tool, firstLine(b.Input)
@@ -392,10 +376,7 @@ func (p *painter) step(t *server.ChatTurn, indent int, b *model.ChatBlock) {
 	}
 }
 
-// --- the bar under the chat ---
-
-// bar draws the bar under the chat: the agent's question while it has one, else
-// the reply box, else why there is none.
+// bar is the agent's question, else the reply box, else why there is none.
 func (m *Model) bar() []string {
 	if m.chat == nil {
 		return nil
@@ -442,7 +423,6 @@ func (m *Model) questionLines(on func(color.Color, string) string) []string {
 	return append(append(append(lines, input...), ""), m.buttons())
 }
 
-// buttons is the last line of the bar's question.
 func (m *Model) buttons() string {
 	var b strings.Builder
 	for i, a := range answers {
@@ -462,7 +442,6 @@ func (m *Model) buttons() string {
 	return b.String()
 }
 
-// answerAt is the answer button at x, y of the pane, or -1.
 func (m *Model) answerAt(x, y int) int {
 	if y != m.h-2 { // under it is only the bar's empty last line
 		return -1
@@ -478,9 +457,6 @@ func (m *Model) answerAt(x, y int) int {
 	return -1
 }
 
-// --- small helpers ---
-
-// agent is the agent's name.
 func (m *Model) agent() string {
 	if m.chat != nil && m.chat.Agent == model.AgentCodex {
 		return "Codex"
@@ -492,7 +468,6 @@ func (m *Model) clock(t time.Time) string {
 	return t.In(cmp.Or(m.cfg.Loc, time.Local)).Format("15:04")
 }
 
-// lastText is the index of the last text block, or -1.
 func lastText(blocks []model.ChatBlock) int {
 	for i := len(blocks) - 1; i >= 0; i-- {
 		if blocks[i].Kind == model.ChatText {
@@ -502,7 +477,6 @@ func lastText(blocks []model.ChatBlock) int {
 	return -1
 }
 
-// foldLabel reads "7 steps · 31s".
 func foldLabel(blocks []model.ChatBlock) string {
 	steps := 0
 	for _, b := range blocks {
@@ -520,7 +494,6 @@ func foldLabel(blocks []model.ChatBlock) string {
 	return label
 }
 
-// blockDuration is how long a block took, "" while that isn't known.
 func blockDuration(start time.Time, end *time.Time) string {
 	if end == nil {
 		return ""

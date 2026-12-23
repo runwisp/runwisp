@@ -160,6 +160,8 @@ restart_delay = "2s"
 How long an instance must stay up to count as healthy. Reaching it resets the
 restart backoff and the failed-start count used by
 [`restart_attempts`](#restart_attempts).
+With `0`, an instance is healthy as soon as its process starts, so quick exits
+never use up `restart_attempts`.
 
 With a [`health_check`](#health_check), it is the deadline for the first passing
 check instead, and `0` is rejected.

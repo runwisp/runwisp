@@ -18,25 +18,18 @@ import (
 )
 
 const (
-	// DefaultMaxHits caps the result set when the caller did not specify one.
 	DefaultMaxHits = 200
 
-	// MaxHitsCeiling is the hard upper bound enforced by ScanTask. The HTTP
-	// layer enforces its own (tighter) maximum via huma validation, but the
-	// library applies its own clamp so direct callers cannot ask for an
-	// unbounded result set.
+	// MaxHitsCeiling bounds the result whatever a caller asks for.
 	MaxHitsCeiling = 1000
 
-	// ScanWorkers bounds parallel I/O across runs. Four is enough to keep a
-	// single spinning disk saturated and avoids hammering shared SSDs.
+	// ScanWorkers bounds parallel I/O: four keep a spinning disk busy without
+	// hammering an SSD.
 	ScanWorkers = 4
 )
 
-// Hit is one match. TS is the run's CreatedAt in Unix ms; the per-line
-// timestamp would require parsing a timestamp prefix that not every line
-// carries, and the run timestamp is already what sorts the result set
-// newest-first. server.LogSearchHit mirrors these fields and must stay
-// convertible from Hit.
+// Hit is one match. TS is the run's CreatedAt in Unix ms, since not every line
+// has a timestamp. server.LogSearchHit must stay convertible from Hit.
 type Hit struct {
 	RunID  string
 	N      int64
@@ -45,41 +38,28 @@ type Hit struct {
 	TS     int64
 }
 
-// RunRef identifies one run on disk for a task-wide scan. Ordered by the
-// caller — ScanTask preserves that order in its output.
 type RunRef struct {
 	ID        string
 	LogPath   string
 	CreatedAt time.Time
 }
 
-// ScanOpts controls a scan.
 type ScanOpts struct {
-	// MaxHits caps the returned hit slice. Zero or negative falls back to
-	// DefaultMaxHits; values above MaxHitsCeiling are clamped down.
+	// MaxHits <= 0 means DefaultMaxHits; MaxHitsCeiling caps it.
 	MaxHits int
 }
 
-// Cursor is an opaque continuation token. The endpoint encodes it as
-// base64-JSON; ScanTask does not care about the encoding. NextN is the first
-// line of RunID still to scan, so 0 unambiguously means "from the start".
+// Cursor says where the next page starts. NextN is the first line of RunID still
+// to scan.
 type Cursor struct {
 	RunID string `json:"run_id"`
 	NextN int64  `json:"next_n"`
 }
 
-// ScanRun matches one run end-to-end. Stops at maxHits or when ctx is done.
-// The returned slice is ordered by ascending line number — that's the order
-// emitted by logutil.ScanLines and is what the UI displays per-run.
-//
-// Lines numbered below firstN are skipped, so firstN=0 scans the whole run.
-// This is how a paginated cursor resumes mid-run without re-emitting hits
-// the previous page already returned. more=true means the run still has
-// unscanned bytes — the caller can resume from hits[last].N+1.
+// ScanRun scans one run from line firstN, in line order, until maxHits or ctx is
+// done. more=true means it stopped at maxHits: resume from hits[last].N+1.
 func ScanRun(ctx context.Context, run RunRef, m Matcher, maxHits int, firstN int64) (hits []Hit, more bool, err error) {
-	// Clamp here (not only in ScanTask) so direct callers — the station
-	// log-search path reaches ScanRun without going through ScanTask — cannot
-	// ask for an unbounded in-memory result set.
+	// Also clamped here because the station's log search skips ScanTask.
 	maxHits = clampMaxHits(maxHits)
 	tsMs := run.CreatedAt.UnixMilli()
 	hits = make([]Hit, 0, min(maxHits, 16))
@@ -103,9 +83,8 @@ func ScanRun(ctx context.Context, run RunRef, m Matcher, maxHits int, firstN int
 	return hits, more, err
 }
 
-// VisibleText returns line with its ANSI escape sequences removed, so a query
-// matches what the operator sees even when colour codes split the words.
-// Lines without an ESC byte (the common case) are returned as-is.
+// VisibleText strips ANSI escapes, so a query matches what the operator sees
+// even when colour codes split the words.
 func VisibleText(line string) string {
 	if strings.IndexByte(line, 0x1b) < 0 {
 		return line
@@ -121,22 +100,14 @@ func VisibleBytes(line []byte) []byte {
 	return []byte(ansi.Strip(string(line)))
 }
 
-// ScanTask scans `runs` in newest-first order (caller-supplied), running up
-// to ScanWorkers scans in parallel. The result slice is sorted to match the
-// input order; within a run, hits keep their on-disk (ascending-line) order.
-//
-// When the result slice would exceed MaxHits, ScanTask stops scanning
-// further runs, truncates the slice, and emits a Cursor pointing at the
-// next run/line to resume from on the following request.
+// ScanTask scans runs in the given order, ScanWorkers at a time, and returns the
+// hits in that order. At MaxHits it stops and returns a Cursor for the rest.
 func ScanTask(ctx context.Context, runs []RunRef, matcherFactory func() Matcher, opts ScanOpts, startAfterRunID string, firstN int64) ([]Hit, *Cursor, int, error) {
 	maxHits := clampMaxHits(opts.MaxHits)
 	if len(runs) == 0 {
 		return nil, nil, 0, nil
 	}
 
-	// Skip already-consumed runs from a previous page. The cursor's
-	// `firstN` only applies to the run it names; subsequent runs in
-	// the same page restart at line 0.
 	start := runStartIndex(runs, startAfterRunID)
 	if start < 0 {
 		// The cursor's run left the window (retention deleted it). Its line
@@ -157,15 +128,11 @@ func ScanTask(ctx context.Context, runs []RunRef, matcherFactory func() Matcher,
 	return flat, cursor, scanned, nil
 }
 
-// runResult holds one run's hits plus whether the run still has unscanned
-// bytes (its per-run cap was hit).
 type runResult struct {
 	hits []Hit
 	more bool
 }
 
-// clampMaxHits normalizes a caller-supplied cap: non-positive falls back to
-// DefaultMaxHits, oversized clamps down to MaxHitsCeiling.
 func clampMaxHits(maxHits int) int {
 	if maxHits <= 0 {
 		return DefaultMaxHits
@@ -173,8 +140,7 @@ func clampMaxHits(maxHits int) int {
 	return min(maxHits, MaxHitsCeiling)
 }
 
-// runStartIndex returns the index of the run named by startAfterRunID, 0 when
-// the ID is empty, or -1 when it is absent from runs.
+// runStartIndex is 0 for an empty ID and -1 when runs lacks it.
 func runStartIndex(runs []RunRef, startAfterRunID string) int {
 	if startAfterRunID == "" {
 		return 0
@@ -182,16 +148,12 @@ func runStartIndex(runs []RunRef, startAfterRunID string) int {
 	return slices.IndexFunc(runs, func(r RunRef) bool { return r.ID == startAfterRunID })
 }
 
-// scanPending scans every pending run in parallel (bounded by ScanWorkers),
-// returning per-run results in input order plus the count of runs scanned.
-// Only the first run honors firstN; later runs restart at line 0.
+// scanPending scans the runs in parallel and returns their results in input
+// order plus how many it scanned. firstN applies to the first run only.
 //
-// A single hit budget (remaining) is shared across the scans: a run beyond
-// the first ScanWorkers only starts once an earlier scan freed its slot, so
-// it caps itself at what is still missing, or skips entirely once maxHits is
-// satisfied. The initial wave each gets the full maxHits, since sharing a
-// budget between concurrent starts would make results depend on goroutine
-// scheduling.
+// A run beyond the first ScanWorkers starts once an earlier one finished, so it
+// looks only for the hits still missing. The first wave each gets the full
+// maxHits: sharing one budget would make results depend on goroutine timing.
 func scanPending(ctx context.Context, pending []RunRef, matcherFactory func() Matcher, maxHits int, firstN int64) ([]runResult, int, error) {
 	results := make([]runResult, len(pending))
 
@@ -214,11 +176,8 @@ func scanPending(ctx context.Context, pending []RunRef, matcherFactory func() Ma
 			if i >= ScanWorkers {
 				budget := remaining.Load()
 				if budget <= 0 {
-					// Every worker slot this run waited on was freed by a
-					// scan that, combined, already found maxHits hits.
-					// Nothing this run finds would survive flattenResults,
-					// so don't scan it at all — flattenResults still emits a
-					// cursor pointing here since it was never visited.
+					// Earlier runs already found maxHits. flattenResults still
+					// leaves a cursor pointing here.
 					return nil
 				}
 				perRunMax = int(budget)
@@ -241,18 +200,15 @@ func scanPending(ctx context.Context, pending []RunRef, matcherFactory func() Ma
 	return results, scanned, nil
 }
 
-// flattenResults concatenates per-run hits in the caller's run order, stopping
-// once maxHits is reached and emitting a Cursor pointing at the next run/line
-// to resume from. A run that delivered its full per-run cap (more=true) leaves
-// a cursor even when the global slice still has room.
+// flattenResults joins the hits in run order up to maxHits, with a Cursor for
+// the rest. A run that hit its own cap (more) leaves one even with room left.
 func flattenResults(results []runResult, pending []RunRef, maxHits int) ([]Hit, *Cursor) {
 	flat := make([]Hit, 0, maxHits)
 	for i, r := range results {
 		room := maxHits - len(flat)
 		if room <= 0 {
-			// A previous run filled the budget exactly at its boundary. This
-			// run's hits were scanned but not emitted, so resume from its
-			// first line next request rather than silently dropping it.
+			// This run's hits don't fit any more: scan it again from its first
+			// line on the next page rather than drop them.
 			return flat, &Cursor{RunID: pending[i].ID, NextN: 0}
 		}
 		if len(r.hits) <= room {

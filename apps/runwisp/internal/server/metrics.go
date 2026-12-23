@@ -11,29 +11,25 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
 
-// MetricsCollector periodically samples system resource usage into a
-// fixed-capacity ring buffer. All methods are safe for concurrent use.
+// MetricsCollector samples resource use into a fixed-size ring. Safe for
+// concurrent use.
 type MetricsCollector struct {
 	mu      sync.RWMutex
 	samples []model.MetricsSample
 	maxSize int
 	stop    chan struct{}
-	// prev is the sample before, for CPU use between two; only the collector
-	// goroutine touches it.
+	// prev is the last sample; only the collector goroutine touches it.
 	prev   model.MetricsSample
 	prevAt time.Time
 
-	// onSample, when set, is invoked with each freshly collected sample after it
-	// lands in the ring. It runs on the collector goroutine, so it must not
-	// block; the server uses it to fan the sample out over the event bus. Set
-	// before Start (no synchronization with the collector goroutine otherwise).
+	// onSample gets each sample once it is in the ring. It runs on the collector
+	// goroutine, so it must not block, and must be set before Start.
 	onSample func(model.MetricsSample)
-	// record, when set, gets each sample after onSample: the machine history.
-	// Same rules as onSample.
+	// record gets each sample after onSample, for the machine history. Same
+	// rules.
 	record func(model.MetricsSample)
 }
 
-// NewMetricsCollector creates a collector that retains up to maxSize samples.
 func NewMetricsCollector(maxSize int) *MetricsCollector {
 	return &MetricsCollector{
 		samples: make([]model.MetricsSample, 0, maxSize),
@@ -42,19 +38,17 @@ func NewMetricsCollector(maxSize int) *MetricsCollector {
 	}
 }
 
-// Start begins periodic collection at the given interval.
-// It records an initial sample immediately.
+// Start takes the first sample at once.
 func (mc *MetricsCollector) Start(interval time.Duration) {
 	mc.collect()
 	go mc.loop(interval)
 }
 
-// Stop terminates the collection goroutine.
 func (mc *MetricsCollector) Stop() {
 	close(mc.stop)
 }
 
-// Latest returns the newest sample; ok is false before the first.
+// Latest's ok is false before the first sample.
 func (mc *MetricsCollector) Latest() (s model.MetricsSample, ok bool) {
 	mc.mu.RLock()
 	defer mc.mu.RUnlock()
@@ -64,7 +58,7 @@ func (mc *MetricsCollector) Latest() (s model.MetricsSample, ok bool) {
 	return mc.samples[len(mc.samples)-1], true
 }
 
-// History returns a copy of all collected samples (oldest first).
+// History is a copy, oldest first.
 func (mc *MetricsCollector) History() []model.MetricsSample {
 	mc.mu.RLock()
 	defer mc.mu.RUnlock()
@@ -73,9 +67,9 @@ func (mc *MetricsCollector) History() []model.MetricsSample {
 	return out
 }
 
-// loop collects halfway through each interval of the wall clock (at :02.5,
-// :07.5 and so on for 5s), so every 5-second bucket of the machine history gets
-// exactly one sample, however the clock was stepped or the host slept.
+// loop samples halfway through each wall-clock interval (:02.5, :07.5 for 5s), so
+// every 5-second bucket of the machine history gets exactly one sample, however
+// the clock was stepped or the host slept.
 func (mc *MetricsCollector) loop(interval time.Duration) {
 	for {
 		now := time.Now()
@@ -94,8 +88,7 @@ func (mc *MetricsCollector) loop(interval time.Duration) {
 	}
 }
 
-// round1 truncates x to one decimal place, the resolution both the metrics
-// ring and /api/system report CPU/memory percentages at.
+// round1 truncates x to one decimal place.
 func round1(x float64) float64 {
 	return float64(int(x*10)) / 10
 }
@@ -115,8 +108,7 @@ func (mc *MetricsCollector) collect() {
 	}
 	mc.mu.Unlock()
 
-	// Fan out after releasing the lock so a slow subscriber never stalls
-	// collection or History readers.
+	// After releasing the lock, so a slow subscriber can't stall readers.
 	if mc.onSample != nil {
 		mc.onSample(s)
 	}
@@ -125,9 +117,8 @@ func (mc *MetricsCollector) collect() {
 	}
 }
 
-// measureCPU sets CPU use from the change in host CPU time since the sample
-// before, where the platform counts it; elsewhere it adds the estimate up into
-// CPUBusy.
+// measureCPU takes CPU use from the host's CPU time since the last sample, where
+// the platform counts it. Elsewhere it adds the estimate up into CPUBusy.
 func (mc *MetricsCollector) measureCPU(s *model.MetricsSample, now time.Time) {
 	prev, prevAt := mc.prev, mc.prevAt
 	switch {
@@ -139,10 +130,8 @@ func (mc *MetricsCollector) measureCPU(s *model.MetricsSample, now time.Time) {
 	mc.prev, mc.prevAt = *s, now
 }
 
-// populatePlatformStats fills a SystemStats snapshot from the collector's newest
-// sample, so /api/system and the metrics history never disagree; latest may be
-// nil (no collector), or have none yet, and then one is read here. Platform
-// files supply populatePlatformSample.
+// populatePlatformStats uses the collector's newest sample, so /api/system and the
+// history agree. Without one (latest is nil or empty) it reads the host now.
 func populatePlatformStats(stats *model.SystemStats, latest func() (model.MetricsSample, bool)) {
 	var s model.MetricsSample
 	ok := false
@@ -160,16 +149,15 @@ func populatePlatformStats(stats *model.SystemStats, latest func() (model.Metric
 	stats.HostMetrics = s.HostMetrics
 }
 
-// HostSample reads the host once, the way the metrics collector does (CPU from
-// the load average, as for a first sample).
+// HostSample reads the host once, with CPU from the load average as for a first
+// sample.
 func HostSample() model.MetricsSample {
 	var s model.MetricsSample
 	populatePlatformSample(&s)
 	return s
 }
 
-// loadPercent expresses a 1-minute load average as a share of the whole
-// machine, capped at 100: what cpuUsage reports.
+// loadPercent is a 1-minute load average as a share of all cores, at most 100.
 func loadPercent(load1 float64) float64 {
 	return min(load1/float64(runtime.NumCPU())*100, 100)
 }
@@ -180,9 +168,8 @@ func populateFallbackSample(s *model.MetricsSample) {
 	populateFallbackSampleFromMemStats(s, &m)
 }
 
-// populateFallbackSampleFromMemStats is the deterministic core of
-// populateFallbackSample, split out so tests can pass synthetic MemStats
-// instead of racing against the live allocator.
+// populateFallbackSampleFromMemStats is split out so tests can pass their own
+// MemStats.
 func populateFallbackSampleFromMemStats(s *model.MetricsSample, m *runtime.MemStats) {
 	s.MemTotal = m.Sys
 	s.MemUsed = m.Alloc

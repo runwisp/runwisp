@@ -15,7 +15,7 @@ import (
 
 const doubleClickThreshold = 400 * time.Millisecond
 
-func (m *Model) focusSidebar() tea.Cmd {
+func (m *Model) focusSidebar() {
 	m.panelFocus = uikit.PanelSidebar
 	m.sidebar.SetFocused(true)
 	m.execList.SetFocused(false)
@@ -24,10 +24,9 @@ func (m *Model) focusSidebar() tea.Cmd {
 	if m.execView != nil {
 		m.execView.SetFocused(false)
 	}
-	return m.dialogs.SyncMouseState()
 }
 
-func (m *Model) focusMainPanel() tea.Cmd {
+func (m *Model) focusMainPanel() {
 	m.panelFocus = uikit.PanelMain
 	m.sidebar.SetFocused(false)
 	m.homeCursor = -1
@@ -41,10 +40,9 @@ func (m *Model) focusMainPanel() tea.Cmd {
 	if m.execView != nil {
 		m.execView.SetFocused(true)
 	}
-	return m.dialogs.SyncMouseState()
 }
 
-func (m *Model) focusHomeField(index int) tea.Cmd {
+func (m *Model) focusHomeField(index int) {
 	m.panelFocus = uikit.PanelMain
 	m.sidebar.SetFocused(false)
 	m.homeCursor = index
@@ -56,23 +54,19 @@ func (m *Model) focusHomeField(index int) tea.Cmd {
 	if m.execView != nil {
 		m.execView.SetFocused(false)
 	}
-	return m.dialogs.SyncMouseState()
 }
 
-// focusStar moves keyboard focus to the Star button on the Home title row.
-func (m *Model) focusStar() tea.Cmd {
-	cmd := m.focusHomeField(-1)
+func (m *Model) focusStar() {
+	m.focusHomeField(-1)
 	m.starFocused = true
 	m.dashboard.ScrollToTop()
-	return cmd
 }
 
 func (m *Model) applySidebarSelectionChange(prevPage uikit.Page, prevTask string) tea.Cmd {
 	if m.sidebar.ActivePage() == prevPage && m.sidebar.ActiveTask() == prevTask {
-		// Selection didn't move, but if a run's exec log is open, re-selecting the
-		// task closes the log and returns to its detail view.
+		// Re-selecting the task closes its open log and returns to the detail view.
 		if m.execView != nil {
-			return m.closeExecView()
+			m.closeExecView()
 		}
 		return nil
 	}
@@ -84,12 +78,11 @@ func (m *Model) applySidebarSelectionChange(prevPage uikit.Page, prevTask string
 	m.execList.SetFilter(m.sidebar.ActiveTask())
 	m.recalcExecListHeight()
 
-	cmds := []tea.Cmd{m.dialogs.SyncMouseState(), m.fetchExecWindow()}
+	fetch := m.fetchExecWindow()
 	if m.execView != nil {
-		cmds = append(cmds, m.closeExecView())
+		m.closeExecView()
 	}
-	cmds = append(cmds, m.autoOpenService(m.sidebar.ActiveTask()))
-	return tea.Batch(cmds...)
+	return tea.Batch(fetch, m.autoOpenService(m.sidebar.ActiveTask()))
 }
 
 func (m *Model) mainHeaderHeight() int {
@@ -123,19 +116,17 @@ func (m *Model) showConfirmDialog(title, message string, onConfirm tea.Cmd) tea.
 	return nil
 }
 
-// showDangerConfirm is showConfirmDialog for an action that stops, kills or
-// exposes something: the confirm button and accent bar turn red.
+// showDangerConfirm is for an action that stops, kills or exposes something.
 func (m *Model) showDangerConfirm(title, message string, onConfirm tea.Cmd) tea.Cmd {
 	m.dialogs.Show(dlgConfirm, NewConfirmDialog(title, message, onConfirm).Danger())
 	return nil
 }
 
-// activateHeader does what a click on an exec view header item does, or Enter
-// with the item focused.
+// activateHeader is a click on an exec view header item, or Enter on it.
 func (m *Model) activateHeader(item execlist.HeaderFocusItem) tea.Cmd {
 	switch item {
 	case execlist.HeaderFocusBack:
-		return m.closeExecView()
+		m.closeExecView()
 	case execlist.HeaderFocusAction:
 		return m.runExecAction(m.execView.Action())
 	case execlist.HeaderFocusDelete:
@@ -143,14 +134,13 @@ func (m *Model) activateHeader(item execlist.HeaderFocusItem) tea.Cmd {
 	case execlist.HeaderFocusStarted, execlist.HeaderFocusDuration, execlist.HeaderFocusID:
 		return m.copyExecField(item)
 	case execlist.HeaderFocusParams:
-		return m.showRunParams()
+		m.showRunParams()
 	case execlist.HeaderFocusView:
 		m.toggleChatLog()
 	}
 	return nil
 }
 
-// runExecAction asks to confirm an action of the exec view's action button.
 func (m *Model) runExecAction(action execlist.Action) tea.Cmd {
 	switch action {
 	case execlist.ActionStop:
@@ -165,10 +155,9 @@ func (m *Model) runExecAction(action execlist.Action) tea.Cmd {
 	return nil
 }
 
-// triggerRun runs a task now, gated by a confirm dialog. Services confirm via
-// the restart path (a restart kills running instances), and parameterized tasks
-// open the param form — it gathers input and runs on submit, which is itself an
-// explicit confirmation.
+// triggerRun asks before running a task. Services go through restart, which kills
+// running instances; parameterized tasks open the param form, whose submit is the
+// confirmation.
 func (m *Model) triggerRun(taskName string) tea.Cmd {
 	if taskName == "" {
 		return nil
@@ -238,12 +227,9 @@ func (m *Model) confirmStop() tea.Cmd {
 	)
 }
 
-// deleteCurrentRun soft-deletes the run shown in the exec view immediately. The
-// delete is reversible (soft delete + restore), so the result toast offers undo
-// instead of a confirm dialog. It goes through the same bulk/delete selector
-// the Web UI uses for a single run (and this model's own bulk delete),
-// rather than the single-run DELETE /api/runs/{runId} route, so both surfaces
-// exercise one delete path.
+// deleteCurrentRun deletes at once, as a soft delete can be undone from the toast.
+// It uses the bulk/delete selector like the Web UI, so both share one delete
+// path.
 func (m *Model) deleteCurrentRun() tea.Cmd {
 	run := m.currentRun()
 	if run == nil || m.execView == nil || !m.execView.CanDelete() {
@@ -252,16 +238,13 @@ func (m *Model) deleteCurrentRun() tea.Cmd {
 	return m.streams.DeleteRun(run.ID, run.TaskName)
 }
 
-// retryRun re-runs the current execution, gated by a confirm dialog, reproducing
-// its original params.
 func (m *Model) retryRun() tea.Cmd {
 	run := m.currentRun()
 	if run == nil || !run.IsRetryable() {
 		return nil
 	}
 	taskName := run.TaskName
-	// Reproduce the original run exactly: present params carry forward, omitted
-	// ones stay omitted (rather than picking their default back up on re-resolve).
+	// Omitted params stay omitted, rather than picking up their default again.
 	var params map[string]*string
 	if task := m.taskDisplayByName(taskName); task != nil {
 		params = model.SuppliedFromResolved(task.Parameters, run.Params)

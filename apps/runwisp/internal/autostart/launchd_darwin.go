@@ -23,9 +23,8 @@ const (
 	launchdPlistDir    = "Library/LaunchAgents"
 )
 
-// New returns the launchd installer. macOS only ever installs a per-user
-// LaunchAgent today (there is no system-wide LaunchDaemon scope yet), so
-// every unit here is fingerprint-named and the fingerprint is required.
+// New returns the launchd installer. It only installs per-user LaunchAgents,
+// which are fingerprint-named, so the fingerprint is required.
 func New(deps Deps) (Installer, error) {
 	if deps.Home == "" {
 		return nil, errors.New("autostart: HOME is not set")
@@ -43,8 +42,7 @@ type launchdInstaller struct {
 	deps Deps
 }
 
-// ScopeCandidates implements the per-OS half of DetectScope. macOS has no
-// system-wide scope, so the system path is always empty.
+// ScopeCandidates returns no system path: macOS has no system-wide scope.
 func ScopeCandidates(deps Deps) (systemPath, userPath string) {
 	if deps.Fingerprint == "" {
 		return "", ""
@@ -53,30 +51,25 @@ func ScopeCandidates(deps Deps) (systemPath, userPath string) {
 	return "", l.plistPath()
 }
 
-// CronStatus implements Installer. macOS's cron (com.vix.cron) lives under
-// SIP-protected /System/Library/LaunchDaemons, so there is never anything
-// RunWisp can offer to take over here.
+// CronStatus always reports nothing: macOS's cron is SIP-protected, so RunWisp
+// can't take it over.
 func (l *launchdInstaller) CronStatus(_ context.Context) (string, bool, error) {
 	return "", false, nil
 }
 
-// label is the per-instance launchd label, e.g.
-// "com.runwisp.daemon.bright-falcon".
+// label is e.g. "com.runwisp.daemon.bright-falcon".
 func (l *launchdInstaller) label() string {
 	return launchdLabelPrefix + "." + l.deps.Fingerprint
 }
 
-// domain is the launchd domain of the user's session.
 func (l *launchdInstaller) domain() string { return "gui/" + strconv.Itoa(l.deps.Euid) }
 
-// target names this instance's job for launchctl.
 func (l *launchdInstaller) target() string { return l.domain() + "/" + l.label() }
 
 func (l *launchdInstaller) plistPath() string {
 	return filepath.Join(l.deps.Home, launchdPlistDir, l.label()+".plist")
 }
 
-// Render returns the rendered plist without touching disk.
 func (l *launchdInstaller) Render(opts InstallOptions) ([]byte, error) {
 	if opts.Station {
 		return nil, ErrStationUnsupported
@@ -163,7 +156,7 @@ func (l *launchdInstaller) applyInstall(ctx context.Context, plan Plan, out io.W
 	}
 	fmt.Fprintf(out, "Wrote %s\n", plan.UnitPath)
 
-	// bootout is best-effort — silent on first install.
+	// Best-effort: there is nothing to boot out on a first install.
 	_, _, _ = l.deps.Cmd.Run(ctx, "launchctl", "bootout", l.target())
 	if _, stderr, err := l.deps.Cmd.Run(ctx, "launchctl", "bootstrap", l.domain(), plan.UnitPath); err != nil {
 		return fmt.Errorf("launchctl bootstrap: %w: %s", err, string(stderr))
@@ -226,9 +219,9 @@ func (l *launchdInstaller) Uninstall(ctx context.Context, opts UninstallOptions,
 	return nil
 }
 
-// Stop implements Installer: asks launchd to SIGTERM the job. The daemon's
-// graceful shutdown exits 0, and KeepAlive{SuccessfulExit:false} does not
-// respawn successful exits, so the job stays down until login or Restart.
+// Stop has launchd SIGTERM the job. The daemon then exits 0, which
+// KeepAlive{SuccessfulExit:false} does not respawn, so it stays down until
+// login or Restart.
 func (l *launchdInstaller) Stop(ctx context.Context, _ InstallOptions) error {
 	if _, stderr, err := l.deps.Cmd.Run(ctx, "launchctl", "kill", "SIGTERM", l.target()); err != nil {
 		return fmt.Errorf("launchctl kill SIGTERM: %w: %s", err, string(stderr))
@@ -236,8 +229,7 @@ func (l *launchdInstaller) Stop(ctx context.Context, _ InstallOptions) error {
 	return nil
 }
 
-// Restart implements Installer: kickstart -k kills the running instance (if
-// any) and starts a fresh one.
+// Restart uses kickstart -k, which kills a running instance first.
 func (l *launchdInstaller) Restart(ctx context.Context, _ InstallOptions) error {
 	if _, stderr, err := l.deps.Cmd.Run(ctx, "launchctl", "kickstart", "-k", l.target()); err != nil {
 		return fmt.Errorf("launchctl kickstart -k: %w: %s", err, string(stderr))
@@ -245,18 +237,15 @@ func (l *launchdInstaller) Restart(ctx context.Context, _ InstallOptions) error 
 	return nil
 }
 
-// SupportsPasswordDropIn implements Installer. launchd has no unit drop-in
-// mechanism, and rewriting the plist's EnvironmentVariables to embed a secret is
-// out of scope, so the caller tells the operator to set RUNWISP_PASSWORD.
+// SupportsPasswordDropIn is false: launchd has no drop-ins, and the plist is
+// world-readable.
 func (l *launchdInstaller) SupportsPasswordDropIn() bool {
 	return false
 }
 
-// WriteEnvDropIn implements Installer. launchd has no override-directory
-// mechanism analogous to systemd's `<unit>.d/` — carrying RUNWISP_* into the
-// plist would mean rewriting its EnvironmentVariables dict, which is out of
-// scope (and would put any captured secret at the plist's 0644, not 0600).
-// No-op: the caller falls back to telling the operator to set them itself.
+// WriteEnvDropIn is a no-op: launchd has no drop-ins, and the plist's 0644
+// would expose a captured secret. The caller tells the operator to set the
+// variables.
 func (l *launchdInstaller) WriteEnvDropIn(_ context.Context, _ InstallOptions, _ string, _ map[string]string) (string, DropInChange, error) {
 	return "", DropInUnchanged, nil
 }
@@ -290,7 +279,6 @@ func (l *launchdInstaller) Status(ctx context.Context, opts InstallOptions) (Sta
 	return st, nil
 }
 
-// envPathDarwin returns the PATH the LaunchAgent will inherit.
 func envPathDarwin() string {
 	return envPathOrDefault("/usr/local/bin:/usr/bin:/bin:/opt/homebrew/bin")
 }

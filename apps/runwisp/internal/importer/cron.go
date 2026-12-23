@@ -18,103 +18,74 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/textutil"
 )
 
-// CronOptions tunes crontab parsing.
 type CronOptions struct {
-	// System indicates a system crontab (/etc/crontab, /etc/cron.d/*) whose
-	// schedule is followed by a user column before the command. A per-user
-	// `crontab -l` dump has no such column.
+	// System means the lines carry a user column, as in /etc/crontab and
+	// /etc/cron.d/*. A `crontab -l` dump has none.
 	System bool
-	// Detect enables auto-detection of the system-crontab format when System is
-	// false: the parser sniffs the classic `# … user command` header legend (and
-	// switches to system parsing if found), and otherwise warns — via an inline
-	// TODO banner — when a job line looks like it carries a user column. It is
-	// left off when the operator forces the format with --system / --system=false.
+	// Detect sniffs for the system format when System is false: a header legend
+	// with a user column switches to it, and a line that looks like it carries
+	// one only gets a warning. Off when the operator forces the format.
 	Detect bool
-	// Existing carries the entries the live config already defines outside the
-	// machine-owned staging file that a re-import overwrites, so importing the
-	// same crontab twice after a `promote` skips the job it already owns instead
-	// of colliding on the merged load. See Owned.
+	// Existing are the entries the live config already owns, so re-importing a
+	// promoted job skips it. See Owned.
 	Existing Owned
-	// User is the account every job in this crontab runs as, for a source that
-	// carries its owner outside the file's contents — a per-user spool crontab, whose
-	// owner is its filename. Mutually exclusive with System: a file either names a
-	// user per line or has one for the whole file, never both.
+	// User is the account every job runs as, for a spool crontab whose owner is
+	// its filename. Mutually exclusive with System.
 	User string
 	// LookPath returns where name is found on pathList, or "". With it set, a
-	// job whose program cron's PATH can't find but DaemonPATH can gets a note:
-	// it would fail every run with exit 127. Nil skips the check. Normally
-	// LookPathIn and the importing shell's own PATH.
+	// job whose program DaemonPATH has but cron's PATH lacks gets a note: it
+	// would exit 127 on every run. Nil skips the check.
 	LookPath   func(name, pathList string) string
 	DaemonPATH string
-	// OwnerUnknown says the crontab was piped in, so nothing tells whose it is.
-	// Its per-user jobs run as the daemon, and the report says so once.
+	// OwnerUnknown: the crontab was piped in, so its jobs run as the daemon and
+	// the report says so once.
 	OwnerUnknown bool
-	// UserExists reports whether a name identifies an account on this machine. Set
-	// it — normally to SystemUserExists — whenever the crontab being parsed belongs
-	// to the machine doing the parsing, so a system line missing its user column is
-	// recognized by the same rule crond uses: the sixth field has to name a real
-	// account. The shape sniff alone cannot do that job, because `* * * * * echo
-	// hello` in /etc/cron.d hands `echo` to the user column and `echo` is a
-	// perfectly well-shaped login name.
+	// UserExists reports whether name is an account on this machine. Set it for
+	// the machine's own crontabs, so a line missing its user column is caught by
+	// crond's own rule. Shape alone can't tell: in `* * * * * echo hello`, `echo`
+	// is a well-shaped login name.
 	//
-	// Nil means shape-only, for a crontab that isn't this machine's (a file piped in
-	// from another host): the accounts it names are not ours to look up, and
-	// refusing every job on a foreign crontab would make the report useless. The
-	// Detect sniff still asks this machine (SystemUserExists): it only warns.
+	// Nil means shape only, for a crontab from another host. The Detect sniff
+	// still asks this machine, as it only warns.
 	UserExists func(string) bool
-	// OnPath reports whether a name is an executable on PATH. With Detect on, the
-	// sixth token of a per-user line is only flagged as a user column when it is a
-	// real account (UserExists) and not also a program (`date`, `rsync` and
-	// `certbot` are accounts on some hosts and commands on all of them). Nil means
-	// exec.LookPath.
+	// OnPath reports whether a name is an executable on PATH. Detect only flags
+	// a user column that is an account and not also a program: `date` and `rsync`
+	// are both on some hosts. Nil means exec.LookPath.
 	OnPath func(string) bool
-	// NameSuffix names the source in a task name (see CronNameSuffix). With
-	// QualifyNames every derived name carries it (`report-ops`); without, only a
-	// name the live config or another source already owns does, in place of a
-	// positional -2. Either way a name is a function of its source rather than
-	// of how many files were read before it. Leave it empty for a one-off import
-	// of a file with no owner, where -2 is stable because there is only one
-	// file in one order.
+	// NameSuffix names the source in a task name (see CronNameSuffix). Without
+	// QualifyNames only a name that is already taken gets it, in place of a
+	// positional -2. That way a name depends on its source and not on how many
+	// files were read before it. Leave it empty for a one-off import.
 	NameSuffix string
-	// QualifyNames appends NameSuffix to every derived name: a user's crontab or
-	// a /etc/cron.d file, whose jobs belong to someone (see CronNameSuffix). An
-	// anacron job id or a bun-cron title is a name the operator chose, so it is
-	// kept as written.
+	// QualifyNames appends NameSuffix to every derived name. An anacron job id or
+	// a bun-cron title is a name the operator chose, so it is kept as written.
 	QualifyNames bool
-	// Flavor is the cron implementation that has been running this crontab, when
-	// known. It decides what CRON_TZ means; see CronFlavor. Leave it unknown for a
-	// crontab that isn't this machine's.
+	// Flavor decides what CRON_TZ means. Leave it unknown for a crontab that
+	// isn't this machine's.
 	Flavor CronFlavor
-	// HostStat answers the file tests in a distro guard (`test -x
-	// /usr/sbin/anacron || …`) so a job that does nothing on this host is left out
-	// with a note instead of imported (see noopGuard). Set it to os.Stat for this
-	// machine's own crontabs; nil imports every guarded job as written.
+	// HostStat answers the file tests in a distro guard, so a job that does
+	// nothing on this host is left out with a note (see noopGuard). Nil imports
+	// every guarded job as written.
 	HostStat func(string) (fs.FileInfo, error)
 }
 
-// cronWrappers are leading command tokens that don't name the real program, so
-// the name deriver skips past them. Flag tokens (starting with "-") and
-// NAME=value assignments are skipped too. They double as part of the
-// not-a-username denylist used when sniffing for a system-crontab user column.
+// cronWrappers don't name the real program, so the name deriver skips past them.
+// They also can't be a user column.
 var cronWrappers = map[string]bool{
 	"sudo": true, "nice": true, "ionice": true, "flock": true,
 	"env": true, "time": true, "exec": true, "nohup": true,
 }
 
-// cronBuiltins are shell keywords/builtins that stand in front of the real
-// program in a compound command (`cd / && run-parts …`, `test -x foo || …`,
-// `command -v x && x`). The name deriver skips a builtin *and its arguments* —
-// they belong to the guard, not to the job — and resumes at the next command
-// position.
+// cronBuiltins stand in front of the real program (`cd / && run-parts …`,
+// `test -x foo || …`). The name deriver skips a builtin and its arguments and
+// resumes at the next command position.
 var cronBuiltins = map[string]bool{
 	"cd": true, "test": true, "[": true, "[[": true,
 	"command": true, "eval": true, "builtin": true,
 }
 
-// cronInterpreters are common commands that can legitimately open a per-user job
-// (`* * * * * python /app/x.py`) and so must never be mistaken for the user
-// column of a system crontab. Combined with cronWrappers, this keeps the
-// ambiguity warning from firing on ordinary per-user crontabs.
+// cronInterpreters are common commands that open a per-user job (`python
+// /app/x.py`) and must never be mistaken for a user column.
 var cronInterpreters = map[string]bool{
 	"bash": true, "sh": true, "zsh": true, "fish": true, "dash": true,
 	"python": true, "python2": true, "python3": true, "perl": true,
@@ -122,17 +93,14 @@ var cronInterpreters = map[string]bool{
 	"curl": true, "wget": true, "make": true, "go": true, "java": true,
 }
 
-// ParseCrontab converts a crontab into a *Result. It never errors on bad
-// content — malformed lines become Notes so the operator sees them rather than
-// losing them. The io.Reader contract makes it trivial to feed `crontab -l`
-// over a pipe.
+// ParseCrontab converts a crontab into a *Result. Malformed lines become notes in
+// the report, not errors.
 func ParseCrontab(r io.Reader, opts CronOptions) (*Result, error) {
 	res := &Result{}
 	cp := &crontabParser{
-		res:   res,
-		names: newNamer(res, opts.Existing, clashSuffix(opts)),
-		opts:  opts,
-		// system can be flipped on mid-parse when Detect spots the header legend.
+		res:    res,
+		names:  newNamer(res, opts.Existing, clashSuffix(opts)),
+		opts:   opts,
 		system: opts.System,
 		env:    map[string]string{},
 	}
@@ -150,7 +118,7 @@ func ParseCrontab(r io.Reader, opts CronOptions) (*Result, error) {
 	cp.bannerIfAmbiguous()
 	if cp.proseJobs && !cp.cronShaped {
 		// A README or a script, not a crontab: its rows would be prose read as
-		// schedules, so one note replaces them.
+		// schedules.
 		res.items, res.blocks = nil, nil
 		res.fileNote(NoteNotACrontab, "this doesn't look like a crontab: no line is a cron "+
 			"schedule followed by a command, so nothing was imported.")
@@ -163,59 +131,47 @@ func ParseCrontab(r io.Reader, opts CronOptions) (*Result, error) {
 	return cp.res, nil
 }
 
-// crontabParser carries the running state of a single crontab parse so the
-// per-line classification stays out of ParseCrontab's hot loop.
+// crontabParser is the running state of one crontab parse.
 type crontabParser struct {
 	res   *Result
 	names *namer
 	opts  CronOptions
 
 	system bool
-	// ambiguous is set once for the file; lineAmbiguous for the line being fed.
-	// Both exist because the two readers need different things: the operator
-	// reviewing an import wants one banner at the top of the file, and the live
-	// cron loader has no reader at all — it needs to know *which* rows are
-	// suspect, because those are the ones it must not schedule.
+	// ambiguous is for the whole file and gives an import one banner at the top.
+	// lineAmbiguous is for the line being fed: the live cron loader must know
+	// which rows not to schedule.
 	ambiguous     bool
 	lineAmbiguous bool
-	// line is the 1-based number of the line being fed, stamped onto each row so a
-	// job can be named as `file:line`. Parser state rather than a parameter: every
-	// row-opening path is several calls deep, and threading it would put the same
-	// argument on a dozen signatures for one field.
+	// line is the 1-based number of the line being fed, stamped onto each row.
 	line int
 
 	env      map[string]string
 	shell    string
 	timezone string
-	// timezoneErr is why the crontab's CRON_TZ can't be used, checked once
-	// where it's assigned rather than per job.
+	// timezoneErr is why the crontab's CRON_TZ can't be used.
 	timezoneErr    error
 	cronTZNoted    bool   // the CRON_TZ-ignored note was already added for this file
 	pendingComment string // a "# ..." line directly above a job
-	// mailto is the MAILTO in force for the next job, "" when unset or set to
-	// cron's "mail nobody".
+	// mailto is the MAILTO in force for the next job, "" for none.
 	mailto string
 
-	// anacron is set for an anacrontab (see ParseAnacrontab): its jobs catch up a
-	// missed run instead of skipping it.
+	// anacron is set for an anacrontab (see ParseAnacrontab).
 	anacron bool
-	// jobName names the job being fed after its anacrontab job-id instead of its
-	// command; approxPeriod says its period was only approximated.
+	// jobName is the anacrontab job-id to name the job after. approxPeriod means
+	// its period was only approximated.
 	jobName      string
 	approxPeriod bool
-	// cronShaped is set once any job line's schedule looks like cron fields,
-	// valid or not; proseJobs once one splits like a job but its "schedule" is
-	// words. With the second and not the first, the file isn't a crontab.
+	// cronShaped is set once a job line's schedule looks like cron fields, valid
+	// or not, and proseJobs once one is words. Only the second means the file
+	// isn't a crontab.
 	cronShaped, proseJobs bool
 }
 
-// addItem opens a report row for the line currently being fed, stamped with its
-// line number.
 func (cp *crontabParser) addItem(source string) itemRef {
 	return cp.res.addItemAt(source, cp.line)
 }
 
-// feedLine classifies one raw crontab line and routes it to the right handler.
 func (cp *crontabParser) feedLine(raw string) {
 	line := strings.TrimSpace(raw)
 	if line == "" {
@@ -226,15 +182,13 @@ func (cp *crontabParser) feedLine(raw string) {
 		cp.handleComment(line)
 		return
 	}
-	// Environment assignment: NAME = value, with an "=" before any
-	// whitespace-separated command would appear. Cron treats these as
-	// settings, not jobs.
+	// Before job parsing: cron treats NAME = value as a setting.
 	if name, value, ok := cronEnvLine(line); ok {
 		cp.handleEnv(name, value)
 		return
 	}
-	// In per-user mode, flag a line that looks like it smuggles a user column
-	// rather than silently folding the username into the command.
+	// In per-user mode, flag a line that seems to carry a user column rather
+	// than silently folding the username into the command.
 	cp.lineAmbiguous = cp.opts.Detect && !cp.system && cp.looksLikeUserColumn(line)
 	cp.ambiguous = cp.ambiguous || cp.lineAmbiguous
 	cp.handleJob(line)
@@ -242,12 +196,9 @@ func (cp *crontabParser) feedLine(raw string) {
 
 func (cp *crontabParser) handleComment(line string) {
 	comment := strings.TrimSpace(strings.TrimPrefix(line, "#"))
-	// The column legend crontabs print above their jobs (`# m h dom mon dow
-	// command`, `# m h dom mon dow user command`, or Debian's `# * * * * *
-	// user-name command to be executed`) is never a job description: drop it in
-	// every mode, or it rides onto the next job as one. Only a legend with a user
-	// column, and only when sniffing, also flips on system parsing; forcing the
-	// format leaves that decision to the caller.
+	// A column legend (`# m h dom mon dow command`) is never a job description,
+	// so drop it. One with a user column also switches on system parsing, but
+	// only when sniffing.
 	if legend, hasUser := isCronHeaderLegend(comment); legend {
 		if hasUser && cp.opts.Detect && !cp.system {
 			cp.system = true
@@ -265,9 +216,8 @@ func (cp *crontabParser) handleComment(line string) {
 	cp.pendingComment = comment
 }
 
-// isCommentedOutJob reports whether a comment body is a disabled job line
-// (`#15 3 * * * /srv/backup.sh`). Real crontabs are full of them, and one sitting
-// above a live job must not describe it.
+// isCommentedOutJob reports a disabled job line (`#15 3 * * * /srv/backup.sh`),
+// which must not become the description of the live job below it.
 func isCommentedOutJob(comment string) bool {
 	j, ok := splitCronJobLine(comment, false)
 	if !ok {
@@ -276,8 +226,8 @@ func isCommentedOutJob(comment string) bool {
 	return j.runOnStart || cronspec.Validate(j.schedule, "") == nil
 }
 
-// isRunwispMarker reports whether a comment is the `# runwisp: …` note promote
-// leaves above a job it moved out of this crontab.
+// isRunwispMarker reports the `# runwisp: …` note promote leaves above a job it
+// moved out of this crontab.
 func isRunwispMarker(comment string) bool {
 	return strings.HasPrefix(comment, "runwisp:")
 }
@@ -295,21 +245,16 @@ func (cp *crontabParser) handleEnv(name, value string) {
 		cp.mailto = mailtoAddr(value)
 		cp.noteMailto(cp.mailto)
 	case "CRON_TZ":
-		// Both cronie and Debian cron hand it to the job as a plain variable.
 		cp.env[name] = value
 		if cp.opts.Flavor == CronFlavorDebian {
-			// Debian cron has no CRON_TZ support and fires in the system zone, so
-			// the job keeps firing when it did.
+			// Debian cron has no CRON_TZ support and fires in the system zone.
 			cp.noteCronTZIgnored(value)
 			break
 		}
-		// cronie schedules the table in CRON_TZ.
 		cp.timezone = value
-		// Validated by the same helper the scheduler and config loader use.
 		cp.timezoneErr = cronspec.Validate("* * * * *", value)
 	default:
-		// TZ included: no cron schedules by it (cronie, Debian and vixie all
-		// fire in the daemon's zone, or CRON_TZ); it only reaches the command.
+		// TZ included: no cron schedules by it, it only reaches the command.
 		cp.env[name] = value
 	}
 	cp.pendingComment = ""
@@ -322,17 +267,15 @@ func (cp *crontabParser) handleJob(line string) {
 		cp.res.cronMails = true
 	}
 	if !parsed {
-		// A line the operator wrote that RunWisp can't read is still a job, so it
-		// gets a row rather than a note at the bottom of the report — carrying the
-		// line verbatim, since deciding which half of it matters is exactly the
-		// job the parser just failed at.
+		// A line we can't read is still a job, so it gets a row with the line
+		// verbatim.
 		cp.addItem(line).note(NoteLineUnparseable,
 			"this isn't a schedule followed by a command, so nothing was imported for it.")
 	}
 }
 
-// mailtoAddr normalizes a MAILTO value, mapping both spellings of cron's "mail
-// nobody" (an empty value and a literal "") to "".
+// mailtoAddr maps both spellings of cron's "mail nobody" (an empty value and a
+// literal "") to "".
 func mailtoAddr(value string) string {
 	addr := strings.TrimSpace(value)
 	if addr == `""` {
@@ -354,21 +297,10 @@ func (cp *crontabParser) noteCronTZIgnored(value string) {
 			"CRON_TZ to the job.")
 }
 
-// noteMailto explains what happens to a crontab's MAILTO.
-//
-// The note deliberately hands over the exact TOML rather than naming a feature.
-// "Wire a notifier instead" is the shape of advice that reads as complete and
-// leaves the operator to go and find out that a notifier needs a type, an id, a
-// from and a route — at which point the mail their crontab was sending has been
-// off for a week.
-//
-// An empty MAILTO is cron's "mail nobody", which RunWisp already matches, so it
-// gets no note at all.
-//
-// The importer stops at telling: writing [notifiers.mta] would mean an import
-// reaching into daemon-wide settings, which is the line Phase A drew when it
-// stopped emitting [defaults] and [daemon]. It is also the operator's
-// identity to choose, not a machine-owned staging file's.
+// noteMailto explains what happens to a crontab's MAILTO. It hands over the exact
+// TOML for a notifier, because until one exists the mail is simply off. The
+// importer doesn't write it: that is a daemon-wide setting and the operator's
+// choice. An empty MAILTO matches RunWisp's behaviour and gets no note.
 func (cp *crontabParser) noteMailto(addr string) {
 	if addr == "" {
 		return
@@ -395,9 +327,9 @@ func (cp *crontabParser) bannerIfAmbiguous() {
 		"  `runwisp import cron --system`.")
 }
 
-// nameJob picks the task name for a job line from the derived base, the
-// pending comment, and the job's legacy names. It also returns the description
-// to keep: a bun-cron marker names the job, so it isn't kept as one.
+// nameJob picks the task name from the derived base, the pending comment and the
+// job's legacy names. It also returns the description to keep: a bun-cron marker
+// names the job, so it isn't kept as one.
 func (cp *crontabParser) nameJob(base, command, asWritten string, id OwnedEntry) (string, string, []namedEntry) {
 	description := cp.pendingComment
 	if cp.jobName != "" {
@@ -405,7 +337,7 @@ func (cp *crontabParser) nameJob(base, command, asWritten string, id OwnedEntry)
 		return base, description, cp.legacyNames(base, base, command, asWritten, id)
 	}
 	if title, bun := strings.CutPrefix(description, "bun-cron: "); bun {
-		// Bun.cron() marks each job it writes with "# bun-cron: <title>"; the title names it.
+		// Bun.cron() marks each job it writes with "# bun-cron: <title>".
 		base = finalizeTaskName(title, base)
 		return base, "", cp.legacyNames(base, base, command, asWritten, id)
 	}
@@ -419,20 +351,10 @@ func (cp *crontabParser) nameJob(base, command, asWritten string, id OwnedEntry)
 	return base, description, legacy
 }
 
-// importJob turns one schedule+command line into its [tasks.NAME] block plus,
-// when the crontab set SHELL / CRON_TZ / env vars in effect above it, the
-// matching per-task fields and a [tasks.NAME.env] child block. Cron applies
-// those settings to every job that follows them in the file, so the state is
-// snapshotted at the job's position rather than folded globally.
-//
-// There is no daemon-wide counterpart: a crontab's SHELL, CRON_TZ, and
-// top-of-file env vars are folded onto the individual tasks here rather than
-// becoming [defaults] / [daemon] singletons. That keeps every imported task
-// self-contained — and safe to live in an included staging file, which the config
-// loader forbids from setting those singletons at all.
-//
-// It reports whether the line was a job; false means the line couldn't be read
-// as one, which the caller turns into its own report row.
+// importJob turns one job line into its [tasks.NAME] block, with the SHELL,
+// CRON_TZ and env vars in effect at that point in the file. They go onto the task
+// and never into [defaults] or [daemon], which an included staging file may not
+// set. It returns false when the line isn't a job.
 func (cp *crontabParser) importJob(line string) bool {
 	j, ok := splitCronJobLine(line, cp.system)
 	if !ok {
@@ -442,20 +364,17 @@ func (cp *crontabParser) importJob(line string) bool {
 	if cp.noteSuspectUserColumn(line, j.user) {
 		return true // a row was added; nothing to emit for a line this shape
 	}
-	// Everything downstream — the derived name, the report row, the emitted
-	// `run` — works from what crond would actually execute, not from the raw
-	// field. See splitCronPercent.
+	// Everything below works from what crond would execute, not the raw field.
 	cc := cronCommand{run: j.command}
 	if !cp.anacron { // anacron hands the command to sh as is; '%' means nothing to it
 		cc = splitCronPercent(j.command)
 	}
 	command := cc.run
-	// A leading `cd DIR &&` becomes the task's working_dir; what is left is the
-	// command RunWisp runs, so it is also what identifies the entry on re-import.
+	// What is left after a leading `cd DIR &&` is what RunWisp runs, so it also
+	// identifies the entry on re-import.
 	cwd, asWritten := splitLeadingCd(command)
-	// Cron mails what a job prints, so `>/dev/null 2>&1` was there to keep it
-	// quiet. RunWisp sends no mail, and output thrown away is output no run log
-	// can show, so the redirect goes. See dropDevNullRedirect.
+	// `>/dev/null 2>&1` was there to stop cron's mail. RunWisp sends none, and
+	// the redirect would leave the run log empty.
 	run, devNull := dropDevNullRedirect(asWritten)
 	cc.run = run
 
@@ -464,8 +383,6 @@ func (cp *crontabParser) importJob(line string) bool {
 		cp.addItem(base).note(NoteNoopHere, why+", so its guard makes it do nothing on this box")
 		return true
 	}
-	// The per-line user column, or the whole file's owner for a spool crontab.
-	// applyOwner resolves which, so buildJob doesn't have to know the difference.
 	owner := cp.applyOwner(j)
 	id := OwnedEntry{Kind: model.KindTask, Run: run, User: owner, Schedule: cronSchedule(j.schedule, j.runOnStart)}
 	base, description, legacy := cp.nameJob(base, command, asWritten, id)
@@ -480,9 +397,8 @@ func (cp *crontabParser) importJob(line string) bool {
 				"Re-run with --system to split it out, or --system=false to accept it as written.")
 	}
 	b := block{header: "tasks." + name}
-	// The note only lives in this import's report; the comment above the table
-	// travels with it through promote, so a failed run with an empty log still
-	// says where its output went.
+	// The note only lives in this report. The comment travels with the table
+	// through promote.
 	if devNull != "" {
 		ref.note(NoteDevNullDropped,
 			"dropped "+devNull+": cron used it to stop mail, and RunWisp sends none, so the run's log shows the output.")
@@ -509,17 +425,13 @@ func (cp *crontabParser) importJob(line string) bool {
 	if owner != "" {
 		b.set("user", tomlString(owner))
 	}
-	// A relative SHELL was already flagged in handleEnv; only an absolute path
-	// becomes a per-task shell.
+	// A relative SHELL was already flagged in handleEnv.
 	if cp.shell != "" && filepath.IsAbs(cp.shell) {
 		b.set("shell", tomlString(cp.shell))
 	}
-	// crond hands a job PATH, SHELL, HOME and LOGNAME and nothing else, so a job
-	// that worked under cron was written against that environment. Inheriting
-	// the daemon's instead — RunWisp's own default — is how an import that looks
-	// clean starts behaving differently the first time the daemon is launched
-	// from a different shell. Any PATH= the crontab set lands in the task's own
-	// env and layers over this.
+	// crond hands a job PATH, SHELL, HOME and LOGNAME and nothing else, so start
+	// from a clean environment too. A PATH= from the crontab lands in the task's
+	// own env and layers over it.
 	b.set("env_base", tomlString(string(model.EnvBaseClean)))
 	cp.applyWorkingDir(&b, cwd)
 	cp.applyFiringPolicies(&b, !j.runOnStart)
@@ -530,9 +442,8 @@ func (cp *crontabParser) importJob(line string) bool {
 }
 
 // noteProgramNotOnPath flags a job whose program cron's PATH can't find but the
-// daemon's can, the php:* image case: php is in /usr/local/bin, cron's PATH is
-// /usr/bin:/bin, and every run exits 127 with the "not found" usually sent to
-// /dev/null. Real cron fails the same way; the note says why before it does.
+// daemon's can. In the php:* images php is in /usr/local/bin and cron's PATH is
+// /usr/bin:/bin, so every run exits 127, in real cron too.
 func (cp *crontabParser) noteProgramNotOnPath(b *block, ref itemRef, run string) {
 	if cp.opts.LookPath == nil {
 		return
@@ -563,21 +474,20 @@ func (cp *crontabParser) noteProgramNotOnPath(b *block, ref itemRef, run string)
 	b.lead = append(b.lead, prog+" is in "+dir+", not on this task's PATH ("+jobPath+"); set PATH in the crontab or in env.")
 }
 
-// noLauncher treats every program as itself, for callers that want the program
-// a job runs rather than the name it gets.
+// noLauncher is for callers that want the program a job runs rather than the
+// name it gets.
 func noLauncher(string) (func([]string) string, bool) { return nil, false }
 
-// legacyNames are the names older releases gave this job, so a task one of them
-// imported or promoted is recognized as this job rather than run twice:
+// legacyNames are the names older releases gave this job, so a task imported or
+// promoted under one is recognized rather than run twice:
 //   - v18 is RunWisp 1.8 and earlier's name, which kept the cd in run and named
 //     PHP console jobs `php`.
 //   - v110 is the 1.9/1.10 name: bare, or with the source's suffix when another
-//     file had taken it first. Its in-file -2 is left out: that one depended on
-//     line order in a way this release no longer reproduces.
+//     file had taken it first. Its in-file -2 is left out because it can't be
+//     reproduced.
 func (cp *crontabParser) legacyNames(v18, v110, command, asWritten string, id OwnedEntry) []namedEntry {
 	old := id
 	old.Run = command
-	// RunWisp 1.10 and earlier kept the /dev/null redirect in run.
 	kept := id
 	kept.Run = asWritten
 	out := []namedEntry{{name: v18, id: old}, {name: v110, id: id}, {name: v110, id: kept}}
@@ -587,9 +497,8 @@ func (cp *crontabParser) legacyNames(v18, v110, command, asWritten string, id Ow
 	return out
 }
 
-// clashSuffix is what a name another source already owns gets appended. A
-// qualified source's names already carry its suffix, so a clash there (rare:
-// /etc/cron.d/ops against ops's crontab) is numbered instead of doubling it.
+// clashSuffix is appended to a name another source owns. A qualified source's
+// names already carry its suffix, so a clash there is numbered instead.
 func clashSuffix(opts CronOptions) string {
 	if opts.QualifyNames {
 		return ""
@@ -597,7 +506,6 @@ func clashSuffix(opts CronOptions) string {
 	return opts.NameSuffix
 }
 
-// cronJobLine is one crontab job line, split into the parts RunWisp maps.
 type cronJobLine struct {
 	schedule   string // five fields or an @descriptor; empty when runOnStart
 	user       string // the system-crontab user column; empty in per-user mode
@@ -605,14 +513,9 @@ type cronJobLine struct {
 	runOnStart bool // set by @reboot
 }
 
-// splitCronJobLine splits a crontab job line into schedule, user, and command.
-// It handles both the `@keyword command` shorthand (where @reboot maps to
-// run-on-start and @annually/@midnight normalize to their canonical names) and
-// the classic five-field schedule.
-//
-// In system mode it peels the user column off *both* forms: Vixie cron allows
-// `@reboot root /usr/bin/foo` in /etc/crontab and /etc/cron.d. The user comes
-// from this one split so a short @reboot line and a long one agree on it.
+// splitCronJobLine splits a job line into schedule, user and command, for both the
+// @keyword shorthand and the five-field form. In system mode it peels the user
+// column off both, since `@reboot root /usr/bin/foo` is valid in /etc/crontab.
 func splitCronJobLine(line string, system bool) (cronJobLine, bool) {
 	if strings.HasPrefix(line, "@") {
 		return splitCronDescriptorLine(line, system)
@@ -633,8 +536,6 @@ func splitCronJobLine(line string, system bool) (cronJobLine, bool) {
 	return j, true
 }
 
-// splitCronDescriptorLine handles the `@keyword command` shorthand form of a
-// crontab job line. See splitCronJobLine for the system-mode user-column rules.
 func splitCronDescriptorLine(line string, system bool) (cronJobLine, bool) {
 	tok, rest, ok := splitFields(line, 1)
 	if !ok {
@@ -663,16 +564,11 @@ func splitCronDescriptorLine(line string, system bool) (cronJobLine, bool) {
 	return j, true
 }
 
-// applyCommand sets `run` and reports how crond's '%' rules changed it. It is
-// the command-field sibling of applySchedule/applyTimezone: the field and the
-// note about the field are set together, so the emitted TOML and the report row
-// cannot describe different commands.
+// applyCommand sets `run` and notes how crond's '%' rules changed it.
 func (cp *crontabParser) applyCommand(b *block, ref itemRef, cc cronCommand) {
 	if cc.stdin != "" {
-		// The command is emitted as crond would have run it — cut at the '%' —
-		// rather than verbatim, because a verbatim import runs something crond
-		// never ran. What that costs is the input, so the input is what the TODO
-		// names, quoted so an embedded newline is legible on one line.
+		// Cut at the '%', because running the field verbatim would run something
+		// crond never ran. The lost input is quoted in the TODO.
 		b.setComment("run", tomlVerbatimString(cc.run),
 			"TODO: crond also piped "+strconv.Quote(cc.stdin)+" to this on stdin.")
 		ref.note(NotePercentStdin,
@@ -695,22 +591,13 @@ func (cp *crontabParser) applyCommand(b *block, ref itemRef, cc cronCommand) {
 	}
 }
 
-// noteSuspectUserColumn reports whether a system crontab line's sixth field is
-// too unlike a username to be treated as one, adding the row that says so.
+// noteSuspectUserColumn reports, and adds a row for, a system crontab line whose
+// sixth field can't be a username. `0 3 * * * /usr/bin/foo bar` without its user
+// column would put `/usr/bin/foo` in `user` and fail on every firing.
 //
-// A /etc/cron.d line written without its user column reads as
-// `0 3 * * * /usr/bin/foo bar`, and a six-field split hands `/usr/bin/foo` to
-// `user =` and `bar` to `run =`. config.Load accepts that, so the job would
-// fail at run time as `unknown user "/usr/bin/foo"` on every firing.
-//
-// Nothing is emitted for such a line: both halves of the split are wrong, and
-// crond itself skips a malformed line, which keeps the rest of the file
-// importable.
-//
-// The shape sniff alone misses `* * * * * echo "ticked"` (user `echo` is a
-// valid login name by shape). When the caller can look accounts up
-// (CronOptions.UserExists), the field also has to be an account, which is the
-// rule crond applies before it declines the line.
+// Nothing is emitted for such a line; crond skips it too. The shape check misses
+// `* * * * * echo "ticked"`, so with CronOptions.UserExists the field also has to
+// be an account, which is crond's own rule.
 func (cp *crontabParser) noteSuspectUserColumn(line, user string) bool {
 	if user == "" {
 		return false
@@ -735,22 +622,12 @@ func (cp *crontabParser) noteSuspectUserColumn(line, user string) bool {
 	return false
 }
 
-// applyWorkingDir reproduces crond's rule that a job runs in the home directory
-// of the user running it. RunWisp instead defaults to the daemon's own working
-// directory, so a relative path in a `run` script resolves somewhere else
-// entirely — the kind of difference that shows up as an empty output file
-// rather than an error.
+// applyWorkingDir reproduces crond's rule that a job runs in the home directory of
+// its user, where RunWisp would use the daemon's own. The executor resolves `~`
+// against whoever the task runs as.
 //
-// `~` says it for both crontab formats, because the executor resolves `~`
-// against whoever the task runs as: the daemon's own account for a per-user
-// crontab that emits no `user`, and the user column's account for a system
-// crontab.
-//
-// A HOME= line in the crontab overrides that default: crond changes into the
-// HOME it hands the job, so the job started there, not in the account's own home.
-//
-// A command that began with `cd DIR &&` says where it runs itself: cwd is that
-// DIR, already lifted out of the command (see splitLeadingCd), and wins over both.
+// A HOME= line overrides that, as crond changes into the HOME it hands the job.
+// cwd, from a leading `cd DIR &&`, wins over both.
 func (cp *crontabParser) applyWorkingDir(b *block, cwd string) {
 	if cwd != "" {
 		b.set("working_dir", tomlString(cwd))
@@ -763,11 +640,9 @@ func (cp *crontabParser) applyWorkingDir(b *block, cwd string) {
 	b.set("working_dir", tomlString("~"))
 }
 
-// applyOwner returns the account this job runs as: the line's own user column in a
-// system crontab, or the file-wide owner of a spool crontab. Empty means "whoever
-// the daemon runs as", which is what a piped `crontab -l` gets — there is nothing
-// in that text naming anyone, and inventing a user for it would run the job as
-// somebody the source never mentioned.
+// applyOwner returns the account this job runs as: the line's user column, or the
+// owner of a spool crontab. Empty means the daemon's account, as for a piped
+// `crontab -l`, which names nobody.
 func (cp *crontabParser) applyOwner(j cronJobLine) string {
 	if j.user != "" {
 		return j.user
@@ -775,28 +650,21 @@ func (cp *crontabParser) applyOwner(j cronJobLine) string {
 	return cp.opts.User
 }
 
-// applyFiringPolicies pins the two firing decisions where RunWisp's defaults are
-// not crond's. Both are about *when* a job runs, which is the one thing a
-// migration must not change quietly.
+// applyFiringPolicies pins two keys where RunWisp's defaults differ from crond.
 //
-// catch_up: crond has no concept of a missed tick. RunWisp defaults to 1, so a
-// daemon started at 15:00 would re-fire the 02:00 backup. catch_up = 0 restores
-// crond's rule; the missed row is still recorded (see
-// runtime.computeCatchupTriggers). An anacrontab job is the opposite case:
-// running a missed job once is anacron's rule, so it gets catch_up = 1.
+// catch_up = 0, because crond has no missed ticks: a daemon started at 15:00 must
+// not re-fire the 02:00 backup. Anacron does run a missed job once, so its jobs
+// get 1.
 //
-// on_overlap: emitted at its default value on purpose. crond runs overlapping
-// copies of a job that outlives its interval; RunWisp queues them. We keep
-// queueing but write the key so an operator whose job relied on parallel
-// firing can see the knob.
+// on_overlap is written at its default. crond runs overlapping copies where
+// RunWisp queues, and an operator who relied on that should see the key.
 func (cp *crontabParser) applyFiringPolicies(b *block, scheduled bool) {
 	switch {
 	case cp.anacron:
 		b.setComment("catch_up", "1",
 			"like anacron, run a missed job once when the machine is back")
 	case scheduled:
-		// Gated on having a schedule: a @reboot job has no ticks to miss, and a key
-		// that cannot affect anything is noise in a file the operator has to read.
+		// A @reboot job has no ticks to miss.
 		b.setComment("catch_up", "0",
 			"cron never re-fires a missed tick")
 	}
@@ -804,32 +672,23 @@ func (cp *crontabParser) applyFiringPolicies(b *block, scheduled bool) {
 		"cron would overlap instead of queueing")
 }
 
-// cronCommand is a crontab command field with crond's own '%' rules applied.
+// cronCommand is a crontab command field with crond's '%' rules applied.
 type cronCommand struct {
-	// run is what crond would execute: everything up to the first unescaped
-	// '%', with `\%` collapsed to a literal '%'.
+	// run is everything up to the first unescaped '%', with `\%` collapsed to '%'.
 	run string
-	// stdin is what crond would write to that command's standard input, with
-	// each further unescaped '%' as a newline. Empty when the field holds no
-	// unescaped '%', and also when the '%' is trailing — that carries no input.
+	// stdin is what crond would write to the command's standard input. Empty
+	// without an unescaped '%', or when nothing follows it.
 	stdin string
-	// truncated records that an unescaped '%' ended the command, so run is
-	// shorter than the source field even when stdin came out empty.
+	// truncated means an unescaped '%' ended the command, even if stdin is empty.
 	truncated bool
-	// unescaped records that at least one `\%` was collapsed, so run differs
-	// from the source field character for character.
+	// unescaped means at least one `\%` was collapsed.
 	unescaped bool
 }
 
-// splitCronPercent applies crond's '%' rules to a command field.
-//
-// Per crontab(5) the command ends at its first unescaped '%'; everything after
-// it is fed to the command on standard input with each further '%' becoming a
-// newline, and `\%` means a literal '%'. RunWisp hands `run` to a shell, where
-// '%' is an ordinary character and a backslash is a quoting artifact — so the
-// same text means two different things, and importing the field verbatim
-// imports a command crond never ran. Translating here is what lets the report
-// say which of those two happened, per job.
+// splitCronPercent applies crontab(5)'s '%' rules: the command ends at the first
+// unescaped '%', the rest is fed to it on standard input with each further '%' as
+// a newline, and `\%` is a literal '%'. A shell knows none of this, so importing
+// the field verbatim would run something else.
 func splitCronPercent(command string) cronCommand {
 	var cc cronCommand
 	var run strings.Builder
@@ -856,8 +715,8 @@ func splitCronPercent(command string) cronCommand {
 	return cc
 }
 
-// cronStdin turns the remainder of a command field, after the '%' that ended
-// the command, into the bytes crond would write to standard input.
+// cronStdin turns the text after the '%' that ended the command into the bytes
+// crond would write to standard input.
 func cronStdin(rest string) string {
 	var b strings.Builder
 	for i := 0; i < len(rest); i++ {
@@ -878,27 +737,23 @@ func cronStdin(rest string) string {
 	return b.String()
 }
 
-// applySchedule sets the schedule-related fields on b — including the timezone,
-// which is part of when a job runs. A cron expression that doesn't parse is
-// emitted commented with a TODO so the operator fixes the line they wrote.
+// applySchedule sets the schedule and timezone. A cron expression that doesn't
+// parse is emitted commented, with a TODO.
 func (cp *crontabParser) applySchedule(b *block, ref itemRef, schedule string, runOnStart bool) {
 	if runOnStart {
 		b.set("run_on_start", tomlString(string(model.RunOnStartBoot)))
-		// No heuristic tells a one-shot boot script from one that execs a server
-		// (`start-app.sh` ending in `exec node`), so every @reboot gets the hint: a
-		// command that never exits sits "running" forever as a task and races the
-		// real service for its port.
+		// Nothing tells a one-shot boot script from one that execs a server, so every
+		// @reboot gets this hint. As a task, a server would sit "running" forever and
+		// race the real service for its port.
 		const asService = "If this command never exits (a server, a worker), make it a [services.<name>] instead."
 		b.lead = append(b.lead, "@reboot: runs once per machine boot, not on daemon restarts.", asService)
 		ref.note(NoteRebootLongRunning, asService)
-		// @reboot consults no cron grammar, but it still runs under the crontab's
-		// timezone, so a bad zone has to be caught here too.
+		// An @reboot job still runs under the crontab's timezone.
 		cp.applyTimezone(b, ref)
 		return
 	}
-	// Validated without the timezone deliberately: applyTimezone checks the zone
-	// separately, so a bad CRON_TZ puts its TODO on the timezone line instead of
-	// blaming a cron expression that is perfectly fine.
+	// Without the timezone, so a bad CRON_TZ isn't blamed on the cron expression.
+	// applyTimezone checks the zone.
 	if err := cronspec.Validate(schedule, ""); err != nil {
 		b.setComment("cron", tomlString(schedule),
 			"TODO: RunWisp couldn't parse this cron expression — fix it.")
@@ -910,9 +765,8 @@ func (cp *crontabParser) applySchedule(b *block, ref itemRef, schedule string, r
 	cp.applyTimezone(b, ref)
 }
 
-// applyTimezone folds the crontab's CRON_TZ onto the task. A zone RunWisp
-// can't load gets its own TODO rather than a clean import that then fails
-// config.Load — the job doesn't run, so the report must not call it clean.
+// applyTimezone sets the crontab's CRON_TZ on the task. A zone RunWisp can't load
+// gets a TODO, since config.Load would reject it.
 func (cp *crontabParser) applyTimezone(b *block, ref itemRef) {
 	if cp.timezone == "" {
 		return
@@ -927,9 +781,8 @@ func (cp *crontabParser) applyTimezone(b *block, ref itemRef) {
 	b.set("timezone", tomlString(cp.timezone))
 }
 
-// isCrontabSpoolHeader reports whether a comment is one of the three lines
-// Debian's `crontab` writes atop every spool file it installs, with no blank
-// line before the first job:
+// isCrontabSpoolHeader matches the three lines Debian's `crontab` writes atop
+// every spool file:
 //
 //	# DO NOT EDIT THIS FILE - edit the master and reinstall.
 //	# (- installed on Fri Oct 16 10:00:00 2026)
@@ -945,13 +798,11 @@ func isCrontabSpoolHeader(comment string) bool {
 	return strings.Contains(inner, " installed on ") || strings.HasPrefix(inner, "Cron version")
 }
 
-// isCronHeaderLegend reports whether a comment is the column legend crontabs
-// print above their jobs, and whether that legend has a user column. The shapes
-// that ship on real boxes: the field-name key `# m h dom mon dow command` that
-// `crontab -e` writes (with `user` before `command` in /etc/crontab), Alpine's
-// `# min hour day month weekday command`, and Debian/Ubuntu's `# * * * * *
-// user-name command to be executed`. Requiring "command" plus the day-field
-// words or a five-star schedule placeholder keeps it from matching prose.
+// isCronHeaderLegend reports whether a comment is a column legend, and whether it
+// has a user column. It covers `# m h dom mon dow [user] command`, Alpine's
+// `# min hour day month weekday command` and Debian's `# * * * * * user-name
+// command to be executed`. Requiring "command" plus day-field words or five stars
+// keeps it from matching prose.
 func isCronHeaderLegend(comment string) (legend, hasUser bool) {
 	fields := strings.Fields(strings.ToLower(comment))
 	words := map[string]bool{}
@@ -974,9 +825,8 @@ func (cp *crontabParser) noteShape(j cronJobLine) {
 	}
 }
 
-// looksLikeCronFields reports whether a schedule is made of cron field
-// characters and month or weekday names, valid or not: `61 * * * *` and
-// `* * * JAN/DEC *` do, `Edit your crontab with crontab` doesn't.
+// looksLikeCronFields reports whether a schedule is made of cron field characters
+// and names, valid or not: `61 * * * *` is, `Edit your crontab with crontab` isn't.
 func looksLikeCronFields(schedule string) bool {
 	if strings.HasPrefix(schedule, "@") {
 		return true
@@ -991,8 +841,7 @@ func looksLikeCronFields(schedule string) bool {
 	return true
 }
 
-// cronNames are the month and weekday names and special letters a cron field
-// may hold.
+// cronNames are the names and special letters a cron field may hold.
 var cronNames = map[string]bool{
 	"jan": true, "feb": true, "mar": true, "apr": true, "may": true, "jun": true,
 	"jul": true, "aug": true, "sep": true, "oct": true, "nov": true, "dec": true,
@@ -1000,9 +849,8 @@ var cronNames = map[string]bool{
 	"l": true, "w": true, "lw": true, "h": true, // last, weekday, hashed
 }
 
-// startsWithFiveStars reports whether the first five tokens are all "*", the
-// schedule placeholder Debian's /etc/crontab legend uses in place of the
-// field-name words.
+// startsWithFiveStars matches the schedule placeholder in Debian's /etc/crontab
+// legend.
 func startsWithFiveStars(fields []string) bool {
 	if len(fields) < 5 {
 		return false
@@ -1015,22 +863,15 @@ func startsWithFiveStars(fields []string) bool {
 	return true
 }
 
-// looksLikeUserColumn reports whether a per-user-parsed line actually looks like
-// a system crontab line (schedule + user + command). It is deliberately
-// conservative: the first five fields must be a valid cron schedule and the
-// sixth token must be a real account on this machine that is not also a program
-// on PATH, so an ordinary per-user job (`find / -name x`, `rsync -a a b`) never
-// trips it.
+// looksLikeUserColumn reports whether a line parsed as per-user looks like a
+// system one. It is conservative: a valid schedule, then an account on this
+// machine that is not also a program on PATH, so `rsync -a a b` never trips it.
 func (cp *crontabParser) looksLikeUserColumn(line string) bool {
-	// Descriptor lines (`@reboot root cmd`) carry the same user column in a
-	// system crontab, so they go through the same sniff.
 	j, ok := splitCronJobLine(line, true)
 	if !ok {
 		return false
 	}
-	// Validated with an empty timezone on purpose: this is a shape sniff, and a
-	// bad CRON_TZ must not change what a line *looks* like. @reboot has no
-	// schedule to validate.
+	// Without the timezone: a bad CRON_TZ doesn't change what a line looks like.
 	if !j.runOnStart && cronspec.Validate(j.schedule, "") != nil {
 		return false
 	}
@@ -1047,8 +888,8 @@ func (cp *crontabParser) looksLikeUserColumn(line string) bool {
 	return exists(j.user) && !onPath(j.user)
 }
 
-// isLikelyUsername reports whether a token looks like a POSIX login name and is
-// not a known interpreter or wrapper that could legitimately open a command.
+// isLikelyUsername reports whether s has the shape of a login name and isn't a
+// known interpreter or wrapper.
 func isLikelyUsername(s string) bool {
 	if s == "" || len(s) > 32 {
 		return false
@@ -1065,10 +906,7 @@ func isLikelyUsername(s string) bool {
 	return !cronWrappers[s] && !cronInterpreters[s]
 }
 
-// cronEnvLine reports whether line is a cron environment assignment and, if so,
-// returns its name and unquoted value. Cron assignments have the form
-// `NAME = value` where NAME is a bare identifier (not starting with a digit)
-// and "=" precedes the value.
+// cronEnvLine parses a `NAME = value` assignment, unquoting the value.
 func cronEnvLine(line string) (name, value string, ok bool) {
 	name, value, ok = strings.Cut(line, "=")
 	if !ok {
@@ -1086,9 +924,8 @@ func cronEnvLine(line string) (name, value string, ok bool) {
 	return name, textutil.TrimMatchedQuotes(strings.TrimSpace(value)), true
 }
 
-// splitFields returns the first n whitespace-separated tokens of s plus the
-// remainder of the string after the nth token (leading space trimmed). ok is
-// false when s has fewer than n tokens.
+// splitFields returns the first n whitespace-separated tokens of s and the rest.
+// ok is false when s has fewer than n.
 func splitFields(s string, n int) (tokens []string, rest string, ok bool) {
 	tokens = make([]string, 0, n)
 	i := 0

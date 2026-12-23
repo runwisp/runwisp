@@ -11,17 +11,13 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
 )
 
-// programMessenger is the subset of *tea.Program that DebugLogWriter needs.
-// Tests substitute a fake without spinning up a real Bubble Tea loop.
+// programMessenger is the part of *tea.Program that DebugLogWriter needs.
 type programMessenger interface {
 	Send(msg tea.Msg)
 }
 
-// DebugLogWriter is an io.Writer that forwards each write as a uikit.DebugLogMsg
-// to a Bubble Tea program. It is safe for concurrent use.
-//
-// Before the program is attached via SetProgram, messages are buffered
-// (up to 256 entries). Once attached, buffered messages are flushed.
+// DebugLogWriter forwards log lines to a Bubble Tea program. Until SetProgram
+// attaches one, it buffers up to 256 messages. Safe for concurrent use.
 type DebugLogWriter struct {
 	mu      sync.Mutex
 	program programMessenger
@@ -36,10 +32,9 @@ func NewDebugLogWriter() *DebugLogWriter {
 	}
 }
 
-// SetProgram flushes buffered messages to the Bubble Tea program, then
-// attaches it. tea.Program.Send blocks until the program runs, so call this on
-// its own goroutine before Run. Holding the lock through the flush keeps lines
-// in order: a Write meanwhile waits and lands after the buffered ones.
+// SetProgram flushes the buffer, then attaches p. Send blocks until the program
+// runs, so call this on its own goroutine before Run. Holding the lock through
+// the flush keeps lines in order.
 func (w *DebugLogWriter) SetProgram(p programMessenger) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -50,8 +45,6 @@ func (w *DebugLogWriter) SetProgram(p programMessenger) {
 	w.program = p
 }
 
-// Write implements io.Writer. Each call is split on newlines and forwarded
-// as individual uikit.DebugLogMsg messages.
 func (w *DebugLogWriter) Write(p []byte) (int, error) {
 	raw := strings.TrimRight(string(p), "\r\n")
 	if raw == "" {

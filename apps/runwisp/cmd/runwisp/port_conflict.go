@@ -17,27 +17,20 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/server"
 )
 
-// conflictChoice is the launcher's decision after probing an occupied port.
 type conflictChoice int
 
 const (
-	// conflictAbort: give up. The accompanying error explains why (a generic
-	// port conflict, an identity-rich message, or nil when the operator quit).
+	// conflictAbort: give up. The error says why, or is nil when the operator quit.
 	conflictAbort conflictChoice = iota
 	// conflictConnect: attach the TUI to the discovered daemon over its socket.
 	conflictConnect
-	// conflictStopAndLaunch: the operator chose to stop the discovered daemon;
-	// the launcher should do so and then spawn its own daemon here.
+	// conflictStopAndLaunch: stop the discovered daemon, then start one here.
 	conflictStopAndLaunch
 )
 
-// probeRunwispInstance asks whoever holds host:port for its RunWisp identity.
-// It returns the identity when the port-holder is a RunWisp daemon reachable
-// over loopback, or nil for everything else: a non-RunWisp process, a RunWisp
-// daemon bound beyond loopback (403, paths withheld), or an unreachable/slow
-// listener. Best-effort by design — it never returns an error. The brief
-// timeout keeps a launcher that hit a port conflict from stalling when the
-// port-holder is slow or not even an HTTP server.
+// probeRunwispInstance asks whoever holds host:port for its RunWisp identity. Nil
+// for everything else, including a daemon bound beyond loopback (403, paths
+// withheld). The short timeout keeps a slow holder from stalling the launcher.
 func probeRunwispInstance(host string, port int) *model.InstanceInfo {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
@@ -49,9 +42,6 @@ func probeRunwispInstance(host string, port int) *model.InstanceInfo {
 	return info
 }
 
-// portConflictMessage builds the best available error for an occupied port:
-// the identity-rich runwispPortConflictError when a RunWisp daemon holds it, or
-// the generic portConflictError otherwise.
 func portConflictMessage(host string, port int, bindErr error, info *model.InstanceInfo) error {
 	if info == nil {
 		return portConflictError(host, port, bindErr)
@@ -59,13 +49,9 @@ func portConflictMessage(host string, port int, bindErr error, info *model.Insta
 	return runwispPortConflictError(host, port, info)
 }
 
-// resolvePortConflict decides what to do when host:port is already taken. info
-// is the identity of the RunWisp daemon holding it, or nil when the port-holder
-// is not an identifiable RunWisp daemon.
-//
-//   - nil info, or non-interactive → conflictAbort with portConflictMessage.
-//   - interactive → print the identity and prompt the operator to [c]onnect,
-//     [s]top and launch here, or [q]uit.
+// resolvePortConflict decides what to do when host:port is taken. info is nil
+// when the holder isn't an identifiable RunWisp daemon. That, or a
+// non-interactive session, aborts; otherwise the operator chooses.
 func resolvePortConflict(f Flags, bindErr error, info *model.InstanceInfo, interactive bool, in io.Reader, out io.Writer) (conflictChoice, error) {
 	if info == nil || !interactive {
 		return conflictAbort, portConflictMessage(f.Host, f.Port, bindErr, info)
@@ -91,8 +77,7 @@ func resolvePortConflict(f Flags, bindErr error, info *model.InstanceInfo, inter
 		default:
 			fmt.Fprintln(out, "Please answer c, s, or q.")
 		}
-		// Treat a closed stdin (EOF with no newline) as "quit" so the prompt
-		// can't spin forever when there's nothing left to read.
+		// Treat a closed stdin as "quit" so the prompt can't spin forever.
 		if err != nil {
 			if errors.Is(err, io.EOF) {
 				return conflictAbort, nil
@@ -102,10 +87,8 @@ func resolvePortConflict(f Flags, bindErr error, info *model.InstanceInfo, inter
 	}
 }
 
-// stopDaemonByInstance SIGTERMs the daemon described by info and waits for it to
-// exit, reusing the same path as `runwisp stop` (PID file in its datadir). The
-// data dir and socket come from the daemon's own /api/daemon/identity report, so it
-// targets the right daemon even when the local --data flag points elsewhere.
+// stopDaemonByInstance uses the data dir and socket the daemon itself reports, so
+// it hits the right daemon even when --data points elsewhere.
 func stopDaemonByInstance(f Flags, info *model.InstanceInfo) error {
 	other := f
 	other.DataDir = info.DataDir

@@ -2,10 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package heartbeat pings [daemon] heartbeat_url, a dead man's switch such as
-// healthchecks.io, while the daemon runs. A monitor watching that URL alerts
-// when the pings stop, which covers the one failure the daemon can't report
-// itself: being down. The ping is strictly optional and best-effort: it runs
-// on its own goroutine, never blocks the daemon, and a failure is only logged.
+// healthchecks.io, whose alert covers the one failure the daemon can't report
+// itself: being down. It never blocks the daemon; a failure is only logged.
 package heartbeat
 
 import (
@@ -20,14 +18,13 @@ import (
 )
 
 const (
-	// Interval is the time between pings. Monitors are set up with a period
-	// and a grace time around it; a minute suits the usual defaults.
+	// A minute suits the usual period and grace time of such monitors.
 	Interval       = time.Minute
 	requestTimeout = 10 * time.Second
 )
 
-// Pinger owns the heartbeat goroutine. The URL usually embeds a secret check
-// token, so it is never logged: log lines name the host only.
+// Pinger owns the heartbeat goroutine. The URL usually embeds a secret token,
+// so it is never logged: log lines name the host only.
 type Pinger struct {
 	userAgent string
 	client    *http.Client
@@ -40,8 +37,8 @@ type Pinger struct {
 	failing bool // the last ping failed; failures are logged once per outage
 }
 
-// New builds a pinger for rawURL (empty means off). version is the running
-// daemon's, sent in the User-Agent.
+// New builds a pinger for rawURL (empty means off). version goes into the
+// User-Agent.
 func New(rawURL, version string, logger *slog.Logger) *Pinger {
 	return &Pinger{
 		userAgent: "runwisp/" + version,
@@ -53,8 +50,8 @@ func New(rawURL, version string, logger *slog.Logger) *Pinger {
 	}
 }
 
-// SetURL applies a reloaded heartbeat_url. A new URL is pinged right away; an
-// empty one stops the pings.
+// SetURL applies a reloaded heartbeat_url and pings it right away. Empty stops
+// the pings.
 func (p *Pinger) SetURL(rawURL string) {
 	p.mu.Lock()
 	changed := p.url != rawURL
@@ -71,8 +68,8 @@ func (p *Pinger) SetURL(rawURL string) {
 	}
 }
 
-// Run pings at once and then every Interval until ctx is cancelled. With no
-// URL it idles until SetURL sets one.
+// Run pings at once and then every Interval until ctx ends. Without a URL it
+// idles until SetURL sets one.
 func (p *Pinger) Run(ctx context.Context) {
 	var pinged string         // the URL the last ping went to; a wake for it is stale
 	var next <-chan time.Time // nil while off: wait for a wake only
@@ -119,8 +116,7 @@ func (p *Pinger) ping(ctx context.Context, rawURL string) error {
 	return nil
 }
 
-// report logs a ping result when it differs from the last one for the same
-// URL: the first failure of an outage, and the first success after it.
+// report logs the first failure of an outage and the first success after it.
 func (p *Pinger) report(rawURL string, err error) {
 	if err != nil && errors.Is(err, context.Canceled) {
 		return // daemon shutdown, not an outage

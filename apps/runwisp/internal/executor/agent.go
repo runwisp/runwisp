@@ -26,31 +26,29 @@ import (
 )
 
 const (
-	// agentExitGrace is how long an agent CLI gets to exit by itself once its
-	// turn is over, before it is stopped.
+	// agentExitGrace is how long an agent CLI gets to exit by itself after its
+	// turn, before it is stopped.
 	agentExitGrace = 5 * time.Second
 	// leftoverGrace is how long processes the CLI left behind (MCP servers, a
 	// dev server) get between SIGTERM and SIGKILL.
 	leftoverGrace = 2 * time.Second
-	// agentAskWait is how long an agent is kept running for a person's answer. Its
-	// process holds hundreds of megabytes, so a longer wait happens without it:
-	// the answer then resumes the session.
+	// agentAskWait is how long an agent is kept running for an answer. Its process
+	// holds hundreds of megabytes; a later answer resumes the session instead.
 	agentAskWait = 5 * time.Minute
 	// agentOutputTail is how much of the command's output the agent is given.
 	agentOutputTail = 32 * 1024
-	// chatPublishInterval spaces the live updates of text that is being written.
+	// chatPublishInterval spaces the live updates of text being written.
 	chatPublishInterval = 100 * time.Millisecond
 )
 
-// commandOutcome is how a task's command ended, for the agent that follows it.
 type commandOutcome struct {
 	result         *ExecuteResult
 	started, ended time.Time
 }
 
 // agentFollows reports whether the task's agent starts after its command. A
-// failed run that is about to be retried goes without: the agent sees the last
-// attempt only.
+// failed run about to be retried goes without, so the agent sees only the last
+// attempt.
 func agentFollows(task *model.Task, run *model.Run, result *ExecuteResult) bool {
 	reason := result.EndReason()
 	if !task.AgentFollows(reason, result.ExitCode, result.OutputMatched) {
@@ -61,12 +59,11 @@ func agentFollows(task *model.Task, run *model.Run, result *ExecuteResult) bool 
 	return run.TriggeredBy == model.TriggeredByStation || !retry.ShouldRetry(task, &ended)
 }
 
-// runAgent has the task's agent work for one turn: on the task's prompt, after
-// its command when cmd is set, or on the operator's reply. A command that failed
-// stays a failed run whatever the agent makes of it.
+// runAgent runs one turn: on the task's prompt, after its command when cmd is
+// set, or on the operator's reply.
 func (r *RoutingExecutor) runAgent(killer *runKiller, task *model.Task, run *model.Run, writer *LogWriter, cmd *commandOutcome, timeout time.Duration) *ExecuteResult {
 	if !run.IsReply() {
-		// A person waiting for an answer isn't queued behind scheduled agents.
+		// A person waiting for a reply isn't queued behind scheduled agents.
 		release, ok := r.agentSlots.acquire(killer.ctx, func(limit int) {
 			r.systemLine(writer, task, run, fmt.Sprintf("Waiting for another agent to finish (max_agents = %d)", limit))
 		})
@@ -120,8 +117,8 @@ func (r *RoutingExecutor) runAgent(killer *runKiller, task *model.Task, run *mod
 	return mergeAgentResult(task, cmd, result)
 }
 
-// applyReply has the turn go on from what the operator wrote, or from the answer
-// to the agent's question with what that answer allows.
+// applyReply continues the turn from the operator's message, or from an answer
+// to the agent's question and what it allows.
 func applyReply(turn *agent.Turn, prompt *model.ChatBlock, run *model.Run) {
 	reply := run.Reply
 	if reply == nil { // the daemon was restarted before it got to it
@@ -138,8 +135,7 @@ func applyReply(turn *agent.Turn, prompt *model.ChatBlock, run *model.Run) {
 }
 
 // driveAgent runs the CLI for one turn and leaves no process of it behind.
-// result is how the process part went (stopped, timed out, resource use);
-// turnErr is why the agent didn't finish.
+// result is how the process went; turnErr is why the agent didn't finish.
 func (r *RoutingExecutor) driveAgent(ctx context.Context, killer *runKiller, task *model.Task, run *model.Run, writer *LogWriter, chat *chatLog, turn agent.Turn) (turnErr error, result *ExecuteResult) {
 	ctx, end := context.WithCancel(ctx)
 	defer end()
@@ -169,7 +165,7 @@ func (r *RoutingExecutor) driveAgent(ctx context.Context, killer *runKiller, tas
 		Redact:  chat.redact.text,
 	}, r.clock)
 	close(chat.turnOver)
-	// Classified before the CLI is ended below, which is not a stop.
+	// Classified before the CLI is ended below, since that is not a stop.
 	result = classifyExecuteResult(ctx, killer.seal(), 0, nil)
 
 	overdue := time.AfterFunc(agentExitGrace, end)
@@ -203,9 +199,9 @@ func stopLeftovers(pgid int) {
 	_ = syscall.Kill(-pgid, syscall.SIGKILL)
 }
 
-// mergeAgentResult is the run's result after both its parts: the command's when
-// that failed by the task's own rules, else the agent's if it has anything to
-// report. So a dead agent shows even where the command's exit code never does.
+// mergeAgentResult is the command's result when it failed by the task's rules,
+// else the agent's if it reports anything. A dead agent thus shows even where
+// the command's exit code never does.
 func mergeAgentResult(task *model.Task, cmd *commandOutcome, agentResult *ExecuteResult) *ExecuteResult {
 	if cmd == nil {
 		return agentResult
@@ -224,8 +220,8 @@ func mergeAgentResult(task *model.Task, cmd *commandOutcome, agentResult *Execut
 	return &result
 }
 
-// startAgent starts the CLI as the task's own process would be: same account,
-// environment and directory. Nothing from the prompt is on its command line.
+// startAgent starts the CLI with the task's own account, env and directory. The
+// prompt must never be on its command line.
 func startAgent(ctx context.Context, task *model.Task, run *model.Run, turn agent.Turn) (*Process, io.WriteCloser, error) {
 	host, err := resolveHostProcess(task, run, task.Shell, task.EnvBase, task.WorkingDir)
 	if err != nil {
@@ -260,9 +256,8 @@ func startAgent(ctx context.Context, task *model.Task, run *model.Run, turn agen
 	return proc, stdin, nil
 }
 
-// parentAgentEnv names what Claude Code sets for the commands it runs. A daemon
-// started from inside one would pass them on, and the CLI would take itself for
-// a part of that session.
+// parentAgentEnv is what Claude Code sets for commands it runs. From a daemon
+// started inside one, the CLI would take itself for part of that session.
 var parentAgentEnv = []string{
 	"CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_EFFORT",
 }
@@ -274,9 +269,8 @@ func withoutParentAgent(env []string) []string {
 	})
 }
 
-// findExecutable looks name up on the PATH in env, then in ~/.local/bin, where
-// both CLIs install themselves and which a systemd unit's PATH usually lacks.
-// "" when it is in neither.
+// findExecutable looks name up on env's PATH, then in ~/.local/bin, where both
+// CLIs install themselves and which a systemd unit's PATH usually lacks.
 func findExecutable(name string, env []string) string {
 	var path, home string
 	for _, entry := range env {
@@ -342,10 +336,10 @@ func (r *RoutingExecutor) commandReport(task *model.Task, run *model.Run, cmd *c
 	return b.String()
 }
 
-// outputTail is the end of a log, whole lines up to limit bytes, and whether
-// anything before it was left out.
+// outputTail is a log's last whole lines, up to limit bytes, and whether anything
+// was left out.
 func outputTail(logPath string, limit int) (tail string, cut bool) {
-	// No line is shorter than its newline, so this many always fill limit.
+	// A line has at least its newline, so this many always fill limit.
 	lines, first, total, err := logutil.ReadLineRange(logPath, -int64(limit), int64(limit))
 	if err != nil {
 		return "", false
@@ -366,7 +360,6 @@ func outputTail(logPath string, limit int) (tail string, cut bool) {
 	return strings.TrimSuffix(b.String(), "\n"), from > 0 || first > 0 || total > int64(len(lines))
 }
 
-// withTimeout bounds ctx when there is a timeout; 0 means none.
 func withTimeout(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
 	if timeout <= 0 {
 		return context.WithCancel(ctx)
@@ -374,9 +367,9 @@ func withTimeout(ctx context.Context, timeout time.Duration) (context.Context, c
 	return context.WithTimeout(ctx, timeout)
 }
 
-// chatLog collects the blocks of one run's chat as they change: whole on disk
-// and in the live view, and the readable part as lines in the run's log, where
-// search, downloads and notifications find it.
+// chatLog collects the blocks of one run's chat: whole on disk and in the live
+// view, and the readable part as lines in the run's log, for search, downloads
+// and notifications.
 type chatLog struct {
 	r      *RoutingExecutor
 	task   *model.Task
@@ -386,12 +379,11 @@ type chatLog struct {
 
 	mu     sync.Mutex
 	blocks []model.ChatBlock
-	// pending are the blocks whose latest state wasn't published yet; timer
-	// publishes them.
+	// pending are the blocks whose latest state timer has yet to publish.
 	pending map[string]model.ChatBlock
 	timer   *time.Timer
 
-	// answers takes a person's answers to the turn until turnOver closes.
+	// answers takes a person's answers until turnOver closes.
 	answers  chan agent.Answer
 	turnOver chan struct{}
 }
@@ -407,17 +399,16 @@ func (r *RoutingExecutor) openChat(task *model.Task, run *model.Run, writer *Log
 	return c
 }
 
-// close publishes what is pending. The chat is on disk by now, so a reader that
-// no longer finds it here gets it from there.
+// close publishes what is pending. The chat must be on disk by now: readers
+// that no longer find it here read it there.
 func (c *chatLog) close() {
 	c.flush()
 	c.r.chats.Delete(c.run.ID)
 }
 
-// put takes a block's new state. A block that is being written is stored and
-// shown as it starts and as it ends; in between only viewers are kept current.
-// An answered question is stored too: read back as open after a crash, it could
-// be allowed, and so done, twice.
+// put takes a block's new state. It is stored as it starts and ends, and when a
+// question is answered: read back as open after a crash, that could be allowed,
+// and so done, twice. In between only live viewers get it.
 func (c *chatLog) put(block model.ChatBlock) {
 	c.mu.Lock()
 	known := len(c.blocks)
@@ -444,7 +435,6 @@ func (c *chatLog) put(block model.ChatBlock) {
 	}
 }
 
-// fail ends the chat with the reason the agent couldn't.
 func (c *chatLog) fail(kind model.AgentKind, err error) {
 	block := model.ChatBlock{ID: "error", Kind: model.ChatError, Status: model.ChatFailed, Text: c.redact.text(err.Error()), StartedAt: c.r.clock()}
 	if e, ok := errors.AsType[*agent.Error](err); ok {
@@ -466,14 +456,14 @@ func (c *chatLog) flush() {
 	}
 }
 
-// publish sends a block to live viewers. Caller holds c.mu, so they see a
-// block's states in order.
+// publish sends a block to live viewers. The caller holds c.mu, so they see its
+// states in order.
 func (c *chatLog) publish(block model.ChatBlock) {
 	c.r.eventBus.Publish(events.EventChatBlock, events.ChatBlockEvent{RunID: c.run.ID, Block: block})
 }
 
-// chatLogLines is what a block adds to the run's plain log: a tool call as it
-// starts, text once it is complete. The prompt is the task's own, and an error
+// chatLogLines is what a block adds to the plain log: a tool call as it starts,
+// text once complete. The prompt is the task's own, so it is left out; an error
 // gets a system line.
 func chatLogLines(block model.ChatBlock, isNew bool) []string {
 	switch {
@@ -502,7 +492,6 @@ func firstLine(s string) string {
 	return line
 }
 
-// LiveChat is the chat of a run whose agent is working right now.
 func (r *RoutingExecutor) LiveChat(runID string) ([]model.ChatBlock, bool) {
 	c, ok := r.chats.Load(runID)
 	if !ok {
@@ -514,8 +503,8 @@ func (r *RoutingExecutor) LiveChat(runID string) ([]model.ChatBlock, bool) {
 	return slices.Clone(chat.blocks), true
 }
 
-// AnswerChat gives a person's answer to the agent working in the run. False
-// when there is none to take it any more.
+// AnswerChat passes a person's answer to the run's agent. False when none is
+// there to take it.
 func (r *RoutingExecutor) AnswerChat(ctx context.Context, runID, blockID string, answer model.ChatAnswer) bool {
 	c, ok := r.chats.Load(runID)
 	if !ok {
@@ -531,8 +520,7 @@ func (r *RoutingExecutor) AnswerChat(ctx context.Context, runID, blockID string,
 	return false
 }
 
-// agentSlots limits how many agents work at once. Waiting runs get a slot in
-// the order they asked.
+// agentSlots limits how many agents work at once, first come first served.
 type agentSlots struct {
 	mu      sync.Mutex
 	limit   int
@@ -540,8 +528,8 @@ type agentSlots struct {
 	waiting []chan struct{}
 }
 
-// acquire takes a slot, waiting for one after telling onWait. The returned
-// release gives it back; ok is false when ctx ended first.
+// acquire takes a slot, calling onWait if it has to wait. ok is false when ctx
+// ended first.
 func (s *agentSlots) acquire(ctx context.Context, onWait func(limit int)) (release func(), ok bool) {
 	s.mu.Lock()
 	if s.used < s.limit && len(s.waiting) == 0 {
@@ -585,7 +573,7 @@ func (s *agentSlots) setLimit(limit int) {
 	s.grant()
 }
 
-// grant hands free slots to the runs waiting longest. Caller holds s.mu.
+// grant hands free slots to the longest waiting runs. The caller holds s.mu.
 func (s *agentSlots) grant() {
 	for s.used < s.limit && len(s.waiting) > 0 {
 		s.used++

@@ -20,8 +20,7 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/runtime/services"
 )
 
-// startRun registers the run and spawns the execution goroutine. Assumes m.mu
-// is held.
+// startRun's caller holds m.mu.
 func (m *defaultTaskManager) startRun(task *model.Task, run *model.Run) {
 	task = run.TaskFor(task)
 	ctx, cancel := task.WithTimeout(context.Background())
@@ -42,29 +41,23 @@ func (m *defaultTaskManager) startRun(task *model.Task, run *model.Run) {
 	}()
 }
 
-// execute drives one run through its lifecycle: mark running, hand off to the
-// executor, record the outcome, then schedule any policy-driven follow-up.
 func (m *defaultTaskManager) execute(ctx context.Context, task *model.Task, run *model.Run, active *ActiveRun) {
-	// Under the manager lock: GetActiveRuns takes an RLock and copies these same
-	// run fields, so writing them unlocked races with a concurrent snapshot.
+	// GetActiveRuns copies these fields under RLock.
 	m.mu.Lock()
 	retryStop := m.taskStateFor(task.Name).retryStopChan()
 	run.Status = model.PhaseRunning
 	run.StartedAt = &active.StartedAt
 	if task.Kind.IsService() {
-		// Stamp the live-readiness clock the moment the instance is running so
-		// dependents gating on this service measure uptime from here. A run
-		// started under a health_check is healthy only once watchRun says so.
+		// Uptime for dependents gating on this service counts from here. A run with
+		// a health_check is healthy only once watchRun says so.
 		if ts := m.tasks[task.Name]; ts != nil && ts.supervisor != nil {
 			ts.supervisor.MarkLive(run.InstanceIndex, task.HealthCheck != nil)
 		}
 	}
 	m.mu.Unlock()
 	m.persistence.PersistExisting(run)
-	// Flush before the process spawns: LoadPendingRuns resumes any row still
-	// 'pending' at boot, while MarkCrashedRuns fails any row 'running'. The row
-	// must be durably 'running' before the OS process exists, or a crash could
-	// leave it 'pending' and boot would spawn a second process for it.
+	// The row must be durably 'running' before the process exists. After a crash,
+	// boot resumes 'pending' rows, so it would start a second process.
 	m.persistence.Flush()
 	m.publishRun(events.EventRunStarted, run, "")
 
@@ -74,22 +67,18 @@ func (m *defaultTaskManager) execute(ctx context.Context, task *model.Task, run 
 
 	task = m.exitDefinition(task)
 	nextRestartAttempt, giveUp := m.recordRunOutcome(task, run, active, result)
-	// Advance the jitter gate now the run is retired from active and the
-	// manager lock is released — recordRunOutcome unlocks before returning, so
-	// the gate may re-enter TriggerRunWithOptions without deadlocking. A no-op
-	// for runs the gate never triggered.
+	// recordRunOutcome has released the manager lock, so the gate may re-enter
+	// TriggerRunWithOptions.
 	m.gate.onComplete(run.ID)
 	if !giveUp {
 		m.scheduleFollowup(task, run, nextRestartAttempt, retryStop)
 	}
 }
 
-// exitDefinition returns the definition to judge a run's exit by. A reload that
-// changed only live settings of a running service (restart policy and delay,
-// start-retry budget, ...) does not recycle it, so the instance still holds the
-// definition it spawned under; its restart decision must come from the one now
-// in force. Anything else, or a task no longer registered, keeps the captured
-// definition.
+// exitDefinition returns the definition to judge an exit by. A reload that changed
+// only live settings of a service, such as its restart policy, doesn't recycle it,
+// so the instance still holds the old definition. Anything else keeps the captured
+// one.
 func (m *defaultTaskManager) exitDefinition(task *model.Task) *model.Task {
 	if !task.Kind.IsService() {
 		return task
@@ -102,13 +91,10 @@ func (m *defaultTaskManager) exitDefinition(task *model.Task) *model.Task {
 	return task
 }
 
-// armLongRunningWarning schedules the one-shot long_running event for a task
-// with `warn_after` set and returns the func that disarms it. Call the returned
-// func once the executor returns: it blocks out an in-flight firing and bars a
-// late one, so the event is published before the run's terminal event or not at
-// all. Measured from the moment the run starts running (queue wait excluded);
-// a retry is a separate run with its own timer. Tasks without `warn_after`,
-// and replies to an agent chat, get a no-op.
+// armLongRunningWarning arms the one-shot long_running event of `warn_after`,
+// measured from the run's start without the queue wait. Call stop once the
+// executor returns: it waits for a firing in progress and bars a late one, so the
+// event never follows the run's terminal event.
 func (m *defaultTaskManager) armLongRunningWarning(task *model.Task, run *model.Run) (stop func()) {
 	d := task.WarnAfterValue()
 	if d <= 0 || run.IsReply() {
@@ -122,8 +108,7 @@ func (m *defaultTaskManager) armLongRunningWarning(task *model.Task, run *model.
 		if done {
 			return
 		}
-		// execute's own writes to run happen before Execute and in
-		// recordRunOutcome, both under m.mu, so a read lock makes this copy safe.
+		// execute writes run only under m.mu, so a read lock makes this copy safe.
 		m.mu.RLock()
 		snapshot := run.Copy()
 		m.mu.RUnlock()
@@ -137,40 +122,29 @@ func (m *defaultTaskManager) armLongRunningWarning(task *model.Task, run *model.
 	}
 }
 
-// recordRunOutcome classifies the executor result, ends and persists the run,
-// publishes the terminal event, and retires the run from the task's active set
-// (refreshing supervisor bookkeeping for services). It returns the next
-// restart-attempt counter for the run's instance — meaningful only for a
-// restarting service, zero otherwise — and whether this run's restart chain
-// has given up: a service instance marked FATAL. Either way the caller must
-// not schedule another restart.
+// recordRunOutcome ends and stores the run, publishes its terminal event and
+// retires it from the active set. It returns the restart attempt to use next
+// (services only) and whether the instance went FATAL, after which the caller must
+// not schedule a restart.
 func (m *defaultTaskManager) recordRunOutcome(task *model.Task, run *model.Run, active *ActiveRun, result *executor.ExecuteResult) (int, bool) {
 	endTime := m.clock()
 	runDuration := endTime.Sub(active.StartedAt)
-	outcome := runOutcome{
-		endReason: result.EndReason(),
-		eventType: events.EventRunCompleted,
+	if result.Error != nil && result.StdoutLines == nil {
+		// The process never started, so it can't have been healthy, not even with
+		// healthy_after = 0 or after a long image build.
+		runDuration = -1
 	}
-	if outcome.endReason != model.ReasonSuccess {
-		outcome.eventType = events.EventRunFailed
-	}
+	endReason := result.EndReason()
 	if m.deadlineExceeded.Load() {
-		// Daemon shutdown ran past its bound — the run was force-killed by
-		// the shutdown coordinator. Override the per-task outcome so the
-		// audit row reflects the reason the operator cares about. A
-		// daemon-stopped exit is not a failure, so it never counts toward the
-		// FATAL start-retry budget below.
-		outcome.endReason = model.ReasonDaemonStopped
-		outcome.eventType = events.EventRunFailed
+		// The run outlived the shutdown timeout and was force-killed. That is not
+		// a failure, so it doesn't count towards FATAL below.
+		endReason = model.ReasonDaemonStopped
 	}
 
-	// Supervisor bookkeeping happens before run.End so a FATAL transition can
-	// rewrite the end reason: RecordExit needs runDuration, and whether the
-	// instance has exhausted its start-retry budget decides the audit row.
-	// OutputMatched goes first: retireRun classifies the exit with it. These
-	// fields are written under the manager lock because GetActiveRuns and
-	// ServiceSnapshot copy the live run under RLock until retireRun removes it
-	// from the active set.
+	// Supervisor bookkeeping comes before run.End, since a FATAL transition
+	// rewrites the end reason. OutputMatched goes first because retireRun
+	// classifies the exit with it. Under the lock because GetActiveRuns and
+	// ServiceSnapshot copy the live run until retireRun removes it.
 	m.mu.Lock()
 	run.OutputMatched = result.OutputMatched
 	run.Signal = result.Signal
@@ -178,21 +152,24 @@ func (m *defaultTaskManager) recordRunOutcome(task *model.Task, run *model.Run, 
 		run.SkipReason = &result.SkipReason
 	}
 	m.mu.Unlock()
-	nextRestartAttempt, serviceFatal, fatalAttempts := m.retireRun(task, run, runDuration, outcome.endReason, result.ExitCode)
+	nextRestartAttempt, serviceFatal, fatalAttempts := m.retireRun(task, run, runDuration, endReason, result.ExitCode)
 
 	if serviceFatal {
-		outcome.endReason = model.ReasonStartFailed
-		outcome.eventType = events.EventRunFailed
+		endReason = model.ReasonStartFailed
 	}
 	run.PeakMemoryBytes, run.CPUTimeMs = result.PeakMemoryBytes, result.CPUTimeMs
 	run.StdoutLines, run.StderrLines = result.StdoutLines, result.StderrLines
-	run.End(task, outcome.endReason, result.ExitCode, endTime)
+	run.End(task, endReason, result.ExitCode, endTime)
 
 	m.persistence.PersistExisting(run)
-	// publishTerminal's barrier, plus the log path: notify quotes the output
-	// tail from it, and the terminal event is the one it reads.
+	// publishTerminal's barrier. It also stores the log path, from which notify
+	// quotes the output tail.
 	m.persistence.Flush()
-	m.eventBus.Publish(outcome.eventType, events.RunEvent{Run: run.Copy(), LogPath: result.LogPath})
+	eventType := events.EventRunFailed
+	if endReason == model.ReasonSuccess {
+		eventType = events.EventRunCompleted
+	}
+	m.eventBus.Publish(eventType, events.RunEvent{Run: run.Copy(), LogPath: result.LogPath})
 
 	if serviceFatal {
 		m.publishServiceFatal(task.Name, run.InstanceIndex, fatalAttempts, result.ExitCode)
@@ -204,25 +181,20 @@ func (m *defaultTaskManager) recordRunOutcome(task *model.Task, run *model.Run, 
 	return nextRestartAttempt, serviceFatal
 }
 
-// retireRun removes the run from its task's active set and updates supervisor
-// bookkeeping under the manager lock. It returns the next restart-attempt
-// counter (meaningful only for a restarting service, zero otherwise), whether
-// a service instance is now FATAL, and the recorded start-fail count when
-// FATAL (zero otherwise). Non-service tasks re-run via retry_* (see
-// scheduleFollowup), which retireRun has no bookkeeping role in.
+// retireRun removes the run from the active set and updates the supervisor under
+// the manager lock. For a service it returns the next restart attempt, whether the
+// instance is now FATAL, and then the failed-start count; zero otherwise.
 func (m *defaultTaskManager) retireRun(task *model.Task, run *model.Run, runDuration time.Duration, endReason model.EndReason, exitCode int) (nextRestartAttempt int, serviceFatal bool, fatalAttempts int) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	// This run is still in its taskState's active list, so the state has not
-	// been reaped (reapRetiredTaskState only reaps at zero active) and is in
-	// m.tasks or removedTasks.
+	// Never nil: a state is only reaped at zero active runs, and this run is
+	// still active.
 	ts := m.taskStateFor(task.Name)
 	ts.active = slices.DeleteFunc(ts.active, func(ar *ActiveRun) bool { return ar.Run.ID == run.ID })
 	if task.Kind.IsService() {
-		// A clean exit counts as a failed start too: a service must stay up, and
-		// one that exits 0 before healthy_after (most often a command that
-		// daemonizes) would otherwise restart forever. RecordExit only counts it
-		// when the run never became healthy.
+		// A clean exit counts too: a service that exits 0 before healthy_after,
+		// most often a command that daemonizes, would otherwise restart forever.
+		// RecordExit only counts it when the run never became healthy.
 		failedStart := retry.IsFailedExecution(endReason) || endReason == model.ReasonSuccess
 		startRetries := model.OrDefault(task.RestartAttempts, config.DefaultStartRetries)
 		nextRestartAttempt, serviceFatal = ts.supervisor.RecordExit(
@@ -236,8 +208,8 @@ func (m *defaultTaskManager) retireRun(task *model.Task, run *model.Run, runDura
 			markExitedIfDone(ts.supervisor, task, run, endReason, exitCode)
 		}
 	}
-	// The streak is settled here, under m.mu with the other runs of the task;
-	// run.End (outside the lock) leaves StreakID alone.
+	// The streak is settled under m.mu with the task's other runs; run.End,
+	// outside the lock, leaves StreakID alone.
 	ended := *run
 	ended.End(task, endReason, exitCode, time.Time{})
 	run.StreakID = ts.endStreak(&ended)
@@ -248,8 +220,7 @@ func (m *defaultTaskManager) retireRun(task *model.Task, run *model.Run, runDura
 	return nextRestartAttempt, serviceFatal, fatalAttempts
 }
 
-// exitedCode is a run's exit code as reported: nil when the process never exited
-// on its own (it never ran, or a signal killed it), where the run keeps -1.
+// exitedCode is nil when the process never exited on its own (the run keeps -1).
 func exitedCode(code int) *int {
 	if code < 0 {
 		return nil
@@ -257,11 +228,10 @@ func exitedCode(code int) *int {
 	return &code
 }
 
-// markExitedIfDone flags the run's slot as down for good when the restart
-// policy won't respawn it, judged on the run as it is about to end. Called
-// under m.mu in the same critical section that frees the slot, so a Start
-// reserving it right after never has its new run flagged exited, and before
-// the terminal event, so a client refreshing on it never sees "restarting".
+// markExitedIfDone flags a slot the restart policy won't refill. It runs in the
+// critical section that frees the slot, so a Start reserving it right after isn't
+// flagged, and before the terminal event, so a client refreshing on that never
+// sees "restarting".
 func markExitedIfDone(sup *services.Supervisor, task *model.Task, run *model.Run, endReason model.EndReason, exitCode int) {
 	ended := *run
 	ended.End(task, endReason, exitCode, time.Time{})
@@ -270,21 +240,17 @@ func markExitedIfDone(sup *services.Supervisor, task *model.Task, run *model.Run
 	}
 }
 
-// reapRetiredTaskState drops a taskState once its last run has retired, for
-// the two cases where nothing else will: a reload-removed task whose runs
-// were still draining (tracked in removedTasks since RemoveTask), and an
-// ephemeral station-inline task that never entered the TOML registry (tracked
-// in tasks, since it was never removed). Caller must hold m.mu.
+// reapRetiredTaskState drops a taskState once its last run has retired, where
+// nothing else will: a removed task that was draining, and an ephemeral station
+// task. The caller holds m.mu.
 func (m *defaultTaskManager) reapRetiredTaskState(task *model.Task, ts *taskState) {
 	if ts.removed && len(ts.active) == 0 {
 		delete(m.removedTasks, task.Name)
 		m.executor.ForgetTask(ts.task)
 	} else if ts.task != nil && ts.task.Ephemeral && len(ts.active) == 0 && len(ts.queue) == 0 {
-		// Ephemeral station-inline tasks are one-shot and never enter the TOML
-		// registry, so reconcile can't remove them. Reap here once the run
-		// retires with nothing queued: mark removed and wake the queue-drain
-		// goroutine so it exits, then drop the state. Holding m.mu makes the
-		// "no active, no queued" check atomic w.r.t. queueProcessLoop.
+		// Reconcile can't remove an ephemeral task, which is never in the TOML
+		// registry. Holding m.mu makes "no active, no queued" atomic with
+		// queueProcessLoop.
 		ts.removed = true
 		if ts.cond != nil {
 			ts.cond.Broadcast()
@@ -293,14 +259,10 @@ func (m *defaultTaskManager) reapRetiredTaskState(task *model.Task, ts *taskStat
 	}
 }
 
-// scheduleFollowup spawns the retry or restart goroutine dictated by the task's
-// policy after a run has ended. Station-triggered task runs never retry locally —
-// the control plane owns their retry lifecycle. Services are the exception: the
-// local supervisor keeps their instances alive no matter who started them.
-// retryStop is closed when the operator stops or a reload removes the task, which
-// ends a retry still waiting out its delay.
-// Service FATAL runs never reach this method — the caller guards on the FATAL
-// flag returned by recordRunOutcome.
+// scheduleFollowup starts the retry or restart the task's policy asks for.
+// Station-triggered task runs never retry here, since the station owns their
+// retries. Services always restart here. retryStop closes when the task is stopped
+// or removed, which ends a retry waiting out its delay.
 func (m *defaultTaskManager) scheduleFollowup(task *model.Task, run *model.Run, nextRestartAttempt int, retryStop <-chan struct{}) {
 	if run.TriggeredBy == model.TriggeredByStation && !task.Kind.IsService() {
 		return
@@ -324,42 +286,25 @@ func (m *defaultTaskManager) scheduleFollowup(task *model.Task, run *model.Run, 
 	}
 }
 
-type runOutcome struct {
-	endReason model.EndReason
-	eventType events.EventType
-}
-
-// publishRun publishes a run event. errMsg, when non-empty, rides the envelope
-// as RunEvent.Error: a human-readable explanation for runs that never executed
-// (e.g. a missed-run summary), surfaced as the notification body.
+// publishRun's errMsg becomes RunEvent.Error, the notification body for runs that
+// never executed.
 func (m *defaultTaskManager) publishRun(eventType events.EventType, run *model.Run, errMsg string) {
-	// Publish guarantees event ordering: run.created always arrives before
-	// run.started for the same run. The SSE handler's buffered channel
-	// provides the async decoupling.
 	m.eventBus.Publish(eventType, events.RunEvent{
 		Run:   run.Copy(),
 		Error: errMsg,
 	})
 }
 
-// publishTerminal publishes a run's terminal event, but only once the terminal
-// row enqueued just before it is readable from storage.
-//
-// Persistence is async (a buffered channel drained by one worker), so a bare
-// publish outruns its own DB write: a subscriber that reads storage on hearing
-// the event sees a stale non-terminal row. The SSE streamer sends `done` off
-// this event and `runwisp run` then fetches the run, so a lagging row would
-// report a failed run as "running" with exit code 0. Flush is the barrier; it
-// costs one DB write per run, after the process has already exited.
+// publishTerminal publishes the terminal event once the row enqueued before it can
+// be read from storage. Persistence is async, so without the Flush a subscriber
+// reading the run would see a stale row: `runwisp run` would report a failed run
+// as "running" with exit code 0.
 func (m *defaultTaskManager) publishTerminal(run *model.Run, errMsg string) {
 	m.persistence.Flush()
 	m.publishRun(events.EventRunFailed, run, errMsg)
 }
 
-// publishServiceFatal announces that a service instance exhausted its
-// start-retry budget and the supervisor gave up restarting it. notify maps
-// this to a SevError in-app bell + global notifiers so the give-up is loud,
-// not silent.
+// publishServiceFatal announces that the supervisor gave up on an instance.
 func (m *defaultTaskManager) publishServiceFatal(taskName string, instanceIndex, attempts, lastExitCode int) {
 	m.eventBus.Publish(events.EventServiceFatal, events.ServiceFatalEvent{
 		TaskName:      taskName,
@@ -369,12 +314,8 @@ func (m *defaultTaskManager) publishServiceFatal(taskName string, instanceIndex,
 	})
 }
 
-// GetActiveRuns returns a snapshot of active runs for the given task. Each
-// ActiveRun and its Run are copied so callers observe stable values — the live
-// *ActiveRun.Run is concurrently mutated by the execute goroutine, so handing
-// out the live pointer would race any caller reading Run's fields. The Cancel
-// and ForceKill funcs are carried over unchanged, so a caller can still signal
-// the underlying run.
+// GetActiveRuns returns copies, since the execute goroutine writes the live run.
+// Cancel and ForceKill still act on the real one.
 func (m *defaultTaskManager) GetActiveRuns(taskName string) []*ActiveRun {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -394,8 +335,7 @@ func (m *defaultTaskManager) GetActiveRuns(taskName string) []*ActiveRun {
 	return runs
 }
 
-// GetActiveRunCount returns the number of active runs for the given task
-// without allocating a slice. Unknown tasks return 0.
+// GetActiveRunCount is 0 for an unknown task.
 func (m *defaultTaskManager) GetActiveRunCount(taskName string) int {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -407,9 +347,7 @@ func (m *defaultTaskManager) GetActiveRunCount(taskName string) int {
 	return len(ts.active)
 }
 
-// WaitIdle blocks until taskName has no active runs, or returns ctx.Err()
-// once ctx is done. Used to wait out a stop's graceful teardown before acting
-// on the task again.
+// WaitIdle blocks until taskName has no active runs or ctx ends.
 func WaitIdle(ctx context.Context, r interface{ GetActiveRunCount(string) int }, taskName string) error {
 	ticker := time.NewTicker(50 * time.Millisecond)
 	defer ticker.Stop()
@@ -423,16 +361,11 @@ func WaitIdle(ctx context.Context, r interface{ GetActiveRunCount(string) int },
 	return nil
 }
 
-// StopTask cancels every active run of a non-service task and discards
-// anything still queued and every retry still waiting out its delay, so nothing
-// starts back up right behind the stop. The
-// cron schedule is untouched. Returns an error for an unknown task or a service
-// (use StopService for those). Idempotent, mirroring StopService.
-// Cancelled runs end with ReasonStopped, which is outside retry eligibility
-// (see runtime/retry.IsFailedExecution), so a stop never races its own
-// automatic re-run.
+// StopTask cancels a task's active runs, drops its queued ones and ends retries
+// waiting out their delay, so nothing starts right behind the stop. The cron
+// schedule is untouched. Idempotent. Cancelled runs end with ReasonStopped, which
+// is never retried.
 func (m *defaultTaskManager) StopTask(taskName string) error {
-	// Deferred ahead of the lock so it runs after Unlock (see retireOrphaned).
 	var orphanedRuns []*model.Run
 	defer func() { m.retireOrphaned(orphanedRuns) }()
 	m.mu.Lock()
@@ -454,7 +387,6 @@ func (m *defaultTaskManager) StopTask(taskName string) error {
 	return nil
 }
 
-// TerminateRun cancels a running task by ID.
 func (m *defaultTaskManager) TerminateRun(runID string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -466,14 +398,12 @@ func (m *defaultTaskManager) TerminateRun(runID string) error {
 	return nil
 }
 
-// StopRunByExecutionID cancels a running run bound to an external execution
-// ID, or a service instance's run by its own run ID (the id the station knows
-// it by; the supervisor restarts the instance per its policy). force kills its process at once; a positive grace kills it once grace
-// has passed, when that comes before the end of its own graceful-stop window.
-// A run still waiting in its task's overlap queue leaves the queue and ends
-// stopped without ever starting.
+// StopRunByExecutionID stops the run with that station execution ID, or a service
+// instance by its run ID. force kills at once; a positive grace kills after grace,
+// if that comes before the graceful-stop window ends. A queued run ends stopped
+// without starting.
 func (m *defaultTaskManager) StopRunByExecutionID(executionID string, grace time.Duration, force bool) error {
-	// Deferred ahead of the lock so it runs after Unlock (see retireOrphaned).
+	// Deferred before the lock, so it runs after Unlock (see retireOrphaned).
 	var dequeued *model.Run
 	defer func() {
 		if dequeued != nil {
@@ -515,8 +445,8 @@ func matchesExecution(task *model.Task, run *model.Run, executionID string) bool
 	return task.Kind.IsService() && run.ID == executionID
 }
 
-// forceKillIfActive kills ar's process if the run is still active. A run stays
-// active until its process is reaped, so its pid can't have been reused yet.
+// forceKillIfActive is safe from pid reuse: a run stays active until its process
+// is reaped.
 func (m *defaultTaskManager) forceKillIfActive(ts *taskState, ar *ActiveRun) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

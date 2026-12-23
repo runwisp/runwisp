@@ -686,7 +686,7 @@ func TestUnlistableDirFinding(t *testing.T) {
 
 	got := unlistableDirFinding(filepath.Join(sub, "*"))
 	require.NotNil(t, got)
-	assert.Equal(t, sub, got.Path)
+	assert.Equal(t, sub, got.File)
 	assert.True(t, got.Skipped, "crond, running as root, could read this directory even if RunWisp can't")
 	assert.Contains(t, got.Reason, "cannot list")
 }
@@ -1453,7 +1453,7 @@ func TestCronHold(t *testing.T) {
 	}
 	assertReadsCron(t, false, nil)
 	assertReadsCron(t, false, &Config{})
-	assertReadsCron(t, true, &Config{cronFiles: []string{"/etc/crontab"}})
+	assertReadsCron(t, true, &Config{cronMerge: cronMerge{cronFiles: []string{"/etc/crontab"}}})
 
 	live := cronprobe.State{Live: true, State: "is running"}
 	state, _ := CronHold(&Config{cronDaemon: live})

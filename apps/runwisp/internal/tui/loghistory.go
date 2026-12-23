@@ -10,10 +10,8 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
 )
 
-// LogHistoryDialog is a scrollable modal showing the prior whole-region frames a
-// settled progress bar / multi-line redraw passed through before committing to
-// the anchor line. Frames are shown whole (multi-row redraws as complete K-row
-// blocks), oldest first, with the committed line itself labelled at the end.
+// LogHistoryDialog shows the whole-region frames a settled progress bar passed
+// through, oldest first, with the committed line last.
 type LogHistoryDialog struct {
 	line   int64     // absolute (0-based) anchor line number, for the title
 	rows   []histRow // flattened, pre-rendered display rows
@@ -25,9 +23,6 @@ type histRow struct {
 	header bool
 }
 
-// NewLogHistoryDialog flattens the frames into display rows. committed is the
-// final on-disk text of the anchor line, shown last so the operator sees where
-// the animation landed.
 func NewLogHistoryDialog(line int64, frames [][]string, committed string) *LogHistoryDialog {
 	var rows []histRow
 	for i, frame := range frames {
@@ -45,25 +40,10 @@ func frameLabel(n, total int) string {
 	return "Frame " + strconv.Itoa(n) + " of " + strconv.Itoa(total)
 }
 
-// logHistoryVisibleRows is how many content rows the modal shows before it
-// scrolls internally.
 const logHistoryVisibleRows = 16
 
-// Update reports true when the dialog should close.
 func (d *LogHistoryDialog) Update(msg tea.Msg) (tea.Cmd, bool) {
-	switch msg := msg.(type) {
-	case tea.KeyPressMsg:
-		switch msg.String() {
-		case "esc", "enter", "q":
-			return nil, true
-		}
-		d.scroll.handleKey(msg.String())
-	case tea.MouseWheelMsg:
-		d.scroll.handleWheel(msg)
-	case tea.MouseClickMsg:
-		return nil, true
-	}
-	return nil, false
+	return nil, d.scroll.update(msg, "esc", "enter", "q")
 }
 
 func (d *LogHistoryDialog) View(screenWidth, screenHeight int) string {
@@ -81,16 +61,15 @@ func (d *LogHistoryDialog) View(screenWidth, screenHeight int) string {
 	return renderModalBox(screenWidth, screenHeight, dialogWidth, uikit.ColorSecondary, lines).view
 }
 
-// histContentLine renders one frame row (or frame header) inside the modal,
-// truncated to the inner width. Embedded SGR in committed text is left intact so
-// colour survives; the row is clipped by display columns.
+// histContentLine clips one row by display columns. SGR in committed text is kept
+// so colour survives.
 func histContentLine(r histRow, innerWidth int) string {
 	if r.header {
 		return modalSectionLine(r.text, innerWidth)
 	}
 	sliced, _ := uikit.SliceLineColumns(r.text, 0, innerWidth)
-	// Re-assert the modal's own colours after any embedded reset so captured
-	// ANSI can't bleed the surface background/foreground.
+	// Restore the modal's colours after an embedded reset, or captured ANSI would
+	// bleed.
 	sliced = uikit.ReassertResets(sliced, uikit.BaseSGR(uikit.ColorText, uikit.ColorBgLight, false))
 	return uikit.OnBg(uikit.ColorBgLight, uikit.ColorText).
 		Style().Width(innerWidth).

@@ -12,19 +12,12 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// trailingEscapes matches a run of ANSI escape sequences anchored at the end of
-// a string (CSI, OSC, and other Fe sequences). ansi.Cut keeps zero-width
-// sequences that sit past the visible cut point; SliceLineColumns drops
-// everything past the cut, so on a clip we strip that dangling trailing style.
-// It only ever removes zero-width bytes, so the visible slice is unchanged.
+// trailingEscapes matches ANSI escape sequences at the end of a string. ansi.Cut
+// keeps zero-width sequences past the cut, so SliceLineColumns strips them.
 var trailingEscapes = regexp.MustCompile(`(?:\x1b\[[0-9;:?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_])+$`)
 
-// VisibleWidth returns the display width of s in terminal cells, treating ANSI
-// escape sequences as zero-width. Results are identical to ansi.StringWidth, but
-// it fast-paths what nearly every row is made of (ASCII, SGR colour codes and
-// the one-cell symbols in isOneCell) instead of running the grapheme-cluster
-// walk unconditionally, which dominates the TUI render loop. Any other rune or
-// a non-CSI escape (OSC, hyperlinks) defers to the accurate path.
+// VisibleWidth equals ansi.StringWidth, with a fast path for ASCII, SGR codes and
+// the symbols in isOneCell, because the grapheme walk dominates the render loop.
 func VisibleWidth(s string) int {
 	w, i, n := 0, 0, len(s)
 	for i < n {
@@ -53,10 +46,9 @@ func VisibleWidth(s string) int {
 	return w
 }
 
-// isOneCell reports whether the non-ASCII rune r always takes exactly one cell
-// and never joins its neighbours into a cluster: accented Latin, and the
-// punctuation, arrows, box drawing, blocks and marks the TUI draws with. It
-// may say false for a narrow rune, which only costs speed.
+// isOneCell reports whether the non-ASCII rune r always takes one cell and never
+// joins its neighbours. It may say false for a narrow rune, which only costs
+// speed.
 func isOneCell(r rune) bool {
 	switch {
 	case r < 0x300:
@@ -67,10 +59,8 @@ func isOneCell(r rune) bool {
 	return r <= 0x25fc || r == '✓' || r == '✗' || r == '★'
 }
 
-// skipCSI advances past the CSI escape sequence starting at s[i] (which must
-// be ESC), returning the index just past its final byte. ok is false when
-// s[i] doesn't start a CSI sequence, in which case the caller falls back to
-// the accurate ansi.StringWidth path.
+// skipCSI returns the index just past the CSI sequence at s[i], which must be ESC.
+// ok is false when there is none.
 func skipCSI(s string, i int) (int, bool) {
 	n := len(s)
 	if i+1 >= n || s[i+1] != '[' {
@@ -86,17 +76,10 @@ func skipCSI(s string, i int) (int, bool) {
 	return i, true
 }
 
-// SanitizeControls strips terminal control sequences from captured process
-// output so a malicious log line can't drive the operator's terminal. It keeps
-// SGR colour sequences (\x1b[ … m) and tabs so coloured output still renders,
-// and drops everything else: OSC strings (window-title changes, OSC-8
-// hyperlinks, OSC-52 clipboard writes), DCS/PM/APC/SOS strings, non-SGR CSI
-// (cursor moves, screen erase), and stray C0/DEL control bytes. This mirrors the
-// web UI, where ansi-to-html renders only SGR and HTML-escapes everything else.
-//
-// Applied once at ingestion (before a line is stored), so every downstream
-// render path — pane, live overlay, frame-history modal — is safe and pays no
-// per-frame cost.
+// SanitizeControls strips terminal control sequences from captured output, so a
+// malicious log line can't drive the operator's terminal (titles, clipboard
+// writes, cursor moves). Only SGR colours and tabs survive. Applied once at
+// ingestion, before a line is stored, so every render path is safe.
 func SanitizeControls(s string) string {
 	if strings.IndexFunc(s, isStrayControl) < 0 {
 		return s
@@ -118,15 +101,13 @@ func SanitizeControls(s string) string {
 	return b.String()
 }
 
-// isStrayControl reports whether r is a control byte SanitizeControls would act
-// on: ESC, or any C0/DEL except tab. Used only as a fast-path skip test.
+// isStrayControl: ESC, or any C0/DEL except tab.
 func isStrayControl(r rune) bool {
 	return r == 0x1b || r == 0x7f || (r < 0x20 && r != '\t')
 }
 
-// copyOrDropEscape handles the escape sequence starting at s[i] (which is ESC):
-// it copies a bare SGR CSI sequence through to b and drops every other escape
-// form. Returns the index just past the consumed sequence.
+// copyOrDropEscape copies an SGR sequence at s[i] to b and drops any other. It
+// returns the index just past the sequence.
 func copyOrDropEscape(b *strings.Builder, s string, i int) int {
 	n := len(s)
 	if i+1 >= n {
@@ -152,8 +133,8 @@ func copyOrDropEscape(b *strings.Builder, s string, i int) int {
 	}
 }
 
-// skipStringSequence returns the index just past a control-string terminator
-// (BEL or ST = ESC '\'), scanning from j. Runs to end if unterminated.
+// skipStringSequence returns the index past the terminator (BEL or ST), or the
+// end of s when unterminated.
 func skipStringSequence(s string, j int) int {
 	n := len(s)
 	for j < n {
@@ -168,10 +149,8 @@ func skipStringSequence(s string, j int) int {
 	return n
 }
 
-// FillBg returns n spaces painted with bg, byte-for-byte identical to
-// lipgloss.NewStyle().Background(bg).Render(spaces) but without re-deriving the
-// SGR sequence and re-walking the string for width on every call — the single
-// biggest cost in the scroll render path.
+// FillBg returns n spaces painted with bg, the same bytes as lipgloss without its
+// per-call cost in the scroll render path.
 func FillBg(n int, bg color.Color) string {
 	if n <= 0 {
 		return ""
@@ -179,15 +158,13 @@ func FillBg(n int, bg color.Color) string {
 	return bgSGR(bg) + strings.Repeat(" ", n) + "\x1b[m"
 }
 
-// Opening SGR sequences for the backgrounds nearly every padded row uses,
-// derived once at init instead of on every call in the render path.
+// Derived once at init, for the backgrounds nearly every padded row uses.
 var (
 	sgrBg       = ansi.NewStyle().BackgroundColor(ColorBg).String()
 	sgrBgLight  = ansi.NewStyle().BackgroundColor(ColorBgLight).String()
 	sgrBgRaised = ansi.NewStyle().BackgroundColor(ColorBgRaised).String()
 )
 
-// bgSGR returns the opening SGR sequence that paints bg as the background.
 func bgSGR(bg color.Color) string {
 	switch bg {
 	case ColorBg:
@@ -200,10 +177,8 @@ func bgSGR(bg color.Color) string {
 	return ansi.NewStyle().BackgroundColor(bg).String()
 }
 
-// TruncateToWidth truncates s to at most w visible columns, appending an
-// ellipsis ("…") when it had to cut. ANSI escape sequences and wide runes are
-// measured by display width, so a styled value that already fits is returned
-// unchanged. Returns "" for w <= 0.
+// TruncateToWidth cuts s to w visible columns, with an ellipsis when it had to
+// cut. It is ANSI-aware.
 func TruncateToWidth(s string, w int) string {
 	if w <= 0 {
 		return ""
@@ -214,9 +189,8 @@ func TruncateToWidth(s string, w int) string {
 	return ansi.Truncate(s, w, "…")
 }
 
-// BaseSGR returns the opening SGR sequence for a foreground/background pair
-// (optionally italic) — the pane's own colour state, used to re-assert it after
-// an embedded reset (see ReassertResets).
+// BaseSGR returns the pane's own colour state, to re-assert after an embedded
+// reset.
 func BaseSGR(fg, bg color.Color, italic bool) string {
 	s := ansi.NewStyle().BackgroundColor(bg).ForegroundColor(fg)
 	if italic {
@@ -225,11 +199,8 @@ func BaseSGR(fg, bg color.Color, italic bool) string {
 	return s.String()
 }
 
-// ReassertResets rewrites embedded SGR resets so a mid-line reset re-inherits
-// base (the pane's own colours) instead of falling back to the terminal
-// default. Captured process output routinely contains a mid-line "\x1b[0m",
-// which otherwise clears the pane background/foreground for the rest of the row.
-//
+// ReassertResets makes a reset inside captured output fall back to base, the
+// pane's own colours, instead of the terminal default.
 // ponytail: only bare \x1b[0m / \x1b[m are handled; combined resets like
 // \x1b[0;32m aren't split — split those too if a job emits them.
 func ReassertResets(text, base string) string {
@@ -240,14 +211,9 @@ func ReassertResets(text, base string) string {
 	return strings.ReplaceAll(text, "\x1b[m", "\x1b[m"+base)
 }
 
-// SliceLineColumns returns a substring of s starting at column offset `start`
-// spanning at most `cols` visible columns. Tabs are expanded to 4 spaces.
-// The second return value reports whether content extends beyond the visible window.
-//
-// The function is ANSI-aware: escape sequences are treated as zero-width and
-// any colour-setting sequences that appear before the visible window are
-// included in the result so that the visible slice renders with the correct
-// inherited colour state.
+// SliceLineColumns returns at most cols visible columns of s from column start,
+// and whether content extends beyond. Tabs expand to 4 spaces. Colour sequences
+// before the window are kept, so the slice inherits the right colours.
 func SliceLineColumns(s string, start, cols int) (string, bool) {
 	if cols <= 0 {
 		return "", false
@@ -264,9 +230,8 @@ func SliceLineColumns(s string, start, cols int) (string, bool) {
 	return out, clipped
 }
 
-// OverlayAt draws box on top of base with its top-left corner at column x,
-// row y, keeping the base content visible to the left and right of the box.
-// Box lines that fall outside base are dropped; x and y are clamped to 0.
+// OverlayAt draws box on top of base at column x, row y, clamped to 0. Box lines
+// outside base are dropped.
 func OverlayAt(base, box string, x, y int) string {
 	x, y = max(x, 0), max(y, 0)
 	lines := strings.Split(base, "\n")

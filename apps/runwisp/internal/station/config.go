@@ -20,27 +20,20 @@ const (
 )
 
 type Config struct {
-	Enabled bool
-	BaseURL *url.URL
-	// StationToken is the token the daemon dials with, from the flag or
-	// RUNWISP_STATION_TOKEN.
+	Enabled      bool
+	BaseURL      *url.URL
 	StationToken string
 	AgentVersion string
 	Fingerprint  string
-	// InstallID is hello's installId, set by ApplyInstallID.
-	InstallID string
-	// AllowInsecure mirrors RUNWISP_STATION_ALLOW_INSECURE=true: besides an
-	// http:// station URL it lets log archives go to http:// and private-IP
-	// upload URLs. The station connection is encrypted either way and the
-	// runner token never crosses the wire, but over plain http:// log
-	// archives travel unencrypted: fine on a network you trust (localhost,
-	// your LAN, a VPN like Tailscale); use HTTPS anywhere else.
+	InstallID    string
+	// AllowInsecure (RUNWISP_STATION_ALLOW_INSECURE) allows an http:// station and
+	// log uploads to http:// and private-IP URLs. The connection stays encrypted
+	// and the token never crosses the wire, but log archives travel in the clear
+	// over http://, so use it only on a network you trust.
 	AllowInsecure bool
 }
 
-// LoadConfig loads station configuration. CLI overrides (tokenOverride, urlOverride)
-// take precedence over environment variables. fingerprint must be pre-resolved
-// by the caller (from persistent storage or environment).
+// LoadConfig reads the station settings. Flags win over environment variables.
 func LoadConfig(agentVersion, tokenOverride, urlOverride, fingerprint string) (Config, error) {
 	stationToken := cmp.Or(strings.TrimSpace(tokenOverride), strings.TrimSpace(os.Getenv("RUNWISP_STATION_TOKEN")))
 	if stationToken == "" {
@@ -98,8 +91,8 @@ func (cfg Config) WebSocketURL() string {
 	return wsURL.String()
 }
 
-// RunnerURL is this runner's page on the station, or the station's runner list
-// while the station hasn't named the runner (runnerID empty).
+// RunnerURL is this runner's page on the station, or the runner list while its
+// id is unknown.
 func (cfg Config) RunnerURL(runnerID string) string {
 	u := *cfg.BaseURL
 	u.Path, u.RawPath = "/runners", ""

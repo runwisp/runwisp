@@ -25,32 +25,26 @@ const (
 	// grepFlushInterval is the longest a hit waits to go out, and how often
 	// progress alone is reported while a grep runs.
 	grepFlushInterval = 250 * time.Millisecond
-	// grepMaxLineBytes cuts the text of each hit and context line.
-	grepMaxLineBytes = 4 << 10
-	grepMaxContext   = 5
-	// grepClockLines is how many lines go by between looks at the clock.
-	grepClockLines = 1024
-	// grepConcurrency is how many many-run log:searches run at once. Each
-	// takes a core and the disk while it lasts, and the daemon's runs come
-	// first.
+	grepMaxLineBytes  = 4 << 10
+	grepMaxContext    = 5
+	grepClockLines    = 1024
+	// grepConcurrency caps many-run searches: each takes a core and the disk, and
+	// the daemon's runs come first.
 	grepConcurrency = 2
 )
 
 var errGrepTimeout = errors.New("log:search timed out")
 
-// searchLogs serves log:search: it scans the station executions' local logs
-// (one execution's, or many one run at a time, newest first), streaming hits
-// as log:search:hits until every run is scanned, a cap or the timeout is
-// reached, or cancel (or the session's end) stops it. Past grepConcurrency
-// many-run searches it answers busy.
+// searchLogs serves log:search over the station executions' local logs, one run
+// at a time and newest first, until all are scanned, a cap or the timeout is
+// reached, or it is cancelled. Past grepConcurrency it answers busy.
 func (s *session) searchLogs(ctx context.Context, id string, req protocol.LogSearch) (any, error) {
 	g, err := s.newGrepScan(id, req)
 	if err != nil {
 		return nil, err
 	}
 	if req.ExecutionID != "" {
-		// One run's log is a bounded scan, like a log:subscribe replay, so it
-		// takes no slot: a run's search never waits on a fleet-wide one.
+		// One run's log is a bounded scan, so it takes no slot and never waits.
 		if g.run, err = s.client.lookupRun(ctx, req.ExecutionID); err != nil {
 			return nil, err
 		}
@@ -62,13 +56,11 @@ func (s *session) searchLogs(ctx context.Context, id string, req protocol.LogSea
 			return nil, &StationError{Code: protocol.ErrorCodeBusy, Message: fmt.Sprintf("%d log searches are already running", grepConcurrency), Retryable: true}
 		}
 	}
-	// log:search is async, so this goroutine is the command's own and ends
-	// with its result: the lowered thread goes with it.
+	// This goroutine is the command's own, so the lowered thread ends with it.
 	lowerThreadPriority()
 	return s.grep(ctx, g, req)
 }
 
-// grep runs scan g of log:search req.
 func (s *session) grep(ctx context.Context, g *grepScan, req protocol.LogSearch) (any, error) {
 	id := g.replyTo
 	ctx, cancel := context.WithTimeoutCause(ctx, time.Duration(req.TimeoutMs)*time.Millisecond, errGrepTimeout)
@@ -82,8 +74,7 @@ func (s *session) grep(ctx context.Context, g *grepScan, req protocol.LogSearch)
 	if g.run != nil {
 		return s.grepRun(ctx, g, req)
 	}
-	// runsTotal is exact: the count reads only the index entries in range,
-	// about 50 ms for a million runs, and the runs stream a page at a time.
+	// The count reads only index entries, about 50 ms for a million runs.
 	repo, q := s.client.deps.RunRepo, grepQuery(req, s.client.deps.TaskManager.ListServiceTasks())
 	total, err := repo.CountGrepRuns(ctx, q)
 	if err == nil {
@@ -111,9 +102,8 @@ func (s *session) grep(ctx context.Context, g *grepScan, req protocol.LogSearch)
 	return g.finish(ctx)
 }
 
-// grepRun scans the one run g.run of log:search req from req.FromLine on.
-// nextLine resumes it: after the last hit sent when a cap stopped it (no
-// later line was matched), else after the last line read.
+// grepRun scans one run from req.FromLine on. nextLine resumes it: after the
+// last hit sent when a cap stopped it, else after the last line read.
 func (s *session) grepRun(ctx context.Context, g *grepScan, req protocol.LogSearch) (any, error) {
 	g.progress.RunsTotal = 1
 	path := logutil.ResolveRunLogPath(s.client.deps.LogDir, g.run.TaskName, g.run.ID, g.run.CreatedAt)
@@ -136,7 +126,6 @@ func (s *session) grepRun(ctx context.Context, g *grepScan, req protocol.LogSear
 	return out, nil
 }
 
-// finish sends the last hits and builds the result.
 func (g *grepScan) finish(ctx context.Context) (any, error) {
 	if len(g.batch) > 0 {
 		g.flush()
@@ -148,7 +137,6 @@ func (g *grepScan) finish(ctx context.Context) (any, error) {
 	return protocol.LogSearchResult{Progress: &progress, Stopped: g.stopReason(ctx)}, nil
 }
 
-// grepScan is one log:search's matching, caps and batching.
 type grepScan struct {
 	sess     *session
 	replyTo  string
@@ -157,8 +145,7 @@ type grepScan struct {
 	context  int
 	maxHits  int
 	maxBytes int
-	// budget is the bytes of hits one frame holds under maxFrameBytes.
-	budget int
+	budget   int
 
 	progress protocol.LogSearchProgress
 	matched  int   // hits found, counting those still gathering after-context
@@ -219,7 +206,6 @@ func (s *session) newGrepScan(id string, req protocol.LogSearch) (*grepScan, err
 	}, nil
 }
 
-// searchMatcher is req's matcher: its regex when set, else its terms.
 func searchMatcher(req protocol.LogSearch) (logsearch.Matcher, error) {
 	if req.Regex != "" && len(req.Terms) > 0 {
 		return nil, errors.New("set terms or regex, not both")
@@ -243,7 +229,7 @@ func searchMatcher(req protocol.LogSearch) (logsearch.Matcher, error) {
 }
 
 // wordAnchor reports whether a term edge must sit on a word boundary. An
-// anchor this daemon doesn't know can't be matched right, so it refuses.
+// unknown anchor is refused, since it can't be matched right.
 func wordAnchor(a protocol.TermAnchor) (bool, error) {
 	switch a {
 	case protocol.TermAnchorAny:
@@ -257,9 +243,8 @@ func wordAnchor(a protocol.TermAnchor) (bool, error) {
 	return false, newError(protocol.ErrorCodeUnsupported, "unknown term anchor %q", a)
 }
 
-// lookupRun finds the run of a station execution. One the daemon accepted
-// but hasn't started yet is unavailable (retryable); an unknown one is
-// not_found.
+// lookupRun returns unavailable (retryable) for an execution accepted but not
+// started yet, not_found for an unknown one.
 func (client *Client) lookupRun(ctx context.Context, executionID string) (*model.Run, error) {
 	id, err := requireExecutionID(executionID)
 	if err != nil {
@@ -278,9 +263,8 @@ func (client *Client) lookupRun(ctx context.Context, executionID string) (*model
 	}
 }
 
-// scanRun greps the log of one run from line from on, a missing log being an
-// empty one. Once maxHits are found no new line matches, and the scan stops
-// when the open hits have their after-context.
+// scanRun greps one run's log; a missing log counts as empty. After maxHits it
+// goes on only until the open hits have their after-context.
 func (g *grepScan) scanRun(ctx context.Context, executionID, path string, from int64) error {
 	g.before.reset()
 	r := &runGrep{g: g, executionID: executionID, from: from}
@@ -291,7 +275,6 @@ func (g *grepScan) scanRun(ctx context.Context, executionID, path string, from i
 	return err
 }
 
-// runGrep is the scan of one run's log.
 type runGrep struct {
 	g           *grepScan
 	executionID string
@@ -299,8 +282,8 @@ type runGrep struct {
 	open        []*protocol.LogSearchHit // hits still reading their after-context
 }
 
-// visit matches one line. text is only valid during the call: a line that
-// becomes a hit or context is copied, every other line is not.
+// visit matches one line. text is only valid during the call, so a line that is
+// kept gets copied.
 func (r *runGrep) visit(n int64, stream string, text []byte) bool {
 	g := r.g
 	if n < r.from {
@@ -332,8 +315,6 @@ func (r *runGrep) visit(n int64, stream string, text []byte) bool {
 	return !g.over() && (g.matched < g.maxHits || len(r.open) > 0)
 }
 
-// extend adds line to the open hits' after-context and sends the hits it
-// completes.
 func (r *runGrep) extend(line protocol.LogLine) {
 	kept := r.open[:0]
 	for _, h := range r.open {
@@ -347,8 +328,8 @@ func (r *runGrep) extend(line protocol.LogLine) {
 	r.open = kept
 }
 
-// add queues a complete hit, sending the batch first when the hit would push
-// the frame past its budget. Reaching maxBytes stops the grep.
+// add queues a complete hit, sending the batch first when the frame would grow
+// past its budget. Reaching maxBytes stops the grep.
 func (g *grepScan) add(h *protocol.LogSearchHit) {
 	if g.over() {
 		return
@@ -367,8 +348,8 @@ func (g *grepScan) add(h *protocol.LogSearchHit) {
 	}
 }
 
-// fit returns h's encoded size, first dropping its outermost context lines
-// until it fits in a frame on its own.
+// fit returns h's encoded size, dropping its outermost context lines until it
+// fits a frame.
 func (g *grepScan) fit(h *protocol.LogSearchHit) int {
 	for {
 		raw, err := json.Marshal(h)
@@ -383,8 +364,6 @@ func (g *grepScan) fit(h *protocol.LogSearchHit) int {
 	}
 }
 
-// flush sends the batched hits with the current progress, unless there is
-// nothing new since the last frame.
 func (g *grepScan) flush() {
 	g.lastFlush = time.Now()
 	if g.closed || (len(g.batch) == 0 && g.progress == g.reported) {
@@ -401,8 +380,6 @@ func (g *grepScan) flush() {
 	g.batch, g.batchBytes, g.reported = nil, 0, progress
 }
 
-// over reports that the grep must stop: maxBytes was reached or the session
-// ended.
 func (g *grepScan) over() bool {
 	return g.stop != "" || g.closed
 }
@@ -422,10 +399,8 @@ func (g *grepScan) stopReason(ctx context.Context) protocol.LogSearchStop {
 	}
 }
 
-// grepLine is a hit or context line, its text cut to grepMaxLineBytes on a
-// rune boundary, with truncated set when it was. The log on disk keeps no mark
-// of a line the daemon split at its maximum line size, so a search hit can't
-// report continued: that flag is only set on a live line (log:lines).
+// grepLine cuts the text to grepMaxLineBytes on a rune boundary. It can't
+// report continued: the log on disk keeps no mark of a line the daemon split.
 func grepLine(n int64, stream string, text []byte) protocol.LogLine {
 	line := protocol.LogLine{N: n, Stream: protocol.LogStream(stream)}
 	if len(text) > grepMaxLineBytes {
@@ -439,9 +414,8 @@ func grepLine(n int64, stream string, text []byte) protocol.LogLine {
 	return line
 }
 
-// grepRing holds a run's last lines for before-context in buffers it reuses,
-// each line's text cut to the grepMaxLineBytes+1 bytes grepLine needs to cut
-// and flag it.
+// grepRing holds the last lines for before-context in reused buffers. It keeps
+// one byte past grepMaxLineBytes, which tells grepLine to cut.
 type grepRing struct {
 	ring      []ringLine
 	next, len int
@@ -466,7 +440,6 @@ func (r *grepRing) push(n int64, stream string, text []byte) {
 	r.len = min(r.len+1, len(r.ring))
 }
 
-// lines returns the held lines oldest first, or nil if there are none.
 func (r *grepRing) lines() []protocol.LogLine {
 	if r.len == 0 {
 		return nil
@@ -490,10 +463,8 @@ func hitTextBytes(h *protocol.LogSearchHit) int {
 	return n
 }
 
-// grepQuery selects the runs log:search req scans: the station executions,
-// dispatched or of services (the station hears of a service instance's run,
-// see EventBridge.handleRunEvent). until is inclusive to the millisecond, so
-// the exclusive bound is the millisecond after it.
+// grepQuery selects the station executions, dispatched or of services. until is
+// inclusive to the millisecond, so the exclusive bound is the next one.
 func grepQuery(req protocol.LogSearch, services []*model.Task) storage.GrepRunsQuery {
 	q := storage.GrepRunsQuery{TaskNames: grepTaskNames(req.TaskIds, req.TaskNames)}
 	for _, svc := range services {
@@ -508,10 +479,8 @@ func grepQuery(req protocol.LogSearch, services []*model.Task) storage.GrepRunsQ
 	return q
 }
 
-// grepTaskNames maps log:search's tasks to the run task names they cover:
-// taskNames are the daemon's own, and a station task's inline dispatches and
-// services file their runs under stationTaskName(id). nil means every task.
-// newGrepScan has refused an invalid taskId.
+// grepTaskNames maps the request's tasks to run task names. nil means every
+// task.
 func grepTaskNames(taskIDs, taskNames []string) []string {
 	var names []string
 	for _, t := range taskNames {
