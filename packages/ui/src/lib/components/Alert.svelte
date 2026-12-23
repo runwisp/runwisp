@@ -31,29 +31,25 @@
 
     const variantConfig: Record<
         AlertVariant,
-        { bg: string; border: string; icon: typeof Info; iconColor: string }
+        { bg: string; icon: typeof Info; iconColor: string }
     > = {
         info: {
             bg: "text-info-soft-text bevel-info-soft-text",
-            border: "border-transparent",
             icon: Info,
             iconColor: "text-info-soft-text",
         },
         success: {
             bg: "text-success-soft-text bevel-success-soft-text",
-            border: "border-transparent",
             icon: CircleCheckBig,
             iconColor: "text-success-soft-text",
         },
         warning: {
             bg: "text-warning-soft-text bevel-warning-soft-text",
-            border: "border-transparent",
             icon: TriangleAlert,
             iconColor: "text-warning-soft-text",
         },
         danger: {
             bg: "text-danger-soft-text bevel-danger-soft-text",
-            border: "border-transparent",
             icon: CircleX,
             iconColor: "text-danger-soft-text",
         },
@@ -65,7 +61,7 @@
 <div
     class="
 		flex gap-3 rounded-[3px] border p-4
-		{config.bg} {config.border}
+		{config.bg} border-transparent
 		{className}
 	"
     role="alert"
