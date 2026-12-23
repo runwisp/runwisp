@@ -691,7 +691,7 @@ export function askCron(
     const errors = field(doc, "errors");
     const next = field(doc, "next");
     if (typeof valid !== "boolean" || !Array.isArray(errors) || !Array.isArray(next)) {
-        throw new Error(`could not read what ${binary} cron answered`);
+        throw new Error(`could not read what ${binary} sdk-cron answered`);
     }
     const answer: CronAnswer = {
         valid,
