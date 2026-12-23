@@ -584,18 +584,12 @@ func composeManagedLabels(taskName string, instanceIndex int, instanceFP, runID 
 
 // composeContainerName mirrors docker compose's own naming (`<project>_<svc>_<index>`)
 // so `docker compose ps` shows each RunWisp instance as a separately named
-// container. Falls back to shorter names if the project or service is empty.
+// container. Falls back to a shorter name if the service is empty.
 func composeContainerName(project, service string, idx int) string {
-	switch {
-	case project == "" && service == "":
-		return ""
-	case project == "":
-		return fmt.Sprintf("%s_%d", service, idx)
-	case service == "":
+	if service == "" {
 		return fmt.Sprintf("%s_%d", project, idx)
-	default:
-		return fmt.Sprintf("%s_%s_%d", project, service, idx)
 	}
+	return fmt.Sprintf("%s_%s_%d", project, service, idx)
 }
 
 // composeMergedEnv builds the deterministic variable set forwarded into the
