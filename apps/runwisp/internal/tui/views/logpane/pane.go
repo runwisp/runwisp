@@ -30,13 +30,6 @@ type Line struct {
 	FrameCount int
 }
 
-// regionFrame is the current live snapshot of one stream's animating region
-// (a `\r` progress bar or multi-line ANSI redraw). It is transient — rendered
-// in place at the tail, never part of the committed Lines buffer.
-type regionFrame struct {
-	rows []string
-}
-
 type Config struct {
 	MaxLines    int
 	LineNumbers bool
@@ -75,9 +68,11 @@ type Pane struct {
 	// matches in a line's ANSI-stripped text. Matching rows get a gutter mark
 	// and their matches drawn in reverse video. Nil when no find is active.
 	FindRanges func(text string) [][]int
-	// regions holds the live overlay frame per stream (stdout/stderr). Rendered
-	// after the committed lines as an in-place animating tail.
-	regions map[string]regionFrame
+	// regions holds the rows of the current live frame per stream
+	// (stdout/stderr): a `\r` progress bar or multi-line ANSI redraw. It is
+	// transient, drawn after the committed lines as an in-place animating tail
+	// and never part of them.
+	regions map[string][]string
 }
 
 func NewPane(cfg Config) Pane {
@@ -101,10 +96,7 @@ func (p *Pane) clampScroll() {
 		p.Scroll = p.maxScroll()
 		return
 	}
-	if ms := p.maxScroll(); p.Scroll > ms {
-		p.Scroll = ms
-	}
-	p.Scroll = max(p.Scroll, 0)
+	p.Scroll = max(min(p.Scroll, p.maxScroll()), 0)
 }
 
 // SetHeaderHeight tells the pane how many lines the caller's header occupies.
@@ -119,21 +111,13 @@ func (p *Pane) SetLineNumbers(enabled bool) {
 }
 
 func (p *Pane) VisibleLines() int {
-	available := p.Height - p.HeaderH
-	if available < 1 {
-		return 1
-	}
-	return available
+	return max(p.Height-p.HeaderH, 1)
 }
 
 // effectiveEndPadding is the number of empty lines shown after the last log
 // line, capped at VisibleLines/2 so it never eats the whole viewport.
 func (p *Pane) effectiveEndPadding() int {
-	pad := 7
-	if maxPad := p.VisibleLines() / 2; pad > maxPad {
-		pad = maxPad
-	}
-	return pad
+	return min(7, p.VisibleLines()/2)
 }
 
 func (p *Pane) maxScroll() int {
@@ -145,18 +129,16 @@ func (p *Pane) maxScroll() int {
 // take the latest.
 func (p *Pane) SetRegion(stream string, rows []string) {
 	if len(rows) == 0 {
-		if p.regions != nil {
-			delete(p.regions, stream)
-		}
+		delete(p.regions, stream)
 	} else {
 		if p.regions == nil {
-			p.regions = make(map[string]regionFrame)
+			p.regions = make(map[string][]string)
 		}
 		sanitized := make([]string, len(rows))
 		for i, r := range rows {
 			sanitized[i] = uikit.SanitizeControls(r)
 		}
-		p.regions[stream] = regionFrame{rows: sanitized}
+		p.regions[stream] = sanitized
 	}
 	if p.Follow {
 		p.Scroll = p.maxScroll()
@@ -183,7 +165,7 @@ func (p *Pane) overlayLines() []Line {
 	}
 	var out []Line
 	for _, s := range orderedStreams(p.regions) {
-		for _, row := range p.regions[s].rows {
+		for _, row := range p.regions[s] {
 			out = append(out, Line{Stream: s, Text: row})
 		}
 	}
@@ -192,7 +174,7 @@ func (p *Pane) overlayLines() []Line {
 
 // orderedStreams returns the region stream keys with stdout first, then stderr,
 // then any remaining streams sorted alphabetically.
-func orderedStreams(regions map[string]regionFrame) []string {
+func orderedStreams(regions map[string][]string) []string {
 	out := make([]string, 0, len(regions))
 	for _, preferred := range []string{"stdout", "stderr"} {
 		if _, ok := regions[preferred]; ok {
@@ -217,8 +199,8 @@ func (p *Pane) renderableLen() int {
 
 func (p *Pane) overlayCount() int {
 	n := 0
-	for _, r := range p.regions {
-		n += len(r.rows)
+	for _, rows := range p.regions {
+		n += len(rows)
 	}
 	return n
 }
@@ -252,9 +234,7 @@ func (p *Pane) AppendLogLine(n int64, stream, text string, frameCount int) {
 		p.FirstLoadedLine = int(n)
 	}
 	p.Lines = append(p.Lines, Line{Stream: stream, Text: uikit.SanitizeControls(text), FrameCount: frameCount})
-	if int(n)+1 > p.TotalLines {
-		p.TotalLines = int(n) + 1
-	}
+	p.SetTotalLines(int(n) + 1)
 	p.evictAndFollow()
 }
 
@@ -327,12 +307,7 @@ func (p *Pane) shiftCursor(delta int) {
 
 // HasAnchors reports whether any loaded line carries frame history.
 func (p *Pane) HasAnchors() bool {
-	for i := range p.Lines {
-		if p.Lines[i].FrameCount > 0 {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(p.Lines, func(l Line) bool { return l.FrameCount > 0 })
 }
 
 // MoveCursorToAnchor moves the anchor cursor to the next (dir>0) or previous
@@ -376,10 +351,7 @@ func (p *Pane) scrollCursorIntoView() {
 		p.Scroll = p.Cursor - vis + 1
 		p.Follow = false
 	}
-	if ms := p.maxScroll(); p.Scroll > ms {
-		p.Scroll = ms
-	}
-	p.Scroll = max(p.Scroll, 0)
+	p.Scroll = max(min(p.Scroll, p.maxScroll()), 0)
 }
 
 // CursorAnchor returns the absolute (0-based) line number and frame count of the
@@ -397,8 +369,7 @@ func (p *Pane) CursorAnchor() (absLine int64, frameCount int, ok bool) {
 
 func (p *Pane) ScrollDown(n int) {
 	ms := p.maxScroll()
-	p.Scroll += n
-	p.Scroll = min(p.Scroll, ms)
+	p.Scroll = min(p.Scroll+n, ms)
 	if p.Scroll >= ms {
 		p.Follow = true
 	}
@@ -419,22 +390,18 @@ func (p *Pane) handleVScrollKey(key string) (handled, result bool) {
 	ms := p.maxScroll()
 	switch key {
 	case "up", "k":
-		if p.Scroll > 0 {
-			p.Scroll--
-			p.Follow = false
-			return true, true
-		}
-		return true, false
+		moved := p.Scroll > 0
+		p.ScrollUp(1)
+		return true, moved
 	case "down", "j":
 		p.scrollDown(ms)
 		return true, true
 	case "pgup":
-		p.Scroll -= p.VisibleLines()
-		p.Scroll = max(p.Scroll, 0)
+		p.ScrollUp(p.VisibleLines())
 		p.Follow = false
 		return true, true
 	case "pgdown":
-		p.scrollPageDown(ms)
+		p.ScrollDown(p.VisibleLines())
 		return true, true
 	case "g", "home":
 		p.Scroll = 0
@@ -458,14 +425,6 @@ func (p *Pane) scrollDown(ms int) {
 	}
 }
 
-func (p *Pane) scrollPageDown(ms int) {
-	p.Scroll += p.VisibleLines()
-	p.Scroll = min(p.Scroll, ms)
-	if p.Scroll >= ms {
-		p.Follow = true
-	}
-}
-
 func (p *Pane) handleHScrollKey(key string) bool {
 	switch key {
 	case "left":
@@ -478,26 +437,19 @@ func (p *Pane) handleHScrollKey(key string) bool {
 		p.HScroll = 0
 		return true
 	case "shift+right":
-		maxH := p.MaxHScroll()
-		p.HScroll += p.LogContentWidth() / 2
-		p.HScroll = min(p.HScroll, maxH)
+		p.HScroll = min(p.HScroll+p.LogContentWidth()/2, p.MaxHScroll())
 		return true
 	}
 	return false
 }
 
 func (p *Pane) scrollLeft() {
-	if p.HScroll > 0 {
-		p.HScroll -= HScrollStep
-		p.HScroll = max(p.HScroll, 0)
-	}
+	p.HScroll = max(p.HScroll-HScrollStep, 0)
 }
 
 func (p *Pane) scrollRight() {
-	maxH := p.MaxHScroll()
-	if p.HScroll < maxH {
-		p.HScroll += HScrollStep
-		p.HScroll = min(p.HScroll, maxH)
+	if maxH := p.MaxHScroll(); p.HScroll < maxH {
+		p.HScroll = min(p.HScroll+HScrollStep, maxH)
 	}
 }
 
@@ -534,8 +486,7 @@ func (p *Pane) PrependLines(lines []Line, firstLine int) {
 		sanitized[i] = l
 	}
 	p.Lines = append(sanitized, p.Lines...)
-	p.FirstLoadedLine = firstLine
-	p.FirstLoadedLine = max(p.FirstLoadedLine, 0)
+	p.FirstLoadedLine = max(firstLine, 0)
 	p.Scroll += len(lines)
 	p.shiftCursor(len(lines))
 }
@@ -570,17 +521,13 @@ func (p *Pane) lineNumWidth() int {
 
 func (p *Pane) LogContentWidth() int {
 	if !p.Cfg.LineNumbers {
-		w := max(p.Width-2, 10)
-		return w
+		return max(p.Width-2, 10)
 	}
-	w := max(p.Width-p.lineNumWidth()-1, 10)
-	return w
+	return max(p.Width-p.lineNumWidth()-1, 10)
 }
 
 // SetTotalLines updates the server-known total so the gutter widens for the
 // expected maximum even before all lines have arrived.
 func (p *Pane) SetTotalLines(total int) {
-	if total > p.TotalLines {
-		p.TotalLines = total
-	}
+	p.TotalLines = max(p.TotalLines, total)
 }
