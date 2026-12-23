@@ -6,7 +6,6 @@
 package server
 
 import (
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -70,11 +69,9 @@ func TestAPIToken_AuthStatus(t *testing.T) {
 		// The status endpoint reads the session cookie, like for session tokens.
 		req := httptest.NewRequest(http.MethodGet, "/api/auth/status", nil)
 		req.AddCookie(&http.Cookie{Name: "runwisp_jwt", Value: token})
-		w := httptest.NewRecorder()
-		s.router.ServeHTTP(w, req)
+		w := serveReq(s, req)
 		require.Equal(t, http.StatusOK, w.Code)
-		var body AuthStatusBody
-		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+		body := decodeBody[AuthStatusBody](t, w)
 		assert.True(t, body.Authenticated)
 		assert.Equal(t, wantReadOnly, body.ReadOnly)
 	}

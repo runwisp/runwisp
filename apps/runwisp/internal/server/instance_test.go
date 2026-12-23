@@ -4,8 +4,6 @@
 package server
 
 import (
-	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -29,14 +27,10 @@ func newServerForInstanceTest(t *testing.T) *Server {
 func TestInstance_SocketReturnsIdentity(t *testing.T) {
 	s := newServerForInstanceTest(t)
 
-	req := httptest.NewRequest("GET", "/api/daemon/identity", nil)
-	req = req.WithContext(context.WithValue(req.Context(), localTrustedKey{}, true))
-	w := httptest.NewRecorder()
-	s.router.ServeHTTP(w, req)
+	w := serveReq(s, trustedReq(http.MethodGet, "/api/daemon/identity"))
 
 	require.Equal(t, http.StatusOK, w.Code)
-	var body model.InstanceInfo
-	require.NoError(t, json.NewDecoder(w.Body).Decode(&body))
+	body := decodeBody[model.InstanceInfo](t, w)
 	assert.Equal(t, AppName, body.App)
 	assert.Equal(t, "/tmp/rw-data", body.DataDir)
 	assert.Equal(t, "/tmp/rw-data/runwisp.toml", body.ConfigPath)
@@ -51,14 +45,10 @@ func TestInstance_SocketReturnsIdentity(t *testing.T) {
 func TestInstance_ReportsAppConfig(t *testing.T) {
 	s, _, _, _ := setupServerWithOpts(t, func(o *Options) { o.AppConfig = true })
 
-	req := httptest.NewRequest("GET", "/api/daemon/identity", nil)
-	req = req.WithContext(context.WithValue(req.Context(), localTrustedKey{}, true))
-	w := httptest.NewRecorder()
-	s.router.ServeHTTP(w, req)
+	w := serveReq(s, trustedReq(http.MethodGet, "/api/daemon/identity"))
 
 	require.Equal(t, http.StatusOK, w.Code)
-	var body model.InstanceInfo
-	require.NoError(t, json.NewDecoder(w.Body).Decode(&body))
+	body := decodeBody[model.InstanceInfo](t, w)
 	assert.Equal(t, "app", body.ConfigSource)
 }
 
@@ -70,12 +60,10 @@ func TestInstance_LoopbackTCPReturnsIdentity(t *testing.T) {
 	// what admits it — this is exactly the launcher's path on a port conflict.
 	req := httptest.NewRequest("GET", "/api/daemon/identity", nil)
 	req.RemoteAddr = "127.0.0.1:54321"
-	w := httptest.NewRecorder()
-	s.router.ServeHTTP(w, req)
+	w := serveReq(s, req)
 
 	require.Equal(t, http.StatusOK, w.Code)
-	var body model.InstanceInfo
-	require.NoError(t, json.NewDecoder(w.Body).Decode(&body))
+	body := decodeBody[model.InstanceInfo](t, w)
 	assert.Equal(t, "/tmp/rw-data", body.DataDir)
 }
 
@@ -84,8 +72,7 @@ func TestInstance_NonLoopbackTCPReturns403(t *testing.T) {
 
 	req := httptest.NewRequest("GET", "/api/daemon/identity", nil)
 	req.RemoteAddr = "192.168.1.100:54321"
-	w := httptest.NewRecorder()
-	s.router.ServeHTTP(w, req)
+	w := serveReq(s, req)
 
 	assert.Equal(t, http.StatusForbidden, w.Code,
 		"a non-loopback TCP caller must not learn the daemon's datadir/config paths")
@@ -105,8 +92,7 @@ func TestInstance_ProxiedLoopbackReturns403(t *testing.T) {
 			req := httptest.NewRequest("GET", "/api/daemon/identity", nil)
 			req.RemoteAddr = "127.0.0.1:54321" // the same-host proxy
 			req.Header.Set(header, "203.0.113.9")
-			w := httptest.NewRecorder()
-			s.router.ServeHTTP(w, req)
+			w := serveReq(s, req)
 
 			assert.Equal(t, http.StatusForbidden, w.Code,
 				"a proxy-relayed caller must not learn the daemon's datadir/config paths")

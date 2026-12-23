@@ -5,7 +5,6 @@ package server
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -117,8 +116,7 @@ func TestGetChat(t *testing.T) {
 
 	w := f.do(http.MethodGet, turn1+"/chat", "")
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	var body ChatBody
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+	body := decodeBody[ChatBody](t, w)
 	require.Len(t, body.Turns, 2)
 	assert.Equal(t, model.AgentClaude, body.Agent)
 	assert.Equal(t, model.ChatFailed, body.Turns[0].Blocks[0].Status, "a block that never ended failed with its run")

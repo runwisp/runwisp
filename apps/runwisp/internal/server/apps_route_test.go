@@ -30,8 +30,7 @@ func TestAppsRoute_RefusedOverTCPEvenWithAuthOff(t *testing.T) {
 	})
 	req := httptest.NewRequest("GET", "/api/local/app", nil)
 	req.Header.Set("Upgrade", apphost.Protocol)
-	w := httptest.NewRecorder()
-	s.router.ServeHTTP(w, req)
+	w := serveReq(s, req)
 	assert.Equal(t, http.StatusForbidden, w.Code)
 }
 

@@ -8,7 +8,6 @@ package server
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
@@ -71,16 +70,12 @@ func newServerForCredentialsTest(t *testing.T, password string, ephemeral bool) 
 func TestLocalCredentials_SocketEphemeralReturnsPassword(t *testing.T) {
 	s := newServerForCredentialsTest(t, "in-memory-pw", true)
 
-	req := httptest.NewRequest("GET", "/api/local/credentials", nil)
-	req = req.WithContext(context.WithValue(req.Context(), localTrustedKey{}, true))
-	w := httptest.NewRecorder()
-	s.router.ServeHTTP(w, req)
+	w := serveReq(s, trustedReq(http.MethodGet, "/api/local/credentials"))
 
 	require.Equal(t, http.StatusOK, w.Code)
 	assert.Equal(t, "no-store", w.Header().Get("Cache-Control"))
 
-	var body LocalCredentialsBody
-	require.NoError(t, json.NewDecoder(w.Body).Decode(&body))
+	body := decodeBody[LocalCredentialsBody](t, w)
 	assert.Equal(t, "in-memory-pw", body.Password)
 	assert.True(t, body.Ephemeral)
 }
@@ -88,10 +83,7 @@ func TestLocalCredentials_SocketEphemeralReturnsPassword(t *testing.T) {
 func TestLocalCredentials_SocketEnvVarReturns404(t *testing.T) {
 	s := newServerForCredentialsTest(t, "env-pw", false)
 
-	req := httptest.NewRequest("GET", "/api/local/credentials", nil)
-	req = req.WithContext(context.WithValue(req.Context(), localTrustedKey{}, true))
-	w := httptest.NewRecorder()
-	s.router.ServeHTTP(w, req)
+	w := serveReq(s, trustedReq(http.MethodGet, "/api/local/credentials"))
 
 	assert.Equal(t, http.StatusNotFound, w.Code)
 	assert.NotContains(t, w.Body.String(), "env-pw",
@@ -108,10 +100,7 @@ func TestLocalCredentials_NoAuthReturns409(t *testing.T) {
 		o.PasswordEphemeral = true
 	})
 
-	req := httptest.NewRequest("GET", "/api/local/credentials", nil)
-	req = req.WithContext(context.WithValue(req.Context(), localTrustedKey{}, true))
-	w := httptest.NewRecorder()
-	s.router.ServeHTTP(w, req)
+	w := serveReq(s, trustedReq(http.MethodGet, "/api/local/credentials"))
 
 	assert.Equal(t, http.StatusConflict, w.Code)
 	assert.NotContains(t, w.Body.String(), "secret",
@@ -124,8 +113,7 @@ func TestLocalCredentials_TCPWithSessionReturns403(t *testing.T) {
 	req := httptest.NewRequest("GET", "/api/local/credentials", nil)
 	addAuth(req, s)
 	req.RemoteAddr = "127.0.0.1:54321"
-	w := httptest.NewRecorder()
-	s.router.ServeHTTP(w, req)
+	w := serveReq(s, req)
 
 	assert.Equal(t, http.StatusForbidden, w.Code,
 		"a valid session token on a TCP request must NOT reach the credentials endpoint")
@@ -138,8 +126,7 @@ func TestLocalCredentials_TCPNoSessionReturns401(t *testing.T) {
 
 	req := httptest.NewRequest("GET", "/api/local/credentials", nil)
 	req.RemoteAddr = "127.0.0.1:54321"
-	w := httptest.NewRecorder()
-	s.router.ServeHTTP(w, req)
+	w := serveReq(s, req)
 
 	assert.Equal(t, http.StatusUnauthorized, w.Code,
 		"the authOrLocalTrusted middleware must reject unauthenticated TCP callers before the handler runs")
@@ -159,10 +146,7 @@ func TestLocalCredentials_LogAuditExcludesPasswordValue(t *testing.T) {
 		routeSlogTo(t, &buf)
 
 		s := newServerForCredentialsTest(t, sentinel, true)
-		req := httptest.NewRequest("GET", "/api/local/credentials", nil)
-		req = req.WithContext(context.WithValue(req.Context(), localTrustedKey{}, true))
-		w := httptest.NewRecorder()
-		s.router.ServeHTTP(w, req)
+		w := serveReq(s, trustedReq(http.MethodGet, "/api/local/credentials"))
 		require.Equal(t, http.StatusOK, w.Code)
 
 		assert.Contains(t, buf.String(), "Ephemeral password retrieved via socket",
@@ -177,10 +161,7 @@ func TestLocalCredentials_LogAuditExcludesPasswordValue(t *testing.T) {
 		routeSlogTo(t, &buf)
 
 		s := newServerForCredentialsTest(t, sentinel, false)
-		req := httptest.NewRequest("GET", "/api/local/credentials", nil)
-		req = req.WithContext(context.WithValue(req.Context(), localTrustedKey{}, true))
-		w := httptest.NewRecorder()
-		s.router.ServeHTTP(w, req)
+		w := serveReq(s, trustedReq(http.MethodGet, "/api/local/credentials"))
 		require.Equal(t, http.StatusNotFound, w.Code)
 
 		assert.NotContains(t, buf.String(), sentinel,

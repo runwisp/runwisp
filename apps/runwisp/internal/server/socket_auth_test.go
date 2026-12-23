@@ -84,15 +84,13 @@ func TestSocketServer_EndToEnd(t *testing.T) {
 
 	// --- TCP path: no session token, no local flag → 401 ---
 	tcpReq := httptest.NewRequest("GET", "/api/runs", nil)
-	tcpW := httptest.NewRecorder()
-	s.router.ServeHTTP(tcpW, tcpReq)
+	tcpW := serveReq(s, tcpReq)
 	assert.Equal(t, http.StatusUnauthorized, tcpW.Code, "TCP without session token must be 401")
 
 	// --- Socket path: local-trusted flag on context, no session token → 200 ---
 	socketReq := httptest.NewRequest("GET", "/api/runs", nil)
 	socketReq = socketReq.WithContext(context.WithValue(socketReq.Context(), localTrustedKey{}, true))
-	socketW := httptest.NewRecorder()
-	s.router.ServeHTTP(socketW, socketReq)
+	socketW := serveReq(s, socketReq)
 	assert.Equal(t, http.StatusOK, socketW.Code, "local-trusted must skip auth")
 }
 

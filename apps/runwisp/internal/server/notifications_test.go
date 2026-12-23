@@ -122,10 +122,7 @@ func TestHumaUnreadNotificationCount_Success(t *testing.T) {
 
 	s := notificationServer(t, repo, nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/api/notifications/unread-count", nil)
-	w := httptest.NewRecorder()
-	addAuth(req, s)
-	s.router.ServeHTTP(w, req)
+	w := authedReq(s, http.MethodGet, "/api/notifications/unread-count")
 
 	assert.Equal(t, http.StatusOK, w.Code)
 	var body struct {
@@ -142,10 +139,7 @@ func TestHumaUnreadNotificationCount_RepoError(t *testing.T) {
 
 	s := notificationServer(t, repo, nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/api/notifications/unread-count", nil)
-	w := httptest.NewRecorder()
-	addAuth(req, s)
-	s.router.ServeHTTP(w, req)
+	w := authedReq(s, http.MethodGet, "/api/notifications/unread-count")
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 }
@@ -195,10 +189,7 @@ func TestHumaMarkAllNotificationsRead_Success(t *testing.T) {
 
 	s := notificationServer(t, repo, hub)
 
-	req := httptest.NewRequest(http.MethodPost, "/api/notifications/read", nil)
-	w := httptest.NewRecorder()
-	addAuth(req, s)
-	s.router.ServeHTTP(w, req)
+	w := authedReq(s, http.MethodPost, "/api/notifications/read")
 
 	assert.Equal(t, http.StatusNoContent, w.Code)
 	repo.AssertExpectations(t)
@@ -219,10 +210,7 @@ func TestHumaMarkAllNotificationsRead_ReQueriesRatherThanAssumingZero(t *testing
 
 	s := notificationServer(t, repo, hub)
 
-	req := httptest.NewRequest(http.MethodPost, "/api/notifications/read", nil)
-	w := httptest.NewRecorder()
-	addAuth(req, s)
-	s.router.ServeHTTP(w, req)
+	w := authedReq(s, http.MethodPost, "/api/notifications/read")
 
 	assert.Equal(t, http.StatusNoContent, w.Code)
 	repo.AssertExpectations(t)
@@ -240,10 +228,7 @@ func TestHumaMarkAllNotificationsRead_CountQueryFails_ShipsNegativeCount(t *test
 
 	s := notificationServer(t, repo, hub)
 
-	req := httptest.NewRequest(http.MethodPost, "/api/notifications/read", nil)
-	w := httptest.NewRecorder()
-	addAuth(req, s)
-	s.router.ServeHTTP(w, req)
+	w := authedReq(s, http.MethodPost, "/api/notifications/read")
 
 	assert.Equal(t, http.StatusNoContent, w.Code)
 	repo.AssertExpectations(t)
@@ -259,10 +244,7 @@ func TestHumaMarkAllNotificationsRead_RepoError(t *testing.T) {
 
 	s := notificationServer(t, repo, nil)
 
-	req := httptest.NewRequest(http.MethodPost, "/api/notifications/read", nil)
-	w := httptest.NewRecorder()
-	addAuth(req, s)
-	s.router.ServeHTTP(w, req)
+	w := authedReq(s, http.MethodPost, "/api/notifications/read")
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 	repo.AssertExpectations(t)
@@ -280,10 +262,7 @@ func TestHumaMarkNotificationRead_Success(t *testing.T) {
 
 	s := notificationServer(t, repo, hub)
 
-	req := httptest.NewRequest(http.MethodPost, "/api/notifications/01JT0000000000000000000001/read", nil)
-	w := httptest.NewRecorder()
-	addAuth(req, s)
-	s.router.ServeHTTP(w, req)
+	w := authedReq(s, http.MethodPost, "/api/notifications/01JT0000000000000000000001/read")
 
 	assert.Equal(t, http.StatusNoContent, w.Code)
 	repo.AssertExpectations(t)
@@ -301,10 +280,7 @@ func TestHumaMarkNotificationRead_NotFound(t *testing.T) {
 
 	s := notificationServer(t, repo, nil)
 
-	req := httptest.NewRequest(http.MethodPost, "/api/notifications/01JT0000000000000000000001/read", nil)
-	w := httptest.NewRecorder()
-	addAuth(req, s)
-	s.router.ServeHTTP(w, req)
+	w := authedReq(s, http.MethodPost, "/api/notifications/01JT0000000000000000000001/read")
 
 	assert.Equal(t, http.StatusNotFound, w.Code)
 	repo.AssertExpectations(t)
@@ -318,10 +294,7 @@ func TestHumaMarkNotificationRead_RepoError(t *testing.T) {
 
 	s := notificationServer(t, repo, nil)
 
-	req := httptest.NewRequest(http.MethodPost, "/api/notifications/01JT0000000000000000000001/read", nil)
-	w := httptest.NewRecorder()
-	addAuth(req, s)
-	s.router.ServeHTTP(w, req)
+	w := authedReq(s, http.MethodPost, "/api/notifications/01JT0000000000000000000001/read")
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 	repo.AssertExpectations(t)
@@ -339,10 +312,7 @@ func TestHumaMarkNotificationUnread_Success(t *testing.T) {
 
 	s := notificationServer(t, repo, hub)
 
-	req := httptest.NewRequest(http.MethodPost, "/api/notifications/01JT0000000000000000000002/unread", nil)
-	w := httptest.NewRecorder()
-	addAuth(req, s)
-	s.router.ServeHTTP(w, req)
+	w := authedReq(s, http.MethodPost, "/api/notifications/01JT0000000000000000000002/unread")
 
 	assert.Equal(t, http.StatusNoContent, w.Code)
 	repo.AssertExpectations(t)
@@ -359,10 +329,7 @@ func TestHumaMarkNotificationUnread_NotFound(t *testing.T) {
 
 	s := notificationServer(t, repo, nil)
 
-	req := httptest.NewRequest(http.MethodPost, "/api/notifications/01JT0000000000000000000002/unread", nil)
-	w := httptest.NewRecorder()
-	addAuth(req, s)
-	s.router.ServeHTTP(w, req)
+	w := authedReq(s, http.MethodPost, "/api/notifications/01JT0000000000000000000002/unread")
 
 	assert.Equal(t, http.StatusNotFound, w.Code)
 	repo.AssertExpectations(t)
@@ -376,10 +343,7 @@ func TestInvalidNotificationID(t *testing.T) {
 	repo := new(mockNotificationRepository)
 	s := notificationServer(t, repo, nil)
 
-	req := httptest.NewRequest(http.MethodPost, "/api/notifications/invalid-id/read", nil)
-	w := httptest.NewRecorder()
-	addAuth(req, s)
-	s.router.ServeHTTP(w, req)
+	w := authedReq(s, http.MethodPost, "/api/notifications/invalid-id/read")
 
 	assert.Equal(t, http.StatusUnprocessableEntity, w.Code)
 	repo.AssertExpectations(t)
@@ -451,14 +415,10 @@ func TestListNotifications_Success(t *testing.T) {
 
 	s := notificationServer(t, repo, nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/api/notifications", nil)
-	w := httptest.NewRecorder()
-	addAuth(req, s)
-	s.router.ServeHTTP(w, req)
+	w := authedReq(s, http.MethodGet, "/api/notifications")
 
 	require.Equal(t, http.StatusOK, w.Code)
-	var body NotificationsListBody
-	require.NoError(t, json.NewDecoder(w.Body).Decode(&body))
+	body := decodeBody[NotificationsListBody](t, w)
 	assert.Len(t, body.Items, 1)
 	assert.Equal(t, "01JT0000000000000000000001", body.Items[0].ID)
 	repo.AssertExpectations(t)
@@ -470,10 +430,7 @@ func TestListNotifications_RepoError(t *testing.T) {
 
 	s := notificationServer(t, repo, nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/api/notifications", nil)
-	w := httptest.NewRecorder()
-	addAuth(req, s)
-	s.router.ServeHTTP(w, req)
+	w := authedReq(s, http.MethodGet, "/api/notifications")
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 	repo.AssertExpectations(t)

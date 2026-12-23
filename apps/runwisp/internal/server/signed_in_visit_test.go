@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -35,8 +34,7 @@ func signIn(t *testing.T, s *Server, password string, mutate func(*http.Request)
 	t.Helper()
 	nonce := chapChallenge(t, s)
 	body := fmt.Sprintf(`{"nonce":%q,"response":%q}`, nonce, chap.Response(password, nonce))
-	req := httptest.NewRequest("POST", "/api/auth/login", strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
+	req := jsonPost("/api/auth/login", body)
 	req.Host = "rw.lan:9477"
 	if mutate != nil {
 		mutate(req)
@@ -114,8 +112,7 @@ func TestSignedInVisit_OnlyWebUISignIn(t *testing.T) {
 		req := httptest.NewRequest("GET", "/api/daemon", nil)
 		req.Host = "localhost:9477"
 		addAuth(req, s)
-		w := httptest.NewRecorder()
-		s.router.ServeHTTP(w, req)
+		w := serveReq(s, req)
 		require.Equal(t, http.StatusOK, w.Code)
 		assert.Empty(t, *seen)
 	})
@@ -125,8 +122,7 @@ func TestSignedInVisit_OnlyWebUISignIn(t *testing.T) {
 		require.NoError(t, err)
 		req := httptest.NewRequest("GET", "/api/auth/launch-ticket?ticket="+ticket, nil)
 		req.Host = "rw.lan:9477"
-		w := httptest.NewRecorder()
-		s.router.ServeHTTP(w, req)
+		w := serveReq(s, req)
 		require.Equal(t, http.StatusSeeOther, w.Code)
 		assert.Empty(t, *seen)
 	})
