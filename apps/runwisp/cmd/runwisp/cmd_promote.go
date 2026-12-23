@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -57,7 +56,7 @@ func runPromote(cmd *cobra.Command, args []string, f Flags, opts promoteOpts) er
 
 	layout := configedit.NewLayout(f.CfgFile)
 	cfg, err := config.Load(f.CfgFile)
-	if errors.Is(err, fs.ErrNotExist) && systemDaemonElsewhere(f) {
+	if configMissing(f, err) {
 		return configLoadError(f, err)
 	}
 	if err != nil {
@@ -100,6 +99,10 @@ func runPromote(cmd *cobra.Command, args []string, f Flags, opts promoteOpts) er
 
 	if opts.reload {
 		fmt.Fprintln(out)
+		if !isDaemonRunning(f) && otherUserDaemonError(f) == nil {
+			fmt.Fprintln(out, "No daemon is running here, so there is nothing to reload. The change applies when one starts.")
+			return nil
+		}
 		return reloadRunningDaemon(cmd.Context(), f, cmd.OutOrStdout())
 	}
 	return nil

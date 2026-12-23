@@ -117,18 +117,19 @@ func CompactCount(n int64) string {
 }
 
 // Health counts running tasks as healthy, and a failure as needing attention even
-// while the task runs again. Paused and stopped tasks are in neither.
-func Health(tasks []TaskOverview) (healthy, attention int) {
+// while the task runs again. Paused and stopped tasks are idle on purpose.
+func Health(tasks []TaskOverview) (healthy, attention, idle int) {
 	for _, t := range tasks {
 		switch {
 		case t.Attention != nil:
 			attention++
 		case t.State == StatePaused || t.State == StateStopped:
+			idle++
 		default:
 			healthy++
 		}
 	}
-	return healthy, attention
+	return healthy, attention, idle
 }
 
 var (

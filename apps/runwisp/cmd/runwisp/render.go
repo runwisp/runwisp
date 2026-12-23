@@ -154,3 +154,9 @@ func padTo(s string, width int) string {
 	}
 	return s
 }
+
+// isTerminal ignores $COLUMNS, which a shell may export into a pipe too.
+func isTerminal(w io.Writer) bool {
+	f, ok := w.(interface{ Fd() uintptr })
+	return ok && term.IsTerminal(int(f.Fd()))
+}

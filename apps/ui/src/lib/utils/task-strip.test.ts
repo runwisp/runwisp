@@ -149,7 +149,7 @@ describe("taskStrip: cron tasks", () => {
 
     it("says Run… when the task has parameters", () => {
         const m = strip(backup({ cron: "", parameters: [{ key: "org", kind: "env" }] }));
-        expect(m.badge.text).toBe("Manual only");
+        expect(m.badge.text).toBe("Manual");
         expect(labels(m)).toEqual(["Run…"]);
     });
 });

@@ -69,15 +69,27 @@ export const SUCCEEDED_COLOR = "text-chart-good";
 export const FAILED_COLOR = "text-chart-bad";
 export const OTHER_COLOR = "text-chart-other";
 
-/**
- * Healthy tasks against those needing attention, so the ring matches the
- * "N/M healthy" count beside it: paused and stopped tasks are healthy.
- */
-export function taskHealthSlices(tasks: Pick<TaskOverview, "attention">[]): DonutSlice[] {
+export interface TaskHealth {
+    healthy: number;
+    attention: number;
+    /** Paused or stopped on purpose. */
+    idle: number;
+}
+
+/** Sorts every task into one group, so the three add up. Mirrors the TUI's Health. */
+export function taskHealth(tasks: Pick<TaskOverview, "attention" | "state">[]): TaskHealth {
     const attention = tasks.filter((t) => t.attention).length;
+    const idle = tasks.filter(
+        (t) => !t.attention && (t.state === "paused" || t.state === "stopped"),
+    ).length;
+    return { healthy: tasks.length - attention - idle, attention, idle };
+}
+
+export function taskHealthSlices({ healthy, attention, idle }: TaskHealth): DonutSlice[] {
     return [
-        { label: "healthy", value: tasks.length - attention, color: SUCCEEDED_COLOR },
+        { label: "healthy", value: healthy, color: SUCCEEDED_COLOR },
         { label: "need attention", value: attention, color: FAILED_COLOR },
+        { label: "paused or stopped", value: idle, color: OTHER_COLOR },
     ];
 }
 

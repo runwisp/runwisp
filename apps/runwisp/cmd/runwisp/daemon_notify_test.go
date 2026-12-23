@@ -272,7 +272,7 @@ func publishRun(bus *events.Bus, taskName string, isFailure bool) {
 			TaskName:  taskName,
 			Status:    model.PhaseEnded,
 			EndReason: &reason,
-			ExitCode:  -1,
+			Exit:      new(-1),
 			IsFailure: isFailure,
 		},
 	})
@@ -534,7 +534,7 @@ func TestLiveNotify_ShutdownReturnsPromptlyWithCoalescing(t *testing.T) {
 	publishFailure := func(id string) {
 		reason := model.ReasonFailed
 		bus.Publish(events.EventRunFailed, events.RunEvent{Run: &model.Run{
-			ID: id, TaskName: "etl", Status: model.PhaseEnded, EndReason: &reason, ExitCode: 1, IsFailure: true,
+			ID: id, TaskName: "etl", Status: model.PhaseEnded, EndReason: &reason, Exit: new(1), IsFailure: true,
 		}})
 	}
 	publishFailure("01HFAIL1")

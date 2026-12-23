@@ -416,7 +416,6 @@ export class MockDaemon {
             taskName: task.name,
             status: "running",
             isFailure: false,
-            exitCode: 0,
             triggeredBy,
             createdAt: now,
             startedAt: now,
@@ -743,10 +742,12 @@ export class MockDaemon {
             (r) => r.taskName === taskName && (!only || r.id === only),
         );
         const limit = intParam(url, "limit", 200);
+        const perRun = url.searchParams.get("firstPerRun") === "true" ? 1 : undefined;
         const items = runs
             .flatMap((r) =>
                 (this.#logs.get(r.id) ?? [])
                     .filter((l) => test(l.text))
+                    .slice(0, perRun)
                     .map((l) => ({
                         runId: r.id,
                         n: l.n,

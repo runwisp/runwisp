@@ -182,6 +182,13 @@ function formatInZone(date: Date, options: Intl.DateTimeFormatOptions, timeZone?
     return new Intl.DateTimeFormat(undefined, options).format(date);
 }
 
+/** Whether clocks in two zones read the same at date, whatever the zones are called. */
+export function sameClock(date: Date, zone: string, other: string): boolean {
+    const read = (timeZone: string): string =>
+        formatInZone(date, { dateStyle: "short", timeStyle: "short" }, timeZone);
+    return read(zone) === read(other);
+}
+
 /**
  * "in 7 hours (02:30)". Pass timeZone for a scheduled time, so the clock time
  * agrees with the cron description ("At 02:30") written in the schedule's zone,

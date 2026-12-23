@@ -406,7 +406,7 @@ func TestMarkCrashedRuns(t *testing.T) {
 	r1, _ := db.GetRun(ctx, run1.ID)
 	assert.Equal(t, model.PhaseEnded, r1.Status)
 	assert.Equal(t, new(model.ReasonCrashed), r1.EndReason)
-	assert.Equal(t, -2, r1.ExitCode)
+	assert.Equal(t, -2, r1.ExitCode())
 	assert.Equal(t, "crashed", r1.DisplayStatus())
 
 	r2, _ := db.GetRun(ctx, run2.ID)
@@ -480,7 +480,7 @@ func TestQueryRunsAllSortVariants(t *testing.T) {
 			TaskName:    name,
 			Status:      status,
 			EndReason:   new(model.ReasonSuccess),
-			ExitCode:    exit,
+			Exit:        new(exit),
 			StartedAt:   &s,
 			EndedAt:     &e,
 			TriggeredBy: model.TriggeredByAPI,
@@ -680,7 +680,7 @@ func TestQueryRunsNewGates(t *testing.T) {
 			TaskName:     name,
 			Status:       model.PhaseEnded,
 			EndReason:    new(model.ReasonSuccess),
-			ExitCode:     exit,
+			Exit:         new(exit),
 			TriggeredBy:  trig,
 			RetryAttempt: retry,
 			CreatedAt:    created,

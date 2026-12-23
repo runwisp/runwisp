@@ -58,7 +58,7 @@ curl -fsSL https://get.runwisp.com | sh
    runwisp
    ```
 
-   如果还没有 `runwisp.toml`，RunWisp 会提示为你创建一份。按 `Enter` 后，它会写入一个示例任务，在后台启动守护进程，并打开终端界面。
+   如果还没有 `runwisp.toml`，RunWisp 会提示为你创建一份。按 `Enter` 后，它会写入一个示例任务并打开终端界面。守护进程在终端界面内运行，退出时随之停止；如需持续运行，请将其安装为服务（`runwisp service install`）。
 
 2. 运行示例任务。在侧边栏中选中 `hello`，然后按 `r`。
 

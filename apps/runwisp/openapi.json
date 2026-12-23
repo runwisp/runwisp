@@ -754,6 +754,7 @@
             "type": "string"
           },
           "exitCode": {
+            "description": "The process's exit code, -1 when it never ran or a signal killed it. Absent until the run has ended.",
             "format": "int64",
             "type": "integer"
           },
@@ -862,7 +863,6 @@
           "taskName",
           "status",
           "isFailure",
-          "exitCode",
           "triggeredBy",
           "createdAt",
           "retryAttempt",
@@ -1731,6 +1731,7 @@
             "type": "string"
           },
           "exitCode": {
+            "description": "The process's exit code, -1 when it never ran or a signal killed it. Absent until the run has ended.",
             "format": "int64",
             "type": "integer"
           },
@@ -1829,7 +1830,6 @@
           "taskName",
           "status",
           "isFailure",
-          "exitCode",
           "triggeredBy",
           "createdAt",
           "retryAttempt",
@@ -6860,6 +6860,16 @@
             "name": "case",
             "schema": {
               "description": "Match case-sensitively (default is case-insensitive)",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Return only the first matching line of each run, to find which runs match",
+            "explode": false,
+            "in": "query",
+            "name": "firstPerRun",
+            "schema": {
+              "description": "Return only the first matching line of each run, to find which runs match",
               "type": "boolean"
             }
           },

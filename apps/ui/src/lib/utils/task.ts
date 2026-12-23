@@ -4,7 +4,7 @@
 import type { Component } from "svelte";
 import { AppWindow, CalendarClock, CalendarOff, CircleDot, PowerOff } from "@lucide/svelte";
 import { isService, type Task } from "@runwisp/common";
-import { formatRelativeTimeWithAbsolute } from "@runwisp/ui";
+import { formatRelativeTimeWithAbsolute, sameClock } from "@runwisp/ui";
 
 /** Why a held task produces no runs, and how to hand it over. */
 export const HELD_BY_CRON_HELP =
@@ -29,8 +29,8 @@ export function scheduleTimeZone(
 
 /**
  * When the task runs next: "in 7 hours (02:30)", in its schedule zone. When
- * that zone isn't the viewer's (the browser's), it is named, "(02:30 UTC)", so
- * the time isn't read as local next to run times shown in the browser's zone.
+ * that zone's clock reads differently from the viewer's (the browser's), it is
+ * named, "(02:30 UTC)", so the time isn't read as local next to run times shown in the browser's zone.
  */
 export function formatNextRun(
     task: Pick<Task, "timezone">,
@@ -40,7 +40,8 @@ export function formatNextRun(
     viewerZone: string = Intl.DateTimeFormat().resolvedOptions().timeZone,
 ): string {
     const zone = scheduleTimeZone(task, daemonZone);
-    return formatRelativeTimeWithAbsolute(at, now, zone, Boolean(zone) && zone !== viewerZone);
+    const showZone = zone !== undefined && !sameClock(new Date(at), zone, viewerZone);
+    return formatRelativeTimeWithAbsolute(at, now, zone, showZone);
 }
 
 /** The sidebar section and overview filter a task belongs to: its `group`, else "Tasks". */

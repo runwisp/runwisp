@@ -171,7 +171,9 @@ runwisp list --url https://runwisp.example.com
 Prints every configured task and service with its schedule. Reads
 `runwisp.toml`; no daemon needed. When a daemon runs on the same data dir, each
 service also shows its live state, such as `(service x3) FATAL` (`"state"` in
-JSON).
+JSON), and each scheduled task shows its next run, or `paused` (`"nextRunAt"`
+and `"pausedAt"` in JSON, since 1.15). Long descriptions are cut to the width of
+the terminal, and printed whole when piped.
 
 | Flag         | Description                                                                                                       |
 | ------------ | ----------------------------------------------------------------------------------------------------------------- |
@@ -258,6 +260,8 @@ otherwise it runs the task inside the CLI process.
 }
 ```
 
+A run that hasn't ended, as with `--detach`, has no `exitCode`.
+
 ### `runwisp logs`
 
 **since**: `1.3`
@@ -312,7 +316,8 @@ runwisp reload
 ```
 
 Re-reads `runwisp.toml` and applies task and service changes without a restart.
-Same as `SIGHUP`. See [Reload & restart](/operations/reload/).
+Same as `SIGHUP`. Exits non-zero when the config is rejected or no daemon runs.
+See [Reload & restart](/operations/reload/).
 
 ### `runwisp start`
 
@@ -393,7 +398,8 @@ service, every live instance is cancelled and its slots stop refilling until a
 `runwisp start`/`restart` or a daemon restart. For a task, the active run is
 cancelled and anything queued is dropped, but its cron schedule keeps firing
 (use [`runwisp pause`](#runwisp-pause) to skip it). A run ID stops only that
-run, wherever it came from.
+run, wherever it came from. Stopping something that isn't running says so and
+exits `0`.
 
 | Flag         | Description                                                                                                                                                                                                                                                                                                                                                                   |
 | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

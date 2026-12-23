@@ -100,7 +100,7 @@ func TestAppDaemon(t *testing.T) {
 		ended, err = client.GetRun(t.Context(), run.ID)
 		return err == nil && ended.Status == model.PhaseEnded
 	}, 5*time.Second, 50*time.Millisecond)
-	assert.Equal(t, 3, ended.ExitCode)
+	assert.Equal(t, 3, ended.ExitCode())
 	page, err := client.GetLogPage(t.Context(), run.ID, 0, 100)
 	require.NoError(t, err)
 	assert.Contains(t, joinLogLines(page.Lines), "sent 3 emails")

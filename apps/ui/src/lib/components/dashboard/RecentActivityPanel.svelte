@@ -64,11 +64,13 @@
     {:else}
         <div class="-mx-2.5 mt-4 space-y-1.5">
             {#each recentActivity as run (run.id)}
-                {@const status = runStatus(run)}
-                {@const statusConfig = RUN_STATUS_CONFIG[status]}
-                {@const exitCode = failureExitCode(run)}
-                {@const StatusIcon = statusConfig.icon}
-                {@const suffix = instanceSuffix(run.instanceIndex, getInstanceCount(run.taskName))}
+                {const status = $derived(runStatus(run))}
+                {const statusConfig = $derived(RUN_STATUS_CONFIG[status])}
+                {const exitCode = $derived(failureExitCode(run))}
+                {const StatusIcon = $derived(statusConfig.icon)}
+                {const suffix = $derived(
+                    instanceSuffix(run.instanceIndex, getInstanceCount(run.taskName)),
+                )}
 
                 <button
                     data-run-id={run.id}

@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -149,4 +150,13 @@ func TestPrepareDemoDirInterrupted(t *testing.T) {
 	}()
 	_, _, err := prepareDemoDir(demoCmd, Flags{})
 	require.ErrorContains(t, err, "interrupted")
+}
+
+func TestDemoHelpHidesPathFlags(t *testing.T) {
+	var out bytes.Buffer
+	demoCmd.SetOut(&out)
+	t.Cleanup(func() { demoCmd.SetOut(nil) })
+	require.NoError(t, demoCmd.Help())
+	assert.Contains(t, out.String(), "--seed-only")
+	assert.NotRegexp(t, `(?m)^\s+--(config|data)\b`, out.String())
 }

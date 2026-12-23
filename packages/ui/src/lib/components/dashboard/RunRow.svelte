@@ -301,7 +301,7 @@
             </span>
         </div>
         {#if match}
-            {@const hl = highlightParts(match.text, outputQuery)}
+            {const hl = $derived(highlightParts(match.text, outputQuery))}
             <div
                 class="mt-1.5 truncate rounded-[3px] border border-outline-faint bg-surface-sunken px-2 py-1 font-mono text-2xs text-on-surface-muted"
             >
@@ -335,8 +335,8 @@
                     <!-- A gauge without a reading stays all unlit (a measured
                          one lights at least one cell), so a lone lit column
                          still shows which slot it is. -->
-                    {@const lit = g?.lit ?? 0}
-                    {@const level = g?.level ?? 0}
+                    {const lit = $derived(g?.lit ?? 0)}
+                    {const level = $derived(g?.level ?? 0)}
                     <g class={LEVEL_COLOR[level]}>
                         {#each { length: 5 }, i (i)}
                             <rect

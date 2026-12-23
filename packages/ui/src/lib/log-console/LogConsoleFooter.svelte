@@ -25,7 +25,7 @@
 
 <!-- A frosted card floating over the bottom of the log (the console pads its
      scroller so the last line clears it). Its right end is the follow control:
-     "Auto-scroll" while pinned to the tail, a "Scroll to bottom" button once
+     "Auto-scroll" while pinned to the tail of a live log, a "Scroll to bottom" button once
      the reader scrolls up. -->
 <div
     class="absolute inset-x-2 bottom-2 z-10 flex items-center justify-between gap-3 rounded-[3px] frost py-1.5 pr-1.5 pl-3 text-[11px] tracking-wide text-[var(--rw-con-dim)] shadow-float"
@@ -48,12 +48,12 @@
         {#if totalBytes > 0}
             <span>{formatBytes(totalBytes)}</span>
         {/if}
-        {#if followTail}
+        {#if followTail && !finished}
             <span class="inline-flex h-6 items-center gap-1.5 pr-1.5 text-[var(--rw-con-ok)]">
                 {@render arrow()}
                 Auto-scroll
             </span>
-        {:else if totalLines > 0}
+        {:else if !followTail && totalLines > 0}
             <button
                 type="button"
                 class="inline-flex h-6 console-button items-center gap-1.5 px-2 console-button-on"

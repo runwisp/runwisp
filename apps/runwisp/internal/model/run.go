@@ -135,9 +135,9 @@ type Run struct {
 	// and stored. Everything that cares about failures reads this bit instead of
 	// judging EndReason again.
 	IsFailure bool `json:"isFailure"`
-	// ExitCode is -1 when the process never ran or a signal killed it. Signal is
-	// that signal's number, 0 for none. Station only, not in REST.
-	ExitCode      int         `json:"exitCode"`
+	// Exit is nil until the run ended; read it with ExitCode. Signal is the number
+	// of the signal that killed it, 0 for none. Station only, not in REST.
+	Exit          *int        `json:"exitCode,omitempty" doc:"The process's exit code, -1 when it never ran or a signal killed it. Absent until the run has ended."`
 	Signal        int         `json:"-"`
 	StartedAt     *time.Time  `json:"startedAt,omitempty"`
 	EndedAt       *time.Time  `json:"endedAt,omitempty"`
@@ -218,7 +218,7 @@ func (r *Run) Duration() (d time.Duration, ok bool) {
 // ponytail: rows recorded before line counts existed also have none, so an
 // old signal kill reads "didn't start"; they age out with retention.
 func (r *Run) NeverStarted() bool {
-	if r.Status != PhaseEnded || r.ExitCode >= 0 || r.EndReason == nil || r.StdoutLines != nil {
+	if r.Status != PhaseEnded || r.ExitCode() >= 0 || r.EndReason == nil || r.StdoutLines != nil {
 		return false
 	}
 	return *r.EndReason == ReasonFailed || *r.EndReason == ReasonStartFailed
@@ -247,6 +247,7 @@ func (r *Run) Copy() *Run {
 	cpy := *r
 	cpy.ExecutionID = clone(r.ExecutionID)
 	cpy.EndReason = clone(r.EndReason)
+	cpy.Exit = clone(r.Exit)
 	cpy.StartedAt = clone(r.StartedAt)
 	cpy.EndedAt = clone(r.EndedAt)
 	cpy.RetryOfRunID = clone(r.RetryOfRunID)
@@ -265,13 +266,18 @@ func (r *Run) Copy() *Run {
 	return &cpy
 }
 
+// ExitCode is -1 when the process never ran or a signal killed it, and 0 while
+// the run is still in progress. A method, so an operator's template_path file can
+// keep comparing {{ .Run.ExitCode }} as a number.
+func (r *Run) ExitCode() int { return OrDefault(r.Exit, 0) }
+
 // End ends the run and records IsFailure in one step, so no run ends without being
 // classified. task is nil only for an orphaned pending run whose task was removed;
 // IsFailure then stays false, which is right for its ReasonSkipped.
 func (r *Run) End(task *Task, reason EndReason, exitCode int, endedAt time.Time) {
 	r.Status = PhaseEnded
 	r.EndReason = &reason
-	r.ExitCode = exitCode
+	r.Exit = &exitCode
 	r.EndedAt = &endedAt
 	r.WaitingSince = nil
 	if task != nil {

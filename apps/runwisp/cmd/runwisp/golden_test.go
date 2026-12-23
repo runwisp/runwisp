@@ -127,7 +127,7 @@ func TestStatusJSONGolden(t *testing.T) {
 		case "backup":
 			_ = json.NewEncoder(w).Encode(server.RunsResponseBody{Total: 1, Items: []model.Run{{
 				ID: "01JZZBACKUP0000000000000000", TaskName: "backup", Status: model.PhaseEnded,
-				EndReason: &failed, ExitCode: 1, IsFailure: true, TriggeredBy: model.TriggeredByCron,
+				EndReason: &failed, Exit: new(1), IsFailure: true, TriggeredBy: model.TriggeredByCron,
 				StartedAt: &start, EndedAt: &end,
 			}}})
 		case "web":

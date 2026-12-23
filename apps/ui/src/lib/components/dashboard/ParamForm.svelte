@@ -115,9 +115,8 @@
     }
 
     function includeHint(p: TaskParam): string {
-        if (!isIncluded(p)) return "Omitted (not passed): include";
-        if ((vals[p.key] ?? "") === "") return "Passing empty string: omit";
-        return "Passing value: omit";
+        if (!isIncluded(p)) return "Not passed";
+        return (vals[p.key] ?? "") === "" ? "Passed as an empty string" : "Passed";
     }
 
     function fieldError(p: TaskParam): string {
@@ -262,6 +261,7 @@
             type="button"
             class="text-xs text-on-surface-faint hover:text-on-surface-muted"
             onclick={() => toggleInclude(p)}
+            title={isIncluded(p) ? "Leave this parameter out" : "Pass this parameter"}
         >
             {includeHint(p)}
         </button>

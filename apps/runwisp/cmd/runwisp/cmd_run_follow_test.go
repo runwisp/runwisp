@@ -186,7 +186,7 @@ func TestFollowRun_RereadsNonTerminalRowAfterDone(t *testing.T) {
 				reason := model.ReasonFailed
 				run.Status = model.PhaseEnded
 				run.EndReason = &reason
-				run.ExitCode = 7
+				run.Exit = new(7)
 			}
 			_ = json.NewEncoder(w).Encode(run)
 

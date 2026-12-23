@@ -9,12 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
 	"path"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -205,11 +205,45 @@ func controlTargets(cmd *cobra.Command, f Flags, rf remoteFlags, args []string, 
 	return errors.Join(err, att.follow(ctx, cmd.OutOrStdout(), cmd.ErrOrStderr(), targets, runIDs, v.replaces))
 }
 
-// dispatch returns the targets that succeeded and the joined failures.
+// noEffect says why the verb changes nothing for t, or "". busy lists the tasks
+// with a queued or running run, nil when unknown.
+func (v controlVerb) noEffect(t model.TaskResponse, busy []string) string {
+	switch v.verb {
+	case "stop":
+		if t.Kind.IsService() {
+			if t.Service != nil && t.Service.State == "stopped" {
+				return "was already stopped"
+			}
+			return ""
+		}
+		if busy != nil && !slices.Contains(busy, t.Name) {
+			return "was not running"
+		}
+	case "pause":
+		if t.PausedAt != nil {
+			return "was already paused"
+		}
+	case "resume":
+		if t.PausedAt == nil {
+			return "was not paused"
+		}
+	}
+	return ""
+}
+
+// dispatch returns the targets that succeeded and the joined failures. A verb
+// with no effect is still sent: a stop also cancels a retry waiting out its
+// delay, which the daemon doesn't list.
 func (v controlVerb) dispatch(ctx context.Context, out io.Writer, client *apiclient.Client, baseURL string, targets []model.TaskResponse, runIDs []string) ([]model.TaskResponse, []string, error) {
 	var errs []error
 	var okTargets []model.TaskResponse
 	var okRuns []string
+	var busy []string
+	if v.verb == "stop" && len(targets) > 0 {
+		if names, err := client.BusyTasks(ctx); err == nil {
+			busy = append([]string{}, names...)
+		}
+	}
 	for _, t := range targets {
 		if err := v.act(client, ctx, t.Name); err != nil {
 			errs = append(errs, controlError(err, baseURL, v.verb, t.Name, false))
@@ -219,7 +253,7 @@ func (v controlVerb) dispatch(ctx context.Context, out io.Writer, client *apicli
 		if t.Kind.IsService() {
 			label = "Service"
 		}
-		fmt.Fprintf(out, "%s %q %s.\n", label, t.Name, v.done)
+		fmt.Fprintf(out, "%s %q %s.\n", label, t.Name, cmp.Or(v.noEffect(t, busy), v.done))
 		okTargets = append(okTargets, t)
 	}
 	for _, id := range runIDs {
@@ -256,10 +290,7 @@ func controlClient(ctx context.Context, f Flags, baseURL, password string) (*api
 		return connectRemote(ctx, baseURL, password)
 	}
 	if !isDaemonRunning(f) {
-		if svcErr := systemServiceError(f, os.Args[1:]...); svcErr != nil {
-			return nil, svcErr
-		}
-		return nil, fmt.Errorf("no daemon is running on data dir %q — %s", f.DataDir, controlNotRunningHint(f))
+		return nil, noDaemonError(f)
 	}
 	return connectLocal(ctx, f)
 }
@@ -338,13 +369,6 @@ func connectLocal(ctx context.Context, f Flags) (*apiclient.Client, error) {
 		return nil, localUnreachableError(f, err)
 	}
 	return client, nil
-}
-
-func localUnreachableError(f Flags, err error) error {
-	if svcErr := systemServiceError(f, os.Args[1:]...); svcErr != nil && !errors.Is(err, fs.ErrPermission) {
-		return svcErr
-	}
-	return fmt.Errorf("daemon is not reachable at %s (%w) — %s", localAPISocketPath(f), err, daemonUnreachableHint(f, err))
 }
 
 func controlError(err error, baseURL, verb, target string, isRun bool) error {

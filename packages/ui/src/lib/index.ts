@@ -139,6 +139,7 @@ export {
     formatRelativeCompact,
     formatRelativeTime,
     formatRelativeTimeWithAbsolute,
+    sameClock,
     type RelativeTimeOptions,
     formatDuration,
     formatFullDateTime,

@@ -10,6 +10,7 @@
         activityHours,
         sumActivity,
         successPercent,
+        taskHealth,
         taskHealthSlices,
         outcomeSlices,
         SUCCEEDED_COLOR,
@@ -58,9 +59,14 @@
     // Bar segments top to bottom: failures last, so they sit on the baseline.
     const STACK = [OTHER, SUCCEEDED, FAILED];
 
-    const healthSlices = $derived(taskHealthSlices(tasks));
-    const attention = $derived(tasks.filter((t) => t.attention).length);
-    const healthy = $derived(tasks.length - attention);
+    const health = $derived(taskHealth(tasks));
+    // What the healthy count leaves out.
+    const unhealthy = $derived(
+        taskHealthSlices(health)
+            .slice(1)
+            .filter((s) => s.value > 0)
+            .map((s) => `${String(s.value)} ${s.label}`),
+    );
     const success = $derived(successPercent(dayTotals));
 
     // A few failures in a busy day aren't an alarm: red only below half.
@@ -232,11 +238,12 @@
         >
             <div class="flex flex-row flex-wrap gap-x-8 gap-y-5 md:flex-col">
                 {@render ring(
-                    healthSlices,
-                    tasks.length > 0 ? String(healthy) : "—",
+                    taskHealthSlices(health),
+                    tasks.length > 0 ? String(health.healthy) : "—",
                     tasks.length > 0 ? `/${String(tasks.length)}` : "",
                     "tasks healthy",
-                    attention > 0 ? "text-danger-soft-text" : "text-on-surface",
+                    health.attention > 0 ? "text-danger-soft-text" : "text-on-surface",
+                    unhealthy,
                 )}
                 {@render ring(
                     outcomeSlices(dayTotals),
@@ -253,7 +260,14 @@
     </div>
 </Card>
 
-{#snippet ring(slices: DonutSlice[], value: string, unit: string, label: string, tone: string)}
+{#snippet ring(
+    slices: DonutSlice[],
+    value: string,
+    unit: string,
+    label: string,
+    tone: string,
+    notes: string[] = [],
+)}
     <figure class="flex items-center gap-3">
         <svg
             viewBox="0 0 {RING_BOX} {RING_BOX}"
@@ -293,6 +307,13 @@
             <span class="block font-mono text-xs whitespace-nowrap text-on-surface-muted">
                 {label}
             </span>
+            {#each notes as note (note)}
+                <span
+                    class="block font-mono text-2xs whitespace-nowrap text-on-surface-faint tabular-nums"
+                >
+                    {note}
+                </span>
+            {/each}
         </figcaption>
     </figure>
 {/snippet}

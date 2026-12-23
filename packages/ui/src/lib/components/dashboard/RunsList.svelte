@@ -15,6 +15,7 @@
     import { untrack } from "svelte";
     import { createVirtualizer } from "@tanstack/svelte-virtual";
     import Button from "../Button.svelte";
+    import Checkbox from "../Checkbox.svelte";
     import Dropdown from "../Dropdown.svelte";
     import { arrival, leave, prefersReducedMotion } from "../../actions/row-motion.js";
     import type { RunMotion } from "../../utils/run-motion.js";
@@ -63,7 +64,11 @@
         outputQuery = "",
         outputMatches = null,
         outputSearchPending = false,
+        outputSearchFailed = false,
+        loadFailed = false,
+        onRetry,
         usageBars = false,
+        isServiceTask,
         folded = false,
         onToggleFold,
         onClearFilters,
@@ -102,17 +107,24 @@
         // snippet highlighting).
         outputSearch?: boolean;
         outputQuery?: string;
-        // run id → first matching line, supplied by the parent after a search.
-        // null = no active search; the full list shows.
+        // run id → first matching line, supplied by the parent and growing while
+        // it searches older runs. null = no results yet.
         outputMatches?: Map<string, RunOutputMatch> | null;
-        // True while a query is typed but its results aren't in yet (debounce
-        // window or request in flight), the rail shows its searching shimmer.
+        // True while the query's results aren't complete (debounce window or
+        // older runs still being searched).
         outputSearchPending?: boolean;
+        // The search or the last page load failed. Loading stops until
+        // `onRetry`, so a failing daemon isn't asked over and over.
+        outputSearchFailed?: boolean;
+        loadFailed?: boolean;
+        onRetry?: (() => void) | undefined;
         // Three small bars per finished run, CPU time, RAM and lines printed,
         // scaled to its task's largest loaded run and colored against the task's
         // usual one, so a list mixing tasks judges each run against its own task.
         // The duration readout is colored against the usual run too.
         usageBars?: boolean;
+        // Services run until stopped, so a long duration is no warning for them.
+        isServiceTask?: ((taskName: string) => boolean) | undefined;
         // Folds the list to a thin strip that still counts the runs, giving the
         // run detail the width. Omitted where the screen keeps the list open.
         folded?: boolean;
@@ -121,13 +133,19 @@
         onClearFilters?: (() => void) | undefined;
     } = $props();
 
-    const scales = $derived(usageBars ? runScalesByTask(items) : undefined);
+    const scales = $derived(usageBars ? runScalesByTask(items, isServiceTask) : undefined);
+
+    // Output search filters the rail by what each run printed; the query is the
+    // parent's, this component only renders against it.
+    const outputSearchActive = $derived(outputSearch && outputQuery.trim().length > 0);
 
     // Task-rail rows are one dense line (44px); the cross-task /runs view adds
     // the task name on a second line (63px). The row fills its slot but a 1px
     // margin above and below, so the whole slot is clickable and neighbouring
     // rows still never touch.
-    const rowHeight = $derived(showTaskName ? 63 : 44);
+    // An output search adds the matching line below.
+    const MATCH_ROW_HEIGHT = 76;
+    const rowHeight = $derived(showTaskName ? 63 : outputSearchActive ? MATCH_ROW_HEIGHT : 44);
     const OVERSCAN = 8;
     const LOAD_AHEAD = 10;
 
@@ -158,16 +176,20 @@
     const clock = new TickingNow();
     $effect(() => clock.start());
 
-    // Output search filters the rail by what each run printed; the query is the
-    // parent's, this component only renders against it.
-    const outputSearchActive = $derived(outputSearch && outputQuery.trim().length > 0);
-
-    // Loaded runs that matched the output search, in list order. A match in a
-    // not-yet-loaded run can't be shown until the rail scrolls far enough to
-    // load it, the count reflects what's loaded, not the whole history.
+    // Loaded runs that matched the output search, in list order.
     const matchedRuns = $derived(
         outputMatches ? items.filter((r: Run) => outputMatches.has(r.id)) : [],
     );
+    const shownRuns = $derived(outputSearchActive ? matchedRuns : items);
+    // Matches past the loaded pages, or ones the active filters leave out: only
+    // loading further tells which.
+    const unloadedMatches = $derived(
+        outputSearchActive &&
+            outputMatches !== null &&
+            matchedRuns.length < outputMatches.size &&
+            items.length < total,
+    );
+    const failed = $derived(loadFailed || (outputSearchActive && outputSearchFailed));
 
     const virtualizer = createVirtualizer<HTMLDivElement, HTMLDivElement>({
         count: 0,
@@ -183,20 +205,27 @@
     // without its slide. A pre-effect first runs before `bind:this`, so it also
     // re-runs once the scroll element exists or the virtualizer never attaches.
     $effect.pre(() => {
-        const count = items.length;
+        const count = shownRuns.length;
         const scrollMargin = listTop;
         const scrollPaddingStart = chromeHeight;
         if (!scrollElement) return;
         untrack(() => $virtualizer.setOptions({ count, scrollMargin, scrollPaddingStart }));
     });
+    // The virtualizer keeps row sizes it has measured, so tell it they changed.
+    $effect.pre(() => {
+        void rowHeight;
+        untrack(() => {
+            $virtualizer.measure();
+        });
+    });
 
+    // Load on as the end of the list comes near. A search with too few loaded
+    // matches to reach the end of the view keeps going until it finds more.
     $effect(() => {
-        const visible = $virtualizer.getVirtualItems();
-        const last = visible.at(-1);
-        if (!last) return;
-        if (loading) return;
-        if (items.length >= total) return;
-        if (last.index >= items.length - LOAD_AHEAD) onLoadMore?.();
+        const last = $virtualizer.getVirtualItems().at(-1);
+        if (loading || loadFailed || items.length >= total) return;
+        if (outputSearchActive ? !unloadedMatches : !last) return;
+        if (!last || last.index >= shownRuns.length - LOAD_AHEAD) onLoadMore?.();
     });
 
     // Scroll a programmatically-selected run (deep link, detail-panel click) into
@@ -206,7 +235,7 @@
     let lastScrolled: string | null = null;
     $effect(() => {
         const id = selectedRunId;
-        const index = items.findIndex((r: Run) => r.id === id);
+        const index = shownRuns.findIndex((r: Run) => r.id === id);
         if (!id) {
             lastScrolled = null;
             return;
@@ -234,7 +263,6 @@
     // toggled with a plain click, or else the open run, so "open a run, then
     // shift+click another" works like a file manager.
     let anchorId: string | null = null;
-    const shownRuns = $derived(outputSearchActive ? matchedRuns : items);
 
     function toggleRow(runId: string) {
         selection.toggle(runId);
@@ -357,15 +385,12 @@
     // The count stands in for a title: "12 runs", or matches while searching.
     // Empty until the first page lands, when the count isn't known yet.
     const countLabel = $derived.by(() => {
-        if (outputSearchActive) return `${String(matchedRuns.length)} of ${String(items.length)}`;
+        if (outputSearchActive) {
+            const more = unloadedMatches || outputSearchPending ? "+" : "";
+            return `${String(matchedRuns.length)}${more} of ${String(total)}`;
+        }
         if (loading && items.length === 0) return "";
         return `${String(total)} ${total === 1 ? "run" : "runs"}`;
-    });
-
-    let masterCheckboxRef: HTMLInputElement | undefined = $state();
-    $effect(() => {
-        if (!masterCheckboxRef) return;
-        masterCheckboxRef.indeterminate = hasSelection && !selection.allSelected;
     });
 </script>
 
@@ -399,19 +424,18 @@
                         : 'border-transparent'}"
                 >
                     {#if bulkActions}
-                        <label
-                            class="flex shrink-0 cursor-pointer items-center"
+                        <Checkbox
+                            size="sm"
+                            class="shrink-0"
+                            checked={selection.allSelected}
+                            indeterminate={hasSelection && !selection.allSelected}
+                            onclick={(e) => {
+                                handleMasterToggle();
+                                e.currentTarget.checked = selection.allSelected;
+                            }}
                             title={hasSelection ? "Clear selection" : "Select all"}
-                        >
-                            <input
-                                bind:this={masterCheckboxRef}
-                                type="checkbox"
-                                checked={selection.allSelected}
-                                onchange={handleMasterToggle}
-                                class="h-3.5 w-3.5 cursor-pointer rounded border-outline accent-primary"
-                                aria-label={hasSelection ? "Clear selection" : "Select all"}
-                            />
-                        </label>
+                            aria-label={hasSelection ? "Clear selection" : "Select all"}
+                        />
                     {/if}
 
                     {#if hasSelection}
@@ -512,29 +536,18 @@
             class="min-h-0 flex-1 overflow-y-auto px-2 py-2"
             style:padding-top="{listTop}px"
         >
-            {#if outputSearchActive}
-                <!-- Output-search results: the rail filters to runs that printed the
-                 query, each annotated with the matching line. -->
-                {#if outputSearchPending}
+            {#if shownRuns.length === 0 && failed && !loading}
+                {@render failure()}
+            {:else if outputSearchActive && shownRuns.length === 0}
+                {#if outputSearchPending || unloadedMatches}
                     <RunListSkeleton label="Searching output" {showTaskName} />
-                {:else if matchedRuns.length === 0}
+                {:else}
                     <div
                         class="px-4 py-8 text-center text-xs leading-relaxed text-on-surface-muted"
                     >
                         No output matches
                         <b class="font-mono text-on-surface">“{outputQuery.trim()}”</b>.<br />
                         Try a different term.
-                    </div>
-                {:else}
-                    <div class="flex flex-col">
-                        {#each matchedRuns as run (run.id)}
-                            <div class="group/row relative flex items-stretch gap-1">
-                                {#if bulkActions}
-                                    {@render rowCheckboxOverlay(run)}
-                                {/if}
-                                {@render runRow(run, outputMatches?.get(run.id))}
-                            </div>
-                        {/each}
                     </div>
                 {/if}
             {:else if items.length === 0 && loading}
@@ -567,8 +580,8 @@
                     style:width="100%"
                     style:position="relative"
                 >
-                    {#each $virtualizer.getVirtualItems() as row (items[row.index]?.id ?? row.index)}
-                        {@const run = items[row.index]}
+                    {#each $virtualizer.getVirtualItems() as row (shownRuns[row.index]?.id ?? row.index)}
+                        {const run = $derived(shownRuns[row.index])}
                         {#if run}
                             <!-- The transform transition slides rows aside when a live
                              run is inserted or removed. Navigation never animates:
@@ -593,47 +606,67 @@
                                 {#if bulkActions}
                                     {@render rowCheckboxOverlay(run)}
                                 {/if}
-                                {@render runRow(run, undefined)}
+                                {@render runRow(
+                                    run,
+                                    outputSearchActive ? outputMatches?.get(run.id) : undefined,
+                                )}
                             </div>
                         {/if}
                     {/each}
                 </div>
+                {#if failed && !loading}
+                    {@render failure()}
+                {:else if outputSearchActive && outputSearchPending}
+                    <p
+                        class="animate-pulse px-4 py-3 text-center text-xs text-on-surface-muted"
+                        role="status"
+                    >
+                        Searching older runs…
+                    </p>
+                {/if}
             {/if}
         </div>
     </div>
 {/if}
 
+{#snippet failure()}
+    <div
+        class="flex flex-col items-center gap-2 px-4 py-4 text-center text-xs text-on-surface-muted"
+        role="alert"
+    >
+        {outputSearchActive && outputSearchFailed ? "Search failed" : "Could not load the runs"}
+        {#if onRetry}
+            <Button variant="secondary" size="xs" onclick={onRetry}>Retry</Button>
+        {/if}
+    </div>
+{/snippet}
+
 <!-- Row checkbox: sits over the status dot (which fades out beneath it) so the
      row keeps the artifact's geometry. Lives in the row wrapper (not the button)
-     to keep the markup valid, positioned to land on the dot. The 14px box is
-     wrapped in a 28px label so the hover/click hitbox is comfortable without
-     enlarging the visible checkbox. Used by both the task rail and the
-     cross-task /runs grid so selection behaves identically in each. -->
+     to keep the markup valid, positioned to land on the dot. The checkbox's
+     label is 28px, so the hover/click hitbox is comfortable without enlarging
+     the visible box. -->
 {#snippet rowCheckboxOverlay(run: Run)}
-    <label
-        class="absolute top-1/2 left-[2px] z-10 flex size-7 -translate-y-1/2 cursor-pointer items-center justify-center"
-    >
-        <input
-            type="checkbox"
-            checked={selection.isSelected(run.id)}
-            onclick={(e) => {
-                e.stopPropagation();
-                if (e.shiftKey) selectRange(run.id);
-                else toggleRow(run.id);
-                // The browser already flipped the box; a range over a ticked
-                // row leaves the state unchanged, so put the box back in step.
-                e.currentTarget.checked = selection.isSelected(run.id);
-            }}
-            aria-label={`Select run from ${formatDateTime(run.startedAt ?? run.createdAt)}`}
-            class="size-3.5 cursor-pointer rounded border-outline accent-primary opacity-0 {selectionActive
-                ? 'opacity-100'
-                : 'group-hover/row:opacity-100'}"
-        />
-    </label>
+    <Checkbox
+        size="sm"
+        class="absolute top-1/2 left-[2px] z-10 size-7 -translate-y-1/2 items-center! justify-center focus-within:opacity-100 {selectionActive
+            ? ''
+            : 'opacity-0 group-hover/row:opacity-100'}"
+        checked={selection.isSelected(run.id)}
+        onclick={(e) => {
+            e.stopPropagation();
+            if (e.shiftKey) selectRange(run.id);
+            else toggleRow(run.id);
+            // The browser already flipped the box; a range over a ticked
+            // row leaves the state unchanged, so put the box back in step.
+            e.currentTarget.checked = selection.isSelected(run.id);
+        }}
+        aria-label={`Select run from ${formatDateTime(run.startedAt ?? run.createdAt)}`}
+    />
 {/snippet}
 
 {#snippet runRow(run: Run, match: RunOutputMatch | undefined)}
-    {@const scale = scales?.get(run.taskName)}
+    {const scale = $derived(scales?.get(run.taskName))}
     <RunRow
         {run}
         active={selectedRunId === run.id}

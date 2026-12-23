@@ -13,7 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"unicode/utf8"
+	"time"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil"
@@ -79,23 +79,34 @@ func TestRunList_ServiceTaskShowsInstances(t *testing.T) {
 	assert.Contains(t, out, "(service x3)")
 }
 
-func TestRunList_LongDescriptionTruncated(t *testing.T) {
+func TestRunList_PipedDescriptionIsWhole(t *testing.T) {
 	f := Flags{CfgFile: writeConfig(t, minimalCfgLongDescription)}
-	assert.Contains(t, runListString(t, f), "...")
+	assert.Contains(t, runListString(t, f), "because it exceeds fifty characters\n")
 }
 
-// TestRunList_NonASCIIDescriptionTruncatesOnRuneBoundary: the 50 limit counts
-// characters, not bytes, so a short accented description is shown whole and a
-// long one is never cut through a multi-byte rune.
-func TestRunList_NonASCIIDescriptionTruncatesOnRuneBoundary(t *testing.T) {
-	short := strings.Repeat("ž", 40) // 80 bytes, 40 characters
-	long := strings.Repeat("ž", 60)
-	cfg := "[tasks.short]\nrun = \"true\"\ndescription = \"" + short + "\"\n" +
-		"[tasks.long]\nrun = \"true\"\ndescription = \"" + long + "\"\n"
-	out := runListString(t, Flags{CfgFile: writeConfig(t, cfg)})
-	assert.Contains(t, out, short+"\n", "a description within 50 characters must not be truncated")
-	assert.Contains(t, out, strings.Repeat("ž", 47)+"...")
-	assert.True(t, utf8.ValidString(out), "truncation must not split a multi-byte rune")
+// The limit counts characters, not bytes, so an accented description is never
+// cut early or through a multi-byte rune.
+func TestShortDescription(t *testing.T) {
+	short := strings.Repeat("ž", 50)
+	assert.Equal(t, short, shortDescription(short))
+	assert.Equal(t, strings.Repeat("ž", 47)+"...", shortDescription(short+"ž"))
+}
+
+func TestRunList_ShowsNextRunFromTheDaemon(t *testing.T) {
+	next := time.Date(2026, 7, 16, 3, 0, 0, 0, time.Local)
+	hello := model.TaskResponse{Task: model.Task{Name: "hello", Kind: model.KindTask}, NextRunAt: &next}
+	f := serveStatusSocket(t, serveTasks(http.NewServeMux(), hello))
+	f.CfgFile = writeConfig(t, minimalCfgOneTask)
+	assert.Contains(t, runListString(t, f), "2026-07-16 03:00   say hello")
+
+	var buf bytes.Buffer
+	require.NoError(t, runList(t.Context(), &buf, f, remoteFlags{}, true))
+	assert.Contains(t, buf.String(), `"nextRunAt"`)
+
+	hello.PausedAt, hello.NextRunAt = &next, nil
+	f = serveStatusSocket(t, serveTasks(http.NewServeMux(), hello))
+	f.CfgFile = writeConfig(t, minimalCfgOneTask)
+	assert.Contains(t, runListString(t, f), "paused     say hello")
 }
 
 func TestRunList_MissingConfigFile(t *testing.T) {
@@ -104,7 +115,7 @@ func TestRunList_MissingConfigFile(t *testing.T) {
 
 	var buf bytes.Buffer
 	err := runList(t.Context(), &buf, f, remoteFlags{}, false)
-	require.ErrorContains(t, err, "failed to load")
+	require.ErrorContains(t, err, "no runwisp.toml found at")
 }
 
 func TestRunList_JSONServiceAndCron(t *testing.T) {
@@ -228,7 +239,7 @@ func TestRunList_WithoutTomlListsTheConnectedApp(t *testing.T) {
 func TestRunList_WithoutTomlOrDaemonStillFails(t *testing.T) {
 	f := Flags{DataDir: testutil.ShortTempDir(t), CfgFile: filepath.Join(t.TempDir(), "runwisp.toml")}
 	err := runList(t.Context(), &bytes.Buffer{}, f, remoteFlags{}, false)
-	require.ErrorContains(t, err, "failed to load")
+	require.ErrorContains(t, err, "no runwisp.toml found at")
 }
 
 // list reads the files, so after `crontab -e` it already shows the edit while

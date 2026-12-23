@@ -68,8 +68,8 @@
         </p>
         <ul class="flex max-h-48 flex-col gap-1 overflow-y-auto">
             {#each groups as group (group.runs[0]?.id)}
-                {@const start = group.runs[0]}
-                {@const end = group.runs.at(-1)}
+                {const start = $derived(group.runs[0])}
+                {const end = $derived(group.runs.at(-1))}
                 {#if start && end}
                     <li>
                         {#if group.runs.length === 1}

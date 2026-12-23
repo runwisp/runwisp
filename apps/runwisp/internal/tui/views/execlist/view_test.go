@@ -917,11 +917,11 @@ func TestExecView_View_ExitCodeOnFailure(t *testing.T) {
 	ev := newSizedExecView(100, 24)
 	ev.Run.Status = model.PhaseEnded
 	ev.Run.EndReason = new(model.ReasonFailed)
-	ev.Run.ExitCode = 3
+	ev.Run.Exit = new(3)
 	if out := ansi.Strip(ev.View()); !strings.Contains(out, "exit 3") {
 		t.Fatalf("expected the exit code beside the status:\n%s", out)
 	}
-	ev.Run.ExitCode = 0
+	ev.Run.Exit = new(0)
 	if out := ansi.Strip(ev.View()); strings.Contains(out, "exit 0") {
 		t.Fatal("a zero exit code needs no callout")
 	}

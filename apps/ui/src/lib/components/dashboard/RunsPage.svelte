@@ -3,6 +3,7 @@
 
 <script lang="ts">
     import { untrack } from "svelte";
+    import { isService } from "@runwisp/common";
     import type { RunsListFilters } from "@runwisp/ui";
     import { RunsList, RunDetailPanel } from "@runwisp/ui";
     import { runsApi } from "#lib/api.ts";
@@ -28,6 +29,9 @@
     } = $props();
 
     const getInstanceCount = $derived(instanceCountResolver(taskStore.items));
+    const serviceNames = $derived(
+        new Set(taskStore.items.filter((t) => isService(t.kind)).map((t) => t.name)),
+    );
 
     const usageOpen = new StoredFlag(RUN_USAGE_OPEN_KEY);
     const rail = new HistoryRail(untrack(() => !!initialRunId));
@@ -88,6 +92,9 @@
                     {getInstanceCount}
                     motion={live.source.motion}
                     usageBars
+                    loadFailed={live.source.error !== null}
+                    onRetry={live.source.retry}
+                    isServiceTask={(name) => serviceNames.has(name)}
                     folded={rail.listFolded}
                     onToggleFold={rail.collapsible ? rail.toggleList : undefined}
                     onClearFilters={() => headerSearchStore.clear()}

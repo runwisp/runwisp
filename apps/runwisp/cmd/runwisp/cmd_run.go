@@ -152,7 +152,7 @@ func runExec(ctx context.Context, taskName string, f Flags) (int, error) {
 	daemonUp := isDaemonRunning(f)
 
 	if runFlags.Daemon && !daemonUp {
-		return 0, fmt.Errorf("--daemon was set but no daemon is running on data dir %q", f.DataDir)
+		return 0, noDaemonError(f)
 	}
 	if runFlags.Standalone && daemonUp {
 		return 0, fmt.Errorf("--standalone was set but a daemon is already running on data dir %q", f.DataDir)
@@ -403,10 +403,10 @@ func exitCodeFromRun(run *model.Run) int {
 	if run == nil || run.EndReason == nil || *run.EndReason == model.ReasonSuccess {
 		return 0
 	}
-	if run.ExitCode <= 0 {
+	if run.ExitCode() <= 0 {
 		return 1
 	}
-	return run.ExitCode
+	return run.ExitCode()
 }
 
 // runExecStandalone requires that no daemon owns the data dir; the caller has

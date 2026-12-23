@@ -43,8 +43,6 @@
         { value: "name", label: "Name" },
     ];
 
-    const ATTENTION_LIMIT = 4;
-    const RUNNING_LIMIT = 4;
     const RECENT_ACTIVITY_LIMIT = 6;
 
     let {
@@ -119,10 +117,8 @@
     let filteredTasks = $derived(
         filterTaskOverviews(groupOverviews, searchQuery, taskFilter, sortBy),
     );
-    let attentionTasks = $derived(
-        filterTaskOverviews(taskOverviews, "", "attention", "attention").slice(0, ATTENTION_LIMIT),
-    );
-    let runningNow = $derived(sortRunsByStartDesc(runningRuns).slice(0, RUNNING_LIMIT));
+    let attentionTasks = $derived(filterTaskOverviews(taskOverviews, "", "attention", "attention"));
+    let runningNow = $derived(sortRunsByStartDesc(runningRuns));
     let upcomingTasks = $derived(
         schedulingActive ? filterTaskOverviews(taskOverviews, "", "scheduled", "next_run") : [],
     );
@@ -133,6 +129,15 @@
         sortRunsByStartDesc(recentRuns.filter((run: Run) => run.status === "ended")),
     );
     let recentActivity = $derived(completedRuns.slice(0, RECENT_ACTIVITY_LIMIT));
+
+    let taskList = $state<HTMLElement>();
+    /** Shows every task behind a panel's count, in the list below. */
+    function showTasks(filter: OverviewTaskFilter) {
+        taskFilter = filter;
+        searchQuery = "";
+        if (selectedGroup) onGroupChange(undefined);
+        taskList?.scrollIntoView();
+    }
 </script>
 
 <PageContainer variant="wide" class="space-y-5">
@@ -154,6 +159,7 @@
                 now={ticker.now}
                 {onTaskClick}
                 {onRunClick}
+                onShowTasks={showTasks}
                 {getInstanceCount}
             />
         </div>
@@ -178,22 +184,24 @@
         </div>
     </div>
 
-    <Card padding="lg">
-        <TaskOverviewList
-            {taskOverviews}
-            {filteredTasks}
-            now={ticker.now}
-            bind:searchQuery
-            bind:taskFilter
-            bind:sortBy
-            {taskCounts}
-            {taskGroups}
-            {selectedGroup}
-            {onGroupChange}
-            filterOptions={taskFilters}
-            {sortOptions}
-            {schedulingActive}
-            {onTaskClick}
-        />
-    </Card>
+    <div bind:this={taskList} class="scroll-mt-6">
+        <Card padding="lg">
+            <TaskOverviewList
+                {taskOverviews}
+                {filteredTasks}
+                now={ticker.now}
+                bind:searchQuery
+                bind:taskFilter
+                bind:sortBy
+                {taskCounts}
+                {taskGroups}
+                {selectedGroup}
+                {onGroupChange}
+                filterOptions={taskFilters}
+                {sortOptions}
+                {schedulingActive}
+                {onTaskClick}
+            />
+        </Card>
+    </div>
 </PageContainer>

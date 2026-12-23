@@ -432,6 +432,12 @@ describe("runScalesByTask", () => {
         });
     });
 
+    it("has no usual duration for a service, whose uptime is no anomaly", () => {
+        const scales = runScalesByTask([run("web", 100, 20), run("web", 110, 90)], () => true);
+        expect(scales.get("web")?.durationUsual).toBeUndefined();
+        expect(scales.get("web")?.usage).toBeDefined();
+    });
+
     it("matches the whole-list helpers for a single task", () => {
         const runs = [run("backup", 100, 20), run("backup", 110, 240), run("backup", 30, 18)];
         expect(runScalesByTask(runs).get("backup")).toEqual({

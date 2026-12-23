@@ -131,6 +131,10 @@ func runValidate(w io.Writer, f Flags, opts validateOpts) error {
 }
 
 func validateFailure(w io.Writer, f Flags, opts validateOpts, err error) error {
+	missing := f.ConfigDoc == nil && configMissing(f, err)
+	if missing {
+		err = configLoadError(f, err)
+	}
 	if opts.JSON {
 		// An agent reads the failure from stdout; the returned error still drives a
 		// non-zero exit.
@@ -143,6 +147,9 @@ func validateFailure(w io.Writer, f Flags, opts validateOpts, err error) error {
 		}); werr != nil {
 			return werr
 		}
+	}
+	if missing {
+		return err
 	}
 	title := fmt.Sprintf("%s is not valid", f.CfgFile)
 	if errors.Is(err, errAppSuppliesConfig) {

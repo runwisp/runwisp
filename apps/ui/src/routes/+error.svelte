@@ -3,7 +3,8 @@
 
 <script lang="ts">
     import { page } from "$app/state";
-    import { ErrorState } from "@runwisp/ui";
+    import { resolve } from "$app/paths";
+    import { ErrorState, Link } from "@runwisp/ui";
     import ConnectionLostPanel from "#lib/components/ConnectionLostPanel.svelte";
     import { connectionStore } from "#lib/stores/index.ts";
 
@@ -18,10 +19,20 @@
 
 {#if showConnectionLost}
     <ConnectionLostPanel />
+{:else if page.status === 404}
+    <ErrorState
+        title="Page not found"
+        message="There is nothing at {page.url.pathname}."
+        actions={overviewLink}
+    />
 {:else}
     <ErrorState
-        title={page.status.toString()}
-        message={page.error?.message ?? "Something went wrong."}
+        message={page.error?.message ?? "This page could not be shown."}
         onRetry={() => location.reload()}
+        actions={overviewLink}
     />
 {/if}
+
+{#snippet overviewLink()}
+    <Link href={resolve("/")} variant="primary">Back to Overview</Link>
+{/snippet}

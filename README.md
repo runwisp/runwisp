@@ -58,7 +58,7 @@ To build from source, see [Getting started](CONTRIBUTING.md#getting-started) in 
    runwisp
    ```
 
-   If there is no `runwisp.toml` yet, RunWisp offers to create one. Press `Enter` and it writes an example task, starts the daemon in the background, and opens the terminal UI.
+   If there is no `runwisp.toml` yet, RunWisp offers to create one. Press `Enter` and it writes an example task and opens the terminal UI. The daemon runs inside it and stops when you quit; to keep it running, install it as a service (`runwisp service install`).
 
 2. Run the example task. Select `hello` in the sidebar and press `r`.
 

@@ -62,7 +62,7 @@ test.describe("task strip", () => {
         await page.mouse.wheel(0, 300);
         await expect(bar).toBeVisible();
         await expect(strip).toHaveCount(0);
-        await expect(bar.getByTestId("task-state")).toHaveText("Manual only");
+        await expect(bar.getByTestId("task-state")).toHaveText("Manual");
 
         // 240px up without reversing unfolds. Scrolls while the fold still
         // animates don't count, so retry until one lands after it.

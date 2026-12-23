@@ -772,11 +772,7 @@ func (d *Dashboard) heroPanel(data Data, ov []TaskOverview) panelFunc {
 			body.lines = append(body.lines, chart...)
 		}
 
-		healthy, attention := Health(ov)
-		facts := []seg{plain(fmt.Sprintf("%d/%d", healthy, len(ov))), muted(" tasks healthy")}
-		if attention > 0 {
-			facts = append(facts, muted(" · "), seg{text: fmt.Sprintf("%d need attention", attention), fg: uikit.ColorError})
-		}
+		facts := healthFacts(ov)
 		if pct, ok := sum.SuccessPercent(); ok {
 			facts = append(facts, muted(" · "), plain(strconv.Itoa(pct)+"%"), muted(" succeeded"))
 		}
@@ -787,6 +783,18 @@ func (d *Dashboard) heroPanel(data Data, ov []TaskOverview) panelFunc {
 		text(&body, inner, facts, nil)
 		return panel{title: fmt.Sprintf("Last %d hours", shown), aside: CompactCount(sum.Total()) + " runs", asideColor: uikit.ColorTextMuted, body: body}
 	}
+}
+
+func healthFacts(ov []TaskOverview) []seg {
+	healthy, attention, idle := Health(ov)
+	facts := []seg{plain(fmt.Sprintf("%d/%d", healthy, len(ov))), muted(" tasks healthy")}
+	if attention > 0 {
+		facts = append(facts, muted(" · "), seg{text: fmt.Sprintf("%d need attention", attention), fg: uikit.ColorError})
+	}
+	if idle > 0 {
+		facts = append(facts, muted(" · "), plain(strconv.Itoa(idle)), muted(" paused or stopped"))
+	}
+	return facts
 }
 
 func (d *Dashboard) systemPanel() panelFunc {
@@ -868,8 +876,8 @@ func (d *Dashboard) attentionPanel(ov []TaskOverview, data Data, budget int, now
 					target.Kind, target.RunID = TargetRun, run.ID
 					mark = uikit.MarkWaiting
 				}
-				if run.ExitCode > 0 {
-					right = append(right, muted(fmt.Sprintf("exit %d · ", run.ExitCode)))
+				if run.ExitCode() > 0 {
+					right = append(right, muted(fmt.Sprintf("exit %d · ", run.ExitCode())))
 				} else {
 					status := run.DisplayStatus()
 					right = append(right, seg{text: uikit.StatusLabel(status) + " · ", fg: uikit.StatusColor(status)})

@@ -1267,8 +1267,11 @@ export interface components {
             /** Format: date-time */
             endedAt?: string;
             executionId?: string;
-            /** Format: int64 */
-            exitCode: number;
+            /**
+             * Format: int64
+             * @description The process's exit code, -1 when it never ran or a signal killed it. Absent until the run has ended.
+             */
+            exitCode?: number;
             id: string;
             /** Format: int64 */
             instanceIndex: number;
@@ -1704,8 +1707,11 @@ export interface components {
             /** Format: date-time */
             endedAt?: string;
             executionId?: string;
-            /** Format: int64 */
-            exitCode: number;
+            /**
+             * Format: int64
+             * @description The process's exit code, -1 when it never ran or a signal killed it. Absent until the run has ended.
+             */
+            exitCode?: number;
             id: string;
             /** Format: int64 */
             instanceIndex: number;
@@ -4580,6 +4586,8 @@ export interface operations {
                 regex?: boolean;
                 /** @description Match case-sensitively (default is case-insensitive) */
                 case?: boolean;
+                /** @description Return only the first matching line of each run, to find which runs match */
+                firstPerRun?: boolean;
                 /** @description Max hits returned (default 200) */
                 limit?: number;
                 /** @description Opaque continuation token returned by a previous call */

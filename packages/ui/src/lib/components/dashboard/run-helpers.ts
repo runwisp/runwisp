@@ -309,10 +309,14 @@ type ScaledRun = Pick<
 
 /**
  * Each task's scales over the runs given, keyed by task name, so a list that
- * mixes tasks judges every run against its own task's runs. Mirrors the TUI's
+ * mixes tasks judges every run against its own task's runs. A service runs until
+ * it is stopped, so it has no usual duration. Mirrors the TUI's
  * ExecWindow.Baselines.
  */
-export function runScalesByTask(runs: readonly ScaledRun[]): Map<string, TaskRunScales> {
+export function runScalesByTask(
+    runs: readonly ScaledRun[],
+    isService: (taskName: string) => boolean = () => false,
+): Map<string, TaskRunScales> {
     const byTask = new Map<string, ScaledRun[]>();
     for (const run of runs) {
         const group = byTask.get(run.taskName) ?? [];
@@ -324,7 +328,7 @@ export function runScalesByTask(runs: readonly ScaledRun[]): Map<string, TaskRun
         scales.set(task, {
             usage: runUsageScale(taskRuns),
             output: runOutputScale(taskRuns),
-            durationUsual: usualDuration(taskRuns),
+            durationUsual: isService(task) ? undefined : usualDuration(taskRuns),
         });
     }
     return scales;
@@ -377,7 +381,10 @@ export function outputRedirectHint(target: string | undefined): string | undefin
     return `Output goes to ${target}; RunWisp can't show it.`;
 }
 
-type RunExitFields = Pick<Run, "status" | "endReason" | "exitCode" | "stdoutLines" | "stderrLines">;
+type RunExitFields = Pick<Run, "status" | "endReason" | "stdoutLines" | "stderrLines"> & {
+    /** Absent until the run has ended. */
+    exitCode?: number | undefined;
+};
 
 /**
  * A failed run whose process never started (its working directory, user or
@@ -387,13 +394,14 @@ type RunExitFields = Pick<Run, "status" | "endReason" | "exitCode" | "stdoutLine
  * `Run.NeverStarted`.
  */
 export function runNeverStarted(run: RunExitFields): boolean {
-    if (run.status !== "ended" || run.exitCode >= 0 || run.stdoutLines !== undefined) return false;
+    if (run.status !== "ended" || run.stdoutLines !== undefined) return false;
+    if (run.exitCode === undefined || run.exitCode >= 0) return false;
     return run.endReason === "failed" || run.endReason === "start_failed";
 }
 
 /** A failed run's exit readout: "exit N", or "didn't start" when it never ran. */
 export function runExitLabel(run: RunExitFields): string {
-    return runNeverStarted(run) ? "didn't start" : "exit " + String(run.exitCode);
+    return runNeverStarted(run) ? "didn't start" : "exit " + String(run.exitCode ?? 0);
 }
 
 /** Right-hand mono readout of a run row: live / queued / #N exit code / duration / skip count. */
@@ -406,7 +414,7 @@ export function runRowReadout(
     if (run.status === "pending") return "queued";
     if (displayed === "failed" || displayed === "crashed") {
         // "#137" keeps the readout column narrow; the row's title spells it out.
-        return runNeverStarted(run) ? "didn't start" : "#" + String(run.exitCode);
+        return runNeverStarted(run) ? "didn't start" : "#" + String(run.exitCode ?? 0);
     }
     // "3m27s": the rows are tight, so the readout drops the space.
     return runDuration(run)?.replace(" ", "") ?? "—";

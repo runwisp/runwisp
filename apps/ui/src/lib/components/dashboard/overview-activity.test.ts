@@ -7,9 +7,10 @@ import {
     activityWindowStart,
     successPercent,
     sumActivity,
+    taskHealth,
     taskHealthSlices,
 } from "./overview-activity.js";
-import type { Run } from "@runwisp/common";
+import { makeRun } from "../../../../test/fixtures";
 
 describe("activityWindowStart", () => {
     it("starts on the local hour, hours-1 before the current one", () => {
@@ -43,22 +44,18 @@ describe("successPercent", () => {
     });
 });
 
-describe("taskHealthSlices", () => {
-    it("counts only failing tasks as needing attention, like the number beside the ring", () => {
-        const failed: Run = {
-            id: "r",
-            taskName: "t",
-            createdAt: "2026-01-01T00:00:00Z",
-            status: "ended",
-            triggeredBy: "cron",
-            exitCode: 1,
-            instanceIndex: 0,
-            retryAttempt: 0,
-            isFailure: true,
-        };
-        const tasks = [undefined, undefined, failed, undefined].map((attention) => ({
-            attention,
-        }));
-        expect(taskHealthSlices(tasks).map((s) => s.value)).toEqual([3, 1]);
+describe("taskHealth", () => {
+    it("puts every task in one group, so the numbers add up", () => {
+        const failed = makeRun("r", { status: "ended", isFailure: true });
+        const health = taskHealth([
+            { attention: undefined, state: "scheduled" },
+            { attention: failed, state: "scheduled" },
+            { attention: undefined, state: "paused" },
+            { attention: undefined, state: "stopped" },
+            // Paused after it failed: the failure is what needs a look.
+            { attention: failed, state: "paused" },
+        ]);
+        expect(health).toEqual({ healthy: 1, attention: 2, idle: 2 });
+        expect(taskHealthSlices(health).map((slice) => slice.value)).toEqual([1, 2, 2]);
     });
 });

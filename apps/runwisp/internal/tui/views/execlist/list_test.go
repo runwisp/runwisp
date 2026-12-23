@@ -733,10 +733,10 @@ func TestBuildRowText_TruncatedStatusKeepsColour(t *testing.T) {
 func TestStatusCell_SuccessIsText(t *testing.T) {
 	row := uikit.OnBg(uikit.ColorBg, uikit.ColorText)
 	got := statusCell(string(model.ReasonSuccess), statusColW, row, false)
-	if want := row.Foreground(uikit.ColorSuccess).Render(padCell(" ✓ success", statusColW)); got != want {
+	if want := row.Foreground(uikit.ColorSuccess).Render(padCell(" ✓ succeeded", statusColW)); got != want {
 		t.Errorf("success = %q, want %q", got, want)
 	}
-	if got := statusCell(string(model.ReasonSuccess), statusColW, row, true); got != row.Render(padCell(" ✓ success", statusColW)) {
+	if got := statusCell(string(model.ReasonSuccess), statusColW, row, true); got != row.Render(padCell(" ✓ succeeded", statusColW)) {
 		t.Errorf("the cursor row keeps its own colour, got %q", got)
 	}
 }
@@ -964,7 +964,7 @@ func TestView_ScopedListLeadsWithStartTime(t *testing.T) {
 		t.Errorf("expected the start time first and no STARTED column repeating it, got header %q", header)
 	}
 	// A space-padded day without seconds.
-	for _, want := range []string{started.Format("Jan _2 15:04") + " ", " success "} {
+	for _, want := range []string{started.Format("Jan _2 15:04") + " ", " succeeded "} {
 		if !strings.Contains(out, want) {
 			t.Errorf("expected %q in %q", want, out)
 		}
@@ -1223,5 +1223,30 @@ func TestView_HomeShowsClockAndAge(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("expected %q in\n%s", want, out)
 		}
+	}
+}
+
+func TestView_ServiceUptimeIsNoWarning(t *testing.T) {
+	ok := model.ReasonSuccess
+	start := time.Now().Add(-24 * time.Hour)
+	run := func(id string, d time.Duration) uikit.ExecListItem {
+		return uikit.ExecListItem{Run: model.Run{ID: id, TaskName: "web", Status: model.PhaseEnded, EndReason: &ok,
+			CreatedAt: start, StartedAt: &start, EndedAt: new(start.Add(d))}}
+	}
+	view := func(instances int) string {
+		w := NewExecWindow(nil)
+		w.SetFilter("web")
+		w.ApplyFetch([]uikit.ExecListItem{run("a", 3*time.Hour), run("b", time.Minute), run("c", time.Minute)}, 0, 3)
+		l := NewExecList(w)
+		l.SetInstanceCountLookup(func(string) int { return instances })
+		l.SetSize(90, 10)
+		return l.View()
+	}
+	task, service := view(0), view(1)
+	if ansi.Strip(task) != ansi.Strip(service) {
+		t.Error("only the colour of the duration may differ")
+	}
+	if task == service {
+		t.Error("a task's long run should stand out and a service's should not")
 	}
 }

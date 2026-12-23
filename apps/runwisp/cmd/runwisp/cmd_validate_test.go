@@ -118,7 +118,7 @@ func TestRunValidate_MissingFileReturnsUserFacingError(t *testing.T) {
 
 	var ufe *userFacingError
 	require.True(t, errors.As(err, &ufe))
-	assert.Contains(t, ufe.title, "is not valid")
+	assert.Contains(t, ufe.title, "no runwisp.toml found at")
 }
 
 // validate --json must report every configuration problem, not just the first.

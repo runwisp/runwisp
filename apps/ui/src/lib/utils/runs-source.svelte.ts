@@ -27,6 +27,8 @@ export interface RunsSource {
      * replay buffer, it delivers true DB state, not a mask over live counts.
      */
     refresh(): void;
+    /** Fetch the page that failed (see `error`) again. */
+    retry(): void;
     upsert(run: Run): void;
     /**
      * Show a run fetched on its own (a deep link past the loaded pages) at the
@@ -173,6 +175,7 @@ export function createRunsSource(): RunsSource {
         revealed.clear();
         items = [];
         total = 0;
+        error = null;
         void fetchPage(0, true);
     }
 
@@ -185,6 +188,11 @@ export function createRunsSource(): RunsSource {
     function refresh(): void {
         if (!currentFilters) return;
         void fetchPage(0, true);
+    }
+
+    function retry(): void {
+        if (items.length === 0) refresh();
+        else loadMore();
     }
 
     function replaceExisting(idx: number, update: Run, f: RunsListFilters): void {
@@ -327,6 +335,7 @@ export function createRunsSource(): RunsSource {
         setFilters,
         loadMore,
         refresh,
+        retry,
         upsert,
         reveal,
         remove,

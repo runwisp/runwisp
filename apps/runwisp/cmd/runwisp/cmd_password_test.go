@@ -31,7 +31,7 @@ func (f *fakeCredentialsClient) GetLocalCredentials(context.Context) (*server.Lo
 }
 
 func runPassword(ctx context.Context, stdout, stderr io.Writer, client *fakeCredentialsClient) int {
-	return runPasswordVia(ctx, stdout, stderr, client.GetLocalCredentials, nil, "/tmp/runwisp.sock", "RUNWISP_PASSWORD", startDaemonHint)
+	return runPasswordVia(ctx, stdout, stderr, client.GetLocalCredentials, nil, "/tmp/runwisp.sock", "RUNWISP_PASSWORD", "no daemon is running", startDaemonHint)
 }
 
 func TestRunPassword_PrintsPasswordToStdout(t *testing.T) {
@@ -78,7 +78,7 @@ func TestRunPassword_DaemonUnreachable(t *testing.T) {
 	code := runPassword(t.Context(), &stdout, &stderr, client)
 	assert.Equal(t, passwordExitUnreachable, code)
 	assert.Empty(t, stdout.String())
-	assert.Contains(t, stderr.String(), "daemon not running at /tmp/runwisp.sock")
+	assert.Contains(t, stderr.String(), "no daemon is running")
 }
 
 func TestRunPassword_Internal403(t *testing.T) {
@@ -140,7 +140,7 @@ func TestRunPassword_PrintsThePasswordTheServiceInstallSaved(t *testing.T) {
 		return nil, apiclient.ErrLocalCredentialsUnavailable
 	}
 	var stdout, stderr bytes.Buffer
-	code := runPasswordVia(t.Context(), &stdout, &stderr, withheld, savedServicePassword, "/s", "RUNWISP_PASSWORD", startDaemonHint)
+	code := runPasswordVia(t.Context(), &stdout, &stderr, withheld, savedServicePassword, "/s", "RUNWISP_PASSWORD", "no daemon is running", startDaemonHint)
 	assert.Equal(t, passwordExitOK, code)
 	assert.Equal(t, "s3cr%t\n", stdout.String())
 
@@ -161,7 +161,7 @@ func TestRunPasswordVia_ViewerRefusalNamesViewerEnvVar(t *testing.T) {
 	}
 	var stdout, stderr bytes.Buffer
 
-	code := runPasswordVia(t.Context(), &stdout, &stderr, fetch, nil, "/tmp/runwisp.sock", "RUNWISP_VIEWER_PASSWORD", startDaemonHint)
+	code := runPasswordVia(t.Context(), &stdout, &stderr, fetch, nil, "/tmp/runwisp.sock", "RUNWISP_VIEWER_PASSWORD", "no daemon is running", startDaemonHint)
 	assert.Equal(t, passwordExitRefused, code)
 	assert.Empty(t, stdout.String())
 	assert.Contains(t, stderr.String(), "RUNWISP_VIEWER_PASSWORD")

@@ -110,7 +110,7 @@
         {#if !config.icon || pulse}
             <Spinner size={sizeConfig.iconSize} label="" />
         {:else}
-            {@const Icon = config.icon}
+            {const Icon = $derived(config.icon)}
             <Icon
                 size={sizeConfig.iconSize}
                 strokeWidth={config.strokeWidth}

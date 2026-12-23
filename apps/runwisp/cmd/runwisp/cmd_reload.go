@@ -52,11 +52,10 @@ func reloadRunningDaemon(ctx context.Context, f Flags, out io.Writer) error {
 		return err
 	}
 	if !isDaemonRunning(f) {
-		if svcErr := systemServiceError(f, "reload"); svcErr != nil {
-			return svcErr
+		if err := systemServiceError(f, "reload"); err != nil {
+			return err
 		}
-		fmt.Fprintf(out, "No daemon is running on data dir %s — nothing to reload.\n", absPathOrFallback(f.DataDir))
-		return nil
+		return noDaemonError(f)
 	}
 
 	client := apiclient.NewUnix(localAPISocketPath(f))

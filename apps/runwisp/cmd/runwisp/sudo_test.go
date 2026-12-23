@@ -209,10 +209,16 @@ func TestOtherUserHint(t *testing.T) {
 	assert.NotContains(t, hint, "sudo")
 }
 
-func TestDaemonUnreachableHint_PermissionDenied(t *testing.T) {
+func TestLocalUnreachableError(t *testing.T) {
 	denied := fmt.Errorf("request failed: %w", &net.OpError{Op: "dial", Net: "unix", Err: os.NewSyscallError("connect", syscall.EACCES)})
-	assert.Contains(t, daemonUnreachableHint(Flags{Socket: "/nonexistent/dir/runwisp.sock"}, denied), "another user")
-	assert.Equal(t, startDaemonHint, daemonUnreachableHint(Flags{DataDir: "/srv/rw"}, errors.New("connection refused")))
+	assert.ErrorContains(t, localUnreachableError(Flags{Socket: "/nonexistent/dir/runwisp.sock"}, denied), "another user")
+
+	for _, errno := range []syscall.Errno{syscall.ENOENT, syscall.ECONNREFUSED} {
+		err := localUnreachableError(Flags{DataDir: "/srv/rw"}, &net.OpError{Op: "dial", Net: "unix", Err: os.NewSyscallError("connect", errno)})
+		assert.ErrorContains(t, err, "no daemon is running on data dir /srv/rw")
+		assert.NotContains(t, err.Error(), "dial unix")
+	}
+	assert.ErrorContains(t, localUnreachableError(Flags{DataDir: "/srv/rw"}, errors.New("timeout")), "failed its health check: timeout")
 }
 
 // The hint keys off errors.Is(err, fs.ErrPermission), so the client must keep
@@ -229,7 +235,7 @@ func TestHealthCheckKeepsPermissionDeniedInTheChain(t *testing.T) {
 
 	err = apiclient.NewUnix(sock).HealthCheck(t.Context())
 	require.Error(t, err)
-	assert.Contains(t, daemonUnreachableHint(Flags{Socket: sock}, err), "belongs to")
+	assert.ErrorContains(t, localUnreachableError(Flags{Socket: sock}, err), "belongs to")
 }
 
 // A data dir another user keeps private hides its daemon's PID lock, so the
@@ -252,4 +258,12 @@ func TestReload_AnotherUsersDataDirSaysWhose(t *testing.T) {
 	assert.NotContains(t, out.String(), "No daemon is running")
 
 	assert.NoError(t, otherUserDaemonError(Flags{DataDir: t.TempDir()}), "a readable dir is left to the lock check")
+}
+
+// A deploy script must not read "nothing reloaded" as success.
+func TestReload_NoDaemonIsAnError(t *testing.T) {
+	var out strings.Builder
+	err := reloadRunningDaemon(t.Context(), Flags{DataDir: testutil.ShortTempDir(t)}, &out)
+	require.ErrorContains(t, err, "no daemon is running")
+	assert.Empty(t, out.String())
 }

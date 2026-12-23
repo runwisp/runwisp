@@ -58,7 +58,7 @@ Wie du RunWisp aus dem Quellcode baust, steht unter [Getting started](CONTRIBUTI
    runwisp
    ```
 
-   Gibt es noch keine `runwisp.toml`, bietet RunWisp an, eine anzulegen. Drück `Enter`, dann schreibt es einen Beispiel-Task, startet den Daemon im Hintergrund und öffnet die Terminal-UI.
+   Gibt es noch keine `runwisp.toml`, bietet RunWisp an, eine anzulegen. Drück `Enter`, dann schreibt es einen Beispiel-Task und öffnet die Terminal-UI. Der Daemon läuft darin und stoppt, wenn du sie beendest. Soll er weiterlaufen, installiere ihn als Dienst (`runwisp service install`).
 
 2. Führe den Beispiel-Task aus. Wähle `hello` in der Seitenleiste und drück `r`.
 

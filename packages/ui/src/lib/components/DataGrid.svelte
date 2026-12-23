@@ -237,7 +237,7 @@
                         </TableCell>
                     {/if}
                     {#each columns as column (column.key)}
-                        {@const sorted = sortKey === column.key}
+                        {const sorted = $derived(sortKey === column.key)}
                         <TableCell
                             header
                             {density}

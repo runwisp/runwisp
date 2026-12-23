@@ -72,9 +72,9 @@ describe("formatTaskNextRunLabel", () => {
         expect(formatTaskNextRunLabel(overview)).toBe("Stopped");
     });
 
-    it("returns 'Manual only' when nextRunMs is undefined and isApiOnly is true", () => {
+    it("returns a dash for a manual task, which has no next run", () => {
         const overview = makeOverview({ nextRunMs: undefined, isApiOnly: true });
-        expect(formatTaskNextRunLabel(overview)).toBe("Manual only");
+        expect(formatTaskNextRunLabel(overview)).toBe("—");
     });
 
     it("returns 'Paused' for a paused cron task", () => {
@@ -155,14 +155,14 @@ describe("formatTaskTriggerLabel", () => {
         expect(formatTaskTriggerLabel(overview)).toBe("not a cron");
     });
 
-    it("returns 'API trigger' when no cron and isApiOnly is true", () => {
+    it("names the ways to start a manual task", () => {
         const overview = makeOverview({ task: makeTask("my-task"), isApiOnly: true });
-        expect(formatTaskTriggerLabel(overview)).toBe("API trigger");
+        expect(formatTaskTriggerLabel(overview)).toBe("UI, CLI, API");
     });
 
-    it("returns 'Manual trigger' when no cron and isApiOnly is false", () => {
+    it("returns a dash when nothing can trigger the task", () => {
         const overview = makeOverview({ task: makeTask("my-task"), isApiOnly: false });
-        expect(formatTaskTriggerLabel(overview)).toBe("Manual trigger");
+        expect(formatTaskTriggerLabel(overview)).toBe("—");
     });
 });
 
@@ -188,9 +188,14 @@ describe("taskTriggerIsHumanizedCron", () => {
 });
 
 describe("formatRunDurationLabel", () => {
-    it("returns 'Starting' when run has no endedAt and no startedAt", () => {
-        const run = makeRun("run-1");
+    it("returns 'Starting' for a pending run", () => {
+        const run = makeRun("run-1", { status: "pending" });
         expect(formatRunDurationLabel(run)).toBe("Starting");
+    });
+
+    it("says a missed run never ran", () => {
+        const run = makeRun("run-1", { status: "ended", endReason: "missed" });
+        expect(formatRunDurationLabel(run)).toBe("never ran");
     });
 });
 

@@ -175,3 +175,35 @@ func TestComposeBlockKeysDecodeWithoutError(t *testing.T) {
 	_, err := decode([]byte("[compose.app]\nfile = \"docker-compose.yml\"\nanything_goes = 1\n"), "")
 	require.NoError(t, err)
 }
+
+func TestDecodeTypeMismatchNamesKeyLineAndType(t *testing.T) {
+	task := "[tasks.backup]\nrun = \"echo hi\"\n"
+	tests := []struct{ toml, want string }{
+		{task + "timeout = 30\n", `tasks.backup.timeout must be a string with a unit, like "30s", not an integer at line 3:11`},
+		{task + "max_concurrent = \"2\"\n", "tasks.backup.max_concurrent must be a whole number, not a string at line 3:18"},
+		{task + "manual_trigger = \"no\"\n", "tasks.backup.manual_trigger must be true or false, not a string at line 3:18"},
+		{task + "failures = 3\n", "tasks.backup.failures must be a list, not an integer at line 3:12"},
+		{task + "failures = [3]\n", "every value in tasks.backup.failures must be a string, not an integer at line 3:13"},
+		{task + "env = { A = 3 }\n", "must be a string, not an integer at line 3:13"},
+		{task + "on_overlap = 1\n", "tasks.backup.on_overlap must be a string, not an integer at line 3:14"},
+		{"tasks = 3\n", "tasks must be a table, not an integer at line 1:9"},
+		{task + "run = \"twice\"\n", "key run is already defined at line 3:1"},
+		{"[tasks.backup]\nrun = x\n", "at line 2:7"},
+	}
+	for _, tt := range tests {
+		_, err := decodeWire([]byte(tt.toml), "", true)
+		require.ErrorContains(t, err, tt.want)
+		assert.NotContains(t, err.Error(), "struct field")
+	}
+
+	// A config from an app has no lines the reader knows.
+	_, err := decodeWire([]byte(task+"timeout = 30\n"), "", false)
+	require.ErrorContains(t, err, "tasks.backup.timeout must be")
+	assert.NotContains(t, err.Error(), "line")
+}
+
+func TestUnknownKeyHintReplacesSuggestion(t *testing.T) {
+	_, err := decodeWire([]byte("[services.web]\nrun = \"x\"\ncron = \"* * * * *\"\n"), "", true)
+	require.ErrorContains(t, err, "cron is only valid on [tasks.*]")
+	assert.NotContains(t, err.Error(), "did you mean")
+}

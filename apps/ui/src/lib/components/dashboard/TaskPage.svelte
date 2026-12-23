@@ -4,9 +4,8 @@
 <script lang="ts">
     import { Play, Square } from "@lucide/svelte";
     import { untrack } from "svelte";
-    import { SvelteMap } from "svelte/reactivity";
     import { isService, type Task } from "@runwisp/common";
-    import type { RunsListFilters, RunOutputMatch } from "@runwisp/ui";
+    import type { RunsListFilters } from "@runwisp/ui";
     import {
         activeFilterCount,
         RunsList,
@@ -17,9 +16,10 @@
         AlertDialog,
         TickingNow,
     } from "@runwisp/ui";
-    import { runsApi, tasksApi } from "#lib/api.ts";
+    import { runsApi } from "#lib/api.ts";
     import TaskStrip from "#lib/components/task/TaskStrip.svelte";
     import TaskDetailsSheet from "#lib/components/task/TaskDetailsSheet.svelte";
+    import { OutputSearch } from "#lib/utils/output-search.svelte.ts";
     import { HeaderFold } from "#lib/utils/header-fold.svelte.ts";
     import { authStore, headerSearchStore, systemStore } from "#lib/stores/index.ts";
     import type { LiveRuns } from "#lib/utils/live-runs.svelte.ts";
@@ -103,60 +103,13 @@
     let stopConfirmOpen = $state(false);
 
     // Output search filters the rail by what each run printed. The search box
-    // lives in the app header now; this page owns the async query (it has the
-    // API client) and the matched-run map, and feeds the header via the store.
-    let outputMatches = $state<Map<string, RunOutputMatch> | null>(null);
-    let outputSearchLoading = $state(false);
-    let outputSearchSeq = 0;
-    // The query most recently handed to the search. While the live header query
-    // is ahead of it (mid-type, inside the header's debounce) the search counts
-    // as pending even though no request has fired, keeps the rail in its
-    // searching state instead of flashing stale results.
-    let lastDispatched = $state("");
-
-    async function handleOutputSearch(rawQuery: string) {
-        const query = rawQuery.trim();
-        lastDispatched = query;
-        if (!query) {
-            outputSearchSeq++;
-            outputMatches = null;
-            outputSearchLoading = false;
-            return;
-        }
-        const seq = ++outputSearchSeq;
-        outputSearchLoading = true;
-        // Drop stale hits so the rail shows its searching state, not the
-        // previous query's results, while this one is in flight.
-        outputMatches = null;
-        try {
-            const { items: hits } = await tasksApi.searchLogs(task.name, {
-                q: query,
-                regex: false,
-                case: false,
-                limit: 200,
-            });
-            if (seq !== outputSearchSeq) return; // a newer query superseded this one
-            const map = new SvelteMap<string, RunOutputMatch>();
-            for (const hit of hits) {
-                if (!map.has(hit.runId)) map.set(hit.runId, { line: hit.n, text: hit.text });
-            }
-            outputMatches = map;
-        } catch {
-            if (seq === outputSearchSeq) outputMatches = new SvelteMap();
-        } finally {
-            if (seq === outputSearchSeq) outputSearchLoading = false;
-        }
-    }
-
-    // The live header query, and the rail's derived search state from it.
+    // lives in the app header; this page owns the search and the matched runs.
+    const outputSearch = new OutputSearch();
     const outputQuery = $derived(headerSearchStore.query);
     const outputSearchActive = $derived(outputQuery.trim().length > 0);
-    const outputSearchPending = $derived(
-        outputSearchActive &&
-            (outputSearchLoading ||
-                outputMatches === null ||
-                outputQuery.trim() !== lastDispatched),
-    );
+    // Mid-type, inside the header's debounce, the results on hand are for an
+    // older query: hide them and count as pending.
+    const outputStale = $derived(outputQuery.trim() !== outputSearch.query);
 
     // Register the header search, and re-register on task change so a query
     // never leaks from one task to the next. The header owns the box + debounce
@@ -167,7 +120,7 @@
             placeholder: "Search output across runs…",
             onSearch: (q) => {
                 rail.searched(q);
-                void handleOutputSearch(q);
+                void outputSearch.run(task.name, q);
             },
         });
         return () => headerSearchStore.unregister();
@@ -175,7 +128,7 @@
 
     // Surface the async log-search progress as the header field's spinner.
     $effect(() => {
-        headerSearchStore.setLoading(outputSearchLoading);
+        headerSearchStore.setLoading(outputSearch.loading);
     });
 
     // `live` and `onSelectRun` are fixed for the page's lifetime.
@@ -305,13 +258,21 @@
                     onBulkRerun={selection.handleBulkRerun}
                     getInstanceCount={() => instanceCount}
                     motion={live.source.motion}
-                    outputSearch
                     usageBars
+                    isServiceTask={() => taskIsService}
+                    loadFailed={live.source.error !== null}
+                    onRetry={() => {
+                        if (outputSearch.failed) void outputSearch.run(task.name, outputQuery);
+                        if (live.source.error) live.source.retry();
+                    }}
                     folded={rail.listFolded}
                     onToggleFold={rail.collapsible ? rail.toggleList : undefined}
+                    outputSearch
                     {outputQuery}
-                    {outputMatches}
-                    {outputSearchPending}
+                    outputMatches={outputStale ? null : outputSearch.matches}
+                    outputSearchPending={outputSearchActive &&
+                        (outputStale || outputSearch.loading)}
+                    outputSearchFailed={!outputStale && outputSearch.failed}
                 />
             </div>
         {/if}
@@ -404,7 +365,7 @@
 
 {#snippet runModalBody()}
     {#if concurrencyReached}
-        <Alert variant="warning">
+        <Alert variant="warning" class={hasParams ? "mb-4" : ""}>
             This task is already running at its maximum concurrency. Your run will be <strong>
                 queued
             </strong> and will start automatically once a slot becomes available.

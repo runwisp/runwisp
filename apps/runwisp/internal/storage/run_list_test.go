@@ -62,7 +62,7 @@ func seedVariedRuns(t *testing.T, db *SQLiteDatabase, n int) {
 			r.IsFailure = reason == model.ReasonFailed || reason == model.ReasonTimeout || reason == model.ReasonCrashed ||
 				(reason == model.ReasonMissed && rng.IntN(2) == 0)
 			if reason != model.ReasonSuccess {
-				r.ExitCode = []int{1, 2, 124, 137, -1}[rng.IntN(5)]
+				r.Exit = new([]int{1, 2, 124, 137, -1}[rng.IntN(5)])
 			}
 		}
 		require.NoError(t, db.CreateRun(ctx, r))
@@ -125,8 +125,8 @@ func filterMatches(f model.RunFilter, r model.Run) bool {
 		(f.TriggeredBy == "" || f.TriggeredBy == string(r.TriggeredBy)) &&
 		(f.CreatedAfter == nil || !r.CreatedAt.Before(*f.CreatedAfter)) &&
 		(f.CreatedBefore == nil || !r.CreatedAt.After(*f.CreatedBefore)) &&
-		(f.ExitCodeMin == nil || r.ExitCode >= *f.ExitCodeMin) &&
-		(f.ExitCodeMax == nil || r.ExitCode <= *f.ExitCodeMax) &&
+		(f.ExitCodeMin == nil || r.ExitCode() >= *f.ExitCodeMin) &&
+		(f.ExitCodeMax == nil || r.ExitCode() <= *f.ExitCodeMax) &&
 		(!f.RetriesOnly || r.RetryAttempt > 0) &&
 		(strings.Contains(strings.ToLower(r.TaskName), search) || strings.Contains(strings.ToLower(r.ID), search))
 }

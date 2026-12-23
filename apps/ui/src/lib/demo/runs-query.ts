@@ -46,7 +46,7 @@ const sortKeys: Record<string, (r: Run) => string | number> = {
     startedAt: (r) => Date.parse(r.startedAt ?? r.createdAt),
     taskName: (r) => r.taskName,
     status: (r) => r.status,
-    exitCode: (r) => r.exitCode,
+    exitCode: (r) => r.exitCode ?? 0,
     duration,
 };
 

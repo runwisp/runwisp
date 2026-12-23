@@ -308,6 +308,9 @@ func (e *ExecList) buildRowText(item *uikit.ExecListItem, rowIdx int, cw colWidt
 		return rowStyle.Render("  " + padCell("loading…", cw.rowWidth()-2))
 	}
 	usual := baselines[item.Run.TaskName]
+	if e.instanceCount != nil && e.instances(item.Run.TaskName) > 0 {
+		usual.duration = nil // a service staying up longer is no warning
+	}
 	cpu, mem := usageCells(&item.Run, e.liveUsage, usual.usage, isCursor)
 	started := e.stamp(item.Run, rowIdx, isCursor)
 	var first string

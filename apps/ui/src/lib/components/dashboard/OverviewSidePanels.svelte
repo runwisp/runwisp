@@ -19,7 +19,11 @@
         Heading,
     } from "@runwisp/ui";
     import NotificationItem from "#lib/components/NotificationItem.svelte";
-    import { attentionNotifications, type TaskOverview } from "./overview.js";
+    import {
+        attentionNotifications,
+        type OverviewTaskFilter,
+        type TaskOverview,
+    } from "./overview.js";
     import { isService, runStatus, type Run } from "@runwisp/common";
     import { notificationStore, systemStore } from "#lib/stores/index.ts";
     import {
@@ -35,17 +39,21 @@
         now,
         onTaskClick,
         onRunClick,
+        onShowTasks,
         getInstanceCount,
     }: {
+        /** Every failing task and running run; the cards show the first few. */
         attentionTasks: TaskOverview[];
         runningNow: Run[];
         upcomingTasks: TaskOverview[];
         now: Date;
         onTaskClick: (taskName: string) => void;
         onRunClick: (taskName: string, runId: string) => void;
+        onShowTasks: (filter: OverviewTaskFilter) => void;
         getInstanceCount: (taskName: string) => number;
     } = $props();
 
+    const CARD_LIMIT = 4;
     // Up to this many unread notifications follow the failing tasks; the rest
     // are a "+N more" link to the Notifications page.
     const NOTE_LIMIT = 4;
@@ -77,6 +85,19 @@
     </div>
 {/snippet}
 
+{#snippet moreTasks(count: number, filter: OverviewTaskFilter)}
+    {#if count > CARD_LIMIT}
+        <button
+            type="button"
+            class="mt-3 inline-flex items-center gap-1 font-mono text-xs font-medium text-on-surface-muted hover:text-primary"
+            onclick={() => onShowTasks(filter)}
+        >
+            +{count - CARD_LIMIT} more · View all
+            <ArrowRight size={12} />
+        </button>
+    {/if}
+{/snippet}
+
 <!-- The md:grid-rows-1 1fr track stretches each card to the grid cell's height so
      their ends line up with Recent activity beside them. Each card sits in a cell
      that casts its lift (theme.css `lift`), so none shadows its neighbour. -->
@@ -102,10 +123,10 @@
                 )}
             {:else}
                 <div class="mt-4 space-y-2">
-                    {#each attentionTasks as task (task.task.name)}
-                        {@const failure = task.attention}
-                        {@const status = failure && runStatus(failure)}
-                        {@const exitCode = failureExitCode(failure)}
+                    {#each attentionTasks.slice(0, CARD_LIMIT) as task (task.task.name)}
+                        {const failure = $derived(task.attention)}
+                        {const status = $derived(failure && runStatus(failure))}
+                        {const exitCode = $derived(failureExitCode(failure))}
 
                         <TaskCard
                             accent="danger"
@@ -155,6 +176,7 @@
                         </TaskCard>
                     {/each}
                 </div>
+                {@render moreTasks(attentionTasks.length, "attention")}
             {/if}
 
             {#if notes.length > 0}
@@ -202,10 +224,9 @@
                 {@render emptyNote(Activity, "Nothing is running", false)}
             {:else}
                 <div class="mt-4 space-y-2">
-                    {#each runningNow as run (run.id)}
-                        {@const suffix = instanceSuffix(
-                            run.instanceIndex,
-                            getInstanceCount(run.taskName),
+                    {#each runningNow.slice(0, CARD_LIMIT) as run (run.id)}
+                        {const suffix = $derived(
+                            instanceSuffix(run.instanceIndex, getInstanceCount(run.taskName)),
                         )}
                         <TaskCard accent="wisp" onclick={() => onRunClick(run.taskName, run.id)}>
                             <div class="flex items-start justify-between gap-2">
@@ -238,6 +259,7 @@
                         </TaskCard>
                     {/each}
                 </div>
+                {@render moreTasks(runningNow.length, "running")}
             {/if}
         </Card>
     </div>
@@ -279,7 +301,7 @@
                                     <div
                                         class="mt-1 flex items-baseline gap-x-2 text-xs text-on-surface-muted"
                                     >
-                                        <span class="truncate">
+                                        <span class="min-w-0">
                                             {formatTaskNextRunLabel(
                                                 task,
                                                 now,

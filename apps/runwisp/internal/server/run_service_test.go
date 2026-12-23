@@ -218,7 +218,7 @@ func TestTriggerRunAndWait_ReturnsTerminalRunFromEvent(t *testing.T) {
 	bus := svc.eventBus
 
 	reason := model.ReasonFailed
-	ended := &model.Run{ID: "run-1", TaskName: "t", Status: model.PhaseEnded, ExitCode: 7, EndReason: &reason}
+	ended := &model.Run{ID: "run-1", TaskName: "t", Status: model.PhaseEnded, Exit: new(7), EndReason: &reason}
 	// The subscription is active before TriggerRun runs, so publishing the
 	// terminal event as a side effect of the trigger mimics a fast task.
 	runner.On("TriggerRunWithOptions", "t", runtime.TriggerRunOptions{TriggeredBy: model.TriggeredByAPI}).
@@ -232,7 +232,7 @@ func TestTriggerRunAndWait_ReturnsTerminalRunFromEvent(t *testing.T) {
 	run, err := svc.TriggerRunAndWait(context.Background(), "t", nil, model.TriggeredByAPI, 5*time.Second)
 	require.NoError(t, err)
 	assert.Equal(t, model.PhaseEnded, run.Status)
-	assert.Equal(t, 7, run.ExitCode)
+	assert.Equal(t, 7, run.ExitCode())
 	require.NotNil(t, run.EndReason)
 	assert.Equal(t, model.ReasonFailed, *run.EndReason)
 }

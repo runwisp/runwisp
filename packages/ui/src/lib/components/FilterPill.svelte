@@ -103,7 +103,9 @@
             <!-- -m-3 takes the popover's padding down to the Select menu's p-1. -->
             <div class="-m-3 flex w-52 flex-col">
                 {#each field.options as opt (String(opt.value))}
-                    {@const selected = String(values[field.key] ?? "") === String(opt.value)}
+                    {const selected = $derived(
+                        String(values[field.key] ?? "") === String(opt.value),
+                    )}
                     <button
                         type="button"
                         class="flex items-center justify-between gap-2 rounded-[3px] px-2.5 py-2 text-left font-mono text-sm hover:bevel-neutral {selected

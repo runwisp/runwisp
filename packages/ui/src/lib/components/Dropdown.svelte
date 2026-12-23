@@ -149,7 +149,7 @@
 															"
                         >
                             {#if item.icon}
-                                {@const Icon = item.icon}
+                                {const Icon = $derived(item.icon)}
                                 <Icon size={16} class="opacity-70" />
                             {/if}
                             {item.label}
@@ -171,7 +171,7 @@
 							"
                         >
                             {#if item.icon}
-                                {@const Icon = item.icon}
+                                {const Icon = $derived(item.icon)}
                                 <Icon size={16} class="opacity-70" />
                             {/if}
                             {#if item.disabled && item.disabledReason}

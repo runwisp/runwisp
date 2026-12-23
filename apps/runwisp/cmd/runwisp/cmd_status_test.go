@@ -251,7 +251,7 @@ func TestRunStatus_HealthNon200Errors(t *testing.T) {
 
 	var buf bytes.Buffer
 	err := runStatus(t.Context(), &buf, f, remoteFlags{}, false)
-	require.ErrorContains(t, err, "not reachable")
+	require.ErrorContains(t, err, "failed its health check")
 }
 
 func TestRunStatus_UnreachableErrors(t *testing.T) {
@@ -260,7 +260,7 @@ func TestRunStatus_UnreachableErrors(t *testing.T) {
 	f := Flags{DataDir: testutil.ShortTempDir(t)}
 	var buf bytes.Buffer
 	err := runStatus(t.Context(), &buf, f, remoteFlags{}, false)
-	require.ErrorContains(t, err, "not reachable")
+	require.ErrorContains(t, err, "no daemon is running")
 }
 
 // serveTasks answers /api/tasks with tasks, the way a daemon reports its live

@@ -169,5 +169,5 @@ func TestRestartDaemonRefusesWhenNothingRuns(t *testing.T) {
 	err := restartDaemon(restartTestCmd(t), f, true)
 	ufe, ok := isUserFacing(err)
 	require.True(t, ok, "got %v", err)
-	assert.Equal(t, "no daemon is running here", ufe.title)
+	assert.Contains(t, ufe.title, "no daemon is running on data dir")
 }

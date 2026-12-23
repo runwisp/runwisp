@@ -503,7 +503,7 @@ func startCoalescedService(t *testing.T, inner notify.Channel, sink notify.Synth
 	reason := model.ReasonFailed
 	for _, id := range []string{"01HFAIL1", "01HFAIL2"} {
 		bus.Publish(events.EventRunFailed, events.RunEvent{Run: &model.Run{
-			ID: id, TaskName: "etl", Status: model.PhaseEnded, EndReason: &reason, ExitCode: 1,
+			ID: id, TaskName: "etl", Status: model.PhaseEnded, EndReason: &reason, Exit: new(1),
 		}})
 	}
 	require.Eventually(t, func() bool { return mt.Pending() == 1 }, 2*time.Second, time.Millisecond,
@@ -613,13 +613,13 @@ func TestService_SuccessBetweenFailuresStartsNewGroup(t *testing.T) {
 
 	failed, success := model.ReasonFailed, model.ReasonSuccess
 	bus.Publish(events.EventRunFailed, events.RunEvent{Run: &model.Run{
-		ID: "01HFAIL1", TaskName: "etl", Status: model.PhaseEnded, EndReason: &failed, ExitCode: 1, IsFailure: true,
+		ID: "01HFAIL1", TaskName: "etl", Status: model.PhaseEnded, EndReason: &failed, Exit: new(1), IsFailure: true,
 	}})
 	bus.Publish(events.EventRunCompleted, events.RunEvent{Run: &model.Run{
 		ID: "01HOK", TaskName: "etl", Status: model.PhaseEnded, EndReason: &success,
 	}})
 	bus.Publish(events.EventRunFailed, events.RunEvent{Run: &model.Run{
-		ID: "01HFAIL2", TaskName: "etl", Status: model.PhaseEnded, EndReason: &failed, ExitCode: 1, IsFailure: true,
+		ID: "01HFAIL2", TaskName: "etl", Status: model.PhaseEnded, EndReason: &failed, Exit: new(1), IsFailure: true,
 	}})
 
 	require.Eventually(t, func() bool { return len(inner.Received()) == 2 }, 2*time.Second, time.Millisecond,

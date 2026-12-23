@@ -52,7 +52,6 @@
       "lastRun": {
         "id": "01JZZWEB00000000000000000000",
         "status": "running",
-        "exitCode": 0,
         "triggeredBy": "service",
         "startedAt": "2026-07-15T03:00:00Z",
         "failed": false,

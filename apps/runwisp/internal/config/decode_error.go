@@ -6,6 +6,8 @@ package config
 import (
 	"errors"
 	"fmt"
+	"reflect"
+	"regexp"
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
@@ -53,12 +55,18 @@ func formatDecodeError(err error, located bool) error {
 	}
 	if decode, ok := errors.AsType[*toml.DecodeError](err); ok {
 		row, col := position(*decode, located)
-		msg := fmt.Sprintf("failed to parse config file: %s", decode.Error())
-		if !located && len(decode.Key()) > 0 {
-			msg += " at " + keyPath(decode.Key())
+		msg, ok := typeMismatch(decode)
+		if !ok {
+			msg = strings.TrimPrefix(decode.Error(), "toml: ")
+			if !located && len(decode.Key()) > 0 {
+				msg += " at " + keyPath(decode.Key())
+			}
+		}
+		if located {
+			msg += fmt.Sprintf(" at line %d:%d", row, col)
 		}
 		return &LocatedError{
-			Msg:    msg,
+			Msg:    "failed to parse config file: " + msg,
 			Key:    keyPath(decode.Key()),
 			Line:   row,
 			Column: col,
@@ -66,6 +74,51 @@ func formatDecodeError(err error, located bool) error {
 	}
 	return fmt.Errorf("failed to parse config file: %w", err)
 }
+
+// go-toml words a type mismatch in terms of Go structs and exposes the types
+// nowhere else.
+var typeMismatchText = regexp.MustCompile(`cannot decode TOML (.+) into (?:struct field \S+ of type )?(\S+)$`)
+
+// typeMismatch says which TOML type a key needs and which it got.
+func typeMismatch(de *toml.DecodeError) (msg string, ok bool) {
+	m := typeMismatchText.FindStringSubmatch(de.Error())
+	want := typeAt(de.Key())
+	if m == nil || want == nil {
+		return "", false
+	}
+	subject, got := keyPath(de.Key()), m[1]
+	// The path stops at the list or table when one of its values is what's wrong.
+	if (want.Kind() == reflect.Map || want.Kind() == reflect.Slice) && want.String() != m[2] {
+		subject, want = "every value in "+subject, want.Elem()
+	}
+	article := "a "
+	if strings.ContainsAny(got[:1], "aeiou") {
+		article = "an "
+	}
+	return fmt.Sprintf("%s must be %s, not %s%s", subject, tomlTypeName(want, keyTail(de.Key()), got), article, got), true
+}
+
+func tomlTypeName(t reflect.Type, key, got string) string {
+	switch t.Kind() {
+	case reflect.String:
+		if got == "integer" && durationKey.MatchString(key) {
+			return `a string with a unit, like "30s"`
+		}
+		return "a string"
+	case reflect.Bool:
+		return "true or false"
+	case reflect.Int, reflect.Int64:
+		return "a whole number"
+	case reflect.Slice:
+		return "a list"
+	default:
+		return "a table"
+	}
+}
+
+// durationKey matches the keys that take a duration, where a bare number of
+// seconds is the usual mistake.
+var durationKey = regexp.MustCompile(`(^|_)(timeout|delay|after|jitter|for|graceful_stop|coalesce_window|retry_budget)$`)
 
 // position returns 0, 0 when the error points into TOML the operator never saw.
 func position(de toml.DecodeError, located bool) (row, col int) {
@@ -95,11 +148,11 @@ func formatOneStrictMissing(de toml.DecodeError, located bool) string {
 	b.WriteString("\n  ")
 	if field != "" {
 		fmt.Fprintf(&b, "unknown key %q at %s", field, at)
-		if suggestion := textutil.Closest(field, candidates); suggestion != "" {
-			fmt.Fprintf(&b, " (did you mean %q?)", suggestion)
-		}
+		// The hint knows what the key is; a lookalike beside it would mislead.
 		if hint := sectionHint(key); hint != "" {
 			fmt.Fprintf(&b, " — %s", hint)
+		} else if suggestion := textutil.Closest(field, candidates); suggestion != "" {
+			fmt.Fprintf(&b, " (did you mean %q?)", suggestion)
 		}
 	} else {
 		b.WriteString(de.Error())

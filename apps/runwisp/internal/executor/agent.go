@@ -55,7 +55,7 @@ func agentFollows(task *model.Task, run *model.Run, result *ExecuteResult) bool 
 		return false
 	}
 	ended := *run
-	ended.EndReason, ended.ExitCode, ended.OutputMatched = &reason, result.ExitCode, result.OutputMatched
+	ended.EndReason, ended.Exit, ended.OutputMatched = &reason, &result.ExitCode, result.OutputMatched
 	return run.TriggeredBy == model.TriggeredByStation || !retry.ShouldRetry(task, &ended)
 }
 

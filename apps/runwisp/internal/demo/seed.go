@@ -545,14 +545,14 @@ exit 1`)
 		run := newServiceRun(task, inst, t, model.TriggeredByService, rng)
 		if err := s.execute(ctx, broken, run, stop{}, func(r *model.Run) {
 			if i >= attempts {
-				r.End(task, model.ReasonStartFailed, r.ExitCode, *r.EndedAt)
+				r.End(task, model.ReasonStartFailed, r.ExitCode(), *r.EndedAt)
 			}
 		}); err != nil {
 			return t, err
 		}
 		if i >= attempts {
 			s.addBell(*run.EndedAt, events.Event{Type: events.EventServiceFatal, Data: events.ServiceFatalEvent{
-				TaskName: task.Name, InstanceIndex: inst, Attempts: attempts + 1, LastExitCode: run.ExitCode,
+				TaskName: task.Name, InstanceIndex: inst, Attempts: attempts + 1, LastExitCode: run.ExitCode(),
 			}})
 			return *run.EndedAt, nil
 		}
@@ -672,7 +672,7 @@ func (s *seeder) execute(ctx context.Context, task *model.Task, run *model.Run, 
 	}
 	run.End(task, res.EndReason(), res.ExitCode, end)
 	run.OutputMatched = res.OutputMatched
-	run.IsFailure = task.IsFailureReason(*run.EndReason, run.ExitCode, run.OutputMatched)
+	run.IsFailure = task.IsFailureReason(*run.EndReason, run.ExitCode(), run.OutputMatched)
 	run.StdoutLines, run.StderrLines = res.StdoutLines, res.StderrLines
 	if adjust != nil {
 		adjust(run)

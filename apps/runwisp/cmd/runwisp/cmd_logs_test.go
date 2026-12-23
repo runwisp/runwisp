@@ -73,7 +73,7 @@ func (d *fakeLogDaemon) addTask(name string, kind model.TaskKind, instances int)
 // stderr. A reason of "" leaves the run running.
 func (d *fakeLogDaemon) addRun(id, task string, instance int, reason model.EndReason, exit int, output ...string) model.Run {
 	now := time.Unix(1700000000, 0)
-	run := model.Run{ID: id, TaskName: task, Status: model.PhaseRunning, InstanceIndex: instance, StartedAt: &now, ExitCode: exit}
+	run := model.Run{ID: id, TaskName: task, Status: model.PhaseRunning, InstanceIndex: instance, StartedAt: &now, Exit: new(exit)}
 	if reason != "" {
 		run.Status = model.PhaseEnded
 		run.EndReason = &reason
@@ -98,7 +98,7 @@ func (d *fakeLogDaemon) end(id string, reason model.EndReason) model.Run {
 		if d.runs[i].ID == id {
 			d.runs[i].Status = model.PhaseEnded
 			d.runs[i].EndReason = &reason
-			d.runs[i].IsFailure = (&model.Task{}).IsFailureReason(reason, d.runs[i].ExitCode, false)
+			d.runs[i].IsFailure = (&model.Task{}).IsFailureReason(reason, d.runs[i].ExitCode(), false)
 			return d.runs[i]
 		}
 	}

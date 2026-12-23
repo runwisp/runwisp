@@ -60,9 +60,9 @@ const checks: ((run: Run, f: RunFilter) => boolean)[] = [
     (r, f) => !f.triggeredBy || r.triggeredBy === f.triggeredBy,
     (r, f) => !f.createdAfter || created(r) >= Date.parse(f.createdAfter),
     (r, f) => !f.createdBefore || created(r) <= Date.parse(f.createdBefore),
-    // In-flight runs carry exitCode 0, so a positive lower bound drops them.
-    (r, f) => f.exitCodeMin === undefined || r.exitCode >= f.exitCodeMin,
-    (r, f) => f.exitCodeMax === undefined || r.exitCode <= f.exitCodeMax,
+    // The database holds 0 for a run that hasn't ended, so match it as that.
+    (r, f) => f.exitCodeMin === undefined || (r.exitCode ?? 0) >= f.exitCodeMin,
+    (r, f) => f.exitCodeMax === undefined || (r.exitCode ?? 0) <= f.exitCodeMax,
     (r, f) => !f.retriesOnly || r.retryAttempt > 0,
     (r, f) =>
         !f.search ||

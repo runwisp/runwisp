@@ -68,7 +68,7 @@ export function formatTaskNextRunLabel(
         return formatNextRun(task.task, new Date(task.nextRunMs), now, daemonZone, viewerZone);
     }
 
-    return task.isApiOnly ? "Manual only" : "Not scheduled";
+    return task.isApiOnly ? "—" : "Not scheduled";
 }
 
 export function formatTaskTriggerLabel(task: TaskOverview): string {
@@ -80,7 +80,7 @@ export function formatTaskTriggerLabel(task: TaskOverview): string {
         return humanizeCron(task.task.cron).humanized;
     }
 
-    return task.isApiOnly ? "API trigger" : "Manual trigger";
+    return task.isApiOnly ? "UI, CLI, API" : "—";
 }
 
 // taskTriggerIsHumanizedCron reports whether the trigger label is plain
@@ -96,9 +96,10 @@ export function taskTriggerIsHumanizedCron(task: TaskOverview): boolean {
 // daemon killed (timeout, stop) never returned a code and reports -1, so it
 // gets none: its status already says what happened.
 export function failureExitCode(run: Run | undefined): number | undefined {
-    return run?.isFailure === true && run.exitCode > 0 ? run.exitCode : undefined;
+    const code = run?.exitCode ?? 0;
+    return run?.isFailure === true && code > 0 ? code : undefined;
 }
 
 export function formatRunDurationLabel(run: Run): string {
-    return runDuration(run) ?? "Starting";
+    return runDuration(run) ?? (run.status === "ended" ? "never ran" : "Starting");
 }

@@ -49,12 +49,12 @@ test.describe("schedule pause", () => {
         await expect(state).toHaveText("Scheduled");
     });
 
-    test("a task without a cron schedule is Manual only, with no Pause", async ({
+    test("a task without a cron schedule is Manual, with no Pause", async ({
         authenticatedPage: page,
     }) => {
         await page.goto("/tasks/echo-task");
         const strip = page.getByTestId("task-strip");
-        await expect(strip.getByTestId("task-state")).toHaveText("Manual only");
+        await expect(strip.getByTestId("task-state")).toHaveText("Manual");
         await expect(strip.getByRole("button", { name: "Pause", exact: true })).toHaveCount(0);
     });
 });

@@ -127,8 +127,8 @@ func (v *ExecView) renderTitleRow(w int) string {
 	idX1 := uikit.SidebarWidth + lipgloss.Width(headerLeft)
 	v.headerLayout.add(HeaderFocusID, idX0, idX1, 1)
 	headerRight := statusBadge + bgLight.Render("  ")
-	if v.Run.Status == model.PhaseEnded && v.Run.ExitCode > 0 {
-		headerRight = bgLight.Foreground(uikit.ColorError).Render("exit "+strconv.Itoa(v.Run.ExitCode)+"  ") + headerRight
+	if v.Run.Status == model.PhaseEnded && v.Run.ExitCode() > 0 {
+		headerRight = bgLight.Foreground(uikit.ColorError).Render("exit "+strconv.Itoa(v.Run.ExitCode())+"  ") + headerRight
 	} else if v.Run.NeverStarted() {
 		headerRight = bgLight.Foreground(uikit.ColorError).Render("didn't start  ") + headerRight
 	}
