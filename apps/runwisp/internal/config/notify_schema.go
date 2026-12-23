@@ -138,36 +138,9 @@ func (t *tomlConfig) applyNotifyDurations(out *NotifyConfig) error {
 func buildNotifierSpecs(notifiers map[string]*notifierWire, out *NotifyConfig) error {
 	for _, id := range slices.Sorted(maps.Keys(notifiers)) {
 		n := notifiers[id]
-		spec := NotifierSpec{
-			ID:           id,
-			Type:         strings.TrimSpace(n.Type),
-			WebhookURL:   n.WebhookURL,
-			SlackChannel: n.Channel,
-			BotToken:     n.BotToken,
-			ChatID:       n.ChatID,
-			ParseMode:    n.ParseMode,
-			TemplatePath: n.TemplatePath,
-			URL:          n.URL,
-			Headers:      n.Headers,
-
-			Host:          n.Host,
-			Port:          n.Port,
-			TLSMode:       n.TLSMode,
-			TLSSkipVerify: n.TLSSkipVerify,
-			Username:      n.Username,
-			Password:      n.Password,
-			From:          n.From,
-			ReplyTo:       n.ReplyTo,
-			Recipients:    n.To,
-			CC:            n.CC,
-			BCC:           n.BCC,
-
-			SendmailPath: n.SendmailPath,
-
-			Topic: n.Topic,
-			Token: n.Token,
-			User:  n.User,
-		}
+		spec := NotifierSpec(*n)
+		spec.ID = id
+		spec.Type = strings.TrimSpace(n.Type)
 		if spec.ID == "" {
 			return fmt.Errorf("notifier: id is required")
 		}
@@ -459,7 +432,7 @@ func validateNotifierFieldsForType(id, typ string, n *notifierWire) error {
 		set    bool
 	}{
 		{"webhook_url", []string{"slack", "discord"}, n.WebhookURL != ""},
-		{"channel", []string{"slack"}, n.Channel != ""},
+		{"channel", []string{"slack"}, n.SlackChannel != ""},
 		{"bot_token", []string{"telegram"}, n.BotToken != ""},
 		{"chat_id", []string{"telegram"}, n.ChatID != ""},
 		{"parse_mode", []string{"telegram"}, n.ParseMode != ""},
@@ -471,7 +444,7 @@ func validateNotifierFieldsForType(id, typ string, n *notifierWire) error {
 		{"password", []string{"smtp"}, n.Password != ""},
 		{"from", []string{"smtp", "sendmail"}, n.From != ""},
 		{"reply_to", []string{"smtp", "sendmail"}, n.ReplyTo != ""},
-		{"to", []string{"smtp", "sendmail"}, len(n.To) > 0},
+		{"to", []string{"smtp", "sendmail"}, len(n.Recipients) > 0},
 		{"cc", []string{"smtp", "sendmail"}, len(n.CC) > 0},
 		{"bcc", []string{"smtp", "sendmail"}, len(n.BCC) > 0},
 		{"sendmail_path", []string{"sendmail"}, n.SendmailPath != ""},

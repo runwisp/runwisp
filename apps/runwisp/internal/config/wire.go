@@ -978,12 +978,13 @@ type notifyWire struct {
 
 // notifierWire is one [notifiers.<id>] block, keyed by its id. Secret-bearing
 // values arrive final: operators use ${VAR} / ${file:...} substitution for
-// indirection.
+// indirection. The fields match NotifierSpec one for one, so the two convert.
 type notifierWire struct {
+	ID   string `toml:"-"`
 	Type string `toml:"type"`
 
-	WebhookURL string `toml:"webhook_url,omitempty"`
-	Channel    string `toml:"channel,omitempty"`
+	WebhookURL   string `toml:"webhook_url,omitempty"`
+	SlackChannel string `toml:"channel,omitempty"`
 
 	BotToken  string `toml:"bot_token,omitempty"`
 	ChatID    string `toml:"chat_id,omitempty"`
@@ -997,7 +998,7 @@ type notifierWire struct {
 	Password      string   `toml:"password,omitempty"`
 	From          string   `toml:"from,omitempty"`
 	ReplyTo       string   `toml:"reply_to,omitempty"`
-	To            []string `toml:"to,omitempty"`
+	Recipients    []string `toml:"to,omitempty"`
 	CC            []string `toml:"cc,omitempty"`
 	BCC           []string `toml:"bcc,omitempty"`
 
