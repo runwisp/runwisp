@@ -28,9 +28,8 @@ const (
 // opens the run and asks the pane to highlight the line. Line is the 1-based
 // number the log gutter shows (hits carry the 0-based line index).
 type SelectMsg struct {
-	TaskName string
-	RunID    string
-	Line     int64
+	RunID string
+	Line  int64
 }
 
 // resultsMsg carries the API response back into the Bubble Tea Update loop.
@@ -162,7 +161,7 @@ func (m Model) handleEnter() (Model, tea.Cmd) {
 	}
 	if h := m.SelectedHit(); h != nil {
 		return m, func() tea.Msg {
-			return SelectMsg{TaskName: m.taskName, RunID: h.RunID, Line: h.N + 1}
+			return SelectMsg{RunID: h.RunID, Line: h.N + 1}
 		}
 	}
 	return m, nil

@@ -1500,7 +1500,7 @@ func TestHandleLogSearchSelect_OpensRunWhenNotAlreadyOpen(t *testing.T) {
 	ls := logsearch.New(m.streams.client, "task-x")
 	m.logSearch = &ls
 
-	newM, cmd := m.handleLogSearchSelect(logsearch.SelectMsg{TaskName: "task-x", RunID: "r-other", Line: 42})
+	newM, cmd := m.handleLogSearchSelect(logsearch.SelectMsg{RunID: "r-other", Line: 42})
 	got := newM.(Model)
 	if got.logSearch != nil {
 		t.Fatal("expected overlay cleared")
@@ -1523,7 +1523,7 @@ func TestHandleLogSearchSelect_JumpsInPlaceIfSameRunOpen(t *testing.T) {
 	}
 	m.execView = &ev
 
-	newM, cmd := m.handleLogSearchSelect(logsearch.SelectMsg{TaskName: "task-x", RunID: "r-here", Line: 7})
+	newM, cmd := m.handleLogSearchSelect(logsearch.SelectMsg{RunID: "r-here", Line: 7})
 	if cmd != nil {
 		t.Fatal("expected no cmd when run is already open")
 	}
