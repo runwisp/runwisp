@@ -75,27 +75,36 @@ func (f CronFinding) String() string {
 	return fmt.Sprintf("%s: %s \u2014 %s", where, what, f.Reason)
 }
 
-// cronMerge is what mergeCronSources folded in, for the caller to record on the
-// Config.
+// cronMerge is what mergeCronSources folded in, embedded in Config.
 type cronMerge struct {
-	globs []string
-	files []string
-	// matched is every path the globs resolved to and crond would itself have
+	// cronGlobs are the include_cron patterns resolved against the root config dir.
+	// Kept apart from Config's includeGlobs/includeFiles because the two are
+	// expanded by different rules; see snapshotPins.
+	cronGlobs []string
+	// cronFiles are the absolute paths of the crontabs read as live task sources,
+	// in the order they were merged.
+	cronFiles []string
+	// cronMatched is every path the globs resolved to and crond would itself have
 	// read, including the ones that then failed to parse. Snapshot pins this
-	// rather than files: "what do these globs match" and "which of those loaded"
-	// are different questions, and staleness is the first one.
-	matched  []string
-	findings []CronFinding
-	// blocks maps each live task name to the TOML that produced it, kept so
+	// rather than cronFiles: "what do these globs match" and "which of those
+	// loaded" are different questions, and staleness is the first one.
+	cronMatched []string
+	// CronFindings lists what an operator should know about those crontabs: the
+	// jobs RunWisp declined to schedule, and the ones running under a name the
+	// crontab doesn't mention. Exported, unlike the bookkeeping around it, because a
+	// skipped job is a failure with no run record to make it visible — Warnings and
+	// /api/daemon are the only places it can surface. See CronFinding.
+	CronFindings []CronFinding
+	// cronBlocks maps each live task name to the TOML that produced it, kept so
 	// `runwisp promote` can move a cron-sourced definition into the operator's own
 	// config without re-deriving it. A crontab has no TOML bytes on disk, so these
 	// are the only bytes that are provably what the daemon is running.
-	blocks map[string]string
-	// lines maps each live task name to where its definition physically lives in
+	cronBlocks map[string]string
+	// cronLines maps each live task name to where its definition physically lives in
 	// the crontab it came from, so `runwisp promote` can verify that line hasn't
 	// moved before commenting it out — never a stale line number alone. See
-	// cronLineOrigin.
-	lines map[string]cronLineOrigin
+	// cronLineOrigin and CronSourceLine.
+	cronLines map[string]cronLineOrigin
 }
 
 // cronLineOrigin is one live cron task's definition, located precisely enough
@@ -111,8 +120,8 @@ type cronLineOrigin struct {
 
 // originSet indexes the matched files for markProvenance.
 func (m cronMerge) originSet() map[string]bool {
-	set := make(map[string]bool, len(m.files))
-	for _, f := range m.files {
+	set := make(map[string]bool, len(m.cronFiles))
+	for _, f := range m.cronFiles {
 		set[f] = true
 	}
 	return set
@@ -151,9 +160,9 @@ func mergeCronSources(root *tomlConfig, patterns []string, rootDir, rootPath str
 	if err != nil {
 		return cronMerge{}, err
 	}
-	m.globs = globs
-	m.matched = matched
-	m.findings = append(m.findings, ignoredFindings(ignored)...)
+	m.cronGlobs = globs
+	m.cronMatched = matched
+	m.CronFindings = ignored
 	if err := assertNoIncludeOverlap(matched, tomlMatched); err != nil {
 		return cronMerge{}, err
 	}
@@ -167,7 +176,7 @@ func mergeCronSources(root *tomlConfig, patterns []string, rootDir, rootPath str
 		res, err := parseCronSource(path, owned)
 		if err != nil {
 			refusals = append(refusals, err)
-			m.findings = append(m.findings, CronFinding{
+			m.CronFindings = append(m.CronFindings, CronFinding{
 				File: path, Source: filepath.Base(path), Reason: err.Error(), Skipped: true,
 			})
 			continue
@@ -181,8 +190,8 @@ func mergeCronSources(root *tomlConfig, patterns []string, rootDir, rootPath str
 		}
 		claimOwned(owned, res)
 		m.collectBlocks(res, path)
-		m.files = append(m.files, path)
-		m.findings = append(m.findings, findingsFrom(res, path)...)
+		m.cronFiles = append(m.cronFiles, path)
+		m.CronFindings = append(m.CronFindings, findingsFrom(res, path)...)
 	}
 	if len(matched) > 0 && len(refusals) == len(matched) {
 		return cronMerge{}, fmt.Errorf("daemon.include_cron: none of the %d matched cron source(s) could be read: %w",
@@ -198,7 +207,7 @@ func mergeCronSources(root *tomlConfig, patterns []string, rootDir, rootPath str
 //
 // The line text is re-read from path because the importer does not keep the
 // original line of a job that parsed fine. A failed read is not fatal: the
-// job is just absent from m.lines, so a later promote of it refuses instead of
+// job is just absent from m.cronLines, so a later promote of it refuses instead of
 // guessing which line to touch.
 func (m *cronMerge) collectBlocks(res *importer.Result, path string) {
 	data, _ := os.ReadFile(path)
@@ -207,18 +216,18 @@ func (m *cronMerge) collectBlocks(res *importer.Result, path string) {
 		if !it.LiveEligible() {
 			continue
 		}
-		if m.blocks == nil {
-			m.blocks = map[string]string{}
+		if m.cronBlocks == nil {
+			m.cronBlocks = map[string]string{}
 		}
-		m.blocks[it.Name] = res.BlockTOML(it.Name)
+		m.cronBlocks[it.Name] = res.BlockTOML(it.Name)
 
 		if it.Line < 1 || it.Line > len(fileLines) {
 			continue
 		}
-		if m.lines == nil {
-			m.lines = map[string]cronLineOrigin{}
+		if m.cronLines == nil {
+			m.cronLines = map[string]cronLineOrigin{}
 		}
-		m.lines[it.Name] = cronLineOrigin{
+		m.cronLines[it.Name] = cronLineOrigin{
 			File: path,
 			Line: it.Line,
 			Text: strings.TrimRight(fileLines[it.Line-1], "\r\n"),
@@ -514,7 +523,7 @@ func dropAnsweredFindings(cfg *Config) {
 // matches, and the glob hits deliberately passed over. Zero matches is not an
 // error: an empty /etc/cron.d is a normal machine, and a glob that matches nothing
 // today may match tomorrow.
-func resolveCronIncludes(patterns []string, rootDir, rootPath string) (globs, matched []string, ignored []ignoredSource, err error) {
+func resolveCronIncludes(patterns []string, rootDir, rootPath string) (globs, matched []string, ignored []CronFinding, err error) {
 	rootAbs, _ := filepath.Abs(rootPath)
 	seen := map[string]struct{}{}
 	for _, pat := range patterns {
@@ -562,14 +571,13 @@ func cronReadRank(path string) int {
 	return 2
 }
 
-// ignoredSource is one glob hit that was not read, and why.
-type ignoredSource struct {
-	Path   string
-	Reason string
-	// Skipped marks a source crond itself would run — an unlistable spool
-	// directory, say — as distinct from one crond passes over too (a
-	// .dpkg-old, a bare README). See CronFinding.Skipped.
-	Skipped bool
+// notRead reports a glob hit that was passed over. skipped marks one crond itself
+// would run; the others are still reported so an operator who can't find a
+// dropped-in file's tasks is told its name is why.
+func notRead(path, reason string, skipped bool) CronFinding {
+	return CronFinding{
+		File: path, Source: filepath.Base(path), Reason: "not read as a cron source: " + reason, Skipped: skipped,
+	}
 }
 
 // unlistableDirFinding catches the one thing a plain filepath.Glob can never
@@ -580,18 +588,15 @@ type ignoredSource struct {
 // all to a non-root daemon, which then boots clean, schedules nothing, and
 // says nothing. A directory crond itself can read (it runs as root) is exactly
 // the case where this silence is most dangerous, so this finding is Skipped.
-func unlistableDirFinding(pattern string) *ignoredSource {
+func unlistableDirFinding(pattern string) *CronFinding {
 	dir := filepath.Dir(pattern)
 	info, err := os.Stat(dir)
 	if err != nil || !info.IsDir() {
 		return nil
 	}
 	if _, err := os.ReadDir(dir); err != nil {
-		return &ignoredSource{
-			Path:    dir,
-			Reason:  fmt.Sprintf("cannot list this directory (%v); any crontabs inside are not being read", err),
-			Skipped: true,
-		}
+		f := notRead(dir, fmt.Sprintf("cannot list this directory (%v); any crontabs inside are not being read", err), true)
+		return &f
 	}
 	return nil
 }
@@ -624,7 +629,7 @@ func hasGlobMeta(pattern string) bool {
 // Reading a file crond passes over is the worse divergence in the other
 // direction, because it runs jobs the operator believes are switched off, and
 // a matched subdirectory would fail the whole load on a read error.
-func partitionCrondEligible(hits []string, ignored []ignoredSource) ([]string, []ignoredSource) {
+func partitionCrondEligible(hits []string, ignored []CronFinding) ([]string, []CronFinding) {
 	kept := make([]string, 0, len(hits))
 	for _, h := range hits {
 		info, err := os.Lstat(h)
@@ -645,12 +650,12 @@ func partitionCrondEligible(hits []string, ignored []ignoredSource) ([]string, [
 			// the check. Following it here would undo that, so the jobs stay
 			// unread and the finding is Skipped: a takeover then blocks on it
 			// instead of retiring cron with these jobs quietly stopped.
-			ignored = append(ignored, ignoredSource{Path: h, Skipped: true, Reason: "it is a symlink, " +
-				"which RunWisp does not follow; replace it with the file it points to"})
+			ignored = append(ignored, notRead(h, "it is a symlink, "+
+				"which RunWisp does not follow; replace it with the file it points to", true))
 		case !info.Mode().IsRegular():
-			ignored = append(ignored, ignoredSource{Path: h, Reason: "it is not a regular file"})
+			ignored = append(ignored, notRead(h, "it is not a regular file", false))
 		case !crondGlobEligibleName(h):
-			ignored = append(ignored, ignoredSource{Path: h, Reason: crondIneligibleReason(h)})
+			ignored = append(ignored, notRead(h, crondIneligibleReason(h), false))
 		default:
 			kept = append(kept, h)
 		}
@@ -706,26 +711,6 @@ func isCrondEligibleName(name string) bool {
 		}
 	}
 	return true
-}
-
-// ignoredFindings reports the passed-over hits, one finding per file.
-//
-// Skipped is false for most of these: crond wasn't running a `.dpkg-old` or a
-// `README` either, but an operator who dropped a file in and can't find its
-// tasks needs to be told the name is why. unlistableDirFinding is the
-// exception: crond, running as root, can read a directory this daemon can't,
-// so that one sets Skipped.
-func ignoredFindings(ignored []ignoredSource) []CronFinding {
-	out := make([]CronFinding, 0, len(ignored))
-	for _, ig := range ignored {
-		out = append(out, CronFinding{
-			File:    ig.Path,
-			Source:  filepath.Base(ig.Path),
-			Reason:  "not read as a cron source: " + ig.Reason,
-			Skipped: ig.Skipped,
-		})
-	}
-	return out
 }
 
 // assertNoIncludeOverlap rejects a file claimed by both include and include_cron.

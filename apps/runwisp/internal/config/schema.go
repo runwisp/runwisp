@@ -56,16 +56,8 @@ type Config struct {
 	// hash it.
 	fromDocument bool
 
-	// cronFiles are the absolute paths of the crontabs read as live task sources
-	// via [daemon].include_cron at this load, in the order they were merged.
-	// cronGlobs are those patterns resolved against the root config dir, and
-	// cronMatched every path they matched — including a crontab that then failed
-	// to load, since staleness asks what the globs match, not what parsed. Kept
-	// apart from includeGlobs/includeFiles because the two are expanded by
-	// different rules; see snapshotPins.
-	cronFiles   []string
-	cronGlobs   []string
-	cronMatched []string
+	// What reading [daemon].include_cron's crontabs produced at this load.
+	cronMerge
 
 	// cronDaemon records whether a system cron daemon looked live when this config
 	// was resolved, and in what sense ("is running", "is enabled and will start on
@@ -77,23 +69,6 @@ type Config struct {
 	// cron without reloading isn't left with jobs neither scheduler runs.
 	// Scheduling is still a pure function of the config the scheduler holds.
 	cronDaemon cronprobe.State
-
-	// cronBlocks maps a cron-sourced task name to the TOML that produced it, so
-	// `runwisp promote` can move the definition the daemon is actually running
-	// rather than re-deriving one that might differ.
-	cronBlocks map[string]string
-
-	// cronLines maps a cron-sourced task name to where its definition physically
-	// lives in the crontab it came from, so `runwisp promote` can verify the exact
-	// line before commenting it out — see cronLineOrigin and CronSourceLine.
-	cronLines map[string]cronLineOrigin
-
-	// CronFindings lists what an operator should know about those crontabs: the
-	// jobs RunWisp declined to schedule, and the ones running under a name the
-	// crontab doesn't mention. Exported, unlike the bookkeeping above, because a
-	// skipped job is a failure with no run record to make it visible — Warnings and
-	// /api/daemon are the only places it can surface. See CronFinding.
-	CronFindings []CronFinding
 
 	// origins maps each task/service/compose-alias name to the absolute path of
 	// the config file that defined it. Load-time bookkeeping behind OriginFile;

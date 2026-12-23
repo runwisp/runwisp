@@ -69,17 +69,12 @@ func loadWithIncludes(path string, root *tomlConfig) (*Config, entrySources, err
 	markProvenance(cfg, rootDir, cron.originSet())
 	cfg.includeFiles = matched
 	cfg.includeGlobs = globs
-	cfg.cronFiles = cron.files
-	cfg.cronGlobs = cron.globs
-	cfg.cronMatched = cron.matched
-	cfg.CronFindings = cron.findings
-	cfg.cronBlocks = cron.blocks
-	cfg.cronLines = cron.lines
+	cfg.cronMerge = cron
 	// After markProvenance, which is what says which tasks came from a crontab,
 	// and before Warnings can be asked anything. Skipped when nothing is reading
 	// crontabs, so a config with no include_cron never execs systemctl for an
 	// answer that could not change any decision.
-	if len(cron.files) > 0 {
+	if len(cron.cronFiles) > 0 {
 		cfg.cronDaemon = cronprobe.Probe()
 	}
 	markCronHold(cfg)

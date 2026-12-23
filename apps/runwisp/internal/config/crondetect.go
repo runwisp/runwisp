@@ -131,7 +131,7 @@ func ScanCronSources(patterns []string, cfgPath string) CronScan {
 		return scan
 	}
 	scan.Globs = globs
-	scan.Skipped = appendSkipped(scan.Skipped, ignoredFindings(ignored))
+	scan.Skipped = appendSkipped(scan.Skipped, ignored)
 
 	owned := importer.Owned{}
 	for _, path := range matched {
