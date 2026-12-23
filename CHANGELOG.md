@@ -39,6 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Stopping a service while it starts or restarts no longer leaves instances running.
 - A coalesced in-app notification takes the severity of its newest occurrence.
 - A task printing an ANSI cursor-move sequence with an enormous coordinate no longer makes the daemon allocate without bound.
+- The web UI login screen says what went wrong when it can't reach the daemon, instead of calling the password invalid.
 
 ## [1.14.0] - 2026-12-15
 

@@ -3,9 +3,9 @@
 
 <script lang="ts">
     import { tick } from "svelte";
-    import { Button, Input, Logo, Popover } from "@runwisp/ui";
+    import { Button, Input, Logo, Popover, extractErrorMessage } from "@runwisp/ui";
     import { KeyRound, Lock } from "@lucide/svelte";
-    import { authApi, RateLimitedError } from "#lib/api.ts";
+    import { authApi, AuthRequiredError, RateLimitedError } from "#lib/api.ts";
     import { authStore } from "#lib/stores/index.ts";
     import { browserAuthEventBus } from "#lib/adapters/browser.ts";
     import { createLogger } from "@runwisp/common";
@@ -93,8 +93,10 @@
                 error = err.retryAfterSeconds
                     ? `Too many wrong passwords. Try again in ${String(err.retryAfterSeconds)} seconds.`
                     : "Too many attempts. Please wait a moment and try again.";
-            } else {
+            } else if (err instanceof AuthRequiredError) {
                 error = "Invalid password. Please try again.";
+            } else {
+                error = `Could not log in: ${extractErrorMessage(err)}`;
             }
             logger.error("Authentication failed", err);
         } finally {

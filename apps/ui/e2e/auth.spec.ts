@@ -58,4 +58,20 @@ test.describe("authentication", () => {
 
         await context.close();
     });
+
+    test("an unreachable daemon is not reported as a wrong password", async ({ browser }) => {
+        const context = await browser.newContext({ bypassCSP: true });
+        const page = await context.newPage();
+
+        await page.goto("/");
+        await page.getByRole("dialog", { name: "RunWisp" }).waitFor({ timeout: 15_000 });
+        await page.route("**/api/auth/challenge", (route) => route.abort());
+        await page.getByLabel("Password").fill("anything");
+        await page.getByRole("button", { name: "Login" }).click();
+
+        await expect(page.getByText("Could not log in:")).toBeVisible();
+        await expect(page.getByText("Invalid password")).toHaveCount(0);
+
+        await context.close();
+    });
 });
