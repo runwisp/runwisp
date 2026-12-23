@@ -577,8 +577,7 @@ include_cron = ["crontabs/missing"]
 	}
 
 	_, err := Load(filepath.Join(dir, "runwisp.toml"))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "missing")
+	require.ErrorContains(t, err, "missing")
 }
 
 // TestIncludeCron_OneBadFileDoesNotTakeDownTheRest is the fail-open guard: one
@@ -637,8 +636,7 @@ include_cron = ["crontabs/*"]
 	}
 
 	_, err := Load(filepath.Join(dir, "runwisp.toml"))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "none of the 2 matched cron source")
+	require.ErrorContains(t, err, "none of the 2 matched cron source")
 }
 
 // TestCrondGlobEligibleName is the guard on the divergence between two rules
@@ -769,8 +767,7 @@ include_cron = ["conf.d/a.toml"]
 	})
 
 	_, err := Load(filepath.Join(dir, "runwisp.toml"))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "both daemon.include and daemon.include_cron")
+	require.ErrorContains(t, err, "both daemon.include and daemon.include_cron")
 }
 
 // TestIncludeCron_WorldWritableFileRefused: include_cron makes every matched path
@@ -790,8 +787,7 @@ include_cron = ["crontabs/*"]
 	require.NoError(t, os.Chmod(filepath.Join(dir, "crontabs", "backup"), 0o666))
 
 	_, err := Load(filepath.Join(dir, "runwisp.toml"))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "world-writable")
+	require.ErrorContains(t, err, "world-writable")
 }
 
 // TestIncludeCron_WorldWritableDirRefused: a writable directory lets an attacker
@@ -810,8 +806,7 @@ include_cron = ["crontabs/*"]
 	require.NoError(t, os.Chmod(filepath.Join(dir, "crontabs"), 0o777))
 
 	_, err := Load(filepath.Join(dir, "runwisp.toml"))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "world-writable")
+	require.ErrorContains(t, err, "world-writable")
 }
 
 // TestCronTrust_StickyGroupWritableDirAccepted is what made per-user crontabs
@@ -835,8 +830,7 @@ func TestCronTrust_StickyGroupWritableDirAccepted(t *testing.T) {
 	// rename the file out of the way and put their own there.
 	require.NoError(t, os.Chmod(spool, 0o730))
 	err := assertCronFileTrusted(path, "")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "writable by its group")
+	require.ErrorContains(t, err, "writable by its group")
 }
 
 // TestCronTrust_GroupWritableFileRefusedEvenIfSticky: the carve-out is for the
@@ -849,8 +843,7 @@ func TestCronTrust_GroupWritableFileRefusedEvenIfSticky(t *testing.T) {
 	require.NoError(t, os.Chmod(path, os.ModeSticky|0o660))
 
 	err := assertCronFileTrusted(path, "")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "writable by its group")
+	require.ErrorContains(t, err, "writable by its group")
 }
 
 // TestCronTrust_SymlinkRefused: a symlinked source can be repointed at attacker
@@ -864,8 +857,7 @@ func TestCronTrust_SymlinkRefused(t *testing.T) {
 	require.NoError(t, os.Symlink(realPath, link))
 
 	err := assertCronFileTrusted(link, "")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "symlink")
+	require.ErrorContains(t, err, "symlink")
 }
 
 // TestCronTrust_WorldWritableAncestorRefused: a writable directory anywhere on
@@ -884,8 +876,7 @@ func TestCronTrust_WorldWritableAncestorRefused(t *testing.T) {
 	require.NoError(t, os.Chmod(loose, 0o777))
 
 	err := assertCronFileTrusted(path, "")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "world-writable")
+	require.ErrorContains(t, err, "world-writable")
 }
 
 // TestCronTrust_SymlinkedAncestorJudgedByTarget is Alpine's layout:
@@ -905,8 +896,7 @@ func TestCronTrust_SymlinkedAncestorJudgedByTarget(t *testing.T) {
 	// A symlink to a world-writable directory is still refused.
 	require.NoError(t, os.Chmod(target, 0o777))
 	err := assertCronFileTrusted(filepath.Join(link, "root"), "")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "world-writable")
+	require.ErrorContains(t, err, "world-writable")
 }
 
 // TestIncludeCron_SameFileThroughSymlinkReadOnce: on Alpine the default patterns
@@ -945,8 +935,7 @@ func TestAssertPrivilegedConfigTrust_NonContainerRefusesSymlinkedConfig(t *testi
 	require.NoError(t, err)
 
 	err = assertPrivilegedConfigTrust(loaded, link, 0)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "symlink")
+	require.ErrorContains(t, err, "symlink")
 }
 
 // TestAssertPrivilegedConfigTrust_ContainerSkipsTrustCheck: the official Docker
@@ -982,8 +971,7 @@ func TestCronTrust_UnresolvableRunAsRefused(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte("0 3 * * * /bin/true\n"), 0o600))
 
 	err := assertCronFileTrusted(path, "runwisp-no-such-account-9f3a")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "cannot resolve that account")
+	require.ErrorContains(t, err, "cannot resolve that account")
 }
 
 // TestIncludeCron_NoExpansionOfCronText pairs with the importer's ${...}
@@ -1050,8 +1038,7 @@ run = "echo a"
 	})
 
 	_, err := Load(filepath.Join(dir, "runwisp.toml"))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "[daemon]")
+	require.ErrorContains(t, err, "[daemon]")
 }
 
 // TestIncludeCron_SystemCrontabTakesItsUserColumn: a /etc/cron.d-shaped file

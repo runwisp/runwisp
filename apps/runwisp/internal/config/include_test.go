@@ -155,8 +155,7 @@ run = "echo root"
 		"conf.d/a.toml": "[tasks.dup]\nrun = \"echo a\"\n",
 	})
 	_, err := Load(filepath.Join(dir, "runwisp.toml"))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "dup")
+	require.ErrorContains(t, err, "dup")
 	assert.Contains(t, err.Error(), "runwisp.toml")
 	assert.Contains(t, err.Error(), filepath.Join("conf.d", "a.toml"))
 }
@@ -181,8 +180,7 @@ webhook_url = "https://example.com/a"
 `,
 	})
 	_, err := Load(filepath.Join(dir, "runwisp.toml"))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "dup")
+	require.ErrorContains(t, err, "dup")
 	assert.Contains(t, err.Error(), filepath.Join("conf.d", "a.toml"))
 }
 
@@ -198,8 +196,7 @@ run = "echo root"
 		"conf.d/a.toml": "[services.shared]\nrun = \"sleep 1\"\n",
 	})
 	_, err := Load(filepath.Join(dir, "runwisp.toml"))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "shared")
+	require.ErrorContains(t, err, "shared")
 }
 
 func TestInclude_ComposeAliasCollisionAcrossFilesIsError(t *testing.T) {
@@ -214,8 +211,7 @@ run = "echo root"
 		"conf.d/a.toml": "[compose.myapp]\nfile = \"docker-compose.yml\"\n",
 	})
 	_, err := Load(filepath.Join(dir, "runwisp.toml"))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "myapp")
+	require.ErrorContains(t, err, "myapp")
 }
 
 func TestInclude_SingletonInIncludedFileIsError(t *testing.T) {
@@ -232,8 +228,7 @@ func TestInclude_SingletonInIncludedFileIsError(t *testing.T) {
 				"conf.d/a.toml": body,
 			})
 			_, err := Load(filepath.Join(dir, "runwisp.toml"))
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), "root config")
+			require.ErrorContains(t, err, "root config")
 		})
 	}
 }
@@ -244,8 +239,7 @@ func TestInclude_NestedIncludeIsError(t *testing.T) {
 		"conf.d/a.toml": "[daemon]\ninclude = [\"more/*.toml\"]\n",
 	})
 	_, err := Load(filepath.Join(dir, "runwisp.toml"))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "nested")
+	require.ErrorContains(t, err, "nested")
 }
 
 func TestInclude_ComposeBlockInIncludedFileResolvesPaths(t *testing.T) {

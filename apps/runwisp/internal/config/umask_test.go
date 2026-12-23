@@ -41,8 +41,7 @@ umask = "27"
 `)
 	_, err := Load(cfgPath)
 	// "27" is two digits — ambiguous, rejected.
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "umask")
+	require.ErrorContains(t, err, "umask")
 
 	cfgPath2, _ := writePlainConfig(t, `[tasks.job]
 run = "echo hi"
@@ -64,6 +63,5 @@ umask           = "027"
 		[]byte("services:\n  web:\n    image: nginx\n"), 0644))
 
 	_, err := Load(cfgPath)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "umask is not supported on compose")
+	require.ErrorContains(t, err, "umask is not supported on compose")
 }

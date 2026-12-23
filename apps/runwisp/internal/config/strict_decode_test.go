@@ -6,7 +6,6 @@ package config
 import (
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -94,8 +93,7 @@ run = "echo hi"
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := Load(writeTOML(t, tt.toml))
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), "unknown key")
+			require.ErrorContains(t, err, "unknown key")
 		})
 	}
 }

@@ -59,8 +59,7 @@ run = "backup.sh"
 params = [ { arg = "source" }, { arg = "source" } ]
 `)
 	_, err := Load(cfgPath)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "source")
+	require.ErrorContains(t, err, "source")
 }
 
 func TestParams_OptionMustStartWithDash(t *testing.T) {
@@ -89,8 +88,7 @@ cron = "0 * * * *"
 params = [ { arg = "source", required = true } ]
 `)
 	_, err := Load(cfgPath)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "source")
+	require.ErrorContains(t, err, "source")
 }
 
 func TestParams_RequiredWithoutDefaultOnManualAllowed(t *testing.T) {
@@ -127,8 +125,7 @@ run = "server"
 params = [ { env = "PORT" } ]
 `)
 	_, err := Load(cfgPath)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "params")
+	require.ErrorContains(t, err, "params")
 }
 
 func TestParams_FlagDefaultCanonicalised(t *testing.T) {
@@ -165,8 +162,7 @@ run = "backup.sh"
 params = [ { flag = "--force", required = true } ]
 `)
 	_, err := Load(cfgPath)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "required")
+	require.ErrorContains(t, err, "required")
 }
 
 func TestParams_NumericChoicesMustBeNumbers(t *testing.T) {
@@ -175,8 +171,7 @@ run = "backup.sh"
 params = [ { option = "--limit", type = "number", choices = ["10", "twenty"] } ]
 `)
 	_, err := Load(cfgPath)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "twenty")
+	require.ErrorContains(t, err, "twenty")
 }
 
 func TestParams_NumericChoicesAccepted(t *testing.T) {

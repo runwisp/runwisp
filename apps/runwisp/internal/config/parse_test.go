@@ -58,8 +58,7 @@ func TestParseDuration(t *testing.T) {
 
 func TestParseKeepForHint(t *testing.T) {
 	_, err := parseKeepFor("1 month")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "is not a valid duration")
+	require.ErrorContains(t, err, "is not a valid duration")
 	assert.Contains(t, err.Error(), `"2d"`)
 	assert.Contains(t, err.Error(), `"1w"`)
 	assert.NotContains(t, err.Error(), "time: ")

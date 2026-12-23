@@ -89,8 +89,7 @@ func TestHookTokens_Rejected(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			cfgPath, _ := writePlainConfig(t, tc.toml)
 			_, err := Load(cfgPath)
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), tc.wantErr)
+			require.ErrorContains(t, err, tc.wantErr)
 			assert.NotContains(t, err.Error(), validHookToken, "errors must never echo a token")
 		})
 	}

@@ -26,8 +26,7 @@ run = "echo hi"
 priority = 5
 `)
 	_, err := Load(cfgPath)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "priority")
+	require.ErrorContains(t, err, "priority")
 }
 
 func TestAutostart_DefaultsToTrue(t *testing.T) {
@@ -76,8 +75,7 @@ func TestAutostart_Task(t *testing.T) {
 			cfgPath, _ := writePlainConfig(t, "[tasks.job]\nrun = \"echo hi\"\n"+tc.body+"\n")
 			cfg, err := Load(cfgPath)
 			if tc.wantErr != "" {
-				require.Error(t, err)
-				assert.Contains(t, err.Error(), `task "job" sets autostart = false`)
+				require.ErrorContains(t, err, `task "job" sets autostart = false`)
 				assert.Contains(t, err.Error(), tc.wantErr)
 				return
 			}

@@ -25,19 +25,16 @@ timezone = "UTC"
 // coalescers).
 func TestDecode_CoalesceWindowPointer(t *testing.T) {
 	t.Run("omitted stays nil", func(t *testing.T) {
-		cfg, err := decode([]byte(schedulerTZHeader+"\n[notify]\nglobal_notifiers = [\"inapp\"]\n"), "")
-		require.NoError(t, err)
+		cfg := mustDecode(t, schedulerTZHeader+"\n[notify]\nglobal_notifiers = [\"inapp\"]\n")
 		assert.Nil(t, cfg.Notify.CoalesceWindow)
 	})
 	t.Run("explicit 0s is a non-nil zero", func(t *testing.T) {
-		cfg, err := decode([]byte(schedulerTZHeader+"\n[notify]\ncoalesce_window = \"0s\"\n"), "")
-		require.NoError(t, err)
+		cfg := mustDecode(t, schedulerTZHeader+"\n[notify]\ncoalesce_window = \"0s\"\n")
 		require.NotNil(t, cfg.Notify.CoalesceWindow)
 		assert.Equal(t, time.Duration(0), *cfg.Notify.CoalesceWindow)
 	})
 	t.Run("explicit value is preserved", func(t *testing.T) {
-		cfg, err := decode([]byte(schedulerTZHeader+"\n[notify]\ncoalesce_window = \"30m\"\n"), "")
-		require.NoError(t, err)
+		cfg := mustDecode(t, schedulerTZHeader+"\n[notify]\ncoalesce_window = \"30m\"\n")
 		require.NotNil(t, cfg.Notify.CoalesceWindow)
 		assert.Equal(t, 30*time.Minute, *cfg.Notify.CoalesceWindow)
 	})
@@ -52,8 +49,7 @@ host = "smtp.example.com"
 port = 587
 `
 	_, err := decode([]byte(src), "")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "host is not valid for type=slack")
+	require.ErrorContains(t, err, "host is not valid for type=slack")
 }
 
 func TestDecode_NotifierAndRoutes(t *testing.T) {
@@ -82,8 +78,7 @@ on_overlap = "queue"
 run = "backup.sh"
 notify = ["ops"]
 `
-	cfg, err := decode([]byte(src), "")
-	require.NoError(t, err)
+	cfg := mustDecode(t, src)
 	require.NoError(t, Validate(cfg))
 
 	assert.Len(t, cfg.Notify.Notifiers, 2)
@@ -131,8 +126,7 @@ max_concurrent = 1
 on_overlap  = "queue"
 run         = "exit 1"
 `
-	cfg, err := decode([]byte(src), "")
-	require.NoError(t, err)
+	cfg := mustDecode(t, src)
 	require.NoError(t, Validate(cfg))
 
 	require.Len(t, cfg.Notify.Routes, 2,
@@ -159,8 +153,7 @@ bot_token = "t"
 chat_id = "-1"
 `
 	_, err := decode([]byte(src), "")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "x")
+	require.ErrorContains(t, err, "x")
 	assert.Contains(t, err.Error(), "already exists")
 }
 
@@ -181,8 +174,7 @@ type = "slack"
 ` + key + ` = "whatever"
 `
 			_, err := decode([]byte(src), "")
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), key)
+			require.ErrorContains(t, err, key)
 		})
 	}
 }
@@ -194,8 +186,7 @@ type = "slack"
 webhook_url = "https://example/x"
 `
 	_, err := decode([]byte(src), "")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "reserved")
+	require.ErrorContains(t, err, "reserved")
 }
 
 func TestValidate_RejectsRouteWithUnknownNotifier(t *testing.T) {
@@ -204,11 +195,8 @@ func TestValidate_RejectsRouteWithUnknownNotifier(t *testing.T) {
 match = { kinds = ["failed"] }
 notifiers = ["does-not-exist"]
 `
-	cfg, err := decode([]byte(src), "")
-	require.NoError(t, err)
-	err = Validate(cfg)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "unknown notifier id")
+	err := Validate(mustDecode(t, src))
+	require.ErrorContains(t, err, "unknown notifier id")
 }
 
 func TestValidate_RejectsBadKind(t *testing.T) {
@@ -217,11 +205,8 @@ func TestValidate_RejectsBadKind(t *testing.T) {
 match = { kinds = ["run.bogus"] }
 notifiers = ["inapp"]
 `
-	cfg, err := decode([]byte(src), "")
-	require.NoError(t, err)
-	err = Validate(cfg)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "match.kinds")
+	err := Validate(mustDecode(t, src))
+	require.ErrorContains(t, err, "match.kinds")
 }
 
 // TestValidate_RejectsDeliveryFailedInRouteKinds is the bug-first regression
@@ -238,11 +223,8 @@ func TestValidate_RejectsDeliveryFailedInRouteKinds(t *testing.T) {
 match = { kinds = ["notify.delivery_failed"] }
 notifiers = ["inapp"]
 `
-	cfg, err := decode([]byte(src), "")
-	require.NoError(t, err)
-	err = Validate(cfg)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "match.kinds")
+	err := Validate(mustDecode(t, src))
+	require.ErrorContains(t, err, "match.kinds")
 	assert.Contains(t, err.Error(), "notify.delivery_failed")
 }
 
@@ -261,9 +243,7 @@ func TestValidate_RejectsFailureWithNeverFailureKind(t *testing.T) {
 match = { kinds = ["` + kind + `"], failure = true }
 notifiers = ["inapp"]
 `
-		cfg, err := decode([]byte(src), "")
-		require.NoError(t, err)
-		err = Validate(cfg)
+		err := Validate(mustDecode(t, src))
 		require.Error(t, err, "kind %q", kind)
 		assert.Contains(t, err.Error(), "match.failure")
 	}
@@ -283,11 +263,8 @@ func TestValidate_RejectsFailureWithLogDiskPressureKind(t *testing.T) {
 match = { kinds = ["log.disk_pressure"], failure = true }
 notifiers = ["inapp"]
 `
-	cfg, err := decode([]byte(src), "")
-	require.NoError(t, err)
-	err = Validate(cfg)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "match.failure")
+	err := Validate(mustDecode(t, src))
+	require.ErrorContains(t, err, "match.failure")
 }
 
 // TestValidate_KeepsRouteAliveWhenOnlyOneKindIsNeverFailure is a regression
@@ -305,8 +282,7 @@ func TestValidate_KeepsRouteAliveWhenOnlyOneKindIsNeverFailure(t *testing.T) {
 match = { kinds = ["succeeded", "failed"], failure = true }
 notifiers = ["inapp"]
 `
-	cfg, err := decode([]byte(src), "")
-	require.NoError(t, err)
+	cfg := mustDecode(t, src)
 	assert.NoError(t, Validate(cfg), "route can still fire on the failed branch")
 }
 
@@ -348,8 +324,7 @@ on_overlap        = "queue"
 run               = "audit.sh"
 notify = ["slack:#ops"]
 `
-	cfg, err := decode([]byte(src), "")
-	require.NoError(t, err)
+	cfg := mustDecode(t, src)
 	require.NoError(t, Validate(cfg))
 
 	require.Len(t, cfg.Notify.Notifiers, 2, "parent + synthesised override")
@@ -390,8 +365,7 @@ notify = ["tg:-2002"]
 match     = { task = "deploy", kinds = ["succeeded"] }
 notifiers = ["tg:-3003"]
 `
-	cfg, err := decode([]byte(src), "")
-	require.NoError(t, err)
+	cfg := mustDecode(t, src)
 	require.NoError(t, Validate(cfg))
 
 	ids := make(map[string]string, len(cfg.Notify.Notifiers))
@@ -430,8 +404,7 @@ on_overlap        = "queue"
 run               = "z"
 notify = ["slack:#ops", "slack:#fyi"]
 `
-	cfg, err := decode([]byte(src), "")
-	require.NoError(t, err)
+	cfg := mustDecode(t, src)
 	require.NoError(t, Validate(cfg))
 
 	count := 0
@@ -453,8 +426,7 @@ webhook_url     = "https://example/hook"
 match  = { kinds = ["failed"], task = "backup-*" }
 notifiers = ["slack:#ops"]
 `
-	cfg, err := decode([]byte(src), "")
-	require.NoError(t, err)
+	cfg := mustDecode(t, src)
 	require.NoError(t, Validate(cfg))
 
 	found := false
@@ -477,8 +449,7 @@ run               = "x"
 notify = ["slack:#ops"]
 `
 	_, err := decode([]byte(src), "")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "unknown parent notifier id")
+	require.ErrorContains(t, err, "unknown parent notifier id")
 }
 
 func TestInlineToken_InappCannotBeOverridden(t *testing.T) {
@@ -491,8 +462,7 @@ run               = "x"
 notify = ["inapp:foo"]
 `
 	_, err := decode([]byte(src), "")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "no target to override")
+	require.ErrorContains(t, err, "no target to override")
 }
 
 func TestInlineToken_EmptyOverride(t *testing.T) {
@@ -509,8 +479,7 @@ run               = "x"
 notify = ["slack:"]
 `
 	_, err := decode([]byte(src), "")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "target override is empty")
+	require.ErrorContains(t, err, "target override is empty")
 }
 
 func TestInlineToken_SlackOverrideMustStartWithHashOrAt(t *testing.T) {
@@ -527,8 +496,7 @@ run               = "x"
 notify = ["slack:ops"]
 `
 	_, err := decode([]byte(src), "")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "must start with # or @")
+	require.ErrorContains(t, err, "must start with # or @")
 }
 
 func TestValidate_RejectsColonInNotifierID(t *testing.T) {
@@ -538,8 +506,7 @@ type            = "slack"
 webhook_url     = "https://example/hook"
 `
 	_, err := decode([]byte(src), "")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "must not contain")
+	require.ErrorContains(t, err, "must not contain")
 }
 
 func TestNotifyConfig_EmptyGlobalNotifiersDropsImplicitInappFromSugar(t *testing.T) {
@@ -558,8 +525,7 @@ on_overlap = "queue"
 run = "backup.sh"
 notify = ["ops"]
 `
-	cfg, err := decode([]byte(src), "")
-	require.NoError(t, err)
+	cfg := mustDecode(t, src)
 	require.NoError(t, Validate(cfg))
 
 	require.Len(t, cfg.Notify.Routes, 2, "no default catch-all when global_notifiers = []; only the per-task failure + long_running pair")
@@ -584,8 +550,7 @@ max_concurrent = 1
 on_overlap = "queue"
 run = "backup.sh"
 `
-	cfg, err := decode([]byte(src), "")
-	require.NoError(t, err)
+	cfg := mustDecode(t, src)
 	require.NoError(t, Validate(cfg))
 
 	require.Len(t, cfg.Notify.Routes, 2, "default catch-all (failure + long_running) uses operator-chosen channels, not inapp")
@@ -600,11 +565,8 @@ func TestValidate_RejectsUnknownAppendNotifier(t *testing.T) {
 [notify]
 global_notifiers = ["does-not-exist"]
 `
-	cfg, err := decode([]byte(src), "")
-	require.NoError(t, err)
-	err = Validate(cfg)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "global_notifiers")
+	err := Validate(mustDecode(t, src))
+	require.ErrorContains(t, err, "global_notifiers")
 }
 
 func TestDecode_NotifyRetryBudget(t *testing.T) {
@@ -613,8 +575,7 @@ func TestDecode_NotifyRetryBudget(t *testing.T) {
 retry_budget = "5m"
 keep_for = "720h"
 `
-	cfg, err := decode([]byte(src), "")
-	require.NoError(t, err)
+	cfg := mustDecode(t, src)
 	require.NoError(t, Validate(cfg))
 	assert.NotZero(t, cfg.Notify.RetryBudget)
 	assert.NotZero(t, cfg.Notify.KeepFor)
@@ -624,8 +585,7 @@ func TestDecode_NotifyCoalesceLimitDefault(t *testing.T) {
 	// Omitted coalesce_limit must resolve to the documented default (10), not
 	// 0. The outbound coalescer treats 0 as "never force-forward", so a
 	// missing default silently disables the periodic check-in cadence.
-	cfg, err := decode([]byte(schedulerTZHeader+"\n[notify]\n"), "")
-	require.NoError(t, err)
+	cfg := mustDecode(t, schedulerTZHeader+"\n[notify]\n")
 	assert.Equal(t, defaultCoalesceLimit, cfg.Notify.CoalesceLimit)
 }
 
@@ -635,8 +595,7 @@ func TestDecode_NotifyRetryBudget_Invalid(t *testing.T) {
 retry_budget = "not-a-duration"
 `
 	_, err := decode([]byte(src), "")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "retry_budget")
+	require.ErrorContains(t, err, "retry_budget")
 }
 
 func TestDecode_NotifyKeepFor_Invalid(t *testing.T) {
@@ -645,8 +604,7 @@ func TestDecode_NotifyKeepFor_Invalid(t *testing.T) {
 keep_for = "bad-value"
 `
 	_, err := decode([]byte(src), "")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "keep_for")
+	require.ErrorContains(t, err, "keep_for")
 }
 
 func TestValidate_RejectsTelegramMissingChatID(t *testing.T) {
@@ -655,11 +613,8 @@ func TestValidate_RejectsTelegramMissingChatID(t *testing.T) {
 type = "telegram"
 bot_token = "tok"
 `
-	cfg, err := decode([]byte(src), "")
-	require.NoError(t, err)
-	err = Validate(cfg)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "chat_id")
+	err := Validate(mustDecode(t, src))
+	require.ErrorContains(t, err, "chat_id")
 }
 
 func TestValidate_RejectsTelegramMissingBotToken(t *testing.T) {
@@ -668,11 +623,8 @@ func TestValidate_RejectsTelegramMissingBotToken(t *testing.T) {
 type = "telegram"
 chat_id = "-1001"
 `
-	cfg, err := decode([]byte(src), "")
-	require.NoError(t, err)
-	err = Validate(cfg)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "bot_token")
+	err := Validate(mustDecode(t, src))
+	require.ErrorContains(t, err, "bot_token")
 }
 
 func TestValidate_RejectsTelegramMarkdownV2WithoutTemplatePath(t *testing.T) {
@@ -683,11 +635,8 @@ bot_token = "tok"
 chat_id = "-1001"
 parse_mode = "MarkdownV2"
 `
-	cfg, err := decode([]byte(src), "")
-	require.NoError(t, err)
-	err = Validate(cfg)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "parse_mode=MarkdownV2")
+	err := Validate(mustDecode(t, src))
+	require.ErrorContains(t, err, "parse_mode=MarkdownV2")
 }
 
 func TestValidate_AcceptsTelegramMarkdownV2WithTemplatePath(t *testing.T) {
@@ -699,8 +648,7 @@ chat_id = "-1001"
 parse_mode = "MarkdownV2"
 template_path = "/etc/runwisp/tg.html"
 `
-	cfg, err := decode([]byte(src), "")
-	require.NoError(t, err)
+	cfg := mustDecode(t, src)
 	require.NoError(t, Validate(cfg))
 }
 
@@ -711,11 +659,8 @@ type = "slack"
 webhook_url = "https://example.com/hook"
 channel = "ops"
 `
-	cfg, err := decode([]byte(src), "")
-	require.NoError(t, err)
-	err = Validate(cfg)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "# or @")
+	err := Validate(mustDecode(t, src))
+	require.ErrorContains(t, err, "# or @")
 }
 
 func TestValidate_SlackChannelWithAtPrefix(t *testing.T) {
@@ -725,8 +670,7 @@ type = "slack"
 webhook_url = "https://example.com/hook"
 channel = "@user"
 `
-	cfg, err := decode([]byte(src), "")
-	require.NoError(t, err)
+	cfg := mustDecode(t, src)
 	require.NoError(t, Validate(cfg))
 }
 
@@ -735,11 +679,8 @@ func TestValidate_UnknownNotifierType(t *testing.T) {
 [notifiers.x]
 type = "pagerduty"
 `
-	cfg, err := decode([]byte(src), "")
-	require.NoError(t, err)
-	err = Validate(cfg)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "pagerduty")
+	err := Validate(mustDecode(t, src))
+	require.ErrorContains(t, err, "pagerduty")
 }
 
 func TestValidate_RejectsSlackMissingWebhookURL(t *testing.T) {
@@ -747,11 +688,8 @@ func TestValidate_RejectsSlackMissingWebhookURL(t *testing.T) {
 [notifiers.s]
 type = "slack"
 `
-	cfg, err := decode([]byte(src), "")
-	require.NoError(t, err)
-	err = Validate(cfg)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "webhook_url is required")
+	err := Validate(mustDecode(t, src))
+	require.ErrorContains(t, err, "webhook_url is required")
 }
 
 func TestDesugarServiceNotify(t *testing.T) {
@@ -765,8 +703,7 @@ run = "svc-process"
 instances = 1
 notify = ["ops"]
 `
-	cfg, err := decode([]byte(src), "")
-	require.NoError(t, err)
+	cfg := mustDecode(t, src)
 	ApplyDefaults(cfg)
 	require.NoError(t, Validate(cfg))
 	// Service task must still produce a route
@@ -790,8 +727,7 @@ match = { kinds = ["failed"], severity = "error" }
 notifiers = ["inapp"]
 `
 	_, err := decode([]byte(src), "")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "unknown key")
+	require.ErrorContains(t, err, "unknown key")
 }
 
 func TestValidate_RouteWithInvalidGlob(t *testing.T) {
@@ -800,11 +736,8 @@ func TestValidate_RouteWithInvalidGlob(t *testing.T) {
 match = { kinds = ["failed"], task = "[invalid" }
 notifiers = ["inapp"]
 `
-	cfg, err := decode([]byte(src), "")
-	require.NoError(t, err)
-	err = Validate(cfg)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "invalid task glob")
+	err := Validate(mustDecode(t, src))
+	require.ErrorContains(t, err, "invalid task glob")
 }
 
 // --- SMTP notifier validation ---------------------------------------------
@@ -822,8 +755,7 @@ username     = "apikey"
 password     = "secret"
 tls_mode     = "starttls"
 `
-	cfg, err := decode([]byte(src), "")
-	require.NoError(t, err)
+	cfg := mustDecode(t, src)
 	require.NoError(t, Validate(cfg))
 	require.Len(t, cfg.Notify.Notifiers, 1)
 	n := cfg.Notify.Notifiers[0]
@@ -843,8 +775,7 @@ port = 25
 from = "RunWisp <runwisp@example.com>"
 to   = ["ops@example.com"]
 `
-	cfg, err := decode([]byte(src), "")
-	require.NoError(t, err)
+	cfg := mustDecode(t, src)
 	require.NoError(t, Validate(cfg), "auth-less local relay must be accepted")
 }
 
@@ -855,11 +786,8 @@ type = "smtp"
 from = "runwisp@example.com"
 to   = ["ops@example.com"]
 `
-	cfg, err := decode([]byte(src), "")
-	require.NoError(t, err)
-	err = Validate(cfg)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "host is required")
+	err := Validate(mustDecode(t, src))
+	require.ErrorContains(t, err, "host is required")
 }
 
 func TestValidate_SMTP_MissingFrom(t *testing.T) {
@@ -869,11 +797,8 @@ type = "smtp"
 host = "smtp.example.com"
 to   = ["ops@example.com"]
 `
-	cfg, err := decode([]byte(src), "")
-	require.NoError(t, err)
-	err = Validate(cfg)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "from is required")
+	err := Validate(mustDecode(t, src))
+	require.ErrorContains(t, err, "from is required")
 }
 
 func TestValidate_SMTP_InvalidFrom(t *testing.T) {
@@ -884,11 +809,8 @@ host = "smtp.example.com"
 from = "not-an-email"
 to   = ["ops@example.com"]
 `
-	cfg, err := decode([]byte(src), "")
-	require.NoError(t, err)
-	err = Validate(cfg)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "from")
+	err := Validate(mustDecode(t, src))
+	require.ErrorContains(t, err, "from")
 }
 
 func TestValidate_SMTP_EmptyTo(t *testing.T) {
@@ -898,11 +820,8 @@ type = "smtp"
 host = "smtp.example.com"
 from = "runwisp@example.com"
 `
-	cfg, err := decode([]byte(src), "")
-	require.NoError(t, err)
-	err = Validate(cfg)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "to is required")
+	err := Validate(mustDecode(t, src))
+	require.ErrorContains(t, err, "to is required")
 }
 
 func TestValidate_SMTP_TLSOffRejectedWithCreds(t *testing.T) {
@@ -916,11 +835,8 @@ username = "u"
 password = "p"
 tls_mode = "off"
 `
-	cfg, err := decode([]byte(src), "")
-	require.NoError(t, err)
-	err = Validate(cfg)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "PLAIN auth")
+	err := Validate(mustDecode(t, src))
+	require.ErrorContains(t, err, "PLAIN auth")
 }
 
 func TestValidate_SMTP_BadTLSValue(t *testing.T) {
@@ -932,11 +848,8 @@ from = "runwisp@example.com"
 to   = ["ops@example.com"]
 tls_mode = "wat"
 `
-	cfg, err := decode([]byte(src), "")
-	require.NoError(t, err)
-	err = Validate(cfg)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "tls")
+	err := Validate(mustDecode(t, src))
+	require.ErrorContains(t, err, "tls")
 }
 
 func TestValidate_SMTP_BadRecipientAddress(t *testing.T) {
@@ -947,11 +860,8 @@ host = "smtp.example.com"
 from = "runwisp@example.com"
 to   = ["not-an-email"]
 `
-	cfg, err := decode([]byte(src), "")
-	require.NoError(t, err)
-	err = Validate(cfg)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "not valid")
+	err := Validate(mustDecode(t, src))
+	require.ErrorContains(t, err, "not valid")
 }
 
 func TestValidate_SMTP_UsernameWithoutPasswordRejected(t *testing.T) {
@@ -963,11 +873,8 @@ from     = "runwisp@example.com"
 to       = ["ops@example.com"]
 username = "u"
 `
-	cfg, err := decode([]byte(src), "")
-	require.NoError(t, err)
-	err = Validate(cfg)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "username and password must be set together")
+	err := Validate(mustDecode(t, src))
+	require.ErrorContains(t, err, "username and password must be set together")
 }
 
 func TestInlineToken_SMTPRecipientOverride(t *testing.T) {
@@ -987,8 +894,7 @@ on_overlap        = "queue"
 run               = "backup.sh"
 notify = ["email-ops:alerts@example.com"]
 `
-	cfg, err := decode([]byte(src), "")
-	require.NoError(t, err)
+	cfg := mustDecode(t, src)
 	require.NoError(t, Validate(cfg))
 
 	require.Len(t, cfg.Notify.Notifiers, 2, "parent + synthesised override")
@@ -1021,8 +927,7 @@ run               = "x"
 notify = ["email-ops:bad@@@"]
 `
 	_, err := decode([]byte(src), "")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "not a valid email")
+	require.ErrorContains(t, err, "not a valid email")
 }
 
 func TestValidate_WebhookHappyPath(t *testing.T) {
@@ -1034,8 +939,7 @@ url  = "https://example.com/hook"
 [notifiers.my-hook.headers]
 Authorization = "Bearer tok"
 `
-	cfg, err := decode([]byte(src), "")
-	require.NoError(t, err)
+	cfg := mustDecode(t, src)
 	require.NoError(t, Validate(cfg))
 	require.Len(t, cfg.Notify.Notifiers, 1)
 	assert.Equal(t, "https://example.com/hook", cfg.Notify.Notifiers[0].URL)
@@ -1047,11 +951,8 @@ func TestValidate_WebhookMissingURL(t *testing.T) {
 [notifiers.my-hook]
 type = "webhook"
 `
-	cfg, err := decode([]byte(src), "")
-	require.NoError(t, err)
-	err = Validate(cfg)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "url is required")
+	err := Validate(mustDecode(t, src))
+	require.ErrorContains(t, err, "url is required")
 }
 
 func TestValidate_WebhookInvalidScheme(t *testing.T) {
@@ -1060,11 +961,8 @@ func TestValidate_WebhookInvalidScheme(t *testing.T) {
 type = "webhook"
 url  = "ftp://example.com/hook"
 `
-	cfg, err := decode([]byte(src), "")
-	require.NoError(t, err)
-	err = Validate(cfg)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "http or https")
+	err := Validate(mustDecode(t, src))
+	require.ErrorContains(t, err, "http or https")
 }
 
 func TestValidate_WebhookEmptyHeaderKey(t *testing.T) {
@@ -1075,8 +973,7 @@ func TestValidate_WebhookEmptyHeaderKey(t *testing.T) {
 		Headers: map[string]string{"": "val"},
 	}
 	err := validateWebhookNotifier(spec)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "header key must not be empty")
+	require.ErrorContains(t, err, "header key must not be empty")
 }
 
 func TestInlineToken_WebhookRejectsOverride(t *testing.T) {
@@ -1091,8 +988,7 @@ run               = "true"
 notify = ["my-hook:override"]
 `
 	_, err := decode([]byte(src), "")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "do not support inline target overrides")
+	require.ErrorContains(t, err, "do not support inline target overrides")
 }
 
 func TestValidate_DiscordHappyPath(t *testing.T) {
@@ -1101,8 +997,7 @@ func TestValidate_DiscordHappyPath(t *testing.T) {
 type        = "discord"
 webhook_url = "https://discord.com/api/webhooks/123/token"
 `
-	cfg, err := decode([]byte(src), "")
-	require.NoError(t, err)
+	cfg := mustDecode(t, src)
 	require.NoError(t, Validate(cfg))
 	require.Len(t, cfg.Notify.Notifiers, 1)
 	assert.Equal(t, "https://discord.com/api/webhooks/123/token", cfg.Notify.Notifiers[0].WebhookURL)
@@ -1113,11 +1008,8 @@ func TestValidate_DiscordMissingWebhookURL(t *testing.T) {
 [notifiers.discord-ops]
 type = "discord"
 `
-	cfg, err := decode([]byte(src), "")
-	require.NoError(t, err)
-	err = Validate(cfg)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "webhook_url is required for type=discord")
+	err := Validate(mustDecode(t, src))
+	require.ErrorContains(t, err, "webhook_url is required for type=discord")
 }
 
 func TestValidate_DiscordInvalidScheme(t *testing.T) {
@@ -1126,11 +1018,8 @@ func TestValidate_DiscordInvalidScheme(t *testing.T) {
 type        = "discord"
 webhook_url = "ftp://discord.com/api/webhooks/123/token"
 `
-	cfg, err := decode([]byte(src), "")
-	require.NoError(t, err)
-	err = Validate(cfg)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "http or https")
+	err := Validate(mustDecode(t, src))
+	require.ErrorContains(t, err, "http or https")
 }
 
 func TestInlineToken_DiscordRejectsOverride(t *testing.T) {
@@ -1145,8 +1034,7 @@ run               = "true"
 notify = ["discord-ops:override"]
 `
 	_, err := decode([]byte(src), "")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "do not support inline target overrides")
+	require.ErrorContains(t, err, "do not support inline target overrides")
 }
 
 func TestValidate_RouteEmptyNotifyList(t *testing.T) {
@@ -1155,11 +1043,8 @@ func TestValidate_RouteEmptyNotifyList(t *testing.T) {
 match = { kinds = ["failed"] }
 notifiers = []
 `
-	cfg, err := decode([]byte(src), "")
-	require.NoError(t, err)
-	err = Validate(cfg)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "notifiers list is empty")
+	err := Validate(mustDecode(t, src))
+	require.ErrorContains(t, err, "notifiers list is empty")
 }
 
 // A route whose match.task names a task that is gone (renamed by an import, or

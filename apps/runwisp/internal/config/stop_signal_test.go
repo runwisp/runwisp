@@ -37,8 +37,7 @@ run = "echo hi"
 stop_signal = "INT"
 `)
 	_, err := Load(cfgPath)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "stop_signal for task job")
+	require.ErrorContains(t, err, "stop_signal for task job")
 }
 
 func TestStopSignal_InheritedAndOverridden(t *testing.T) {
@@ -64,8 +63,7 @@ run = "echo hi"
 stop_signal = "SIGNOPE"
 `)
 	_, err := Load(cfgPath)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "stop_signal for task job")
+	require.ErrorContains(t, err, "stop_signal for task job")
 }
 
 func TestDefaults_InheritSupervisionAndCatchupKeys(t *testing.T) {
@@ -105,6 +103,5 @@ stop_signal = "BANANA"
 run = "echo hi"
 `)
 	_, err := Load(cfgPath)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "defaults.stop_signal")
+	require.ErrorContains(t, err, "defaults.stop_signal")
 }

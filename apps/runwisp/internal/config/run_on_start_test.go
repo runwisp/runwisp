@@ -36,8 +36,7 @@ run = "sleep 1"
 run_on_start = true
 `)
 	_, err := Load(cfgPath)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "run_on_start")
+	require.ErrorContains(t, err, "run_on_start")
 }
 
 func TestRunOnStart_Modes(t *testing.T) {
@@ -68,8 +67,7 @@ func TestRunOnStart_RejectsUnknownValue(t *testing.T) {
 		t.Run(value, func(t *testing.T) {
 			cfgPath, _ := writePlainConfig(t, "[tasks.warm]\nrun = \"echo warm\"\nrun_on_start = "+value+"\n")
 			_, err := Load(cfgPath)
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), `task "warm" has invalid run_on_start`)
+			require.ErrorContains(t, err, `task "warm" has invalid run_on_start`)
 			assert.Contains(t, err.Error(), `valid values are true, false, "daemon", and "boot"`)
 		})
 	}

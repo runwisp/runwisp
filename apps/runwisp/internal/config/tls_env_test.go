@@ -12,76 +12,64 @@ import (
 
 func TestLoadRUNWISPTLSOverride(t *testing.T) {
 	t.Run("unset leaves TOML value untouched", func(t *testing.T) {
-		path := writeTOML(t, `
+		cfg := mustLoadTOML(t, `
 [daemon]
 tls = "off"
 
 [tasks.t]
 run = "/bin/true"
 `)
-		cfg, err := Load(path)
-		require.NoError(t, err)
 		assert.Equal(t, TLSModeOff, cfg.Daemon.TLS)
 	})
 
 	t.Run("unset leaves default off untouched", func(t *testing.T) {
-		path := writeTOML(t, `
+		cfg := mustLoadTOML(t, `
 [tasks.t]
 run = "/bin/true"
 `)
-		cfg, err := Load(path)
-		require.NoError(t, err)
 		assert.Equal(t, TLSModeOff, cfg.Daemon.TLS)
 	})
 
 	t.Run("env off overrides TOML auto", func(t *testing.T) {
 		t.Setenv("RUNWISP_TLS", "off")
-		path := writeTOML(t, `
+		cfg := mustLoadTOML(t, `
 [daemon]
 tls = "auto"
 
 [tasks.t]
 run = "/bin/true"
 `)
-		cfg, err := Load(path)
-		require.NoError(t, err)
 		assert.Equal(t, TLSModeOff, cfg.Daemon.TLS)
 	})
 
 	t.Run("env auto overrides TOML off", func(t *testing.T) {
 		t.Setenv("RUNWISP_TLS", "auto")
-		path := writeTOML(t, `
+		cfg := mustLoadTOML(t, `
 [daemon]
 tls = "off"
 
 [tasks.t]
 run = "/bin/true"
 `)
-		cfg, err := Load(path)
-		require.NoError(t, err)
 		assert.Equal(t, TLSModeAuto, cfg.Daemon.TLS)
 	})
 
 	t.Run("value is case-insensitive and trimmed", func(t *testing.T) {
 		t.Setenv("RUNWISP_TLS", "  OFF  ")
-		path := writeTOML(t, `
+		cfg := mustLoadTOML(t, `
 [tasks.t]
 run = "/bin/true"
 `)
-		cfg, err := Load(path)
-		require.NoError(t, err)
 		assert.Equal(t, TLSModeOff, cfg.Daemon.TLS)
 	})
 
 	t.Run("invalid value is a load error", func(t *testing.T) {
 		t.Setenv("RUNWISP_TLS", "nonsense")
-		path := writeTOML(t, `
+		_, err := loadTOML(t, `
 [tasks.t]
 run = "/bin/true"
 `)
-		_, err := Load(path)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "RUNWISP_TLS")
+		require.ErrorContains(t, err, "RUNWISP_TLS")
 	})
 }
 
@@ -95,8 +83,7 @@ run = "/bin/true"
 func TestValidateTLSOffCertContradiction(t *testing.T) {
 	t.Run("explicit off with cert and key is rejected", func(t *testing.T) {
 		err := validateTLS(&Daemon{TLS: TLSModeOff, TLSCert: "/nonexistent/cert.pem", TLSKey: "/nonexistent/key.pem"})
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), `tls = "off" cannot be combined with tls_cert/tls_key`)
+		require.ErrorContains(t, err, `tls = "off" cannot be combined with tls_cert/tls_key`)
 	})
 
 	t.Run("unset tls with cert and key is not treated as the off contradiction", func(t *testing.T) {
@@ -125,7 +112,7 @@ func TestValidateTLSOffCertContradiction(t *testing.T) {
 	})
 
 	t.Run("full Load rejects explicit off combined with cert and key", func(t *testing.T) {
-		path := writeTOML(t, `
+		_, err := loadTOML(t, `
 [daemon]
 tls = "off"
 tls_cert = "/nonexistent/cert.pem"
@@ -134,8 +121,6 @@ tls_key = "/nonexistent/key.pem"
 [tasks.t]
 run = "/bin/true"
 `)
-		_, err := Load(path)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), `tls = "off" cannot be combined with tls_cert/tls_key`)
+		require.ErrorContains(t, err, `tls = "off" cannot be combined with tls_cert/tls_key`)
 	})
 }

@@ -205,8 +205,7 @@ func TestHealthCheck_Rejections(t *testing.T) {
 func TestHealthCheck_UnknownKeyGetsNoCrossKindHint(t *testing.T) {
 	cfgPath, _ := writePlainConfig(t, "[services.api]\nrun = \"serve\"\n[services.api.health_check]\nrun = \"check\"\nrestart = \"always\"\n")
 	_, err := Load(cfgPath)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), `unknown key "restart"`)
+	require.ErrorContains(t, err, `unknown key "restart"`)
 	assert.NotContains(t, err.Error(), "only valid on")
 }
 
