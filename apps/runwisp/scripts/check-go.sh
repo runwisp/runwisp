@@ -11,6 +11,13 @@ ensure_real_ui_dist
 
 go vet ./...
 
+# PR CI has no macOS runner (.github/workflows/macos.yml tests there nightly),
+# so catch compile, vet and link errors in the macOS code from any host.
+for goarch in amd64 arm64; do
+  CGO_ENABLED=0 GOOS=darwin GOARCH="${goarch}" go vet ./...
+  CGO_ENABLED=0 GOOS=darwin GOARCH="${goarch}" go build -o /dev/null ./cmd/runwisp
+done
+
 # Focused golangci-lint pass (pinned, installed on demand) mirroring the
 # SonarCloud rules we enforce — see .golangci.yml. Runs here so it gates
 # `bun run ci` / `moon run runwisp:check`, not just the SonarCloud scan.

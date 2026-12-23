@@ -22,7 +22,7 @@ mkdir -p "${covdir}"
 # makes coverage counters atomic; it does NOT enable the detector). The detector
 # needs CGO and a C toolchain, so CGO is forced on rather than inherited: an
 # ambient CGO_ENABLED=0 would otherwise make `go test -race` refuse to run.
-# macOS skips it, so the CI Unit Tests job races on ubuntu-latest only. A scalar
+# macOS skips it, so CI races on Linux only, not in the nightly macos.yml. A scalar
 # (not an array) keeps this safe under `set -u` on macOS's bash 3.2 when the
 # flag is empty.
 race_flag=-race

@@ -15,6 +15,8 @@ concurrency:
 permissions:
   contents: read
 
+# macOS runners are often unavailable, so macOS is only cross-checked here
+# (check-go.sh) and tested for real by macos.yml.
 jobs:
   check-generated:
     name: Check Generated Code is Fresh
@@ -74,13 +76,13 @@ jobs:
     # for the full test timeout). ubuntu-latest ships podman, so requirePodman
     # would otherwise run them; skip them everywhere — the in-process SMTP fake
     # covers the no-deps path. Run them locally with podman to exercise real TLS.
-    env: &test-env
+    env:
       RUNWISP_SKIP_PODMAN_TESTS: '1'
     permissions:
       contents: read
       # OIDC token for the tokenless Codecov upload.
       id-token: write
-    steps: &test-steps
+    steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: ./.github/actions/setup
@@ -96,7 +98,6 @@ jobs:
         run: ./node_modules/.bin/moon run runwisp:test
 
       - name: Upload Go coverage
-        if: runner.os == 'Linux'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-go
@@ -105,20 +106,12 @@ jobs:
 
       # Public coverage report, linked from awesome-go. Never fails the build.
       - name: Upload Go coverage to Codecov
-        if: runner.os == 'Linux' && github.event_name == 'push'
+        if: github.event_name == 'push'
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           files: apps/runwisp/coverage.out
           use_oidc: true
           fail_ci_if_error: false
-
-  # A separate job rather than a matrix leg, so Sonar (needs: test) doesn't
-  # wait on the slower macOS runner.
-  test-macos:
-    name: Unit Tests (macos-latest)
-    runs-on: macos-latest
-    env: *test-env
-    steps: *test-steps
 
   test-ui:
     name: UI Unit Tests
@@ -320,12 +313,8 @@ jobs:
           done
 
   e2e:
-    name: Browser E2E Tests (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
+    name: Browser E2E Tests (ubuntu-latest)
+    runs-on: ubuntu-latest
     env:
       PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.playwright-browsers
     steps:
@@ -349,7 +338,7 @@ jobs:
         working-directory: apps/ui
 
       - name: Install Playwright system deps
-        if: steps.playwright-cache.outputs.cache-hit == 'true' && runner.os == 'Linux'
+        if: steps.playwright-cache.outputs.cache-hit == 'true'
         run: bunx playwright install-deps chromium
         working-directory: apps/ui
 
@@ -361,6 +350,6 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: playwright-report-${{ matrix.os }}
+          name: playwright-report
           path: apps/ui/test-results/
           retention-days: 7
