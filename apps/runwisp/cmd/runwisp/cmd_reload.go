@@ -62,8 +62,7 @@ func reloadRunningDaemon(ctx context.Context, f Flags, out io.Writer) error {
 
 	client := apiclient.NewUnix(localAPISocketPath(f))
 	result, err := client.Reload(ctx)
-	var rejected *apiclient.HTTPStatusError
-	if errors.As(err, &rejected) {
+	if _, ok := errors.AsType[*apiclient.HTTPStatusError](err); ok {
 		return fmt.Errorf("reload rejected, nothing changed: %w", err)
 	}
 	if err != nil {

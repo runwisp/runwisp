@@ -246,8 +246,7 @@ func dialRemote(ctx context.Context, baseURL, password string) (*apiclient.Clien
 	// mismatch also surfaces here (it fails the TLS handshake), so translate it
 	// into known-hosts-style guidance instead of a generic "unreachable".
 	if err := client.HealthCheck(ctx); err != nil {
-		var mismatch *apiclient.CertPinMismatchError
-		if errors.As(err, &mismatch) {
+		if mismatch, ok := errors.AsType[*apiclient.CertPinMismatchError](err); ok {
 			return nil, certPinMismatchError(baseURL, mismatch)
 		}
 		return nil, remoteUnreachableError(baseURL, err)

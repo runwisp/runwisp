@@ -41,8 +41,7 @@ func keyPath(key toml.Key) string {
 // library doesn't surface the field name; we walk the wrapped DecodeError
 // list to pull it out.
 func formatDecodeError(err error, located bool) error {
-	var strict *toml.StrictMissingError
-	if errors.As(err, &strict) {
+	if strict, ok := errors.AsType[*toml.StrictMissingError](err); ok {
 		// Surface every unknown key as its own located error so `validate --json`
 		// reports all offending sites, not just the first. Each message carries
 		// its own line/column/key.
@@ -62,8 +61,7 @@ func formatDecodeError(err error, located bool) error {
 		}
 		return &LocatedError{Msg: "failed to parse config file:"}
 	}
-	var decode *toml.DecodeError
-	if errors.As(err, &decode) {
+	if decode, ok := errors.AsType[*toml.DecodeError](err); ok {
 		row, col := position(*decode, located)
 		msg := fmt.Sprintf("failed to parse config file: %s", decode.Error())
 		if !located && len(decode.Key()) > 0 {

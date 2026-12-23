@@ -196,8 +196,7 @@ func cronUntouched(p Plan) string {
 // wireError phrases a failed include_cron insertion. Every case here left the
 // file byte-identical, which is the part the operator needs to hear first.
 func wireError(path string, err error) error {
-	var conflict *configedit.ConflictError
-	if errors.As(err, &conflict) {
+	if conflict, ok := errors.AsType[*configedit.ConflictError](err); ok {
 		return &UserError{
 			Title: fmt.Sprintf("%s would not load with include_cron added — nothing was written", path),
 			Details: conflict.Err.Error() +

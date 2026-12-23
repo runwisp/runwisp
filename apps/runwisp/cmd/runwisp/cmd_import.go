@@ -638,15 +638,13 @@ func stageError(err error, layout configedit.Layout) error {
 				config.StagingIncludeGlob),
 		}
 	}
-	var conflict *configedit.ConflictError
-	if errors.As(err, &conflict) {
+	if conflict, ok := errors.AsType[*configedit.ConflictError](err); ok {
 		return &userFacingError{
 			title:   "import conflicts with your existing config — nothing was written",
 			details: conflict.Err.Error(),
 		}
 	}
-	var preexisting *configedit.PreexistingError
-	if errors.As(err, &preexisting) {
+	if preexisting, ok := errors.AsType[*configedit.PreexistingError](err); ok {
 		return &userFacingError{
 			title: fmt.Sprintf("%s didn't load before this import either — nothing was written", rootName),
 			details: preexisting.Err.Error() +
@@ -661,8 +659,7 @@ func stageError(err error, layout configedit.Layout) error {
 // root config. Both `import --write` and `promote` end here, so the two never
 // drift in how they phrase "we couldn't update your config".
 func configEditError(err error, layout configedit.Layout) error {
-	var write *configedit.WriteError
-	if errors.As(err, &write) {
+	if write, ok := errors.AsType[*configedit.WriteError](err); ok {
 		return &userFacingError{
 			title:   fmt.Sprintf("can't write %s", write.Path),
 			details: write.Err.Error(),

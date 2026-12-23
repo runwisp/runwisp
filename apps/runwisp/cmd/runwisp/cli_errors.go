@@ -80,12 +80,9 @@ var usageErrorMarkers = []string{
 // append the "run --help" hint only where it points somewhere useful.
 func isUsageError(err error) bool {
 	msg := err.Error()
-	for _, marker := range usageErrorMarkers {
-		if strings.Contains(msg, marker) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(usageErrorMarkers, func(marker string) bool {
+		return strings.Contains(msg, marker)
+	})
 }
 
 // daemonNotRunningHint is appended to "daemon not reachable" errors so a
@@ -230,11 +227,7 @@ func (e *userFacingError) Error() string {
 // isUserFacing reports whether err (or any error in its chain) is a
 // userFacingError. Used by the CLI entry point to choose pretty rendering.
 func isUserFacing(err error) (*userFacingError, bool) {
-	var ufe *userFacingError
-	if errors.As(err, &ufe) {
-		return ufe, true
-	}
-	return nil, false
+	return errors.AsType[*userFacingError](err)
 }
 
 // renderError writes a branded error block to w: an "ERROR" badge (matching

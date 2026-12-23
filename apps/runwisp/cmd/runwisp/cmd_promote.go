@@ -141,15 +141,13 @@ func promotableHint(names []string) string {
 // native is an error rather than a silent skip: the operator asked for something
 // specific and deserves to know why it didn't happen.
 func promoteSelectError(err error, cfgPath string) error {
-	var unknown *configedit.UnknownEntryError
-	if errors.As(err, &unknown) {
+	if unknown, ok := errors.AsType[*configedit.UnknownEntryError](err); ok {
 		return &userFacingError{
 			title:   fmt.Sprintf("no task named %q in %s", unknown.Name, cfgPath),
 			details: "Run `runwisp list` to see what's configured. Nothing was written.",
 		}
 	}
-	var notStaged *configedit.NotStagedError
-	if errors.As(err, &notStaged) {
+	if notStaged, ok := errors.AsType[*configedit.NotStagedError](err); ok {
 		if notStaged.File == "" {
 			return &userFacingError{
 				title: fmt.Sprintf("%q isn't a staged task", notStaged.Name),
@@ -169,8 +167,7 @@ func promoteSelectError(err error, cfgPath string) error {
 // promoteError phrases a failed move. Every case here rolled the transaction
 // back, so every file touched is exactly as it was.
 func promoteError(err error, layout configedit.Layout) error {
-	var conflict *configedit.ConflictError
-	if errors.As(err, &conflict) {
+	if conflict, ok := errors.AsType[*configedit.ConflictError](err); ok {
 		return &userFacingError{
 			title: "the promoted config wouldn't load — nothing was written",
 			details: conflict.Err.Error() +
@@ -178,8 +175,7 @@ func promoteError(err error, layout configedit.Layout) error {
 				"please report it at https://github.com/runwisp/runwisp/issues.",
 		}
 	}
-	var mismatch *configedit.CronSourceMismatchError
-	if errors.As(err, &mismatch) {
+	if mismatch, ok := errors.AsType[*configedit.CronSourceMismatchError](err); ok {
 		return &userFacingError{
 			title:   "can't safely promote — a crontab line changed underneath it",
 			details: mismatch.Error() + "\n\nNothing was written. Run `runwisp validate` to see the crontab as it is now, then re-run promote.",
