@@ -5,6 +5,7 @@ package tui
 
 import (
 	"image/color"
+	"slices"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -30,6 +31,23 @@ const modalChromeRows = 6
 // screenHeight tall, leaving a row of margin above and below the box.
 func modalBodyRows(screenHeight int) int {
 	return screenHeight - modalChromeRows - 2
+}
+
+// update scrolls on keys and the wheel, and reports whether the modal should
+// close: on one of closeKeys or a click.
+func (s *modalScroll) update(msg tea.Msg, closeKeys ...string) bool {
+	switch msg := msg.(type) {
+	case tea.KeyPressMsg:
+		if slices.Contains(closeKeys, msg.String()) {
+			return true
+		}
+		s.handleKey(msg.String())
+	case tea.MouseWheelMsg:
+		s.handleWheel(msg)
+	case tea.MouseClickMsg:
+		return true
+	}
+	return false
 }
 
 // handleKey scrolls on the arrow, page and home/end keys.

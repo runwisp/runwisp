@@ -23,34 +23,7 @@ type HelpDialog struct {
 
 // Update reports whether the dialog should close.
 func (d *HelpDialog) Update(msg tea.Msg) (tea.Cmd, bool) {
-	switch msg := msg.(type) {
-	case tea.KeyPressMsg:
-		return nil, d.handleKey(msg.String())
-	case tea.MouseMsg:
-		return nil, d.handleMouse(msg)
-	}
-	return nil, false
-}
-
-// handleKey applies a keypress, returning true on a close key.
-func (d *HelpDialog) handleKey(key string) bool {
-	switch key {
-	case "?", "esc", "enter", "q":
-		return true
-	}
-	d.scroll.handleKey(key)
-	return false
-}
-
-// handleMouse scrolls on the wheel and closes on any other press.
-func (d *HelpDialog) handleMouse(msg tea.MouseMsg) bool {
-	switch msg := msg.(type) {
-	case tea.MouseWheelMsg:
-		d.scroll.handleWheel(msg)
-	case tea.MouseClickMsg:
-		return true
-	}
-	return false
+	return nil, d.scroll.update(msg, "?", "esc", "enter", "q")
 }
 
 func (d *HelpDialog) View(screenWidth, screenHeight int) string {

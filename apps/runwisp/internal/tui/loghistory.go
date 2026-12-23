@@ -51,19 +51,7 @@ const logHistoryVisibleRows = 16
 
 // Update reports true when the dialog should close.
 func (d *LogHistoryDialog) Update(msg tea.Msg) (tea.Cmd, bool) {
-	switch msg := msg.(type) {
-	case tea.KeyPressMsg:
-		switch msg.String() {
-		case "esc", "enter", "q":
-			return nil, true
-		}
-		d.scroll.handleKey(msg.String())
-	case tea.MouseWheelMsg:
-		d.scroll.handleWheel(msg)
-	case tea.MouseClickMsg:
-		return nil, true
-	}
-	return nil, false
+	return nil, d.scroll.update(msg, "esc", "enter", "q")
 }
 
 func (d *LogHistoryDialog) View(screenWidth, screenHeight int) string {

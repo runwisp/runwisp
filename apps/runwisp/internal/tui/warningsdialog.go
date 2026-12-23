@@ -20,19 +20,7 @@ type WarningsDialog struct {
 
 // Update reports whether the dialog should close: on a close key or a click.
 func (d *WarningsDialog) Update(msg tea.Msg) (tea.Cmd, bool) {
-	switch msg := msg.(type) {
-	case tea.KeyPressMsg:
-		switch msg.String() {
-		case "esc", "enter", "q", "w":
-			return nil, true
-		}
-		d.scroll.handleKey(msg.String())
-	case tea.MouseWheelMsg:
-		d.scroll.handleWheel(msg)
-	case tea.MouseClickMsg:
-		return nil, true
-	}
-	return nil, false
+	return nil, d.scroll.update(msg, "esc", "enter", "q", "w")
 }
 
 func (d *WarningsDialog) View(screenWidth, screenHeight int) string {
