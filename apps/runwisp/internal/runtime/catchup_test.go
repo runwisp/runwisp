@@ -45,6 +45,15 @@ func newCatchupDB() *testutil.MockRunRepository {
 	return db
 }
 
+// catchUp runs one catch-up pass over task, which was last registered as reg.
+func catchUp(task *model.Task, reg model.TaskRegistration, now time.Time) (CatchUpResult, *fakeTaskRunner) {
+	db, runner := newCatchupDB(), &fakeTaskRunner{}
+	reg.TaskName = task.Name
+	db.On("EnsureTaskRegistered", mock.Anything, task.Name, now, false).Return(true, nil)
+	db.On("GetTaskRegistration", mock.Anything, task.Name).Return(&reg, nil)
+	return runCatchUp(context.Background(), db, map[string]*model.Task{task.Name: task}, runner, now, time.UTC), runner
+}
+
 func catchupTask(catchUp int) *model.Task {
 	return &model.Task{
 		Name:          "my-task",
@@ -215,25 +224,11 @@ func TestCountMissedTicks_DSTFallbackAnchorInsideRewoundHour(t *testing.T) {
 
 func TestRunMissedTickCatchUp(t *testing.T) {
 	t.Run("policy=latest triggers one run", func(t *testing.T) {
-		db := newCatchupDB()
-		runner := &fakeTaskRunner{}
-
 		now := time.Date(2026, 4, 7, 10, 20, 0, 0, time.UTC) // 4 missed ticks
 
-		lastRun := &model.Run{
-			ID:        "last-run",
-			TaskName:  "my-task",
-			CreatedAt: time.Date(2026, 4, 7, 10, 0, 0, 0, time.UTC),
-		}
+		lastRun := time.Date(2026, 4, 7, 10, 0, 0, 0, time.UTC)
 
-		tasks := map[string]*model.Task{
-			"my-task": catchupTask(1),
-		}
-
-		db.On("EnsureTaskRegistered", mock.Anything, "my-task", now, false).Return(true, nil)
-		db.On("GetTaskRegistration", mock.Anything, "my-task").Return(&model.TaskRegistration{TaskName: "my-task", LastRunAt: &lastRun.CreatedAt}, nil)
-
-		result := runCatchUp(context.Background(), db, tasks, runner, now, time.UTC)
+		result, runner := catchUp(catchupTask(1), model.TaskRegistration{LastRunAt: &lastRun}, now)
 
 		assert.Equal(t, 1, result.Triggered)
 		assert.Len(t, runner.triggers, 1)
@@ -241,25 +236,11 @@ func TestRunMissedTickCatchUp(t *testing.T) {
 	})
 
 	t.Run("policy=all triggers all missed runs", func(t *testing.T) {
-		db := newCatchupDB()
-		runner := &fakeTaskRunner{}
-
 		now := time.Date(2026, 4, 7, 10, 20, 0, 0, time.UTC) // 4 missed ticks
 
-		lastRun := &model.Run{
-			ID:        "last-run",
-			TaskName:  "my-task",
-			CreatedAt: time.Date(2026, 4, 7, 10, 0, 0, 0, time.UTC),
-		}
+		lastRun := time.Date(2026, 4, 7, 10, 0, 0, 0, time.UTC)
 
-		tasks := map[string]*model.Task{
-			"my-task": catchupTask(100),
-		}
-
-		db.On("EnsureTaskRegistered", mock.Anything, "my-task", now, false).Return(true, nil)
-		db.On("GetTaskRegistration", mock.Anything, "my-task").Return(&model.TaskRegistration{TaskName: "my-task", LastRunAt: &lastRun.CreatedAt}, nil)
-
-		result := runCatchUp(context.Background(), db, tasks, runner, now, time.UTC)
+		result, runner := catchUp(catchupTask(100), model.TaskRegistration{LastRunAt: &lastRun}, now)
 
 		assert.Equal(t, 4, result.Triggered)
 		assert.Len(t, runner.triggers, 4)
@@ -272,8 +253,6 @@ func TestRunMissedTickCatchUp(t *testing.T) {
 		// midnight cron pinned to New York fires at 05:00 UTC (EST, UTC-5 in
 		// January); evaluated in UTC it would fire at 00:00 UTC — a different
 		// instant that yields a different missed count over the same window.
-		db := newCatchupDB()
-		runner := &fakeTaskRunner{}
 
 		// Window straddles the offset so the two zones disagree on the count:
 		//   New York midnights (05:00 UTC): Jan 15 05:00 and Jan 16 05:00 both
@@ -282,17 +261,11 @@ func TestRunMissedTickCatchUp(t *testing.T) {
 		anchor := time.Date(2026, 1, 15, 3, 0, 0, 0, time.UTC)
 		now := time.Date(2026, 1, 16, 6, 0, 0, 0, time.UTC)
 
-		lastRun := &model.Run{ID: "last-run", TaskName: "my-task", CreatedAt: anchor}
-
 		task := catchupTask(100)
 		task.Cron = "0 0 * * *"
 		task.Timezone = "America/New_York"
-		tasks := map[string]*model.Task{"my-task": task}
 
-		db.On("EnsureTaskRegistered", mock.Anything, "my-task", now, false).Return(true, nil)
-		db.On("GetTaskRegistration", mock.Anything, "my-task").Return(&model.TaskRegistration{TaskName: "my-task", LastRunAt: &lastRun.CreatedAt}, nil)
-
-		result := runCatchUp(context.Background(), db, tasks, runner, now, time.UTC)
+		result, runner := catchUp(task, model.TaskRegistration{LastRunAt: &anchor}, now)
 
 		assert.Equal(t, 2, result.Triggered,
 			"the New York midnights in the window must be counted in America/New_York, not UTC")
@@ -302,23 +275,11 @@ func TestRunMissedTickCatchUp(t *testing.T) {
 	t.Run("policy=skip records the gap but triggers nothing", func(t *testing.T) {
 		// Detection is independent of the re-run policy: skip alerts on the
 		// miss (one browsable row + notification) while re-firing nothing.
-		db := newCatchupDB()
-		runner := &fakeTaskRunner{}
 
 		now := time.Date(2026, 4, 7, 10, 20, 0, 0, time.UTC) // 4 missed ticks
-		lastRun := &model.Run{
-			ID:        "last-run",
-			TaskName:  "my-task",
-			CreatedAt: time.Date(2026, 4, 7, 10, 0, 0, 0, time.UTC),
-		}
-		tasks := map[string]*model.Task{
-			"my-task": catchupTask(0),
-		}
+		lastRun := time.Date(2026, 4, 7, 10, 0, 0, 0, time.UTC)
 
-		db.On("EnsureTaskRegistered", mock.Anything, "my-task", now, false).Return(true, nil)
-		db.On("GetTaskRegistration", mock.Anything, "my-task").Return(&model.TaskRegistration{TaskName: "my-task", LastRunAt: &lastRun.CreatedAt}, nil)
-
-		result := runCatchUp(context.Background(), db, tasks, runner, now, time.UTC)
+		result, runner := catchUp(catchupTask(0), model.TaskRegistration{LastRunAt: &lastRun}, now)
 
 		assert.Equal(t, 0, result.Triggered, "skip never re-fires a missed tick")
 		assert.Equal(t, 0, result.Errors)
@@ -327,22 +288,12 @@ func TestRunMissedTickCatchUp(t *testing.T) {
 	})
 
 	t.Run("never-run task first startup has no catch-up", func(t *testing.T) {
-		db := newCatchupDB()
-		runner := &fakeTaskRunner{}
-
 		now := time.Date(2026, 4, 7, 10, 20, 0, 0, time.UTC)
-
-		tasks := map[string]*model.Task{
-			"my-task": catchupTask(1),
-		}
 
 		// On first startup EnsureTaskRegistered inserts now; GetTaskRegistration
 		// returns that same timestamp so countMissedTicks yields zero.
-		reg := &model.TaskRegistration{TaskName: "my-task", FirstSeenAt: now}
-		db.On("EnsureTaskRegistered", mock.Anything, "my-task", now, false).Return(true, nil)
-		db.On("GetTaskRegistration", mock.Anything, "my-task").Return(reg, nil)
 
-		result := runCatchUp(context.Background(), db, tasks, runner, now, time.UTC)
+		result, runner := catchUp(catchupTask(1), model.TaskRegistration{FirstSeenAt: now}, now)
 
 		assert.Equal(t, 0, result.Triggered)
 		assert.Empty(t, runner.triggers)
@@ -350,66 +301,32 @@ func TestRunMissedTickCatchUp(t *testing.T) {
 	})
 
 	t.Run("never-run task catches up with policy=latest on subsequent restart", func(t *testing.T) {
-		db := newCatchupDB()
-		runner := &fakeTaskRunner{}
-
 		now := time.Date(2026, 4, 7, 10, 20, 0, 0, time.UTC)
 		firstSeen := time.Date(2026, 4, 7, 10, 0, 0, 0, time.UTC) // 4 missed ticks ago
 
-		tasks := map[string]*model.Task{
-			"my-task": catchupTask(1),
-		}
-
-		reg := &model.TaskRegistration{TaskName: "my-task", FirstSeenAt: firstSeen}
-		db.On("EnsureTaskRegistered", mock.Anything, "my-task", now, false).Return(true, nil)
-		db.On("GetTaskRegistration", mock.Anything, "my-task").Return(reg, nil)
-
-		result := runCatchUp(context.Background(), db, tasks, runner, now, time.UTC)
+		result, runner := catchUp(catchupTask(1), model.TaskRegistration{FirstSeenAt: firstSeen}, now)
 
 		assert.Equal(t, 1, result.Triggered)
 		assert.Len(t, runner.triggers, 1)
 	})
 
 	t.Run("never-run task catches up all missed ticks with policy=all on subsequent restart", func(t *testing.T) {
-		db := newCatchupDB()
-		runner := &fakeTaskRunner{}
-
 		now := time.Date(2026, 4, 7, 10, 20, 0, 0, time.UTC)
 		firstSeen := time.Date(2026, 4, 7, 10, 0, 0, 0, time.UTC) // 4 missed ticks ago
 
-		tasks := map[string]*model.Task{
-			"my-task": catchupTask(100),
-		}
-
-		reg := &model.TaskRegistration{TaskName: "my-task", FirstSeenAt: firstSeen}
-		db.On("EnsureTaskRegistered", mock.Anything, "my-task", now, false).Return(true, nil)
-		db.On("GetTaskRegistration", mock.Anything, "my-task").Return(reg, nil)
-
-		result := runCatchUp(context.Background(), db, tasks, runner, now, time.UTC)
+		result, runner := catchUp(catchupTask(100), model.TaskRegistration{FirstSeenAt: firstSeen}, now)
 
 		assert.Equal(t, 4, result.Triggered)
 		assert.Len(t, runner.triggers, 4)
 	})
 
 	t.Run("catch_up caps the backfill", func(t *testing.T) {
-		db := newCatchupDB()
-		runner := &fakeTaskRunner{}
-
 		now := time.Date(2026, 4, 7, 11, 0, 0, 0, time.UTC) // 12 missed ticks at */5
-		lastRun := &model.Run{
-			ID:        "last-run",
-			TaskName:  "my-task",
-			CreatedAt: time.Date(2026, 4, 7, 10, 0, 0, 0, time.UTC),
-		}
+		lastRun := time.Date(2026, 4, 7, 10, 0, 0, 0, time.UTC)
 
-		task := catchupTask(100)
-		*task.CatchUp = 5
-		tasks := map[string]*model.Task{"my-task": task}
+		task := catchupTask(5)
 
-		db.On("EnsureTaskRegistered", mock.Anything, "my-task", now, false).Return(true, nil)
-		db.On("GetTaskRegistration", mock.Anything, "my-task").Return(&model.TaskRegistration{TaskName: "my-task", LastRunAt: &lastRun.CreatedAt}, nil)
-
-		result := runCatchUp(context.Background(), db, tasks, runner, now, time.UTC)
+		result, runner := catchUp(task, model.TaskRegistration{LastRunAt: &lastRun}, now)
 
 		assert.Equal(t, 5, result.Triggered, "cap of 5 must clamp the 12-tick backlog")
 		assert.Len(t, runner.triggers, 5)
@@ -420,25 +337,15 @@ func TestRunMissedTickCatchUp(t *testing.T) {
 		// stops at the display floor instead of walking all of them, the re-run
 		// caps at catch_up, and the recorded gap is reported honestly as
 		// "at least N+" rather than understated.
-		db := newCatchupDB()
-		runner := &fakeTaskRunner{}
 
 		now := time.Date(2026, 4, 7, 12, 0, 0, 0, time.UTC)
-		lastRun := &model.Run{
-			ID:        "last-run",
-			TaskName:  "my-task",
-			CreatedAt: time.Date(2026, 4, 7, 10, 0, 0, 0, time.UTC),
-		}
+		lastRun := time.Date(2026, 4, 7, 10, 0, 0, 0, time.UTC)
 
 		task := catchupTask(100)
 		task.Cron = "* * * * * *"
 		*task.CatchUp = 5
-		tasks := map[string]*model.Task{"my-task": task}
 
-		db.On("EnsureTaskRegistered", mock.Anything, "my-task", now, false).Return(true, nil)
-		db.On("GetTaskRegistration", mock.Anything, "my-task").Return(&model.TaskRegistration{TaskName: "my-task", LastRunAt: &lastRun.CreatedAt}, nil)
-
-		result := runCatchUp(context.Background(), db, tasks, runner, now, time.UTC)
+		result, runner := catchUp(task, model.TaskRegistration{LastRunAt: &lastRun}, now)
 
 		assert.Equal(t, 5, result.Triggered, "cap of 5 must clamp the per-second backlog")
 		assert.Len(t, runner.triggers, 5)
@@ -452,24 +359,14 @@ func TestRunMissedTickCatchUp(t *testing.T) {
 		// maxCount-th tick — so a rapid restart doesn't re-count and re-alert the
 		// same gap. policy=skip is the exposed case: it triggers no catch-up run
 		// whose CreatedAt=now would otherwise advance the anchor.
-		db := newCatchupDB()
-		runner := &fakeTaskRunner{}
 
 		now := time.Date(2026, 4, 7, 12, 0, 0, 0, time.UTC)
-		lastRun := &model.Run{
-			ID:        "last-run",
-			TaskName:  "my-task",
-			CreatedAt: time.Date(2026, 4, 7, 10, 0, 0, 0, time.UTC), // 7200 per-second ticks
-		}
+		lastRun := time.Date(2026, 4, 7, 10, 0, 0, 0, time.UTC) // 7200 per-second ticks
 
 		task := catchupTask(0)
 		task.Cron = "* * * * * *"
-		tasks := map[string]*model.Task{"my-task": task}
 
-		db.On("EnsureTaskRegistered", mock.Anything, "my-task", now, false).Return(true, nil)
-		db.On("GetTaskRegistration", mock.Anything, "my-task").Return(&model.TaskRegistration{TaskName: "my-task", LastRunAt: &lastRun.CreatedAt}, nil)
-
-		result := runCatchUp(context.Background(), db, tasks, runner, now, time.UTC)
+		result, runner := catchUp(task, model.TaskRegistration{LastRunAt: &lastRun}, now)
 
 		assert.Equal(t, 0, result.Triggered, "skip policy re-runs nothing")
 		require.Len(t, runner.missed, 1)
@@ -477,24 +374,12 @@ func TestRunMissedTickCatchUp(t *testing.T) {
 	})
 
 	t.Run("catch_up above the backlog backfills everything", func(t *testing.T) {
-		db := newCatchupDB()
-		runner := &fakeTaskRunner{}
-
 		now := time.Date(2026, 4, 7, 11, 0, 0, 0, time.UTC) // 12 missed ticks at */5
-		lastRun := &model.Run{
-			ID:        "last-run",
-			TaskName:  "my-task",
-			CreatedAt: time.Date(2026, 4, 7, 10, 0, 0, 0, time.UTC),
-		}
+		lastRun := time.Date(2026, 4, 7, 10, 0, 0, 0, time.UTC)
 
 		task := catchupTask(100)
-		*task.CatchUp = 100
-		tasks := map[string]*model.Task{"my-task": task}
 
-		db.On("EnsureTaskRegistered", mock.Anything, "my-task", now, false).Return(true, nil)
-		db.On("GetTaskRegistration", mock.Anything, "my-task").Return(&model.TaskRegistration{TaskName: "my-task", LastRunAt: &lastRun.CreatedAt}, nil)
-
-		result := runCatchUp(context.Background(), db, tasks, runner, now, time.UTC)
+		result, runner := catchUp(task, model.TaskRegistration{LastRunAt: &lastRun}, now)
 
 		assert.Equal(t, 12, result.Triggered, "backlog under the cap must be backfilled in full")
 		assert.Len(t, runner.triggers, 12)
@@ -579,49 +464,24 @@ func TestRunMissedTickCatchUp(t *testing.T) {
 	})
 
 	t.Run("TriggerRun failure counts as a catch-up error", func(t *testing.T) {
-		db := newCatchupDB()
-		runner := &fakeTaskRunner{}
-
 		now := time.Date(2026, 4, 7, 10, 20, 0, 0, time.UTC) // 4 missed ticks
-		lastRun := &model.Run{
-			ID:        "last-run",
-			TaskName:  "my-task",
-			CreatedAt: time.Date(2026, 4, 7, 10, 0, 0, 0, time.UTC),
-		}
+		lastRun := time.Date(2026, 4, 7, 10, 0, 0, 0, time.UTC)
 
-		tasks := map[string]*model.Task{
-			"my-task": catchupTask(1),
-		}
-
+		db, runner := newCatchupDB(), &fakeTaskRunner{triggerErr: assert.AnError}
 		db.On("EnsureTaskRegistered", mock.Anything, "my-task", now, false).Return(true, nil)
-		db.On("GetTaskRegistration", mock.Anything, "my-task").Return(&model.TaskRegistration{TaskName: "my-task", LastRunAt: &lastRun.CreatedAt}, nil)
-		runner.triggerErr = assert.AnError
+		db.On("GetTaskRegistration", mock.Anything, "my-task").Return(&model.TaskRegistration{TaskName: "my-task", LastRunAt: &lastRun}, nil)
 
-		result := runCatchUp(context.Background(), db, tasks, runner, now, time.UTC)
+		result := runCatchUp(context.Background(), db, map[string]*model.Task{"my-task": catchupTask(1)}, runner, now, time.UTC)
 		assert.Equal(t, 0, result.Triggered)
 		assert.Equal(t, 1, result.Errors)
 	})
 
 	t.Run("no missed ticks no trigger", func(t *testing.T) {
-		db := newCatchupDB()
-		runner := &fakeTaskRunner{}
-
 		now := time.Date(2026, 4, 7, 10, 3, 0, 0, time.UTC) // 0 missed ticks
 
-		lastRun := &model.Run{
-			ID:        "last-run",
-			TaskName:  "my-task",
-			CreatedAt: time.Date(2026, 4, 7, 10, 0, 0, 0, time.UTC),
-		}
+		lastRun := time.Date(2026, 4, 7, 10, 0, 0, 0, time.UTC)
 
-		tasks := map[string]*model.Task{
-			"my-task": catchupTask(1),
-		}
-
-		db.On("EnsureTaskRegistered", mock.Anything, "my-task", now, false).Return(true, nil)
-		db.On("GetTaskRegistration", mock.Anything, "my-task").Return(&model.TaskRegistration{TaskName: "my-task", LastRunAt: &lastRun.CreatedAt}, nil)
-
-		result := runCatchUp(context.Background(), db, tasks, runner, now, time.UTC)
+		result, runner := catchUp(catchupTask(1), model.TaskRegistration{LastRunAt: &lastRun}, now)
 
 		assert.Equal(t, 0, result.Triggered)
 		assert.Empty(t, runner.triggers)
@@ -629,21 +489,10 @@ func TestRunMissedTickCatchUp(t *testing.T) {
 	})
 
 	t.Run("records one missed row anchored at the latest tick with the detected count", func(t *testing.T) {
-		db := newCatchupDB()
-		runner := &fakeTaskRunner{}
-
 		now := time.Date(2026, 4, 7, 10, 20, 0, 0, time.UTC) // 4 missed ticks at */5
-		lastRun := &model.Run{
-			ID:        "last-run",
-			TaskName:  "my-task",
-			CreatedAt: time.Date(2026, 4, 7, 10, 0, 0, 0, time.UTC),
-		}
-		tasks := map[string]*model.Task{"my-task": catchupTask(1)}
+		lastRun := time.Date(2026, 4, 7, 10, 0, 0, 0, time.UTC)
 
-		db.On("EnsureTaskRegistered", mock.Anything, "my-task", now, false).Return(true, nil)
-		db.On("GetTaskRegistration", mock.Anything, "my-task").Return(&model.TaskRegistration{TaskName: "my-task", LastRunAt: &lastRun.CreatedAt}, nil)
-
-		runCatchUp(context.Background(), db, tasks, runner, now, time.UTC)
+		_, runner := catchUp(catchupTask(1), model.TaskRegistration{LastRunAt: &lastRun}, now)
 
 		require.Len(t, runner.missed, 1)
 		gotTick, gotReason := runner.missed[0].scheduledAt, runner.missed[0].reason
@@ -655,23 +504,11 @@ func TestRunMissedTickCatchUp(t *testing.T) {
 	})
 
 	t.Run("capped reason reports the full detected count, not the trigger count", func(t *testing.T) {
-		db := newCatchupDB()
-		runner := &fakeTaskRunner{}
-
 		now := time.Date(2026, 4, 7, 11, 0, 0, 0, time.UTC) // 12 missed ticks at */5
-		lastRun := &model.Run{
-			ID:        "last-run",
-			TaskName:  "my-task",
-			CreatedAt: time.Date(2026, 4, 7, 10, 0, 0, 0, time.UTC),
-		}
-		task := catchupTask(100)
-		*task.CatchUp = 5
-		tasks := map[string]*model.Task{"my-task": task}
+		lastRun := time.Date(2026, 4, 7, 10, 0, 0, 0, time.UTC)
+		task := catchupTask(5)
 
-		db.On("EnsureTaskRegistered", mock.Anything, "my-task", now, false).Return(true, nil)
-		db.On("GetTaskRegistration", mock.Anything, "my-task").Return(&model.TaskRegistration{TaskName: "my-task", LastRunAt: &lastRun.CreatedAt}, nil)
-
-		runCatchUp(context.Background(), db, tasks, runner, now, time.UTC)
+		_, runner := catchUp(task, model.TaskRegistration{LastRunAt: &lastRun}, now)
 
 		require.Len(t, runner.missed, 1)
 		gotReason := runner.missed[0].reason
