@@ -668,12 +668,12 @@ func (m *Model) resolveTaskName() string {
 	return name
 }
 
-// copyExecField copies the focused meta field value in the execution detail view.
-func (m *Model) copyExecField() tea.Cmd {
+// copyExecField copies a meta field value of the execution detail view.
+func (m *Model) copyExecField(field execlist.HeaderFocusItem) tea.Cmd {
 	if m.execView == nil {
 		return nil
 	}
-	value := m.execView.CopyableValue()
+	value := m.execView.CopyValueFor(field)
 	if value == "" {
 		return nil
 	}

@@ -309,25 +309,5 @@ func (m Model) handleExecViewClick(x, y int) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(m.focusMainPanel(), m.execView.Chat.Click(chatX, chatY))
 	}
 
-	switch m.execView.HitAt(x, y) {
-	case execlist.HeaderFocusBack:
-		return m, m.closeExecView()
-	case execlist.HeaderFocusID, execlist.HeaderFocusStarted, execlist.HeaderFocusDuration:
-		return m, m.dialogs.CopyToClipboard(m.execView.CopyValueFor(m.execView.HitAt(x, y)))
-	case execlist.HeaderFocusParams:
-		return m, m.showRunParams()
-	case execlist.HeaderFocusView:
-		newM, cmd, _ := handleKeyC(m, tea.KeyPressMsg{})
-		return newM, cmd
-	case execlist.HeaderFocusAction:
-		if ca, ok := actionConfirm(m.execView.Action()); ok {
-			return m, m.confirmAction(ca)
-		}
-	case execlist.HeaderFocusDelete:
-		if m.execView.CanDelete() {
-			return m, m.confirmAction(confirmActionDelete)
-		}
-	}
-
-	return m, nil
+	return m, m.activateHeader(m.execView.HitAt(x, y))
 }

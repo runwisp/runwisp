@@ -408,10 +408,10 @@ func TestHandleKeyEnterHeader_FocusBack(t *testing.T) {
 	}
 }
 
-// ─── handleKeyEnterActionButton ───────────────────────────────────────────────
+// ─── handleKeyEnterHeader: action button ──────────────────────────────────────
 
 // TestHandleKeyEnterActionButton_NilClient_Actions covers the four ev.Action()
-// branches that route through confirmAction → nil-client guard → nil cmd.
+// branches that route through runExecAction → nil-client guard → nil cmd.
 // Each row picks an execView state that produces a distinct Action() and
 // verifies the handler still reports handled=true.
 func TestHandleKeyEnterActionButton_NilClient_Actions(t *testing.T) {
@@ -454,9 +454,10 @@ func TestHandleKeyEnterActionButton_NilClient_Actions(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			m := newTestModel(nil)
 			ev := tt.make()
+			ev.HeaderFocus = execlist.HeaderFocusAction
 			m.execView = &ev
 
-			_, cmd, handled := handleKeyEnterActionButton(m)
+			_, cmd, handled := handleKeyEnterHeader(m)
 			if !handled {
 				t.Fatal("expected handled=true")
 			}

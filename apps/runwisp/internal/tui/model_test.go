@@ -54,7 +54,7 @@ func TestModel_Guards(t *testing.T) {
 
 	t.Run("copyExecField with nil execView returns nil", func(t *testing.T) {
 		m := newTestModel(nil)
-		if m.copyExecField() != nil {
+		if m.copyExecField(execlist.HeaderFocusID) != nil {
 			t.Fatal("expected nil cmd when no execView")
 		}
 	})

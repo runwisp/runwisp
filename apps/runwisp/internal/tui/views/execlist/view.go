@@ -370,10 +370,6 @@ func (v *ExecView) hasParams() bool {
 	return v.Run != nil && len(v.Run.Params) > 0 && !v.paramsHidden
 }
 
-func (v *ExecView) CopyableValue() string {
-	return v.CopyValueFor(v.HeaderFocus)
-}
-
 func (v *ExecView) CopyValueFor(f HeaderFocusItem) string {
 	if v.Run == nil {
 		return ""

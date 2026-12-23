@@ -15,35 +15,6 @@ import (
 
 const doubleClickThreshold = 400 * time.Millisecond
 
-type confirmAction int
-
-const (
-	confirmActionTrigger confirmAction = iota
-	confirmActionStop
-	confirmActionRetry
-	confirmActionRestartService
-	confirmActionStopService
-	confirmActionDelete
-)
-
-// actionConfirm maps the exec view's header action button to its confirm
-// constant. Single source of truth shared by mouse-click and Enter handling
-// so the two paths can never drift. The Delete button is a separate header
-// item (HeaderFocusDelete), not an Action.
-func actionConfirm(a execlist.Action) (confirmAction, bool) {
-	switch a {
-	case execlist.ActionStop:
-		return confirmActionStop, true
-	case execlist.ActionStopService:
-		return confirmActionStopService, true
-	case execlist.ActionRetry:
-		return confirmActionRetry, true
-	case execlist.ActionRestartService:
-		return confirmActionRestartService, true
-	}
-	return 0, false
-}
-
 func (m *Model) focusSidebar() tea.Cmd {
 	m.panelFocus = uikit.PanelSidebar
 	m.sidebar.SetFocused(true)
@@ -164,20 +135,37 @@ func (m *Model) showDangerConfirm(title, message string, onConfirm tea.Cmd) tea.
 	return nil
 }
 
-func (m *Model) confirmAction(action confirmAction) tea.Cmd {
-	switch action {
-	case confirmActionTrigger:
-		return m.triggerRun(m.resolveTaskName())
-	case confirmActionRestartService:
-		return m.confirmRestartService(m.resolveTaskName())
-	case confirmActionStopService:
-		return m.confirmStopService(m.resolveTaskName())
-	case confirmActionStop:
-		return m.confirmStop()
-	case confirmActionRetry:
-		return m.retryRun()
-	case confirmActionDelete:
+// activateHeader does what a click on an exec view header item does, or Enter
+// with the item focused.
+func (m *Model) activateHeader(item execlist.HeaderFocusItem) tea.Cmd {
+	switch item {
+	case execlist.HeaderFocusBack:
+		return m.closeExecView()
+	case execlist.HeaderFocusAction:
+		return m.runExecAction(m.execView.Action())
+	case execlist.HeaderFocusDelete:
 		return m.deleteCurrentRun()
+	case execlist.HeaderFocusStarted, execlist.HeaderFocusDuration, execlist.HeaderFocusID:
+		return m.copyExecField(item)
+	case execlist.HeaderFocusParams:
+		return m.showRunParams()
+	case execlist.HeaderFocusView:
+		m.toggleChatLog()
+	}
+	return nil
+}
+
+// runExecAction asks to confirm an action of the exec view's action button.
+func (m *Model) runExecAction(action execlist.Action) tea.Cmd {
+	switch action {
+	case execlist.ActionStop:
+		return m.confirmStop()
+	case execlist.ActionStopService:
+		return m.confirmStopService(m.resolveTaskName())
+	case execlist.ActionRetry:
+		return m.retryRun()
+	case execlist.ActionRestartService:
+		return m.confirmRestartService(m.resolveTaskName())
 	}
 	return nil
 }

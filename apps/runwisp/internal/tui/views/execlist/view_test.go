@@ -240,13 +240,13 @@ func TestExecView_CopyableValue(t *testing.T) {
 	ev := newSizedExecView(80, 24)
 
 	ev.HeaderFocus = HeaderFocusID
-	val := ev.CopyableValue()
+	val := ev.CopyValueFor(ev.HeaderFocus)
 	if val != ev.Run.ID {
 		t.Fatalf("expected run ID, got %q", val)
 	}
 
 	ev.HeaderFocus = HeaderFocusNone
-	val = ev.CopyableValue()
+	val = ev.CopyValueFor(ev.HeaderFocus)
 	if val != "" {
 		t.Fatalf("expected empty for HeaderFocusNone, got %q", val)
 	}
