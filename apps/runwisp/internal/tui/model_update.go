@@ -873,7 +873,8 @@ func (m *Model) handleRunDeleted(evt apiclient.RunStreamEvent) tea.Cmd {
 	if m.viewingRun(del.RunID) {
 		m.closeExecView()
 	}
-	return tea.Batch(m.scheduleActivityRefetch(), m.streams.FetchTaskState())
+	m.runsDeleted = true
+	return m.scheduleActivityRefetch()
 }
 
 // resyncEventType means events were lost (a daemon restart, or a gap past the

@@ -15,8 +15,10 @@ import (
 	"io"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
@@ -36,6 +38,9 @@ type Turn struct {
 	// long one stays open before the turn ends with ErrNeedsInput.
 	Answers <-chan Answer
 	AskWait time.Duration
+	// StayOpen reports, once the turn is over, that its open questions may still
+	// be answered: it was cut short, but no person stopped it. Optional.
+	StayOpen func() bool
 	// Granted are the calls that need no question, as ChatBlock.Call; one mapped
 	// to false is allowed only once.
 	Granted map[string]bool
@@ -91,7 +96,7 @@ func (t Turn) Run(stdin io.WriteCloser, stdout io.Reader, sink Sink, now func() 
 	} else {
 		err = runClaude(t, stdin, stdout, blocks)
 	}
-	if errors.Is(err, ErrNeedsInput) {
+	if errors.Is(err, ErrNeedsInput) || t.StayOpen != nil && t.StayOpen() {
 		blocks.keepWaiting()
 	}
 	blocks.closeAll()
@@ -115,9 +120,11 @@ func (b *blocks) update(id string, kind model.ChatBlockKind, change func(*model.
 		b.order = append(b.order, id)
 	}
 	change(&block)
-	block.Text, block.Input = b.sink.Redact(block.Text), b.sink.Redact(block.Input)
+	block.Text, block.Input = b.sink.Redact(block.Text), visible(b.sink.Redact(block.Input))
 	block.Output = b.sink.Redact(block.Output)
-	if block.Status != model.ChatWaiting { // a person has to see all of what they allow
+	if block.Status == model.ChatWaiting { // a person has to see all of what they allow
+		block.Output = visible(block.Output)
+	} else {
 		block.Output = clip(block.Output)
 	}
 	if block.Status == model.ChatRunning || block.Status == model.ChatWaiting {
@@ -144,6 +151,24 @@ func (b *blocks) closeAll() {
 			b.update(id, block.Kind, func(bl *model.ChatBlock) { bl.Status = model.ChatFailed })
 		}
 	}
+}
+
+// visible writes out what a terminal or browser would hide or act on, such as
+// \x1b or a text direction override, so a call can't look like another one.
+func visible(s string) string {
+	hidden := func(r rune) bool { return r != '\n' && r != '\t' && !unicode.IsPrint(r) }
+	if !strings.ContainsFunc(s, hidden) {
+		return s
+	}
+	var b strings.Builder
+	for _, r := range s {
+		if hidden(r) {
+			b.WriteString(strings.Trim(strconv.QuoteRune(r), "'"))
+		} else {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }
 
 // clip keeps the end of a tool's output: a command says there how it went.

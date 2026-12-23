@@ -227,3 +227,12 @@ func TestTailBuffer_DropsSplitRune(t *testing.T) {
 	_, _ = tb.Write([]byte("aé€")) // a(1) é(2) €(3): the cut lands inside é
 	assert.Equal(t, "€", tb.String())
 }
+
+// A tail that starts inside a secret must not show the rest of it.
+func TestTailBuffer_RedactsACutSecret(t *testing.T) {
+	redact := newSecretRedactor(map[string]string{"TOKEN": "hunter2"})
+	tb := &tailBuffer{max: 10}
+	_, _ = tb.Write([]byte("token hunter2 is bad"))
+	assert.Equal(t, " is bad", tb.redacted(redact))
+	assert.Equal(t, "er2 is bad", tb.redacted(nil))
+}

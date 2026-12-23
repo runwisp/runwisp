@@ -192,6 +192,9 @@ func renderSettings(w io.Writer, p Plan) {
 // PromptQuestion names the unit being retired, so the operator never approves a
 // bare "Proceed?" before cron stops.
 func PromptQuestion(p Plan) string {
+	if !p.pending(StepInstallService) && p.Evidence.DaemonStale {
+		return "Reload RunWisp?"
+	}
 	if p.MasksCron {
 		return fmt.Sprintf("Take over from %s?", unitNames(p.Evidence.CronUnit))
 	}

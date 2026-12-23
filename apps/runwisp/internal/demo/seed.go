@@ -659,7 +659,8 @@ func (s *seeder) execute(ctx context.Context, task *model.Task, run *model.Run, 
 				run.ChatID, run.AgentSession = new(model.OrDefault(run.ChatID, run.ID)), &session
 			}
 		},
-		Waiting: func(string, string) {},
+		Waiting:      func(string, string) {},
+		ShuttingDown: func() bool { return false },
 	})
 
 	res := exec.Execute(ctx, s.stubbed(task, start, budget, clockPath), run)

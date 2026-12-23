@@ -89,7 +89,8 @@ type Model struct {
 	sending bool
 	sendErr string
 	asked   string // the open question
-	choice  int    // the picked answer to it, -1 for none
+	askedAt time.Time
+	choice  int // the picked answer to it, -1 for none
 
 	w, h   int
 	scroll int
@@ -382,9 +383,13 @@ func (m *Model) post(message string) tea.Cmd {
 	})
 }
 
+// answerDelay keeps the second click of a double click from answering a question
+// that has only just replaced another.
+const answerDelay = 500 * time.Millisecond
+
 func (m *Model) answer(answer model.ChatAnswer) tea.Cmd {
 	question := m.question()
-	if question == nil || m.sending {
+	if question == nil || m.sending || time.Since(m.askedAt) < answerDelay {
 		return nil
 	}
 	client, ctx, block := m.cfg.Client, m.ctx, question.ID

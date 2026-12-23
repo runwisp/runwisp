@@ -61,15 +61,15 @@ func (a *asks) ask(blockID, call string, show func(*model.ChatBlock), respond fu
 		return respond(false) // a block shows one question; replacing it would leave the first unanswered
 	}
 	a.waiting[blockID] = respond
-	var asked string
 	a.blocks.update(blockID, model.ChatTool, func(bl *model.ChatBlock) {
 		show(bl)
 		bl.Status, bl.Call = model.ChatWaiting, call
-		asked = headline(bl.Tool + ": " + bl.Input)
 	})
 	if len(a.waiting) == 1 {
 		a.overdue = time.After(a.wait)
-		a.blocks.sink.Waiting(asked)
+		// The stored block's secrets are hidden already; a cut one wouldn't be found.
+		bl := a.blocks.open[blockID]
+		a.blocks.sink.Waiting(headline(bl.Tool + ": " + bl.Input))
 	}
 	return nil
 }

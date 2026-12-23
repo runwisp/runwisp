@@ -60,7 +60,7 @@
                 <Button
                     variant="primary"
                     size="sm"
-                    disabled={session.sending}
+                    disabled={!session.canAnswer}
                     onclick={() => session.answer("allow")}
                 >
                     Allow
@@ -68,7 +68,7 @@
                 <Button
                     size="sm"
                     variant="secondary"
-                    disabled={session.sending}
+                    disabled={!session.canAnswer}
                     title="Don't ask again in this chat for exactly this"
                     onclick={() => session.answer("allow_in_chat")}
                 >
@@ -77,7 +77,7 @@
                 <Button
                     size="sm"
                     variant="danger"
-                    disabled={session.sending}
+                    disabled={!session.canAnswer}
                     onclick={() => session.answer("deny")}
                 >
                     Deny

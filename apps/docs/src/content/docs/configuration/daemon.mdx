@@ -458,7 +458,9 @@ A glob picks only the files cron would read:
   distro lines such as `test -x /usr/sbin/anacron || run-parts …` or
   `test -e /run/systemd/system || …` are not imported when their own test
   shows they would skip. `runwisp import cron` and `runwisp takeover` list
-  them. `runwisp reload` imports them again once that changes. A date that never
+  them. `runwisp reload` imports them again once that changes. A job with any
+  other test, such as `[ -d /mnt/usb ] && …`, is imported, and the test decides
+  at each run. A date that never
   comes, such as `0 0 31 2 *`, is left out the same way.
 - **Files anyone could edit are refused.** A group- or world-writable crontab,
   or one with an unrelated owner, is skipped, as cron does. Spool directories

@@ -174,7 +174,7 @@ func (r *RoutingExecutor) probe(ctx context.Context, probe *model.Task, watched 
 
 	res := ProbeResult{
 		ExecuteResult:  *classifyExecuteResult(ctx, "", exitCode, waitErr),
-		Output:         redactor.text(tail.String()),
+		Output:         tail.redacted(redactor),
 		MatchedPattern: matcher.pattern(),
 	}
 	res.OutputMatched = res.MatchedPattern != ""
@@ -222,4 +222,24 @@ func (t *tailBuffer) String() string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return strings.ToValidUTF8(string(t.buf), "")
+}
+
+// redacted is the tail with s's secrets masked, and without the end of one that
+// the cut left at its start.
+func (t *tailBuffer) redacted(s *secretRedactor) string {
+	t.mu.Lock()
+	tail := string(t.buf)
+	t.mu.Unlock()
+	if s != nil && len(tail) == t.max {
+		rest := 0
+		for _, v := range s.values {
+			for i := 1; i < len(v) && len(v)-i > rest; i++ {
+				if strings.HasPrefix(tail, v[i:]) {
+					rest = len(v) - i
+				}
+			}
+		}
+		tail = tail[rest:]
+	}
+	return s.text(strings.ToValidUTF8(tail, ""))
 }

@@ -50,6 +50,7 @@ type fixture struct {
 	// `runwisp stop` leaves behind.
 	serviceStopped bool
 	daemonRunning  bool
+	daemonStale    bool
 	// unitDisabled reports a matching unit file that systemd has not loaded and
 	// enabled: what a takeover that died at `systemctl daemon-reload` leaves.
 	unitDisabled bool
@@ -128,6 +129,7 @@ func (fx fixture) build(t *testing.T) (*Cutover, *autostartfake.Installer, strin
 		HasCrontab:    func() bool { return !fx.noCrontab },
 		Preflight:     func(context.Context) (bool, error) { return false, nil },
 		DaemonRunning: func() bool { return fx.daemonRunning },
+		DaemonStale:   func(context.Context) bool { return fx.daemonStale },
 		Reload:        func(context.Context) error { inst.Calls = append(inst.Calls, "reload"); return nil },
 		MarkBootRan:   func(string) error { inst.Calls = append(inst.Calls, "mark-boot"); return nil },
 		WriteConfig: func(path string, patterns []string) error {

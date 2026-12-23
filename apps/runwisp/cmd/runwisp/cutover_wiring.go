@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/runwisp/runwisp/apps/runwisp/internal/apiclient"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/autostart"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/bootid"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/config"
@@ -42,8 +43,12 @@ func newCutover(f Flags, deps autostart.Deps, installer autostart.Installer, opt
 		},
 		ReloadCommand: sudoRunwispFor(opts.Binary, "reload"),
 		DaemonRunning: func() bool { return isDaemonRunning(f) },
-		Reload:        func(ctx context.Context) error { return reloadRunningDaemon(ctx, f, deps.Stdout) },
-		MarkBootRan:   func(cfgPath string) error { return markCronBootTasksRan(cfgPath, opts.DataDir) },
+		DaemonStale: func(ctx context.Context) bool {
+			info, err := apiclient.NewUnix(localAPISocketPath(f)).GetDaemonInfo(ctx)
+			return err == nil && (info.ConfigStale || len(info.CronChanged) > 0)
+		},
+		Reload:      func(ctx context.Context) error { return reloadRunningDaemon(ctx, f, deps.Stdout) },
+		MarkBootRan: func(cfgPath string) error { return markCronBootTasksRan(cfgPath, opts.DataDir) },
 	}
 	for _, tweak := range tweaks {
 		tweak(&cd)

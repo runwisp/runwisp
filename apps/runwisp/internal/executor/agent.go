@@ -150,6 +150,9 @@ func (r *RoutingExecutor) driveAgent(ctx context.Context, killer *runKiller, tas
 		r.onProcessStarted(run.ID, proc)
 	}
 	stopSampling := r.track(task, run, proc)
+	turn.StayOpen = func() bool {
+		return errors.Is(ctx.Err(), context.DeadlineExceeded) || ctx.Err() != nil && r.agentHooks.ShuttingDown()
+	}
 
 	stderrTail := &tailBuffer{max: probeOutputTail}
 	var stderr sync.WaitGroup
@@ -161,7 +164,7 @@ func (r *RoutingExecutor) driveAgent(ctx context.Context, killer *runKiller, tas
 	turnErr = turn.Run(stdin, proc.Stdout, agent.Sink{
 		Session: func(id string) { r.agentHooks.Session(run.ID, id) },
 		Block:   chat.put,
-		Waiting: func(asked string) { r.agentHooks.Waiting(run.ID, chat.redact.text(asked)) },
+		Waiting: func(asked string) { r.agentHooks.Waiting(run.ID, asked) },
 		Redact:  chat.redact.text,
 	}, r.clock)
 	close(chat.turnOver)
@@ -175,7 +178,7 @@ func (r *RoutingExecutor) driveAgent(ctx context.Context, killer *runKiller, tas
 	stopLeftovers(proc.Pid)
 
 	if errors.Is(turnErr, agent.ErrEnded) {
-		if said := chat.redact.text(strings.TrimSpace(stderrTail.String())); said != "" {
+		if said := strings.TrimSpace(stderrTail.redacted(chat.redact)); said != "" {
 			turnErr = &agent.Error{Message: said}
 		}
 	}

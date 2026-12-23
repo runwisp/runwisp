@@ -22,8 +22,9 @@ import (
 // the real jobs. A nil stat means the crontab isn't this machine's, so no guard
 // is evaluated.
 //
-// ponytail: recognizes only the stock shapes above, with -e/-d/-f/-x tests.
-// Anything else is imported as written. Add shapes when a distro ships one.
+// ponytail: recognizes only the stock shapes above, and only tests of what
+// stays the same between two runs (see fileTest.lasting). Anything else is
+// imported as written. Add shapes when a distro ships one.
 func noopGuard(command string, stat func(string) (fs.FileInfo, error)) (reason string, noop bool) {
 	if stat == nil {
 		return "", false
@@ -173,11 +174,21 @@ func parseFileTest(tokens []string) (t fileTest, n int, ok bool) {
 		return t, 0, false
 	}
 	t.op, t.path = tokens[n], tokens[n+1]
-	// A relative or quoted path depends on more than this host.
-	if !slices.Contains([]string{"-e", "-d", "-f", "-x"}, t.op) || !strings.HasPrefix(t.path, "/") {
-		return t, 0, false
+	return t, n + 2, t.lasting()
+}
+
+// lasting reports whether the test asks how this machine is set up: booted with
+// systemd, or a package's program installed. Any other file, such as a flag, a
+// mount or the operator's own script, may be there at the next run, so its job
+// has to be imported.
+func (t fileTest) lasting() bool {
+	if strings.TrimSuffix(t.path, ";") == "/run/systemd/system" {
+		return t.op == "-e" || t.op == "-d"
 	}
-	return t, n + 2, true
+	return t.op == "-x" && !strings.HasPrefix(t.path, "/usr/local/") &&
+		slices.ContainsFunc([]string{"/usr/", "/bin/", "/sbin/", "/etc/init.d/"}, func(dir string) bool {
+			return strings.HasPrefix(t.path, dir)
+		})
 }
 
 func (g guardTest) anyNegated() bool {
@@ -206,8 +217,6 @@ func (t fileTest) eval(stat func(string) (fs.FileInfo, error)) bool {
 	switch t.op {
 	case "-d":
 		return info.IsDir()
-	case "-f":
-		return info.Mode().IsRegular()
 	case "-x":
 		return info.Mode()&0o111 != 0
 	}
@@ -218,7 +227,6 @@ func (t fileTest) describe(holds bool) string {
 	what := map[string][2]string{
 		"-e": {"exists", "does not exist"},
 		"-d": {"is a directory", "is not a directory"},
-		"-f": {"is a file", "is not a file"},
 		"-x": {"is executable", "is not executable"},
 	}[t.op]
 	if holds {

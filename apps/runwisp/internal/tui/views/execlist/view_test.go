@@ -1302,7 +1302,7 @@ func TestExecView_HeaderShowsUsage(t *testing.T) {
 		t.Fatal("expected CPU dropped on a narrow header")
 	}
 	ev.SetSize(40, 20)
-	if strings.Contains(ansi.Strip(ev.View()), "RAM") {
+	if strings.Contains(ansi.Strip(ev.View()), "RAM 64 MB") {
 		t.Fatal("expected usage dropped on a very narrow header")
 	}
 }

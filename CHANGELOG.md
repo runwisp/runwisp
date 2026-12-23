@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `exitCode` is left out of the REST API and `--json` output until a run has ended. It used to be `0`.
 - The overview in the web UI and the TUI counts paused and stopped tasks apart from healthy ones.
 - A `cron` range that starts with `*` or `?` (such as `*-5`) is rejected.
+  Migration: write what you meant, such as `0-5`, or `*` for every value. `runwisp validate` finds such lines.
 
 ### Fixed
 
@@ -51,6 +52,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `runwisp takeover` works on machines with systemd-cron, vixie-cron or dcron, and on openSUSE. It stops with an explanation when cron runs outside systemd.
 - `runwisp takeover` and `runwisp service install` copy a binary from `/root` or `/home` to `/usr/local/bin`, so the service also starts where SELinux is enforcing.
 - `runwisp takeover` lists the files and lines cron itself ignores and carries on, where it used to stop.
+- Run again after a crontab edit, `runwisp takeover` reloads the daemon, so the edit takes effect.
+- Crontab lines that test for a file or folder of yours first, such as `if [ -d /mnt/usb ]; then …`, are imported even while it is missing.
 - `runwisp takeover` and `runwisp service install` print commands with the full path where sudo doesn't find `runwisp`, as on RHEL and openSUSE.
 - Crontabs read with `include_cron` or `runwisp import cron` can use random ranges such as `0~30 4 * * *`, and lines that start with `-`.
 - `include_cron` reads files in `/etc/cron.d` that are symlinks owned by root.

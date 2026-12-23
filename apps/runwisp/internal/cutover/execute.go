@@ -73,7 +73,7 @@ func (c *Cutover) Execute(ctx context.Context, p Plan, out io.Writer) (Result, e
 	}
 
 	if p.pending(StepReloadRunningDaemon) {
-		fmt.Fprintln(out, "Reloading the running daemon so the held jobs become RunWisp's...")
+		fmt.Fprintln(out, "Reloading the running daemon...")
 		if err := c.deps.Reload(ctx); err != nil {
 			return res, err
 		}

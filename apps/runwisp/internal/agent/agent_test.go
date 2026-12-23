@@ -112,6 +112,7 @@ func TestTurnErrors(t *testing.T) {
 		{claude, "claude_signed_out", model.ChatSignedOut, "Not logged in", true},
 		{claude, "claude_expired", model.ChatExpired, "No conversation found", false},
 		{codex, "codex_signed_out", model.ChatSignedOut, "sign in again", true},
+		{codex, "codex_never_signed_in", model.ChatSignedOut, "401 Unauthorized", true},
 	} {
 		t.Run(tc.fixture, func(t *testing.T) {
 			r := replay(t, tc.turn, tc.fixture)
@@ -133,6 +134,18 @@ func TestCutShort(t *testing.T) {
 	r = run(t, claude, strings.NewReader(half), nil)
 	assert.ErrorIs(t, r.err, ErrEnded)
 	assert.Equal(t, []string{"tool failed Bash sleep 9|"}, r.lines())
+}
+
+func TestCutShortWhileAsking(t *testing.T) {
+	const asks = `{"type":"control_request","request_id":"r","request":{"subtype":"can_use_tool","tool_name":"Bash","tool_use_id":"t1","input":{"command":"ls"}}}` + "\n"
+	for stayOpen, status := range map[bool]model.ChatBlockStatus{true: model.ChatWaiting, false: model.ChatFailed} {
+		turn := claude
+		turn.Permissions, turn.AskWait = model.AgentAsk, time.Hour
+		turn.StayOpen = func() bool { return stayOpen }
+		r := run(t, turn, strings.NewReader(asks), nil)
+		require.ErrorIs(t, r.err, ErrEnded)
+		assert.Equal(t, status, r.blocks[0].Status)
+	}
 }
 
 // A CLI that stays open after its turn (a forgotten dev server) is not waited
@@ -225,9 +238,18 @@ func conversation(t *testing.T, turn Turn, first, next string) result {
 	answers := make(chan Answer)
 	turn.Answers = answers
 	stdoutR, stdoutW := io.Pipe()
-	go func() { _, _ = io.WriteString(stdoutW, first) }()
+	said := make(chan struct{})
+	go func() {
+		// A line is only read once the turn has taken in the one before, so the
+		// empty one at the end means it has all of first.
+		for line := range strings.Lines(first + "\n") {
+			_, _ = io.WriteString(stdoutW, line)
+		}
+		close(said)
+	}()
 	return runAsking(t, turn, stdoutR, nil, func() {
 		go func() {
+			<-said
 			answers <- Answer{BlockID: "nobody asked this", Answer: model.ChatAllow}
 			answers <- Answer{BlockID: "i1", Answer: model.ChatDeny}
 			_, _ = io.WriteString(stdoutW, next)
@@ -300,6 +322,30 @@ func TestAsksShowAllOfAnEdit(t *testing.T) {
 `).Output)
 	assert.Equal(t, "rm -rf build\n# in /srv/app", ask(codex, opened+`{"id":7,"method":"item/commandExecution/requestApproval","params":{"threadId":"th","itemId":"i1","command":"rm -rf build","cwd":"/srv/app"}}
 `).Input)
+}
+
+// A person must see all of what they allow, and the notification no part of a
+// secret, not even one it cuts in two.
+func TestAsksHideNothingButSecrets(t *testing.T) {
+	ask := func(command string) result {
+		turn := codex
+		turn.Permissions, turn.AskWait = model.AgentAsk, time.Millisecond
+		pr, pw := io.Pipe()
+		defer pw.Close()
+		go func() {
+			_, _ = fmt.Fprintf(pw, `{"id":1,"result":{}}
+{"id":2,"result":{"thread":{"id":"th"}}}
+{"id":7,"method":"item/commandExecution/requestApproval","params":{"threadId":"th","itemId":"i1","command":"%s"}}
+`, command)
+		}()
+		return run(t, turn, pr, func(s string) string { return strings.ReplaceAll(s, "hunter2hunter2", "[redacted]") })
+	}
+	r := ask(`echo checking \u001b]; rm -rf build #\u0007 \u202e`)
+	assert.Equal(t, `echo checking \x1b]; rm -rf build #\a \u202e`, r.blocks[0].Input)
+	assert.Equal(t, "Shell: "+r.blocks[0].Input, r.waited[0])
+
+	r = ask(strings.Repeat("x", maxAsked-len("Shell: ")-5) + "hunter2hunter2")
+	assert.NotContains(t, r.waited[0], "hunt")
 }
 
 // Allowing a command doesn't also allow what Codex asks for it later: the

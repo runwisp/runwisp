@@ -70,6 +70,19 @@ func TestCoalesce_RepeatsSuppressedWithinWindow(t *testing.T) {
 	assert.Len(t, inner.Received(), 1, "only the first event in the window should be delivered")
 }
 
+// An agent waits minutes for an answer, so its next question can't wait for the
+// window to close.
+func TestCoalesce_EveryQuestionIsDelivered(t *testing.T) {
+	inner := testutil.NewFakeChannel("slack-ops")
+	c := New(inner, Config{Window: time.Hour, CoalesceLimit: 10}, fakeclock.New(time.Unix(0, 0)).Now, slog.Default(), nil)
+	defer c.Close(context.Background())
+
+	for range 3 {
+		require.NoError(t, c.Execute(context.Background(), &notify.Event{Kind: notify.KindRunNeedsInput, TaskName: "cleanup"}))
+	}
+	assert.Len(t, inner.Received(), 3)
+}
+
 // TestCoalesce_CoalesceLimitTriggersSummary verifies the Nth suppressed event in a
 // window is forwarded with coalesced_count metadata. With CoalesceLimit=3, we
 // expect: ev1 forwarded, ev2/ev3 suppressed, ev4 forwarded as a summary

@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"io"
+	"net/http"
 	"strconv"
 	"strings"
 
@@ -336,9 +337,27 @@ func codexOutcome(msg codexMessage) error {
 	if turn.Error == nil {
 		return &Error{Message: "Codex ended the turn: " + turn.Status}
 	}
+	return &Error{Code: codexErrorCode(turn.Error.Info), Message: turn.Error.Message}
+}
+
+// codexErrorCode reads a cause: a name, or an object such as
+// {"httpConnectionFailed": {"httpStatusCode": 401}}, which is what a Codex that
+// was never signed in reports.
+func codexErrorCode(info json.RawMessage) model.ChatErrorCode {
 	var name string
-	_ = json.Unmarshal(turn.Error.Info, &name) // some causes are objects, none of them mapped
-	return &Error{Code: codexErrors[name], Message: turn.Error.Message}
+	if json.Unmarshal(info, &name) == nil {
+		return codexErrors[name]
+	}
+	var causes map[string]struct {
+		Status int `json:"httpStatusCode"`
+	}
+	_ = json.Unmarshal(info, &causes)
+	for _, cause := range causes {
+		if cause.Status == http.StatusUnauthorized {
+			return model.ChatSignedOut
+		}
+	}
+	return ""
 }
 
 func (b *blocks) codexNotification(msg codexMessage) {

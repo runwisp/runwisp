@@ -16,6 +16,12 @@ const logger = createLogger("Chat");
 
 const RETRY_MS = 2000;
 
+/**
+ * How long a new question can't be answered, so that the second click of a
+ * double click doesn't answer one that has only just replaced another.
+ */
+const ANSWER_DELAY_MS = 500;
+
 const blockSchema: z.ZodType<ChatBlock> = z.object({
     id: z.string(),
     kind: z.enum(["command", "prompt", "text", "thinking", "tool", "error"]),
@@ -94,6 +100,9 @@ export class ChatSession {
     #streamed: { runId: string; close: () => void } | undefined;
     #seq = 0;
     #closed = false;
+    #asked: string | undefined;
+    #answerable = $state(false);
+    #answerTimer: ReturnType<typeof setTimeout> | undefined;
 
     /** What is typed but not sent. */
     draft = $state("");
@@ -123,6 +132,9 @@ export class ChatSession {
     get sending(): boolean {
         return this.#sending;
     }
+    get canAnswer(): boolean {
+        return this.#answerable && !this.#sending;
+    }
     /** A message that waits for the agent to finish its turn. */
     get held(): string {
         return this.#held;
@@ -133,7 +145,7 @@ export class ChatSession {
         try {
             const chat = await runsApi.getChat(runId);
             if (seq !== this.#seq || this.#closed) return;
-            this.#chat = chat;
+            this.#show(chat);
             this.#error = undefined;
         } catch (err) {
             if (seq !== this.#seq || this.#closed) return;
@@ -185,7 +197,7 @@ export class ChatSession {
 
     async answer(answer: ChatAnswer): Promise<void> {
         const block = this.question;
-        if (!block || this.#sending) return;
+        if (!block || !this.canAnswer) return;
         await this.#start((id) => runsApi.answer(id, block.id, answer), "Failed to answer");
     }
 
@@ -232,7 +244,17 @@ export class ChatSession {
     }
 
     #setTurns(turns: ChatTurn[]): void {
-        if (this.#chat) this.#chat = { ...this.#chat, turns };
+        if (this.#chat) this.#show({ ...this.#chat, turns });
+    }
+
+    #show(chat: Chat): void {
+        this.#chat = chat;
+        const id = this.question?.id;
+        if (id === this.#asked) return;
+        this.#asked = id;
+        this.#answerable = false;
+        clearTimeout(this.#answerTimer);
+        this.#answerTimer = setTimeout(() => (this.#answerable = true), ANSWER_DELAY_MS);
     }
 
     #follow(): void {

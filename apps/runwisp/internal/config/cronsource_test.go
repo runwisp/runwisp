@@ -354,6 +354,7 @@ include_cron = ["cron.d/*"]
 		"cron.d/gone":  "0 5 * * * departed /usr/local/bin/gone.sh\n",
 	})
 	stubCronUsers(t, "root")
+	stubCronFlavor(t, importer.CronFlavorUnknown)
 	require.NoError(t, os.Chmod(filepath.Join(dir, "cron.d", "loose"), 0o666))
 
 	scan := ScanCronSources([]string{"cron.d/*"}, filepath.Join(dir, "runwisp.toml"))
@@ -366,6 +367,21 @@ include_cron = ["cron.d/*"]
 	assert.Contains(t, refuses, "departed")
 
 	assert.Equal(t, []string{"live"}, taskNames(loadTree(t, dir)))
+}
+
+// Debian's cron drops a whole file for one unknown user. Taking it over would
+// start jobs that haven't run in years, so an operator has to look first.
+func TestScanCronSources_DebianDropsTheWholeFile(t *testing.T) {
+	dir := writeFileTree(t, map[string]string{
+		"cron.d/app": "0 3 * * * root /usr/local/bin/live.sh\n0 5 * * * departed /usr/local/bin/gone.sh\n",
+	})
+	stubCronUsers(t, "root")
+	stubCronFlavor(t, importer.CronFlavorDebian)
+
+	scan := ScanCronSources([]string{"cron.d/*"}, filepath.Join(dir, "runwisp.toml"))
+	assert.Empty(t, scan.CronRefuses)
+	require.Len(t, scan.Skipped, 1)
+	assert.Contains(t, scan.Skipped[0], "none of its jobs run today")
 }
 
 // TestMergeCronSources_OnlyFilesCronIgnores: a glob whose only match cron ignores
@@ -1121,6 +1137,7 @@ include_cron = ["cron.d/*"]
 // crond declines the line because the sixth field is no account. So does RunWisp.
 func TestIncludeCron_SystemLineMissingItsUserColumnIsNotScheduled(t *testing.T) {
 	stubCronUsers(t, "root", "deploy")
+	stubCronFlavor(t, importer.CronFlavorUnknown)
 	dir := writeFileTree(t, map[string]string{
 		"runwisp.toml": `
 [daemon]

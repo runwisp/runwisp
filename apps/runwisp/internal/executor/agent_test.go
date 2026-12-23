@@ -65,6 +65,8 @@ func newAgentFixture(t *testing.T, task *model.Task, script string) *agentFixtur
 	f.hooks = AgentHooks{
 		Session: func(_, session string) { f.sessions = append(f.sessions, session) },
 		Waiting: func(_, asked string) { f.asked = append(f.asked, asked) },
+
+		ShuttingDown: func() bool { return false },
 	}
 	f.exec.SetAgentHooks(f.hooks)
 	f.run = &model.Run{ID: ulid.Make().String(), TaskName: "t", Status: model.PhaseRunning, CreatedAt: time.Now()}
@@ -427,6 +429,40 @@ func TestUnansweredQuestionEndsTheRun(t *testing.T) {
 
 	f.run.Reply = &model.ChatReply{Message: "No.", Answer: model.ChatDeny, Call: last.Call}
 	assert.Equal(t, model.ReasonNeedsInput, f.execute(task).EndReason(), "a refused call is asked about again")
+}
+
+// A question can be answered late unless a person stopped the run: that was
+// their answer.
+func TestQuestionOutlivesATimeoutAndAShutdown(t *testing.T) {
+	for name, tc := range map[string]struct {
+		timeout  time.Duration
+		shutdown bool
+		status   model.ChatBlockStatus
+	}{
+		"timeout":  {timeout: 300 * time.Millisecond, status: model.ChatWaiting},
+		"shutdown": {shutdown: true, status: model.ChatWaiting},
+		"stopped":  {status: model.ChatFailed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			task := askTask()
+			if tc.timeout > 0 {
+				task.Timeout = &tc.timeout
+			}
+			f := newAgentFixture(t, task, fakeAsk)
+			ctx, cancel := task.WithTimeout(context.Background())
+			defer cancel()
+			f.hooks.ShuttingDown = func() bool { return tc.shutdown }
+			f.hooks.Waiting = func(_, asked string) {
+				if asked != "" && tc.timeout == 0 {
+					cancel()
+				}
+			}
+			f.exec.SetAgentHooks(f.hooks)
+			f.exec.Execute(ctx, task, f.run)
+			blocks := logutil.ReadChat(f.logPath())
+			assert.Equal(t, tc.status, blocks[len(blocks)-1].Status)
+		})
+	}
 }
 
 // failures = ["-failed"] hides the command's exit code, never a dead agent.

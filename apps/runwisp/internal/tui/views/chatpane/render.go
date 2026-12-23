@@ -43,7 +43,7 @@ func (m *Model) changed() {
 	if asked == m.asked {
 		return
 	}
-	m.asked, m.choice = asked, -1
+	m.asked, m.askedAt, m.choice = asked, time.Now(), -1
 	if asked != "" {
 		m.Blur() // an Enter meant for the reply box or the last question must not answer it
 	}

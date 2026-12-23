@@ -75,6 +75,9 @@ type Deps struct {
 	// Afterwards it would find the daemon systemd just started and reload into
 	// a socket that isn't accepting connections yet.
 	DaemonRunning func() bool
+	// DaemonStale (optional) reports that the running daemon's config or crontabs
+	// changed since it loaded them.
+	DaemonStale func(ctx context.Context) bool
 	// Reload hands the held jobs to a daemon that was already running.
 	Reload func(ctx context.Context) error
 	// MarkBootRan (optional) records that the config's cron-sourced

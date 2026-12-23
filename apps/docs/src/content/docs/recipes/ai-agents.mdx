@@ -152,7 +152,9 @@ exact command with **Allow**, **Allow for this chat**, and **Deny**.
 
 Without an answer in 5 minutes, the agent is stopped and the run ends as
 `needs_input`. The question stays open: answer it hours later and the chat goes
-on from there.
+on from there. While it waits, the agent still counts towards
+[`max_agents`](/configuration/daemon/#max_agents) and its
+[`timeout`](/configuration/tasks/#timeout).
 
 ## Memory
 
