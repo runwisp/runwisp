@@ -4,6 +4,7 @@
 package station
 
 import (
+	"cmp"
 	"fmt"
 	"net/url"
 	"os"
@@ -41,21 +42,12 @@ type Config struct {
 // take precedence over environment variables. fingerprint must be pre-resolved
 // by the caller (from persistent storage or environment).
 func LoadConfig(agentVersion, tokenOverride, urlOverride, fingerprint string) (Config, error) {
-	stationToken := strings.TrimSpace(tokenOverride)
-	if stationToken == "" {
-		stationToken = strings.TrimSpace(os.Getenv("RUNWISP_STATION_TOKEN"))
-	}
+	stationToken := cmp.Or(strings.TrimSpace(tokenOverride), strings.TrimSpace(os.Getenv("RUNWISP_STATION_TOKEN")))
 	if stationToken == "" {
 		return Config{Enabled: false}, nil
 	}
 
-	stationURLRaw := strings.TrimSpace(urlOverride)
-	if stationURLRaw == "" {
-		stationURLRaw = strings.TrimSpace(os.Getenv("RUNWISP_STATION_URL"))
-	}
-	if stationURLRaw == "" {
-		stationURLRaw = defaultStationURL
-	}
+	stationURLRaw := cmp.Or(strings.TrimSpace(urlOverride), strings.TrimSpace(os.Getenv("RUNWISP_STATION_URL")), defaultStationURL)
 
 	baseURL, err := url.Parse(stationURLRaw)
 	if err != nil {
