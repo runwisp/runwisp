@@ -404,7 +404,7 @@ func (m *defaultTaskManager) finalizeOrphanedQueue(ts *taskState) []*model.Run {
 func (m *defaultTaskManager) retireOrphaned(runs []*model.Run) {
 	for _, r := range runs {
 		m.gate.onComplete(r.ID)
-		m.publishTerminal(events.EventRunFailed, r, "")
+		m.publishTerminal(r, "")
 	}
 }
 
@@ -589,7 +589,7 @@ func (m *defaultTaskManager) TriggerRunWithOptions(taskName string, options Trig
 		switch action {
 		case actionRejected, actionQueueFull:
 			m.endRejected(ts, run, action)
-			publishTerminal = func() { m.publishTerminal(events.EventRunFailed, run, "") }
+			publishTerminal = func() { m.publishTerminal(run, "") }
 			return run.Copy(), actionErr
 		case actionQueued:
 			// The run sits in the queue; queueProcessLoop will later hand it to a
@@ -715,7 +715,7 @@ func (m *defaultTaskManager) recordPhantomRun(taskName string, at time.Time, rea
 	var run *model.Run
 	defer func() {
 		if run != nil {
-			m.publishTerminal(events.EventRunFailed, run, errText)
+			m.publishTerminal(run, errText)
 		}
 	}()
 	defer m.mu.Unlock()

@@ -87,9 +87,9 @@ func TestCountRunsFiltered(t *testing.T) {
 	db := setupTestDB(t)
 
 	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: "task1", Status: model.PhasePending, TriggeredBy: model.TriggeredByAPI}))
-	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: "task1", Status: model.PhaseEnded, EndReason: model.EndReasonPtr(model.ReasonSuccess), TriggeredBy: model.TriggeredByAPI}))
-	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: "task2", Status: model.PhaseEnded, EndReason: model.EndReasonPtr(model.ReasonFailed), TriggeredBy: model.TriggeredByAPI}))
-	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: "task3", Status: model.PhaseEnded, EndReason: model.EndReasonPtr(model.ReasonLogOverflow), TriggeredBy: model.TriggeredByAPI}))
+	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: "task1", Status: model.PhaseEnded, EndReason: new(model.ReasonSuccess), TriggeredBy: model.TriggeredByAPI}))
+	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: "task2", Status: model.PhaseEnded, EndReason: new(model.ReasonFailed), TriggeredBy: model.TriggeredByAPI}))
+	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: "task3", Status: model.PhaseEnded, EndReason: new(model.ReasonLogOverflow), TriggeredBy: model.TriggeredByAPI}))
 
 	count, err := db.CountRunsFiltered(ctx, model.RunFilter{}, false)
 	require.NoError(t, err)
@@ -124,10 +124,10 @@ func TestFilterByFailureClassification(t *testing.T) {
 
 	// A promoted stopped (is_failure=1) and a demoted timeout (is_failure=0):
 	// the point of the filter is that classification, not end reason, decides.
-	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: "prod", Status: model.PhaseEnded, EndReason: model.EndReasonPtr(model.ReasonStopped), IsFailure: true, TriggeredBy: model.TriggeredByAPI}))
-	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: "prod", Status: model.PhaseEnded, EndReason: model.EndReasonPtr(model.ReasonTimeout), IsFailure: false, TriggeredBy: model.TriggeredByAPI}))
-	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: "prod", Status: model.PhaseEnded, EndReason: model.EndReasonPtr(model.ReasonSuccess), IsFailure: false, TriggeredBy: model.TriggeredByAPI}))
-	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: "prod", Status: model.PhaseEnded, EndReason: model.EndReasonPtr(model.ReasonFailed), IsFailure: true, TriggeredBy: model.TriggeredByAPI}))
+	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: "prod", Status: model.PhaseEnded, EndReason: new(model.ReasonStopped), IsFailure: true, TriggeredBy: model.TriggeredByAPI}))
+	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: "prod", Status: model.PhaseEnded, EndReason: new(model.ReasonTimeout), IsFailure: false, TriggeredBy: model.TriggeredByAPI}))
+	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: "prod", Status: model.PhaseEnded, EndReason: new(model.ReasonSuccess), IsFailure: false, TriggeredBy: model.TriggeredByAPI}))
+	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: "prod", Status: model.PhaseEnded, EndReason: new(model.ReasonFailed), IsFailure: true, TriggeredBy: model.TriggeredByAPI}))
 
 	// Explicit IsFailure flag matches only the two classified failures.
 	count, err := db.CountRunsFiltered(ctx, model.RunFilter{IsFailure: true}, false)
@@ -155,20 +155,20 @@ func TestRunSummaryGroupsLogOverflowAsFailed(t *testing.T) {
 	ctx := t.Context()
 	db := setupTestDB(t)
 
-	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: "ok", Status: model.PhaseEnded, EndReason: model.EndReasonPtr(model.ReasonSuccess), TriggeredBy: model.TriggeredByAPI}))
-	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: "bad", Status: model.PhaseEnded, EndReason: model.EndReasonPtr(model.ReasonFailed), IsFailure: true, TriggeredBy: model.TriggeredByAPI}))
-	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: "noisy", Status: model.PhaseEnded, EndReason: model.EndReasonPtr(model.ReasonLogOverflow), IsFailure: true, TriggeredBy: model.TriggeredByAPI}))
+	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: "ok", Status: model.PhaseEnded, EndReason: new(model.ReasonSuccess), TriggeredBy: model.TriggeredByAPI}))
+	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: "bad", Status: model.PhaseEnded, EndReason: new(model.ReasonFailed), IsFailure: true, TriggeredBy: model.TriggeredByAPI}))
+	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: "noisy", Status: model.PhaseEnded, EndReason: new(model.ReasonLogOverflow), IsFailure: true, TriggeredBy: model.TriggeredByAPI}))
 	// Regression (Bug A): start_failed is classified as a failure (is_failure=1,
 	// written once at termination), but the summary query used to omit it,
 	// undercounting the "Failed" metric/counter and dropping it from
 	// last_failure. Its end_at is the newest, so a correct query surfaces it as
 	// the last failure. GetRunSummary now sums the persisted is_failure bit.
 	startFailedAt := time.Date(2026, 7, 18, 12, 0, 0, 0, time.UTC)
-	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: "wontstart", Status: model.PhaseEnded, EndReason: model.EndReasonPtr(model.ReasonStartFailed), IsFailure: true, EndedAt: &startFailedAt, TriggeredBy: model.TriggeredByAPI}))
-	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: "skipped", Status: model.PhaseEnded, EndReason: model.EndReasonPtr(model.ReasonSkipped), TriggeredBy: model.TriggeredByAPI}))
+	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: "wontstart", Status: model.PhaseEnded, EndReason: new(model.ReasonStartFailed), IsFailure: true, EndedAt: &startFailedAt, TriggeredBy: model.TriggeredByAPI}))
+	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: "skipped", Status: model.PhaseEnded, EndReason: new(model.ReasonSkipped), TriggeredBy: model.TriggeredByAPI}))
 	// A failed reply to an agent chat is not a failed run of the task.
 	replyAt := startFailedAt.Add(time.Hour)
-	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: "ok", Status: model.PhaseEnded, EndReason: model.EndReasonPtr(model.ReasonAgentFailed), IsFailure: true, EndedAt: &replyAt, Message: new("why?"), TriggeredBy: model.TriggeredByUI}))
+	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: "ok", Status: model.PhaseEnded, EndReason: new(model.ReasonAgentFailed), IsFailure: true, EndedAt: &replyAt, Message: new("why?"), TriggeredBy: model.TriggeredByUI}))
 
 	summary, err := db.GetRunSummary(ctx)
 	require.NoError(t, err)
@@ -189,7 +189,7 @@ func TestRunActivityFoldsMinutesIntoHoursFromSince(t *testing.T) {
 	add := func(at time.Duration, reason model.EndReason, failure bool) {
 		require.NoError(t, db.CreateRun(ctx, &model.Run{
 			ID: ulid.Make().String(), TaskName: "t", Status: model.PhaseEnded,
-			EndReason: model.EndReasonPtr(reason), IsFailure: failure,
+			EndReason: new(reason), IsFailure: failure,
 			CreatedAt: since.Add(at), TriggeredBy: model.TriggeredByCron,
 		}))
 	}
@@ -202,7 +202,7 @@ func TestRunActivityFoldsMinutesIntoHoursFromSince(t *testing.T) {
 	add(3*time.Hour, model.ReasonSuccess, false)              // after the window
 
 	require.NoError(t, db.CreateRun(ctx, &model.Run{
-		ID: ulid.Make().String(), TaskName: "t", Status: model.PhaseEnded, EndReason: model.EndReasonPtr(model.ReasonSuccess),
+		ID: ulid.Make().String(), TaskName: "t", Status: model.PhaseEnded, EndReason: new(model.ReasonSuccess),
 		CreatedAt: since, Message: new("a chat reply"), TriggeredBy: model.TriggeredByUI,
 	}))
 
@@ -221,7 +221,7 @@ func TestQueryRunsByTask(t *testing.T) {
 	db := setupTestDB(t)
 
 	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: "task1", Status: model.PhasePending, TriggeredBy: model.TriggeredByAPI}))
-	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: "task1", Status: model.PhaseEnded, EndReason: model.EndReasonPtr(model.ReasonSuccess), TriggeredBy: model.TriggeredByAPI}))
+	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: "task1", Status: model.PhaseEnded, EndReason: new(model.ReasonSuccess), TriggeredBy: model.TriggeredByAPI}))
 
 	runs, err := db.QueryRuns(ctx, RunQuery{Filter: model.RunFilter{TaskName: "task1"}, Limit: 10})
 	require.NoError(t, err)
@@ -231,7 +231,7 @@ func TestQueryRunsByTask(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, runs, 1)
 	assert.Equal(t, model.PhaseEnded, runs[0].Status)
-	assert.Equal(t, model.EndReasonPtr(model.ReasonSuccess), runs[0].EndReason)
+	assert.Equal(t, new(model.ReasonSuccess), runs[0].EndReason)
 }
 
 func TestQueryAllRuns(t *testing.T) {
@@ -239,7 +239,7 @@ func TestQueryAllRuns(t *testing.T) {
 	db := setupTestDB(t)
 
 	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: "task1", Status: model.PhasePending, TriggeredBy: model.TriggeredByAPI}))
-	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: "task2", Status: model.PhaseEnded, EndReason: model.EndReasonPtr(model.ReasonSuccess), TriggeredBy: model.TriggeredByAPI}))
+	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: "task2", Status: model.PhaseEnded, EndReason: new(model.ReasonSuccess), TriggeredBy: model.TriggeredByAPI}))
 
 	runs, err := db.QueryRuns(ctx, RunQuery{Limit: 10})
 	require.NoError(t, err)
@@ -259,11 +259,11 @@ func TestDeleteOldRuns(t *testing.T) {
 	old := now.Add(-25 * time.Hour)
 
 	// Run to be deleted by hours retention (24h)
-	run1 := model.Run{ID: ulid.Make().String(), TaskName: "task1", Status: model.PhaseEnded, EndReason: model.EndReasonPtr(model.ReasonSuccess), CreatedAt: old, TriggeredBy: model.TriggeredByAPI}
+	run1 := model.Run{ID: ulid.Make().String(), TaskName: "task1", Status: model.PhaseEnded, EndReason: new(model.ReasonSuccess), CreatedAt: old, TriggeredBy: model.TriggeredByAPI}
 	require.NoError(t, db.CreateRun(ctx, &run1))
 
 	// Run to be kept
-	run2 := model.Run{ID: ulid.Make().String(), TaskName: "task1", Status: model.PhaseEnded, EndReason: model.EndReasonPtr(model.ReasonSuccess), CreatedAt: now, TriggeredBy: model.TriggeredByAPI}
+	run2 := model.Run{ID: ulid.Make().String(), TaskName: "task1", Status: model.PhaseEnded, EndReason: new(model.ReasonSuccess), CreatedAt: now, TriggeredBy: model.TriggeredByAPI}
 	require.NoError(t, db.CreateRun(ctx, &run2))
 
 	task := &model.Task{
@@ -300,7 +300,7 @@ func TestDeleteOldRunsSkipsNonTerminal(t *testing.T) {
 
 	old := time.Now().Add(-25 * time.Hour)
 
-	ended := model.Run{ID: ulid.Make().String(), TaskName: "task1", Status: model.PhaseEnded, EndReason: model.EndReasonPtr(model.ReasonSuccess), CreatedAt: old, TriggeredBy: model.TriggeredByCron}
+	ended := model.Run{ID: ulid.Make().String(), TaskName: "task1", Status: model.PhaseEnded, EndReason: new(model.ReasonSuccess), CreatedAt: old, TriggeredBy: model.TriggeredByCron}
 	require.NoError(t, db.CreateRun(ctx, &ended))
 	// A long-lived service instance: created before the cutoff but still live.
 	running := model.Run{ID: ulid.Make().String(), TaskName: "task1", Status: model.PhaseRunning, CreatedAt: old, TriggeredBy: model.TriggeredByService}
@@ -332,7 +332,7 @@ func TestDeleteOldRunsByCount(t *testing.T) {
 			ID:          ulid.Make().String(),
 			TaskName:    "task1",
 			Status:      model.PhaseEnded,
-			EndReason:   model.EndReasonPtr(model.ReasonSuccess),
+			EndReason:   new(model.ReasonSuccess),
 			CreatedAt:   time.Now().Add(time.Duration(i) * time.Second),
 			TriggeredBy: model.TriggeredByAPI,
 		}))
@@ -400,7 +400,7 @@ func TestMarkCrashedRuns(t *testing.T) {
 	require.NoError(t, db.CreateRun(ctx, &run2))
 
 	// Ended/success run (should not be touched)
-	run3 := model.Run{ID: ulid.Make().String(), TaskName: "task1", Status: model.PhaseEnded, EndReason: model.EndReasonPtr(model.ReasonSuccess), EndedAt: &time.Time{}, TriggeredBy: model.TriggeredByAPI}
+	run3 := model.Run{ID: ulid.Make().String(), TaskName: "task1", Status: model.PhaseEnded, EndReason: new(model.ReasonSuccess), EndedAt: &time.Time{}, TriggeredBy: model.TriggeredByAPI}
 	require.NoError(t, db.CreateRun(ctx, &run3))
 
 	affected, err := db.MarkCrashedRuns(ctx)
@@ -409,7 +409,7 @@ func TestMarkCrashedRuns(t *testing.T) {
 
 	r1, _ := db.GetRun(ctx, run1.ID)
 	assert.Equal(t, model.PhaseEnded, r1.Status)
-	assert.Equal(t, model.EndReasonPtr(model.ReasonCrashed), r1.EndReason)
+	assert.Equal(t, new(model.ReasonCrashed), r1.EndReason)
 	assert.Equal(t, -2, r1.ExitCode)
 	assert.Equal(t, "crashed", r1.DisplayStatus())
 
@@ -418,15 +418,15 @@ func TestMarkCrashedRuns(t *testing.T) {
 
 	r3, _ := db.GetRun(ctx, run3.ID)
 	assert.Equal(t, model.PhaseEnded, r3.Status)
-	assert.Equal(t, model.EndReasonPtr(model.ReasonSuccess), r3.EndReason)
+	assert.Equal(t, new(model.ReasonSuccess), r3.EndReason)
 }
 
 func TestSearchAndSort(t *testing.T) {
 	ctx := t.Context()
 	db := setupTestDB(t)
 
-	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: "alpha", Status: model.PhaseEnded, EndReason: model.EndReasonPtr(model.ReasonSuccess), TriggeredBy: model.TriggeredByAPI}))
-	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: "beta", Status: model.PhaseEnded, EndReason: model.EndReasonPtr(model.ReasonFailed), TriggeredBy: model.TriggeredByAPI}))
+	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: "alpha", Status: model.PhaseEnded, EndReason: new(model.ReasonSuccess), TriggeredBy: model.TriggeredByAPI}))
+	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: "beta", Status: model.PhaseEnded, EndReason: new(model.ReasonFailed), TriggeredBy: model.TriggeredByAPI}))
 
 	runs, err := db.QueryRuns(ctx, RunQuery{Filter: model.RunFilter{Search: "alp"}, Limit: 10})
 	require.NoError(t, err)
@@ -454,7 +454,7 @@ func TestSearchMatchesLikeMetacharactersLiterally(t *testing.T) {
 	db := setupTestDB(t)
 
 	for _, name := range []string{"db_backup", "dbxbackup", "dbbackup"} {
-		require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: name, Status: model.PhaseEnded, EndReason: model.EndReasonPtr(model.ReasonSuccess), TriggeredBy: model.TriggeredByAPI}))
+		require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: name, Status: model.PhaseEnded, EndReason: new(model.ReasonSuccess), TriggeredBy: model.TriggeredByAPI}))
 	}
 
 	runs, err := db.QueryRuns(ctx, RunQuery{Filter: model.RunFilter{Search: "db_backup"}, Limit: 10})
@@ -483,7 +483,7 @@ func TestQueryRunsAllSortVariants(t *testing.T) {
 			ID:          id,
 			TaskName:    name,
 			Status:      status,
-			EndReason:   model.EndReasonPtr(model.ReasonSuccess),
+			EndReason:   new(model.ReasonSuccess),
 			ExitCode:    exit,
 			StartedAt:   &s,
 			EndedAt:     &e,
@@ -573,7 +573,7 @@ func TestQueryRunsDurationTiesNewestFirst(t *testing.T) {
 			ID:          id,
 			TaskName:    "same",
 			Status:      model.PhaseEnded,
-			EndReason:   model.EndReasonPtr(model.ReasonSkipped),
+			EndReason:   new(model.ReasonSkipped),
 			TriggeredBy: model.TriggeredByCron,
 			CreatedAt:   base.Add(time.Duration(i) * time.Minute),
 		}))
@@ -610,8 +610,8 @@ func TestQueryRunsFiltersAndPagination(t *testing.T) {
 		}
 	}
 	for _, r := range []*model.Run{
-		mk(ulid.Make().String(), "ingest-alpha", model.PhaseEnded, model.EndReasonPtr(model.ReasonSuccess)),
-		mk(ulid.Make().String(), "ingest-beta", model.PhaseEnded, model.EndReasonPtr(model.ReasonSuccess)),
+		mk(ulid.Make().String(), "ingest-alpha", model.PhaseEnded, new(model.ReasonSuccess)),
+		mk(ulid.Make().String(), "ingest-beta", model.PhaseEnded, new(model.ReasonSuccess)),
 		mk(ulid.Make().String(), "build-gamma", model.PhaseRunning, nil),
 	} {
 		require.NoError(t, db.CreateRun(ctx, r))
@@ -683,7 +683,7 @@ func TestQueryRunsNewGates(t *testing.T) {
 			ID:           ulid.Make().String(),
 			TaskName:     name,
 			Status:       model.PhaseEnded,
-			EndReason:    model.EndReasonPtr(model.ReasonSuccess),
+			EndReason:    new(model.ReasonSuccess),
 			ExitCode:     exit,
 			TriggeredBy:  trig,
 			RetryAttempt: retry,
@@ -768,7 +768,7 @@ func TestListRuns_CreatedAfterFilterAcrossTimezoneOffsets(t *testing.T) {
 		ID:          ulid.Make().String(),
 		TaskName:    "tz-task",
 		Status:      model.PhaseEnded,
-		EndReason:   model.EndReasonPtr(model.ReasonSuccess),
+		EndReason:   new(model.ReasonSuccess),
 		TriggeredBy: model.TriggeredByAPI,
 		CreatedAt:   createdAt,
 	}
@@ -1239,7 +1239,7 @@ func TestSelectOldRunsByAgeOrdersOldestFirst(t *testing.T) {
 			ID:          ulid.Make().String(),
 			TaskName:    "t",
 			Status:      model.PhaseEnded,
-			EndReason:   model.EndReasonPtr(model.ReasonSuccess),
+			EndReason:   new(model.ReasonSuccess),
 			TriggeredBy: model.TriggeredByAPI,
 			CreatedAt:   at,
 		}))
@@ -1275,7 +1275,7 @@ func TestCreateRun_RejectsDuplicateLiveExecutionID(t *testing.T) {
 			ID:          ulid.Make().String(),
 			TaskName:    "t",
 			Status:      model.PhaseEnded,
-			EndReason:   model.EndReasonPtr(model.ReasonSuccess),
+			EndReason:   new(model.ReasonSuccess),
 			TriggeredBy: model.TriggeredByAPI,
 			CreatedAt:   time.Now(),
 			ExecutionID: &eid,
@@ -1292,7 +1292,7 @@ func TestCreateRun_RejectsDuplicateLiveExecutionID(t *testing.T) {
 	// A run with NULL execution_id is unaffected by the partial index.
 	require.NoError(t, db.CreateRun(ctx, &model.Run{
 		ID: ulid.Make().String(), TaskName: "t", Status: model.PhaseEnded,
-		EndReason: model.EndReasonPtr(model.ReasonSuccess), TriggeredBy: model.TriggeredByAPI,
+		EndReason: new(model.ReasonSuccess), TriggeredBy: model.TriggeredByAPI,
 		CreatedAt: time.Now(),
 	}))
 

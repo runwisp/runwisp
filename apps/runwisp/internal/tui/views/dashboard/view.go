@@ -570,7 +570,7 @@ func (d *Dashboard) render(data Data, ov []TaskOverview, w, h int, now time.Time
 		}
 		out = d.withTriage(top, data, ov, w, triageMinLines+spare, now)
 	}
-	out.below(boxRow([]panelFunc{d.tasksPanel(data, ov, now)}, []int{w}))
+	out.below(boxRow([]panelFunc{d.tasksPanel(ov, now)}, []int{w}))
 	d.lines, d.targets, d.bars = out.lines, out.targets, out.bars
 }
 
@@ -1042,7 +1042,7 @@ func (d *Dashboard) upNextPanel(ov []TaskOverview, budget int, now time.Time) pa
 	}
 }
 
-func (d *Dashboard) tasksPanel(data Data, ov []TaskOverview, now time.Time) panelFunc {
+func (d *Dashboard) tasksPanel(ov []TaskOverview, now time.Time) panelFunc {
 	return func(inner int) panel {
 		var body block
 		inGroup := InGroup(ov, d.group)

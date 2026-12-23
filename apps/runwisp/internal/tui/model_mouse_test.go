@@ -543,7 +543,7 @@ func assertDeleteClick(t *testing.T, reason model.EndReason) {
 		ID:        "r-1234567890",
 		TaskName:  "t1",
 		Status:    model.PhaseEnded,
-		EndReason: model.EndReasonPtr(reason),
+		EndReason: new(reason),
 	}
 	ev := execlist.NewExecView(run)
 	ev.SetSize(80-uikit.SidebarWidth, 20)

@@ -274,7 +274,7 @@ func TestReconcileHoldLiftMovesExistingCatchUpAnchor(t *testing.T) {
 		ID:          ulid.Make().String(),
 		TaskName:    "backup",
 		Status:      model.PhaseEnded,
-		EndReason:   model.EndReasonPtr(model.ReasonSuccess),
+		EndReason:   new(model.ReasonSuccess),
 		TriggeredBy: model.TriggeredByCron,
 		CreatedAt:   lastRun,
 	}))

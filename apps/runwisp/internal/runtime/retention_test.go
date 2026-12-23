@@ -262,7 +262,7 @@ func TestRetentionRetriesFailedRowDeletionWithoutReportingSuccess(t *testing.T) 
 	old := now.Add(-25 * time.Hour)
 	run := model.Run{
 		ID: ulid.Make().String(), TaskName: "task1", Status: model.PhaseEnded,
-		EndReason: model.EndReasonPtr(model.ReasonSuccess), CreatedAt: old, TriggeredBy: model.TriggeredByAPI,
+		EndReason: new(model.ReasonSuccess), CreatedAt: old, TriggeredBy: model.TriggeredByAPI,
 	}
 	require.NoError(t, realDB.CreateRun(ctx, &run))
 

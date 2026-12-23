@@ -116,7 +116,7 @@ func seedAnchorRun(t *testing.T, dataDir, taskName string, offset time.Duration)
 		ID:          ulid.Make().String(),
 		TaskName:    taskName,
 		Status:      model.PhaseEnded,
-		EndReason:   model.EndReasonPtr(model.ReasonSuccess),
+		EndReason:   new(model.ReasonSuccess),
 		TriggeredBy: model.TriggeredByCron,
 		CreatedAt:   at,
 	}))

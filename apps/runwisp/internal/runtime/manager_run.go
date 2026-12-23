@@ -351,9 +351,9 @@ func (m *defaultTaskManager) publishRun(eventType events.EventType, run *model.R
 // this event and `runwisp run` then fetches the run, so a lagging row would
 // report a failed run as "running" with exit code 0. Flush is the barrier; it
 // costs one DB write per run, after the process has already exited.
-func (m *defaultTaskManager) publishTerminal(eventType events.EventType, run *model.Run, errMsg string) {
+func (m *defaultTaskManager) publishTerminal(run *model.Run, errMsg string) {
 	m.persistence.Flush()
-	m.publishRun(eventType, run, errMsg)
+	m.publishRun(events.EventRunFailed, run, errMsg)
 }
 
 // publishServiceFatal announces that a service instance exhausted its
@@ -478,7 +478,7 @@ func (m *defaultTaskManager) StopRunByExecutionID(executionID string, grace time
 	defer func() {
 		if dequeued != nil {
 			m.gate.onComplete(dequeued.ID)
-			m.publishTerminal(events.EventRunFailed, dequeued, "")
+			m.publishTerminal(dequeued, "")
 		}
 	}()
 	m.mu.Lock()

@@ -71,7 +71,7 @@ func seedTerminalRun(t *testing.T, db storage.RunRepository, taskName string) *m
 		ID:          ulid.Make().String(),
 		TaskName:    taskName,
 		Status:      model.PhaseEnded,
-		EndReason:   model.EndReasonPtr(model.ReasonSuccess),
+		EndReason:   new(model.ReasonSuccess),
 		TriggeredBy: model.TriggeredByAPI,
 		CreatedAt:   time.Now(),
 	}

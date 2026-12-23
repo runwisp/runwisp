@@ -34,13 +34,13 @@ func addRuns(t *testing.T, db RunRepository, task string, runs ...streakRun) []s
 			ID:          ulid.Make().String(),
 			TaskName:    task,
 			Status:      model.PhaseEnded,
-			EndReason:   model.EndReasonPtr(model.ReasonSuccess),
+			EndReason:   new(model.ReasonSuccess),
 			IsFailure:   r.failure,
 			TriggeredBy: model.TriggeredByCron,
 			CreatedAt:   streakBase.Add(time.Duration(i)*time.Minute + 123*time.Millisecond),
 		}
 		if r.skip {
-			run.EndReason = model.EndReasonPtr(model.ReasonSkipped)
+			run.EndReason = new(model.ReasonSkipped)
 		}
 		switch r.streak {
 		case "":

@@ -913,7 +913,7 @@ func TestDeleteRuns_ActiveRunsRejectedConsistently(t *testing.T) {
 	defer db.Close()
 
 	now := time.Now()
-	ended := &model.Run{ID: "run-ended", TaskName: "t", Status: model.PhaseEnded, EndReason: model.EndReasonPtr(model.ReasonSuccess), TriggeredBy: model.TriggeredByAPI, CreatedAt: now}
+	ended := &model.Run{ID: "run-ended", TaskName: "t", Status: model.PhaseEnded, EndReason: new(model.ReasonSuccess), TriggeredBy: model.TriggeredByAPI, CreatedAt: now}
 	running := &model.Run{ID: "run-running", TaskName: "t", Status: model.PhaseRunning, TriggeredBy: model.TriggeredByAPI, CreatedAt: now}
 	pending := &model.Run{ID: "run-pending", TaskName: "t", Status: model.PhasePending, TriggeredBy: model.TriggeredByAPI, CreatedAt: now}
 	for _, r := range []*model.Run{ended, running, pending} {
@@ -943,7 +943,7 @@ func TestBulkSoftDelete_MatchAllReturnsIDsForUndo(t *testing.T) {
 	now := time.Now()
 	var ids []string
 	for i := range 5 {
-		r := &model.Run{ID: fmt.Sprintf("run-%d", i), TaskName: "t", Status: model.PhaseEnded, EndReason: model.EndReasonPtr(model.ReasonSuccess), TriggeredBy: model.TriggeredByAPI, CreatedAt: now}
+		r := &model.Run{ID: fmt.Sprintf("run-%d", i), TaskName: "t", Status: model.PhaseEnded, EndReason: new(model.ReasonSuccess), TriggeredBy: model.TriggeredByAPI, CreatedAt: now}
 		require.NoError(t, db.CreateRun(ctx, r))
 		ids = append(ids, r.ID)
 	}

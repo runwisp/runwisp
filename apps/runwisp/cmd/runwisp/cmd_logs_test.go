@@ -463,7 +463,7 @@ func TestLogs_FollowPicksUpNewRuns(t *testing.T) {
 	d.addTask("other", model.KindTask, 0)
 
 	started := d.addRun("01J00000000000000000000001", "backup", 0, model.ReasonSuccess, 0, "first", "second")
-	missed := model.Run{ID: "01J00000000000000000000002", TaskName: "backup", Status: model.PhaseEnded, EndReason: model.EndReasonPtr(model.ReasonMissed), IsFailure: true}
+	missed := model.Run{ID: "01J00000000000000000000002", TaskName: "backup", Status: model.PhaseEnded, EndReason: new(model.ReasonMissed), IsFailure: true}
 	unrelated := d.addRun("01J00000000000000000000003", "other", 0, "", 0, "not mine")
 	// The listing sees no runs of backup yet; they only arrive as events.
 	d.unlisted[started.ID] = true

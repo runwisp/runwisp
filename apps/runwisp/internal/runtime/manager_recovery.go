@@ -4,7 +4,6 @@
 package runtime
 
 import (
-	"github.com/runwisp/runwisp/apps/runwisp/internal/events"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
 
@@ -27,7 +26,7 @@ func (m *defaultTaskManager) LoadPendingRuns(runs []model.Run) PendingRunsResult
 	var endedRuns []*model.Run
 	defer func() {
 		for _, r := range endedRuns {
-			m.publishTerminal(events.EventRunFailed, r, "")
+			m.publishTerminal(r, "")
 		}
 	}()
 	m.mu.Lock()

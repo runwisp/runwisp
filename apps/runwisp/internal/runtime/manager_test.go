@@ -132,7 +132,7 @@ func TestPolicySkip(t *testing.T) {
 	assert.Error(t, err)
 	assert.Equal(t, "task already running, skipping (policy: skip)", err.Error())
 	assert.Equal(t, model.PhaseEnded, run2.Status)
-	assert.Equal(t, model.EndReasonPtr(model.ReasonSkipped), run2.EndReason)
+	assert.Equal(t, new(model.ReasonSkipped), run2.EndReason)
 	assert.Equal(t, -1, run2.ExitCode)
 	assert.False(t, run2.IsRetryable(), "skipped runs must not be flagged as retryable")
 }

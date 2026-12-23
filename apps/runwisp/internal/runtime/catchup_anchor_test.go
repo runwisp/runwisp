@@ -61,7 +61,7 @@ func TestRunMissedTickCatchUp_RecordedRowAnchorsNextRestart(t *testing.T) {
 		ID:          ulid.Make().String(),
 		TaskName:    task.Name,
 		Status:      model.PhaseEnded,
-		EndReason:   model.EndReasonPtr(model.ReasonSuccess),
+		EndReason:   new(model.ReasonSuccess),
 		TriggeredBy: model.TriggeredByCron,
 		CreatedAt:   anchor,
 	}))
@@ -126,7 +126,7 @@ func TestSnapshotCatchupAnchors_FreezesBeforeContaminatingWrites(t *testing.T) {
 		ID:        ulid.Make().String(),
 		TaskName:  task.Name,
 		Status:    model.PhaseEnded,
-		EndReason: model.EndReasonPtr(model.ReasonSuccess),
+		EndReason: new(model.ReasonSuccess),
 		CreatedAt: staleAnchor,
 	}))
 
@@ -143,7 +143,7 @@ func TestSnapshotCatchupAnchors_FreezesBeforeContaminatingWrites(t *testing.T) {
 		ID:          ulid.Make().String(),
 		TaskName:    task.Name,
 		Status:      model.PhaseEnded,
-		EndReason:   model.EndReasonPtr(model.ReasonSuccess),
+		EndReason:   new(model.ReasonSuccess),
 		TriggeredBy: model.TriggeredByStartup,
 		CreatedAt:   now,
 	}))
@@ -190,7 +190,7 @@ func TestSnapshotCatchupAnchors_SurvivesRunDeletion(t *testing.T) {
 		ID:          runID,
 		TaskName:    task.Name,
 		Status:      model.PhaseEnded,
-		EndReason:   model.EndReasonPtr(model.ReasonSuccess),
+		EndReason:   new(model.ReasonSuccess),
 		TriggeredBy: model.TriggeredByCron,
 		CreatedAt:   lastRunAt,
 	}))
@@ -224,7 +224,7 @@ func TestSnapshotCatchupAnchors_RemovedTaskStartsFresh(t *testing.T) {
 		ID:          ulid.Make().String(),
 		TaskName:    task.Name,
 		Status:      model.PhaseEnded,
-		EndReason:   model.EndReasonPtr(model.ReasonSuccess),
+		EndReason:   new(model.ReasonSuccess),
 		TriggeredBy: model.TriggeredByCron,
 		CreatedAt:   firstSeen.Add(time.Hour),
 	}))

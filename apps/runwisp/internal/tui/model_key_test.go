@@ -1170,7 +1170,7 @@ func TestHandleKeyEnterHeader_Delete(t *testing.T) {
 		ID:        "r-1234567890",
 		TaskName:  "t1",
 		Status:    model.PhaseEnded,
-		EndReason: model.EndReasonPtr(model.ReasonFailed),
+		EndReason: new(model.ReasonFailed),
 	})
 	ev.HeaderFocus = execlist.HeaderFocusDelete
 	m.execView = &ev

@@ -19,7 +19,7 @@ func newTerminalRun(taskName string) *model.Run {
 		ID:          ulid.Make().String(),
 		TaskName:    taskName,
 		Status:      model.PhaseEnded,
-		EndReason:   model.EndReasonPtr(model.ReasonSuccess),
+		EndReason:   new(model.ReasonSuccess),
 		TriggeredBy: model.TriggeredByAPI,
 		CreatedAt:   time.Now(),
 	}
@@ -470,9 +470,9 @@ func TestLastRuns_FailedMissedRunCounts(t *testing.T) {
 	ok := newTerminalRun("job")
 	ok.CreatedAt, ok.StartedAt = at(0), new(at(0))
 	missed := newTerminalRun("job")
-	missed.CreatedAt, missed.EndReason, missed.IsFailure = at(5), model.EndReasonPtr(model.ReasonMissed), true
+	missed.CreatedAt, missed.EndReason, missed.IsFailure = at(5), new(model.ReasonMissed), true
 	skipped := newTerminalRun("job")
-	skipped.CreatedAt, skipped.EndReason = at(9), model.EndReasonPtr(model.ReasonSkipped)
+	skipped.CreatedAt, skipped.EndReason = at(9), new(model.ReasonSkipped)
 	for _, r := range []*model.Run{ok, missed, skipped} {
 		require.NoError(t, db.CreateRun(ctx, r))
 	}
@@ -491,9 +491,9 @@ func TestPreviousRunFailed(t *testing.T) {
 
 	at := func(min int) time.Time { return time.Date(2026, 10, 9, 3, min, 0, 0, time.UTC) }
 	failed := newTerminalRun("job")
-	failed.CreatedAt, failed.StartedAt, failed.EndReason, failed.IsFailure = at(0), new(at(0)), model.EndReasonPtr(model.ReasonFailed), true
+	failed.CreatedAt, failed.StartedAt, failed.EndReason, failed.IsFailure = at(0), new(at(0)), new(model.ReasonFailed), true
 	skipped := newTerminalRun("job")
-	skipped.CreatedAt, skipped.EndReason = at(2), model.EndReasonPtr(model.ReasonSkipped)
+	skipped.CreatedAt, skipped.EndReason = at(2), new(model.ReasonSkipped)
 	deleted := newTerminalRun("job")
 	deleted.CreatedAt, deleted.StartedAt = at(3), new(at(3))
 	running := newTerminalRun("job")
