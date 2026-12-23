@@ -303,8 +303,7 @@ func DBPath(dataDir string) string {
 	return filepath.Join(dataDir, "runwisp.db")
 }
 
-// LogPath returns the file a spawned or service-managed daemon's stdout and
-// stderr land in.
+// LogPath returns the file a launchd-managed daemon's stdout and stderr land in.
 func LogPath(dataDir string) string {
 	return filepath.Join(dataDir, "daemon.log")
 }

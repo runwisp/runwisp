@@ -44,8 +44,9 @@ func runDefault(ctx context.Context, f Flags) error {
 	// this data dir and started it; running a second one here would fight it for
 	// the port and the SQLite file. Wait for the one systemd started and attach.
 	if serviceInstalled {
-		if err := waitForDaemon(client, 30*time.Second, f); err != nil {
-			return err
+		fmt.Fprintln(os.Stderr, "Starting daemon...")
+		if err := pollHealth(client, 30*time.Second); err != nil {
+			return fmt.Errorf("daemon failed to start (%w); check logs: sudo journalctl -u runwisp.service", err)
 		}
 		return runTUIConnect(ctx, client)
 	}
