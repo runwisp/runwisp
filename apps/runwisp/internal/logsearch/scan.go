@@ -6,6 +6,7 @@ package logsearch
 import (
 	"bytes"
 	"context"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -178,12 +179,7 @@ func runStartIndex(runs []RunRef, startAfterRunID string) int {
 	if startAfterRunID == "" {
 		return 0
 	}
-	for i, r := range runs {
-		if r.ID == startAfterRunID {
-			return i
-		}
-	}
-	return -1
+	return slices.IndexFunc(runs, func(r RunRef) bool { return r.ID == startAfterRunID })
 }
 
 // scanPending scans every pending run in parallel (bounded by ScanWorkers),

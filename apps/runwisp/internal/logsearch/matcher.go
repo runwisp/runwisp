@@ -38,7 +38,7 @@ func NewMatcher(q string, regex, caseSensitive bool) (Matcher, error) {
 		if err != nil {
 			return nil, fmt.Errorf("logsearch: invalid regex: %w", err)
 		}
-		return &Regexp{re: re}, nil
+		return re, nil
 	}
 	if caseSensitive {
 		return &Substring{needle: []byte(q)}, nil
@@ -113,11 +113,3 @@ func foldInto(scratch, line []byte) []byte {
 // at or above this byte is part of a multi-byte UTF-8 sequence that the
 // ASCII case-fold cannot safely touch in place.
 const utf8MaxASCII = 0x80
-
-// Regexp matches by precompiled RE2. The regex compile happens once before
-// the scan begins, so per-line work is bounded by RE2's linear-time match.
-type Regexp struct {
-	re *regexp.Regexp
-}
-
-func (r *Regexp) Match(line []byte) bool { return r.re.Match(line) }
