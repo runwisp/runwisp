@@ -551,7 +551,7 @@ func listenLogStream(runID string, ch <-chan apiclient.LogStreamMsg) tea.Cmd {
 		case apiclient.LogStreamMsgKindLine:
 			return uikit.LogLineMsg{RunID: runID, Line: msg.Line}
 		case apiclient.LogStreamMsgKindRegion:
-			return uikit.LogRegionMsg{RunID: runID, Stream: msg.Region.Stream, Epoch: msg.Region.Epoch, Rows: msg.Region.Rows}
+			return uikit.LogRegionMsg{RunID: runID, Stream: msg.Region.Stream, Rows: msg.Region.Rows}
 		case apiclient.LogStreamMsgKindRotated:
 			return uikit.LogRotatedMsg{RunID: runID, FirstAvailable: msg.Rotated.FirstAvailable}
 		case apiclient.LogStreamMsgKindDropped:

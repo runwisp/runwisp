@@ -227,7 +227,6 @@ type LogLineMsg struct {
 type LogRegionMsg struct {
 	RunID  string
 	Stream string
-	Epoch  int
 	Rows   []string
 }
 
