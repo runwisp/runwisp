@@ -80,14 +80,8 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleLogTailLoaded(msg)
 	case uikit.LogStreamConnectedMsg:
 		return m.handleLogStreamConnected(msg)
-	case uikit.LogLineMsg:
-		return m.handleLogLine(msg)
-	case uikit.LogRegionMsg:
-		return m.handleLogRegion(msg)
-	case uikit.LogRotatedMsg:
-		return m.handleLogRotated(msg)
-	case uikit.LogDroppedMsg:
-		return m.handleLogDropped(msg)
+	case uikit.LogStreamMsg:
+		return m.handleLogStream(msg)
 	case uikit.LogDoneMsg:
 		return m.handleLogDone(msg)
 	case uikit.DebugLogMsg:
@@ -418,36 +412,27 @@ func (m Model) handleLogStreamConnected(msg uikit.LogStreamConnectedMsg) (tea.Mo
 	return m, m.streams.OnLogConnected(msg.RunID, msg.Ch)
 }
 
-func (m Model) handleLogLine(msg uikit.LogLineMsg) (tea.Model, tea.Cmd) {
+func (m Model) handleLogStream(msg uikit.LogStreamMsg) (tea.Model, tea.Cmd) {
+	next := m.streams.ContinueListeningLog(msg.RunID)
 	if !m.viewingRun(msg.RunID) {
-		return m, m.streams.ContinueListeningLog(msg.RunID)
+		return m, next
 	}
-	m.execView.Pane.AppendLogLine(msg.Line.N, msg.Line.Stream, msg.Line.Text, msg.Line.FrameCount)
-	m.ingestFindLine(msg.RunID, msg.Line.N, msg.Line.Text)
-	// If a search hit selected this run, jump as soon as the target line
-	// lands in the buffer.
-	return m, tea.Batch(m.resolvePendingHighlight(msg.RunID), m.streams.ContinueListeningLog(msg.RunID))
-}
-
-func (m Model) handleLogRegion(msg uikit.LogRegionMsg) (tea.Model, tea.Cmd) {
-	if m.viewingRun(msg.RunID) {
-		m.execView.Pane.SetRegion(msg.Stream, msg.Rows)
+	pane := &m.execView.Pane
+	switch msg.Kind {
+	case apiclient.LogStreamMsgKindLine:
+		pane.AppendLogLine(msg.Line.N, msg.Line.Stream, msg.Line.Text, msg.Line.FrameCount)
+		m.ingestFindLine(msg.RunID, msg.Line.N, msg.Line.Text)
+		// If a search hit selected this run, jump as soon as the target line
+		// lands in the buffer.
+		return m, tea.Batch(m.resolvePendingHighlight(msg.RunID), next)
+	case apiclient.LogStreamMsgKindRegion:
+		pane.SetRegion(msg.Region.Stream, msg.Region.Rows)
+	case apiclient.LogStreamMsgKindRotated:
+		pane.EvictBelow(int(msg.Rotated.FirstAvailable))
+	case apiclient.LogStreamMsgKindDropped:
+		m.debugView.AppendLine(fmt.Sprintf("Log stream dropped %d line(s) after #%d (server backpressure)", msg.Dropped.Count, msg.Dropped.After))
 	}
-	return m, m.streams.ContinueListeningLog(msg.RunID)
-}
-
-func (m Model) handleLogRotated(msg uikit.LogRotatedMsg) (tea.Model, tea.Cmd) {
-	if m.viewingRun(msg.RunID) {
-		m.execView.Pane.EvictBelow(int(msg.FirstAvailable))
-	}
-	return m, m.streams.ContinueListeningLog(msg.RunID)
-}
-
-func (m Model) handleLogDropped(msg uikit.LogDroppedMsg) (tea.Model, tea.Cmd) {
-	if m.viewingRun(msg.RunID) {
-		m.debugView.AppendLine(fmt.Sprintf("Log stream dropped %d line(s) after #%d (server backpressure)", msg.Count, msg.After))
-	}
-	return m, m.streams.ContinueListeningLog(msg.RunID)
+	return m, next
 }
 
 func (m Model) handleLogDone(msg uikit.LogDoneMsg) (tea.Model, tea.Cmd) {

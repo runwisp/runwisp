@@ -304,7 +304,7 @@ func TestHandleMouse_WheelDownPress(t *testing.T) {
 func TestCoalesced_BurstsRebuildOncePerWindow(t *testing.T) {
 	for name, msg := range map[string]tea.Msg{
 		"wheel":      tea.MouseWheelMsg{Button: tea.MouseWheelDown, X: 100, Y: 5},
-		"log line":   uikit.LogLineMsg{RunID: "r1"},
+		"log line":   uikit.LogStreamMsg{RunID: "r1"},
 		"daemon log": uikit.DaemonLogLineMsg{Line: "x"},
 	} {
 		t.Run(name, func(t *testing.T) {

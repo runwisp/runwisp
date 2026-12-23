@@ -203,7 +203,6 @@ type LogOlderLoadedMsg struct {
 type LogTailLoadedMsg struct {
 	RunID     string
 	Lines     []server.LogLineEntry
-	Total     int64
 	Finalized bool
 }
 
@@ -213,41 +212,16 @@ type LogStreamConnectedMsg struct {
 	Ch    <-chan apiclient.LogStreamMsg
 }
 
-// LogLineMsg delivers one absolute-numbered line from the SSE stream.
-type LogLineMsg struct {
+// LogStreamMsg delivers one line, region, rotated or dropped event from a run's
+// log stream; its end arrives as LogDoneMsg.
+type LogStreamMsg struct {
 	RunID string
-	Line  server.LogLineEntry
-}
-
-// LogRegionMsg delivers a live snapshot of a still-animating output region
-// (a `\r` progress bar or multi-line ANSI redraw). It is never persisted; the
-// pane holds it in a transient overlay keyed by stream, replacing the whole
-// frame on each message. Empty Rows clears the overlay for that stream.
-type LogRegionMsg struct {
-	RunID  string
-	Stream string
-	Rows   []string
-}
-
-// LogRotatedMsg signals server-side rotation; lines below FirstAvailable
-// have been dropped on disk.
-type LogRotatedMsg struct {
-	RunID          string
-	FirstAvailable int64
-}
-
-// LogDroppedMsg signals streamer-side backpressure; Count line events were
-// discarded after line After.
-type LogDroppedMsg struct {
-	RunID string
-	After int64
-	Count int64
+	apiclient.LogStreamMsg
 }
 
 // LogDoneMsg signals log streaming ended.
 type LogDoneMsg struct {
-	RunID     string
-	FinalLine int64
+	RunID string
 }
 
 // ReconnectLogMsg is a delayed signal to retry log streaming after a disconnect.

@@ -153,7 +153,6 @@ func (sm *StreamManager) FetchLogTail(run *model.Run, tail int64) tea.Cmd {
 		return uikit.LogTailLoadedMsg{
 			RunID:     runID,
 			Lines:     page.Lines,
-			Total:     page.TotalLines,
 			Finalized: page.Finalized,
 		}
 	}
@@ -544,24 +543,14 @@ func listenSSE(ch <-chan apiclient.RunStreamEvent) tea.Cmd {
 }
 
 // listenLogStream waits for the next message from the line-based SSE channel.
-// Each delivered LogStreamMsg is mapped onto its concrete TUI message type.
+// The stream's end, clean or not, arrives as a LogDoneMsg.
 func listenLogStream(runID string, ch <-chan apiclient.LogStreamMsg) tea.Cmd {
 	return listenChannel(ch, func(msg apiclient.LogStreamMsg) tea.Msg {
 		switch msg.Kind {
-		case apiclient.LogStreamMsgKindLine:
-			return uikit.LogLineMsg{RunID: runID, Line: msg.Line}
-		case apiclient.LogStreamMsgKindRegion:
-			return uikit.LogRegionMsg{RunID: runID, Stream: msg.Region.Stream, Rows: msg.Region.Rows}
-		case apiclient.LogStreamMsgKindRotated:
-			return uikit.LogRotatedMsg{RunID: runID, FirstAvailable: msg.Rotated.FirstAvailable}
-		case apiclient.LogStreamMsgKindDropped:
-			return uikit.LogDroppedMsg{RunID: runID, After: msg.Dropped.After, Count: msg.Dropped.Count}
-		case apiclient.LogStreamMsgKindDone:
-			return uikit.LogDoneMsg{RunID: runID, FinalLine: msg.Done.FinalLine}
-		case apiclient.LogStreamMsgKindErr:
+		case apiclient.LogStreamMsgKindDone, apiclient.LogStreamMsgKindErr:
 			return uikit.LogDoneMsg{RunID: runID}
 		}
-		return nil
+		return uikit.LogStreamMsg{RunID: runID, LogStreamMsg: msg}
 	}, uikit.LogDoneMsg{RunID: runID})
 }
 
