@@ -4,10 +4,10 @@
 package configedit
 
 import (
-	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/config"
@@ -86,19 +86,12 @@ func PlanCronCommentOuts(names []string, cfg *config.Config, rootPath string) ([
 	return outs, edits, nil
 }
 
-// cronTarget is one recorded (name, line, text) a promotion means to comment
-// out, grouped by the crontab file it lives in.
-type cronTarget struct {
-	name, text string
-	line       int
-}
-
 // groupCronTargets resolves each name's recorded crontab line and buckets the
 // targets by file (order preserving first-seen file order for determinism). It
 // refuses if any name has no recorded line — promote then can't say what to
 // touch. outs is the flat, names-ordered report of what would be commented out.
-func groupCronTargets(names []string, cfg *config.Config) (map[string][]cronTarget, []string, []CronCommentOut, error) {
-	byFile := map[string][]cronTarget{}
+func groupCronTargets(names []string, cfg *config.Config) (map[string][]CronCommentOut, []string, []CronCommentOut, error) {
+	byFile := map[string][]CronCommentOut{}
 	var order []string
 	var outs []CronCommentOut
 	for _, name := range names {
@@ -112,8 +105,9 @@ func groupCronTargets(names []string, cfg *config.Config) (map[string][]cronTarg
 		if _, seen := byFile[file]; !seen {
 			order = append(order, file)
 		}
-		byFile[file] = append(byFile[file], cronTarget{name: name, text: text, line: line})
-		outs = append(outs, CronCommentOut{Name: name, File: file, Line: line, Text: text})
+		out := CronCommentOut{Name: name, File: file, Line: line, Text: text}
+		byFile[file] = append(byFile[file], out)
+		outs = append(outs, out)
 	}
 	return byFile, order, outs, nil
 }
@@ -122,35 +116,35 @@ func groupCronTargets(names []string, cfg *config.Config) (map[string][]cronTarg
 // exact bytes, and returns the rewritten content with the targets commented
 // out — so verification and the rewrite can never disagree. Any mismatch
 // refuses the whole batch.
-func commentOutFile(file string, targets []cronTarget, rootPath string) ([]byte, error) {
+func commentOutFile(file string, targets []CronCommentOut, rootPath string) ([]byte, error) {
 	data, err := os.ReadFile(file)
 	if err != nil {
 		t := targets[0]
-		return nil, &CronSourceMismatchError{Name: t.name, File: file, Line: t.line,
+		return nil, &CronSourceMismatchError{Name: t.Name, File: file, Line: t.Line,
 			Reason: fmt.Sprintf("cannot read it anymore: %v", err)}
 	}
-	lines := splitCronLinesKeepEnds(data)
+	lines := slices.Collect(strings.Lines(string(data)))
 	drop := make(map[int]bool, len(targets))
 	for _, t := range targets {
-		if err := verifyCronTarget(lines, t, file); err != nil {
+		if err := verifyCronTarget(lines, t); err != nil {
 			return nil, err
 		}
-		drop[t.line] = true
+		drop[t.Line] = true
 	}
 	return commentOutCronLines(lines, drop, rootPath), nil
 }
 
 // verifyCronTarget confirms t's recorded line still exists and still holds
-// exactly t.text in lines, refusing on a shifted line number or changed text —
+// exactly t.Text in lines, refusing on a shifted line number or changed text —
 // the "never touch a line on a stale line number alone" rule.
-func verifyCronTarget(lines []string, t cronTarget, file string) error {
-	if t.line < 1 || t.line > len(lines) {
-		return &CronSourceMismatchError{Name: t.name, File: file, Line: t.line,
-			Reason: fmt.Sprintf("it now has %d line(s), so line %d no longer exists", len(lines), t.line)}
+func verifyCronTarget(lines []string, t CronCommentOut) error {
+	if t.Line < 1 || t.Line > len(lines) {
+		return &CronSourceMismatchError{Name: t.Name, File: t.File, Line: t.Line,
+			Reason: fmt.Sprintf("it now has %d line(s), so line %d no longer exists", len(lines), t.Line)}
 	}
-	if got := strings.TrimRight(lines[t.line-1], "\r\n"); got != t.text {
-		return &CronSourceMismatchError{Name: t.name, File: file, Line: t.line,
-			Reason: fmt.Sprintf("that line changed since it was read (was %q, now %q)", t.text, got)}
+	if got := strings.TrimRight(lines[t.Line-1], "\r\n"); got != t.Text {
+		return &CronSourceMismatchError{Name: t.Name, File: t.File, Line: t.Line,
+			Reason: fmt.Sprintf("that line changed since it was read (was %q, now %q)", t.Text, got)}
 	}
 	return nil
 }
@@ -197,7 +191,7 @@ func PlanPromotedCronRestores(files []string) ([]CronRestore, map[string][]byte)
 		if err != nil {
 			continue
 		}
-		lines := splitCronLinesKeepEnds(data)
+		lines := slices.Collect(strings.Lines(string(data)))
 		var b strings.Builder
 		n := 0
 		for i := 0; i < len(lines); i++ {
@@ -226,22 +220,4 @@ func lineTerminator(s string) string {
 		return "\r\n"
 	}
 	return "\n"
-}
-
-// splitCronLinesKeepEnds splits raw crontab bytes into 1-based lines, each
-// retaining its own terminator, so commenting a subset and rejoining the rest
-// reproduces every untouched byte exactly.
-func splitCronLinesKeepEnds(data []byte) []string {
-	if len(data) == 0 {
-		return nil
-	}
-	parts := bytes.SplitAfter(data, []byte("\n"))
-	if len(parts[len(parts)-1]) == 0 {
-		parts = parts[:len(parts)-1]
-	}
-	lines := make([]string, len(parts))
-	for i, p := range parts {
-		lines[i] = string(p)
-	}
-	return lines
 }
