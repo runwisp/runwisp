@@ -5,9 +5,9 @@
     import type { Snippet } from "svelte";
 
     interface Props {
-        label?: string;
-        hint?: string;
-        error?: string;
+        label?: string | undefined;
+        hint?: string | undefined;
+        error?: string | undefined;
         description?: string;
         required?: boolean;
         children: Snippet;
