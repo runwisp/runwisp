@@ -190,7 +190,8 @@ func (w *depCycleWalk) visit(name string) error {
 		for _, dep := range t.DependsOn {
 			switch w.state[dep] {
 			case depStateVisiting:
-				return fmt.Errorf("service dependency cycle: %s -> %s", strings.Join(cycleFrom(w.stack, dep), " -> "), dep)
+				cycle := w.stack[slices.Index(w.stack, dep):]
+				return fmt.Errorf("service dependency cycle: %s -> %s", strings.Join(cycle, " -> "), dep)
 			case depStateDone:
 				continue
 			default:
@@ -203,17 +204,6 @@ func (w *depCycleWalk) visit(name string) error {
 	w.stack = w.stack[:len(w.stack)-1]
 	w.state[name] = depStateDone
 	return nil
-}
-
-// cycleFrom returns the suffix of the DFS stack starting at the node the back
-// edge points to, so the rendered path begins where the cycle closes.
-func cycleFrom(stack []string, start string) []string {
-	for i, name := range stack {
-		if name == start {
-			return stack[i:]
-		}
-	}
-	return stack
 }
 
 // unitKind returns "service" or "task" so validation messages emitted from the
