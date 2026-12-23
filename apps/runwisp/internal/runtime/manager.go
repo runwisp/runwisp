@@ -588,13 +588,7 @@ func (m *defaultTaskManager) TriggerRunWithOptions(taskName string, options Trig
 		action, actionErr := m.evaluateConcurrency(ts, run, ts.task.MaxConcurrentValue())
 		switch action {
 		case actionRejected, actionQueueFull:
-			reason := model.ReasonSkipped
-			if action == actionQueueFull {
-				reason = model.ReasonQueueFull
-			}
-			run.End(run.TaskFor(ts.task), reason, -1, m.clock())
-			run.StreakID = ts.endStreak(run)
-			m.persistence.PersistExisting(run)
+			m.endRejected(ts, run, action)
 			publishTerminal = func() { m.publishTerminal(events.EventRunFailed, run, "") }
 			return run.Copy(), actionErr
 		case actionQueued:
@@ -615,6 +609,18 @@ func (m *defaultTaskManager) TriggerRunWithOptions(taskName string, options Trig
 	snapshot := run.Copy()
 	m.startRun(ts.task, run)
 	return snapshot, nil
+}
+
+// endRejected ends and saves a run the overlap policy turned away. The caller
+// publishes its terminal event once m.mu is released. Caller holds m.mu.
+func (m *defaultTaskManager) endRejected(ts *taskState, run *model.Run, action concurrencyAction) {
+	reason := model.ReasonSkipped
+	if action == actionQueueFull {
+		reason = model.ReasonQueueFull
+	}
+	run.End(run.TaskFor(ts.task), reason, -1, m.clock())
+	run.StreakID = ts.endStreak(run)
+	m.persistence.PersistExisting(run)
 }
 
 // reserveServiceInstanceLocked refuses a stopped service and reserves an
