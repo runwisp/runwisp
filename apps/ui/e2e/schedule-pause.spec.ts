@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { test, expect } from "./fixtures/test-base";
+import { authHeaders } from "./fixtures/api";
 
 const TASK = "nightly-task";
 
@@ -10,7 +11,7 @@ test.describe("schedule pause", () => {
     // it behind.
     test.afterEach(async ({ authenticatedPage: page, daemonState }) => {
         const resumed = await page.request.post(`/api/tasks/${TASK}/resume`, {
-            headers: { Authorization: `Bearer ${daemonState.token}` },
+            headers: authHeaders(daemonState.token),
         });
         expect(resumed.status()).toBe(204);
     });

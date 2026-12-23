@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { test, expect } from "./fixtures/test-base";
-import { triggerRunViaAPI, waitForRunEnded } from "./fixtures/api";
+import { authHeaders, seedEndedRun, triggerRunViaAPI } from "./fixtures/api";
 
 // A run that arrives live (API trigger, standing in for a scheduled firing)
 // slides into the history with the `.run-arrive` cue, while rows already on
@@ -17,8 +17,7 @@ test.describe("run arrival and removal animation", () => {
         daemonState,
     }) => {
         for (let i = 0; i < 3; i++) {
-            const run = await triggerRunViaAPI(page, TASK, daemonState.token);
-            await waitForRunEnded(page, TASK, run.id, daemonState.token);
+            await seedEndedRun(page, TASK, daemonState.token);
         }
         await page.goto(`/tasks/${TASK}`);
         await expect(page.locator(rows).nth(2)).toBeVisible();
@@ -52,8 +51,7 @@ test.describe("run arrival and removal animation", () => {
     }) => {
         const runs = [];
         for (let i = 0; i < 3; i++) {
-            const run = await triggerRunViaAPI(page, TASK, daemonState.token);
-            runs.push(await waitForRunEnded(page, TASK, run.id, daemonState.token));
+            runs.push(await seedEndedRun(page, TASK, daemonState.token));
         }
         const newest = runs[2];
         await page.goto(`/tasks/${TASK}`);
@@ -80,7 +78,7 @@ test.describe("run arrival and removal animation", () => {
         }, newest.id);
 
         const deleted = await page.request.post("/api/runs/bulk/delete", {
-            headers: { Authorization: `Bearer ${daemonState.token}` },
+            headers: authHeaders(daemonState.token),
             data: { matchAll: false, ids: [newest.id] },
         });
         expect(deleted.status()).toBeLessThan(400);
@@ -129,8 +127,7 @@ test.describe("run arrival and removal animation", () => {
         // Page-load rows never animate.
         await expect(page.locator(".run-arrive")).toHaveCount(0);
 
-        const run = await triggerRunViaAPI(page, TASK, daemonState.token);
-        await waitForRunEnded(page, TASK, run.id, daemonState.token);
+        await seedEndedRun(page, TASK, daemonState.token);
         await expect(page.locator("button.run-arrive").filter({ hasText: TASK })).toBeVisible();
     });
 });

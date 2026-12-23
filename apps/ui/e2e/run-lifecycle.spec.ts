@@ -45,7 +45,7 @@ test.describe("run lifecycle", () => {
         await page.getByRole("button", { name: "Stop Now" }).click();
 
         // The daemon records an operator-initiated stop as endReason "stopped".
-        const ended = await waitForRunEnded(page, "slow-task", running.id, daemonState.token);
+        const ended = await waitForRunEnded(page, running.id, daemonState.token);
         expect(ended.endReason).toBe("stopped");
 
         // The UI leaves the live state and the panel agrees with the record.
@@ -109,7 +109,7 @@ test.describe("run lifecycle", () => {
         await expect(listRow("succeeded").first()).toBeVisible();
 
         // The record is a clean success and the panel matches it exactly.
-        const ended = await waitForRunEnded(page, "timed-task", running.id, daemonState.token);
+        const ended = await waitForRunEnded(page, running.id, daemonState.token);
         expect(ended.endReason).toBe("succeeded");
         expect(ended.exitCode).toBe(0);
         await expectRunDetailMatchesApi(page, ended);

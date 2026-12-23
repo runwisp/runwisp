@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { test, expect } from "./fixtures/test-base";
-import { runVerdict, triggerRunViaUI } from "./fixtures/api";
+import { authHeaders, runVerdict, triggerRunViaUI } from "./fixtures/api";
 
 const LONG = "long-output-task";
 
@@ -143,7 +143,7 @@ test.describe("task strip", () => {
 
         // The API agrees: stopped, not restarting.
         const res = await page.request.get(`/api/tasks/${service}`, {
-            headers: { Authorization: `Bearer ${daemonState.token}` },
+            headers: authHeaders(daemonState.token),
         });
         expect(JSON.stringify(await res.json())).not.toContain("restarting");
     });

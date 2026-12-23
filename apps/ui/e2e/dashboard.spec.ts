@@ -4,7 +4,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test, expect } from "./fixtures/test-base";
-import { triggerRunViaAPI, waitForRunEnded } from "./fixtures/api";
+import { authHeaders, seedEndedRun, triggerRunViaAPI } from "./fixtures/api";
 
 test.describe("dashboard", () => {
     test("displays the dashboard with configured tasks", async ({ authenticatedPage: page }) => {
@@ -23,7 +23,7 @@ test.describe("dashboard", () => {
         const original = await readFile(config, "utf8");
         const reload = () =>
             page.request.post("/api/daemon/reload", {
-                headers: { Authorization: `Bearer ${daemonState.token}` },
+                headers: authHeaders(daemonState.token),
             });
 
         await page.goto("/");
@@ -199,7 +199,7 @@ test.describe("dashboard", () => {
         await expect(row.getByText("Running", { exact: true }).first()).toBeVisible();
 
         const stopped = await page.request.post(`/api/runs/${run.id}/stop`, {
-            headers: { Authorization: `Bearer ${daemonState.token}` },
+            headers: authHeaders(daemonState.token),
         });
         expect(stopped.status()).toBeLessThan(400);
         await expect(row.getByText("Running", { exact: true })).toHaveCount(0);
@@ -221,8 +221,7 @@ test.describe("dashboard", () => {
         // Seed a real, finished run via the API, then load the dashboard and
         // assert the activity feed surfaces *that* run with its real outcome —
         // not merely that the "Recent activity" heading rendered.
-        const run = await triggerRunViaAPI(page, "echo-task", daemonState.token);
-        await waitForRunEnded(page, "echo-task", run.id, daemonState.token);
+        await seedEndedRun(page, "echo-task", daemonState.token);
 
         await page.goto("/");
         await expect(page.getByRole("heading", { name: "Tasks" })).toBeVisible();

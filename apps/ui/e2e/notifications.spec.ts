@@ -24,22 +24,27 @@ import {
 const bell = (page: Page): Locator => page.getByRole("button", { name: "Notifications" });
 const popover = (page: Page): Locator => page.getByRole("dialog", { name: "Notifications" });
 
+/** Load the dashboard with one unread fail-task notification; returns the bell badge. */
+async function openWithUnreadFailure(page: Page, token: string): Promise<Locator> {
+    await markAllReadViaAPI(page, token);
+    await triggerRunViaAPI(page, "fail-task", token);
+    await waitForUnreadNotification(page, token);
+
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: "Tasks" })).toBeVisible();
+
+    const badge = bell(page).locator("span[aria-label*='unread']");
+    await expect(badge).toBeVisible();
+    return badge;
+}
+
 test.describe("notifications", () => {
     test.setTimeout(process.env.CI ? 60_000 : 30_000);
     test("failed run surfaces in the bell badge and popover", async ({
         authenticatedPage: page,
         daemonState,
     }) => {
-        await markAllReadViaAPI(page, daemonState.token);
-
-        await triggerRunViaAPI(page, "fail-task", daemonState.token);
-        await waitForUnreadNotification(page, daemonState.token);
-
-        await page.goto("/");
-        await expect(page.getByRole("heading", { name: "Tasks" })).toBeVisible();
-
-        const badge = bell(page).locator("span[aria-label*='unread']");
-        await expect(badge).toBeVisible();
+        await openWithUnreadFailure(page, daemonState.token);
 
         await bell(page).click();
         await expect(popover(page)).toBeVisible();
@@ -105,15 +110,7 @@ test.describe("notifications", () => {
         authenticatedPage: page,
         daemonState,
     }) => {
-        await markAllReadViaAPI(page, daemonState.token);
-
-        await triggerRunViaAPI(page, "fail-task", daemonState.token);
-        await waitForUnreadNotification(page, daemonState.token);
-
-        await page.goto("/");
-        await expect(page.getByRole("heading", { name: "Tasks" })).toBeVisible();
-
-        await expect(bell(page).locator("span[aria-label*='unread']")).toBeVisible();
+        await openWithUnreadFailure(page, daemonState.token);
 
         await bell(page).click();
         await expect(popover(page)).toBeVisible();
@@ -134,16 +131,7 @@ test.describe("notifications", () => {
     });
 
     test("mark all read clears the badge", async ({ authenticatedPage: page, daemonState }) => {
-        await markAllReadViaAPI(page, daemonState.token);
-
-        await triggerRunViaAPI(page, "fail-task", daemonState.token);
-        await waitForUnreadNotification(page, daemonState.token);
-
-        await page.goto("/");
-        await expect(page.getByRole("heading", { name: "Tasks" })).toBeVisible();
-
-        const badge = bell(page).locator("span[aria-label*='unread']");
-        await expect(badge).toBeVisible();
+        const badge = await openWithUnreadFailure(page, daemonState.token);
 
         await bell(page).click();
         await popover(page).getByRole("button", { name: "Mark all read" }).click();

@@ -14,7 +14,7 @@ import { displayStatus, type Run, type RunStatus } from "@runwisp/common";
  * cross-check rendered values against the authoritative run record.
  */
 
-function authHeaders(token: string): Record<string, string> {
+export function authHeaders(token: string): Record<string, string> {
     return { Authorization: `Bearer ${token}` };
 }
 
@@ -76,21 +76,6 @@ export async function runFromStrip(page: Page): Promise<void> {
     await page.getByRole("dialog").getByRole("button", { name: "Run Now" }).click();
 }
 
-/** Fetch a single run via `GET /api/runs/{id}`. Run ULIDs are globally unique,
- * so `taskName` is kept only to avoid churning the callers that pass it. */
-export async function getRun(
-    page: Page,
-    _taskName: string,
-    runId: string,
-    token: string,
-): Promise<Run> {
-    const response = await page.request.get(`/api/runs/${runId}`, {
-        headers: authHeaders(token),
-    });
-    expect(response.status(), `get run ${runId}`).toBe(200);
-    return (await response.json()) as Run;
-}
-
 /** Newest run for a task, or undefined if it has none. */
 export async function getLatestRun(
     page: Page,
@@ -107,10 +92,9 @@ export async function getLatestRun(
 
 /** Poll the API until the run reaches the terminal `ended` phase. A 404 right
  * after a trigger only means persistence hasn't caught up yet (it is async), so
- * it keeps polling instead of failing the way `getRun` would. */
+ * it keeps polling instead of failing. */
 export async function waitForRunEnded(
     page: Page,
-    _taskName: string,
     runId: string,
     token: string,
     timeout = 20_000,
@@ -134,17 +118,29 @@ export async function waitForRunEnded(
     return latest;
 }
 
+/** Trigger a run and wait for it to end; returns the ended run. */
+export async function seedEndedRun(page: Page, taskName: string, token: string): Promise<Run> {
+    const run = await triggerRunViaAPI(page, taskName, token);
+    return waitForRunEnded(page, run.id, token);
+}
+
 /** Returns true once the run is gone (deleted) — `GET` answers 404. */
-export async function runIsDeleted(
-    page: Page,
-    _taskName: string,
-    runId: string,
-    token: string,
-): Promise<boolean> {
+export async function runIsDeleted(page: Page, runId: string, token: string): Promise<boolean> {
     const response = await page.request.get(`/api/runs/${runId}`, {
         headers: authHeaders(token),
     });
     return response.status() === 404;
+}
+
+/** Hold matching requests open (a slow connection) until the returned function runs. */
+export async function holdRoute(page: Page, url: string | RegExp): Promise<() => void> {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    await page.route(url, async (route) => {
+        await gate;
+        await route.continue();
+    });
+    return release;
 }
 
 /**

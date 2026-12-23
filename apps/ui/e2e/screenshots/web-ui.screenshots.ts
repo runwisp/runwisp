@@ -18,6 +18,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test, expect } from "../fixtures/test-base";
 import {
+    authHeaders,
     runVerdict,
     triggerRunViaAPI,
     waitForRunEnded,
@@ -53,7 +54,7 @@ function shoot(page: Page, name: string): Promise<Buffer> {
 
 async function unreadCount(page: Page, token: string): Promise<number> {
     const res = await page.request.get("/api/notifications/unread-count", {
-        headers: { Authorization: `Bearer ${token}` },
+        headers: authHeaders(token),
     });
     if (!res.ok()) return 0;
     return ((await res.json()) as { count: number }).count;
@@ -70,7 +71,7 @@ async function ensureNotifications(page: Page, token: string): Promise<void> {
     const MAX_TRIGGERS = 40;
     for (let i = 0; i < MAX_TRIGGERS; i++) {
         const run = await triggerRunViaAPI(page, FLAKY_TASK, token).catch(() => null);
-        if (run) await waitForRunEnded(page, FLAKY_TASK, run.id, token, 8_000).catch(() => {});
+        if (run) await waitForRunEnded(page, run.id, token, 8_000).catch(() => {});
         if (i + 1 >= MIN_TRIGGERS && (await unreadCount(page, token)) >= 1) break;
     }
     await waitForUnreadNotification(page, token);
@@ -79,7 +80,7 @@ async function ensureNotifications(page: Page, token: string): Promise<void> {
 async function findFailedRun(page: Page, token: string): Promise<Run> {
     const res = await page.request.get(
         "/api/runs?status=failed&limit=1&sortField=startedAt&sortDirection=desc",
-        { headers: { Authorization: `Bearer ${token}` } },
+        { headers: authHeaders(token) },
     );
     expect(res.ok(), "list failed runs").toBeTruthy();
     const run = ((await res.json()) as { items: Run[] }).items[0];
