@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"slices"
 	"strings"
 	"time"
 
@@ -31,21 +32,11 @@ func hashContent(b []byte) string {
 // it isn't self-referential: it records live take-over state, not a
 // setting, so it must not be able to flip the settings hash on its own.
 func stripGeneratedHashes(body []byte) []byte {
-	lines := strings.Split(string(body), "\n")
-	kept := make([]string, 0, len(lines))
-	for _, l := range lines {
-		t := strings.TrimSpace(l)
-		if strings.HasPrefix(t, "# runwisp-config-hash:") ||
-			strings.HasPrefix(t, "# runwisp-binary-sha256:") ||
-			strings.HasPrefix(t, "# runwisp-masked-cron:") ||
-			strings.HasPrefix(t, "<!-- runwisp-config-hash:") ||
-			strings.HasPrefix(t, "<!-- runwisp-binary-sha256:") ||
-			strings.HasPrefix(t, "<!-- runwisp-masked-cron:") {
-			continue
-		}
-		kept = append(kept, l)
-	}
-	return []byte(strings.Join(kept, "\n"))
+	lines := slices.DeleteFunc(strings.Split(string(body), "\n"), func(l string) bool {
+		key, _ := parseMarker(l)
+		return key == markerConfigHash || key == markerBinarySHA || key == markerMaskedCron
+	})
+	return []byte(strings.Join(lines, "\n"))
 }
 
 // SettingsHash returns the deterministic hash baked into the unit
@@ -89,65 +80,51 @@ type parsedUnit struct {
 // comment form the file format requires.
 const managedMarkerBare = "Managed by runwisp service install — DO NOT EDIT"
 
-// markerFields lists every "# key: value" / "<!-- key: value -->" marker
-// extractMarkers looks for, in both the systemd-comment and launchd-XML
-// spellings, so adding a new marker never grows extractMarkers itself.
-func markerFields(out *parsedUnit) []struct {
-	prefix string
-	suffix string
-	dest   *string
-} {
-	return []struct {
-		prefix string
-		suffix string
-		dest   *string
-	}{
-		{"# runwisp-config-hash:", "", &out.configHash},
-		{"# runwisp-binary-sha256:", "", &out.binarySHA},
-		{"# runwisp-masked-cron:", "", &out.maskedCron},
-		{"# runwisp-cron-prior-state:", "", &out.cronPrior},
-		{"<!-- runwisp-config-hash:", "-->", &out.configHash},
-		{"<!-- runwisp-binary-sha256:", "-->", &out.binarySHA},
-		{"<!-- runwisp-masked-cron:", "-->", &out.maskedCron},
+// The keys of the "key: value" marker comments a rendered unit carries.
+const (
+	markerConfigHash = "runwisp-config-hash"
+	markerBinarySHA  = "runwisp-binary-sha256"
+	markerMaskedCron = "runwisp-masked-cron"
+	markerCronPrior  = "runwisp-cron-prior-state"
+)
+
+// parseMarker reads one "key: value" comment line, in either the systemd "#" or
+// the launchd "<!-- … -->" form. Any other line has an empty key.
+func parseMarker(line string) (key, value string) {
+	line = strings.TrimSpace(line)
+	text, ok := strings.CutPrefix(line, "# ")
+	if !ok {
+		if text, ok = strings.CutPrefix(line, "<!--"); !ok {
+			return "", ""
+		}
+		text = strings.TrimSuffix(text, "-->")
 	}
+	key, value, _ = strings.Cut(strings.TrimSpace(text), ":")
+	return key, strings.TrimSpace(value)
 }
 
 // extractMarkers reads the marker comments at the top of a unit file
 // and reports whether it is a managed unit and what hashes it carries.
-// It tolerates both the systemd "#" comment form and the launchd
-// "<!-- … -->" comment form.
 func extractMarkers(body []byte) parsedUnit {
 	out := parsedUnit{}
-	fields := markerFields(&out)
 	for i, l := range strings.Split(string(body), "\n") {
 		if i > 12 { // markers live in the first ~6 lines, allow some slack
 			break
 		}
-		t := strings.TrimSpace(l)
-		if t == ManagedMarker || stripCommentMarkers(t) == managedMarkerBare {
+		switch key, value := parseMarker(l); key {
+		case managedMarkerBare:
 			out.managed = true
-			continue
-		}
-		for _, f := range fields {
-			if v, ok := strings.CutPrefix(t, f.prefix); ok {
-				*f.dest = strings.TrimSpace(strings.TrimSuffix(v, f.suffix))
-			}
+		case markerConfigHash:
+			out.configHash = value
+		case markerBinarySHA:
+			out.binarySHA = value
+		case markerMaskedCron:
+			out.maskedCron = value
+		case markerCronPrior:
+			out.cronPrior = value
 		}
 	}
 	return out
-}
-
-// stripCommentMarkers removes the leading "# " or wrapping "<!-- … -->"
-// from a trimmed line so the marker text can be compared verbatim.
-func stripCommentMarkers(s string) string {
-	if v, ok := strings.CutPrefix(s, "# "); ok {
-		return strings.TrimSpace(v)
-	}
-	if v, ok := strings.CutPrefix(s, "<!--"); ok {
-		v = strings.TrimSuffix(v, "-->")
-		return strings.TrimSpace(v)
-	}
-	return s
 }
 
 // ClassifyExisting reads the on-disk unit (if any) and computes the

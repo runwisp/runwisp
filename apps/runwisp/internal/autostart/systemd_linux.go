@@ -117,6 +117,10 @@ func systemctlInvocation(systemWide bool, euid int, args ...string) []string {
 	return append([]string{"sudo", "systemctl"}, args...)
 }
 
+// unprivileged is the euid for which systemctlInvocation adds no sudo prefix.
+// Queries and error messages use it: sudo is no part of what they ask or report.
+const unprivileged = 0
+
 // systemctlCommandLine renders a systemctlInvocation as the text a human
 // would type, for the confirmation banner and dry-run plans. Sharing
 // systemctlInvocation with runSystemctl means the text shown to the
@@ -136,7 +140,6 @@ func (s *systemdInstaller) runSystemctl(ctx context.Context, systemWide bool, ar
 // sudo prefix: a password prompt just to look at a unit is a prompt for
 // nothing, and `takeover` run as a normal user used to ask for one.
 func (s *systemdInstaller) querySystemctl(ctx context.Context, systemWide bool, args ...string) ([]byte, []byte, error) {
-	const unprivileged = 0 // euid 0 is the one input for which systemctlInvocation adds no sudo
 	argv := systemctlInvocation(systemWide, unprivileged, args...)
 	return s.deps.Cmd.Run(ctx, argv[0], argv[1:]...)
 }
@@ -441,20 +444,10 @@ func (s *systemdInstaller) rollbackCronTakeover(ctx context.Context, opts Instal
 	}
 }
 
-// systemctlErrLabel names a systemctl call for an error message. It omits
-// the sudo prefix regardless of euid — the prefix is a privilege-escalation
-// detail, not part of what failed.
-func systemctlErrLabel(systemWide bool, args ...string) string {
-	if systemWide {
-		return "systemctl " + strings.Join(args, " ")
-	}
-	return "systemctl " + systemctlUserFlag + " " + strings.Join(args, " ")
-}
-
 func (s *systemdInstaller) runDaemonReload(ctx context.Context, systemWide bool) error {
 	_, stderr, err := s.runSystemctl(ctx, systemWide, systemctlDaemonReload)
 	if err != nil {
-		return fmt.Errorf("%s: %w: %s", systemctlErrLabel(systemWide, systemctlDaemonReload), err, string(stderr))
+		return fmt.Errorf("%s: %w: %s", systemctlCommandLine(systemWide, unprivileged, systemctlDaemonReload), err, string(stderr))
 	}
 	return nil
 }
@@ -485,7 +478,7 @@ func (s *systemdInstaller) enableIfNotLoaded(ctx context.Context, systemWide boo
 func (s *systemdInstaller) runEnableNow(ctx context.Context, systemWide bool) error {
 	_, stderr, err := s.runSystemctl(ctx, systemWide, "enable", "--now", s.serviceName(systemWide))
 	if err != nil {
-		return fmt.Errorf("%s: %w: %s", systemctlErrLabel(systemWide, "enable", "--now"), err, string(stderr))
+		return fmt.Errorf("%s: %w: %s", systemctlCommandLine(systemWide, unprivileged, "enable", "--now"), err, string(stderr))
 	}
 	return nil
 }
@@ -731,7 +724,7 @@ func (s *systemdInstaller) runSystemctlVerb(ctx context.Context, systemWide bool
 	}
 	_, stderr, err := s.runSystemctl(ctx, systemWide, verb, s.serviceName(systemWide))
 	if err != nil {
-		return fmt.Errorf("%s: %w: %s", systemctlErrLabel(systemWide, verb), err, string(stderr))
+		return fmt.Errorf("%s: %w: %s", systemctlCommandLine(systemWide, unprivileged, verb), err, string(stderr))
 	}
 	return nil
 }
@@ -809,7 +802,7 @@ func (s *systemdInstaller) applyUninstall(ctx context.Context, plan Plan, opts U
 	// (manual stop) we still want to remove the file. We log warnings
 	// but continue.
 	if _, stderr, err := s.runSystemctl(ctx, opts.System, "stop", name); err != nil {
-		fmt.Fprintf(out, "Warning: %s: %v %s\n", systemctlErrLabel(opts.System, "stop"), err, string(stderr))
+		fmt.Fprintf(out, "Warning: %s: %v %s\n", systemctlCommandLine(opts.System, unprivileged, "stop"), err, string(stderr))
 	}
 	// RunWisp is stopped from here on, so cron goes back however the rest
 	// ends: a step below that fails must not leave the box with no scheduler.
@@ -827,7 +820,7 @@ func (s *systemdInstaller) applyUninstall(ctx context.Context, plan Plan, opts U
 	}
 	defer restoreCron()
 	if _, stderr, err := s.runSystemctl(ctx, opts.System, "disable", name); err != nil {
-		fmt.Fprintf(out, "Warning: %s: %v %s\n", systemctlErrLabel(opts.System, "disable"), err, string(stderr))
+		fmt.Fprintf(out, "Warning: %s: %v %s\n", systemctlCommandLine(opts.System, unprivileged, "disable"), err, string(stderr))
 	}
 	if err := s.deps.FS.Remove(plan.UnitPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("remove unit: %w", err)
@@ -842,7 +835,7 @@ func (s *systemdInstaller) applyUninstall(ctx context.Context, plan Plan, opts U
 		}
 	}
 	if _, stderr, err := s.runSystemctl(ctx, opts.System, systemctlDaemonReload); err != nil {
-		fmt.Fprintf(out, "Warning: %s: %v %s\n", systemctlErrLabel(opts.System, systemctlDaemonReload), err, string(stderr))
+		fmt.Fprintf(out, "Warning: %s: %v %s\n", systemctlCommandLine(opts.System, unprivileged, systemctlDaemonReload), err, string(stderr))
 	}
 	restoreCron()
 	if opts.Purge {
