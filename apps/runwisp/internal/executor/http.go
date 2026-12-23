@@ -336,8 +336,7 @@ func redactURL(raw string) string {
 // values can contain credentials and are already printed separately in
 // redacted form above; emitting url.Error directly would persist them.
 func redactRequestError(err error) string {
-	var urlErr *url.Error
-	if errors.As(err, &urlErr) {
+	if urlErr, ok := errors.AsType[*url.Error](err); ok {
 		return fmt.Sprintf("%s: %v", urlErr.Op, urlErr.Err)
 	}
 	return err.Error()

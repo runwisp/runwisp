@@ -217,8 +217,7 @@ func putOnce(ctx context.Context, client *http.Client, target Target, compressed
 
 	resp, err := client.Do(req)
 	if err != nil {
-		var urlErr *url.Error
-		if errors.As(err, &urlErr) {
+		if urlErr, ok := errors.AsType[*url.Error](err); ok {
 			// A signed upload URL is a bearer credential. net/http includes the
 			// complete URL in url.Error, so unwrap only the transport cause before
 			// the error reaches daemon logs.
