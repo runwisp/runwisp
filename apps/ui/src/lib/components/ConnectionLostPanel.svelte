@@ -33,6 +33,11 @@
     });
 </script>
 
+{#snippet fact(label: string, value: string | number, numeric = "tabular-nums")}
+    <dt class="text-on-surface-muted">{label}</dt>
+    <dd class="text-right font-medium text-on-surface {numeric}">{value}</dd>
+{/snippet}
+
 {#if stalled}
     <div
         class="flex flex-col items-center justify-center gap-5 rounded-[3px] px-6 py-12 text-center bevel-warning-soft-text"
@@ -76,24 +81,10 @@
         <dl
             class="grid w-full max-w-md grid-cols-2 gap-x-6 gap-y-2 rounded-[3px] bg-surface-raised px-5 py-3 text-left font-mono text-xs shadow-card"
         >
-            {#if downFor}
-                <dt class="text-on-surface-muted">Down for</dt>
-                <dd class="text-right font-medium text-on-surface tabular-nums">{downFor}</dd>
-            {/if}
-            {#if lastSeen}
-                <dt class="text-on-surface-muted">Last reached</dt>
-                <dd class="text-right font-medium text-on-surface tabular-nums">{lastSeen} ago</dd>
-            {/if}
-            {#if c.retryAttempts > 0}
-                <dt class="text-on-surface-muted">Attempts</dt>
-                <dd class="text-right font-medium text-on-surface tabular-nums">
-                    {c.retryAttempts}
-                </dd>
-            {/if}
-            {#if retryLine}
-                <dt class="text-on-surface-muted">Status</dt>
-                <dd class="text-right font-medium text-on-surface">{retryLine}</dd>
-            {/if}
+            {#if downFor}{@render fact("Down for", downFor)}{/if}
+            {#if lastSeen}{@render fact("Last reached", `${lastSeen} ago`)}{/if}
+            {#if c.retryAttempts > 0}{@render fact("Attempts", c.retryAttempts)}{/if}
+            {#if retryLine}{@render fact("Status", retryLine, "")}{/if}
         </dl>
 
         <Button variant="secondary" onclick={c.retryNow} loading={reconnecting}>
