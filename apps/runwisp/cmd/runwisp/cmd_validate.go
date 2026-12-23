@@ -43,8 +43,6 @@ var validateCmd = &cobra.Command{
 		}
 		return runValidate(cmd.OutOrStdout(), f, validateOpts{JSON: validateJSON, Explain: validateExplain, Now: time.Now()})
 	},
-	SilenceErrors: true,
-	SilenceUsage:  true,
 }
 
 func init() {

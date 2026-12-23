@@ -126,30 +126,12 @@ func init() {
 
 	addNoHTTPFlag(rootCmd)
 
-	rootCmd.AddCommand(daemonCmd)
-	rootCmd.AddCommand(stationCmd)
-	rootCmd.AddCommand(tuiCmd)
-	rootCmd.AddCommand(validateCmd)
-	rootCmd.AddCommand(sdkCronCmd)
-	rootCmd.AddCommand(importCmd)
-	rootCmd.AddCommand(promoteCmd)
-	rootCmd.AddCommand(listCmd)
-	rootCmd.AddCommand(runCmd)
-	rootCmd.AddCommand(statusCmd)
-	rootCmd.AddCommand(logsCmd)
-	rootCmd.AddCommand(startCmd)
-	rootCmd.AddCommand(stopCmd)
-	rootCmd.AddCommand(restartCmd)
-	rootCmd.AddCommand(pauseCmd)
-	rootCmd.AddCommand(resumeCmd)
-	rootCmd.AddCommand(reloadCmd)
-	rootCmd.AddCommand(passwordCmd)
-	rootCmd.AddCommand(openapiCmd)
-	rootCmd.AddCommand(schemaCmd)
-	rootCmd.AddCommand(serviceCmd)
-	rootCmd.AddCommand(takeoverCmd)
-	rootCmd.AddCommand(demoCmd)
-	rootCmd.AddCommand(upgradeCmd)
+	rootCmd.AddCommand(
+		daemonCmd, stationCmd, tuiCmd, validateCmd, sdkCronCmd, importCmd,
+		promoteCmd, listCmd, runCmd, statusCmd, logsCmd, startCmd,
+		stopCmd, restartCmd, pauseCmd, resumeCmd, reloadCmd, passwordCmd,
+		openapiCmd, schemaCmd, serviceCmd, takeoverCmd, demoCmd, upgradeCmd,
+	)
 
 	installAgentHelpPointer(rootCmd, func() bool { return term.IsTerminal(int(os.Stdout.Fd())) })
 }

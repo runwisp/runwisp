@@ -42,9 +42,7 @@ Details: https://docs.runwisp.com/reference/cli/#runwisp-promote`,
   runwisp promote backup reindex   # move several
   runwisp promote --all --reload   # move everything, then reconcile
   runwisp promote --all --dry-run  # show what would move`,
-	Args:          cobra.ArbitraryArgs,
-	SilenceErrors: true,
-	SilenceUsage:  true,
+	Args: cobra.ArbitraryArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runPromote(cmd, args, flags, promoteFlags)
 	},
