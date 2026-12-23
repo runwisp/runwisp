@@ -245,15 +245,11 @@ type TaskOverviewComparator = (left: TaskOverview, right: TaskOverview) => numbe
 
 /** Combines comparators, applying each in order until one returns non-zero. */
 function compareBy(...comparators: TaskOverviewComparator[]): TaskOverviewComparator {
-    return (left, right) => {
-        for (const comparator of comparators) {
-            const result = comparator(left, right);
-            if (result !== 0) {
-                return result;
-            }
-        }
-        return 0;
-    };
+    return (left, right) =>
+        comparators.reduce(
+            (result, comparator) => (result !== 0 ? result : comparator(left, right)),
+            0,
+        );
 }
 
 const byName: TaskOverviewComparator = (left, right) =>
