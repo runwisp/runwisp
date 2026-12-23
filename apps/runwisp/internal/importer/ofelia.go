@@ -284,11 +284,7 @@ func (st *ofeliaState) process(j *ofeliaJob) {
 	if len(dropped) > 0 {
 		ref.note(NoteKeysUnsupported, "no RunWisp equivalent for: "+strings.Join(dropped, ", ")+". Left out.")
 	}
-	blocks := []block{b}
-	if eb, ok := envBlock(b.header+".env", env); ok {
-		blocks = append(blocks, eb)
-	}
-	ref.emit(name, model.KindTask, schedule, run, blocks...)
+	ref.emit(name, model.KindTask, schedule, run, withEnv(b, env)...)
 }
 
 // ofeliaCommand builds the task's `run`, the environment it needs as a table

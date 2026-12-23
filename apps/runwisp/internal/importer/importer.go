@@ -242,18 +242,17 @@ func tomlEscape(s string, multiline bool) string {
 	return sb.String()
 }
 
-// envBlock builds a child table (e.g. "tasks.web.env") with keys sorted for
-// deterministic output. Returns false when env is empty.
-func envBlock(header string, env map[string]string) (block, bool) {
+// withEnv returns b, followed by its env child table (e.g. "tasks.web.env")
+// when env isn't empty, with keys sorted for deterministic output.
+func withEnv(b block, env map[string]string) []block {
 	if len(env) == 0 {
-		return block{}, false
+		return []block{b}
 	}
-	keys := slices.Sorted(maps.Keys(env))
-	b := block{header: header}
-	for _, k := range keys {
-		b.set(k, tomlString(env[k]))
+	eb := block{header: b.header + ".env"}
+	for _, k := range slices.Sorted(maps.Keys(env)) {
+		eb.set(k, tomlString(env[k]))
 	}
-	return b, true
+	return []block{b, eb}
 }
 
 // deduper assigns unique, sanitized RunWisp task names. Cron and supervisord

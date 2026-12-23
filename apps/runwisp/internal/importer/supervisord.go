@@ -239,12 +239,7 @@ func (sd *supervisordState) processProgram(rawName string, s *iniSection, group 
 		sd.applyRunOnce(&b, s, ref)
 	}
 	env := sd.applyProgramKeys(&b, s, ref, rawName, isService)
-
-	blocks := []block{b}
-	if eb, ok := envBlock(prefix+name+".env", env); ok {
-		blocks = append(blocks, eb)
-	}
-	ref.emit(name, taskKind, schedule, run, blocks...)
+	ref.emit(name, taskKind, schedule, run, withEnv(b, env)...)
 }
 
 // programKind decides whether a [program] maps onto a RunWisp service.
@@ -469,25 +464,23 @@ func (sd *supervisordState) applyServiceKey(b *block, key, value string, ref ite
 	if !sd.serviceOnly(key, ref, isService) {
 		return
 	}
+	set := func(tomlKey, tomlValue string, readable bool) {
+		if !readable {
+			sd.noteUnreadable(ref, key, value)
+			return
+		}
+		b.set(tomlKey, tomlValue)
+	}
 	switch key {
 	case "priority":
-		if n, err := strconv.Atoi(value); err == nil {
-			b.set("priority", strconv.Itoa(n))
-		} else {
-			sd.noteUnreadable(ref, key, value)
-		}
+		n, err := strconv.Atoi(value)
+		set("priority", strconv.Itoa(n), err == nil)
 	case "startsecs":
-		if d, ok := secondsValue(value); ok {
-			b.set("healthy_after", tomlString(d))
-		} else {
-			sd.noteUnreadable(ref, key, value)
-		}
+		d, ok := secondsValue(value)
+		set("healthy_after", tomlString(d), ok)
 	case "startretries":
-		if n, err := strconv.Atoi(value); err == nil {
-			b.set("restart_attempts", strconv.Itoa(n))
-		} else {
-			sd.noteUnreadable(ref, key, value)
-		}
+		n, err := strconv.Atoi(value)
+		set("restart_attempts", strconv.Itoa(n), err == nil)
 	case "numprocs":
 		sd.applyNumprocs(b, value, ref)
 	}
