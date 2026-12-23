@@ -185,7 +185,7 @@ final class Worker
         return ['document' => $document, 'schedules' => $report['schedules'], 'warnings' => $report['warnings']];
     }
 
-    /** @param list<string> $warnings */
+    /** @param array<string> $warnings */
     private function logWarnings(array $warnings): void
     {
         foreach ($warnings as $warning) {
@@ -481,11 +481,7 @@ final class Worker
                     [$this->config, $this->units] = $read;
                 }
                 $warnings = array_filter((array) ($m['result']['warnings'] ?? []), 'is_string');
-                foreach ($warnings as $warning) {
-                    if (!isset($this->configWarnings[$warning])) {
-                        ($this->log)('warn', "runwisp: $warning");
-                    }
-                }
+                $this->logWarnings(array_diff($warnings, array_keys($this->configWarnings)));
                 $this->configWarnings = array_fill_keys($warnings, true);
                 break;
             case 'config_error':
