@@ -21,23 +21,18 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/textutil"
 )
 
-// SystemdOptions tunes systemd unit parsing.
 type SystemdOptions struct {
-	// Existing carries the entries the live config already defines, so a re-import
-	// skips a unit it already owns instead of colliding on the merged load.
+	// Existing are the entries the live config already owns, see Owned.
 	Existing Owned
 	// UnitDirs are the directories systemd loads units from, highest priority
-	// first. A unit's drop-ins (NAME.d/*.conf) are read from each of them, as
-	// well as from the unit file's own directory: `systemctl edit` writes them
-	// under /etc even for a unit a package ships in /usr/lib.
+	// first. Drop-ins are read from each and from the unit's own directory:
+	// `systemctl edit` writes them under /etc even for a unit in /usr/lib.
 	UnitDirs []string
 }
 
-// ParseSystemdFiles converts one or more systemd `.service` and `.timer` unit
-// files into a *Result. Each file is one unit, named after its filename
-// (foo.service → foo), with its drop-ins applied. A timer and the service it
-// starts become one scheduled task named after the timer; a service also passed
-// as an argument is not imported a second time on its own.
+// ParseSystemdFiles converts `.service` and `.timer` files, each named after its
+// filename and with its drop-ins applied. A timer and the service it starts become
+// one scheduled task; that service is not imported again when also passed itself.
 func ParseSystemdFiles(paths []string, opts SystemdOptions) (*Result, error) {
 	units := make([]systemdUnit, 0, len(paths))
 	started := map[string]bool{} // absolute paths of services some timer starts
@@ -64,8 +59,8 @@ func ParseSystemdFiles(paths []string, opts SystemdOptions) (*Result, error) {
 }
 
 // readSystemdArg reads one unit argument. A timer comes back with the service it
-// starts read in, and that service's path; a service comes back noting the
-// timer beside it that starts it, if any.
+// starts and that service's path; a service comes back noting the timer beside it
+// that starts it, if any.
 func readSystemdArg(p string, dirs []string) (u systemdUnit, svcPath string, err error) {
 	sections, dropIns, err := readSystemdUnit(p, dirs)
 	if err != nil {
@@ -99,10 +94,9 @@ func readSystemdArg(p string, dirs []string) (u systemdUnit, svcPath string, err
 	return u, svcPath, nil
 }
 
-// readSystemdUnit reads a unit file with its drop-ins applied after it, the way
-// systemd assembles it: every NAME.d/*.conf across dirs and the file's own
-// directory, a file in an earlier dir masking one of the same name in a later
-// one, applied in filename order. It also returns the drop-ins it read.
+// readSystemdUnit reads a unit file and then its drop-ins, as systemd does: every
+// NAME.d/*.conf in filename order, a file in an earlier dir masking one of the same
+// name in a later dir. It also returns the drop-ins it read.
 //
 // ponytail: reads NAME.d/ only, not a template's foo@.service.d/ or the
 // per-type service.d/ and timer.d/; `systemctl cat` piped in covers those.
@@ -134,9 +128,8 @@ func readSystemdUnit(path string, dirs []string) (sections []systemdSection, dro
 	return sections, dropIns, nil
 }
 
-// ParseSystemdReader converts a single unit read from r. A piped unit has no
-// filename, so it can't be named after one — the row is imported under a
-// placeholder name with a note telling the operator to set a real one.
+// ParseSystemdReader converts a single unit read from r. It has no filename, so it
+// gets a placeholder name and a note asking for a real one.
 func ParseSystemdReader(r io.Reader, opts SystemdOptions) (*Result, error) {
 	sections, err := parseSystemdUnit(r)
 	if err != nil {
@@ -163,8 +156,8 @@ func readSystemdFile(path string) ([]systemdSection, error) {
 	return parseSystemdUnit(f)
 }
 
-// systemdTimerService is the path of the service a timer starts: its [Timer]
-// Unit=, or else the service named after the timer, in the timer's directory.
+// systemdTimerService is the path of the service a timer starts: its Unit=, or the
+// service named after the timer, in the timer's directory.
 func systemdTimerService(timerPath string, timer *systemdSection) string {
 	unit := strings.TrimSpace(timer.last("Unit"))
 	if unit == "" {
@@ -173,8 +166,8 @@ func systemdTimerService(timerPath string, timer *systemdSection) string {
 	return filepath.Join(filepath.Dir(timerPath), unit)
 }
 
-// systemdUnitName turns a unit path into its base name: /etc/systemd/system/foo.service
-// → "foo". A template unit (foo@.service) keeps the "@" so the mapper can flag it.
+// systemdUnitName turns /etc/systemd/system/foo.service into "foo". A template
+// unit (foo@.service) keeps the "@" so it can be flagged.
 func systemdUnitName(path string) string {
 	base := filepath.Base(path)
 	for _, ext := range []string{".service", ".timer", ".target", ".socket"} {
@@ -183,22 +176,18 @@ func systemdUnitName(path string) string {
 	return base
 }
 
-// --- unit file reader ---
-
 type systemdKV struct{ key, value string }
 
-// systemdSection is one [Section] and its directives in source order. Unlike the
-// supervisord INI reader, duplicate keys are preserved: systemd accumulates
-// repeated Environment=/ExecStart=/EnvironmentFile= lines, and collapsing them to
-// the last value would silently drop the rest.
+// systemdSection is one [Section] with its directives in source order. Duplicate
+// keys are kept because systemd accumulates Environment=, ExecStart= and
+// EnvironmentFile= lines.
 type systemdSection struct {
 	name string
 	kvs  []systemdKV
 }
 
-// all returns every value of key in order. An empty assignment resets the list,
-// as systemd does for ExecStart=, Environment=, OnCalendar= and the rest of its
-// list-valued directives: it is how a drop-in replaces rather than adds to one.
+// all returns every value of key in order. An empty assignment resets the list, as
+// in systemd; that is how a drop-in replaces a value.
 func (s *systemdSection) all(key string) []string {
 	var out []string
 	for _, kv := range s.kvs {
@@ -222,9 +211,8 @@ func (s *systemdSection) last(key string) string {
 	return v[len(v)-1]
 }
 
-// parseSystemdUnit reads a systemd unit into sections. It handles full-line
-// comments (# or ;), [Section] headers, Key=Value directives, and line
-// continuation (a physical line ending in an unescaped backslash joins the next).
+// parseSystemdUnit reads a systemd unit into sections, with comments and line
+// continuations handled.
 func parseSystemdUnit(r io.Reader) ([]systemdSection, error) {
 	lines, err := foldSystemdLines(r)
 	if err != nil {
@@ -238,10 +226,8 @@ func parseSystemdUnit(r io.Reader) ([]systemdSection, error) {
 	return sections, nil
 }
 
-// foldSystemdLines returns the unit's logical lines: one physical line, or
-// several joined across trailing backslashes. The first physical line keeps its
-// Key= prefix; continuation lines are trimmed and joined with a single space,
-// the way systemd folds an ExecStart split across lines back into one command.
+// foldSystemdLines returns the unit's logical lines. Lines continued with a
+// trailing backslash are trimmed and joined with a single space, as systemd does.
 func foldSystemdLines(r io.Reader) ([]string, error) {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
@@ -250,8 +236,8 @@ func foldSystemdLines(r io.Reader) ([]string, error) {
 	inCont := false
 	for sc.Scan() {
 		payload := strings.TrimRight(sc.Text(), " \t")
-		// A comment line is never continued, even when it ends in a backslash,
-		// and inside a continuation systemd skips it altogether.
+		// systemd never continues a comment line, and skips one inside a
+		// continuation.
 		trimmed := strings.TrimSpace(payload)
 		comment := strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, ";")
 		if comment && inCont {
@@ -282,9 +268,8 @@ func foldSystemdLines(r io.Reader) ([]string, error) {
 	return out, nil
 }
 
-// classifySystemdLine folds one logical line into sections and returns the
-// current section (unchanged for comments and directives, the new one for a
-// header). A directive before any header, or a line with no '=', is ignored.
+// classifySystemdLine folds one logical line into sections and returns the current
+// section. A directive before any header, or a line with no '=', is ignored.
 func classifySystemdLine(sections *[]systemdSection, cur *systemdSection, logical string) *systemdSection {
 	trimmed := strings.TrimSpace(logical)
 	if trimmed == "" || trimmed[0] == '#' || trimmed[0] == ';' {
@@ -306,13 +291,9 @@ func classifySystemdLine(sections *[]systemdSection, cur *systemdSection, logica
 	return cur
 }
 
-// --- mapper ---
-
-// findSection returns every section with the given name merged into one, its
-// directives in file order, or nil when there is none. systemd reads a repeated
-// section (a drop-in's [Timer], or `systemctl cat` output) as more lines of the
-// same one, so a later directive overrides or extends an earlier one rather
-// than replacing the whole section.
+// findSection returns every section with the given name merged into one, or nil.
+// systemd reads a repeated section (a drop-in's [Timer]) as more lines of the same
+// one.
 func findSection(sections []systemdSection, name string) *systemdSection {
 	var found *systemdSection
 	for i := range sections {
@@ -327,10 +308,8 @@ func findSection(sections []systemdSection, name string) *systemdSection {
 	return found
 }
 
-// systemdSandboxKeys are the [Service] confinement directives RunWisp can't
-// reproduce. Presence of any one means the imported service runs with more
-// access than the unit granted it, so it's a blocking note rather than a silent
-// drop.
+// systemdSandboxKeys are the confinement directives RunWisp can't reproduce. Any
+// one of them means the service would run with more access, so it blocks.
 var systemdSandboxKeys = map[string]bool{
 	"ProtectSystem": true, "ProtectHome": true, "PrivateTmp": true,
 	"PrivateDevices": true, "PrivateNetwork": true, "PrivateUsers": true,
@@ -341,9 +320,8 @@ var systemdSandboxKeys = map[string]bool{
 	"SystemCallFilter": true, "MemoryDenyWriteExecute": true, "LockPersonality": true,
 }
 
-// systemdCosmeticKeys are [Service] directives RunWisp drops without a word:
-// resource accounting, logging targets (captured automatically), and readiness
-// timing that has no bearing on how the command runs.
+// systemdCosmeticKeys are dropped without a word: resource accounting, logging
+// targets and readiness timing don't change how the command runs.
 var systemdCosmeticKeys = map[string]bool{
 	"RemainAfterExit": true, "StandardInput": true, "SyslogIdentifier": true,
 	"RestartSec": true, "StartLimitInterval": true, "StartLimitIntervalSec": true,
@@ -352,23 +330,20 @@ var systemdCosmeticKeys = map[string]bool{
 	"NotifyAccess": true,
 }
 
-// systemdUnit is one unit to import: a service, or a timer and the service it
-// starts.
 type systemdUnit struct {
 	sections []systemdSection // the service unit; nil when a timer's service is missing
 	timer    []systemdSection // the timer unit that starts the service, or nil
 	// missingService is the note for a timer whose service has no [Service]
-	// section to import, usually because the file isn't there.
+	// section to import.
 	missingService string
-	// dropIns are the drop-in files applied to the unit (and the timer's service).
-	dropIns []string
+	dropIns        []string
 	// startedBy is the sibling timer that starts a service imported on its own.
 	startedBy    string
 	name, source string
 }
 
-// importSystemdUnit maps one parsed unit onto a RunWisp task or service, opening
-// a report row before anything about the mapping can go wrong.
+// importSystemdUnit maps one parsed unit onto a task or service. The report row is
+// opened before anything can go wrong.
 func importSystemdUnit(names *namer, u systemdUnit) {
 	svc := findSection(u.sections, "Service")
 	noService := svc == nil
@@ -437,7 +412,6 @@ func importSystemdUnit(names *namer, u systemdUnit) {
 	ref.emit(name, kind, schedule, run, withEnv(b, env)...)
 }
 
-// systemdDescription is the unit's [Unit] Description=, or empty.
 func systemdDescription(sections []systemdSection) string {
 	if unit := findSection(sections, "Unit"); unit != nil {
 		return strings.TrimSpace(unit.last("Description"))
@@ -445,10 +419,8 @@ func systemdDescription(sections []systemdSection) string {
 	return ""
 }
 
-// systemdKind decides whether a unit maps onto a RunWisp service or a run-once
-// task. Type=oneshot is the run-once task; everything else is a long-running
-// service. Restart is irrelevant to the choice: it maps onto the service's own
-// restart key (see systemdApplyRestart).
+// systemdKind: Type=oneshot is a run-once task, everything else a service. Restart=
+// doesn't matter here, see systemdApplyRestart.
 func systemdKind(svc *systemdSection) model.TaskKind {
 	if strings.EqualFold(svc.last("Type"), "oneshot") {
 		return model.KindTask
@@ -456,9 +428,8 @@ func systemdKind(svc *systemdSection) model.TaskKind {
 	return model.KindService
 }
 
-// systemdRunLine returns the run command a unit would import to (the first
-// ExecStart, prefixes stripped), so identity dedup can compare it before the
-// block is built. Pure — systemdApplyRun owns the notes.
+// systemdRunLine returns the run command a unit would import to: the first
+// ExecStart without its prefixes. systemdApplyRun owns the notes.
 func systemdRunLine(execStarts []string) (run string, stripped bool) {
 	if len(execStarts) == 0 {
 		return "", false
@@ -466,24 +437,22 @@ func systemdRunLine(execStarts []string) (run string, stripped bool) {
 	return stripExecPrefixes(execStarts[0])
 }
 
-// stripExecPrefixes removes systemd's ExecStart special prefixes (@, -, +, !,
-// !!, :) and reports whether any were present. They change argv[0], privilege,
-// or failure semantics RunWisp doesn't reproduce. The rest of the line is made
-// safe for `sh -c`, see quoteExecForShell.
+// stripExecPrefixes removes systemd's ExecStart prefixes (@, -, +, !, !!, :) and
+// reports whether there were any. They change argv[0], privileges or failure
+// semantics, which RunWisp doesn't reproduce.
 func stripExecPrefixes(cmd string) (string, bool) {
 	trimmed := strings.TrimLeft(cmd, "@-+!:")
 	trimmed = strings.TrimSpace(trimmed)
 	return quoteExecForShell(trimmed), trimmed != strings.TrimSpace(cmd)
 }
 
-// quoteExecForShell rewrites an ExecStart line as an `sh -c` command that runs
-// the same argv. It splits the line the way systemd does (quotes and C escapes
-// anywhere in a word, a lone `;` chaining commands), resolves `%%` to `%`, and
-// re-emits each argument single-quoted where the shell would otherwise act on
-// it. systemd's own variable expansion is kept: `${VAR}` becomes `"${VAR}"`
-// (one argument, wherever it sits in a word) and a whole-word `$VAR` stays bare
-// (split on whitespace). A `$VAR` inside a word, which systemd leaves alone, and
-// `$$` are literal. Other `%` specifiers are left in place for the operator.
+// quoteExecForShell rewrites an ExecStart line as an `sh -c` command that runs the
+// same argv. It splits the line as systemd does, turns `%%` into `%`, and
+// single-quotes whatever the shell would act on.
+//
+// systemd's variables are kept: `${VAR}` becomes `"${VAR}"` (one argument) and a
+// whole-word `$VAR` stays bare (split on whitespace). A `$VAR` inside a word and
+// `$$` are literal. Other `%` specifiers are left for the operator.
 func quoteExecForShell(cmd string) string {
 	var out []string
 	for _, w := range splitExecWords(cmd) {
@@ -496,15 +465,15 @@ func quoteExecForShell(cmd string) string {
 	return strings.Join(out, " ")
 }
 
-// execWord is one ExecStart word, unquoted and unescaped; sep marks a lone
-// unquoted `;`, which systemd reads as a command separator.
+// execWord is one unquoted, unescaped ExecStart word. sep marks a lone unquoted
+// `;`, which systemd reads as a command separator.
 type execWord struct {
 	text string
 	sep  bool
 }
 
-// splitExecWords splits an ExecStart line into words the way systemd does:
-// quotes and C escapes may appear anywhere in a word.
+// splitExecWords splits an ExecStart line as systemd does: quotes and C escapes may
+// appear anywhere in a word.
 func splitExecWords(cmd string) []execWord {
 	var words []execWord
 	for _, raw := range rawExecWords(cmd) {
@@ -553,7 +522,6 @@ func rawExecWords(cmd string) []string {
 	return words
 }
 
-// unquoteExecWord drops the quotes from one raw word and decodes its escapes.
 func unquoteExecWord(raw string) string {
 	var w strings.Builder
 	var quote byte
@@ -573,13 +541,11 @@ func unquoteExecWord(raw string) string {
 	return w.String()
 }
 
-// execEscapes are the single-character C escapes systemd decodes.
 var execEscapes = map[byte]byte{'a': '\a', 'b': '\b', 'f': '\f', 'n': '\n', 'r': '\r', 't': '\t', 'v': '\v',
 	'\\': '\\', '"': '"', '\'': '\'', 's': ' '}
 
-// unescapeExec decodes the C escape at the start of s (just past the backslash)
-// into w and returns how many bytes it consumed. An escape systemd doesn't know
-// is kept with its backslash, as systemd does.
+// unescapeExec decodes the C escape at the start of s, just past the backslash, and
+// returns the bytes consumed. An unknown escape keeps its backslash, as in systemd.
 func unescapeExec(s string, w *strings.Builder) int {
 	if r, ok := execEscapes[s[0]]; ok {
 		w.WriteByte(r)
@@ -602,14 +568,13 @@ func unescapeExec(s string, w *strings.Builder) int {
 	return 1
 }
 
-// execVarName matches a whole-word `$VAR`, the only place systemd expands one;
-// execBracedVar matches a `${VAR}` at the start of a string.
+// systemd expands `$VAR` only as a whole word (execVarName), and `${VAR}`
+// anywhere (execBracedVar, matched at the start of a string).
 var (
 	execVarName   = regexp.MustCompile(`^\$[A-Za-z_][A-Za-z0-9_]*$`)
 	execBracedVar = regexp.MustCompile(`^\$\{[A-Za-z_][A-Za-z0-9_]*\}`)
 )
 
-// shellExecArg renders one unquoted ExecStart argument for the shell.
 func shellExecArg(arg string) string {
 	if execVarName.MatchString(arg) {
 		return arg
@@ -644,9 +609,9 @@ func shellExecArg(arg string) string {
 	return out.String()
 }
 
-// systemdApplyRun sets the run line from ExecStart, flagging the cases RunWisp
-// can't carry over: no command, more than one command, and unfilled template
-// specifiers. Returns the command that will run.
+// systemdApplyRun sets the run line from ExecStart and flags what can't be carried
+// over: no command, several commands, or unfilled specifiers. It returns the
+// command.
 func systemdApplyRun(b *block, svc *systemdSection, ref itemRef, execStarts []string) string {
 	if len(execStarts) == 0 {
 		b.setComment("run", tomlVerbatimString(""), "TODO: unit had no ExecStart.")
@@ -675,8 +640,8 @@ func systemdApplyRun(b *block, svc *systemdSection, ref itemRef, execStarts []st
 	return run
 }
 
-// systemdOtherCommands lists the unit's commands besides the first ExecStart,
-// in the order systemd runs them, as "Key=command".
+// systemdOtherCommands lists the commands besides the first ExecStart, in the order
+// systemd runs them, as "Key=command".
 func systemdOtherCommands(svc *systemdSection, execStarts []string) []string {
 	var rest []string
 	add := func(key string, cmds []string) {
@@ -692,17 +657,15 @@ func systemdOtherCommands(svc *systemdSection, execStarts []string) []string {
 	return rest
 }
 
-// systemdSpecifierMeanings are what the common specifiers become, so the note
-// can say what systemd actually ran.
+// systemdSpecifierMeanings lets the note say what systemd actually ran.
 var systemdSpecifierMeanings = map[byte]string{
 	'T': "/tmp", 'V': "/var/tmp", 'n': "the full unit name", 'N': "the unit name",
 	'p': "the unit name prefix", 'i': "the instance name", 'I': "the instance name",
 	'h': "the user's home directory", 'u': "the user name", 'H': "the host name",
 }
 
-// systemdSpecifiers lists the %-specifiers in an ExecStart line once each, in
-// order, with what each one means when that is known ("%T (/tmp)"). `%%` is a
-// literal percent sign, not a specifier.
+// systemdSpecifiers lists the %-specifiers of a line once each, in order, with
+// their meaning when known ("%T (/tmp)"). `%%` is a literal percent sign.
 func systemdSpecifiers(cmd string) []string {
 	var out []string
 	seen := map[byte]bool{}
@@ -725,9 +688,8 @@ func systemdSpecifiers(cmd string) []string {
 	return out
 }
 
-// systemdApplyServiceKeys maps the [Service] directives RunWisp understands onto
-// b and returns the parsed environment (nil when the unit set none). Anything it
-// can't model becomes a note so nothing is silently dropped.
+// systemdApplyServiceKeys maps the [Service] directives onto b and returns the
+// environment, nil when the unit set none. What can't be mapped becomes a note.
 func systemdApplyServiceKeys(b *block, svc *systemdSection, ref itemRef, kind model.TaskKind) map[string]string {
 	env := map[string]string{}
 	var dropped []string
@@ -737,16 +699,15 @@ func systemdApplyServiceKeys(b *block, svc *systemdSection, ref itemRef, kind mo
 	for _, kv := range svc.kvs {
 		switch kv.key {
 		case "ExecStart", "ExecStartPre", "ExecStartPost", "ExecStop", "ExecStopPost", "ExecReload", "Type":
-			// handled in systemdApplyRun / systemdKind
 		case "WorkingDirectory":
 			systemdApplyWorkingDir(b, ref, kv.value)
 		case "User":
-			// Group is folded in below, so skip a bare second write here.
+			// Folded in below with User.
 		case "Group":
 		case "Environment":
 			parseSystemdEnvInto(env, kv.value)
 		case "EnvironmentFile":
-			// Emitted once, below, so multiple files can be reported together.
+			// Emitted below, so multiple files are reported together.
 		case "KillSignal":
 			systemdApplyKillSignal(b, ref, kv.key, kv.value)
 		case "TimeoutStopSec", "TimeoutSec":
@@ -760,7 +721,7 @@ func systemdApplyServiceKeys(b *block, svc *systemdSection, ref itemRef, kind mo
 		case "StandardOutput", "StandardError":
 			systemdNoteOutputFile(ref, kv.key, kv.value)
 		case "Restart":
-			// Behavior note handled after the loop (needs the resolved kind).
+			// Handled after the loop.
 		default:
 			switch {
 			case systemdSandboxKeys[kv.key]:
@@ -768,7 +729,6 @@ func systemdApplyServiceKeys(b *block, svc *systemdSection, ref itemRef, kind mo
 			case strings.HasPrefix(kv.key, "Listen") || kv.key == "Sockets":
 				sawSocket = true
 			case systemdCosmeticKeys[kv.key]:
-				// dropped without a word
 			default:
 				dropped = append(dropped, kv.key)
 			}
@@ -798,8 +758,8 @@ func systemdApplyWorkingDir(b *block, ref itemRef, dir string) {
 	}
 }
 
-// systemdNoteOutputFile notes a StandardOutput=/StandardError= that sent the
-// output to a file: RunWisp captures it in the run log instead.
+// systemdNoteOutputFile notes output that went to a file; RunWisp captures it in
+// the run log instead.
 func systemdNoteOutputFile(ref itemRef, key, value string) {
 	to, path, ok := strings.Cut(value, ":")
 	if ok && (to == "file" || to == "append" || to == "truncate") {
@@ -808,14 +768,14 @@ func systemdNoteOutputFile(ref itemRef, key, value string) {
 	}
 }
 
-// systemdStopTimeout reads a TimeoutStopSec/TimeoutSec value as graceful_stop,
-// or "" (with a note) when there is nothing RunWisp can set.
+// systemdStopTimeout reads a stop timeout as graceful_stop, or "" with a note when
+// there is nothing to set.
 func systemdStopTimeout(ref itemRef, key, value string) string {
 	d, ok := systemdTimeSpan(value)
 	switch {
 	case ok && isZeroDuration(d):
-		// systemd's 0 means "wait forever"; RunWisp's 0s kills at once, and
-		// it has no wait-forever setting, so leave graceful_stop at its default.
+		// systemd's 0 waits forever, RunWisp's 0s kills at once. There is no
+		// wait-forever setting, so keep the default.
 		ref.note(NoteKeyUnreadable,
 			key+"="+value+" means no timeout in systemd, but RunWisp has no such "+
 				"setting (graceful_stop = \"0s\" would kill at once), so graceful_stop was left at its default.")
@@ -829,10 +789,9 @@ func systemdStopTimeout(ref itemRef, key, value string) string {
 	}
 }
 
-// systemdApplyRunTimeout maps a oneshot unit's TimeoutStartSec= (passed as
-// "Key=value") onto timeout: for Type=oneshot the start timeout bounds the whole
-// run. On any other type it only bounds startup, so the caller skips it. 0 and
-// infinity mean no limit, which is RunWisp's default.
+// systemdApplyRunTimeout maps a oneshot unit's TimeoutStartSec= ("Key=value") onto
+// timeout, since there it bounds the whole run. On other types it only bounds
+// startup, so the caller skips it. 0 and infinity mean no limit.
 func systemdApplyRunTimeout(b *block, ref itemRef, setting string) {
 	_, value, _ := strings.Cut(setting, "=")
 	d, ok := systemdTimeSpan(value)
@@ -844,10 +803,8 @@ func systemdApplyRunTimeout(b *block, ref itemRef, setting string) {
 	}
 }
 
-// systemdNoteUnitKeys notes the [Unit] directives that change what happens
-// around a run: a unit started when this one finishes, and conditions that made
-// systemd skip it. The rest of [Unit] (ordering, docs) has no bearing on the
-// task.
+// systemdNoteUnitKeys notes the [Unit] directives that matter around a run: a unit
+// started when this one finishes, and conditions that made systemd skip it.
 func systemdNoteUnitKeys(ref itemRef, unit *systemdSection) {
 	if unit == nil {
 		return
@@ -872,8 +829,8 @@ func systemdNoteUnitKeys(ref itemRef, unit *systemdSection) {
 	}
 }
 
-// systemdNoteDropped emits the notes for directives that had no home in the
-// RunWisp block: sandboxing, socket activation, and any leftover unknown keys.
+// systemdNoteDropped notes the directives without a counterpart: sandboxing,
+// socket activation and unknown keys.
 func systemdNoteDropped(ref itemRef, dropped []string, sawSandbox, sawSocket bool) {
 	if sawSandbox {
 		ref.note(NoteSystemdSandbox,
@@ -892,8 +849,8 @@ func systemdNoteDropped(ref itemRef, dropped []string, sawSandbox, sawSocket boo
 	}
 }
 
-// systemdApplyKillSignal maps KillSignal= to stop_signal, noting anything
-// outside RunWisp's allowlist instead of writing an invalid value.
+// systemdApplyKillSignal maps KillSignal= to stop_signal, noting a signal outside
+// RunWisp's allowlist.
 func systemdApplyKillSignal(b *block, ref itemRef, key, value string) {
 	canonical, ok := model.NormalizeSignalName(value)
 	if !ok {
@@ -924,8 +881,8 @@ func systemdUser(svc *systemdSection) string {
 func systemdApplyEnvFiles(b *block, svc *systemdSection, ref itemRef) {
 	var usable []string
 	for _, raw := range svc.all("EnvironmentFile") {
-		// A leading "-" marks the file optional in systemd. RunWisp's env_file must
-		// exist, so an optional file is only imported when it's there to be read.
+		// A leading "-" marks the file optional. RunWisp's env_file must exist, so
+		// an optional one is only imported when it is there.
 		path, optional := strings.CutPrefix(strings.TrimSpace(raw), "-")
 		path = strings.TrimSpace(path)
 		if _, err := os.Stat(path); optional && err != nil {
@@ -957,10 +914,9 @@ func systemdApplyType(svc *systemdSection, ref itemRef) {
 	}
 }
 
-// systemdRestartPolicy maps Restart= onto a RunWisp restart value. exact is
-// false for the values RunWisp has no equal for (on-success, on-abnormal,
-// on-abort, on-watchdog), which land on the nearest policy with a note. None of
-// them restarts after a failure, so neither does the mapped policy.
+// systemdRestartPolicy maps Restart=. exact is false for on-success, on-abnormal,
+// on-abort and on-watchdog, which have no equal. None of them restarts after a
+// failure, so neither does the mapped policy.
 func systemdRestartPolicy(restart string) (policy model.RestartPolicy, exact bool) {
 	switch restart {
 	case "always":
@@ -976,8 +932,7 @@ func systemdRestartPolicy(restart string) (policy model.RestartPolicy, exact boo
 	}
 }
 
-// systemdApplyRestart maps Restart= for a service. "always" is RunWisp's
-// default, so it emits no key.
+// systemdApplyRestart emits no key for "always", which is RunWisp's default.
 func systemdApplyRestart(b *block, svc *systemdSection, ref itemRef, kind model.TaskKind) {
 	if kind != model.KindService {
 		return
@@ -994,8 +949,8 @@ func systemdApplyRestart(b *block, svc *systemdSection, ref itemRef, kind model.
 	}
 }
 
-// systemdTimeUnits are the units systemd accepts in a time span, in seconds.
-// Case matters: "m" is a minute, "M" a month.
+// systemdTimeUnits are systemd's time units in seconds. Case matters: "m" is a
+// minute, "M" a month.
 var systemdTimeUnits = map[string]float64{
 	"": 1, "s": 1, "sec": 1, "second": 1, "seconds": 1,
 	"us": 1e-6, "µs": 1e-6, "usec": 1e-6, "ms": 1e-3, "msec": 1e-3,
@@ -1007,10 +962,9 @@ var systemdTimeUnits = map[string]float64{
 	"y": 31557600, "year": 31557600, "years": 31557600,
 }
 
-// systemdTimeSpan turns a systemd time span ("90", "5min", "1d", "1h 30min",
-// "1.5h") into a RunWisp duration ("1m30s", "5m", "24h", "1h30m", "1h30m"). It
-// returns false for "infinity", an empty value, and anything systemd wouldn't
-// read either.
+// systemdTimeSpan turns a time span ("90", "5min", "1h 30min") into a RunWisp
+// duration ("1m30s", "5m", "1h30m"). It returns false for "infinity", an empty
+// value, and what systemd wouldn't read either.
 func systemdTimeSpan(value string) (string, bool) {
 	v := strings.TrimSpace(value)
 	if v == "" {
@@ -1040,8 +994,7 @@ func systemdTimeSpan(value string) (string, bool) {
 		v = strings.TrimLeft(v[j:], " \t")
 	}
 	d := time.Duration(total * float64(time.Second)).Round(time.Microsecond)
-	// time.Duration's own form, minus the zero units it always spells out:
-	// 24h0m0s → 24h, 1h30m0s → 1h30m.
+	// Drop the zero units: 24h0m0s → 24h.
 	str := d.String()
 	if strings.HasSuffix(str, "m0s") {
 		str = strings.TrimSuffix(str, "0s")
@@ -1057,10 +1010,8 @@ func isZeroDuration(d string) bool {
 	return err == nil && dur == 0
 }
 
-// parseSystemdEnvInto parses one Environment= value — space-separated KEY=VALUE
-// assignments, values optionally quoted — into env. Multiple Environment= lines
-// accumulate because parseSystemdUnit preserves them and this merges each in;
-// an empty one resets the list, as in systemd.
+// parseSystemdEnvInto parses the KEY=VALUE assignments of one Environment= value
+// into env. Repeated lines accumulate and an empty one resets them, as in systemd.
 //
 // ponytail: handles the common quoting (a whole assignment or its value wrapped
 // in " or '); systemd's full C-escape grammar (\n, \x41, nested quotes) isn't
@@ -1085,8 +1036,7 @@ func parseSystemdEnvInto(env map[string]string, value string) {
 	}
 }
 
-// splitSystemdEnv splits an Environment= line into assignments on whitespace
-// that falls outside quotes.
+// splitSystemdEnv splits an Environment= line on whitespace outside quotes.
 func splitSystemdEnv(s string) []string {
 	var out []string
 	var cur strings.Builder

@@ -15,22 +15,17 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/textutil"
 )
 
-// Render writes the plan block an operator reads before approving anything: what
-// was found, what will happen, and the settings it resolved.
-//
-// The install step's sub-lines come straight from autostart.Step.Description —
-// the same strings autostart builds from the systemctl argv it will actually run.
-// Nothing here re-derives a systemctl command.
+// Render writes the plan an operator reads before approving anything. The
+// install sub-lines come straight from autostart.Step.Description, never from a
+// systemctl command built here.
 func Render(w io.Writer, p Plan) {
-	// A non-root or no-systemd plan looked at nothing (see Compute), and a box
-	// with nothing to take over is all its blocker says, so none has anything
-	// to show.
+	// These plans looked at nothing (see Compute) or have nothing to take over,
+	// so the blocker says it all.
 	if b, ok := p.FirstBlocker(); ok && (b.Kind == BlockerNeedsRoot || b.Kind == BlockerNoSystemd || b.Kind == BlockerNoCronJobs) {
 		return
 	}
 	renderFindings(w, p)
-	// A blocked plan still says what it found (someone told their config does
-	// not load wants to know twelve jobs are waiting), but steps it won't run
+	// A blocked plan still says what it found, but listing steps it won't run
 	// would read as if it were about to.
 	if p.Blocked() {
 		return
@@ -60,9 +55,8 @@ func Render(w io.Writer, p Plan) {
 	renderOutputNotes(w, p)
 }
 
-// renderOutputNotes says what happens to the output of jobs that redirect it.
-// Half of real crontabs do, and an operator should hear it here rather than from
-// an empty run.
+// renderOutputNotes says what happens to the output of jobs that redirect it, so
+// an operator doesn't learn it from an empty run.
 func renderOutputNotes(w io.Writer, p Plan) {
 	if p.NothingToDo() {
 		return
@@ -81,17 +75,14 @@ func renderOutputNotes(w io.Writer, p Plan) {
 	}
 }
 
-// cronMailStops is the plan's note for crontabs that set MAILTO. That mail stops at takeover and RunWisp sends none in its place, so an
-// operator who relied on it for failures would otherwise hear nothing at all.
+// cronMailStops is shown for crontabs that set MAILTO. RunWisp sends no such
+// mail, and an operator may rely on it to hear of failures.
 const cronMailStops = "Cron mail stops: a crontab sets MAILTO, and RunWisp does not send that mail.\n" +
 	"To hear about failures, set up notifications: " + notificationsDocs
 
 const notificationsDocs = "https://docs.runwisp.com/notifications/"
 
-// renderFindings opens with what the machine sweep found, which is the part an
-// operator wants confirmed before anything else. It prints even on a blocked
-// plan: someone told their config does not load still wants to know twelve
-// jobs are waiting.
+// renderFindings prints what the machine scan found, even on a blocked plan.
 func renderFindings(w io.Writer, p Plan) {
 	ev := p.Evidence
 	if ev.CronUnit != "" && ev.CronActive {
@@ -128,16 +119,14 @@ func renderFindings(w io.Writer, p Plan) {
 	}
 }
 
-// planWidth is the terminal width the job list is cut to fit.
 const planWidth = 80
 
-// minCommandWidth keeps a recognizable start of the command even when a long
-// task name or path leaves no room for it within planWidth.
+// minCommandWidth keeps a recognizable start of the command when a long name or
+// path leaves no room for it within planWidth.
 const minCommandWidth = 20
 
 // renderJobs lists each job as `name  ← file:line  command`, aligned, with the
-// command cut to fit planWidth: the operator sees which task each crontab line
-// becomes before saying yes.
+// command cut to fit planWidth.
 func renderJobs(w io.Writer, jobs []config.CronJob) {
 	nameW, fromW := 0, 0
 	from := make([]string, len(jobs))
@@ -153,7 +142,6 @@ func renderJobs(w io.Writer, jobs []config.CronJob) {
 	}
 }
 
-// truncate cuts s to at most n runes, marking the cut with an ellipsis.
 func truncate(s string, n int) string {
 	r := []rune(s)
 	if len(r) <= n {
@@ -162,18 +150,15 @@ func truncate(s string, n int) string {
 	return string(r[:n-1]) + "…"
 }
 
-// unitNames renders the space-separated units a take-over retires (see
-// autostart's discoverCronUnits) as prose: "cron.service, anacron.timer and
-// anacron.service".
+// unitNames renders space-separated units as prose: "cron.service, anacron.timer
+// and anacron.service".
 func unitNames(units string) string {
 	return textutil.JoinAnd(strings.Fields(units))
 }
 
-// renderStep writes one numbered step, with autostart's own sub-steps nested
-// under the install. A satisfied step is marked rather than dropped: a plan that
-// silently omitted the finished parts would read like a different, smaller
-// operation each time it ran, and the operator could not tell "already done"
-// from "not going to happen".
+// renderStep writes one numbered step, with autostart's sub-steps nested under
+// the install. A satisfied step is marked rather than dropped, so "already done"
+// can't be mistaken for "not going to happen".
 func renderStep(w io.Writer, n int, s Step) {
 	marker := fmt.Sprintf("%2d.", n)
 	if s.Satisfied {
@@ -186,9 +171,8 @@ func renderStep(w io.Writer, n int, s Step) {
 	}
 }
 
-// renderSettings restates what would be baked into the unit. Skipped when the
-// install is already satisfied — those values are then a description of the unit
-// on disk, not of a change.
+// renderSettings shows what would be baked into the unit. Skipped when the
+// install is already satisfied, as nothing would change.
 func renderSettings(w io.Writer, p Plan) {
 	if !p.pending(StepInstallService) {
 		return
@@ -202,9 +186,8 @@ func renderSettings(w io.Writer, p Plan) {
 		p.Opts.Binary, p.Opts.Config, p.Opts.DataDir, p.Opts.Host, p.Opts.Port)
 }
 
-// PromptQuestion is the one question a cutover asks. It names the unit being
-// retired so a bare "Proceed?" can never be the last thing an operator sees
-// before cron stops.
+// PromptQuestion names the unit being retired, so the operator never approves a
+// bare "Proceed?" before cron stops.
 func PromptQuestion(p Plan) string {
 	if p.MasksCron {
 		return fmt.Sprintf("Take over from %s?", unitNames(p.Evidence.CronUnit))
@@ -212,12 +195,9 @@ func PromptQuestion(p Plan) string {
 	return "Install RunWisp as a system service and read these crontabs?"
 }
 
-// DescribeOffer is the first-run prompt body: all three effects, stated before
-// the operator says yes to any of them.
-//
-// Boot persistence is not optional in this phrasing. Masking cron in favour of a
-// daemon that dies with the operator's terminal would trade double-firing for
-// nothing firing at all.
+// DescribeOffer is the first-run prompt body. It states every effect, boot
+// persistence included: masking cron for a daemon that dies with the terminal
+// would leave nothing firing at all.
 func DescribeOffer(p Plan) string {
 	mail := ""
 	if p.Evidence.Scan.Mails {
@@ -233,9 +213,8 @@ RunWisp can take over from cron. It will:
 Take over from cron?`, JoinSources(p.Evidence.Sources), unitNames(p.Evidence.CronUnit), mail)
 }
 
-// DescribeSources renders matched cron files as a short, friendly list: every
-// file under a cron.d directory collapses to one mention of the directory, and a
-// spool file names its owner rather than its path.
+// DescribeSources renders cron files as a short list: files under a cron.d
+// directory collapse to the directory, and a spool file names its owner.
 func DescribeSources(files []string) []string {
 	seen := map[string]bool{}
 	var out []string
@@ -262,7 +241,7 @@ func DescribeSources(files []string) []string {
 	return out
 }
 
-// JoinSources renders DescribeSources' output for prose.
+// JoinSources renders DescribeSources' output as prose.
 func JoinSources(sources []string) string {
 	if len(sources) == 0 {
 		return "your crontabs"

@@ -11,23 +11,15 @@ import (
 	"strings"
 )
 
-// expandConfig applies ${VAR} / ${file:path} substitution to every string
-// value in the decoded wire config, in place. It runs once per load (boot or
-// reload), right after TOML decoding.
-//
-// Rules:
-//   - ${VAR} resolves through lookupEnv; an unset variable is a hard error
-//     naming the variable and the TOML path. Set-but-empty substitutes "".
-//     The daemon's lookupEnv is withHostname, so ${HOSTNAME} always resolves.
-//   - ${file:path} reads the file (strings.TrimSpace'd); relative paths
-//     resolve against baseDir (the declaring file's directory), "~/" against the
-//     user's home. An unreadable file is a hard error.
-//   - $${ escapes to a literal ${. Any other $ passes through verbatim.
-//   - Struct fields tagged expand:"-" (task/service `run`) are skipped: the
-//     shell expands those at runtime with the full process env.
-//   - A task's `prompt` keeps ${NAME} where the task declares an env parameter
-//     NAME: its value is only known per run.
-//   - Map keys are never substituted, only values.
+// expandConfig substitutes ${VAR} and ${file:path} in every string value of the
+// decoded wire config, in place. Rules:
+//   - An unset variable or unreadable file is a hard error; a set but empty
+//     variable substitutes "".
+//   - File content is trimmed. Relative paths resolve against baseDir.
+//   - $${ escapes to a literal ${. Any other $ passes through.
+//   - Fields tagged expand:"-" (`run`) are skipped: the shell expands those.
+//   - A `prompt` keeps ${NAME} for the task's own env parameters.
+//   - Map keys are never substituted.
 func expandConfig(raw *tomlConfig, baseDir string, lookupEnv func(string) (string, bool)) error {
 	e := &expander{baseDir: baseDir, lookupEnv: lookupEnv}
 	if err := e.walkValue(reflect.ValueOf(raw).Elem(), ""); err != nil {
@@ -41,8 +33,7 @@ func expandConfig(raw *tomlConfig, baseDir string, lookupEnv func(string) (strin
 	return nil
 }
 
-// expandPrompt substitutes in a task's prompt, leaving its env parameters for
-// the run to fill in.
+// expandPrompt leaves the task's env parameters for the run to fill in.
 func (e *expander) expandPrompt(task *taskWire, path string) (err error) {
 	params, unknown := task.envParams(), ""
 	prompt := expander{baseDir: e.baseDir, lookupEnv: func(name string) (string, bool) {
@@ -62,10 +53,8 @@ func (e *expander) expandPrompt(task *taskWire, path string) (err error) {
 	return err
 }
 
-// withHostname wraps lookupEnv so an unset HOSTNAME falls back to hostname().
-// Shells set HOSTNAME without exporting it on most distros, and service
-// managers never set it, so `name = "${HOSTNAME}"` would otherwise only load
-// from some terminals.
+// withHostname makes ${HOSTNAME} always resolve. Most shells set it without
+// exporting it, and service managers never set it.
 func withHostname(lookupEnv func(string) (string, bool), hostname func() (string, error)) func(string) (string, bool) {
 	return func(name string) (string, bool) {
 		if v, ok := lookupEnv(name); ok || name != "HOSTNAME" {
@@ -81,8 +70,8 @@ type expander struct {
 	lookupEnv func(string) (string, bool)
 }
 
-// walkValue dispatches on kind. v must be settable; map and interface values
-// aren't, so those go through walkCopy.
+// walkValue needs a settable v; map and interface values aren't, so those go
+// through walkCopy.
 func (e *expander) walkValue(v reflect.Value, path string) error {
 	switch v.Kind() {
 	case reflect.String:
@@ -115,7 +104,6 @@ func (e *expander) walkValue(v reflect.Value, path string) error {
 	case reflect.Map:
 		return e.walkMap(v, path)
 	default:
-		// Scalars (bool, ints) carry nothing to substitute.
 	}
 	return nil
 }
@@ -125,10 +113,8 @@ func (e *expander) walkStruct(v reflect.Value, path string) error {
 	for i := 0; i < v.NumField(); i++ {
 		f := t.Field(i)
 		if !f.IsExported() {
-			// Skip unexported fields — except anonymous embedded structs
-			// (the shared task/service wire core): reflect drops the
-			// read-only flag on their exported sub-fields, so they expand
-			// like fields declared on the outer struct.
+			// Skip unexported fields, except embedded structs: their exported
+			// sub-fields are still settable.
 			if !f.Anonymous || v.Field(i).Kind() != reflect.Struct {
 				continue
 			}
@@ -138,8 +124,8 @@ func (e *expander) walkStruct(v reflect.Value, path string) error {
 		}
 		fieldPath := path
 		if !f.Anonymous {
-			// Embedded wire cores surface their fields at the parent level,
-			// so only named fields extend the path.
+			// Embedded fields are keys of the outer table, so they don't extend the
+			// path.
 			fieldPath = joinPath(path, tomlFieldName(f))
 		}
 		if err := e.walkValue(v.Field(i), fieldPath); err != nil {
@@ -149,8 +135,7 @@ func (e *expander) walkStruct(v reflect.Value, path string) error {
 	return nil
 }
 
-// walkMap substitutes map values in place. Keys are never touched: env var
-// names, task names, and compose service names stay literal.
+// walkMap never touches keys: env, task and service names stay literal.
 func (e *expander) walkMap(m reflect.Value, path string) error {
 	for _, key := range m.MapKeys() {
 		val, err := e.walkCopy(m.MapIndex(key), joinPath(path, fmt.Sprintf("%v", key.Interface())))
@@ -162,16 +147,13 @@ func (e *expander) walkMap(m reflect.Value, path string) error {
 	return nil
 }
 
-// walkCopy returns a settable copy of v with its strings substituted.
 func (e *expander) walkCopy(v reflect.Value, path string) (reflect.Value, error) {
 	c := reflect.New(v.Type()).Elem()
 	c.Set(v)
 	return c, e.walkValue(c, path)
 }
 
-// substitute applies ${...} substitution to a single string with one
-// left-to-right scan. An unterminated ${ is an error; "$${" emits a literal
-// "${"; a lone $ passes through.
+// substitute scans s once, left to right. An unterminated ${ is an error.
 func (e *expander) substitute(s, path string) (string, error) {
 	if !strings.Contains(s, "$") {
 		return s, nil
@@ -208,8 +190,7 @@ func (e *expander) substitute(s, path string) (string, error) {
 	return b.String(), nil
 }
 
-// resolveRef resolves the inside of one ${...}: either a file read
-// ("file:path") or an environment variable name.
+// resolveRef resolves the inside of one ${...}: "file:path" or a variable name.
 func (e *expander) resolveRef(ref, path string) (string, error) {
 	if ref == "" {
 		return "", fmt.Errorf("%s: empty ${} substitution", path)
@@ -235,8 +216,6 @@ func (e *expander) resolveRef(ref, path string) (string, error) {
 	return value, nil
 }
 
-// tomlFieldName returns the TOML key for a struct field, falling back to the
-// Go field name when no tag is present.
 func tomlFieldName(f reflect.StructField) string {
 	return cmp.Or(tomlTagName(f), f.Name)
 }

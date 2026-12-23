@@ -17,48 +17,35 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/textutil"
 )
 
-// Result is what Execute actually did, so a caller can report accurately instead
-// of restating the plan it hoped for.
+// Result is what Execute actually did, as opposed to what was planned.
 type Result struct {
-	// ConfigWritten is the path a scaffold created, or "" if none was.
-	ConfigWritten string
-	// IncludeWired reports that an existing config gained include_cron.
-	IncludeWired bool
-	// ServiceInstalled reports that the unit was written and started.
+	// ConfigWritten is the path a scaffold created, or "".
+	ConfigWritten    string
+	IncludeWired     bool
 	ServiceInstalled bool
-	// Reloaded reports that an already-running daemon was reconciled.
-	Reloaded bool
-	// Aborted reports that the operator declined at the installer's own prompt.
-	// Not an error: nothing was masked, so the box is exactly as it was.
+	Reloaded         bool
+	// Aborted: the operator declined at the installer's own prompt. Not an
+	// error; nothing was masked.
 	Aborted bool
-	// SettingsStale reports that our own live service holds the port and the
-	// settings baked into its unit changed — systemd keeps a running unit on the
-	// settings it started with, so "installed and started" would otherwise mean
-	// "…and still serving the old port".
+	// SettingsStale: our live service holds the port and its unit's settings
+	// changed. systemd keeps a running unit on its old settings, so it still
+	// serves the old port until a restart.
 	SettingsStale bool
 }
 
-// Confirm asks PromptQuestion(p), defaulting to yes. The Prompter already
-// handles --yes and the non-TTY refusal.
 func (c *Cutover) Confirm(p Plan) (bool, error) {
 	return c.deps.Prompter.Confirm(PromptQuestion(p), true)
 }
 
-// Execute performs the plan's unsatisfied steps, in order.
+// Execute performs the plan's unsatisfied steps, in order. The config comes
+// first: masking cron before RunWisp can read the crontabs would stop every job.
 //
-// The config comes first, unconditionally, because the installer's own preflight
-// refuses a unit pointing at a config that doesn't exist — and because a cutover
-// that masked cron before RunWisp could read the crontabs would be the exact
-// failure this whole path exists to avoid.
-//
-// It deliberately does not re-run Compute. A plan is a value the operator
-// approved; re-deriving it here would mean the thing that ran could differ from
-// the thing that was agreed to.
+// It doesn't re-run Compute, so what runs is what the operator approved.
 func (c *Cutover) Execute(ctx context.Context, p Plan, out io.Writer) (Result, error) {
 	var res Result
 	if p.Blocked() {
-		// Callers are expected to check, but executing a blocked plan would mask
-		// cron on a box RunWisp cannot schedule for — worth being unable to do.
+		// Executing a blocked plan could mask cron on a box RunWisp can't schedule
+		// for.
 		b, _ := p.FirstBlocker()
 		return res, fmt.Errorf("cannot take over cron: %s", b.Title)
 	}
@@ -80,8 +67,6 @@ func (c *Cutover) Execute(ctx context.Context, p Plan, out io.Writer) (Result, e
 		}
 		res.ServiceInstalled, res.SettingsStale = installed, stale
 		if !installed {
-			// Declined at the installer's prompt. Nothing was masked, so there is
-			// no daemon state to reconcile either.
 			res.Aborted = true
 			return res, nil
 		}
@@ -97,12 +82,9 @@ func (c *Cutover) Execute(ctx context.Context, p Plan, out io.Writer) (Result, e
 	return res, nil
 }
 
-// applyConfig runs whichever of the two config steps the plan carries.
-//
-// The os.Stat re-check is not redundant with Compute. An operator can sit at the
-// confirmation prompt for as long as they like, and configedit refuses to clobber
-// an existing file — so a config that appeared in between has to surface as an
-// error, never as a silent overwrite of something RunWisp didn't write.
+// applyConfig runs whichever config step the plan carries. It re-checks the disk
+// because the operator may sit at the prompt for a while: a config that appeared
+// meanwhile must be an error, never overwritten.
 func (c *Cutover) applyConfig(p Plan, res *Result, out io.Writer) error {
 	path := p.Opts.Config
 	patterns := p.Evidence.Patterns
@@ -120,8 +102,8 @@ func (c *Cutover) applyConfig(p Plan, res *Result, out io.Writer) error {
 		if err := c.deps.WriteConfig(path, patterns); err != nil {
 			return err
 		}
-		// The same gate WireCron applies: a scaffold the daemon can't load would
-		// have cron masked under a service that crash-loops.
+		// A scaffold the daemon can't load would mask cron under a service that
+		// crash-loops.
 		if _, err := config.Load(path); err != nil {
 			_ = os.Remove(path)
 			return &UserError{
@@ -146,14 +128,10 @@ func (c *Cutover) applyConfig(p Plan, res *Result, out io.Writer) error {
 	return nil
 }
 
-// install hands off to autostart, which owns the ordering that makes this safe:
-// unit first, cron masked second, RunWisp started third, and cron unmasked and
-// restarted if that last step fails. installed is false when the operator
-// declined at its prompt.
-//
-// PreConfirmed is set because the caller has already rendered a plan that is a
-// superset of the installer's own banner and taken consent for it. Asking twice
-// for one decision is how an operator learns to stop reading prompts.
+// install hands off to autostart, which owns the safe order: write the unit, mask
+// cron, start RunWisp, and restore cron if that start fails. installed is false
+// when the operator declined. PreConfirmed is set because the caller's plan
+// already covers the installer's own banner.
 func (c *Cutover) install(ctx context.Context, p Plan, out io.Writer) (installed, stale bool, err error) {
 	stale, err = c.deps.Preflight(ctx)
 	if err != nil {
@@ -170,9 +148,8 @@ func (c *Cutover) install(ctx context.Context, p Plan, out io.Writer) (installed
 			return false, stale, nil
 		}
 		if errors.Is(err, autostart.ErrConfigMissing) {
-			// Reachable only if something removed the config between the write
-			// above and here; the generic autostart wording would send the
-			// operator off to scaffold a file RunWisp just made.
+			// Only reachable if the config was removed since the write above. The
+			// generic autostart wording would say to scaffold the file we just made.
 			return false, stale, &UserError{
 				Title:   fmt.Sprintf("%s went missing mid-install", p.Opts.Config),
 				Details: "Nothing was masked. Re-run to start over.",
@@ -183,8 +160,6 @@ func (c *Cutover) install(ctx context.Context, p Plan, out io.Writer) (installed
 	return true, stale, nil
 }
 
-// cronUntouched reassures on an abort, but only when there was a cron unit to
-// leave alone in the first place.
 func cronUntouched(p Plan) string {
 	if p.Evidence.CronUnit == "" {
 		return ""
@@ -193,8 +168,8 @@ func cronUntouched(p Plan) string {
 		unitNames(p.Evidence.CronUnit), textutil.Pluralize(len(strings.Fields(p.Evidence.CronUnit)), "is", "are"))
 }
 
-// wireError phrases a failed include_cron insertion. Every case here left the
-// file byte-identical, which is the part the operator needs to hear first.
+// wireError phrases a failed include_cron insertion. Every case left the file
+// unchanged, which the operator needs to hear first.
 func wireError(path string, err error) error {
 	if conflict, ok := errors.AsType[*configedit.ConflictError](err); ok {
 		return &UserError{
@@ -208,8 +183,7 @@ func wireError(path string, err error) error {
 		}
 	}
 	if errors.Is(err, configedit.ErrCronIncludeAlreadySet) {
-		// Compute classifies this as a blocker, so reaching it here means the
-		// config changed under us.
+		// A blocker in Compute, so the config changed under us.
 		return &UserError{
 			Title:   fmt.Sprintf("%s gained an include_cron while RunWisp was asking", path),
 			Details: "Nothing was written. Re-run to plan against the config that is there now.",
@@ -218,8 +192,7 @@ func wireError(path string, err error) error {
 	return err
 }
 
-// UserError is this package's operator-facing error. cmd/runwisp re-wraps it
-// in its own type so the CLI keeps one rendering for every failure it prints.
+// UserError is an operator-facing error. cmd/runwisp re-wraps it in its own type.
 type UserError struct {
 	Title   string
 	Details string

@@ -17,14 +17,10 @@ import (
 	"github.com/compose-spec/compose-go/v2/types"
 )
 
-// Load parses a docker compose file and returns a minimal Project. profiles
-// filters services to those tagged with the named profiles (compose semantics).
-// envFiles is appended to compose's normal .env discovery for variable
-// interpolation. The project directory is always the directory of file, as for
-// `docker compose -f file` wherever it runs: it names the project, locates .env
-// and anchors relative bind mounts.
-//
-// No docker daemon is contacted — this is pure parsing, safe to run offline.
+// Load parses a docker compose file without contacting a docker daemon.
+// envFiles adds to compose's normal .env discovery. The project directory is
+// always the directory of file, as for `docker compose -f file`: it names the
+// project, locates .env and anchors relative bind mounts.
 func Load(file string, profiles, envFiles []string) (*Project, error) {
 	if file == "" {
 		return nil, errors.New("compose file path is required")
@@ -41,8 +37,8 @@ func Load(file string, profiles, envFiles []string) (*Project, error) {
 		cli.WithEnvFiles(envFiles...),
 		cli.WithOsEnv,
 		cli.WithDotEnv,
-		// We only care about service names + grace periods; skip the strict
-		// consistency check so a partially-broken file still enumerates.
+		// Only names and a few fields are needed, so a file that fails the
+		// strict consistency check still enumerates.
 		cli.WithLoadOptions(func(o *loader.Options) {
 			o.SkipConsistencyCheck = true
 		}),
@@ -80,9 +76,8 @@ func Load(file string, profiles, envFiles []string) (*Project, error) {
 	return &Project{Name: project.Name, Services: services}, nil
 }
 
-// bindMountSources extracts the resolved host-side source path of every
-// bind-mounted volume. compose-go has already made Source absolute against
-// the compose file's working directory by the time LoadProject returns.
+// bindMountSources returns host paths, which compose-go has already made
+// absolute.
 func bindMountSources(volumes []types.ServiceVolumeConfig) []string {
 	var sources []string
 	for _, v := range volumes {

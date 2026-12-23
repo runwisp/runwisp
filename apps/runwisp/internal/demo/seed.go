@@ -38,35 +38,28 @@ import (
 )
 
 const (
-	// defaultLookback bounds how far back history goes. 30 days stays inside
-	// the config's default keep_for, so boot-time retention never trims a
-	// seeded row.
+	// 30 days stays inside the config's default keep_for, so retention at boot
+	// never trims a seeded row.
 	defaultLookback = 30 * 24 * time.Hour
 
-	// defaultMaxPerScheduled caps fires per scheduled task so a `*/5` probe
-	// doesn't alone write thousands of runs, while still leaving a dense history.
+	// defaultMaxPerScheduled caps the fires per scheduled task, or a `*/5` probe
+	// alone would write thousands of runs.
 	defaultMaxPerScheduled = 180
 
-	// defaultDowntimeAgo and defaultDowntimeLen place the one simulated daemon
-	// outage ("kernel upgrade reboot"): runs in flight end daemon_stopped,
-	// ticks inside it are recorded as missed, then catch_up and run_on_start
-	// fire when it comes back. Recent enough to sit inside the capped history
-	// of the every-few-minutes tasks.
+	// The one simulated daemon outage: runs in flight end daemon_stopped, its
+	// ticks are recorded as missed, then catch_up and run_on_start fire. Recent
+	// enough to fall inside the capped history of the frequent tasks.
 	defaultDowntimeAgo = 9 * time.Hour
 	defaultDowntimeLen = 35 * time.Minute
 
-	// defaultFatalService and defaultFatalAgo stage the one FATAL episode: a
-	// bad config deploy makes the gateway crash on start until it gives up,
-	// and an operator starts it again 40 minutes later.
+	// The one FATAL episode: the service crashes on start until it gives up, and
+	// an operator starts it again 40 minutes later.
 	defaultFatalService = "realtime-gateway"
 	defaultFatalAgo     = 11*24*time.Hour + 14*time.Hour
 
-	// unboundedRun is the budget of a run nothing is set to cut short.
 	unboundedRun = 24 * time.Hour
 )
 
-// Store is where Seed writes: run rows, their CPU and memory history, and
-// in-app notifications.
 type Store interface {
 	storage.RunRepository
 	SaveUsageChunks(ctx context.Context, chunks []model.UsageChunk) error
@@ -74,8 +67,7 @@ type Store interface {
 	storage.NotificationRepository
 }
 
-// seedOptions tunes the simulation. Production uses the defaults (see Seed);
-// tests pass a short lookback so a synthetic config seeds fast.
+// seedOptions tunes the simulation, so tests can seed a short lookback.
 type seedOptions struct {
 	lookback        time.Duration
 	maxPerScheduled int
@@ -84,27 +76,22 @@ type seedOptions struct {
 	fatalService    string // service whose instance 0 has the FATAL incident
 	fatalAgo        time.Duration
 	progress        Progress // nil = no reporting
-	// host is the machine the demo runs on, read once: the seeded machine
-	// history ends where the live one picks up. Without HostMetrics: a made-up
-	// machine.
+	// host is the machine the demo runs on, read once, so the seeded history ends
+	// where the live one picks up. Made up when it has no HostMetrics.
 	host model.MetricsSample
 }
 
 // Progress is told how far seeding has got (0..1) and how many runs it has
-// written so far. It is called from the seeding goroutines, one call at a time.
+// written. It is called from the seeding goroutines, one call at a time.
 type Progress func(frac float64, runs int)
 
-// Seed fills the database, the log directory and the notification bell with a
-// month of believable history for every unit in cfg and returns how many runs
-// it created.
+// Seed fills the database, the log directory and the bell with a month of history
+// for every unit in cfg and returns how many runs it created.
 //
-// Nothing is waited for. Every run executes its real script through the real
-// executor, but with `sleep` swapped for a virtual clock (see sleepStub): the
-// script's own pacing decides the run's duration, its output is the log, its
-// exit code the outcome. Timeouts, overlaps, retries, restarts and an outage
-// are then played out per task the way the daemon would have.
-//
-// progress, when non-nil, is called after every run written.
+// Every run executes its real script through the real executor, but `sleep`
+// advances a virtual clock (see sleepStub), so nothing is waited for. Timeouts,
+// overlaps, retries, restarts and an outage are played out per task the way the
+// daemon would. progress may be nil.
 func Seed(ctx context.Context, db Store, cfg *config.Config, logDir string, now time.Time, host model.MetricsSample, progress Progress) (int, error) {
 	return seedWith(ctx, db, cfg, logDir, now, seedOptions{
 		lookback:        defaultLookback,
@@ -119,8 +106,7 @@ func Seed(ctx context.Context, db Store, cfg *config.Config, logDir string, now 
 }
 
 func seedWith(ctx context.Context, db Store, cfg *config.Config, logDir string, now time.Time, opts seedOptions) (int, error) {
-	// Scratch lives under logDir, so a demo killed mid-seed leaves it inside
-	// its own temp dir rather than loose in os.TempDir.
+	// Under logDir, so a demo killed mid-seed leaves it in its own temp dir.
 	if err := os.MkdirAll(logDir, 0o700); err != nil {
 		return 0, err
 	}
@@ -142,7 +128,6 @@ func seedWith(ctx context.Context, db Store, cfg *config.Config, logDir string, 
 	return s.run(ctx)
 }
 
-// seeder owns one seeding pass.
 type seeder struct {
 	db     Store
 	cfg    *config.Config
@@ -180,9 +165,8 @@ func (s *seeder) run(ctx context.Context) (int, error) {
 		}
 	}
 
-	// Triggers are listed up front so progress can weigh each unit by its
-	// run count. A service's runs aren't known until it is played out, so it
-	// weighs as much as the average task.
+	// Listed up front so progress can weigh each unit by its run count. A
+	// service's runs aren't known yet, so it weighs as much as an average task.
 	g, gctx := errgroup.WithContext(ctx)
 	sims := map[unit]func() error{}
 	s.weight, s.done, s.spans = map[unit]float64{}, map[unit]float64{}, map[unit][]span{}
@@ -232,14 +216,14 @@ func (s *seeder) run(ctx context.Context) (int, error) {
 	return s.count, nil
 }
 
-// advance records that unit u is frac of the way through and reports overall
+// advance records that unit u is frac of the way through and reports the overall
 // progress. Caller holds s.mu.
 func (s *seeder) advance(u unit, frac float64) {
 	if s.opts.progress == nil {
 		return
 	}
-	// Added up as it grows: summing the map anew rounds differently each time, so
-	// the total could go back a hair.
+	// Summing the map anew rounds differently each time, so the total could go
+	// back a hair.
 	if gain := frac - s.done[u]; gain > 0 {
 		s.done[u] = frac
 		s.ahead += gain * s.weight[u]
@@ -247,25 +231,22 @@ func (s *seeder) advance(u unit, frac float64) {
 	s.opts.progress(min(s.ahead/s.weights, 1), s.count)
 }
 
-// rng gives each simulated unit its own source: they run in parallel and a
-// math/rand source is not safe to share.
+// rng gives each unit its own source: they run in parallel and a math/rand source
+// is not safe to share.
 func (s *seeder) rng(name string, inst int) *rand.Rand {
 	h := fnv.New64a()
 	_, _ = fmt.Fprintf(h, "%s/%d", name, inst)
 	return rand.New(rand.NewSource(s.now.UnixNano() ^ int64(h.Sum64())))
 }
 
-// --- tasks -------------------------------------------------------------------
-
-// trigger is one reason a task run was asked for.
 type trigger struct {
 	at     time.Time
 	by     model.TriggeredBy
 	params map[string]string
 }
 
-// simulateTask plays a task's triggers oldest-first through its overlap
-// policy, executing every run that starts and following failures with retries.
+// simulateTask plays a task's triggers oldest-first through its overlap policy
+// and follows failures with retries.
 func (s *seeder) simulateTask(ctx context.Context, task *model.Task, u unit, triggers []trigger, rng *rand.Rand) error {
 	q := overlapState{slots: make([]time.Time, max(task.MaxConcurrentValue(), 1))}
 	for i, tr := range triggers {
@@ -293,15 +274,14 @@ func (s *seeder) simulateTask(ctx context.Context, task *model.Task, u unit, tri
 	return nil
 }
 
-// overlapState is what the run manager tracks to apply on_overlap.
 type overlapState struct {
 	slots   []time.Time // when each concurrency slot frees up
 	waiting []time.Time // start times of queued runs
 	streak  *string     // first run of the current skipped/queue_full streak
 }
 
-// admit picks the slot that frees first and says when a run triggered at at
-// starts, or why the overlap policy turned it away.
+// admit picks the slot that frees first and says when the run starts, or why the
+// overlap policy turned it away.
 func (q *overlapState) admit(task *model.Task, at time.Time) (slot int, start time.Time, rejected model.EndReason) {
 	for j := range q.slots {
 		if q.slots[j].Before(q.slots[slot]) {
@@ -325,8 +305,8 @@ func (q *overlapState) admit(task *model.Task, at time.Time) (slot int, start ti
 	return slot, at, ""
 }
 
-// runWithRetries executes one triggered run and the retries its failures
-// earn, returning when the last of them ended.
+// runWithRetries executes one triggered run and its retries, and returns when the
+// last of them ended.
 func (s *seeder) runWithRetries(ctx context.Context, task *model.Task, tr trigger, start time.Time, cut stop, rng *rand.Rand) (time.Time, error) {
 	run := newRun(task, tr, start)
 	run.ID = newULID(tr.at, rng)
@@ -349,7 +329,7 @@ func (s *seeder) runWithRetries(ctx context.Context, task *model.Task, tr trigge
 	}
 }
 
-// reply continues the chat of an agent's run, as the operator did who read it.
+// reply continues the chat of an agent's run as the operator.
 func (s *seeder) reply(ctx context.Context, task *model.Task, prev *model.Run, rng *rand.Rand) error {
 	at := prev.EndedAt.Add(time.Duration(20+rng.Intn(60)) * time.Minute)
 	if prev.EndReason == nil || prev.AgentSession == nil || !s.running(at) || rng.Intn(3) > 0 {
@@ -362,9 +342,9 @@ func (s *seeder) reply(ctx context.Context, task *model.Task, prev *model.Run, r
 	return s.execute(ctx, task, run, s.withShutdown(at, stop{}), nil)
 }
 
-// taskTriggers lists a task's triggers in time order: cron fires (minus the
-// outage, which becomes a missed row plus catch-up runs), hand triggers for
-// manual and paused tasks, and run_on_start at each daemon start.
+// taskTriggers lists a task's triggers in time order: cron fires (the outage
+// becomes a missed row plus catch-up runs), hand triggers for manual and paused
+// tasks, and run_on_start at each daemon start.
 func (s *seeder) taskTriggers(ctx context.Context, task *model.Task, rng *rand.Rand) ([]trigger, error) {
 	var out []trigger
 	if task.Cron != "" && !task.StartsPaused() {
@@ -410,8 +390,8 @@ func (s *seeder) cronTriggers(ctx context.Context, task *model.Task, rng *rand.R
 		return out, nil
 	}
 
-	// What the daemon does on the way back up: one missed row documenting the
-	// gap, then up to catch_up re-runs of the most recent ticks.
+	// As the daemon does on the way back up: one missed row for the gap, then up
+	// to catch_up re-runs of the most recent ticks.
 	reruns := min(len(missed), task.CatchUpValue())
 	last := missed[len(missed)-1]
 	row := &model.Run{TaskName: task.Name, Status: model.PhasePending, TriggeredBy: model.TriggeredByCron, CreatedAt: last}
@@ -427,10 +407,8 @@ func (s *seeder) cronTriggers(ctx context.Context, task *model.Task, rng *rand.R
 	return out, nil
 }
 
-// manualTriggers scatters hand-triggered runs across recent history. The first
-// few land on the "5 minutes / 1 hour / 2 days ago" offsets the demo is meant
-// to show, and one is a burst of three triggers seconds apart, so the overlap
-// policy has something to decide.
+// manualTriggers scatters hand-triggered runs across recent history. One is a
+// burst of three seconds apart, so the overlap policy has something to decide.
 func (s *seeder) manualTriggers(task *model.Task, rng *rand.Rand) []trigger {
 	offsets := []time.Duration{
 		5 * time.Minute, 70 * time.Minute, 5 * time.Hour,
@@ -461,8 +439,8 @@ func (s *seeder) manualTriggers(task *model.Task, rng *rand.Rand) []trigger {
 	return out
 }
 
-// recordRejected persists a run the overlap policy turned away (skipped or
-// queue_full) and returns the head of the streak it belongs to.
+// recordRejected persists a run the overlap policy turned away and returns the
+// head of the streak it belongs to.
 func (s *seeder) recordRejected(ctx context.Context, task *model.Task, tr trigger, reason model.EndReason, head *string, rng *rand.Rand) *string {
 	run := newRun(task, tr, tr.at)
 	run.ID = newULID(tr.at, rng)
@@ -487,12 +465,9 @@ func newRun(task *model.Task, tr trigger, start time.Time) *model.Run {
 	}
 }
 
-// --- services ----------------------------------------------------------------
-
-// simulateService plays one service instance's month: long stretches between
-// deploy restarts, the script's own rare crashes followed by a restart after
-// restart_delay, an occasional unhealthy stop for a health-checked service, the
-// outage, and the staged FATAL incident on opts.fatalService.
+// simulateService plays one instance's month: long stretches between deploy
+// restarts, rare crashes, an occasional unhealthy stop, the outage, and the
+// staged FATAL incident on opts.fatalService.
 func (s *seeder) simulateService(ctx context.Context, task *model.Task, inst int, rng *rand.Rand) error {
 	if !task.Autostart {
 		return s.simulateOnDemandService(ctx, task, inst, rng)
@@ -533,8 +508,8 @@ func (s *seeder) simulateService(ctx context.Context, task *model.Task, inst int
 	return nil
 }
 
-// segment is how long a service instance started at t keeps running before
-// the next deploy restart, a rare unhealthy stop, or the staged incident.
+// segment is how long an instance started at t keeps running before the next
+// deploy restart, a rare unhealthy stop, or the staged incident.
 func segment(task *model.Task, inst int, t, incident time.Time, rng *rand.Rand) stop {
 	seg := stop{after: 6*time.Hour + time.Duration(rng.Int63n(int64(66*time.Hour))), reason: model.ReasonStopped}
 	if task.HealthCheck != nil && inst == 0 && rng.Intn(25) == 0 {
@@ -546,8 +521,8 @@ func segment(task *model.Task, inst int, t, incident time.Time, rng *rand.Rand) 
 	return seg
 }
 
-// crashLoopAttempt counts consecutive crashes before healthy_after, which set
-// the restart backoff; a run that stayed up resets it.
+// crashLoopAttempt counts consecutive crashes before healthy_after, which set the
+// restart backoff. A run that stayed up resets it.
 func crashLoopAttempt(task *model.Task, run *model.Run, attempt int) int {
 	if run.IsFailure && run.EndedAt.Sub(*run.StartedAt) < model.OrDefault(task.HealthyAfter, config.DefaultHealthyAfter) {
 		return attempt + 1
@@ -556,8 +531,8 @@ func crashLoopAttempt(task *model.Task, run *model.Run, attempt int) int {
 }
 
 // fatalIncident replays a bad deploy: the instance crashes on start until it
-// exhausts restart_attempts, and the last attempt is the FATAL start_failed
-// row. Returns when the instance gave up.
+// exhausts restart_attempts, ending in a FATAL start_failed row. It returns when
+// the instance gave up.
 func (s *seeder) fatalIncident(ctx context.Context, task *model.Task, inst int, at time.Time, rng *rand.Rand) (time.Time, error) {
 	broken := withScript(task, `echo "[gateway] listening on :8081"
 sleep 1.3
@@ -586,7 +561,7 @@ exit 1`)
 }
 
 // simulateOnDemandService gives a service that boots stopped a few stretches
-// where support started it by hand and stopped it again afterwards.
+// where it was started and stopped by hand.
 func (s *seeder) simulateOnDemandService(ctx context.Context, task *model.Task, inst int, rng *rand.Rand) error {
 	for _, ago := range []time.Duration{19 * 24 * time.Hour, 8 * 24 * time.Hour, 2 * 24 * time.Hour} {
 		at := s.now.Add(-ago - time.Duration(rng.Int63n(int64(10*time.Hour))))
@@ -621,11 +596,9 @@ func unhealthyStop(task *model.Task, after time.Duration) stop {
 	return stop{after: after, reason: model.ReasonUnhealthy, notes: notes}
 }
 
-// --- execution ---------------------------------------------------------------
-
-// stop is an end the seeder imposes on a run: once the script's virtual clock
-// reaches after, notes go to the log and the run is killed with reason. A zero
-// stop lets the run end on its own.
+// stop is an end the seeder imposes on a run: once its virtual clock reaches
+// after, notes go to the log and the run is killed with reason. A zero stop lets
+// the run end on its own.
 type stop struct {
 	after  time.Duration
 	reason model.EndReason
@@ -633,8 +606,8 @@ type stop struct {
 	live   bool // cut by the final shutdown at now: the live daemon takes over
 }
 
-// withShutdown caps a run starting at start at the next daemon shutdown: the
-// outage, or the final one at now, when the live demo daemon takes over.
+// withShutdown caps a run at the next daemon shutdown: the outage, or now, when
+// the live demo daemon takes over.
 func (s *seeder) withShutdown(start time.Time, st stop) stop {
 	shutdown := s.now
 	if !s.down.IsZero() && start.Before(s.down) {
@@ -652,8 +625,8 @@ func (s *seeder) inOutage(t time.Time) bool {
 	return !s.down.IsZero() && !t.Before(s.down) && t.Before(s.up)
 }
 
-// execute runs one run's real script under the virtual clock, ends it the way
-// the executor reports (or st imposes), lets adjust relabel it, and persists it.
+// execute runs one real script under the virtual clock, ends it as the executor
+// reports or st imposes, lets adjust relabel it, and persists it.
 func (s *seeder) execute(ctx context.Context, task *model.Task, run *model.Run, st stop, adjust func(*model.Run)) error {
 	start := *run.StartedAt
 	st = withTimeout(task, st)
@@ -692,8 +665,8 @@ func (s *seeder) execute(ctx context.Context, task *model.Task, run *model.Run, 
 	res := exec.Execute(ctx, s.stubbed(task, start, budget, clockPath), run)
 	end := clk()
 	if st.live && !task.Kind.IsService() && res.EndReason() == model.ReasonDaemonStopped {
-		// Still running when the demo daemon starts: leave it out rather than
-		// show a run the live daemon never had. Its log goes with it.
+		// Still running when the demo daemon starts: leave the run and its log out,
+		// because the live daemon never had it.
 		run.EndedAt = &end
 		return os.Remove(logutil.ResolveRunLogPath(s.logDir, run.TaskName, run.ID, run.CreatedAt))
 	}
@@ -715,7 +688,6 @@ func (s *seeder) execute(ctx context.Context, task *model.Task, run *model.Run, 
 	return s.db.SaveUsageChunks(ctx, procstat.Synthesize(run.ID, start, end, s.cores, seedUsageShape(*run.PeakMemoryBytes, *run.CPUTimeMs, start, end, s.cores)))
 }
 
-// apply writes st's notes to the run's log and kills it with st's reason.
 func (st stop) apply(ctl executor.RunControl) {
 	for _, n := range st.notes {
 		ctl.Annotate(n)
@@ -723,7 +695,6 @@ func (st stop) apply(ctl executor.RunControl) {
 	ctl.Kill(st.reason)
 }
 
-// withTimeout caps st at the task's timeout when that comes first.
 func withTimeout(task *model.Task, st stop) stop {
 	if timeout := task.TimeoutValue(); timeout > 0 && !task.Kind.IsService() && (st.reason == "" || timeout < st.after) {
 		return stop{after: timeout, reason: model.ReasonTimeout}
@@ -731,8 +702,8 @@ func withTimeout(task *model.Task, st stop) stop {
 	return st
 }
 
-// budgetWatcher follows a run's virtual clock: it notes a health-checked
-// instance turning healthy and kills the run with st once budget is spent.
+// budgetWatcher follows a run's virtual clock: it notes a health-checked instance
+// turning healthy and kills the run with st once budget is spent.
 func budgetWatcher(st stop, budget time.Duration, virtual func() time.Duration) executor.RunWatcher {
 	return func(wctx context.Context, task *model.Task, _ *model.Run, ctl executor.RunControl) {
 		ticker := time.NewTicker(2 * time.Millisecond) // ponytail: polls the clock file; a pipe would wake exactly
@@ -757,12 +728,11 @@ func budgetWatcher(st stop, budget time.Duration, virtual func() time.Duration) 
 	}
 }
 
-// sleepStub replaces `sleep` for a seeded run: instead of waiting it advances
-// the run's virtual clock (the file in $DEMO_SEED_CLOCK, read by the seeder)
-// and SECONDS. Once the clock reaches $DEMO_SEED_BUDGET_MS it stops there and
-// blocks on a fifo nobody writes, so the seeder's kill lands where the run
-// would really have been stopped; any later sleep (in a TERM trap) is a no-op.
-// `date` reports the run's virtual wall clock. Bash 3.2 compatible.
+// sleepStub replaces `sleep`: it advances SECONDS and the run's virtual clock (the
+// file in $DEMO_SEED_CLOCK) instead of waiting. At $DEMO_SEED_BUDGET_MS it blocks
+// on a fifo nobody writes, so the seeder's kill lands where the run would really
+// have been stopped; a later sleep, in a TERM trap, is a no-op. Bash 3.2
+// compatible.
 const sleepStub = `__rw_ms=0
 __rw_done=
 sleep() {
@@ -784,13 +754,10 @@ sleep() {
 }
 `
 
-// settleStub keeps a failure's stderr after the stdout that led up to it.
-// stdout and stderr are read by separate goroutines, so output written with no
-// real time between it lands in the log in either order. echo and printf note
-// which stream they write to (fd 1 and 2 are the same pipe under >&2) and wait
-// 1s for real (enough for a loaded CI runner) when it differs from the last
-// write, letting the readers drain what came before. Stderr only shows up in
-// failure branches, so this costs a few seconds per seed, not one per sleep.
+// settleStub keeps a failure's stderr after the stdout that led up to it. Separate
+// goroutines read the two, so output with no real time between lands in either
+// order. echo and printf note which stream they write to and wait 1s for real when
+// it changes, letting the readers drain (fd 1 and 2 are the same pipe under >&2).
 const settleStub = `__rw_stream=1
 __rw_write() {
   local s=1
@@ -802,7 +769,7 @@ echo() { __rw_write; builtin echo "$@"; }
 printf() { [ "$1" = -v ] || __rw_write; builtin printf "$@"; }
 `
 
-// dateStub pins `date` to the run's virtual wall clock; GNU and BSD date spell
+// dateStub pins `date` to the run's virtual wall clock. GNU and BSD date spell
 // "this epoch second" differently.
 func dateStub() string {
 	flag := `-d "@$(( DEMO_SEED_EPOCH + __rw_ms / 1000 ))"`
@@ -812,8 +779,8 @@ func dateStub() string {
 	return "date() { command date " + flag + ` "$@"; }` + "\n"
 }
 
-// stubbed returns a copy of task whose script runs under sleepStub and dateStub.
-// The copy only lives for this run; the loaded config is never touched.
+// stubbed returns a copy of task whose script runs under the stubs. The loaded
+// config is never touched.
 func (s *seeder) stubbed(task *model.Task, start time.Time, budget time.Duration, clockPath string) *model.Task {
 	sh, ok := task.ResolvedExecutionDef().(*model.ShellExecution)
 	if !ok {
@@ -835,7 +802,6 @@ func (s *seeder) stubbed(task *model.Task, start time.Time, budget time.Duration
 	return t
 }
 
-// withScript returns a copy of a shell task running script instead.
 func withScript(task *model.Task, script string) *model.Task {
 	sh, ok := task.ResolvedExecutionDef().(*model.ShellExecution)
 	if !ok {
@@ -848,8 +814,8 @@ func withScript(task *model.Task, script string) *model.Task {
 	return &t
 }
 
-// persist writes a finished run and queues the bell events it would have
-// raised: its terminal event, and long_running when it outlived warn_after.
+// persist writes a finished run and queues the bell events it would have raised:
+// its terminal event, and long_running when it outlived warn_after.
 func (s *seeder) persist(ctx context.Context, task *model.Task, run *model.Run, errText string) error {
 	if err := s.db.CreateRun(ctx, run); err != nil {
 		return err
@@ -879,9 +845,9 @@ func (s *seeder) persist(ctx context.Context, task *model.Task, run *model.Run, 
 	return nil
 }
 
-// seedUsage gives a seeded run believable resource totals. Each task gets a
-// stable profile from its name (16-255 MB peak, 5-64% of one core) that every
-// run jitters from its start (no rng: units are simulated in parallel).
+// seedUsage gives a run believable resource totals: a stable profile per task name
+// (16-255 MB peak, 5-64% of one core), jittered by the run's start. No rng, as
+// units are simulated in parallel.
 func seedUsage(taskName string, start, end time.Time) (peakMemoryBytes, cpuTimeMs *int64) {
 	h := fnv.New32a()
 	_, _ = h.Write([]byte(taskName))
@@ -893,17 +859,14 @@ func seedUsage(taskName string, start, end time.Time) (peakMemoryBytes, cpuTimeM
 	return &peak, &cpu
 }
 
-// span is one seeded run as the machine history sees it.
 type span struct {
 	start, end time.Time
 	cpu        float64 // average, as a percentage of the whole machine
 	peak       int64
 }
 
-// seedMachineHistory gives the demo a month of machine history while it was up,
-// built from the seeded runs: each task while it ran, services busier in office
-// hours, the FATAL service's memory creeping up until it restarts, RunWisp
-// itself, and the rest of the machine around them.
+// seedMachineHistory builds a month of machine history from the seeded runs, plus
+// RunWisp itself and the rest of the machine around them.
 func (s *seeder) seedMachineHistory(ctx context.Context) error {
 	type load = func(from, to time.Time) (float64, int64)
 	type layer struct {
@@ -926,8 +889,8 @@ func (s *seeder) seedMachineHistory(ctx context.Context) error {
 		parts = append(parts, l.at)
 	}
 
-	// The rest of the machine: what the real one uses beyond the tasks now, so
-	// the seeded history meets the live one, but never more than a quarter of it.
+	// What the real machine uses beyond the tasks now, so the seeded history
+	// meets the live one, but never more than a quarter of it.
 	cores := float64(s.cores)
 	restCPU, restMem, memTotal := 40.0/cores, float64(1800<<20), int64(math.MaxInt64)
 	if s.opts.host.HostMetrics {
@@ -942,7 +905,6 @@ func (s *seeder) seedMachineHistory(ctx context.Context) error {
 	}
 	hostSeed := seedOf(procstat.HostSeries)
 	host := func(from, to time.Time) (float64, int64) {
-		// Now and then something else on the machine takes a good share of it.
 		burst := max(0, wobble(hostSeed+1, from, 40*time.Minute)-0.75) / 0.25 * 30
 		cpu := restCPU*(0.6+0.4*traffic(from))*(1+0.3*wobble(hostSeed, from, 20*time.Minute)) + burst
 		mem := restMem * (1 + 0.04*wobble(hostSeed, from, 6*time.Hour) + 0.01*wobble(hostSeed, from, 10*time.Minute))
@@ -967,9 +929,9 @@ func (s *seeder) seedMachineHistory(ctx context.Context) error {
 	return s.db.SaveUsageHistory(ctx, model.UsageHistoryWrite{Chunks: chunks})
 }
 
-// taskLoad is a task's CPU and memory over a bucket from its seeded runs, or nil
-// when it never ran: CPU by how much of the bucket each run covers, memory the
-// most any run held, summed over instances.
+// taskLoad returns a task's load over a bucket, or nil when it never ran: CPU by
+// how much of the bucket each run covers, memory the most any run held, summed
+// over instances.
 func (s *seeder) taskLoad(task *model.Task) func(from, to time.Time) (float64, int64) {
 	var units [][]span
 	var longest time.Duration
@@ -990,8 +952,8 @@ func (s *seeder) taskLoad(task *model.Task) func(from, to time.Time) (float64, i
 	seed := seedOf(task.Name)
 	service := task.Kind.IsService()
 	leaks := task.Name == s.opts.fatalService
-	// shape is what run r uses at t: a service follows the traffic, and the
-	// FATAL one's memory creeps up until it restarts.
+	// A service follows the traffic, and the FATAL one's memory creeps up until
+	// it restarts.
 	shape := func(r span, t time.Time) (cpu, mem float64) {
 		cpu, mem = r.cpu*(1+0.25*wobble(seed, t, 10*time.Minute)), float64(r.peak)
 		if !service {
@@ -1019,8 +981,8 @@ func (s *seeder) taskLoad(task *model.Task) func(from, to time.Time) (float64, i
 	}
 }
 
-// overlapping is the runs of runs (sorted by start, none longer than longest)
-// that overlap from..to.
+// overlapping returns the runs that overlap from..to. runs is sorted by start and
+// none is longer than longest.
 func overlapping(runs []span, longest time.Duration, from, to time.Time) []span {
 	var out []span
 	i, _ := slices.BinarySearchFunc(runs, to, func(r span, t time.Time) int { return r.start.Compare(t) })
@@ -1047,7 +1009,7 @@ func minTime(a, b time.Time) time.Time {
 }
 
 // traffic is how busy the demo's users keep it at t, 0.3 to 1: quiet at night,
-// busy in office hours with a dip at lunch, calmer at weekends.
+// busy in office hours, calmer at weekends.
 func traffic(t time.Time) float64 {
 	h := float64(t.Hour()) + float64(t.Minute())/60
 	day := smoothstep(6.5, 9.5, h) * (1 - smoothstep(17, 23, h)) * (1 - 0.15*smoothstep(11.5, 12.5, h)*(1-smoothstep(12.5, 13.5, h)))
@@ -1062,7 +1024,7 @@ func smoothstep(lo, hi, x float64) float64 {
 	return f * f * (3 - 2*f)
 }
 
-// wobble is smooth noise in -1..1 for seed at t, turning about once a period.
+// wobble is smooth noise in -1..1, turning about once a period.
 func wobble(seed uint64, t time.Time, period time.Duration) float64 {
 	x := float64(t.UnixNano()) / float64(period)
 	i := math.Floor(x)
@@ -1071,7 +1033,7 @@ func wobble(seed uint64, t time.Time, period time.Duration) float64 {
 	return 2*(a+(b-a)*f) - 1
 }
 
-// hash01 is a fixed pseudo-random number in 0..1 for seed and i (splitmix64).
+// hash01 is a fixed pseudo-random number in 0..1 (splitmix64).
 func hash01(seed uint64, i int64) float64 {
 	z := seed + uint64(i)*0x9e3779b97f4a7c15
 	z = (z ^ z>>30) * 0xbf58476d1ce4e5b9
@@ -1085,9 +1047,8 @@ func seedOf(name string) uint64 {
 	return h.Sum64()
 }
 
-// seedUsageShape spreads a seeded run's totals over its life: memory fills up to
-// the peak over the first fifth, then breathes below it while CPU moves around
-// its average.
+// seedUsageShape spreads a run's totals over its life: memory fills up to the peak
+// over the first fifth, then breathes below it while CPU moves around its average.
 func seedUsageShape(peak, cpuMs int64, start, end time.Time, cores int) func(age time.Duration) (float64, int64) {
 	length := end.Sub(start)
 	average := float64(cpuMs) / float64(max(1, length.Milliseconds())) * 100 / float64(cores)
@@ -1100,13 +1061,10 @@ func seedUsageShape(peak, cpuMs int64, start, end time.Time, cores int) func(age
 	}
 }
 
-// --- params ------------------------------------------------------------------
-
-// demoOrgSlugs seeds believable tenant ids for parameterised demo runs.
 var demoOrgSlugs = []string{"acme", "globex", "initech", "umbrella", "hooli", "wonka"}
 
-// seedParams resolves a per-execution parameter set for a task that declares
-// params, varying the supplied values run-to-run. Tasks without params get nil.
+// seedParams picks parameter values for one run, varying them from run to run.
+// Tasks without params get nil.
 func seedParams(task *model.Task, rng *rand.Rand) map[string]string {
 	if len(task.Parameters) == 0 {
 		return nil
@@ -1124,13 +1082,11 @@ func seedParams(task *model.Task, rng *rand.Rand) map[string]string {
 	return resolved
 }
 
-// sampleParamValue picks a plausible supplied value for one parameter, or
-// reports ok=false to leave it unset so the resolver falls back to the declared
-// default. Required value params are always supplied.
+// sampleParamValue picks a plausible value for one parameter. ok is false to leave
+// it unset and use the declared default. Required values are always supplied.
 func sampleParamValue(p model.TaskParam, rng *rand.Rand) (string, bool) {
 	switch p.Kind {
 	case model.ParamFlag:
-		// Toggle on ~40% of the time; otherwise omit and inherit the default.
 		return "true", rng.Intn(5) < 2
 	case model.ParamEnv:
 		return demoOrgSlugs[rng.Intn(len(demoOrgSlugs))], true
@@ -1150,10 +1106,8 @@ func sampleParamValue(p model.TaskParam, rng *rand.Rand) (string, bool) {
 	return "", false
 }
 
-// --- helpers -----------------------------------------------------------------
-
 // pastFires returns the schedule's fire times within [now-window, now), oldest
-// first. Mirrors the forward-stepping the catch-up logic uses.
+// first.
 func pastFires(sched cron.Schedule, now time.Time, window time.Duration) []time.Time {
 	var fires []time.Time
 	t := now.Add(-window)
@@ -1183,9 +1137,8 @@ func taskLocation(task *model.Task, cfg *config.Config) *time.Location {
 	return loc
 }
 
-// effectiveCap is how many recent fires to play per task, leaving headroom
-// under the task's keep_runs so the live runs the daemon adds on boot don't
-// push the seeded history past retention.
+// effectiveCap is how many recent fires to play per task. It leaves headroom under
+// keep_runs, so the live daemon's runs don't push the seeded ones out.
 func effectiveCap(task *model.Task, cfg *config.Config) int {
 	keep := 0
 	if task.KeepRuns != nil {
@@ -1216,8 +1169,8 @@ func manualCount(task *model.Task) int {
 	}
 }
 
-// newULID mints a backdated ULID whose embedded timestamp is the run's
-// creation, so natural ULID ordering matches chronological order.
+// newULID mints a ULID backdated to the run's creation, so ULID order matches
+// time order.
 func newULID(t time.Time, entropy io.Reader) string {
 	return ulid.MustNew(ulid.Timestamp(t), entropy).String()
 }

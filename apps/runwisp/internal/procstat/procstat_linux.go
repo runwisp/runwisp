@@ -26,10 +26,9 @@ func platformReader() reader {
 	return procReader(os.DirFS("/proc"), int64(os.Getpagesize()), processCPUClock)
 }
 
-// processCPUClock reads a process's CPU-time clock, which counts nanoseconds
-// where /proc/<pid>/stat counts 10ms ticks: a process using 0.01% of a core
-// would read as idle in almost every sample. The clock id is the kernel's
-// CPUCLOCK_SCHED encoding of a pid, the one clock_getcpuclockid(3) returns.
+// processCPUClock reads a process's CPU-time clock in nanoseconds. The 10ms ticks
+// of /proc/<pid>/stat would show a process using 0.01% of a core as idle. The clock
+// id is the kernel's CPUCLOCK_SCHED encoding of a pid (clock_getcpuclockid(3)).
 func processCPUClock(pid int) (time.Duration, bool) {
 	var ts unix.Timespec
 	if err := unix.ClockGettime(int32(^pid<<3|2), &ts); err != nil {
@@ -73,17 +72,15 @@ func procReader(fsys fs.FS, pageSize int64, cpuClock func(pid int) (time.Duratio
 	}
 }
 
-// procStat is one process's reading. Its CPU time comes in two parts: its own,
-// and that of the children it has waited for. Counting the second keeps a
-// group's total from dropping when a short-lived child exits.
+// procStat is one process's reading. Its CPU time also covers the children it has
+// waited for, so a group's total doesn't drop when a short-lived child exits.
 type procStat struct {
 	pgrp        int
 	own, reaped time.Duration
 	rss, peak   int64
 }
 
-// readPid reads one process. A process can vanish mid-scan; it then reports
-// ok=false and just drops out of this tick.
+// readPid returns ok=false for a process that vanished mid-scan.
 func readPid(fsys fs.FS, pid string, pageSize int64) (p procStat, ok bool) {
 	b, err := fs.ReadFile(fsys, pid+"/stat")
 	if err != nil {
@@ -101,9 +98,9 @@ func readPid(fsys fs.FS, pid string, pageSize int64) (p procStat, ok bool) {
 	return p, true
 }
 
-// parseStat pulls the process group, CPU times (utime+stime, cutime+cstime) and
-// rss out of /proc/<pid>/stat. Fields are counted after the last ')' because the
-// command name in between may itself contain spaces and parentheses.
+// parseStat pulls the process group, CPU times and rss out of /proc/<pid>/stat.
+// Fields are counted after the last ')', because the command name may contain
+// spaces and parentheses.
 func parseStat(b []byte) (p procStat, rssPages int64, ok bool) {
 	i := bytes.LastIndexByte(b, ')')
 	if i < 0 {
@@ -128,8 +125,8 @@ func parseStat(b []byte) (p procStat, rssPages int64, ok bool) {
 	return p, n[5], true
 }
 
-// readHWM returns the process's resident high-water mark (VmHWM) in bytes.
-// Kernel threads and zombies have none.
+// readHWM returns the resident high-water mark (VmHWM) in bytes. Kernel threads and
+// zombies have none.
 func readHWM(fsys fs.FS, pid string) (int64, bool) {
 	b, err := fs.ReadFile(fsys, pid+"/status")
 	if err != nil {

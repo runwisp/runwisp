@@ -5,9 +5,8 @@ package autostarttest
 
 import "errors"
 
-// ScriptedPrompter answers prompts from a pre-set queue. It satisfies
-// autostart.Prompter without importing it (autostart's own tests import
-// this package, so the dependency cannot point the other way).
+// ScriptedPrompter answers prompts from a queue. It can't import autostart,
+// whose own tests import this package.
 type ScriptedPrompter struct {
 	YesNo    []bool
 	Literals []string

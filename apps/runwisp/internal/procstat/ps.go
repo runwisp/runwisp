@@ -9,9 +9,8 @@ import (
 	"time"
 )
 
-// parsePS sums `ps -A -o pgid=,rss=,time=` output per requested process group.
-// rss is in KiB; ps reports no high-water mark, so the peak is the current RSS.
-// Untagged so it is tested on every platform, not only macOS.
+// parsePS sums `ps -A -o pgid=,rss=,time=` output per requested process group. rss
+// is in KiB; ps reports no high-water mark, so the peak is the current RSS.
 func parsePS(out []byte, pgids map[int]struct{}) map[int]groupStat {
 	res := make(map[int]groupStat)
 	for line := range strings.Lines(string(out)) {

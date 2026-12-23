@@ -13,17 +13,14 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
 
-// SupervisordOptions tunes supervisord parsing.
 type SupervisordOptions struct {
-	// Existing carries the entries the live config already defines outside the
-	// machine-owned staging file that a re-import overwrites, so importing the
-	// same supervisord config twice after a `promote` skips the program it
-	// already owns instead of colliding on the merged load. See Owned.
+	// Existing are the entries the live config already owns, so re-importing a
+	// promoted program skips it. See Owned.
 	Existing Owned
 }
 
-// ParseSupervisordFiles converts one or more supervisord config files into a
-// *Result, following [include] sections relative to each file's directory.
+// ParseSupervisordFiles converts supervisord config files, following [include]
+// sections relative to each file's directory.
 func ParseSupervisordFiles(paths []string, opts SupervisordOptions) (*Result, error) {
 	sd := newSupervisordState(opts)
 	for _, p := range paths {
@@ -34,9 +31,8 @@ func ParseSupervisordFiles(paths []string, opts SupervisordOptions) (*Result, er
 	return sd.finish(), nil
 }
 
-// ParseSupervisordReader converts a single supervisord config read from r.
-// [include] directives can't be resolved without a base directory, so they
-// surface as a Note rather than being followed.
+// ParseSupervisordReader converts a config read from r. Without a base directory
+// an [include] can't be followed, so it becomes a note.
 func ParseSupervisordReader(r io.Reader, opts SupervisordOptions) (*Result, error) {
 	sections, err := parseINI(r)
 	if err != nil {
@@ -51,9 +47,7 @@ type supervisordState struct {
 	res      *Result
 	names    *namer
 	sections []iniSection
-	// byName maps a section's [header] to its index in sections, so a section
-	// that reappears across included files merges into the first rather than
-	// duplicating it — see addSection.
+	// byName maps a section's [header] to its index in sections, see addSection.
 	byName  map[string]int
 	visited map[string]bool
 }
@@ -91,8 +85,8 @@ func (sd *supervisordState) loadFile(path string) error {
 	return nil
 }
 
-// collect appends sections in reading order, expanding [include] inline so the
-// final section list mirrors what supervisord would assemble.
+// collect appends sections in reading order, expanding [include] inline as
+// supervisord does.
 func (sd *supervisordState) collect(sections []iniSection, baseDir string) {
 	for i := range sections {
 		s := sections[i]
@@ -104,12 +98,9 @@ func (sd *supervisordState) collect(sections []iniSection, baseDir string) {
 	}
 }
 
-// addSection folds one section into the collected set. supervisord assembles its
-// config with Python's ConfigParser, which merges a section that reappears
-// across included files key-by-key with the later value winning — the standard
-// "base config + conf.d override" pattern. Mirror that: merge into the
-// first-seen section (keeping its position) instead of appending a duplicate,
-// which would otherwise import one program twice as `web` and `web-2`.
+// addSection merges a section that reappears across included files key by key, the
+// later value winning, as Python's ConfigParser does. Otherwise a base config with
+// a conf.d override would import one program twice.
 func (sd *supervisordState) addSection(s iniSection) {
 	if idx, ok := sd.byName[s.name]; ok {
 		dst := &sd.sections[idx]
@@ -153,9 +144,8 @@ func (sd *supervisordState) expandInclude(s *iniSection, baseDir string) {
 	}
 }
 
-// finish processes the collected sections into blocks: programs become
-// services, groups annotate their members, and daemon-level sections are
-// skipped with a note.
+// finish turns programs into services, annotates group members, and skips the
+// daemon-level sections with a note.
 func (sd *supervisordState) finish() *Result {
 	groupOf := sd.buildGroupMap()
 	for i := range sd.sections {
@@ -165,16 +155,13 @@ func (sd *supervisordState) finish() *Result {
 		case "program":
 			sd.processProgram(name, s, groupOf[name])
 		case "group":
-			// A file note, not a row: a group isn't a job, it's an annotation over
-			// jobs — and it maps losslessly onto each member's `group =`.
+			// A file note, not a row: a group maps onto each member's `group =`.
 			sd.res.fileNote(NoteGroup,
 				"[group:"+name+"] — RunWisp has no program groups; its members were "+
 					"imported individually and tagged with the group name.")
 		case "eventlistener", "fcgi-program":
-			// A row, because this *is* a process the operator runs today. It emits no
-			// TOML, which looks like a skip, but the work it leaves behind is "go
-			// reimplement this" rather than "nothing to do" — which is why
-			// deriveStatus ranks blocking above skipped.
+			// A row, because the operator runs this process today and has to
+			// reimplement it.
 			sd.res.addItemAt(s.name, 0).note(NoteSectionUnsupported,
 				"["+s.name+"] isn't supported — RunWisp has no event listeners or "+
 					"FastCGI process manager. Nothing was imported for it.")
@@ -190,8 +177,8 @@ func (sd *supervisordState) finish() *Result {
 	return sd.res
 }
 
-// buildGroupMap maps a program name to its group name (last group wins, as in
-// supervisord) by scanning [group:*] programs= lists.
+// buildGroupMap maps a program name to its group; the last group wins, as in
+// supervisord.
 func (sd *supervisordState) buildGroupMap() map[string]string {
 	groupOf := map[string]string{}
 	for i := range sd.sections {
@@ -242,14 +229,9 @@ func (sd *supervisordState) processProgram(rawName string, s *iniSection, group 
 	ref.emit(name, taskKind, schedule, run, withEnv(b, env)...)
 }
 
-// programKind decides whether a [program] maps onto a RunWisp service.
-// supervisord programs are long-running and restart by default, which maps onto
-// a RunWisp service. The one exception is autorestart=false (or any of
-// supervisord's other false spellings: no, off, 0): that program runs once and
-// is left alone, which is a run-once task, not a service. supervisord's own
-// default is "unexpected", so an omitted autorestart still means service.
-//
-// Pure, so the kind is available for identity dedup before any note is emitted.
+// programKind: a [program] is a service, except with autorestart=false (or no,
+// off, 0), which runs once and becomes a task. supervisord's default is
+// "unexpected", so an omitted autorestart is a service.
 func programKind(s *iniSection) model.TaskKind {
 	if v, ok := s.get("autorestart"); ok {
 		if on, valid := parseBool(v); valid && !on {
@@ -259,12 +241,9 @@ func programKind(s *iniSection) model.TaskKind {
 	return model.KindService
 }
 
-// applyRestart maps autorestart onto the service's restart key. supervisord's
-// default (and `unexpected`) restarts only after an exit it doesn't expect,
-// which is RunWisp's on_failure; true restarts after any exit, RunWisp's
-// default, so it emits no key. The false spellings never get here (programKind
-// made them tasks). A value that isn't a supervisord boolean or `unexpected` is
-// reported.
+// applyRestart maps autorestart onto restart. supervisord's default (`unexpected`)
+// is RunWisp's on_failure; true is RunWisp's default and emits no key. The false
+// spellings became tasks in programKind. Any other value is reported.
 func (sd *supervisordState) applyRestart(b *block, s *iniSection, ref itemRef) {
 	v, ok := s.get("autorestart")
 	if on, valid := parseBool(v); ok && valid && on {
@@ -287,9 +266,8 @@ func (sd *supervisordState) applyRestart(b *block, s *iniSection, ref itemRef) {
 			"any non-zero exit as a failure.")
 }
 
-// programCommand returns the run line a program would import to, so identity
-// dedup can compare it before the block is built. Pure — applyCommand owns
-// emitting the notes and setting the field.
+// programCommand returns the run line a program would import to. applyCommand
+// emits the notes and sets the field.
 func programCommand(s *iniSection, rawName string) string {
 	command, ok := s.get("command")
 	if !ok || strings.TrimSpace(command) == "" {
@@ -299,9 +277,8 @@ func programCommand(s *iniSection, rawName string) string {
 	return expanded
 }
 
-// applyCommand sets the run line from the program's command=, expanding the
-// %(program_name)s token and flagging unresolved supervisord expansions. It
-// returns the command that will run, empty when the program had none.
+// applyCommand sets the run line, expanding %(program_name)s and flagging other
+// expansions. It returns the command, empty when the program had none.
 func (sd *supervisordState) applyCommand(b *block, s *iniSection, ref itemRef, rawName string) string {
 	command, hasCmd := s.get("command")
 	if !hasCmd || strings.TrimSpace(command) == "" {
@@ -319,8 +296,7 @@ func (sd *supervisordState) applyCommand(b *block, s *iniSection, ref itemRef, r
 	return expanded
 }
 
-// applyRunOnce configures a run-once task: fire at boot (honoring autostart) and
-// never restart.
+// applyRunOnce makes a task fire at boot (honoring autostart) and never restart.
 func (sd *supervisordState) applyRunOnce(b *block, s *iniSection, ref itemRef) {
 	runOnStart := true
 	if v, ok := s.get("autostart"); ok {
@@ -338,13 +314,9 @@ func (sd *supervisordState) applyRunOnce(b *block, s *iniSection, ref itemRef) {
 			"so it runs at boot and isn't restarted.")
 }
 
-// supervisordCosmeticKey lists the keys RunWisp drops without a word. Each one
-// is supervisord's own bookkeeping — how it names or reports on the process —
-// rather than anything about how the process runs, so an operator loses nothing
-// by not being told. Everything else that falls through the loop is reported:
-// noting each dropped key individually would mark nearly every real service
-// "changed" and train the reader to ignore the mark, and a mark everyone ignores
-// protects nobody.
+// supervisordCosmeticKey lists the keys dropped without a word: supervisord's own
+// bookkeeping, nothing about how the process runs. Noting them would mark nearly
+// every service "changed" and teach the reader to ignore the mark.
 var supervisordCosmeticKey = map[string]bool{
 	"process_name":          true, // supervisord's own process naming template
 	"serverurl":             true, // how the child talks back to supervisord
@@ -352,11 +324,9 @@ var supervisordCosmeticKey = map[string]bool{
 	"stderr_events_enabled": true,
 }
 
-// applyProgramKeys iterates the program's keys in source order, mapping the ones
-// RunWisp understands onto b, and returns the parsed environment (nil when the
-// program has no environment= line). Keys that only make sense for an always-on
-// service are dropped with a note when the program landed as a task, and the
-// remaining unmapped keys are reported together at the end.
+// applyProgramKeys maps the program's keys onto b and returns its environment, nil
+// without an environment= line. Service-only keys on a task are dropped with a
+// note, and the unmapped ones are reported together at the end.
 func (sd *supervisordState) applyProgramKeys(b *block, s *iniSection, ref itemRef, rawName string, isService bool) map[string]string {
 	var env map[string]string
 	var dropped []string
@@ -364,7 +334,6 @@ func (sd *supervisordState) applyProgramKeys(b *block, s *iniSection, ref itemRe
 		value, _ := s.get(key)
 		switch key {
 		case "command", "programs", "autorestart":
-			// handled above / not applicable
 		case "autostart":
 			sd.applyAutostart(b, value, ref, isService)
 		case "directory":
@@ -394,7 +363,7 @@ func (sd *supervisordState) applyProgramKeys(b *block, s *iniSection, ref itemRe
 			"stdout_logfile_backups", "stderr_logfile_backups",
 			"stdout_capture_maxbytes", "stderr_capture_maxbytes",
 			"stdout_syslog", "stderr_syslog":
-			// Captured automatically — one note covers however many log keys appear.
+			// One note covers however many log keys appear.
 			ref.noteOnce(NoteLogsDropped,
 				"log file settings were dropped — RunWisp captures stdout and stderr "+
 					"per run automatically (see log_max_size / keep_runs to tune).")
@@ -416,10 +385,9 @@ func (sd *supervisordState) applyProgramKeys(b *block, s *iniSection, ref itemRe
 	return env
 }
 
-// expandKeyTokens is applyCommand's expansion for the other keys supervisord runs
-// %(...)s over, environment= and directory=. `PATH="/opt/bin:%(ENV_PATH)s"` is
-// the usual case, and importing it verbatim gives the service a PATH that holds
-// the literal text, so what RunWisp can't fill in is flagged like a command's.
+// expandKeyTokens expands %(...)s in environment= and directory=. In
+// `PATH="/opt/bin:%(ENV_PATH)s"` the leftover would be a literal part of PATH, so
+// what RunWisp can't fill in is flagged.
 func expandKeyTokens(ref itemRef, key, value, rawName string) string {
 	expanded, unresolved := expandSupervisordTokens(value, rawName)
 	if unresolved {
@@ -430,8 +398,8 @@ func expandKeyTokens(ref itemRef, key, value, rawName string) string {
 	return expanded
 }
 
-// noteUnreadable reports a key RunWisp maps but whose value it couldn't read, so
-// a typo silently falling back to a default becomes a visible difference.
+// noteUnreadable reports a mapped key whose value couldn't be read, so a typo
+// doesn't silently fall back to a default.
 func (sd *supervisordState) noteUnreadable(ref itemRef, key, value string) {
 	ref.note(NoteKeyUnreadable,
 		key+"="+value+" isn't a value RunWisp can read, so the setting was dropped.")
@@ -457,9 +425,7 @@ func (sd *supervisordState) applyDirectory(b *block, value string, ref itemRef) 
 	}
 }
 
-// applyServiceKey maps the supervisord keys that only make sense for an
-// always-on service. When the program imported as a run-once task the key is
-// dropped (with a note) by serviceOnly.
+// applyServiceKey maps the keys that only make sense for a service.
 func (sd *supervisordState) applyServiceKey(b *block, key, value string, ref itemRef, isService bool) {
 	if !sd.serviceOnly(key, ref, isService) {
 		return
@@ -500,9 +466,8 @@ func (sd *supervisordState) applyNumprocs(b *block, value string, ref itemRef) {
 	}
 }
 
-// serviceOnly reports whether a service-only supervisord key applies. When the
-// program was imported as a run-once task it returns false and leaves a note so
-// the dropped setting isn't silently lost.
+// serviceOnly reports whether a service-only key applies. For a run-once task it
+// returns false and leaves a note.
 func (sd *supervisordState) serviceOnly(key string, ref itemRef, isService bool) bool {
 	if isService {
 		return true
@@ -513,8 +478,8 @@ func (sd *supervisordState) serviceOnly(key string, ref itemRef, isService bool)
 	return false
 }
 
-// splitSectionName splits "program:web" into ("program", "web"). A bare
-// section name like "supervisord" returns ("supervisord", "").
+// splitSectionName splits "program:web" into ("program", "web"). A bare section
+// name has no second part.
 func splitSectionName(s string) (kind, name string) {
 	kind, name, _ = strings.Cut(s, ":")
 	return kind, strings.TrimSpace(name)
@@ -530,8 +495,8 @@ func parseBool(value string) (bool, bool) {
 	return false, false
 }
 
-// secondsValue turns a supervisord seconds count into a RunWisp duration like
-// "10s". Returns false when the value isn't an integer.
+// secondsValue turns a seconds count into a duration like "10s". It returns false
+// for a non-integer.
 func secondsValue(value string) (string, bool) {
 	n, err := strconv.Atoi(strings.TrimSpace(value))
 	if err != nil {
@@ -540,10 +505,8 @@ func secondsValue(value string) (string, bool) {
 	return strconv.Itoa(n) + "s", true
 }
 
-// expandSupervisordTokens applies supervisord's Python %-interpolation: it
-// resolves %(program_name)s, collapses the %% escape to a literal %, and reports
-// whether any expansions RunWisp can't fill (%(ENV_x)s, %(process_num)s, …)
-// remain in the string. Those are kept as written.
+// expandSupervisordTokens resolves %(program_name)s and the %% escape, and reports
+// whether expansions RunWisp can't fill (%(ENV_x)s, %(process_num)s) remain.
 func expandSupervisordTokens(s, programName string) (string, bool) {
 	const name = "%(program_name)s"
 	var b strings.Builder
@@ -564,9 +527,8 @@ func expandSupervisordTokens(s, programName string) (string, bool) {
 	return b.String(), unresolved
 }
 
-// parseSupervisordEnv parses a supervisord `environment=` value of the form
-// KEY="value",KEY2=value into a map, honoring quotes around values that may
-// contain commas.
+// parseSupervisordEnv parses KEY="value",KEY2=value, honoring quotes around values
+// that contain commas.
 func parseSupervisordEnv(value string) map[string]string {
 	env := map[string]string{}
 	var key strings.Builder
@@ -602,8 +564,8 @@ func parseSupervisordEnv(value string) map[string]string {
 		case (c == '"' || c == '\'') && val.Len() == 0:
 			inQuote = c
 		case (c == ' ' || c == '\t') && val.Len() == 0:
-			// Leading whitespace between `=` and the value hasn't committed
-			// the value yet, so it must not disqualify a quote that follows.
+			// Whitespace between `=` and the value must not disqualify a quote that
+			// follows.
 		default:
 			val.WriteByte(c)
 		}

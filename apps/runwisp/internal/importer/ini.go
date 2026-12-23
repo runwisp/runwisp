@@ -9,16 +9,14 @@ import (
 	"strings"
 )
 
-// iniSection is one [header] block of an INI file. keys preserves first-seen
-// order of its keys so callers can iterate deterministically; values holds the
-// looked-up values.
+// iniSection is one [header] block. keys keeps first-seen order so callers iterate
+// deterministically.
 type iniSection struct {
 	name   string
 	keys   []string
 	values map[string]string
-	// all holds every value a key was given, in order. values keeps only the
-	// last, which is supervisord's rule; Ofelia's gcfg reads a repeated key
-	// (environment, volume) as a list.
+	// all holds every value a key was given. values keeps the last, which is
+	// supervisord's rule; Ofelia reads a repeated key as a list.
 	all map[string][]string
 }
 
@@ -33,17 +31,14 @@ func (s *iniSection) set(key, value string) {
 	s.all[key] = append(s.all[key], value)
 }
 
-// get returns the value and whether the key was present.
 func (s *iniSection) get(key string) (string, bool) {
 	v, ok := s.values[key]
 	return v, ok
 }
 
-// parseINI parses the supervisord dialect of INI: `[section]` headers,
-// `key=value` (or `key:value`) pairs, `;`/`#` comments (full-line, or inline
-// after whitespace), and ConfigParser-style continuation lines (a line
-// indented further than its key appends to the previous value). It is intentionally small — just
-// enough to read supervisord configs, not a general INI library.
+// parseINI parses the supervisord dialect of INI: `key=value` or `key:value`, `;`
+// and `#` comments (inline only after whitespace), and ConfigParser continuation
+// lines, indented further than their key.
 func parseINI(r io.Reader) ([]iniSection, error) {
 	p := &iniParser{}
 	sc := bufio.NewScanner(r)
@@ -57,8 +52,6 @@ func parseINI(r io.Reader) ([]iniSection, error) {
 	return p.sections, nil
 }
 
-// iniParser holds the running state of a parseINI scan: the sections built so
-// far, the current section, and the last key seen (for continuation lines).
 type iniParser struct {
 	sections []iniSection
 	cur      *iniSection
@@ -67,7 +60,6 @@ type iniParser struct {
 	blanks   int // blank lines since lastKey's value; kept if the value goes on
 }
 
-// feed classifies one raw line and folds it into the parser state.
 func (p *iniParser) feed(raw string) {
 	trimmed := strings.TrimSpace(raw)
 	if strings.HasPrefix(trimmed, ";") || strings.HasPrefix(trimmed, "#") {
@@ -79,8 +71,7 @@ func (p *iniParser) feed(raw string) {
 		p.blanks++ // like ConfigParser, a blank line alone doesn't end a value
 		return
 	}
-	// Continuation: a line indented further than the key in flight that isn't a
-	// new section. Keys indented alike are separate keys, as in ConfigParser.
+	// Keys indented alike are separate keys, as in ConfigParser.
 	indent := len(raw) - len(strings.TrimLeft(raw, " \t"))
 	if p.isContinuation(indent, trimmed) {
 		p.cur.values[p.lastKey] += strings.Repeat("\n", p.blanks+1) + trimmed
@@ -99,9 +90,8 @@ func (p *iniParser) feed(raw string) {
 	p.indent = indent
 }
 
-// stripInlineComment drops a trailing `;` or `#` comment the way supervisord's
-// ConfigParser does: the marker only starts a comment at the start of the line
-// or after whitespace, so `a;b` and `a#b` keep their text.
+// stripInlineComment drops a trailing `;` or `#` comment as ConfigParser does: only
+// at the start of the line or after whitespace, so `a;b` keeps its text.
 func stripInlineComment(line string) string {
 	for i := 0; i < len(line); i++ {
 		if (line[i] == ';' || line[i] == '#') && (i == 0 || line[i-1] == ' ' || line[i-1] == '\t') {

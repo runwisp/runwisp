@@ -19,8 +19,7 @@ var (
 )
 
 // applyAgent maps agent, prompt and the agent_* keys onto the task. A task with
-// an agent and no command gets an execution of its own, since it has nothing
-// else to run.
+// an agent and no command gets an execution of its own.
 func (w *taskWire) applyAgent(task *model.Task) error {
 	if w.Agent == "" {
 		return w.rejectAgentKeys(task.Name)
@@ -69,7 +68,6 @@ func (w *taskWire) applyAgent(task *model.Task) error {
 	return nil
 }
 
-// rejectAgentKeys refuses the keys that mean nothing without agent.
 func (w *taskWire) rejectAgentKeys(task string) error {
 	for _, k := range []struct{ key, value string }{
 		{"prompt", w.Prompt},
@@ -85,7 +83,6 @@ func (w *taskWire) rejectAgentKeys(task string) error {
 	return nil
 }
 
-// envParams is the set of environment variables the task's params declare.
 func (w *taskWire) envParams() map[string]bool {
 	names := map[string]bool{}
 	for _, p := range w.Params {

@@ -1,16 +1,10 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Package cronspec is the single definition of the cron grammar RunWisp
-// accepts. Every component that parses a task's cron expression — the
-// scheduler, missed-tick catch-up, the TUI next-run preview, config
-// validation, and the demo seeder — must build its parser here so the
-// grammar can never drift between validation and execution.
-//
-// go-cron already gives the grammar its vixie-cron edges: day-of-week 7 is
-// Sunday and @every rejects intervals below 1s; RunWisp also rejects one that
-// isn't a whole number of seconds (see fractionalEvery). A tick inside a spring-forward
-// DST gap fires once at the first valid instant after it (see dstGapSchedule).
+// Package cronspec is the single definition of the cron grammar RunWisp accepts.
+// Everything that parses a cron expression must build its parser here, so
+// validation and execution can't drift apart. It adds a few rejections and
+// DST-gap recovery on top of go-cron.
 package cronspec
 
 import (
@@ -24,27 +18,20 @@ import (
 	cron "github.com/netresearch/go-cron"
 )
 
-// parseOptions is the grammar accepted for task cron expressions: 5-field
-// specs (minute hour dom month dow) plus an optional leading seconds field
-// (6-field: second minute hour dom month dow) plus descriptors like @hourly,
-// @daily, and @every 1h30m. SecondOptional (not Second) keeps 5-field specs
-// valid: they fire at :00. DowOrDom keeps vixie's rule that a restricted
-// day-of-month and day-of-week are ORed (go-cron ANDs them by default), and
-// StepWildcard keeps a stepped star (*/2) counting as unrestricted there.
-// LenientSteps accepts a step at or above its range size (*/60, 7/2) as vixie
-// and robfig/cron did. StrictDays rejects a day of month none of the months
-// has (0 0 30 2 *). Extended adds the Quartz-style day specials: L, L-3, LW and 15W in
-// day-of-month, FRI#3 and FRI#L in day-of-week.
+// parseOptions is 5-field cron, an optional leading seconds field, and
+// descriptors like @hourly and @every 1h30m. DowOrDom keeps vixie's rule that a
+// restricted day-of-month and day-of-week are ORed, and StepWildcard counts */2
+// as unrestricted there. LenientSteps accepts a step beyond its range (*/60) as
+// vixie does. StrictDays rejects days no month has (0 0 30 2 *). Extended adds
+// L, L-3, LW and 15W for the day of month, FRI#3 and FRI#L for the weekday.
 const parseOptions = cron.SecondOptional | cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow | cron.Descriptor | cron.DowOrDom | cron.Extended |
 	cron.LenientSteps | cron.StrictDays | cron.StepWildcard
 
-// NewParser returns a parser for the RunWisp cron grammar.
 func NewParser() cron.ScheduleParser {
 	return specParser{inner: cron.MustNewParser(parseOptions)}
 }
 
-// specParser is go-cron's parser plus the rejections, day-of-week wrap and
-// DST-gap recovery RunWisp's documented grammar needs on top.
+// specParser is go-cron's parser plus RunWisp's own rules.
 type specParser struct {
 	inner cron.Parser
 }
@@ -55,9 +42,8 @@ func (p specParser) Parse(spec string) (cron.Schedule, error) {
 		return nil, err
 	}
 	if cron.IsTriggered(sched) {
-		// go-cron's @manual / @triggered / @none never fire on their own: their
-		// Next is the zero time, which callers would read as a tick in year 1.
-		// A task that only runs on demand simply has no cron.
+		// These never fire: their Next is the zero time, which callers would read
+		// as a tick in year 1.
 		return nil, fmt.Errorf("%q never fires on its own; leave cron unset for a task that only runs on demand",
 			strings.Join(fieldsAfterTZ(spec), " "))
 	}
@@ -74,9 +60,8 @@ func (p specParser) Parse(spec string) (cron.Schedule, error) {
 	return sched, nil
 }
 
-// fractionalEvery rejects an @every interval that isn't a whole number of
-// seconds ("@every 1500ms"). go-cron truncates it to the second, so the task
-// would fire at an interval the config doesn't say.
+// fractionalEvery rejects "@every 1500ms". go-cron truncates it to whole
+// seconds, which isn't what the config says.
 func fractionalEvery(spec string) error {
 	body := fieldsAfterTZ(spec)
 	if len(body) != 2 || body[0] != "@every" {
@@ -88,12 +73,10 @@ func fractionalEvery(spec string) error {
 	return nil
 }
 
-// wrappedDowRanges rewrites every wrap-around day-of-week range (FRI-MON,
-// 7-3/2) into an explicit day list. go-cron wraps day-of-week over 0-7, so
-// Sunday sits in the cycle twice and a stepped wrap lands on the wrong days
-// (FRI-MON/2 came out Fri,Sun,Mon). The list walks the 7-day week instead,
-// counting 7 as Sunday. Only the last field is touched; a term that doesn't
-// parse is left for go-cron to reject.
+// wrappedDowRanges rewrites wrap-around day-of-week ranges (FRI-MON, 7-3/2) into
+// a day list. go-cron wraps over 0-7, so Sunday counts twice and a stepped wrap
+// lands on the wrong days. A term that doesn't parse is left for go-cron to
+// reject.
 func wrappedDowRanges(spec string) string {
 	body := fieldsAfterTZ(spec)
 	if len(body) != 5 && len(body) != 6 {
@@ -110,7 +93,6 @@ func wrappedDowRanges(spec string) string {
 
 var dowNames = map[string]int{"sun": 0, "mon": 1, "tue": 2, "wed": 3, "thu": 4, "fri": 5, "sat": 6}
 
-// dowValue parses one day-of-week bound: 0-7 or a three-letter name.
 func dowValue(s string) (int, bool) {
 	if n, err := strconv.Atoi(s); err == nil {
 		return n, n >= 0 && n <= 7
@@ -119,8 +101,8 @@ func dowValue(s string) (int, bool) {
 	return n, ok
 }
 
-// wrappedDowTerm expands one "lo-hi[/step]" term whose lo is above hi, and
-// returns any other term unchanged.
+// wrappedDowTerm expands "lo-hi[/step]" when lo is above hi, and returns any
+// other term unchanged.
 func wrappedDowTerm(term string) string {
 	base, stepText, hasStep := strings.Cut(term, "/")
 	loText, hiText, isRange := strings.Cut(base, "-")
@@ -147,16 +129,10 @@ func wrappedDowTerm(term string) string {
 	return strings.Join(days, ",")
 }
 
-// dstGapSchedule wraps a SpecSchedule so a wall-clock tick that lands inside a
-// spring-forward DST gap (a local time that never occurs because the clock
-// jumps forward) fires once at the first valid instant after the gap instead
-// of vanishing. go-cron only recovers an hour the clock jumps over by exactly
-// one (h → h+2): a gap at midnight ("0 0 * * *" in America/Santiago) or a
-// 30-minute shift (Australia/Lord_Howe) would wrap to the next matching day
-// with no run and no record. The spec is re-evaluated on a gapless clock pinned
-// to the pre-gap offset; a match inside the missing window is exactly the
-// instant time.Date yields when it normalizes that non-existent local time
-// forward.
+// dstGapSchedule makes a tick inside a spring-forward gap fire once, at the
+// first valid instant after it. go-cron only recovers one-hour gaps after
+// midnight's hour: "0 0 * * *" in America/Santiago or a 30-minute shift
+// (Australia/Lord_Howe) would be skipped without a record.
 type dstGapSchedule struct {
 	inner *cron.SpecSchedule
 }
@@ -166,28 +142,23 @@ func (d dstGapSchedule) Next(from time.Time) time.Time {
 	return next
 }
 
-// next is Next plus whether the tick sat inside a spring-forward gap, which
-// Firings surfaces so `validate --explain` can mark it. That includes the
-// one-hour gaps go-cron already recovers itself: recovered then equals naive,
-// and the same instant comes back flagged.
+// next also reports whether the tick sat inside a gap, including the one-hour
+// gaps go-cron recovers itself.
 func (d dstGapSchedule) next(from time.Time) (time.Time, bool) {
 	naive := d.inner.Next(from)
 	if naive.IsZero() {
 		return naive, false
 	}
 
-	// The location the spec is evaluated in: its own (CRON_TZ) when pinned,
-	// else the location of the time handed in, mirroring SpecSchedule.Next's
-	// own time.Local fallback.
+	// Mirrors SpecSchedule.Next: the spec's own zone, else the zone of from.
 	loc := d.inner.Location
 	if loc == time.Local {
 		loc = from.Location()
 	}
 
-	// Walk the zone transitions between from and naive (a yearly tick spans a
-	// whole DST cycle, so comparing the offsets at both ends would miss a gap in
-	// between). A fall-back makes a wall time repeat, not disappear, and is
-	// deduped in the scheduler instead; only a spring-forward can hide a tick.
+	// Walk every zone transition up to naive: a yearly tick spans a whole DST
+	// cycle, so comparing the offsets at both ends would miss a gap. A
+	// fall-back repeats a wall time and is deduped in the scheduler instead.
 	for t := from.In(loc); ; {
 		_, before := t.Zone()
 		_, transition := t.ZoneBounds()
@@ -200,10 +171,8 @@ func (d dstGapSchedule) next(from time.Time) (time.Time, bool) {
 			continue
 		}
 
-		// Evaluate the spec on a gapless clock pinned to the pre-gap offset: a
-		// match in the missing window [transition, transition+shift) is exactly
-		// the instant time.Date yields when it normalizes that non-existent
-		// local time forward.
+		// On a gapless clock pinned to the pre-gap offset, a match inside the
+		// missing window is the instant time.Date gives for that local time.
 		fixed := *d.inner
 		fixed.Location = time.FixedZone("dstgap", before)
 		recovered := fixed.Next(transition.Add(-time.Second).In(fixed.Location))
@@ -213,14 +182,12 @@ func (d dstGapSchedule) next(from time.Time) (time.Time, bool) {
 	}
 }
 
-// daysIn is the longest each month gets, February counting its leap day.
+// daysIn counts February's leap day.
 var daysIn = [13]uint{0, 31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31}
 
-// neverFires reports a spec like "0 0 L-29 2 *" or "0 0 30W 2 *", which go-cron
-// parses but never matches: the day of month exists in none of the months, and
-// day-of-week can't stand in for it because the two are ANDed (one carries
-// starBit). StrictDays rejects plain days ("0 0 30 2 *") but skips any spec
-// with an L / W day, so this covers those.
+// neverFires reports a spec like "0 0 L-29 2 *" that go-cron parses but never
+// matches. StrictDays covers plain days but skips any spec with an L or W day.
+// It only applies when day-of-month and day-of-week are ANDed.
 //
 // Replace once go-cron's StrictDays checks day-of-month constraints.
 func neverFires(s *cron.SpecSchedule) bool {
@@ -245,8 +212,6 @@ func neverFires(s *cron.SpecSchedule) bool {
 	return true
 }
 
-// constraintFits reports whether an L / L-n / LW / nW day-of-month constraint
-// can match in a month of the given length.
 func constraintFits(c cron.DomConstraint, monthDays uint) bool {
 	switch c.Type {
 	case cron.DomLastOffset:
@@ -258,12 +223,11 @@ func constraintFits(c cron.DomConstraint, monthDays uint) bool {
 	}
 }
 
-// starBit is go-cron's unexported "field was *" flag (spec.go). Under DowOrDom,
-// day-of-month and day-of-week are ANDed when either carries it.
+// starBit is go-cron's unexported "field was *" flag. Under DowOrDom the two day
+// fields are ANDed when either carries it.
 const starBit = 1 << 63
 
-// fieldsAfterTZ splits spec into fields, dropping a leading TZ= / CRON_TZ=
-// prefix the way go-cron does before it counts fields.
+// fieldsAfterTZ drops a leading TZ= / CRON_TZ= prefix, as go-cron does.
 func fieldsAfterTZ(spec string) []string {
 	fields := strings.Fields(spec)
 	if len(fields) > 0 && (strings.HasPrefix(fields[0], "TZ=") || strings.HasPrefix(fields[0], "CRON_TZ=")) {
@@ -272,10 +236,8 @@ func fieldsAfterTZ(spec string) []string {
 	return fields
 }
 
-// Validate reports whether spec parses under the RunWisp cron grammar,
-// evaluated exactly as the scheduler will at boot: when timezone is
-// non-empty it is prepended as a CRON_TZ= prefix, so an invalid task
-// timezone fails here the same way it would fail scheduling.
+// Validate parses spec exactly as the scheduler will at boot, with timezone as
+// its CRON_TZ= prefix.
 func Validate(spec, timezone string) error {
 	full := spec
 	if timezone != "" {
@@ -285,10 +247,9 @@ func Validate(spec, timezone string) error {
 	return err
 }
 
-// Fields are the values each field of a cron spec matches, ascending. Day of
-// week runs 0-6 with Sunday as 0, however the spec wrote it. DayOfMonth and
-// DayOfWeek also list the day specials as the strings they were written as
-// ("L", "L-2", "LW", "15W"; "5#3", "5#L"), after the plain days.
+// Fields are the values each field matches, ascending. Sunday is 0, however the
+// spec wrote it. Day specials follow the plain days as strings ("L-2", "15W",
+// "5#L").
 type Fields struct {
 	Second     []int `json:"second"`
 	Minute     []int `json:"minute"`
@@ -298,21 +259,19 @@ type Fields struct {
 	DayOfWeek  []any `json:"dayOfWeek"`
 }
 
-// FieldError says why one field of a spec doesn't parse. Field is
-// "expression" when the fault is the spec as a whole: its field count, an
-// unknown descriptor, a TZ= prefix, an @every interval.
+// FieldError says why one field doesn't parse. Field is "expression" when the
+// fault is the spec as a whole.
 type FieldError struct {
 	Field   string `json:"field"`
 	Value   string `json:"value,omitempty"`
 	Message string `json:"message"`
 }
 
-// fieldNames name the fields of a 6-field spec; a 5-field one starts at minute.
+// fieldNames are for a 6-field spec; a 5-field one starts at minute.
 var fieldNames = [6]string{"second", "minute", "hour", "dayOfMonth", "month", "dayOfWeek"}
 
-// Explain parses spec as Validate does and returns the values each field
-// matches, or why it doesn't parse: one error per faulty field, else one for
-// the whole spec. fields is nil for @every, which has none.
+// Explain returns the values each field matches, or one error per faulty field
+// (else one for the whole spec). fields is nil for @every.
 func Explain(spec string) (*Fields, []FieldError) {
 	sched, err := NewParser().Parse(spec)
 	if err != nil {
@@ -333,8 +292,8 @@ func Explain(spec string) (*Fields, []FieldError) {
 	}, nil
 }
 
-// fieldErrors parses each field of spec on its own, the others "*", to tell
-// which ones are at fault; whole is the error for the spec as a whole.
+// fieldErrors parses each field with the others set to "*" to find the faulty
+// ones. whole is the error for the spec as a whole.
 func fieldErrors(spec string, whole error) []FieldError {
 	fields := strings.Fields(spec)
 	body := fieldsAfterTZ(spec)
@@ -355,15 +314,13 @@ func fieldErrors(spec string, whole error) []FieldError {
 		}
 	}
 	if len(errs) == 0 {
-		// Each field parses, together they never fire: a day of month that
-		// none of the months has.
+		// Each field parses, but no month has that day.
 		errs = append(errs, FieldError{Field: "dayOfMonth", Value: body[len(body)-3], Message: message(whole)})
 	}
 	return errs
 }
 
-// message is err without the spec go-cron quotes, which FieldError already
-// names, and which for a single field is a made-up one.
+// message drops the spec go-cron quotes: for a single field it is a made-up one.
 func message(err error) string {
 	if pe, ok := errors.AsType[*cron.ParseError](err); ok {
 		return pe.Message()
@@ -371,7 +328,6 @@ func message(err error) string {
 	return err.Error()
 }
 
-// bitValues lists the values from lo to hi set in one of go-cron's field bitsets.
 func bitValues(bits uint64, lo, hi int) []int {
 	var out []int
 	for v := lo; v <= hi; v++ {
@@ -390,7 +346,6 @@ func anyValues(values []int) []any {
 	return out
 }
 
-// domSpecials spells out the L / L-n / LW / nW day-of-month constraints.
 func domSpecials(constraints []cron.DomConstraint) []any {
 	var out []any
 	for _, c := range constraints {
@@ -408,7 +363,6 @@ func domSpecials(constraints []cron.DomConstraint) []any {
 	return out
 }
 
-// dowSpecials spells out the nth-weekday constraints as "5#3" and "5#L".
 func dowSpecials(constraints []cron.DowConstraint) []any {
 	var out []any
 	for _, c := range constraints {

@@ -1,10 +1,8 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Package autostartfake holds an in-memory autostart.Installer for tests of
-// code that drives one (cutover, the service and takeover commands). It lives
-// beside autostarttest rather than in it because it needs the autostart types,
-// and autostart's own tests import autostarttest.
+// Package autostartfake holds an in-memory autostart.Installer for tests. It
+// can't live in autostarttest, which autostart's own tests import.
 package autostartfake
 
 import (
@@ -15,11 +13,9 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/autostart"
 )
 
-// Installer answers every autostart.Installer method from its fields and
-// records what Install, Restart and the drop-in writers were asked to do. The
-// zero value is a box with no unit, no cron unit and drop-in support.
+// Installer answers from its fields and records its calls. The zero value is a
+// box with no unit, no cron unit and drop-in support.
 type Installer struct {
-	// Answers.
 	Body       []byte // Render
 	Plan       autostart.Plan
 	PlanErr    error
@@ -34,23 +30,18 @@ type Installer struct {
 	EnvPath   string
 	EnvChange autostart.DropInChange
 	EnvErr    error
-	// OnInstall, when set, runs inside Install (e.g. to leave a live PID file
-	// behind, the way `systemctl enable --now` leaves a daemon).
+	// OnInstall, when set, runs inside Install (e.g. to leave a live PID file).
 	OnInstall func(autostart.InstallOptions)
 
-	// Records.
-	Calls []string // "install", plus whatever a test appends
-	// InstallOpts is what Install was last handed.
+	Calls       []string // "install", plus whatever a test appends
 	InstallOpts autostart.InstallOptions
-	// ConfigAtInstall is whether opts.Config existed when Install ran, the
-	// ordering a unit pointing at a missing config would break.
+	// ConfigAtInstall is whether opts.Config existed when Install ran.
 	ConfigAtInstall bool
 	EnvCalled       bool
 	EnvVars         map[string]string
 	Restarts        int
 }
 
-// Installs reports how many times Install ran.
 func (f *Installer) Installs() int {
 	n := 0
 	for _, c := range f.Calls {

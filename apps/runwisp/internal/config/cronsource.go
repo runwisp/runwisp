@@ -19,50 +19,35 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
 
-// This file implements `[daemon] include_cron`: real crontabs read as live task
-// sources on every load and reload, so `crontab -e` + `runwisp reload` is the
-// whole workflow and the operator converts to TOML at their own pace.
+// `[daemon] include_cron`: crontabs read as live task sources on every load.
 //
-// The route from crontab to task is deliberately the long way round — parse with
-// internal/importer, render its TOML, decode that through the *unmodified*
-// parseWire. A direct crontab→model.Task path would be a second answer to
-// "what does this cron line mean", and the two would drift the first time one of
-// them learned something. Going through the same text `runwisp import` writes
-// also makes `runwisp promote` provably behaviour-preserving: the block that
-// lands in the root config is the block the daemon was already running.
+// The route is deliberately the long way round: parse with internal/importer,
+// render its TOML, decode that through the ordinary parseWire. A direct path to
+// model.Task would be a second answer to "what does this cron line mean". It
+// also means the block `runwisp promote` writes is the one the daemon already
+// runs.
 
 // CronFinding is one thing an operator should know about a crontab RunWisp read
-// live. Skipped=true means the job is not running at all; otherwise it is running
-// under a name or with a caveat they would not guess from reading the crontab.
-//
-// Reported as durable state rather than logged once at boot: a skipped job has no
-// runs, so the per-run machinery that normally keeps a failure visible has nothing
-// to hang on, and the only honest substitute is state re-derived every load.
+// live. It is re-derived every load rather than logged once: a skipped job has
+// no runs, so nothing else would keep it visible.
 type CronFinding struct {
-	// File is the crontab it came from and Line the 1-based line within it, as
-	// `crontab -l` numbers it (see importer.Result.ListLine). An
-	// operator looking at a crontab needs `file:line`; a derived task name they
-	// have never seen is not a place they can go.
+	// Line is 1-based, as `crontab -l` numbers it (see
+	// importer.Result.ListLine).
 	File string
 	Line int
-	// Source is the best label the report row had for the job: the derived name
-	// when the line parsed far enough to get one, and the raw line text when it
-	// didn't. Task is the name RunWisp gave it, empty when it was skipped.
+	// Source is the derived name, or the raw line text when it didn't parse.
+	// Task is empty when the job was skipped.
 	Source string
 	Task   string
-	// Reason is the note's own message.
 	Reason string
-	// Skipped distinguishes "not running" from "running, with a caveat". Both are
-	// worth a warning; only the first is a job the machine isn't doing.
+	// Skipped means the job is not running at all, rather than running with a
+	// caveat.
 	Skipped bool
-	// kind is the note this finding came from, for the few findings whose relevance
-	// depends on the rest of the config. Unexported: which importer note produced a
-	// finding is this package's business, and a NoteKind on the public type would put
-	// an internal/importer enum on the daemon's API surface. See dropAnsweredFindings.
+	// kind is unexported to keep the importer's enum off the daemon's API
+	// surface.
 	kind importer.NoteKind
 }
 
-// String renders the finding as one line for a warning list.
 func (f CronFinding) String() string {
 	where := f.File
 	if f.Line > 0 {
@@ -75,50 +60,34 @@ func (f CronFinding) String() string {
 	return fmt.Sprintf("%s: %s \u2014 %s", where, what, f.Reason)
 }
 
-// cronMerge is what mergeCronSources folded in, embedded in Config.
 type cronMerge struct {
-	// cronGlobs are the include_cron patterns resolved against the root config dir.
-	// Kept apart from Config's includeGlobs/includeFiles because the two are
-	// expanded by different rules; see snapshotPins.
+	// cronGlobs are the include_cron patterns, resolved. Kept apart from
+	// includeGlobs because the two expand by different rules.
 	cronGlobs []string
-	// cronFiles are the absolute paths of the crontabs read as live task sources,
-	// in the order they were merged.
+	// cronFiles are the crontabs that were read, in merge order.
 	cronFiles []string
-	// cronMatched is every path the globs resolved to and crond would itself have
-	// read, including the ones that then failed to parse. Snapshot pins this
-	// rather than cronFiles: "what do these globs match" and "which of those
-	// loaded" are different questions, and staleness is the first one.
+	// cronMatched also includes matches that failed to parse. Snapshot pins
+	// this one, since staleness asks what the globs match.
 	cronMatched []string
-	// CronFindings lists what an operator should know about those crontabs: the
-	// jobs RunWisp declined to schedule, and the ones running under a name the
-	// crontab doesn't mention. Exported, unlike the bookkeeping around it, because a
-	// skipped job is a failure with no run record to make it visible — Warnings and
-	// /api/daemon are the only places it can surface. See CronFinding.
+	// CronFindings is exported because Warnings and /api/daemon are the only
+	// places a skipped job, which has no run record, can surface.
 	CronFindings []CronFinding
-	// cronBlocks maps each live task name to the TOML that produced it, kept so
-	// `runwisp promote` can move a cron-sourced definition into the operator's own
-	// config without re-deriving it. A crontab has no TOML bytes on disk, so these
-	// are the only bytes that are provably what the daemon is running.
+	// cronBlocks maps each live task to the TOML that produced it. A crontab
+	// has no TOML on disk, so `runwisp promote` needs these exact bytes.
 	cronBlocks map[string]string
-	// cronLines maps each live task name to where its definition physically lives in
-	// the crontab it came from, so `runwisp promote` can verify that line hasn't
-	// moved before commenting it out — never a stale line number alone. See
-	// cronLineOrigin and CronSourceLine.
+	// cronLines maps each live task to its crontab line, so `runwisp promote`
+	// can check the line hasn't changed before commenting it out.
 	cronLines map[string]cronLineOrigin
 }
 
-// cronLineOrigin is one live cron task's definition, located precisely enough
-// to edit: the file, its 1-based line, and the exact bytes that line held
-// when this config was loaded. `runwisp promote` re-reads the file at that
-// line before touching it and refuses on any mismatch — see
-// Config.CronSourceLine.
+// cronLineOrigin holds the exact text the line had at load. `runwisp promote`
+// refuses on any mismatch rather than trust a line number alone.
 type cronLineOrigin struct {
 	File string
 	Line int
 	Text string
 }
 
-// originSet indexes the matched files for markProvenance.
 func (m cronMerge) originSet() map[string]bool {
 	set := make(map[string]bool, len(m.cronFiles))
 	for _, f := range m.cronFiles {
@@ -127,28 +96,14 @@ func (m cronMerge) originSet() map[string]bool {
 	return set
 }
 
-// mergeCronSources parses every crontab matched by patterns and folds the jobs
-// it can reproduce into root, recording each one's origin so path resolution and
-// provenance work the same as for a TOML include.
+// mergeCronSources folds the jobs of every matched crontab into root.
+// tomlMatched is what [daemon].include already claimed: one file under two
+// readings is a hard error.
 //
-// tomlMatched is the set of files [daemon].include already claimed, so a file
-// pulled in twice under two different readings is a hard error rather than a
-// merge conflict nobody can explain.
-//
-// A job RunWisp can't reproduce is skipped and reported, as crond does with a
-// malformed entry. A whole file RunWisp can't read (unreadable, untrusted, a
-// spool crontab this daemon can't become the owner of) is also a
-// CronFinding{Skipped: true} rather than a rejected load, so one stale or
-// mis-permissioned crontab cannot take the rest of the config down with it
-// (under Restart=on-failure that would be a restart loop running nothing).
-//
-// Hard errors remain for: every matched source failing at once (more likely a
-// broken include_cron pattern than one bad file), assertNoIncludeOverlap, and
-// a resolvePath failure.
-//
-// Reload stays atomic: the whole config is parsed and validated before any
-// live task is touched, so a bad crontab is one finding, never a half-applied
-// reconcile.
+// A job RunWisp can't reproduce, or a whole file it can't read or trust, is a
+// skipped finding rather than a rejected load, so one bad crontab can't take
+// the rest of the config down. Every source failing at once is still an error:
+// that is more likely a broken pattern.
 func mergeCronSources(root *tomlConfig, patterns []string, rootDir, rootPath string,
 	byName map[string]string, tomlMatched []string) (cronMerge, error) {
 	if len(patterns) == 0 {
@@ -167,9 +122,8 @@ func mergeCronSources(root *tomlConfig, patterns []string, rootDir, rootPath str
 		return cronMerge{}, err
 	}
 
-	// One shared namer across every source, seeded with the names the TOML side
-	// already claimed, so cron-vs-cron and cron-vs-TOML dedup both happen by
-	// construction rather than by a second reconciliation pass.
+	// One namer across every source, seeded with the TOML names, so cron and
+	// TOML names can't clash.
 	owned := ownedFromWire(root)
 	var refusals []error
 	for _, path := range matched {
@@ -182,10 +136,8 @@ func mergeCronSources(root *tomlConfig, patterns []string, rootDir, rootPath str
 			continue
 		}
 		if err := mergeCronResult(root, res, path, byName); err != nil {
-			// Not a file refusal: RunWisp generated this TOML itself and failed to
-			// read it back, which is a bug in RunWisp rather than anything the
-			// operator's crontab did. Stays a hard error so it can't hide behind
-			// a wall of per-file findings.
+			// RunWisp failed to read back TOML it generated itself. That is our bug,
+			// so it stays a hard error rather than a finding about the crontab.
 			return cronMerge{}, err
 		}
 		claimOwned(owned, res)
@@ -200,15 +152,10 @@ func mergeCronSources(root *tomlConfig, patterns []string, rootDir, rootPath str
 	return m, nil
 }
 
-// collectBlocks records, for every live-eligible job in one parse, the TOML
-// that produced it and where its line physically lives in path: the bytes
-// `runwisp promote` copies into root, and the exact line it later comments out
-// once that copy has landed.
-//
-// The line text is re-read from path because the importer does not keep the
-// original line of a job that parsed fine. A failed read is not fatal: the
-// job is just absent from m.cronLines, so a later promote of it refuses instead of
-// guessing which line to touch.
+// collectBlocks records the TOML and the crontab line behind every live job,
+// for `runwisp promote`. The line is re-read because the importer doesn't keep
+// it. If that fails the job is left out of m.cronLines, and a later promote
+// refuses instead of guessing.
 func (m *cronMerge) collectBlocks(res *importer.Result, path string) {
 	data, _ := os.ReadFile(path)
 	fileLines := splitCronLines(data)
@@ -235,10 +182,8 @@ func (m *cronMerge) collectBlocks(res *importer.Result, path string) {
 	}
 }
 
-// splitCronLines splits raw crontab bytes into 1-based lines with their
-// terminators stripped, matching bufio.Scanner's line count — the importer
-// numbers Item.Line the same way, so a trailing newline must not manufacture a
-// phantom extra line here.
+// splitCronLines must count lines as the importer's bufio.Scanner does, so a
+// trailing newline adds no extra line.
 func splitCronLines(data []byte) []string {
 	if len(data) == 0 {
 		return nil
@@ -250,8 +195,8 @@ func splitCronLines(data []byte) []string {
 	return lines
 }
 
-// parseCronSource reads and parses one crontab, refusing a file that isn't
-// trustworthy to take daemon-privileged shell from.
+// parseCronSource refuses a crontab that isn't trustworthy to take
+// daemon-privileged shell from.
 func parseCronSource(path string, owned importer.Owned) (*importer.Result, error) {
 	opts := cronOptionsFor(path, owned)
 	parse := importer.ParseCrontab
@@ -271,21 +216,15 @@ func parseCronSource(path string, owned importer.Owned) (*importer.Result, error
 	return parse(strings.NewReader(string(data)), opts)
 }
 
-// assertSpoolRunnable refuses a spool crontab the daemon could read but not honour.
-//
-// Every job in /var/spool/cron/crontabs/alice runs as alice, and only root can
-// become another account. A non-root daemon that loaded the file anyway would run
-// her jobs as itself: the same commands, the wrong identity, writing to the wrong
-// home, with nothing on screen saying so. Refusing the source names the reason
-// while there is still somewhere to print it.
+// assertSpoolRunnable refuses a user's spool crontab the daemon can read but
+// not honour. Its jobs run as that user, and only root can become another
+// account; loading it anyway would run them under the wrong identity.
 func assertSpoolRunnable(path, runAs string) error {
 	if runAs == "" || os.Geteuid() == 0 {
 		return nil
 	}
 	if current, err := user.Current(); err == nil && current.Username == runAs {
-		// The daemon already *is* that account — no privilege drop needed. This is the
-		// unprivileged single-user case: alice running her own daemon over her own
-		// crontab, which is the one this feature should be easiest for.
+		// The daemon already is that account: someone running their own crontab.
 		return nil
 	}
 	return fmt.Errorf("cron source %s holds %s's jobs, which only a root daemon can run as them; "+
@@ -293,50 +232,31 @@ func assertSpoolRunnable(path, runAs string) error {
 		"or point include_cron only at your own", path, runAs, os.Geteuid())
 }
 
-// cronOptionsFor decides how to read one crontab.
+// cronOptionsFor decides how to read one crontab, from its path alone:
+// /etc/crontab and cron.d files have a user column, a spool crontab doesn't and
+// its owner is the filename. Trusting that name is only safe because
+// assertCronFileTrusted requires the file to be owned by that account.
 //
-// System-ness comes from the path and nothing else: /etc/crontab and anything
-// under a cron.d directory carry a user column, which is *privilege-reducing* —
-// the column names who a job drops to. See importer.IsSystemCrontabPath.
+// Detect stays off, unlike in `runwisp import cron`: its guess about the user
+// column would silently drop an ordinary line like `* * * * * echo ticked`.
 //
-// Detect is deliberately off, unlike `runwisp import cron` on the same file. Its
-// per-row ambiguity sniff asks whether a line's sixth field looks like a username,
-// and for a live source a suspect row is dropped rather than annotated — so with
-// Detect on, an ordinary per-user line like `* * * * * echo ticked` ("echo" reads
-// as a plausible username) would silently not run. That trade is the wrong way
-// round: the operator naming the file is the declaration of its format, and if the
-// guess is wrong anyway the job fails loudly with the error in its captured output,
-// where a dropped job has no run to fail in.
-//
-// A spool crontab (/var/spool/cron/crontabs/alice) is the third format: no user
-// column, and the owner is the filename. Taking the identity from the name is safe
-// *because* assertCronFileTrusted then requires the file to be owned by that
-// account — an inference nothing has to agree with would be an escalation, and this
-// one has to agree with the filesystem. crond pairs the same two checks on the same
-// files. A file whose jobs run as someone else is refused unless the daemon can
-// actually become them; see assertSpoolRunnable.
-//
-// The host's cron flavor only applies to a file the host's cron reads itself: that
-// is the schedule a take-over has to keep. A crontab-format file only RunWisp
-// reads (/opt/myapp/jobs.cron) was never fired by it.
+// The host's cron flavor only applies to files the host's cron reads itself.
 func cronOptionsFor(path string, owned importer.Owned) importer.CronOptions {
 	spoolOwner, _ := importer.UserSpoolOwner(path)
 	if importer.AnacronOwnsPath(path) {
-		// The system anacron runs every job as root; a root-owned file is what
-		// assertCronFileTrusted then requires, the same pairing as a spool crontab.
+		// The system anacron runs every job as root, so the file must be
+		// root-owned.
 		spoolOwner = "root"
 	}
 	flavor := importer.CronFlavorUnknown
 	var hostStat func(string) (fs.FileInfo, error)
 	if importer.CronOwnsPath(path) {
 		flavor = cronFlavor()
-		// Only a crontab crond reads off this box is guarded by this box's files;
-		// see CronOptions.HostStat.
+		// Only a crontab this box's cron reads is guarded by this box's files.
 		hostStat = cronHostStat
 	}
-	// A job's name is a function of where it came from, never of how many files
-	// the glob matched first: dropping a file into /etc/cron.d must not rename
-	// the tasks already running. See importer.CronNameSuffix.
+	// The name depends on the source, never on how many files matched: a new
+	// file in /etc/cron.d must not rename running tasks.
 	suffix, qualify := importer.CronNameSuffix(path)
 	return importer.CronOptions{
 		Flavor:   flavor,
@@ -344,40 +264,28 @@ func cronOptionsFor(path string, owned importer.Owned) importer.CronOptions {
 		System:   importer.IsSystemCrontabPath(path),
 		User:     spoolOwner,
 		Existing: owned,
-		// These are this machine's crontabs, so the sixth field of a system line can be
-		// checked against the account database rather than only sniffed for shape — see
-		// CronOptions.UserExists. Without it, `* * * * * echo hi` dropped into
-		// /etc/cron.d schedules `"hi"` as user `echo`, which is a live task that cannot
-		// run and a schedule the operator never wrote.
+		// Without this, `* * * * * echo hi` in /etc/cron.d would schedule "hi" as
+		// user `echo`.
 		UserExists:   cronUserExists,
 		NameSuffix:   suffix,
 		QualifyNames: qualify,
 	}
 }
 
-// cronUserExists answers "is this an account on this box" for the user column of a
-// system crontab line. A package var for the same reason cronprobe.PidFiles is one:
-// the real answer comes from the machine, and a test needs to ask the question about
-// a machine it can describe. Never assigned outside tests.
+// Vars so tests can describe another machine. Never assigned outside tests.
 var cronUserExists = importer.SystemUserExists
 
-// cronHostStat answers the file tests in a crontab's distro guards. A package var
-// for the same reason cronUserExists is one. Never assigned outside tests.
 var cronHostStat = os.Stat
 
-// cronFlavor detects which cron this box runs. A package var
-// for the same reason cronUserExists is one. Never assigned outside tests.
 var cronFlavor = importer.HostCronFlavor
 
-// mergeCronResult renders the live-eligible half of a parse, decodes it through
-// the ordinary wire path, and folds the entries into root.
+// mergeCronResult decodes the live half of a parse through the ordinary wire
+// path and folds it into root.
 func mergeCronResult(root *tomlConfig, res *importer.Result, path string, byName map[string]string) error {
 	live := res.LiveTOML()
 	wire, err := parseWire([]byte(live), filepath.Dir(path))
 	if err != nil {
-		// Not an operator error in any actionable sense — the crontab parsed, and
-		// then this package failed to read back text it generated itself. Say so
-		// plainly rather than blaming the crontab.
+		// The crontab parsed fine, so the message must not blame it.
 		return fmt.Errorf("cron source %s: RunWisp generated a config it could not read back (this is a bug): %w", path, err)
 	}
 	if err := recordEntryOrigins(wire, path, byName); err != nil {
@@ -387,16 +295,10 @@ func mergeCronResult(root *tomlConfig, res *importer.Result, path string, byName
 	return nil
 }
 
-// ownedFromWire snapshots the entry names a merged wire already claims, so the
-// cron parse renames around them instead of emitting a duplicate that would fail
-// the merged load.
-//
-// The command and user come from the wire's `run` and `user`, which is what
-// makes the dedup identity-aware rather than name-only: a native task with the
-// same derived name but a different command, or run as another account, is a
-// different job, and it gets renamed and kept running. Dropping it on a name
-// match alone would retire a live job with nothing but a warning — see
-// importer.sameEntry.
+// ownedFromWire lists the entry names a merged wire already claims, so the cron
+// parse renames around them. Command and user are included because a same-named
+// task that runs something else is a different job, and dropping it on the name
+// alone would retire a live job.
 func ownedFromWire(w *tomlConfig) importer.Owned {
 	owned := make(importer.Owned, len(w.Tasks)+len(w.Services)+len(w.Compose))
 	for name, t := range w.Tasks {
@@ -406,20 +308,16 @@ func ownedFromWire(w *tomlConfig) importer.Owned {
 		owned[name] = importer.OwnedEntry{Kind: model.KindService, Run: s.Run, User: s.User}
 	}
 	for name := range w.Compose {
-		// A compose alias has no comparable one-shot command, so an empty Run makes
-		// it never match and always force a rename.
+		// A compose alias has no comparable command; an empty Run never matches,
+		// so it always forces a rename.
 		owned[name] = importer.OwnedEntry{Kind: model.KindTask}
 	}
 	return owned
 }
 
-// claimOwned folds one source's emitted names into the shared Owned map so the
-// next source in the glob renames around them.
-//
-// It reserves the name and nothing else. crond runs every line of every crontab,
-// so a job in another crontab is another job even with the same command. With
-// no command recorded the entry can never match in sameEntry, so a clash
-// always renames.
+// claimOwned reserves one source's names so the next source renames around
+// them. It records no command: crond runs every line of every crontab, so the
+// same command in another file is still another job.
 func claimOwned(owned importer.Owned, res *importer.Result) {
 	for _, it := range res.Items() {
 		if !it.LiveEligible() {
@@ -429,21 +327,15 @@ func claimOwned(owned importer.Owned, res *importer.Result) {
 	}
 }
 
-// findingsFrom turns one parse's report rows into the findings an operator needs:
-// every job that won't run, plus every caveat they have to act on.
-//
-// A rename is not one of them. Names are derived from the source, so they don't
-// move between reloads, and an FYI repeated on every reload, validate and boot
-// teaches an operator to stop reading warnings. The import and takeover reports
-// still say it once.
+// findingsFrom returns every job that won't run and every caveat to act on. A
+// rename is not one: names don't move between reloads, and a repeated FYI
+// teaches operators to stop reading warnings.
 func findingsFrom(res *importer.Result, path string) []CronFinding {
 	return append(fileFindings(res, path), jobFindings(res, path)...)
 }
 
-// fileFindings reports the notes about the crontab itself rather than about any one
-// job: a MAILTO nobody is honouring, a SHELL that isn't an absolute path.
-//
-// These belong to no Item, so the per-job walk could never reach them.
+// fileFindings reports notes about the crontab itself (MAILTO, a relative
+// SHELL), which belong to no Item.
 func fileFindings(res *importer.Result, path string) []CronFinding {
 	var out []CronFinding
 	for _, n := range res.Notes() {
@@ -452,8 +344,8 @@ func fileFindings(res *importer.Result, path string) []CronFinding {
 		}
 		reason := n.Message
 		if n.Kind == importer.NoteMailto {
-			// The import report carries the whole sendmail block; a warning repeated
-			// on every reload and boot gets one line and the link.
+			// The import report carries the full explanation; a warning repeated on
+			// every reload gets one line.
 			reason = cronMailtoWarning
 		}
 		out = append(out, CronFinding{
@@ -466,12 +358,9 @@ func fileFindings(res *importer.Result, path string) []CronFinding {
 	return out
 }
 
-// cronMailtoWarning is the config warning for a crontab that sets MAILTO.
 const cronMailtoWarning = "sets MAILTO, but RunWisp doesn't mail job output; " +
 	"to get failures by mail, add a sendmail notifier: https://docs.runwisp.com/notifications/providers/sendmail/"
 
-// jobFindings reports the per-job rows: every job that won't run, plus every
-// caveat on one that does.
 func jobFindings(res *importer.Result, path string) []CronFinding {
 	var out []CronFinding
 	for _, it := range res.Items() {
@@ -490,25 +379,15 @@ func jobFindings(res *importer.Result, path string) []CronFinding {
 	return out
 }
 
-// worthReporting decides whether one job note earns a finding.
-//
-// A dropped job's unsafe-live note is the reason it dropped; anything else on that
-// row is downstream of a job that isn't running, so a skipped job yields exactly
-// one finding rather than a pile explaining consequences of the first.
+// worthReporting decides whether one job note earns a finding. A dropped job
+// yields only the note that says why it dropped.
 func worthReporting(n importer.Note, live bool) bool {
 	return n.Blocking() && (live || n.UnsafeLive())
 }
 
-// dropAnsweredFindings removes findings whose need the rest of the config already
-// meets. Called once the whole Config exists, because the answer lives outside the
-// crontab that raised the question.
-//
-// Only MAILTO so far. It is a real gap on a box that hasn't wired up any alerts:
-// crond delivered that output and RunWisp doesn't. But it is a gap the operator
-// closes once, daemon-wide, and a warning that keeps firing after it has been
-// dealt with is how an operator learns to stop reading warnings. The findings
-// list is re-derived every load, so this stays correct if the notifier is later
-// removed.
+// dropAnsweredFindings removes findings the rest of the config already answers.
+// Only MAILTO so far: once a notifier can deliver output, the gap is closed. It
+// is re-derived every load, so removing the notifier brings the finding back.
 func dropAnsweredFindings(cfg *Config) {
 	if len(cfg.Notify.Notifiers) == 0 {
 		return
@@ -518,11 +397,9 @@ func dropAnsweredFindings(cfg *Config) {
 	})
 }
 
-// resolveCronIncludes expands each include_cron pattern against the root config
-// dir and returns the resolved patterns, the deduplicated lexically sorted
-// matches, and the glob hits deliberately passed over. Zero matches is not an
-// error: an empty /etc/cron.d is a normal machine, and a glob that matches nothing
-// today may match tomorrow.
+// resolveCronIncludes expands the patterns against the root config dir and
+// returns them with the matches in cronReadOrder and the hits passed over. No
+// matches is not an error.
 func resolveCronIncludes(patterns []string, rootDir, rootPath string) (globs, matched []string, ignored []CronFinding, err error) {
 	rootAbs, _ := filepath.Abs(rootPath)
 	seen := map[string]struct{}{}
@@ -571,23 +448,18 @@ func cronReadRank(path string) int {
 	return 2
 }
 
-// notRead reports a glob hit that was passed over. skipped marks one crond itself
-// would run; the others are still reported so an operator who can't find a
-// dropped-in file's tasks is told its name is why.
+// notRead reports a glob hit that was passed over. skipped marks one crond
+// itself would run.
 func notRead(path, reason string, skipped bool) CronFinding {
 	return CronFinding{
 		File: path, Source: filepath.Base(path), Reason: "not read as a cron source: " + reason, Skipped: skipped,
 	}
 }
 
-// unlistableDirFinding catches the one thing a plain filepath.Glob can never
-// report: a directory that exists but isn't readable by this process.
-// filepath.Glob ignores readdir errors by contract and returns zero matches,
-// indistinguishable from a directory that is genuinely empty — so
-// /var/spool/cron/crontabs at its usual `1730 root:crontab` returns nothing at
-// all to a non-root daemon, which then boots clean, schedules nothing, and
-// says nothing. A directory crond itself can read (it runs as root) is exactly
-// the case where this silence is most dangerous, so this finding is Skipped.
+// unlistableDirFinding reports a directory this process can't list.
+// filepath.Glob returns no matches for one, exactly as for an empty directory,
+// so a non-root daemon would find nothing in /var/spool/cron/crontabs and say
+// nothing. crond can read it, hence Skipped.
 func unlistableDirFinding(pattern string) *CronFinding {
 	dir := filepath.Dir(pattern)
 	info, err := os.Stat(dir)
@@ -601,55 +473,30 @@ func unlistableDirFinding(pattern string) *CronFinding {
 	return nil
 }
 
-// hasGlobMeta reports whether a resolved pattern can expand to more than the one
-// path it names.
-//
-// It gates the crond-eligibility filter, because the filter must apply to a
-// *glob's* hits and never to a path the operator typed out. `include_cron =
-// ["/etc/cron.d/backup.cron"]` names one file deliberately; silently declining to
-// read it because crond's own directory scan would have skipped that name is the
-// daemon overruling an explicit instruction. A glob is the opposite case: the
-// operator asked for "whatever is in this directory", and what crond considers to
-// be in it is the only sane reading of that.
+// hasGlobMeta gates the crond-eligibility filter: it applies to a glob's hits,
+// never to a file the operator named outright.
 func hasGlobMeta(pattern string) bool {
 	return strings.ContainsAny(pattern, "*?[")
 }
 
-// partitionCrondEligible splits glob hits into the ones crond would read and the
-// ones it would pass over, appending the latter to ignored.
-//
-// crond applies two different naming rules depending on where a file lives.
-// Its /etc/cron.d-style run-parts scan accepts only regular files whose names
-// are letters, digits, hyphens and underscores (no dots), which is precisely
-// how a package upgrade's `backup.dpkg-old`, a hand-disabled `job.disabled`,
-// and a `README` stay out of the schedule. A per-user spool directory has no
-// such rule: crond takes the filename as-is and looks it up with getpwnam, so
-// `john.doe` or a `$`-suffixed service account is a perfectly legitimate
-// crontab there, and the run-parts rule would wrongly drop it.
-// Reading a file crond passes over is the worse divergence in the other
-// direction, because it runs jobs the operator believes are switched off, and
-// a matched subdirectory would fail the whole load on a read error.
+// partitionCrondEligible splits glob hits into the ones crond would read and
+// the ones it passes over. Reading a file crond skips (`backup.dpkg-old`,
+// `job.disabled`, a README) would run jobs the operator believes are off.
 func partitionCrondEligible(hits []string, ignored []CronFinding) ([]string, []CronFinding) {
 	kept := make([]string, 0, len(hits))
 	for _, h := range hits {
 		info, err := os.Lstat(h)
 		switch {
 		case err != nil:
-			// Vanished between glob and stat, or unreadable. Leave it in: the read
-			// that follows reports a real error against a real path, which beats
-			// this function inventing a reason for a file it couldn't look at.
+			// Keep it: the read that follows reports the real error.
 			kept = append(kept, h)
 		case info.IsDir() || strings.HasPrefix(filepath.Base(h), "."):
-			// Never a crontab and never something the operator dropped in by
-			// mistake: `/var/spool/cron/*` matches Debian's crontabs/ directory, and
-			// Debian ships /etc/cron.d/.placeholder. Reporting them is a warning on
-			// every boot that nobody can act on.
+			// Directories and dotfiles are normal here (Debian's
+			// /var/spool/cron/crontabs, /etc/cron.d/.placeholder), so no finding.
 		case info.Mode()&os.ModeSymlink != 0 && isRegularFile(h):
-			// Debian's crond runs a root-owned symlink in /etc/cron.d, but
-			// assertPathTrusted refuses symlinks, because one can be repointed after
-			// the check. Following it here would undo that, so the jobs stay
-			// unread and the finding is Skipped: a takeover then blocks on it
-			// instead of retiring cron with these jobs quietly stopped.
+			// crond runs a root-owned symlink in /etc/cron.d, but assertPathTrusted
+			// refuses symlinks. Skipped makes a takeover stop on it instead of
+			// retiring cron with these jobs quietly stopped.
 			ignored = append(ignored, notRead(h, "it is a symlink, "+
 				"which RunWisp does not follow; replace it with the file it points to", true))
 		case !info.Mode().IsRegular():
@@ -663,24 +510,18 @@ func partitionCrondEligible(hits []string, ignored []CronFinding) ([]string, []C
 	return kept, ignored
 }
 
-// isRegularFile reports whether path, following symlinks, is a regular file.
 func isRegularFile(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && info.Mode().IsRegular()
 }
 
-// crondGlobEligibleName picks the right naming rule for where h lives: the
-// spool's own account-name rule for one of the two canonical spool
-// directories, run-parts everywhere else (a system crontab directory, or
-// anything else an operator's own glob might point at).
+// crondGlobEligibleName picks the naming rule for where h lives: account names
+// in the two spool directories, run-parts everywhere else.
 func crondGlobEligibleName(h string) bool {
 	base := filepath.Base(h)
 	if importer.IsSpoolCrontabDir(filepath.Dir(h)) {
-		// vixie cron's `crontab -e` writes tmp.<pid> inside the spool directory
-		// before its atomic rename into place. It happens to satisfy
-		// IsPlausibleAccountName (a dot is a legal account-name character), so a
-		// reload racing an in-progress `crontab -e` must exclude it explicitly —
-		// otherwise it is read as a real crontab for account "tmp".
+		// `crontab -e` writes tmp.<pid> in the spool directory before renaming
+		// it. It passes as an account name, so exclude it explicitly.
 		if strings.HasPrefix(base, "tmp.") {
 			return false
 		}
@@ -689,8 +530,6 @@ func crondGlobEligibleName(h string) bool {
 	return isCrondEligibleName(base)
 }
 
-// crondIneligibleReason explains crondGlobEligibleName's verdict in the same
-// terms it was reached.
 func crondIneligibleReason(h string) string {
 	if importer.IsSpoolCrontabDir(filepath.Dir(h)) {
 		return "crond ignores this name (not a plausible account name), so it is not part of the schedule"
@@ -698,7 +537,8 @@ func crondIneligibleReason(h string) string {
 	return "crond ignores this name (letters, digits, - and _ only), so it is not part of the schedule"
 }
 
-// isCrondEligibleName applies crond's run-parts naming rule to one basename.
+// isCrondEligibleName is crond's run-parts rule: letters, digits, hyphens and
+// underscores, no dots.
 func isCrondEligibleName(name string) bool {
 	if name == "" {
 		return false
@@ -713,9 +553,8 @@ func isCrondEligibleName(name string) bool {
 	return true
 }
 
-// assertNoIncludeOverlap rejects a file claimed by both include and include_cron.
-// The two readings of one file produce different task sets, and silently picking
-// one would make the config mean something nobody wrote.
+// assertNoIncludeOverlap rejects a file claimed by both include and
+// include_cron, since the two readings produce different tasks.
 func assertNoIncludeOverlap(cronMatched, tomlMatched []string) error {
 	for _, f := range cronMatched {
 		if slices.Contains(tomlMatched, f) {
@@ -726,8 +565,6 @@ func assertNoIncludeOverlap(cronMatched, tomlMatched []string) error {
 	return nil
 }
 
-// cronSourceWarnings renders every cron finding into config.Warnings, which both
-// daemon boot and `runwisp validate` already print.
 func cronSourceWarnings(cfg *Config) []string {
 	var out []string
 	skipped := 0
@@ -747,12 +584,9 @@ func cronSourceWarnings(cfg *Config) []string {
 	return append(out, unownedCronFilesWarning(cfg)...)
 }
 
-// CronHold is what the runtime watcher needs to know before it starts: the
-// liveness answer this config's holds were derived from — so its first probe only
-// reports a change if the machine has actually moved since the config was
-// resolved — and whether this config reads any crontab at all. readsCron false
-// means no probe could change a single scheduling decision, so the watcher does
-// not start rather than exec systemctl every minute for an answer nobody can use.
+// CronHold is what the runtime watcher starts from: the liveness answer this
+// config's holds came from, and whether it reads any crontab. If it reads none,
+// no probe could change anything and the watcher doesn't start.
 func CronHold(cfg *Config) (state cronprobe.State, readsCron bool) {
 	if cfg == nil {
 		return cronprobe.State{}, false
@@ -760,27 +594,19 @@ func CronHold(cfg *Config) (state cronprobe.State, readsCron bool) {
 	return cfg.cronDaemon, len(cfg.cronFiles) > 0
 }
 
-// HeldSummary is what a live system cron daemon still owns: the tasks RunWisp
-// loaded but stood down for, and the sense in which cron is live.
-//
-// It is a value rather than a warning string because every surface renders it
-// differently — a boot banner, a block in `status` and `validate`, a chip in the
-// TUI, a badge in the Web UI — and a held job is not really a warning about the
-// config anyway. Nothing is wrong: RunWisp is refusing to fire jobs cron is
-// already firing, and the operator has one command to finish the handover.
+// HeldSummary lists the tasks RunWisp stood down for because the system cron
+// still fires them, and in what sense cron is live. It is not a warning:
+// nothing is wrong with the config.
 type HeldSummary struct {
-	// Tasks names the held tasks in config order.
 	Tasks []string
-	// CronState is prose for the live daemon ("is running", "is enabled to start
-	// on boot"), empty when nothing is held.
+	// CronState is prose ("is running", "is enabled to start on boot"), empty
+	// when nothing is held.
 	CronState string
 }
 
 func (h HeldSummary) Any() bool { return len(h.Tasks) > 0 }
 
-// Held reports the cron-owned tasks the scheduler stood down for. Derived from
-// the same markers the scheduler consults, so it can never disagree with what is
-// actually running.
+// Held reads the same markers the scheduler does, so the two can't disagree.
 func Held(cfg *Config) HeldSummary {
 	if cfg == nil || !cfg.cronDaemon.Live && !cfg.cronDaemon.AnacronLive {
 		return HeldSummary{}
@@ -801,15 +627,9 @@ func Held(cfg *Config) HeldSummary {
 	return HeldSummary{Tasks: names, CronState: state}
 }
 
-// unownedCronFilesWarning covers the one live-crond case a hold cannot: a
-// crontab-format file cron never looks in.
-//
-// A crontab cron reads itself (importer.CronOwnsPath) is held instead — the
-// scheduler stood down, so those jobs are not firing twice, they are firing once
-// from cron, and Held above is how that gets reported. But a file outside cron's
-// own paths is nobody's but RunWisp's, so it is deliberately not held; if a live
-// crond somehow does read it too, that genuinely is a double fire and RunWisp
-// cannot tell. That is a warning.
+// unownedCronFilesWarning covers a crontab-format file outside cron's own
+// paths. It isn't held, because cron shouldn't be reading it; if a live crond
+// somehow does, its jobs fire twice and RunWisp can't tell.
 func unownedCronFilesWarning(cfg *Config) []string {
 	if !cfg.cronDaemon.Live {
 		return nil

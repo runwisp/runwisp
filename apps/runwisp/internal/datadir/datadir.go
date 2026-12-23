@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+// Package datadir owns the layout of the daemon's data directory: its paths, the
+// permissions on secrets, and the lock that keeps two daemons out of one directory.
 package datadir
 
 import (
@@ -20,22 +22,19 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/atomicfile"
 )
 
-// EnsureDir creates dir (and parents) with mode 0700 so that secrets stored
-// inside are not exposed to other local users via directory traversal.
+// EnsureDir creates dir and its parents with mode 0700, so other local users
+// can't reach what is stored inside.
 func EnsureDir(dir string) error {
 	return ensureDir(dir, os.Chmod)
 }
 
-// ensureDir is EnsureDir with the chmod injectable, so the not-the-owner case
-// can be tested without a second user.
+// ensureDir takes chmod as a parameter so the not-the-owner case is testable.
 func ensureDir(dir string, chmod func(string, os.FileMode) error) error {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
-	// MkdirAll leaves a pre-existing directory's mode untouched, so a data dir
-	// created out-of-band (e.g. a Docker bind-mount at 0755) would silently keep
-	// looser perms and expose the SQLite DB and other non-secret-file artifacts.
-	// Tighten it when it differs.
+	// MkdirAll keeps a pre-existing directory's mode, so a data dir created
+	// elsewhere (a Docker bind mount at 0755) would leave the database exposed.
 	info, err := os.Stat(dir)
 	if err != nil {
 		return err
@@ -44,10 +43,9 @@ func ensureDir(dir string, chmod func(string, os.FileMode) error) error {
 		return nil
 	}
 	if err := chmod(dir, 0700); err != nil {
-		// A writable dir the process doesn't own (a Kubernetes fsGroup volume, a
-		// group-writable bind mount) can't be chmod'ed. Refusing to start would make
-		// every command fail; the secrets inside are 0600 regardless
-		// (WriteSecretFile), so warn instead.
+		// We can't chmod a writable dir we don't own (a Kubernetes fsGroup volume, a
+		// group-writable bind mount). Refusing would break every command and the
+		// secrets inside are 0600 anyway, so only warn.
 		if errors.Is(err, os.ErrPermission) {
 			slog.Warn("Data dir permissions are looser than 0700 and can't be tightened", "dir", dir, "mode", info.Mode().Perm(), "err", err)
 			return nil
@@ -57,9 +55,9 @@ func ensureDir(dir string, chmod func(string, os.FileMode) error) error {
 	return nil
 }
 
-// IgnoreInGit writes a .gitignore that ignores everything in dir, unless dir
-// already has one. An SDK app keeps its data dir inside the project, where the
-// database and logs must never be committed.
+// IgnoreInGit writes a .gitignore that ignores everything in dir, unless there is
+// one. An SDK app keeps its data dir inside the project, and the database and
+// logs must never be committed.
 func IgnoreInGit(dir string) error {
 	f, err := os.OpenFile(filepath.Join(dir, ".gitignore"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if errors.Is(err, os.ErrExist) {
@@ -75,19 +73,10 @@ func IgnoreInGit(dir string) error {
 	return f.Close()
 }
 
-// WriteSecretFile writes data to path with mode 0600, refusing to follow
-// symlinks. If path already exists, it must be a regular file owned by the
-// caller; otherwise the write is rejected. This prevents a TOCTOU symlink
-// attack where another local user replaces a file with a symlink to a
-// sensitive target the caller can write (e.g. ~/.ssh/authorized_keys). It is
-// the shared primitive for any secret-bearing file (PID file, daemon secrets,
-// the CLI's cached session token); callers must EnsureDir the parent first.
-//
-// The write is atomic (see atomicfile.Write): a crash (SIGKILL, power loss)
-// leaves the original file untouched, never a truncated or partially-written
-// secret. Its rename never follows a symlink at the destination (unlike
-// open()), so this is at least as safe against the TOCTOU class
-// checkSecretFileTarget guards against.
+// WriteSecretFile atomically writes data to path with mode 0600. An existing
+// target must be a regular file owned by the caller: another local user could
+// otherwise swap in a symlink to a file the caller can write, such as
+// ~/.ssh/authorized_keys. Callers must EnsureDir the parent first.
 func WriteSecretFile(path string, data []byte) error {
 	if err := checkSecretFileTarget(path); err != nil {
 		return err
@@ -95,10 +84,8 @@ func WriteSecretFile(path string, data []byte) error {
 	return atomicfile.Write(path, data, 0o600)
 }
 
-// checkSecretFileTarget refuses a path that isn't safe to open for a secret
-// write: a symlink (TOCTOU risk), a non-regular file, or an existing regular
-// file owned by a different user. Shared by WriteSecretFile and
-// AcquireDaemonLock, which both open PidFilePath under the same threat model.
+// checkSecretFileTarget refuses a symlink, a non-regular file, or one owned by a
+// different user.
 func checkSecretFileTarget(path string) error {
 	info, err := os.Lstat(path)
 	if err != nil {
@@ -119,8 +106,8 @@ func checkSecretFileTarget(path string) error {
 	return nil
 }
 
-// RandBase62 returns a cryptographically random base62 string of n characters.
-// Each character contributes ~5.954 bits of entropy.
+// RandBase62 returns n cryptographically random base62 characters, about 5.95
+// bits of entropy each.
 func RandBase62(n int) (string, error) {
 	const alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 	bound := big.NewInt(int64(len(alphabet)))
@@ -135,12 +122,11 @@ func RandBase62(n int) (string, error) {
 	return string(b), nil
 }
 
-// GeneratePassword returns a cryptographically random base62 password (128+ bits of entropy).
+// GeneratePassword returns a random base62 password with 128+ bits of entropy.
 func GeneratePassword() (string, error) {
 	return RandBase62(22)
 }
 
-// PidFilePath returns the path to the daemon PID file.
 func PidFilePath(dataDir string) string {
 	return filepath.Join(dataDir, "daemon.pid")
 }
@@ -153,25 +139,22 @@ func ReadPidFile(dataDir string) (int, error) {
 	return strconv.Atoi(strings.TrimSpace(string(data)))
 }
 
-// DaemonLock is the held ownership claim returned by AcquireDaemonLock. The
-// zero value is not usable; obtain one only via AcquireDaemonLock.
+// DaemonLock is the ownership claim from AcquireDaemonLock. The zero value is
+// not usable.
 type DaemonLock struct {
 	f *os.File
 }
 
-// AcquireDaemonLock atomically claims ownership of dataDir's PID file using an
-// OS-level advisory lock (flock), so two `runwisp daemon` processes racing on
-// the same data dir can never both proceed past this call. Unlike a
-// read-then-write PID file, the lock is held for the caller's entire lifetime
-// and is automatically released by the kernel if the process dies (including
-// SIGKILL) — so a crashed daemon's "ownership" disappears the instant the
-// process exits, with no separate stale-PID heuristic needed.
+// AcquireDaemonLock claims dataDir with a flock on the PID file, held for the
+// daemon's lifetime, so two daemons can never share a data dir. The kernel
+// releases it when the process dies, SIGKILL included, so there is no stale PID
+// to detect.
 func AcquireDaemonLock(dataDir string) (*DaemonLock, error) {
 	return acquireDaemonLock(dataDir, nil)
 }
 
-// acquireDaemonLock is AcquireDaemonLock with a hook that runs between opening
-// the PID file and locking it, so the unlink-while-waiting race can be tested.
+// acquireDaemonLock has a hook between opening and locking the PID file, so the
+// unlink-while-waiting race can be tested.
 func acquireDaemonLock(dataDir string, afterOpen func()) (*DaemonLock, error) {
 	for {
 		f, err := lockPidFile(dataDir, afterOpen)
@@ -193,10 +176,9 @@ func acquireDaemonLock(dataDir string, afterOpen func()) (*DaemonLock, error) {
 	}
 }
 
-// lockPidFile opens and locks the PID file. It returns a nil file and no error
-// when the previous owner removed the file between our open and our lock:
-// locking that unlinked inode would let a third daemon create a fresh file and
-// lock it too, so only a lock on the file now at path counts.
+// lockPidFile returns a nil file and no error when the previous owner removed the
+// file between our open and our lock. A lock on that unlinked inode doesn't
+// count: a third daemon could create a fresh file and lock it too.
 func lockPidFile(dataDir string, afterOpen func()) (*os.File, error) {
 	path := PidFilePath(dataDir)
 	if err := checkSecretFileTarget(path); err != nil {
@@ -224,9 +206,9 @@ func lockPidFile(dataDir string, afterOpen func()) (*os.File, error) {
 	return f, nil
 }
 
-// flockExclusive takes the lock without blocking. A PidFileLocked probe holds the
-// lock for an instant, and a CLI waiting on a daemon that is starting up probes
-// in a loop, so a busy lock is retried briefly before it counts as another daemon.
+// flockExclusive doesn't block, but retries a busy lock briefly: a PidFileLocked
+// probe from a waiting CLI holds the lock for an instant and must not count as
+// another daemon.
 func flockExclusive(f *os.File) error {
 	var err error
 	for range 10 {
@@ -238,10 +220,8 @@ func flockExclusive(f *os.File) error {
 	return err
 }
 
-// PidFileLocked reports whether a daemon currently holds the lock on the PID
-// file at path. The lock lives exactly as long as the daemon process, so unlike
-// signalling the PID it can't be fooled by an unrelated process that was handed
-// a dead daemon's PID, or by a renamed binary.
+// PidFileLocked reports whether a daemon holds the PID file at path. Unlike
+// signalling the PID, it can't be fooled by a reused PID or a renamed binary.
 func PidFileLocked(path string) bool {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
@@ -255,11 +235,8 @@ func PidFileLocked(path string) bool {
 	return false
 }
 
-// ProcessAlive reports whether a process with pid exists, via signal 0: the
-// kernel delivers nothing but still reports ESRCH for a missing pid. EPERM
-// means the process exists under another user (e.g. a root daemon checked by
-// an unprivileged CLI), so it counts as alive. Works on Linux and macOS alike,
-// unlike a /proc/<pid> stat.
+// ProcessAlive probes pid with signal 0. EPERM means the process exists under
+// another user, so it counts as alive.
 func ProcessAlive(pid int) bool {
 	if pid <= 0 {
 		return false
@@ -268,7 +245,6 @@ func ProcessAlive(pid int) bool {
 	return err == nil || errors.Is(err, syscall.EPERM)
 }
 
-// isCurrentFile reports whether f is still the file at path.
 func isCurrentFile(f *os.File, path string) bool {
 	held, err := f.Stat()
 	if err != nil {
@@ -278,11 +254,9 @@ func isCurrentFile(f *os.File, path string) bool {
 	return err == nil && os.SameFile(held, current)
 }
 
-// Release removes the PID file, then unlocks and closes it. The file goes first
-// so the lock is held while it is removed: a daemon that locks the file after
-// the unlock either finds it gone (and starts over, see acquireDaemonLock) or
-// finds a file nobody removed. Best-effort: unexpected failures are logged via
-// slog.Warn, never panicked.
+// Release removes the PID file, then unlocks it. In that order the file is only
+// ever removed under the lock, so a daemon that locks it next either finds it
+// gone and starts over, or finds one nobody removed. Best-effort.
 func (l *DaemonLock) Release() {
 	if l == nil || l.f == nil {
 		return
@@ -298,20 +272,17 @@ func (l *DaemonLock) Release() {
 	}
 }
 
-// DBPath returns the path to the SQLite database.
 func DBPath(dataDir string) string {
 	return filepath.Join(dataDir, "runwisp.db")
 }
 
-// LogPath returns the file a launchd-managed daemon's stdout and stderr land in.
+// LogPath is where a launchd-managed daemon's stdout and stderr go.
 func LogPath(dataDir string) string {
 	return filepath.Join(dataDir, "daemon.log")
 }
 
-// SocketPath returns the path to the daemon's Unix domain socket. The socket
-// lives inside the (0700) data dir, so its existence and reachability are
-// gated by filesystem permissions on the directory; the daemon additionally
-// chmod's the socket itself to 0600 and verifies peer UID at accept time.
+// SocketPath is the daemon's Unix socket. It lives in the 0700 data dir; the
+// daemon also chmods it to 0600 and verifies the peer UID on accept.
 func SocketPath(dataDir string) string {
 	return filepath.Join(dataDir, "runwisp.sock")
 }

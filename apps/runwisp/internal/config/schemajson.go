@@ -5,22 +5,19 @@ package config
 
 import _ "embed" // for //go:embed below
 
-// SchemaURL is where the runwisp.toml JSON Schema is published; the embedded
-// copy (SchemaJSON) is byte-identical to it.
+// SchemaURL is where config.schema.json is published.
 const SchemaURL = "https://docs.runwisp.com/config.schema.json"
 
-// SchemaDirective is the `#:schema` comment prepended to every runwisp.toml
-// RunWisp generates, so TOML editors (taplo) validate against SchemaURL.
+// SchemaDirective opens every runwisp.toml RunWisp generates, so TOML editors
+// validate it.
 const SchemaDirective = "#:schema " + SchemaURL + "\n"
 
-// schemaJSON is the runwisp.toml JSON Schema (draft 2020-12), embedded so
-// `runwisp schema` works offline. TestSchemaCoversWireTags keeps it in sync with
-// the wire structs in wire.go.
+// Embedded so `runwisp schema` works offline. Must stay in sync with the wire
+// structs.
 //
 //go:embed config.schema.json
 var schemaJSON string
 
-// SchemaJSON returns the embedded runwisp.toml JSON Schema as a string.
 func SchemaJSON() string {
 	return schemaJSON
 }

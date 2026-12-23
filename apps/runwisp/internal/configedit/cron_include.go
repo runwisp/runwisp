@@ -14,33 +14,19 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/config"
 )
 
-// ErrCronIncludeAlreadySet signals that the root config already declares a
-// [daemon].include_cron the operator maintains. RunWisp will not rewrite such a
-// list, even to add to it, so the caller must refuse cleanly (writing nothing)
-// and tell the operator what to add. An explicit `include_cron = []` counts:
-// that is someone saying "read no crontabs", which is an answer.
+// ErrCronIncludeAlreadySet means the operator maintains include_cron. RunWisp
+// never rewrites such a list, so the caller must write nothing and say what to
+// add. An explicit `include_cron = []` counts: it means "read no crontabs".
 var ErrCronIncludeAlreadySet = errors.New("daemon.include_cron is already set")
 
-// EnsureCronInclude returns rootTOML with patterns wired into
-// [daemon].include_cron. Like EnsureStagingInclude it is a surgical text edit
-// that never reformats or reorders the operator's existing bytes:
+// EnsureCronInclude wires patterns into [daemon].include_cron as a text edit
+// that leaves the operator's other bytes alone. It inserts the key, or appends a
+// [daemon] table. An array RunWisp scaffolded itself gains the missing patterns;
+// any other one is ErrCronIncludeAlreadySet.
 //
-//   - if there is a [daemon] table but no include_cron key, the key is inserted
-//     right after the header;
-//   - if there is no [daemon] table, a fresh one is appended;
-//   - if include_cron is still the array RunWisp scaffolded (byte for byte, and
-//     only patterns from this same list), the missing patterns are added to it,
-//     so a newer RunWisp's take-over can read a source an older one didn't;
-//   - any other include_cron is the operator's: ErrCronIncludeAlreadySet.
-//
-// added is what the edit adds, for the caller to name in its plan.
-//
-// Unlike its staging counterpart there is no "already covered, nothing to do"
-// case, and deliberately no coverage check at all. Whether a config actually
-// reads any crontabs is answered once, authoritatively, by loading it and
-// asking Config.CronFiles() — the callers do that before getting here. A second
-// glob-matching implementation living in this package could only ever disagree
-// with the loader.
+// added is what the edit adds, for the caller's plan. Whether a config already
+// reads crontabs is not checked here: ask config.CronFiles(), since a second
+// glob matcher could disagree with the loader.
 func EnsureCronInclude(rootTOML []byte, patterns []string) (out []byte, added []string, err error) {
 	if len(patterns) == 0 {
 		return nil, nil, errors.New("no include_cron patterns to wire")
@@ -62,11 +48,9 @@ func EnsureCronInclude(rootTOML []byte, patterns []string) (out []byte, added []
 	return extendScaffoldedInclude(rootTOML, declared, patterns)
 }
 
-// extendScaffoldedInclude adds the missing patterns to an include_cron RunWisp
-// wrote itself. "Wrote itself" is proven, not guessed: the array is non-empty,
-// lists nothing outside patterns, and its text is still exactly what
-// config.CronIncludeArray rendered. A reformatted array, a path the operator
-// added, or an empty one is theirs.
+// extendScaffoldedInclude only edits an include_cron RunWisp provably wrote: not
+// empty, nothing outside patterns, and text exactly as config.CronIncludeArray
+// renders it.
 func extendScaffoldedInclude(rootTOML []byte, declared, patterns []string) ([]byte, []string, error) {
 	text := string(rootTOML)
 	scaffolded := config.CronIncludeArray(declared)
@@ -86,11 +70,9 @@ func extendScaffoldedInclude(rootTOML []byte, declared, patterns []string) ([]by
 	return []byte(strings.Replace(text, scaffolded, config.CronIncludeArray(patterns), 1)), added, nil
 }
 
-// WireCronInclude applies EnsureCronInclude to the config at path and writes it
-// back, gated on the result actually loading. A config that wouldn't load is
-// rolled back byte-for-byte, so a failed wiring never leaves the operator worse
-// off than before — which matters here more than usual, because the caller's very
-// next move is to mask cron.
+// WireCronInclude applies EnsureCronInclude to the file at path and rolls back
+// byte for byte if the result doesn't load. The caller's next step is to mask
+// cron, so a failed wiring must not leave a broken config.
 func WireCronInclude(path string, patterns []string) error {
 	orig, err := os.ReadFile(path)
 	if err != nil {

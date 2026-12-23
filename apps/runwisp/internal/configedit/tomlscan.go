@@ -8,37 +8,26 @@ import (
 	"strings"
 )
 
-// This file is the one piece of TOML awareness the surgical editors share. They
-// work on text rather than a parsed document — that is the whole point, since a
-// parse/re-render round-trip would silently drop the operator's comments — but
-// naive line matching is not safe: a `run = """ … """` body can contain a line
-// that looks exactly like a table header. Every editor here walks lines through
-// scanTOMLLines so a header inside a multi-line string is never mistaken for a
-// real one.
+// The one piece of TOML awareness the text editors share. They must not parse
+// and re-render, which would drop the operator's comments, but a `run = """…"""`
+// body can hold a line that looks like a table header. scanTOMLLines tells the
+// two apart.
 
-// tomlLine is one physical line of a TOML document.
 type tomlLine struct {
-	// Text is the line's content including its trailing newline, if it had one.
+	// Text includes the trailing newline, if there is one.
 	Text string
-	// Start and End are the line's byte offsets in the document; End is just
-	// past the trailing newline, so text[:End] ends at a line boundary.
+	// Start and End are byte offsets; End is just past the newline.
 	Start, End int
-	// Code is true when the line begins outside any multi-line string, i.e. when
-	// a table header or key at the start of this line is real TOML structure
-	// rather than string content.
+	// Code is true when the line begins outside any multi-line string.
 	Code bool
 }
 
-// scanTOMLLines splits a TOML document into lines, tagging each with whether it
-// starts inside a multi-line ("""/”') string.
+// scanTOMLLines splits a document into lines and marks those that start inside a
+// multi-line string.
 //
-// It is deliberately a lexer, not a parser: it tracks single- and multi-line
-// strings and comments well enough to know whether a line starts inside string
-// content, and nothing more. The one known imprecision is a multi-line basic
-// string whose content ends with a quote (`…"""" `), where TOML lets the extra
-// quote belong to the body; the scanner closes at the first `"""`. Callers use
-// this to decide whether to *touch* a line, so the conservative direction — see
-// structure that isn't there — would at worst refuse an edit, never corrupt one.
+// It is a lexer, not a parser. The known imprecision is a multi-line string
+// whose content ends with a quote (`…""""`): the scanner closes at the first
+// `"""`. At worst that refuses an edit, never corrupts one.
 func scanTOMLLines(text string) []tomlLine {
 	var lines []tomlLine
 	inMulti := false
@@ -56,9 +45,8 @@ func scanTOMLLines(text string) []tomlLine {
 	return lines
 }
 
-// scanLineStrings advances the multi-line-string state across one line,
-// returning whether the *next* line starts inside a multi-line string and which
-// delimiter would close it.
+// scanLineStrings returns whether the next line starts inside a multi-line
+// string, and which delimiter closes it.
 func scanLineStrings(line string, inMulti bool, delim string) (bool, string) {
 	i := 0
 	for i < len(line) {
@@ -91,11 +79,9 @@ func scanLineStrings(line string, inMulti bool, delim string) (bool, string) {
 	return inMulti, delim
 }
 
-// skipSingleLineString returns how many bytes of s the opening single-line
-// string at s[0] consumes, including both quotes. An unterminated string
-// consumes the rest of the line — TOML wouldn't parse anyway, and stopping here
-// keeps the scanner from reading structure out of a broken value. basic=true
-// honors backslash escapes; literal ('…') strings have none.
+// skipSingleLineString returns how many bytes the string at s[0] takes, quotes
+// included. An unterminated one takes the rest of the line. basic honours
+// backslash escapes.
 func skipSingleLineString(s string, basic bool) int {
 	quote := s[0]
 	for i := 1; i < len(s); i++ {
@@ -110,11 +96,9 @@ func skipSingleLineString(s string, basic bool) int {
 	return len(s)
 }
 
-// tableHeader parses a table header line, allowing surrounding whitespace and a
-// trailing comment: "[daemon]" yields ("daemon", false, true) and
-// "[[route]]" yields ("route", true, true). ok is false for any other
-// line. Callers must check tomlLine.Code first — this function looks at one
-// line and cannot know it sits inside a string.
+// tableHeader parses "[daemon]" as ("daemon", false, true) and "[[route]]" as
+// ("route", true, true). Callers must check tomlLine.Code first: one line can't
+// tell that it sits inside a string.
 func tableHeader(line string) (name string, array, ok bool) {
 	t := strings.TrimSpace(line)
 	if !strings.HasPrefix(t, "[") {
@@ -141,13 +125,9 @@ func tableHeader(line string) (name string, array, ok bool) {
 	return name, array, true
 }
 
-// splitDottedKey splits a table header's name into its segments, unquoting the
-// quoted ones: `tasks.backup` and `tasks."backup"` both yield
-// ["tasks", "backup"], and `tasks."my.job"` yields ["tasks", "my.job"] rather
-// than treating the dot inside the quotes as a separator. ok is false for a
-// malformed name (an unterminated quote, an empty segment, or trailing junk
-// after a quoted segment) — callers refuse to touch a header they can't read
-// rather than guess at its identity.
+// splitDottedKey splits a header name into unquoted segments, so
+// `tasks."my.job"` is ["tasks", "my.job"]. ok is false for a malformed name;
+// callers then refuse the edit rather than guess.
 func splitDottedKey(name string) (segs []string, ok bool) {
 	rest := strings.TrimSpace(name)
 	for {
@@ -168,9 +148,8 @@ func splitDottedKey(name string) (segs []string, ok bool) {
 	}
 }
 
-// nextKeySegment reads one segment off the front of a dotted key, returning it
-// unquoted along with the unconsumed remainder (which still carries its leading
-// dot, if any). ok is false for an empty or unterminated segment.
+// nextKeySegment returns the first segment unquoted, and the rest with its
+// leading dot.
 func nextKeySegment(s string) (seg, rest string, ok bool) {
 	if s == "" {
 		return "", "", false
@@ -193,11 +172,9 @@ func nextKeySegment(s string) (seg, rest string, ok bool) {
 	return seg, "", seg != ""
 }
 
-// unquoteSegment strips the surrounding quotes from one dotted-key segment. A
-// literal ('…') key has no escapes, so its body is taken as-is; a basic ("…")
-// key goes through strconv.Unquote, whose escape set matches TOML's for the
-// characters a table name can hold. ok is false when the escapes don't decode —
-// half-unescaping a name would make the caller edit the wrong table.
+// unquoteSegment strips a segment's quotes. A literal ('…') key has no escapes;
+// strconv.Unquote covers those of a basic one. ok is false when they don't
+// decode, since a wrong name would edit the wrong table.
 func unquoteSegment(s string) (string, bool) {
 	if s[0] == '\'' {
 		return s[1 : len(s)-1], true

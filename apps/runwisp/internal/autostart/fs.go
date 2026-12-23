@@ -9,8 +9,7 @@ import (
 	"path/filepath"
 )
 
-// FileSystem is the filesystem seam used by the installer. Production
-// uses osFS; tests use FakeFS so they never touch the real disk.
+// FileSystem is the filesystem seam.
 type FileSystem interface {
 	Stat(path string) (fs.FileInfo, error)
 	ReadFile(path string) ([]byte, error)
@@ -19,7 +18,6 @@ type FileSystem interface {
 	MkdirAll(path string, perm fs.FileMode) error
 }
 
-// osFS is the production FileSystem.
 type osFS struct{}
 
 func (osFS) Stat(path string) (fs.FileInfo, error)        { return os.Stat(path) }

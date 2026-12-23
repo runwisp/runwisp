@@ -19,26 +19,23 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/textutil"
 )
 
-// Ofelia (github.com/mcuadros/ofelia) schedules jobs in Docker setups. Its jobs
-// come from an INI file (`[job-exec "name"]`) or from labels on the services of a
-// compose file (`ofelia.job-exec.name.schedule`). Both map onto [tasks.*]:
+// Ofelia (github.com/mcuadros/ofelia) schedules jobs in Docker setups, from an INI
+// file (`[job-exec "name"]`) or compose labels (`ofelia.job-exec.name.schedule`):
 //
 //	job-exec  → a command in a running container (compose exec, or `docker exec`)
 //	job-run   → `docker run --rm` of an image
 //	job-local → a command on the host
 //
-// job-service-run (Swarm) and job-compose have no RunWisp counterpart and come
-// out as a report row with no TOML, never as a silent drop.
+// job-service-run (Swarm) and job-compose have no RunWisp counterpart and get a
+// report row with no TOML.
 
-// OfeliaOptions tunes Ofelia parsing.
 type OfeliaOptions struct {
-	// Existing carries the entries the live config already owns, see Owned.
+	// Existing are the entries the live config already owns, see Owned.
 	Existing Owned
 }
 
-// ParseOfeliaFiles converts Ofelia jobs from one or more files. A .yml/.yaml
-// file is read as a compose file and its services' ofelia.* labels are the jobs;
-// anything else is read as Ofelia's INI config.
+// ParseOfeliaFiles converts Ofelia jobs. A .yml/.yaml file is read as a compose
+// file with ofelia.* labels, anything else as Ofelia's INI config.
 func ParseOfeliaFiles(paths []string, opts OfeliaOptions) (*Result, error) {
 	st := newOfeliaState(opts)
 	for _, p := range paths {
@@ -61,7 +58,6 @@ func ParseOfeliaFiles(paths []string, opts OfeliaOptions) (*Result, error) {
 	return st.finish(), nil
 }
 
-// ParseOfeliaReader converts an Ofelia INI config read from r.
 func ParseOfeliaReader(r io.Reader, opts OfeliaOptions) (*Result, error) {
 	st := newOfeliaState(opts)
 	if err := st.loadINI(r); err != nil {
@@ -70,19 +66,17 @@ func ParseOfeliaReader(r io.Reader, opts OfeliaOptions) (*Result, error) {
 	return st.finish(), nil
 }
 
-// ofeliaJob is one job as the source described it, before mapping.
 type ofeliaJob struct {
 	kind string // job-exec, job-run, job-local, ...
 	name string
 	// source is what the report row calls it: the INI section or the label owner.
 	source string
-	// service and composeFile are set for a job read from compose labels, where
-	// a job-exec targets that service.
+	// service and composeFile are set for a job from compose labels, where a
+	// job-exec targets that service.
 	service, composeFile string
 	keys                 map[string][]string
 }
 
-// one returns the key's last value, "" when absent.
 func (j *ofeliaJob) one(key string) string {
 	if v := j.keys[key]; len(v) > 0 {
 		return strings.TrimSpace(v[len(v)-1])
@@ -90,8 +84,8 @@ func (j *ofeliaJob) one(key string) string {
 	return ""
 }
 
-// list returns every value of a key. A compose label holds one string, so a
-// JSON array in it (`["a:/b","c:/d"]`) is a list, the way Ofelia reads it.
+// list returns every value of a key. A JSON array in a compose label
+// (`["a:/b","c:/d"]`) is a list, as Ofelia reads it.
 func (j *ofeliaJob) list(key string) []string {
 	var out []string
 	for _, v := range j.keys[key] {
@@ -109,8 +103,7 @@ type ofeliaState struct {
 	res   *Result
 	names *namer
 	jobs  []*ofeliaJob
-	// byID finds a job a later label or section adds keys to.
-	byID map[string]*ofeliaJob
+	byID  map[string]*ofeliaJob
 }
 
 func newOfeliaState(opts OfeliaOptions) *ofeliaState {
@@ -129,7 +122,6 @@ func (st *ofeliaState) job(kind, name, source, service, composeFile string) *ofe
 	return j
 }
 
-// ofeliaSection matches `job-exec "name"`, with or without the quotes.
 var ofeliaSection = regexp.MustCompile(`^(job-[a-z-]+)\s+"?([^"]+?)"?$`)
 
 func (st *ofeliaState) loadINI(r io.Reader) error {
@@ -155,8 +147,7 @@ func (st *ofeliaState) loadINI(r io.Reader) error {
 }
 
 func (st *ofeliaState) loadCompose(path string) error {
-	// Absolute, so the emitted compose_file means the same wherever the config is
-	// loaded, and the import's own validation can find it.
+	// Absolute, so compose_file means the same wherever the config is loaded.
 	path, err := filepath.Abs(path)
 	if err != nil {
 		return err
@@ -178,7 +169,7 @@ func (st *ofeliaState) loadCompose(path string) error {
 }
 
 // readServiceLabels collects one service's ofelia.job-* labels into jobs and
-// returns its other ofelia.* labels, which have no RunWisp equivalent.
+// returns its other ofelia.* labels, which have no equivalent.
 func (st *ofeliaState) readServiceLabels(svc composespec.Service, path string) (globals []string) {
 	jobs := 0
 	for _, key := range slices.Sorted(maps.Keys(svc.Labels)) {
@@ -213,7 +204,7 @@ func (st *ofeliaState) readServiceLabels(svc composespec.Service, path string) (
 }
 
 // ofeliaEnabled reports whether Ofelia would read a service's job labels:
-// ofelia.enabled (containers) or ofelia.service (Ofelia's own container).
+// ofelia.enabled, or ofelia.service on Ofelia's own container.
 func ofeliaEnabled(labels map[string]string) bool {
 	for _, k := range [...]string{"ofelia.enabled", "ofelia.service"} {
 		if on, _ := parseBool(labels[k]); on {
@@ -263,7 +254,7 @@ func (st *ofeliaState) process(j *ofeliaJob) {
 		b.set("compose_file", tomlString(j.composeFile))
 		b.set("compose_service", tomlString(j.service))
 	}
-	// job-run may leave the command to the image; the others have nothing to run.
+	// job-run may leave the command to the image.
 	if j.one("command") == "" && j.kind != "job-run" {
 		b.setComment("run", tomlVerbatimString(run), "TODO: this job had no command.")
 		ref.note(NoteNoCommand, "no command given.")
@@ -275,8 +266,8 @@ func (st *ofeliaState) process(j *ofeliaJob) {
 			b.set("working_dir", tomlString(dir))
 		}
 	}
-	// Ofelia starts another copy while the last one still runs unless told not to;
-	// RunWisp queues it, and `skip` is the closest match for no-overlap.
+	// Ofelia runs overlapping copies unless told not to; RunWisp queues. `skip`
+	// is the closest match for no-overlap.
 	if on, _ := parseBool(j.one("no-overlap")); on {
 		b.set("on_overlap", tomlString(string(model.PolicySkip)))
 	}
@@ -287,8 +278,8 @@ func (st *ofeliaState) process(j *ofeliaJob) {
 	ref.emit(name, model.KindTask, schedule, run, withEnv(b, env)...)
 }
 
-// ofeliaCommand builds the task's `run`, the environment it needs as a table
-// (so values stay off argv) and the keys that have no RunWisp equivalent.
+// ofeliaCommand builds the task's `run`, its environment (a table, so values stay
+// off argv) and the keys that have no equivalent.
 func ofeliaCommand(j *ofeliaJob) (run string, env map[string]string, dropped []string) {
 	command := j.one("command")
 	env = ofeliaEnv(j.list("environment"))
@@ -304,7 +295,7 @@ func ofeliaCommand(j *ofeliaJob) (run string, env map[string]string, dropped []s
 		mark("dir")
 		run = command
 	case j.kind == "job-exec" && j.service != "":
-		// compose exec: the stack's own project, no container name to keep in step.
+		// compose exec: no container name to keep in step.
 		run = command
 	case j.kind == "job-exec":
 		mark("container", "user", "working-dir")
@@ -314,8 +305,7 @@ func ofeliaCommand(j *ofeliaJob) (run string, env map[string]string, dropped []s
 		run = joinCommand(ofeliaRunArgs(j, env), command)
 	}
 
-	// tty = false is Ofelia's default and RunWisp runs without one, so only an
-	// enabled tty is a difference worth reporting.
+	// RunWisp runs without a tty, which is Ofelia's default too.
 	if v := j.one("tty"); v != "" && !isTrue(v) {
 		mark("tty")
 	}
@@ -356,9 +346,8 @@ func ofeliaRunArgs(j *ofeliaJob, env map[string]string) []string {
 	return append(args, textutil.ShellWord(j.one("image")))
 }
 
-// joinCommand puts the job's command after the docker arguments. Ofelia splits
-// it into words itself; here it reaches `sh -c` as written, which reads the same
-// for any command without shell metacharacters.
+// joinCommand puts the job's command after the docker arguments. Ofelia splits it
+// into words itself; `sh -c` reads it the same unless it has shell metacharacters.
 func joinCommand(args []string, command string) string {
 	if command == "" {
 		return strings.Join(args, " ")
@@ -373,8 +362,8 @@ func ofeliaFlag(args []string, flag, value string) []string {
 	return append(args, flag, textutil.ShellWord(value))
 }
 
-// ofeliaEnvFlags passes each variable by name: its value comes from the task's
-// [tasks.x.env] table, so it never appears on the command line.
+// ofeliaEnvFlags passes each variable by name, so its value never appears on the
+// command line.
 func ofeliaEnvFlags(args []string, env map[string]string) []string {
 	for _, k := range slices.Sorted(maps.Keys(env)) {
 		args = append(args, "-e", k)
@@ -382,7 +371,6 @@ func ofeliaEnvFlags(args []string, env map[string]string) []string {
 	return args
 }
 
-// ofeliaEnv reads `KEY=value` entries; an entry with no `=` has no value to copy.
 func ofeliaEnv(entries []string) map[string]string {
 	env := map[string]string{}
 	for _, e := range entries {

@@ -18,15 +18,12 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
 
-// umaskPattern requires 3 or 4 octal digits. Demanding at least three digits
-// rejects the decimal/octal-ambiguous "22" (did the operator mean octal 022 or
-// 0026?) — spelling it out as "022" removes all doubt.
+// umaskPattern demands at least three digits, because "22" could mean octal 022
+// or decimal 22.
 var umaskPattern = regexp.MustCompile(`^[0-7]{3,4}$`)
 
-// parseEnvBase resolves the `env_base` key. Empty means "omitted", which
-// resolves to model.EnvBaseInherit here rather than being left zero — the
-// executor's own check treats the zero value as invalid, so resolving at load
-// keeps "not configured" from looking like "configured wrong" at run time.
+// parseEnvBase resolves an omitted env_base here: the executor treats the zero
+// value as invalid.
 func parseEnvBase(raw string) (model.EnvBase, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
@@ -39,12 +36,9 @@ func parseEnvBase(raw string) (model.EnvBase, error) {
 	return base, nil
 }
 
-// parseUmask validates an octal umask string and returns its canonical 4-digit
-// form (e.g. "022" → "0022"). Empty means "omitted, inherit the daemon's
-// umask". The value must be 3-4 octal digits and no greater than 0777 — the
-// leading digit of a 4-digit form is the (umask-irrelevant) special-bits slot
-// and must be 0. The result is digit-only, so it is safe to interpolate into
-// the child shell wrapper.
+// parseUmask returns the canonical 4-digit form ("022" → "0022"). Empty means
+// inherit the daemon's umask. The result is digits only, so it is safe to put
+// into the child shell wrapper.
 func parseUmask(raw string) (string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
@@ -63,9 +57,8 @@ func parseUmask(raw string) (string, error) {
 	return fmt.Sprintf("%04o", v), nil
 }
 
-// parseField parses one wire field and records the first failure in firstErr as
-// "invalid <what>: ...", so a wire converter reads as one line per key and checks
-// the error once, after its last field.
+// parseField parses one wire field and records the first failure in firstErr,
+// so a converter checks the error once, after its last field.
 func parseField[T, V any](firstErr *error, what string, parse func(T) (V, error), raw T) V {
 	v, err := parse(raw)
 	if err != nil && *firstErr == nil {
@@ -74,12 +67,9 @@ func parseField[T, V any](firstErr *error, what string, parse func(T) (V, error)
 	return v
 }
 
-// parseDuration parses a human-readable duration using str2duration, a
-// superset of time.ParseDuration that also accepts day/week suffixes (e.g.
-// "30m", "2h45m", "2d", "1w") — matching what config.schema.json's shared
-// $defs/duration advertises for every duration field. An empty string yields
-// zero with no error. Parse failures are rewrapped into an operator-readable
-// hint — the library's own message never reaches a config error.
+// parseDuration also accepts day and week suffixes ("2d", "1w"), as
+// config.schema.json advertises. Empty is zero. Errors are reworded for the
+// operator.
 func parseDuration(raw string) (time.Duration, error) {
 	if strings.TrimSpace(raw) == "" {
 		return 0, nil
@@ -91,10 +81,7 @@ func parseDuration(raw string) (time.Duration, error) {
 	return d, nil
 }
 
-// parseDurationPtr parses an optional duration. An empty string means
-// "omitted" (nil, inherits/defaults downstream); any parseable value,
-// including "0s", is preserved literally — unlike parseDuration, zero is not
-// collapsed into "unset".
+// parseDurationPtr keeps an explicit "0s" apart from an omitted key (nil).
 func parseDurationPtr(raw string) (*time.Duration, error) {
 	if strings.TrimSpace(raw) == "" {
 		return nil, nil
@@ -106,8 +93,8 @@ func parseDurationPtr(raw string) (*time.Duration, error) {
 	return &d, nil
 }
 
-// parseKeepFor parses a retention window. An empty string means "omitted,
-// inherit the default". Zero and negative durations are rejected.
+// parseKeepFor returns 0 for an omitted key and rejects an explicit zero or
+// negative.
 func parseKeepFor(raw string) (time.Duration, error) {
 	if strings.TrimSpace(raw) == "" {
 		return 0, nil
@@ -122,8 +109,8 @@ func parseKeepFor(raw string) (time.Duration, error) {
 	return d, nil
 }
 
-// parseLogMaxSize parses a byte size. Empty string means "omitted, inherit
-// the default"; zero and negative byte counts are rejected.
+// parseLogMaxSize returns 0 for an omitted key and rejects an explicit zero or
+// negative.
 func parseLogMaxSize(raw string) (int64, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
@@ -139,10 +126,8 @@ func parseLogMaxSize(raw string) (int64, error) {
 	return n, nil
 }
 
-// parseKeepRuns interprets a TOML keep_runs value. An omitted key (nil) inherits
-// the [defaults] value via ApplyDefaults; an explicit 0 means "keep no completed
-// runs"; any positive integer up to KeepRunsCap is a row-count cap. Negative
-// integers are rejected. Above-cap values are rejected by validateKeepRuns.
+// parseKeepRuns: nil inherits [defaults], 0 keeps no completed runs.
+// validateKeepRuns rejects values above the cap.
 func parseKeepRuns(raw *int) (*int, error) {
 	if raw == nil {
 		return nil, nil
@@ -164,18 +149,15 @@ func parseScopedByteSize(scope, raw string) (int64, error) {
 	return n, nil
 }
 
-// parseExternalURL normalises [daemon] external_url: trims surrounding
-// whitespace and trailing slashes, and rejects anything that doesn't parse
-// as an absolute http(s) URL. Empty is the supported default — no link line
-// is rendered in notifications when unset.
+// parseExternalURL also trims trailing slashes. Empty means notifications carry
+// no link.
 func parseExternalURL(raw string) (string, error) {
 	u, err := parseHTTPURL("daemon.external_url", raw)
 	return strings.TrimRight(u, "/"), err
 }
 
-// parseHTTPURL trims raw and rejects anything that isn't an absolute http(s)
-// URL, naming key in the error. Empty is allowed and stays empty. The error
-// never repeats the URL, which may carry a secret (heartbeat_url).
+// parseHTTPURL accepts an absolute http(s) URL or nothing. The error never
+// repeats the URL, which may carry a secret (heartbeat_url).
 func parseHTTPURL(key, raw string) (string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
@@ -197,10 +179,7 @@ func parseHTTPURL(key, raw string) (string, error) {
 	return trimmed, nil
 }
 
-// parseTLSMode validates [daemon] tls: empty (apply the "off" default later),
-// "auto", or "off". The literal is normalised to lower case so "AUTO"/"Off"
-// don't trip validation. The actual auto-vs-off behaviour (loopback stays HTTP,
-// non-loopback self-signs) is resolved at boot against the bind host.
+// parseTLSMode is case-insensitive. Empty gets its default in ApplyDefaults.
 func parseTLSMode(raw string) (string, error) {
 	trimmed := strings.ToLower(strings.TrimSpace(raw))
 	switch trimmed {
@@ -211,10 +190,8 @@ func parseTLSMode(raw string) (string, error) {
 	}
 }
 
-// parseMetricsListen validates [daemon] metrics_listen: empty means "share
-// the main UI/REST listener", otherwise it must be a host:port pair the OS
-// can bind. Hostname resolution and the actual bind happen at server start —
-// we only catch obvious shape errors at config-load time.
+// parseMetricsListen checks the shape of a host:port. Empty means share the main
+// listener.
 func parseMetricsListen(raw string) (string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {

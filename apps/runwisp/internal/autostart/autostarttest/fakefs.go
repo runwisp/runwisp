@@ -14,8 +14,7 @@ import (
 	"time"
 )
 
-// FakeFS is an in-memory FileSystem for tests. Safe for concurrent
-// use so table-driven tests can share one instance.
+// FakeFS is an in-memory autostart.FileSystem, safe for concurrent use.
 type FakeFS struct {
 	mu    sync.Mutex
 	files map[string]fakeFile
@@ -30,7 +29,6 @@ type fakeFile struct {
 
 func NewFakeFS() *FakeFS { return &FakeFS{files: map[string]fakeFile{}} }
 
-// fakeFileInfo satisfies fs.FileInfo against an in-memory entry.
 type fakeFileInfo struct {
 	name    string
 	size    int64
@@ -134,8 +132,7 @@ func (f *FakeFS) mkdirAllLocked(path string, perm fs.FileMode) error {
 	return nil
 }
 
-// Paths returns the sorted set of file paths currently in the FakeFS.
-// Useful in test assertions.
+// Paths returns the sorted file paths.
 func (f *FakeFS) Paths() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()

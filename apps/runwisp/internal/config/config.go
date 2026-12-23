@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+// Package config reads runwisp.toml, its includes and the crontabs it points at,
+// applies defaults and validates the result. It never writes config files; see
+// internal/configedit.
 package config
 
 import (
@@ -19,8 +22,7 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
 
-// Load reads, decodes, defaults, and validates a runwisp.toml file, merging in
-// any files pulled via [daemon].include.
+// Load reads, defaults and validates a runwisp.toml and its includes.
 func Load(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -33,10 +35,8 @@ func Load(path string) (*Config, error) {
 	return load(path, root)
 }
 
-// load is everything after the root document is decoded, shared by Load and
-// LoadDocument so a config behaves the same whichever way it arrived. path is
-// the root config's location: relative paths resolve against its directory
-// and errors name it.
+// load is shared by Load and LoadDocument, so a config behaves the same
+// whichever way it arrived. Relative paths resolve against path's directory.
 func load(path string, root *tomlConfig) (*Config, error) {
 	cfg, dirs, err := loadWithIncludes(path, root)
 	if err != nil {
@@ -70,7 +70,7 @@ func load(path string, root *tomlConfig) (*Config, error) {
 	for i := range cfg.Tasks {
 		cfg.Tasks[i].OutputRedirect = importer.OutputRedirect(cfg.Tasks[i].Run)
 	}
-	// After ApplyDefaults: a jitter inherited from [defaults] counts.
+	// After ApplyDefaults, so a jitter inherited from [defaults] counts.
 	cfg.refreshScheduleWarnings(time.Now())
 	cfg.routeWarnings = staleRouteWarnings(cfg)
 	cfg.watchFiles = collectWatchFiles(cfg, dirs)
@@ -78,9 +78,8 @@ func load(path string, root *tomlConfig) (*Config, error) {
 }
 
 // applyLogOutputEnvOverride lets RUNWISP_LOG_OUTPUT override [daemon]
-// log_output, the way RUNWISP_TLS does for tls: the Docker image sets it, so a
-// container mirrors job output without every config repeating the key. Like
-// the TLS override it runs on every Load, so a reload sees it too.
+// log_output; the Docker image sets it. Like the TLS override it runs on every
+// Load, so a reload sees it too.
 func applyLogOutputEnvOverride(cfg *Config) error {
 	raw := strings.TrimSpace(os.Getenv("RUNWISP_LOG_OUTPUT"))
 	if raw == "" {
@@ -94,12 +93,9 @@ func applyLogOutputEnvOverride(cfg *Config) error {
 	return nil
 }
 
-// applyTLSEnvOverride lets RUNWISP_TLS override [daemon] tls. It runs on every
-// Load — including the reload path in internal/runtime/reconcile.go — so the
-// override is applied identically on boot and on every subsequent reload;
-// applying it only once at boot would make checkNonReloadable see a changed
-// [daemon] section on every reload and reject it. An unset or empty
-// RUNWISP_TLS leaves the TOML value untouched.
+// applyTLSEnvOverride lets a non-empty RUNWISP_TLS override [daemon] tls. It
+// must run on every Load, reloads included: otherwise runtime.CheckNonReloadable would
+// see a changed [daemon] section and reject every reload.
 func applyTLSEnvOverride(cfg *Config) error {
 	raw := strings.TrimSpace(os.Getenv("RUNWISP_TLS"))
 	if raw == "" {
@@ -116,13 +112,10 @@ func applyTLSEnvOverride(cfg *Config) error {
 	return nil
 }
 
-// ApplyDaemonEnv applies the env settings only the daemon reads:
-// RUNWISP_ALLOW (what a station or a network client may do here, see applyAllow) and
-// RUNWISP_TRUSTED_PROXIES (comma-separated) for [daemon] trusted_proxies. The
-// daemon calls it at boot and on every reload, so a reload sees no change to
-// either while an env var pins it.
-// It stays out of Load so a stray value in the operator's shell can't fail
-// `validate`, `list`, `import` and the other commands that never serve.
+// ApplyDaemonEnv applies RUNWISP_ALLOW and RUNWISP_TRUSTED_PROXIES, which only
+// the daemon reads. It runs at boot and on every reload, so a reload sees no
+// change. It is not part of Load so a stray value in the operator's shell can't
+// fail `validate`, `list` or `import`.
 func ApplyDaemonEnv(cfg *Config) error {
 	if err := applyAllow(cfg); err != nil {
 		return err
@@ -139,15 +132,13 @@ func ApplyDaemonEnv(cfg *Config) error {
 	return nil
 }
 
-// stationDefaults is what RUNWISP_ALLOW=station-defaults grants. It grows
-// as the station gets new powers, so an operator who chose the defaults gets
-// them with the daemon upgrade; listing the grants pins them instead.
+// stationDefaults is what RUNWISP_ALLOW=station-defaults grants. It grows as
+// the station gets new powers; listing the grants pins them instead.
 var stationDefaults = []string{"station-dispatch", "station-upgrade"}
 
-// applyAllow sets the grants from RUNWISP_ALLOW, a comma-separated list of
-// station-defaults, station-dispatch, station-upgrade and agent-replies. They
-// are env only: the station's connect command sets its own, with no
-// runwisp.toml to edit. Unset grants nothing.
+// applyAllow sets the grants from RUNWISP_ALLOW. They are env only because the
+// station's connect command sets its own, with no runwisp.toml to edit. Unset
+// grants nothing.
 func applyAllow(cfg *Config) error {
 	if os.Getenv("RUNWISP_ALLOW_STATION_DISPATCH") != "" {
 		return fmt.Errorf("RUNWISP_ALLOW_STATION_DISPATCH was replaced by RUNWISP_ALLOW=station-dispatch")
@@ -178,11 +169,9 @@ func applyAllow(cfg *Config) error {
 	return nil
 }
 
-// collectWatchFiles resolves every on-disk input Snapshot should watch beyond
-// the root config: included TOML files plus each env_file, each against the dir
-// of the config that declared it, plus every crontab read via include_cron, so
-// `crontab -e` makes Snapshot.Stale() report "config changed on disk" with no
-// machinery of its own. secrets_file is intentionally excluded.
+// collectWatchFiles resolves every file Snapshot watches besides the root
+// config: included TOML, env_files and the crontabs from include_cron.
+// secrets_file is intentionally excluded.
 func collectWatchFiles(cfg *Config, dirs entrySources) []string {
 	files := append([]string(nil), cfg.includeFiles...)
 	files = append(files, cfg.cronFiles...)
@@ -199,18 +188,14 @@ func collectWatchFiles(cfg *Config, dirs entrySources) []string {
 	return files
 }
 
-// entrySources maps each task/service/compose-alias name to the absolute path of
-// the config file that defined it. It answers two questions with one map: which
-// directory an entry's relative paths (env_file, secrets_file, compose_file,
-// working_dir) resolve against, and which file an entry came from (what
-// Task.Source is derived from and what `promote` needs to know). Names with no
-// recorded origin (compose-generated tasks) fall back to the root config dir.
+// entrySources maps each task/service/compose-alias name to the config file
+// that defined it. That file's directory anchors the entry's relative paths.
+// Names with no recorded origin (compose-generated tasks) use the root dir.
 type entrySources struct {
 	root   string
 	byName map[string]string
 }
 
-// dir returns the base directory for the named entry's relative paths.
 func (s entrySources) dir(name string) string {
 	if f, ok := s.byName[name]; ok {
 		return filepath.Dir(f)
@@ -218,15 +203,12 @@ func (s entrySources) dir(name string) string {
 	return s.root
 }
 
-// resolveEnvLayers reads each env_file / secrets_file referenced by the config
-// and merges the file's KEY=VALUE pairs beneath the corresponding inline map:
-// inline entries override file entries, docker-compose-style. Relative paths
-// resolve against the directory of the config file that declared them. Dotenv
-// file contents are taken literally; ${...} substitution applies only to TOML.
+// resolveEnvLayers merges each env_file / secrets_file beneath its inline map,
+// so inline entries win. File contents are literal; ${...} substitution applies
+// only to TOML.
 func resolveEnvLayers(cfg *Config, dirs entrySources) error {
 	var err error
-	// [defaults] is root-only, so its env_file/secrets_file always resolve
-	// against the root config dir.
+	// [defaults] is root-only, so its files resolve against the root dir.
 	if cfg.Defaults.Env, err = mergeEnvFileLayer(dirs.root, cfg.Defaults.EnvFile, cfg.Defaults.Env, "defaults"); err != nil {
 		return err
 	}
@@ -246,8 +228,6 @@ func resolveEnvLayers(cfg *Config, dirs entrySources) error {
 	return nil
 }
 
-// mergeEnvFileLayer loads a dotenv file (when set) and merges the inline map
-// over it. Returns the inline map untouched when no file is configured.
 func mergeEnvFileLayer(baseDir, file string, inline map[string]string, scope string) (map[string]string, error) {
 	if file == "" {
 		return inline, nil
@@ -259,11 +239,9 @@ func mergeEnvFileLayer(baseDir, file string, inline map[string]string, scope str
 	return mergeEnv(values, inline), nil
 }
 
-// resolveComposePaths absolutizes the compose file path on tasks/services that
-// set compose_file directly ([services.*] / [tasks.*]); the [compose.*] block
-// path already resolves to absolute during expansion, so those are skipped by
-// the IsAbs guard. WorkingDir defaults to the file's directory so the CLI runs
-// from there, matching docker compose's own behaviour.
+// resolveComposePaths makes compose_file absolute on [services.*] / [tasks.*].
+// Paths from [compose.*] blocks are absolute already. WorkingDir defaults to
+// the file's directory, as docker compose does.
 func resolveComposePaths(cfg *Config, dirs entrySources) error {
 	for owner, unit := range cfg.units() {
 		ce, ok := unit.ExecutionDef.(*model.ComposeExecution)
@@ -282,16 +260,10 @@ func resolveComposePaths(cfg *Config, dirs entrySources) error {
 	return nil
 }
 
-// resolveWorkingDirs absolutizes the working_dir set on each task/service.
-// Relative paths resolve against the declaring config file's directory, matching
-// env_file / compose_file. For compose-backed tasks an explicit working_dir
-// overrides the compose file's directory default chosen in resolveComposePaths.
-// Existence is checked at run time, not load: like shell, host paths are
-// resolved against the daemon's namespace, which may differ from the one
-// `runwisp validate` runs in.
-//
-// A `~` on a task that also sets `user` is the one path left unresolved here;
-// see homeIsTheRunUsers.
+// resolveWorkingDirs makes working_dir absolute. Runs after
+// resolveComposePaths, so an explicit working_dir overrides that default.
+// Existence is checked at run time: `runwisp validate` may see another
+// filesystem than the daemon.
 func resolveWorkingDirs(cfg *Config, dirs entrySources) error {
 	for owner, task := range cfg.units() {
 		if task.WorkingDir == "" || homeIsTheRunUsers(task) {
@@ -309,17 +281,10 @@ func resolveWorkingDirs(cfg *Config, dirs entrySources) error {
 	return nil
 }
 
-// homeIsTheRunUsers reports whether a task's working_dir is a `~` that has to
-// stay literal until the executor knows whose home it means.
-//
-// `~` on a task with no `user` is the daemon's own home and resolves here, which
-// is both correct and what `runwisp validate` can check. `~` on a task that
-// drops to another user means *that* user's home — cron's rule, and the reason a
-// system crontab is importable at all — and the daemon can't resolve it at load
-// for the same reason resolveRunAs doesn't: the account may not exist on the
-// machine running `runwisp validate`, and looking it up here would make a config
-// mean different things in different places. The executor resolves it from the
-// credential it just looked up.
+// homeIsTheRunUsers reports whether working_dir is a `~` that must stay literal
+// until the run. With `user` set it means that user's home, as in cron, and the
+// account may not exist on the machine running `runwisp validate`. The executor
+// resolves it.
 func homeIsTheRunUsers(task *model.Task) bool {
 	if task.RunUser == "" {
 		return false
@@ -327,9 +292,8 @@ func homeIsTheRunUsers(task *model.Task) bool {
 	return task.WorkingDir == "~" || strings.HasPrefix(task.WorkingDir, "~/")
 }
 
-// Warnings reports non-fatal findings an operator should see after a
-// successful config load. Both daemon boot and `runwisp validate` print from
-// here, so future advisory checks land in one place and stay in sync.
+// Warnings returns the non-fatal findings that daemon boot and `runwisp
+// validate` both print.
 func Warnings(cfg *Config) []string {
 	w := append(gracefulStopWarnings(cfg), nonPosixShellWarnings(cfg)...)
 	w = append(w, composeOwnProjectWarnings(cfg)...)
@@ -341,16 +305,14 @@ func Warnings(cfg *Config) []string {
 	return append(w, cronSourceWarnings(cfg)...)
 }
 
-// refreshScheduleWarnings recomputes cfg.scheduleWarnings from the tasks that
-// are live right now, in the scheduler's zone. Call it after anything that
-// changes which tasks fire.
+// refreshScheduleWarnings must be called after anything that changes which
+// tasks fire.
 func (c *Config) refreshScheduleWarnings(now time.Time) {
 	c.scheduleWarnings = scheduleCollisionWarnings(c.Tasks, c.SchedulerLocation(), now)
 }
 
-// SchedulerLocation is the zone cron expressions without their own timezone are
-// evaluated in: the resolved [daemon] timezone, or UTC if it is unset, which is
-// what the scheduler does with no location.
+// SchedulerLocation is the zone for cron expressions without their own: the
+// resolved [daemon] timezone, or UTC if unset, as the scheduler does.
 func (c *Config) SchedulerLocation() *time.Location {
 	if loc, err := time.LoadLocation(c.Scheduler.Timezone); err == nil {
 		return loc
@@ -358,10 +320,10 @@ func (c *Config) SchedulerLocation() *time.Location {
 	return time.UTC
 }
 
-// composeOwnProjectWarnings reports units that set compose_service without
-// compose_file when RunWisp is not in a container: they exec into the compose
-// project RunWisp's own container belongs to, so on a host every run fails.
-// `runwisp validate` may run elsewhere than the daemon, so it is a warning.
+// composeOwnProjectWarnings reports units with compose_service but no
+// compose_file outside a container: they exec into the project RunWisp's own
+// container belongs to, so on a host every run fails. Only a warning, because
+// `runwisp validate` may run elsewhere than the daemon.
 func composeOwnProjectWarnings(cfg *Config) []string {
 	if RunningInContainer() {
 		return nil
@@ -377,12 +339,9 @@ func composeOwnProjectWarnings(cfg *Config) []string {
 	return warnings
 }
 
-// nonPosixShellWarnings reports units whose `shell` RunWisp cannot arm
-// fail-fast on. The executor passes `-e` only to interpreters it recognises as
-// POSIX shells, because handing the flag to something else can turn a loud
-// failure into a silent success (see model.ShellSupportsErrexit). The operator
-// hears about it at boot and from `runwisp validate` rather than via a run that
-// passed when it shouldn't.
+// nonPosixShellWarnings reports units whose `shell` can't get `-e`: the
+// executor passes it only to POSIX shells it knows, since another interpreter
+// could turn a loud failure into a silent success.
 func nonPosixShellWarnings(cfg *Config) []string {
 	var warnings []string
 	for _, task := range cfg.units() {
@@ -401,10 +360,8 @@ func nonPosixShellWarnings(cfg *Config) []string {
 	return warnings
 }
 
-// gracefulStopWarnings reports tasks whose graceful_stop exceeds the daemon
-// shutdown_timeout. The daemon will SIGKILL such tasks before their grace
-// window completes during a daemon-wide shutdown — operators usually want
-// to either lengthen [daemon] shutdown_timeout or shorten the per-task value.
+// gracefulStopWarnings reports tasks whose graceful_stop exceeds the daemon's
+// shutdown_timeout: a daemon shutdown SIGKILLs them before their grace ends.
 func gracefulStopWarnings(cfg *Config) []string {
 	limit := cfg.Daemon.ShutdownTimeout
 	if limit <= 0 {
@@ -423,17 +380,16 @@ func gracefulStopWarnings(cfg *Config) []string {
 	return warnings
 }
 
-// parseWire decodes TOML bytes into the wire config and runs ${VAR} /
-// ${file:...} substitution against baseDir (the file's own directory). It
-// stops short of building the model so loadWithIncludes can decode each file
-// against its own dir, then merge before the single build pass.
+// parseWire decodes one file and substitutes ${...} against that file's own
+// directory. It stops short of building the model, so loadWithIncludes can
+// merge the files first.
 func parseWire(data []byte, baseDir string) (*tomlConfig, error) {
 	return decodeWire(data, baseDir, true)
 }
 
-// decodeWire is parseWire for any TOML text. located says whether line and
-// column positions mean anything to the reader: they don't for TOML generated
-// from a JSON document, so its errors name the key path instead.
+// decodeWire is parseWire for any TOML text. located is false for TOML
+// generated from a JSON document, whose line numbers mean nothing to the
+// reader; errors then name the key path.
 func decodeWire(data []byte, baseDir string, located bool) (*tomlConfig, error) {
 	var raw tomlConfig
 	dec := toml.NewDecoder(bytes.NewReader(data))
@@ -447,10 +403,8 @@ func decodeWire(data []byte, baseDir string, located bool) (*tomlConfig, error) 
 	return &raw, nil
 }
 
-// buildConfig turns a (possibly merged) wire config into a Config. It runs
-// exactly once over the combined task/service/notifier set, so cross-file
-// references (a route targeting an included task, a task naming a notifier from
-// another file) resolve correctly.
+// buildConfig turns the merged wire config into a Config. It runs once over all
+// files, so a route or task can name something from another file.
 func buildConfig(raw *tomlConfig) (*Config, error) {
 	taskNames, err := collectTaskNames(raw)
 	if err != nil {
@@ -494,9 +448,6 @@ func buildConfig(raw *tomlConfig) (*Config, error) {
 	}, nil
 }
 
-// collectTaskNames validates every [tasks.*] name. A task/service key valid
-// only on the other kind never reaches here: it fails strict decode first,
-// with a pointed message from crossKindKeyHints (see suggest.go).
 func collectTaskNames(raw *tomlConfig) ([]string, error) {
 	names := slices.Sorted(maps.Keys(raw.Tasks))
 	for _, name := range names {

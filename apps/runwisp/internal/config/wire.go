@@ -13,12 +13,10 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/proxycidr"
 )
 
-// tomlConfig is the over-the-wire config shape used only during TOML decoding.
+// tomlConfig is the config as decoded from TOML.
 //
-// Compose is decoded as a free-form map: each [compose.<alias>] block mixes
-// reserved scalar keys (file, mode, include, …) with per-service override
-// sub-tables, so we destructure the alias map in internal/config/compose.go
-// rather than via direct struct binding. See parseComposeBlock there.
+// Compose is free-form because a [compose.<alias>] block mixes scalar keys with
+// per-service sub-tables; parseComposeBlock splits them.
 type tomlConfig struct {
 	Daemon   daemonWire                `toml:"daemon,omitempty"`
 	Storage  storageWire               `toml:"storage,omitempty"`
@@ -32,17 +30,15 @@ type tomlConfig struct {
 	Routes    []routeWire              `toml:"route,omitempty"`
 }
 
-// unitOverrideWire holds the "identity and lifecycle" TOML keys accepted on
-// every executable unit: [tasks.*], [services.*], and per-service compose
-// overrides. Embedded anonymously so go-toml decodes its fields as if they
-// were declared on the outer struct.
+// unitOverrideWire holds the keys accepted on [tasks.*], [services.*] and
+// per-service compose overrides. The shared wire structs are embedded, so
+// go-toml decodes their fields as if declared on the outer struct.
 type unitOverrideWire struct {
 	Group       string `toml:"group,omitempty"`
 	Description string `toml:"description,omitempty"`
 
-	// ManualTrigger is valid on every unit: it gates manual run-triggering on
-	// a task (model.Task.Triggerable) and manual stop/restart/start on a
-	// service (model.Task.ManuallyControllable).
+	// ManualTrigger gates manual runs of a task, and manual stop, restart and
+	// start of a service.
 	ManualTrigger *bool `toml:"manual_trigger,omitempty"`
 
 	Timeout      string `toml:"timeout,omitempty"`
@@ -58,15 +54,12 @@ type unitOverrideWire struct {
 
 	envWire
 
-	// Notify lists the notifier IDs to page when this unit's `failures` policy
-	// classifies a run as a failure, or a task's run outlasts `warn_after`. Each
-	// entry is a notifier id, optionally with an inline target override
-	// ("slack:#ops"). Other non-failure outcomes (a success ping, a
-	// timeout-only escalation) are routed with an explicit [[route]].
+	// Notify lists the notifiers for this unit's alerts (see alertRoutes), each
+	// optionally with a target override ("slack:#ops").
 	Notify []string `toml:"notify,omitempty"`
 }
 
-// envWire holds the environment keys every executable unit and probe accepts.
+// envWire holds the keys every unit and probe accepts.
 type envWire struct {
 	Env         map[string]string `toml:"env,omitempty"`
 	EnvFile     string            `toml:"env_file,omitempty"`
@@ -74,7 +67,6 @@ type envWire struct {
 	SecretsFile string            `toml:"secrets_file,omitempty"`
 }
 
-// processWire holds what to execute and how, for tasks, services and probes.
 type processWire struct {
 	WorkingDir string `toml:"working_dir,omitempty"`
 	Shell      string `toml:"shell,omitempty"`
@@ -82,49 +74,40 @@ type processWire struct {
 	EnvBase    string `toml:"env_base,omitempty"`
 	User       string `toml:"user,omitempty"`
 
-	// Run is exempt from ${...} substitution (expand:"-"): the shell expands
-	// $VAR / ${VAR} at runtime with the full process env, secrets included.
+	// expand:"-" because the shell expands ${VAR} at run time, with secrets in
+	// its env.
 	Run string `toml:"run,omitempty" expand:"-"`
 
-	// ComposeFile / ComposeService route the task through ComposeBackend
-	// instead of ShellBackend. ComposeMode picks what that means: "exec" runs
-	// Run inside the service's already-running container, "run" starts a fresh
-	// one. Empty resolves per Run's presence — see resolveComposeMode.
+	// ComposeFile / ComposeService select the compose backend. ComposeMode
+	// "exec" runs Run in the service's running container, "run" starts a fresh
+	// one. See resolveComposeMode for empty.
 	ComposeFile    string `toml:"compose_file,omitempty"`
 	ComposeService string `toml:"compose_service,omitempty"`
 	ComposeMode    string `toml:"compose_mode,omitempty"`
 }
 
-// taskServiceWireCore holds the TOML keys shared by [tasks.*] and [services.*]
-// entries specifically — the process-execution surface a compose override
-// never gets, since its backend is fixed by the parent [compose.*] block. It
-// is embedded anonymously in taskWire and serviceWire so go-toml decodes its
-// fields as if they were declared on the outer struct.
+// taskServiceWireCore holds the keys shared by [tasks.*] and [services.*] but
+// not by compose overrides, whose backend is fixed by the parent block.
 type taskServiceWireCore struct {
 	unitOverrideWire
 
 	processWire
 
-	// SDK runs the unit in the app connected over the local socket, which
-	// serves it under the unit's name, instead of a process. See applySDK.
+	// SDK runs the unit in the connected app instead of as a process.
 	SDK bool `toml:"sdk,omitempty"`
 
-	// Failures declares which outcomes count as a failure for this task: a list of
-	// EndReason names and/or exit-code tokens ("42", "1-23"). nil means "unset"
-	// (inherit [defaults], then the built-in default) — distinct from an explicit
-	// empty list, which means "nothing is a failure". Parsed and validated by
-	// ApplyDefaults into model.Task.Failures.
+	// Failures is nil when unset (inherit); an empty list means nothing is a
+	// failure.
 	Failures []string `toml:"failures,omitempty"`
 
-	// HookTokens decodes on [tasks.*] and [services.*] only — never
-	// [defaults] or compose overrides, where one shared token would defeat
-	// per-unit scoping.
+	// HookTokens is not accepted in [defaults] or compose overrides, where one
+	// shared token would defeat per-unit scoping.
 	HookTokens []hookTokenWire `toml:"hook_tokens,omitempty"`
 }
 
-// hookTokenWire is one hook_tokens entry, in either form: a bare string (the
-// token, granting every action) or a { token, allow } table. go-toml hands a
-// string to UnmarshalText and decodes a table field by field, strictly.
+// hookTokenWire is one hook_tokens entry: a bare string (the token, granting
+// every action) or a { token, allow } table. go-toml hands the string form to
+// UnmarshalText.
 type hookTokenWire struct {
 	Token string   `toml:"token"`
 	Allow []string `toml:"allow,omitempty"`
@@ -135,9 +118,8 @@ func (h *hookTokenWire) UnmarshalText(text []byte) error {
 	return nil
 }
 
-// toHookTokens maps the wire entries onto the model. An omitted allow keeps
-// Allow nil (every action); the values themselves are checked by
-// validateTaskHookTokens once the unit's kind is final.
+// toHookTokens keeps Allow nil (every action) when allow is omitted.
+// validateTaskHookTokens checks the values later.
 func toHookTokens(ws []hookTokenWire) []model.HookToken {
 	if ws == nil {
 		return nil
@@ -155,42 +137,33 @@ func toHookTokens(ws []hookTokenWire) []model.HookToken {
 	return out
 }
 
-// serviceSupervisionWire holds the restart/instance-supervision TOML keys
-// shared by [services.*] entries and their per-service compose overrides.
-// Embedded anonymously so go-toml decodes its fields as if declared on the
-// outer struct.
+// serviceSupervisionWire holds the supervision keys shared by [services.*] and
+// compose overrides.
 type serviceSupervisionWire struct {
-	// Restart defaults to "always" (a service that just exits should come back);
-	// an operator can narrow it to "on_failure"/"never", matching what a
-	// compose-imported service's per-service override already allows.
+	// Restart defaults to "always".
 	Restart        model.RestartPolicy `toml:"restart,omitempty"`
 	RestartDelay   string              `toml:"restart_delay,omitempty"`
 	RestartBackoff model.BackoffCurve  `toml:"restart_backoff,omitempty"`
 	HealthyAfter   string              `toml:"healthy_after,omitempty"`
 
-	// RestartAttempts is a pointer so an explicit `restart_attempts = 0` (give
-	// up on the very first failure) is distinguishable from an omitted key.
+	// Nil when omitted; an explicit 0 gives up on the first failure.
 	RestartAttempts *int `toml:"restart_attempts,omitempty"`
 
 	Priority int `toml:"priority,omitempty"`
-	// Autostart is a pointer so an omitted key (nil → default true) is
-	// distinguishable from an explicit `autostart = false`.
+	// Nil (omitted) means true.
 	Autostart *bool `toml:"autostart,omitempty"`
 }
 
-// paramWire is one inline table in [tasks.*.params]. Exactly one identity
-// keyword (env/arg/option/flag) names the kind and canonical key. Default is
-// `any` so a TOML scalar (string / integer / float / bool) decodes; it is
-// canonicalised to a string when mapped to model.TaskParam.
+// paramWire is one [tasks.*.params] entry. Exactly one of env/arg/option/flag
+// names its kind and key.
 type paramWire struct {
 	Env    string `toml:"env,omitempty"`
 	Arg    string `toml:"arg,omitempty"`
 	Option string `toml:"option,omitempty"`
 	Flag   string `toml:"flag,omitempty"`
 
-	// expand:"-" — the variable expander can't write back through an `any`
-	// (a string held in an interface isn't settable via reflect). Param
-	// defaults are literals; ${VAR} substitution does not apply to them.
+	// expand:"-" because the expander can't write through an `any`, so ${VAR}
+	// does not work in a param default.
 	Default     any      `toml:"default,omitempty" expand:"-"`
 	Required    bool     `toml:"required,omitempty"`
 	Type        string   `toml:"type,omitempty"`
@@ -199,10 +172,8 @@ type paramWire struct {
 	Description string   `toml:"description,omitempty"`
 }
 
-// toTaskParams maps the wire param list to model.TaskParam, deriving Kind/Key
-// from the single identity keyword and canonicalising the default scalar. It
-// rejects entries that do not set exactly one identity keyword; the remaining
-// semantic rules live in validateTaskParams.
+// toTaskParams derives Kind and Key and canonicalises the default. The other
+// rules live in validateTaskParams.
 func toTaskParams(params []paramWire, taskName string) ([]model.TaskParam, error) {
 	if len(params) == 0 {
 		return nil, nil
@@ -217,10 +188,8 @@ func toTaskParams(params []paramWire, taskName string) ([]model.TaskParam, error
 		if err != nil {
 			return nil, fmt.Errorf("invalid params[%d] (%s) for task %q: %w", i, key, taskName, err)
 		}
-		// A flag default canonicalises to exactly "true"/"false" so the single
-		// equality check every consumer makes (resolveFlagValue, the TUI form,
-		// the web form) agrees. Without this a default of "1"/"TRUE"/1 would
-		// read as "off" and persist a non-boolean string.
+		// Every consumer compares a flag default with exactly "true", so "1" or
+		// "TRUE" would read as off.
 		if kind == model.ParamFlag && def != nil {
 			b, perr := strconv.ParseBool(*def)
 			if perr != nil {
@@ -243,8 +212,7 @@ func toTaskParams(params []paramWire, taskName string) ([]model.TaskParam, error
 	return out, nil
 }
 
-// identity returns the param's kind and canonical key, requiring exactly one of
-// env/arg/option/flag to be set.
+// identity requires exactly one of env/arg/option/flag.
 func (w *paramWire) identity() (model.ParamKind, string, error) {
 	type identity struct {
 		kind model.ParamKind
@@ -270,8 +238,7 @@ func (w *paramWire) identity() (model.ParamKind, string, error) {
 	return set.kind, set.key, nil
 }
 
-// canonicalizeParamDefault renders a TOML default scalar as the canonical
-// string stored on model.TaskParam. nil means "no default declared".
+// canonicalizeParamDefault returns nil when no default is declared.
 func canonicalizeParamDefault(v any) (*string, error) {
 	if v == nil {
 		return nil, nil
@@ -285,9 +252,7 @@ func canonicalizeParamDefault(v any) (*string, error) {
 	case int64:
 		s = strconv.FormatInt(t, 10)
 	case float64:
-		// 'f' (not 'g') so integer-valued and large floats render without
-		// exponent notation — a number default reaches the program as the plain
-		// digits the operator wrote (1e21 → 1000…000, 1.0 → "1"), not "1e+21".
+		// 'f' rather than 'g', so the program gets plain digits and not "1e+21".
 		s = strconv.FormatFloat(t, 'f', -1, 64)
 	default:
 		return nil, fmt.Errorf("default must be a string, number, or bool")
@@ -295,10 +260,8 @@ func canonicalizeParamDefault(v any) (*string, error) {
 	return &s, nil
 }
 
-// toTaskCore parses the shared wire fields into a model.Task skeleton with
-// name/kind stamped and the compose backend resolved. Callers layer their
-// task-only / service-only fields on top. label ("task" or "service") names
-// the entry kind in error messages.
+// toTaskCore parses the shared wire fields into a model.Task. label ("task" or
+// "service") is for error messages.
 func (w *taskServiceWireCore) toTaskCore(name, label string, kind model.TaskKind) (model.Task, error) {
 	forUnit := fmt.Sprintf(" for %s %q", label, name)
 	var err error
@@ -313,9 +276,7 @@ func (w *taskServiceWireCore) toTaskCore(name, label string, kind model.TaskKind
 	if err != nil {
 		return model.Task{}, err
 	}
-	// A nil Failures leaves the spec unset so ApplyDefaults inherits [defaults];
-	// a present list is parsed now and resolved against the inherited matcher at
-	// ApplyDefaults time (a delta needs that base; an absolute list replaces it).
+	// Resolved in ApplyDefaults, because a delta needs the [defaults] base.
 	var failureSpec *model.FailureSpec
 	if w.Failures != nil {
 		failureSpec, err = model.ParseFailures(w.Failures)
@@ -359,9 +320,9 @@ func (w *taskServiceWireCore) toTaskCore(name, label string, kind model.TaskKind
 	return task, nil
 }
 
-// applySDK routes the unit to the connected app when `sdk` is set. The
-// keys that only shape a process RunWisp starts are rejected next to it, while
-// their explicit values are still visible (ApplyDefaults later fills in shell).
+// applySDK rejects the keys that only shape a process RunWisp starts. It runs
+// here because ApplyDefaults later fills in shell, which would hide whether the
+// operator set it.
 func (w *taskServiceWireCore) applySDK(task *model.Task, name, label string) error {
 	if !w.SDK {
 		return nil
@@ -387,13 +348,9 @@ func (w *taskServiceWireCore) applySDK(task *model.Task, name, label string) err
 	return nil
 }
 
-// applyComposeBackend routes the task through the compose backend when
-// compose_file is set, rejecting host-process-only keys (shell/umask/user) that
-// have no meaning for a `docker compose` run. compose_service alone is the
-// sidecar form: it execs into a running service of the compose project RunWisp
-// itself runs in, and so needs `run`. Both checks run here, where the raw
-// explicit values are still visible (applyInheritedDefaults later erases the
-// explicit-vs-default signal by filling in shell = /bin/sh).
+// applyComposeBackend rejects the host-only keys (shell, umask, user); like
+// applySDK it needs their raw values. compose_service without compose_file
+// execs into the compose project RunWisp itself runs in, so it needs `run`.
 func (w *taskServiceWireCore) applyComposeBackend(task *model.Task, name, label string) error {
 	if w.ComposeFile == "" && w.ComposeService == "" {
 		return nil
@@ -425,13 +382,9 @@ func (w *taskServiceWireCore) applyComposeBackend(task *model.Task, name, label 
 	if mode == model.ComposeModeExec {
 		command = w.Run
 	}
-	// No project name: compose resolves it as a hand-typed `docker compose -f …`
-	// would (COMPOSE_PROJECT_NAME, the file's top-level `name:`, or its
-	// directory), so the unit lands in the stack the file describes. Exec finds
-	// the stack's running container, and a fresh `run` container joins the
-	// stack's network and named volumes. Naming the project after the unit put
-	// it in a namespace of its own, where `db` did not resolve and `pgdata` was
-	// a new, empty volume.
+	// No project name: compose resolves it as for a hand-typed `docker compose
+	// -f`, so the unit lands in the stack the file describes. A name of our own
+	// would isolate it from the stack's network and named volumes.
 	task.ExecutionDef = &model.ComposeExecution{
 		File:    w.ComposeFile,
 		Service: svc,
@@ -445,13 +398,8 @@ func (w *taskServiceWireCore) applyComposeBackend(task *model.Task, name, label 
 	return nil
 }
 
-// resolveComposeMode decides between exec-into-the-running-container and
-// start-a-fresh-one for a compose-backed unit.
-//
-// The default depends on `run`: with a command, exec into the already-running
-// container; without one there is nothing to exec, so start a fresh container
-// running the service's own compose-declared command. "Fresh container, my
-// command" is available explicitly via compose_mode = "run".
+// resolveComposeMode defaults to exec when there is a `run` command, else to a
+// fresh container running the service's own command.
 func (w *taskServiceWireCore) resolveComposeMode(name, label string) (string, error) {
 	hasRun := strings.TrimSpace(w.Run) != ""
 
@@ -477,17 +425,13 @@ func (w *taskServiceWireCore) resolveComposeMode(name, label string) (string, er
 	}
 }
 
-// taskWire is the over-the-wire [tasks.*] shape used only during TOML decoding.
 type taskWire struct {
 	taskServiceWireCore
 
-	// OnOverlap decodes on [tasks.*] only: a service's copy count is
-	// `instances`, and it never runs a second overlapping instance (its
-	// resolved OnOverlap is always PolicySkip — see applyServiceDefaults).
+	// OnOverlap is task-only: a service never runs a second overlapping
+	// instance.
 	OnOverlap model.ConcurrencyPolicy `toml:"on_overlap,omitempty"`
 
-	// Params declares per-execution inputs, valid only on [tasks.*] — services
-	// are never manually triggered.
 	Params []paramWire `toml:"params,omitempty"`
 
 	Cron     string `toml:"cron,omitempty"`
@@ -495,15 +439,12 @@ type taskWire struct {
 	Jitter   string `toml:"jitter,omitempty"`
 	// WarnAfter is task-only: a service has no end to run long past.
 	WarnAfter string `toml:"warn_after,omitempty"`
-	// CatchUp is *int so an explicit `catch_up = 0` (skip) is distinguishable from
-	// an omitted key (nil, inherits the default).
+	// Nil when omitted; an explicit 0 skips missed ticks.
 	CatchUp *int `toml:"catch_up,omitempty"`
-	// RunOnStart is a boolean or a mode string ("daemon" / "boot"), so it
-	// decodes as any and is resolved by parseRunOnStart. Exempt from ${...}
-	// substitution: the expander cannot write through an interface.
+	// RunOnStart is a boolean or a mode string, see parseRunOnStart. The
+	// expander can't write through an `any`, hence expand:"-".
 	RunOnStart any `toml:"run_on_start,omitempty" expand:"-"`
-	// Autostart is a pointer so an omitted key (nil → default true) is
-	// distinguishable from an explicit `autostart = false`.
+	// Nil (omitted) means true.
 	Autostart *bool `toml:"autostart,omitempty"`
 
 	MaxConcurrent int  `toml:"max_concurrent,omitempty"`
@@ -513,11 +454,10 @@ type taskWire struct {
 	RetryDelay    string             `toml:"retry_delay,omitempty"`
 	RetryBackoff  model.BackoffCurve `toml:"retry_backoff,omitempty"`
 
-	// Agent and the keys after it start an AI agent CLI after the command, or
-	// instead of one. See applyAgent.
+	// The agent keys start an AI agent CLI after the command, or instead of
+	// one.
 	Agent string `toml:"agent,omitempty"`
-	// Prompt keeps ${NAME} for the task's own env params (expandPrompt):
-	// each run fills those in.
+	// Prompt keeps ${NAME} for the task's own env params (expandPrompt).
 	Prompt           string `toml:"prompt,omitempty" expand:"-"`
 	AgentWhen        string `toml:"agent_when,omitempty"`
 	AgentPermissions string `toml:"agent_permissions,omitempty"`
@@ -569,10 +509,10 @@ func (w *taskWire) toTask(name string) (model.Task, error) {
 	return task, nil
 }
 
-// checkTaskAutostart rejects autostart = false where the paused schedule it
-// asks for can't exist, could never be resumed, or is undercut by a run at
-// every start. It runs at decode time, where autostart is known to come from
-// the operator's TOML rather than a zero-valued Task built in code.
+// checkTaskAutostart rejects autostart = false where a paused schedule can't
+// exist, could never be resumed, or is undercut by a run at every start. It runs
+// at decode time, where false is known to come from the operator rather than
+// from a zero-valued Task.
 func checkTaskAutostart(task *model.Task) error {
 	if task.Autostart {
 		return nil
@@ -588,8 +528,7 @@ func checkTaskAutostart(task *model.Task) error {
 	return nil
 }
 
-// parseRunOnStart resolves the run_on_start value: true is shorthand for
-// "daemon", false and absent mean off (empty mode).
+// parseRunOnStart: true is shorthand for "daemon"; false and absent mean off.
 func parseRunOnStart(v any) (model.RunOnStartMode, error) {
 	switch v := v.(type) {
 	case nil:
@@ -610,26 +549,21 @@ func parseRunOnStart(v any) (model.RunOnStartMode, error) {
 
 const runOnStartValid = `valid values are true, false, "daemon", and "boot"`
 
-// serviceWire is the over-the-wire shape for [services.*] entries. Services are
-// not cron-driven, so cron and catch_up are omitted, and they have no
-// on_overlap, max_concurrent or max_queued: instance count is governed by
-// `instances`.
 type serviceWire struct {
 	taskServiceWireCore
 	serviceSupervisionWire
 
 	Instances int `toml:"instances,omitempty"`
 
-	// DependsOn names other services that must become healthy before this one
-	// starts at boot. Valid only on [services.*] — a task has no boot ordering.
+	// DependsOn names services that must become healthy before this one starts
+	// at boot.
 	DependsOn []string `toml:"depends_on,omitempty"`
 
 	HealthCheck *healthCheckWire `toml:"health_check,omitempty"`
 }
 
-// healthCheckWire mirrors [services.*.health_check]. It declares exactly the
-// [tasks.*] keys a probe accepts, under the same names so they read and parse
-// the same, and nothing else — strict decoding rejects every other task key.
+// healthCheckWire declares exactly the [tasks.*] keys a probe accepts, so strict
+// decoding rejects the others.
 type healthCheckWire struct {
 	processWire
 	envWire
@@ -639,27 +573,22 @@ type healthCheckWire struct {
 	Timeout  string   `toml:"timeout,omitempty"`
 	Failures []string `toml:"failures,omitempty"`
 
-	// RetryAttempts is a pointer so an explicit `retry_attempts = 0` (unhealthy
-	// on the first failed check) is distinguishable from an omitted key, which
-	// resolves to DefaultHealthCheckRetryAttempts rather than a task's 0.
+	// Nil when omitted, which resolves to DefaultHealthCheckRetryAttempts; an
+	// explicit 0 means unhealthy on the first failed check.
 	RetryAttempts *int               `toml:"retry_attempts,omitempty"`
 	RetryDelay    string             `toml:"retry_delay,omitempty"`
 	RetryBackoff  model.BackoffCurve `toml:"retry_backoff,omitempty"`
 }
 
-// healthCheckTask builds the service's probe as a task, through the same
-// taskWire.toTask every [tasks.*] entry goes through. A host probe inherits the
-// service's host exec keys it leaves unset, so the check runs where and as the
-// service does; its env/secrets merge over the service's in ApplyDefaults, once
-// both sides have their env_file layers resolved. A compose probe (compose_file
-// set) inherits nothing, exactly like a compose-backed task.
+// healthCheckTask builds the probe through the same toTask as every [tasks.*]
+// entry. A host probe inherits the service's exec keys it leaves unset, so it
+// runs where and as the service does. A compose probe inherits nothing.
 func (w *serviceWire) healthCheckTask(name string) (*model.Task, error) {
 	hc := w.HealthCheck
 	if hc == nil {
 		return nil, nil
 	}
-	// A probe checks the service's running container; `run` mode would start a
-	// fresh one per check under a project named after the probe.
+	// `run` mode would check a fresh container instead of the service's own.
 	if hc.ComposeMode == model.ComposeModeRun {
 		return nil, fmt.Errorf("health_check for service %q: compose_mode = %q is not supported; a probe execs into a running container (compose_mode = %q)",
 			name, model.ComposeModeRun, model.ComposeModeExec)
@@ -718,7 +647,6 @@ func (w *serviceWire) toTask(name string) (model.Task, error) {
 	return task, nil
 }
 
-// defaultsWire mirrors [defaults] before parsing.
 type defaultsWire struct {
 	Timeout      string `toml:"timeout,omitempty"`
 	Jitter       string `toml:"jitter,omitempty"`
@@ -731,8 +659,7 @@ type defaultsWire struct {
 	KeepSkips    *int   `toml:"keep_skips,omitempty"`
 	KeepFor      string `toml:"keep_for,omitempty"`
 	HealthyAfter string `toml:"healthy_after,omitempty"`
-	// RestartAttempts is a pointer so an explicit `restart_attempts = 0` in
-	// [defaults] is distinguishable from an omitted key.
+	// Nil when omitted, as in serviceSupervisionWire.
 	RestartAttempts *int   `toml:"restart_attempts,omitempty"`
 	RestartDelay    string `toml:"restart_delay,omitempty"`
 	RestartBackoff  string `toml:"restart_backoff,omitempty"`
@@ -740,8 +667,6 @@ type defaultsWire struct {
 	CatchUp      *int   `toml:"catch_up,omitempty"`
 	GracefulStop string `toml:"graceful_stop,omitempty"`
 
-	// Failures is the global default failure classification; a task may override
-	// it. nil leaves the built-in default set (see model.DefaultFailureTokens).
 	Failures []string `toml:"failures,omitempty"`
 
 	Env         map[string]string `toml:"env,omitempty"`
@@ -765,9 +690,7 @@ func (w *defaultsWire) toDefaults() (Defaults, error) {
 	if err != nil {
 		return Defaults{}, err
 	}
-	// [defaults] always resolves to a concrete failure classification: the
-	// built-in default, replaced or delta-adjusted by the operator's `failures`
-	// list. Tasks that leave `failures` unset inherit this resolved matcher.
+	// Always resolved, so tasks without `failures` have something to inherit.
 	failures := model.DefaultFailures()
 	if w.Failures != nil {
 		spec, perr := model.ParseFailures(w.Failures)
@@ -801,7 +724,6 @@ func (w *defaultsWire) toDefaults() (Defaults, error) {
 	}, nil
 }
 
-// storageWire mirrors [storage] before parsing.
 type storageWire struct {
 	MaxSize      string `toml:"max_size,omitempty"`
 	MinFreeSpace string `toml:"min_free_space,omitempty"`
@@ -822,48 +744,33 @@ func (w *storageWire) toStorage() (Storage, error) {
 	}, nil
 }
 
-// daemonWire mirrors [daemon] before parsing — the duration string for
-// shutdown_timeout is parsed at config-load time.
+// daemonWire is the [daemon] table.
 //
-// Include and IncludeCron are consumed entirely at load time by loadWithIncludes
-// (glob, merge) and are deliberately absent from the Daemon model: they never
-// reach the API, UI, or any runtime consumer — the merged task set is the only
-// observable result. That absence is what makes editing either one a *reloadable*
-// change: checkNonReloadable compares the Daemon structs, so a field there would
-// make adding a crontab require a restart. Only the root config may set them;
-// either key in an included file is a hard error.
+// Include and IncludeCron are deliberately absent from the Daemon model:
+// runtime.CheckNonReloadable compares Daemon structs, so a field there would make adding
+// a crontab require a restart.
 type daemonWire struct {
 	Name            string `toml:"name,omitempty"`
 	ShutdownTimeout string `toml:"shutdown_timeout,omitempty"`
 	ExternalURL     string `toml:"external_url,omitempty"`
-	// CheckUpdates is a pointer so an omitted key (nil → default true) is
-	// distinguishable from an explicit `check_updates = false`.
+	// Nil (omitted) means true.
 	CheckUpdates *bool  `toml:"check_updates,omitempty"`
 	HeartbeatURL string `toml:"heartbeat_url,omitempty"`
 	LogOutput    bool   `toml:"log_output,omitempty"`
-	// MetricsEnabled is a pointer for the same reason as CheckUpdates: an
-	// omitted key (nil → implied by metrics_listen) must be distinguishable
-	// from an explicit `metrics_enabled = false`, which is a conflicting
-	// intent once metrics_listen is also set (see toDaemon).
-	MetricsEnabled *bool    `toml:"metrics_enabled,omitempty"`
-	MetricsListen  string   `toml:"metrics_listen,omitempty"`
-	TLS            string   `toml:"tls,omitempty"`
-	TLSCert        string   `toml:"tls_cert,omitempty"`
-	TLSKey         string   `toml:"tls_key,omitempty"`
-	TrustedProxies []string `toml:"trusted_proxies,omitempty"`
-	// APITokens and ViewerAPITokens are static bearer tokens for the REST API,
-	// full and read-only. Operators feed them through ${VAR} substitution.
+	// Nil (omitted) means implied by metrics_listen.
+	MetricsEnabled  *bool    `toml:"metrics_enabled,omitempty"`
+	MetricsListen   string   `toml:"metrics_listen,omitempty"`
+	TLS             string   `toml:"tls,omitempty"`
+	TLSCert         string   `toml:"tls_cert,omitempty"`
+	TLSKey          string   `toml:"tls_key,omitempty"`
+	TrustedProxies  []string `toml:"trusted_proxies,omitempty"`
 	APITokens       []string `toml:"api_tokens,omitempty"`
 	ViewerAPITokens []string `toml:"viewer_api_tokens,omitempty"`
 	Include         []string `toml:"include,omitempty"`
 	IncludeCron     []string `toml:"include_cron,omitempty"`
-	// MaxAgents is a pointer so an explicit 0 is rejected instead of read as
-	// unset.
-	MaxAgents *int `toml:"max_agents,omitempty"`
-	// Timezone is the daemon-wide IANA zone used to evaluate cron expressions
-	// for any task that doesn't pin its own. A reload re-bases the schedules
-	// onto a new zone (Scheduler.SetLocation).
-	Timezone string `toml:"timezone,omitempty"`
+	// Nil when omitted, so an explicit 0 can be rejected.
+	MaxAgents *int   `toml:"max_agents,omitempty"`
+	Timezone  string `toml:"timezone,omitempty"`
 }
 
 func (w *daemonWire) toDaemon() (Daemon, error) {
@@ -883,10 +790,8 @@ func (w *daemonWire) toDaemon() (Daemon, error) {
 	if err != nil {
 		return Daemon{}, err
 	}
-	// A dedicated metrics_listen implies metrics are enabled — the endpoint has
-	// no other purpose, so there's no reason to make the operator also flip
-	// metrics_enabled. An explicit metrics_enabled = false alongside it is a
-	// contradiction the operator needs to resolve, not a silent "listen wins".
+	// metrics_listen implies metrics are enabled, so an explicit false next to
+	// it is a contradiction rather than a silent winner.
 	if w.MetricsEnabled != nil && !*w.MetricsEnabled && metricsListen != "" {
 		return Daemon{}, fmt.Errorf("invalid [daemon]: metrics_enabled = false cannot be combined with metrics_listen; remove metrics_listen, or drop metrics_enabled to let it stay implied")
 	}
@@ -923,10 +828,8 @@ func (w *daemonWire) toDaemon() (Daemon, error) {
 	}, nil
 }
 
-// parseTrustedProxies validates each trusted-proxy entry ([daemon]
-// trusted_proxies or RUNWISP_TRUSTED_PROXIES) and returns the normalised CIDRs,
-// dropping blanks. Catch-all ranges are rejected here so `runwisp validate`
-// catches them before a restart.
+// parseTrustedProxies returns the normalised CIDRs, dropping blanks. Catch-all
+// ranges are rejected here so `runwisp validate` finds them.
 func parseTrustedProxies(entries []string) ([]string, error) {
 	if len(entries) == 0 {
 		return nil, nil
@@ -944,10 +847,8 @@ func parseTrustedProxies(entries []string) ([]string, error) {
 	return out, nil
 }
 
-// notifyWire mirrors the [notify] block before parsing. GlobalNotifiers is a
-// pointer so we can distinguish "key omitted" (apply built-in default of
-// ["inapp"]) from "key set to []" (operator explicitly opted out of the
-// in-app safety net).
+// notifyWire's GlobalNotifiers is a pointer because an omitted key means
+// ["inapp"], while an explicit [] turns the global channels off.
 type notifyWire struct {
 	RetryBudget       string    `toml:"retry_budget,omitempty"`
 	GlobalNotifiers   *[]string `toml:"global_notifiers,omitempty"`
@@ -957,7 +858,6 @@ type notifyWire struct {
 	CoalesceLimit     int       `toml:"coalesce_limit,omitempty"`
 }
 
-// routeWire is one [[route]] block before validation.
 type routeWire struct {
 	Match     routeMatchWire `toml:"match"`
 	Notifiers []string       `toml:"notifiers"`

@@ -20,35 +20,24 @@ import (
 
 var allowedNotifierTypes = []string{"slack", "discord", "telegram", "smtp", "sendmail", "ntfy", "gotify", "pushover", "webhook"}
 
-// ntfyTopicPattern is the topic shape an ntfy server accepts.
 var ntfyTopicPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
-// allowedSMTPTLSModes enumerates the values accepted for [notifiers.*].tls_mode. An
-// empty string falls back to a port-derived default (465 → implicit; everything
-// else → starttls).
+// allowedSMTPTLSModes: an empty tls_mode defaults by port (465 → implicit,
+// everything else → starttls).
 var allowedSMTPTLSModes = []string{"starttls", "implicit", "off"}
 
 const (
-	inappNotifierID      = "inapp"
-	notifyTokenSeparator = ":"
-	// defaultKeepNotifications is the in-app notification cap applied when
-	// notify.keep_notifications is omitted from TOML.
+	inappNotifierID          = "inapp"
+	notifyTokenSeparator     = ":"
 	defaultKeepNotifications = 1024
-	// defaultKeepFor is the age limit applied when
-	// notify.keep_for is omitted from TOML.
-	defaultKeepFor = 90 * 24 * time.Hour
-	// defaultCoalesceLimit is the coalescing ring size applied when
-	// notify.coalesce_limit is omitted. It drives both the in-app occurrence
-	// ring and the outbound "force-forward every N suppressed events" cadence,
-	// so it must be resolved here rather than left 0 (outbound treats 0 as
-	// "never force-forward").
+	defaultKeepFor           = 90 * 24 * time.Hour
+	// defaultCoalesceLimit must be resolved here rather than left 0: outbound
+	// coalescing reads 0 as "never force-forward".
 	defaultCoalesceLimit = 10
 )
 
-// parseNotifyToken splits a notify destination token into its parent notifier
-// id and an optional inline target override. "slack-ops:#alerts" returns
-// ("slack-ops", "#alerts", true); "slack-ops" returns ("slack-ops", "", false).
-// An override on "inapp" is rejected later, by resolveInlineToken.
+// parseNotifyToken splits "slack-ops:#alerts" into the notifier id and the
+// inline target override.
 func parseNotifyToken(s string) (parentID, override string, hasOverride bool) {
 	s = strings.TrimSpace(s)
 	before, after, found := strings.Cut(s, notifyTokenSeparator)
@@ -58,9 +47,8 @@ func parseNotifyToken(s string) (parentID, override string, hasOverride bool) {
 	return strings.TrimSpace(before), strings.TrimSpace(after), true
 }
 
-// toNotifyConfig translates the raw [notifiers.<id>], [[route]],
-// [notify], and per-task `notify` shorthands into a
-// resolved-but-not-secret-substituted NotifyConfig.
+// toNotifyConfig builds the NotifyConfig from [notifiers.*], [[route]],
+// [notify] and every unit's `notify` list.
 func (t *tomlConfig) toNotifyConfig(taskNames, serviceNames []string) (NotifyConfig, error) {
 	out := NotifyConfig{
 		GlobalNotifiers:   resolveGlobalNotifiers(t.Notify.GlobalNotifiers),
@@ -106,8 +94,6 @@ func (t *tomlConfig) toNotifyConfig(taskNames, serviceNames []string) (NotifyCon
 	return out, nil
 }
 
-// applyNotifyDurations parses the [notify] duration knobs and stamps them onto
-// out, applying the documented default when keep_for is omitted.
 func (t *tomlConfig) applyNotifyDurations(out *NotifyConfig) error {
 	if t.Notify.RetryBudget != "" {
 		d, err := parseDuration(t.Notify.RetryBudget)
@@ -134,11 +120,8 @@ func (t *tomlConfig) applyNotifyDurations(out *NotifyConfig) error {
 	return nil
 }
 
-// buildNotifierSpecs translates the raw [notifiers.<id>] entries into
-// NotifierSpec rows on out, in sorted-id order for deterministic output.
-// ID-shape rules (non-empty, not the reserved "inapp", no inline override
-// separator) are enforced here so the rest of the pipeline can trust the
-// result.
+// buildNotifierSpecs copies the notifiers in sorted-id order and enforces the
+// id rules, so later steps can trust them.
 func buildNotifierSpecs(notifiers map[string]*NotifierSpec, out *NotifyConfig) error {
 	for _, id := range slices.Sorted(maps.Keys(notifiers)) {
 		n := notifiers[id]
@@ -162,19 +145,13 @@ func buildNotifierSpecs(notifiers map[string]*NotifierSpec, out *NotifyConfig) e
 	return nil
 }
 
-// expandInlineTokens walks every route's notify list, finds tokens of the form
-// "<id>:<override>", and synthesises a NotifierSpec per unique token by cloning
-// the parent notifier's credentials and replacing its target (Slack channel or
-// Telegram chat_id). The synthetic spec's ID is the literal token, so route
-// references already match — no rewriting needed.
+// expandInlineTokens adds a NotifierSpec for every "<id>:<override>" token in
+// the routes: the parent's credentials with another target. Its ID is the
+// literal token, so routes already match, and user ids can't contain ":", so it
+// can't collide with one.
 //
-// User-declared notifier IDs cannot contain ":" (enforced earlier), so synthetic
-// IDs cannot collide with user IDs. Tokens are deduped: "slack:#ops" referenced
-// from three tasks produces one synthetic spec. Seeding the seen-set from the
-// existing notifier IDs makes this idempotent — calling it again after more
-// routes were appended (compose per-service notify sugar rides this) only
-// resolves the new tokens, since an earlier pass's synthetic specs are already
-// in out.Notifiers and get skipped.
+// Idempotent: known ids are skipped, so it can run again after compose blocks
+// append more routes.
 func expandInlineTokens(out *NotifyConfig) error {
 	parentByID := make(map[string]*NotifierSpec, len(out.Notifiers))
 	seen := make(map[string]struct{}, len(out.Notifiers))
@@ -197,9 +174,8 @@ func expandInlineTokens(out *NotifyConfig) error {
 	return nil
 }
 
-// resolveInlineToken returns a synthesised NotifierSpec for an "id:override"
-// notify token. It returns (_, false, nil) when the token has no override or
-// when an identical token was already resolved on a prior route.
+// resolveInlineToken returns false when the token has no override or was
+// resolved already.
 func resolveInlineToken(tok string, parentByID map[string]*NotifierSpec, seen map[string]struct{}) (NotifierSpec, bool, error) {
 	parentID, override, hasOverride := parseNotifyToken(tok)
 	if !hasOverride {
@@ -230,10 +206,8 @@ func resolveInlineToken(tok string, parentByID map[string]*NotifierSpec, seen ma
 	return spec, true, nil
 }
 
-// cloneNotifierWithOverride copies a parent NotifierSpec, assigns a synthetic
-// ID, and replaces the type-specific target (Slack channel, Telegram chat_id,
-// SMTP recipient, ntfy topic, Pushover user key) with the override. Returns an error for types that have no
-// overridable target.
+// cloneNotifierWithOverride copies parent with another target. It fails for
+// types that have no target to override.
 func cloneNotifierWithOverride(parent NotifierSpec, syntheticID, override string) (NotifierSpec, error) {
 	spec := parent
 	spec.ID = syntheticID
@@ -271,13 +245,8 @@ func cloneNotifierWithOverride(parent NotifierSpec, syntheticID, override string
 	return spec, nil
 }
 
-// resolveGlobalNotifiers applies the documented precedence:
-//   - omitted: ["inapp"] (the zero-config safety net)
-//   - explicit []: no global channels — operator opted out of any built-in route
-//   - explicit list: that list verbatim, deduped of empties
-//
-// The returned slice is always non-nil so downstream code can treat it
-// uniformly; an empty slice means "nothing to append", not "use built-in".
+// resolveGlobalNotifiers: omitted means ["inapp"], an explicit [] means no
+// global channels. Never returns nil.
 func resolveGlobalNotifiers(raw *[]string) []string {
 	if raw == nil {
 		return []string{inappNotifierID}
@@ -292,13 +261,9 @@ func resolveGlobalNotifiers(raw *[]string) []string {
 	return out
 }
 
-// alertRoutes is the pair of synthetic routes behind every built-in alert
-// destination: runs the task's `failures` policy classifies as failures, plus
-// the non-failure alerts: runs still going past `warn_after` (long_running), an
-// agent waiting for approval (needs_input) and a success after a failed run
-// (recovered). One
-// constructor so the catch-all and the per-task `notify` sugar can't drift
-// apart on what they carry.
+// alertRoutes is what every built-in alert destination carries: classified
+// failures, plus long-running, needs-input and recovered. Shared so the
+// catch-all and per-task `notify` can't drift apart.
 func alertRoutes(taskGlob string, notifiers []string) []NotificationRoute {
 	return []NotificationRoute{
 		{MatchFailure: true, TaskGlob: taskGlob, NotifierID: notifiers},
@@ -306,16 +271,9 @@ func alertRoutes(taskGlob string, notifiers []string) []NotificationRoute {
 	}
 }
 
-// appendCatchAllRoute installs the zero-config safety net: every run classified
-// as a failure, and every run still going past `warn_after`, fans out to every
-// channel in global_notifiers. With the default
-// ["inapp"], the bell in the Web UI and the footer in the TUI always light up.
-// With ["slack-ops"], every failure pages Slack. With [], no synthetic route is
-// added at all. The router deduplicates channel IDs across matching rules, so
-// this is harmless when the same task also has explicit notify sugar.
-// What counts as a failure is the per-task `failures` policy (MatchFailure on
-// the classified bit), so a task that demotes `missed` or promotes `stopped`
-// re-routes here automatically — no notify-side mute needed.
+// appendCatchAllRoute sends every task's alerts to global_notifiers; with [] it
+// adds nothing. The router deduplicates channels, so it overlaps harmlessly
+// with a task's own `notify`.
 func appendCatchAllRoute(out *NotifyConfig) {
 	if len(out.GlobalNotifiers) == 0 {
 		return
@@ -323,13 +281,9 @@ func appendCatchAllRoute(out *NotifyConfig) {
 	out.Routes = append(out.Routes, alertRoutes("", slices.Clone(out.GlobalNotifiers))...)
 }
 
-// appendNotifyRoute turns a unit's `notify` list into synthetic routes that
-// fire on the task's classified-failure bit (MatchFailure), so a missed run
-// reaches it by default and demoting `missed` silences it — no hand-authored
-// route rewrite, no notify-side mute — and on its long_running warning. Other
-// non-failure outcomes are routed with an explicit [[route]]. GlobalNotifiers
-// (typically ["inapp"]) are added so a per-unit slack route still lights up the
-// in-app bell unless the operator explicitly cleared the default.
+// appendNotifyRoute turns a unit's `notify` list into its alert routes.
+// GlobalNotifiers are added, so a per-unit Slack route still lights up the
+// in-app bell.
 func appendNotifyRoute(out *NotifyConfig, taskName string, notify []string) {
 	if len(notify) == 0 {
 		return
@@ -347,9 +301,6 @@ func mergeWithAppended(explicit, appended []string) []string {
 	return ids
 }
 
-// validateNotify enforces structural rules: unique IDs, correct types,
-// required per-type fields, route IDs reference a known notifier (or
-// "inapp"), kinds are recognized, glob is well-formed.
 func validateNotify(cfg *NotifyConfig) error {
 	if cfg == nil {
 		return nil
@@ -375,9 +326,6 @@ func validateNotify(cfg *NotifyConfig) error {
 	return nil
 }
 
-// validateNotifierSpecs runs per-spec structural checks (unique id, correct
-// type, type-specific required fields) and returns the set of declared ids
-// on success.
 func validateNotifierSpecs(specs []NotifierSpec) (map[string]struct{}, error) {
 	seenID := make(map[string]struct{}, len(specs))
 	for i := range specs {
@@ -398,12 +346,9 @@ func validateNotifierSpecs(specs []NotifierSpec) (map[string]struct{}, error) {
 	return seenID, nil
 }
 
-// validateNotifierFieldsForType rejects a type-specific field set on a notifier
-// whose declared type does not use it. The flat NotifierSpec unions every
-// provider's fields, so DisallowUnknownFields can't catch a field carried over
-// from another type (e.g. an SMTP block retyped to slack with host/port left
-// behind); this restores that strictness. Skipped for an unknown type, which
-// requireOneOf reports on its own. template_path is common to all types.
+// validateNotifierFieldsForType rejects a field the declared type doesn't use.
+// NotifierSpec unions every provider's fields, so strict decoding can't catch
+// one left over from another type.
 func validateNotifierFieldsForType(id, typ string, n *NotifierSpec) error {
 	if !slices.Contains(allowedNotifierTypes, typ) {
 		return nil
@@ -496,12 +441,8 @@ func validateSMTPNotifier(spec *NotifierSpec) error {
 	return validateSMTPAuth(spec)
 }
 
-// validateSendmailNotifier checks a local-MTA notifier. It shares the
-// addressing rules with SMTP and has no relay settings of its own: the MTA
-// already holds the host, the port and the credentials, which is the reason to
-// use it. sendmail_path is validated for shape only — whether the binary is
-// actually there is resolved at send time, since an MTA can be installed after
-// the daemon boots.
+// validateSendmailNotifier checks sendmail_path for shape only: an MTA can be
+// installed after the daemon boots.
 func validateSendmailNotifier(spec *NotifierSpec) error {
 	if p := strings.TrimSpace(spec.SendmailPath); p != "" && !path.IsAbs(p) {
 		return fmt.Errorf("notifier %q: sendmail_path %q must be an absolute path", spec.ID, p)
@@ -509,9 +450,8 @@ func validateSendmailNotifier(spec *NotifierSpec) error {
 	return validateMailAddresses(spec, "sendmail")
 }
 
-// validateMailAddresses checks the From/Reply-To/To/Cc/Bcc set shared by every
-// mail-shaped notifier. typeName appears in the messages so an operator is told
-// which type they got the requirement from.
+// validateMailAddresses is shared by every mail-shaped notifier; typeName
+// appears in its messages.
 func validateMailAddresses(spec *NotifierSpec, typeName string) error {
 	from := strings.TrimSpace(spec.From)
 	if from == "" {
@@ -586,8 +526,6 @@ func validateDiscordNotifier(spec *NotifierSpec) error {
 	return validateHTTPURL(spec.ID, "webhook_url", raw)
 }
 
-// validateNtfyNotifier checks an ntfy notifier. url is optional (the public
-// server is the default) and token is optional (public topics need none).
 func validateNtfyNotifier(spec *NotifierSpec) error {
 	topic := strings.TrimSpace(spec.Topic)
 	if topic == "" {
@@ -603,7 +541,7 @@ func validateNtfyNotifier(spec *NotifierSpec) error {
 }
 
 // validateNtfyTopic rejects a topic the ntfy server would refuse. scope
-// prefixes the message (a notifier or an inline notify token).
+// prefixes the message.
 func validateNtfyTopic(scope, topic string) error {
 	if !ntfyTopicPattern.MatchString(topic) {
 		return fmt.Errorf("%s: ntfy topic %q must be 1-64 letters, digits, '-' or '_'", scope, topic)
@@ -651,8 +589,6 @@ func validateWebhookNotifier(spec *NotifierSpec) error {
 	return nil
 }
 
-// validateHTTPURL checks that raw parses as an absolute http(s) URL with a
-// host. key names the offending TOML key in error messages.
 func validateHTTPURL(notifierID, key, raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil {
@@ -690,10 +626,8 @@ func validateRoute(idx int, r NotificationRoute, known map[string]struct{}) erro
 			allNeverFailure = false
 		}
 	}
-	// MatchOutcomes ORs across match.kinds, so match.failure = true only
-	// dead-ends the whole route when every listed kind can never carry the
-	// classified-failure bit; a mix (e.g. "succeeded", "failed") still fires
-	// on its live branch.
+	// kinds are ORed, so match.failure = true only dead-ends the route when
+	// none of them can ever be a classified failure.
 	if r.MatchFailure && allNeverFailure {
 		return fmt.Errorf("%s: match.failure = true can never be true for match.kinds = %q; drop match.failure or remove those kinds from match.kinds", scope, r.Kinds)
 	}
@@ -713,8 +647,7 @@ func validateRoute(idx int, r NotificationRoute, known map[string]struct{}) erro
 	return nil
 }
 
-// matchesTask reports whether the route is for the named task; one without a
-// task glob is for all of them.
+// matchesTask is true for every task when the route has no task glob.
 func (r NotificationRoute) matchesTask(name string) bool {
 	if r.TaskGlob == "" {
 		return true
@@ -723,11 +656,9 @@ func (r NotificationRoute) matchesTask(name string) bool {
 	return ok
 }
 
-// staleRouteWarnings names each [[route]] whose match.task glob matches no task.
-// A task renamed by an import or removed from the file would otherwise leave
-// its routes matching nothing, silently. Runs once every task is in place
-// (includes, cron sources, compose), so a route aimed at an imported job is
-// never flagged.
+// staleRouteWarnings names each [[route]] whose task glob matches nothing, e.g.
+// after a rename. It must run once every task is in place (includes, cron
+// sources, compose).
 func staleRouteWarnings(cfg *Config) []string {
 	var out []string
 	for _, r := range cfg.Notify.Routes {

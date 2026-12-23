@@ -16,20 +16,11 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
 
-// loadWithIncludes merges the decoded root config with any files pulled in via
-// [daemon].include, returning the merged result as a Config plus an entrySources
-// map so later path resolution honors each entry's origin file.
-//
-// Merge semantics:
-//   - collections ([tasks.*], [services.*], [compose.*], [[route]]) accumulate
-//     — root first, then matched globs in lexicographic order;
-//   - [notifiers.*] merges by id — a duplicate id across files is a hard error
-//     naming both files, same as a duplicate task/service/compose-alias name;
-//   - a task / service / compose-alias name defined in two files is a hard
-//     error naming both files;
-//   - singleton tables ([daemon], [storage], [defaults], [notify]) may appear
-//     only in the root — setting one in an included file is a hard error;
-//   - included files may not themselves include (flat-only).
+// loadWithIncludes merges the root config with the files [daemon].include
+// matches, root first, then in lexicographic order. A task, service,
+// compose-alias or notifier name defined twice is a hard error naming both
+// files. [daemon], [storage], [defaults] and [notify] are root-only, and an
+// included file can't include others.
 func loadWithIncludes(path string, root *tomlConfig) (*Config, entrySources, error) {
 	rootDir := filepath.Dir(path)
 	rootAbs, err := filepath.Abs(path)
@@ -53,9 +44,8 @@ func loadWithIncludes(path string, root *tomlConfig) (*Config, entrySources, err
 		}
 	}
 
-	// Cron sources merge after the TOML includes and before buildConfig, so
-	// defaults, validation, and the reload diff treat a cron-sourced task exactly
-	// like a hand-written one.
+	// Before buildConfig, so defaults, validation and the reload diff treat a
+	// cron-sourced task like a hand-written one.
 	cron, err := mergeCronSources(root, root.Daemon.IncludeCron, rootDir, path, src.byName, matched)
 	if err != nil {
 		return nil, entrySources{}, err
@@ -70,28 +60,20 @@ func loadWithIncludes(path string, root *tomlConfig) (*Config, entrySources, err
 	cfg.includeFiles = matched
 	cfg.includeGlobs = globs
 	cfg.cronMerge = cron
-	// After markProvenance, which is what says which tasks came from a crontab,
-	// and before Warnings can be asked anything. Skipped when nothing is reading
-	// crontabs, so a config with no include_cron never execs systemctl for an
-	// answer that could not change any decision.
+	// Needs markProvenance's result. Skipped without crontabs, so such a config
+	// never execs systemctl.
 	if len(cron.cronFiles) > 0 {
 		cfg.cronDaemon = cronprobe.Probe()
 	}
 	markCronHold(cfg)
-	// After buildConfig, so the notifier set is known: a crontab's MAILTO stops being
-	// something to report once the config can actually deliver mail.
+	// After buildConfig, so the notifiers that could deliver MAILTO are known.
 	dropAnsweredFindings(cfg)
 	return cfg, src, nil
 }
 
-// markProvenance stamps Task.Source and Task.SourceFile from each task's origin
-// file, so the API/UI can surface the "staged"/"cron" badge and the Promote
-// affordance, and so the TUI can name the file a definition actually lives in.
-//
-// Derived by exact path, not by basename, so a stray file named imported.toml
-// elsewhere is not mistaken for the staging file. Entries with no recorded origin
-// — compose-generated tasks — stay native. Re-derived every load, so promoting a
-// task into the root flips it to native on its own.
+// markProvenance stamps Task.Source and Task.SourceFile. It compares exact
+// paths, so an unrelated file named imported.toml isn't taken for the staging
+// file. Entries with no recorded origin (compose-generated) stay native.
 func markProvenance(cfg *Config, rootDir string, cronFiles map[string]bool) {
 	staging := StagingFilePath(rootDir)
 	for i := range cfg.Tasks {
@@ -110,21 +92,13 @@ func markProvenance(cfg *Config, rootDir string, cronFiles map[string]bool) {
 	}
 }
 
-// markCronHold stamps Task.HeldBy on the cron-sourced tasks a live system cron
-// daemon is still firing itself, so the scheduler leaves them alone. This is the
-// gate that makes double execution impossible rather than merely warned about:
-// both schedulers running the same job is invisible until a non-idempotent one
-// runs twice, and by then it has already happened.
+// markCronHold stamps Task.HeldBy on the tasks a live system cron still fires,
+// so the scheduler leaves them alone. This gate is what makes double execution
+// impossible rather than merely warned about.
 //
-// Per source file, not per machine. `include_cron` may legitimately point at a
-// crontab-format file cron never looks at (importer.CronOwnsPath); those jobs are
-// RunWisp's alone even while cron runs, and holding them would stop them for no
-// reason.
-//
-// Nothing persists a hold: it is re-derived from the machine every load, so
-// retiring cron is the whole cure. It assigns both ways (not set-only) because
-// WithCronHold re-runs it on a live config, where clearing a stale hold matters
-// as much as stamping a new one. Returns the names whose held-ness changed.
+// It decides per source file: a crontab-format file outside cron's own paths is
+// RunWisp's alone even while cron runs. It both sets and clears, because
+// WithCronHold re-runs it on a live config. Returns the names that changed.
 func markCronHold(cfg *Config) (changed []string) {
 	for i := range cfg.Tasks {
 		task := &cfg.Tasks[i]
@@ -140,25 +114,18 @@ func markCronHold(cfg *Config) (changed []string) {
 	return changed
 }
 
-// heldByLiveCron reports whether the scheduler that reads this file itself is
-// live: cron for its own crontabs, anacron for /etc/anacrontab.
+// heldByLiveCron asks about the scheduler that reads this file: cron, or
+// anacron for /etc/anacrontab.
 func heldByLiveCron(state cronprobe.State, file string) bool {
 	return state.Live && importer.CronOwnsPath(file) ||
 		state.AnacronLive && importer.AnacronOwnsPath(file)
 }
 
-// WithCronHold re-derives the cron holds against a fresh liveness answer and
-// returns a new config plus the names whose held-ness flipped. Nil changed means
-// nothing moved and the returned config can be ignored.
+// WithCronHold re-derives the holds against a fresh liveness answer, without
+// re-reading runwisp.toml. Nil changed means the returned config can be ignored.
 //
-// It never reads runwisp.toml, so config reload stays explicit: the only thing
-// re-derived is a fact about the machine.
-//
-// The copy is required. Reconciler hands &cfg.Tasks[i] straight into the
-// TaskRegistry, and those *model.Task values are read concurrently by the API,
-// the TUI and the Web UI; flipping HeldBy in place would be a data race. A new
-// Tasks slice is the same shape a reload produces, so the reconciler applies it
-// the same way.
+// It must copy the Tasks: the registry shares those pointers with concurrent
+// readers, so flipping HeldBy in place would be a data race.
 func WithCronHold(cfg *Config, state cronprobe.State) (updated *Config, changed []string) {
 	if cfg == nil {
 		return nil, nil
@@ -172,14 +139,13 @@ func WithCronHold(cfg *Config, state cronprobe.State) (updated *Config, changed 
 	if len(changed) == 0 {
 		return cfg, nil
 	}
-	// No schedule warnings to refresh: a hold only ever flips a cron-sourced
-	// task, and those never count toward a pile-up.
+	// A hold only affects cron-sourced tasks, which never count toward a
+	// pile-up, so the schedule warnings stay valid.
 	return &next, changed
 }
 
-// mergeIncludeFile reads and parses one included file, enforces the flat-only
-// (no nested include) and root-only-singleton rules, then folds its entries
-// into root. rootPath names the including file in error messages.
+// mergeIncludeFile folds one included file into root, rejecting nested includes
+// and root-only tables.
 func mergeIncludeFile(root *tomlConfig, incPath, rootPath string, byName map[string]string) error {
 	incDir := filepath.Dir(incPath)
 	data, err := os.ReadFile(incPath)
@@ -199,8 +165,8 @@ func mergeIncludeFile(root *tomlConfig, incPath, rootPath string, byName map[str
 	return mergeWire(root, inc, incPath, byName)
 }
 
-// entryNames returns the task, service, and compose-alias names declared in a
-// wire — the shared namespace that must stay collision-free across files.
+// entryNames returns the task, service and compose-alias names, which share one
+// namespace across files.
 func entryNames(w *tomlConfig) []string {
 	return slices.Concat(
 		slices.Collect(maps.Keys(w.Tasks)),
@@ -209,10 +175,8 @@ func entryNames(w *tomlConfig) []string {
 	)
 }
 
-// resolveIncludes expands each include pattern against the root config dir and
-// returns the resolved (absolute) patterns plus the deduplicated, lexically
-// sorted set of matched files. The root config is skipped if it matches its
-// own glob. Zero matches is not an error — an empty conf.d/ is fine.
+// resolveIncludes returns the absolute patterns and the sorted, deduplicated
+// matches without the root config itself. No matches is not an error.
 func resolveIncludes(patterns []string, rootDir, rootPath string) (resolvedGlobs, matched []string, err error) {
 	rootAbs, _ := filepath.Abs(rootPath)
 	seen := map[string]struct{}{}
@@ -232,12 +196,9 @@ func resolveIncludes(patterns []string, rootDir, rootPath string) (resolvedGlobs
 	return resolvedGlobs, matched, nil
 }
 
-// appendGlobHits absolutizes each glob hit and appends the new ones to matched,
-// skipping the root config itself and any already-seen path (seen is updated in
-// place). Paths are compared after resolving symlinks, so one file reached two
-// ways (Alpine's /var/spool/cron/crontabs is a symlink to /etc/crontabs) is read
-// once, under the first path that found it. A hit whose absolute path can't be
-// resolved is kept as-is.
+// appendGlobHits appends the new hits, skipping the root config. Symlinks are
+// resolved for the comparison, so one file reached two ways (Alpine links
+// /var/spool/cron/crontabs to /etc/crontabs) is read once.
 func appendGlobHits(matched, hits []string, rootAbs string, seen map[string]struct{}) []string {
 	for _, h := range hits {
 		ha, err := filepath.Abs(h)
@@ -260,11 +221,8 @@ func appendGlobHits(matched, hits []string, rootAbs string, seen map[string]stru
 	return matched
 }
 
-// assertNoSingletons rejects any singleton table set in an included file. Empty
-// (absent) tables decode to zero values, so reflect.IsZero distinguishes
-// "section present with content" from "section omitted". Called after the
-// nested-include check, so a stray [daemon].include is reported there with a
-// more specific message rather than as a generic [daemon] violation.
+// assertNoSingletons rejects a root-only table in an included file. It runs
+// after the nested-include check, whose message is more specific.
 func assertNoSingletons(inc *tomlConfig, file string) error {
 	sections := []struct {
 		name string
@@ -283,9 +241,6 @@ func assertNoSingletons(inc *tomlConfig, file string) error {
 	return nil
 }
 
-// mergeWire folds an included wire into the root: it accumulates the
-// collections and records each entry's origin, rejecting any task / service /
-// compose-alias name already claimed by another file.
 func mergeWire(root, inc *tomlConfig, incPath string, byName map[string]string) error {
 	if err := recordEntryOrigins(inc, incPath, byName); err != nil {
 		return err
@@ -298,10 +253,8 @@ func mergeWire(root, inc *tomlConfig, incPath string, byName map[string]string) 
 	return nil
 }
 
-// mergeNotifiers folds the included file's [notifiers.<id>] map into the root,
-// rejecting any id already declared by an earlier file. Notifier ids are their
-// own namespace, independent of task/service/compose-alias names, so this
-// duplicate check runs separately from recordEntryOrigins/byName.
+// mergeNotifiers rejects a duplicate id. Notifier ids are their own namespace,
+// separate from entry names.
 func mergeNotifiers(root, inc *tomlConfig, incPath string) error {
 	for id := range inc.Notifiers {
 		if _, dup := root.Notifiers[id]; dup {
@@ -312,15 +265,13 @@ func mergeNotifiers(root, inc *tomlConfig, incPath string) error {
 	return nil
 }
 
-// recordEntryOrigins records each of the included file's entry names against
-// its origin file, rejecting any name already claimed by another file. A name
-// repeated within the same file is left for buildConfig to report.
+// recordEntryOrigins rejects a name already claimed by another file. A repeat
+// within one file is left for buildConfig to report.
 func recordEntryOrigins(inc *tomlConfig, incPath string, byName map[string]string) error {
 	for _, name := range entryNames(inc) {
 		if prev, ok := byName[name]; ok {
 			if prev == incPath {
-				// Two tables in this same file share a name (e.g. [tasks.x] and
-				// [services.x]); let buildConfig report it with its own phrasing.
+				// Same file, e.g. [tasks.x] and [services.x].
 				continue
 			}
 			return fmt.Errorf("duplicate task/service name %q defined in both %s and %s", name, prev, incPath)
@@ -330,15 +281,12 @@ func recordEntryOrigins(inc *tomlConfig, incPath string, byName map[string]strin
 	return nil
 }
 
-// mergeEntryTables folds the included file's task/service/compose maps into the
-// root.
 func mergeEntryTables(root, inc *tomlConfig) {
 	mergeTable(&root.Tasks, inc.Tasks)
 	mergeTable(&root.Services, inc.Services)
 	mergeTable(&root.Compose, inc.Compose)
 }
 
-// mergeTable copies src's entries into dst, allocating it on first use.
 func mergeTable[V any](dst *map[string]V, src map[string]V) {
 	if *dst == nil {
 		*dst = make(map[string]V, len(src))

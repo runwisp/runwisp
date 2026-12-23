@@ -9,16 +9,12 @@ import (
 	"os/exec"
 )
 
-// Runner is the subprocess seam used by the installer. Production
-// uses execRunner which shells out via os/exec; tests use FakeRunner
-// so they never spawn real systemctl/loginctl/launchctl processes.
+// Runner is the subprocess seam.
 type Runner interface {
-	// Run executes name with args. stdout/stderr are returned even
-	// when err is non-nil (so the caller can surface diagnostics).
+	// Run returns stdout and stderr even when err is non-nil.
 	Run(ctx context.Context, name string, args ...string) (stdout, stderr []byte, err error)
 }
 
-// execRunner is the production Runner.
 type execRunner struct{}
 
 func (execRunner) Run(ctx context.Context, name string, args ...string) ([]byte, []byte, error) {

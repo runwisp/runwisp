@@ -5,34 +5,28 @@ package config
 
 import "strings"
 
-// This file holds the config templates RunWisp scaffolds from. They are content,
-// not I/O: internal/configedit owns writing them to disk, so the loader package
-// stays a pure reader.
+// The config templates RunWisp scaffolds from. internal/configedit writes them
+// to disk; this package only reads.
 
-// ComposeStarterConfig returns the runwisp.toml that imports an adjacent
-// docker-compose file. composeFilename is the basename of the discovered compose
-// file (e.g. "docker-compose.yml"); alias is the [compose.<alias>] block name
-// (usually the parent directory name, sanitized).
+// ComposeStarterConfig returns a runwisp.toml that imports the compose file
+// next to it as [compose.<alias>].
 func ComposeStarterConfig(composeFilename, alias string) string {
 	return fillCompose(composeStarterConfig, composeFilename, alias)
 }
 
-// ComposeJobsStarterConfig returns the runwisp.toml for a stack that keeps
-// running under `docker compose up`: RunWisp only schedules jobs in it. The
-// example jobs are commented out, since which service they target is the
-// operator's call.
+// ComposeJobsStarterConfig is for a stack that keeps running under `docker
+// compose up`, with RunWisp only scheduling jobs in it. The example jobs are
+// commented out: which service they target is the operator's call.
 func ComposeJobsStarterConfig(composeFilename string) string {
 	return fillCompose(composeJobsStarterConfig, composeFilename, "")
 }
 
-// fillCompose substitutes the compose placeholders in a starter template.
 func fillCompose(body, composeFilename, alias string) string {
 	return strings.NewReplacer("{{compose}}", composeFilename, "{{alias}}", alias).Replace(body)
 }
 
-// CronStarterConfig returns the runwisp.toml that reads real crontabs live via
-// `[daemon] include_cron`. patterns are the globs to bake in — normally
-// CronScan.Globs from the first-run detection that decided to offer this.
+// CronStarterConfig returns a runwisp.toml that reads crontabs live via
+// `[daemon] include_cron`.
 func CronStarterConfig(patterns []string) string {
 	return SchemaDirective + `# runwisp.toml
 # Docs: https://docs.runwisp.com/coming-from/cron/
@@ -45,10 +39,8 @@ func CronStarterConfig(patterns []string) string {
 ` + cronIncludeBlock(patterns)
 }
 
-// ComposeAndCronStarterConfig combines ComposeStarterConfig and
-// CronStarterConfig into one file, for the first run where an adjacent
-// compose file and a readable crontab are both detected — the interactive
-// scaffold asks a single yes/no question, so a "yes" has to cover both.
+// ComposeAndCronStarterConfig covers a first run that finds both a compose file
+// and a crontab: the scaffold asks one yes/no question for both.
 func ComposeAndCronStarterConfig(composeFilename, alias string, patterns []string) string {
 	body := SchemaDirective + `# runwisp.toml
 # Docs: https://docs.runwisp.com/configuration/compose/ and
@@ -64,16 +56,13 @@ file = "./{{compose}}"
 	return fillCompose(body, composeFilename, alias)
 }
 
-// cronIncludeBlock renders a whole `[daemon]` table whose only key is
-// include_cron — what a scaffolded config needs, where no [daemon] exists yet.
+// cronIncludeBlock is a whole `[daemon]` table holding only include_cron.
 func cronIncludeBlock(patterns []string) string {
 	return "[daemon]\n" + CronIncludeArray(patterns)
 }
 
-// CronIncludeArray renders just the `include_cron = [...]` key, one pattern per
-// line, with no table header. Scaffolding wraps it in a fresh `[daemon]`;
-// internal/configedit inserts it under an existing one. Both go through here so
-// a wired config and a scaffolded one are formatted identically.
+// CronIncludeArray renders the `include_cron = [...]` key without a table
+// header. Scaffolding and internal/configedit share it so both format alike.
 func CronIncludeArray(patterns []string) string {
 	var b strings.Builder
 	b.WriteString("include_cron = [\n")
@@ -86,11 +75,9 @@ func CronIncludeArray(patterns []string) string {
 	return b.String()
 }
 
-// TwoTierRootConfig is the root runwisp.toml `runwisp import` scaffold when
-// no config exists yet: it wires in the machine-owned runwisp.d staging directory
-// and explains the two-tier layout, while staying a file the operator owns and
-// keeps in git. Imported jobs land in runwisp.d/imported.toml; `runwisp promote`
-// graduates one into this file.
+// TwoTierRootConfig is the root runwisp.toml `runwisp import` writes when none
+// exists. The operator owns it; imported jobs land in runwisp.d/imported.toml
+// until `runwisp promote` moves them here.
 const TwoTierRootConfig = SchemaDirective + `# runwisp.toml
 # Docs: https://docs.runwisp.com/coming-from/cron/#staging-and-promoting
 #
@@ -103,9 +90,7 @@ const TwoTierRootConfig = SchemaDirective + `# runwisp.toml
 include = ["` + StagingIncludeGlob + `"]
 `
 
-// StarterConfig is the minimal, self-documenting runwisp.toml that
-// `runwisp init` / first-run scaffolds. The full schema reference lives in the
-// docs rather than in the template.
+// StarterConfig is the minimal runwisp.toml the first run writes.
 const StarterConfig = SchemaDirective + `# runwisp.toml
 # Docs: https://docs.runwisp.com/configuration/overview/
 

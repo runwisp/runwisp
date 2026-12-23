@@ -18,13 +18,12 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/notify/render"
 )
 
-// unreadFor is how far back seeded bell rows stay unread: older ones count as
-// already looked at (this morning's outage included), so the badge shows a
-// handful, not a month of history.
+// unreadFor is how far back seeded bell rows stay unread, so the badge shows a
+// handful and not a month of history.
 const unreadFor = 8 * time.Hour
 
-// bellEvent is a bus event the seeded history would have published, kept
-// until every run is written so the bell can replay them in time order.
+// bellEvent is a bus event the seeded history would have published. They are kept
+// until every run is written, so the bell can replay them in time order.
 type bellEvent struct {
 	at time.Time
 	ev events.Event
@@ -37,11 +36,9 @@ func (s *seeder) addBell(at time.Time, ev events.Event) {
 	s.bell = append(s.bell, bellEvent{at: at, ev: ev})
 }
 
-// replayBell feeds the collected events oldest-first through the daemon's own
-// in-app path: notify.MapEvent, the configured routes, and the in-app channel
-// whose coalescer sees each event's time as now. Only the in-app channel is
-// built; outbound notifiers are never contacted. Rows older than unreadFor are
-// then marked read.
+// replayBell feeds the events oldest-first through the daemon's own mapping,
+// routes and in-app channel, with each event's time as now. Outbound notifiers
+// are never contacted. Rows older than unreadFor are then marked read.
 func (s *seeder) replayBell(ctx context.Context) error {
 	r, err := s.newBellReplay()
 	if err != nil {
@@ -59,7 +56,6 @@ func (s *seeder) replayBell(ctx context.Context) error {
 		if ev.Run == nil || ev.Kind == notify.KindRunLongRunning || ev.Kind == notify.KindRunNeedsInput || ev.Run.IsSkip() {
 			continue
 		}
-		// What Service.recovery does live: a success after a failure.
 		if ev.Kind == notify.KindRunSucceeded && lastFailed[ev.TaskName] {
 			rec := *ev
 			rec.Kind, rec.Severity, rec.IsFailure = notify.KindRunRecovered, notify.SevInfo, false
@@ -70,8 +66,7 @@ func (s *seeder) replayBell(ctx context.Context) error {
 	return s.markOldRead(ctx)
 }
 
-// bellReplay is the in-app channel and routes, with a clock the replay sets
-// to each event's time.
+// bellReplay is the in-app channel and routes, on a clock the replay sets.
 type bellReplay struct {
 	ch     *inapp.Channel
 	router *notify.Router
@@ -98,8 +93,8 @@ func (s *seeder) newBellReplay() (*bellReplay, error) {
 	return r, nil
 }
 
-// deliver does what the dispatcher does for the in-app channel: a success
-// resets the task's coalescing, and routed events reach the bell.
+// deliver does what the dispatcher does for the in-app channel: a success resets
+// the task's coalescing, and routed events reach the bell.
 func (r *bellReplay) deliver(ctx context.Context, ev *notify.Event) {
 	if ev.Kind == notify.KindRunSucceeded {
 		r.ch.ResetTask(ctx, ev.TaskName)
@@ -109,7 +104,6 @@ func (r *bellReplay) deliver(ctx context.Context, ev *notify.Event) {
 	}
 }
 
-// markOldRead marks every bell row last seen before now-unreadFor as read.
 func (s *seeder) markOldRead(ctx context.Context) error {
 	cutoff := s.now.Add(-unreadFor)
 	before := ""
