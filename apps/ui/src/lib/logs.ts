@@ -70,12 +70,13 @@ interface StreamerState {
     finished: boolean;
 }
 
+/** A stream event carrying the current size; `extra` holds what the event reports. */
+function streamEvent(state: StreamerState, extra: Partial<LogEvent>): LogEvent {
+    return { lines: {}, sizeLines: state.totalLines, finished: false, ...extra };
+}
+
 function buildLineEvent(state: StreamerState, line: LogPageLine): LogEvent {
-    const evt: LogEvent = {
-        lines: { [line.n]: line.text },
-        sizeLines: state.totalLines,
-        finished: false,
-    };
+    const evt = streamEvent(state, { lines: { [line.n]: line.text } });
     if (state.firstAvailable > 0) evt.firstAvailableLine = state.firstAvailable;
     if (line.frameCount !== undefined && line.frameCount > 0) {
         evt.frameCounts = { [line.n]: line.frameCount };
@@ -95,15 +96,9 @@ function handleLineEvent(state: StreamerState, data: string, onEvent: (event: Lo
 function handleRegionEvent(state: StreamerState, data: string, onEvent: (event: LogEvent) => void) {
     const result = safeParseJSON(data, regionSchema);
     if (!result.success) return;
-    const region = result.data;
     // Region snapshots carry no line number and are never persisted; they only
     // update the transient in-place overlay. Don't advance lastReceivedId.
-    onEvent({
-        lines: {},
-        sizeLines: state.totalLines,
-        finished: false,
-        region: { stream: region.stream, epoch: region.epoch, rows: region.rows },
-    });
+    onEvent(streamEvent(state, { region: result.data }));
 }
 
 function handleRotatedEvent(
@@ -115,12 +110,7 @@ function handleRotatedEvent(
     if (!result.success) return;
     if (result.data.firstAvailable > state.firstAvailable) {
         state.firstAvailable = result.data.firstAvailable;
-        onEvent({
-            lines: {},
-            sizeLines: state.totalLines,
-            finished: false,
-            firstAvailableLine: state.firstAvailable,
-        });
+        onEvent(streamEvent(state, { firstAvailableLine: state.firstAvailable }));
     }
 }
 
