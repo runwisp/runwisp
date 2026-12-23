@@ -9,47 +9,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Tasks can run Claude Code or Codex: set `agent` and `prompt`, on a schedule, after a command that succeeded, or with `agent_when = "failure"` to have a failed command explained. The run opens as a chat in the web UI and the TUI, and you can reply to it. See [AI agents](https://docs.runwisp.com/recipes/ai-agents/).
-- With `agent_permissions = "ask"`, you're notified when an agent needs your approval, and you can allow or deny the action in the chat.
-- At most two agent runs work at the same time, replies aside; `max_agents` under `[daemon]` changes that.
-- With `RUNWISP_AUTH=off`, agent chats can't be replied to over the network unless `RUNWISP_ALLOW=agent-replies` is set.
-- Each `run` task and service keeps its CPU and memory over time. In the web UI, click the CPU and RAM in a run's header to see the chart; `GET /api/runs/{runId}/usage` returns the same history.
-- The web UI's new Resources page charts the machine's CPU and memory over the last hour to 30 days, split by task. Open it from the sidebar or the dashboard; `GET /api/system/usage` returns the same history.
+- **Run Claude Code and Codex as tasks.** Set `agent` and `prompt`, and the agent runs on a schedule or after a command that succeeded. With `agent_when = "failure"`, it explains why the command failed. See [AI agents](https://docs.runwisp.com/recipes/ai-agents/).
+- **Chat with your agents.** An agent's run opens as a chat you can reply to, in the web UI and the TUI. With `agent_permissions = "ask"`, you're notified when it needs your approval, and you allow or deny the action in the chat.
+- **CPU and memory history.** The web UI's new Resources page charts the machine over the last hour to 30 days, split by task. Each `run` task and service keeps its own history too: click the CPU and RAM in a run's header. `GET /api/system/usage` and `GET /api/runs/{runId}/usage` return the same data.
+- At most two agent runs work at the same time, replies aside; `max_agents` under `[daemon]` changes that. With `RUNWISP_AUTH=off`, replying over the network needs `RUNWISP_ALLOW=agent-replies`.
 
 ### Changed
 
-- Errors for an invalid `cron` expression read more plainly. A range that starts with `*` or `?` (such as `*-5`) is now rejected.
-- A task's or run's live CPU in the web UI, the TUI, the REST API (`cpuPercent`) and `runwisp_task_cpu_percent` is a share of the whole machine: 100% means every core is busy, not one core. **Migration**: divide alert thresholds on `runwisp_task_cpu_percent` by the number of cores, and stop dividing `cpuPercent` by it.
-- The dashboard's System resources card is now called Resources, shows the last 5 minutes, and drops its High load / Steady badge.
-- On Linux, the host CPU on the dashboard, in the TUI, in `GET /api/system` and in `runwisp_daemon_cpu_percent` is the CPU actually used, not the load average.
-- On Linux, the daemon uses less than half the memory while nothing is running: about 14 MB instead of 35 MB.
-- The TUI draws each frame several times faster, so scrolling, moving the mouse and following a busy log use less CPU.
+- **Less than half the memory.** On Linux, an idle daemon uses about 14 MB instead of 35 MB.
+- **A much faster TUI.** Each frame draws several times faster, so scrolling and following a busy log use less CPU.
+- **CPU use is a share of the whole machine.** 100% means every core is busy, not one core, for tasks and runs in the web UI, the TUI, the REST API (`cpuPercent`) and `runwisp_task_cpu_percent`.
+  Migration: divide alert thresholds on `runwisp_task_cpu_percent` by the number of cores, and stop dividing `cpuPercent` by it.
+- On Linux, the host CPU in the web UI, the TUI, `GET /api/system` and `runwisp_daemon_cpu_percent` is the CPU actually used, not the load average.
+- A `cron` range that starts with `*` or `?` (such as `*-5`) is rejected.
 
 ### Fixed
 
-- On Linux, live CPU use counts short-lived child processes. In the web UI and the TUI, light CPU use no longer reads 0%: below 10% it shows one decimal, and 0% means idle.
-- In the web UI, notifications show the whole task name, with what happened and when on the line below, in Needs attention, the bell and the Notifications page. Needs attention labels them as unread notifications, apart from the failing tasks.
-- In the web UI, a failing task in Needs attention says what happened, when, and when it runs next in two short lines.
-- The daemon logs a warning when it can't save a log's line numbering during rotation, for example on a full disk.
-- The web UI overview shows a task's last run even when it is older than the recent-runs window, and a task with a run in progress shows as running.
-- The TUI no longer offers Retry for a run skipped for daylight saving time.
-- The web UI overview clears runs from the previous connection when it reconnects.
-- **Clear filters** on the web UI Runs page also clears the header search.
-- The TUI picks up changed task definitions after a reload, including on the Info page, removes runs deleted by another client from every view including an open run, and refreshes notification read state when the event stream reconnects.
-- When a cron hold lifts or a task gets its schedule back, missed-tick counting starts from that handover instead of an older anchor, so ticks cron already ran are not reported as missed or run again.
-- Stopping a service while it starts or restarts no longer leaves instances running.
-- After `runwisp` takes over from cron on first run, an error left in an old `daemon.log` no longer makes the new daemon look like it failed to start.
-- `healthy_after = "0s"` counts a service as healthy as soon as it starts, as documented, instead of after 60 seconds. This includes services imported from supervisord with `startsecs=0`.
-- A service whose process can't start, for example because its image fails to build, goes FATAL after `restart_attempts` retries, however long each try takes.
-- A coalesced in-app notification takes the severity of its newest occurrence.
-- A task printing an ANSI cursor-move sequence with an enormous coordinate no longer makes the daemon allocate without bound.
-- The web UI login screen says what went wrong when it can't reach the daemon, instead of calling the password invalid.
-- The Filter button on the web UI Runs page counts a picked task once, not twice.
-- `runwisp import` and `runwisp service uninstall` leave a config file they can't read alone. Before, undoing a failed change could delete it.
-- Config errors about a service's `timeout`, `restart_delay`, `secrets` and similar keys name the service instead of calling it a task.
-- In the TUI's log search you can type `j` and `k`, and Enter searches again after you switch regex or case.
-- The TUI says so when stopping a run fails, and shows a failed pause or resume as an error.
-- The REST API answers 404, 409 or 503 instead of 500 when a request meets a task that was just removed, a stopped service or a daemon that is shutting down.
+- Stopping a service while it starts or restarts stops all its instances, and a service whose process can't start goes FATAL after `restart_attempts` retries.
+- `healthy_after = "0s"` counts a service as healthy as soon as it starts, also when imported from supervisord with `startsecs=0`.
+- Ticks that cron already ran are not reported as missed or run again when RunWisp takes over a task's schedule.
+- `runwisp import` and `runwisp service uninstall` leave a config file they can't read alone.
+- On Linux, live CPU use counts short-lived child processes, and light use shows one decimal instead of 0%.
+- Needs attention and notifications show the whole task name, what happened and when, and a failing task shows when it runs next.
+- The web UI overview shows a task's last run however old it is, and a task with a run in progress as running.
+- The TUI keeps up with reloaded task definitions, runs deleted elsewhere and notifications read elsewhere.
+- In the TUI's log search you can type `j` and `k`, and a failed stop, pause or resume shows as an error.
+- Clearer errors for a bad `cron` expression, a wrong service key and a login while the daemon is unreachable. The REST API answers 404, 409 or 503 instead of 500 for a removed task, a stopped service or a daemon that is shutting down.
+- Cursor-move sequences with enormous coordinates in a task's output no longer grow the daemon's memory without bound.
 
 ## [1.14.0] - 2026-12-15
 
