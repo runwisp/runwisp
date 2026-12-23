@@ -208,9 +208,6 @@ const defaultDataDirFlag = ".runwisp"
 // configFileName is the canonical RunWisp config filename.
 const configFileName = "runwisp.toml"
 
-// errResolveConfig is the wrap prefix used by ResolveConfigPath.
-const errResolveConfig = "resolve config: %w"
-
 // xdgDataDir returns the XDG-conformant data dir for RunWisp.
 func xdgDataDir(home, xdg string) string {
 	if xdg != "" {
@@ -305,35 +302,21 @@ type ResolveConfigOptions struct {
 func ResolveConfigPath(opts ResolveConfigOptions) (string, error) {
 	xdg := XDGConfigPath(opts.HomeDir, opts.XDGConfHome)
 
-	if opts.ExplicitSet && opts.Explicit != "" && opts.Explicit != configFileName {
-		if filepath.IsAbs(opts.Explicit) {
-			return opts.Explicit, nil
-		}
-		abs, err := filepath.Abs(opts.Explicit)
-		if err != nil {
-			return "", fmt.Errorf(errResolveConfig, err)
-		}
-		return abs, nil
-	}
-
-	if opts.XDGExists {
+	path := configFileName
+	switch {
+	case opts.ExplicitSet && opts.Explicit != "" && opts.Explicit != configFileName:
+		path = opts.Explicit
+	case opts.XDGExists, !opts.BareExists && xdg != "":
+		// When neither exists, the XDG path makes the error message point the
+		// user at a sensible default.
 		return xdg, nil
 	}
-	if opts.BareExists {
-		abs, err := filepath.Abs(configFileName)
-		if err != nil {
-			return "", fmt.Errorf(errResolveConfig, err)
-		}
-		return abs, nil
+	if filepath.IsAbs(path) {
+		return path, nil
 	}
-	// Neither exists — return the XDG path so the error message points
-	// the user at a sensible default.
-	if xdg != "" {
-		return xdg, nil
-	}
-	abs, err := filepath.Abs(configFileName)
+	abs, err := filepath.Abs(path)
 	if err != nil {
-		return "", fmt.Errorf(errResolveConfig, err)
+		return "", fmt.Errorf("resolve config: %w", err)
 	}
 	return abs, nil
 }
@@ -363,10 +346,7 @@ func DetectWSL(in WSLDetectInput) bool {
 		return true
 	}
 	lower := strings.ToLower(in.OSRelease)
-	if strings.Contains(lower, "microsoft") || strings.Contains(lower, "wsl") {
-		return true
-	}
-	return false
+	return strings.Contains(lower, "microsoft") || strings.Contains(lower, "wsl")
 }
 
 // DetectWSLFromEnv reads the conventional signals from the host.
