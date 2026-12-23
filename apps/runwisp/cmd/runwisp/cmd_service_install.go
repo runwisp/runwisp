@@ -451,6 +451,19 @@ func resolveServiceOptions(cmd *cobra.Command, deps autostart.Deps, f Flags, sys
 	return opts, err
 }
 
+// unitOptions describes the unit that runs binary with the settings in f.
+func unitOptions(f Flags, binary string, systemWide bool) autostart.InstallOptions {
+	return autostart.InstallOptions{
+		Binary:      binary,
+		Config:      f.CfgFile,
+		DataDir:     f.DataDir,
+		Host:        f.Host,
+		Port:        f.Port,
+		System:      systemWide,
+		StopTimeout: stopWaitTimeout(f.CfgFile),
+	}
+}
+
 // resolveServiceOptionsTolerant is resolveServiceOptions for a caller that can
 // report a refused binary path instead of dying on it, as `takeover --dry-run`
 // does with its plan. With tolerate set, a binary that is not durable comes back
@@ -475,15 +488,8 @@ func resolveServiceOptionsTolerant(cmd *cobra.Command, deps autostart.Deps, f Fl
 		return autostart.InstallOptions{}, nil, err
 	}
 
-	opts = autostart.InstallOptions{
-		Binary:      binary,
-		Config:      configPath,
-		DataDir:     dataDir,
-		Host:        f.Host,
-		Port:        f.Port,
-		System:      systemWide,
-		StopTimeout: stopWaitTimeout(configPath),
-	}
+	f.CfgFile, f.DataDir = configPath, dataDir
+	opts = unitOptions(f, binary, systemWide)
 	// An explicit --binary is the operator's call, and often a path that only
 	// exists on the deploy target.
 	if systemWide && binaryOverride == "" {

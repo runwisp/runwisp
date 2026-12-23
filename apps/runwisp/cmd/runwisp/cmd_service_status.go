@@ -53,26 +53,11 @@ func init() {
 }
 
 func runServiceStatus(cmd *cobra.Command, f Flags) error {
-	deps, err := autostart.DefaultDeps(cmd.OutOrStdout(), os.Stdin, true)
+	installer, opts, err := managedInstaller(cmd, f, serviceStatusOpts.Local)
 	if err != nil {
 		return err
 	}
-
-	systemWide, err := resolveManagedScope(deps, serviceStatusOpts.Local)
-	if err != nil {
-		return err
-	}
-
-	installer, err := autostart.New(deps)
-	if err != nil {
-		return err
-	}
-
-	opts, err := resolveStatusOptions(f, systemWide)
-	if err != nil {
-		return err
-	}
-	if systemWide && !explicitServiceFlags(cmd) {
+	if opts.System && !explicitServiceFlags(cmd) {
 		opts = withInstalledUnitArgs(opts)
 	}
 
@@ -88,6 +73,25 @@ func runServiceStatus(cmd *cobra.Command, f Flags) error {
 	return nil
 }
 
+// managedInstaller finds which unit a read/control command acts on (see
+// resolveManagedScope) and the options to probe it with.
+func managedInstaller(cmd *cobra.Command, f Flags, local bool) (autostart.Installer, autostart.InstallOptions, error) {
+	deps, err := autostart.DefaultDeps(cmd.OutOrStdout(), os.Stdin, true)
+	if err != nil {
+		return nil, autostart.InstallOptions{}, err
+	}
+	systemWide, err := resolveManagedScope(deps, local)
+	if err != nil {
+		return nil, autostart.InstallOptions{}, err
+	}
+	installer, err := autostart.New(deps)
+	if err != nil {
+		return nil, autostart.InstallOptions{}, err
+	}
+	opts, err := resolveStatusOptions(f, systemWide)
+	return installer, opts, err
+}
+
 // resolveStatusOptions is the lighter-weight cousin of
 // resolveServiceOptions used by `service install`. Status does not
 // prompt — it tolerates ambiguous defaults and only complains when a
@@ -100,15 +104,7 @@ func resolveStatusOptions(f Flags, systemWide bool) (autostart.InstallOptions, e
 	if err != nil {
 		return autostart.InstallOptions{}, fmt.Errorf("locate runwisp binary: %w", err)
 	}
-	return autostart.InstallOptions{
-		Binary:      exe,
-		Config:      f.CfgFile,
-		DataDir:     f.DataDir,
-		Host:        f.Host,
-		Port:        f.Port,
-		System:      systemWide,
-		StopTimeout: stopWaitTimeout(f.CfgFile),
-	}, nil
+	return unitOptions(f, exe, systemWide), nil
 }
 
 // withInstalledUnitArgs checks the system unit against what it runs. With no

@@ -441,21 +441,9 @@ func serviceManagerName(st autostart.Status) string {
 // block a plain stop. local mirrors the --local flag; without it the scope
 // is detected from what is actually installed.
 func serviceState(cmd *cobra.Command, f Flags, local bool) (autostart.Installer, autostart.InstallOptions, autostart.Status, bool) {
-	deps, err := autostart.DefaultDeps(cmd.OutOrStdout(), os.Stdin, true)
-	if err != nil {
-		return nil, autostart.InstallOptions{}, autostart.Status{}, false
-	}
 	// A non-root command against its own data dir means its own daemon, so it
 	// looks only at the user unit, even when a system unit also exists.
-	systemWide, err := resolveManagedScope(deps, local || !ownsSystemDaemon(f, os.Geteuid()))
-	if err != nil {
-		return nil, autostart.InstallOptions{}, autostart.Status{}, false
-	}
-	installer, err := autostart.New(deps)
-	if err != nil {
-		return nil, autostart.InstallOptions{}, autostart.Status{}, false
-	}
-	opts, err := resolveStatusOptions(f, systemWide)
+	installer, opts, err := managedInstaller(cmd, f, local || !ownsSystemDaemon(f, os.Geteuid()))
 	if err != nil {
 		return nil, autostart.InstallOptions{}, autostart.Status{}, false
 	}
