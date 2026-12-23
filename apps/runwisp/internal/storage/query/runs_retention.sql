@@ -6,7 +6,7 @@
 -- pending or running must never have its row or live log files removed.
 -- ORDER BY created_at ASC so a backlog larger than the retention batch size
 -- evicts the oldest runs first, rather than an arbitrary LIMIT slice.
-SELECT * FROM runs
+SELECT id FROM runs
 WHERE task_name = ? AND created_at < ? AND status = 'ended' AND deleted_at IS NULL AND purge_pending = 0
 ORDER BY created_at ASC
 LIMIT ?;
@@ -17,7 +17,7 @@ LIMIT ?;
 -- model.IsSkipBucket) and real runs are counted apart, so skips never push
 -- real history out. Replies to an agent chat (message IS NOT NULL) don't count
 -- at all; see SelectRepliesBefore.
-SELECT * FROM runs
+SELECT id FROM runs
 WHERE task_name = sqlc.arg(task_name) AND status = 'ended' AND deleted_at IS NULL AND purge_pending = 0
   AND message IS NULL
   AND COALESCE(end_reason IN ('skipped', 'dst_skipped', 'queue_full') AND is_failure = 0, 0) = sqlc.arg(skipped)
@@ -36,7 +36,7 @@ LIMIT 1 OFFSET sqlc.arg(off);
 
 -- name: SelectSkippedRunsBefore :many
 -- Skipped runs older than the oldest kept real run.
-SELECT * FROM runs
+SELECT id FROM runs
 WHERE task_name = sqlc.arg(task_name) AND status = 'ended' AND deleted_at IS NULL AND purge_pending = 0
   AND COALESCE(end_reason IN ('skipped', 'dst_skipped', 'queue_full') AND is_failure = 0, 0) = 1
   AND created_at < sqlc.arg(before)
@@ -45,7 +45,7 @@ LIMIT sqlc.arg(lim);
 
 -- name: SelectRepliesBefore :many
 -- Replies to agent chats older than the oldest kept real run.
-SELECT * FROM runs
+SELECT id FROM runs
 WHERE task_name = sqlc.arg(task_name) AND status = 'ended' AND deleted_at IS NULL AND purge_pending = 0
   AND message IS NOT NULL AND created_at < sqlc.arg(before)
 ORDER BY created_at ASC

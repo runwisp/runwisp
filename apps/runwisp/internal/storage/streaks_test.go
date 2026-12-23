@@ -65,11 +65,11 @@ func indexOf(t *testing.T, ref string) int {
 
 func selectedIDs(t *testing.T, db RunRepository, task *model.Task) map[string]bool {
 	t.Helper()
-	runs, err := db.SelectOldRuns(t.Context(), task)
+	ids, err := db.SelectOldRunIDs(t.Context(), task)
 	require.NoError(t, err)
 	out := map[string]bool{}
-	for _, r := range runs {
-		out[r.ID] = true
+	for _, id := range ids {
+		out[id] = true
 	}
 	return out
 }

@@ -174,15 +174,13 @@ func (cleaner *RetentionCleaner) selectRetentionCandidates(ctx context.Context) 
 			return true
 		}
 
-		oldRuns, err := cleaner.db.SelectOldRuns(ctx, task)
+		ids, err := cleaner.db.SelectOldRunIDs(ctx, task)
 		if err != nil {
 			slog.Error("Failed to select old runs", "task", task.Name, "err", err)
 			return true
 		}
 
-		for _, run := range oldRuns {
-			allIDs = append(allIDs, run.ID)
-		}
+		allIDs = append(allIDs, ids...)
 		return true
 	})
 

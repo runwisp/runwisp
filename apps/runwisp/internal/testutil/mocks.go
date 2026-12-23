@@ -93,9 +93,9 @@ func (m *MockRunRepository) ListRuns(ctx context.Context, q storage.RunQuery) ([
 	return args.Get(0).([]model.Run), args.Get(1).(int64), args.Error(2)
 }
 
-func (m *MockRunRepository) SelectOldRuns(ctx context.Context, task *model.Task) ([]model.Run, error) {
+func (m *MockRunRepository) SelectOldRunIDs(ctx context.Context, task *model.Task) ([]string, error) {
 	args := m.Called(ctx, task)
-	return args.Get(0).([]model.Run), args.Error(1)
+	return args.Get(0).([]string), args.Error(1)
 }
 
 func (m *MockRunRepository) ListLogSearchRuns(ctx context.Context, task string, limit int, boundary storage.LogSearchBoundary) ([]storage.LogSearchRun, error) {

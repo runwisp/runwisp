@@ -58,7 +58,7 @@ type RunRepository interface {
 	QueryRuns(ctx context.Context, q RunQuery) ([]model.Run, error)
 	ListRuns(ctx context.Context, q RunQuery) ([]model.Run, int64, error)
 	ListLogSearchRuns(ctx context.Context, task string, limit int, boundary LogSearchBoundary) ([]LogSearchRun, error)
-	SelectOldRuns(ctx context.Context, task *model.Task) ([]model.Run, error)
+	SelectOldRunIDs(ctx context.Context, task *model.Task) ([]string, error)
 	DeleteRunsByIDs(ctx context.Context, ids []string) error
 	// GetRunningRuns returns the runs still marked running. At boot, before
 	// MarkCrashedRuns, these are the previous daemon's in-flight runs.
@@ -487,9 +487,9 @@ func (db *SQLiteDatabase) ListPendingRetentionDeletes(ctx context.Context) ([]Ru
 	return runRefsFrom(rows), err
 }
 
-// SelectOldRuns returns unclaimed runs eligible for age or count retention.
-func (db *SQLiteDatabase) SelectOldRuns(ctx context.Context, task *model.Task) ([]model.Run, error) {
-	uniqueRuns := make(map[string]model.Run)
+// SelectOldRunIDs returns the unclaimed runs eligible for age or count retention.
+func (db *SQLiteDatabase) SelectOldRunIDs(ctx context.Context, task *model.Task) ([]string, error) {
+	ids := make(map[string]struct{})
 
 	if task.KeepFor > 0 {
 		cutoff := time.Now().UTC().Add(-task.KeepFor)
@@ -501,41 +501,52 @@ func (db *SQLiteDatabase) SelectOldRuns(ctx context.Context, task *model.Task) (
 		if err != nil {
 			return nil, fmt.Errorf("query retention days for %s: %w", task.Name, err)
 		}
-		collectRunsByID(uniqueRuns, rows)
+		addIDs(ids, rows)
 	}
 
 	// keep_runs counts real runs; skipped runs (model.Run.IsSkip) are kept apart
 	// so they never push real history out.
 	if task.KeepRuns != nil {
-		if err := db.collectOldRunsByCount(ctx, uniqueRuns, task.Name, false, *task.KeepRuns); err != nil {
+		if err := db.collectOldRunsByCount(ctx, ids, task.Name, false, *task.KeepRuns); err != nil {
 			return nil, err
 		}
-		if err := db.collectRepliesBeforeOldestKeptRun(ctx, uniqueRuns, task.Name, *task.KeepRuns); err != nil {
+		// Like a skip, a reply lives as long as the real runs around it and
+		// never pushes one out.
+		if err := db.collectBeforeOldestKeptRun(ctx, ids, task.Name, "chat replies", *task.KeepRuns, db.q.SelectRepliesBefore); err != nil {
 			return nil, err
 		}
 	}
 	switch {
 	case task.KeepSkips != nil:
-		if err := db.collectOldRunsByCount(ctx, uniqueRuns, task.Name, true, *task.KeepSkips); err != nil {
+		if err := db.collectOldRunsByCount(ctx, ids, task.Name, true, *task.KeepSkips); err != nil {
 			return nil, err
 		}
 	case task.KeepRuns != nil:
 		// By default a skipped run lives no longer than the real runs around it,
 		// and a task that only skips keeps a bounded number.
-		if err := db.collectOldRunsByCount(ctx, uniqueRuns, task.Name, true, model.SkipsPerKeptRun**task.KeepRuns); err != nil {
+		if err := db.collectOldRunsByCount(ctx, ids, task.Name, true, model.SkipsPerKeptRun**task.KeepRuns); err != nil {
 			return nil, err
 		}
-		if err := db.collectSkipsBeforeOldestKeptRun(ctx, uniqueRuns, task.Name, *task.KeepRuns); err != nil {
+		skipsBefore := func(ctx context.Context, arg sqlcdb.SelectRepliesBeforeParams) ([]string, error) {
+			return db.q.SelectSkippedRunsBefore(ctx, sqlcdb.SelectSkippedRunsBeforeParams(arg))
+		}
+		if err := db.collectBeforeOldestKeptRun(ctx, ids, task.Name, "skipped runs", *task.KeepRuns, skipsBefore); err != nil {
 			return nil, err
 		}
 	}
 
-	return slices.AppendSeq(make([]model.Run, 0, len(uniqueRuns)), maps.Values(uniqueRuns)), nil
+	return slices.Collect(maps.Keys(ids)), nil
+}
+
+func addIDs(dst map[string]struct{}, ids []string) {
+	for _, id := range ids {
+		dst[id] = struct{}{}
+	}
 }
 
 // collectOldRunsByCount adds the task's ended runs of one kind (skipped or
 // real) beyond the keep newest, within what's left of the retention batch.
-func (db *SQLiteDatabase) collectOldRunsByCount(ctx context.Context, dst map[string]model.Run, task string, skipped bool, keep int) error {
+func (db *SQLiteDatabase) collectOldRunsByCount(ctx context.Context, dst map[string]struct{}, task string, skipped bool, keep int) error {
 	remaining := retentionBatchSize - len(dst)
 	if remaining <= 0 {
 		return nil
@@ -549,35 +560,16 @@ func (db *SQLiteDatabase) collectOldRunsByCount(ctx context.Context, dst map[str
 	if err != nil {
 		return fmt.Errorf("query retention runs for %s: %w", task, err)
 	}
-	collectRunsByID(dst, rows)
+	addIDs(dst, rows)
 	return nil
 }
 
-// collectSkipsBeforeOldestKeptRun adds the task's skipped runs older than the
-// oldest real run keep_runs = keepRuns keeps. Until the task has that many
-// real runs, nothing is trimmed and neither are its skips.
-func (db *SQLiteDatabase) collectSkipsBeforeOldestKeptRun(ctx context.Context, dst map[string]model.Run, task string, keepRuns int) error {
-	remaining := retentionBatchSize - len(dst)
-	if remaining <= 0 || keepRuns <= 0 {
-		// keep_runs = 0 keeps no real run, and its 10 × 0 cap already took every skip.
-		return nil
-	}
-	oldest, ok, err := db.oldestKeptRun(ctx, task, keepRuns)
-	if !ok || err != nil {
-		return err
-	}
-	rows, err := db.q.SelectSkippedRunsBefore(ctx, sqlcdb.SelectSkippedRunsBeforeParams{TaskName: task, Before: oldest, Lim: int64(remaining)})
-	if err != nil {
-		return fmt.Errorf("query skipped runs for %s: %w", task, err)
-	}
-	collectRunsByID(dst, rows)
-	return nil
-}
-
-// collectRepliesBeforeOldestKeptRun adds the task's agent chat replies older than
-// the oldest real run keep_runs = keepRuns keeps: like a skip, a reply lives as
-// long as the real runs around it and never pushes one out.
-func (db *SQLiteDatabase) collectRepliesBeforeOldestKeptRun(ctx context.Context, dst map[string]model.Run, task string, keepRuns int) error {
+// collectBeforeOldestKeptRun adds the task's runs of one kind (what) older than
+// the oldest real run keep_runs = keepRuns keeps. Until the task has that many
+// real runs, nothing is trimmed and neither are these.
+func (db *SQLiteDatabase) collectBeforeOldestKeptRun(ctx context.Context, dst map[string]struct{}, task, what string, keepRuns int,
+	query func(context.Context, sqlcdb.SelectRepliesBeforeParams) ([]string, error),
+) error {
 	remaining := retentionBatchSize - len(dst)
 	if remaining <= 0 {
 		return nil
@@ -586,11 +578,11 @@ func (db *SQLiteDatabase) collectRepliesBeforeOldestKeptRun(ctx context.Context,
 	if !ok || err != nil {
 		return err
 	}
-	rows, err := db.q.SelectRepliesBefore(ctx, sqlcdb.SelectRepliesBeforeParams{TaskName: task, Before: oldest, Lim: int64(remaining)})
+	rows, err := query(ctx, sqlcdb.SelectRepliesBeforeParams{TaskName: task, Before: oldest, Lim: int64(remaining)})
 	if err != nil {
-		return fmt.Errorf("query chat replies for %s: %w", task, err)
+		return fmt.Errorf("query %s for %s: %w", what, task, err)
 	}
-	collectRunsByID(dst, rows)
+	addIDs(dst, rows)
 	return nil
 }
 

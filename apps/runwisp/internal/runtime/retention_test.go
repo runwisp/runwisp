@@ -55,13 +55,9 @@ func TestRetentionCleaner(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(logPath), 0755))
 	require.NoError(t, os.WriteFile(logPath, []byte("log data"), 0644))
 
-	oldRuns := []model.Run{
-		{ID: runID, TaskName: "task1", CreatedAt: now},
-	}
-
 	repo.On("ListPendingRetentionDeletes", mock.Anything).Return([]storage.RunRef(nil), nil)
 	expectRetentionClaim(repo, runID, "task1", now)
-	repo.On("SelectOldRuns", mock.Anything, task).Return(oldRuns, nil)
+	repo.On("SelectOldRunIDs", mock.Anything, task).Return([]string{runID}, nil)
 	repo.On("DeleteRunsByIDs", mock.Anything, []string{runID}).Return(nil)
 
 	bus := events.NewEventBus()

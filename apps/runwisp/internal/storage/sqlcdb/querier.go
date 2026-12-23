@@ -162,17 +162,17 @@ type Querier interface {
 	// pending or running must never have its row or live log files removed.
 	// ORDER BY created_at ASC so a backlog larger than the retention batch size
 	// evicts the oldest runs first, rather than an arbitrary LIMIT slice.
-	SelectOldRunsByAge(ctx context.Context, arg SelectOldRunsByAgeParams) ([]Run, error)
+	SelectOldRunsByAge(ctx context.Context, arg SelectOldRunsByAgeParams) ([]string, error)
 	// Count-based retention likewise ranges over ended runs only, so in-flight
 	// runs neither count against the cap nor get purged. Skipped runs (see
 	// model.IsSkipBucket) and real runs are counted apart, so skips never push
 	// real history out. Replies to an agent chat (message IS NOT NULL) don't count
 	// at all; see SelectRepliesBefore.
-	SelectOldRunsByCount(ctx context.Context, arg SelectOldRunsByCountParams) ([]Run, error)
+	SelectOldRunsByCount(ctx context.Context, arg SelectOldRunsByCountParams) ([]string, error)
 	// Replies to agent chats older than the oldest kept real run.
-	SelectRepliesBefore(ctx context.Context, arg SelectRepliesBeforeParams) ([]Run, error)
+	SelectRepliesBefore(ctx context.Context, arg SelectRepliesBeforeParams) ([]string, error)
 	// Skipped runs older than the oldest kept real run.
-	SelectSkippedRunsBefore(ctx context.Context, arg SelectSkippedRunsBeforeParams) ([]Run, error)
+	SelectSkippedRunsBefore(ctx context.Context, arg SelectSkippedRunsBeforeParams) ([]string, error)
 	SetConfigValue(ctx context.Context, arg SetConfigValueParams) error
 	SetTaskBootID(ctx context.Context, arg SetTaskBootIDParams) error
 	SoftDeleteRunsByIDs(ctx context.Context, arg SoftDeleteRunsByIDsParams) ([]SoftDeleteRunsByIDsRow, error)

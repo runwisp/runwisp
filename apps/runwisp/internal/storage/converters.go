@@ -62,14 +62,6 @@ func runsFromRows(rows []sqlcdb.Run) []model.Run {
 	return out
 }
 
-// collectRunsByID maps storage rows into dst keyed by run ID. Used by retention,
-// which unions runs matched by age and by count into one dedup map.
-func collectRunsByID(dst map[string]model.Run, rows []sqlcdb.Run) {
-	for _, r := range rows {
-		dst[r.ID] = runFromRow(r)
-	}
-}
-
 // runToCreateParams maps a domain Run into sqlc CreateRun parameters.
 func runToCreateParams(r *model.Run) sqlcdb.CreateRunParams {
 	return sqlcdb.CreateRunParams{
