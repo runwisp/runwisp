@@ -55,76 +55,7 @@ func validateHTTPURL(rawURL string) error {
 	if err != nil {
 		return fmt.Errorf("failed to resolve host %q: %w", hostname, err)
 	}
-	for _, ipStr := range ips {
-		if err := rejectPrivateIP(hostname, ipStr); err != nil {
-			return err
-		}
-	}
-
-	return nil
-}
-
-// rejectPrivateIP returns an error unless ipStr is a publicly routable unicast
-// address, delegating the range checks to the shared netguard validator.
-func rejectPrivateIP(hostname, ipStr string) error {
-	ip := net.ParseIP(ipStr)
-	if ip == nil {
-		return fmt.Errorf("failed to parse IP %q for host %s", ipStr, hostname)
-	}
-	if err := netguard.RejectNonPublicIP(ip); err != nil {
-		return fmt.Errorf("requests to %s (%s) are blocked: %w", hostname, ipStr, err)
-	}
-	return nil
-}
-
-// ssrfSafeDialer returns a DialContext that resolves the hostname at connection
-// time and validates all resolved IPs before dialing, preventing DNS rebinding attacks.
-// Go's http.Transport still uses the original hostname for TLS SNI and certificate
-// verification even though the TCP connection targets the pre-resolved IP.
-func ssrfSafeDialer() func(ctx context.Context, network, addr string) (net.Conn, error) {
-	base := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
-	return func(ctx context.Context, network, addr string) (net.Conn, error) {
-		host, port, err := net.SplitHostPort(addr)
-		if err != nil {
-			return nil, err
-		}
-
-		ips, err := net.DefaultResolver.LookupHost(ctx, host)
-		if err != nil {
-			return nil, fmt.Errorf("failed to resolve host %q: %w", host, err)
-		}
-		if len(ips) == 0 {
-			return nil, fmt.Errorf("no addresses found for host %q", host)
-		}
-
-		for _, ipStr := range ips {
-			if err := rejectPrivateIP(host, ipStr); err != nil {
-				return nil, err
-			}
-		}
-
-		// Dial the pre-resolved IPs directly; the Transport manages TLS using
-		// the original hostname for SNI and certificate verification.
-		return dialAny(ctx, base.DialContext, network, ips, port)
-	}
-}
-
-// dialAny tries each validated IP in order and returns the first connection, so
-// a multi-record host whose first address is unreachable (a down server, a
-// broken IPv6 route) still connects through a later one like a plain net.Dial.
-func dialAny(ctx context.Context, dial func(ctx context.Context, network, addr string) (net.Conn, error), network string, ips []string, port string) (net.Conn, error) {
-	var errs []error
-	for _, ip := range ips {
-		conn, err := dial(ctx, network, net.JoinHostPort(ip, port))
-		if err == nil {
-			return conn, nil
-		}
-		errs = append(errs, err)
-		if ctx.Err() != nil {
-			break
-		}
-	}
-	return nil, errors.Join(errs...)
+	return netguard.CheckAddresses(hostname, ips, false)
 }
 
 // HTTPBackend executes HTTP requests and streams the response as output.
@@ -373,7 +304,7 @@ func (b *HTTPBackend) httpClient() *http.Client {
 	}
 	return &http.Client{
 		Timeout:   5 * time.Minute,
-		Transport: &http.Transport{DialContext: ssrfSafeDialer()},
+		Transport: &http.Transport{DialContext: netguard.DialContext("")},
 		// Re-validate each redirect destination to prevent redirect-based SSRF.
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 10 {

@@ -275,15 +275,6 @@ func validateTarget(target Target, allowInsecure bool) error {
 	return nil
 }
 
-// rejectInternalIP fails unless ip is a publicly routable unicast address,
-// delegating the range checks to the shared netguard validator.
-func rejectInternalIP(ip net.IP) error {
-	if err := netguard.RejectNonPublicIP(ip); err != nil {
-		return fmt.Errorf("logarchive: upload URL resolves to non-public address: %w", err)
-	}
-	return nil
-}
-
 // SafeClient returns the hardened http.Client used for peer-supplied uploads:
 // it refuses to follow redirects (a signed upload URL that 302s to an internal
 // host is a red flag) and re-validates every resolved IP at connect time to
@@ -302,73 +293,8 @@ func SafeClient(allowInsecure bool, trustedHost string) *http.Client {
 	}
 	return &http.Client{
 		CheckRedirect: noRedirect,
-		Transport:     &http.Transport{DialContext: guardedDial(trustedHost)},
+		Transport:     &http.Transport{DialContext: netguard.DialContext(trustedHost)},
 	}
-}
-
-// guardedDial resolves the target and refuses to connect unless every address
-// is public (or the target is the trusted host), so a rebinding DNS answer
-// can't slip an internal address past the URL-level checks.
-func guardedDial(trustedHost string) func(ctx context.Context, network, addr string) (net.Conn, error) {
-	base := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
-	return func(ctx context.Context, network, addr string) (net.Conn, error) {
-		host, port, err := net.SplitHostPort(addr)
-		if err != nil {
-			return nil, err
-		}
-		ips, err := net.DefaultResolver.LookupHost(ctx, host)
-		if err != nil {
-			return nil, err
-		}
-		if len(ips) == 0 {
-			return nil, fmt.Errorf("logarchive: no addresses for host %q", host)
-		}
-		trusted := trustedHost != "" && strings.EqualFold(net.JoinHostPort(host, port), trustedHost)
-		if err := checkResolved(ips, trusted); err != nil {
-			return nil, err
-		}
-		return dialAddresses(ctx, base.DialContext, network, ips, port)
-	}
-}
-
-// dialAddresses tries each validated IP in order so a host with both A and AAAA
-// records still connects when the first is unreachable.
-func dialAddresses(
-	ctx context.Context,
-	dial func(context.Context, string, string) (net.Conn, error),
-	network string,
-	ips []string,
-	port string,
-) (net.Conn, error) {
-	var lastErr error
-	for _, ip := range ips {
-		conn, err := dial(ctx, network, net.JoinHostPort(ip, port))
-		if err == nil {
-			return conn, nil
-		}
-		lastErr = err
-		if ctx.Err() != nil {
-			break
-		}
-	}
-	return nil, lastErr
-}
-
-// checkResolved rejects any non-public address among ips unless the target is
-// the trusted Station host (whose addresses still have to parse).
-func checkResolved(ips []string, trusted bool) error {
-	for _, ipStr := range ips {
-		ip := net.ParseIP(ipStr)
-		if ip == nil {
-			return fmt.Errorf("logarchive: unparseable address %q", ipStr)
-		}
-		if !trusted {
-			if err := rejectInternalIP(ip); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
 }
 
 // HostPort returns u's "host:port" with the scheme's default port filled in,
