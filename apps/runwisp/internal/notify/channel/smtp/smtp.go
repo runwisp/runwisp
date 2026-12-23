@@ -18,6 +18,7 @@ import (
 	"log/slog"
 	"net/textproto"
 	"regexp"
+	"slices"
 	"strings"
 
 	gomail "github.com/wneessen/go-mail"
@@ -32,28 +33,9 @@ const (
 	tlsModeOff      = "off"
 )
 
-// Channel is an SMTP notifier. The struct stores resolved config + a hook for
-// constructing the go-mail client (overridable in tests to point at a fake
-// dialer).
+// Channel is an SMTP notifier. cfg is the operator's config as New resolved it.
 type Channel struct {
-	id            string
-	host          string
-	port          int
-	tlsMode       string
-	tlsSkipVerify bool
-	username      string
-	password      string
-	from          string
-	replyTo       string
-	to            []string
-	cc            []string
-	bcc           []string
-	backoff       notify.BackoffConfig
-	renderer      render.Renderer
-	// newClient is the dial-and-send seam. Tests substitute a stub that hits a
-	// local listener; production callers leave this nil and the channel uses
-	// the default go-mail client.
-	newClient func() (sender, error)
+	cfg Config
 }
 
 // Config is the inputs the factory needs to build an SMTP Channel.
@@ -72,8 +54,8 @@ type Config struct {
 	BCC           []string
 	Backoff       notify.BackoffConfig
 	Renderer      render.Renderer
-	// NewClient lets tests inject a fake go-mail client. Nil means use the
-	// default constructor.
+	// NewClient is the dial-and-send seam. Tests substitute a stub that hits a
+	// local listener; nil means the default go-mail client.
 	NewClient func(host string, port int, tlsMode string, tlsSkipVerify bool, username, password string) (sender, error)
 }
 
@@ -100,45 +82,30 @@ func New(cfg Config) (*Channel, error) {
 	if cfg.Renderer == nil {
 		return nil, fmt.Errorf("smtp channel %q: renderer is required", cfg.ID)
 	}
-	mode := normalizeTLSMode(cfg.TLSMode, cfg.Port)
-
-	c := &Channel{
-		id:            cfg.ID,
-		host:          strings.TrimSpace(cfg.Host),
-		port:          cfg.Port,
-		tlsMode:       mode,
-		tlsSkipVerify: cfg.TLSSkipVerify,
-		username:      cfg.Username,
-		password:      cfg.Password,
-		from:          cfg.From,
-		replyTo:       cfg.ReplyTo,
-		to:            append([]string(nil), cfg.Recipients...),
-		cc:            append([]string(nil), cfg.CC...),
-		bcc:           append([]string(nil), cfg.BCC...),
-		backoff:       cfg.Backoff,
-		renderer:      cfg.Renderer,
+	cfg.Host = strings.TrimSpace(cfg.Host)
+	cfg.TLSMode = normalizeTLSMode(cfg.TLSMode, cfg.Port)
+	cfg.Recipients = slices.Clone(cfg.Recipients)
+	cfg.CC = slices.Clone(cfg.CC)
+	cfg.BCC = slices.Clone(cfg.BCC)
+	if cfg.NewClient == nil {
+		cfg.NewClient = defaultClient
 	}
-	if cfg.NewClient != nil {
-		c.newClient = func() (sender, error) {
-			return cfg.NewClient(c.host, c.port, c.tlsMode, c.tlsSkipVerify, c.username, c.password)
-		}
-	}
-	if c.tlsSkipVerify {
+	if cfg.TLSSkipVerify {
 		slog.Warn("smtp channel skipping TLS certificate verification — acceptable only in operator-controlled environments",
-			"channel", c.id, "host", c.host, "port", c.port)
+			"channel", cfg.ID, "host", cfg.Host, "port", cfg.Port)
 	}
-	return c, nil
+	return &Channel{cfg: cfg}, nil
 }
 
-func (c *Channel) ID() string                  { return c.id }
+func (c *Channel) ID() string                  { return c.cfg.ID }
 func (c *Channel) Close(context.Context) error { return nil }
-func (c *Channel) String() string              { return "smtp:" + c.id }
+func (c *Channel) String() string              { return "smtp:" + c.cfg.ID }
 
 // Execute renders the event, assembles a multipart/alternative message, and
 // dials the relay. Retries are gated by SendError.IsTemp() — 4xx temporary
 // codes loop; 5xx and config-shape errors are returned as permanent.
 func (c *Channel) Execute(ctx context.Context, ev *notify.Event) error {
-	rendered, err := c.renderer.Render(ev)
+	rendered, err := c.cfg.Renderer.Render(ev)
 	if err != nil {
 		return fmt.Errorf("%s: render: %w", c, err)
 	}
@@ -160,19 +127,19 @@ func (c *Channel) Execute(ctx context.Context, ev *notify.Event) error {
 			return err
 		}
 		if err := client.DialAndSendWithContext(ctx, msg); err != nil {
-			return c.classify(err)
+			return classify(err)
 		}
 		return nil
 	}
 
-	if err := notify.RetryWithBackoff(ctx, c.backoff, op); err != nil {
-		return fmt.Errorf("%s: %w", c, notify.RedactError(err, c.password))
+	if err := notify.RetryWithBackoff(ctx, c.cfg.Backoff, op); err != nil {
+		return fmt.Errorf("%s: %w", c, notify.RedactError(err, c.cfg.Password))
 	}
 	return nil
 }
 
 func (c *Channel) buildMsg(subject, htmlBody, textBody string) (*gomail.Msg, error) {
-	if err := notify.RejectMailHeaderCRLF("smtp", subject, c.from, c.replyTo, c.to, c.cc, c.bcc); err != nil {
+	if err := notify.RejectMailHeaderCRLF("smtp", subject, c.cfg.From, c.cfg.ReplyTo, c.cfg.Recipients, c.cfg.CC, c.cfg.BCC); err != nil {
 		return nil, err
 	}
 	m := gomail.NewMsg()
@@ -192,35 +159,32 @@ func (c *Channel) buildMsg(subject, htmlBody, textBody string) (*gomail.Msg, err
 
 // setAddresses populates the From/To/Cc/Bcc/Reply-To headers on m.
 func (c *Channel) setAddresses(m *gomail.Msg) error {
-	if err := m.From(c.from); err != nil {
-		return fmt.Errorf("from %q: %w", c.from, err)
+	if err := m.From(c.cfg.From); err != nil {
+		return fmt.Errorf("from %q: %w", c.cfg.From, err)
 	}
-	if err := m.To(c.to...); err != nil {
-		return fmt.Errorf("to %v: %w", c.to, err)
+	if err := m.To(c.cfg.Recipients...); err != nil {
+		return fmt.Errorf("to %v: %w", c.cfg.Recipients, err)
 	}
-	if len(c.cc) > 0 {
-		if err := m.Cc(c.cc...); err != nil {
-			return fmt.Errorf("cc %v: %w", c.cc, err)
+	if len(c.cfg.CC) > 0 {
+		if err := m.Cc(c.cfg.CC...); err != nil {
+			return fmt.Errorf("cc %v: %w", c.cfg.CC, err)
 		}
 	}
-	if len(c.bcc) > 0 {
-		if err := m.Bcc(c.bcc...); err != nil {
-			return fmt.Errorf("bcc %v: %w", c.bcc, err)
+	if len(c.cfg.BCC) > 0 {
+		if err := m.Bcc(c.cfg.BCC...); err != nil {
+			return fmt.Errorf("bcc %v: %w", c.cfg.BCC, err)
 		}
 	}
-	if c.replyTo != "" {
-		if err := m.ReplyTo(c.replyTo); err != nil {
-			return fmt.Errorf("reply-to %q: %w", c.replyTo, err)
+	if c.cfg.ReplyTo != "" {
+		if err := m.ReplyTo(c.cfg.ReplyTo); err != nil {
+			return fmt.Errorf("reply-to %q: %w", c.cfg.ReplyTo, err)
 		}
 	}
 	return nil
 }
 
 func (c *Channel) dial() (sender, error) {
-	if c.newClient != nil {
-		return c.newClient()
-	}
-	return defaultClient(c.host, c.port, c.tlsMode, c.tlsSkipVerify, c.username, c.password)
+	return c.cfg.NewClient(c.cfg.Host, c.cfg.Port, c.cfg.TLSMode, c.cfg.TLSSkipVerify, c.cfg.Username, c.cfg.Password)
 }
 
 func defaultClient(host string, port int, tlsMode string, tlsSkipVerify bool, username, password string) (sender, error) {
@@ -266,20 +230,15 @@ func defaultClient(host string, port int, tlsMode string, tlsSkipVerify bool, us
 // without going through SendError, so we check both shapes. Anything else is
 // treated as transient (network blip, dial timeout) so the retry loop gets a
 // chance.
-func (c *Channel) classify(err error) error {
-	var sendErr *gomail.SendError
-	if errors.As(err, &sendErr) {
+func classify(err error) error {
+	if sendErr, ok := errors.AsType[*gomail.SendError](err); ok {
 		if sendErr.IsTemp() {
 			return err
 		}
 		return notify.Permanent(err)
 	}
-	var tpErr *textproto.Error
-	if errors.As(err, &tpErr) {
-		if tpErr.Code >= 500 && tpErr.Code < 600 {
-			return notify.Permanent(err)
-		}
-		return err
+	if tpErr, ok := errors.AsType[*textproto.Error](err); ok && tpErr.Code >= 500 && tpErr.Code < 600 {
+		return notify.Permanent(err)
 	}
 	return err
 }
