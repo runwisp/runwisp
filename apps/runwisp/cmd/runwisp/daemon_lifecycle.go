@@ -85,17 +85,15 @@ func startStationClient(
 	// Outlives stationCtx: runs that end during the shutdown drain still get
 	// their updates stored (gracefulShutdown stops it after the drain).
 	svc.StopStationBridge = stationClient.StartBridge(stationCtx)
-	stationWG.Add(1)
-	go func() {
+	stationWG.Go(func() {
 		defer crashguard.Guard()
-		defer stationWG.Done()
 		// Recovery only reads and writes the local database; the archives it
 		// leaves pending upload after the first welcome.
 		stationClient.Recover(stationCtx, svc.UnfinishedRuns)
 		if runErr := stationClient.Run(stationCtx); runErr != nil {
 			slog.Error("Station integration stopped", "err", runErr)
 		}
-	}()
+	})
 
 	return cancelStation, &stationWG
 }
@@ -287,21 +285,13 @@ func gracefulShutdown(cancelStation context.CancelFunc, stationWG *sync.WaitGrou
 func waitInput(ctx context.Context, stationWG *sync.WaitGroup, srv *server.Server) {
 	slog.Info("draining HTTP requests and closing station connection")
 	var wg sync.WaitGroup
-
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		stationWG.Wait()
-	}()
-
+	wg.Go(stationWG.Wait)
 	if srv != nil {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			if err := srv.Shutdown(ctx); err != nil {
 				slog.Warn("HTTP server shutdown error", "err", err)
 			}
-		}()
+		})
 	}
 
 	awaitOrLog(ctx, &wg, "input layer")
