@@ -56,10 +56,7 @@ type unitOverrideWire struct {
 	KeepSkips *int   `toml:"keep_skips,omitempty"`
 	KeepFor   string `toml:"keep_for,omitempty"`
 
-	Env         map[string]string `toml:"env,omitempty"`
-	EnvFile     string            `toml:"env_file,omitempty"`
-	Secrets     map[string]string `toml:"secrets,omitempty"`
-	SecretsFile string            `toml:"secrets_file,omitempty"`
+	envWire
 
 	// Notify lists the notifier IDs to page when this unit's `failures` policy
 	// classifies a run as a failure, or a task's run outlasts `warn_after`. Each
@@ -69,14 +66,16 @@ type unitOverrideWire struct {
 	Notify []string `toml:"notify,omitempty"`
 }
 
-// taskServiceWireCore holds the TOML keys shared by [tasks.*] and [services.*]
-// entries specifically — the process-execution surface a compose override
-// never gets, since its backend is fixed by the parent [compose.*] block. It
-// is embedded anonymously in taskWire and serviceWire so go-toml decodes its
-// fields as if they were declared on the outer struct.
-type taskServiceWireCore struct {
-	unitOverrideWire
+// envWire holds the environment keys every executable unit and probe accepts.
+type envWire struct {
+	Env         map[string]string `toml:"env,omitempty"`
+	EnvFile     string            `toml:"env_file,omitempty"`
+	Secrets     map[string]string `toml:"secrets,omitempty"`
+	SecretsFile string            `toml:"secrets_file,omitempty"`
+}
 
+// processWire holds what to execute and how, for tasks, services and probes.
+type processWire struct {
 	WorkingDir string `toml:"working_dir,omitempty"`
 	Shell      string `toml:"shell,omitempty"`
 	Umask      string `toml:"umask,omitempty"`
@@ -94,6 +93,17 @@ type taskServiceWireCore struct {
 	ComposeFile    string `toml:"compose_file,omitempty"`
 	ComposeService string `toml:"compose_service,omitempty"`
 	ComposeMode    string `toml:"compose_mode,omitempty"`
+}
+
+// taskServiceWireCore holds the TOML keys shared by [tasks.*] and [services.*]
+// entries specifically — the process-execution surface a compose override
+// never gets, since its backend is fixed by the parent [compose.*] block. It
+// is embedded anonymously in taskWire and serviceWire so go-toml decodes its
+// fields as if they were declared on the outer struct.
+type taskServiceWireCore struct {
+	unitOverrideWire
+
+	processWire
 
 	// SDK runs the unit in the app connected over the local socket, which
 	// serves it under the unit's name, instead of a process. See applySDK.
@@ -621,8 +631,8 @@ type serviceWire struct {
 // [tasks.*] keys a probe accepts, under the same names so they read and parse
 // the same, and nothing else — strict decoding rejects every other task key.
 type healthCheckWire struct {
-	// Run is exempt from ${...} substitution, like a task's run.
-	Run string `toml:"run,omitempty" expand:"-"`
+	processWire
+	envWire
 
 	Cron     string   `toml:"cron,omitempty"`
 	Timezone string   `toml:"timezone,omitempty"`
@@ -635,20 +645,6 @@ type healthCheckWire struct {
 	RetryAttempts *int               `toml:"retry_attempts,omitempty"`
 	RetryDelay    string             `toml:"retry_delay,omitempty"`
 	RetryBackoff  model.BackoffCurve `toml:"retry_backoff,omitempty"`
-
-	WorkingDir  string            `toml:"working_dir,omitempty"`
-	Shell       string            `toml:"shell,omitempty"`
-	Umask       string            `toml:"umask,omitempty"`
-	EnvBase     string            `toml:"env_base,omitempty"`
-	User        string            `toml:"user,omitempty"`
-	Env         map[string]string `toml:"env,omitempty"`
-	EnvFile     string            `toml:"env_file,omitempty"`
-	Secrets     map[string]string `toml:"secrets,omitempty"`
-	SecretsFile string            `toml:"secrets_file,omitempty"`
-
-	ComposeFile    string `toml:"compose_file,omitempty"`
-	ComposeService string `toml:"compose_service,omitempty"`
-	ComposeMode    string `toml:"compose_mode,omitempty"`
 }
 
 // healthCheckTask builds the service's probe as a task, through the same
@@ -669,23 +665,9 @@ func (w *serviceWire) healthCheckTask(name string) (*model.Task, error) {
 			name, model.ComposeModeRun, model.ComposeModeExec)
 	}
 	core := taskServiceWireCore{
-		unitOverrideWire: unitOverrideWire{
-			Timeout:     hc.Timeout,
-			Env:         hc.Env,
-			EnvFile:     hc.EnvFile,
-			Secrets:     hc.Secrets,
-			SecretsFile: hc.SecretsFile,
-		},
-		WorkingDir:     hc.WorkingDir,
-		Shell:          hc.Shell,
-		Umask:          hc.Umask,
-		EnvBase:        hc.EnvBase,
-		User:           hc.User,
-		Run:            hc.Run,
-		ComposeFile:    hc.ComposeFile,
-		ComposeService: hc.ComposeService,
-		ComposeMode:    hc.ComposeMode,
-		Failures:       hc.Failures,
+		unitOverrideWire: unitOverrideWire{Timeout: hc.Timeout, envWire: hc.envWire},
+		processWire:      hc.processWire,
+		Failures:         hc.Failures,
 	}
 	if hc.ComposeFile == "" {
 		core.WorkingDir = cmp.Or(hc.WorkingDir, w.WorkingDir)
