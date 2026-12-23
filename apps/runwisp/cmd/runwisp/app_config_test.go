@@ -18,8 +18,7 @@ import (
 func TestWithAppDocumentRejectsEmptyStdin(t *testing.T) {
 	t.Parallel()
 	_, err := withAppDocument(Flags{}, strings.NewReader(" \n"), true)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "stdin was empty")
+	require.ErrorContains(t, err, "stdin was empty")
 }
 
 // `--app` swaps where the config comes from and nothing else: the path still
@@ -48,8 +47,7 @@ func TestRunValidateAppDocument(t *testing.T) {
 
 	f.ConfigDoc = []byte(`{"tasks":{"digest":{"sdk":true,"run":"true"}}}`)
 	err = runValidate(&out, f, validateOpts{})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "sets both sdk and run")
+	require.ErrorContains(t, err, "sets both sdk and run")
 }
 
 // `runwisp reload` on an app's daemon waits for the app to read its config: the

@@ -567,8 +567,7 @@ func TestRestartServiceInstancesRejectsNonService(t *testing.T) {
 	})
 
 	err := jm.RestartServiceInstances("cron-job")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "not a service")
+	require.ErrorContains(t, err, "not a service")
 }
 
 // TestAutostartFalseBootsStopped proves an autostart=false service stays at

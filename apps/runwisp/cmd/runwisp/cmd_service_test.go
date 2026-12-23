@@ -51,6 +51,5 @@ func TestServicePathPreRun_RejectsGarbagePortEnv(t *testing.T) {
 	t.Setenv("RUNWISP_PORT", "not-a-port")
 
 	err := servicePathPreRun(newPortTestCmd(9477), nil)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "RUNWISP_PORT")
+	require.ErrorContains(t, err, "RUNWISP_PORT")
 }

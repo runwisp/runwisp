@@ -309,8 +309,7 @@ func TestPromoteCmd_BrokenConfigIsRefusedUpFront(t *testing.T) {
 
 	_, err := promote(t, cfgPath, []string{"broken"}, promoteOpts{})
 
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "it doesn't load")
+	require.ErrorContains(t, err, "it doesn't load")
 	assert.Contains(t, err.Error(), "Nothing was written")
 }
 

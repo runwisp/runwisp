@@ -59,8 +59,7 @@ func TestResolvePortConfig(t *testing.T) {
 		t.Setenv("RUNWISP_PORT", "70000")
 		cmd := newPortTestCmd(9477)
 		err := resolvePortConfig(cmd)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "RUNWISP_PORT")
+		require.ErrorContains(t, err, "RUNWISP_PORT")
 	})
 
 	t.Run("blank env is a no-op", func(t *testing.T) {

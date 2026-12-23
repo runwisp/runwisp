@@ -337,8 +337,7 @@ func TestNoAppFailsTheRun(t *testing.T) {
 	h.after = func(time.Duration) <-chan time.Time { return expired }
 
 	_, err := h.Start(context.Background(), &model.Task{Name: "digest"}, &model.Run{ID: "r1"}, digest)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), `no app is connected to run "digest"`)
+	require.ErrorContains(t, err, `no app is connected to run "digest"`)
 }
 
 // A run that fires after the last app left, while the daemon shuts down.
@@ -349,8 +348,7 @@ func TestNoAppWhileShuttingDownSaysSo(t *testing.T) {
 	cancel()
 
 	_, err := h.Start(ctx, &model.Task{Name: "digest"}, &model.Run{ID: "r1"}, digest)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), `no app is connected to run "digest"`)
+	require.ErrorContains(t, err, `no app is connected to run "digest"`)
 }
 
 func TestCloseRefusesApps(t *testing.T) {

@@ -213,8 +213,7 @@ func TestWaitForProcessExit_TimesOutOnLivePid(t *testing.T) {
 	writeLivePidFile(t, dir)
 
 	err := waitForProcessExit(os.Getpid(), 50*time.Millisecond, dir)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "did not shut down")
+	require.ErrorContains(t, err, "did not shut down")
 }
 
 func TestWaitForDaemonLoop_ReturnsNilOnSuccessfulHealthCheck(t *testing.T) {
@@ -253,8 +252,7 @@ func TestWaitForDaemonLoop_ReturnsFatalFromLog(t *testing.T) {
 	// 127.0.0.1:1 always refuses, so HealthCheck never succeeds.
 	client := apiclient.New("http://127.0.0.1:1", "")
 	err, timedOut := waitForDaemonLoop(client, drainer, pidPath, time.Now().Add(2*time.Second), ticker, dir)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "Fatal error")
+	require.ErrorContains(t, err, "Fatal error")
 	assert.False(t, timedOut)
 }
 
@@ -335,8 +333,7 @@ func TestWaitForDaemonLoop_PidDisappearance(t *testing.T) {
 
 	client := apiclient.New("http://127.0.0.1:1", "")
 	err, timedOut := waitForDaemonLoop(client, drainer, pidPath, time.Now().Add(2*time.Second), ticker, dir)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "exited")
+	require.ErrorContains(t, err, "exited")
 	assert.False(t, timedOut)
 }
 
@@ -348,8 +345,7 @@ func TestWaitForDaemon_SurfacesEmptyLogTailNote(t *testing.T) {
 
 	client := apiclient.New("http://127.0.0.1:1", "")
 	err := waitForDaemon(client, 50*time.Millisecond, Flags{DataDir: dir})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "timed out")
+	require.ErrorContains(t, err, "timed out")
 }
 
 func TestWaitForDaemon_SuccessDoesNotDumpLogTail(t *testing.T) {
@@ -399,8 +395,7 @@ func TestWaitForDaemon_PromotesBindFailureHint(t *testing.T) {
 func TestShutdownDaemon_MissingPidFile(t *testing.T) {
 	t.Parallel()
 	err := shutdownDaemon(Flags{DataDir: t.TempDir()})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "PID file")
+	require.ErrorContains(t, err, "PID file")
 }
 
 func TestShutdownDaemon_PidFromInvalidContent(t *testing.T) {
@@ -411,8 +406,7 @@ func TestShutdownDaemon_PidFromInvalidContent(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "daemon.pid"), []byte("not-a-number"), 0o600))
 
 	err := shutdownDaemon(Flags{DataDir: dir})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "PID file")
+	require.ErrorContains(t, err, "PID file")
 }
 
 func TestPollHealth_HitsServer(t *testing.T) {

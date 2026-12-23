@@ -981,8 +981,7 @@ func TestRemoveStaleSocket_RegularFileRefuses(t *testing.T) {
 		t.Fatal(err)
 	}
 	err := removeStaleSocket(p)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "not a socket")
+	require.ErrorContains(t, err, "not a socket")
 	if _, statErr := os.Stat(p); statErr != nil {
 		t.Fatalf("removeStaleSocket should not delete non-sockets: %v", statErr)
 	}
@@ -999,8 +998,7 @@ func TestRemoveStaleSocket_SymlinkRefuses(t *testing.T) {
 		t.Fatal(err)
 	}
 	err := removeStaleSocket(link)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "symlink")
+	require.ErrorContains(t, err, "symlink")
 }
 
 func TestRemoveStaleSocket_DeadSocketRemoved(t *testing.T) {
@@ -1052,8 +1050,7 @@ func TestIsUnsupportedChmod(t *testing.T) {
 func TestOpenUnixListener_EmptyPathRejected(t *testing.T) {
 	srv := &Server{}
 	_, err := srv.openUnixListener()
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "socket path required")
+	require.ErrorContains(t, err, "socket path required")
 }
 
 func TestOpenUnixListener_HappyPathBindsAt0600(t *testing.T) {
@@ -1080,8 +1077,7 @@ func TestOpenUnixListener_PropagatesStaleSocketRejection(t *testing.T) {
 	}
 	srv := &Server{socketPath: p}
 	_, err := srv.openUnixListener()
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "remove stale socket")
+	require.ErrorContains(t, err, "remove stale socket")
 }
 
 func TestRemoveStaleSocket_LivePeerReports(t *testing.T) {
@@ -1103,8 +1099,7 @@ func TestRemoveStaleSocket_LivePeerReports(t *testing.T) {
 		}
 	}()
 	err = removeStaleSocket(p)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "already listening")
+	require.ErrorContains(t, err, "already listening")
 	assert.Contains(t, err.Error(), "already be running")
 	// File must still exist — caller will see EADDRINUSE on listen.
 	if _, err := os.Stat(p); err != nil {

@@ -146,8 +146,7 @@ func TestMarkCrashedRunsWithRetry_ErrorsAfterExhaustingRetries(t *testing.T) {
 
 	crashed, err := markCrashedRunsWithRetry(t.Context(), db)
 
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "mark crashed runs")
+	require.ErrorContains(t, err, "mark crashed runs")
 	assert.Equal(t, int64(0), crashed)
 	db.AssertNumberOfCalls(t, "MarkCrashedRuns", 3)
 }

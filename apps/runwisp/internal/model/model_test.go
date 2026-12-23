@@ -113,14 +113,12 @@ func TestDaemonInfo_JSONShapeIsLocked(t *testing.T) {
 
 func TestParseExecutionDef_EmptyInput(t *testing.T) {
 	_, err := ParseExecutionDef(json.RawMessage{})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "empty execution definition")
+	require.ErrorContains(t, err, "empty execution definition")
 }
 
 func TestParseExecutionDef_NullJSON(t *testing.T) {
 	_, err := ParseExecutionDef(json.RawMessage("null"))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "empty execution definition")
+	require.ErrorContains(t, err, "empty execution definition")
 }
 
 func TestParseExecutionDef_InvalidJSON(t *testing.T) {
@@ -130,8 +128,7 @@ func TestParseExecutionDef_InvalidJSON(t *testing.T) {
 
 func TestParseExecutionDef_UnknownType(t *testing.T) {
 	_, err := ParseExecutionDef(json.RawMessage(`{"type":"magic"}`))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "unsupported execution type")
+	require.ErrorContains(t, err, "unsupported execution type")
 }
 
 func TestParseExecutionDef_Shell(t *testing.T) {
@@ -236,8 +233,7 @@ func (nonObjectExecution) MarshalJSON() ([]byte, error) { return []byte(`[1,2,3]
 
 func TestMarshalExecutionDef_RejectsNonObjectDef(t *testing.T) {
 	_, err := MarshalExecutionDef(nonObjectExecution{})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "did not marshal to a JSON object")
+	require.ErrorContains(t, err, "did not marshal to a JSON object")
 }
 
 func TestExecType_AllVariants(t *testing.T) {

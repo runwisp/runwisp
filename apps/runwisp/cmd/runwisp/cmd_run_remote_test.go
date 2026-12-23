@@ -234,12 +234,10 @@ func TestControlWithToken_PostsHookRoute(t *testing.T) {
 	assert.Contains(t, buf.String(), `"shop" restarted.`)
 
 	err = controlTargets(cmd, Flags{}, remoteFlags{URL: srv.URL, Token: token}, []string{"locked"}, restartVerb, false)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "allow list")
+	require.ErrorContains(t, err, "allow list")
 
 	err = controlTargets(cmd, Flags{}, remoteFlags{URL: srv.URL, Token: "wrong"}, []string{"shop"}, restartVerb, false)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "rejected the hook token")
+	require.ErrorContains(t, err, "rejected the hook token")
 }
 
 // A hook token can't list tasks or read logs, so anything that needs either is
@@ -273,8 +271,7 @@ func TestControlWithToken_RejectsGlob(t *testing.T) {
 func TestControlClient_InsideTaskHintsHookToken(t *testing.T) {
 	t.Setenv("RUNWISP_INSTANCE_INDEX", "0")
 	_, err := controlClient(t.Context(), Flags{DataDir: t.TempDir()}, "", "")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "--token")
+	require.ErrorContains(t, err, "--token")
 	assert.NotContains(t, err.Error(), "sudo")
 }
 

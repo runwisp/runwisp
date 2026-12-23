@@ -62,27 +62,23 @@ func TestLoadConfig_Allow(t *testing.T) {
 
 	t.Setenv("RUNWISP_ALLOW", "station-dispatch,everything")
 	_, err := loadConfig(config.FileSource(withFile), true)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), `"everything"`)
+	require.ErrorContains(t, err, `"everything"`)
 
 	t.Setenv("RUNWISP_ALLOW", "")
 	t.Setenv("RUNWISP_ALLOW_STATION_DISPATCH", "true")
 	_, err = loadConfig(config.FileSource(withFile), true)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "RUNWISP_ALLOW=station-dispatch")
+	require.ErrorContains(t, err, "RUNWISP_ALLOW=station-dispatch")
 
 	t.Setenv("RUNWISP_ALLOW_STATION_DISPATCH", "")
 	old := filepath.Join(dir, "old.toml")
 	require.NoError(t, os.WriteFile(old, []byte("[daemon]\nallow_station_dispatch = true\n"), 0o600))
 	_, err = loadConfig(config.FileSource(old), true)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "replaced by RUNWISP_ALLOW=station-dispatch")
+	require.ErrorContains(t, err, "replaced by RUNWISP_ALLOW=station-dispatch")
 }
 
 func TestLoadConfig_MissingWithoutStationErrors(t *testing.T) {
 	_, err := loadConfig(config.FileSource("/this/does/not/exist/runwisp.toml"), false)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "no runwisp.toml")
+	assert.ErrorContains(t, err, "no runwisp.toml")
 
 	// It never silently swaps in a fallback config — the operator gets a
 	// userFacingError naming both ways forward instead.

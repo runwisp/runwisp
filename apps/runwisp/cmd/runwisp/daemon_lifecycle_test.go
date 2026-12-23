@@ -437,8 +437,7 @@ func TestRunHeadless_GuardedPanicExitsNonZero(t *testing.T) {
 			panic("boom")
 		}()
 	})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "boom")
+	require.ErrorContains(t, err, "boom")
 }
 
 // An agent:restart has to exit non-zero too: systemd and launchd only bring

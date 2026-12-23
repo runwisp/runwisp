@@ -122,8 +122,7 @@ func TestBuildOutboundChannels_UnknownTypeReturnsError(t *testing.T) {
 		{ID: "broken", Type: "garbage"},
 	}
 	_, err := buildOutboundChannels(specs, false, coalesce.Config{}, slog.Default(), nil)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "garbage")
+	require.ErrorContains(t, err, "garbage")
 }
 
 func TestBuildOutboundChannels_EmptyReturnsNoChannels(t *testing.T) {

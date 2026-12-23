@@ -333,8 +333,7 @@ func TestExecute_RefusesABlockedPlan(t *testing.T) {
 	require.True(t, p.Blocked())
 
 	_, err = c.Execute(context.Background(), p, &bytes.Buffer{})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "cannot take over cron")
+	require.ErrorContains(t, err, "cannot take over cron")
 	assert.Empty(t, inst.Calls)
 }
 

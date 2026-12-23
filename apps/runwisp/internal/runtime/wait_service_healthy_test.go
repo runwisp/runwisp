@@ -74,8 +74,7 @@ func TestWaitServiceHealthyGivesUpWhenStopped(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	err := jm.WaitServiceHealthy(ctx, "svc")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "stopped")
+	require.ErrorContains(t, err, "stopped")
 }
 
 // TestWaitServiceHealthyGivesUpWhenDown: once every instance has exited with no
@@ -115,8 +114,7 @@ func TestWaitServiceHealthyGivesUpWhenDown(t *testing.T) {
 			done := make(chan error, 1)
 			go func() { done <- jm.WaitServiceHealthy(context.Background(), "svc") }()
 			err := await.Recv(t, done, 5*time.Second, "WaitServiceHealthy kept waiting on a service that will never come up")
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), "down")
+			require.ErrorContains(t, err, "down")
 		})
 	}
 }

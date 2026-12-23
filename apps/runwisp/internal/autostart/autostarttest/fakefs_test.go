@@ -110,8 +110,7 @@ func TestFakeFS_MkdirAllConflictWithFile(t *testing.T) {
 	require.NoError(t, f.WriteFile("/etc", []byte("not a dir"), 0o600))
 
 	err := f.MkdirAll("/etc/systemd", 0o755)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "not a directory")
+	require.ErrorContains(t, err, "not a directory")
 }
 
 func TestFakeFS_Paths(t *testing.T) {

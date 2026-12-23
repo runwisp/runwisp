@@ -95,8 +95,7 @@ func TestRenderSystemdUnit_RejectsInjection(t *testing.T) {
 		Home:    "/root",
 		Path:    "/usr/bin",
 	})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "control character")
+	require.ErrorContains(t, err, "control character")
 }
 
 // TestRenderSystemdUnit_QuotesSpaces confirms a path with spaces is quoted so

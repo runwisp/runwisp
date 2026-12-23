@@ -311,8 +311,7 @@ func TestSystemdNew_Validation(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := New(tc.deps)
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), tc.want)
+			require.ErrorContains(t, err, tc.want)
 		})
 	}
 }
@@ -333,8 +332,7 @@ func TestSystemdNew_FingerprintOnlyRequiredForUserScope(t *testing.T) {
 	}
 
 	_, err = inst.ComputePlan(t.Context(), InstallOptions{System: false})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "fingerprint is required")
+	require.ErrorContains(t, err, "fingerprint is required")
 }
 
 // ScopeCandidates reports the user path only when it can actually be
@@ -410,8 +408,7 @@ func TestSystemdRunDaemonReload_SystemWideError(t *testing.T) {
 	cmd.Expect("sudo", []string{"systemctl", "daemon-reload"}, nil, []byte("permission denied"),
 		assertErrFake("sudo failed"))
 	err := inst.runDaemonReload(context.Background(), true)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "daemon-reload")
+	require.ErrorContains(t, err, "daemon-reload")
 	assert.Contains(t, err.Error(), "permission denied")
 }
 
@@ -420,8 +417,7 @@ func TestSystemdRunDaemonReload_UserModeError(t *testing.T) {
 	cmd.Expect("systemctl", []string{"--user", "daemon-reload"}, nil, []byte("nope"),
 		assertErrFake("user failed"))
 	err := inst.runDaemonReload(context.Background(), false)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "--user daemon-reload")
+	require.ErrorContains(t, err, "--user daemon-reload")
 }
 
 func TestSystemdRunEnableNow_SystemWideSuccess(t *testing.T) {
@@ -435,8 +431,7 @@ func TestSystemdRunEnableNow_SystemWideError(t *testing.T) {
 	cmd.Expect("sudo", []string{"systemctl", "enable", "--now", "runwisp.service"},
 		nil, []byte("bad unit"), assertErrFake("sudo failed"))
 	err := inst.runEnableNow(context.Background(), true)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "enable --now")
+	require.ErrorContains(t, err, "enable --now")
 }
 
 func TestSystemdRunEnableNow_UserModeError(t *testing.T) {
@@ -444,8 +439,7 @@ func TestSystemdRunEnableNow_UserModeError(t *testing.T) {
 	cmd.Expect("systemctl", []string{"--user", "enable", "--now", "runwisp-bright-falcon.service"},
 		nil, []byte("denied"), assertErrFake("user failed"))
 	err := inst.runEnableNow(context.Background(), false)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "--user enable --now")
+	require.ErrorContains(t, err, "--user enable --now")
 }
 
 func TestSystemdApplyUninstall_StopAndDisableErrorsAreWarnings(t *testing.T) {
@@ -644,8 +638,7 @@ func TestSystemdStop_SurfacesStderr(t *testing.T) {
 		nil, []byte("Failed to stop unit"), errors.New("exit status 1"))
 
 	err := inst.Stop(context.Background(), defaultInstallOpts(binary))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "Failed to stop unit")
+	require.ErrorContains(t, err, "Failed to stop unit")
 }
 
 func TestSystemdServiceName_SystemDropsFingerprintSuffix(t *testing.T) {

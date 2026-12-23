@@ -63,21 +63,18 @@ func TestReserveAutoAssignFailsWhenFull(t *testing.T) {
 	_, err = s.Reserve(nil)
 	require.NoError(t, err)
 	_, err = s.Reserve(nil)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "no free instance slots")
+	require.ErrorContains(t, err, "no free instance slots")
 }
 
 func TestReservePinnedIndexOutOfRange(t *testing.T) {
 	s := newSupervisorForTest("svc", 3)
 	bad := 5
 	_, err := s.Reserve(&bad)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "out of range")
+	require.ErrorContains(t, err, "out of range")
 
 	neg := -1
 	_, err = s.Reserve(&neg)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "out of range")
+	require.ErrorContains(t, err, "out of range")
 }
 
 func TestReservePinnedIndexAlreadyTaken(t *testing.T) {
@@ -86,8 +83,7 @@ func TestReservePinnedIndexAlreadyTaken(t *testing.T) {
 	_, err := s.Reserve(&taken)
 	require.NoError(t, err)
 	_, err = s.Reserve(&taken)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "already live")
+	require.ErrorContains(t, err, "already live")
 }
 
 func TestReserveLimitBelowOneDefaultsToOne(t *testing.T) {

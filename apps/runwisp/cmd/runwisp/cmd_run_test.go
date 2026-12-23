@@ -181,8 +181,7 @@ func TestRunExec_DaemonFlagRequiresDaemon(t *testing.T) {
 
 	exitCode, err := runExec(t.Context(), "anything", Flags{DataDir: t.TempDir()})
 	assert.Equal(t, 0, exitCode)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "--daemon was set")
+	require.ErrorContains(t, err, "--daemon was set")
 }
 
 func TestRunExec_StandaloneFlagForbidsDaemon(t *testing.T) {
@@ -196,8 +195,7 @@ func TestRunExec_StandaloneFlagForbidsDaemon(t *testing.T) {
 
 	exitCode, err := runExec(t.Context(), "anything", Flags{DataDir: dir})
 	assert.Equal(t, 0, exitCode)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "--standalone was set")
+	require.ErrorContains(t, err, "--standalone was set")
 }
 
 func TestRunExecCLI_MutuallyExclusiveFlags(t *testing.T) {
@@ -208,8 +206,7 @@ func TestRunExecCLI_MutuallyExclusiveFlags(t *testing.T) {
 	var buf bytes.Buffer
 	exitCode, err := runTaskCLI(t.Context(), &buf, "anything", Flags{DataDir: t.TempDir()})
 	assert.Equal(t, 0, exitCode)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "mutually exclusive")
+	require.ErrorContains(t, err, "mutually exclusive")
 	assert.Empty(t, buf.String(), "no --json flag set → nothing written")
 }
 
@@ -245,8 +242,7 @@ run = "echo hi"
 
 	exitCode, err := runExecStandalone("missing", Flags{CfgFile: cfgPath}, nil, false)
 	assert.Equal(t, 0, exitCode)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), `task "missing" not found`)
+	require.ErrorContains(t, err, `task "missing" not found`)
 }
 
 // Regression: --standalone talks to the run manager directly, bypassing the
@@ -269,8 +265,7 @@ manual_trigger = false
 
 	exitCode, err := runExecStandalone("locked", Flags{CfgFile: cfgPath}, nil, false)
 	assert.Equal(t, 0, exitCode)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "cannot be run manually")
+	require.ErrorContains(t, err, "cannot be run manually")
 }
 
 // Regression: a [services.*] entry must not be runnable via `runwisp run
@@ -299,8 +294,7 @@ func TestRunExecStandalone_SDKTaskRejected(t *testing.T) {
 
 	exitCode, err := runExecStandalone("digest", Flags{CfgFile: cfgPath, DataDir: dir}, nil, false)
 	assert.Equal(t, 0, exitCode)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), `task "digest" runs in your app`)
+	require.ErrorContains(t, err, `task "digest" runs in your app`)
 	assert.NotContains(t, err.Error(), "unsupported execution type")
 }
 
@@ -315,8 +309,7 @@ func TestRunExecViaDaemon_DaemonUnreachable(t *testing.T) {
 	// No socket created — apiclient.NewUnix will fail HealthCheck.
 	exitCode, err := runExecViaDaemon(t.Context(), "anything", Flags{DataDir: t.TempDir()}, nil, false)
 	assert.Equal(t, 0, exitCode)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "daemon is not reachable")
+	require.ErrorContains(t, err, "daemon is not reachable")
 }
 
 func TestRunExecStandalone_HappyPath_EchoTaskExitsZero(t *testing.T) {
@@ -394,8 +387,7 @@ required = true
 	require.NoError(t, os.WriteFile(cfgPath, []byte(cfg), 0o600))
 
 	_, err := runExecStandalone("greet", Flags{CfgFile: cfgPath, DataDir: dir}, nil, false)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "\"MSG\" is required")
+	require.ErrorContains(t, err, "\"MSG\" is required")
 
 	value := "param-value"
 	exitCode, err := runExecStandalone("greet", Flags{CfgFile: cfgPath, DataDir: dir}, map[string]*string{"MSG": &value}, false)
@@ -421,8 +413,7 @@ func TestParseParamFlags(t *testing.T) {
 	assert.Equal(t, "", *got["note"])
 
 	_, err = parseParamFlags([]string{"no-equals-sign"})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "expected key=value")
+	require.ErrorContains(t, err, "expected key=value")
 }
 
 func TestRunExecStandalone_InvalidConfig(t *testing.T) {

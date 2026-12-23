@@ -298,8 +298,7 @@ func TestSMTP_BuildMsg_RejectsCRLFInSubject(t *testing.T) {
 	// private buildMsg helper directly and verify the guard fires.
 	ch := mkChannel(t, &fakeSender{})
 	_, err := ch.buildMsg("legit subject\r\nBcc: attacker@evil", "<p>x</p>", "x")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "subject")
+	require.ErrorContains(t, err, "subject")
 	assert.Contains(t, err.Error(), "CR or LF")
 }
 
@@ -308,8 +307,7 @@ func TestSMTP_BuildMsg_RejectsCRLFInReplyTo(t *testing.T) {
 		c.ReplyTo = "noreply@example.test\r\nBcc: attacker@evil"
 	})
 	_, err := ch.buildMsg("ok", "<p>x</p>", "x")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "reply-to")
+	require.ErrorContains(t, err, "reply-to")
 }
 
 func TestSMTP_BuildMsg_RejectsCRLFInRecipients(t *testing.T) {
@@ -317,8 +315,7 @@ func TestSMTP_BuildMsg_RejectsCRLFInRecipients(t *testing.T) {
 		c.Recipients = []string{"good@example.test", "bad@example.test\r\nBcc: x"}
 	})
 	_, err := ch.buildMsg("ok", "<p>x</p>", "x")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "recipient")
+	require.ErrorContains(t, err, "recipient")
 }
 
 func TestSMTP_RejectCRLFEdgeCases(t *testing.T) {
@@ -411,8 +408,7 @@ func TestSMTP_Execute_RenderErrorPropagates(t *testing.T) {
 		})
 	})
 	err := ch.Execute(context.Background(), failingEvent())
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "render")
+	require.ErrorContains(t, err, "render")
 }
 
 func TestSMTP_Execute_EmptyTitleFallsBackToDefaultSubject(t *testing.T) {
@@ -431,8 +427,7 @@ func TestSMTP_BuildMsg_RejectsBadFromAddress(t *testing.T) {
 		c.From = "this is not an address"
 	})
 	_, err := ch.buildMsg("ok", "<p>x</p>", "x")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "from")
+	require.ErrorContains(t, err, "from")
 }
 
 func TestSMTP_BuildMsg_RejectsBadToAddress(t *testing.T) {
@@ -440,8 +435,7 @@ func TestSMTP_BuildMsg_RejectsBadToAddress(t *testing.T) {
 		c.Recipients = []string{"not-an-email"}
 	})
 	_, err := ch.buildMsg("ok", "<p>x</p>", "x")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "to")
+	require.ErrorContains(t, err, "to")
 }
 
 func TestSMTP_BuildMsg_RejectsBadCcAddress(t *testing.T) {
@@ -449,8 +443,7 @@ func TestSMTP_BuildMsg_RejectsBadCcAddress(t *testing.T) {
 		c.CC = []string{"not-an-email"}
 	})
 	_, err := ch.buildMsg("ok", "<p>x</p>", "x")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "cc")
+	require.ErrorContains(t, err, "cc")
 }
 
 func TestSMTP_BuildMsg_RejectsBadBccAddress(t *testing.T) {
@@ -458,8 +451,7 @@ func TestSMTP_BuildMsg_RejectsBadBccAddress(t *testing.T) {
 		c.BCC = []string{"not-an-email"}
 	})
 	_, err := ch.buildMsg("ok", "<p>x</p>", "x")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "bcc")
+	require.ErrorContains(t, err, "bcc")
 }
 
 func TestSMTP_BuildMsg_RejectsBadReplyToAddress(t *testing.T) {
@@ -467,6 +459,5 @@ func TestSMTP_BuildMsg_RejectsBadReplyToAddress(t *testing.T) {
 		c.ReplyTo = "not-an-email"
 	})
 	_, err := ch.buildMsg("ok", "<p>x</p>", "x")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "reply-to")
+	require.ErrorContains(t, err, "reply-to")
 }

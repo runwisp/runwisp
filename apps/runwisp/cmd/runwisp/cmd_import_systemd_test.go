@@ -80,8 +80,7 @@ func TestImportSystemdWriteRefusalNamesTheUnitThatCantLoad(t *testing.T) {
 	cfgPath := filepath.Join(t.TempDir(), "runwisp.toml")
 
 	_, stderr, err := importSystemd(t, []string{"good.timer", "orphan.timer"}, Flags{CfgFile: cfgPath}, importOpts{write: true})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "Can't load: orphan (orphan.timer).")
+	require.ErrorContains(t, err, "Can't load: orphan (orphan.timer).")
 	assert.NotContains(t, err.Error(), "good")
 	assert.Contains(t, stderr, "1 item needs review; orphan can't load until fixed")
 	assert.NoFileExists(t, cfgPath)

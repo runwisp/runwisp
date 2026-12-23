@@ -32,8 +32,7 @@ func TestParseSortColumn(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			got, err := ParseSortColumn(tt.raw)
 			if tt.wantErr {
-				require.Error(t, err)
-				assert.Contains(t, err.Error(), tt.raw)
+				require.ErrorContains(t, err, tt.raw)
 				return
 			}
 			require.NoError(t, err)
@@ -59,8 +58,7 @@ func TestParseSortDirection(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			got, err := ParseSortDirection(tt.raw)
 			if tt.wantErr {
-				require.Error(t, err)
-				assert.Contains(t, err.Error(), tt.raw)
+				require.ErrorContains(t, err, tt.raw)
 				return
 			}
 			require.NoError(t, err)

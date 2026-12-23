@@ -104,8 +104,7 @@ func TestRunList_MissingConfigFile(t *testing.T) {
 
 	var buf bytes.Buffer
 	err := runList(t.Context(), &buf, f, remoteFlags{}, false)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "failed to load")
+	require.ErrorContains(t, err, "failed to load")
 }
 
 func TestRunList_JSONServiceAndCron(t *testing.T) {
@@ -229,8 +228,7 @@ func TestRunList_WithoutTomlListsTheConnectedApp(t *testing.T) {
 func TestRunList_WithoutTomlOrDaemonStillFails(t *testing.T) {
 	f := Flags{DataDir: testutil.ShortTempDir(t), CfgFile: filepath.Join(t.TempDir(), "runwisp.toml")}
 	err := runList(t.Context(), &bytes.Buffer{}, f, remoteFlags{}, false)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "failed to load")
+	require.ErrorContains(t, err, "failed to load")
 }
 
 // list reads the files, so after `crontab -e` it already shows the edit while

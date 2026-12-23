@@ -130,8 +130,7 @@ func TestRunTUIViaRemote_AuthStatusError(t *testing.T) {
 	isolatedTokenCache(t)
 	srv := fakeDaemon{statusCode: http.StatusInternalServerError}.start(t)
 	err := runTUIViaRemote(t.Context(), srv.URL, "")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "check authentication status")
+	require.ErrorContains(t, err, "check authentication status")
 }
 
 func TestRunTUIViaRemote_NoAuthReachesTUILaunch(t *testing.T) {
@@ -141,8 +140,7 @@ func TestRunTUIViaRemote_NoAuthReachesTUILaunch(t *testing.T) {
 	// auth and into the shared launch path, which declines here because the test
 	// process has no interactive terminal.
 	err := runTUIViaRemote(t.Context(), srv.URL, "")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "no interactive terminal")
+	require.ErrorContains(t, err, "no interactive terminal")
 }
 
 // TestRunTUIViaRemote_PinsCert guards that tui --url trusts a self-signed
@@ -170,8 +168,7 @@ func TestRunTUIViaRemote_EnvPasswordAuthenticates(t *testing.T) {
 	// CHAP succeeds with the env password, then the launch path declines for lack
 	// of a terminal — proving the whole authenticate-then-launch chain ran.
 	err := runTUIViaRemote(t.Context(), srv.URL, "s3cret")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "no interactive terminal")
+	require.ErrorContains(t, err, "no interactive terminal")
 }
 
 func TestAuthenticateRemoteTUI_UsesCachedToken(t *testing.T) {
@@ -256,8 +253,7 @@ func TestAuthenticateRemoteTUI_TransientServerError(t *testing.T) {
 	srv := fakeDaemon{authRequired: true, password: "s3cret", challengeErr: http.StatusInternalServerError}.start(t)
 
 	_, err := authenticateRemoteTUI(t.Context(), srv.URL, "s3cret")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "authenticate with")
+	require.ErrorContains(t, err, "authenticate with")
 }
 
 func TestAuthenticateRemoteTUI_NonInteractiveNoPasswordFails(t *testing.T) {

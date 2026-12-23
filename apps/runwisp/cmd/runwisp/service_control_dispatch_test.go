@@ -56,8 +56,7 @@ func TestControlTargets_NoDaemonRunning(t *testing.T) {
 	f := Flags{DataDir: testutil.ShortTempDir(t)}
 
 	err := stopTargets(cmd, f, "web")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "no daemon is running")
+	require.ErrorContains(t, err, "no daemon is running")
 }
 
 func TestControlTargets_StopHappyPath(t *testing.T) {
@@ -103,8 +102,7 @@ func TestControlTargets_UnknownNameFailsBeforeDispatch(t *testing.T) {
 	f, _, cmd := serveServiceSocket(t, mux)
 
 	err := restartTargets(cmd, f, "web", "wbe")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), `"wbe"`)
+	require.ErrorContains(t, err, `"wbe"`)
 	assert.Contains(t, err.Error(), `Did you mean "web"?`)
 	assert.Zero(t, restarted)
 }
@@ -119,8 +117,7 @@ func TestControlTargets_ManualTriggerDisabledMaps403(t *testing.T) {
 	f, _, cmd := serveServiceSocket(t, mux)
 
 	err := restartTargets(cmd, f, "locked")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "manual_trigger = false")
+	require.ErrorContains(t, err, "manual_trigger = false")
 }
 
 func TestControlTargets_RunIDHitsStopRunEndpoint(t *testing.T) {
@@ -156,8 +153,7 @@ func TestControlTargets_MultiTargetPartialFailureAggregates(t *testing.T) {
 	f, buf, cmd := serveServiceSocket(t, mux)
 
 	err := stopTargets(cmd, f, "web", "ghost")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), `stop "ghost"`)
+	require.ErrorContains(t, err, `stop "ghost"`)
 	assert.NotContains(t, err.Error(), `"web"`)
 	assert.Contains(t, buf.String(), `Service "web" stopped.`)
 }

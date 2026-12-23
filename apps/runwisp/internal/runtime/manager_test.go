@@ -1447,8 +1447,7 @@ func TestStopService_TaskNotFound(t *testing.T) {
 	jm := NewTaskManager(new(testutil.MockExecutor), events.NewEventBus(), time.Now)
 	defer jm.Shutdown()
 	err := jm.StopService("missing")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "missing")
+	require.ErrorContains(t, err, "missing")
 }
 
 func TestStopService_NotAService(t *testing.T) {
@@ -1456,8 +1455,7 @@ func TestStopService_NotAService(t *testing.T) {
 	defer jm.Shutdown()
 	jm.UpsertTask(testTask("cron", model.PolicySkip, 1))
 	err := jm.StopService("cron")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "not a service")
+	require.ErrorContains(t, err, "not a service")
 }
 
 func TestRestartServiceInstances_TaskNotFound(t *testing.T) {
@@ -1471,8 +1469,7 @@ func TestStartServiceInstances_TaskNotFound(t *testing.T) {
 	jm := NewTaskManager(new(testutil.MockExecutor), events.NewEventBus(), time.Now)
 	defer jm.Shutdown()
 	err := jm.StartServiceInstances("missing", model.TriggeredByService)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "missing")
+	require.ErrorContains(t, err, "missing")
 }
 
 func TestStartServiceInstances_NotAServiceTask(t *testing.T) {
@@ -1480,8 +1477,7 @@ func TestStartServiceInstances_NotAServiceTask(t *testing.T) {
 	defer jm.Shutdown()
 	jm.UpsertTask(testTask("cron", model.PolicySkip, 1))
 	err := jm.StartServiceInstances("cron", model.TriggeredByService)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "not a service")
+	require.ErrorContains(t, err, "not a service")
 }
 
 // TestStartServiceInstances_StoppedServiceIsNoop verifies the early-return

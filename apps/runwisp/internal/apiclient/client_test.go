@@ -149,8 +149,7 @@ func TestAuthenticate_ChallengeError(t *testing.T) {
 
 	c := New(srv.URL, "pw")
 	err := c.Authenticate(t.Context())
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "auth challenge")
+	assert.ErrorContains(t, err, "auth challenge")
 }
 
 func TestAuthenticate_AuthError(t *testing.T) {
@@ -305,8 +304,7 @@ func TestDoJSON_ServerError(t *testing.T) {
 
 	c := New(srv.URL, "")
 	err := c.doJSON(t.Context(), "GET", "/api/tasks", nil, nil)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "500")
+	assert.ErrorContains(t, err, "500")
 }
 
 func TestDoJSON_AuthHeaderSent(t *testing.T) {
