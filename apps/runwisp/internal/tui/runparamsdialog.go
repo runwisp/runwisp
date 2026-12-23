@@ -46,16 +46,10 @@ func (d *RunParamsDialog) View(screenWidth, screenHeight int) string {
 	}
 	dialogWidth, innerWidth := modalDimensions(screenWidth, widest+8, 44)
 
-	lines := []string{
-		modalEmptyLine(innerWidth),
-		modalSurfaceLine("Params · "+d.taskName, innerWidth, uikit.ColorTextBright, true),
-		modalEmptyLine(innerWidth),
-	}
+	lines := modalHeader("Params · "+d.taskName, innerWidth, uikit.ColorTextBright)
 	for _, l := range d.lines {
 		lines = append(lines, modalLeftLine("  "+l, innerWidth, uikit.ColorText))
 	}
 	lines = append(lines, modalFooter("esc close", innerWidth)...)
-
-	box := renderModalBox(screenWidth, screenHeight, dialogWidth, uikit.ColorSecondary, lines)
-	return box.view
+	return renderModalBox(screenWidth, screenHeight, dialogWidth, uikit.ColorSecondary, lines).view
 }

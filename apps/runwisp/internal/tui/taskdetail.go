@@ -132,27 +132,15 @@ func (d *TaskDetailDialog) View(screenWidth, screenHeight int) string {
 	)
 	body = append(body, d.healthRows(row)...)
 
-	lines := []string{
-		modalEmptyLine(innerWidth),
-		modalSurfaceLine(d.taskName, innerWidth, uikit.ColorTextBright, true),
-	}
-	lines = append(lines, d.scroll.window(body, modalBodyRows(screenHeight))...)
-	lines = append(lines, modalFooter(d.scroll.hint(closeHint), innerWidth)...)
-
-	box := renderModalBox(screenWidth, screenHeight, dialogWidth, uikit.ColorPrimary, lines)
-	return box.view
+	lines := d.scroll.card(d.taskName, uikit.ColorTextBright, body, closeHint, innerWidth, screenHeight)
+	return renderModalBox(screenWidth, screenHeight, dialogWidth, uikit.ColorPrimary, lines).view
 }
 
 // commandView is the expanded command: the whole script in a modal as wide as
 // the screen allows, so long lines wrap as little as possible.
 func (d *TaskDetailDialog) commandView(screenWidth, screenHeight int) string {
 	dialogWidth, innerWidth := modalDimensions(screenWidth, screenWidth, 44)
-	lines := []string{
-		modalEmptyLine(innerWidth),
-		modalSurfaceLine(d.taskName+" · command", innerWidth, uikit.ColorTextBright, true),
-	}
-	lines = append(lines, d.commandScroll.window(commandLines(d.command, innerWidth), modalBodyRows(screenHeight))...)
-	lines = append(lines, modalFooter(d.commandScroll.hint("c / esc back"), innerWidth)...)
+	lines := d.commandScroll.card(d.taskName+" · command", uikit.ColorTextBright, commandLines(d.command, innerWidth), "c / esc back", innerWidth, screenHeight)
 	return renderModalBox(screenWidth, screenHeight, dialogWidth, uikit.ColorPrimary, lines).view
 }
 

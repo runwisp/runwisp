@@ -57,15 +57,8 @@ func (d *HelpDialog) View(screenWidth, screenHeight int) string {
 	keyColWidth := helpKeyColWidth(d.readOnly)
 	dialogWidth, innerWidth := modalDimensions(screenWidth, 72, 44)
 
-	lines := []string{
-		modalEmptyLine(innerWidth),
-		modalSurfaceLine("Keyboard Shortcuts", innerWidth, uikit.ColorTextBright, true),
-	}
-	lines = append(lines, d.scroll.window(helpContentLines(d.readOnly, innerWidth, keyColWidth), modalBodyRows(screenHeight))...)
-	lines = append(lines, modalFooter(d.scroll.hint("? / esc close"), innerWidth)...)
-
-	box := renderModalBox(screenWidth, screenHeight, dialogWidth, uikit.ColorSecondary, lines)
-	return box.view
+	lines := d.scroll.card("Keyboard Shortcuts", uikit.ColorTextBright, helpContentLines(d.readOnly, innerWidth, keyColWidth), "? / esc close", innerWidth, screenHeight)
+	return renderModalBox(screenWidth, screenHeight, dialogWidth, uikit.ColorSecondary, lines).view
 }
 
 // helpContentLines flattens every section into the scrollable body: a blank

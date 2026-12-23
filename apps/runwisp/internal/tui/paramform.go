@@ -523,11 +523,7 @@ func (d *ParamFormDialog) syncFocus() {
 func (d *ParamFormDialog) View(screenWidth, screenHeight int) string {
 	dialogWidth, innerWidth := modalDimensions(screenWidth, 64, 48)
 
-	lines := []string{
-		modalEmptyLine(innerWidth),
-		modalSurfaceLine("Run "+d.taskName, innerWidth, uikit.ColorTextBright, true),
-		modalEmptyLine(innerWidth),
-	}
+	lines := modalHeader("Run "+d.taskName, innerWidth, uikit.ColorTextBright)
 	d.zones = d.zones[:0]
 	// Track the running *visual* row, not the slice length: a long value or
 	// description wraps inside modalLeftLine into several terminal rows, so one

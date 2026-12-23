@@ -99,9 +99,7 @@ func (d *ConfirmDialog) Update(msg tea.Msg) (tea.Cmd, bool) {
 
 func (d *ConfirmDialog) handleKeyMsg(key string) (tea.Cmd, bool) {
 	switch key {
-	case "left", "h", "tab":
-		d.selected = 1 - d.selected
-	case "right", "l":
+	case "left", "h", "tab", "right", "l":
 		d.selected = 1 - d.selected
 	case "enter":
 		if d.selected == 0 {
@@ -117,29 +115,29 @@ func (d *ConfirmDialog) handleKeyMsg(key string) (tea.Cmd, bool) {
 }
 
 func (d *ConfirmDialog) handleClick(x, y int) (tea.Cmd, bool) {
-	if y == d.btnY {
-		if x >= d.btnYesX1 && x < d.btnYesX2 {
-			return d.onConfirm, true
-		}
-		if x >= d.btnNoX1 && x < d.btnNoX2 {
-			return nil, true
-		}
+	switch d.buttonAt(x, y) {
+	case 0:
+		return d.onConfirm, true
+	case 1:
+		return nil, true
 	}
 	return nil, false
 }
 
 func (d *ConfirmDialog) updateHover(x, y int) {
-	if y == d.btnY {
-		if x >= d.btnYesX1 && x < d.btnYesX2 {
-			d.hovered = 0
-			return
-		}
-		if x >= d.btnNoX1 && x < d.btnNoX2 {
-			d.hovered = 1
-			return
-		}
+	d.hovered = d.buttonAt(x, y)
+}
+
+// buttonAt is the button drawn at x, y: 0 = yes, 1 = no, -1 = none.
+func (d *ConfirmDialog) buttonAt(x, y int) int {
+	switch {
+	case y != d.btnY:
+	case x >= d.btnYesX1 && x < d.btnYesX2:
+		return 0
+	case x >= d.btnNoX1 && x < d.btnNoX2:
+		return 1
 	}
-	d.hovered = -1
+	return -1
 }
 
 // StartShutdown transitions the dialog into the shutting-down spinner state.
@@ -176,15 +174,14 @@ func (d *ConfirmDialog) wrapSpinnerCmd(cmd tea.Cmd) tea.Cmd {
 
 func (d *ConfirmDialog) View(screenWidth, screenHeight int) string {
 	dialogWidth, innerWidth := modalDimensions(screenWidth, 46, 46)
-	titleStr := modalSurfaceLine(d.title, innerWidth, uikit.ColorTextBright, true)
 	msgStr := modalSurfaceLine(d.message, innerWidth, uikit.ColorText, false)
 
 	var lines []string
 	var yesBtnW, noBtnW int
 	if d.shuttingDown {
-		lines = d.renderShuttingDownLines(innerWidth, titleStr)
+		lines = d.renderShuttingDownLines(innerWidth)
 	} else {
-		lines, yesBtnW, noBtnW = d.renderButtonLines(innerWidth, titleStr, msgStr)
+		lines, yesBtnW, noBtnW = d.renderButtonLines(innerWidth, msgStr)
 	}
 
 	accent := uikit.ColorPrimary
@@ -208,7 +205,7 @@ func (d *ConfirmDialog) View(screenWidth, screenHeight int) string {
 	return box.view
 }
 
-func (d *ConfirmDialog) renderShuttingDownLines(innerWidth int, titleStr string) []string {
+func (d *ConfirmDialog) renderShuttingDownLines(innerWidth int) []string {
 	// Render spinner and message as separately styled strings so the
 	// spinner's internal ANSI reset doesn't kill the outer background.
 	spinnerPart := d.spinner.View()
@@ -219,16 +216,11 @@ func (d *ConfirmDialog) renderShuttingDownLines(innerWidth int, titleStr string)
 		Width(innerWidth).
 		Align(lipgloss.Center).
 		Render(spinnerPart + msgPart)
-	lines := []string{
-		modalEmptyLine(innerWidth),
-		titleStr,
-		modalEmptyLine(innerWidth),
-		spinnerLine,
-	}
+	lines := append(modalHeader(d.title, innerWidth, uikit.ColorTextBright), spinnerLine)
 	return append(lines, modalFooter("ctrl+c force quit", innerWidth)...)
 }
 
-func (d *ConfirmDialog) renderButtonLines(innerWidth int, titleStr, msgStr string) (lines []string, yesBtnW, noBtnW int) {
+func (d *ConfirmDialog) renderButtonLines(innerWidth int, msgStr string) (lines []string, yesBtnW, noBtnW int) {
 	yesStyle := d.buttonStyle(0, d.yesKind)
 	noStyle := d.buttonStyle(1, btnNeutral)
 
@@ -242,13 +234,8 @@ func (d *ConfirmDialog) renderButtonLines(innerWidth int, titleStr, msgStr strin
 		Align(lipgloss.Center).
 		Render(buttons)
 
-	lines = []string{
-		modalEmptyLine(innerWidth),
-		titleStr,
-		modalEmptyLine(innerWidth),
-		msgStr,
-	}
-	lines = append(lines, modalEmptyLine(innerWidth), buttonsLine)
+	lines = modalHeader(d.title, innerWidth, uikit.ColorTextBright)
+	lines = append(lines, msgStr, modalEmptyLine(innerWidth), buttonsLine)
 	lines = append(lines, modalFooter("y confirm · n/esc cancel · ←→ switch", innerWidth)...)
 	return lines, lipgloss.Width(yesBtn), lipgloss.Width(noBtn)
 }
@@ -314,6 +301,16 @@ func modalSurfaceLine(text string, innerWidth int, fg color.Color, bold bool) st
 		style = style.Bold(true)
 	}
 	return style.Render(text)
+}
+
+// modalHeader is the bold title line every modal opens with, framed by blank
+// rows.
+func modalHeader(title string, innerWidth int, fg color.Color) []string {
+	return []string{
+		modalEmptyLine(innerWidth),
+		modalSurfaceLine(title, innerWidth, fg, true),
+		modalEmptyLine(innerWidth),
+	}
 }
 
 // modalFooter is the muted key-hint line every modal closes with, framed by

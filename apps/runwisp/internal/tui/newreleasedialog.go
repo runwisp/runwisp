@@ -97,16 +97,13 @@ func (d *NewReleaseDialog) View(screenWidth, screenHeight int) string {
 		hint = "enter open link · esc close"
 	}
 
-	lines := []string{
-		modalEmptyLine(innerWidth),
-		modalSurfaceLine("Update available", innerWidth, uikit.ColorWarning, true),
-		modalEmptyLine(innerWidth),
+	lines := append(modalHeader("Update available", innerWidth, uikit.ColorWarning),
 		modalSurfaceLine(d.latest+" is available", innerWidth, uikit.ColorTextBright, false),
 		modalSurfaceLine("You're on v"+d.current, innerWidth, uikit.ColorTextMuted, false),
 		modalEmptyLine(innerWidth),
 		linkLine,
-	}
-	const linkLineIndex = 6
+	)
+	linkLineIndex := len(lines) - 1
 	lines = append(lines, modalFooter(hint, innerWidth)...)
 
 	box := renderModalBox(screenWidth, screenHeight, dialogWidth, uikit.ColorWarning, lines)

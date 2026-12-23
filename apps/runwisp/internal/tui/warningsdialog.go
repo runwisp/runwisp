@@ -37,12 +37,7 @@ func (d *WarningsDialog) Update(msg tea.Msg) (tea.Cmd, bool) {
 
 func (d *WarningsDialog) View(screenWidth, screenHeight int) string {
 	dialogWidth, innerWidth := modalDimensions(screenWidth, 80, 44)
-	lines := []string{
-		modalEmptyLine(innerWidth),
-		modalSurfaceLine("Config warnings", innerWidth, uikit.ColorWarning, true),
-	}
-	lines = append(lines, d.scroll.window(warningLines(d.warnings, innerWidth), modalBodyRows(screenHeight))...)
-	lines = append(lines, modalFooter(d.scroll.hint("esc close"), innerWidth)...)
+	lines := d.scroll.card("Config warnings", uikit.ColorWarning, warningLines(d.warnings, innerWidth), "esc close", innerWidth, screenHeight)
 	return renderModalBox(screenWidth, screenHeight, dialogWidth, uikit.ColorWarning, lines).view
 }
 
