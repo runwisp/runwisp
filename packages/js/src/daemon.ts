@@ -23,6 +23,7 @@ import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
+import type { DetailedValidation } from "./cron.ts";
 import type { Config } from "./generated/config.ts";
 import type { RunWispOptions } from "./runwisp.ts";
 
@@ -53,15 +54,20 @@ export const DEFAULT_PORT = 9477;
 const BUNDLED =
     "@runwisp/js was bundled into the app, so it can't find the runwisp binary: mark it external (Next.js: withRunWisp from @runwisp/js/next; Astro: the @runwisp/js/astro integration; other bundlers: their external option) and list it under dependencies, not devDependencies";
 
+/** The `runwisp` npm package's launcher, or undefined when it isn't installed. */
+function findLauncher(): string | undefined {
+    try {
+        return createRequire(import.meta.url).resolve("runwisp/bin/runwisp");
+    } catch {
+        return undefined;
+    }
+}
+
 /** The `runwisp` npm package's launcher, else `runwisp` on PATH. */
 export function resolveBinary(explicit: string | undefined): string {
     if (explicit) return explicit;
-    let launcher: string;
-    try {
-        launcher = createRequire(import.meta.url).resolve("runwisp/bin/runwisp");
-    } catch {
-        return "runwisp";
-    }
+    const launcher = findLauncher();
+    if (launcher === undefined) return "runwisp";
     // Turbopack, for one, swaps the resolve for a module id when it bundles this file.
     if (!isAbsolute(launcher)) throw new Error(BUNDLED);
     return launcher;
@@ -83,12 +89,8 @@ function ownPackage(): unknown {
  * must be told to copy. Empty without the runwisp npm package.
  */
 export function binaryFiles(): string[] {
-    let launcher: string;
-    try {
-        launcher = createRequire(import.meta.url).resolve("runwisp/bin/runwisp");
-    } catch {
-        return [];
-    }
+    const launcher = findLauncher();
+    if (launcher === undefined) return [];
     const pkg = `@runwisp/${process.platform}-${process.arch}/runwisp`;
     // Where the launcher looks, and in isolated layouts (pnpm, bun --linker
     // isolated) the real file behind that symlink.
@@ -656,24 +658,9 @@ export function validateConfig(
 }
 
 /** What `runwisp sdk-cron --json` says about an expression. */
-export interface CronAnswer {
-    valid: boolean;
-    /** Absent for an invalid expression, and for @every, which has no fields. */
-    fields?: CronFields;
-    errors: { field: string; value?: string; message: string }[];
+export interface CronAnswer extends DetailedValidation {
     /** The next firings after the time asked about. */
     next: Date[];
-}
-
-export interface CronFields {
-    second: number[];
-    minute: number[];
-    hour: number[];
-    /** The plain days, then the specials as written: "L", "L-2", "LW", "15W". */
-    dayOfMonth: (number | string)[];
-    month: number[];
-    /** The plain days, then the specials as written: "5#3", "5#L". */
-    dayOfWeek: (number | string)[];
 }
 
 function numbers(value: unknown): number[] {
