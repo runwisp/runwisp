@@ -196,13 +196,13 @@ func (e *ExecList) SelectionSelector() (model.RunSelector, bool) {
 	return model.RunSelector{IDs: ids}, true
 }
 
-func (e *ExecList) Update(msg tea.Msg) tea.Cmd {
+func (e *ExecList) Update(msg tea.Msg) {
 	if !e.focused {
-		return nil
+		return
 	}
 	keyMsg, ok := msg.(tea.KeyPressMsg)
 	if !ok {
-		return nil
+		return
 	}
 	// The filter key works regardless of the current row count so the user can
 	// recover from a filter that matched nothing. Cycling it clears the window;
@@ -213,17 +213,17 @@ func (e *ExecList) Update(msg tea.Msg) tea.Cmd {
 		// Rows under the old filter may no longer be visible; a bulk action on a
 		// carried-over selection would hit runs the operator can't see.
 		e.ClearSelection()
-		return nil
+		return
 	}
 	// Reordering keeps the same runs, so the selection stays.
 	if keyMsg.String() == "o" {
 		e.window.CycleSort()
 		e.cursor, e.Scroll = 0, 0
-		return nil
+		return
 	}
 	n := e.TotalCount()
 	if n == 0 {
-		return nil
+		return
 	}
 	switch keyMsg.String() {
 	case "up", "k":
@@ -247,10 +247,9 @@ func (e *ExecList) Update(msg tea.Msg) tea.Cmd {
 	case "end":
 		e.cursor = n - 1
 	default:
-		return nil
+		return
 	}
 	e.ensureVisible()
-	return nil
 }
 
 func (e *ExecList) SetHovered(row int) {
@@ -259,42 +258,26 @@ func (e *ExecList) SetHovered(row int) {
 
 // SetHoveredFromLocalY computes hover from a Y position relative to the exec list top.
 func (e *ExecList) SetHoveredFromLocalY(localY int) {
-	n := e.TotalCount()
-	if n == 0 {
-		e.hoveredRow = -1
-		return
-	}
-	visIdx := localY - e.headerOffset()
-	vpH := e.ViewportHeight()
-	if visIdx < 0 || visIdx >= vpH {
-		e.hoveredRow = -1
-		return
-	}
-	rowIdx := e.Scroll + visIdx
-	if rowIdx < 0 || rowIdx >= n {
-		e.hoveredRow = -1
-		return
-	}
-	e.hoveredRow = rowIdx
+	e.hoveredRow = e.rowAt(localY)
 }
 
 // HandleClick selects a row based on localY (relative to the ExecList top).
 func (e *ExecList) HandleClick(localY int) bool {
-	n := e.TotalCount()
-	if n == 0 {
+	row := e.rowAt(localY)
+	if row < 0 {
 		return false
 	}
-	visIdx := localY - e.headerOffset()
-	vpH := e.ViewportHeight()
-	if visIdx < 0 || visIdx >= vpH {
-		return false
-	}
-	rowIdx := e.Scroll + visIdx
-	if rowIdx < 0 || rowIdx >= n {
-		return false
-	}
-	e.cursor = rowIdx
+	e.cursor = row
 	return true
+}
+
+// rowAt is the index of the run drawn at localY, -1 when none is.
+func (e *ExecList) rowAt(localY int) int {
+	visIdx := localY - e.headerOffset()
+	if row := e.Scroll + visIdx; visIdx >= 0 && visIdx < e.ViewportHeight() && row < e.TotalCount() {
+		return row
+	}
+	return -1
 }
 
 type scrollbarState struct {
@@ -315,7 +298,7 @@ func (e *ExecList) computeScrollbar(vpH, n int) scrollbarState {
 	if n <= vpH || vpH <= 0 {
 		return scrollbarState{}
 	}
-	maxScroll := max(n-vpH+1, 1)
+	maxScroll := e.maxScroll()
 	thumbSize := max(vpH*vpH/n, 1)
 	thumbStart := max(e.Scroll*(vpH-thumbSize)/maxScroll, 0)
 	thumbEnd := min(thumbStart+thumbSize, vpH)
@@ -612,36 +595,26 @@ func trailingCells(cw colWidths, style uikit.Ink, cells ...cell) string {
 }
 
 func (e *ExecList) renderDataSection(b *strings.Builder, vpH, n, contentW int, cw colWidths, sb scrollbarRender) {
-	end := min(e.Scroll+vpH, n)
 	usual := e.window.Baselines()
 	// contentW is w when no scrollbar shows and w-1 when it does; the scrollbar
 	// glyph is exactly one cell. So a row padded to contentW plus the scrollbar
 	// is already exactly w cells — no second PadLine pass needed. Skipping it
 	// avoids re-walking a row whose leading scrollbar glyph would otherwise
 	// force VisibleWidth onto its slow grapheme path every frame.
-	visIdx := 0
-	for i := e.Scroll; i < end; i++ {
-		text := e.buildRowText(e.window.Item(i), i, cw, usual)
-		row := uikit.PadLine(text, contentW, uikit.ColorBg)
-		if sb.state.show {
+	for visIdx := range vpH {
+		i := e.Scroll + visIdx
+		text, glyph := "", sb.track
+		if i < n {
+			text = e.buildRowText(e.window.Item(i), i, cw, usual)
 			if visIdx >= sb.state.thumbStart && visIdx < sb.state.thumbEnd {
-				row += sb.thumb
-			} else {
-				row += sb.track
+				glyph = sb.thumb
 			}
 		}
-		b.WriteString(row)
-		b.WriteString("\n")
-		visIdx++
-	}
-	for visIdx < vpH {
-		row := uikit.PadLine("", contentW, uikit.ColorBg)
+		b.WriteString(uikit.PadLine(text, contentW, uikit.ColorBg))
 		if sb.state.show {
-			row += sb.track
+			b.WriteString(glyph)
 		}
-		b.WriteString(row)
 		b.WriteString("\n")
-		visIdx++
 	}
 }
 
@@ -776,9 +749,6 @@ func (e *ExecList) ViewportHeight() int {
 
 func (e *ExecList) ensureVisible() {
 	vpH := e.ViewportHeight()
-	if vpH <= 0 {
-		return
-	}
 	n := e.TotalCount()
 	if e.cursor < e.Scroll {
 		e.Scroll = e.cursor
@@ -789,21 +759,22 @@ func (e *ExecList) ensureVisible() {
 	if n > vpH && e.cursor == n-1 {
 		e.Scroll = n - vpH + 1
 	}
-	maxScroll := max(n-vpH+1, 0)
-	e.Scroll = max(min(e.Scroll, maxScroll), 0)
+	e.Scroll = max(min(e.Scroll, e.maxScroll()), 0)
+}
+
+// maxScroll leaves one blank row under the last run to mark the list's end.
+func (e *ExecList) maxScroll() int {
+	return max(e.TotalCount()-e.ViewportHeight()+1, 0)
 }
 
 // ScrollBy adjusts the scroll offset by delta lines, clamping to valid bounds.
 // The cursor is moved into the visible area if needed.
 func (e *ExecList) ScrollBy(delta int) {
-	n := e.TotalCount()
-	vpH := e.ViewportHeight()
-	if vpH <= 0 || n == 0 {
+	if e.TotalCount() == 0 {
 		return
 	}
-	maxScroll := max(n-vpH+1, 0)
-	e.Scroll += delta
-	e.Scroll = min(max(e.Scroll, 0), maxScroll)
+	vpH := e.ViewportHeight()
+	e.Scroll = min(max(e.Scroll+delta, 0), e.maxScroll())
 	if e.cursor < e.Scroll {
 		e.cursor = e.Scroll
 	} else if e.cursor >= e.Scroll+vpH {

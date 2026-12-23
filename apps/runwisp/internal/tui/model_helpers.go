@@ -86,14 +86,9 @@ func (m *Model) applySidebarSelectionChange(prevPage uikit.Page, prevTask string
 
 	cmds := []tea.Cmd{m.dialogs.SyncMouseState(), m.fetchExecWindow()}
 	if m.execView != nil {
-		if cmd := m.closeExecView(); cmd != nil {
-			cmds = append(cmds, cmd)
-		}
+		cmds = append(cmds, m.closeExecView())
 	}
-	if cmd := m.autoOpenService(m.sidebar.ActiveTask()); cmd != nil {
-		cmds = append(cmds, cmd)
-	}
-
+	cmds = append(cmds, m.autoOpenService(m.sidebar.ActiveTask()))
 	return tea.Batch(cmds...)
 }
 

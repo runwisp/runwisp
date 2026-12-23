@@ -153,40 +153,30 @@ func (m Model) handleSlashKey() (tea.Model, tea.Cmd, bool) {
 // delegateKeyToFocusedView forwards msg to whichever sub-component currently
 // owns keyboard focus.
 func (m Model) delegateKeyToFocusedView(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
-	var cmds []tea.Cmd
-	if m.execView != nil && m.panelFocus != uikit.PanelSidebar {
-		if cmd := m.execView.Update(msg); cmd != nil {
-			cmds = append(cmds, cmd)
-		}
-		if cmd := m.maybeLoadOlderLogs(); cmd != nil {
-			cmds = append(cmds, cmd)
-		}
-	} else if m.panelFocus == uikit.PanelSidebar {
-		prevPage := m.sidebar.ActivePage()
+	switch page := m.sidebar.ActivePage(); {
+	case m.panelFocus == uikit.PanelSidebar:
 		prevTask := m.sidebar.ActiveTask()
 		m.sidebar.Update(msg)
-		if cmd := m.applySidebarSelectionChange(prevPage, prevTask); cmd != nil {
-			cmds = append(cmds, cmd)
-		}
-	} else if m.panelFocus == uikit.PanelMain && m.sidebar.ActivePage() == uikit.PageInfo {
+		return m, m.applySidebarSelectionChange(page, prevTask)
+	case m.execView != nil:
+		m.execView.Update(msg)
+		return m, m.maybeLoadOlderLogs()
+	case page == uikit.PageInfo:
 		m.infoView.Update(msg)
-	} else if m.panelFocus == uikit.PanelMain && m.sidebar.ActivePage() == uikit.PageDebug {
+	case page == uikit.PageDebug:
 		m.debugView.Update(msg)
-	} else if m.panelFocus == uikit.PanelMain && m.listPage() {
-		cmds = append(cmds, delegateToExecList(&m, msg)...)
+	case m.listPage():
+		return m, tea.Batch(delegateToExecList(&m, msg)...)
 	}
-	return m, tea.Batch(cmds...)
+	return m, nil
 }
 
 func delegateToExecList(m *Model, msg tea.KeyPressMsg) []tea.Cmd {
-	var cmds []tea.Cmd
-	if cmd := m.execList.Update(msg); cmd != nil {
-		cmds = append(cmds, cmd)
-	}
+	m.execList.Update(msg)
 	if m.execList.NeedsFetch() {
-		cmds = append(cmds, m.fetchExecWindow())
+		return []tea.Cmd{m.fetchExecWindow()}
 	}
-	return cmds
+	return nil
 }
 
 // ---------- per-key handlers ----------

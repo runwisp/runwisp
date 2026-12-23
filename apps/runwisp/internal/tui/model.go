@@ -302,9 +302,7 @@ func (m *Model) markRunNotificationsRead(runID string) tea.Cmd {
 	cmds := make([]tea.Cmd, 0, len(ids))
 	for _, id := range ids {
 		m.notifications.MarkReadLocal(id, now)
-		if cmd := m.streams.MarkNotificationRead(id); cmd != nil {
-			cmds = append(cmds, cmd)
-		}
+		cmds = append(cmds, m.streams.MarkNotificationRead(id))
 	}
 	return tea.Batch(cmds...)
 }
@@ -537,14 +535,17 @@ func (m *Model) taskHeader(name string) home.TaskHeader {
 	}
 }
 
-// nextRun is the scheduler's next fire for the named task, nil when none.
-func (m *Model) nextRun(name string) *time.Time {
-	next, ok := m.nextRuns[name]
+// lookup returns a copy of the value under key, nil when there is none.
+func lookup[V any](values map[string]V, key string) *V {
+	v, ok := values[key]
 	if !ok {
 		return nil
 	}
-	return &next
+	return &v
 }
+
+// nextRun is the scheduler's next fire for the named task, nil when none.
+func (m *Model) nextRun(name string) *time.Time { return lookup(m.nextRuns, name) }
 
 // isPaused reports whether an operator paused the named task's cron schedule.
 func (m *Model) isPaused(name string) bool {
@@ -554,23 +555,11 @@ func (m *Model) isPaused(name string) bool {
 
 // taskUsage is the named task's live CPU and memory use, or nil when nothing
 // of it is running or measured.
-func (m *Model) taskUsage(name string) *model.ResourceUsage {
-	u, ok := m.info.TaskUsage[name]
-	if !ok {
-		return nil
-	}
-	return &u
-}
+func (m *Model) taskUsage(name string) *model.ResourceUsage { return lookup(m.info.TaskUsage, name) }
 
 // runUsage is a running run's live CPU and memory use, or nil when it isn't
 // running or measured.
-func (m *Model) runUsage(id string) *model.ResourceUsage {
-	u, ok := m.info.RunUsage[id]
-	if !ok {
-		return nil
-	}
-	return &u
-}
+func (m *Model) runUsage(id string) *model.ResourceUsage { return lookup(m.info.RunUsage, id) }
 
 // isSingleInstanceService reports whether the task is a service with exactly one instance.
 // Used to decide whether to auto-open its log view on start.

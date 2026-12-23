@@ -41,9 +41,6 @@ func (m Model) coalesced(cmd tea.Cmd) (tea.Model, tea.Cmd) {
 	}
 	m.flushPending = true
 	tick := tea.Tick(coalesceInterval, func(time.Time) tea.Msg { return coalesceFlushMsg{} })
-	if cmd == nil {
-		return m, tick
-	}
 	return m, tea.Batch(cmd, tick)
 }
 
@@ -85,10 +82,7 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		prevTask := m.sidebar.ActiveTask()
 		m.sidebar.HandleClick(y)
 		focusCmd := m.focusSidebar()
-		if cmd := m.applySidebarSelectionChange(prevPage, prevTask); cmd != nil {
-			return m, tea.Batch(focusCmd, cmd)
-		}
-		return m, focusCmd
+		return m, tea.Batch(focusCmd, m.applySidebarSelectionChange(prevPage, prevTask))
 	}
 
 	return m.handleMainPanelClick(x, y)
