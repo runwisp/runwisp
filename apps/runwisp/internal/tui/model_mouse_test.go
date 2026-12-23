@@ -70,12 +70,12 @@ func TestHandleMouse_MotionUpdatesHoverCoords(t *testing.T) {
 	}
 }
 
-// ─── scrollWheelUp / scrollWheelDown ─────────────────────────────────────────
+// ─── scrollWheel ─────────────────────────────────────────────────────────────
 
 func TestScrollWheelUp_WithExecViewScrollsPaneUp(t *testing.T) {
 	m := newTestModel(nil)
 	m.execView = new(execlist.NewExecView(&model.Run{ID: "r1", TaskName: "t1", Status: model.PhaseRunning}))
-	if cmd := m.scrollWheelUp(100); cmd != nil {
+	if cmd := m.scrollWheel(100, -1); cmd != nil {
 		t.Fatalf("expected nil cmd, got %v", cmd)
 	}
 	if m.execView.HeaderFocus != execlist.HeaderFocusNone {
@@ -86,7 +86,7 @@ func TestScrollWheelUp_WithExecViewScrollsPaneUp(t *testing.T) {
 func TestScrollWheelDown_WithExecViewScrollsPaneDown(t *testing.T) {
 	m := newTestModel(nil)
 	m.execView = new(execlist.NewExecView(&model.Run{ID: "r1", TaskName: "t1", Status: model.PhaseRunning}))
-	if cmd := m.scrollWheelDown(100); cmd != nil {
+	if cmd := m.scrollWheel(100, 1); cmd != nil {
 		t.Fatalf("expected nil cmd, got %v", cmd)
 	}
 }
@@ -95,7 +95,7 @@ func TestScrollWheelUp_OnInfoPageScrollsInfoView(t *testing.T) {
 	tasks := []model.Task{{Name: "t1"}}
 	m := newTestModel(tasks)
 	selectSidebarItem(&m, 4) // Info page
-	if cmd := m.scrollWheelUp(uikit.SidebarWidth + 5); cmd != nil {
+	if cmd := m.scrollWheel(uikit.SidebarWidth+5, -1); cmd != nil {
 		t.Fatalf("expected nil cmd on info page, got %v", cmd)
 	}
 }
@@ -104,7 +104,7 @@ func TestScrollWheelDown_OnInfoPageScrollsInfoView(t *testing.T) {
 	tasks := []model.Task{{Name: "t1"}}
 	m := newTestModel(tasks)
 	selectSidebarItem(&m, 4) // Info
-	if cmd := m.scrollWheelDown(uikit.SidebarWidth + 5); cmd != nil {
+	if cmd := m.scrollWheel(uikit.SidebarWidth+5, 1); cmd != nil {
 		t.Fatalf("expected nil cmd on info page, got %v", cmd)
 	}
 }
@@ -113,7 +113,7 @@ func TestScrollWheelUp_OnDebugPageScrollsDebugView(t *testing.T) {
 	tasks := []model.Task{{Name: "t1"}}
 	m := newTestModel(tasks)
 	openDebug(&m)
-	if cmd := m.scrollWheelUp(uikit.SidebarWidth + 5); cmd != nil {
+	if cmd := m.scrollWheel(uikit.SidebarWidth+5, -1); cmd != nil {
 		t.Fatalf("expected nil cmd on debug page, got %v", cmd)
 	}
 }
@@ -122,7 +122,7 @@ func TestScrollWheelDown_OnDebugPageScrollsDebugView(t *testing.T) {
 	tasks := []model.Task{{Name: "t1"}}
 	m := newTestModel(tasks)
 	openDebug(&m)
-	if cmd := m.scrollWheelDown(uikit.SidebarWidth + 5); cmd != nil {
+	if cmd := m.scrollWheel(uikit.SidebarWidth+5, 1); cmd != nil {
 		t.Fatalf("expected nil cmd on debug page, got %v", cmd)
 	}
 }
@@ -253,7 +253,7 @@ func TestHandleExecListClick_NoSelectedRunReturnsFocusOnly(t *testing.T) {
 // ─── handleMouse: full integration paths ─────────────────────────────────────
 
 // TestHandleMouse_WheelUpPress covers the wheel-up press path which routes to
-// scrollWheelUp.
+// scrollWheel.
 func TestHandleMouse_WheelUpPress(t *testing.T) {
 	m := newTestModel(nil)
 	msg := tea.MouseClickMsg{Button: tea.MouseWheelUp, X: 100, Y: 5}

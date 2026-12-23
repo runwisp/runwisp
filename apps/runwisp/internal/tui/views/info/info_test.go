@@ -19,11 +19,11 @@ func TestInfoView_ScrollUp_ScrollDown(t *testing.T) {
 	v := NewInfoView(uikit.StartupInfo{})
 	v.SetSize(80, 20)
 
-	v.ScrollDown(5)
+	v.ScrollBy(5)
 	assert.GreaterOrEqual(t, v.scroll, 0)
 
 	start := v.scroll
-	v.ScrollUp(3)
+	v.ScrollBy(-3)
 	if start >= 3 {
 		assert.Equal(t, start-3, v.scroll)
 	} else {
@@ -36,7 +36,7 @@ func TestInfoView_ScrollUp_ClampedAtZero(t *testing.T) {
 	v.SetSize(80, 20)
 	v.scroll = 2
 
-	v.ScrollUp(10)
+	v.ScrollBy(-10)
 	assert.Equal(t, 0, v.scroll)
 }
 

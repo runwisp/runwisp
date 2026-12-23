@@ -277,6 +277,15 @@ func (p *Pane) EvictBelow(firstAvailable int) {
 	p.shiftCursor(-skip)
 }
 
+// ScrollBy scrolls by n lines, up when n is negative.
+func (p *Pane) ScrollBy(n int) {
+	if n < 0 {
+		p.ScrollUp(-n)
+	} else {
+		p.ScrollDown(n)
+	}
+}
+
 func (p *Pane) ScrollUp(n int) {
 	if p.Scroll > 0 {
 		p.Scroll -= n

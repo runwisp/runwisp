@@ -30,9 +30,9 @@ func TestDebugView_KeysAndWheelScroll(t *testing.T) {
 	assert.Equal(t, bottom-1, v.pane.Scroll)
 	v.Update(tea.WindowSizeMsg{Width: 80, Height: 24}) // not a key: ignored
 	assert.Equal(t, bottom-1, v.pane.Scroll)
-	v.ScrollUp(5)
+	v.ScrollBy(-5)
 	assert.Equal(t, bottom-6, v.pane.Scroll)
-	v.ScrollDown(5)
+	v.ScrollBy(5)
 	assert.Equal(t, bottom-1, v.pane.Scroll)
 }
 

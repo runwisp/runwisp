@@ -44,8 +44,7 @@ func (v *DebugView) Update(msg tea.Msg) {
 	v.pane.HandleKeyScroll(keyMsg.String())
 }
 
-func (v *DebugView) ScrollUp(n int)   { v.pane.ScrollUp(n) }
-func (v *DebugView) ScrollDown(n int) { v.pane.ScrollDown(n) }
+func (v *DebugView) ScrollBy(n int) { v.pane.ScrollBy(n) }
 
 func (v *DebugView) View() string {
 	var b strings.Builder
