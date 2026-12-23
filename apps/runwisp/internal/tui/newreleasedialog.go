@@ -9,17 +9,11 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
 )
 
-// releaseNotesURL is the static link shown (and opened) by NewReleaseDialog.
 const releaseNotesURL = "https://runwisp.com/releases/"
 
-// NewReleaseDialog is the "more info" modal behind the sidebar update indicator:
-// a centered card naming the newer release, the running version, and a link to
-// the release notes. Everything but the link is informational; the link is a
-// real focusable/clickable control, mirroring ConfirmDialog's button
-// hit-testing: tab or click focuses/activates it, enter or click opens it in
-// the browser via the same open → clipboard-fallback pipeline as every other
-// browser action in the TUI (see openReleaseNotesCmd, handleOpenBrowser). Any
-// other key or click dismisses the dialog.
+// NewReleaseDialog is the "more info" modal behind the sidebar's update
+// indicator. The release notes link can be focused and activated; any other key
+// or click dismisses the dialog.
 type NewReleaseDialog struct {
 	current string
 	latest  string
@@ -27,7 +21,7 @@ type NewReleaseDialog struct {
 	linkFocused bool
 	linkHovered bool
 
-	// Layout info cached during View() for mouse hit detection.
+	// Cached during View() for mouse hit detection.
 	linkX1, linkX2, linkY int
 }
 
@@ -35,8 +29,6 @@ func NewNewReleaseDialog(current, latest string) *NewReleaseDialog {
 	return &NewReleaseDialog{current: current, latest: latest}
 }
 
-// Update handles input while the dialog is open. Returns a command to run
-// (opening the browser) and whether the dialog should close.
 func (d *NewReleaseDialog) Update(msg tea.Msg) (tea.Cmd, bool) {
 	switch msg := msg.(type) {
 	case tea.KeyPressMsg:
@@ -71,9 +63,6 @@ func (d *NewReleaseDialog) handleKeyMsg(key string) (tea.Cmd, bool) {
 	return nil, true
 }
 
-// openReleaseNotesCmd opens the static release-notes URL, reusing the same
-// open-browser → clipboard-fallback pipeline as every other browser action in
-// the TUI (see handleOpenBrowser).
 func openReleaseNotesCmd() tea.Cmd {
 	return func() tea.Msg { return browseMsg(releaseNotesURL) }
 }
@@ -108,8 +97,6 @@ func (d *NewReleaseDialog) View(screenWidth, screenHeight int) string {
 
 	box := renderModalBox(screenWidth, screenHeight, dialogWidth, uikit.ColorWarning, lines)
 
-	// Cache the link's hitbox for mouse hover/click, mirroring ConfirmDialog's
-	// button hit-testing.
 	linkWidth := lipgloss.Width(releaseNotesURL)
 	d.linkY = box.top + 1 + linkLineIndex
 	d.linkX1 = box.left + 2 + (innerWidth-linkWidth)/2

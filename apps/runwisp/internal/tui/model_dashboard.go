@@ -15,39 +15,32 @@ import (
 )
 
 const (
-	// activityDebounce lets a burst of run events cost one activity fetch;
-	// activityRefresh rolls the chart's window over idle hours. Both as the
-	// web overview.
+	// activityDebounce lets a burst of run events cost one fetch; activityRefresh
+	// rolls the chart's window over idle hours. Same values as the web overview.
 	activityDebounce = 2 * time.Second
 	activityRefresh  = 5 * time.Minute
 )
 
-// onDashboard reports whether the main panel shows the dashboard: the Home
-// page with no task selected and no run open.
+// onDashboard: the Home page with no task selected and no run open.
 func (m *Model) onDashboard() bool {
 	return m.execView == nil && m.sidebar.ActivePage() == uikit.PageHome && m.sidebar.ActiveTask() == ""
 }
 
-// listPage reports whether the main panel shows a run list: the Runs page or
-// a task's page.
 func (m *Model) listPage() bool {
 	return m.sidebar.ActivePage() == uikit.PageRuns || m.sidebar.ActiveTask() != ""
 }
 
-// dashboardFocused reports whether the dashboard's rows take keys: it shows,
-// the main panel is focused, and focus isn't up in the header strip.
+// dashboardFocused also requires that focus isn't up in the header strip.
 func (m *Model) dashboardFocused() bool {
 	return m.onDashboard() && m.panelFocus == uikit.PanelMain &&
 		m.homeCursor < 0 && !m.starFocused
 }
 
-// notificationsFocused reports whether the Notifications page takes keys.
 func (m *Model) notificationsFocused() bool {
 	return m.execView == nil && m.panelFocus == uikit.PanelMain &&
 		m.sidebar.ActivePage() == uikit.PageNotifications
 }
 
-// dashboardData is the task state the dashboard reads on each render.
 func (m *Model) dashboardData() dashboard.Data {
 	unread, _ := m.notifications.Badge()
 	return dashboard.Data{
@@ -65,8 +58,8 @@ func (m *Model) dashboardData() dashboard.Data {
 	}
 }
 
-// selectPage switches the sidebar to page (or task's page) and focuses the
-// main panel, as picking it in the sidebar and pressing → would.
+// selectPage switches the sidebar to page (or task's page) and focuses the main
+// panel.
 func (m *Model) selectPage(page uikit.Page, task string) tea.Cmd {
 	prevPage, prevTask := m.sidebar.ActivePage(), m.sidebar.ActiveTask()
 	if !m.sidebar.Select(page, task) {
@@ -77,7 +70,6 @@ func (m *Model) selectPage(page uikit.Page, task string) tea.Cmd {
 	return cmd
 }
 
-// activateDashboardTarget opens what a dashboard row points at.
 func (m *Model) activateDashboardTarget(t dashboard.Target) tea.Cmd {
 	switch t.Kind {
 	case dashboard.TargetTask:
@@ -91,7 +83,7 @@ func (m *Model) activateDashboardTarget(t dashboard.Target) tea.Cmd {
 	case dashboard.TargetNotifications:
 		return m.selectPage(uikit.PageNotifications, "")
 	case dashboard.TargetNote:
-		// As on the Notifications page: the run it is about, when it has one.
+		// Open the run it is about, as on the Notifications page.
 		if t.RunID != "" {
 			return m.openRunByID(t.RunID)
 		}
@@ -100,7 +92,6 @@ func (m *Model) activateDashboardTarget(t dashboard.Target) tea.Cmd {
 	return nil
 }
 
-// dashboardTask is the task of the focused dashboard row, "" when none.
 func (m *Model) dashboardTask() string {
 	if !m.dashboardFocused() {
 		return ""
@@ -109,12 +100,9 @@ func (m *Model) dashboardTask() string {
 	return t.Task
 }
 
-// handleDashboardKey routes the keys the dashboard owns while it's focused:
-// the task search takes every key while open; enter opens the focused row;
-// tab steps between panels; f/o/t//  drive the task list. ↑/↓ are handled with
-// the header strip (handleKeyUpHome/handleKeyDownHome), and task actions
-// (r, p, i, s) go through the usual handlers, which find the focused row's
-// task via dashboardTask.
+// handleDashboardKey routes the keys the focused dashboard owns. The task search
+// takes every key while open. ↑/↓ are handled with the header strip, and task
+// actions find the focused row's task via dashboardTask.
 func (m Model) handleDashboardKey(msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 	d := m.dashboard
 	if d.Searching() {
@@ -155,7 +143,6 @@ func (m Model) handleDashboardKey(msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 	return m, nil, true
 }
 
-// handleDashboardMsg applies the dashboard's fetch results and debounce ticks.
 func (m *Model) handleDashboardMsg(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
 	case uikit.DashboardRunsMsg:
@@ -176,21 +163,17 @@ func (m *Model) handleDashboardMsg(msg tea.Msg) tea.Cmd {
 	return nil
 }
 
-// scheduleActivityRefetch asks for the activity chart once run events have
-// been quiet for activityDebounce.
 func (m *Model) scheduleActivityRefetch() tea.Cmd {
 	m.activityGen++
 	gen := m.activityGen
 	return tea.Tick(activityDebounce, func(time.Time) tea.Msg { return uikit.ActivityRefetchMsg{Gen: gen} })
 }
 
-// observeDashboardRun applies a live run event to the dashboard.
 func (m *Model) observeDashboardRun(evtType string, run model.Run) tea.Cmd {
 	m.dashboard.ObserveRun(run, evtType == "run.created")
 	return m.scheduleActivityRefetch()
 }
 
-// renderRunsHeader is the Runs page's title band.
 func (m Model) renderRunsHeader(w int) string {
 	return uikit.TitleBand(w, "Runs", strconv.Itoa(m.execList.TotalCount())+" total") + "\n"
 }

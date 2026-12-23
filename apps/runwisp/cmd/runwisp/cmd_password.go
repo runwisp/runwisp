@@ -18,8 +18,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// Exit codes for `runwisp password`. These are referenced by docs and shell
-// integrations, so treat them as part of the CLI contract.
+// Exit codes for `runwisp password` are part of the CLI contract.
 const (
 	passwordExitOK            = 0
 	passwordExitRefused       = 1 // daemon is using RUNWISP_PASSWORD
@@ -31,8 +30,8 @@ const (
 
 var passwordCmd = &cobra.Command{
 	Use: "password",
-	// Only reads from a daemon, so it must not create ./.runwisp the way the
-	// root hook does for commands that write there.
+	// Only reads from a daemon, so it must not create ./.runwisp as the root hook
+	// does.
 	PersistentPreRunE: func(cmd *cobra.Command, _ []string) error { return resolveFlags(cmd) },
 	Short:             "Print the daemon's ephemeral password (--viewer: the read-only one)",
 	Long: `runwisp password — retrieve the ephemeral daemon password.
@@ -58,8 +57,6 @@ RUNWISP_VIEWER_PASSWORD) — that value is never disclosed via this command.
 The exception is the password 'runwisp service install' or 'runwisp takeover'
 generated for the system service: 'sudo runwisp password' prints it.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		// A normal user's shell on a box with the system service: its socket and
-		// password are root's.
 		if systemDaemonElsewhere(flags) && !hasLocalSetup(flags) {
 			renderError(os.Stderr, systemServiceHint(os.Args[1:]...), "", "")
 			os.Exit(passwordExitUnreachable)
@@ -82,12 +79,9 @@ func init() {
 	passwordCmd.Flags().Bool("viewer", false, "print the read-only password instead (generated on first use)")
 }
 
-// runPasswordVia prints the password fetch returns (the admin or the read-only
-// one). When the daemon withholds it, saved (if non-nil) may still know it:
-// the password `service install` saved for the system service is RunWisp's,
-// not the operator's, so there is nobody else to ask. envVar names the
-// variable that would have supplied it, for the refusal message;
-// notRunningHint is the next step when no daemon answers.
+// runPasswordVia prints the password fetch returns. When the daemon withholds
+// it, saved (if non-nil) may know the one `service install` saved. envVar names
+// the variable that would have supplied it, for the refusal message.
 func runPasswordVia(ctx context.Context, stdout, stderr io.Writer, fetch func(context.Context) (*server.LocalCredentialsBody, error), saved func() (string, bool), socketPath, envVar, notRunningHint string) int {
 	creds, err := fetch(ctx)
 	if err == nil {
@@ -136,11 +130,10 @@ func runPasswordVia(ctx context.Context, stdout, stderr io.Writer, fetch func(co
 	return passwordExitUnexpectedErr
 }
 
-// savedServicePassword is the Web UI password `service install` saved for the
-// system service, when this command talks to that service's daemon (its data
-// dir) and the file is readable (root). A RUNWISP_PASSWORD the operator set at
-// install time rides in the env drop-in, overrides the saved one, and stays
-// undisclosed like any operator-supplied value.
+// savedServicePassword is the password `service install` saved, when this
+// command talks to that service's daemon and may read the file (root). An
+// operator's own RUNWISP_PASSWORD overrides it in the env drop-in and stays
+// undisclosed.
 func savedServicePassword() (string, bool) {
 	unit, ok := installedUnitArgs()
 	if !ok || absPathOrFallback(unit.DataDir) != absPathOrFallback(flags.DataDir) {
@@ -158,10 +151,8 @@ func savedServicePassword() (string, bool) {
 	return autostart.DropInValue(body, "RUNWISP_PASSWORD")
 }
 
-// isTransportError reports whether the error came from a failed dial or read
-// (as opposed to an HTTP-level status). The apiclient wraps dial failures as
-// "request failed: …", which is the marker we rely on; status errors are
-// distinguishable via *apiclient.HTTPStatusError.
+// isTransportError reports a failed dial or read, as opposed to an HTTP status.
+// The apiclient wraps those as "request failed: ...".
 func isTransportError(err error) bool {
 	var se *apiclient.HTTPStatusError
 	return !errors.As(err, &se)

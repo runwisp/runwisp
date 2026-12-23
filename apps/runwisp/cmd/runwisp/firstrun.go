@@ -20,31 +20,22 @@ import (
 	"golang.org/x/term"
 )
 
-// scaffoldIfMissing checks for a runwisp.toml at f.CfgFile. If it is absent and
-// stdin is attached to a terminal, prompts the operator to create a starter
-// config and writes one on confirmation. Non-TTY callers (systemd,
-// Docker, scripts) are a no-op — the daemon then fails fast with noConfigError,
-// which points at writing a config or running `runwisp demo` instead. It never
-// substitutes a fallback config on its own: doing so headless would hide a
-// misconfiguration (e.g. a wrong Docker volume mount) behind a daemon that
-// looks like it started fine.
-//
-// installed reports that the first run also installed and started the system
-// service (the cron cutover), so the caller must attach to that daemon rather
-// than spawning one of its own.
+// scaffoldIfMissing offers a starter config when f.CfgFile is absent. Without a
+// terminal it does nothing and the daemon fails with noConfigError; a silent
+// fallback would hide a misconfiguration such as a wrong Docker mount. installed
+// means the first run also started the system service, so attach to that daemon.
 func scaffoldIfMissing(f Flags) (installed bool, err error) {
 	if _, err := os.Stat(f.CfgFile); err == nil {
 		return false, nil
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return false, err
 	}
-	// The system service already has a config. A starter here would start a
-	// second, unrelated daemon, so name the one that is running instead.
+	// The system service already has a config. A starter here would start a second,
+	// unrelated daemon.
 	if systemDaemonElsewhere(f) {
 		return false, configLoadError(f, os.ErrNotExist)
 	}
-	// Without a terminal there is nobody to ask, and a daemon spawned without a
-	// config would only fail later, after the data dir was made for nothing.
+	// Without a terminal there is nobody to ask.
 	if !term.IsTerminal(int(os.Stdin.Fd())) {
 		return false, &userFacingError{
 			title:   fmt.Sprintf("no runwisp.toml at %s", configLocation(f.CfgFile)),
@@ -54,9 +45,8 @@ func scaffoldIfMissing(f Flags) (installed bool, err error) {
 	return promptAndScaffold(f, os.Stdin, os.Stderr)
 }
 
-// configLocation returns a human-readable location for path. When the file has
-// the default name "runwisp.toml", the directory is returned to avoid the
-// redundant "No runwisp.toml at runwisp.toml" phrasing.
+// configLocation returns the directory when the file has the default name, to
+// avoid "No runwisp.toml at runwisp.toml".
 func configLocation(path string) string {
 	abs, err := filepath.Abs(path)
 	if err != nil {
@@ -83,8 +73,8 @@ func promptAndScaffold(f Flags, in io.Reader, out io.Writer) (installed bool, er
 		fmt.Fprintf(out, "Found a cron source RunWisp can't read yet: %s\n", reason)
 	}
 
-	// The cutover is only ever offered alongside crontabs to read: masking cron
-	// on a box RunWisp is not reading is how you stop every job on it.
+	// Only offer the cutover alongside crontabs to read: masking cron on a box whose
+	// jobs RunWisp isn't reading would stop all of them.
 	var offer *firstRunCutover
 	if hasCron {
 		offer = offerFirstRunCutover(f, out, cronScaffoldWriter(composeFile, composeAlias, hasCompose))
@@ -92,9 +82,8 @@ func promptAndScaffold(f Flags, in io.Reader, out io.Writer) (installed bool, er
 
 	question := firstRunQuestion(out, scan, offer, hasCron, hasCompose)
 
-	// isTTY is unconditionally true: scaffoldIfMissing already gated the call on
-	// a real terminal, and the tests here drive `in` directly with a
-	// strings.Reader that is never one.
+	// isTTY is always true: scaffoldIfMissing already checked for a terminal, and
+	// tests pass a strings.Reader.
 	prompter := autostart.NewStdioPrompter(in, out, true, false)
 	ok, err := prompter.Confirm(question, true)
 	if err != nil {
@@ -134,8 +123,7 @@ func promptAndScaffold(f Flags, in io.Reader, out io.Writer) (installed bool, er
 	return false, nil
 }
 
-// firstRunQuestion words the confirm prompt for what the scaffold found, and
-// prints the context the question leans on.
+// firstRunQuestion words the prompt for what was found and prints its context.
 func firstRunQuestion(out io.Writer, scan config.CronScan, offer *firstRunCutover, hasCron, hasCompose bool) string {
 	switch {
 	case hasCron:
@@ -158,38 +146,28 @@ func firstRunQuestion(out io.Writer, scan config.CronScan, offer *firstRunCutove
 	}
 }
 
-// heldNote is the offer for a host that cannot retire cron itself (non-root,
-// no systemd, macOS's SIP-protected cron, or any other cutover blocker): RunWisp
-// reads the jobs but cron keeps running them, so the prompt has to say so.
+// heldNote is for a host that can't retire cron itself: RunWisp reads the jobs but
+// cron keeps running them, so the prompt has to say so.
 func heldNote() string {
 	return "cron keeps running them for now, so RunWisp holds those jobs — nothing fires twice.\n" +
 		"Run 'runwisp takeover' when you want RunWisp to own them (needs root and systemd).\n"
 }
 
-// firstRunCutover is a cron take-over this host can actually perform, paired with
-// the plan the operator is being shown. Both halves are built before the prompt:
-// the plan has to name the real cron unit it would mask, and writing the config is
-// the plan's own first step — so nothing can be scaffolded until the answer is in.
+// firstRunCutover pairs a take-over with the plan shown to the operator. Writing
+// the config is the plan's own first step, so nothing is scaffolded before the
+// answer is in.
 type firstRunCutover struct {
 	c    *cutover.Cutover
 	plan cutover.Plan
 }
 
-// offerFirstRunCutover is the seam the first-run prompt consults. The default
-// implementation probes the real host — systemd, the real executable path, the
-// real euid — so tests substitute it, exactly like scanForCron.
+// A var so tests can substitute the host.
 var offerFirstRunCutover = probeFirstRunCutover
 
-// probeFirstRunCutover returns the offer, or nil when this box would not benefit
-// from one. Every nil is a non-error: the operator did not ask for a take-over, so
-// a host that cannot do one just gets the plain scaffold prompt plus heldNote,
-// which already names `runwisp takeover` and what it needs. Printing the
-// blockers here instead would greet every ordinary laptop first run with a wall of
-// text about root and systemd.
-//
-// writeConfig is threaded in so the plan's config step writes the *right*
-// scaffold: a directory with both crontabs and a docker-compose.yml gets both, off
-// the one question already on screen.
+// probeFirstRunCutover returns nil when this box can't or needn't take over cron.
+// The blockers aren't printed: nobody asked for a take-over, and heldNote already
+// names `runwisp takeover`. writeConfig makes the plan's config step write the
+// right scaffold.
 func probeFirstRunCutover(f Flags, out io.Writer, writeConfig func(path string, patterns []string) error) *firstRunCutover {
 	deps, err := autostart.DefaultDeps(out, os.Stdin, false)
 	if err != nil {
@@ -208,37 +186,28 @@ func probeFirstRunCutover(f Flags, out io.Writer, writeConfig func(path string, 
 		return nil
 	}
 
-	// Built straight from Flags rather than through resolveServiceOptions: that one
-	// reads cobra's Flag().Changed to tell an explicit --data/--config from a
-	// default, and first run has no command to ask. It does not need to — root's
-	// path defaults (/etc/runwisp/runwisp.toml, /var/lib/runwisp, resolvePathDefaults
-	// in root.go) are already exactly what a system install would pick.
+	// Root's path defaults are what a system install would pick, and first run has no
+	// cobra command to give resolveServiceOptions.
 	opts := unitOptions(f, binary, true)
 	useRootOwnedBinary(&opts)
 	c := newCutover(f, deps, installer, opts, func(d *cutover.Deps) { d.WriteConfig = writeConfig })
 
-	// This re-scans the crontabs scanForCron just looked at. Cheap (a glob and a
-	// few small files), and worth it: the plan owns its own evidence, so what the
-	// prompt describes is what Execute will act on.
+	// Scans the crontabs again on purpose: the prompt then describes exactly what
+	// Execute will act on.
 	plan, err := c.Compute(context.Background())
 	if err != nil {
 		return nil
 	}
-	// Only offer when cron is live. An inactive cron unit is nothing to retire —
-	// the jobs are not held and nothing is firing twice — and a blocked plan is a
-	// take-over this box cannot do at all.
+	// An inactive cron is nothing to retire, and a blocked plan can't be done here.
 	if plan.Blocked() || !plan.MasksCron || !plan.Evidence.CronActive {
 		return nil
 	}
 	return &firstRunCutover{c: c, plan: plan}
 }
 
-// perform runs the offered cutover: config first, then the unit, then cron. It
-// reports whether a service ended up installed and started, so the caller knows
-// to attach to that daemon rather than spawn one of its own.
-//
-// An abort at the installer's own prompt is not an error — the config is on disk
-// and cron is untouched, so the first run carries on with its own daemon.
+// perform runs the offered cutover and reports whether a service was installed
+// and started. Declining the installer's prompt is not an error: the config is
+// written, cron is untouched, and first run goes on with its own daemon.
 func (o *firstRunCutover) perform(out io.Writer) (installed bool, err error) {
 	res, err := o.c.Execute(context.Background(), o.plan, out)
 	if err != nil {
@@ -251,9 +220,8 @@ func (o *firstRunCutover) perform(out io.Writer) (installed bool, err error) {
 	return res.ServiceInstalled, nil
 }
 
-// cronScaffoldWriter adapts writeScaffold to internal/cutover's WriteConfig seam.
-// hasCron is true by construction: this writer only exists on the path where
-// crontabs were found.
+// cronScaffoldWriter adapts writeScaffold to cutover's WriteConfig seam. It is
+// only used where crontabs were found.
 func cronScaffoldWriter(composeFile, composeAlias string, hasCompose bool) func(string, []string) error {
 	return func(path string, patterns []string) error {
 		if err := writeScaffold(path, composeFile, composeAlias, hasCompose, patterns, true); err != nil {
@@ -263,9 +231,8 @@ func cronScaffoldWriter(composeFile, composeAlias string, hasCompose bool) func(
 	}
 }
 
-// writeScaffold picks the one starter template matching what was detected.
-// Compose and cron are not exclusive — a directory can have both an adjacent
-// compose file and readable crontabs — so all four combinations get a path.
+// writeScaffold covers all four combinations, since a directory can have both a
+// compose file and readable crontabs.
 func writeScaffold(path, composeFile, composeAlias string, hasCompose bool, cronPatterns []string, hasCron bool) error {
 	contents := config.StarterConfig
 	switch {
@@ -279,10 +246,6 @@ func writeScaffold(path, composeFile, composeAlias string, hasCompose bool, cron
 	return configedit.WriteNew(path, contents)
 }
 
-// detectAdjacentCompose searches the directory containing path for the
-// first compose file matching config.ComposeAutoDiscoveryFilenames.
-// Returns the filename, a sanitized alias derived from the directory name,
-// and true when one is found.
 func detectAdjacentCompose(path string) (filename, alias string, ok bool) {
 	dir := filepath.Dir(path)
 	for _, name := range config.ComposeAutoDiscoveryFilenames {
@@ -293,9 +256,7 @@ func detectAdjacentCompose(path string) (filename, alias string, ok bool) {
 	return "", "", false
 }
 
-// composeAliasFromDir derives a [compose.<alias>] key from a directory
-// path. The directory's base name is sanitized with model.SanitizeTaskName;
-// an empty result falls back to "myapp" so the scaffold is always loadable.
+// composeAliasFromDir falls back to "myapp" so the scaffold always loads.
 func composeAliasFromDir(dir string) string {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
@@ -308,20 +269,10 @@ func composeAliasFromDir(dir string) string {
 	return alias
 }
 
-// scanForCron scans for real crontabs this account can read — the cron
-// counterpart of detectAdjacentCompose. ok is false when nothing was found and
-// when *any* matched source was blocked outright (untrusted, or one this account
-// can't become the owner of): an include_cron whose first load already reports a
-// refusal is worse than not offering one, and the operator has a better next
-// step (fix the file, or `runwisp import cron`) than a config that half-works.
-// Either way, scan.Blocked comes back so the caller can explain why nothing was
-// offered.
-//
-// A package-level var, like the codebase's other OS-probing seams
-// (cronUserExists, cronServiceProbe): it touches the real filesystem, which
-// unit tests for promptAndScaffold must not do — a CI image with real crontabs
-// under /etc/cron.d, or one running as root, would otherwise make the first-run
-// prompt tests flaky and machine-dependent. Tests override this var directly.
+// scanForCron looks for crontabs this account can read. ok is false when none was
+// found or any was blocked, as an include_cron that starts out refused is worse
+// than none; scan.Blocked says why. A var so tests don't depend on the host's
+// crontabs.
 var scanForCron = func(cfgPath string) (scan config.CronScan, ok bool) {
 	patterns := config.DefaultCronPatterns(os.Geteuid(), cutover.CurrentUsername())
 	scan = config.ScanCronSources(patterns, cfgPath)

@@ -23,7 +23,6 @@ const (
 	btnDanger
 )
 
-// fill is the button's background when selected (or hovered, when lighter).
 func (k buttonKind) fill(hover bool) color.Color {
 	switch {
 	case k == btnPrimary && hover:
@@ -38,7 +37,6 @@ func (k buttonKind) fill(hover bool) color.Color {
 	return uikit.ColorTextMuted
 }
 
-// ConfirmDialog renders a centered modal asking the user to confirm an action.
 type ConfirmDialog struct {
 	title     string
 	message   string
@@ -52,7 +50,7 @@ type ConfirmDialog struct {
 	shuttingDown bool
 	spinner      spinner.Model
 
-	// Layout info cached during View() for mouse hit detection.
+	// Cached during View() for mouse hit detection.
 	btnYesX1, btnYesX2 int
 	btnNoX1, btnNoX2   int
 	btnY               int
@@ -71,14 +69,14 @@ func NewConfirmDialog(title, message string, onConfirm tea.Cmd) *ConfirmDialog {
 	}
 }
 
-// Danger marks the confirm action as one that stops or destroys something: its
-// button and the dialog's accent bar turn red. Returns the dialog for chaining.
+// Danger marks the confirm action as one that stops or destroys something, which
+// turns its button and the accent bar red. Returns the dialog for chaining.
 func (d *ConfirmDialog) Danger() *ConfirmDialog {
 	d.yesKind = btnDanger
 	return d
 }
 
-// Returns a command and whether the dialog should close.
+// Update returns a command and whether the dialog should close.
 func (d *ConfirmDialog) Update(msg tea.Msg) (tea.Cmd, bool) {
 	if d.shuttingDown {
 		return nil, false
@@ -140,7 +138,6 @@ func (d *ConfirmDialog) buttonAt(x, y int) int {
 	return -1
 }
 
-// StartShutdown transitions the dialog into the shutting-down spinner state.
 func (d *ConfirmDialog) StartShutdown() tea.Cmd {
 	d.shuttingDown = true
 	d.title = "Shutting Down"
@@ -152,7 +149,6 @@ func (d *ConfirmDialog) StartShutdown() tea.Cmd {
 	return d.spinner.Tick
 }
 
-// UpdateSpinner forwards a spinner tick and returns the next tick command.
 func (d *ConfirmDialog) UpdateSpinner(msg tea.Msg) tea.Cmd {
 	var cmd tea.Cmd
 	d.spinner, cmd = d.spinner.Update(msg)
@@ -193,8 +189,8 @@ func (d *ConfirmDialog) View(screenWidth, screenHeight int) string {
 }
 
 func (d *ConfirmDialog) renderShuttingDownLines(innerWidth int) []string {
-	// Render spinner and message as separately styled strings so the
-	// spinner's internal ANSI reset doesn't kill the outer background.
+	// Styled separately, so the spinner's ANSI reset doesn't kill the outer
+	// background.
 	spinnerPart := d.spinner.View()
 	msgPart := uikit.OnBg(uikit.ColorBgLight, uikit.ColorText).
 		Render(" " + d.message)
@@ -227,9 +223,8 @@ func (d *ConfirmDialog) renderButtonLines(innerWidth int, msgStr string) (lines 
 	return lines, lipgloss.Width(yesBtn), lipgloss.Width(noBtn)
 }
 
-// buttonStyle renders button i (0 = yes, 1 = no). Selected or hovered, it
-// fills with its kind's colour; otherwise it sits on a raised surface in
-// normal text, so the unselected choice reads as available, not disabled.
+// buttonStyle fills a selected or hovered button. The other one keeps normal
+// text on a raised surface, so it reads as available, not disabled.
 func (d *ConfirmDialog) buttonStyle(i int, kind buttonKind) lipgloss.Style {
 	style := lipgloss.NewStyle().Padding(0, 3).Bold(true)
 	hover := d.hovered == i
@@ -290,8 +285,6 @@ func modalSurfaceLine(text string, innerWidth int, fg color.Color, bold bool) st
 	return style.Render(text)
 }
 
-// modalHeader is the bold title line every modal opens with, framed by blank
-// rows.
 func modalHeader(title string, innerWidth int, fg color.Color) []string {
 	return []string{
 		modalEmptyLine(innerWidth),
@@ -300,8 +293,6 @@ func modalHeader(title string, innerWidth int, fg color.Color) []string {
 	}
 }
 
-// modalFooter is the muted key-hint line every modal closes with, framed by
-// blank rows.
 func modalFooter(hint string, innerWidth int) []string {
 	return []string{
 		modalEmptyLine(innerWidth),
@@ -310,8 +301,7 @@ func modalFooter(hint string, innerWidth int) []string {
 	}
 }
 
-// wrapHints breaks a " · "-separated key legend between hints, never inside
-// one, so "enter run" can't split into "enter" / "run" across rows.
+// wrapHints breaks a " · "-separated key legend between hints, never inside one.
 func wrapHints(hint string, width int) string {
 	const sep = " · "
 	var rows []string
@@ -337,7 +327,6 @@ func modalEmptyLine(innerWidth int) string {
 		Render("")
 }
 
-// modalSectionLine renders a left-aligned bold section header inside a modal.
 func modalSectionLine(title string, innerWidth int) string {
 	return uikit.OnBg(uikit.ColorBgLight, uikit.ColorSecondary).
 		Bold(true).
@@ -345,14 +334,13 @@ func modalSectionLine(title string, innerWidth int) string {
 		Render(title)
 }
 
-// modalSeg renders one coloured inline segment on the modal surface, so a
-// composed line keeps the dialog's fill behind each piece.
+// modalSeg renders an inline segment with the modal's fill behind it.
 func modalSeg(text string, fg color.Color) string {
 	return uikit.OnBg(uikit.ColorBgLight, fg).Render(text)
 }
 
-// isTextModalDismiss reports whether msg closes a read-only text modal: a close
-// key, or a right-click (left-click is reserved for terminal text selection).
+// isTextModalDismiss: a close key or a right-click. Left-click is reserved for
+// terminal text selection.
 func isTextModalDismiss(msg tea.Msg) bool {
 	switch msg := msg.(type) {
 	case tea.KeyPressMsg:

@@ -13,15 +13,12 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
 
-// jsonSchemaVersion identifies the shape of every --json document RunWisp's
-// read commands emit. Agents branch on it to trust the fields below. It is a
-// compatibility promise: once shipped, only additive changes are allowed —
-// bump it if a field is ever removed or its meaning changes.
+// jsonSchemaVersion versions every --json document. Only additive changes are
+// allowed; bump it if a field is removed or its meaning changes.
 const jsonSchemaVersion = 1
 
-// writeJSON marshals v as an indented JSON document with a trailing newline.
-// It is the single stdout sink for every --json code path, so stdout stays a
-// single valid JSON document and nothing else.
+// writeJSON is the single stdout sink for --json, so stdout stays one valid
+// document.
 func writeJSON(w io.Writer, v any) error {
 	b, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
@@ -34,8 +31,7 @@ func writeJSON(w io.Writer, v any) error {
 	return err
 }
 
-// taskKindString normalizes model.KindTask ("") to the explicit "task" so the
-// JSON always carries a concrete kind an agent can switch on.
+// taskKindString turns model.KindTask ("") into an explicit "task".
 func taskKindString(k model.TaskKind) string {
 	if k.IsService() {
 		return string(model.KindService)
@@ -45,9 +41,6 @@ func taskKindString(k model.TaskKind) string {
 
 // --- status ---------------------------------------------------------------
 
-// statusJSONDoc is the machine-readable form of `runwisp status`. It is the
-// live snapshot: daemon reachability, a system summary, and every task with
-// its last run. See statusTaskJSON / lastRunJSON.
 type statusJSONDoc struct {
 	SchemaVersion     int              `json:"schemaVersion"`
 	Healthy           bool             `json:"healthy"`
@@ -65,9 +58,8 @@ type statusJSONDoc struct {
 	Tasks             []statusTaskJSON `json:"tasks"`
 }
 
-// statusSystem is a curated subset of model.SystemStats — the identity and
-// resource fields an operator or agent branches on, without the churny
-// percentages that would make golden output non-deterministic.
+// statusSystem leaves out the usage percentages of model.SystemStats, which
+// change on every call.
 type statusSystem struct {
 	Version  string `json:"version"`
 	Uptime   string `json:"uptime"`
@@ -89,16 +81,14 @@ type statusTaskJSON struct {
 	HeldBy        string     `json:"heldBy,omitempty"`
 	NextRunAt     *time.Time `json:"nextRunAt,omitempty"`
 	PausedAt      *time.Time `json:"pausedAt,omitempty"`
-	// Service is the supervisor's view of a service (state, instance counts);
-	// omitted for tasks.
+	// Service is omitted for tasks.
 	Service *model.ServiceStatus `json:"service,omitempty"`
 	LastRun *lastRunJSON         `json:"lastRun"`
 }
 
-// lastRunJSON is the most recent run of a task. failed/missed are precomputed
-// so an agent never has to know RunWisp's end-reason taxonomy: failed is the
-// run's classified failure bit (the task's `failures` policy) with missed
-// excluded, and missed is the single ReasonMissed value.
+// lastRunJSON precomputes failed and missed, so an agent needn't know the
+// end-reason taxonomy. failed follows the task's `failures` policy and excludes
+// missed.
 type lastRunJSON struct {
 	ID          string     `json:"id"`
 	Status      string     `json:"status"`
@@ -148,14 +138,11 @@ func newStatusTaskJSON(tr model.TaskResponse, last *model.Run) statusTaskJSON {
 	return st
 }
 
-// runOutcome derives the EndReason/Failed/DurationMS fields lastRunJSON and
-// runJSONDoc both compute from a run's terminal (or not-yet-terminal) state.
 func runOutcome(r *model.Run) (endReason *string, failed bool, durationMS *int64) {
 	if r.EndReason != nil {
 		reason := string(*r.EndReason)
 		endReason = &reason
-		// missed is surfaced as its own field, so keep it out of failed (mirrors
-		// the stats "failed" tile, which also excludes missed).
+		// missed has its own field, so keep it out of failed.
 		failed = r.IsFailure && *r.EndReason != model.ReasonMissed
 	}
 	if d, ok := r.Duration(); ok {
@@ -183,26 +170,19 @@ func newLastRunJSON(r *model.Run) lastRunJSON {
 
 // --- run -------------------------------------------------------------------
 
-// runJSONDoc is the machine-readable outcome of `runwisp run --json`: the one
-// document written to stdout once the run reaches a terminal state (or is
-// triggered, under --detach). Live log lines are diverted to stderr so stdout
-// stays a single JSON document. failed is precomputed (the run's classified
-// failure bit) so an agent branches on one boolean without knowing the
-// end-reason taxonomy.
+// runJSONDoc is the one document `runwisp run --json` writes to stdout, once the
+// run ended (or was triggered, under --detach). failed is the run's classified
+// failure bit.
 type runJSONDoc struct {
 	SchemaVersion int    `json:"schemaVersion"`
 	Task          string `json:"task"`
-	// Error is set only when the run never reached a terminal state (unknown
-	// task, daemon unreachable, auth failure). The identity fields below are then
-	// empty and omitted; on a real run they are always populated, so omitempty
-	// never hides them for a genuine outcome.
+	// Error is set only when the run never reached a terminal state. The identity
+	// fields below are then omitted; on a real run they are always populated.
 	Error     string  `json:"error,omitempty"`
 	RunID     string  `json:"runId,omitempty"`
 	Status    string  `json:"status,omitempty"`
 	EndReason *string `json:"endReason,omitempty"`
-	// ExitCode is a pointer so the error document (no run) omits it rather than
-	// emitting a misleading "exit_code": 0, while a genuine success still reports
-	// an explicit 0.
+	// ExitCode is a pointer so the error document omits it instead of claiming 0.
 	ExitCode    *int       `json:"exitCode,omitempty"`
 	TriggeredBy string     `json:"triggeredBy,omitempty"`
 	StartedAt   *time.Time `json:"startedAt,omitempty"`
@@ -211,11 +191,8 @@ type runJSONDoc struct {
 	Failed      bool       `json:"failed"`
 }
 
-// newExecErrorJSONDoc is the --json document emitted when a run never reaches a
-// terminal state (unknown task, daemon unreachable, auth failure, …). It carries
-// the task and the error text and nothing else, so an agent driving
-// `run --json` learns of the failure from stdout — matching validate/list/status,
-// which also emit a JSON document on failure while still exiting non-zero.
+// newExecErrorJSONDoc is the document for a run that never reached a terminal
+// state, so an agent learns of the failure from stdout.
 func newExecErrorJSONDoc(taskName string, err error) runJSONDoc {
 	return runJSONDoc{
 		SchemaVersion: jsonSchemaVersion,
@@ -242,10 +219,8 @@ func newExecJSONDoc(taskName string, r *model.Run) runJSONDoc {
 
 // --- list ------------------------------------------------------------------
 
-// listJSONDoc is the machine-readable form of `runwisp list`. Like the human
-// table it is the config (local, or a remote daemon's with --url) plus each
-// service's live state when a daemon answers — no last-run state (that lives
-// in `status --json`).
+// listJSONDoc is the config plus each service's live state when a daemon
+// answers. Last-run state lives in `status --json`.
 type listJSONDoc struct {
 	SchemaVersion int            `json:"schemaVersion"`
 	Error         string         `json:"error,omitempty"`
@@ -257,12 +232,8 @@ type listTaskJSON struct {
 	Kind      string `json:"kind"`
 	Schedule  string `json:"schedule"`
 	Instances int    `json:"instances,omitempty"`
-	// MaxConcurrent and OnOverlap are pointers so they can be omitted for
-	// services: neither applies there (concurrency is `instances`, not an
-	// overlap cap). Emitting a fabricated default for either would contradict
-	// the config docs, which reject both keys on [services.*] entirely.
-	// ManualTrigger applies to both kinds (it gates run-triggering on a task,
-	// manual stop/restart/start on a service), so it is always emitted.
+	// MaxConcurrent and OnOverlap are pointers so services omit them: the config
+	// rejects both keys there. ManualTrigger applies to both kinds.
 	MaxConcurrent *int    `json:"maxConcurrent,omitempty"`
 	OnOverlap     *string `json:"onOverlap,omitempty"`
 	ManualTrigger bool    `json:"manualTrigger"`
@@ -270,8 +241,7 @@ type listTaskJSON struct {
 	SourceFile    string  `json:"sourceFile,omitempty"`
 	HeldBy        string  `json:"heldBy,omitempty"`
 	Description   string  `json:"description,omitempty"`
-	// State is a service's live supervisor state (running, degraded, stopped,
-	// fatal); omitted for tasks and when no daemon answered.
+	// State is omitted for tasks and when no daemon answered.
 	State string `json:"state,omitempty"`
 }
 
@@ -303,10 +273,7 @@ func newListTaskJSON(tr model.TaskResponse) listTaskJSON {
 
 // --- validate --------------------------------------------------------------
 
-// validateJSONDoc is the machine-readable form of `runwisp validate`. valid is
-// the single field an agent needs to branch on; errors/warnings carry the
-// human messages. On failure the document is still emitted and the command
-// still exits non-zero.
+// validateJSONDoc is emitted on failure too, with valid=false.
 type validateJSONDoc struct {
 	SchemaVersion  int           `json:"schemaVersion"`
 	Valid          bool          `json:"valid"`
@@ -323,33 +290,31 @@ type validateJSONDoc struct {
 	Schedules []scheduleJSON `json:"schedules,omitempty"`
 }
 
-// scheduleJSON is one task's `validate --explain` entry: the cron in words and
-// its next firings in the zone the scheduler evaluates it in.
+// scheduleJSON is one task's `validate --explain` entry, with firings in the zone
+// the scheduler uses.
 type scheduleJSON struct {
 	Task        string `json:"task"`
 	Cron        string `json:"cron"`
 	Timezone    string `json:"timezone"`
 	Description string `json:"description"`
 	Jitter      string `json:"jitter,omitempty"`
-	// FromStart: an @every schedule, whose firings are counted from when the
-	// daemon registers the task, so Next is empty.
+	// FromStart is an @every schedule, counted from when the daemon registers the
+	// task, so Next is empty.
 	FromStart bool         `json:"fromStart,omitempty"`
 	Next      []firingJSON `json:"next"`
 }
 
-// firingJSON is one upcoming tick. DSTShifted: the wall time does not exist
-// that day and the run lands at the first valid instant after it. DSTSkipped:
-// a fall-back repeat the scheduler drops.
+// firingJSON is one upcoming tick. DSTShifted: the wall time doesn't exist that
+// day, so the run lands at the first valid instant after it. DSTSkipped: a
+// fall-back repeat the scheduler drops.
 type firingJSON struct {
 	At         string `json:"at"`
 	DSTShifted bool   `json:"dstShifted,omitempty"`
 	DSTSkipped bool   `json:"dstSkipped,omitempty"`
 }
 
-// messageJSON is a validation error or advisory warning. For parse-time errors
-// the config layer knows the source position, so key/line/column are populated
-// (via config.LocatedError) to point an agent straight at the site; semantic
-// errors and warnings carry the message only.
+// messageJSON is a validation error or warning. Key, line and column are set only
+// for parse errors, where the config layer knows the position.
 type messageJSON struct {
 	Message string `json:"message"`
 	Key     string `json:"key,omitempty"`
@@ -365,8 +330,6 @@ func messagesFromStrings(ss []string) []messageJSON {
 	return out
 }
 
-// messageFromError builds a messageJSON from a config error, lifting the
-// structured source location when the error is a config.LocatedError.
 func messageFromError(err error) messageJSON {
 	m := messageJSON{Message: err.Error()}
 	if located, ok := errors.AsType[*config.LocatedError](err); ok {
@@ -377,11 +340,8 @@ func messageFromError(err error) messageJSON {
 	return m
 }
 
-// messagesFromError expands a config error into one messageJSON per underlying
-// problem: a joined error (several unknown keys, or several invalid tasks)
-// yields one entry each with its own key/line/column; any other error yields a
-// single entry. This is why `validate --json` reports every location, not just
-// the first.
+// messagesFromError yields one entry per problem in a joined error, so `validate
+// --json` reports every location.
 func messagesFromError(err error) []messageJSON {
 	if multi, ok := err.(interface{ Unwrap() []error }); ok {
 		if errs := multi.Unwrap(); len(errs) > 0 {

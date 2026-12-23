@@ -10,8 +10,8 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/server"
 )
 
-// NotificationTitle is a notification's title (its kind when it has none),
-// with "×N" when it coalesced several occurrences.
+// NotificationTitle falls back to the kind, and adds "×N" when several
+// occurrences were coalesced.
 func NotificationTitle(n server.NotificationDTO) string {
 	title := n.Title
 	if title == "" {
@@ -23,7 +23,6 @@ func NotificationTitle(n server.NotificationDTO) string {
 	return title
 }
 
-// SeverityColor is the colour of a notification's severity dot.
 func SeverityColor(severity string) color.Color {
 	switch severity {
 	case "error":

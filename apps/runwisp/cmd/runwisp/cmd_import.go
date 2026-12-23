@@ -22,9 +22,6 @@ import (
 	"golang.org/x/term"
 )
 
-// importOpts holds the import subcommands' flag values. Following the Flags
-// seam, these are read at the RunE boundary and passed by value into the logic
-// helpers below.
 type importOpts struct {
 	output string // -o/--output: write TOML to this path
 	write  bool   // --write: write to the --config path
@@ -228,12 +225,10 @@ func runImportSupervisord(stdout, stderr io.Writer, stdin *os.File, sources []st
 	return emitImport(stdout, stderr, stdin, res, sourceSupervisord, f, opts)
 }
 
-// supervisordConfigPaths is where supervisord's own config lives when none is
-// given: Debian and Ubuntu first, then RHEL, Fedora and pip installs. A var so a
-// test can describe a box. Its [include] pulls in conf.d.
+// supervisordConfigPaths lists Debian and Ubuntu first, then RHEL, Fedora and
+// pip installs. A var for tests.
 var supervisordConfigPaths = []string{"/etc/supervisor/supervisord.conf", "/etc/supervisord.conf"}
 
-// firstExisting returns the first path that exists.
 func firstExisting(paths []string) (string, bool) {
 	for _, p := range paths {
 		if fileExists(p) {
@@ -243,8 +238,6 @@ func firstExisting(paths []string) (string, bool) {
 	return "", false
 }
 
-// readPiped reads all of a piped stdin, so an empty pipe (a non-interactive SSH
-// session, a `crontab -l` with no crontab) is told apart from a real one.
 func readPiped(stdin *os.File) ([]byte, error) {
 	data, err := io.ReadAll(stdin)
 	if err != nil {
@@ -253,9 +246,8 @@ func readPiped(stdin *os.File) ([]byte, error) {
 	return data, nil
 }
 
-// readStdinOrHint reads a piped stdin, and refuses an empty one with hint
-// rather than importing nothing: an empty pipe is a non-interactive SSH session
-// or a `crontab -l` with no crontab, never a source someone meant.
+// readStdinOrHint refuses an empty pipe with hint: that is a non-interactive SSH
+// session or a `crontab -l` with no crontab, never a source someone meant.
 func readStdinOrHint(stdin *os.File, hint string) (io.Reader, error) {
 	data, err := readPiped(stdin)
 	if err != nil {
@@ -341,13 +333,11 @@ func runImportSystemd(stdout, stderr io.Writer, stdin *os.File, sources []string
 	return emitImport(stdout, stderr, stdin, res, sourceSystemd, f, opts)
 }
 
-// systemdUnitDirs is where `import systemd` looks up a bare unit name, in
-// systemd's own precedence: local overrides, runtime units, then the units
-// packages ship. A var so a test can describe a box.
+// systemdUnitDirs follows systemd's own precedence: local overrides, runtime
+// units, then the units packages ship. A var for tests.
 var systemdUnitDirs = []string{"/etc/systemd/system", "/run/systemd/system", "/usr/lib/systemd/system"}
 
-// systemdSearchDirs is systemdUnitDirs plus the operator's own user-unit dir:
-// where a bare name is looked up, and where a unit's drop-ins are read from.
+// systemdSearchDirs is systemdUnitDirs plus the operator's own user-unit dir.
 func systemdSearchDirs() []string {
 	dirs := slices.Clone(systemdUnitDirs)
 	if home, err := os.UserHomeDir(); err == nil {
@@ -374,17 +364,14 @@ func systemdUnitPaths(stderr io.Writer, sources []string) ([]string, error) {
 	return paths, nil
 }
 
-// isDropInDir reports whether arg is a unit's drop-in directory (NAME.d).
 func isDropInDir(arg string) bool {
 	fi, err := os.Stat(arg)
 	return err == nil && fi.IsDir() && strings.HasSuffix(filepath.Clean(arg), ".d")
 }
 
-// resolveSystemdUnit turns a bare unit name (`shop-digest.timer`) into the
-// file systemd loads it from, so the operator need not know where it lives. A
-// path, or a name that exists relative to the working directory, is used as
-// given. The resolved path is said on stderr, since several dirs can hold a
-// unit of that name and the first one wins.
+// resolveSystemdUnit turns a bare unit name into the file systemd loads it from.
+// A path, or a name that exists relative to the working directory, is used as
+// given. The result is said on stderr, since several dirs can hold that name.
 func resolveSystemdUnit(stderr io.Writer, arg string) (string, error) {
 	if strings.Contains(arg, "/") || fileExists(arg) {
 		return arg, nil
@@ -405,10 +392,8 @@ func resolveSystemdUnit(stderr io.Writer, arg string) (string, error) {
 	return path, nil
 }
 
-// checkImportFlags rejects a combination that can't mean anything, before the
-// source is even opened. A dry run's entire output *is* the summary, so
-// suppressing it would leave a command that reads a file, writes nothing, and
-// says nothing — a request the operator can't have meant.
+// checkImportFlags rejects a dry run without a summary: it would read a file,
+// write nothing and say nothing.
 func checkImportFlags(opts importOpts) error {
 	if opts.dryRun && opts.quiet {
 		return &userFacingError{
@@ -419,13 +404,10 @@ func checkImportFlags(opts importOpts) error {
 	return nil
 }
 
-// ownedEntries snapshots what the live config already owns, so a two-tier
-// re-import skips a job it already holds and renames a genuine clash instead of
-// colliding on the merged load. Only the two-tier `--write` path merges into an
-// existing config; -o and stdout produce a standalone file that reserves
-// nothing. A config that doesn't load reserves nothing either — the write is
-// gated on the merged load anyway, and configedit reports an already-broken
-// config as such rather than blaming the import.
+// ownedEntries is what the live config already owns, so a re-import with --write
+// skips jobs it holds and renames real clashes. Other outputs are standalone
+// files and reserve nothing, and neither does a config that doesn't load, which
+// configedit reports itself.
 func ownedEntries(f Flags, opts importOpts) importer.Owned {
 	if !opts.write || opts.output != "" {
 		return nil
@@ -437,7 +419,6 @@ func ownedEntries(f Flags, opts importOpts) importer.Owned {
 	return importer.OwnedFrom(cfg.Tasks)
 }
 
-// resolveImportSource returns the given file path or "-" (stdin) for piped input.
 func resolveImportSource(args []string, stdin *os.File, what string) (string, error) {
 	if len(args) == 1 {
 		return args[0], nil
@@ -451,36 +432,30 @@ func resolveImportSource(args []string, stdin *os.File, what string) (string, er
 	}
 }
 
-// resolveCronOptions decides whether to parse as a system crontab.
-//
-// A file path is one of this machine's crontabs, so the user column of a system
-// line is checked against the account database — the same check the live
-// include_cron loader makes, which is what keeps `import cron` and `promote`
-// agreeing with what the daemon would schedule. A piped crontab is not
-// necessarily ours: `crontab -l` from another host names accounts that don't
-// exist here and legitimately so, so that case stays shape-only.
+// resolveCronOptions decides whether to parse as a system crontab. A file is one
+// of this machine's crontabs, so its user column is checked against the account
+// database, as include_cron does. A piped crontab may come from another host, so
+// unknown accounts are fine there.
 func resolveCronOptions(source string, systemFlag, systemSet bool) importer.CronOptions {
 	opts := importer.CronOptions{}
 	if source != "" && source != "-" {
 		opts.UserExists = importer.SystemUserExists
 	}
-	// Only a file this host's cron reads has been firing on this host's
-	// cron's schedule, so only that one takes its CRON_TZ semantics, and only its
-	// distro guards are answered by this host's files.
+	// Only a file this host's cron reads takes its CRON_TZ semantics and has its
+	// distro guards answered by this host's files.
 	if importer.CronOwnsPath(source) {
 		opts.Flavor = hostCronFlavor()
 		opts.HostStat = os.Stat
 	}
-	// A spool crontab's owner is its file name, the same reading include_cron
-	// makes, so an imported job runs as the account cron ran it as.
+	// A spool crontab's owner is its file name, so the imported job runs as the
+	// account cron ran it as.
 	opts.User, _ = importer.UserSpoolOwner(source)
 	opts.OwnerUnknown = source == "-"
 	opts.LookPath, opts.DaemonPATH = importer.LookPathIn, os.Getenv("PATH")
 	if importer.AnacronOwnsPath(source) {
 		opts.User = "root" // the system anacron runs every job as root
 	}
-	// The same names include_cron gives these jobs, so an import and the live
-	// read agree on which task is which.
+	// The same names include_cron gives these jobs, so both agree on which is which.
 	if suffix, qualify := importer.CronNameSuffix(source); qualify {
 		opts.NameSuffix, opts.QualifyNames = suffix, true
 	}
@@ -495,12 +470,11 @@ func resolveCronOptions(source string, systemFlag, systemSet bool) importer.Cron
 	return opts
 }
 
-// hostCronFlavor detects which cron this box runs. A package var so tests can
-// describe a host; never assigned outside tests.
+// A package var so tests can describe a host.
 var hostCronFlavor = importer.HostCronFlavor
 
-// openImportSource returns a reader for a file path, or stdin when source is
-// "-" (or empty). The returned close function is always safe to call.
+// openImportSource treats "-" and "" as stdin. The returned close func is always
+// safe to call.
 func openImportSource(source string, stdin *os.File) (io.Reader, func(), error) {
 	if source == "-" || source == "" {
 		r, err := readStdinOrHint(stdin,
@@ -517,35 +491,26 @@ func openImportSource(source string, stdin *os.File) (io.Reader, func(), error) 
 	return file, func() { _ = file.Close() }, nil
 }
 
-// emitImport renders the result, validates it, and delivers it: stdout by
-// default, a standalone file with -o, or the two-tier managed layout with
-// --write. The summary always goes to stderr.
 func emitImport(stdout, stderr io.Writer, stdin *os.File, res *importer.Result, src importSource, f Flags, opts importOpts) error {
-	// Prepend the schema directive so the imported file is editor-validated the
-	// moment it lands, just like a scaffolded one. It is a TOML comment.
 	toml := config.SchemaDirective + res.TOML()
 	rep := importReport{res: res, source: src, validationErr: validateGeneratedTOML(toml)}
 	if rep.validationErr != nil {
 		rep.unloadable = unloadableItems(res)
 	}
 
-	// --dry-run only has something to hold back when a write was going to happen.
-	// Plain stdout mode already writes nothing and already says so, so it keeps its
-	// own epilogue rather than growing a second way to phrase the same thing.
+	// Plain stdout mode writes nothing anyway and already says so, so it keeps its
+	// own epilogue.
 	if opts.dryRun && (opts.write || opts.output != "") {
 		return printImportPlan(stderr, rep, toml, f, opts)
 	}
 
-	// --write (without an explicit -o path) installs the import in the two-tier
-	// managed layout: tasks land in the machine-owned runwisp.d/imported.toml and
-	// the root config's include is wired to pick them up. -o always means "give
-	// me a standalone file at this path", the unchanged single-file flow.
+	// --write without -o goes to the machine-owned runwisp.d/imported.toml, wired
+	// into the root config's include. -o always means a standalone file.
 	if opts.write && opts.output == "" {
 		return stageImport(stderr, f.CfgFile, toml, rep, opts)
 	}
 
 	if opts.output == "" {
-		// stdout mode: TOML to stdout, summary to stderr.
 		if _, err := io.WriteString(stdout, toml); err != nil {
 			return err
 		}
@@ -560,8 +525,7 @@ func emitImport(stdout, stderr io.Writer, stdin *os.File, res *importer.Result, 
 	return unloadableErr(rep)
 }
 
-// unloadableErr fails the command when the draft it printed or wrote doesn't
-// load, so a script sees a non-zero exit instead of a config that won't start.
+// unloadableErr makes a draft that doesn't load exit non-zero for scripts.
 func unloadableErr(rep importReport) error {
 	if rep.validationErr == nil {
 		return nil
@@ -569,16 +533,10 @@ func unloadableErr(rep importReport) error {
 	return &userFacingError{title: "the imported config won't load until the items above are fixed"}
 }
 
-// printImportPlan is --dry-run for a saving import: the same report a real run
-// prints, with an epilogue naming every file that run would touch and then
-// saying plainly that none of them were.
-//
-// What a dry run does prove is that the generated content loads —
-// rep.validationErr comes from the same temp-file round-trip either way. What it
-// can't prove for the two-tier layout is that the *merge* loads, because that
-// means writing both files and loading the result, which is the thing being
-// deferred. The one merge failure knowable up front — a root config that doesn't
-// load as it stands — is reported.
+// printImportPlan is --dry-run: the report a real run prints, then every file it
+// would touch. rep.validationErr proves the generated content loads. Whether the
+// merge loads can't be known without writing, except when the root config is
+// already broken, which is reported.
 func printImportPlan(stderr io.Writer, rep importReport, toml string, f Flags, opts importOpts) error {
 	if opts.output != "" {
 		_, err := os.Stat(opts.output)
@@ -596,15 +554,10 @@ func printImportPlan(stderr io.Writer, rep importReport, toml string, f Flags, o
 	return nil
 }
 
-// stageImport installs the import in the two-tier managed layout and reports
-// what happened. configedit owns the write itself — the atomic two-file
-// transaction, the include wiring, and the merged-load gate; this function maps
-// its outcomes onto the CLI's voice.
-//
-// rep.validationErr means the generated content itself doesn't load (a crontab
-// line that became a `# TODO`). That is refused before anything is written:
-// wiring it in would leave a config the daemon can't load, so every task stops
-// on the next restart, and on a taken-over box cron is masked too.
+// stageImport installs the import through configedit, which owns the atomic
+// write. Content that doesn't load is refused before anything is written: wired
+// in, it would stop every task at the next restart, and on a taken-over box cron
+// is masked too.
 func stageImport(stderr io.Writer, rootPath, stagingContent string, rep importReport, opts importOpts) error {
 	layout := configedit.NewLayout(rootPath)
 	if rep.validationErr != nil {
@@ -625,8 +578,8 @@ func stageImport(stderr io.Writer, rootPath, stagingContent string, rep importRe
 	return nil
 }
 
-// stageError translates a configedit failure into the CLI's voice. Every case
-// here left the operator's config exactly as it was.
+// stageError translates a configedit failure. Every case here left the
+// operator's config exactly as it was.
 func stageError(err error, layout configedit.Layout) error {
 	rootName := filepath.Base(layout.RootPath)
 
@@ -654,10 +607,8 @@ func stageError(err error, layout configedit.Layout) error {
 	return configEditError(err, layout)
 }
 
-// configEditError is the tail every config-writing command shares: a filesystem
-// failure names the file it couldn't touch, and anything else falls back to the
-// root config. Both `import --write` and `promote` end here, so the two never
-// drift in how they phrase "we couldn't update your config".
+// configEditError is the last case shared by `import --write` and `promote`: a
+// filesystem failure names its file, anything else falls back to the root config.
 func configEditError(err error, layout configedit.Layout) error {
 	if write, ok := errors.AsType[*configedit.WriteError](err); ok {
 		return &userFacingError{
@@ -671,8 +622,6 @@ func configEditError(err error, layout configedit.Layout) error {
 	}
 }
 
-// confirmAndWrite writes toml to target, prompting before clobbering an
-// existing file on a terminal and refusing on a non-terminal unless --force.
 func confirmAndWrite(stderr io.Writer, stdin *os.File, target, toml string, opts importOpts) error {
 	if _, err := os.Stat(target); err == nil && !opts.force {
 		prompter := autostart.NewStdioPrompter(stdin, stderr, term.IsTerminal(int(stdin.Fd())), false)
@@ -704,8 +653,7 @@ func confirmAndWrite(stderr io.Writer, stdin *os.File, target, toml string, opts
 }
 
 // unloadableItems finds the rows whose own TOML fails to load, so the verdict
-// can name the jobs keeping the whole config from loading instead of every row
-// that merely needs a look. Only called once the whole config has failed.
+// names those and not every row that needs a look.
 func unloadableItems(res *importer.Result) []importer.Item {
 	var out []importer.Item
 	for _, it := range res.Items() {
@@ -716,8 +664,6 @@ func unloadableItems(res *importer.Result) []importer.Item {
 	return out
 }
 
-// unloadableAdvice is what to do about a refused import: fix or leave out the
-// rows that don't load, named as the source called them.
 func unloadableAdvice(items []importer.Item) string {
 	const standalone = "or use -o FILE to get a standalone file you can edit by hand."
 	if len(items) == 0 {
@@ -734,9 +680,8 @@ func unloadableAdvice(items []importer.Item) string {
 	return "Can't load: " + strings.Join(names, ", ") + ". Fix " + them + " in the source, or re-run without " + them + ", " + standalone
 }
 
-// validateGeneratedTOML round-trips the generated config through config.Load to
-// prove it parses and validates, returning any error so the summary can flag
-// it. The content is written to a temp file because config.Load works on paths.
+// validateGeneratedTOML goes through a temp file because config.Load works on
+// paths.
 func validateGeneratedTOML(toml string) error {
 	dir, err := os.MkdirTemp("", "runwisp-import-*")
 	if err != nil {

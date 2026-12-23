@@ -15,31 +15,24 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
 )
 
-// RunDetailDialog is the on-demand run inspector — a centered modal that surfaces
-// the per-run facts the exec view's thin header deliberately omits: exit code,
-// retry lineage, trigger source, and instance index. Opened with `i` from inside
-// an exec view so the log header stays uncluttered. When the run is a retry, the
-// modal can jump to its parent run.
+// RunDetailDialog is the run inspector: facts the exec view's thin header omits.
+// On a retry it can jump to the run it retried.
 type RunDetailDialog struct {
 	run           *model.Run
 	isService     bool
 	instanceCount int
-	// outputRedirect is the task's model.Task.OutputRedirect: where a run with
-	// no captured output sent it.
+	// outputRedirect is where the task's command sends output RunWisp can't capture.
 	outputRedirect string
-	// loc is the daemon's timezone, so timestamps match what the scheduler uses
-	// even when the TUI runs in a different zone.
+	// loc is the daemon's timezone.
 	loc *time.Location
 }
 
-// NewRunDetailDialog builds the inspector for a run. run is never nil here — the
-// caller only opens the inspector when an exec view has a run.
+// NewRunDetailDialog requires a non-nil run.
 func NewRunDetailDialog(run *model.Run, isService bool, instanceCount int) *RunDetailDialog {
 	return &RunDetailDialog{run: run, isService: isService, instanceCount: instanceCount}
 }
 
-// ParentRef returns the id of the run this one retried, and whether there is
-// one. The exec interceptor uses it to open the parent on enter.
+// ParentRef returns the id of the run this one retried, if any.
 func (d *RunDetailDialog) ParentRef() (runID string, ok bool) {
 	if d.run == nil || d.run.RetryOfRunID == nil {
 		return "", false
@@ -47,8 +40,8 @@ func (d *RunDetailDialog) ParentRef() (runID string, ok bool) {
 	return *d.run.RetryOfRunID, true
 }
 
-// Update reports true when the dialog should close. Enter is handled by the
-// interceptor (it may open the parent run), so it isn't a plain close key here.
+// Update reports whether to close. Enter is left to the interceptor, which may
+// open the parent run.
 func (d *RunDetailDialog) Update(msg tea.Msg) (tea.Cmd, bool) {
 	switch msg := msg.(type) {
 	case tea.KeyPressMsg:
@@ -87,8 +80,7 @@ func (d *RunDetailDialog) View(screenWidth, screenHeight int) string {
 	return renderModalBox(screenWidth, screenHeight, dialogWidth, uikit.ColorPrimary, lines).view
 }
 
-// facts renders the run's metadata rows, omitting any that don't apply (no exit
-// code before the run ends, no retry lineage on a first attempt).
+// facts omits rows that don't apply, such as the exit code of an active run.
 func (d *RunDetailDialog) facts(row func(label, value string, color color.Color) string) []string {
 	run := d.run
 	status := run.DisplayStatus()
@@ -139,8 +131,8 @@ func (d *RunDetailDialog) facts(row func(label, value string, color color.Color)
 	return out
 }
 
-// redirectSummary says where a run's output went when its command redirected
-// it, so an empty log doesn't read as a run that printed nothing.
+// redirectSummary says where redirected output went, so an empty log doesn't read
+// as a run that printed nothing.
 func redirectSummary(target string) string {
 	if target == "/dev/null" {
 		return "discarded (/dev/null)"
@@ -162,7 +154,6 @@ func outputSummary(lines, stderr int64) string {
 	return fmt.Sprintf("%s, %d on stderr", uikit.FormatLines(lines), stderr)
 }
 
-// exitCodeColor greens a clean exit and reddens any non-zero code.
 func exitCodeColor(code int) color.Color {
 	if code == 0 {
 		return uikit.ColorSuccess
@@ -170,7 +161,6 @@ func exitCodeColor(code int) color.Color {
 	return uikit.ColorError
 }
 
-// formatRunTime renders a run timestamp in the daemon's zone, or an em dash when unset.
 func (d *RunDetailDialog) formatRunTime(t *time.Time) string {
 	if t == nil {
 		return "—"

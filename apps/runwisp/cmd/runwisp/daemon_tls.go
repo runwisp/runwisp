@@ -11,10 +11,9 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tlscert"
 )
 
-// tlsSetup is the resolved transport configuration for the main listener: the
-// cert/key paths to hand the server (empty for plain HTTP), the advertised URL
-// scheme, and — when serving HTTPS — the cert SHA-256 fingerprint the operator
-// verifies out-of-band and the remote CLI pins.
+// tlsSetup is the resolved transport of the main listener. The cert and key paths
+// are empty for plain HTTP. The fingerprint is what the operator verifies and the
+// remote CLI pins.
 type tlsSetup struct {
 	CertPath    string
 	KeyPath     string
@@ -23,16 +22,14 @@ type tlsSetup struct {
 	Generated   bool   // true when auto self-signed, false when operator-provided
 }
 
-// resolveTLS decides how the main listener serves, generating a self-signed
-// cert when auto-HTTPS engages. The matrix (see config.Daemon docs):
-//   - operator-supplied tls_cert/tls_key  → HTTPS with those files (any host)
-//   - tls = "off" (the default)            → plain HTTP (operator owns TLS upstream)
-//   - tls = "auto" + non-loopback bind     → self-signed HTTPS (opt-in)
-//   - tls = "auto" + loopback bind         → plain HTTP (no eavesdrop risk locally)
+// resolveTLS decides how the main listener serves:
+//   - tls_cert and tls_key set: HTTPS with those files
+//   - tls = "off" (the default): plain HTTP
+//   - tls = "auto", non-loopback bind: self-signed HTTPS
+//   - tls = "auto", loopback bind: plain HTTP
 //
-// It is called once at boot, before the server is constructed, so a cert
-// generation failure aborts startup loudly instead of silently falling back to
-// cleartext on an exposed bind.
+// It runs before the server is built, so a cert failure aborts startup instead of
+// falling back to cleartext on an exposed bind.
 func resolveTLS(f Flags, d config.Daemon) (tlsSetup, error) {
 	if f.NoHTTP || tlsScheme(d, f.Host) == "http" {
 		return tlsSetup{Scheme: "http"}, nil
@@ -57,10 +54,8 @@ func resolveTLS(f Flags, d config.Daemon) (tlsSetup, error) {
 	return tlsSetup{CertPath: certPath, KeyPath: keyPath, Scheme: "https", Fingerprint: fp, Generated: true}, nil
 }
 
-// tlsScheme reports the URL scheme a given daemon config + bind host resolves
-// to, without generating anything. resolveTLS uses it to short-circuit the
-// plain-HTTP case; daemonListenURL and the restart summary use it to print the
-// right scheme without standing up a server.
+// tlsScheme is the URL scheme for a config and bind host, without generating a
+// certificate.
 func tlsScheme(d config.Daemon, host string) string {
 	if d.TLSCert != "" && d.TLSKey != "" {
 		return "https"
@@ -74,10 +69,8 @@ func tlsScheme(d config.Daemon, host string) string {
 	return "http"
 }
 
-// isNonLoopbackBind reports whether a bind host is reachable beyond localhost.
-// Shared by the security-warning banner and TLS resolution so "what counts as
-// exposed" is defined in exactly one place. An empty host binds every
-// interface, so it counts as exposed.
+// isNonLoopbackBind is the one definition of an exposed bind. An empty host binds
+// every interface, so it counts.
 func isNonLoopbackBind(host string) bool {
 	return !netguard.IsLoopbackHost(host)
 }

@@ -1,11 +1,9 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Package dashboard renders the TUI's Home page: the overview the Web UI
-// shows (apps/ui/src/lib/components/dashboard/OverviewPage.svelte), laid out
-// in terminal cells, without its Recent activity (Runs is one row down the
-// sidebar). The pure task and activity logic mirrors the web's overview.ts
-// and overview-activity.ts so both surfaces agree on what needs attention.
+// Package dashboard renders the TUI's Home page, the Web UI's overview in terminal
+// cells. The task and activity logic mirrors the web's overview.ts and
+// overview-activity.ts, so both agree on what needs attention.
 package dashboard
 
 import (
@@ -17,7 +15,7 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
 
-// State is a task's overview state. The order is the priority sort order.
+// State is a task's overview state, in priority sort order.
 type State int
 
 const (
@@ -30,7 +28,6 @@ const (
 	StateIdle
 )
 
-// Filter is a task-list tab.
 type Filter int
 
 const (
@@ -41,7 +38,6 @@ const (
 	FilterManual
 )
 
-// Filters lists the tabs in display order.
 var Filters = []Filter{FilterAll, FilterAttention, FilterRunning, FilterScheduled, FilterManual}
 
 func (f Filter) String() string {
@@ -58,13 +54,12 @@ func (f Filter) String() string {
 	return "All"
 }
 
-// schedulingOwned reports whether the tab only makes sense while the local
-// scheduler computes next-run times (not when a station owns scheduling).
+// schedulingOwned tabs only make sense while the local scheduler computes next-run
+// times, not when a station owns scheduling.
 func (f Filter) schedulingOwned() bool {
 	return f == FilterScheduled || f == FilterManual
 }
 
-// SortKey orders the task list.
 type SortKey int
 
 const (
@@ -74,7 +69,6 @@ const (
 	SortName
 )
 
-// SortKeys lists the sort options in cycle order.
 var SortKeys = []SortKey{SortPriority, SortLastActivity, SortNextRun, SortName}
 
 func (s SortKey) String() string {
@@ -89,41 +83,34 @@ func (s SortKey) String() string {
 	return "priority first"
 }
 
-// TaskOverview is one task as the overview sees it.
 type TaskOverview struct {
 	Task    *model.Task
 	LastRun *model.Run // the running run, else the newest that started or failed
-	// Attention is the run that makes the task need attention: one whose agent
-	// waits for an answer, else the last ended run when it failed. A failure
-	// counts even while a new run is going, unless it is a service that is
-	// running again.
+	// Attention is the run that needs attention: one whose agent waits for an answer,
+	// else the last ended run when it failed. A failure counts even while a new run is
+	// going, unless it is a service that is running again.
 	Attention *model.Run
 	State     State
 	NextRun   *time.Time
 	Paused    bool
 	Stopped   bool
-	// APIOnly: a task with manual_trigger and no cron, only ever run on demand.
+	// APIOnly: manual_trigger without a cron, only ever run on demand.
 	APIOnly bool
 }
 
-// Inputs is what Build reads: the task definitions and the live state the
-// model keeps for them.
 type Inputs struct {
-	Tasks    []model.Task
-	LastRuns map[string]model.Run
-	Running  []model.Run
-	// LastEnded is each task's newest ended run.
+	Tasks     []model.Task
+	LastRuns  map[string]model.Run
+	Running   []model.Run
 	LastEnded map[string]model.Run
 	NextRuns  map[string]time.Time
 	Paused    map[string]time.Time
 	Stopped   map[string]bool
 }
 
-// Build classifies every task, in the web overview's precedence: an agent that
-// waits for an answer, running, then a failed last run, then a stopped service,
-// a paused schedule, a next run, manual only. A failed last ended run marks a
-// task as failing on its own, so it stays in Needs attention while its next run
-// goes.
+// Build classifies tasks in the web overview's precedence: a waiting agent,
+// running, a failed last run, a stopped service, a paused schedule, a next run,
+// manual only.
 func Build(in Inputs) []TaskOverview {
 	// Talking about a run is not a run of the task: it neither fails nor fixes it.
 	running := latestByTask(in.Running, func(r model.Run) bool { return r.Message == nil })
@@ -156,7 +143,6 @@ func Build(in Inputs) []TaskOverview {
 	return out
 }
 
-// state is the task's state as its other fields have it, the first that holds.
 func (o TaskOverview) state() State {
 	switch {
 	case o.LastRun != nil && o.LastRun.Status == model.PhaseRunning:
@@ -176,9 +162,8 @@ func (o TaskOverview) state() State {
 	}
 }
 
-// lastFailure is the newer of the two ended runs when it failed: last is the
-// task's newest run (which a live event may have ended after the poll that
-// gave ended), ended the newest ended one.
+// lastFailure is the newer of the two runs when it failed. last is the task's
+// newest run, which a live event may have ended after the poll that gave ended.
 func lastFailure(last *model.Run, ended model.Run) *model.Run {
 	if last != nil && last.Status == model.PhaseEnded && last.ID > ended.ID {
 		ended = *last
@@ -189,7 +174,6 @@ func lastFailure(last *model.Run, ended model.Run) *model.Run {
 	return &ended
 }
 
-// latestByTask keeps each task's newest run by start time, of those that count.
 func latestByTask(runs []model.Run, counts func(model.Run) bool) map[string]model.Run {
 	out := make(map[string]model.Run, len(runs))
 	for _, r := range runs {
@@ -228,10 +212,8 @@ func (o TaskOverview) matchesQuery(q string) bool {
 	return false
 }
 
-// Counts is how many tasks each tab holds.
 type Counts map[Filter]int
 
-// Count tallies every tab.
 func Count(tasks []TaskOverview) Counts {
 	c := Counts{}
 	for _, f := range Filters {
@@ -244,8 +226,6 @@ func Count(tasks []TaskOverview) Counts {
 	return c
 }
 
-// TaskGroup is the group a task's sidebar section and filter use: its
-// `group`, else "Tasks" (as the web's taskGroup).
 func TaskGroup(t *model.Task) string {
 	if t.Group == "" {
 		return "Tasks"
@@ -253,7 +233,6 @@ func TaskGroup(t *model.Task) string {
 	return t.Group
 }
 
-// Groups lists the task groups in config order.
 func Groups(tasks []TaskOverview) []string {
 	var out []string
 	for _, t := range tasks {
@@ -264,7 +243,6 @@ func Groups(tasks []TaskOverview) []string {
 	return out
 }
 
-// InGroup keeps the tasks in group, or all of them when group is "".
 func InGroup(tasks []TaskOverview, group string) []TaskOverview {
 	if group == "" {
 		return tasks
@@ -278,8 +256,7 @@ func InGroup(tasks []TaskOverview, group string) []TaskOverview {
 	return out
 }
 
-// Select narrows tasks to the tab and query (matched against name, group,
-// description and cron) and sorts them.
+// Select matches query against name, group, description and cron.
 func Select(tasks []TaskOverview, query string, f Filter, by SortKey) []TaskOverview {
 	q := strings.ToLower(strings.TrimSpace(query))
 	var out []TaskOverview
@@ -317,7 +294,7 @@ func lastActivity(o TaskOverview) *time.Time {
 	return &t
 }
 
-// compareOptional orders times by dir (1 ascending, -1 descending); nil sorts last.
+// compareOptional orders times by dir (1 ascending, -1 descending), nil last.
 func compareOptional(a, b *time.Time, dir int) int {
 	switch {
 	case a == nil && b == nil:
@@ -330,7 +307,6 @@ func compareOptional(a, b *time.Time, dir int) int {
 	return a.Compare(*b) * dir
 }
 
-// startTime is when the run started, falling back to when it was created.
 func startTime(r model.Run) time.Time {
 	if r.StartedAt != nil {
 		return *r.StartedAt
@@ -338,7 +314,6 @@ func startTime(r model.Run) time.Time {
 	return r.CreatedAt
 }
 
-// SortRunsByStartDesc returns runs newest-started first.
 func SortRunsByStartDesc(runs []model.Run) []model.Run {
 	out := slices.Clone(runs)
 	slices.SortStableFunc(out, func(a, b model.Run) int { return startTime(b).Compare(startTime(a)) })

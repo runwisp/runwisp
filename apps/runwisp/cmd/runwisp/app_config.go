@@ -20,11 +20,8 @@ import (
 // last app: long enough for a restarting app or a standby copy to reconnect.
 const appIdleExit = 10 * time.Second
 
-// appFlagUsage documents `--app` on every command that takes it.
 const appFlagUsage = "read the config as a JSON document on stdin instead of from --config, which only anchors its relative paths (for apps that define their config in code)"
 
-// configSource is where the config comes from: CfgFile, or the document
-// `--app` read in its place.
 func configSource(f Flags) config.Source {
 	if f.ConfigDoc != nil {
 		return config.NewDocumentSource(f.CfgFile, f.ConfigDoc)
@@ -32,8 +29,6 @@ func configSource(f Flags) config.Source {
 	return config.FileSource(f.CfgFile)
 }
 
-// withAppDocument reads the config document `--app` takes on stdin into f;
-// without `--app` (enabled false) it returns f unchanged.
 func withAppDocument(f Flags, in io.Reader, enabled bool) (Flags, error) {
 	if !enabled {
 		return f, nil
@@ -50,9 +45,8 @@ func withAppDocument(f Flags, in io.Reader, enabled bool) (Flags, error) {
 }
 
 // serveAppConfig makes the connected app the config's source of truth: its
-// documents reload the daemon, and the daemon exits once no copy of the app
-// has been connected for appIdleExit. It returns what an operator's reload
-// (`runwisp reload`, SIGHUP) does instead of reloading the last document: ask
+// documents reload the daemon, which exits once no copy of the app has been
+// connected for appIdleExit. The returned func is an operator's reload: it asks
 // the app for its config afresh.
 func serveAppConfig(apps *apphost.Host, doc *config.DocumentSource, reload func() (model.ReloadResult, error)) func() (model.ReloadResult, error) {
 	apps.AcceptConfig(doc, reload)

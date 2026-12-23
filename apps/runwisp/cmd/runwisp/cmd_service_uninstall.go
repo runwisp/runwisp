@@ -64,9 +64,8 @@ func runServiceUninstall(cmd *cobra.Command, f Flags) error {
 	if err != nil {
 		return err
 	}
-	// Removing the system unit needs root. Without it, stop and disable went
-	// through sudo and then deleting the unit failed, leaving RunWisp stopped
-	// and cron still masked: nothing ran any job.
+	// Check for root first. Otherwise stop and disable go through sudo, deleting the
+	// unit fails, and cron stays masked with RunWisp stopped: nothing runs any job.
 	if systemWide && fileExists(systemUnitFile) {
 		if err := elevateOnLinux(cmd.ErrOrStderr(), "Uninstalling the system service needs root."); err != nil {
 			return err
@@ -107,9 +106,6 @@ func runServiceUninstall(cmd *cobra.Command, f Flags) error {
 	return nil
 }
 
-// printLeftInPlace names what an uninstall deliberately keeps, so the operator
-// knows what to delete once they are sure: the config and, unless --purge took
-// it, the data dir with the run history.
 func printLeftInPlace(out io.Writer, cfgPath, dataDir string, purged bool) {
 	var left []string
 	for _, p := range []struct {
@@ -127,8 +123,7 @@ func printLeftInPlace(out io.Writer, cfgPath, dataDir string, purged bool) {
 	fmt.Fprintln(out, strings.Join(left, "\n"))
 }
 
-// hasServiceUnit reports whether there is a unit to uninstall, so a no-op
-// uninstall doesn't list what it would stop. Unknown counts as yes.
+// hasServiceUnit counts an unknown state as yes.
 func hasServiceUnit(installer autostart.Installer, f Flags, systemWide bool) bool {
 	opts, err := resolveStatusOptions(f, systemWide)
 	if err != nil {
@@ -138,9 +133,8 @@ func hasServiceUnit(installer autostart.Installer, f Flags, systemWide bool) boo
 	return err != nil || st.UnitExists
 }
 
-// uninstallImpact is what uninstalling stops for good: the tasks and services
-// runwisp.toml defines, which nothing else will run, and the crontab lines
-// `promote` took off cron, which uninstall hands back to it.
+// uninstallImpact is what uninstalling stops for good, and the crontab lines
+// `promote` took off cron, which uninstall hands back.
 type uninstallImpact struct {
 	cfgPath  string
 	tasks    []string
@@ -149,8 +143,7 @@ type uninstallImpact struct {
 	edits    map[string][]byte
 }
 
-// computeUninstallImpact is best-effort: the uninstall itself doesn't need the
-// config, so one that won't load just lists nothing.
+// computeUninstallImpact is best-effort: a config that won't load lists nothing.
 func computeUninstallImpact(cfgPath string) uninstallImpact {
 	imp := uninstallImpact{cfgPath: cfgPath}
 	cfg, err := config.Load(cfgPath)
@@ -171,7 +164,6 @@ func computeUninstallImpact(cfgPath string) uninstallImpact {
 	return imp
 }
 
-// uninstallNamesShown caps each name list, so a big config stays readable.
 const uninstallNamesShown = 10
 
 func (imp uninstallImpact) print(out io.Writer) {
@@ -201,8 +193,7 @@ func (imp uninstallImpact) print(out io.Writer) {
 	}
 }
 
-// restoreCron puts the promoted lines back. Best-effort like the rest of the
-// uninstall after the unit is gone: a failure is reported, not fatal.
+// restoreCron puts the promoted lines back. A failure is reported, not fatal.
 func (imp uninstallImpact) restoreCron(out io.Writer) {
 	if len(imp.edits) == 0 {
 		return

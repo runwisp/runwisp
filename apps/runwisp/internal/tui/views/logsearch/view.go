@@ -11,8 +11,6 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
 )
 
-// View renders the overlay centred over (width × height). The caller is
-// responsible for compositing the result on top of the existing pane.
 func (m *Model) View(width, height int) string {
 	w := max(width-8, 40)
 
@@ -60,8 +58,6 @@ func (m *Model) View(width, height int) string {
 		lipgloss.WithWhitespaceStyle(lipgloss.NewStyle().Background(uikit.ColorBg)))
 }
 
-// renderHits writes the result list to b. Truncates each line to fit width,
-// shows a vertical cursor (▶) on the selected row.
 func (m *Model) renderHits(b *strings.Builder, width int) {
 	hitStyle := uikit.OnBg(uikit.ColorBg, uikit.ColorText)
 	selStyle := uikit.OnBg(uikit.ColorPrimary, uikit.ColorBg)
@@ -91,9 +87,8 @@ func (m *Model) renderHits(b *strings.Builder, width int) {
 	}
 }
 
-// hitWindow returns the [start, end) slice of hit indices to render so the
-// window of at most maxVisibleHits rows always contains the cursor. Once the
-// cursor passes the bottom of the window the view scrolls to follow it.
+// hitWindow returns the [start, end) hits to render, at most maxVisibleHits and
+// always including the cursor.
 func hitWindow(cursor, total int) (start, end int) {
 	if total <= maxVisibleHits {
 		return 0, total

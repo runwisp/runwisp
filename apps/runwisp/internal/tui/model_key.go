@@ -15,14 +15,10 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/views/notifications"
 )
 
-// keyHandlerFn processes a key event. Returns (model, cmd, handled): when
-// handled=true the caller returns early; when handled=false the caller
-// delegates to the focused sub-component. An extra cmd with handled=false
-// signals "prepend this cmd to the delegation result".
+// keyHandlerFn processes a key event. handled=false delegates the key to the
+// focused sub-component; a cmd returned with it runs before the delegation's.
 type keyHandlerFn func(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool)
 
-// globalKeyHandlers maps key strings to their handler. Keys that share the
-// same handler (e.g. "left"/"h") share the same function pointer.
 var globalKeyHandlers = map[string]keyHandlerFn{
 	keyCtrlC:    handleKeyQuit,
 	"q":         handleKeyQuit,
@@ -58,8 +54,6 @@ var globalKeyHandlers = map[string]keyHandlerFn{
 	"`":         handleKeyDebug,
 }
 
-// handleKey processes keyboard input. Global shortcuts are dispatched through
-// globalKeyHandlers; unrecognised keys delegate to the focused sub-component.
 func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.logSearch != nil {
 		return m.handleLogSearchKey(msg)
@@ -88,17 +82,14 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	return m.delegateKeyToFocusedView(msg)
 }
 
-// chatFocused reports whether an agent chat takes keys: it shows, and focus is
-// neither in the sidebar nor up in the header.
+// chatFocused: a chat shows, and focus is neither in the sidebar nor the header.
 func (m *Model) chatFocused() bool {
 	return m.execView != nil && m.execView.ShowsChat() &&
 		m.panelFocus == uikit.PanelMain && m.execView.HeaderFocus == execlist.HeaderFocusNone
 }
 
-// chatWriting reports whether keys type into the chat's reply box.
 func (m *Model) chatWriting() bool { return m.chatFocused() && m.execView.Chat.Writing() }
 
-// handleKeyC switches an open run between its agent chat and its log.
 func handleKeyC(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 	if m.execView == nil || m.execView.Chat == nil {
 		return m, nil, false
@@ -133,8 +124,6 @@ func (m Model) handleFocusedListKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bo
 	return m, nil, false
 }
 
-// handleSlashKey: `/` filters tasks when the sidebar is focused, and searches
-// logs of the focused task otherwise.
 func (m Model) handleSlashKey() (tea.Model, tea.Cmd, bool) {
 	if m.panelFocus == uikit.PanelSidebar {
 		m.sidebar.StartFilter()
@@ -146,8 +135,6 @@ func (m Model) handleSlashKey() (tea.Model, tea.Cmd, bool) {
 	return m, nil, false
 }
 
-// delegateKeyToFocusedView forwards msg to whichever sub-component currently
-// owns keyboard focus.
 func (m Model) delegateKeyToFocusedView(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch page := m.sidebar.ActivePage(); {
 	case m.panelFocus == uikit.PanelSidebar:
@@ -175,23 +162,18 @@ func delegateToExecList(m *Model, msg tea.KeyPressMsg) []tea.Cmd {
 	return nil
 }
 
-// ---------- per-key handlers ----------
-
 func handleKeyQuit(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 	cmd := m.requestQuit()
 	return m, cmd, true
 }
 
-// handleKeyHelp opens the keyboard-shortcut overlay. Confirm/copy dialogs and
-// the log-search overlay intercept keys before this handler runs, so no extra
-// guards are needed here.
 func handleKeyHelp(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 	m.dialogs.Show(dlgHelp, &HelpDialog{readOnly: m.readOnly})
 	return m, nil, true
 }
 
-// handleKeyW lists the config warnings the Home header counts. Elsewhere, or
-// with none to show, it falls through.
+// handleKeyW lists the config warnings on Home. Elsewhere, or with none to show,
+// it falls through.
 func handleKeyW(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 	if m.execView == nil && m.sidebar.ActivePage() == uikit.PageHome && len(m.info.ConfigWarnings) > 0 {
 		m.showConfigWarnings()
@@ -210,9 +192,8 @@ func handleKeyN(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 	return m, nil, false
 }
 
-// handleKeyDebug toggles the Debug page, the daemon's own log, which keeps out
-// of the sidebar until it's first opened: it opens Debug, and from Debug goes
-// back to the page it came from.
+// handleKeyDebug toggles the Debug page, which stays out of the sidebar until
+// first opened. From Debug it returns to the page it came from.
 func handleKeyDebug(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 	if m.sidebar.ActivePage() == uikit.PageDebug && m.execView == nil {
 		return m, m.selectPage(m.debugBack.page, m.debugBack.task), true
@@ -222,8 +203,8 @@ func handleKeyDebug(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 	return m, m.selectPage(uikit.PageDebug, ""), true
 }
 
-// handleKeyA marks every notification read on the Notifications page.
-// Elsewhere it falls through so `a` stays free for sub-components.
+// handleKeyA marks every notification read. Off the Notifications page it falls
+// through, so `a` stays free for sub-components.
 func handleKeyA(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 	if m.notificationsFocused() && !m.readOnly {
 		return m, m.markAllNotificationsRead(), true
@@ -340,11 +321,9 @@ func handleKeyEnter(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 	if m.panelFocus == uikit.PanelMain && m.execView == nil {
 		return handleKeyEnterMainPanel(m)
 	}
-	// Pane focused on a frame-history anchor: open the viewer.
 	if newM, cmd, handled := m.openCursorFrameHistory(); handled {
 		return newM, cmd, true
 	}
-	// Sidebar: close any open exec view, then delegate so the sidebar can react.
 	if m.panelFocus == uikit.PanelSidebar && m.execView != nil {
 		m.closeExecView()
 		return m, nil, false
@@ -355,8 +334,6 @@ func handleKeyEnter(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 func handleKeyEnterNotifications(m Model) (Model, tea.Cmd, bool) {
 	sel := m.notifications.Selected()
 	if sel != nil && sel.RunID != "" {
-		// A run that no longer exists leaves the operator where they were,
-		// with a flash explaining why.
 		return m, m.openRunByID(sel.RunID), true
 	}
 	return m, nil, true
@@ -366,9 +343,8 @@ func handleKeyEnterHeader(m Model) (Model, tea.Cmd, bool) {
 	return m, m.activateHeader(m.execView.HeaderFocus), true
 }
 
-// paneAnchorNavActive reports whether the log pane is focused for frame-history
-// navigation: an exec view is open (not fullscreen, so line-number gutter and
-// markers are visible) with the main panel focused and no header item selected.
+// paneAnchorNavActive: the log pane is focused, no header item is selected, and
+// the view isn't fullscreen, so the gutter markers are visible.
 func (m Model) paneAnchorNavActive() bool {
 	return m.execView != nil &&
 		!m.execView.Fullscreen() &&
@@ -377,9 +353,8 @@ func (m Model) paneAnchorNavActive() bool {
 		m.execView.HeaderFocus == execlist.HeaderFocusNone
 }
 
-// handleKeyPrevAnchor / handleKeyNextAnchor move the pane's anchor cursor to the
-// previous/next line that carries frame history. They yield to delegation when
-// the pane isn't focused or has no anchors, so `[`/`]` stay free elsewhere.
+// These move the anchor cursor to the previous or next line with frame history.
+// They fall through without anchors, so `[` and `]` stay free elsewhere.
 func handleKeyPrevAnchor(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 	return handleAnchorNav(m, -1)
 }
@@ -396,9 +371,8 @@ func handleAnchorNav(m Model, dir int) (Model, tea.Cmd, bool) {
 	return m, nil, true
 }
 
-// openCursorFrameHistory fetches the frames for the anchor under the pane cursor
-// and (on success) opens the viewer. Returns false when the cursor isn't on an
-// anchor so Enter falls through to its other meanings.
+// openCursorFrameHistory returns false when the cursor isn't on an anchor, so
+// Enter falls through to its other meanings.
 func (m Model) openCursorFrameHistory() (Model, tea.Cmd, bool) {
 	if !m.paneAnchorNavActive() {
 		return m, nil, false
@@ -456,9 +430,8 @@ func handleKeyRExecView(m Model) (Model, tea.Cmd, bool) {
 	return m, nil, true
 }
 
-// handleKeyU fires the inverse of the most recent undoable action while its
-// toast is still showing. With no pending undo it falls through so `u` stays
-// free for sub-components.
+// handleKeyU fires the undo of the toast that is showing. Without one it falls
+// through, so `u` stays free for sub-components.
 func handleKeyU(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 	if cmd := m.dialogs.TakeUndo(); cmd != nil {
 		return m, cmd, true
@@ -466,9 +439,8 @@ func handleKeyU(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 	return m, nil, false
 }
 
-// handleKeyI opens an on-demand inspector for whatever is in focus: the open
-// run when an exec view is showing, otherwise the focused task (with an async
-// health fetch). With nothing inspectable it falls through.
+// handleKeyI inspects the open run, else the focused task. With neither it falls
+// through.
 func handleKeyI(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 	if m.currentRun() != nil {
 		d := NewRunDetailDialog(m.execView.Run, m.execView.TaskIsService, m.execView.InstanceCount)
@@ -493,7 +465,7 @@ func handleKeyI(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 	return m, m.streams.FetchTaskSummary(taskName), true
 }
 
-// handleKeyP pauses or resumes the cron schedule of the task `i` would inspect.
+// handleKeyP pauses or resumes the schedule of the task `i` would inspect.
 // Services and tasks without cron fall through. A locked or held task still
 // reaches the daemon, whose refusal names the reason.
 func handleKeyP(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
@@ -505,10 +477,8 @@ func handleKeyP(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 	return m, m.streams.SetSchedulePaused(name, !m.isPaused(name)), true
 }
 
-// inspectTaskName picks the task the inspector should describe. While the
-// sidebar is focused it follows the cursor (the task you're looking at, even
-// before selecting it); otherwise it falls back to the focused task — an open
-// exec view's task, else the sidebar selection.
+// inspectTaskName follows the cursor while the sidebar is focused, even before
+// the task is selected; otherwise it is the focused task.
 func (m Model) inspectTaskName() string {
 	if m.execView == nil && m.panelFocus == uikit.PanelSidebar {
 		return m.sidebar.CursorTaskName()
@@ -554,9 +524,8 @@ func handleKeyUp(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 	return m, nil, false
 }
 
-// handleKeyUpHome walks up the dashboard's rows, then off the top of them
-// through the header fields to the Star button, the topmost stop when the
-// panel fits it.
+// handleKeyUpHome walks up the dashboard's rows, then the header fields, then the
+// Star button when the panel fits it.
 func handleKeyUpHome(m Model) (Model, tea.Cmd, bool) {
 	if m.starFocused {
 		return m, nil, true
@@ -597,8 +566,6 @@ func handleKeyDown(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 	return m, nil, false
 }
 
-// handleKeyDownHome walks down the header fields and off the last one onto
-// the dashboard's first row.
 func handleKeyDownHome(m Model) (Model, tea.Cmd, bool) {
 	fields := home.Fields(m.info, m.hasLaunchTicket())
 	m.starFocused = false
@@ -611,9 +578,8 @@ func handleKeyDownHome(m Model) (Model, tea.Cmd, bool) {
 	return m, nil, true
 }
 
-// canOpenLogSearch reports whether a `/` key press should open the search
-// overlay. The feature is scoped to a task — the user must either be
-// looking at an exec view or have a task selected in the sidebar.
+// canOpenLogSearch: log search needs a task in scope, from an exec view or the
+// sidebar.
 func (m Model) canOpenLogSearch() bool {
 	if m.currentRun() != nil {
 		return true
@@ -621,9 +587,8 @@ func (m Model) canOpenLogSearch() bool {
 	return m.sidebar.ActiveTask() != ""
 }
 
-// focusedTaskName returns the task the user is currently working with: an open
-// exec view's task takes precedence over the sidebar selection. Empty when no
-// task is in focus (e.g. the Home/Info/Debug pages).
+// focusedTaskName prefers an open exec view's task over the sidebar selection. ""
+// when no task is in focus.
 func (m Model) focusedTaskName() string {
 	if m.currentRun() != nil {
 		return m.execView.Run.TaskName
@@ -634,8 +599,6 @@ func (m Model) focusedTaskName() string {
 	return m.sidebar.ActiveTask()
 }
 
-// openLogSearch creates and attaches the search overlay scoped to whichever
-// task the user is currently focused on.
 func (m Model) openLogSearch() Model {
 	taskName := m.focusedTaskName()
 	if taskName == "" {
@@ -646,22 +609,16 @@ func (m Model) openLogSearch() Model {
 	return m
 }
 
-// runListFocused reports whether the executions list is the active, interactive
-// surface: a run list (the Runs page or a task's page) is focused with no exec
-// view open. Only then do the run-list multi-select keys (space/a/c/e/d/esc)
-// apply.
+// runListFocused: a run list is focused with no exec view open. Only then do the
+// multi-select keys apply.
 func (m Model) runListFocused() bool {
 	return m.execView == nil &&
 		m.panelFocus == uikit.PanelMain &&
 		m.listPage()
 }
 
-// handleRunListSelectionKey routes the run-list multi-select keys while the
-// executions list is focused: space toggles the cursor row, shift+↑/↓ extends
-// the selection as the cursor moves, `a` selects every
-// run matching the active filter, and — once a selection exists — `d` deletes
-// (undoably), `c` cancels, `e` reruns, and esc clears it. Keys it doesn't own
-// return handled=false so normal handling continues.
+// handleRunListSelectionKey routes the multi-select keys of the focused run list.
+// Keys it doesn't own return handled=false.
 func (m Model) handleRunListSelectionKey(msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 	if m.readOnly {
 		// A selection only exists to delete, cancel or rerun.
@@ -703,9 +660,7 @@ func (m Model) handleRunListSelectionKey(msg tea.KeyPressMsg) (Model, tea.Cmd, b
 	return m, nil, false
 }
 
-// applyToSelection clears the multi-selection and hands its selector to act
-// (delete, cancel or rerun). Deletes come back as a BulkDeleteResultMsg so the
-// handler can arm an undo.
+// applyToSelection clears the multi-selection and hands its selector to act.
 func (m *Model) applyToSelection(act func(model.RunSelector) tea.Cmd) tea.Cmd {
 	sel, ok := m.execList.SelectionSelector()
 	if !ok {
@@ -715,10 +670,8 @@ func (m *Model) applyToSelection(act func(model.RunSelector) tea.Cmd) tea.Cmd {
 	return act(sel)
 }
 
-// handleSidebarFilterKey routes one key event through the sidebar's
-// type-to-filter sub-mode. Every printable character types into the query — so
-// `q` filters rather than quitting — while a small set of control keys navigate,
-// commit, or cancel. ctrl+c still quits.
+// handleSidebarFilterKey types every printable character into the filter, so `q`
+// filters rather than quitting. ctrl+c still quits.
 func (m Model) handleSidebarFilterKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case keyCtrlC:
@@ -749,8 +702,6 @@ func (m Model) handleSidebarFilterKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) 
 	return m, nil
 }
 
-// handleLogSearchKey routes one key event through the overlay. Esc closes;
-// Enter on a hit selects (opening the run and scheduling the highlight).
 func (m Model) handleLogSearchKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if msg.String() == "esc" {
 		m.logSearch = nil
@@ -761,7 +712,6 @@ func (m Model) handleLogSearchKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
-// handleKeyPrevMatch steps the active find to the previous match.
 func handleKeyPrevMatch(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 	if m.execView != nil && m.logFind != nil {
 		return m, m.logFind.Prev(), true
@@ -769,8 +719,7 @@ func handleKeyPrevMatch(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 	return m, nil, false
 }
 
-// handleKeyFind opens the find bar for the open run, or puts the cursor back
-// in it when a find is already active.
+// handleKeyFind opens the find bar, or puts the cursor back in an active one.
 func handleKeyFind(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 	if m.execView == nil || m.execView.ShowsChat() || m.panelFocus == uikit.PanelSidebar {
 		return m, nil, false
@@ -784,9 +733,8 @@ func handleKeyFind(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 	return m, nil, true
 }
 
-// findTakesKey reports whether the find bar takes msg: every key but ctrl+c
-// while its query is being edited, and home/end/pgup/pgdown (first, last and
-// jump between matches) whenever a find is active.
+// findTakesKey: every key but ctrl+c while the query is edited, and
+// home/end/pgup/pgdown whenever a find is active.
 func (m Model) findTakesKey(msg tea.KeyPressMsg) bool {
 	if m.logFind == nil {
 		return false
@@ -800,8 +748,6 @@ func (m Model) findTakesKey(msg tea.KeyPressMsg) bool {
 	return m.logFind.Editing()
 }
 
-// handleLogFindKey routes keys to the find bar while its input is focused.
-// Esc clears the find altogether.
 func (m Model) handleLogFindKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if msg.String() == "esc" {
 		m.setLogFind(nil)
@@ -812,9 +758,8 @@ func (m Model) handleLogFindKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
-// handleLogSearchSelect is invoked when the user presses Enter on a hit.
-// Closes the overlay, opens the run (if not already), and records the line
-// number the pane should land on once its buffer is ready.
+// handleLogSearchSelect opens the hit's run and records the line the pane should
+// land on once its buffer is ready.
 func (m Model) handleLogSearchSelect(msg logsearch.SelectMsg) (tea.Model, tea.Cmd) {
 	m.logSearch = nil
 	m.pendingHighlight = msg.Line

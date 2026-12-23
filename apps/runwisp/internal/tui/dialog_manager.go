@@ -45,35 +45,29 @@ const (
 	flashLong   = 6 * time.Second
 )
 
-// DialogManager owns dialog lifecycle and flash messages.
 type DialogManager struct {
 	open [dialogKinds]dialog
 
 	flashMessage string
 	flashExpiry  time.Time
 	flashError   bool
-	// undoCmd is the inverse action offered by the current toast, fired by `u`.
-	// It rides with the flash so it auto-expires on the same clock; a plain
-	// Flash clears it so a stale undo can never fire after an unrelated message.
+	// undoCmd is the inverse action the current toast offers. It expires with the
+	// flash, and a plain Flash clears it.
 	undoCmd tea.Cmd
 }
 
-// Has reports whether a dialog of the given kind is open.
 func (dm *DialogManager) Has(k dialogKind) bool {
 	return dm.open[k] != nil
 }
 
-// Show opens d in the given slot, replacing any dialog already there.
 func (dm *DialogManager) Show(k dialogKind, d dialog) {
 	dm.open[k] = d
 }
 
-// Dismiss closes the dialog in the given slot (a no-op when none is open).
 func (dm *DialogManager) Dismiss(k dialogKind) {
 	dm.open[k] = nil
 }
 
-// top returns the highest-precedence open dialog, or ok=false when none is.
 func (dm *DialogManager) top() (dialogKind, dialog, bool) {
 	for k, d := range dm.open {
 		if d != nil {
@@ -88,13 +82,11 @@ func (dm *DialogManager) confirm() *ConfirmDialog {
 	return d
 }
 
-// IsShuttingDown reports whether the confirm dialog is in the shutting-down state.
 func (dm *DialogManager) IsShuttingDown() bool {
 	d := dm.confirm()
 	return d != nil && d.shuttingDown
 }
 
-// StartShutdown transitions the active confirm dialog into the spinner state.
 func (dm *DialogManager) StartShutdown() tea.Cmd {
 	d := dm.confirm()
 	if d == nil {
@@ -103,7 +95,6 @@ func (dm *DialogManager) StartShutdown() tea.Cmd {
 	return d.StartShutdown()
 }
 
-// UpdateSpinner forwards a spinner tick to the active confirm dialog.
 func (dm *DialogManager) UpdateSpinner(msg tea.Msg) tea.Cmd {
 	d := dm.confirm()
 	if d == nil {
@@ -112,20 +103,18 @@ func (dm *DialogManager) UpdateSpinner(msg tea.Msg) tea.Cmd {
 	return d.UpdateSpinner(msg)
 }
 
-// ApplyTaskSummary feeds async health figures to the open inspector. A no-op
-// when the inspector has since closed or the message is for another task.
+// ApplyTaskSummary feeds async health figures to the open inspector. A no-op when
+// it has closed or the message is for another task.
 func (dm *DialogManager) ApplyTaskSummary(msg uikit.TaskSummaryMsg) {
 	if d, ok := dm.open[dlgTaskDetail].(*TaskDetailDialog); ok {
 		d.ApplySummary(msg)
 	}
 }
 
-// clipboardWriteAll is the seam tests use to deterministically force the
-// fallback path. Production code points to atotto/clipboard.WriteAll.
+// clipboardWriteAll is a var so tests can force the fallback path.
 var clipboardWriteAll = clipboard.WriteAll
 
-// CopyToClipboard attempts clipboard copy. On failure, opens a CopyDialog
-// so the user can manually select the text.
+// CopyToClipboard opens a CopyDialog when the clipboard is unavailable.
 func (dm *DialogManager) CopyToClipboard(value string) tea.Cmd {
 	if err := clipboardWriteAll(value); err == nil {
 		return dm.Flash("Copied", flashBrief)
@@ -140,13 +129,12 @@ func (dm *DialogManager) Flash(msg string, duration time.Duration) tea.Cmd {
 	return dm.setFlash(msg, duration, nil, false)
 }
 
-// FlashError shows a transient toast styled as a failure.
 func (dm *DialogManager) FlashError(msg string, duration time.Duration) tea.Cmd {
 	return dm.setFlash(msg, duration, nil, true)
 }
 
-// FlashUndo shows a toast that offers an inverse action. The undo command is
-// fired by TakeUndo (the `u` key) and auto-expires with the toast.
+// FlashUndo shows a toast offering an inverse action. TakeUndo (the `u` key) fires
+// it, and it expires with the toast.
 func (dm *DialogManager) FlashUndo(msg string, undo tea.Cmd, duration time.Duration) tea.Cmd {
 	return dm.setFlash(msg, duration, undo, false)
 }
@@ -161,8 +149,8 @@ func (dm *DialogManager) setFlash(msg string, duration time.Duration, undo tea.C
 	})
 }
 
-// TakeUndo returns the pending undo command (if the toast is still live) and
-// clears it so it fires at most once. Returns nil when nothing is undoable.
+// TakeUndo returns the live toast's undo command and clears it, so it fires at
+// most once. Nil when nothing is undoable.
 func (dm *DialogManager) TakeUndo() tea.Cmd {
 	if !dm.HasUndo() {
 		return nil
@@ -173,12 +161,10 @@ func (dm *DialogManager) TakeUndo() tea.Cmd {
 	return cmd
 }
 
-// HasUndo reports whether the live toast offers an undo.
 func (dm *DialogManager) HasUndo() bool {
 	return dm.undoCmd != nil && time.Now().Before(dm.flashExpiry)
 }
 
-// ClearFlashIfExpired clears the flash message (and any undo) if past expiry.
 func (dm *DialogManager) ClearFlashIfExpired() {
 	if time.Now().After(dm.flashExpiry) {
 		dm.flashMessage = ""
@@ -186,7 +172,6 @@ func (dm *DialogManager) ClearFlashIfExpired() {
 	}
 }
 
-// FlashActive returns the flash message and whether it should be displayed.
 func (dm *DialogManager) FlashActive() (string, bool) {
 	if dm.flashMessage != "" && time.Now().Before(dm.flashExpiry) {
 		return dm.flashMessage, true
@@ -194,13 +179,10 @@ func (dm *DialogManager) FlashActive() (string, bool) {
 	return "", false
 }
 
-// FlashIsError reports whether the current toast is a failure.
 func (dm *DialogManager) FlashIsError() bool {
 	return dm.flashError
 }
 
-// RenderOverlays renders the highest-precedence open dialog over the base
-// output, or returns base unchanged when no dialog is open.
 func (dm *DialogManager) RenderOverlays(base string, width, height int) string {
 	if _, d, ok := dm.top(); ok {
 		return d.View(width, height)

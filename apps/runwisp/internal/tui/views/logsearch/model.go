@@ -1,11 +1,8 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Package logsearch is the TUI overlay for the task-wide log-search feature.
-// It owns input state, kicks off REST calls through the supplied client, and
-// renders a flat scrollable hit list. Selecting a hit fires a Bubble Tea
-// message that the parent model translates into "open this run, scroll to
-// that line".
+// Package logsearch is the TUI overlay that searches all logs of one task.
+// Selecting a hit asks the parent model to open that run at that line.
 package logsearch
 
 import (
@@ -19,27 +16,21 @@ import (
 )
 
 const (
-	// maxVisibleHits caps the rendered result list. Hits beyond this are
-	// still in the model; the user can scroll to them.
 	maxVisibleHits = 12
 )
 
-// SelectMsg fires when the user presses Enter on a hit. The parent model
-// opens the run and asks the pane to highlight the line. Line is the 1-based
-// number the log gutter shows (hits carry the 0-based line index).
+// SelectMsg fires on Enter on a hit. Line is the 1-based number the log gutter
+// shows, while hits carry a 0-based index.
 type SelectMsg struct {
 	RunID string
 	Line  int64
 }
 
-// resultsMsg carries the API response back into the Bubble Tea Update loop.
 type resultsMsg struct {
 	hits []server.LogSearchHit
 	err  error
 }
 
-// Model is the search overlay's state. Owned by the root TUI Model; one
-// instance per "search session" — destroyed on Esc.
 type Model struct {
 	taskName      string
 	input         textinput.Model
@@ -51,14 +42,11 @@ type Model struct {
 	errMsg        string
 	client        *apiclient.Client
 
-	// lastSearched is the most recently dispatched search. Enter runs a new
-	// search while the query or a toggle differs from it, and selects the
-	// highlighted hit once they match, so the deep-link path is reachable
-	// without blurring the (always-focused) input.
+	// lastSearched is the last dispatched search. Enter searches again while the query
+	// or a toggle differs from it, and otherwise selects the highlighted hit.
 	lastSearched apiclient.SearchLogsOptions
 }
 
-// New creates a fresh overlay for the given task.
 func New(client *apiclient.Client, taskName string) Model {
 	ti := textinput.New()
 	ti.Placeholder = "Search…"
@@ -73,7 +61,6 @@ func New(client *apiclient.Client, taskName string) Model {
 	}
 }
 
-// SelectedHit returns the highlighted result, if any.
 func (m *Model) SelectedHit() *server.LogSearchHit {
 	if len(m.hits) == 0 {
 		return nil
@@ -82,10 +69,6 @@ func (m *Model) SelectedHit() *server.LogSearchHit {
 	return &h
 }
 
-// Update consumes one key event. Returns the new model and an optional
-// command (an async search request, or a SelectMsg when the user picks a
-// hit). It does NOT consume keys it cannot interpret (e.g. window resizes)
-// — the parent's Update routes those.
 func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case resultsMsg:
@@ -100,7 +83,6 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	return m, cmd
 }
 
-// handleResults folds an async search response back into the model.
 func (m Model) handleResults(msg resultsMsg) Model {
 	m.loading = false
 	if msg.err != nil {
@@ -115,9 +97,7 @@ func (m Model) handleResults(msg resultsMsg) Model {
 	return m
 }
 
-// handleKey processes the overlay's key bindings. The handled flag reports
-// whether the key was consumed; when false the caller forwards the message to
-// the text input.
+// handleKey returns handled false for keys the text input should get.
 func (m Model) handleKey(msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 	switch msg.Keystroke() {
 	case "enter":
@@ -143,15 +123,11 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 	return m, nil, false
 }
 
-// searchOptions is the search the overlay's input and toggles describe.
 func (m Model) searchOptions() apiclient.SearchLogsOptions {
 	return apiclient.SearchLogsOptions{Query: m.input.Value(), Regex: m.regex, CaseSensitive: m.caseSensitive}
 }
 
-// handleEnter fires a new search whenever the query or a toggle has changed
-// since the last one dispatched, and otherwise selects the highlighted hit.
-// Keying on them (rather than input focus, which never clears) keeps both the
-// search and the deep-link select reachable from the same always-focused input.
+// handleEnter goes by lastSearched rather than input focus, which never clears.
 func (m Model) handleEnter() (Model, tea.Cmd) {
 	if m.input.Value() == "" {
 		return m, nil
@@ -167,8 +143,6 @@ func (m Model) handleEnter() (Model, tea.Cmd) {
 	return m, nil
 }
 
-// startSearch fires off a search and returns the model with loading=true
-// plus the async command.
 func (m Model) startSearch() (Model, tea.Cmd) {
 	m.loading = true
 	m.errMsg = ""

@@ -5,13 +5,10 @@ package uikit
 
 import "strings"
 
-// sparklineBlocks are the block-height levels of a sparkline, lowest to highest.
 var sparklineBlocks = []rune("▁▂▃▄▅▆▇█")
 
-// Sparkline renders the last width samples of history as a single-line
-// block-character sparkline (▁▂▃▄▅▆▇█), each value clamped to 0-100 and
-// mapped onto the block levels. Missing leading samples render as spaces, so
-// a short history starts part way across.
+// Sparkline renders the last width samples, each clamped to 0-100. A short history
+// is padded with leading spaces.
 func Sparkline(history []float64, width int) string {
 	start := max(len(history)-width, 0)
 	var b strings.Builder

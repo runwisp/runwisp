@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+// Package info renders the TUI's Info page about the daemon and its config.
 package info
 
 import (
@@ -15,7 +16,6 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
 )
 
-// InfoView displays the daemon's identity, configuration, tasks and warnings.
 type InfoView struct {
 	info   uikit.StartupInfo
 	loc    *time.Location // the daemon's timezone
@@ -32,19 +32,16 @@ func NewInfoView(info uikit.StartupInfo) InfoView {
 	return InfoView{info: info, loc: uikit.ResolveLocation(info.Timezone)}
 }
 
-// SetSize updates dimensions and resets scroll if needed.
 func (v *InfoView) SetSize(w, h int) {
 	v.width = w
 	v.height = h
 	v.scroll = min(v.scroll, v.maxScroll())
 }
 
-// SetTaskUsage replaces the live per-task CPU and memory shown in the task list.
 func (v *InfoView) SetTaskUsage(usage map[string]model.ResourceUsage) {
 	v.taskUsage = usage
 }
 
-// Update handles keyboard input for scrolling.
 func (v *InfoView) Update(msg tea.KeyPressMsg) {
 	switch msg.String() {
 	case "up", "k":
@@ -62,7 +59,6 @@ func (v *InfoView) Update(msg tea.KeyPressMsg) {
 	}
 }
 
-// ScrollBy scrolls by n lines, up when n is negative.
 func (v *InfoView) ScrollBy(n int) {
 	v.scroll += n
 	if n < 0 {
@@ -116,8 +112,8 @@ func (v *InfoView) renderQuickInfoSection(w int) []string {
 	}
 	lines := append(sectionHead("Daemon", w), fieldLines(fields, w)...)
 
-	// Capabilities describe what a Station peer may dispatch, not what local
-	// TOML tasks can use, so they mean nothing without Station.
+	// Capabilities describe what a Station peer may dispatch, so they mean nothing
+	// without Station.
 	if v.info.StationEnabled && len(v.info.Capabilities) > 0 {
 		lines = append(lines, v.renderCapabilitiesLines(v.info.Capabilities, w)...)
 	}
@@ -125,8 +121,6 @@ func (v *InfoView) renderQuickInfoSection(w int) []string {
 	return lines
 }
 
-// renderCapabilitiesLines lists which task types (shell, container, compose,
-// http, ...) a Station peer may dispatch, labelled like the rows above it.
 func (v *InfoView) renderCapabilitiesLines(caps []model.CapInfo, w int) []string {
 	label := uikit.InfoLabelStyle.Render("Dispatch")
 	var capStrs []string
@@ -192,7 +186,6 @@ func (v *InfoView) renderWarningsSection(w int) []string {
 	return lines
 }
 
-// sectionHead is a section's title with a blank line above and below.
 func sectionHead(title string, w int) []string {
 	return []string{
 		uikit.PadLine("", w, uikit.ColorBg),
@@ -208,7 +201,6 @@ func sectionDivider(w int) []string {
 
 type field struct{ label, value string }
 
-// fieldLines draws one labelled row per field that has a value.
 func fieldLines(fields []field, w int) []string {
 	var lines []string
 	for _, f := range fields {
@@ -221,7 +213,6 @@ func fieldLines(fields []field, w int) []string {
 	return lines
 }
 
-// bgIndent is the two-column left indent on the page background.
 func bgIndent() string {
 	return lipgloss.NewStyle().Background(uikit.ColorBg).Render("  ")
 }

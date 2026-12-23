@@ -17,7 +17,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// sdkCronOptions are `runwisp sdk-cron`'s flags.
 type sdkCronOptions struct {
 	count    int
 	after    string
@@ -43,8 +42,7 @@ works too. An @every interval counts from --after.`,
   runwisp sdk-cron '*/15 9-17 * * mon-fri' --timezone Europe/Bratislava --count 10
   runwisp sdk-cron '0 3 * * *' --json   # fields, errors and next runs as JSON`),
 	Args: cobra.MinimumNArgs(1),
-	// Answers from the expression alone: no data dir to create, unlike the
-	// root's pre-run.
+	// Needs no data dir, unlike the root's pre-run.
 	PersistentPreRunE: func(*cobra.Command, []string) error { return nil },
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runSDKCron(cmd.OutOrStdout(), strings.Join(args, " "), sdkCronFlags, time.Now())
@@ -58,8 +56,7 @@ func init() {
 	sdkCronCmd.Flags().BoolVar(&sdkCronFlags.json, "json", false, "emit a machine-readable JSON document to stdout instead of the human summary")
 }
 
-// sdkCronDoc is the machine-readable form of `runwisp sdk-cron`. Fields is
-// absent for an invalid expression and for @every, which has none.
+// Fields is absent for an invalid expression and for @every, which has none.
 type sdkCronDoc struct {
 	SchemaVersion int                   `json:"schemaVersion"`
 	Valid         bool                  `json:"valid"`
@@ -71,8 +68,8 @@ type sdkCronDoc struct {
 }
 
 // runSDKCron explains expr and lists its next opts.count firings after
-// opts.after (default now). An invalid expr returns a userFacingError, after
-// the JSON document under --json, so the exit code says so either way.
+// opts.after. An invalid expr returns an error even after the --json document,
+// so the exit code says so either way.
 func runSDKCron(w io.Writer, expr string, opts sdkCronOptions, now time.Time) error {
 	loc, after, err := opts.resolve(now)
 	if err != nil {
@@ -107,11 +104,9 @@ func runSDKCron(w io.Writer, expr string, opts sdkCronOptions, now time.Time) er
 	return nil
 }
 
-// maxSDKCronCount bounds --count, so a typo can't make the command compute and
-// print millions of firings.
+// A typo in --count must not print millions of firings.
 const maxSDKCronCount = 1000
 
-// resolve checks the flags and returns the zone and the time to count from.
 func (opts sdkCronOptions) resolve(now time.Time) (*time.Location, time.Time, error) {
 	loc, err := config.ResolveTimezone("--timezone", cmp.Or(opts.timezone, config.ResolveSystemTimezone()))
 	if err != nil {

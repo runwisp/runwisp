@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Package chatpane shows an agent chat in place of a run's log: its turns, kept
-// live, and under them the reply box or the question the agent waits on. It
-// follows the Web UI's chat (apps/ui/src/lib/components/chat).
+// Package chatpane shows an agent chat in place of a run's log: its live turns
+// and, under them, the reply box or the question the agent waits on.
 package chatpane
 
 import (
@@ -24,26 +23,23 @@ import (
 )
 
 const (
-	// retryDelay paces another try after the daemon didn't answer.
-	retryDelay = 2 * time.Second
-	// maxMessage is the API's limit on a reply.
+	retryDelay  = 2 * time.Second
 	maxMessage  = 100_000
 	maxInputH   = 8
 	wheelOrStep = 3
 )
 
-// TurnMsg tells the parent the chat goes on in Run. After is the turn before
-// it, or "" when the operator started this one here and wants to see it.
+// TurnMsg tells the parent the chat goes on in Run. After is the turn before it,
+// or "" when the operator started this one here.
 type TurnMsg struct {
 	Run   model.Run
 	After string
 }
 
-// OpenLogMsg asks the parent for a turn's log.
 type OpenLogMsg struct{ Run model.Run }
 
-// The pane's own messages name the chat they belong to, since they may arrive
-// after the operator has opened another one.
+// The pane's own messages name their chat, since they may arrive after the
+// operator has opened another one.
 type (
 	loadedMsg struct {
 		chatID string
@@ -68,7 +64,6 @@ type (
 	}
 )
 
-// Config is what a chat needs from the TUI around it.
 type Config struct {
 	Client   *apiclient.Client
 	ReadOnly bool
@@ -77,7 +72,6 @@ type Config struct {
 	Local bool
 }
 
-// Model is one open chat. Close it to stop its streams.
 type Model struct {
 	cfg    Config
 	ctx    context.Context //NOSONAR: lifecycle ctx owned by the chat; cancelled via Close()
@@ -108,7 +102,6 @@ type Model struct {
 	rowsW  int // the width rows were drawn at; 0 when they are stale
 }
 
-// New opens the chat run is a turn of.
 func New(parent context.Context, run model.Run, cfg Config) *Model {
 	ctx, cancel := context.WithCancel(parent)
 	ta := textarea.New()
@@ -153,33 +146,25 @@ func inputStyles() textarea.Styles {
 	return styles
 }
 
-// ID is the chat's ID, the same on each of its runs.
 func (m *Model) ID() string { return m.chatID }
 
-// Close stops the chat's streams.
 func (m *Model) Close() { m.cancel() }
 
-// Following reports whether the pane keeps to the newest text.
 func (m *Model) Following() bool { return m.follow }
 
-// Writing reports whether the reply box has the keyboard.
 func (m *Model) Writing() bool { return m.input.Focused() }
 
-// Blur gives the keyboard back, keeping what was typed.
 func (m *Model) Blur() { m.input.Blur() }
 
-// Unsent reports whether closing the chat would lose something the operator wrote.
 func (m *Model) Unsent() bool {
 	return m.held != "" || m.sending || strings.TrimSpace(m.input.Value()) != ""
 }
 
-// Reopen shows the chat again, at the turn run is.
 func (m *Model) Reopen(run model.Run) tea.Cmd {
 	m.runID, m.reveal = run.ID, run.ID
 	return m.Load()
 }
 
-// Load fetches the chat.
 func (m *Model) Load() tea.Cmd {
 	m.seq++
 	seq, client, ctx, chatID, runID := m.seq, m.cfg.Client, m.ctx, m.chatID, m.runID
@@ -216,7 +201,6 @@ func (m *Model) blocked() string {
 	return m.chat.ReplyBlocked
 }
 
-// question is the call the agent asks about, or nil.
 func (m *Model) question() *model.ChatBlock {
 	last := m.last()
 	if last == nil {
@@ -229,8 +213,6 @@ func (m *Model) question() *model.ChatBlock {
 	return &last.Blocks[i]
 }
 
-// Update takes the pane's own messages, and what its reply box needs: pasted
-// text and cursor blinks.
 func (m *Model) Update(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
 	case loadedMsg:
@@ -287,7 +269,6 @@ func (m *Model) retry() tea.Cmd {
 	return tea.Tick(retryDelay, func(time.Time) tea.Msg { return loadMsg{chatID: chatID} })
 }
 
-// stream follows the last turn while its agent works.
 func (m *Model) stream() tea.Cmd {
 	if !m.working() || m.streamed == m.last().Run.ID {
 		return nil
@@ -330,7 +311,7 @@ func (m *Model) putBlock(runID string, block model.ChatBlock) {
 	}
 }
 
-// ApplyRun takes in a run's newer state, and a turn that was started elsewhere.
+// ApplyRun also picks up a turn that was started elsewhere.
 func (m *Model) ApplyRun(run model.Run) tea.Cmd {
 	last := m.last()
 	if last == nil || run.ChatID == nil || *run.ChatID != m.chatID {
@@ -353,8 +334,7 @@ func (m *Model) ApplyRun(run model.Run) tea.Cmd {
 	return m.addTurn(run, last.Run.ID)
 }
 
-// addTurn adds a new last turn. A reader scrolled up stays where they are
-// unless the turn is theirs (see sent).
+// addTurn keeps a reader who scrolled up in place, unless the turn is theirs.
 func (m *Model) addTurn(run model.Run, after string) tea.Cmd {
 	m.chat.Turns = append(m.chat.Turns, server.ChatTurn{Run: run})
 	m.reveal = ""
@@ -362,7 +342,6 @@ func (m *Model) addTurn(run model.Run, after string) tea.Cmd {
 	return tea.Batch(m.stream(), func() tea.Msg { return TurnMsg{Run: run, After: after} })
 }
 
-// send sends what is typed, or holds it until the agent is done.
 func (m *Model) send() tea.Cmd {
 	message := strings.TrimSpace(m.input.Value())
 	if message == "" || m.sending || m.chat == nil {
@@ -376,13 +355,12 @@ func (m *Model) send() tea.Cmd {
 	return m.post(message)
 }
 
-// unhold puts the held message back into the reply box.
 func (m *Model) unhold() {
 	m.input.SetValue(join(m.held, m.input.Value()))
 	m.held = ""
 }
 
-// release sends what was held, unless the turn ended in something to sort out
+// release sends the held message, unless the turn ended in something to sort out
 // first.
 func (m *Model) release() tea.Cmd {
 	if m.held == "" || m.working() || m.sending {
@@ -444,10 +422,6 @@ func join(first, second string) string {
 	return strings.TrimSpace(first + "\n\n" + second)
 }
 
-// --- keys and mouse ---
-
-// Hints are what the help bar says about the pane's keys right now: what they
-// do, and how they move.
 func (m *Model) Hints() (actions, nav []string) {
 	if m.Writing() {
 		actions = []string{keys.SendReply.Bar, keys.NewLine.Bar}
@@ -473,7 +447,6 @@ func (m *Model) Hints() (actions, nav []string) {
 	return actions, append(nav, keys.Scroll.Bar, keys.Steps.Bar)
 }
 
-// answers are the choices of a question, in display order.
 var answers = []struct {
 	answer model.ChatAnswer
 	label  string
@@ -486,8 +459,7 @@ var answers = []struct {
 // asks reports whether the bar shows a question that can be answered here.
 func (m *Model) asks() bool { return m.question() != nil && m.blocked() == "" }
 
-// HandleKey takes a key while the pane has the focus. handled is false for one
-// the TUI around it should take.
+// HandleKey returns handled false for a key the surrounding TUI should take.
 func (m *Model) HandleKey(msg tea.KeyPressMsg) (cmd tea.Cmd, handled bool) {
 	if m.Writing() {
 		return m.handleWritingKey(msg)
@@ -536,13 +508,12 @@ func (m *Model) HandleKey(msg tea.KeyPressMsg) (cmd tea.Cmd, handled bool) {
 	return nil, true
 }
 
-// CanSignIn reports whether the agent's own login can be opened right here.
 func (m *Model) CanSignIn() bool {
 	return m.cfg.Local && m.chat != nil && m.chat.SignInCommand != ""
 }
 
-// signIn hands the terminal to the agent's own login. The command comes from
-// the daemon, so this is only for the one on this machine's socket.
+// signIn hands the terminal to the agent's own login. The command comes from the
+// daemon, so this is only for the one on this machine's socket.
 func (m *Model) signIn() tea.Cmd {
 	if !m.CanSignIn() {
 		return nil
@@ -550,8 +521,8 @@ func (m *Model) signIn() tea.Cmd {
 	return tea.ExecProcess(exec.Command("/bin/sh", "-c", m.chat.SignInCommand), nil)
 }
 
-// handleChoiceKey moves between the answers; left of the first one no answer
-// is picked, and the key means what it does everywhere.
+// handleChoiceKey moves between the answers. Left of the first one no answer is
+// picked, and keys mean what they do everywhere.
 func (m *Model) handleChoiceKey(k string) bool {
 	switch k {
 	case "left", "h":
@@ -567,8 +538,6 @@ func (m *Model) handleChoiceKey(k string) bool {
 	return true
 }
 
-// enter opens the step under the cursor, gives the picked answer, or starts a
-// reply.
 func (m *Model) enter() tea.Cmd {
 	switch {
 	case m.cursor != "":
@@ -583,7 +552,6 @@ func (m *Model) enter() tea.Cmd {
 	}
 }
 
-// write gives the reply box the keyboard.
 func (m *Model) write() tea.Cmd {
 	if m.chat == nil || m.blocked() != "" || m.asks() {
 		return nil
@@ -623,7 +591,6 @@ func (m *Model) updateInput(msg tea.Msg) tea.Cmd {
 	return cmd
 }
 
-// Click acts on what is at x, y in the pane.
 func (m *Model) Click(x, y int) tea.Cmd {
 	if item := m.itemAt(y); item != "" {
 		return m.activate(item)
@@ -641,7 +608,6 @@ func (m *Model) Click(x, y int) tea.Cmd {
 	return nil
 }
 
-// Hover marks what a click at y would open.
 func (m *Model) Hover(y int) {
 	if item := m.itemAt(y); item != m.hover {
 		m.hover = item
@@ -656,7 +622,6 @@ func (m *Model) itemAt(y int) string {
 	return ""
 }
 
-// activate opens or closes a step, or shows a command's log.
 func (m *Model) activate(item string) tea.Cmd {
 	for _, r := range m.rows {
 		if r.item != item {
@@ -674,8 +639,7 @@ func (m *Model) activate(item string) tea.Cmd {
 	return nil
 }
 
-// moveCursor picks the next or previous thing that opens, starting from what
-// is on screen.
+// moveCursor starts from what is on screen.
 func (m *Model) moveCursor(dir int) {
 	rows := m.layout()
 	at := slices.IndexFunc(rows, func(r row) bool { return r.item != "" && r.item == m.cursor })
@@ -704,12 +668,10 @@ func (m *Model) setCursor(item string) {
 	}
 }
 
-// ScrollBy moves the view by n lines; at the end it follows the newest text.
 func (m *Model) ScrollBy(n int) {
 	end := m.maxScroll()
 	m.scroll = min(max(m.scroll+n, 0), end)
 	m.follow = m.scroll == end
 }
 
-// Wheel scrolls by one notch of the mouse wheel.
 func (m *Model) Wheel(dir int) { m.ScrollBy(dir * wheelOrStep) }

@@ -27,8 +27,7 @@ schema is published at ` + config.SchemaURL + `.`,
   runwisp schema > runwisp.schema.json
   runwisp schema | jq '.["$defs"].task.properties | keys'`),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		// The embedded schema already carries a trailing newline; print it as-is
-		// so stdout is byte-identical to the published file.
+		// Printed as-is so stdout is byte-identical to the published file.
 		_, err := fmt.Fprint(cmd.OutOrStdout(), config.SchemaJSON())
 		return err
 	},

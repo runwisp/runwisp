@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+// Package execlist holds the run list and the view of a single run.
 package execlist
 
 import (
@@ -19,18 +20,13 @@ import (
 )
 
 const (
-	// Lines above data rows: column header only.
 	dataRowOffset = 1
-	// Footer line showing the viewing range.
-	footerLines = 1
-	// Checkbox glyphs for the multi-select column. Each is one cell wide, so it
-	// fits the row's existing 2-cell indent without shifting any column.
+	footerLines   = 1
+	// One cell wide, so they fit the row's 2-cell indent without shifting a column.
 	checkboxChecked = "▣"
 	checkboxEmpty   = "▢"
 )
 
-// ExecList displays a scrollable list of recent executions backed by an
-// ExecWindow virtual data source.
 type ExecList struct {
 	window     *ExecWindow
 	cursor     int // selected index in the virtual list (0 = newest)
@@ -39,18 +35,15 @@ type ExecList struct {
 	height     int
 	focused    bool
 	hoveredRow int // -1 = no hover
-	// instanceCount resolves a task's currently configured instance count so
-	// multi-instance services render a 1-based #N suffix. nil ⇒ no suffix.
+	// instanceCount resolves a task's configured instance count, for the #N suffix.
+	// Nil means no suffix.
 	instanceCount func(taskName string) int
-	// liveUsage and liveLines are each running run's live CPU and memory use
-	// and the lines it has printed so far, by run ID, from the latest system
-	// sample.
+	// liveUsage and liveLines hold each running run's usage and printed lines, by run
+	// ID.
 	liveUsage map[string]model.ResourceUsage
 	liveLines map[string]int64
-	// selected holds the run IDs explicitly toggled with space. selectAll
-	// overrides it: when set, the selection is "every run matching the active
-	// filter", rendered all-checked and acted on with a MatchAll selector. The
-	// two are mutually exclusive — toggling a row drops selectAll.
+	// selected holds the run IDs toggled with space. selectAll instead means every run
+	// matching the active filter. The two exclude each other.
 	selected  map[string]struct{}
 	selectAll bool
 }
@@ -59,26 +52,20 @@ func NewExecList(w *ExecWindow) ExecList {
 	return ExecList{window: w, hoveredRow: -1, selected: make(map[string]struct{})}
 }
 
-// SetInstanceCountLookup wires the task-instance-count resolver used to decide
-// whether a row's task name gets a #N instance suffix.
 func (e *ExecList) SetInstanceCountLookup(fn func(taskName string) int) {
 	e.instanceCount = fn
 }
 
-// SetLive replaces the running runs' live CPU and memory use and printed
-// line counts, keyed by run ID, shown in their CPU, RAM and OUTPUT cells.
 func (e *ExecList) SetLive(usage map[string]model.ResourceUsage, lines map[string]int64) {
 	e.liveUsage, e.liveLines = usage, lines
 }
 
-// SetSize updates the available dimensions.
 func (e *ExecList) SetSize(w, h int) {
 	e.width = w
 	e.height = h
 	e.ensureVisible()
 }
 
-// SetFocused marks whether this panel has keyboard focus.
 func (e *ExecList) SetFocused(focused bool) {
 	e.focused = focused
 	if focused && e.cursor < 0 && e.TotalCount() > 0 {
@@ -86,9 +73,7 @@ func (e *ExecList) SetFocused(focused bool) {
 	}
 }
 
-// SetFilter constrains the list to a specific task name via the window. The
-// multi-select is dropped: switching task context changes the row population, so
-// a carried-over selection would be meaningless (and confusingly invisible).
+// SetFilter also drops the selection, whose rows may no longer show.
 func (e *ExecList) SetFilter(taskName string) {
 	e.window.SetFilter(taskName)
 	e.cursor = 0
@@ -108,9 +93,8 @@ func (e *ExecList) SelectedRun() *model.Run {
 	return nil
 }
 
-// ToggleSelectCursor flips the multi-select state of the run under the cursor.
-// It drops select-all first, so the selection becomes an explicit set seeded
-// with this row. A no-op when the cursor row isn't loaded.
+// ToggleSelectCursor turns select-all into an explicit set holding this row. No-op
+// when the cursor row isn't loaded.
 func (e *ExecList) ToggleSelectCursor() {
 	run := e.SelectedRun()
 	if run == nil {
@@ -124,10 +108,9 @@ func (e *ExecList) ToggleSelectCursor() {
 	}
 }
 
-// ExtendSelection is shift+↑/↓: it ticks the run under the cursor, moves the
-// cursor by delta, and ticks the run it lands on. Add-only, so holding shift
-// and walking the list marks every row passed. Like ToggleSelectCursor it drops
-// select-all into an explicit set. A no-op when the cursor row isn't loaded.
+// ExtendSelection is shift+↑/↓: it ticks the run under the cursor, moves by delta
+// and ticks the run it lands on. It only adds, so walking the list marks every row
+// passed.
 func (e *ExecList) ExtendSelection(delta int) {
 	run := e.SelectedRun()
 	if run == nil {
@@ -145,26 +128,20 @@ func (e *ExecList) ExtendSelection(delta int) {
 	e.ensureVisible()
 }
 
-// SelectAllMatching marks every run matching the active filter as selected. The
-// explicit set is cleared since select-all subsumes it.
 func (e *ExecList) SelectAllMatching() {
 	e.selectAll = true
 	e.selected = make(map[string]struct{})
 }
 
-// ClearSelection drops the entire selection (both modes).
 func (e *ExecList) ClearSelection() {
 	e.selectAll = false
 	e.selected = make(map[string]struct{})
 }
 
-// SelectionActive reports whether anything is selected.
 func (e *ExecList) SelectionActive() bool {
 	return e.selectAll || len(e.selected) > 0
 }
 
-// SelectionCount returns how many runs are selected: the full matching total
-// under select-all, otherwise the size of the explicit set.
 func (e *ExecList) SelectionCount() int {
 	if e.selectAll {
 		return e.TotalCount()
@@ -172,7 +149,6 @@ func (e *ExecList) SelectionCount() int {
 	return len(e.selected)
 }
 
-// isRowSelected reports whether the given run ID renders as checked.
 func (e *ExecList) isRowSelected(runID string) bool {
 	if e.selectAll {
 		return true
@@ -181,10 +157,8 @@ func (e *ExecList) isRowSelected(runID string) bool {
 	return ok
 }
 
-// SelectionSelector builds the RunSelector for the current selection and reports
-// whether it targets anything. Select-all becomes a MatchAll selector carrying
-// the list's active filter (so it respects an outcome filter); an explicit
-// selection becomes a sorted IDs selector (sorted for deterministic requests).
+// SelectionSelector reports false when nothing is selected. Select-all carries the
+// list's active filter; explicit IDs are sorted for deterministic requests.
 func (e *ExecList) SelectionSelector() (model.RunSelector, bool) {
 	if e.selectAll {
 		return model.RunSelector{MatchAll: true, Filter: e.window.CurrentFilter()}, true
@@ -204,14 +178,13 @@ func (e *ExecList) Update(msg tea.Msg) {
 	if !ok {
 		return
 	}
-	// The filter key works regardless of the current row count so the user can
-	// recover from a filter that matched nothing. Cycling it clears the window;
-	// the caller refetches via NeedsFetch.
+	// Before the row-count check, so the user can recover from a filter that matched
+	// nothing.
 	if keyMsg.String() == "f" {
 		e.window.CycleStatusFilter()
 		e.cursor, e.Scroll = 0, 0
-		// Rows under the old filter may no longer be visible; a bulk action on a
-		// carried-over selection would hit runs the operator can't see.
+		// Rows under the old filter may no longer show, and a bulk action must not hit
+		// runs the operator can't see.
 		e.ClearSelection()
 		return
 	}
@@ -256,12 +229,10 @@ func (e *ExecList) SetHovered(row int) {
 	e.hoveredRow = row
 }
 
-// SetHoveredFromLocalY computes hover from a Y position relative to the exec list top.
 func (e *ExecList) SetHoveredFromLocalY(localY int) {
 	e.hoveredRow = e.rowAt(localY)
 }
 
-// HandleClick selects a row based on localY (relative to the ExecList top).
 func (e *ExecList) HandleClick(localY int) bool {
 	row := e.rowAt(localY)
 	if row < 0 {
@@ -271,7 +242,6 @@ func (e *ExecList) HandleClick(localY int) bool {
 	return true
 }
 
-// rowAt is the index of the run drawn at localY, -1 when none is.
 func (e *ExecList) rowAt(localY int) int {
 	visIdx := localY - e.headerOffset()
 	if row := e.Scroll + visIdx; visIdx >= 0 && visIdx < e.ViewportHeight() && row < e.TotalCount() {
@@ -285,9 +255,6 @@ type scrollbarState struct {
 	thumbStart, thumbEnd int
 }
 
-// scrollbarRender bundles the scrollbar's computed state with the pre-styled
-// glyphs used to draw it. The three values are always consumed together by the
-// row renderer, so they ride as one parameter.
 type scrollbarRender struct {
 	state scrollbarState
 	track string
@@ -305,9 +272,8 @@ func (e *ExecList) computeScrollbar(vpH, n int) scrollbarState {
 	return scrollbarState{show: true, thumbStart: thumbStart, thumbEnd: thumbEnd}
 }
 
-// rowPrefix returns the 2-cell leading indent for a data row. With no selection
-// it is the plain indent; while selecting it carries the checkbox glyph plus a
-// space — still exactly 2 cells, so no column shifts when selection turns on.
+// rowPrefix is always 2 cells, indent or checkbox, so no column shifts when
+// selecting starts.
 func (e *ExecList) rowPrefix(runID string) string {
 	if !e.SelectionActive() {
 		return "  "
@@ -318,8 +284,8 @@ func (e *ExecList) rowPrefix(runID string) string {
 	return checkboxEmpty + " "
 }
 
-// rowBaselines are what the list judges a run's vitals against: its task's
-// usual duration, CPU and RAM, and its usual output band. nil when unknown.
+// rowBaselines are the task's usual vitals a run is judged against, nil when
+// unknown.
 type rowBaselines struct {
 	duration *time.Duration
 	usage    *uikit.RunUsage
@@ -360,8 +326,7 @@ func (e *ExecList) buildRowText(item *uikit.ExecListItem, rowIdx int, cw colWidt
 			cpu, mem, outputCell(&item.Run, e.liveLines, usual.output, isCursor), trigger)
 }
 
-// sameDayAsAbove reports whether the run on row i started the same day as the
-// one above it, so the list shows each date once. The top visible row always
+// sameDayAsAbove lets the list show each date once. The top visible row always
 // shows its date.
 func (e *ExecList) sameDayAsAbove(i int) bool {
 	if i <= e.Scroll {
@@ -377,10 +342,8 @@ func (e *ExecList) sameDayAsAbove(i int) bool {
 	return y1 == y2 && m1 == m2 && d1 == d2
 }
 
-// durationCell is a run's DURATION cell, colored like CPU and RAM by how it
-// compares with the task's usual run so a slow one stands out and a usual one
-// recedes. Live runs stay
-// uncolored. The cursor row keeps its own highlight colour.
+// durationCell is coloured by how the run compares with the task's usual one. Live
+// runs stay uncoloured, and the cursor row keeps its own colour.
 func durationCell(item *uikit.ExecListItem, usual *time.Duration, isCursor bool) cell {
 	c := cell{text: item.Duration}
 	if d, ok := item.Run.Duration(); ok && item.Run.Status == model.PhaseEnded && usual != nil && !isCursor {
@@ -389,11 +352,8 @@ func durationCell(item *uikit.ExecListItem, usual *time.Duration, isCursor bool)
 	return c
 }
 
-// outputCell is a run's OUTPUT cell, its line count, in the warning colour
-// when the run printed far more or far less than the task usually does. The
-// cursor row keeps its own highlight colour, and a usual count is dimmed. A
-// running run shows the lines it
-// has printed so far, uncolored like its DURATION.
+// outputCell warns when the run printed far more or far less than usual. A running
+// run shows its lines so far, uncoloured.
 func outputCell(run *model.Run, live map[string]int64, band *uikit.OutputBand, isCursor bool) cell {
 	lines, ok := run.OutputLines()
 	if l, isLive := live[run.ID]; isLive && run.Status == model.PhaseRunning {
@@ -420,11 +380,8 @@ func outputCell(run *model.Run, live map[string]int64, band *uikit.OutputBand, i
 	return c
 }
 
-// usageCells are a run's CPU and RAM cells, colored by how they compare with
-// the task's usual run so a heavy one stands out and a usual one recedes, like
-// the web UI's usage bars.
-// A running run shows its live CPU percent and resident memory instead,
-// uncolored like its DURATION. The cursor row keeps its own highlight colour.
+// usageCells are coloured against the task's usual run. A running run shows its
+// live CPU percent and resident memory instead, uncoloured.
 func usageCells(run *model.Run, live map[string]model.ResourceUsage, usual *uikit.RunUsage, isCursor bool) (cpu, mem cell) {
 	if l, ok := live[run.ID]; ok && run.Status == model.PhaseRunning {
 		return cell{text: uikit.FormatCPU(l.CPUPercent)}, cell{text: config.FormatByteSize(l.MemoryBytes)}
@@ -445,9 +402,8 @@ func usageCells(run *model.Run, live map[string]model.ResourceUsage, usual *uiki
 	return cpu, mem
 }
 
-// statusCell is a run's STATUS: a glyph and label filling the column, at the
-// same place for every status. A success is quiet green text; anything else
-// fills the column with its colour, so the runs that need a look stand out.
+// statusCell keeps a success as quiet green text and fills the column with colour
+// for anything else, so the runs that need a look stand out.
 func statusCell(status string, width int, rowStyle uikit.Ink, isCursor bool) string {
 	text := padCell(" "+statusGlyph(status)+" "+uikit.StatusLabel(status), width)
 	if status != string(model.ReasonSuccess) {
@@ -459,8 +415,7 @@ func statusCell(status string, width int, rowStyle uikit.Ink, isCursor bool) str
 	return rowStyle.Render(text)
 }
 
-// statusGlyph is the one-cell mark before a status label, chosen by the
-// status's colour so every failure reason shares one.
+// statusGlyph goes by the status's colour, so every failure reason shares one.
 func statusGlyph(status string) string {
 	switch uikit.StatusColor(status) {
 	case uikit.ColorSuccess:
@@ -478,7 +433,6 @@ func statusGlyph(status string) string {
 	}
 }
 
-// taskCell is the TASK column value.
 func (e *ExecList) taskCell(run model.Run) string {
 	return model.InstanceLabel(run.TaskName, run.InstanceIndex, e.instances(run.TaskName))
 }
@@ -490,9 +444,8 @@ func (e *ExecList) instances(task string) int {
 	return e.instanceCount(task)
 }
 
-// stamp is row i's start time, with its date on the first row of each day
-// ("Today" for today's). A list scoped to one task leads with it, so it
-// carries the instance number there when the task has several.
+// stamp is row i's start time, dated on the first row of each day. In a scoped
+// list it also carries the instance number.
 func (e *ExecList) stamp(run model.Run, i int, isCursor bool) stamp {
 	loc := cmp.Or(e.window.Location(), time.Local)
 	var s stamp
@@ -513,9 +466,7 @@ func (e *ExecList) stamp(run model.Run, i int, isCursor bool) stamp {
 	return s
 }
 
-// timeColWidth is the start-time column's width in a list scoped to one task,
-// room for the instance number included when the task has several, or 0 on
-// Home where the first column is TASK.
+// timeColWidth is 0 on Home, where the first column is TASK.
 func (e *ExecList) timeColWidth() int {
 	task := e.window.CurrentFilter().TaskName
 	if task == "" {
@@ -527,27 +478,22 @@ func (e *ExecList) timeColWidth() int {
 	return timeColW
 }
 
-// cell is one trailing column's value; a nil fg keeps the row's colour. The
-// STARTED column sets stamp instead of text.
+// cell is one trailing column's value. A nil fg keeps the row's colour; STARTED
+// sets stamp instead of text.
 type cell struct {
 	text  string
 	fg    color.Color
 	stamp *stamp
 }
 
-// stamp is when a run started, split by uikit.StampParts, with an optional
-// instance number after the clock.
 type stamp struct {
 	date, clock, suffix, age string
 	dateFg, ageFg            color.Color
 }
 
-// stampDateW is the width of the date column, "Jan _2" and a space.
 const stampDateW = len("Jan _2 ")
 
-// render lays the stamp out width cells wide: the date right-aligned (blank
-// under a row of the same day), so every clock lines up, then
-// the age, muted, lined up too. A column too narrow for the age drops it,
+// render lines up every clock and age. A column too narrow for the age drops it,
 // then the date.
 func (s stamp) render(width int, st uikit.Ink) string {
 	date := fmt.Sprintf("%*s ", stampDateW-1, s.date)
@@ -562,10 +508,8 @@ func (s stamp) render(width int, st uikit.Ink) string {
 	return st.Render(padCell(head, width))
 }
 
-// trailingCells renders the STARTED, DURATION, CPU, RAM, OUTPUT and TRIGGER cells in
-// style, each led by its separating space; hidden (zero-width) columns are
-// skipped. The measures (DURATION through OUTPUT) are right-aligned so their
-// units line up.
+// trailingCells skips hidden (zero-width) columns and right-aligns the measures,
+// DURATION through OUTPUT, so their units line up.
 func trailingCells(cw colWidths, style uikit.Ink, cells ...cell) string {
 	var s string
 	for i, width := range cw.trailing() {
@@ -596,11 +540,8 @@ func trailingCells(cw colWidths, style uikit.Ink, cells ...cell) string {
 
 func (e *ExecList) renderDataSection(b *strings.Builder, vpH, n, contentW int, cw colWidths, sb scrollbarRender) {
 	usual := e.window.Baselines()
-	// contentW is w when no scrollbar shows and w-1 when it does; the scrollbar
-	// glyph is exactly one cell. So a row padded to contentW plus the scrollbar
-	// is already exactly w cells — no second PadLine pass needed. Skipping it
-	// avoids re-walking a row whose leading scrollbar glyph would otherwise
-	// force VisibleWidth onto its slow grapheme path every frame.
+	// A row padded to contentW plus the one-cell scrollbar is already w cells. A
+	// second PadLine would push VisibleWidth onto its slow path every frame.
 	for visIdx := range vpH {
 		i := e.Scroll + visIdx
 		text, glyph := "", sb.track
@@ -618,9 +559,8 @@ func (e *ExecList) renderDataSection(b *strings.Builder, vpH, n, contentW int, c
 	}
 }
 
-// renderFilterBanner draws the active status filter and order under the column
-// header. A filter is tinted with its own status colour so it ties visually to
-// the row status badges and can't be missed.
+// renderFilterBanner tints a filter with its own status colour, so it can't be
+// missed.
 func (e *ExecList) renderFilterBanner(w int) string {
 	var parts []string
 	if status := e.window.StatusFilter(); status != "" {
@@ -639,9 +579,7 @@ func (e *ExecList) renderFilterBanner(w int) string {
 	return uikit.PadLine(strings.Join(parts, "   "), w, uikit.ColorBgLight)
 }
 
-// renderEmptySection fills the whole viewport when no rows are present: the
-// message on the first line, blank background rows beneath. Filling to vpH keeps
-// the footer pinned to the bottom, matching a populated list.
+// renderEmptySection fills the viewport, which keeps the footer at the bottom.
 func (e *ExecList) renderEmptySection(b *strings.Builder, vpH, w int) {
 	msg := "No executions yet. Waiting for tasks to run..."
 	if e.window.HasStatusFilter() {
@@ -665,8 +603,8 @@ func (e *ExecList) View() string {
 	if sbState.show {
 		contentW = w - 1
 	}
-	// Size columns as if the scrollbar always shows, so the header doesn't
-	// shift by a cell between short and long lists (or an empty filter).
+	// Size columns as if the scrollbar always shows, so the header doesn't shift
+	// between short and long lists.
 	cw := computeColWidths(w-1, e.timeColWidth())
 
 	sb := scrollbarRender{
@@ -716,11 +654,9 @@ func (e *ExecList) View() string {
 	return b.String()
 }
 
-// TotalCount returns the total number of executions known to the window.
 func (e *ExecList) TotalCount() int { return e.window.TotalCount() }
 
-// bannerLines is the number of rows the banner occupies: one while a status
-// filter or a non-default order is active, zero otherwise.
+// bannerLines is 1 while a status filter or a non-default order is active, else 0.
 func (e *ExecList) bannerLines() int {
 	if e.window.HasStatusFilter() || e.window.SortLabel() != "" {
 		return 1
@@ -728,8 +664,6 @@ func (e *ExecList) bannerLines() int {
 	return 0
 }
 
-// headerOffset is the number of rows above the first data row: the column header
-// plus the filter banner when it is shown.
 func (e *ExecList) headerOffset() int {
 	return dataRowOffset + e.bannerLines()
 }
@@ -750,7 +684,6 @@ func (e *ExecList) ensureVisible() {
 	} else if e.cursor >= e.Scroll+vpH {
 		e.Scroll = e.cursor - vpH + 1
 	}
-	// When at last item, scroll one extra to reveal end-of-list indicator.
 	if n > vpH && e.cursor == n-1 {
 		e.Scroll = n - vpH + 1
 	}
@@ -762,8 +695,7 @@ func (e *ExecList) maxScroll() int {
 	return max(e.TotalCount()-e.ViewportHeight()+1, 0)
 }
 
-// ScrollBy adjusts the scroll offset by delta lines, clamping to valid bounds.
-// The cursor is moved into the visible area if needed.
+// ScrollBy moves the cursor into the visible area if needed.
 func (e *ExecList) ScrollBy(delta int) {
 	if e.TotalCount() == 0 {
 		return
@@ -777,13 +709,10 @@ func (e *ExecList) ScrollBy(delta int) {
 	}
 }
 
-// NeedsFetch returns true if the viewport requires more data from the API.
 func (e *ExecList) NeedsFetch() bool {
 	return e.window.NeedsFetch(e.Scroll, e.ViewportHeight())
 }
 
-// padCell truncates or pads a string to exactly the given visible width.
-// padCellRight is padCell aligned to the right edge.
 func padCellRight(s string, w int) string {
 	s = uikit.TruncateToWidth(s, w)
 	return strings.Repeat(" ", max(w-uikit.VisibleWidth(s), 0)) + s

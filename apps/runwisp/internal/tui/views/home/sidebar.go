@@ -30,20 +30,14 @@ const (
 	entryGroupHeader
 )
 
-// Sidebar renders the left panel: brand header + navigation.
-//
-// allItems is the canonical, unfiltered entry list; items is what is currently
-// displayed. When the type-to-filter mode is inactive the two are identical.
-// selected always indexes allItems (so the main panel keeps showing the active
-// task even while the displayed list is narrowed), whereas cursor/scroll/hovered
-// index the displayed items.
+// Sidebar renders the brand header and navigation. items is the displayed list,
+// allItems the unfiltered one. selected indexes allItems, so the main panel keeps
+// its task while the list is filtered; cursor, scroll and hovered index items.
 type Sidebar struct {
 	name    string
 	version string
-	// label identifies the instance under the brand: [daemon] name, else the
-	// fingerprint. Kept fresh by SetLabel from the /api/daemon poll.
-	label string
-	// ReadOnly tags the brand row: the session can view but not change anything.
+	label   string
+	// ReadOnly tags the brand row.
 	ReadOnly bool
 	allItems []sidebarItem
 	items    []sidebarItem
@@ -58,31 +52,25 @@ type Sidebar struct {
 	filtering bool
 	filter    string
 
-	// updateAvailable lights the amber indicator on the version line; latestVersion
-	// is the newer release it points at. versionFocused is true when keyboard focus
-	// has moved off the item list onto that indicator (only meaningful when
-	// updateAvailable). Fed by SetUpdate from the /api/daemon poll.
+	// updateAvailable lights the update indicator on the version line. versionFocused
+	// means keyboard focus is on that indicator instead of the list.
 	updateAvailable bool
 	latestVersion   string
 	versionFocused  bool
 
-	// marks is each task's status mark (running, failed, ...), keyed by task
-	// name; a task with no entry gets none. Set by the model before View.
+	// marks is keyed by task name.
 	marks map[string]uikit.TaskMark
 
-	// notifUnread and notifColor badge the Notifications entry: the unread
-	// count, and a dot in the colour of the most severe unread one.
+	// notifColor is the severity colour of the most severe unread notification.
 	notifUnread int
 	notifColor  color.Color
 
-	// debug shows the Debug entry: hidden until the operator opens it with its
-	// key, then kept for the session.
+	// debug keeps the Debug entry for the session once its key was pressed.
 	debug bool
 }
 
-// versionRow is the fixed screen row of the version line inside the brand block
-// (blank, brand mark, version). The brand block is never scrolled, so a mouse
-// hit-test against this constant is exact.
+// versionRow is the version line's screen row. The brand block never scrolls, so
+// hit-testing against a constant is exact.
 const versionRow = 2
 
 func NewSidebar(name, version, label string, tasks []model.Task) Sidebar {
@@ -98,8 +86,8 @@ func NewSidebar(name, version, label string, tasks []model.Task) Sidebar {
 	}
 }
 
-// Rebuild replaces the entry list after a config reload, preserving the active
-// selection by name/page when it still exists and exiting any filter sub-mode.
+// Rebuild replaces the list after a reload. It keeps the active selection when it
+// still exists, and leaves the filter.
 func (s *Sidebar) Rebuild(tasks []model.Task) {
 	prevPage := s.ActivePage()
 	prevTask := s.ActiveTask()
@@ -120,7 +108,6 @@ func (s *Sidebar) Rebuild(tasks []model.Task) {
 	s.ensureVisible()
 }
 
-// ShowDebug adds the Debug entry to the bottom of the list, once.
 func (s *Sidebar) ShowDebug() {
 	if s.debug {
 		return
@@ -148,8 +135,8 @@ func buildItems(tasks []model.Task, debug bool) []sidebarItem {
 			groups = append(groups, task.Group)
 		}
 	}
-	// Tasks arrive sorted by task name, so first-seen order would sort the
-	// groups by their alphabetically-first task rather than by group name.
+	// Tasks arrive sorted by name, so first-seen order would sort the groups by their
+	// alphabetically first task.
 	slices.SortStableFunc(groups, func(a, b string) int {
 		return strings.Compare(strings.ToLower(a), strings.ToLower(b))
 	})
@@ -162,8 +149,6 @@ func buildItems(tasks []model.Task, debug bool) []sidebarItem {
 	return items
 }
 
-// buildGroupItems lists the tasks under their group's header. A single group
-// needs no header.
 func buildGroupItems(tasks []model.Task, groups []string) []sidebarItem {
 	var items []sidebarItem
 	for _, group := range groups {
@@ -179,7 +164,6 @@ func buildGroupItems(tasks []model.Task, groups []string) []sidebarItem {
 	return items
 }
 
-// SetSize updates the sidebar dimensions.
 func (s *Sidebar) SetSize(w, h int) {
 	s.width = w
 	s.height = h
@@ -197,15 +181,12 @@ func (s *Sidebar) SetHovered(idx int) {
 	s.hovered = idx
 }
 
-// SetLabel replaces the instance label under the brand, so a reload that
-// changes [daemon] name shows up without restarting the TUI.
 func (s *Sidebar) SetLabel(label string) {
 	s.label = label
 }
 
-// SetUpdate records the background update-check result. Losing availability
-// (e.g. the operator upgraded and reloaded) also drops focus off the now-absent
-// indicator so keyboard focus can't get stranded on it.
+// SetUpdate also drops focus off the indicator when it goes away, so focus can't
+// get stranded on it.
 func (s *Sidebar) SetUpdate(available bool, latest string) {
 	s.updateAvailable = available
 	s.latestVersion = latest
@@ -214,26 +195,20 @@ func (s *Sidebar) SetUpdate(available bool, latest string) {
 	}
 }
 
-// VersionFocused reports whether the update indicator currently holds keyboard
-// focus (so the caller can open the details dialog on Enter).
 func (s *Sidebar) VersionFocused() bool {
 	return s.updateAvailable && s.versionFocused
 }
 
-// LatestVersion is the newer release the indicator points at, for the details dialog.
 func (s *Sidebar) LatestVersion() string {
 	return s.latestVersion
 }
 
-// FocusVersion moves focus onto the update indicator; a no-op when no update is
-// available. Used when the indicator row is clicked.
 func (s *Sidebar) FocusVersion() {
 	if s.updateAvailable {
 		s.versionFocused = true
 	}
 }
 
-// VersionRowAt reports whether screen row y is the clickable update indicator.
 func (s *Sidebar) VersionRowAt(y int) bool {
 	return s.updateAvailable && y == versionRow
 }
@@ -274,7 +249,6 @@ func (s *Sidebar) Update(msg tea.Msg) tea.Cmd {
 		if s.versionFocused {
 			return nil // already at the very top
 		}
-		// Stepping up off the first item lands on the update indicator, when present.
 		if s.updateAvailable && s.cursor == 0 {
 			s.versionFocused = true
 			return nil
@@ -309,8 +283,6 @@ func (s *Sidebar) Update(msg tea.Msg) tea.Cmd {
 	return nil
 }
 
-// MoveCursor moves the cursor by one selectable item in dir (+1 down, -1 up),
-// skipping group headers.
 func (s *Sidebar) MoveCursor(dir int) {
 	last := len(s.items) - 1
 	if dir < 0 && s.cursor > 0 {
@@ -322,12 +294,11 @@ func (s *Sidebar) MoveCursor(dir int) {
 	s.ensureVisible()
 }
 
-// PageCursor moves the cursor a viewport-height in dir, skipping group headers.
 func (s *Sidebar) PageCursor(dir int) {
 	last := len(s.items) - 1
 	s.cursor += dir * s.visibleHeight()
 	s.cursor = min(max(s.cursor, 0), last)
-	// Nudge inward off a header: down-page skips forward, up-page skips back.
+	// Off a header, page down skips forward and page up skips back.
 	if dir < 0 {
 		s.skipGroupHeaders(1)
 	} else {
@@ -336,8 +307,6 @@ func (s *Sidebar) PageCursor(dir int) {
 	s.ensureVisible()
 }
 
-// CursorToEdge jumps the cursor to the first (dir<0) or last (dir>0) selectable
-// item.
 func (s *Sidebar) CursorToEdge(dir int) {
 	if dir < 0 {
 		s.cursor = 0
@@ -349,8 +318,8 @@ func (s *Sidebar) CursorToEdge(dir int) {
 	s.ensureVisible()
 }
 
-// selectCursor activates the item under the cursor. selected is resolved against
-// the canonical list so it stays valid even when the displayed list is filtered.
+// selectCursor resolves selected against the unfiltered list, so it stays valid
+// while filtering.
 func (s *Sidebar) selectCursor() {
 	if s.cursor < 0 || s.cursor >= len(s.items) {
 		return
@@ -360,8 +329,7 @@ func (s *Sidebar) selectCursor() {
 	}
 }
 
-// Select activates the entry for page, or task's page when task is set, as
-// if it were picked; false when there is no such entry.
+// Select returns false when there is no entry for page, or for task when set.
 func (s *Sidebar) Select(page uikit.Page, task string) bool {
 	if s.filtering {
 		s.StopFilter()
@@ -391,10 +359,8 @@ func (s *Sidebar) HandleClick(y int) {
 	s.ensureVisible()
 }
 
-// Filtering reports whether the type-to-filter sub-mode is active.
 func (s *Sidebar) Filtering() bool { return s.filtering }
 
-// StartFilter enters the type-to-filter sub-mode with an empty query.
 func (s *Sidebar) StartFilter() {
 	s.filtering = true
 	s.filter = ""
@@ -402,8 +368,7 @@ func (s *Sidebar) StartFilter() {
 	s.applyFilter()
 }
 
-// StopFilter leaves the filter sub-mode and restores the full list, returning
-// the cursor to the active selection.
+// StopFilter returns the cursor to the active selection.
 func (s *Sidebar) StopFilter() {
 	s.filtering = false
 	s.filter = ""
@@ -413,8 +378,7 @@ func (s *Sidebar) StopFilter() {
 	s.ensureVisible()
 }
 
-// FilterKey edits the query with one key and re-narrows the list; backspace
-// on an empty query leaves the filter.
+// FilterKey leaves the filter on backspace in an empty query.
 func (s *Sidebar) FilterKey(msg tea.KeyPressMsg) {
 	if s.filter == "" && uikit.IsBackspace(msg) {
 		s.StopFilter()
@@ -426,15 +390,12 @@ func (s *Sidebar) FilterKey(msg tea.KeyPressMsg) {
 	}
 }
 
-// SelectFilterCursor activates the item under the cursor and exits filter mode.
 func (s *Sidebar) SelectFilterCursor() {
 	s.selectCursor()
 	s.StopFilter()
 }
 
-// applyFilter recomputes the displayed list from the query. An empty query shows
-// everything; otherwise only tasks whose name contains the query (case
-// insensitive) remain.
+// applyFilter keeps tasks whose name contains the query, case insensitive.
 func (s *Sidebar) applyFilter() {
 	if s.filter == "" {
 		s.items = s.allItems
@@ -454,9 +415,7 @@ func (s *Sidebar) applyFilter() {
 	s.ensureVisible()
 }
 
-// skipGroupHeaders moves the cursor past any group header in the given
-// direction (+1 or -1). If the cursor lands on a group header, it is
-// nudged forward (or backward) until it reaches a selectable item.
+// skipGroupHeaders moves the cursor in dir (+1 or -1) until it is off a header.
 func (s *Sidebar) skipGroupHeaders(dir int) {
 	for s.cursor >= 0 && s.cursor < len(s.items) && s.items[s.cursor].kind == entryGroupHeader {
 		s.cursor += dir
@@ -464,9 +423,6 @@ func (s *Sidebar) skipGroupHeaders(dir int) {
 	s.cursor = min(max(s.cursor, 0), len(s.items)-1)
 }
 
-// renderVersionLine draws the "   vX.Y.Z" line, appending an amber update
-// indicator when a newer release is known. Focused, the indicator inverts and
-// spells out the newer version as an affordance that it's an actionable control.
 func (s *Sidebar) renderVersionLine() string {
 	base := uikit.SidebarVersionStyle.Render("   v" + s.version)
 	if !s.updateAvailable {
@@ -484,13 +440,11 @@ func (s *Sidebar) renderVersionLine() string {
 	return base + marker
 }
 
-// SetNotifications badges the Notifications entry with the unread count and
-// a dot in c; c nil draws no dot.
+// SetNotifications draws no dot when c is nil.
 func (s *Sidebar) SetNotifications(unread int, c color.Color) {
 	s.notifUnread, s.notifColor = unread, c
 }
 
-// SetTaskMarks replaces the per-task status marks drawn at the row ends.
 func (s *Sidebar) SetTaskMarks(marks map[string]uikit.TaskMark) {
 	s.marks = marks
 }
@@ -529,8 +483,7 @@ func (s *Sidebar) View() string {
 
 	var b strings.Builder
 	for _, line := range lines {
-		// Clip before padding, so no row (e.g. a long version string) can spill
-		// into the main panel.
+		// Clip before padding, so no row can spill into the main panel.
 		uikit.WriteLine(&b, truncateToWidth(line, w), w, uikit.ColorBgRaised)
 	}
 	return b.String()
@@ -565,9 +518,8 @@ func (s *Sidebar) renderItem(index int) string {
 		indicator = "▸ "
 	}
 
-	// A marked row ends in its 2-cell status mark (glyph + space). Only
-	// marked rows give those cells up, so a long name without a mark isn't
-	// truncated for a mark it doesn't have.
+	// Only marked rows give up 2 cells, so an unmarked long name isn't truncated for a
+	// mark it doesn't have.
 	markW := 0
 	if mark.Glyph != "" {
 		markW = 2
@@ -601,7 +553,6 @@ func (s *Sidebar) renderItem(index int) string {
 	return style.Render(text) + style.Foreground(mark.Color).Bold(true).Render(mark.Glyph+" ")
 }
 
-// filterHeaderHeight is the number of list rows consumed by the filter prompt.
 func (s *Sidebar) filterHeaderHeight() int {
 	if s.filtering {
 		return 1
@@ -609,7 +560,6 @@ func (s *Sidebar) filterHeaderHeight() int {
 	return 0
 }
 
-// renderFilterLine draws the type-to-filter prompt shown above the item list.
 func (s *Sidebar) renderFilterLine(w int) string {
 	text := truncateToWidth(" / "+s.filter+"▏", w)
 	return uikit.OnBg(uikit.ColorBgRaised, uikit.ColorPrimary).
@@ -652,8 +602,7 @@ func (s *Sidebar) ensureVisible() {
 	s.scroll = max(min(s.scroll, maxScroll), 0)
 }
 
-// truncateToWidth clips to maxWidth display columns with an ellipsis, but leaves
-// the value untouched when maxWidth <= 0 (no budget declared → don't clip).
+// truncateToWidth doesn't clip when maxWidth <= 0.
 func truncateToWidth(value string, maxWidth int) string {
 	if maxWidth <= 0 {
 		return value
@@ -661,8 +610,8 @@ func truncateToWidth(value string, maxWidth int) string {
 	return uikit.TruncateToWidth(value, maxWidth)
 }
 
-// oneLine drops control characters from free-text TOML values ([daemon] name,
-// group) so a newline or tab can't break the sidebar's one-row-per-entry layout.
+// oneLine drops control characters from free-text TOML values, so a newline or tab
+// can't break the one-row-per-entry layout.
 func oneLine(value string) string {
 	return strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {

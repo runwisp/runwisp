@@ -15,8 +15,6 @@ var pausableTargets = targetFilter{
 	noun:     "pausable cron task",
 }
 
-// pausedTargets is the resume glob filter, so `resume '*'` only reports the
-// tasks it actually resumed.
 var pausedTargets = targetFilter{
 	eligible: func(t model.TaskResponse) bool { return t.PausedAt != nil },
 	noun:     "paused task",

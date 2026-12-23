@@ -16,8 +16,7 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/datadir"
 )
 
-// pollUntil calls check every 200ms until it returns true or deadline passes,
-// reporting which happened.
+// pollUntil checks every 200ms and reports false when deadline passed.
 func pollUntil(deadline time.Time, check func() bool) bool {
 	for time.Now().Before(deadline) {
 		if check() {
@@ -40,15 +39,12 @@ func pollHealth(client *apiclient.Client, timeout time.Duration) error {
 	return lastErr
 }
 
-// shutdownDaemon sends SIGTERM to the daemon process and waits for it to
-// exit, with the default grace window.
 func shutdownDaemon(f Flags) error {
 	return shutdownDaemonWait(15*time.Second, f)
 }
 
-// shutdownDaemonWait is shutdownDaemon with a caller-chosen wait window —
-// `runwisp stop`/`restart` size it from [daemon] shutdown_timeout so a
-// long-draining daemon isn't reported as stuck.
+// shutdownDaemonWait lets the caller size the wait from [daemon]
+// shutdown_timeout, so a long-draining daemon isn't reported as stuck.
 func shutdownDaemonWait(timeout time.Duration, f Flags) error {
 	pid, err := datadir.ReadPidFile(clientDataDir(f))
 	if err != nil {
@@ -69,9 +65,8 @@ func shutdownDaemonWait(timeout time.Duration, f Flags) error {
 	return waitForProcessExit(pid, timeout, clientDataDir(f))
 }
 
-// waitForProcessExit polls until the daemon has exited. It checks two signals:
-// 1. PID file removal — the daemon deletes its PID file on clean shutdown.
-// 2. Signal 0 failure — the process no longer exists in the kernel.
+// waitForProcessExit treats a removed PID file (clean shutdown) or a failed
+// signal 0 (process gone) as exited.
 func waitForProcessExit(pid int, timeout time.Duration, dataDir string) error {
 	pidPath := datadir.PidFilePath(dataDir)
 	if !pollUntil(time.Now().Add(timeout), func() bool { return !processAlive(pid, pidPath) }) {
@@ -85,12 +80,9 @@ func waitForProcessExit(pid int, timeout time.Duration, dataDir string) error {
 	return nil
 }
 
-// processAlive returns true when the PID file exists, the process responds to
-// signal 0, AND a daemon holds the PID file's lock. The lock check closes a
-// PID-reuse hole: after an unclean death leaves a stale daemon.pid, the OS may
-// recycle that PID for an unrelated process, and signalling it (stop/restart)
-// would hit an innocent bystander. The lock is held for exactly as long as the
-// daemon lives, whatever its binary is called and on every platform.
+// processAlive also requires that a daemon holds the PID file's lock: after an
+// unclean death the OS may reuse the PID, and stop or restart would signal an
+// unrelated process.
 func processAlive(pid int, pidPath string) bool {
 	if _, err := os.Stat(pidPath); os.IsNotExist(err) {
 		return false

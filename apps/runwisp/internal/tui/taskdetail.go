@@ -20,48 +20,38 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/views/home"
 )
 
-// taskHealth holds the per-task run figures shown in the detail panel. It starts
-// empty (loaded=false → "loading…") and is filled in by an async TaskSummaryMsg.
+// taskHealth reads as "loading" until a TaskSummaryMsg fills it in.
 type taskHealth struct {
 	loaded  bool
 	summary uikit.TaskSummaryMsg
 }
 
-// TaskDetailDialog is the on-demand task inspector — a centered modal that shows
-// a task's run command, its definition (schedule, concurrency, dependencies,
-// parameters, retention) and a recent-health block, opened with `i` when a task
-// is in focus. The command shows its first lines; `c` expands it into a
-// full-width view. Its body scrolls when it outgrows the screen. It exists so the
-// always-visible task header can stay thin: the detail lives behind a keypress
-// instead of polluting the header.
+// TaskDetailDialog is the task inspector: run command, definition and recent
+// health. `c` expands the command into a full-width view.
 type TaskDetailDialog struct {
 	taskName string
 	task     *model.Task
-	// command is the task's run command, empty for container and compose
-	// tasks or before the first /api/tasks poll lands.
+	// command is empty for container and compose tasks, or before the first
+	// /api/tasks poll.
 	command string
 	health  taskHealth
 	scroll  modalScroll
-	// commandOpen swaps the inspector for the full-width command view, which
-	// keeps its own scroll so closing it returns to the same spot.
+	// commandOpen shows the command view, which keeps its own scroll so closing it
+	// returns to the same spot.
 	commandOpen   bool
 	commandScroll modalScroll
-	// paused reports that an operator paused the task's cron schedule.
-	paused bool
-	// nextRun is the scheduler's next fire, nil when none.
-	nextRun *time.Time
-	// loc is the zone the task's schedule is evaluated and shown in.
-	loc *time.Location
+	paused        bool
+	nextRun       *time.Time
+	loc           *time.Location
 }
 
-// NewTaskDetailDialog builds the inspector for a task. task may be nil when the
-// definition isn't in the local cache; the panel degrades to name + health.
+// NewTaskDetailDialog accepts a nil task (definition not cached), and then shows
+// only the name and health.
 func NewTaskDetailDialog(taskName string, task *model.Task) *TaskDetailDialog {
 	return &TaskDetailDialog{taskName: taskName, task: task}
 }
 
-// ApplySummary stores health figures delivered for this task. A message for a
-// different task (a stale fetch from a previously-open panel) is ignored.
+// ApplySummary ignores a stale fetch for another task.
 func (d *TaskDetailDialog) ApplySummary(msg uikit.TaskSummaryMsg) {
 	if msg.TaskName != d.taskName {
 		return
@@ -69,7 +59,6 @@ func (d *TaskDetailDialog) ApplySummary(msg uikit.TaskSummaryMsg) {
 	d.health = taskHealth{loaded: true, summary: msg}
 }
 
-// Update reports true when the dialog should close.
 func (d *TaskDetailDialog) Update(msg tea.Msg) (tea.Cmd, bool) {
 	scroll := &d.scroll
 	if d.commandOpen {
@@ -111,7 +100,6 @@ func (d *TaskDetailDialog) View(screenWidth, screenHeight int) string {
 		return taskDetailRow(label, value, color, labelCol, innerWidth)
 	}
 
-	// The name stays put; everything below it scrolls.
 	body := d.descriptionLines(innerWidth)
 	body = append(body, modalEmptyLine(innerWidth))
 	closeHint := "i / esc close"
@@ -136,20 +124,15 @@ func (d *TaskDetailDialog) View(screenWidth, screenHeight int) string {
 	return renderModalBox(screenWidth, screenHeight, dialogWidth, uikit.ColorPrimary, lines).view
 }
 
-// commandView is the expanded command: the whole script in a modal as wide as
-// the screen allows, so long lines wrap as little as possible.
+// commandView shows the whole script as wide as the screen allows.
 func (d *TaskDetailDialog) commandView(screenWidth, screenHeight int) string {
 	dialogWidth, innerWidth := modalDimensions(screenWidth, screenWidth, 44)
 	lines := d.commandScroll.card(d.taskName+" · command", uikit.ColorTextBright, commandLines(d.command, innerWidth), "c / esc back", innerWidth, screenHeight)
 	return renderModalBox(screenWidth, screenHeight, dialogWidth, uikit.ColorPrimary, lines).view
 }
 
-// maxDescriptionLines caps the wrapped description so a long one doesn't
-// push the definition out of view below the name.
 const maxDescriptionLines = 3
 
-// descriptionLines renders the task's description under its name, wrapped to the
-// modal width and clipped with an ellipsis past maxDescriptionLines.
 func (d *TaskDetailDialog) descriptionLines(innerWidth int) []string {
 	if d.task == nil || strings.TrimSpace(d.task.Description) == "" {
 		return nil
@@ -166,9 +149,8 @@ func (d *TaskDetailDialog) descriptionLines(innerWidth int) []string {
 	return out
 }
 
-// commandPreviewLines is the inspector's glimpse of the run command: its first
-// commandPreviewRows lines, each clipped to one row, then a muted pointer to
-// the full view when anything was cut.
+// commandPreviewLines shows the command's first rows, each clipped, then a pointer
+// to the full view when anything was cut.
 func commandPreviewLines(command string, innerWidth int) []string {
 	src := strings.Split(strings.TrimRight(command, "\n"), "\n")
 	shown := src[:min(len(src), commandPreviewRows)]
@@ -190,12 +172,9 @@ func commandPreviewLines(command string, innerWidth int) []string {
 	return out
 }
 
-// commandPreviewRows is how many lines of the run command the inspector shows
-// before pointing at the full view.
 const commandPreviewRows = 3
 
-// commandLines renders the whole run command, left-aligned and wrapped to the
-// modal width, keeping its own line breaks and indentation.
+// commandLines wraps the whole command, keeping its own breaks and indentation.
 func commandLines(command string, innerWidth int) []string {
 	wrapped := strings.Split(ansi.Wrap(strings.TrimRight(command, "\n"), innerWidth, ""), "\n")
 	out := make([]string, len(wrapped))
@@ -205,9 +184,7 @@ func commandLines(command string, innerWidth int) []string {
 	return out
 }
 
-// definitionRows renders the static task definition: kind, schedule, concurrency
-// and any dependencies/parameters. Each field is shown only when it carries
-// information, so a plain cron task stays compact.
+// definitionRows shows only fields that carry information.
 func (d *TaskDetailDialog) definitionRows(row func(label, value string, color color.Color) string) []string {
 	task := d.task
 	if task == nil {
@@ -236,7 +213,7 @@ func (d *TaskDetailDialog) definitionRows(row func(label, value string, color co
 		ref := task.Compose.File
 		switch {
 		case ref == "":
-			// The sidecar form: no file, the service of RunWisp's own project.
+			// The sidecar form: no file, a service of RunWisp's own project.
 			ref = task.Compose.Service
 		case task.Compose.Service != "":
 			ref += " (" + task.Compose.Service + ")"
@@ -244,10 +221,8 @@ func (d *TaskDetailDialog) definitionRows(row func(label, value string, color co
 		add("Compose", ref)
 	}
 	if task.Source.Promotable() {
-		// Provenance, not a warning: an imported or cron-sourced task runs like any
-		// other. Two rows rather than one because the value column clips around 40
-		// columns, and the command is the half an operator actually needs. The TUI
-		// only ever names that command — writing TOML is the CLI's job.
+		// Two rows because the value column clips at around 40 cells. The TUI only names
+		// the promote command; writing TOML is the CLI's job.
 		add("Source", taskSourceLabel(task.Source, task.SourceFile))
 		add("Promote", "runwisp promote "+task.Name)
 	}
@@ -257,10 +232,6 @@ func (d *TaskDetailDialog) definitionRows(row func(label, value string, color co
 	return out
 }
 
-// kindRows feeds the kind-specific definition fields into add: a service shows
-// its instance count and restart policy; a scheduled task shows its schedule,
-// next fire, concurrency and catch-up. Split out of definitionRows so neither
-// branch's optional fields nest under the other.
 func (d *TaskDetailDialog) kindRows(add func(label, value string)) {
 	task := d.task
 	if task.Kind.IsService() {
@@ -285,9 +256,7 @@ func (d *TaskDetailDialog) kindRows(add func(label, value string)) {
 	add("Catch-up", catchUpLabel(task.CatchUpValue()))
 }
 
-// retentionRows renders the output and retention settings: the per-run log cap
-// and how many runs, or how long, the task's history is kept. Retention left
-// uncapped has no row.
+// retentionRows skips limits that aren't set.
 func (d *TaskDetailDialog) retentionRows(row func(label, value string, color color.Color) string) []string {
 	task := d.task
 	if task == nil {
@@ -313,8 +282,7 @@ func (d *TaskDetailDialog) retentionRows(row func(label, value string, color col
 	return out
 }
 
-// retentionLabel renders a keep_for window in whole days when it is one
-// ("120d", not "2880h"), the unit retention is usually written in.
+// retentionLabel renders whole days as "120d", not "2880h".
 func retentionLabel(d time.Duration) string {
 	const day = 24 * time.Hour
 	if d%day == 0 {
@@ -323,7 +291,6 @@ func retentionLabel(d time.Duration) string {
 	return textutil.FormatDuration(d)
 }
 
-// catchUpLabel renders the integer catch_up value as an operator-facing phrase.
 func catchUpLabel(n int) string {
 	switch {
 	case n <= 0:
@@ -335,7 +302,6 @@ func catchUpLabel(n int) string {
 	}
 }
 
-// healthRows renders the recent-run breakdown delivered by FetchTaskSummary.
 func (d *TaskDetailDialog) healthRows(row func(label, value string, color color.Color) string) []string {
 	if !d.health.loaded {
 		return []string{row("", "loading…", uikit.ColorTextMuted)}
@@ -370,8 +336,7 @@ func (d *TaskDetailDialog) healthRows(row func(label, value string, color color.
 		out = append(out, row("Usual duration", uikit.FormatElapsed(*s.UsualDuration), uikit.ColorText))
 	}
 	if s.Usual != nil {
-		// The median, like the run list's baseline, so one runaway run doesn't
-		// skew what "usual" means.
+		// The median, so one runaway run doesn't skew what is "usual".
 		out = append(out,
 			row("Usual CPU", uikit.FormatCPUTime(s.Usual.CPUMs), uikit.ColorText),
 			row("Usual memory", config.FormatByteSize(s.Usual.MemBytes), uikit.ColorText))
@@ -379,8 +344,7 @@ func (d *TaskDetailDialog) healthRows(row func(label, value string, color color.
 	return out
 }
 
-// overlapLabel renders the concurrency policy, falling back to its zero value's
-// effective default so the panel never shows an empty policy.
+// overlapLabel shows the effective default for a zero value.
 func overlapLabel(p model.ConcurrencyPolicy) string {
 	if p == "" {
 		return "queue"
@@ -388,8 +352,6 @@ func overlapLabel(p model.ConcurrencyPolicy) string {
 	return string(p)
 }
 
-// failureColor dims the failure count when there are no failures so a healthy
-// task doesn't paint a red zero.
 func failureColor(failed int) color.Color {
 	if failed == 0 {
 		return uikit.ColorTextMuted
@@ -397,8 +359,7 @@ func failureColor(failed int) color.Color {
 	return uikit.ColorError
 }
 
-// successRate reports the success percentage over decided (non-pending/running)
-// runs, and false when nothing has finished yet.
+// successRate is false when nothing has finished yet.
 func successRate(success, failed int) (string, bool) {
 	decided := success + failed
 	if decided == 0 {
@@ -407,13 +368,9 @@ func successRate(success, failed int) (string, bool) {
 	return fmt.Sprintf("%d%%", success*100/decided), true
 }
 
-// taskSourceLabel names where a promotable task's definition lives, in the
-// narrow value column the detail panel allows.
-//
-// A cron-sourced task shows its crontab's basename rather than the full path: the
-// operator needs to know *which* crontab of the several they pointed at, and the
-// leading /etc/cron.d/ is the part that clips. Staged tasks keep the relative
-// staging path, which is short and always the same file.
+// taskSourceLabel names where a promotable task is defined. A crontab shows only
+// its basename, since the leading path would clip; staged tasks keep the short
+// staging path.
 func taskSourceLabel(source model.TaskSource, file string) string {
 	if source != model.SourceCron {
 		return config.StagingRelPath() + " (staged)"
@@ -432,9 +389,7 @@ func paramNames(params []model.TaskParam) []string {
 	return names
 }
 
-// taskDetailRow renders a "label  value" line with a fixed label column. The
-// value is clipped to whatever width remains so a long path or dependency list
-// can't wrap and break the modal box.
+// taskDetailRow clips the value, so a long one can't wrap and break the modal.
 func taskDetailRow(label, value string, valueColor color.Color, labelCol, innerWidth int) string {
 	labelCell := uikit.OnBg(uikit.ColorBgLight, uikit.ColorTextMuted).
 		Style().Width(labelCol).

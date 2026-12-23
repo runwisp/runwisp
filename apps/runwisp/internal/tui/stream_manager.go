@@ -17,13 +17,8 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/views/notifications"
 )
 
-// StreamManager owns SSE event subscriptions, log streaming, and data fetching.
-//
-// The base context is owned by this manager because each subscription derives
-// a child context from it; shutting the manager down cancels every in-flight
-// stream in one step. Passing context as a method parameter would require the
-// caller to thread the same lifecycle context through every SSE subscribe call
-// — that responsibility belongs here.
+// StreamManager owns SSE subscriptions, log streaming and data fetching. It holds
+// the base context every stream derives from, so Shutdown cancels all of them.
 type StreamManager struct {
 	streamCtx context.Context //NOSONAR: lifecycle ctx owned by the manager; cancelled via Shutdown()
 	cancel    context.CancelFunc
@@ -31,29 +26,20 @@ type StreamManager struct {
 
 	logCancel context.CancelFunc
 	logCh     <-chan apiclient.LogStreamMsg
-	// logRunID is the run ID logCh currently belongs to. ContinueListeningLog
-	// checks it before reusing logCh: without this guard, a stale
-	// continuation call for a superseded run (its own goroutine still
-	// finishing up after StartLogStream moved on) would grab whatever
-	// channel logCh currently holds and keep tagging its messages with the
-	// old run's ID, silently misattributing/dropping the new run's log lines.
+	// logRunID is the run logCh belongs to. Without it a stale continuation for a
+	// superseded run would read the new run's lines and tag them with the old ID.
 	logRunID string
 	sseCh    <-chan apiclient.RunStreamEvent
-	// lastEventID is the ID of the last app-stream event delivered to the
-	// caller. SubscribeEvents sends it back as the resume cursor on
-	// reconnect, so a daemon restart or network blip replays what the TUI
-	// missed instead of silently skipping it.
+	// lastEventID is the resume cursor SubscribeEvents sends, so a reconnect replays
+	// what the TUI missed.
 	lastEventID string
 
 	daemonLogCh <-chan string
 
-	// eventsRetryDelay is how long a failed events subscribe waits before the
-	// model retries it, so a daemon that is still booting isn't hammered.
+	// eventsRetryDelay keeps a daemon that is still booting from being hammered.
 	eventsRetryDelay time.Duration
 }
 
-// defaultEventsRetryDelay paces re-subscribing to the run-events stream after a
-// failed connect.
 const defaultEventsRetryDelay = 2 * time.Second
 
 func NewStreamManager(client *apiclient.Client) StreamManager {
@@ -66,17 +52,13 @@ func NewStreamManager(client *apiclient.Client) StreamManager {
 	}
 }
 
-// Shutdown cancels all active streams.
 func (sm *StreamManager) Shutdown() {
 	sm.cancel()
 }
 
-// SubscribeEvents connects to the SSE run-events stream, resuming from
-// lastEventID (set via RecordEventID) so a reconnect after a daemon restart
-// or network blip replays whatever fired during the gap instead of losing it.
-// A failed connect (e.g. the daemon is still booting after a restart) comes back
-// as SSEDisconnectedMsg after a short delay, which makes the model subscribe
-// again; without it nothing would ever retry and the TUI would sit on stale data.
+// SubscribeEvents connects to the run-events stream, resuming from lastEventID. A
+// failed connect comes back as SSEDisconnectedMsg after a delay, which makes the
+// model subscribe again; without it nothing would ever retry.
 func (sm *StreamManager) SubscribeEvents() tea.Cmd {
 	return func() tea.Msg {
 		ch, err := sm.client.StreamRunEvents(sm.streamCtx, sm.lastEventID)
@@ -92,22 +74,19 @@ func (sm *StreamManager) SubscribeEvents() tea.Cmd {
 	}
 }
 
-// RecordEventID updates the resume cursor SubscribeEvents sends on its next
-// reconnect. Call it with the ID of every app-stream event as it's consumed;
-// events without an ID (pings, notification updates) don't advance it.
+// RecordEventID must be called for every consumed event. Events without an ID
+// (pings, notification updates) don't advance the cursor.
 func (sm *StreamManager) RecordEventID(id string) {
 	if id != "" {
 		sm.lastEventID = id
 	}
 }
 
-// OnSSEConnected stores the channel and returns a command to start listening.
 func (sm *StreamManager) OnSSEConnected(ch <-chan apiclient.RunStreamEvent) tea.Cmd {
 	sm.sseCh = ch
 	return listenSSE(ch)
 }
 
-// ContinueListeningSSE returns a command to listen for the next SSE event.
 func (sm *StreamManager) ContinueListeningSSE() tea.Cmd {
 	if sm.sseCh != nil {
 		return listenSSE(sm.sseCh)
@@ -115,10 +94,8 @@ func (sm *StreamManager) ContinueListeningSSE() tea.Cmd {
 	return nil
 }
 
-// StartLogStream opens a single line-based SSE stream for the run. fromLine
-// is an absolute line anchor; pass a negative value (e.g. -execlist.LogTailLines) to
-// land at the end of the log immediately. Cancels any previous stream owned
-// by this manager.
+// StartLogStream replaces any previous log stream. fromLine is an absolute line,
+// or negative to start that many lines from the end.
 func (sm *StreamManager) StartLogStream(run *model.Run, fromLine int64) tea.Cmd {
 	if sm.logCancel != nil {
 		sm.logCancel()
@@ -137,17 +114,14 @@ func (sm *StreamManager) StartLogStream(run *model.Run, fromLine int64) tea.Cmd 
 	}
 }
 
-// FetchLogTail loads the last `tail` lines of a run's log in one REST page so
-// the viewer can paint at the bottom immediately, without replaying the whole
-// tail window line-by-line over SSE. The caller then opens the live stream for
-// just the lines after this page.
+// FetchLogTail loads the last lines in one page, so the viewer paints at the
+// bottom without replaying them over SSE.
 func (sm *StreamManager) FetchLogTail(run *model.Run, tail int64) tea.Cmd {
 	runID := run.ID
 	return func() tea.Msg {
 		page, err := sm.client.GetLogPage(sm.streamCtx, runID, -tail, tail)
 		if err != nil {
-			// Degrade gracefully: an empty tail makes the handler open the live
-			// stream at the tail anchor and backfill line by line.
+			// An empty tail makes the handler backfill over the live stream instead.
 			return uikit.LogTailLoadedMsg{RunID: runID}
 		}
 		return uikit.LogTailLoadedMsg{
@@ -158,10 +132,7 @@ func (sm *StreamManager) FetchLogTail(run *model.Run, tail int64) tea.Cmd {
 	}
 }
 
-// FetchOlderLogs fetches lines before the currently loaded range for scroll-up
-// via the JSON page endpoint. beforeLine is the absolute line number of the
-// first currently-loaded entry; the returned page covers
-// [max(0, beforeLine-count), beforeLine).
+// FetchOlderLogs loads the page [max(0, beforeLine-count), beforeLine).
 func (sm *StreamManager) FetchOlderLogs(runID string, beforeLine, count int64) tea.Cmd {
 	startLine := max(beforeLine-count, 0)
 	limit := beforeLine - startLine
@@ -183,9 +154,8 @@ func (sm *StreamManager) FetchOlderLogs(runID string, beforeLine, count int64) t
 	}
 }
 
-// FetchLineHistory loads the prior whole-region frames an anchor line animated
-// through. committed is the line's final on-disk text, passed through so the
-// viewer can label where the animation settled.
+// FetchLineHistory loads the frames an anchor line went through. committed is its
+// final text, passed through for the viewer.
 func (sm *StreamManager) FetchLineHistory(runID string, lineNum int64, committed string) tea.Cmd {
 	return func() tea.Msg {
 		frames, err := sm.client.GetLogLineHistory(sm.streamCtx, runID, lineNum)
@@ -199,17 +169,14 @@ func (sm *StreamManager) FetchLineHistory(runID string, lineNum int64, committed
 	}
 }
 
-// OnLogConnected stores the log channel and returns a command to start listening.
 func (sm *StreamManager) OnLogConnected(runID string, ch <-chan apiclient.LogStreamMsg) tea.Cmd {
 	sm.logCh = ch
 	sm.logRunID = runID
 	return listenLogStream(runID, ch)
 }
 
-// ContinueListeningLog returns a command to listen for the next log chunk, for
-// the run that is still the one logCh belongs to. A stale call for a run that
-// StartLogStream has since superseded returns nil rather than reusing the
-// current channel under the old run's ID.
+// ContinueListeningLog returns nil for a run StartLogStream has since superseded,
+// rather than reading the new channel under the old run's ID.
 func (sm *StreamManager) ContinueListeningLog(runID string) tea.Cmd {
 	if sm.logCh != nil && sm.logRunID == runID {
 		return listenLogStream(runID, sm.logCh)
@@ -217,7 +184,6 @@ func (sm *StreamManager) ContinueListeningLog(runID string) tea.Cmd {
 	return nil
 }
 
-// CancelLogStream stops the current log stream.
 func (sm *StreamManager) CancelLogStream() {
 	if sm.logCancel != nil {
 		sm.logCancel()
@@ -227,7 +193,6 @@ func (sm *StreamManager) CancelLogStream() {
 	sm.logRunID = ""
 }
 
-// FetchExecWindow returns a command that loads execution data for the viewport.
 func (sm *StreamManager) FetchExecWindow(window *execlist.ExecWindow, scroll, vpH int) tea.Cmd {
 	fn := window.FetchAroundCmd(scroll, vpH)
 	if fn == nil {
@@ -242,7 +207,6 @@ func (sm *StreamManager) FetchExecWindow(window *execlist.ExecWindow, scroll, vp
 	}
 }
 
-// FetchSystemStats returns a command that polls live system metrics.
 func (sm *StreamManager) FetchSystemStats() tea.Cmd {
 	return func() tea.Msg {
 		stats, err := sm.client.GetSystemStats(sm.streamCtx)
@@ -250,9 +214,7 @@ func (sm *StreamManager) FetchSystemStats() tea.Cmd {
 	}
 }
 
-// FetchDaemonInfo returns a command that re-reads /api/daemon. The daemon
-// recomputes config_stale per request, so polling this keeps the
-// "press R to reload" notice live.
+// FetchDaemonInfo re-reads /api/daemon, which recomputes config_stale each time.
 func (sm *StreamManager) FetchDaemonInfo() tea.Cmd {
 	return func() tea.Msg {
 		info, err := sm.client.GetDaemonInfo(sm.streamCtx)
@@ -260,10 +222,7 @@ func (sm *StreamManager) FetchDaemonInfo() tea.Cmd {
 	}
 }
 
-// FetchTaskState returns a command that reads the live per-task state
-// /api/daemon doesn't carry: which cron schedules are paused (from the CLI or
-// the Web UI too), which services are stopped, each running task's CPU and
-// memory use, and each task's run command.
+// FetchTaskState reads the live per-task state /api/daemon doesn't carry.
 func (sm *StreamManager) FetchTaskState() tea.Cmd {
 	return func() tea.Msg {
 		tasks, err := sm.client.ListTasks(sm.streamCtx)
@@ -274,8 +233,7 @@ func (sm *StreamManager) FetchTaskState() tea.Cmd {
 	}
 }
 
-// FetchBusyTasks returns a command that reads which tasks have a run in
-// flight, so quitting can warn before it interrupts them.
+// FetchBusyTasks reads which tasks have a run in flight, so quitting can warn.
 func (sm *StreamManager) FetchBusyTasks() tea.Cmd {
 	return func() tea.Msg {
 		tasks, err := sm.client.BusyTasks(sm.streamCtx)
@@ -283,7 +241,6 @@ func (sm *StreamManager) FetchBusyTasks() tea.Cmd {
 	}
 }
 
-// taskStateMsg keys the per-task state of a /api/tasks read by task name.
 func taskStateMsg(tasks []model.TaskResponse) uikit.TaskStateMsg {
 	paused := make(map[string]time.Time)
 	usage := make(map[string]model.ResourceUsage)
@@ -318,7 +275,6 @@ func taskStateMsg(tasks []model.TaskResponse) uikit.TaskStateMsg {
 	return uikit.TaskStateMsg{NextRuns: nextRuns, Paused: paused, Usage: usage, Stopped: stopped, LastRuns: lastRuns, LastEnded: lastEnded, Commands: commands}
 }
 
-// SetSchedulePaused pauses (pause=true) or resumes a task's cron schedule.
 func (sm *StreamManager) SetSchedulePaused(taskName string, pause bool) tea.Cmd {
 	return func() tea.Msg {
 		act := sm.client.ResumeTask
@@ -329,19 +285,15 @@ func (sm *StreamManager) SetSchedulePaused(taskName string, pause bool) tea.Cmd 
 	}
 }
 
-// Reload triggers an explicit config reload (POST /api/daemon/reload). On success it
-// follows up with a fresh /api/daemon read so the caller can rebuild the sidebar
-// and clear the config-stale notice in one step. A reload error (e.g. a
-// restart-only setting changed) is reported as-is — the running task set is
-// untouched by the daemon.
+// Reload reloads the config, then re-reads /api/daemon so the caller can rebuild
+// the sidebar. On an error the daemon's running task set is untouched.
 func (sm *StreamManager) Reload() tea.Cmd {
 	return func() tea.Msg {
 		result, err := sm.client.Reload(sm.streamCtx)
 		if err != nil {
 			return uikit.ReloadResultMsg{Err: err}
 		}
-		// The reload applied; refresh the task list. If this read fails the
-		// reload still stands — report it without fresh tasks.
+		// If this read fails the reload still stands, so report it without fresh tasks.
 		info, infoErr := sm.client.GetDaemonInfo(sm.streamCtx)
 		if infoErr != nil {
 			return uikit.ReloadResultMsg{Result: result}
@@ -350,21 +302,18 @@ func (sm *StreamManager) Reload() tea.Cmd {
 	}
 }
 
-// RestoreRuns un-deletes every run matched by sel (the inverse of a delete).
 func (sm *StreamManager) RestoreRuns(sel model.RunSelector) tea.Cmd {
 	return sm.bulkAction("Restored", func() (int, error) {
 		return sm.client.BulkRestoreRuns(sm.streamCtx, sel)
 	})
 }
 
-// CancelRuns cancels every running/queued run matched by sel.
 func (sm *StreamManager) CancelRuns(sel model.RunSelector) tea.Cmd {
 	return sm.bulkAction("Cancelled", func() (int, error) {
 		return sm.client.BulkCancelRuns(sm.streamCtx, sel)
 	})
 }
 
-// RerunRuns triggers a fresh run for every run matched by sel.
 func (sm *StreamManager) RerunRuns(sel model.RunSelector) tea.Cmd {
 	return sm.bulkAction("Reran", func() (int, error) {
 		refs, err := sm.client.BulkRerunRuns(sm.streamCtx, sel)
@@ -372,10 +321,8 @@ func (sm *StreamManager) RerunRuns(sel model.RunSelector) tea.Cmd {
 	})
 }
 
-// DeleteRuns soft-deletes every run matched by sel and reports the selector
-// back so the caller can offer an undo (restore). It answers with its own
-// BulkDeleteResultMsg rather than the generic BulkActionMsg, which only flashes
-// a count and would clobber the undo toast.
+// DeleteRuns answers with BulkDeleteResultMsg, as the generic BulkActionMsg would
+// clobber the undo toast.
 func (sm *StreamManager) DeleteRuns(sel model.RunSelector) tea.Cmd {
 	return func() tea.Msg {
 		n, err := sm.client.BulkDeleteRuns(sm.streamCtx, sel)
@@ -383,8 +330,8 @@ func (sm *StreamManager) DeleteRuns(sel model.RunSelector) tea.Cmd {
 	}
 }
 
-// TriggerRun starts a run of taskName with params (nil for the defaults).
-// retry marks the result as a re-run of an earlier execution.
+// TriggerRun starts a run with params (nil for the defaults). retry marks the
+// result as a re-run.
 func (sm *StreamManager) TriggerRun(taskName string, params map[string]*string, retry bool) tea.Cmd {
 	return func() tea.Msg {
 		run, err := sm.client.TriggerRun(sm.streamCtx, taskName, params, "ui")
@@ -392,7 +339,6 @@ func (sm *StreamManager) TriggerRun(taskName string, params map[string]*string, 
 	}
 }
 
-// RestartService cancels and restarts every instance of a service.
 func (sm *StreamManager) RestartService(taskName string) tea.Cmd {
 	return func() tea.Msg {
 		err := sm.client.RestartTask(sm.streamCtx, taskName, "ui")
@@ -400,7 +346,6 @@ func (sm *StreamManager) RestartService(taskName string) tea.Cmd {
 	}
 }
 
-// StopService stops a service until it is started again or the daemon restarts.
 func (sm *StreamManager) StopService(taskName string) tea.Cmd {
 	return func() tea.Msg {
 		err := sm.client.StopTask(sm.streamCtx, taskName)
@@ -408,7 +353,6 @@ func (sm *StreamManager) StopService(taskName string) tea.Cmd {
 	}
 }
 
-// StopRun stops one running execution of taskName.
 func (sm *StreamManager) StopRun(runID, taskName string) tea.Cmd {
 	return func() tea.Msg {
 		err := sm.client.StopRun(sm.streamCtx, runID)
@@ -416,8 +360,7 @@ func (sm *StreamManager) StopRun(runID, taskName string) tea.Cmd {
 	}
 }
 
-// DeleteRun soft-deletes one run through the same bulk selector the Web UI
-// uses, so both surfaces exercise one delete path.
+// DeleteRun uses the bulk selector like the Web UI, so both share one delete path.
 func (sm *StreamManager) DeleteRun(runID, taskName string) tea.Cmd {
 	return func() tea.Msg {
 		_, err := sm.client.BulkDeleteRuns(sm.streamCtx, model.RunSelector{IDs: []string{runID}})
@@ -425,7 +368,6 @@ func (sm *StreamManager) DeleteRun(runID, taskName string) tea.Cmd {
 	}
 }
 
-// FetchRun loads one run by ID for opening in the exec view.
 func (sm *StreamManager) FetchRun(runID string) tea.Cmd {
 	return func() tea.Msg {
 		run, err := sm.client.GetRun(sm.streamCtx, runID)
@@ -433,7 +375,6 @@ func (sm *StreamManager) FetchRun(runID string) tea.Cmd {
 	}
 }
 
-// bulkAction wraps a bulk client call as a tea.Cmd yielding a BulkActionMsg.
 func (sm *StreamManager) bulkAction(verb string, fn func() (int, error)) tea.Cmd {
 	return func() tea.Msg {
 		n, err := fn()
@@ -441,11 +382,9 @@ func (sm *StreamManager) bulkAction(verb string, fn func() (int, error)) tea.Cmd
 	}
 }
 
-// FetchDashboardRuns loads what the dashboard shows of the run list: the
-// count of every run recorded and the running runs.
 func (sm *StreamManager) FetchDashboardRuns() tea.Cmd {
 	return func() tea.Msg {
-		// One row is enough: the call is only for the count of every run.
+		// Only the total is used.
 		_, total, err := sm.client.ListRuns(sm.streamCtx, apiclient.RunsParams{Limit: 1})
 		if err != nil {
 			return uikit.DashboardRunsMsg{Err: err}
@@ -457,8 +396,7 @@ func (sm *StreamManager) FetchDashboardRuns() tea.Cmd {
 	}
 }
 
-// FetchRunActivity loads the dashboard's runs-per-hour chart for the day
-// ending with the current hour.
+// FetchRunActivity loads runs per hour for the day ending with the current hour.
 func (sm *StreamManager) FetchRunActivity() tea.Cmd {
 	return func() tea.Msg {
 		a, err := sm.client.GetRunActivity(sm.streamCtx, dashboard.ActivityWindowStart(time.Now()), dashboard.ActivityHours)
@@ -466,18 +404,10 @@ func (sm *StreamManager) FetchRunActivity() tea.Cmd {
 	}
 }
 
-// taskSummaryWindow is how many recent runs FetchTaskSummary classifies for the
-// on-demand task-detail panel. The all-time total comes from the same response's
-// row count; the success/failed breakdown is over this recent window so the
-// panel reflects current health rather than an all-time tally skewed by ancient
-// failures.
+// taskSummaryWindow is how many recent runs the task panel's success and failure
+// counts cover, so old failures don't skew them. The total is all-time.
 const taskSummaryWindow = 100
 
-// FetchTaskSummary returns a command that loads the per-task health figures for
-// the task-detail panel: the all-time run count plus a success/failed/other
-// breakdown over the most recent runs. It reuses the existing per-task runs
-// endpoint rather than a dedicated aggregate, so no new server surface is
-// needed.
 func (sm *StreamManager) FetchTaskSummary(taskName string) tea.Cmd {
 	if taskName == "" {
 		return nil
@@ -496,12 +426,9 @@ func (sm *StreamManager) FetchTaskSummary(taskName string) tea.Cmd {
 	}
 }
 
-// summarizeTaskRuns classifies a newest-first page of runs into the
-// success/failed/other breakdown the task-detail panel shows. It is pure so the
-// classification is testable without a client, and it reads the run's persisted
-// IsFailure bit (the task's `failures` policy applied at termination) so it can
-// never drift from every other failure readout. Runs must be ordered
-// newest-first so the first failure encountered is the most recent.
+// summarizeTaskRuns classifies runs by their persisted IsFailure bit, so it can't
+// drift from other failure readouts. runs must be newest-first, so the first
+// failure is the latest.
 func summarizeTaskRuns(taskName string, runs []model.Run, total int64) uikit.TaskSummaryMsg {
 	msg := uikit.TaskSummaryMsg{TaskName: taskName, Total: total, Window: len(runs)}
 	for i := range runs {
@@ -527,7 +454,6 @@ func summarizeTaskRuns(taskName string, runs []model.Run, total int64) uikit.Tas
 	return msg
 }
 
-// FetchMetricsHistory returns a command that fetches historical system metrics.
 func (sm *StreamManager) FetchMetricsHistory() tea.Cmd {
 	return func() tea.Msg {
 		samples, err := sm.client.GetMetricsHistory(sm.streamCtx)
@@ -535,15 +461,13 @@ func (sm *StreamManager) FetchMetricsHistory() tea.Cmd {
 	}
 }
 
-// listenSSE waits for the next event from the SSE channel.
 func listenSSE(ch <-chan apiclient.RunStreamEvent) tea.Cmd {
 	return listenChannel(ch, func(event apiclient.RunStreamEvent) tea.Msg {
 		return uikit.SSEEventMsg{Event: event}
 	}, uikit.SSEDisconnectedMsg{})
 }
 
-// listenLogStream waits for the next message from the line-based SSE channel.
-// The stream's end, clean or not, arrives as a LogDoneMsg.
+// listenLogStream reports the stream's end, clean or not, as a LogDoneMsg.
 func listenLogStream(runID string, ch <-chan apiclient.LogStreamMsg) tea.Cmd {
 	return listenChannel(ch, func(msg apiclient.LogStreamMsg) tea.Msg {
 		switch msg.Kind {
@@ -554,7 +478,6 @@ func listenLogStream(runID string, ch <-chan apiclient.LogStreamMsg) tea.Cmd {
 	}, uikit.LogDoneMsg{RunID: runID})
 }
 
-// SubscribeDaemonLogs connects to the daemon log SSE stream.
 func (sm *StreamManager) SubscribeDaemonLogs() tea.Cmd {
 	return func() tea.Msg {
 		ch, err := sm.client.StreamDaemonLogs(sm.streamCtx)
@@ -565,13 +488,11 @@ func (sm *StreamManager) SubscribeDaemonLogs() tea.Cmd {
 	}
 }
 
-// OnDaemonLogConnected stores the channel and returns a command to start listening.
 func (sm *StreamManager) OnDaemonLogConnected(ch <-chan string) tea.Cmd {
 	sm.daemonLogCh = ch
 	return listenDaemonLog(ch)
 }
 
-// ContinueListeningDaemonLog returns a command to listen for the next daemon log line.
 func (sm *StreamManager) ContinueListeningDaemonLog() tea.Cmd {
 	if sm.daemonLogCh != nil {
 		return listenDaemonLog(sm.daemonLogCh)
@@ -579,7 +500,6 @@ func (sm *StreamManager) ContinueListeningDaemonLog() tea.Cmd {
 	return nil
 }
 
-// FetchUnreadCount returns a command that loads the snapshot unread count.
 func (sm *StreamManager) FetchUnreadCount() tea.Cmd {
 	return func() tea.Msg {
 		count, err := sm.client.UnreadNotificationCount(sm.streamCtx)
@@ -587,15 +507,14 @@ func (sm *StreamManager) FetchUnreadCount() tea.Cmd {
 	}
 }
 
-// FetchNotifications returns a command that loads the most recent page of
-// notifications. The result seeds the panel so the expanded view isn't empty
-// while the SSE stream waits for new events.
+// FetchNotifications loads the latest page, so the panel isn't empty until a new
+// event arrives.
 func (sm *StreamManager) FetchNotifications() tea.Cmd {
 	return sm.fetchNotifications(false)
 }
 
-// RefreshNotifications reloads the most recent page after a reconnect resync,
-// updating rows already in the panel as well as adding missed ones.
+// RefreshNotifications reloads that page after a reconnect, also updating rows
+// already in the panel.
 func (sm *StreamManager) RefreshNotifications() tea.Cmd {
 	return sm.fetchNotifications(true)
 }
@@ -610,12 +529,10 @@ func (sm *StreamManager) fetchNotifications(resync bool) tea.Cmd {
 	}
 }
 
-// MarkNotificationRead persists a single notification's read state.
 func (sm *StreamManager) MarkNotificationRead(id string) tea.Cmd {
 	return sm.setNotificationRead(id, true)
 }
 
-// MarkNotificationUnread clears a single notification's read state.
 func (sm *StreamManager) MarkNotificationUnread(id string) tea.Cmd {
 	return sm.setNotificationRead(id, false)
 }
@@ -633,9 +550,8 @@ func (sm *StreamManager) setNotificationRead(id string, read bool) tea.Cmd {
 	}
 }
 
-// MarkAllNotificationsRead persists a "mark every unread row read" action. The
-// panel clears its badge optimistically; on failure the next SSE unread-count
-// event re-syncs, so this only surfaces an error to the debug log.
+// MarkAllNotificationsRead only logs an error: the panel cleared its badge
+// already, and the next unread-count event re-syncs it.
 func (sm *StreamManager) MarkAllNotificationsRead() tea.Cmd {
 	return func() tea.Msg {
 		if err := sm.client.MarkAllNotificationsRead(sm.streamCtx); err != nil {

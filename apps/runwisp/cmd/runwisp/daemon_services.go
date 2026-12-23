@@ -35,7 +35,6 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/version"
 )
 
-// daemonServices holds all long-lived services created during daemon startup.
 type daemonServices struct {
 	DB               *storage.SQLiteDatabase
 	EventBus         *events.Bus
@@ -51,38 +50,32 @@ type daemonServices struct {
 	MemoryReclaimer  *runtime.MemoryReclaimer
 	DebugServer      *debugServer
 	Notify           *liveNotify
-	// DetectedURL is the Web UI address of the latest Web UI sign-in, the
-	// notification link base when [daemon] external_url is unset.
+	// DetectedURL is the notification link base when external_url is unset.
 	DetectedURL    *detectedURL
 	ScheduleResult runtime.ScheduleResult
 	CrashedRuns    int64
 	PendingSummary uikit.PendingRunsSummary
 	CatchUpResult  runtime.CatchUpResult
-	// TaskShutdownTimeout is [daemon] shutdown_timeout, read at shutdown. Atomic
-	// because a reload can change it from another goroutine.
+	// TaskShutdownTimeout is atomic because a reload can change it from another
+	// goroutine.
 	TaskShutdownTimeout atomic.Int64
-	// KillOnShutdown skips every graceful stop: shutdown SIGKILLs all runs at
-	// once. Set for `runwisp demo`, whose data is throwaway.
+	// KillOnShutdown SIGKILLs all runs at once on shutdown. Set for `runwisp demo`,
+	// whose data is throwaway.
 	KillOnShutdown bool
-	// ServiceLaunchCancel aborts the background depends_on launcher goroutines.
-	// Called at the start of graceful shutdown so a dependent still waiting on a
-	// dependency doesn't start mid-teardown. Services are supervised in both
-	// standalone and station mode, so this is always a real cancel.
+	// ServiceLaunchCancel aborts the depends_on launchers at shutdown, so a waiting
+	// service doesn't start mid-teardown. Never nil.
 	ServiceLaunchCancel context.CancelFunc
-	// StartServices brings services up to their desired instance count. Call
-	// it once, after the station bridge subscribed: a service run that starts
-	// before is never reported, so the station can't open it.
+	// StartServices must be called once, after the station bridge subscribed: an
+	// earlier service run would never be reported to the station.
 	StartServices func()
-	// InitWarnings holds non-fatal warnings collected during service init
-	// (notify subsystem failures, scheduler start hiccups, etc.) so the
-	// caller can render them inside the startup banner instead of having
-	// them slog out and fragment the banner above it.
+	// InitWarnings are rendered inside the startup banner instead of breaking it up
+	// as log lines.
 	InitWarnings []string
-	// UnfinishedRuns are the ids of the runs the previous daemon left running
-	// or pending, for the station client to settle (station.Client.Recover).
+	// UnfinishedRuns are the runs the previous daemon left running or pending, for
+	// the station client to settle.
 	UnfinishedRuns []string
-	// StopStationBridge stops recording station updates; shutdown calls it
-	// once the runtime drained. nil without a station client.
+	// StopStationBridge is called once the runtime drained. nil without a station
+	// client.
 	StopStationBridge func()
 }
 
@@ -91,9 +84,8 @@ func (svc *daemonServices) UsageChunks(ctx context.Context, runID string) ([]mod
 	return svc.Usage.Chunks(ctx, runID, svc.DB.UsageChunks)
 }
 
-// RecordUsage adds a metrics sample to the machine history, with RunWisp's own
-// use and each task's, and has the run histories written right away while the
-// machine is strained.
+// RecordUsage adds a sample to the machine history and has the run histories
+// written right away while the machine is strained.
 func (svc *daemonServices) RecordUsage(s model.MetricsSample) {
 	if !s.HostMetrics {
 		return // no host backend: the sample is the daemon's own heap
@@ -102,18 +94,12 @@ func (svc *daemonServices) RecordUsage(s model.MetricsSample) {
 	svc.Usage.SetUrgent(svc.UsageHistory.Record(time.Now(), m, procstat.Self(), svc.Usage.TaskReadings()))
 }
 
-// ReadUsageHistory returns the machine history from since to until.
 func (svc *daemonServices) ReadUsageHistory(ctx context.Context, since, until time.Time) (model.UsageHistory, error) {
 	return svc.UsageHistory.Read(ctx, since, until, svc.DB.UsageHistory)
 }
 
-// initDaemonServices creates and wires together the core daemon services.
-// db must already be open; initDaemonServices marks crashed runs and then
-// builds all higher-level services on top of it.
+// initDaemonServices marks crashed runs, then builds the services on top of db.
 func initDaemonServices(ctx context.Context, cfg *daemonConfig, db *storage.SQLiteDatabase, mode daemonMode, f Flags) (*daemonServices, error) {
-	// initWarnings accumulates non-fatal startup hiccups so the caller can
-	// render them inside the banner instead of emitting slog.Warn lines that
-	// would print before the banner exists.
 	var initWarnings []string
 	addWarning := func(format string, args ...any) {
 		initWarnings = append(initWarnings, fmt.Sprintf(format, args...))
@@ -134,8 +120,8 @@ func initDaemonServices(ctx context.Context, cfg *daemonConfig, db *storage.SQLi
 	exec := initExecutor(cfg.Config, eventBus, f.LogDir(), cfg.Fingerprint, usage, apps)
 
 	taskManager, tasksMap := initTaskManager(cfg, db, exec, eventBus)
-	// Usage writes are small, and the last ones come at shutdown, when the
-	// queue cancels its context: a write already started must still finish.
+	// A usage write already started must finish even when the queue cancels its
+	// context at shutdown.
 	usage.OnFlush(func(chunks []model.UsageChunk) {
 		taskManager.Persist(func(ctx context.Context) {
 			if err := db.SaveUsageChunks(context.WithoutCancel(ctx), chunks); err != nil {
@@ -151,26 +137,21 @@ func initDaemonServices(ctx context.Context, cfg *daemonConfig, db *storage.SQLi
 		})
 	})
 	apps.ControlServices(taskManager)
-	// Single guarded owner of the live task set. Boot-only helpers below still
-	// read the bare tasksMap (no reload can race them yet); long-lived readers
-	// (retention, server, station snapshot) and the reconciler go through the
-	// registry so a later `runwisp reload` mutation is race-free.
+	// The one guarded owner of the live task set. Only boot helpers below may read
+	// the bare tasksMap, as no reload can race them yet.
 	tasks := runtime.NewTaskRegistry(tasksMap)
 
-	// Health check crons without their own timezone run in the daemon zone, and
-	// services run in every mode, so the manager needs it even with no
-	// scheduler. Load validated the name, so this fails only on a host missing
-	// its zoneinfo database.
+	// Needed in every mode: health check crons without their own timezone use the
+	// daemon zone. The name is validated, so this fails only on a host without a
+	// zoneinfo database.
 	schedLoc, err := config.ResolveTimezone("daemon.timezone", cfg.Config.Scheduler.Timezone)
 	if err != nil {
 		return nil, err
 	}
 	taskManager.SetDaemonLocation(schedLoc)
 
-	// Resolving a prior crash's stale run state (marking crashed runs terminal,
-	// then resuming/queuing/skipping whatever was left pending) is a boot
-	// invariant in every mode, not just standalone — station mode still owns the
-	// same local run rows and must not leave them stuck at 'pending' forever.
+	// Needed in every mode: station mode owns the same local run rows and must not
+	// leave them stuck at 'pending'.
 	pendingSummary := resumePendingRuns(ctx, db, taskManager)
 
 	var boot standaloneBoot
@@ -178,10 +159,8 @@ func initDaemonServices(ctx context.Context, cfg *daemonConfig, db *storage.SQLi
 		boot = startStandaloneScheduling(ctx, db, taskManager, tasksMap, schedLoc, &initWarnings)
 	}
 
-	// Services come up in both modes, but only once the caller calls
-	// StartServices (see the field). Autostart is honored by the supervisor
-	// (NewSupervisor's isStopped = !Autostart), so a non-autostart service boots
-	// stopped: StartServiceInstances no-ops on a stopped supervisor.
+	// Services start only once the caller calls StartServices. A non-autostart
+	// service boots stopped, so StartServiceInstances no-ops on it.
 	launchCtx, serviceLaunchCancel := context.WithCancel(ctx)
 
 	retentionCleaner := initRetentionCleaner(cfg, db, tasks, f.LogDir(), eventBus)
@@ -198,10 +177,8 @@ func initDaemonServices(ctx context.Context, cfg *daemonConfig, db *storage.SQLi
 	notifyLive := startNotify(cfg, db, detected, eventBus, addWarning)
 
 	if mode == modeStandalone {
-		// Run catch-up now that notify is subscribed, so a missed-run gap
-		// detected from persisted history raises a run.missed alert instead of
-		// emitting into a bus nobody is listening on yet. Uses the anchor
-		// snapshot captured before the scheduler/run_on_start could taint it.
+		// Catch-up runs after notify subscribed, so a missed-run gap raises an alert. It
+		// uses the anchors captured before this boot could create any run.
 		boot.catchUpResult = runMissedTickCatchUp(tasksMap, taskManager, boot.catchUpNow, boot.schedLoc, boot.catchUpAnchors, boot.catchUpSnapshotErrors)
 	}
 
@@ -235,49 +212,36 @@ func initDaemonServices(ctx context.Context, cfg *daemonConfig, db *storage.SQLi
 	return svc, nil
 }
 
-// standaloneBoot collects the per-boot results produced only in standalone
-// mode (scheduling, pending-run resume, run_on_start, missed-tick catch-up) so
-// initDaemonServices can fold them into the returned daemonServices.
+// standaloneBoot collects the boot results produced only in standalone mode.
 type standaloneBoot struct {
 	scheduler     *runtime.Scheduler
 	schedLoc      *time.Location
 	schedResult   runtime.ScheduleResult
 	catchUpResult runtime.CatchUpResult
-	// catchUpNow and catchUpAnchors/catchUpSnapshotErrors are captured by
-	// SnapshotCatchupAnchors before the scheduler starts or run_on_start
-	// fires — see the comment in startStandaloneScheduling. The deferred
-	// runMissedTickCatchUp call (after notify subscribes) consumes them.
+	// Captured before the scheduler starts, consumed by runMissedTickCatchUp once
+	// notify has subscribed.
 	catchUpNow            time.Time
 	catchUpAnchors        map[string]time.Time
 	catchUpSnapshotErrors int
 }
 
-// startStandaloneScheduling brings up the scheduler and fires run_on_start
-// tasks — the standalone-only boot steps that run before notify subscribes.
-// Pending-run resume happens earlier in initDaemonServices, in every mode, not
-// here. It returns the collected results; non-fatal hiccups are appended to
-// warnings. Service instances are launched separately by initDaemonServices in
-// both modes.
+// startStandaloneScheduling starts the scheduler and fires run_on_start tasks,
+// before notify subscribes. Non-fatal problems are appended to warnings.
 func startStandaloneScheduling(ctx context.Context, db *storage.SQLiteDatabase, taskManager runtime.TaskManager, tasksMap map[string]*model.Task, schedLoc *time.Location, warnings *[]string) standaloneBoot {
 	var boot standaloneBoot
 	boot.schedLoc = schedLoc
 
-	// Snapshot catch-up anchors now, before anything below can create a run
-	// for this boot: scheduler.Start() can fire a live tick and
-	// RunStartupTasks always creates a run for run_on_start tasks. Reading
-	// "the last run" any later would pick up that boot-time run instead of
-	// the real last run before the daemon went down, silently hiding the
-	// downtime gap catch-up exists to detect. runMissedTickCatchUp consumes
-	// this snapshot later, once notify has subscribed.
+	// Snapshot the catch-up anchors before anything below can create a run. Later,
+	// "the last run" would be one from this boot, hiding the downtime gap catch-up
+	// exists to detect.
 	boot.catchUpNow = time.Now()
 	boot.catchUpAnchors, boot.catchUpSnapshotErrors = runtime.SnapshotCatchupAnchors(ctx, db, tasksMap, boot.catchUpNow)
 
 	scheduler := runtime.NewScheduler(taskManager, tasksMap, schedLoc, nil)
 	taskManager.SetSchedulePaused(scheduler.IsPaused)
 	boot.scheduler = scheduler
-	// Restore operator schedule pauses before the first tick can fire. A read
-	// failure is not fatal (the daemon must boot), but it does mean paused
-	// tasks will fire, so it is surfaced as a warning.
+	// Restore operator pauses before the first tick can fire. A read failure must not
+	// stop the boot, but paused tasks will then fire, so it is a warning.
 	cleared, err := scheduler.RestorePauses(ctx, db)
 	if err != nil {
 		*warnings = append(*warnings, fmt.Sprintf("Failed to restore paused schedules (paused tasks will fire): %v", err))
@@ -289,9 +253,7 @@ func startStandaloneScheduling(ctx context.Context, db *storage.SQLiteDatabase, 
 	}
 	boot.schedResult = schedResult
 
-	// Fire run_on_start tasks once at boot, before notify so a boot-triggered
-	// run doesn't page. Catch-up (which pages on missed runs) is deferred to
-	// after notify starts so run.missed events reach a subscriber.
+	// Fired before notify starts, so a boot-triggered run doesn't page.
 	runOnStartResult := runtime.RunStartupTasks(ctx, tasksMap, taskManager, db, bootid.Current(), scheduler.IsPaused)
 	if runOnStartResult.Errors > 0 {
 		slog.Warn("run_on_start firing completed with errors",
@@ -303,9 +265,8 @@ func startStandaloneScheduling(ctx context.Context, db *storage.SQLiteDatabase, 
 	return boot
 }
 
-// startNotify initializes the notify subsystem and starts its service, routing
-// an init failure to a warning (non-fatal: the daemon must boot even when
-// notify is misconfigured).
+// startNotify turns an init failure into a warning: the daemon must boot even
+// with notify misconfigured.
 func startNotify(cfg *daemonConfig, db *storage.SQLiteDatabase, detected *detectedURL, eventBus *events.Bus, addWarning func(string, ...any)) *liveNotify {
 	live := newLiveNotify()
 	templates, err := readNotifyTemplates(cfg.Config.Notify, os.ReadFile)
@@ -321,11 +282,8 @@ func startNotify(cfg *daemonConfig, db *storage.SQLiteDatabase, detected *detect
 	return live
 }
 
-// runMissedTickCatchUp runs missed-tick catch-up and narrates the outcome via
-// slog only when something went wrong; the banner already shows the triggered
-// total, so default-verbosity INFO output stays uncluttered. now and anchors
-// come from startStandaloneScheduling's SnapshotCatchupAnchors call, captured
-// before the scheduler or run_on_start could create a run for this boot.
+// runMissedTickCatchUp logs only failures, as the banner shows the triggered
+// total. now and anchors were captured before this boot could create a run.
 func runMissedTickCatchUp(tasksMap map[string]*model.Task, taskManager runtime.TaskManager, now time.Time, schedLoc *time.Location, anchors map[string]time.Time, snapshotErrors int) runtime.CatchUpResult {
 	catchUpResult := runtime.RunMissedTickCatchUp(tasksMap, taskManager, now, schedLoc, anchors, snapshotErrors)
 	if catchUpResult.Errors > 0 {
@@ -338,9 +296,8 @@ func runMissedTickCatchUp(tasksMap map[string]*model.Task, taskManager runtime.T
 	return catchUpResult
 }
 
-// initExecutor builds the routing executor. sampler may be nil (one-shot CLI
-// runs, which display no resource usage).
-// sdk serves sdk units; nil where no app can connect (`runwisp run`).
+// initExecutor: sampler may be nil (one-shot CLI runs), and sdk is nil where no
+// app can connect.
 func initExecutor(cfg *config.Config, eventBus *events.Bus, logDir, fingerprint string, sampler *procstat.Sampler, sdk executor.Backend) *executor.RoutingExecutor {
 	return executor.New(executor.Options{
 		LogDir:                 logDir,
@@ -367,10 +324,8 @@ func initTaskManager(cfg *daemonConfig, db storage.RunRepository, exec executor.
 		if dbErr == nil {
 			return
 		}
-		// During graceful shutdown the persist context is cancelled out from
-		// under in-flight runs — that is expected, not a real persistence
-		// failure. Demote to DEBUG so a clean Ctrl+C doesn't read like a
-		// database fault; genuine DB errors still surface at ERROR.
+		// Shutdown cancels the persist context under in-flight runs. That is expected and
+		// must not read like a database fault.
 		if errors.Is(dbErr, context.Canceled) {
 			slog.Debug("Skipped persisting run during shutdown", "id", run.ID)
 			return
@@ -395,31 +350,22 @@ func initRetentionCleaner(cfg *daemonConfig, db storage.RunRepository, tasks *ru
 	return cleaner
 }
 
-// graceWindow extends a dependency's healthy_after to bound how long a
-// dependent waits for it at boot. A dependent that doesn't see its dep go
-// healthy within dep.HealthyAfter+graceWindow starts anyway with a WARN — the
-// "nothing silently fails" rule means depends_on never deadlocks boot. It is
-// deliberately not a TOML key: the window is derived from the dep's own
-// healthy_after so operators tune readiness in one place. That holds with a
-// health_check too, where healthy_after is the deadline for its first pass.
+// graceWindow extends a dependency's healthy_after. A dependent whose dependency
+// isn't healthy by then starts anyway with a WARN, so depends_on never deadlocks
+// boot. No TOML key on purpose: operators tune healthy_after.
 const graceWindow = 5 * time.Second
 
-// startServiceInstances brings every service up to its desired instance count
-// at boot, honouring depends_on. Each service launches in its own goroutine
-// that first waits for its direct dependencies to become healthy (bounded —
-// see graceWindow), then starts its instances. Launching in the background
-// keeps daemon boot non-blocking; the readiness gates, not the spawn order,
-// enforce ordering. ctx is cancelled at shutdown so a dependent still waiting
-// on a dependency bails instead of starting mid-teardown.
+// startServiceInstances launches each service in its own goroutine, which waits
+// for its dependencies, so boot doesn't block. ctx is cancelled at shutdown so
+// waiting ones bail out.
 func startServiceInstances(ctx context.Context, taskManager runtime.TaskManager, tasksMap map[string]*model.Task) {
 	for _, task := range orderServicesForStart(tasksMap) {
 		go launchServiceWhenReady(ctx, taskManager, tasksMap, task)
 	}
 }
 
-// launchServiceWhenReady blocks until every direct dependency of task is
-// healthy (or its bounded window elapses), then starts the service. If ctx is
-// cancelled (daemon shutting down) it returns without starting.
+// launchServiceWhenReady waits until every direct dependency is healthy or its
+// bounded window elapses, then starts the service, unless ctx is cancelled.
 func launchServiceWhenReady(ctx context.Context, taskManager runtime.TaskManager, tasksMap map[string]*model.Task, task *model.Task) {
 	for _, dep := range task.DependsOn {
 		window := graceWindow
@@ -430,7 +376,6 @@ func launchServiceWhenReady(ctx context.Context, taskManager runtime.TaskManager
 		err := taskManager.WaitServiceHealthy(depCtx, dep)
 		cancel()
 		if ctx.Err() != nil {
-			// Daemon is shutting down — do not start anything.
 			return
 		}
 		if err != nil {
@@ -443,13 +388,9 @@ func launchServiceWhenReady(ctx context.Context, taskManager runtime.TaskManager
 	}
 }
 
-// orderServicesForStart returns the service tasks in deterministic spawn order:
-// ascending priority, then name as a stable tiebreak. Ranging a Go map is
-// randomised, so without this the goroutine spawn order (and thus which
-// independent service grabs a shared port first) would differ run to run.
-// Non-service tasks are dropped. depends_on ordering is enforced by the
-// readiness gates in launchServiceWhenReady, not here — this only breaks ties
-// between services that are independently startable.
+// orderServicesForStart sorts services by priority, then name, so the spawn order
+// doesn't vary with map iteration. depends_on is enforced in
+// launchServiceWhenReady, not here.
 func orderServicesForStart(tasksMap map[string]*model.Task) []*model.Task {
 	services := make([]*model.Task, 0, len(tasksMap))
 	for _, task := range tasksMap {
@@ -463,12 +404,9 @@ func orderServicesForStart(tasksMap map[string]*model.Task) []*model.Task {
 	return services
 }
 
-// serviceStopLayers groups services for shutdown: every service in a layer
-// stops at once, and the layers run in reverse-dependency order, so a service
-// stops only after everything that depends on it has. A service nothing
-// depends on lands in the first layer; any other lands one layer after its
-// latest dependent. Within a layer the order is deterministic (reversed
-// topological start order). depends_on is validated acyclic.
+// serviceStopLayers groups services for shutdown: a service stops only after
+// everything that depends on it, one layer after its latest dependent. The order
+// within a layer is deterministic. depends_on is validated acyclic.
 func serviceStopLayers(tasksMap map[string]*model.Task) [][]*model.Task {
 	order := topoStartOrder(tasksMap)
 	slices.Reverse(order) // every dependent before what it depends on
@@ -487,10 +425,8 @@ func serviceStopLayers(tasksMap map[string]*model.Task) [][]*model.Task {
 	return layers
 }
 
-// topoStartOrder returns services so each appears after all services it depends
-// on (dependencies first). DFS post-order over the priority/name-sorted roots
-// gives a deterministic, dependency-respecting order; the visited set also
-// guards the (validated-impossible) cyclic case.
+// topoStartOrder returns services with dependencies first, in a deterministic
+// order.
 func topoStartOrder(tasksMap map[string]*model.Task) []*model.Task {
 	roots := orderServicesForStart(tasksMap)
 	byName := make(map[string]*model.Task, len(roots))
@@ -519,16 +455,10 @@ func topoStartOrder(tasksMap map[string]*model.Task) []*model.Task {
 	return ordered
 }
 
-// stopOrphanedRuns stops the process groups of runs the previous daemon left
-// running. A daemon killed outside a service manager (kill -9 from a shell)
-// takes nothing with it: each run leads its own process group, so a job that
-// isn't writing output keeps going. Left alive, it would run on next to the
-// copy the next firing starts, which on_overlap can't see. Runs here are about
-// to be marked crashed, so their processes go too, like under systemd's
-// KillMode=mixed, but through each task's own stop ladder. The groups stop in
-// parallel and each grace window is capped at limit, so boot waits at most
-// that long. Each stopped run gets a line in its own log, so the run page
-// shows it outlived the crash. Best effort: a failed query only skips this.
+// stopOrphanedRuns stops the process groups a killed daemon left running;
+// otherwise a job would run next to the copy the next firing starts, which
+// on_overlap can't see. Each uses its task's stop ladder, in parallel and capped
+// at limit. Best effort: a failed query only skips this.
 func stopOrphanedRuns(ctx context.Context, db storage.RunRepository, tasks []model.Task, logDir string, limit time.Duration) {
 	runs, err := db.GetRunningRuns(ctx)
 	if err != nil {
@@ -556,8 +486,7 @@ func stopOrphanedRuns(ctx context.Context, db storage.RunRepository, tasks []mod
 	wg.Wait()
 }
 
-// unfinishedRunIDs lists the runs still running or pending, before boot marks
-// them crashed or resumes them: the previous daemon's unfinished runs.
+// unfinishedRunIDs must run before boot marks or resumes those runs.
 func unfinishedRunIDs(ctx context.Context, db storage.RunRepository) []string {
 	var ids []string
 	for _, list := range []func(context.Context) ([]model.Run, error){db.GetRunningRuns, db.GetPendingRuns} {
@@ -572,17 +501,9 @@ func unfinishedRunIDs(ctx context.Context, db storage.RunRepository) []string {
 	return ids
 }
 
-// markCrashedRunsWithRetry marks crash-orphaned runs terminal, retrying a
-// small bounded number of times: this runs once, synchronously, at boot, so a
-// transient DB error (e.g. SQLite busy) shouldn't permanently skip crash
-// recovery for the whole boot.
-//
-// If every attempt fails it returns an error rather than swallowing it: crash
-// recovery is a boot precondition (invariant — a run in flight at crash time
-// must be marked interrupted). Proceeding would leave those rows stuck at
-// 'running' forever, and once the scheduler starts new runs a later sweep can
-// no longer tell a genuine live run from a crash orphan — so the caller aborts
-// boot, which surfaces the failure loudly instead of hiding a phantom run.
+// markCrashedRunsWithRetry marks crash-orphaned runs terminal, retrying transient
+// database errors. If it still fails, the caller aborts boot: once new runs start,
+// a live run can no longer be told from an orphan stuck at 'running'.
 func markCrashedRunsWithRetry(ctx context.Context, db storage.RunRepository) (int64, error) {
 	const maxAttempts = 3
 	const retryDelay = 100 * time.Millisecond
@@ -621,9 +542,7 @@ func resumePendingRuns(ctx context.Context, db storage.RunRepository, taskManage
 	}
 }
 
-// buildDaemonInfo assembles static identity and capability info for the API.
-// configLoadedAt is when the boot path snapshotted runwisp.toml; the dynamic
-// config_stale flag is injected per request by the server, not stored here.
+// buildDaemonInfo omits config_stale, which the server injects per request.
 func buildDaemonInfo(cfg *daemonConfig, svc *daemonServices, configLoadedAt time.Time, port int) *model.DaemonInfo {
 	tasks, capInfos := liveTaskInfo(svc)
 
@@ -653,9 +572,8 @@ func buildDaemonInfo(cfg *daemonConfig, svc *daemonServices, configLoadedAt time
 	}
 }
 
-// liveTaskInfo is the reload-sensitive part of DaemonInfo: the TOML task list,
-// sorted by name, and the capabilities, whose config entry follows that list
-// (a reload can add the first task or remove the last one).
+// liveTaskInfo is the part of DaemonInfo a reload changes: the tasks sorted by
+// name, and the capabilities, whose config entry depends on them.
 func liveTaskInfo(svc *daemonServices) ([]model.Task, []model.CapInfo) {
 	snapshot := svc.Tasks.Snapshot()
 	taskNames := slices.Sorted(maps.Keys(snapshot))

@@ -11,21 +11,17 @@ import (
 	"syscall"
 )
 
-// restartSignal asks a daemon that no service manager owns to restart in
-// place: it shuts down gracefully, then main re-executes the binary under the
-// same PID. `runwisp restart` sends it. The process never exits, so a Docker
-// container (whose main process the daemon is) or the terminal it runs in
-// keeps going.
+// restartSignal asks the daemon to shut down gracefully and re-execute itself
+// under the same PID. The process never exits, so the Docker container or
+// terminal it runs in keeps going.
 const restartSignal = syscall.SIGUSR2
 
-// errRestartInPlace is what runDaemon returns once a restart-in-place shutdown
-// has finished. main re-executes the binary on it; handleCLIError prints
-// nothing.
+// errRestartInPlace tells main to re-execute the binary; handleCLIError prints
+// nothing for it.
 var errRestartInPlace = errors.New("restart in place")
 
-// requestRestart marks the daemon for a restart in place. It refuses (logging
-// why) when the binary to re-execute can't be found, so the daemon keeps
-// running instead of shutting down for good.
+// requestRestart refuses when the binary to re-execute can't be found, so the
+// daemon keeps running instead of shutting down for good.
 func (rt *daemonRuntime) requestRestart() bool {
 	if _, err := reexecPath(); err != nil {
 		slog.Error("restart requested, but the runwisp binary can't be found; still running", "err", err)
@@ -36,8 +32,8 @@ func (rt *daemonRuntime) requestRestart() bool {
 	return true
 }
 
-// restartOutcome turns a clean shutdown into errRestartInPlace when a restart
-// was requested, so main re-executes after the deferred cleanup has run.
+// restartOutcome returns errRestartInPlace instead of re-executing, so the
+// deferred cleanup runs first.
 func (rt *daemonRuntime) restartOutcome(runErr error) error {
 	if runErr == nil && rt.restart.Load() {
 		return errRestartInPlace
@@ -45,10 +41,9 @@ func (rt *daemonRuntime) restartOutcome(runErr error) error {
 	return runErr
 }
 
-// reexecPath is the binary a restart in place runs. It resolves os.Args[0]
-// again rather than using os.Executable, so a PATH entry or symlink an upgrade
-// repointed (Homebrew's Cellar, npm's global bin) picks up the new version
-// instead of a file the upgrade removed.
+// reexecPath resolves os.Args[0] again rather than using os.Executable, so a
+// symlink an upgrade repointed (Homebrew, npm) gives the new version and not a
+// file the upgrade removed.
 func reexecPath() (string, error) {
 	if path, err := exec.LookPath(os.Args[0]); err == nil {
 		return path, nil
@@ -56,8 +51,7 @@ func reexecPath() (string, error) {
 	return os.Executable()
 }
 
-// reexec replaces this process with a fresh run of the same binary, arguments
-// and environment. It only returns on failure.
+// reexec only returns on failure.
 func reexec() error {
 	path, err := reexecPath()
 	if err != nil {

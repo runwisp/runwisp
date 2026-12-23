@@ -17,24 +17,18 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/netguard"
 )
 
-// DebugAddrEnv names the env var that opts into the pprof debug server, e.g.
-// RUNWISP_DEBUG_ADDR=127.0.0.1:6060. Off entirely when unset.
+// DebugAddrEnv opts into the pprof server, e.g. RUNWISP_DEBUG_ADDR=127.0.0.1:6060.
 const DebugAddrEnv = "RUNWISP_DEBUG_ADDR"
 
-// debugServer is an opt-in, loopback-only net/http/pprof endpoint, used to
-// profile memory and CPU (e.g. `go tool pprof http://127.0.0.1:6060/debug/pprof/heap`).
-// It deliberately does NOT ride on the authenticated REST/UI server: profiles
-// expose process memory, and that surface is untrusted (see "Trust model" in
-// AGENTS.md). It is loopback-only and off by default.
+// debugServer is an opt-in, loopback-only pprof endpoint. It must not ride on the
+// REST server: profiles expose process memory, and that surface is untrusted.
 type debugServer struct {
 	srv  *http.Server
 	addr string // actual bound address (host:port), resolved after Listen
 }
 
-// startDebugServer starts the pprof server when RUNWISP_DEBUG_ADDR names a
-// loopback address. Returns nil (no server) when the env var is unset — the
-// common case. A non-loopback address is refused with a warning rather than
-// silently exposing profiles to the network.
+// startDebugServer returns nil when the env var is unset. A non-loopback address
+// is refused with a warning.
 func startDebugServer() *debugServer {
 	addr, ok := os.LookupEnv(DebugAddrEnv)
 	if !ok || addr == "" {
@@ -46,8 +40,6 @@ func startDebugServer() *debugServer {
 	}
 
 	mux := http.NewServeMux()
-	// pprof.Index serves /debug/pprof/ and dispatches the named runtime profiles
-	// (heap, goroutine, allocs, ...) under it; the others are their own handlers.
 	mux.HandleFunc("/debug/pprof/", pprof.Index)
 	mux.HandleFunc("/debug/pprof/cmdline", pprof.Cmdline)
 	mux.HandleFunc("/debug/pprof/profile", pprof.Profile)
@@ -70,8 +62,7 @@ func startDebugServer() *debugServer {
 	return &debugServer{srv: srv, addr: ln.Addr().String()}
 }
 
-// Close shuts the debug server down. Safe on a nil receiver (server never
-// started), so the shutdown path can call it unconditionally.
+// Close is safe on a nil receiver, for when the server was never started.
 func (d *debugServer) Close() {
 	if d == nil || d.srv == nil {
 		return
@@ -83,9 +74,7 @@ func (d *debugServer) Close() {
 	}
 }
 
-// isLoopbackAddr reports whether host:port binds only to loopback. An explicit
-// 127.0.0.1/::1 or "localhost" qualifies; an empty host (":6060" → all
-// interfaces), 0.0.0.0, or any routable IP does not.
+// isLoopbackAddr rejects an empty host, which binds all interfaces.
 func isLoopbackAddr(addr string) bool {
 	host, _, err := net.SplitHostPort(addr)
 	return err == nil && netguard.IsLoopbackHost(host)

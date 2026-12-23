@@ -12,17 +12,13 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
 )
 
-// RunParamsDialog renders a centered, read-only modal listing a run's resolved
-// parameters, one "key = value" per line. It mirrors the daemon's run history —
-// it never *defines* or *edits* params (that's ParamFormDialog, shown on
-// trigger); it only surfaces what a finished/running run was launched with.
+// RunParamsDialog lists the parameters a run was launched with, read-only.
 type RunParamsDialog struct {
 	taskName string
 	lines    []string
 }
 
-// NewRunParamsDialog builds the dialog from a run's resolved param map, sorting
-// by key so the list is stable across renders.
+// NewRunParamsDialog sorts by key so the list is stable across renders.
 func NewRunParamsDialog(taskName string, params map[string]string) *RunParamsDialog {
 	keys := slices.Sorted(maps.Keys(params))
 	lines := make([]string, 0, len(keys))
@@ -32,7 +28,6 @@ func NewRunParamsDialog(taskName string, params map[string]string) *RunParamsDia
 	return &RunParamsDialog{taskName: taskName, lines: lines}
 }
 
-// Update reports whether the dialog should close.
 func (d *RunParamsDialog) Update(msg tea.Msg) (tea.Cmd, bool) {
 	return nil, isTextModalDismiss(msg)
 }

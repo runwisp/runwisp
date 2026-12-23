@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+// Package notifications renders the TUI's Notifications page.
 package notifications
 
 import (
@@ -21,41 +22,31 @@ import (
 )
 
 const (
-	// InitialPageSize matches the web UI's PAGE_SIZE so both
-	// surfaces hydrate from the same initial slice.
+	// InitialPageSize matches the web UI's PAGE_SIZE.
 	InitialPageSize = 50
 
-	// boundaryFlashDuration is how long the cursor row pulses with
-	// an accent background when a navigation keypress can't move the cursor.
 	boundaryFlashDuration = 150 * time.Millisecond
 )
 
-// Panel is the Notifications page: a title band over a scrollable list.
-// Items are tracked by ID so SSE updates mutate in place; the cursor
-// highlights one row at a time inside a bubble's viewport. Read state is
-// per-item (carried on server.NotificationDTO.ReadAt). The sidebar entry
-// shows Badge.
+// Panel is the Notifications page. Items are tracked by ID, so live updates change
+// them in place. Read state is per item.
 type Panel struct {
 	items   map[string]server.NotificationDTO
 	ordered []string // ULIDs DESC
 
 	cursor int // index into `ordered`
 
-	// unread is the server-authoritative count of rows with read_at IS NULL.
-	// It is *replaced* (never delta'd) — seeded once at startup from
-	// /api/notifications/unread-count and overwritten on every SSE event that
-	// carries an unread_count. Local mark-read/unread does NOT touch it; the
-	// next SSE event corrects the badge within ~1 round-trip.
+	// unread is the server's own count, replaced and never adjusted by a delta.
+	// Marking single rows doesn't touch it; the next event with an unread_count does.
 	unread int
 
-	// flashCursorUntil paints the cursor row with an accent background until
-	// this moment, then reverts. Used as boundary feedback when j/k/arrows
-	// can't advance.
+	// flashCursorUntil highlights the cursor row until then, as feedback when a key
+	// can't move the cursor.
 	flashCursorUntil time.Time
 
 	viewport viewport.Model
-	// starts is each row's first line in the list, from the last rebuild:
-	// the selected row is taller, showing its whole body.
+	// starts is each row's first line. Heights differ, as the selected row shows its
+	// whole body.
 	starts []int
 
 	width int
@@ -63,10 +54,8 @@ type Panel struct {
 
 func NewPanel() Panel {
 	vp := viewport.New(viewport.WithWidth(0), viewport.WithHeight(1))
-	// Bubbles' viewport pads visible lines to its Width with unstyled spaces;
-	// without a styled background the trailing pad and any blank rows below
-	// the content render with the terminal's default colour. Apply uikit.ColorBg so
-	// the entire viewport rectangle stays in theme.
+	// The viewport pads with unstyled spaces, which would show the terminal's default
+	// background.
 	vp.Style = lipgloss.NewStyle().Background(uikit.ColorBg)
 	return Panel{
 		items:    make(map[string]server.NotificationDTO),
@@ -74,9 +63,7 @@ func NewPanel() Panel {
 	}
 }
 
-// Upsert applies a created/updated SSE event. Returns true when the panel
-// changed in a way that warrants a repaint. The unread badge is owned by
-// SetUnread (server-driven), not Upsert.
+// Upsert reports whether to repaint. It leaves the badge to SetUnread.
 func (p *Panel) Upsert(n server.NotificationDTO) bool {
 	if n.ID == "" {
 		return false
@@ -99,10 +86,8 @@ func (p *Panel) Upsert(n server.NotificationDTO) bool {
 	return changed
 }
 
-// insertOrdered splices id into p.ordered, newest first, and keeps the cursor pinned to
-// the same notification: an insert at or above the cursor shifts every tracked
-// row down by one, so the cursor must move with it or actions (open, toggle
-// read) would land on the neighbour that slid under the highlight.
+// insertOrdered keeps the cursor on the same notification. Otherwise open or toggle
+// read would hit the neighbour that slid under it.
 func (p *Panel) insertOrdered(id string) {
 	idx := sort.Search(len(p.ordered), func(i int) bool { return p.ordered[i] < id })
 	p.ordered = slices.Insert(p.ordered, idx, id)
@@ -112,14 +97,12 @@ func (p *Panel) insertOrdered(id string) {
 	}
 }
 
-// CursorToTop moves the cursor to the newest notification.
 func (p *Panel) CursorToTop() {
 	p.cursor = 0
 	p.rebuildContent()
 	p.ensureCursorVisible()
 }
 
-// MoveCursor advances the cursor; no-op when empty.
 func (p *Panel) MoveCursor(delta int) bool {
 	if len(p.ordered) == 0 {
 		return false
@@ -134,10 +117,8 @@ func (p *Panel) MoveCursor(delta int) bool {
 	return true
 }
 
-// BumpBoundaryFlash starts a brief visual pulse on the cursor row to confirm
-// that a navigation keypress was received but the cursor was already at a
-// boundary (or the list has only one item). Callers schedule a clear-tick so
-// the panel repaints once the duration elapses.
+// BumpBoundaryFlash shows that a key was received though the cursor couldn't move.
+// Callers schedule ScheduleFlashClear for the repaint.
 func (p *Panel) BumpBoundaryFlash() {
 	if len(p.ordered) == 0 {
 		return
@@ -146,9 +127,7 @@ func (p *Panel) BumpBoundaryFlash() {
 	p.rebuildContent()
 }
 
-// ClearBoundaryFlash repaints if the flash window has fully elapsed. Rapid
-// repeat keypresses extend flashCursorUntil into the future; the guard keeps
-// the most recent flash alive instead of cutting it short.
+// ClearBoundaryFlash does nothing while a later keypress has extended the flash.
 func (p *Panel) ClearBoundaryFlash() {
 	if p.flashCursorUntil.IsZero() {
 		return
@@ -160,21 +139,17 @@ func (p *Panel) ClearBoundaryFlash() {
 	p.rebuildContent()
 }
 
-// flashActive reports whether the boundary flash should currently render.
 func (p *Panel) flashActive() bool {
 	return !p.flashCursorUntil.IsZero() && time.Now().Before(p.flashCursorUntil)
 }
 
-// ScheduleFlashClear returns a tea.Cmd that nudges the panel to
-// repaint after the flash window elapses.
 func ScheduleFlashClear() tea.Cmd {
 	return tea.Tick(boundaryFlashDuration, func(time.Time) tea.Msg {
 		return uikit.NotificationBoundaryFlashClearedMsg{}
 	})
 }
 
-// SelectAt moves the cursor to the notification on line y of the page (the
-// title band comes first); false when none is there.
+// SelectAt takes y relative to the page, title band included.
 func (p *Panel) SelectAt(y int) bool {
 	line := y - uikit.TitleBandHeight
 	if line < 0 || len(p.ordered) == 0 {
@@ -192,7 +167,6 @@ func (p *Panel) SelectAt(y int) bool {
 	return true
 }
 
-// Selected returns the currently-highlighted notification or nil.
 func (p *Panel) Selected() *server.NotificationDTO {
 	if p.cursor < 0 || p.cursor >= len(p.ordered) {
 		return nil
@@ -201,10 +175,8 @@ func (p *Panel) Selected() *server.NotificationDTO {
 	return &n
 }
 
-// SetUnread overwrites the badge with the server's authoritative count.
-// Called from the startup snapshot and from every SSE event that carries an
-// unread_count. Negative values (the server's "query failed" sentinel) are
-// ignored so the badge keeps the last known good value.
+// SetUnread ignores negative values, the server's "query failed" sentinel, so the
+// badge keeps the last good count.
 func (p *Panel) SetUnread(n int) {
 	if n < 0 {
 		return
@@ -213,8 +185,6 @@ func (p *Panel) SetUnread(n int) {
 	p.rebuildContent()
 }
 
-// LoadHistorical seeds the panel with the initial page fetched from the REST
-// list endpoint at startup.
 func (p *Panel) LoadHistorical(items []server.NotificationDTO) bool {
 	changed := false
 	for _, n := range items {
@@ -232,9 +202,8 @@ func (p *Panel) LoadHistorical(items []server.NotificationDTO) bool {
 	return changed
 }
 
-// SyncHistorical refreshes the panel from a server page after a reconnect:
-// unseen rows are inserted and known rows are updated in place, so read state
-// and coalesced counts missed while the stream was down catch up.
+// SyncHistorical refreshes the panel after a reconnect. Known rows are updated too,
+// so read state and coalesced counts catch up.
 func (p *Panel) SyncHistorical(items []server.NotificationDTO) bool {
 	changed := false
 	for _, n := range items {
@@ -245,14 +214,11 @@ func (p *Panel) SyncHistorical(items []server.NotificationDTO) bool {
 	return changed
 }
 
-// RefreshLabels rebuilds the cached viewport content so relative time labels
-// ("5m ago") tick forward without waiting for an SSE event. Cheap: a
-// string-builder pass over the in-memory ordered list.
+// RefreshLabels keeps relative times ("5m ago") ticking without a live event.
 func (p *Panel) RefreshLabels() { p.rebuildContent() }
 
-// MarkReadLocal stamps a single notification's ReadAt. No-op if the id is
-// unknown or the row was already read. The badge does not change here — the
-// authoritative count arrives on the next SSE event.
+// MarkReadLocal reports whether the row changed. The badge waits for the next
+// event.
 func (p *Panel) MarkReadLocal(id string, at time.Time) bool {
 	n, ok := p.items[id]
 	if !ok || n.ReadAt != nil {
@@ -265,9 +231,7 @@ func (p *Panel) MarkReadLocal(id string, at time.Time) bool {
 	return true
 }
 
-// MarkAllReadLocal stamps every still-unread notification's ReadAt and zeroes
-// the badge optimistically. Returns true when anything changed. The
-// authoritative count is corrected by the next SSE unread-count event.
+// MarkAllReadLocal also zeroes the badge; the next unread-count event corrects it.
 func (p *Panel) MarkAllReadLocal(at time.Time) bool {
 	changed := false
 	for id, n := range p.items {
@@ -289,9 +253,8 @@ func (p *Panel) MarkAllReadLocal(at time.Time) bool {
 	return changed
 }
 
-// MarkUnreadLocal clears a single notification's ReadAt. No-op if the id is
-// unknown or the row was already unread. The badge does not change here —
-// the authoritative count arrives on the next SSE event.
+// MarkUnreadLocal reports whether the row changed. The badge waits for the next
+// event.
 func (p *Panel) MarkUnreadLocal(id string) bool {
 	n, ok := p.items[id]
 	if !ok || n.ReadAt == nil {
@@ -303,9 +266,8 @@ func (p *Panel) MarkUnreadLocal(id string) bool {
 	return true
 }
 
-// UnreadIDsForRun returns the IDs of all locally-known notifications attached
-// to the given run that are still unread. Used to mark them read when the
-// operator opens the run's exec view.
+// UnreadIDsForRun is used to mark a run's notifications read when its exec view
+// opens.
 func (p *Panel) UnreadIDsForRun(runID string) []string {
 	if runID == "" {
 		return nil
@@ -319,7 +281,6 @@ func (p *Panel) UnreadIDsForRun(runID string) []string {
 	return out
 }
 
-// SetSize gives the panel its area: the title band, then the list.
 func (p *Panel) SetSize(w, h int) {
 	p.width = max(w, 0)
 	p.viewport.SetWidth(max(p.width, 1))
@@ -328,7 +289,6 @@ func (p *Panel) SetSize(w, h int) {
 	p.ensureCursorVisible()
 }
 
-// UnreadItems are the loaded notifications not read yet, newest first.
 func (p *Panel) UnreadItems() []server.NotificationDTO {
 	var out []server.NotificationDTO
 	for _, id := range p.ordered {
@@ -339,8 +299,8 @@ func (p *Panel) UnreadItems() []server.NotificationDTO {
 	return out
 }
 
-// Badge is what the sidebar entry shows: the unread count, and the colour of
-// the most severe unread notification (nil when none is unread).
+// Badge is the unread count and the colour of the most severe unread notification,
+// nil when none is unread.
 func (p *Panel) Badge() (unread int, c color.Color) {
 	if p.unread == 0 {
 		return 0, nil
@@ -366,13 +326,10 @@ func severityRank(severity string) int {
 	return 1
 }
 
-// View renders the title band and the list.
 func (p *Panel) View() string {
 	return uikit.TitleBand(p.width, "Notifications", p.headerDetail()) + "\n" + p.viewport.View()
 }
 
-// headerDetail is the title band's detail: the unread count, or "all read" so
-// marking everything read shows.
 func (p *Panel) headerDetail() string {
 	switch {
 	case p.unread > 0:
@@ -403,9 +360,8 @@ func (p *Panel) rebuildContent() {
 	p.viewport.SetContent(strings.Join(lines, "\n"))
 }
 
-// renderRow renders a notification: the severity dot (unread only), title and
-// age, then the body on one line, cut to fit; the selected row shows the whole
-// body, wrapped.
+// renderRow cuts the body to one line, except on the selected row, which shows it
+// whole.
 func (p *Panel) renderRow(n server.NotificationDTO, selected bool) []string {
 	w := p.viewport.Width()
 	bg := uikit.ColorBg
@@ -451,8 +407,7 @@ func (p *Panel) renderRow(n server.NotificationDTO, selected bool) []string {
 	return out
 }
 
-// wrapBody word-wraps a body to w cells, keeping its line breaks and dropping
-// blank lines.
+// wrapBody keeps the body's line breaks but drops blank lines.
 func wrapBody(body string, w int) []string {
 	var out []string
 	for _, para := range strings.Split(body, "\n") {
@@ -466,11 +421,9 @@ func wrapBody(body string, w int) []string {
 	return out
 }
 
-// rowEnd is the line after row i.
 func (p *Panel) rowEnd(i int) int { return p.starts[i+1] }
 
-// ensureCursorVisible scrolls the selected row into view, its top first when
-// it is taller than the list.
+// ensureCursorVisible shows the top of a selected row that is taller than the list.
 func (p *Panel) ensureCursorVisible() {
 	if p.cursor >= len(p.ordered) || len(p.starts) <= p.cursor+1 {
 		return

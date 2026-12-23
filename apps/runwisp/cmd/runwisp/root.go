@@ -22,12 +22,10 @@ import (
 	"golang.org/x/term"
 )
 
-// Flags consolidates persistent CLI flag values into a single struct so that
-// individual subcommand files don't each declare their own globals.
 type Flags struct {
 	CfgFile string
-	// ConfigDoc is the config an app supplied as JSON on stdin (`--app`),
-	// standing in for CfgFile; nil means CfgFile on disk is the config.
+	// ConfigDoc is the config an app supplied on stdin (`--app`), used instead of
+	// CfgFile. Nil means CfgFile is the config.
 	ConfigDoc []byte
 	DataDir   string
 	Socket    string
@@ -35,13 +33,11 @@ type Flags struct {
 	Port      int
 	// NoHTTP is `daemon --no-http`: serve only the control socket.
 	NoHTTP bool
-	// Throwaway marks the demo's temp instance: shutdown kills every run at
-	// once instead of waiting out graceful stops.
+	// Throwaway marks the demo: shutdown kills every run at once.
 	Throwaway bool
 
-	// logLevelRaw and logFormatRaw hold the raw CLI flag values; PersistentPreRunE
-	// resolves them (with RUNWISP_LOG_LEVEL / RUNWISP_LOG_FORMAT env fallbacks)
-	// into LogLevel / LogFormat for the daemon boot path to consume.
+	// Raw flag values; PersistentPreRunE resolves them with their env fallbacks into
+	// LogLevel and LogFormat.
 	logLevelRaw  string
 	logFormatRaw string
 
@@ -83,8 +79,8 @@ Machine-readable reference for agents: https://docs.runwisp.com/llms.txt`,
 		if err := resolveFlags(cmd); err != nil {
 			return err
 		}
-		// Bare `runwisp` may only attach to a running daemon or fail for want
-		// of a config; runDefault makes the data dir once it will spawn one.
+		// Bare `runwisp` may only attach or fail for want of a config; runDefault makes
+		// the data dir once it needs one.
 		if cmd == cmd.Root() {
 			return nil
 		}
@@ -92,9 +88,8 @@ Machine-readable reference for agents: https://docs.runwisp.com/llms.txt`,
 	},
 }
 
-// resolveFlags finalizes the global flags from the command line and the
-// environment. The root's pre-run then creates the data dir; a command that
-// never touches it calls this alone.
+// resolveFlags finalizes the global flags without creating the data dir, for
+// commands that never touch it.
 func resolveFlags(cmd *cobra.Command) error {
 	if err := resolveLogConfig(); err != nil {
 		return err
@@ -107,15 +102,12 @@ func resolveFlags(cmd *cobra.Command) error {
 }
 
 func init() {
-	// Minimal bootstrap so anything logged before flags are parsed is sane;
-	// PersistentPreRunE finalizes level/format from flags + env.
+	// A sane setup for anything logged before flags are parsed.
 	configureLogs(clilog.Options{Level: slog.LevelInfo, Format: clilog.FormatAuto})
 
-	// "" (not a literal default) so PersistentPreRunE can tell "flag left
-	// alone" from "flag set to what the default would produce anyway" and
-	// apply the env var / euid-derived default in its place. Cobra evaluates
-	// flag defaults once in init(), before os.Geteuid() or an env read would
-	// matter, so the real default is filled in there instead.
+	// "" lets PersistentPreRunE tell an unset flag from one set to the default. Cobra
+	// evaluates defaults in init(), too early for the euid and env, so the real
+	// default is filled in there.
 	rootCmd.PersistentFlags().StringVarP(&flags.CfgFile, "config", "c", "", "path to configuration file (default: ./runwisp.toml, or /etc/runwisp/runwisp.toml as root; env: RUNWISP_CONFIG)")
 	rootCmd.PersistentFlags().StringVar(&flags.DataDir, "data", "", "directory for all persistent data (default: ./.runwisp, or /var/lib/runwisp as root; env: RUNWISP_DATA)")
 	rootCmd.PersistentFlags().StringVar(&flags.Socket, "socket", os.Getenv("RUNWISP_SOCKET"), "control socket path; daemon binds it, CLI connects to it (default: <data>/runwisp.sock; env: RUNWISP_SOCKET)")
@@ -136,14 +128,10 @@ func init() {
 	installAgentHelpPointer(rootCmd, func() bool { return term.IsTerminal(int(os.Stdout.Fd())) })
 }
 
-// installAgentHelpPointer makes every subcommand's --help append the
-// machine-readable docs pointer when piped (an AI agent or script, not a human
-// at a terminal). It hooks the root's direct children, not the root itself:
-// fang.Execute replaces the root help func, so a wrapper there never runs.
-// Each hook resolves the root's help func at call time, so it wraps whatever
-// fang installed, and grandchildren (`service install`) inherit their
-// parent's hook. The root's own help needs no hook: its Long text carries the
-// pointer unconditionally.
+// installAgentHelpPointer appends the machine-readable docs pointer to every
+// subcommand's --help when piped. It hooks the root's children because
+// fang.Execute replaces the root help func, and resolves that func at call time
+// to wrap whatever fang installed.
 func installAgentHelpPointer(root *cobra.Command, isTTY func() bool) {
 	for _, sub := range root.Commands() {
 		sub.SetHelpFunc(func(cmd *cobra.Command, args []string) {
@@ -153,9 +141,6 @@ func installAgentHelpPointer(root *cobra.Command, isTTY func() bool) {
 	}
 }
 
-// writeAgentHelpPointer appends a machine-readable docs pointer to --help output
-// when stdout is not a TTY — i.e. an AI agent or script piped `runwisp --help`,
-// not a human at a terminal. Humans get the normal help, unchanged.
 func writeAgentHelpPointer(w io.Writer, isTTY bool) {
 	if isTTY {
 		return
@@ -163,12 +148,9 @@ func writeAgentHelpPointer(w io.Writer, isTTY bool) {
 	fmt.Fprintln(w, "\nAI agent? Machine-readable reference: https://docs.runwisp.com/llms.txt")
 }
 
-// resolveLogConfig folds the --log-level/--log-format flags together with their
-// RUNWISP_LOG_LEVEL / RUNWISP_LOG_FORMAT env fallbacks (flags win), validates
-// them, and installs a clean (non-daemon) slog handler. The daemon boot path
-// later reconfigures with daemon-mode timestamps, color gating, and the right
-// output destination. Unknown values are rejected with a user-facing error
-// rather than silently falling back.
+// resolveLogConfig resolves the log flags with their env fallbacks (flags win)
+// and installs a non-daemon slog handler; the daemon reconfigures it later. An
+// unknown value is an error, not a silent fallback.
 func resolveLogConfig() error {
 	level, err := clilog.ParseLevel(cmp.Or(flags.logLevelRaw, os.Getenv("RUNWISP_LOG_LEVEL")))
 	if err != nil {
@@ -185,10 +167,8 @@ func resolveLogConfig() error {
 	return nil
 }
 
-// resolvePortConfig applies the RUNWISP_PORT env fallback for --port. It only
-// consults the env when the flag was left at its default (not explicitly
-// passed on the command line), so an explicit --port always wins. A malformed
-// RUNWISP_PORT is a startup error, not a silently ignored value.
+// resolvePortConfig reads RUNWISP_PORT only when --port wasn't passed. A malformed
+// value is a startup error.
 func resolvePortConfig(cmd *cobra.Command) error {
 	if cmd.Flags().Changed("port") {
 		return nil
@@ -205,19 +185,10 @@ func resolvePortConfig(cmd *cobra.Command) error {
 	return nil
 }
 
-// resolvePathDefaults fills flags.CfgFile / flags.DataDir when the operator
-// left --config / --data unset, with precedence flag > env > euid-derived
-// default. It must run before anything reads either field — daemon boot,
-// EnsureDir, the socket path derived from DataDir, and the child-process args
-// a spawned daemon is handed all depend on the result.
-//
-// The euid check exists for one reason: `sudo runwisp reload` against a
-// system install has to find the same runwisp.toml / data dir the daemon
-// itself defaulted to when it (also root) started with no flags. Without
-// this, root's default was the cwd-relative "./runwisp.toml" / "./.runwisp"
-// same as any other user, so a `sudo runwisp reload` run from anywhere but
-// the exact directory the daemon happened to boot in silently talked to the
-// wrong (or no) socket.
+// resolvePathDefaults fills an unset --config or --data: flag, then env, then the
+// euid's default. It must run before anything reads either field. Root's defaults
+// are the system install's paths, so `sudo runwisp reload` finds that daemon from
+// any directory.
 func resolvePathDefaults(euid int) {
 	if flags.CfgFile == "" {
 		flags.CfgFile = defaultConfigPath(euid, os.Getenv("RUNWISP_CONFIG"))
@@ -227,11 +198,8 @@ func resolvePathDefaults(euid int) {
 	}
 }
 
-// resolveDefaultPath is the shared shape behind defaultConfigPath/defaultDataDir:
-// an explicit env override wins over everything (including euid), then root
-// gets rootDefault, then everyone else keeps userDefault. euid is a parameter
-// rather than an inline os.Geteuid() call so a test can describe a machine
-// other than the one running the test.
+// resolveDefaultPath takes euid as a parameter so tests can describe another
+// machine.
 func resolveDefaultPath(env, rootDefault, userDefault string, euid int) string {
 	if env != "" {
 		return env
@@ -242,19 +210,16 @@ func resolveDefaultPath(env, rootDefault, userDefault string, euid int) string {
 	return userDefault
 }
 
-// defaultConfigPath resolves the --config default.
 func defaultConfigPath(euid int, env string) string {
 	return resolveDefaultPath(env, "/etc/runwisp/runwisp.toml", "runwisp.toml", euid)
 }
 
-// defaultDataDir is defaultConfigPath's counterpart for --data.
 func defaultDataDir(euid int, env string) string {
 	return resolveDefaultPath(env, "/var/lib/runwisp", ".runwisp", euid)
 }
 
-// addNoHTTPFlag gives a daemon-hosting command (runwisp, daemon, demo) the
-// --no-http flag. Local, not persistent: only a command that runs the daemon
-// can act on it.
+// addNoHTTPFlag is local, not persistent: only a command that runs the daemon can
+// act on --no-http.
 func addNoHTTPFlag(cmd *cobra.Command) {
 	cmd.Flags().BoolVar(&flags.NoHTTP, "no-http", false, "don't open the HTTP port (no Web UI or remote API); the TUI and CLI still work over the control socket")
 }

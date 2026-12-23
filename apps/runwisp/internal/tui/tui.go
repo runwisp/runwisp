@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+// Package tui is the interactive terminal UI. It talks to the daemon over its
+// API, whether the daemon runs in this process or another.
 package tui
 
 import (
@@ -21,8 +23,8 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
 )
 
-// Startup banner styles. The banner prints onto the terminal's own background,
-// not the TUI's, so it takes the light-or-dark-safe terminal shades.
+// The banner prints on the terminal's own background, so it takes the shades that
+// are safe on light and dark.
 var (
 	brandStyle = lipgloss.NewStyle().Foreground(uikit.ColorSecondary).Bold(true)
 	dimStyle   = lipgloss.NewStyle().Foreground(uikit.ColorTextMuted)
@@ -32,12 +34,9 @@ var (
 	boldStyle  = lipgloss.NewStyle().Bold(true)
 )
 
-// StartTUI launches the interactive Bubble Tea TUI connected to a daemon via API.
-// If debugWriter is non-nil, it is wired to the program so that writes to it
-// appear in the TUI's debug view; a nil debugWriter means the daemon runs out
-// of process.
-// It blocks until the user quits. The error is the TUI's own, or a failed
-// daemon shutdown run from the quit dialog.
+// StartTUI runs the TUI until the user quits. A nil debugWriter means the daemon
+// runs in another process. The error is the TUI's own, or a failed daemon
+// shutdown from the quit dialog.
 func StartTUI(cfg TUIConfig, debugWriter *DebugLogWriter) error {
 	m := NewModel(cfg)
 	m.outOfProcess = debugWriter == nil
@@ -49,9 +48,8 @@ func StartTUI(cfg TUIConfig, debugWriter *DebugLogWriter) error {
 		go debugWriter.SetProgram(p)
 	}
 
-	// Kill the program on SIGTERM so main() returns normally and the Go
-	// coverage runtime can flush GOCOVERDIR data before the process exits.
-	// That is a requested exit, not a TUI failure.
+	// Kill the program on SIGTERM so main() returns normally and Go can flush
+	// GOCOVERDIR data. That is a requested exit, not a TUI failure.
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGTERM)
 	defer func() { signal.Stop(sigCh); close(sigCh) }()
@@ -81,17 +79,12 @@ const (
 	taskPad  = 36
 )
 
-// PrintStartup renders the polished startup display to stderr.
 func PrintStartup(info uikit.StartupInfo) {
 	printStartupTo(os.Stderr, info)
 }
 
-// printStartupTo renders the polished startup display to the given writer.
-// Exposed as a writer-injecting seam so tests can capture the banner without
-// reaching into os.Stderr. w is wrapped in a colorprofile.Writer rather than
-// styled unconditionally: lipgloss v2 styles always render full ANSI, so
-// NO_COLOR and non-terminal destinations (a captured stderr, a log file) are
-// downgraded at the write, matching the pattern in cmd/runwisp's renderError.
+// printStartupTo wraps w in a colorprofile.Writer, because lipgloss v2 always
+// renders full ANSI. NO_COLOR and non-terminal output are downgraded there.
 func printStartupTo(w io.Writer, info uikit.StartupInfo) {
 	w = colorprofile.NewWriter(w, os.Environ())
 	fmt.Fprintln(w)
@@ -103,8 +96,7 @@ func printStartupTo(w io.Writer, info uikit.StartupInfo) {
 	fmt.Fprintf(w, "    %s\n", dimStyle.Render(runtime.GOOS+"/"+runtime.GOARCH))
 	fmt.Fprintln(w)
 
-	// The database and logs live under Data, so the banner names only that; the
-	// Info tab breaks it down.
+	// The database and logs live under Data, so the banner names only that.
 	printDotField(w, "Config", info.ConfigPath)
 	printDotField(w, "Data", info.DataDir)
 	if info.Name != "" {
@@ -153,10 +145,8 @@ func printStartupTo(w io.Writer, info uikit.StartupInfo) {
 		fmt.Fprintln(w)
 	}
 
-	// The plaintext password is never rendered in the banner — operators
-	// retrieve it via `runwisp password` (CLI) or by selecting Home →
-	// Password in the TUI. Anything that captures stderr (journald, log
-	// shippers, screen-share recordings) therefore never sees the value.
+	// Never print the plaintext password: whatever captures stderr (journald, log
+	// shippers) would see it.
 	if info.PasswordEphemeral && info.Port > 0 {
 		fmt.Fprintf(w, "  %s\n", dimStyle.Render("🔑  Ephemeral password generated in memory."))
 		fmt.Fprintf(w, "    %s\n", dimStyle.Render("Run `runwisp password` to retrieve it, or open Home in the TUI."))
@@ -242,7 +232,6 @@ func printDotField(w io.Writer, label, value string) {
 	)
 }
 
-// PrintShutdownComplete renders the goodbye message.
 func PrintShutdownComplete() {
 	w := os.Stderr
 	fmt.Fprintf(w, "  %s Goodbye!\n\n", okMark.Render("✓"))

@@ -20,21 +20,16 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/textutil"
 )
 
-// SidebarWidth is the fixed width of the left sidebar panel in cells.
 const SidebarWidth = 28
 
-// MaxContentWidth bounds the list and table pages on wide terminals so a
-// table doesn't stretch edge-to-edge. Any extra width is filled with the app
-// background (pages center in it). It leaves room for Home's widest table
-// (CPU, RAM and OUTPUT included) plus its scrollbar. The dashboard, a grid of
-// panels, takes the whole main pane instead.
+// MaxContentWidth bounds the list and table pages on wide terminals. It leaves
+// room for Home's widest table plus its scrollbar.
 const MaxContentWidth = 125
 
-// TitleBandHeight is how many rows TitleBand takes.
 const TitleBandHeight = 3
 
-// TitleBand is a page's title band, w cells wide: the title in bold and the
-// detail muted after it, between two empty band rows. No trailing newline.
+// TitleBand is a page's title band: bold title, muted detail, between two empty
+// band rows. No trailing newline.
 func TitleBand(w int, title, detail string) string {
 	band := FillBg(w, ColorBgLight)
 	line := OnBg(ColorBgLight, ColorTextBright).Bold(true).Render("  " + title)
@@ -44,12 +39,10 @@ func TitleBand(w int, title, detail string) string {
 	return band + "\n" + PadLine(line, w, ColorBgLight) + "\n" + band
 }
 
-// OnBg is an ink that draws fg text on a bg fill.
 func OnBg(bg, fg color.Color) Ink { return Ink{bg: bg, fg: fg} }
 
 // Ink colours runs of text. A page draws hundreds per frame, so it writes the
-// colour codes straight out: the same bytes as lipgloss without its layout
-// passes. Style is the way to padding, width and the rest of the box model.
+// codes directly, the same bytes as lipgloss without its layout passes.
 type Ink struct {
 	bg, fg       color.Color
 	bold, italic bool
@@ -59,12 +52,10 @@ func (k Ink) Foreground(fg color.Color) Ink { k.fg = fg; return k }
 func (k Ink) Bold(on bool) Ink              { k.bold = on; return k }
 func (k Ink) Italic(on bool) Ink            { k.italic = on; return k }
 
-// Style is the ink as a lipgloss style.
 func (k Ink) Style() lipgloss.Style {
 	return lipgloss.NewStyle().Background(k.bg).Foreground(k.fg).Bold(k.bold).Italic(k.italic)
 }
 
-// Render returns text in the ink's colours.
 func (k Ink) Render(text string) string {
 	if strings.ContainsAny(text, "\t\n") {
 		return k.Style().Render(text) // tabs expand, lines pad to one width
@@ -72,7 +63,6 @@ func (k Ink) Render(text string) string {
 	return k.sgr().Styled(text)
 }
 
-// sgr is the ink's opening colour codes.
 func (k Ink) sgr() ansi.Style {
 	s := make(ansi.Style, 0, 4)
 	if k.bold {
@@ -90,10 +80,8 @@ func (k Ink) sgr() ansi.Style {
 	return s
 }
 
-// InputStyles dresses a text input in the palette on a bg surface. Left at
-// bubbles' defaults it paints ANSI greys outside the palette, the focused
-// cursor reverses against the terminal default into a white block, and the
-// prompt, text and padding fall back to the terminal background.
+// InputStyles dresses a text input in the palette on a bg surface. Bubbles'
+// defaults use greys outside it and the terminal's own background.
 func InputStyles(bg color.Color) textinput.Styles {
 	state := textinput.StyleState{
 		Prompt:      OnBg(bg, ColorTextMuted).Style(),
@@ -108,9 +96,8 @@ func InputStyles(bg color.Color) textinput.Styles {
 	return styles
 }
 
-// PadLine right-pads content with a styled-background space run so the row
-// fills `width` cells without losing the background colour when terminals
-// trim trailing whitespace.
+// PadLine pads content to width with painted spaces, as terminals trim trailing
+// whitespace.
 func PadLine(content string, width int, bg color.Color) string {
 	contentWidth := VisibleWidth(content)
 	if contentWidth >= width {
@@ -119,14 +106,13 @@ func PadLine(content string, width int, bg color.Color) string {
 	return content + FillBg(width-contentWidth, bg)
 }
 
-// WriteLine writes content as one full-width row on a bg fill.
 func WriteLine(b *strings.Builder, content string, width int, bg color.Color) {
 	b.WriteString(PadLine(content, width, bg))
 	b.WriteString("\n")
 }
 
-// FormatDuration renders a run's elapsed time. When EndedAt is nil the duration
-// is measured against time.Now() so live cells tick forward.
+// FormatDuration measures a run without EndedAt against time.Now(), so live cells
+// tick.
 func FormatDuration(run model.Run) string {
 	d, ok := run.Duration()
 	if !ok {
@@ -139,8 +125,7 @@ func FormatDuration(run model.Run) string {
 }
 
 // FormatElapsed is textutil.FormatDuration with whole milliseconds below one
-// second ("22ms" rather than "0.0s"), matching the web UI's run tables. Most
-// cron runs finish in well under a second, so the tenths would all read 0.0s.
+// second, where tenths would mostly read 0.0s. Matches the web UI's run tables.
 func FormatElapsed(d time.Duration) string {
 	if d > 0 && d < time.Second {
 		return fmt.Sprintf("%dms", d.Milliseconds())
@@ -148,8 +133,8 @@ func FormatElapsed(d time.Duration) string {
 	return textutil.FormatDuration(d)
 }
 
-// ShortRunID is the "#XXXXXXXX" tag a run goes by in headers and lists: the
-// last 8 characters of its ULID, the random part, so siblings differ.
+// ShortRunID is "#" plus the last 8 characters of the ULID, its random part, so
+// siblings differ.
 func ShortRunID(id string) string {
 	return "#" + id[max(len(id)-8, 0):]
 }
@@ -159,8 +144,8 @@ func FormatUsage(u model.ResourceUsage) string {
 	return "CPU " + FormatCPU(u.CPUPercent) + " · " + config.FormatByteSize(u.MemoryBytes)
 }
 
-// FormatCPU renders a CPU share like the web UI: "0%", "<0.1%", "0.3%", "42%".
-// One decimal only below 10%, and light use never reads as idle.
+// FormatCPU matches the web UI: "0%", "<0.1%", "0.3%", "42%". Light use never
+// reads as idle.
 func FormatCPU(percent float64) string {
 	switch {
 	case percent <= 0:
@@ -173,8 +158,8 @@ func FormatCPU(percent float64) string {
 	return fmt.Sprintf("%.0f%%", percent)
 }
 
-// ResolveLocation returns the zone for an IANA name (the daemon's resolved
-// timezone), falling back to the process zone when the name is empty or unknown.
+// ResolveLocation falls back to the process zone when the IANA name is empty or
+// unknown.
 func ResolveLocation(name string) *time.Location {
 	if name == "" {
 		return time.Local
@@ -186,8 +171,7 @@ func ResolveLocation(name string) *time.Location {
 	return loc
 }
 
-// ScheduleLabel is how a task's trigger reads in lists and headers: "service ·
-// 2 instances", its cron expression, or "manual".
+// ScheduleLabel reads "service · 2 instances", the cron expression, or "manual".
 func ScheduleLabel(t *model.Task) string {
 	switch {
 	case t.Kind.IsService():
@@ -198,8 +182,7 @@ func ScheduleLabel(t *model.Task) string {
 	return "manual"
 }
 
-// InstancesLabel reads "1 instance" or "3 instances"; a service always runs
-// at least one.
+// InstancesLabel counts at least one, as a service always runs one.
 func InstancesLabel(n int) string {
 	n = max(n, 1)
 	if n == 1 {
@@ -208,15 +191,13 @@ func InstancesLabel(n int) string {
 	return fmt.Sprintf("%d instances", n)
 }
 
-// FormatTimestamp renders a timestamp as "2006-01-02 15:04:05" in loc. A nil loc
-// means the process zone.
+// FormatTimestamp uses the process zone when loc is nil.
 func FormatTimestamp(t time.Time, loc *time.Location) string {
 	return t.In(cmp.Or(loc, time.Local)).Format("2006-01-02 15:04:05")
 }
 
-// RelativeTime returns a short human string ("just now", "5m ago",
-// "1d ago"). Keep parity with
-// formatAge in packages/ui/src/lib/utils/format.ts. An unknown (zero) time is "".
+// RelativeTime returns "just now", "5m ago" or "1d ago", and "" for a zero time.
+// Keep parity with formatAge in packages/ui/src/lib/utils/format.ts.
 func RelativeTime(t, now time.Time) string {
 	if t.IsZero() {
 		return ""
@@ -248,10 +229,9 @@ func RelativeTime(t, now time.Time) string {
 	}
 }
 
-// StampParts splits when t happened, as now sees it in loc (nil means the
-// process zone), into the date ("" when it's today), the clock and how long
-// ago: "", "14:32", "5m ago" or "Dec 12", "23:10", "1d ago". The clock is
-// what lines up with other logs, the age is what tells a fresh run apart.
+// StampParts splits t in loc (nil means the process zone) into date, clock and
+// age: "", "14:32", "5m ago" or "Dec 12", "23:10", "1d ago". date is "" for
+// today.
 func StampParts(t, now time.Time, loc *time.Location) (date, clock, age string) {
 	loc = cmp.Or(loc, time.Local)
 	lt, ln := t.In(loc), now.In(loc)
@@ -261,8 +241,7 @@ func StampParts(t, now time.Time, loc *time.Location) (date, clock, age string) 
 	return date, lt.Format("15:04"), RelativeTime(t, now)
 }
 
-// FormatWhen is StampParts on one line: "14:32 · 5m ago",
-// "Dec 12 23:10 · 1d ago".
+// FormatWhen is StampParts on one line: "14:32 · 5m ago".
 func FormatWhen(t, now time.Time, loc *time.Location) string {
 	date, clock, age := StampParts(t, now, loc)
 	return strings.TrimPrefix(date+" "+clock, " ") + " · " + age

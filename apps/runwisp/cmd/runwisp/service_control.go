@@ -27,73 +27,57 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// remoteFlags carries the --url/--password pair the control verbs (start,
-// stop, restart, pause, resume) share for dispatching to a remote daemon
-// instead of the local one.
+// remoteFlags is what the control verbs share to reach a remote daemon.
 type remoteFlags struct {
 	URL      string
 	Password string
-	// Token is a unit's hook token (--token on start/stop/restart): it acts
-	// through the hook routes instead of a password session.
+	// Token is a unit's hook token: it acts through the hook routes instead of a
+	// password session.
 	Token string
 }
 
-// controlRemote backs --url/--password on the control verbs. Only one command
-// runs per process, so they all bind the same struct.
+// controlRemote is shared by the control verbs, as only one command runs per
+// process.
 var controlRemote remoteFlags
 
-// addRemoteFlags registers --url/--password on cmd, mirroring run's own flags
-// of the same name so all four commands describe them identically.
 func addRemoteFlags(cmd *cobra.Command) {
 	cmd.Flags().StringVar(&controlRemote.URL, "url", "", "act on a remote daemon at this base URL (env: RUNWISP_URL)")
 	cmd.Flags().StringVar(&controlRemote.Password, "password", "", "remote daemon password for --url (env: RUNWISP_PASSWORD)")
 }
 
-// addTokenFlag registers --token on start/stop/restart, the verbs a hook
-// token can perform.
 func addTokenFlag(cmd *cobra.Command) {
 	cmd.Flags().StringVar(&controlRemote.Token, "token", "", "act with one of the unit's hook_tokens instead of a password; needs --url (env: RUNWISP_HOOK_TOKEN)")
 }
 
-// controlAttach backs --attach on start/stop/restart; like controlRemote, it
-// is shared because only one command runs per process.
+// controlAttach backs --attach, shared like controlRemote.
 var controlAttach bool
 
 func addAttachFlag(cmd *cobra.Command) {
 	cmd.Flags().BoolVar(&controlAttach, "attach", false, "then follow the targets' logs, like 'runwisp logs -f'")
 }
 
-// errAttachNeedsTarget rejects --attach on a daemon-wide stop/restart.
 var errAttachNeedsTarget = errors.New("--attach needs a target: it follows the logs of the tasks and services you name")
 
-// resolve applies the RUNWISP_URL/RUNWISP_PASSWORD environment fallback, the
-// same precedence run --url uses.
+// resolve falls back to RUNWISP_URL and RUNWISP_PASSWORD.
 func (rf remoteFlags) resolve() (url, password string) {
 	return cmp.Or(rf.URL, os.Getenv("RUNWISP_URL")), cmp.Or(rf.Password, os.Getenv("RUNWISP_PASSWORD"))
 }
 
-// hookToken applies the RUNWISP_HOOK_TOKEN environment fallback to --token.
 func (rf remoteFlags) hookToken() string {
 	return cmp.Or(rf.Token, os.Getenv("RUNWISP_HOOK_TOKEN"))
 }
 
-// controlFunc dispatches one control action for a task/service name or run ID.
-// Its shape matches method expressions like (*apiclient.Client).StopTask.
+// controlFunc matches method expressions like (*apiclient.Client).StopTask.
 type controlFunc func(c *apiclient.Client, ctx context.Context, name string) error
 
-// targetFilter decides which tasks a glob may pick for a control verb, and
-// names them for the "matched nothing" error.
 type targetFilter struct {
 	eligible func(model.TaskResponse) bool
 	noun     string
 }
 
-// controlVerb is one control action: its present/past-tense words for
-// messages ("stop"/"stopped"), how to dispatch it for a task or service name
-// and, when it takes run IDs, for a run, and what a glob may match. replaces
-// marks a verb that ends the targets' active runs to start new ones: --attach
-// follows only the new ones. hook is the hook action that performs the verb
-// with --token, empty when no hook route does.
+// controlVerb is one control action. replaces marks a verb that ends the active
+// runs to start new ones, so --attach follows only the new ones. hook is the hook
+// action behind --token, empty when no hook route performs the verb.
 type controlVerb struct {
 	verb, done   string
 	act, stopRun controlFunc
@@ -117,29 +101,22 @@ var (
 	resumeVerb = controlVerb{verb: "resume", done: "resumed", filter: pausedTargets, act: (*apiclient.Client).ResumeTask}
 )
 
-// controllableTargets is the start/stop/restart filter: anything not locked
-// with manual_trigger = false.
 var controllableTargets = targetFilter{
 	eligible: func(t model.TaskResponse) bool { return t.ManuallyControllable() },
 	noun:     "controllable task or service",
 }
 
-// allTargets is the read-only filter (logs): reading a log isn't control, so
-// a glob matches locked entries too.
+// allTargets is for logs: reading a log isn't control, so a glob matches locked
+// entries too.
 var allTargets = targetFilter{
 	eligible: func(model.TaskResponse) bool { return true },
 	noun:     "task or service",
 }
 
-// resolveTargets expands the CLI's positional args into the tasks/services and
-// run IDs to act on. Every arg is matched against task names with path.Match,
-// so a literal name is simply a pattern that only matches itself —
-// model.TaskNamePattern forbids glob metacharacters in names, so the two never
-// collide. A glob skips entries the filter rejects (e.g. locked
-// manual_trigger=false ones) so `stop '*'` doesn't fail on them; naming one
-// literally still reaches the server's 403/409.
-// With allowRunIDs, a ULID that names no task is a run ID. An arg that
-// matches nothing is an error, so a typo acts on nothing at all.
+// resolveTargets expands args into tasks, services and run IDs. Task names can't
+// contain glob characters, so a literal name is a pattern matching only itself.
+// A glob skips entries the filter rejects; naming one literally still gets the
+// server's refusal. An arg that matches nothing is an error.
 func resolveTargets(args []string, tasks []model.TaskResponse, allowRunIDs bool, filter targetFilter) ([]model.TaskResponse, []string, error) {
 	var targets []model.TaskResponse
 	var runIDs []string
@@ -169,9 +146,8 @@ func resolveTargets(args []string, tasks []model.TaskResponse, allowRunIDs bool,
 	return targets, runIDs, nil
 }
 
-// matchTasks returns the tasks arg names: exact for a literal, every match the
-// filter accepts for a glob. A glob that matches nothing is an error; a
-// literal that matches nothing returns none, for the caller to judge.
+// matchTasks errors on a glob that matches nothing; a literal that matches
+// nothing returns none, for the caller to judge.
 func matchTasks(arg string, tasks []model.TaskResponse, filter targetFilter) ([]model.TaskResponse, error) {
 	glob := strings.ContainsAny(arg, "*?[")
 	var out []model.TaskResponse
@@ -190,16 +166,10 @@ func matchTasks(arg string, tasks []model.TaskResponse, filter targetFilter) ([]
 	return out, nil
 }
 
-// controlTargets resolves args (tasks, services, globs across both, and, when
-// v takes them, run IDs) and applies v to each over the local daemon socket or
-// a remote daemon (--url/RUNWISP_URL). Name errors fail before anything is
-// dispatched; after that every target is attempted and each failure is
-// reported in the joined error.
-//
-// With attach, it then follows the logs of the targets that succeeded, as
-// `logs -f` does. The event stream is opened and the targets' active runs listed
-// before anything is dispatched, so every run the action starts is followed
-// from its first line, however quickly it ends.
+// controlTargets applies v to every target. Name errors fail before anything is
+// dispatched; after that every target is attempted and failures are joined. With
+// attach, the event stream opens before dispatch, so every run the action starts
+// is followed from its first line.
 func controlTargets(cmd *cobra.Command, f Flags, rf remoteFlags, args []string, v controlVerb, attach bool) error {
 	ctx := cmd.Context()
 	if token := rf.hookToken(); token != "" && v.hook != "" {
@@ -235,8 +205,7 @@ func controlTargets(cmd *cobra.Command, f Flags, rf remoteFlags, args []string, 
 	return errors.Join(err, att.follow(ctx, cmd.OutOrStdout(), cmd.ErrOrStderr(), targets, runIDs, v.replaces))
 }
 
-// dispatch applies v to every target and run ID, confirming each on out. It
-// returns the ones that succeeded and the joined failures.
+// dispatch returns the targets that succeeded and the joined failures.
 func (v controlVerb) dispatch(ctx context.Context, out io.Writer, client *apiclient.Client, baseURL string, targets []model.TaskResponse, runIDs []string) ([]model.TaskResponse, []string, error) {
 	var errs []error
 	var okTargets []model.TaskResponse
@@ -264,9 +233,8 @@ func (v controlVerb) dispatch(ctx context.Context, out io.Writer, client *apicli
 	return okTargets, okRuns, errors.Join(errs...)
 }
 
-// connectAndListTasks connects to the local or remote daemon (see
-// controlClient) and lists its tasks, logging in again if a cached remote
-// session has expired. baseURL is empty for the local socket.
+// connectAndListTasks logs in again if a cached remote session has expired.
+// baseURL is empty for the local socket.
 func connectAndListTasks(ctx context.Context, f Flags, rf remoteFlags) (*apiclient.Client, string, []model.TaskResponse, error) {
 	baseURL, password := rf.resolve()
 	client, err := controlClient(ctx, f, baseURL, password)
@@ -283,8 +251,6 @@ func connectAndListTasks(ctx context.Context, f Flags, rf remoteFlags) (*apiclie
 	return client, baseURL, tasks, nil
 }
 
-// controlClient connects to either the local daemon socket or, when baseURL is
-// set, a remote daemon, with the same reachability checks run uses.
 func controlClient(ctx context.Context, f Flags, baseURL, password string) (*apiclient.Client, error) {
 	if baseURL != "" {
 		return connectRemote(ctx, baseURL, password)
@@ -298,9 +264,9 @@ func controlClient(ctx context.Context, f Flags, baseURL, password string) (*api
 	return connectLocal(ctx, f)
 }
 
-// controlNotRunningHint is daemonNotRunningHint, except inside a RunWisp run.
-// A task that runs as another user can't open the daemon's socket, and sudo
-// is the wrong advice there: a hook token is the way back in.
+// controlNotRunningHint is daemonNotRunningHint, except inside a RunWisp run: a
+// task running as another user can't open the socket, and needs a hook token, not
+// sudo.
 func controlNotRunningHint(f Flags) string {
 	if !insideRun() {
 		return daemonNotRunningHint(f)
@@ -309,8 +275,7 @@ func controlNotRunningHint(f Flags) string {
 		"Give the unit hook_tokens in runwisp.toml and pass one with --url <daemon URL> --token <token> (or RUNWISP_URL and RUNWISP_HOOK_TOKEN)"
 }
 
-// controlWithToken applies v to each literal name through the hook routes,
-// authenticated by a hook token instead of a session. A hook token can't list
+// controlWithToken applies v through the hook routes. A hook token can't list
 // tasks or read logs, so globs, run IDs and --attach are refused up front.
 func controlWithToken(ctx context.Context, out io.Writer, rf remoteFlags, token string, args []string, v controlVerb, attach bool) error {
 	baseURL, _ := rf.resolve()
@@ -344,9 +309,8 @@ func controlWithToken(ctx context.Context, out io.Writer, rf remoteFlags, token 
 	return errors.Join(errs...)
 }
 
-// hookControlError maps a hook route's rejections, which mean something
-// different from a session's: a 401 is a token the unit doesn't have, a 403 a
-// token whose allow list leaves the verb out.
+// hookControlError maps a hook route's rejections: a 401 is a token the unit
+// doesn't have, a 403 one whose allow list leaves the verb out.
 func hookControlError(err error, baseURL, verb, name string) error {
 	switch {
 	case errors.Is(err, apiclient.ErrUnauthorized):
@@ -359,9 +323,8 @@ func hookControlError(err error, baseURL, verb, name string) error {
 	return controlError(err, "", verb, name, false)
 }
 
-// connectDaemon connects to a remote daemon when baseURL is set, and to the
-// local socket otherwise. Unlike controlClient it skips the PID-lock check: a
-// read-only probe like status asks the socket itself whether anything answers.
+// connectDaemon skips controlClient's PID-lock check: a read-only probe asks the
+// socket itself whether anything answers.
 func connectDaemon(ctx context.Context, f Flags, baseURL, password string) (*apiclient.Client, error) {
 	if baseURL != "" {
 		return connectRemote(ctx, baseURL, password)
@@ -369,8 +332,6 @@ func connectDaemon(ctx context.Context, f Flags, baseURL, password string) (*api
 	return connectLocal(ctx, f)
 }
 
-// connectLocal returns a client for the local daemon socket after a health
-// check.
 func connectLocal(ctx context.Context, f Flags) (*apiclient.Client, error) {
 	client := apiclient.NewUnix(localAPISocketPath(f))
 	if err := client.HealthCheck(ctx); err != nil {
@@ -386,7 +347,6 @@ func localUnreachableError(f Flags, err error) error {
 	return fmt.Errorf("daemon is not reachable at %s (%w) — %s", localAPISocketPath(f), err, daemonUnreachableHint(f, err))
 }
 
-// controlError maps one target's dispatch error to a user-facing one.
 func controlError(err error, baseURL, verb, target string, isRun bool) error {
 	if authErr := remoteAuthError(err, baseURL); authErr != nil {
 		return authErr
@@ -407,22 +367,18 @@ func controlError(err error, baseURL, verb, target string, isRun bool) error {
 	return fmt.Errorf("%s %q: %w", verb, target, err)
 }
 
-// shouldDelegateStop reports whether `runwisp stop` should go through the
-// init system instead of signalling the PID directly. Only a managed unit
-// that is actually running is delegated — raw SIGTERM on a managed unit
-// would leave the manager's view of the service out of sync.
+// shouldDelegateStop is true only for a managed unit that is running. A raw
+// SIGTERM would leave the service manager's view out of sync.
 func shouldDelegateStop(st autostart.Status) bool {
 	return st.UnitExists && st.UnitManaged && st.Running
 }
 
-// shouldDelegateRestart reports whether `runwisp restart` should go through
-// the init system. Unlike stop, a stopped-but-enabled unit also delegates:
-// `systemctl restart` / `kickstart -k` starts it under the manager.
+// shouldDelegateRestart also delegates for a stopped but enabled unit, as the
+// manager's restart starts it.
 func shouldDelegateRestart(st autostart.Status) bool {
 	return st.UnitExists && st.UnitManaged && (st.Running || st.Autostart)
 }
 
-// serviceManagerName names the init system for user-facing messages.
 func serviceManagerName(st autostart.Status) string {
 	switch st.OS {
 	case "linux":
@@ -434,15 +390,12 @@ func serviceManagerName(st autostart.Status) string {
 	}
 }
 
-// serviceState resolves the autostart installer and probes its Status.
-// Any failure — unsupported OS, missing HOME, an ambiguous scope, status
-// probe error — returns ok=false and the caller falls back to the direct
-// PID/SIGTERM path. The service layer is best-effort sugar; it must never
-// block a plain stop. local mirrors the --local flag; without it the scope
-// is detected from what is actually installed.
+// serviceState probes the installed unit. Any failure returns ok=false and the
+// caller falls back to signalling the PID: this layer must never block a plain
+// stop. local mirrors --local; without it the scope is detected.
 func serviceState(cmd *cobra.Command, f Flags, local bool) (autostart.Installer, autostart.InstallOptions, autostart.Status, bool) {
-	// A non-root command against its own data dir means its own daemon, so it
-	// looks only at the user unit, even when a system unit also exists.
+	// A non-root command against its own data dir means its own daemon, so it looks
+	// only at the user unit.
 	installer, opts, err := managedInstaller(cmd, f, local || !ownsSystemDaemon(f, os.Geteuid()))
 	if err != nil {
 		return nil, autostart.InstallOptions{}, autostart.Status{}, false
@@ -454,19 +407,16 @@ func serviceState(cmd *cobra.Command, f Flags, local bool) (autostart.Installer,
 	return installer, opts, st, true
 }
 
-// ownsSystemDaemon reports whether a command could mean the system service's
-// daemon. A non-root `runwisp restart` against its own ./.runwisp is talking to
-// its own daemon, and must not restart the system one (through sudo) because a
-// system unit happens to exist on the box.
+// ownsSystemDaemon reports whether a command could mean the system daemon. A
+// non-root `runwisp restart` against its own ./.runwisp must not restart the
+// system one through sudo.
 func ownsSystemDaemon(f Flags, euid int) bool {
 	return euid == 0 || f.DataDir == defaultDataDir(0, "")
 }
 
-// stopWaitTimeout returns how long to wait for the daemon to exit after
-// SIGTERM: the daemon's own shutdownBudget for [daemon] shutdown_timeout (the
-// default when the config is unreadable) plus headroom for process teardown,
-// floored at 15s. `service install` bakes the same value into the unit as the
-// service manager's stop timeout.
+// stopWaitTimeout is the daemon's shutdownBudget plus headroom for teardown, at
+// least 15s. `service install` bakes the same value into the unit as its stop
+// timeout.
 func stopWaitTimeout(cfgPath string) time.Duration {
 	const teardownMargin = 2 * time.Second
 	timeout := config.DefaultDaemonShutdown

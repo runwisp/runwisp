@@ -45,9 +45,8 @@ This is equivalent to sending the daemon a SIGHUP.`,
 	},
 }
 
-// reloadRunningDaemon takes no *cobra.Command, so callers without one can
-// reload too — internal/cutover hands the held cron jobs to a daemon that was
-// already running, and the first-run flow has no *cobra.Command to hand it.
+// reloadRunningDaemon takes no *cobra.Command because cutover and the first run
+// call it without one.
 func reloadRunningDaemon(ctx context.Context, f Flags, out io.Writer) error {
 	if err := otherUserDaemonError(f); err != nil {
 		return err
@@ -72,13 +71,8 @@ func reloadRunningDaemon(ctx context.Context, f Flags, out io.Writer) error {
 	return nil
 }
 
-// printReloadResult renders the diff the daemon applied. An empty diff is the
-// common "edits already match" case and says so rather than printing nothing.
-//
-// Warnings print either way, and after the diff: a reload that changed no tasks
-// because a crontab job stopped being schedulable is exactly the case where the
-// operator needs to be told something, and IsEmpty deliberately doesn't count
-// them so the "no task changes" line stays honest about the task set.
+// printReloadResult prints warnings even after an empty diff: a crontab job that
+// stopped being schedulable changes no tasks, but the operator must hear of it.
 func printReloadResult(out io.Writer, result *model.ReloadResult) {
 	if result.IsEmpty() {
 		fmt.Fprintln(out, "Configuration reloaded — no task changes.")

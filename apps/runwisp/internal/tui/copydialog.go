@@ -9,9 +9,8 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
 )
 
-// CopyDialog renders a centered modal that displays selectable text for manual
-// copying. Used as a fallback when clipboard access (atotto) is unavailable
-// (e.g. SSH without xclip, containers).
+// CopyDialog shows selectable text for manual copying when the clipboard is
+// unavailable (SSH without xclip, containers).
 type CopyDialog struct {
 	title string
 	value string
@@ -29,8 +28,6 @@ func (d *CopyDialog) View(screenWidth, screenHeight int) string {
 	valueLen := len([]rune(d.value))
 	dialogWidth, innerWidth := modalDimensions(screenWidth, valueLen+8, 44)
 
-	// Value rendered as bright text on a slightly distinct background
-	// so the user can visually identify and triple-click to select.
 	valueBg := uikit.ColorBgRaised
 	valueStr := uikit.OnBg(valueBg, uikit.ColorTextBright).
 		Bold(true).

@@ -45,8 +45,7 @@ func runStatus(ctx context.Context, out io.Writer, f Flags, rf remoteFlags, asJS
 	client, err := statusClient(ctx, f, rf)
 	if err != nil {
 		if asJSON {
-			// Emit an unhealthy document so an agent learns of the failure from
-			// the JSON, not from stderr text; the returned error still drives
+			// An agent learns of the failure from the JSON; the returned error still drives
 			// exit 1.
 			if werr := writeJSON(out, statusJSONDoc{
 				SchemaVersion: jsonSchemaVersion,
@@ -89,8 +88,6 @@ func runStatus(ctx context.Context, out io.Writer, f Flags, rf remoteFlags, asJS
 	return nil
 }
 
-// printInfoNotices prints what the daemon info says needs the operator: a
-// pending reload, config warnings, and tasks cron still holds.
 func printInfoNotices(ctx context.Context, out io.Writer, client *apiclient.Client, info *model.DaemonInfo) {
 	if len(info.CronChanged) > 0 {
 		fmt.Fprintln(out, "\n⚠ "+cronChangedNotice(info.CronChanged))
@@ -98,14 +95,12 @@ func printInfoNotices(ctx context.Context, out io.Writer, client *apiclient.Clie
 		identity, _ := client.GetInstanceInfo(ctx)
 		fmt.Fprintln(out, "\n⚠ "+staleConfigNotice(isAppDaemon(identity)))
 	}
-	// Findings the daemon printed at boot, re-derived from the live config so a
-	// reload's are shown instead. Chiefly crontab jobs include_cron couldn't
-	// schedule: they have no runs, so `status` is one of the few places they exist.
+	// Re-derived from the live config. Crontab jobs include_cron couldn't schedule
+	// have no runs, so `status` is one of the few places they show up.
 	for _, w := range info.ConfigWarnings {
 		fmt.Fprintf(out, "! %s\n", w)
 	}
-	// Held tasks come from the daemon's own task list, so this reports what the
-	// live scheduler is actually doing rather than re-probing cron from here.
+	// From the daemon's own task list, so this is what the live scheduler does.
 	printHeldBlock(out, heldTaskNames(info.Tasks), "")
 }
 
@@ -115,8 +110,8 @@ func cronChangedNotice(files []string) string {
 	return model.CronChangedNotice(files, os.Geteuid() == 0 && os.Getenv("SUDO_USER") != "")
 }
 
-// staleConfigNotice says what changed on disk. An app supplies the root config,
-// so only its included and env files are watched.
+// staleConfigNotice: an app supplies the root config itself, so only its included
+// and env files are watched.
 func staleConfigNotice(appConfig bool) string {
 	if appConfig {
 		return "An included or env file has changed since the config was loaded, run 'runwisp reload' to apply"
@@ -124,26 +119,24 @@ func staleConfigNotice(appConfig bool) string {
 	return "runwisp.toml has changed since it was loaded, run 'runwisp reload' to apply"
 }
 
-// statusClient connects status to its daemon. Locally, the Unix socket is the
-// trusted transport (same as exec/tui): no password needed, and unlike a TCP
-// probe it cannot hit a different process that happens to squat on the port.
+// statusClient uses the Unix socket locally: it needs no password and, unlike a
+// TCP probe, can't hit another process on the port.
 func statusClient(ctx context.Context, f Flags, rf remoteFlags) (*apiclient.Client, error) {
 	baseURL, password := rf.resolve()
 	client, err := connectDaemon(ctx, f, baseURL, password)
 	if err != nil || baseURL == "" {
 		return client, err
 	}
-	// A cached session may have expired. Log in again now, or every probe
-	// below would fail quietly and status would show a bare "healthy".
+	// Log in again now if a cached session expired, or every probe below would fail
+	// quietly and status would show a bare "healthy".
 	return client, withSessionRetry(ctx, client, baseURL, password, func() error {
 		_, err := client.GetDaemonInfo(ctx)
 		return err
 	})
 }
 
-// printDownServices lists the services with an instance that gave up
-// restarting (FATAL). Nothing respawns those until an operator starts them,
-// so status names them and the command that does.
+// printDownServices lists services with a FATAL instance: nothing respawns those
+// until an operator starts them.
 func printDownServices(out io.Writer, tasks []model.TaskResponse) {
 	var down, names []string
 	for _, t := range tasks {
@@ -174,10 +167,7 @@ func hasFatalInstance(s *model.ServiceStatus) bool {
 	return false
 }
 
-// buildStatusDoc assembles the live snapshot for `status --json`. Health is
-// already confirmed by the caller; the remaining probes are soft — a failed
-// info/system/tasks fetch leaves its fields at their zero value rather than
-// failing the whole document, mirroring the human path's graceful degradation.
+// buildStatusDoc's probes are soft: a failed fetch leaves its fields at zero.
 func buildStatusDoc(ctx context.Context, client *apiclient.Client) statusJSONDoc {
 	doc := statusJSONDoc{
 		SchemaVersion: jsonSchemaVersion,
@@ -210,9 +200,8 @@ func buildStatusDoc(ctx context.Context, client *apiclient.Client) statusJSONDoc
 	return doc
 }
 
-// lastRunOf fetches a task's most recent run (default sort is created_at desc),
-// or nil when the task has never run or the fetch fails. A reply to an agent
-// chat says nothing about the task, so the run before it counts.
+// lastRunOf is a task's most recent run, or nil when there is none or the fetch
+// fails. A reply to an agent chat says nothing about the task, so it is skipped.
 func lastRunOf(ctx context.Context, client *apiclient.Client, task model.TaskResponse) *model.Run {
 	runs, _, err := client.ListRuns(ctx, apiclient.RunsParams{TaskName: task.Name, Limit: 1})
 	if err != nil || len(runs) == 0 {
@@ -231,9 +220,8 @@ func printSystemStats(out io.Writer, stats *model.SystemStats) {
 	fmt.Fprintf(out, "  Host:     %s\n", stats.Host)
 }
 
-// printWebUIAddress names the address notification links point at, and where
-// it came from, so an operator can tell a pinned external_url from one the
-// daemon picked up from a sign-in.
+// printWebUIAddress also says where the address came from, to tell a pinned
+// external_url from one picked up from a sign-in.
 func printWebUIAddress(out io.Writer, info *model.DaemonInfo) {
 	switch info.ExternalURLSource {
 	case "config":

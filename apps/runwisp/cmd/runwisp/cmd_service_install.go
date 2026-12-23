@@ -21,31 +21,24 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// installRequest is every decision an install needs that doesn't come from the
-// global --config/--data flags. It is passed down rather than read off a package
-// global because `runwisp takeover` and the first-run cutover build one too, and
-// a shared path that reached into one command's flag block would pick up
-// whatever that command last parsed.
+// installRequest is passed by value rather than read off a global, because
+// takeover and the first-run cutover build one too.
 type installRequest struct {
 	Yes    bool
 	Print  bool
 	DryRun bool
 	Force  bool
 	Local  bool
-	// Binary overrides the auto-detected binary path baked into the
-	// unit. Useful for Ansible/Nix where the running binary is not
-	// the one that will end up on disk.
+	// Binary overrides the auto-detected path, for Ansible or Nix, where the running
+	// binary is not the one that ends up on disk.
 	Binary string
-	// Station installs the unit as `runwisp station --no-tui`. Token and URL are
-	// the --token/--url flags; each falls back to its RUNWISP_STATION_* env var.
+	// Station installs the unit as `runwisp station --no-tui`. Token and URL fall
+	// back to their RUNWISP_STATION_* env vars.
 	Station    bool
 	StationTok string
 	StationURL string
 }
 
-// serviceInstallOpts holds the flags `service install` parses. They are wired in
-// init() and copied into an installRequest by RunE — package-level state is OK
-// here because cobra owns the singleton lifecycle.
 var serviceInstallOpts installRequest
 
 var serviceInstallCmd = &cobra.Command{
@@ -92,9 +85,8 @@ func init() {
 }
 
 func runServiceInstall(cmd *cobra.Command, f Flags) error {
-	// The system service needs root; re-run through sudo like takeover does.
-	// Without sudo, resolveInstallScope's needs-root error explains the ways
-	// out. --print and --dry-run only read, so they run as the caller.
+	// The system service needs root, so re-run through sudo. --print and --dry-run
+	// only read, so they run as the caller.
 	if !serviceInstallOpts.Local && !serviceInstallOpts.Print && !serviceInstallOpts.DryRun {
 		if err := elevateOnLinux(cmd.ErrOrStderr(), "Installing the system service needs root."); err != nil {
 			return err
@@ -104,15 +96,9 @@ func runServiceInstall(cmd *cobra.Command, f Flags) error {
 	return err
 }
 
-// installService is the shared install path behind `service install` and the
-// first-run flow. installed reports whether a unit was actually written and
-// started, so a caller that has to decide what to do next (first run choosing
-// between attaching to the new service and spawning its own daemon) can tell a
-// real install from an abort, a no-op, or an inspect-only run.
-//
-// It installs a unit and nothing else. Retiring cron is decided in
-// internal/cutover; all this does about cron is point at `runwisp takeover`
-// when one would help.
+// installService is shared by `service install` and the first run. installed is
+// true only when a unit was actually written and started. It never retires cron;
+// that is decided in internal/cutover.
 func installService(cmd *cobra.Command, f Flags, req installRequest) (installed bool, err error) {
 	deps, err := autostart.DefaultDeps(cmd.OutOrStdout(), os.Stdin, req.Yes)
 	if err != nil {
@@ -135,11 +121,9 @@ func installService(cmd *cobra.Command, f Flags, req installRequest) (installed 
 		return false, err
 	}
 
-	// A system unit runs as root and executes whatever the config says, so the
-	// path baked into it needs the same ownership guarantee a cron source gets.
-	// Checked here rather than during path resolution because `takeover` shares
-	// that resolution and reports this as a plan blocker instead, so a dry run
-	// can print it alongside everything else.
+	// A system unit runs whatever the config says as root, so the config must be
+	// root-owned. Checked here, not in the path resolution shared with takeover,
+	// which reports it as a plan blocker instead.
 	if _, err := assertTrustedIfSystem(opts.Config, systemWide); err != nil {
 		return false, err
 	}
@@ -180,18 +164,14 @@ func installService(cmd *cobra.Command, f Flags, req installRequest) (installed 
 	return true, nil
 }
 
-// manualPasswordHint is the fallback advice when RunWisp can't set the password
-// itself (an OS without a drop-in mechanism, or a failure writing one).
+// manualPasswordHint is for when RunWisp can't save the password itself (no
+// drop-in mechanism on this OS, or a failed write).
 const manualPasswordHint = "Set a stable Web UI password with RUNWISP_PASSWORD; without it the daemon\n" +
 	"generates a new one every boot. See https://docs.runwisp.com/operations/auth/#the-password"
 
-// capturedServiceEnv scans the install shell's environment for the RUNWISP_*
-// vars to carry into the managed service (RUNWISP_AUTH, RUNWISP_TLS, an
-// operator-supplied RUNWISP_PASSWORD, RUNWISP_STATION_TOKEN, …) — a systemd
-// unit or launchd plist never inherits the invoking shell's environment, so
-// without this every one of them would silently vanish on install.
-// RUNWISP_SERVICE_MANAGED is excluded: it's the marker the generated unit
-// sets on the daemon's own behalf, never legitimate operator input.
+// capturedServiceEnv collects the install shell's RUNWISP_* vars, which a systemd
+// unit or launchd plist never inherits. RUNWISP_SERVICE_MANAGED is excluded: the
+// unit sets it itself, it is never operator input.
 func capturedServiceEnv() map[string]string {
 	const prefix = "RUNWISP_"
 	vars := map[string]string{}
@@ -205,11 +185,9 @@ func capturedServiceEnv() map[string]string {
 	return vars
 }
 
-// serviceEnv is the RUNWISP_* environment the install saves into the service's
-// drop-in: everything captured from the shell, plus, for --station, the token
-// and URL from their flags (falling back to the shell's RUNWISP_STATION_*). A
-// station service without both could never connect, so their absence is an
-// error before anything is written.
+// serviceEnv is capturedServiceEnv plus, for --station, the token and URL. A
+// station service could never connect without both, so their absence is an error
+// before anything is written.
 func serviceEnv(req installRequest) (map[string]string, error) {
 	env := capturedServiceEnv()
 	if !req.Station {
@@ -232,19 +210,10 @@ func serviceEnv(req installRequest) (map[string]string, error) {
 	return env, nil
 }
 
-// ensureServiceEnv gives a fresh service install the operator's RUNWISP_*
-// environment, which a systemd unit / launchd plist never inherits from the
-// install shell. (The stable Web UI password is saved by Install itself,
-// before the unit first starts; see servicePassword.)
-//
-// Every RUNWISP_* var present at install time (an operator-supplied
-// RUNWISP_PASSWORD included) is refreshed into a 0600 drop-in beside the
-// unit on every install, so changing RUNWISP_AUTH/RUNWISP_TLS and
-// reinstalling actually takes effect.
-//
-// Best-effort and idempotent: any failure here leaves a working install
-// rather than aborting the command. The daemon is restarted once at the end
-// if the drop-in actually changed, so the new environment takes effect.
+// ensureServiceEnv refreshes the RUNWISP_* environment into a 0600 drop-in on
+// every install, so changing RUNWISP_AUTH and reinstalling takes effect. It is
+// best-effort: a failure leaves a working install. The daemon is restarted once,
+// only if the drop-in changed.
 func ensureServiceEnv(cmd *cobra.Command, installer autostart.Installer, opts autostart.InstallOptions, env map[string]string) {
 	out := cmd.OutOrStdout()
 	restartNeeded := false
@@ -273,13 +242,9 @@ func ensureServiceEnv(cmd *cobra.Command, installer autostart.Installer, opts au
 	}
 }
 
-// printEnvDropInRemovedWarning fires when this install's shell had no RUNWISP_*
-// vars set, so WriteEnvDropIn just deleted a previous install's captured
-// environment instead of refreshing it — silently reverting whatever it
-// carried (RUNWISP_AUTH=off included) back to its default. A plain "removed a
-// file" note is not enough for a change this consequential: it can flip auth
-// back on and mint a brand-new password in the same breath, so it gets the
-// same unmissable banner treatment as printNoAuthBanner.
+// printEnvDropInRemovedWarning fires when this shell had no RUNWISP_* vars, so a
+// previous install's captured environment was just deleted. That can turn auth
+// back on and mint a new password, hence a banner and not a plain note.
 func printEnvDropInRemovedWarning(out io.Writer, path string) {
 	printBanner(out, fmt.Sprintf(`  WARNING: no RUNWISP_* variables were found in this shell, so the
   environment a previous install saved to %s
@@ -290,16 +255,14 @@ func printEnvDropInRemovedWarning(out io.Writer, path string) {
 `, path))
 }
 
-// servicePasswordNeeded reports that a service install has to save a Web UI
-// password: auth is on and the operator did not supply RUNWISP_PASSWORD, which
-// would ride into the service in the env drop-in instead.
+// servicePasswordNeeded: auth is on and the operator supplied no
+// RUNWISP_PASSWORD, which would reach the service in the env drop-in instead.
 func servicePasswordNeeded() bool {
 	noAuth, err := resolveAuthMode()
 	return err == nil && !noAuth && os.Getenv("RUNWISP_PASSWORD") == ""
 }
 
-// servicePassword is the password a service install saves before the unit
-// first starts (autostart.InstallOptions.Password), or "" when none is needed
+// servicePassword is saved before the unit first starts. "" when none is needed
 // or this init system has nowhere to save it.
 func servicePassword(installer autostart.Installer) string {
 	if installer == nil || !installer.SupportsPasswordDropIn() || !servicePasswordNeeded() {
@@ -312,16 +275,9 @@ func servicePassword(installer autostart.Installer) string {
 	return pw
 }
 
-// printCronStillOwnsNote is what an install says about cron: nothing, unless a
-// `takeover` on this box would actually do something.
-//
-// The condition is the take-over plan itself rather than a hand-rolled "is cron
-// running" check. That is deliberate — a note pointing at a command that would
-// then refuse (no jobs to find, not root, wrong OS) is worse than silence, and
-// the only thing that reliably knows is the plan that command would compute.
-//
-// A box left with cron firing jobs RunWisp also reads runs them twice, and
-// nothing else on this path would say so.
+// printCronStillOwnsNote warns that a box with cron still firing jobs RunWisp
+// also reads runs them twice. It asks the take-over plan itself, so it never
+// points at a `takeover` that would then refuse.
 func printCronStillOwnsNote(cmd *cobra.Command, f Flags, deps autostart.Deps, installer autostart.Installer, opts autostart.InstallOptions) {
 	plan, err := newCutover(f, deps, installer, opts).Compute(context.Background())
 	if err != nil || plan.Blocked() || plan.NothingToDo() || !plan.MasksCron || !plan.Evidence.CronActive {
@@ -333,10 +289,8 @@ func printCronStillOwnsNote(cmd *cobra.Command, f Flags, deps autostart.Deps, in
 		plan.Evidence.CronUnit, plan.Evidence.Scan.Jobs)
 }
 
-// printSystemdStillEnabledNote is the systemd half of printCronStillOwnsNote:
-// `import systemd` copies a unit without disabling it, so once RunWisp runs,
-// a timer left enabled fires the same job twice. The import summary prints the
-// disable command; this is the reminder at the moment RunWisp starts running.
+// printSystemdStillEnabledNote is the reminder that `import systemd` copies a
+// unit without disabling it, so a timer left enabled fires the job twice.
 func printSystemdStillEnabledNote(out io.Writer, run autostart.Runner, configPath string) {
 	if runtime.GOOS != "linux" {
 		return
@@ -380,14 +334,9 @@ func stillEnabledUnits(ctx context.Context, run autostart.Runner, tasks []model.
 	return units
 }
 
-// inspectServiceInstall serves --print and --dry-run: both answer "what
-// would this install produce" and return without touching disk.
-//
-// --dry-run also runs the port preflight, after printing the plan. The plan
-// describes the unit; the preflight describes whether the install could get as
-// far as writing it, and a dry run that reported a clean plan for an install
-// that stops before step one is the kind of quiet lie this flag exists to
-// prevent. --print stays byte-clean for piping.
+// inspectServiceInstall serves --print and --dry-run without touching disk.
+// --dry-run also runs the port preflight, so it can't report a clean plan for an
+// install that would stop there. --print stays byte-clean for piping.
 func inspectServiceInstall(cmd *cobra.Command, installer autostart.Installer, opts autostart.InstallOptions, req installRequest, f Flags) error {
 	if req.Print {
 		body, err := installer.Render(opts)
@@ -433,22 +382,15 @@ func inspectServiceInstall(cmd *cobra.Command, installer autostart.Installer, op
 	return nil
 }
 
-// resolveServiceOptions turns the global --config / --data flags plus
-// os.Executable() into an autostart.InstallOptions. Prompts the
-// operator when the data dir / config path is ambiguous (default
-// "./data" with no DB, the bare ./runwisp.toml shadowing the XDG one,
-// etc.). The returned options are fully absolute — what we'd bake
-// into the unit.
-//
-// It deliberately does not apply the system-scope trust check: `service install`
-// treats an untrusted config as an error and `takeover` reports it as a plan
-// blocker, so the caller decides. See assertTrustedIfSystem.
+// resolveServiceOptions turns --config, --data and os.Executable() into absolute
+// install options, prompting when a path is ambiguous. It leaves the system-scope
+// trust check to the caller: `service install` errors on it, takeover reports a
+// plan blocker.
 func resolveServiceOptions(cmd *cobra.Command, deps autostart.Deps, f Flags, systemWide bool, binaryOverride string) (autostart.InstallOptions, error) {
 	opts, _, err := resolveServiceOptionsTolerant(cmd, deps, f, systemWide, binaryOverride, false)
 	return opts, err
 }
 
-// unitOptions describes the unit that runs binary with the settings in f.
 func unitOptions(f Flags, binary string, systemWide bool) autostart.InstallOptions {
 	return autostart.InstallOptions{
 		Binary:      binary,
@@ -461,11 +403,9 @@ func unitOptions(f Flags, binary string, systemWide bool) autostart.InstallOptio
 	}
 }
 
-// resolveServiceOptionsTolerant is resolveServiceOptions for a caller that can
-// report a refused binary path instead of dying on it, as `takeover --dry-run`
-// does with its plan. With tolerate set, a binary that is not durable comes back
-// as binaryErr alongside options built around the rejected path, so the rest of
-// the plan can still be worked out and shown.
+// resolveServiceOptionsTolerant returns a refused binary path as binaryErr, next
+// to options built around it, so `takeover --dry-run` can still show the rest of
+// its plan.
 func resolveServiceOptionsTolerant(cmd *cobra.Command, deps autostart.Deps, f Flags, systemWide bool, binaryOverride string, tolerate bool) (opts autostart.InstallOptions, binaryErr, err error) {
 	binary, err := resolveUnitBinary(cmd.ErrOrStderr(), deps, binaryOverride)
 	if err != nil {
@@ -487,8 +427,8 @@ func resolveServiceOptionsTolerant(cmd *cobra.Command, deps autostart.Deps, f Fl
 
 	f.CfgFile, f.DataDir = configPath, dataDir
 	opts = unitOptions(f, binary, systemWide)
-	// An explicit --binary is the operator's call, and often a path that only
-	// exists on the deploy target.
+	// An explicit --binary is the operator's call and may exist only on the deploy
+	// target.
 	if systemWide && binaryOverride == "" {
 		useRootOwnedBinary(&opts)
 	}
@@ -499,10 +439,9 @@ func resolveServiceOptionsTolerant(cmd *cobra.Command, deps autostart.Deps, f Fl
 // binary. It is on sudo's secure_path, so `sudo runwisp upgrade` finds it.
 const systemBinaryPath = "/usr/local/bin/runwisp"
 
-// useRootOwnedBinary points a system unit at a root-owned copy of the binary
-// when the binary itself is not root's. A root service runs whatever file
-// ExecStart names, so pointing it at ~/.local/bin/runwisp would hand that
-// file's owner root at the next restart.
+// useRootOwnedBinary points a system unit at a root-owned copy when the binary
+// isn't root's. Otherwise whoever owns ~/.local/bin/runwisp would get root at
+// the next restart.
 func useRootOwnedBinary(opts *autostart.InstallOptions) {
 	if config.AssertFileTrusted(opts.Binary, "the runwisp binary") == nil {
 		return
@@ -510,13 +449,9 @@ func useRootOwnedBinary(opts *autostart.InstallOptions) {
 	opts.CopyBinaryFrom, opts.Binary = opts.Binary, systemBinaryPath
 }
 
-// resolveUnitBinary resolves the durable binary path to bake into the unit —
-// either an explicit --binary override or this process's own executable. Shared
-// with the first-run cutover, which builds its InstallOptions without cobra.
-// Any non-fatal warning (a symlink that may not survive an upgrade) goes to
-// stderr rather than blocking the install. A refused path (under /tmp, not
-// executable) returns the error together with the rejected candidate, which a
-// caller that only wants the refusal ignores.
+// resolveUnitBinary resolves the durable binary path to bake into the unit. A
+// refused path (under /tmp, not executable) returns the error together with the
+// rejected candidate. Non-fatal warnings go to stderr.
 func resolveUnitBinary(stderr io.Writer, deps autostart.Deps, override string) (string, error) {
 	opts := autostart.ResolveBinaryOptions{HomeDir: deps.Home}
 	exe := override
@@ -526,13 +461,10 @@ func resolveUnitBinary(stderr io.Writer, deps autostart.Deps, override string) (
 		if err != nil {
 			return "", fmt.Errorf("locate runwisp binary: %w", err)
 		}
-		// Auto-detected: the binary is the running process, so it exists on
-		// disk here. Resolve symlinks and require a regular executable so we
-		// never bake an unresolvable or non-executable path into a root
-		// ExecStart. An explicit --binary override skips these local-FS checks
-		// on purpose — it commonly names a path that only exists on the deploy
-		// target (Ansible/Nix). Injection is still blocked unconditionally by
-		// the template's control-char rejection and escaping.
+		// An auto-detected binary exists here, so require a regular executable and never
+		// bake an unresolvable path into a root ExecStart. An override skips these checks,
+		// as it often exists only on the deploy target; the template's control-char
+		// rejection still blocks injection.
 		opts.EvalSymlinks = filepath.EvalSymlinks
 		opts.Stat = os.Stat
 	}
@@ -550,13 +482,9 @@ func resolveUnitBinary(stderr io.Writer, deps autostart.Deps, override string) (
 	return binary, nil
 }
 
-// resolveServiceDataDir picks the data dir to bake into the unit. A
-// system install has one canonical location (/var/lib/runwisp) — the
-// same euid-derived default `runwisp daemon` itself picks with no flags
-// (see resolvePathDefaults in root.go) — so an explicit --data aside,
-// it's used directly rather than through the interactive XDG/bare-cwd
-// resolution below, which is designed for the --local install prompt
-// flow and would otherwise offer ~/.local/share/runwisp instead.
+// resolveServiceDataDir uses the canonical /var/lib/runwisp for a system install
+// without --data. The interactive resolution is for --local and would offer
+// ~/.local/share/runwisp.
 func resolveServiceDataDir(cmd *cobra.Command, deps autostart.Deps, f Flags, systemWide bool) (string, error) {
 	dataDirFlag := cmd.Flag("data")
 	dataDirExplicit := dataDirFlag != nil && dataDirFlag.Changed
@@ -581,11 +509,8 @@ func resolveServiceDataDir(cmd *cobra.Command, deps autostart.Deps, f Flags, sys
 	return resolveDataDirInteractive(cmd, deps, dataRes)
 }
 
-// resolveServiceConfigPath picks the config path to bake into the unit,
-// mirroring resolveServiceDataDir's system-scope bypass: with no explicit
-// --config, a system install uses the same /etc/runwisp/runwisp.toml
-// that root.go's euid-derived default already put in f.CfgFile, rather
-// than the interactive XDG/bare-cwd resolution meant for --local installs.
+// resolveServiceConfigPath mirrors resolveServiceDataDir: a system install without
+// --config uses /etc/runwisp/runwisp.toml, not the interactive resolution.
 func resolveServiceConfigPath(cmd *cobra.Command, deps autostart.Deps, f Flags, systemWide bool) (string, error) {
 	cfgFlag := cmd.Flag("config")
 	cfgExplicit := cfgFlag != nil && cfgFlag.Changed
@@ -606,20 +531,9 @@ func resolveServiceConfigPath(cmd *cobra.Command, deps autostart.Deps, f Flags, 
 	})
 }
 
-// assertTrustedIfSystem applies AssertFileTrusted to a resolved config path
-// whenever the install is system-wide. That unit runs as root, so whatever
-// config path ends up baked into it needs the same ownership guarantee a
-// cron source already gets — otherwise `sudo runwisp service install` run
-// from a directory holding someone else's runwisp.toml would silently hand
-// that file root's shell.
-//
-// Called by the install rather than by the path resolution it shares with
-// `takeover`, which reports the same condition as a plan blocker so a --dry-run
-// can print it instead of dying before it says anything.
-//
-// A path that doesn't exist yet is not this check's problem — preflightDaemon
-// already refuses the install with ErrConfigMissing before anything is
-// written, and there is no owner to distrust on a file that isn't there.
+// assertTrustedIfSystem requires a trusted owner for a system unit's config: it
+// runs as root, so someone else's runwisp.toml would get root's shell. A missing
+// file is left to preflightDaemon, which refuses it.
 func assertTrustedIfSystem(path string, systemWide bool) (string, error) {
 	if !systemWide {
 		return path, nil
@@ -636,8 +550,6 @@ func assertTrustedIfSystem(path string, systemWide bool) (string, error) {
 	return path, nil
 }
 
-// resolveDataDirInteractive folds in operator confirmation when
-// ResolveDataDir asked for one. Returns the final absolute path.
 func resolveDataDirInteractive(cmd *cobra.Command, deps autostart.Deps, res autostart.ResolveDataDirResult) (string, error) {
 	switch res.Action {
 	case autostart.ResolveActionAccept:
@@ -658,17 +570,13 @@ func resolveDataDirInteractive(cmd *cobra.Command, deps autostart.Deps, res auto
 		if ok {
 			return res.Path, nil
 		}
-		// Declined the suggested location — rather than dead-ending, offer the
-		// current directory (the common "install right here" intent) before
-		// giving up.
+		// Declined the suggested location, so offer the current directory before giving
+		// up.
 		return resolveDataDirCurrentDir(deps)
 	}
 	return res.Path, nil
 }
 
-// dataDirDeclinedError is the give-up message when the operator wants neither the
-// suggested location nor the current directory. It names both frictionless ways
-// to pin one.
 var dataDirDeclinedError = &userFacingError{
 	title: "data dir choice declined",
 	details: "Choose where the daemon should store its data:\n" +
@@ -676,11 +584,9 @@ var dataDirDeclinedError = &userFacingError{
 		"  - Or pin an absolute path:    runwisp service install --data /abs/path",
 }
 
-// resolveDataDirCurrentDir offers the current working directory as the data dir
-// after the operator declined the suggested one. It re-uses ResolveDataDir (with
-// an explicit ".") so the current dir passes the same durability guards — a cwd
-// under /tmp is refused, and the offer is skipped rather than baking a doomed
-// path into the unit.
+// resolveDataDirCurrentDir offers the current directory as the data dir. It goes
+// through ResolveDataDir so the same durability guards apply (a cwd under /tmp is
+// refused).
 func resolveDataDirCurrentDir(deps autostart.Deps) (string, error) {
 	cwdRes, err := autostart.ResolveDataDir(autostart.ResolveDataDirOptions{
 		Explicit:    ".",
@@ -712,41 +618,26 @@ func fileExists(path string) bool {
 	return !info.IsDir()
 }
 
-// preflightDaemon refuses to install while something other than this install's
-// own service holds the port the unit would bind — otherwise the unit gets
-// enabled and then fights the live process for the port and the SQLite file.
-//
-// The one holder that isn't a conflict is the reason `runwisp takeover` exists:
-// on a box already running RunWisp as this very service, the port is held by the
-// daemon the install is about to hand the cron jobs to. `systemctl enable --now`
-// on it is a no-op and the caller reloads it afterwards, so refusing there would
-// block the command a cron migration ends with.
-//
-// The data dir is what tells the two apart. It is what makes two daemons collide
-// — one PID file, one SQLite database — and what AcquireDaemonLock refuses on,
-// so it is also what identifies "the daemon this unit is for".
-//
-// settingsStale reports that our own service holds the port and the settings
-// baked into its unit are about to change: systemd keeps a running unit on the
-// settings it started with, so "Installed and started" would otherwise mean
-// "…and still serving the old port".
+// preflightDaemon refuses to install while something else holds the unit's port,
+// as both would fight for the port and the SQLite file. This install's own
+// service, recognised by its data dir, is not a conflict. settingsStale says that
+// service is running on settings about to change.
 func preflightDaemon(ctx context.Context, installer autostart.Installer, opts autostart.InstallOptions, f Flags) (settingsStale bool, err error) {
 	bindErr := probePortAvailable(f.Host, opts.Port)
 	if bindErr == nil {
 		return false, nil
 	}
 
-	// A daemon bound beyond loopback withholds its paths (403), so it comes
-	// back nil here and is treated like any other unidentifiable holder.
+	// A daemon bound beyond loopback withholds its paths (403) and comes back nil,
+	// like any other unidentifiable holder.
 	info := probeRunwispInstance(f.Host, opts.Port)
 	if info == nil || !samePath(info.DataDir, opts.DataDir) {
 		return false, portConflictMessage(f.Host, opts.Port, bindErr, info)
 	}
 
-	// Our own data dir — but only the init system can say whether the process
-	// on it is the service or one the operator started by hand. A failed probe
-	// counts as "not the service": guessing the other way waves the install
-	// through into a port fight.
+	// Only the init system knows whether this daemon is the service or one started
+	// by hand. A failed probe counts as "not the service", since guessing the other
+	// way lets the install into a port fight.
 	st, statusErr := installer.Status(ctx, opts)
 	if statusErr != nil || !st.Installed || !st.Running {
 		return false, handStartedDaemonError(info, f.Host, opts.Port)
@@ -754,9 +645,8 @@ func preflightDaemon(ctx context.Context, installer autostart.Installer, opts au
 	return st.UnitConfigHash != st.ExpectedConfigHash, nil
 }
 
-// samePath compares two filesystem paths for "names the same place", the
-// cheap way: absolute and lexically clean, no symlink resolution. An empty
-// path matches nothing — "unknown" is not "the same".
+// samePath compares lexically, without resolving symlinks. An empty path is
+// unknown and matches nothing.
 func samePath(a, b string) bool {
 	if a == "" || b == "" {
 		return false
@@ -769,17 +659,14 @@ func samePath(a, b string) bool {
 	return absA == absB
 }
 
-// staleSettingsNote is what an install prints when it re-described a service
-// that was already running: the unit on disk is current, the process is not.
+// staleSettingsNote is for a service that was already running: the unit on disk
+// is current, the process is not.
 const staleSettingsNote = "Note: the running daemon keeps the settings it started with — " +
 	"'runwisp restart' to pick up the new unit."
 
-// handStartedDaemonError covers the one port conflict that is nobody's mistake:
-// the operator's own daemon, started by hand, holding the data dir the service
-// is about to own. The generic message ("another RunWisp daemon … run on a
-// different port") is wrong advice here — a different port would leave two
-// daemons on one database. Stopping it is the answer, and then the service
-// starts the same daemon back up under systemd.
+// handStartedDaemonError covers the operator's own hand-started daemon holding
+// the service's data dir. A different port would leave two daemons on one
+// database, so the advice is to stop it.
 func handStartedDaemonError(info *model.InstanceInfo, host string, port int) error {
 	return &userFacingError{
 		title: fmt.Sprintf("a RunWisp daemon started by hand (pid %d) is holding %s:%d", info.Pid, bindHost(host), port),
@@ -792,7 +679,6 @@ func handStartedDaemonError(info *model.InstanceInfo, host string, port int) err
 	}
 }
 
-// printDryRun emits a plan summary for --dry-run.
 func printDryRun(w io.Writer, plan autostart.Plan) {
 	fmt.Fprintf(w, "Plan: %s\n", plan.Kind)
 	fmt.Fprintf(w, "Reason: %s\n", plan.Reason)

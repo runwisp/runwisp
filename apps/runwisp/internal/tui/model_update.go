@@ -29,15 +29,10 @@ import (
 
 const keyCtrlC = "ctrl+c"
 
-// Update routes each message to its handler, then decides whether the frame
-// Bubble Tea builds right after it is rebuilt or reused (see coalesced).
-// Direct input paints immediately; everything else (streamed log lines, SSE
-// events, daemon logs, mouse motion, fetch results) is throttled to ~60fps,
-// because Bubble Tea calls View() after every message and a chatty run would
-// otherwise rebuild the whole screen once per log line.
+// Update routes each message, then decides whether the next frame is rebuilt.
+// Direct input paints immediately; everything else is throttled by coalesced.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	// Reset the per-message frame-reuse flag; coalesced sets it back on, so no
-	// update is ever suppressed beyond one coalesce tick.
+	// Reset per message; coalesced sets it again.
 	m.coalesce = false
 	next, cmd := m.update(msg)
 	nm, ok := next.(Model)
@@ -52,8 +47,6 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return nm.coalesced(cmd)
 }
 
-// update routes each message to its handler. The topmost open dialog gets
-// first claim on input.
 func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if newModel, cmd, intercepted := m.interceptActiveDialog(msg); intercepted {
 		return newModel, cmd
@@ -182,8 +175,8 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case uikit.TaskSummaryMsg:
 		m.dialogs.ApplyTaskSummary(msg)
 	default:
-		// Async results and cursor blinks for the open log-search overlay, find
-		// bar and chat; they only ever see key presses otherwise.
+		// Async results and cursor blinks reach the open overlays here; otherwise they
+		// only see key presses.
 		cmds := []tea.Cmd{m.updateUnsentChats(msg)}
 		if m.execView != nil && m.execView.Chat != nil {
 			cmds = append(cmds, m.execView.Chat.Update(msg))
@@ -203,15 +196,9 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// interceptActiveDialog gives the topmost open dialog first claim on the
-// message. Dialogs consume only key and mouse input (plus the shutdown
-// spinner's own messages); everything else falls through to the dispatchers,
-// e.g. WindowSizeMsg keeps layout responsive and an async TaskSummaryMsg still
-// fills in the open task inspector.
-//
-// A dialog's command (e.g. a confirm callback) is returned, never invoked here:
-// most make a network call, and running one inline would freeze the Update
-// loop for as long as it takes.
+// interceptActiveDialog gives the topmost dialog first claim on key and mouse
+// input; other messages fall through. A dialog's command is returned, never
+// invoked here: most make a network call that would freeze the Update loop.
 func (m Model) interceptActiveDialog(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 	kind, d, ok := m.dialogs.top()
 	if !ok {
@@ -224,14 +211,13 @@ func (m Model) interceptActiveDialog(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 	case tea.KeyPressMsg:
 		switch msg.String() {
 		case keyCtrlC:
-			// A second ctrl+c force-quits the UI. A daemon this TUI owns
-			// still shuts down: its process does that once the TUI returns.
+			// A second ctrl+c force-quits the UI. An owned daemon still shuts down once the
+			// TUI returns.
 			if kind == dlgConfirm {
 				m.streams.Shutdown()
 				m.quitAction = uikit.QuitKeepDaemon
 				return m, tea.Quit, true
 			}
-			// In any other dialog, ctrl+c closes it and escalates to the quit confirm.
 			m.dialogs.Dismiss(kind)
 			return m, m.requestQuit(), true
 		case "enter":
@@ -283,8 +269,8 @@ func (m Model) handleOpenRun(msg uikit.OpenRunMsg) (tea.Model, tea.Cmd) {
 	if msg.Err != nil {
 		m.debugView.AppendLine(fmt.Sprintf("Failed to load run %s: %s", msg.RunID, msg.Err))
 		if apiclient.IsHTTPStatus(msg.Err, http.StatusNotFound) {
-			// Nothing left to open: count the attempt as acknowledging any
-			// notification that still points at the run.
+			// Nothing left to open, so the attempt acknowledges any notification that points
+			// at the run.
 			return m, tea.Batch(
 				m.markRunNotificationsRead(msg.RunID),
 				m.dialogs.FlashError("That run no longer exists (deleted or cleaned up by retention)", flashLong),
@@ -300,8 +286,7 @@ func (m Model) handleOpenRun(msg uikit.OpenRunMsg) (tea.Model, tea.Cmd) {
 
 func (m *Model) handleNotificationReadState(msg uikit.NotificationReadStateMsg) {
 	if msg.Err == nil {
-		// Local state was already applied optimistically — nothing to do.
-		// The server publishes notification.updated so other surfaces sync.
+		// Already applied optimistically; the server's event syncs other surfaces.
 		return
 	}
 	verb := "read"
@@ -309,7 +294,6 @@ func (m *Model) handleNotificationReadState(msg uikit.NotificationReadStateMsg) 
 		verb = "unread"
 	}
 	m.debugView.AppendLine("Failed to mark notification " + verb + ": " + msg.Err.Error())
-	// Roll back the optimistic update.
 	if msg.Read {
 		m.notifications.MarkUnreadLocal(msg.ID)
 	} else {
@@ -318,9 +302,8 @@ func (m *Model) handleNotificationReadState(msg uikit.NotificationReadStateMsg) 
 	m.updateLayout()
 }
 
-// interceptShuttingDownDialog handles input while the quit confirm shows its
-// shutdown spinner: ctrl+c quits without waiting, the spinner's own messages
-// drive it, and all other key/mouse input is swallowed.
+// interceptShuttingDownDialog lets ctrl+c quit without waiting and the spinner
+// run; other key and mouse input is swallowed.
 func (m Model) interceptShuttingDownDialog(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 	switch msg := msg.(type) {
 	case tea.KeyPressMsg:
@@ -374,10 +357,8 @@ func (m Model) handleSSEDisconnected(msg uikit.SSEDisconnectedMsg) (tea.Model, t
 	return m, m.streams.SubscribeEvents()
 }
 
-// handleLogTailLoaded seeds the pane with the initial tail page in one Update
-// (Follow snaps it to the bottom, so the first frame already shows the end),
-// then opens the live stream for only the lines after the page. A finished run
-// needs no live stream — the page holds everything.
+// handleLogTailLoaded seeds the pane with the tail page, then opens the live
+// stream for the lines after it. A finished run needs no stream.
 func (m Model) handleLogTailLoaded(msg uikit.LogTailLoadedMsg) (tea.Model, tea.Cmd) {
 	if !m.viewingRun(msg.RunID) {
 		return m, nil
@@ -390,10 +371,8 @@ func (m Model) handleLogTailLoaded(msg uikit.LogTailLoadedMsg) (tea.Model, tea.C
 	if msg.Finalized {
 		return m, revealCmd
 	}
-	// Live stream anchor: the line after the last seeded one. The stream's own
-	// disk backfill from this anchor closes the fetch↔subscribe race, and its
-	// server-side dedupe drops anything already shown. An empty page falls back
-	// to the tail anchor (new run, or a failed page fetch).
+	// Start after the last seeded line. The stream's own backfill from here closes
+	// the race between fetch and subscribe. An empty page falls back to the tail.
 	from := int64(-execlist.LogTailLines)
 	if n := len(msg.Lines); n > 0 {
 		from = msg.Lines[n-1].N + 1
@@ -422,8 +401,6 @@ func (m Model) handleLogStream(msg uikit.LogStreamMsg) (tea.Model, tea.Cmd) {
 	case apiclient.LogStreamMsgKindLine:
 		pane.AppendLogLine(msg.Line.N, msg.Line.Stream, msg.Line.Text, msg.Line.FrameCount)
 		m.ingestFindLine(msg.RunID, msg.Line.N, msg.Line.Text)
-		// If a search hit selected this run, jump as soon as the target line
-		// lands in the buffer.
 		return m, tea.Batch(m.resolvePendingHighlight(msg.RunID), next)
 	case apiclient.LogStreamMsgKindRegion:
 		pane.SetRegion(msg.Region.Stream, msg.Region.Rows)
@@ -442,8 +419,7 @@ func (m Model) handleLogDone(msg uikit.LogDoneMsg) (tea.Model, tea.Cmd) {
 	if m.execView.Run.Status == model.PhaseRunning {
 		return m, m.scheduleLogReconnect(msg.RunID)
 	}
-	// The run has ended: no live region remains, so drop any overlay that a
-	// dropped clear-frame might have left painted.
+	// The run ended, so drop an overlay whose clear-frame may have been lost.
 	m.execView.Pane.ClearRegions()
 	return m, nil
 }
@@ -454,9 +430,8 @@ func (m *Model) handleLogOlderLoaded(msg uikit.LogOlderLoadedMsg) tea.Cmd {
 	}
 	m.execView.LoadingOlder = false
 	m.execView.Pane.SetFirstAvailable(int(msg.FirstAvailable))
-	// On a rotated log the server clamps `from` up to FirstAvailable but keeps the
-	// requested limit, so the page can run past the lines already loaded. Keep only
-	// the lines below the loaded range, and anchor on the first one returned.
+	// On a rotated log the server clamps `from` up but keeps the limit, so the page
+	// can overlap the loaded lines. Keep only what is below them.
 	older := msg.Lines
 	for len(older) > 0 && older[len(older)-1].N >= int64(m.execView.Pane.FirstLoadedLine) {
 		older = older[:len(older)-1]
@@ -471,19 +446,15 @@ func (m *Model) handleLogOlderLoaded(msg uikit.LogOlderLoadedMsg) tea.Cmd {
 	if msg.Total > 0 {
 		m.execView.Pane.SetTotalLines(int(msg.Total))
 	}
-	// A search hit further back keeps paging older lines in until it lands.
 	return m.resolvePendingHighlight(msg.RunID)
 }
 
-// revealContext is how many lines above a search hit get loaded with it, so
-// the jump shows what led up to the match.
+// revealContext is how many lines above a search hit are loaded with it.
 const revealContext = 50
 
-// resolvePendingHighlight moves the pending search hit along: it jumps once
-// the line is in the buffer, and pages older lines in while it lies above the
-// loaded range. A line past the loaded end waits for the tail or live stream.
-// The pending marker is cleared once used, so later scrolling isn't yanked
-// back to the hit.
+// resolvePendingHighlight jumps to the pending hit once its line is loaded, and
+// pages older lines in while it lies above the loaded range. The marker is
+// cleared once used, so later scrolling isn't yanked back.
 func (m *Model) resolvePendingHighlight(runID string) tea.Cmd {
 	if m.pendingHighlight == 0 || m.pendingHighlightRun != runID || !m.viewingRun(runID) {
 		return nil
@@ -494,7 +465,7 @@ func (m *Model) resolvePendingHighlight(runID string) tea.Cmd {
 	case len(p.Lines) == 0 || idx >= len(p.Lines) || m.execView.LoadingOlder:
 		return nil
 	case idx >= 0 || p.FirstLoadedLine <= p.FirstAvailable:
-		// Loaded, or rotated away (then the nearest line left is the best we can do).
+		// Loaded, or rotated away; then the nearest line left has to do.
 		p.JumpToLine(max(m.pendingHighlight, int64(p.FirstLoadedLine)+1))
 		m.pendingHighlight = 0
 		m.pendingHighlightRun = ""
@@ -506,15 +477,13 @@ func (m *Model) resolvePendingHighlight(runID string) tea.Cmd {
 	return m.streams.FetchOlderLogs(runID, before, min(before-from, server.LogPageMaxLimit))
 }
 
-// ingestFindLine lets an active find match a line as it arrives.
 func (m *Model) ingestFindLine(runID string, n int64, text string) {
 	if m.logFind != nil && m.logFind.RunID() == runID {
 		m.logFind.Ingest(n, text)
 	}
 }
 
-// setLogFind stores the find state and points the log pane's highlighting at
-// it (nil clears both).
+// setLogFind also points the log pane's highlighting at the find; nil clears both.
 func (m *Model) setLogFind(lf *logfind.Model) {
 	m.logFind = lf
 	if m.execView == nil {
@@ -540,7 +509,6 @@ func (m Model) handleOpenBrowser(msg uikit.OpenBrowserMsg) (tea.Model, tea.Cmd) 
 		return m, m.dialogs.Flash("Opened browser", flashShort)
 	}
 	if msg.URL != "" {
-		// No graphical session or browser failed — offer URL for manual copy.
 		return m, m.dialogs.CopyToClipboard(msg.URL)
 	}
 	return m, nil
@@ -567,14 +535,13 @@ func (m Model) handleTriggerRun(msg uikit.TriggerRunMsg) (tea.Model, tea.Cmd) {
 	}
 	m.logActionResult(action, msg.TaskName, msg.Err)
 	if msg.Err != nil {
-		// Concurrency limit or other error — close exec view to show the task list.
+		// Concurrency limit or another error: close the exec view.
 		if m.execView != nil {
 			m.closeExecView()
 		}
 		return m, m.dialogs.FlashError("Run failed: "+msg.Err.Error(), flashLong)
 	}
 	if msg.Run != nil {
-		// Run/retry is confirmed up front (no undo toast); just flash the result.
 		verb := "Started run for " + msg.TaskName
 		if msg.Retry {
 			verb = "Retried run for " + msg.TaskName
@@ -601,13 +568,10 @@ func (m Model) handleDeleteRun(msg uikit.DeleteRunMsg) (tea.Model, tea.Cmd) {
 		m.closeExecView()
 	}
 	fetch := m.fetchExecWindow()
-	// Soft delete is reversible — offer an undo that restores the run.
 	undo := m.streams.RestoreRuns(model.RunSelector{IDs: []string{msg.RunID}})
 	return m, tea.Batch(fetch, m.dialogs.FlashUndo("Deleted run", undo, flashLong))
 }
 
-// handleBulkAction applies the result of a bulk run operation (or its undo):
-// refreshes the list and flashes a count. Bulk delete is itself undoable.
 func (m Model) handleBulkAction(msg uikit.BulkActionMsg) (tea.Model, tea.Cmd) {
 	if msg.Err != nil {
 		return m, m.dialogs.FlashError(msg.Action+" failed: "+msg.Err.Error(), flashLong)
@@ -618,10 +582,8 @@ func (m Model) handleBulkAction(msg uikit.BulkActionMsg) (tea.Model, tea.Cmd) {
 	return m, tea.Batch(cmds...)
 }
 
-// handleBulkDeleteResult refreshes the list after a bulk delete and offers an
-// undo when the delete targeted explicit IDs (a precise restore). A MatchAll
-// delete only flashes a count — restoring its filter could revive runs that were
-// already soft-deleted before this action.
+// handleBulkDeleteResult offers an undo only for explicit IDs. Restoring a
+// MatchAll filter could revive runs that were deleted before this action.
 func (m Model) handleBulkDeleteResult(msg uikit.BulkDeleteResultMsg) (tea.Model, tea.Cmd) {
 	if msg.Err != nil {
 		return m, m.dialogs.FlashError("Delete failed: "+msg.Err.Error(), flashLong)
@@ -637,8 +599,8 @@ func (m Model) handleBulkDeleteResult(msg uikit.BulkDeleteResultMsg) (tea.Model,
 	return m, tea.Batch(cmds...)
 }
 
-// handleSchedulePause applies a pause or resume (or its undo): the header flips
-// at once, a fetch picks up the daemon's pausedAt, and the toast offers undo.
+// handleSchedulePause flips the header at once; a fetch then picks up the daemon's
+// pausedAt.
 func (m Model) handleSchedulePause(msg uikit.SchedulePauseMsg) (tea.Model, tea.Cmd) {
 	verb, failed := "Resumed", "Resume failed: "
 	if msg.Paused {
@@ -673,9 +635,8 @@ func (m Model) handleRestartService(msg uikit.RestartServiceMsg) (tea.Model, tea
 	if m.currentRun() == nil || m.execView.Run.TaskName != msg.TaskName {
 		return m, nil
 	}
-	// The open run is a pre-restart instance, now dead. Leave it for the fresh
-	// instance when it's already running, else for the parent screen (the SSE
-	// auto-open follows a single-instance service there once it starts).
+	// The open run is a pre-restart instance, now dead. Switch to the fresh one when
+	// it already runs, else to the parent screen, where the SSE auto-open follows it.
 	oldID := m.execView.Run.ID
 	m.closeExecView()
 	if run := m.execWindow.LatestRunning(msg.TaskName); run != nil && run.ID != oldID && m.isSingleInstanceService(msg.TaskName) {
@@ -696,8 +657,8 @@ func (m Model) handleStopService(msg uikit.StopServiceMsg) (tea.Model, tea.Cmd) 
 	return m, nil
 }
 
-// setServiceStopped records an operator stop/start ahead of the next
-// /api/tasks poll, so a run opened in between shows the right action.
+// setServiceStopped is ahead of the next /api/tasks poll, so a run opened in
+// between shows the right action.
 func (m *Model) setServiceStopped(taskName string, stopped bool) {
 	if !stopped {
 		delete(m.info.StoppedServices, taskName)
@@ -717,9 +678,8 @@ func (m Model) handleReconnectLog(msg uikit.ReconnectLogMsg) (tea.Model, tea.Cmd
 	return m, m.streams.StartLogStream(m.execView.Run, resumeFrom)
 }
 
-// handleLogLineHistory opens the frame-history viewer once the prior frames for
-// an anchor line have been fetched. An error or empty result surfaces as a
-// flash rather than an empty modal.
+// handleLogLineHistory flashes an error or empty result instead of opening an
+// empty modal.
 func (m Model) handleLogLineHistory(msg uikit.LogLineHistoryMsg) (tea.Model, tea.Cmd) {
 	if !m.viewingRun(msg.RunID) {
 		return m, nil
@@ -747,8 +707,7 @@ func (m Model) handleTick() (tea.Model, tea.Cmd) {
 	if time.Since(m.lastInfoFetch) >= infoPollInterval {
 		m.lastInfoFetch = time.Now()
 		cmds = append(cmds, m.streams.FetchDaemonInfo(), m.streams.FetchTaskState())
-		// Live samples only update stats already loaded, so a failed first
-		// fetch would leave the System panel loading for good.
+		// Live samples only update stats already loaded, so retry a failed first fetch.
 		if !m.dashboard.HasStats() {
 			cmds = append(cmds, m.streams.FetchSystemStats())
 		}
@@ -778,11 +737,8 @@ func (m *Model) handleSystemStats(msg uikit.SystemStatsMsg) {
 	}
 }
 
-// handleDaemonInfo refreshes StartupInfo from the periodic /api/daemon poll:
-// the config-stale notice, the service-managed flag (the daemon may be
-// restarted under a service manager mid-session) and the timezone. A changed
-// task set (an external reload) rebuilds the sidebar and task list too. Errors
-// are ignored: the header just keeps its last known state.
+// handleDaemonInfo applies the periodic /api/daemon poll. A changed task set (an
+// external reload) rebuilds the sidebar too. Errors keep the last known state.
 func (m *Model) handleDaemonInfo(msg uikit.DaemonInfoMsg) tea.Cmd {
 	if msg.Err != nil || msg.Info == nil {
 		return nil
@@ -796,7 +752,6 @@ func (m *Model) handleDaemonInfo(msg uikit.DaemonInfoMsg) tea.Cmd {
 	return m.adoptTasks(msg.Info.Tasks)
 }
 
-// adoptTasks shows a new task set, keeping the active task when it still exists.
 func (m *Model) adoptTasks(tasks []model.Task) tea.Cmd {
 	m.info.Tasks = tasks
 	m.sidebar.Rebuild(tasks)
@@ -805,8 +760,6 @@ func (m *Model) adoptTasks(tasks []model.Task) tea.Cmd {
 	return m.fetchExecWindow()
 }
 
-// applyDaemonInfo adopts a fresh /api/daemon read, re-basing displayed times
-// when the daemon's timezone changed.
 func (m *Model) applyDaemonInfo(info model.DaemonInfo) {
 	prevTZ := m.info.Timezone
 	m.info.ApplyDaemonInfo(info)
@@ -816,26 +769,21 @@ func (m *Model) applyDaemonInfo(info model.DaemonInfo) {
 	}
 	m.sidebar.SetUpdate(info.UpdateAvailable, info.LatestVersion)
 	m.sidebar.SetLabel(m.info.Label())
-	// The poll can add or drop the header's notices row (stale config, config
-	// warnings); a stale height would push the view a row past the screen.
+	// The poll can add or drop the header's notices row; a stale height would push
+	// the view a row past the screen.
 	m.recalcExecListHeight()
 }
 
-// showConfigWarnings opens the modal listing the config warnings in full.
 func (m *Model) showConfigWarnings() {
 	m.dialogs.Show(dlgWarnings, &WarningsDialog{warnings: m.info.ConfigWarnings})
 }
 
-// reloadConfig triggers an explicit config reload from inside the TUI. The
-// result arrives as a ReloadResultMsg.
 func (m *Model) reloadConfig() tea.Cmd {
 	return tea.Batch(m.dialogs.Flash("Reloading config…", flashShort), m.streams.Reload())
 }
 
-// handleReloadResult applies an operator-triggered reload: on success it adopts
-// the fresh task set, rebuilds the sidebar (preserving the active task), clears
-// the config-stale notice, and flashes a summary; on failure it surfaces the
-// daemon's reason and leaves the running set untouched.
+// handleReloadResult adopts the new task set and flashes a summary, or shows the
+// daemon's reason on failure.
 func (m Model) handleReloadResult(msg uikit.ReloadResultMsg) (tea.Model, tea.Cmd) {
 	if msg.Err != nil {
 		return m, m.dialogs.FlashError("Reload failed: "+msg.Err.Error(), flashLong)
@@ -851,7 +799,6 @@ func (m Model) handleReloadResult(msg uikit.ReloadResultMsg) (tea.Model, tea.Cmd
 	return m, tea.Batch(cmds...)
 }
 
-// reloadSummary renders a one-line summary of what a reload changed.
 func reloadSummary(r *model.ReloadResult) string {
 	if r == nil || r.IsEmpty() {
 		return "✓ Config reloaded: no changes"
@@ -878,8 +825,8 @@ func (m *Model) handleMetricsHistory(msg uikit.MetricsHistoryMsg) {
 	}
 }
 
-// followTurn opens the run an agent chat goes on in. One started elsewhere
-// leaves an operator alone who reads an older turn or the log.
+// followTurn opens the run an agent chat goes on in. For a turn started elsewhere
+// it leaves alone an operator reading an older turn or the log.
 func (m *Model) followTurn(msg chatpane.TurnMsg) tea.Cmd {
 	ev := m.execView
 	if ev == nil || ev.Chat == nil || ev.Chat.ID() != *msg.Run.ChatID || ev.RunID() == msg.Run.ID {
@@ -891,13 +838,11 @@ func (m *Model) followTurn(msg chatpane.TurnMsg) tea.Cmd {
 	return m.openExecView(&msg.Run)
 }
 
-// viewingRun reports whether the active execView is showing the given run ID.
 func (m *Model) viewingRun(runID string) bool {
 	return m.execView != nil && m.execView.RunID() == runID
 }
 
-// maybeLoadOlderLogs checks if the user scrolled to the top of the loaded buffer
-// and dispatches a fetch for older lines if available.
+// maybeLoadOlderLogs fetches older lines once the top of the buffer is reached.
 func (m *Model) maybeLoadOlderLogs() tea.Cmd {
 	if m.execView == nil || m.execView.LoadingOlder {
 		return nil
@@ -913,10 +858,8 @@ func (m *Model) maybeLoadOlderLogs() tea.Cmd {
 	)
 }
 
-// handleRunDeleted drops a deleted run from the dashboard and run list, closes
-// its exec view if open, clears its last-run marks, and recounts the activity
-// chart. The SSE event can come from another client (Web UI or CLI), so the
-// local optimistic delete path isn't the only entry point.
+// handleRunDeleted removes a run from every view. The SSE event can come from
+// another client, so the local delete path isn't the only entry point.
 func (m *Model) handleRunDeleted(evt apiclient.RunStreamEvent) tea.Cmd {
 	var del server.RunDeletedSSEEvent
 	if err := json.Unmarshal(evt.Data, &del); err != nil {
@@ -934,9 +877,8 @@ func (m *Model) handleRunDeleted(evt apiclient.RunStreamEvent) tea.Cmd {
 	return tea.Batch(m.scheduleActivityRefetch(), m.streams.FetchTaskState())
 }
 
-// resyncEventType is the stream's "events were lost" marker (a daemon restart,
-// or a gap past the replay buffer): no lifecycle event will arrive for runs
-// that ended meanwhile, so state is refetched over REST.
+// resyncEventType means events were lost (a daemon restart, or a gap past the
+// replay buffer), so state is refetched over REST.
 const resyncEventType = "resync"
 
 func (m *Model) resync() tea.Cmd {
@@ -951,9 +893,7 @@ func (m *Model) resync() tea.Cmd {
 	)
 }
 
-// handleSSEEvent processes a parsed event off the unified stream: run
-// lifecycle events (the default, handled below) and notification events
-// (created/updated/unreadCountChanged) share this one connection.
+// handleSSEEvent: run lifecycle and notification events share one connection.
 func (m *Model) handleSSEEvent(evt apiclient.RunStreamEvent) tea.Cmd {
 	if m.handleNotificationSSEEvent(evt) {
 		return nil
@@ -981,14 +921,13 @@ func (m *Model) handleSSEEvent(evt apiclient.RunStreamEvent) tea.Cmd {
 	} else if run.Status == model.PhaseRunning &&
 		m.sidebar.ActiveTask() == run.TaskName &&
 		m.isSingleInstanceService(run.TaskName) {
-		// Auto-open when a single-instance service starts and user is viewing that task.
 		cmds = append(cmds, m.openExecView(run))
 	}
 	return tea.Batch(cmds...)
 }
 
-// updateExecView takes a run's change into the open run view: the run it shows,
-// or another turn of its chat.
+// updateExecView applies a run's change to the open view: the run it shows, or
+// another turn of its chat.
 func (m *Model) updateExecView(run *model.Run) tea.Cmd {
 	var cmds []tea.Cmd
 	if m.execView.RunID() == run.ID {
@@ -1009,8 +948,7 @@ func (m *Model) updateExecView(run *model.Run) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// handleNonRunSSEEvent handles the stream events that are not run lifecycle
-// payloads. handled is false for a run event, asking the caller to decode it.
+// handleNonRunSSEEvent returns handled=false for a run event.
 func (m *Model) handleNonRunSSEEvent(evt apiclient.RunStreamEvent) (tea.Cmd, bool) {
 	switch evt.Type {
 	case string(events.EventSystemSample):
@@ -1027,7 +965,6 @@ func (m *Model) handleNonRunSSEEvent(evt apiclient.RunStreamEvent) (tea.Cmd, boo
 	}
 }
 
-// observeLastRuns keeps each task's newest run, and newest ended run, current.
 func (m *Model) observeLastRuns(run model.Run) {
 	m.lastRuns.observe(run)
 	if run.Status == model.PhaseEnded {
@@ -1035,9 +972,6 @@ func (m *Model) observeLastRuns(run model.Run) {
 	}
 }
 
-// handleSystemSample takes the live CPU and memory use off a system sample, so
-// the task header, the Info page, the dashboard and an open run's header
-// follow it as it changes.
 func (m *Model) handleSystemSample(evt apiclient.RunStreamEvent) {
 	var sample server.SystemSampleSSEEvent
 	if err := json.Unmarshal(evt.Data, &sample); err != nil {
@@ -1054,10 +988,7 @@ func (m *Model) handleSystemSample(evt apiclient.RunStreamEvent) {
 	}
 }
 
-// handleNotificationSSEEvent handles the notification.* event types that
-// ride the unified stream alongside run lifecycle events. handled is false
-// for any other event type, telling the caller to fall through to the run
-// lifecycle path.
+// handleNotificationSSEEvent returns handled=false for any other event type.
 func (m *Model) handleNotificationSSEEvent(evt apiclient.RunStreamEvent) bool {
 	switch evt.Type {
 	case "notification.created", "notification.updated":
@@ -1087,10 +1018,8 @@ func (m *Model) handleNotificationSSEEvent(evt apiclient.RunStreamEvent) bool {
 
 const logReconnectDelay = 500 * time.Millisecond
 
-// startShutdownSpinner transitions the confirm dialog into the shutting-down
-// spinner state and fires the shutdown function as a background command.
-// If no dialog is open (e.g. uikit.QuitMsg arrived without a confirm), a new one is
-// created so the spinner has somewhere to render.
+// startShutdownSpinner fires the shutdown in the background behind a spinner. It
+// creates a dialog when none is open, so the spinner has somewhere to render.
 func (m *Model) startShutdownSpinner() tea.Cmd {
 	if !m.dialogs.Has(dlgConfirm) {
 		dialog := NewConfirmDialog("Quit", "", nil)
@@ -1105,9 +1034,8 @@ func (m *Model) startShutdownSpinner() tea.Cmd {
 	return tea.Batch(tea.ClearScreen, spinnerCmd, shutdownCmd)
 }
 
-// scheduleLogReconnect returns a delayed command to reconnect the log stream.
-// Used when a stream ends while the run is still running (e.g. server-side
-// timeout or transient disconnect).
+// scheduleLogReconnect is for a stream that ends while the run still goes, such as
+// on the server's timeout.
 func (m *Model) scheduleLogReconnect(runID string) tea.Cmd {
 	return tea.Tick(logReconnectDelay, func(time.Time) tea.Msg {
 		return uikit.ReconnectLogMsg{RunID: runID}

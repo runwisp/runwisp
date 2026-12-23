@@ -10,15 +10,13 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
 )
 
-// WarningsDialog lists the live config's warnings in full, opened from the
-// Home header's warning notice (click, or `w`). A crontab can produce more
-// warnings than fit on screen, so the body scrolls like the key reference.
+// WarningsDialog lists the live config's warnings in full, opened from the Home
+// header's notice.
 type WarningsDialog struct {
 	warnings []string
 	scroll   modalScroll
 }
 
-// Update reports whether the dialog should close: on a close key or a click.
 func (d *WarningsDialog) Update(msg tea.Msg) (tea.Cmd, bool) {
 	return nil, d.scroll.update(msg, "esc", "enter", "q", "w")
 }
@@ -29,8 +27,7 @@ func (d *WarningsDialog) View(screenWidth, screenHeight int) string {
 	return renderModalBox(screenWidth, screenHeight, dialogWidth, uikit.ColorWarning, lines).view
 }
 
-// warningLines wraps each warning under a ⚠ bullet with a hanging indent,
-// one string per row so the scroll math counts wrapped rows.
+// warningLines returns one string per row, so the scroll math counts wrapped rows.
 func warningLines(warnings []string, innerWidth int) []string {
 	text := uikit.OnBg(uikit.ColorBgLight, uikit.ColorText).Style().Width(max(innerWidth-2, 1))
 	bullet := uikit.OnBg(uikit.ColorBgLight, uikit.ColorWarning)

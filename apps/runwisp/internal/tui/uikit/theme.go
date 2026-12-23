@@ -1,10 +1,8 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Package uikit holds the shared styles, colours, message types, and helper
-// functions used across every TUI view subpackage. It is the lowest-level
-// package in the TUI tree — nothing in `internal/tui` may import a view
-// subpackage in a way that creates a cycle with this one.
+// Package uikit holds the styles, colours, message types and helpers shared by
+// every TUI view. It must not import a view package, which would be a cycle.
 package uikit
 
 import (
@@ -14,18 +12,10 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
 
-// Brand palette — official RunWisp colors, the web UI's dark theme
-// (packages/ui/src/lib/theme-tokens.css, `:root.dark`) ported to the
-// terminal.
-//
-// This block is the single source of truth for every colour RunWisp paints in
-// a terminal: the TUI, and the CLI (fang help, errors, the startup banner, log
-// lines, the import summary). Keep it that way: never declare a colour
-// anywhere else, reference one of these. A package that can't import uikit
-// (clilog) takes its colours as a parameter from a caller that can
-// (cmd/runwisp/theme.go). TestNoColorsOutsidePalette fails on a hex colour
-// declared outside this file. Add a shade here only when no existing one
-// reads right.
+// The web UI's dark theme (packages/ui/src/lib/theme-tokens.css, `:root.dark`)
+// ported to the terminal. Every colour RunWisp paints in a terminal, TUI or CLI,
+// is declared here. A package that can't import uikit takes its colours as a
+// parameter.
 var (
 	ColorPrimary      = lipgloss.Color("#2fd4dd") // --rw-primary
 	ColorPrimaryHover = lipgloss.Color("#5fe3ea") // --rw-primary-hover
@@ -33,8 +23,8 @@ var (
 	ColorSecondary    = lipgloss.Color("#15a0a8") // logo gradient start
 	ColorBg           = lipgloss.Color("#0c1719") // --rw-surface
 	ColorBgLight      = lipgloss.Color("#16292b") // brand ink
-	// ColorBgRaised is the one surface a step above ColorBg: the sidebar, a
-	// hovered row in the main panel, and the info view's chart well.
+	// ColorBgRaised is one step above ColorBg: the sidebar, a hovered row, the info
+	// view's chart well.
 	ColorBgRaised      = lipgloss.Color("#122226") // --rw-surface-raised
 	ColorSidebarActive = lipgloss.Color("#123438") // --rw-primary-soft over ColorBgRaised
 	ColorSidebarHover  = lipgloss.Color("#132c30") // half of ColorSidebarActive's tint
@@ -48,24 +38,17 @@ var (
 	ColorPending       = lipgloss.Color("#be7ace") // --rw-ansi-magenta
 	ColorTextDim       = lipgloss.Color("#94a6b1") // --rw-on-surface-muted
 
-	// ColorButtonRaised is a secondary button's resting fill (Back, an
-	// unselected dialog choice); ColorButtonRaisedHover is its hover fill.
 	ColorButtonRaised      = lipgloss.Color("#2a3a45") // --rw-outline-hover
 	ColorButtonRaisedHover = lipgloss.Color("#3a4f5c") // one step lighter
 
 	ColorErrorHover   = lipgloss.Color("#ff7568") // --rw-danger-hover
 	ColorWarningHover = lipgloss.Color("#ecb845") // --rw-warning-hover
-	// ColorFindMatch tints a find match in the log, the web console's
-	// --rw-term-warn at 40% over its background.
+	// ColorFindMatch is the web console's --rw-term-warn at 40% over its background.
 	ColorFindMatch = lipgloss.Color("#624e23")
 
-	// Terminal shades, for the CLI only. CLI output paints no background, so
-	// it lands on the terminal's own, light or dark, and the bright accents
-	// above wash out on white. These are the web UI's light-theme tokens:
-	// mid-tones at 3:1 or better on both white and near-black, so the CLI
-	// needs no background probe. The CLI's accent and dim text are
-	// ColorSecondary and ColorTextMuted, which already clear that bar. TUI
-	// views must not use these (palette_test leaves them out).
+	// Terminal shades, for the CLI only. It prints on the terminal's own background,
+	// light or dark, where the bright accents wash out on white. These mid-tones
+	// reach 3:1 on both.
 	ColorTermSuccess = lipgloss.Color("#1e8a4a") // --rw-success (light)
 	ColorTermWarning = lipgloss.Color("#c4781a") // --rw-warning (light)
 	ColorTermDanger  = lipgloss.Color("#d6453d") // --rw-danger (light)
@@ -79,35 +62,24 @@ var (
 
 	SidebarFingerprintStyle = OnBg(ColorBgRaised, ColorTextMuted).Italic(true)
 
-	// Sidebar item styles — one per visual state.
-	// States: none, focused, selected, focused+selected, focused+cursor, focused+cursor+selected.
+	// Sidebar item styles, one per visual state.
 
-	// none: sidebar unfocused, not selected, not under cursor. Dimmer than
-	// focused, but still brighter than the group headers so the hierarchy
-	// doesn't flip when focus moves to the main panel.
+	// Dimmer than focused but brighter than the group headers, so the hierarchy
+	// holds when focus moves to the main panel.
 	SidebarItemNoneStyle = OnBg(ColorBgRaised, ColorTextDim)
 
-	// focused: sidebar focused, not selected, not under cursor.
 	SidebarItemFocusedStyle = OnBg(ColorBgRaised, ColorText)
 
-	// selected: sidebar unfocused, item is the active selection. Bright text
-	// keeps it readable on the active band; the dim green it used to wear
-	// nearly vanished against it.
 	SidebarItemSelectedStyle = OnBg(ColorSidebarActive, ColorTextBright).Bold(true)
 
-	// focused+selected: sidebar focused, item selected, cursor elsewhere.
 	SidebarItemFocusedSelectedStyle = OnBg(ColorSidebarActive, ColorPrimary).Bold(true)
 
-	// focused+cursor: sidebar focused, cursor on item, not selected.
 	SidebarItemFocusedCursorStyle = OnBg(ColorSidebarActive, ColorTextBright)
 
-	// focused+cursor+selected: sidebar focused, cursor on item, item is selected.
 	SidebarItemFocusedCursorSelectedStyle = OnBg(ColorSidebarActive, ColorTextBright).Bold(true)
 
-	// hovered: mouse pointer is over this item (not selected, not cursor).
 	SidebarItemHoveredStyle = OnBg(ColorSidebarHover, ColorTextBright)
 
-	// group header: non-selectable label above a group of tasks.
 	SidebarGroupHeaderStyle = OnBg(ColorBgRaised, ColorTextMuted).Bold(true)
 )
 
@@ -117,8 +89,6 @@ var (
 	TableFooterStyle = OnBg(ColorBgLight, ColorTextMuted)
 )
 
-// StatusColor maps a run's display status (phase or end reason) to its
-// accent colour. Every failure reason takes the error colour.
 func StatusColor(status string) color.Color {
 	switch status {
 	case string(model.PhaseRunning):
@@ -138,9 +108,8 @@ func StatusColor(status string) color.Color {
 	}
 }
 
-// StatusLabel is the word the TUI shows for a run's display status. The long
-// end reasons get shorter words so the run table's status badge stays narrow;
-// colours still key off the raw status (StatusColor).
+// StatusLabel shortens the long end reasons, so the run table's badge stays
+// narrow. Colours still key off the raw status.
 func StatusLabel(status string) string {
 	switch status {
 	case string(model.ReasonSuccess):
@@ -164,16 +133,16 @@ func StatusLabel(status string) string {
 	}
 }
 
-// TaskMark is the one-cell status mark at the right edge of a sidebar task
-// row. The zero value means no mark.
+// TaskMark is the one-cell status mark at the right edge of a sidebar row. The
+// zero value means no mark.
 type TaskMark struct {
 	Glyph   string
 	Color   color.Color
 	Meaning string
 }
 
-// Sidebar task marks, in precedence order (a running task that last failed
-// shows as running), matching the web UI overview's task states.
+// In precedence order, matching the web UI overview: a running task that last
+// failed shows as running.
 var (
 	MarkWaiting = TaskMark{Glyph: "?", Color: ColorWarning, Meaning: "agent asks for your approval"}
 	MarkRunning = TaskMark{Glyph: "●", Color: ColorRunning, Meaning: "task is running"}
@@ -184,7 +153,6 @@ var (
 	TaskMarks = []TaskMark{MarkWaiting, MarkRunning, MarkFailed, MarkStopped, MarkPaused}
 )
 
-// StatusStyle returns the badge style for a run's display status.
 func StatusStyle(status string) lipgloss.Style {
 	return lipgloss.NewStyle().
 		PaddingLeft(1).
@@ -194,7 +162,6 @@ func StatusStyle(status string) lipgloss.Style {
 		Foreground(ColorBg)
 }
 
-// HelpBarStyle styles the bottom help bar.
 var HelpBarStyle = lipgloss.NewStyle().
 	Background(ColorBgLight).
 	Foreground(ColorTextMuted).

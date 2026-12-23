@@ -31,8 +31,7 @@ func (m Model) View() tea.View {
 		return v
 	}
 
-	// During a coalesced burst (see Model.Update), reuse the last full frame
-	// instead of rebuilding the whole screen for every event.
+	// Reuse the last frame during a coalesced burst.
 	if m.coalesce && m.frame != nil && *m.frame != "" {
 		v.SetContent(*m.frame)
 		return v
@@ -44,8 +43,7 @@ func (m Model) View() tea.View {
 		output = m.logSearch.View(m.width, m.height)
 	}
 	content := m.dialogs.RenderOverlays(output, m.width, m.height)
-	// The toast floats bottom-right, just above the help bar, on top of any
-	// dialog so feedback like "Copied" stays visible while a modal is open.
+	// On top of any dialog, so feedback like "Copied" shows while a modal is open.
 	if toast, ok := m.renderToast(); ok {
 		x := m.width - lipgloss.Width(toast) - 1
 		y := m.height - 1 - lipgloss.Height(toast)
@@ -58,8 +56,7 @@ func (m Model) View() tea.View {
 	return v
 }
 
-// renderHelpBar builds the bottom help bar, dropping low-priority hints until
-// it fits the terminal, and fills the line width with the bar background.
+// renderHelpBar drops low-priority hints until the bar fits the terminal.
 func (m Model) renderHelpBar() string {
 	if m.logFind != nil && m.execView != nil {
 		return m.logFind.View(m.width)
@@ -68,12 +65,9 @@ func (m Model) renderHelpBar() string {
 	return uikit.PadLine(uikit.HelpBarStyle.Render(text), m.width, uikit.ColorBgLight)
 }
 
-// toastMaxWidth caps the toast box so long error messages wrap instead of
-// covering the whole bottom of the screen.
+// toastMaxWidth makes long errors wrap instead of covering the screen's bottom.
 const toastMaxWidth = 60
 
-// renderToast renders the active flash as a bordered box, green for success
-// and red for failures, with a `u undo` hint when the toast is undoable.
 func (m Model) renderToast() (string, bool) {
 	msg, ok := m.dialogs.FlashActive()
 	if !ok {
@@ -88,8 +82,6 @@ func (m Model) renderToast() (string, bool) {
 	if m.dialogs.HasUndo() {
 		body += "\n" + bg.Foreground(uikit.ColorTextMuted).Render("u undo")
 	}
-	// Inner width: text plus 1-cell padding each side, bounded by the cap and
-	// the terminal (minus border and a 1-cell right margin).
 	inner := min(lipgloss.Width(body)+2, toastMaxWidth, m.width-3)
 	if inner < 4 {
 		return "", false
@@ -113,8 +105,7 @@ func (m Model) renderBody() string {
 	return joinColumns(m.sidebar.View(), m.renderMainContent())
 }
 
-// joinColumns puts right beside the sidebar, line by line. Both already pad
-// their lines to their column, so there is nothing to measure.
+// joinColumns needs no measuring: both sides already pad their lines.
 func joinColumns(sidebar, right string) string {
 	left := strings.Split(strings.TrimRight(sidebar, "\n"), "\n")
 	for i, ln := range strings.Split(strings.TrimRight(right, "\n"), "\n") {
@@ -145,8 +136,6 @@ func (m Model) renderMainContent() string {
 	case uikit.PageDebug:
 		page = m.debugView.View()
 	}
-	// Pages render at the bounded width and sit centered, the margins filled
-	// with the app background.
 	return placePanel(page, m.contentLeft()-uikit.SidebarWidth, mainW)
 }
 
@@ -159,8 +148,6 @@ func (m Model) renderHomeContent(panelW int) string {
 		header, _ := h.Render(panelW)
 		return header + m.execList.View()
 	}
-	// The header strip scrolls with the dashboard, so hit-test it in content
-	// lines.
 	starHovered := m.mouse.hoverY+m.dashboard.Scroll() == home.StarButtonY && home.StarButtonAt(m.mouse.hoverX-m.contentLeft(), panelW, m.star)
 	header, _ := home.RenderHeader(m.info, m.hasLaunchTicket(), panelW, m.homeCursor, m.mouse.homeHover, m.star, starHovered || m.starFocused)
 	_, mainH := m.mainSize()
@@ -168,9 +155,8 @@ func (m Model) renderHomeContent(panelW int) string {
 	return m.dashboard.View(m.dashboardData(), header, panelW, mainH, time.Now())
 }
 
-// placePanel indents every line of a bounded panel block by left cells and
-// pads it to width with the app background, filling both margins. PadLine is
-// a no-op for lines already at width, so narrow terminals are unaffected.
+// placePanel indents each line by left cells and fills both margins with the app
+// background.
 func placePanel(block string, left, width int) string {
 	margin := uikit.FillBg(left, uikit.ColorBg)
 	lines := strings.Split(strings.TrimRight(block, "\n"), "\n")
@@ -233,8 +219,7 @@ func (m Model) buildExecViewHelpText() helpBar {
 		}
 		return bar.add(prioNav, keys.LogJump.Bar, "select text with mouse").add(prioQuit, keys.Quit.Bar)
 	}
-	// Header focus walks a grid (see ExecView.handleKeyUp), so one "move" hint
-	// is accurate everywhere; per-direction hints drifted from the real moves.
+	// One hint for the whole header, since focus walks a grid.
 	const headerMove = "←↑↓→ move"
 	switch m.execView.HeaderFocus {
 	case execlist.HeaderFocusBack:
@@ -329,8 +314,6 @@ func (m Model) buildMainHelpText() helpBar {
 	return bar.add(prioQuit, keys.Quit.Bar)
 }
 
-// buildDashboardHelpText lists the dashboard's keys, plus the focused task
-// row's actions.
 func (m Model) buildDashboardHelpText() helpBar {
 	if m.dashboard.Searching() {
 		return helpBar{}.add(prioAction, "type to search").add(prioNav, "enter keep", "esc clear")
@@ -346,8 +329,6 @@ func (m Model) buildDashboardHelpText() helpBar {
 	return bar.add(prioNav, keys.ToSidebar.Bar).add(prioQuit, keys.Quit.Bar)
 }
 
-// buildSelectionHelpText renders the bottom-bar action set shown while one or
-// more runs are multi-selected in the executions list.
 func (m Model) buildSelectionHelpText() helpBar {
 	count := fmt.Sprintf("%d selected", m.execList.SelectionCount())
 	return helpBar{}.add(prioAction, count, keys.BulkDelete.Bar, keys.BulkCancel.Bar, keys.BulkRerun.Bar).
