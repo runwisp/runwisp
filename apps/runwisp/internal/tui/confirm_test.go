@@ -6,6 +6,7 @@ package tui
 import (
 	"testing"
 
+	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
 	"github.com/stretchr/testify/assert"
 
@@ -180,9 +181,7 @@ func TestConfirmDialog_StartShutdown(t *testing.T) {
 	assert.Equal(t, "Shutting Down", d.title)
 	assert.Equal(t, "Stopping daemon...", d.message)
 	assert.NotNil(t, cmd)
-	// Invoking the returned command should produce a SpinnerTickMsg.
-	msg := cmd()
-	assert.NotNil(t, msg)
+	assert.IsType(t, spinner.TickMsg{}, cmd())
 }
 
 // TestConfirmDialog_View_Normal renders the normal (non-shutdown) dialog.
@@ -225,8 +224,7 @@ func TestConfirmDialog_UpdateSpinner_NoCmdReturnsNil(t *testing.T) {
 	d := NewConfirmDialog("title", "message", onConfirmCmd)
 	d.StartShutdown() //nolint:errcheck
 	// Feed an unrelated msg; spinner.Update only emits a Tick when the inner
-	// msg is a spinner.TickMsg matching its ID. A nil msg yields no Tick →
-	// the wrapSpinnerCmd branch is skipped.
+	// msg is a spinner.TickMsg matching its ID. A nil msg yields no Tick.
 	cmd := d.UpdateSpinner(nil)
 	assert.Nil(t, cmd)
 }

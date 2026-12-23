@@ -288,6 +288,16 @@ func TestInterceptShuttingDownDialog_CtrlC(t *testing.T) {
 	}
 }
 
+func TestInterceptShuttingDownDialog_SpinnerKeepsTicking(t *testing.T) {
+	m := newTestModel(nil)
+	m.dialogs.Show(dlgConfirm, NewConfirmDialog("Quit?", "", nil))
+	tick := m.dialogs.StartShutdown()()
+
+	if _, next := m.update(tick); next == nil {
+		t.Fatal("expected a tick to schedule the next one")
+	}
+}
+
 func TestInterceptShuttingDownDialog_ShutdownDone(t *testing.T) {
 	m := newTestModel(nil)
 	m.dialogs.Show(dlgConfirm, NewConfirmDialog("Test", "msg", func() tea.Msg { return nil }))

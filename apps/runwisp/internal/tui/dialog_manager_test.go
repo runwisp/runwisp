@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
@@ -246,16 +247,13 @@ func TestDialogManager_UpdateSpinner_WithDialog(t *testing.T) {
 	var dm DialogManager
 	d := NewConfirmDialog("Quit?", "Stopping...", func() tea.Msg { return nil })
 	dm.Show(dlgConfirm, d)
-	dm.StartShutdown() //nolint:errcheck
-
-	// Produce a real spinner tick; the model unwraps it before forwarding.
-	tick, ok := dm.confirm().spinnerTick()().(uikit.SpinnerTickMsg)
+	tick, ok := dm.StartShutdown()().(spinner.TickMsg)
 	if !ok {
-		t.Fatal("spinnerTick must produce a SpinnerTickMsg")
+		t.Fatal("StartShutdown must start the spinner ticking")
 	}
 
 	// Forwarded to the shutting-down dialog, the tick schedules the next one.
-	if dm.UpdateSpinner(tick.Inner) == nil {
+	if dm.UpdateSpinner(tick) == nil {
 		t.Fatal("expected the next spinner tick")
 	}
 }

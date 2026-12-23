@@ -149,27 +149,14 @@ func (d *ConfirmDialog) StartShutdown() tea.Cmd {
 	s.Spinner = spinner.Dot
 	s.Style = uikit.OnBg(uikit.ColorBgLight, uikit.ColorPrimary).Style()
 	d.spinner = s
-	return d.spinnerTick()
+	return d.spinner.Tick
 }
 
 // UpdateSpinner forwards a spinner tick and returns the next tick command.
-func (d *ConfirmDialog) UpdateSpinner(innerMsg tea.Msg) tea.Cmd {
+func (d *ConfirmDialog) UpdateSpinner(msg tea.Msg) tea.Cmd {
 	var cmd tea.Cmd
-	d.spinner, cmd = d.spinner.Update(innerMsg)
-	if cmd == nil {
-		return nil
-	}
-	return d.wrapSpinnerCmd(cmd)
-}
-
-func (d *ConfirmDialog) spinnerTick() tea.Cmd {
-	return d.wrapSpinnerCmd(d.spinner.Tick)
-}
-
-func (d *ConfirmDialog) wrapSpinnerCmd(cmd tea.Cmd) tea.Cmd {
-	return func() tea.Msg {
-		return uikit.SpinnerTickMsg{Inner: cmd()}
-	}
+	d.spinner, cmd = d.spinner.Update(msg)
+	return cmd
 }
 
 func (d *ConfirmDialog) View(screenWidth, screenHeight int) string {

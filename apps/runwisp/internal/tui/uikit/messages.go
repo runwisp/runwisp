@@ -6,7 +6,6 @@ package uikit
 import (
 	"time"
 
-	tea "charm.land/bubbletea/v2"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/apiclient"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/server"
@@ -346,11 +345,6 @@ type OpenBrowserMsg struct {
 // ShutdownDoneMsg signals that the daemon shutdown completed; triggers tea.Quit.
 type ShutdownDoneMsg struct {
 	Err error
-}
-
-// SpinnerTickMsg wraps the bubbles spinner tick for the confirm dialog.
-type SpinnerTickMsg struct {
-	Inner tea.Msg
 }
 
 // OpenRunMsg requests the model open an exec view for the given run. Used by

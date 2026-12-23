@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/apiclient"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/events"
@@ -335,9 +336,8 @@ func (m Model) interceptShuttingDownDialog(msg tea.Msg) (tea.Model, tea.Cmd, boo
 			return m, tea.Quit, true
 		}
 		return m, nil, true
-	case uikit.SpinnerTickMsg:
-		cmd := m.dialogs.UpdateSpinner(msg.Inner)
-		return m, cmd, true
+	case spinner.TickMsg:
+		return m, m.dialogs.UpdateSpinner(msg), true
 	case uikit.ShutdownDoneMsg:
 		m.shutdownErr = msg.Err
 		return m, tea.Quit, true

@@ -104,12 +104,12 @@ func (dm *DialogManager) StartShutdown() tea.Cmd {
 }
 
 // UpdateSpinner forwards a spinner tick to the active confirm dialog.
-func (dm *DialogManager) UpdateSpinner(innerMsg tea.Msg) tea.Cmd {
+func (dm *DialogManager) UpdateSpinner(msg tea.Msg) tea.Cmd {
 	d := dm.confirm()
 	if d == nil {
 		return nil
 	}
-	return d.UpdateSpinner(innerMsg)
+	return d.UpdateSpinner(msg)
 }
 
 // ApplyTaskSummary feeds async health figures to the open inspector. A no-op
