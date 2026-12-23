@@ -74,9 +74,6 @@
     );
 
     let busy = $state(false);
-    let restartConfirmOpen = $state(false);
-    let stopConfirmOpen = $state(false);
-    let startConfirmOpen = $state(false);
 
     async function setPaused(name: string, pause: boolean): Promise<void> {
         await (pause ? tasksApi.pauseSchedule(name) : tasksApi.resumeSchedule(name));
@@ -111,22 +108,31 @@
         }
     }
 
-    const SERVICE_ACTIONS = {
-        restart: { call: tasksApi.restartService, done: "Restarting", failed: "restart" },
-        start: { call: tasksApi.startService, done: "Starting", failed: "start" },
-        stop: { call: tasksApi.stopService, done: "Stopped", failed: "stop" },
-    };
+    type ServiceAction = "start" | "restart" | "stop";
 
-    async function serviceAction(action: keyof typeof SERVICE_ACTIONS): Promise<void> {
+    const SERVICE_ACTIONS = {
+        start: { verb: "Start", done: "Starting", call: tasksApi.startService, icon: Play },
+        restart: {
+            verb: "Restart",
+            done: "Restarting",
+            call: tasksApi.restartService,
+            icon: RefreshCcw,
+        },
+        stop: { verb: "Stop", done: "Stopped", call: tasksApi.stopService, icon: Square },
+    };
+    const SERVICE_DIALOGS: ServiceAction[] = ["start", "restart", "stop"];
+    let confirmOpen = $state({ start: false, restart: false, stop: false });
+
+    async function serviceAction(action: ServiceAction): Promise<void> {
         const name = task.name;
-        const { call, done, failed } = SERVICE_ACTIONS[action];
+        const { call, done } = SERVICE_ACTIONS[action];
         busy = true;
         try {
             await call(name);
             void taskStore.refresh();
             toast.success(`${done} "${name}"`);
         } catch (err) {
-            toast.error(extractErrorMessage(err, `Failed to ${failed} "${name}"`));
+            toast.error(extractErrorMessage(err, `Failed to ${action} "${name}"`));
         } finally {
             busy = false;
         }
@@ -142,13 +148,11 @@
                 void togglePause(kind === "pause");
                 return;
             case "start":
-                startConfirmOpen = true;
-                return;
             case "restart":
-                restartConfirmOpen = true;
+                confirmOpen[kind] = true;
                 return;
             case "stop-service":
-                stopConfirmOpen = true;
+                confirmOpen.stop = true;
         }
     }
 
@@ -189,6 +193,16 @@
     $effect(() => () => taskBarStore.hide());
 
     const instanceCount = $derived(taskInstanceCount(task));
+    const confirmText = $derived({
+        start: `Start the instances of ${task.name} that aren't running? Running ones are left alone.`,
+        restart:
+            instanceCount > 1
+                ? `Cancel and restart all ${String(instanceCount)} instances of ${task.name}, healthy ones included?`
+                : `Cancel and restart ${task.name}?`,
+        stop: task.autostart
+            ? `Stop ${task.name}? It stays down until you start it or the daemon restarts.`
+            : `Stop ${task.name}? It stays down until you start it.`,
+    });
 </script>
 
 {#snippet barRow()}
@@ -330,36 +344,15 @@
     {/if}
 {/snippet}
 
-<AlertDialog
-    bind:open={startConfirmOpen}
-    title="Start Service"
-    description={`Start the instances of ${task.name} that aren't running? Running ones are left alone.`}
-    confirmLabel="Start Now"
-    confirmVariant="primary"
-    confirmIcon={Play}
-    onConfirm={() => serviceAction("start")}
-/>
-
-<AlertDialog
-    bind:open={restartConfirmOpen}
-    title="Restart Service"
-    description={instanceCount > 1
-        ? `Cancel and restart all ${String(instanceCount)} instances of ${task.name}, healthy ones included?`
-        : `Cancel and restart ${task.name}?`}
-    confirmLabel="Restart Now"
-    confirmVariant="primary"
-    confirmIcon={RefreshCcw}
-    onConfirm={() => serviceAction("restart")}
-/>
-
-<AlertDialog
-    bind:open={stopConfirmOpen}
-    title="Stop Service"
-    description={task.autostart
-        ? `Stop ${task.name}? It stays down until you start it or the daemon restarts.`
-        : `Stop ${task.name}? It stays down until you start it.`}
-    confirmLabel="Stop Now"
-    confirmVariant="danger"
-    confirmIcon={Square}
-    onConfirm={() => serviceAction("stop")}
-/>
+{#each SERVICE_DIALOGS as action (action)}
+    {@const { verb, icon } = SERVICE_ACTIONS[action]}
+    <AlertDialog
+        bind:open={confirmOpen[action]}
+        title="{verb} Service"
+        description={confirmText[action]}
+        confirmLabel="{verb} Now"
+        confirmVariant={action === "stop" ? "danger" : "primary"}
+        confirmIcon={icon}
+        onConfirm={() => serviceAction(action)}
+    />
+{/each}
