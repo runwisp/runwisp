@@ -200,12 +200,18 @@ func runExecViaDaemon(ctx context.Context, taskName string, f Flags, params map[
 	}
 
 	slog.Info("Task triggered", "name", taskName, "run", run.ID)
-	exitCode, final, err := followRun(ctx, client, taskName, run.ID, defaultFollowPace, runLineOut(asJSON))
+	return followToOutcome(ctx, client, taskName, run.ID, asJSON)
+}
+
+// followToOutcome streams a triggered run to its end and reports how it went,
+// as a log line or as the --json document.
+func followToOutcome(ctx context.Context, client *apiclient.Client, taskName, runID string, asJSON bool) (int, error) {
+	exitCode, final, err := followRun(ctx, client, taskName, runID, defaultFollowPace, runLineOut(asJSON))
 	if err != nil {
 		return exitCode, err
 	}
 	if asJSON {
-		return exitCode, finishExecJSON(ctx, os.Stdout, client, taskName, run.ID, final)
+		return exitCode, finishExecJSON(ctx, os.Stdout, client, taskName, runID, final)
 	}
 	logRunOutcome(taskName, final)
 	return exitCode, nil
@@ -293,15 +299,7 @@ func runExecViaRemote(ctx context.Context, taskName, baseURL, password string, d
 		fmt.Println(run.ID)
 		return 0, nil
 	}
-	exitCode, final, err := followRun(ctx, client, taskName, run.ID, defaultFollowPace, runLineOut(asJSON))
-	if err != nil {
-		return exitCode, err
-	}
-	if asJSON {
-		return exitCode, finishExecJSON(ctx, os.Stdout, client, taskName, run.ID, final)
-	}
-	logRunOutcome(taskName, final)
-	return exitCode, nil
+	return followToOutcome(ctx, client, taskName, run.ID, asJSON)
 }
 
 // authenticateRemote runs the CHAP handshake and caches the resulting session
@@ -542,9 +540,7 @@ func runExecStandalone(taskName string, f Flags, params map[string]*string, asJS
 		if err := writeJSON(os.Stdout, newExecJSONDoc(taskName, result.Run)); err != nil {
 			return 0, err
 		}
-	}
-
-	if !asJSON {
+	} else {
 		logRunOutcome(taskName, result.Run)
 	}
 	return exitCodeFromRun(result.Run), nil
