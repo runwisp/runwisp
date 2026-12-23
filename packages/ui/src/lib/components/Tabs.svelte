@@ -84,6 +84,7 @@
                     onclick={() => handleTabClick(tab.id)}
                     class={getTabButtonClasses(tab)}
                     role="tab"
+                    id="tab-{tab.id}"
                     aria-selected={activeTab === tab.id}
                     aria-controls="tabpanel-{tab.id}"
                     disabled={tab.disabled}
