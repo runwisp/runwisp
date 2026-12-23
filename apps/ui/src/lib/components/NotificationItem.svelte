@@ -5,8 +5,7 @@
     import { resolve } from "$app/paths";
     import { ArrowRight, ArrowUpRight } from "@lucide/svelte";
     import { TickingNow, Link } from "@runwisp/ui";
-    import { phrase } from "#lib/utils/notification-rhythm.ts";
-    import NotificationSparkline from "./NotificationSparkline.svelte";
+    import { phrase, sparkline } from "#lib/utils/notification-rhythm.ts";
     import { authStore, notificationStore } from "#lib/stores/index.ts";
     import type { Notification } from "#lib/stores/notifications.svelte.ts";
 
@@ -60,6 +59,8 @@
         }),
     );
 
+    let recentBlocks = $derived(sparkline(notification.occurrences, now, 60 * 60 * 1000));
+
     // A long body is clamped to two lines; the toggle under the card shows the
     // rest. It sits outside the card, since the card is often a link.
     let bodyEl = $state<HTMLParagraphElement>();
@@ -107,8 +108,13 @@
                 {/if}
                 {rhythm}
             </span>
-            {#if !compact && notification.count > 1}
-                <NotificationSparkline occurrences={notification.occurrences} {now} />
+            {#if !compact && notification.count > 1 && recentBlocks}
+                <span
+                    aria-label="Recent occurrences sparkline"
+                    class="font-mono tracking-tight tabular-nums"
+                >
+                    {recentBlocks}
+                </span>
             {/if}
         </div>
 
