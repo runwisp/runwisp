@@ -209,7 +209,7 @@ func TestListenLogStream_KindRotated(t *testing.T) {
 	ch := make(chan apiclient.LogStreamMsg, 1)
 	ch <- apiclient.LogStreamMsg{
 		Kind:    apiclient.LogStreamMsgKindRotated,
-		Rotated: logstream.RotatedEvent{FirstAvailable: 100},
+		Rotated: logstream.LogRotatedEvent{FirstAvailable: 100},
 	}
 	msg := listenLogStream("rid", ch)()
 	got, ok := msg.(uikit.LogStreamMsg)
@@ -221,7 +221,7 @@ func TestListenLogStream_KindDropped(t *testing.T) {
 	ch := make(chan apiclient.LogStreamMsg, 1)
 	ch <- apiclient.LogStreamMsg{
 		Kind:    apiclient.LogStreamMsgKindDropped,
-		Dropped: logstream.DroppedEvent{After: 5, Count: 7},
+		Dropped: logstream.LogDroppedEvent{After: 5, Count: 7},
 	}
 	msg := listenLogStream("rid", ch)()
 	got, ok := msg.(uikit.LogStreamMsg)
@@ -234,7 +234,7 @@ func TestListenLogStream_KindDone(t *testing.T) {
 	ch := make(chan apiclient.LogStreamMsg, 1)
 	ch <- apiclient.LogStreamMsg{
 		Kind: apiclient.LogStreamMsgKindDone,
-		Done: logstream.DoneEvent{FinalLine: 99},
+		Done: logstream.LogDoneEvent{FinalLine: 99},
 	}
 	msg := listenLogStream("rid", ch)()
 	got, ok := msg.(uikit.LogDoneMsg)

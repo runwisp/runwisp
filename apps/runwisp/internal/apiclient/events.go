@@ -50,10 +50,10 @@ const (
 type LogStreamMsg struct {
 	Kind     LogStreamMsgKind
 	Line     server.LogLineEntry
-	Region   logstream.RegionEvent
-	Rotated  logstream.RotatedEvent
-	Dropped  logstream.DroppedEvent
-	Done     logstream.DoneEvent
+	Region   logstream.LogRegionSSEEvent
+	Rotated  logstream.LogRotatedEvent
+	Dropped  logstream.LogDroppedEvent
+	Done     logstream.LogDoneEvent
 	ErrValue error
 }
 

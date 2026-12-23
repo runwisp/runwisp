@@ -23,101 +23,58 @@ import (
 
 // mockSender records all calls for assertions.
 type mockSender struct {
-	lines   []LineEvent
-	regions []RegionEvent
-	rotated []RotatedEvent
-	dropped []DroppedEvent
-	done    []DoneEvent
+	lines   []LogLineSSEEvent
+	regions []LogRegionSSEEvent
+	rotated []LogRotatedEvent
+	dropped []LogDroppedEvent
+	done    []LogDoneEvent
 	sendErr error
 }
 
-func (m *mockSender) SendLine(e LineEvent) error {
+func (m *mockSender) send(msg sse.Message) error {
 	if m.sendErr != nil {
 		return m.sendErr
 	}
-	m.lines = append(m.lines, e)
+	switch e := msg.Data.(type) {
+	case LogLineSSEEvent:
+		m.lines = append(m.lines, e)
+	case LogRegionSSEEvent:
+		m.regions = append(m.regions, e)
+	case LogRotatedEvent:
+		m.rotated = append(m.rotated, e)
+	case LogDroppedEvent:
+		m.dropped = append(m.dropped, e)
+	case LogDoneEvent:
+		m.done = append(m.done, e)
+	}
 	return nil
-}
-
-func (m *mockSender) SendRegion(e RegionEvent) error {
-	if m.sendErr != nil {
-		return m.sendErr
-	}
-	m.regions = append(m.regions, e)
-	return nil
-}
-
-func (m *mockSender) SendRotated(e RotatedEvent) error {
-	if m.sendErr != nil {
-		return m.sendErr
-	}
-	m.rotated = append(m.rotated, e)
-	return nil
-}
-
-func (m *mockSender) SendDropped(e DroppedEvent) error {
-	if m.sendErr != nil {
-		return m.sendErr
-	}
-	m.dropped = append(m.dropped, e)
-	return nil
-}
-
-func (m *mockSender) SendDone(e DoneEvent) error {
-	if m.sendErr != nil {
-		return m.sendErr
-	}
-	m.done = append(m.done, e)
-	return nil
-}
-
-// --- HumaSender tests ---
-
-func TestHumaSender_SendRotated(t *testing.T) {
-	var got sse.Message
-	hs := HumaSender{
-		Inner:   func(msg sse.Message) error { got = msg; return nil },
-		Rotated: func(e RotatedEvent) any { return e },
-	}
-	require.NoError(t, hs.SendRotated(RotatedEvent{FirstAvailable: 42}))
-	assert.Equal(t, RotatedEvent{FirstAvailable: 42}, got.Data)
-}
-
-func TestHumaSender_SendDropped(t *testing.T) {
-	var got sse.Message
-	hs := HumaSender{
-		Inner:   func(msg sse.Message) error { got = msg; return nil },
-		Dropped: func(e DroppedEvent) any { return e },
-	}
-	require.NoError(t, hs.SendDropped(DroppedEvent{After: 5, Count: 3}))
-	assert.Equal(t, DroppedEvent{After: 5, Count: 3}, got.Data)
 }
 
 // --- emitLine ---
 
 func TestEmitLine_SkipsDuplicate(t *testing.T) {
 	m := &mockSender{}
-	s := newStreamer(m, "/tmp/test.log")
+	s := newStreamer(m.send, "/tmp/test.log")
 	s.lastSent = 5
 
-	require.NoError(t, s.emitLine(LineEvent{N: 5, Text: "dup"}))
+	require.NoError(t, s.emitLine(LogLineSSEEvent{N: 5, Text: "dup"}))
 	assert.Empty(t, m.lines)
 	assert.Equal(t, int64(5), s.lastSent)
 }
 
 func TestEmitLine_AdvancesLastSent(t *testing.T) {
 	m := &mockSender{}
-	s := newStreamer(m, "/tmp/test.log")
+	s := newStreamer(m.send, "/tmp/test.log")
 
-	require.NoError(t, s.emitLine(LineEvent{N: 3, Text: "hello"}))
+	require.NoError(t, s.emitLine(LogLineSSEEvent{N: 3, Text: "hello"}))
 	assert.Equal(t, int64(3), s.lastSent)
 	assert.Len(t, m.lines, 1)
 }
 
 func TestEmitLine_PropagatesError(t *testing.T) {
 	m := &mockSender{sendErr: errors.New("conn closed")}
-	s := newStreamer(m, "/tmp/test.log")
-	require.Error(t, s.emitLine(LineEvent{N: 1, Text: "x"}))
+	s := newStreamer(m.send, "/tmp/test.log")
+	require.Error(t, s.emitLine(LogLineSSEEvent{N: 1, Text: "x"}))
 }
 
 // --- resolveBackfillAnchor ---
@@ -248,7 +205,7 @@ func TestBackpressure_OtherRunIDsAreIgnored(t *testing.T) {
 
 func TestEmitBackfill_WithRotatedNotice(t *testing.T) {
 	m := &mockSender{}
-	s := newStreamer(m, "/tmp/test.log")
+	s := newStreamer(m.send, "/tmp/test.log")
 
 	// firstAvailable > 0 triggers a rotated notice.
 	require.NoError(t, s.emitBackfill(nil, 5, 10, nil))
@@ -258,13 +215,13 @@ func TestEmitBackfill_WithRotatedNotice(t *testing.T) {
 
 func TestEmitBackfill_SendRotatedError(t *testing.T) {
 	m := &mockSender{sendErr: errors.New("write error")}
-	s := newStreamer(m, "/tmp/test.log")
+	s := newStreamer(m.send, "/tmp/test.log")
 	require.Error(t, s.emitBackfill(nil, 5, 10, nil))
 }
 
 func TestEmitBackfill_StampsFrameCount(t *testing.T) {
 	m := &mockSender{}
-	s := newStreamer(m, "/tmp/test.log")
+	s := newStreamer(m.send, "/tmp/test.log")
 
 	records := []logutil.LogLineRecord{
 		{LineNum: 0, Stream: "stdout", Text: "plain"},
@@ -294,7 +251,7 @@ func TestStreamLoop_LargePositiveGapReplaysTail(t *testing.T) {
 	require.NoError(t, os.WriteFile(logPath, []byte(b.String()), 0o600))
 
 	m := &mockSender{}
-	s := newStreamer(m, logPath)
+	s := newStreamer(m.send, logPath)
 	bus := events.NewEventBus()
 	// Resume from line 0 with a 5000-line replay budget against 8000 lines.
 	s.streamLoop(context.Background(), "run1", bus, nil, 0, 5000, true)
@@ -308,7 +265,7 @@ func TestStreamLoop_LargePositiveGapReplaysTail(t *testing.T) {
 
 func TestSendTerminalEvents_WithDrops(t *testing.T) {
 	m := &mockSender{}
-	s := newStreamer(m, "/tmp/test.log")
+	s := newStreamer(m.send, "/tmp/test.log")
 	dt := &streamDropTracker{after: 7, count: 3}
 
 	s.sendTerminalEvents(make(chan events.LogLineEvent, 10), dt)
@@ -321,7 +278,7 @@ func TestSendTerminalEvents_WithDrops(t *testing.T) {
 
 func TestSendTerminalEvents_NoDrops(t *testing.T) {
 	m := &mockSender{}
-	s := newStreamer(m, "/tmp/test.log")
+	s := newStreamer(m.send, "/tmp/test.log")
 	dt := &streamDropTracker{after: -1, count: 0}
 
 	s.sendTerminalEvents(make(chan events.LogLineEvent, 10), dt)
@@ -334,7 +291,7 @@ func TestSendTerminalEvents_NoDrops(t *testing.T) {
 
 func TestHandleLiveLine_NoDrops(t *testing.T) {
 	m := &mockSender{}
-	s := newStreamer(m, "/tmp/test.log")
+	s := newStreamer(m.send, "/tmp/test.log")
 	dt := &streamDropTracker{after: -1, count: 0}
 
 	assert.True(t, s.handleLiveLine(events.LogLineEvent{LineNum: 1, Text: "hi"}, dt))
@@ -343,7 +300,7 @@ func TestHandleLiveLine_NoDrops(t *testing.T) {
 
 func TestHandleLiveLine_FlushesDropNotice(t *testing.T) {
 	m := &mockSender{}
-	s := newStreamer(m, "/tmp/test.log")
+	s := newStreamer(m.send, "/tmp/test.log")
 	dt := &streamDropTracker{after: 5, count: 2}
 
 	assert.True(t, s.handleLiveLine(events.LogLineEvent{LineNum: 6, Text: "after drop"}, dt))
@@ -353,40 +310,28 @@ func TestHandleLiveLine_FlushesDropNotice(t *testing.T) {
 
 func TestHandleLiveLine_SendError(t *testing.T) {
 	m := &mockSender{sendErr: errors.New("broken pipe")}
-	s := newStreamer(m, "/tmp/test.log")
+	s := newStreamer(m.send, "/tmp/test.log")
 	dt := &streamDropTracker{after: -1, count: 0}
 
 	assert.False(t, s.handleLiveLine(events.LogLineEvent{LineNum: 1}, dt))
 }
 
 func TestHandleLiveLine_DropFlushError(t *testing.T) {
-	callCount := 0
-	var captureSend mockSender
-	// First call (line emit) succeeds; second call (drop flush) fails.
-	customSender := &conditionalErrSender{
-		onLine:  func(e LineEvent) error { callCount++; captureSend.lines = append(captureSend.lines, e); return nil },
-		onDrop:  func(e DroppedEvent) error { return errors.New("drop send failed") },
-		onOther: func() error { return nil },
+	var m mockSender
+	// The line goes out; the drop flush after it fails.
+	send := func(msg sse.Message) error {
+		if _, ok := msg.Data.(LogDroppedEvent); ok {
+			return errors.New("drop send failed")
+		}
+		return m.send(msg)
 	}
-	s := newStreamer(customSender, "/tmp/test.log")
+	s := newStreamer(send, "/tmp/test.log")
 	dt := &streamDropTracker{after: 5, count: 2}
 
 	ok := s.handleLiveLine(events.LogLineEvent{LineNum: 6}, dt)
 	assert.False(t, ok) // drop flush failed → stop
+	assert.Len(t, m.lines, 1)
 }
-
-// conditionalErrSender lets tests inject per-method errors.
-type conditionalErrSender struct {
-	onLine  func(LineEvent) error
-	onDrop  func(DroppedEvent) error
-	onOther func() error
-}
-
-func (c *conditionalErrSender) SendLine(e LineEvent) error       { return c.onLine(e) }
-func (c *conditionalErrSender) SendRegion(RegionEvent) error     { return c.onOther() }
-func (c *conditionalErrSender) SendRotated(RotatedEvent) error   { return c.onOther() }
-func (c *conditionalErrSender) SendDropped(e DroppedEvent) error { return c.onDrop(e) }
-func (c *conditionalErrSender) SendDone(DoneEvent) error         { return c.onOther() }
 
 // --- makeLineHandler / makeTerminalHandler ---
 

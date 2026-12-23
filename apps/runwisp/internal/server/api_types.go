@@ -10,7 +10,6 @@ import (
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/events"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
-	"github.com/runwisp/runwisp/apps/runwisp/internal/server/logstream"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/storage"
 )
 
@@ -464,20 +463,6 @@ type ConfigStaleSSEEvent struct {
 // applied); maps to the `tasks.changed`
 // event name. It carries no payload.
 type TasksChangedSSEEvent struct{}
-
-// LogLineSSEEvent is the per-line payload for the run-log stream. Identical
-// shape to LogLineEntry; aliased so huma/sse's reverse-type lookup can map it
-// to the `line` event name.
-type LogLineSSEEvent LogLineEntry
-
-// The run-log stream events are named types over their logstream source types so
-// huma/sse's reverse-type lookup can map each to its event name (`region`,
-// `rotated`, `dropped`, `done`) while the wire shape (json + doc tags) stays
-// defined in exactly one place and can never drift.
-type LogRegionSSEEvent logstream.RegionEvent
-type LogRotatedEvent logstream.RotatedEvent
-type LogDroppedEvent logstream.DroppedEvent
-type LogDoneEvent logstream.DoneEvent
 
 type DaemonLogLineEvent struct {
 	Line string `json:"line" doc:"One captured daemon log line"`

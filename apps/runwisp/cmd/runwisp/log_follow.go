@@ -133,7 +133,7 @@ func writeLogLine(out, errOut io.Writer, stream, text, prefix string) {
 
 // warnDroppedLines reports lines the daemon dropped because this client read too
 // slowly, so a gap never passes unremarked.
-func warnDroppedLines(taskName, runID string, d logstream.DroppedEvent) {
+func warnDroppedLines(taskName, runID string, d logstream.LogDroppedEvent) {
 	slog.Warn("Log lines dropped: the output was read too slowly",
 		"task", taskName, "run", runID, "count", d.Count, "after_line", d.After)
 }

@@ -49,10 +49,9 @@ type LogPageInput struct {
 }
 
 // LogLineEntry is the line payload shared by the line-page REST response and the
-// SSE `line` event. It is a named type over logstream.LineEvent so the two wire
-// surfaces can never drift; the SSE stream wraps it again as LogLineSSEEvent for
-// huma/sse's event-name dispatch.
-type LogLineEntry logstream.LineEvent
+// SSE `line` event. It is a named type over logstream.LogLineSSEEvent so the two
+// wire surfaces can never drift.
+type LogLineEntry logstream.LogLineSSEEvent
 
 // LogPageBody is the response shape for the line-page endpoint.
 type LogPageBody struct {
@@ -271,11 +270,11 @@ func (srv *Server) registerLogSSE(api huma.API) {
 		Errors:      []int{http.StatusNotFound, http.StatusServiceUnavailable},
 		Middlewares: srv.streamGate(api, srv.requireStreamableRun),
 	}, map[string]any{
-		"line":    LogLineSSEEvent{},
-		"region":  LogRegionSSEEvent{},
-		"rotated": LogRotatedEvent{},
-		"dropped": LogDroppedEvent{},
-		"done":    LogDoneEvent{},
+		"line":    logstream.LogLineSSEEvent{},
+		"region":  logstream.LogRegionSSEEvent{},
+		"rotated": logstream.LogRotatedEvent{},
+		"dropped": logstream.LogDroppedEvent{},
+		"done":    logstream.LogDoneEvent{},
 	}, func(ctx context.Context, input *LogStreamInput, send sse.Sender) {
 		ctx, cancelShutdown := srv.withShutdown(ctx)
 		defer cancelShutdown()
@@ -303,16 +302,8 @@ func (srv *Server) registerLogSSE(api huma.API) {
 		streamCtx, cancel := context.WithTimeout(ctx, LogStreamTimeout)
 		defer cancel()
 
-		sender := logstream.HumaSender{
-			Inner:   send,
-			Line:    func(e logstream.LineEvent) any { return LogLineSSEEvent(e) },
-			Region:  func(e logstream.RegionEvent) any { return LogRegionSSEEvent(e) },
-			Rotated: func(e logstream.RotatedEvent) any { return LogRotatedEvent(e) },
-			Dropped: func(e logstream.DroppedEvent) any { return LogDroppedEvent(e) },
-			Done:    func(e logstream.DoneEvent) any { return LogDoneEvent(e) },
-		}
 		logstream.Run(streamCtx, logstream.StreamConfig{
-			Send:        sender,
+			Send:        send,
 			LogPath:     logPath,
 			RunID:       run.ID,
 			Bus:         srv.opts.EventBus,

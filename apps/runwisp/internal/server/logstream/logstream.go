@@ -32,10 +32,10 @@ const PendingBufferLimit = 4096
 // on the next one and must never evict a committed line.
 const RegionBufferLimit = 256
 
-// LineEvent is the per-line payload emitted on the SSE wire as the `line`
-// event. It matches LogLineEntry's shape; the parent server package owns
-// the named-type alias that huma/sse uses for event-name dispatch.
-type LineEvent struct {
+// LogLineSSEEvent is the per-line payload emitted on the SSE wire as the `line`
+// event. The event types' names are the API's schema names, and huma/sse picks
+// each event's name by its type.
+type LogLineSSEEvent struct {
 	N          int64  `json:"n" doc:"Absolute line number"`
 	Ts         int64  `json:"ts" doc:"Unix milliseconds timestamp; 0 if unavailable"`
 	Stream     string `json:"stream" doc:"Stream identifier (stdout/stderr/system)"`
@@ -44,47 +44,32 @@ type LineEvent struct {
 	FrameCount int    `json:"frameCount,omitempty" doc:"Number of recorded prior frames if this line is a settled progress bar / redraw anchor; 0 otherwise"`
 }
 
-// RegionEvent is a live snapshot of a still-animating output region (a `\r`
+// LogRegionSSEEvent is a live snapshot of a still-animating output region (a `\r`
 // progress bar or multi-line ANSI redraw). It carries no line number: clients
 // hold it in a transient overlay keyed by (Stream, Epoch), replacing the whole
 // frame on each event, and never persist it. Empty Rows clears the overlay.
-type RegionEvent struct {
+type LogRegionSSEEvent struct {
 	Stream string   `json:"stream" doc:"Stream identifier (stdout/stderr)"`
 	Epoch  int      `json:"epoch" doc:"Region generation; bumps on screen reset so stale frames can be discarded"`
 	Rows   []string `json:"rows" doc:"Current frame of the region, one entry per row; empty clears the overlay"`
 }
 
-// RotatedEvent fires when rotation has dropped lines below FirstAvailable.
-type RotatedEvent struct {
+// LogRotatedEvent fires when rotation has dropped lines below FirstAvailable.
+type LogRotatedEvent struct {
 	FirstAvailable int64 `json:"firstAvailable" doc:"Lowest line number still on disk after rotation"`
 }
 
-// DroppedEvent fires when the bounded pending buffer overflowed.
-type DroppedEvent struct {
+// LogDroppedEvent fires when the bounded pending buffer overflowed.
+type LogDroppedEvent struct {
 	After int64 `json:"after" doc:"Highest line number observed before drops occurred"`
 	Count int64 `json:"count" doc:"Number of line events dropped due to overflow"`
 }
 
-// DoneEvent is the final event of a stream. FinalLine is the last line
+// LogDoneEvent is the final event of a stream. FinalLine is the last line
 // emitted; Status echoes the reason ("ended").
-type DoneEvent struct {
+type LogDoneEvent struct {
 	FinalLine int64  `json:"finalLine" doc:"Last line number emitted before the run terminated"`
 	Status    string `json:"status" doc:"Reason the stream is closing (e.g. 'ended')"`
-}
-
-// Sender tells the caller how to wrap one of our event payloads in
-// the parent package's huma/sse-typed events. The parent passes a Sender
-// that knows the concrete named types; we keep the wire format plain.
-//
-// Senders close over the SSE writer; one Sender is constructed per
-// connection. They must be safe for sequential use on the same
-// goroutine.
-type Sender interface {
-	SendLine(LineEvent) error
-	SendRegion(RegionEvent) error
-	SendRotated(RotatedEvent) error
-	SendDropped(DroppedEvent) error
-	SendDone(DoneEvent) error
 }
 
 // RunGetter abstracts fetching a run by ID. Used by Run to re-check run
@@ -96,7 +81,7 @@ type RunGetter interface {
 
 // StreamConfig holds the non-context parameters for Run.
 type StreamConfig struct {
-	Send        Sender
+	Send        sse.Sender
 	LogPath     string
 	RunID       string
 	Bus         *events.Bus
@@ -116,54 +101,14 @@ func Run(ctx context.Context, cfg StreamConfig) {
 	s.streamLoop(ctx, cfg.RunID, cfg.Bus, cfg.DB, cfg.AnchorFrom, cfg.ReplayLimit, cfg.RunEnded)
 }
 
-// HumaSender adapts an huma sse.Sender into the Sender interface above,
-// using callback wrappers that name each event type. The parent server
-// package wires this so huma/sse can dispatch correct event names.
-type HumaSender struct {
-	Inner sse.Sender
-	// Wrappers convert our wire-shape into the parent package's named
-	// types (`LogLineSSEEvent`, etc.). They are pure aliases so the
-	// generated OpenAPI keeps stable event names while logstream keeps
-	// its own payload types.
-	Line    func(LineEvent) any
-	Region  func(RegionEvent) any
-	Rotated func(RotatedEvent) any
-	Dropped func(DroppedEvent) any
-	Done    func(DoneEvent) any
-}
-
-func (h HumaSender) SendLine(e LineEvent) error {
-	// ID, not IDString: it leaves line 0 without an id, as clients expect.
-	return h.Inner(sse.Message{ID: int(e.N), Data: h.Line(e)}) //nolint:staticcheck // see above
-}
-
-// SendRegion emits a region snapshot WITHOUT an SSE id, so it never becomes a
-// Last-Event-ID resume cursor — reconnect resumes from the last committed line
-// and the next live frame repaints the overlay.
-func (h HumaSender) SendRegion(e RegionEvent) error {
-	return h.Inner(sse.Message{Data: h.Region(e)})
-}
-
-func (h HumaSender) SendRotated(e RotatedEvent) error {
-	return h.Inner(sse.Message{Data: h.Rotated(e)})
-}
-
-func (h HumaSender) SendDropped(e DroppedEvent) error {
-	return h.Inner(sse.Message{Data: h.Dropped(e)})
-}
-
-func (h HumaSender) SendDone(e DoneEvent) error {
-	return h.Inner(sse.Message{Data: h.Done(e)})
-}
-
 // streamer is the package-private state for one streaming connection.
 type streamer struct {
 	logPath  string
-	send     Sender
+	send     sse.Sender
 	lastSent int64
 }
 
-func newStreamer(send Sender, logPath string) *streamer {
+func newStreamer(send sse.Sender, logPath string) *streamer {
 	return &streamer{
 		logPath:  logPath,
 		send:     send,
@@ -173,19 +118,20 @@ func newStreamer(send Sender, logPath string) *streamer {
 
 // emitLine writes one line event and advances lastSent. Lines whose number
 // is <= lastSent are silently skipped (dedupe across backfill ↔ live).
-func (s *streamer) emitLine(line LineEvent) error {
+func (s *streamer) emitLine(line LogLineSSEEvent) error {
 	if line.N <= s.lastSent {
 		return nil
 	}
-	if err := s.send.SendLine(line); err != nil {
+	// ID, not IDString: it leaves line 0 without an id, as clients expect.
+	if err := s.send(sse.Message{ID: int(line.N), Data: line}); err != nil { //nolint:staticcheck // see above
 		return err
 	}
 	s.lastSent = line.N
 	return nil
 }
 
-func lineFromBus(le events.LogLineEvent) LineEvent {
-	return LineEvent{
+func lineFromBus(le events.LogLineEvent) LogLineSSEEvent {
+	return LogLineSSEEvent{
 		N:          le.LineNum,
 		Ts:         le.Timestamp,
 		Stream:     le.Stream,
@@ -195,16 +141,16 @@ func lineFromBus(le events.LogLineEvent) LineEvent {
 	}
 }
 
-func regionFromBus(re events.LogRegionEvent) RegionEvent {
-	return RegionEvent{
+func regionFromBus(re events.LogRegionEvent) LogRegionSSEEvent {
+	return LogRegionSSEEvent{
 		Stream: re.Stream,
 		Epoch:  re.Epoch,
 		Rows:   re.Rows,
 	}
 }
 
-func lineFromRecord(rec logutil.LogLineRecord, frameCount int) LineEvent {
-	return LineEvent{
+func lineFromRecord(rec logutil.LogLineRecord, frameCount int) LogLineSSEEvent {
+	return LogLineSSEEvent{
 		N:          rec.LineNum,
 		Stream:     rec.Stream,
 		Text:       rec.Text,
@@ -409,7 +355,7 @@ func bufferLogLine(le events.LogLineEvent, pendingCh chan events.LogLineEvent, d
 // starting at resolvedAnchor. Returns the first send error encountered.
 func (s *streamer) emitBackfill(backfill []logutil.LogLineRecord, resolvedAnchor, firstAvailable int64, frameCounts map[int64]int) error {
 	if firstAvailable > 0 {
-		if err := s.send.SendRotated(RotatedEvent{FirstAvailable: firstAvailable}); err != nil {
+		if err := s.send(sse.Message{Data: LogRotatedEvent{FirstAvailable: firstAvailable}}); err != nil {
 			return err
 		}
 	}
@@ -446,9 +392,9 @@ func (s *streamer) sendTerminalEvents(pendingCh <-chan events.LogLineEvent, dt *
 		return
 	}
 	if after, count := dt.snapshot(); count > 0 {
-		_ = s.send.SendDropped(DroppedEvent{After: after, Count: count})
+		_ = s.send(sse.Message{Data: LogDroppedEvent{After: after, Count: count}})
 	}
-	_ = s.send.SendDone(DoneEvent{FinalLine: s.lastSent, Status: "ended"})
+	_ = s.send(sse.Message{Data: LogDoneEvent{FinalLine: s.lastSent, Status: "ended"}})
 }
 
 // handleLiveLine emits one live log line and flushes any queued drop notice.
@@ -458,7 +404,7 @@ func (s *streamer) handleLiveLine(le events.LogLineEvent, dt *streamDropTracker)
 		return false
 	}
 	if after, count := dt.snapshot(); count > 0 {
-		if err := s.send.SendDropped(DroppedEvent{After: after, Count: count}); err != nil {
+		if err := s.send(sse.Message{Data: LogDroppedEvent{After: after, Count: count}}); err != nil {
 			return false
 		}
 		dt.commitSent(count)
@@ -481,7 +427,9 @@ func (s *streamer) runLiveLoop(ctx context.Context, pendingCh <-chan events.LogL
 				return
 			}
 		case re := <-regionCh:
-			if err := s.send.SendRegion(regionFromBus(re)); err != nil {
+			// No SSE id, so a region never becomes a Last-Event-ID resume cursor:
+			// a reconnect resumes from the last committed line.
+			if err := s.send(sse.Message{Data: regionFromBus(re)}); err != nil {
 				return
 			}
 		}

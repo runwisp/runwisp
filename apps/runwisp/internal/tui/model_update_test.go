@@ -930,7 +930,7 @@ func TestHandleLogRegion_ViewingRunPaintsOverlay(t *testing.T) {
 	m.execView.SetSize(100, 30)
 	updated, _ := m.handleLogStream(uikit.LogStreamMsg{RunID: "r-1", LogStreamMsg: apiclient.LogStreamMsg{
 		Kind:   apiclient.LogStreamMsgKindRegion,
-		Region: logstream.RegionEvent{Stream: "stdout", Rows: []string{"42% done"}},
+		Region: logstream.LogRegionSSEEvent{Stream: "stdout", Rows: []string{"42% done"}},
 	}})
 	assert.Contains(t, updated.(Model).execView.View(), "42% done")
 }
@@ -947,7 +947,7 @@ func TestHandleLogRotated_ViewingRunEvictsBelow(t *testing.T) {
 	m.execView = &ev
 	updated, _ := m.handleLogStream(uikit.LogStreamMsg{RunID: "r-1", LogStreamMsg: apiclient.LogStreamMsg{
 		Kind:    apiclient.LogStreamMsgKindRotated,
-		Rotated: logstream.RotatedEvent{FirstAvailable: 5},
+		Rotated: logstream.LogRotatedEvent{FirstAvailable: 5},
 	}})
 	pane := updated.(Model).execView.Pane
 	assert.Equal(t, 5, pane.FirstLoadedLine)
@@ -959,7 +959,7 @@ func TestHandleLogRotated_ViewingRunEvictsBelow(t *testing.T) {
 
 var droppedMsg = uikit.LogStreamMsg{RunID: "r-1", LogStreamMsg: apiclient.LogStreamMsg{
 	Kind:    apiclient.LogStreamMsgKindDropped,
-	Dropped: logstream.DroppedEvent{After: 2, Count: 3},
+	Dropped: logstream.LogDroppedEvent{After: 2, Count: 3},
 }}
 
 func TestHandleLogDropped_NotViewingNoop(t *testing.T) {
