@@ -26,11 +26,9 @@ import (
 // dedicated exit code.
 func TestNoAuth_UnauthenticatedTCPAccess(t *testing.T) {
 	t.Parallel()
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
 	configDir := t.TempDir()
 	configPath := writeE2EConfig(t, configDir)
-	daemon := startDaemonWithEnv(t, projectDir, binaryPath, configPath,
+	daemon := startDaemonWithEnv(t, configPath,
 		"RUNWISP_AUTH=off",
 	)
 
@@ -59,7 +57,7 @@ func TestNoAuth_UnauthenticatedTCPAccess(t *testing.T) {
 		"the no-auth security banner must appear in daemon output")
 
 	// `runwisp password` has nothing to print — dedicated exit code 5.
-	stdout, stderr, exitCode := runPasswordCmd(t, binaryPath, projectDir, daemon.dataDir, daemon.port, nil)
+	stdout, stderr, exitCode := runPasswordCmd(t, daemon.dataDir, daemon.port, nil)
 	require.Equal(t, 5, exitCode, "no-auth must exit with its dedicated code; stderr:\n%s", stderr)
 	require.Empty(t, stdout, "no password value may be printed when auth is disabled")
 	require.Contains(t, stderr, "RUNWISP_AUTH=off")
@@ -70,21 +68,19 @@ func TestNoAuth_UnauthenticatedTCPAccess(t *testing.T) {
 // instead of silently picking one.
 func TestNoAuth_ConflictWithPasswordRefusesToBoot(t *testing.T) {
 	t.Parallel()
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
 	configDir := t.TempDir()
 	configPath := writeE2EConfig(t, configDir)
 	dataDir := testutil.ShortTempDir(t)
 	port := reserveTCPPort(t)
 
 	cmd := exec.Command(
-		binaryPath,
+		buildRunwispBinary(t),
 		"--config", configPath,
 		"--data", dataDir,
 		"--port", strconv.Itoa(port),
 		"daemon",
 	)
-	cmd.Dir = projectDir
+	cmd.Dir = runwispProjectDir(t)
 	cmd.Env = subprocEnv(
 		"TERM=xterm-256color",
 		"RUNWISP_AUTH=off",

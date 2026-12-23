@@ -66,12 +66,10 @@ func (a *appConn) next() map[string]any {
 // leaves.
 func TestAppDaemon(t *testing.T) {
 	t.Parallel()
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
 
 	configPath := filepath.Join(t.TempDir(), "runwisp.toml") // anchors paths; never read
 	doc := []byte(`{"daemon":{"shutdown_timeout":"500ms"},"tasks":{"boot":{"sdk":true}}}`)
-	daemon := launchDaemon(t, projectDir, binaryPath, configPath, testutil.ShortTempDir(t), reserveTCPPort(t), doc)
+	daemon := launchDaemon(t, configPath, testutil.ShortTempDir(t), reserveTCPPort(t), doc)
 	client := socketClient(t, daemon.dataDir)
 	require.Equal(t, []string{"boot"}, taskNames(t, client))
 
@@ -118,14 +116,12 @@ func TestAppDaemon(t *testing.T) {
 // after boot: the SDK's execution:missed.
 func TestAppDaemonForwardsMissedFirings(t *testing.T) {
 	t.Parallel()
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
 
 	dataDir := testutil.ShortTempDir(t)
 	seedAnchorRun(t, dataDir, "tick", -15*time.Minute)
 	configPath := filepath.Join(t.TempDir(), "runwisp.toml") // anchors paths; never read
 	doc := []byte(`{"daemon":{"shutdown_timeout":"500ms"},"tasks":{"tick":{"sdk":true,"cron":"* * * * *","catch_up":0}}}`)
-	daemon := launchDaemon(t, projectDir, binaryPath, configPath, dataDir, reserveTCPPort(t), doc)
+	daemon := launchDaemon(t, configPath, dataDir, reserveTCPPort(t), doc)
 
 	app := dialApp(t, daemon.dataDir)
 	assert.Equal(t, "role", app.next()["type"])

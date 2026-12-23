@@ -39,10 +39,7 @@ shutdown_timeout = "500ms"
 run = "i=0; while [ $i -lt 200000 ]; do i=$((i+1)); done; echo hi; echo warn >&2; sleep 4"
 `, taskName)
 	require.NoError(t, os.WriteFile(configPath, []byte(body), 0o600))
-
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
-	daemon := startDaemon(t, projectDir, binaryPath, configPath)
+	daemon := startDaemon(t, configPath)
 	client := socketClient(t, daemon.dataDir)
 
 	triggered, err := client.TriggerRun(t.Context(), taskName, nil, "")
@@ -102,7 +99,7 @@ run = "i=0; while [ $i -lt 200000 ]; do i=$((i+1)); done; echo hi; echo warn >&2
 		15*time.Second, 500*time.Millisecond, "the machine history has the task's layer")
 
 	daemon.stop(t)
-	restarted := startDaemonOn(t, projectDir, binaryPath, configPath, daemon.dataDir, reserveTCPPort(t))
+	restarted := startDaemonOn(t, configPath, daemon.dataDir, reserveTCPPort(t))
 	socketClient(t, restarted.dataDir)
 	assert.Equal(t, history, runUsageHistory(t, restarted.dataDir, triggered.ID))
 	assert.True(t, machineHistoryHas(t, restarted.dataDir, taskName), "stored at shutdown, read back after the restart")

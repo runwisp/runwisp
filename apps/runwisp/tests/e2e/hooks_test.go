@@ -58,11 +58,9 @@ func postHookE2E(t *testing.T, baseURL, action, token string) (int, model.Run) {
 // the old one stops working.
 func TestHooks_TokenAndRotation(t *testing.T) {
 	t.Parallel()
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
 	configPath := t.TempDir() + "/runwisp.toml"
 	writeReloadConfig(t, configPath, hookConfig(hookOldToken))
-	daemon := startDaemon(t, projectDir, binaryPath, configPath)
+	daemon := startDaemon(t, configPath)
 
 	status, _ := postHookE2E(t, daemon.baseURL, "run", "")
 	assert.Equal(t, http.StatusUnauthorized, status, "no token must be rejected")
@@ -76,7 +74,7 @@ func TestHooks_TokenAndRotation(t *testing.T) {
 	assert.Equal(t, model.ReasonSuccess, *run.EndReason)
 
 	writeReloadConfig(t, configPath, hookConfig(hookNewToken))
-	out, err := runCLI(t, projectDir, binaryPath,
+	out, err := runCLI(t,
 		"reload", "--data", daemon.dataDir, "--config", configPath)
 	require.NoError(t, err, "reload should succeed: %s", out)
 

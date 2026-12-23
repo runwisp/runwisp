@@ -78,7 +78,7 @@ agent_permissions = "ask"
 
 func (s *agentSuite) boot(t *testing.T) *daemonProcess {
 	t.Helper()
-	d := startDaemonOn(t, runwispProjectDir(t), buildRunwispBinary(t, runwispProjectDir(t)), s.configPath, s.dataDir, s.port)
+	d := startDaemonOn(t, s.configPath, s.dataDir, s.port)
 	s.client = socketClient(t, s.dataDir)
 	return d
 }
@@ -158,7 +158,7 @@ func TestAgentChat(t *testing.T) {
 
 	// A network client with no password may read the chat but not steer it.
 	daemon.stop(t)
-	noAuth := startDaemonWithEnv(t, runwispProjectDir(t), buildRunwispBinary(t, runwispProjectDir(t)), s.configPath, "RUNWISP_AUTH=off")
+	noAuth := startDaemonWithEnv(t, s.configPath, "RUNWISP_AUTH=off")
 	s.client = apiclient.New(noAuth.baseURL, "")
 	run := s.waitEnded(t, s.trigger(t, "backup", nil).ID)
 	require.NotEmpty(t, s.chat(t, run.ID).ReplyBlocked)

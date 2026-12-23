@@ -63,10 +63,7 @@ webhook_url = "%s"
 match  = { kinds = ["failed", "timeout", "crashed"] }
 notifiers = ["ops", "inapp"]
 `, webhook.URL))
-
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
-	daemon := startDaemon(t, projectDir, binaryPath, configPath)
+	daemon := startDaemon(t, configPath)
 
 	client := socketClient(t, daemon.dataDir)
 
@@ -155,10 +152,7 @@ headers = { Authorization = "Bearer e2e-test-token" }
 match  = { kinds = ["failed", "timeout", "crashed"] }
 notifiers = ["hook"]
 `, hook.URL))
-
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
-	daemon := startDaemon(t, projectDir, binaryPath, configPath)
+	daemon := startDaemon(t, configPath)
 
 	client := socketClient(t, daemon.dataDir)
 
@@ -223,10 +217,7 @@ webhook_url = "%s"
 match  = { kinds = ["failed", "timeout", "crashed"] }
 notifiers = ["ops"]
 `, webhook.URL))
-
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
-	daemon := startDaemon(t, projectDir, binaryPath, configPath)
+	daemon := startDaemon(t, configPath)
 
 	client := socketClient(t, daemon.dataDir)
 
@@ -268,10 +259,7 @@ webhook_url = "%s"
 match  = { kinds = ["failed", "timeout", "crashed"] }
 notifiers = ["broken", "inapp"]
 `, webhook.URL))
-
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
-	daemon := startDaemon(t, projectDir, binaryPath, configPath)
+	daemon := startDaemon(t, configPath)
 
 	client := socketClient(t, daemon.dataDir)
 
@@ -306,10 +294,7 @@ func TestNotificationsZeroConfigInappFires(t *testing.T) {
 [tasks.fail-task]
 run = "exit 1"
 `)
-
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
-	daemon := startDaemon(t, projectDir, binaryPath, configPath)
+	daemon := startDaemon(t, configPath)
 
 	client := socketClient(t, daemon.dataDir)
 
@@ -363,10 +348,7 @@ to   = ["alerts@example.test"]
 match  = { kinds = ["failed", "timeout", "crashed"] }
 notifiers = ["email-ops"]
 `, host, portStr))
-
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
-	daemon := startDaemon(t, projectDir, binaryPath, configPath)
+	daemon := startDaemon(t, configPath)
 
 	client := socketClient(t, daemon.dataDir)
 
@@ -641,10 +623,7 @@ func TestNotificationsUnreadCountShipsOnEveryEvent(t *testing.T) {
 [tasks.fail-task]
 run = "exit 1"
 `)
-
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
-	daemon := startDaemon(t, projectDir, binaryPath, configPath)
+	daemon := startDaemon(t, configPath)
 
 	client := socketClient(t, daemon.dataDir)
 

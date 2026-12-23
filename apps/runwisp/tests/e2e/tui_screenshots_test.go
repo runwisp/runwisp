@@ -35,18 +35,10 @@ func TestCaptureTUIScreenshots(t *testing.T) {
 	if outDir == "" {
 		t.Skip("set RUNWISP_TUI_SHOOT_DIR to regenerate TUI screenshots")
 	}
-
-	projectDir := runwispProjectDir(t)
-	// The moon task passes its version-stamped `~:build` binary so the TUI
-	// shows the release version; the e2e fallback build reports 0.0.0-dev.
-	binaryPath := os.Getenv("RUNWISP_TUI_SHOOT_BINARY")
-	if binaryPath == "" {
-		binaryPath = buildRunwispBinary(t, projectDir)
-	}
 	dataDir := testutil.ShortTempDir(t)
 	configPath := filepath.Join(dataDir, "runwisp.toml")
-	seedDemoConfig(t, projectDir, binaryPath, configPath, dataDir)
-	daemon := startDaemonOn(t, projectDir, binaryPath, configPath, dataDir, reserveTCPPort(t))
+	seedDemoConfig(t, configPath, dataDir)
+	daemon := startDaemonOn(t, configPath, dataDir, reserveTCPPort(t))
 
 	shots := []tuiShot{
 		// Dashboard: the landing screen. Wait for the task list to show a last
@@ -79,7 +71,7 @@ func TestCaptureTUIScreenshots(t *testing.T) {
 
 	for _, shot := range shots {
 		t.Run(shot.name, func(t *testing.T) {
-			s := startRemoteTUIEnv(t, projectDir, binaryPath, configPath, daemon,
+			s := startRemoteTUIEnv(t, configPath, daemon,
 				"TERM=xterm-256color", "COLORTERM=truecolor")
 			shot.capture(t, s)
 			// Let the final frame settle (animations, late SSE rows) before
@@ -127,11 +119,11 @@ func dashboardPopulated(screen string) bool {
 // seedDemoConfig writes the embedded demo config to configPath and seeds dataDir
 // with believable history, then exits — exactly like the Web UI screenshot
 // harness (apps/ui/e2e/screenshots/global-setup.ts).
-func seedDemoConfig(t *testing.T, projectDir, binaryPath, configPath, dataDir string) {
+func seedDemoConfig(t *testing.T, configPath, dataDir string) {
 	t.Helper()
 
-	cmd := exec.Command(binaryPath, "--config", configPath, "--data", dataDir, "demo", "--seed-only")
-	cmd.Dir = projectDir
+	cmd := exec.Command(buildRunwispBinary(t), "--config", configPath, "--data", dataDir, "demo", "--seed-only")
+	cmd.Dir = runwispProjectDir(t)
 	cmd.Env = subprocEnv("TERM=dumb")
 	out, err := cmd.CombinedOutput()
 	require.NoErrorf(t, err, "demo --seed-only:\n%s", string(out))

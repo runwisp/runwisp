@@ -24,8 +24,6 @@ import (
 // which it inherits.
 func TestServiceHealthCheckRestartsUnhealthyInstance(t *testing.T) {
 	t.Setenv("RUNWISP_AUTH", "off")
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
 
 	configDir := t.TempDir()
 	configPath := filepath.Join(configDir, "runwisp.toml")
@@ -45,7 +43,7 @@ cron = "@every 1s"
 retry_attempts = 0
 `, filepath.Join(configDir, "ready"))), 0o600))
 
-	daemon := startDaemon(t, projectDir, binaryPath, configPath)
+	daemon := startDaemon(t, configPath)
 	client := apiclient.New(daemon.baseURL, "")
 
 	var unhealthy model.Run

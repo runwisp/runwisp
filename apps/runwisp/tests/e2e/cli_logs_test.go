@@ -23,14 +23,12 @@ import (
 // after it attached.
 func TestCLILogs(t *testing.T) {
 	t.Parallel()
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
 	configPath := writeE2EConfig(t, t.TempDir())
-	daemon := startDaemon(t, projectDir, binaryPath, configPath)
+	daemon := startDaemon(t, configPath)
 	base := []string{"--data", daemon.dataDir, "--config", configPath}
 	cli := func(args ...string) *exec.Cmd {
-		cmd := exec.Command(binaryPath, append(args, base...)...)
-		cmd.Dir = projectDir
+		cmd := exec.Command(buildRunwispBinary(t), append(args, base...)...)
+		cmd.Dir = runwispProjectDir(t)
 		cmd.Env = subprocEnv()
 		return cmd
 	}

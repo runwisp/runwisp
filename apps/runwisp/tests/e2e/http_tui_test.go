@@ -22,20 +22,18 @@ import (
 // arrived over the HTTP transport.
 func TestHTTPTUI_AuthenticatesAndStreamsLiveLogs(t *testing.T) {
 	t.Parallel()
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
 	configDir := t.TempDir()
 	configPath := writeE2EConfig(t, configDir)
 
 	const password = "e2e-http-secret"
-	daemon := startDaemonWithEnv(t, projectDir, binaryPath, configPath,
+	daemon := startDaemonWithEnv(t, configPath,
 		"RUNWISP_PASSWORD="+password,
 	)
 	// startDaemonWithEnv only waits for the Unix socket; the TUI dials the TCP
 	// listener, so make sure that's actually accepting before we attach.
 	daemon.waitForReady(t, apiclient.New(daemon.baseURL, ""), 10*time.Second)
 
-	tui := startHTTPTUI(t, projectDir, binaryPath, configPath, daemon,
+	tui := startHTTPTUI(t, configPath, daemon,
 		"RUNWISP_PASSWORD="+password,
 		"XDG_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"),
 	)
@@ -63,17 +61,15 @@ func TestHTTPTUI_AuthenticatesAndStreamsLiveLogs(t *testing.T) {
 // no prompt.
 func TestHTTPTUI_NoAuthConnectsWithoutPassword(t *testing.T) {
 	t.Parallel()
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
 	configDir := t.TempDir()
 	configPath := writeE2EConfig(t, configDir)
 
-	daemon := startDaemonWithEnv(t, projectDir, binaryPath, configPath,
+	daemon := startDaemonWithEnv(t, configPath,
 		"RUNWISP_AUTH=off",
 	)
 	daemon.waitForReady(t, apiclient.New(daemon.baseURL, ""), 10*time.Second)
 
-	tui := startHTTPTUI(t, projectDir, binaryPath, configPath, daemon,
+	tui := startHTTPTUI(t, configPath, daemon,
 		"XDG_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"),
 	)
 
@@ -86,17 +82,15 @@ func TestHTTPTUI_NoAuthConnectsWithoutPassword(t *testing.T) {
 // the process exits non-zero.
 func TestHTTPTUI_WrongPasswordFailsClearly(t *testing.T) {
 	t.Parallel()
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
 	configDir := t.TempDir()
 	configPath := writeE2EConfig(t, configDir)
 
-	daemon := startDaemonWithEnv(t, projectDir, binaryPath, configPath,
+	daemon := startDaemonWithEnv(t, configPath,
 		"RUNWISP_PASSWORD=correct-horse",
 	)
 	daemon.waitForReady(t, apiclient.New(daemon.baseURL, ""), 10*time.Second)
 
-	tui := startHTTPTUI(t, projectDir, binaryPath, configPath, daemon,
+	tui := startHTTPTUI(t, configPath, daemon,
 		"RUNWISP_PASSWORD=wrong-password",
 		"XDG_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"),
 	)

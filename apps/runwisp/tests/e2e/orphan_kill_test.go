@@ -28,8 +28,6 @@ import (
 // the run's own log.
 func TestRestartAfterKill9StopsOrphanedRun(t *testing.T) {
 	t.Parallel()
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
 
 	dir := testutil.ShortTempDir(t)
 	pidFile := filepath.Join(dir, "job.pid")
@@ -44,7 +42,7 @@ run = '''exec >/dev/null 2>&1; trap 'touch %s; exit 0' TERM; echo $$ > %s; while
 `, termFile, pidFile)
 	require.NoError(t, os.WriteFile(configPath, []byte(config), 0o600))
 
-	daemon := startDaemon(t, projectDir, binaryPath, configPath)
+	daemon := startDaemon(t, configPath)
 	run, err := socketClient(t, daemon.dataDir).TriggerRun(t.Context(), "quiet", nil, "cli")
 	require.NoError(t, err)
 
@@ -73,7 +71,7 @@ run = '''exec >/dev/null 2>&1; trap 'touch %s; exit 0' TERM; echo $$ > %s; while
 	require.True(t, daemon.waitForExit(processExitTimeout))
 	require.NoError(t, syscall.Kill(pid, 0), "the job outlives a kill -9 of its daemon")
 
-	startDaemonOn(t, projectDir, binaryPath, configPath, daemon.dataDir, daemon.port)
+	startDaemonOn(t, configPath, daemon.dataDir, daemon.port)
 	require.Eventually(t, func() bool { return syscall.Kill(pid, 0) != nil },
 		5*time.Second, 50*time.Millisecond, "the restarted daemon should stop the orphaned job")
 	require.FileExists(t, termFile, "the job gets its stop_signal before any SIGKILL")

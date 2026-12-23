@@ -30,11 +30,17 @@ run = "echo 'hello world'"
 	return path
 }
 
-func runCLI(t *testing.T, projectDir, binaryPath string, args ...string) (string, error) {
+func runCLI(t *testing.T, args ...string) (string, error) {
 	t.Helper()
 
-	cmd := exec.Command(binaryPath, args...)
-	cmd.Dir = projectDir
+	return runCLIIn(t, runwispProjectDir(t), args...)
+}
+
+func runCLIIn(t *testing.T, dir string, args ...string) (string, error) {
+	t.Helper()
+
+	cmd := exec.Command(buildRunwispBinary(t), args...)
+	cmd.Dir = dir
 	cmd.Env = subprocEnv()
 	out, err := cmd.CombinedOutput()
 	return string(out), err
@@ -42,14 +48,12 @@ func runCLI(t *testing.T, projectDir, binaryPath string, args ...string) (string
 
 func TestCLIValidateCmd(t *testing.T) {
 	t.Parallel()
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
 
 	configDir := t.TempDir()
 	configPath := writeE2EConfig(t, configDir)
 
 	// Valid config should succeed and print summary.
-	out, err := runCLI(t, projectDir, binaryPath, "validate", "--config", configPath)
+	out, err := runCLI(t, "validate", "--config", configPath)
 	require.NoError(t, err, "validate should succeed: %s", out)
 	require.Contains(t, out, "is valid")
 	require.Contains(t, out, "tasks:")
@@ -59,7 +63,7 @@ func TestCLIValidateCmd(t *testing.T) {
 	// Invalid config should fail.
 	badPath := filepath.Join(configDir, "bad.toml")
 	require.NoError(t, os.WriteFile(badPath, []byte("[tasks.bad\n"), 0o600))
-	_, err = runCLI(t, projectDir, binaryPath, "validate", "--config", badPath)
+	_, err = runCLI(t, "validate", "--config", badPath)
 	require.Error(t, err, "validate should fail on malformed TOML")
 }
 
@@ -71,15 +75,13 @@ func TestCLIValidateCmd(t *testing.T) {
 // parse, before any connection attempt, so the test stays offline.
 func TestStationCmdBootErrorVisible(t *testing.T) {
 	t.Parallel()
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
 
 	configDir := t.TempDir()
 	badPath := filepath.Join(configDir, "bad.toml")
 	require.NoError(t, os.WriteFile(badPath, []byte("[tasks.bad\n"), 0o600))
 
 	cmd := exec.Command(
-		binaryPath,
+		buildRunwispBinary(t),
 		"--config", badPath,
 		"--data", testutil.ShortTempDir(t),
 		"station",
@@ -102,13 +104,11 @@ func TestStationCmdBootErrorVisible(t *testing.T) {
 
 func TestCLIListCmd(t *testing.T) {
 	t.Parallel()
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
 
 	configDir := t.TempDir()
 	configPath := writeE2EConfig(t, configDir)
 
-	out, err := runCLI(t, projectDir, binaryPath, "list", "--config", configPath)
+	out, err := runCLI(t, "list", "--config", configPath)
 	require.NoError(t, err, "list should succeed: %s", out)
 	require.Contains(t, out, "alpha-stream")
 	require.Contains(t, out, "bravo-fail")
@@ -119,11 +119,9 @@ func TestCLIListCmd(t *testing.T) {
 // before failing. It must fail up front and leave the directory clean.
 func TestCLIBareNoTTYNoConfigLeavesNoDataDir(t *testing.T) {
 	t.Parallel()
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
 
 	dir := t.TempDir()
-	cmd := exec.Command(binaryPath)
+	cmd := exec.Command(buildRunwispBinary(t))
 	cmd.Dir = dir
 	cmd.Env = subprocEnv()
 	out, err := cmd.CombinedOutput()
@@ -134,15 +132,13 @@ func TestCLIBareNoTTYNoConfigLeavesNoDataDir(t *testing.T) {
 
 func TestCLIStatusCmd(t *testing.T) {
 	t.Parallel()
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
 
 	configDir := t.TempDir()
 	configPath := writeE2EConfig(t, configDir)
-	daemon := startDaemon(t, projectDir, binaryPath, configPath)
+	daemon := startDaemon(t, configPath)
 
 	// status talks over the daemon's Unix socket, so it needs --data.
-	out, err := runCLI(t, projectDir, binaryPath,
+	out, err := runCLI(t,
 		"status",
 		"--data", daemon.dataDir,
 	)
@@ -158,7 +154,7 @@ func TestCLIStatusCmd(t *testing.T) {
 run = "echo changed"
 `), 0o600))
 
-	out, err = runCLI(t, projectDir, binaryPath,
+	out, err = runCLI(t,
 		"status",
 		"--data", daemon.dataDir,
 	)
@@ -169,10 +165,8 @@ run = "echo changed"
 
 func TestCLIOpenAPICmd(t *testing.T) {
 	t.Parallel()
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
 
-	out, err := runCLI(t, projectDir, binaryPath, "openapi")
+	out, err := runCLI(t, "openapi")
 	require.NoError(t, err, "openapi should succeed: %s", out)
 	require.Contains(t, out, `"openapi"`)
 	require.Contains(t, out, `"paths"`)
@@ -180,12 +174,10 @@ func TestCLIOpenAPICmd(t *testing.T) {
 
 func TestCLIExecViaDaemon(t *testing.T) {
 	t.Parallel()
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
 
 	configDir := t.TempDir()
 	configPath := writeE2EConfig(t, configDir)
-	daemon := startDaemon(t, projectDir, binaryPath, configPath)
+	daemon := startDaemon(t, configPath)
 
 	// Retry only on a transport-level error: under heavy parallel CI load the
 	// initial dial to the daemon's socket can blip. We do NOT retry on a
@@ -194,7 +186,7 @@ func TestCLIExecViaDaemon(t *testing.T) {
 	var out string
 	var err error
 	for attempt := 1; attempt <= 3; attempt++ {
-		out, err = runCLI(t, projectDir, binaryPath,
+		out, err = runCLI(t,
 			"run", "alpha-stream",
 			"--data", daemon.dataDir,
 			"--config", configPath,
@@ -212,14 +204,12 @@ func TestCLIExecViaDaemon(t *testing.T) {
 
 func TestCLIExecStandalone(t *testing.T) {
 	t.Parallel()
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
 
 	configDir := t.TempDir()
 	dataDir := t.TempDir()
 	configPath := writeQuickConfig(t, configDir)
 
-	out, err := runCLI(t, projectDir, binaryPath,
+	out, err := runCLI(t,
 		"run", "hello",
 		"--data", dataDir,
 		"--config", configPath,

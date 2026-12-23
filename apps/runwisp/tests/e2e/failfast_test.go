@@ -51,10 +51,7 @@ nonexistent_runwisp_command
 echo after
 """
 `), 0o600))
-
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
-	daemon := startDaemon(t, projectDir, binaryPath, configPath)
+	daemon := startDaemon(t, configPath)
 	client := socketClient(t, daemon.dataDir)
 
 	t.Run("a failing line fails the run", func(t *testing.T) {

@@ -21,10 +21,8 @@ import (
 // per-IP auth rate limit allows only two logins in a row.)
 func TestViewerPassword_ReadsAllowedWritesRejected(t *testing.T) {
 	t.Parallel()
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
 	configPath := writeE2EConfig(t, t.TempDir())
-	daemon := startDaemonWithEnv(t, projectDir, binaryPath, configPath,
+	daemon := startDaemonWithEnv(t, configPath,
 		"RUNWISP_PASSWORD=admin-pw-e2e",
 		"RUNWISP_VIEWER_PASSWORD=viewer-pw-e2e",
 	)
@@ -38,9 +36,9 @@ func TestViewerPassword_ReadsAllowedWritesRejected(t *testing.T) {
 	require.ErrorIs(t, err, apiclient.ErrReadOnly)
 
 	// The CLI explains a read-only rejection instead of calling it a disabled trigger.
-	cmd := exec.Command(binaryPath, "run", "alpha-stream", "--detach",
+	cmd := exec.Command(buildRunwispBinary(t), "run", "alpha-stream", "--detach",
 		"--url", daemon.baseURL, "--password", "viewer-pw-e2e")
-	cmd.Dir = projectDir
+	cmd.Dir = runwispProjectDir(t)
 	cmd.Env = subprocEnv("XDG_CACHE_HOME=" + t.TempDir())
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -53,14 +51,12 @@ func TestViewerPassword_ReadsAllowedWritesRejected(t *testing.T) {
 // next time, and that value signs in read-only.
 func TestViewerPassword_CmdMintsStableValue(t *testing.T) {
 	t.Parallel()
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
 	configPath := writeE2EConfig(t, t.TempDir())
-	daemon := startDaemon(t, projectDir, binaryPath, configPath)
+	daemon := startDaemon(t, configPath)
 
 	viewerCmd := func() string {
-		cmd := exec.Command(binaryPath, "--data", daemon.dataDir, "--port", strconv.Itoa(daemon.port), "password", "--viewer")
-		cmd.Dir = projectDir
+		cmd := exec.Command(buildRunwispBinary(t), "--data", daemon.dataDir, "--port", strconv.Itoa(daemon.port), "password", "--viewer")
+		cmd.Dir = runwispProjectDir(t)
 		cmd.Env = subprocEnv()
 		out, err := cmd.Output()
 		require.NoError(t, err)
@@ -78,14 +74,12 @@ func TestViewerPassword_CmdMintsStableValue(t *testing.T) {
 
 func TestViewerPassword_CmdRefusesEnvValue(t *testing.T) {
 	t.Parallel()
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
 	configPath := writeE2EConfig(t, t.TempDir())
-	daemon := startDaemonWithEnv(t, projectDir, binaryPath, configPath,
+	daemon := startDaemonWithEnv(t, configPath,
 		"RUNWISP_PASSWORD=admin-pw-e2e", "RUNWISP_VIEWER_PASSWORD=do-not-leak-viewer")
 
-	cmd := exec.Command(binaryPath, "--data", daemon.dataDir, "--port", strconv.Itoa(daemon.port), "password", "--viewer")
-	cmd.Dir = projectDir
+	cmd := exec.Command(buildRunwispBinary(t), "--data", daemon.dataDir, "--port", strconv.Itoa(daemon.port), "password", "--viewer")
+	cmd.Dir = runwispProjectDir(t)
 	cmd.Env = subprocEnv()
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr

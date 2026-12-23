@@ -90,21 +90,19 @@ func waitForTaskNames(t *testing.T, client *apiclient.Client, want []string) {
 // add, a change, and a remove are all applied live and reported in the diff.
 func TestReloadViaCLI(t *testing.T) {
 	t.Parallel()
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
 
 	configDir := t.TempDir()
 	configPath := configDir + "/runwisp.toml"
 	writeReloadConfig(t, configPath, reloadBaseConfig)
 
-	daemon := startDaemon(t, projectDir, binaryPath, configPath)
+	daemon := startDaemon(t, configPath)
 	client := socketClient(t, daemon.dataDir)
 
 	require.Equal(t, []string{"drop", "keep"}, taskNames(t, client))
 
 	writeReloadConfig(t, configPath, reloadEditedConfig)
 
-	out, err := runCLI(t, projectDir, binaryPath,
+	out, err := runCLI(t,
 		"reload", "--data", daemon.dataDir, "--config", configPath)
 	require.NoError(t, err, "reload should succeed: %s", out)
 	assert.Contains(t, out, "added")
@@ -122,14 +120,12 @@ func TestReloadViaCLI(t *testing.T) {
 // never tears the daemon down.
 func TestReloadViaSIGHUP(t *testing.T) {
 	t.Parallel()
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
 
 	configDir := t.TempDir()
 	configPath := configDir + "/runwisp.toml"
 	writeReloadConfig(t, configPath, reloadBaseConfig)
 
-	daemon := startDaemon(t, projectDir, binaryPath, configPath)
+	daemon := startDaemon(t, configPath)
 	client := socketClient(t, daemon.dataDir)
 	require.Equal(t, []string{"drop", "keep"}, taskNames(t, client))
 
@@ -146,19 +142,17 @@ func TestReloadViaSIGHUP(t *testing.T) {
 // that fails to parse is rejected and the live task set is left intact.
 func TestReloadRejectsInvalidConfig(t *testing.T) {
 	t.Parallel()
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
 
 	configDir := t.TempDir()
 	configPath := configDir + "/runwisp.toml"
 	writeReloadConfig(t, configPath, reloadBaseConfig)
 
-	daemon := startDaemon(t, projectDir, binaryPath, configPath)
+	daemon := startDaemon(t, configPath)
 	client := socketClient(t, daemon.dataDir)
 
 	writeReloadConfig(t, configPath, "[tasks.bad\nthis is not valid toml")
 
-	out, err := runCLI(t, projectDir, binaryPath,
+	out, err := runCLI(t,
 		"reload", "--data", daemon.dataDir, "--config", configPath)
 	require.Error(t, err, "reload of invalid config must fail: %s", out)
 
@@ -170,14 +164,12 @@ func TestReloadRejectsInvalidConfig(t *testing.T) {
 // (the metrics listener here) is rejected with guidance, and nothing changes.
 func TestReloadRejectsNonReloadableKey(t *testing.T) {
 	t.Parallel()
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
 
 	configDir := t.TempDir()
 	configPath := configDir + "/runwisp.toml"
 	writeReloadConfig(t, configPath, reloadBaseConfig)
 
-	daemon := startDaemon(t, projectDir, binaryPath, configPath)
+	daemon := startDaemon(t, configPath)
 	client := socketClient(t, daemon.dataDir)
 
 	// Same tasks, but turn on metrics: a listener setting, so restart-only.
@@ -193,7 +185,7 @@ run = "echo keep"
 `
 	writeReloadConfig(t, configPath, metricsChanged)
 
-	out, err := runCLI(t, projectDir, binaryPath,
+	out, err := runCLI(t,
 		"reload", "--data", daemon.dataDir, "--config", configPath)
 	require.Error(t, err, "reload of a non-reloadable key must fail: %s", out)
 	assert.Contains(t, out, "runwisp restart",
@@ -208,14 +200,12 @@ run = "echo keep"
 // listed as settings, and /api/daemon reports the new timezone.
 func TestReloadAppliesDaemonSettings(t *testing.T) {
 	t.Parallel()
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
 
 	configDir := t.TempDir()
 	configPath := configDir + "/runwisp.toml"
 	writeReloadConfig(t, configPath, reloadBaseConfig)
 
-	daemon := startDaemon(t, projectDir, binaryPath, configPath)
+	daemon := startDaemon(t, configPath)
 	client := socketClient(t, daemon.dataDir)
 
 	settingsChanged := `
@@ -240,7 +230,7 @@ run = "echo drop"
 `
 	writeReloadConfig(t, configPath, settingsChanged)
 
-	out, err := runCLI(t, projectDir, binaryPath,
+	out, err := runCLI(t,
 		"reload", "--data", daemon.dataDir, "--config", configPath)
 	require.NoError(t, err, "reload of live settings must succeed: %s", out)
 	for _, key := range []string{"daemon.timezone", "storage.max_size", "notifications"} {

@@ -22,8 +22,6 @@ import (
 // `list --json`.
 func TestCLIImportThenPromote(t *testing.T) {
 	t.Parallel()
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
 
 	workDir := t.TempDir()
 	crontab := filepath.Join(workDir, "crontab.txt")
@@ -31,7 +29,7 @@ func TestCLIImportThenPromote(t *testing.T) {
 		"0 3 * * * /usr/bin/backup.sh --full\n"+
 			"*/5 * * * * reindex --all\n"), 0o600))
 
-	out, err := runCLI(t, workDir, binaryPath, "import", "cron", crontab, "--write")
+	out, err := runCLIIn(t, workDir, "import", "cron", crontab, "--write")
 	require.NoError(t, err, "import should succeed: %s", out)
 
 	rootPath := filepath.Join(workDir, "runwisp.toml")
@@ -40,11 +38,11 @@ func TestCLIImportThenPromote(t *testing.T) {
 	require.FileExists(t, stagingPath)
 
 	// Both jobs start staged.
-	assert.Equal(t, map[string]bool{"backup": true, "reindex": true}, listedStaged(t, workDir, binaryPath))
+	assert.Equal(t, map[string]bool{"backup": true, "reindex": true}, listedStaged(t, workDir))
 
 	// Promote one: its block leaves staging for the root, and the comment the
 	// importer attached to it comes along.
-	out, err = runCLI(t, workDir, binaryPath, "promote", "backup")
+	out, err = runCLIIn(t, workDir, "promote", "backup")
 	require.NoError(t, err, "promote should succeed: %s", out)
 	assert.Contains(t, out, "Promoted 1 task")
 
@@ -53,33 +51,33 @@ func TestCLIImportThenPromote(t *testing.T) {
 	assert.Contains(t, root, "/usr/bin/backup.sh --full")
 	assert.NotContains(t, readE2EFile(t, stagingPath), "[tasks.backup]")
 
-	out, err = runCLI(t, workDir, binaryPath, "validate")
+	out, err = runCLIIn(t, workDir, "validate")
 	require.NoError(t, err, "the promoted config must validate: %s", out)
 
-	assert.Equal(t, map[string]bool{"backup": false, "reindex": true}, listedStaged(t, workDir, binaryPath))
+	assert.Equal(t, map[string]bool{"backup": false, "reindex": true}, listedStaged(t, workDir))
 
 	// Promote the rest: the staging file has nothing left to say, so it goes.
-	out, err = runCLI(t, workDir, binaryPath, "promote", "--all")
+	out, err = runCLIIn(t, workDir, "promote", "--all")
 	require.NoError(t, err, "promote --all should succeed: %s", out)
 	assert.NoFileExists(t, stagingPath)
 
-	out, err = runCLI(t, workDir, binaryPath, "validate")
+	out, err = runCLIIn(t, workDir, "validate")
 	require.NoError(t, err, "the config must still validate with staging gone: %s", out)
-	assert.Equal(t, map[string]bool{"backup": false, "reindex": false}, listedStaged(t, workDir, binaryPath))
+	assert.Equal(t, map[string]bool{"backup": false, "reindex": false}, listedStaged(t, workDir))
 
 	// And re-running is a no-op rather than a failure, so provisioning scripts can
 	// call it unconditionally.
-	out, err = runCLI(t, workDir, binaryPath, "promote", "--all")
+	out, err = runCLIIn(t, workDir, "promote", "--all")
 	require.NoError(t, err, "a second promote --all should exit 0: %s", out)
 	assert.Contains(t, out, "Nothing to promote")
 }
 
 // listedStaged reports, per configured task, whether `list --json` calls it
 // staged — the surface the UI and any agent reads.
-func listedStaged(t *testing.T, workDir, binaryPath string) map[string]bool {
+func listedStaged(t *testing.T, workDir string) map[string]bool {
 	t.Helper()
 
-	out, err := runCLI(t, workDir, binaryPath, "list", "--json")
+	out, err := runCLIIn(t, workDir, "list", "--json")
 	require.NoError(t, err, "list --json should succeed: %s", out)
 
 	var doc struct {

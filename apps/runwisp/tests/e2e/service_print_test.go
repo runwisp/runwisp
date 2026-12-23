@@ -33,13 +33,11 @@ func TestCLIServiceInstallRefusesSystemScopeUnprivileged(t *testing.T) {
 	if os.Geteuid() == 0 && runtime.GOOS == "linux" {
 		t.Skip("running as root — the system scope is allowed")
 	}
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
 
 	// A real install, not --dry-run: a dry run only inspects and is allowed
 	// without root, so it would not reach the refusal this test pins.
-	cmd := exec.Command(binaryPath, "service", "install")
-	cmd.Dir = projectDir
+	cmd := exec.Command(buildRunwispBinary(t), "service", "install")
+	cmd.Dir = runwispProjectDir(t)
 	cmd.Env = append(subprocEnv(), "PATH="+t.TempDir()) // no sudo to re-run through
 	out, err := cmd.CombinedOutput()
 
@@ -63,21 +61,19 @@ func TestCLIServiceInstallDryRunNeedsNoRoot(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("running as root — the dry run is not what this checks")
 	}
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
 
 	home := t.TempDir()
 	configPath := filepath.Join(home, "runwisp.toml")
 	require.NoError(t, os.WriteFile(configPath, []byte("[[task]]\nname = \"hi\"\nschedule = \"@hourly\"\nrun = \"echo hi\"\n"), 0o644))
 
-	cmd := exec.Command(binaryPath, "service", "install", "--dry-run", "--local",
+	cmd := exec.Command(buildRunwispBinary(t), "service", "install", "--dry-run", "--local",
 		"--binary", "/opt/runwisp/bin/runwisp",
 		"--config", configPath,
 		"--data", "/var/lib/runwisp",
 		"--port", strconv.Itoa(reserveTCPPort(t)),
 		"--host", "127.0.0.1",
 	)
-	cmd.Dir = projectDir
+	cmd.Dir = runwispProjectDir(t)
 	cmd.Env = append(subprocEnv(), "HOME="+home)
 	out, err := cmd.CombinedOutput()
 
@@ -110,8 +106,6 @@ func TestCLIServicePrintGolden(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("--local refuses as root on Linux; this golden describes the user unit")
 	}
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
 
 	args := []string{
 		"service", "install", "--print", "--local",
@@ -121,8 +115,8 @@ func TestCLIServicePrintGolden(t *testing.T) {
 		"--port", "9477",
 		"--host", "127.0.0.1",
 	}
-	cmd := exec.Command(binaryPath, args...)
-	cmd.Dir = projectDir
+	cmd := exec.Command(buildRunwispBinary(t), args...)
+	cmd.Dir = runwispProjectDir(t)
 	cmd.Env = append(subprocEnv(),
 		"HOME=/home/runwisp",
 		"PATH=/usr/local/bin:/usr/bin:/bin",

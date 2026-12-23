@@ -27,13 +27,11 @@ import (
 // the terminal.
 func TestRootTUIQuitStopsItsDaemon(t *testing.T) {
 	t.Parallel()
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
 	configPath := writeE2EConfig(t, t.TempDir())
 	dataDir := testutil.ShortTempDir(t)
 	port := reserveTCPPort(t)
 
-	session := startLocalTUI(t, projectDir, binaryPath, configPath, dataDir, port)
+	session := startLocalTUI(t, configPath, dataDir, port)
 	session.press(t, "q")
 	requireExitedWithDaemon(t, session, port)
 }
@@ -42,8 +40,6 @@ func TestRootTUIQuitStopsItsDaemon(t *testing.T) {
 // quitting names it and only stops RunWisp once confirmed.
 func TestRootTUIQuitConfirmsBeforeInterruptingRuns(t *testing.T) {
 	t.Parallel()
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
 	configPath := filepath.Join(t.TempDir(), "runwisp.toml")
 	require.NoError(t, os.WriteFile(configPath, []byte(`
 [daemon]
@@ -55,8 +51,8 @@ run = "sleep 60"
 	dataDir := testutil.ShortTempDir(t)
 	port := reserveTCPPort(t)
 
-	session := startLocalTUI(t, projectDir, binaryPath, configPath, dataDir, port)
-	out, err := runCLI(t, projectDir, binaryPath, "start", "sleeper", "--data", dataDir, "--config", configPath)
+	session := startLocalTUI(t, configPath, dataDir, port)
+	out, err := runCLI(t, "start", "sleeper", "--data", dataDir, "--config", configPath)
 	require.NoError(t, err, "trigger sleeper: %s", out)
 	require.Eventually(t, func() bool {
 		runs, _, err := apiclient.NewUnix(datadir.SocketPath(dataDir)).
@@ -77,18 +73,16 @@ run = "sleep 60"
 // again in the same terminal.
 func TestRootTUIRestartInPlace(t *testing.T) {
 	t.Parallel()
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
 	configPath := writeE2EConfig(t, t.TempDir())
 	dataDir := testutil.ShortTempDir(t)
 	port := reserveTCPPort(t)
 
-	session := startLocalTUI(t, projectDir, binaryPath, configPath, dataDir, port)
+	session := startLocalTUI(t, configPath, dataDir, port)
 	sock := apiclient.NewUnix(datadir.SocketPath(dataDir))
 	before, err := sock.GetDaemonInfo(t.Context())
 	require.NoError(t, err)
 
-	out, err := runCLI(t, projectDir, binaryPath, "restart", "--data", dataDir, "--config", configPath)
+	out, err := runCLI(t, "restart", "--data", dataDir, "--config", configPath)
 	require.NoError(t, err, "restart: %s", out)
 	require.False(t, session.exited(), "restart in place keeps the TUI's process")
 	after, err := sock.GetDaemonInfo(t.Context())
@@ -119,16 +113,16 @@ func requireExitedWithDaemon(t *testing.T, s *tuiSession, port int) {
 // data dir should be a testutil.ShortTempDir, since the daemon's Unix socket
 // lives there and macOS caps socket paths at 104 bytes. extraEnv entries are
 // appended verbatim.
-func startLocalTUI(t *testing.T, projectDir, binaryPath, configPath, dataDir string, port int, extraEnv ...string) *tuiSession {
+func startLocalTUI(t *testing.T, configPath, dataDir string, port int, extraEnv ...string) *tuiSession {
 	t.Helper()
 
 	cmd := exec.Command(
-		binaryPath,
+		buildRunwispBinary(t),
 		"--config", configPath,
 		"--data", dataDir,
 		"--port", strconv.Itoa(port),
 	)
-	cmd.Dir = projectDir
+	cmd.Dir = runwispProjectDir(t)
 	cmd.Env = subprocEnv(append([]string{"TERM=dumb"}, extraEnv...)...)
 
 	ptyFile, err := pty.StartWithSize(cmd, &pty.Winsize{

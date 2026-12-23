@@ -32,8 +32,6 @@ import (
 // reads that as a 15-tick downtime gap the instant it boots.
 func TestMissedRunDetectedAndAlertedOnRestart(t *testing.T) {
 	t.Parallel()
-	projectDir := runwispProjectDir(t)
-	binaryPath := buildRunwispBinary(t, projectDir)
 
 	// The task ticks every minute. A boundary crossed between stopping the
 	// first daemon and booting the second is a genuine second gap, so start
@@ -58,7 +56,7 @@ run = "true"
 	port := reserveTCPPort(t)
 	seedAnchorRun(t, dataDir, "tick", -15*time.Minute)
 
-	daemon := startDaemonOn(t, projectDir, binaryPath, configPath, dataDir, port)
+	daemon := startDaemonOn(t, configPath, dataDir, port)
 	client := socketClient(t, daemon.dataDir)
 
 	// Exactly one browsable missed row is recorded for the downtime gap.
@@ -80,7 +78,7 @@ run = "true"
 	daemon.stop(t)
 	require.True(t, daemon.waitForExit(processExitTimeout), "daemon should exit on stop")
 
-	daemon2 := startDaemonOn(t, projectDir, binaryPath, configPath, dataDir, port)
+	daemon2 := startDaemonOn(t, configPath, dataDir, port)
 	client2 := socketClient(t, daemon2.dataDir)
 	require.Eventually(t, func() bool { return client2.HealthCheck(t.Context()) == nil },
 		10*time.Second, 100*time.Millisecond, "restarted daemon should pass health checks")
