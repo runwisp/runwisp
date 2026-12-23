@@ -74,46 +74,51 @@ func TestUpdate_CursorMovement(t *testing.T) {
 		{RunID: "r2", N: 2, Text: "two"},
 		{RunID: "r3", N: 3, Text: "three"},
 	}
-	m.input.SetValue("")
-	// Use the "j"/"k" runes. Note: the Update switch on tea.KeyMsg.String()
-	// translates KeyRunes("j") to "j".
-	m2, _ := m.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
+	m2, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 	if m2.cursor != 1 {
-		t.Fatalf("Cursor after j: got %d want 1", m2.cursor)
+		t.Fatalf("Cursor after down: got %d want 1", m2.cursor)
 	}
-	m3, _ := m2.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
+	m3, _ := m2.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 	if m3.cursor != 2 {
-		t.Fatalf("Cursor after second j: got %d want 2", m3.cursor)
+		t.Fatalf("Cursor after second down: got %d want 2", m3.cursor)
 	}
 	// At end — should clamp.
-	m4, _ := m3.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
+	m4, _ := m3.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 	if m4.cursor != 2 {
 		t.Fatalf("Cursor clamp at end: got %d want 2", m4.cursor)
 	}
-	m5, _ := m4.Update(tea.KeyPressMsg{Code: 'k', Text: "k"})
+	m5, _ := m4.Update(tea.KeyPressMsg{Code: tea.KeyUp})
 	if m5.cursor != 1 {
-		t.Fatalf("Cursor after k: got %d want 1", m5.cursor)
+		t.Fatalf("Cursor after up: got %d want 1", m5.cursor)
 	}
-	m6, _ := m5.Update(tea.KeyPressMsg{Code: 'k', Text: "k"})
-	m7, _ := m6.Update(tea.KeyPressMsg{Code: 'k', Text: "k"})
+	m6, _ := m5.Update(tea.KeyPressMsg{Code: tea.KeyUp})
+	m7, _ := m6.Update(tea.KeyPressMsg{Code: tea.KeyUp})
 	if m7.cursor != 0 {
 		t.Fatalf("Cursor clamp at start: got %d want 0", m7.cursor)
 	}
 }
 
-func TestUpdate_ArrowKeys_AlsoMoveCursor(t *testing.T) {
+// Letters belong to the query, also once hits are listed.
+func TestUpdate_TypesJAndKIntoTheQuery(t *testing.T) {
 	m := newTestModel(t)
-	m.hits = []server.LogSearchHit{
-		{RunID: "r1", N: 1, Text: "one"},
-		{RunID: "r2", N: 2, Text: "two"},
+	m.hits = []server.LogSearchHit{{RunID: "r1", N: 1}, {RunID: "r2", N: 2}}
+	for _, r := range "jk" {
+		m, _ = m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
 	}
-	m2, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
-	if m2.cursor != 1 {
-		t.Fatalf("Cursor after down: got %d want 1", m2.cursor)
+	if m.input.Value() != "jk" || m.cursor != 0 {
+		t.Fatalf("got query %q, cursor %d; want jk, 0", m.input.Value(), m.cursor)
 	}
-	m3, _ := m2.Update(tea.KeyPressMsg{Code: tea.KeyUp})
-	if m3.cursor != 0 {
-		t.Fatalf("Cursor after up: got %d want 0", m3.cursor)
+}
+
+func TestUpdate_EnterSearchesAgainAfterAToggle(t *testing.T) {
+	m := newTestModel(t)
+	m.hits = []server.LogSearchHit{{RunID: "rA", N: 42, Text: "hello"}}
+	m.input.SetValue("hello")
+	m.lastSearched = m.searchOptions()
+	m, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	m, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if !m.loading {
+		t.Fatal("expected a new search after turning regex on")
 	}
 }
 
@@ -123,7 +128,7 @@ func TestUpdate_EnterOnHitEmitsSelectMsg(t *testing.T) {
 	// Simulate the post-search state: a query was dispatched and results
 	// arrived, so an Enter with the query unchanged selects the hit.
 	m.input.SetValue("hello")
-	m.lastSearched = "hello"
+	m.lastSearched = m.searchOptions()
 	m2, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if cmd == nil {
 		t.Fatal("expected select cmd")

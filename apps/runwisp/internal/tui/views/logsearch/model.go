@@ -52,11 +52,11 @@ type Model struct {
 	errMsg        string
 	client        *apiclient.Client
 
-	// lastSearched is the query string of the most recently dispatched search.
-	// Enter runs a new search while the query differs from it, and selects the
-	// highlighted hit once it matches — so the deep-link path is reachable
+	// lastSearched is the most recently dispatched search. Enter runs a new
+	// search while the query or a toggle differs from it, and selects the
+	// highlighted hit once they match, so the deep-link path is reachable
 	// without blurring the (always-focused) input.
-	lastSearched string
+	lastSearched apiclient.SearchLogsOptions
 }
 
 // New creates a fresh overlay for the given task.
@@ -130,12 +130,12 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 	case "alt+c":
 		m.caseSensitive = !m.caseSensitive
 		return m, nil, true
-	case "up", "k":
+	case "up":
 		if m.cursor > 0 {
 			m.cursor--
 		}
 		return m, nil, true
-	case "down", "j":
+	case "down":
 		if m.cursor < len(m.hits)-1 {
 			m.cursor++
 		}
@@ -144,16 +144,20 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 	return m, nil, false
 }
 
-// handleEnter fires a new search whenever the query has changed since the last
-// one dispatched, and otherwise selects the highlighted hit. Keying on the
-// query (rather than input focus, which never clears) keeps both the search and
-// the deep-link select reachable from the same always-focused input.
+// searchOptions is the search the overlay's input and toggles describe.
+func (m Model) searchOptions() apiclient.SearchLogsOptions {
+	return apiclient.SearchLogsOptions{Query: m.input.Value(), Regex: m.regex, CaseSensitive: m.caseSensitive}
+}
+
+// handleEnter fires a new search whenever the query or a toggle has changed
+// since the last one dispatched, and otherwise selects the highlighted hit.
+// Keying on them (rather than input focus, which never clears) keeps both the
+// search and the deep-link select reachable from the same always-focused input.
 func (m Model) handleEnter() (Model, tea.Cmd) {
-	q := m.input.Value()
-	if q == "" {
+	if m.input.Value() == "" {
 		return m, nil
 	}
-	if q != m.lastSearched {
+	if m.searchOptions() != m.lastSearched {
 		return m.startSearch()
 	}
 	if h := m.SelectedHit(); h != nil {
@@ -169,16 +173,9 @@ func (m Model) handleEnter() (Model, tea.Cmd) {
 func (m Model) startSearch() (Model, tea.Cmd) {
 	m.loading = true
 	m.errMsg = ""
-	m.lastSearched = m.input.Value()
-	client := m.client
-	taskName := m.taskName
-	opts := apiclient.SearchLogsOptions{
-		Query:         m.input.Value(),
-		Regex:         m.regex,
-		CaseSensitive: m.caseSensitive,
-	}
+	m.lastSearched = m.searchOptions()
 	return m, func() tea.Msg {
-		body, err := client.SearchLogs(context.Background(), taskName, opts)
+		body, err := m.client.SearchLogs(context.Background(), m.taskName, m.lastSearched)
 		if err != nil {
 			return resultsMsg{err: err}
 		}
