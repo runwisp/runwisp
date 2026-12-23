@@ -29,6 +29,37 @@ func (c *Client) doSSE(ctx context.Context, path string) (*http.Response, error)
 	return c.send(c.streamClient, req)
 }
 
+// streamSSE opens the SSE stream at path and delivers every frame decode
+// accepts until the stream ends or ctx is cancelled, then closes the channel.
+// onErr, if not nil, turns a read error into a last message.
+func streamSSE[T any](ctx context.Context, c *Client, path string, buffer int, decode func(sseFrame) (T, bool), onErr func(error) T) (<-chan T, error) {
+	resp, err := c.doSSE(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	ch := make(chan T, buffer)
+	send := func(msg T) bool {
+		select {
+		case ch <- msg:
+			return true
+		case <-ctx.Done():
+			return false
+		}
+	}
+	go func() {
+		defer close(ch)
+		defer resp.Body.Close()
+		err := readSSEFrames(resp.Body, func(f sseFrame) bool {
+			msg, ok := decode(f)
+			return !ok || send(msg)
+		})
+		if err != nil && onErr != nil {
+			send(onErr(err))
+		}
+	}()
+	return ch, nil
+}
+
 // sseFrame is one complete SSE event: the lines up to a blank line, with
 // multi-line data joined by "\n".
 type sseFrame struct {

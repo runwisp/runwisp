@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/server"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/server/logstream"
@@ -27,14 +26,9 @@ func (c *Client) StreamRunEvents(ctx context.Context, lastEventID string) (<-cha
 	if lastEventID != "" {
 		path += "?lastEventId=" + lastEventID
 	}
-	resp, err := c.doSSE(ctx, path)
-	if err != nil {
-		return nil, err
-	}
-
-	ch := make(chan RunStreamEvent, 32)
-	go simpleSSELoop(ctx, resp.Body, ch)
-	return ch, nil
+	return streamSSE(ctx, c, path, 32, func(f sseFrame) (RunStreamEvent, bool) {
+		return RunStreamEvent{Type: f.event, ID: f.id, Data: json.RawMessage(f.data)}, f.event != ""
+	}, nil)
 }
 
 // LogStreamMsgKind discriminates the line-stream message types delivered to
@@ -70,37 +64,11 @@ type LogStreamMsg struct {
 // from the end (e.g. -1000 returns the last 1000 lines as backfill).
 func (c *Client) StreamLogLines(ctx context.Context, runID string, fromLine int64) (<-chan LogStreamMsg, error) {
 	path := fmt.Sprintf("/api/runs/%s/log/stream?from=%d", runID, fromLine)
-	resp, err := c.doSSE(ctx, path)
-	if err != nil {
-		return nil, err
-	}
-
-	ch := make(chan LogStreamMsg, 64)
-	go streamLogLinesLoop(ctx, resp.Body, ch)
-	return ch, nil
-}
-
-func streamLogLinesLoop(ctx context.Context, body io.ReadCloser, ch chan<- LogStreamMsg) {
-	defer close(ch)
-	defer body.Close()
-
-	send := func(msg LogStreamMsg) bool {
-		select {
-		case ch <- msg:
-			return true
-		case <-ctx.Done():
-			return false
-		}
-	}
-	err := readSSEFrames(body, func(f sseFrame) bool {
-		if msg, ok := parseLogStreamFrame(f.event, f.data); ok {
-			return send(msg)
-		}
-		return true
+	return streamSSE(ctx, c, path, 64, func(f sseFrame) (LogStreamMsg, bool) {
+		return parseLogStreamFrame(f.event, f.data)
+	}, func(err error) LogStreamMsg {
+		return LogStreamMsg{Kind: LogStreamMsgKindErr, ErrValue: err}
 	})
-	if err != nil {
-		send(LogStreamMsg{Kind: LogStreamMsgKindErr, ErrValue: err})
-	}
 }
 
 // parseLogStreamFrame decodes one SSE event into a LogStreamMsg. The default
@@ -137,23 +105,4 @@ type RunStreamEvent struct {
 	Type string
 	ID   string
 	Data json.RawMessage
-}
-
-// simpleSSELoop sends every named SSE frame from body on ch until the body
-// closes or ctx cancels. Unnamed frames are dropped.
-func simpleSSELoop(ctx context.Context, body io.ReadCloser, ch chan<- RunStreamEvent) {
-	defer close(ch)
-	defer body.Close()
-
-	_ = readSSEFrames(body, func(f sseFrame) bool {
-		if f.event == "" {
-			return true
-		}
-		select {
-		case ch <- RunStreamEvent{Type: f.event, ID: f.id, Data: json.RawMessage(f.data)}:
-			return true
-		case <-ctx.Done():
-			return false
-		}
-	})
 }

@@ -34,27 +34,10 @@ func (c *Client) AnswerChat(ctx context.Context, runID, blockID string, answer m
 // StreamChat delivers a run's chat blocks: all of them so far, then each again
 // as it changes. The channel closes when the run ends or ctx does.
 func (c *Client) StreamChat(ctx context.Context, runID string) (<-chan model.ChatBlock, error) {
-	resp, err := c.doSSE(ctx, fmt.Sprintf("/api/runs/%s/chat/stream", runID))
-	if err != nil {
-		return nil, err
-	}
-	events := make(chan RunStreamEvent, 32)
-	go simpleSSELoop(ctx, resp.Body, events)
-
-	ch := make(chan model.ChatBlock)
-	go func() {
-		defer close(ch)
-		for ev := range events {
-			var block model.ChatBlock
-			if ev.Type != "block" || json.Unmarshal(ev.Data, &block) != nil {
-				continue
-			}
-			select {
-			case ch <- block:
-			case <-ctx.Done():
-				return
-			}
-		}
-	}()
-	return ch, nil
+	path := fmt.Sprintf("/api/runs/%s/chat/stream", runID)
+	return streamSSE(ctx, c, path, 32, func(f sseFrame) (model.ChatBlock, bool) {
+		var block model.ChatBlock
+		ok := f.event == "block" && json.Unmarshal([]byte(f.data), &block) == nil
+		return block, ok
+	}, nil)
 }

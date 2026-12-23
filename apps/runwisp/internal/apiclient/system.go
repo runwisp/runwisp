@@ -85,33 +85,13 @@ func (c *Client) HealthCheck(ctx context.Context) error {
 // delivers log lines on the returned channel. The channel is closed when the
 // context is cancelled or the stream ends.
 func (c *Client) StreamDaemonLogs(ctx context.Context) (<-chan string, error) {
-	resp, err := c.doSSE(ctx, "/api/daemon/log/stream")
-	if err != nil {
-		return nil, err
-	}
-
-	events := make(chan RunStreamEvent, 64)
-	go simpleSSELoop(ctx, resp.Body, events)
-
-	ch := make(chan string, 64)
-	go func() {
-		defer close(ch)
-		for evt := range events {
-			var payload struct {
-				Line string `json:"line"`
-			}
-			if err := json.Unmarshal(evt.Data, &payload); err != nil {
-				continue
-			}
-			select {
-			case ch <- payload.Line:
-			case <-ctx.Done():
-				return
-			}
+	return streamSSE(ctx, c, "/api/daemon/log/stream", 64, func(f sseFrame) (string, bool) {
+		var payload struct {
+			Line string `json:"line"`
 		}
-	}()
-
-	return ch, nil
+		err := json.Unmarshal([]byte(f.data), &payload)
+		return payload.Line, f.event != "" && err == nil
+	}, nil)
 }
 
 // ErrLocalCredentialsUnavailable signals the daemon is configured with
