@@ -37,7 +37,9 @@ func (m *defaultTaskManager) LoadPendingRuns(runs []model.Run) PendingRunsResult
 	for _, r := range runs {
 		ts, exists := m.tasks[r.TaskName]
 		if !exists {
-			m.endOrphanedPending(&r)
+			// Ended rather than left behind: retention only sweeps ended runs, so
+			// a pending row of a task that's gone would linger forever.
+			m.endUnstarted(nil, &r, model.ReasonSkipped)
 			endedRuns = append(endedRuns, &r)
 			result.Skipped++
 			continue
@@ -49,12 +51,11 @@ func (m *defaultTaskManager) LoadPendingRuns(runs []model.Run) PendingRunsResult
 	return result
 }
 
-// endOrphanedPending finalizes a still-pending run whose task no longer exists
-// (removed by a reload, or absent from the config at boot) so it never lingers
-// as a permanent non-terminal 'pending' row — retention only sweeps ended runs.
-// Caller holds m.mu.
-func (m *defaultTaskManager) endOrphanedPending(r *model.Run) {
-	r.End(nil, model.ReasonSkipped, -1, m.clock())
+// endUnstarted ends and saves a run that never executed. task is nil when it is
+// no longer defined. The caller publishes the terminal event once m.mu is
+// released. Caller holds m.mu.
+func (m *defaultTaskManager) endUnstarted(task *model.Task, r *model.Run, reason model.EndReason) {
+	r.End(task, reason, -1, m.clock())
 	m.persistence.PersistExisting(r)
 }
 
@@ -66,8 +67,7 @@ func (m *defaultTaskManager) endOrphanedPending(r *model.Run) {
 // released), or nil if it started or joined the queue instead.
 func (m *defaultTaskManager) resumePendingRun(ts *taskState, r *model.Run, result *PendingRunsResult) *model.Run {
 	if ts.task.Kind.IsService() {
-		r.End(ts.task, model.ReasonFailed, -1, m.clock())
-		m.persistence.PersistExisting(r)
+		m.endUnstarted(ts.task, r, model.ReasonFailed)
 		result.Skipped++
 		return r
 	}
@@ -86,8 +86,7 @@ func (m *defaultTaskManager) resumePendingRun(ts *taskState, r *model.Run, resul
 
 func (m *defaultTaskManager) requeuePendingRun(ts *taskState, r *model.Run, result *PendingRunsResult) *model.Run {
 	if len(ts.queue) >= ts.task.MaxQueuedValue() {
-		r.End(ts.task, model.ReasonQueueFull, -1, m.clock())
-		m.persistence.PersistExisting(r)
+		m.endUnstarted(ts.task, r, model.ReasonQueueFull)
 		result.Failed++
 		return r
 	}
@@ -104,8 +103,7 @@ func (m *defaultTaskManager) restartOrFailPendingRun(ts *taskState, r *model.Run
 		result.Resumed++
 		return nil
 	}
-	r.End(ts.task, model.ReasonFailed, -1, m.clock())
-	m.persistence.PersistExisting(r)
+	m.endUnstarted(ts.task, r, model.ReasonFailed)
 	result.Failed++
 	return r
 }

@@ -369,7 +369,7 @@ func gateInflightIDs(g *jitterGate) map[string]bool {
 // gate-fired run) is recorded as in-flight in the gate — by design, since it
 // still has to run eventually. But if the task is removed (a `runwisp
 // reload`) while that run is still sitting in the queue, RemoveTask finalizes
-// it via endOrphanedPending without ever telling the gate, so it never runs
+// it via endUnstarted without ever telling the gate, so it never runs
 // and never completes — leaving a permanent stale entry in the gate's
 // in-flight set that (for one jitter window) makes freeFor() wrongly report
 // the gate as busy for unrelated tasks, and leaks forever after that.

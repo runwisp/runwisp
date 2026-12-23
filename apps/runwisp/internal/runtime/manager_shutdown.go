@@ -47,9 +47,7 @@ func (m *defaultTaskManager) cancelActive(withServices bool) {
 		if !withServices && ts.task.Kind.IsService() {
 			continue
 		}
-		for _, ar := range ts.active {
-			ar.Cancel()
-		}
+		ts.cancelActive()
 		if ts.cond != nil {
 			ts.cond.Broadcast()
 		}
