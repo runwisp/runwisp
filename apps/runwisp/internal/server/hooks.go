@@ -72,7 +72,7 @@ func hookOperation(op huma.Operation) huma.Operation {
 // grants action. Every way of not presenting a valid token for an existing
 // unit looks the same (401), so the routes can't be used to enumerate names.
 func (srv *Server) authorizeHook(name string, auth HookAuthInput, action model.HookAction) (*model.Task, error) {
-	task, ok := srv.tasks.Get(name)
+	task, ok := srv.opts.Tasks.Get(name)
 	var tokens []model.HookToken
 	if ok {
 		tokens = task.HookTokens

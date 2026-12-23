@@ -44,7 +44,7 @@ func TestAppsRoute_UpgradesOnTheSocket(t *testing.T) {
 		o.SocketPath = filepath.Join(sockDir, "runwisp.sock")
 		o.Apps = apps
 	})
-	s.port = testutil.PickFreePort(t)
+	s.opts.Port = testutil.PickFreePort(t)
 	errCh := make(chan error, 1)
 	go func() { errCh <- s.Start() }()
 	t.Cleanup(func() {
@@ -54,9 +54,9 @@ func TestAppsRoute_UpgradesOnTheSocket(t *testing.T) {
 		_ = s.Shutdown(ctx)
 		<-errCh
 	})
-	requireSocketReady(t, s.socketPath, 2*time.Second)
+	requireSocketReady(t, s.opts.SocketPath, 2*time.Second)
 
-	conn, err := net.Dial("unix", s.socketPath)
+	conn, err := net.Dial("unix", s.opts.SocketPath)
 	require.NoError(t, err)
 	defer conn.Close()
 	_, err = conn.Write([]byte("GET /api/local/app HTTP/1.1\r\nHost: runwisp\r\nConnection: Upgrade\r\nUpgrade: " + apphost.Protocol + "\r\n\r\n"))

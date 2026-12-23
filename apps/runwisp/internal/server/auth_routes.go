@@ -56,8 +56,8 @@ func (srv *Server) humaAuthStatus(_ context.Context, input *AuthStatusInput) (*A
 	// reads authRequired=false and skips the login modal.
 	readOnly, ok := srv.auth.VerifyToken(input.Token)
 	return &AuthStatusOutput{Body: AuthStatusBody{
-		AuthRequired:  !srv.noAuth,
-		Authenticated: srv.noAuth || ok,
+		AuthRequired:  !srv.opts.NoAuth,
+		Authenticated: srv.opts.NoAuth || ok,
 		ReadOnly:      ok && readOnly,
 	}}, nil
 }

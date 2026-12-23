@@ -263,7 +263,7 @@ func (srv *Server) humaListRuns(ctx context.Context, input *RunsQueryInput) (*Ru
 }
 
 func (srv *Server) humaGetRunSummary(ctx context.Context, input *struct{}) (*RunSummaryOutput, error) {
-	summary, err := srv.db.GetRunSummary(ctx)
+	summary, err := srv.opts.DB.GetRunSummary(ctx)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("Failed to get run summary")
 	}
@@ -275,7 +275,7 @@ func (srv *Server) humaGetRunActivity(ctx context.Context, input *RunActivityInp
 	if since.IsZero() {
 		since = time.Now().Truncate(time.Hour).Add(-time.Duration(input.Hours-1) * time.Hour)
 	}
-	activity, err := srv.db.GetRunActivity(ctx, since, input.Hours)
+	activity, err := srv.opts.DB.GetRunActivity(ctx, since, input.Hours)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("Failed to get run activity")
 	}
@@ -341,7 +341,7 @@ func (srv *Server) humaTriggerRun(ctx context.Context, input *TriggerRunInput) (
 		params = input.Body.Params
 	}
 	if !srv.repliesAllowed(ctx) {
-		task, _ := srv.tasks.Get(input.TaskName)
+		task, _ := srv.opts.Tasks.Get(input.TaskName)
 		if param := task.PromptText(params); param != "" {
 			return nil, huma.Error403Forbidden(fmt.Sprintf(
 				"%s goes into the agent's prompt, which network clients can't write while RUNWISP_AUTH=off; set RUNWISP_ALLOW=agent-replies to allow it", param))
@@ -399,7 +399,7 @@ func (srv *Server) humaGetRunUsage(ctx context.Context, input *RunUsageInput) (*
 	if err != nil {
 		return nil, mapDomainError(ctx, err, "Failed to fetch run")
 	}
-	chunks, err := srv.usageChunks(ctx, run.ID)
+	chunks, err := srv.opts.UsageChunks(ctx, run.ID)
 	if err != nil {
 		return nil, mapDomainError(ctx, err, "Failed to fetch run usage")
 	}
@@ -444,7 +444,7 @@ func (srv *Server) humaGetUsageHistory(ctx context.Context, input *UsageHistoryI
 	if !since.Before(until) || until.Sub(since) > maxUsageRange {
 		return nil, huma.Error400BadRequest("since must be before until, at most 31 days apart")
 	}
-	h, err := srv.usageHistory(ctx, since, until)
+	h, err := srv.opts.UsageHistory(ctx, since, until)
 	if err != nil {
 		return nil, mapDomainError(ctx, err, "Failed to fetch usage history")
 	}
@@ -560,8 +560,8 @@ func (srv *Server) appStreamHandler(ctx context.Context, input *AppStreamInput, 
 	// channels instead. Clients treat the ping as "connected", so everything
 	// published after they see it must reach them.
 	var notifyCh <-chan inapp.Update
-	if srv.notifyHub != nil {
-		nsub, unsubscribe := srv.notifyHub.Subscribe()
+	if srv.opts.NotificationHub != nil {
+		nsub, unsubscribe := srv.opts.NotificationHub.Subscribe()
 		defer unsubscribe()
 		notifyCh = nsub.Channel()
 	}

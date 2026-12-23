@@ -28,7 +28,7 @@ func (srv *Server) humaGetInstance(ctx context.Context, _ *struct{}) (*InstanceO
 		return nil, huma.Error403Forbidden("instance endpoint is only available locally (Unix socket or loopback)")
 	}
 	source := "file"
-	if srv.appConfig {
+	if srv.opts.AppConfig {
 		source = "app"
 	}
 	return &InstanceOutput{Body: model.InstanceInfo{
@@ -36,10 +36,10 @@ func (srv *Server) humaGetInstance(ctx context.Context, _ *struct{}) (*InstanceO
 		Version:      version.Version,
 		Fingerprint:  srv.stats.GetDaemonInfo().Fingerprint,
 		Pid:          os.Getpid(),
-		DataDir:      srv.dataDir,
-		ConfigPath:   srv.configPath,
+		DataDir:      srv.opts.DataDir,
+		ConfigPath:   srv.opts.ConfigPath,
 		ConfigSource: source,
-		SocketPath:   srv.socketPath,
+		SocketPath:   srv.opts.SocketPath,
 	}}, nil
 }
 

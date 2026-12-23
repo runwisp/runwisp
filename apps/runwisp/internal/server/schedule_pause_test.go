@@ -53,7 +53,7 @@ func getTaskResponse(t *testing.T, s *Server, name string) model.TaskResponse {
 func TestPauseResumeHTTP(t *testing.T) {
 	s := setupPauseServer(t)
 	var changed atomic.Int32
-	s.eventBus.Subscribe(events.EventTasksChanged, func(events.Event) { changed.Add(1) })
+	s.opts.EventBus.Subscribe(events.EventTasksChanged, func(events.Event) { changed.Add(1) })
 
 	require.NotNil(t, getTaskResponse(t, s, "nightly").NextRunAt)
 

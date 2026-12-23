@@ -96,23 +96,23 @@ func (srv *Server) humaGetInfo(ctx context.Context, input *struct{}) (*DaemonInf
 	info := *srv.stats.GetDaemonInfo()
 	// Staleness is probed per request — the browser can't read the daemon's
 	// disk, and a cached answer would defeat the point of the indicator.
-	info.ConfigStale = srv.configStale()
+	info.ConfigStale = srv.opts.ConfigStale()
 	// The detected address moves with every signed-in visit from a new URL.
 	switch {
 	case info.ExternalURL != "":
 		info.ExternalURLSource = "config"
-	case srv.detectedURL != nil:
-		if info.ExternalURL = srv.detectedURL(); info.ExternalURL != "" {
+	case srv.opts.DetectedExternalURL != nil:
+		if info.ExternalURL = srv.opts.DetectedExternalURL(); info.ExternalURL != "" {
 			info.ExternalURLSource = "detected"
 		}
 	}
 	// Same reasoning as staleness: a reload can add or clear a warning, and the
 	// DaemonInfo the provider holds was built at boot.
-	if srv.configWarnings != nil {
-		info.ConfigWarnings = srv.configWarnings()
+	if srv.opts.ConfigWarnings != nil {
+		info.ConfigWarnings = srv.opts.ConfigWarnings()
 	}
-	if srv.cronChanged != nil {
-		info.CronChanged = srv.cronChanged()
+	if srv.opts.CronChanged != nil {
+		info.CronChanged = srv.opts.CronChanged()
 	}
 	// And the task list itself, for the same reason once more. A reload adds,
 	// removes and changes tasks, and the cron hold releases itself the moment a
@@ -125,8 +125,8 @@ func (srv *Server) humaGetInfo(ctx context.Context, input *struct{}) (*DaemonInf
 	}
 	// Update availability is owned by the background checker, not the boot-time
 	// DaemonInfo — it flips the first time concierge answers, well after boot.
-	if srv.updateStatus != nil {
-		info.UpdateAvailable, info.LatestVersion = srv.updateStatus()
+	if srv.opts.UpdateStatus != nil {
+		info.UpdateAvailable, info.LatestVersion = srv.opts.UpdateStatus()
 	}
 	info.StartedAt = srv.stats.startTime
 	return &DaemonInfoOutput{Body: info}, nil
@@ -136,10 +136,10 @@ func (srv *Server) humaGetInfo(ctx context.Context, input *struct{}) (*DaemonInf
 // same name order the boot path used. nil when there is no registry to read, which
 // leaves the boot-time list in place.
 func (srv *Server) currentTasks() []model.Task {
-	if srv.tasks == nil {
+	if srv.opts.Tasks == nil {
 		return nil
 	}
-	snapshot := srv.tasks.Snapshot()
+	snapshot := srv.opts.Tasks.Snapshot()
 	tasks := make([]model.Task, 0, len(snapshot))
 	for _, name := range slices.Sorted(maps.Keys(snapshot)) {
 		tasks = append(tasks, *snapshot[name])
@@ -158,18 +158,18 @@ func (srv *Server) humaGetSystemStats(ctx context.Context, input *struct{}) (*Sy
 // it owns configStaleLast exclusively (no lock needed). This is the single
 // server-side replacement for every dashboard polling /api/system + /api/daemon.
 func (srv *Server) broadcastSample(sample model.MetricsSample) {
-	srv.eventBus.Publish(events.EventSystemSample, events.SystemSampleEvent{
+	srv.opts.EventBus.Publish(events.EventSystemSample, events.SystemSampleEvent{
 		Sample:      sample,
 		Uptime:      formatUptime(time.Since(srv.stats.startTime)),
 		Tasks:       srv.runService.taskUsage(),
-		Runs:        srv.runUsage(),
-		OutputLines: srv.runOutputLines(),
+		Runs:        srv.opts.RunUsage(),
+		OutputLines: srv.opts.RunOutputLines(),
 	})
 
-	stale := srv.configStale()
+	stale := srv.opts.ConfigStale()
 	if stale != srv.configStaleLast {
 		srv.configStaleLast = stale
-		srv.eventBus.Publish(events.EventConfigStale, events.ConfigStaleEvent{Stale: stale})
+		srv.opts.EventBus.Publish(events.EventConfigStale, events.ConfigStaleEvent{Stale: stale})
 	}
 	srv.checkCronChanged(stale)
 }
@@ -180,12 +180,12 @@ func (srv *Server) broadcastSample(sample model.MetricsSample) {
 // fingerprinted by kind: a later edit updates it and marks it unread again,
 // and an unchanged set never repeats it.
 func (srv *Server) checkCronChanged(stale bool) {
-	if srv.cronChanged == nil {
+	if srv.opts.CronChanged == nil {
 		return
 	}
 	var changed []string
 	if stale {
-		changed = srv.cronChanged()
+		changed = srv.opts.CronChanged()
 	}
 	if slices.Equal(changed, srv.cronChangedLast) {
 		return
@@ -201,10 +201,10 @@ func (srv *Server) checkCronChanged(stale bool) {
 // no local scheduler); a rejected reload (bad config or a restart-only change)
 // surfaces as a 400 so the operator sees exactly why nothing was applied.
 func (srv *Server) humaReload(ctx context.Context, input *struct{}) (*ReloadOutput, error) {
-	if srv.reload == nil {
+	if srv.opts.Reload == nil {
 		return nil, huma.Error400BadRequest("reload is not available in this mode")
 	}
-	result, err := srv.reload()
+	result, err := srv.opts.Reload()
 	if err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}

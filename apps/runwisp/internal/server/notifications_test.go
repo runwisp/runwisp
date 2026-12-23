@@ -109,8 +109,8 @@ func requireUpdate(t *testing.T, updates <-chan inapp.Update) inapp.Update {
 func notificationServer(t *testing.T, repo *mockNotificationRepository, hub *inapp.Hub) *Server {
 	t.Helper()
 	s, _, _, _ := setupServer(t)
-	s.notifyRepo = repo
-	s.notifyHub = hub
+	s.opts.NotificationDB = repo
+	s.opts.NotificationHub = hub
 	return s
 }
 
@@ -478,7 +478,7 @@ func TestCronChanged_AnnouncedInBellOncePerChange(t *testing.T) {
 	s := notificationServer(t, repo, hub)
 
 	var changed []string
-	s.cronChanged = func() []string { return changed }
+	s.opts.CronChanged = func() []string { return changed }
 
 	s.checkCronChanged(true)
 	assert.Empty(t, updates, "nothing changed, nothing to say")
@@ -494,7 +494,7 @@ func TestCronChanged_AnnouncedInBellOncePerChange(t *testing.T) {
 	assert.Equal(t, inapp.UpdateTypeUpdated, requireUpdate(t, updates).Type)
 
 	// A reload makes the config fresh; the crontabs aren't even read then.
-	s.cronChanged = func() []string { panic("read while fresh") }
+	s.opts.CronChanged = func() []string { panic("read while fresh") }
 	s.checkCronChanged(false)
 	assert.Empty(t, updates)
 	repo.AssertExpectations(t)

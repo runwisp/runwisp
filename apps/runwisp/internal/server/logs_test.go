@@ -60,7 +60,7 @@ func logsTestServer(t *testing.T) (*Server, *storage.SQLiteDatabase, string) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	logDir := t.TempDir()
-	srv := &Server{db: db, logDir: logDir}
+	srv := &Server{opts: Options{DB: db, LogDir: logDir}}
 	return srv, db, logDir
 }
 
@@ -128,7 +128,7 @@ func TestResolveLogPath_Success(t *testing.T) {
 // path for run, returning the log path.
 func writeLogLines(t *testing.T, srv *Server, run *model.Run, lines ...string) string {
 	t.Helper()
-	logPath := logutil.ResolveRunLogPath(srv.logDir, run.TaskName, run.ID, run.CreatedAt)
+	logPath := logutil.ResolveRunLogPath(srv.opts.LogDir, run.TaskName, run.ID, run.CreatedAt)
 	require.NoError(t, os.MkdirAll(filepath.Dir(logPath), 0o755))
 	f, err := os.Create(logPath)
 	require.NoError(t, err)
@@ -235,7 +235,7 @@ func TestHumaGetLogRaw_MissingBothFilesIsEmpty(t *testing.T) {
 func TestHumaGetLogRaw_StreamsFullContent(t *testing.T) {
 	srv, db, _ := logsTestServer(t)
 	run := seedTerminalRun(t, db, "task")
-	logPath := logutil.ResolveRunLogPath(srv.logDir, run.TaskName, run.ID, run.CreatedAt)
+	logPath := logutil.ResolveRunLogPath(srv.opts.LogDir, run.TaskName, run.ID, run.CreatedAt)
 	require.NoError(t, os.MkdirAll(filepath.Dir(logPath), 0o755))
 
 	big := strings.Repeat("x", 5*1024*1024) // 5 MiB, far past any line-count cap in bytes.

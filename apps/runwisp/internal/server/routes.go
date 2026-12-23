@@ -143,7 +143,7 @@ func authorizeRequest(authSvc *auth.Service, apiTokens *failureLimiter, w http.R
 func (srv *Server) limitCookieAPITokenGuesses(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, err := r.Cookie(auth.CookieName)
-		if srv.noAuth || err != nil || c.Value == "" || auth.LooksLikeSessionToken(c.Value) {
+		if srv.opts.NoAuth || err != nil || c.Value == "" || auth.LooksLikeSessionToken(c.Value) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -182,8 +182,8 @@ func (srv *Server) stashSignInBase(next http.Handler) http.Handler {
 // recordSignIn reports a successful Web UI sign-in's base URL so notification
 // links can point there when external_url is unset.
 func (srv *Server) recordSignIn(ctx context.Context) {
-	if base, ok := ctx.Value(signInBaseKey).(string); ok && srv.onSignedInVisit != nil {
-		srv.onSignedInVisit(base)
+	if base, ok := ctx.Value(signInBaseKey).(string); ok && srv.opts.OnSignedInVisit != nil {
+		srv.opts.OnSignedInVisit(base)
 	}
 }
 
@@ -442,7 +442,7 @@ func (srv *Server) setupRoutes() error {
 	// The API description is Apache-2.0, unlike the daemon, so the Apache
 	// packages/* (and any client) may generate types from it.
 	config.Info.License = &huma.License{Name: "Apache-2.0", Identifier: "Apache-2.0"}
-	config.Servers = []*huma.Server{{URL: fmt.Sprintf("%s://localhost:%d", srv.scheme, srv.port)}}
+	config.Servers = []*huma.Server{{URL: fmt.Sprintf("%s://localhost:%d", srv.scheme, srv.opts.Port)}}
 	srv.api = humachi.New(srv.router, config)
 
 	// Health check (raw chi — trivial, no benefit from huma)
@@ -455,7 +455,7 @@ func (srv *Server) setupRoutes() error {
 	// dedicated [daemon] metrics_listen it mounts here, parallel to /health.
 	// A non-empty metrics_listen routes scrapes to a separate http.Server
 	// stood up in Start(), so we deliberately do NOT mount on the main mux.
-	if srv.metricsEnabled && srv.metricsListen == "" {
+	if srv.opts.MetricsEnabled && srv.opts.MetricsListen == "" {
 		// Unauthenticated, per the Prometheus exposition convention (node_exporter,
 		// etcd, cAdvisor et al. all serve /metrics without auth). Operators who
 		// need isolation bind a dedicated [daemon] metrics_listen (etcd's
@@ -466,13 +466,13 @@ func (srv *Server) setupRoutes() error {
 	// App connections. Gated on the Unix socket itself, not the auth group: an
 	// app runs handler code with the daemon's trust, which neither a JWT nor
 	// RUNWISP_AUTH=off may grant over TCP.
-	if srv.apps != nil {
+	if srv.opts.Apps != nil {
 		srv.router.Get("/api/local/app", func(w http.ResponseWriter, r *http.Request) {
 			if !IsLocalTrusted(r) {
 				http.Error(w, "app connections are only accepted on the Unix socket", http.StatusForbidden)
 				return
 			}
-			srv.apps.ServeHTTP(w, r)
+			srv.opts.Apps.ServeHTTP(w, r)
 		})
 	}
 
@@ -520,8 +520,8 @@ func (srv *Server) setupRoutes() error {
 	// body-size cap stays in place.
 	srv.router.Group(func(r chi.Router) {
 		r.Use(maxBodySize(maxProtectedBodySize))
-		r.Use(csrfGuard(!srv.noAuth))
-		if !srv.noAuth {
+		r.Use(csrfGuard(!srv.opts.NoAuth))
+		if !srv.opts.NoAuth {
 			r.Use(authOrLocalTrusted(srv.auth, srv.apiTokenFailures))
 		}
 

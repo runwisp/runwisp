@@ -86,14 +86,16 @@ func TestBroadcastSample(t *testing.T) {
 	bus := events.NewEventBus()
 	stale := false
 	srv := &Server{
-		eventBus:       bus,
-		stats:          newStatsProvider(nil, time.Now()),
-		configStale:    func() bool { return stale },
-		runUsage:       noUsage,
-		runOutputLines: noOutputLines,
-		runService:     newRunService(nil, nil, nil, nil, bus),
+		opts: Options{
+			EventBus:       bus,
+			ConfigStale:    func() bool { return stale },
+			RunUsage:       noUsage,
+			RunOutputLines: noOutputLines,
+		},
+		stats:      newStatsProvider(nil, time.Now()),
+		runService: newRunService(nil, nil, nil, nil, bus),
 	}
-	srv.configStaleLast = srv.configStale() // seed baseline like Start()
+	srv.configStaleLast = srv.opts.ConfigStale() // seed baseline like Start()
 
 	var systemCount, staleCount int
 	var lastStale bool
@@ -137,12 +139,14 @@ func TestBroadcastSample_CarriesRunUsage(t *testing.T) {
 	runs := map[string]model.ResourceUsage{"run1": {CPUPercent: 12, MemoryBytes: 48 << 20}}
 	lines := map[string]int64{"run1": 3}
 	srv := &Server{
-		eventBus:       bus,
-		stats:          newStatsProvider(nil, time.Now()),
-		runUsage:       func() map[string]model.ResourceUsage { return runs },
-		runOutputLines: func() map[string]int64 { return lines },
-		configStale:    neverStale,
-		runService:     newRunService(nil, nil, nil, nil, bus),
+		opts: Options{
+			EventBus:       bus,
+			RunUsage:       func() map[string]model.ResourceUsage { return runs },
+			RunOutputLines: func() map[string]int64 { return lines },
+			ConfigStale:    neverStale,
+		},
+		stats:      newStatsProvider(nil, time.Now()),
+		runService: newRunService(nil, nil, nil, nil, bus),
 	}
 	var got events.SystemSampleEvent
 	bus.Subscribe(events.EventSystemSample, func(e events.Event) {
@@ -179,7 +183,7 @@ func TestMetricsCollector_MeasuresCPUBetweenSamples(t *testing.T) {
 }
 
 func TestGetUsageHistoryRejectsABackwardRange(t *testing.T) {
-	srv := &Server{usageHistory: noUsageHistory}
+	srv := &Server{opts: Options{UsageHistory: noUsageHistory}}
 	now := time.Now()
 	_, err := srv.humaGetUsageHistory(t.Context(), &UsageHistoryInput{Since: now, Until: now.Add(-time.Hour)})
 	require.Error(t, err)

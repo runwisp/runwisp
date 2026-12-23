@@ -30,12 +30,12 @@ func (srv *Server) sseDaemonLogHandler(ctx context.Context, _ *struct{}, send ss
 	ctx, cancelShutdown := srv.withShutdown(ctx)
 	defer cancelShutdown()
 
-	if srv.daemonLogBuffer == nil {
+	if srv.opts.DaemonLogBuffer == nil {
 		return
 	}
 
-	subID, backlog, ch := srv.daemonLogBuffer.SubscribeWithBacklog(100)
-	defer srv.daemonLogBuffer.Unsubscribe(subID)
+	subID, backlog, ch := srv.opts.DaemonLogBuffer.SubscribeWithBacklog(100)
+	defer srv.opts.DaemonLogBuffer.Unsubscribe(subID)
 
 	for _, line := range backlog {
 		if err := send(sse.Message{Data: DaemonLogLineEvent{Line: line}}); err != nil {

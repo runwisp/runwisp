@@ -30,60 +30,23 @@ import (
 
 // Server exposes the HTTP API and serves the UI.
 type Server struct {
-	router      *chi.Mux
-	api         huma.API
-	db          storage.RunRepository
-	notifyRepo  storage.NotificationRepository
-	notifyHub   *inapp.Hub
-	taskManager runtime.TaskRunner
-	scheduler   *runtime.Scheduler
-	// tasks is the live task set, read per /api/daemon request so derived state that
-	// changes while the daemon runs — a cron hold releasing itself, a reload adding
-	// or removing tasks — is reported as it is now, not as it was at boot.
-	tasks      *runtime.TaskRegistry
-	host       string
-	port       int
-	dataDir    string
-	configPath string
-	appConfig  bool
-	logDir     string
-	eventBus   *events.Bus
+	opts   Options // as given to New, without the secrets; nil callbacks replaced by no-ops
+	router *chi.Mux
+	api    huma.API
 	// appEvents is the single bus consumer behind the /api/events/stream SSE feed. It
 	// assigns each event a monotonic id and retains a replay ring so a
 	// reconnecting client resumes from Last-Event-ID without losing events.
-	appEvents         *appEventLog
-	auth              *auth.Service
-	passwordEphemeral bool
-	viewerFromEnv     bool // read-only password was operator-supplied, so it is never disclosed
-	noAuth            bool
-	allowAgentReplies bool
-	agentChats        AgentChats
-	onSignedInVisit   func(baseURL string)
-	detectedURL       func() string
+	appEvents     *appEventLog
+	auth          *auth.Service
+	viewerFromEnv bool // read-only password was operator-supplied, so it is never disclosed
 	// trustedProxies is swapped whole by SetTrustedProxies on a config reload;
 	// readers go through proxies().
-	trustedProxies  atomic.Pointer[proxySet]
-	daemonLogBuffer *DaemonLogBuffer
-	runService      *runService
-	stats           *statsProvider
-	configStale     func() bool
-	configWarnings  func() []string
-	// cronChanged names the crontabs edited since the config was loaded; nil
-	// reports none. cronChangedLast is the set last announced in the bell,
+	trustedProxies atomic.Pointer[proxySet]
+	runService     *runService
+	stats          *statsProvider
+	// cronChangedLast is the set of edited crontabs last announced in the bell,
 	// touched only by the metrics onSample callback like configStaleLast.
-	cronChanged     func() []string
 	cronChangedLast []string
-	// updateStatus reports (available, latestVersion) from the background update
-	// checker. nil (station mode, or check disabled) reports never-available.
-	updateStatus func() (bool, string)
-	// runUsage reports live CPU/memory per running run.
-	runUsage func() map[string]model.ResourceUsage
-	// usageChunks reads a run's CPU/memory history.
-	usageChunks func(ctx context.Context, runID string) ([]model.UsageChunk, error)
-	// usageHistory reads the machine's CPU/memory history.
-	usageHistory func(ctx context.Context, since, until time.Time) (model.UsageHistory, error)
-	// runOutputLines reports how many lines each running run has printed.
-	runOutputLines func() map[string]int64
 	// configStaleLast tracks the last staleness value broadcast over the event
 	// bus so the collector goroutine only emits an EventConfigStale when it
 	// flips. Touched solely by the metrics onSample callback (single goroutine).
@@ -98,28 +61,13 @@ type Server struct {
 	httpServer       *http.Server
 	unixServer       *http.Server
 	metricsServer    *http.Server
-	socketPath       string
-	// tlsCert/tlsKey, when both set, switch the main TCP listener to HTTPS via
-	// ServeTLS. Empty keeps the listener on plain HTTP. The Unix socket and the
-	// metrics listener are never wrapped (local-only / loopback-scrape).
-	tlsCert string
-	tlsKey  string
-	// scheme is "https" when tlsCert/tlsKey are set, else "http". It is only
+	// scheme is "https" when TLSCert/TLSKey are set, else "http". It is only
 	// used to advertise the right base URL in the OpenAPI document.
 	scheme string
 	// ready is closed once every listener (TCP + Unix [+ metrics]) is bound and
 	// about to serve, so readiness probes don't race the bind on a slow boot.
-	ready          chan struct{}
-	readyOnce      sync.Once
-	metricsEnabled bool
-	metricsListen  string
-	// noHTTP skips the TCP listener; the daemon serves only the Unix socket.
-	noHTTP bool
-	// reload re-reads runwisp.toml and reconciles the live task set. nil
-	// outside standalone mode (station mode has no local scheduler to reconcile),
-	// in which case POST /api/daemon/reload reports the operation is unavailable.
-	reload func() (model.ReloadResult, error)
-	apps   http.Handler
+	ready     chan struct{}
+	readyOnce sync.Once
 	// shutdownCtx is cancelled by Shutdown so SSE handlers (via withShutdown)
 	// exit; http.Server.Shutdown never cancels a handler's request context.
 	shutdownCtx    context.Context
@@ -131,7 +79,10 @@ type Options struct {
 	NotificationDB  storage.NotificationRepository // required: /api/notifications routes are always registered
 	NotificationHub *inapp.Hub                     // optional; nil disables live notification events on /api/events/stream
 	TaskManager     runtime.TaskRunner
-	Tasks           *runtime.TaskRegistry
+	// Tasks is the live task set, read per /api/daemon request so derived state that
+	// changes while the daemon runs (a cron hold releasing itself, a reload adding
+	// or removing tasks) is reported as it is now, not as it was at boot.
+	Tasks *runtime.TaskRegistry
 	// Scheduler is nil when scheduling is inactive (station mode); pause and
 	// resume then answer 409 and tasks report no next run.
 	Scheduler           *runtime.Scheduler
@@ -167,16 +118,47 @@ type Options struct {
 	DaemonLogBuffer     *DaemonLogBuffer                      // Ring buffer for daemon log streaming (optional)
 	MetricsEnabled      bool                                  // When false, /metrics is not mounted anywhere
 	MetricsListen       string                                // When non-empty, bind /metrics on a separate listener (e.g. "127.0.0.1:9478")
-	TLSCert             string                                // PEM cert path; when set with TLSKey the main listener serves HTTPS
+	TLSCert             string                                // PEM cert path; when set with TLSKey the main listener (never the socket or the metrics listener) serves HTTPS
 	TLSKey              string                                // PEM key path; paired with TLSCert
 	Reload              func() (model.ReloadResult, error)    // Reconciles the live task set against runwisp.toml; nil disables POST /api/daemon/reload
 	Apps                http.Handler                          // Serves app connections (sdk units) on the Unix socket only; nil disables GET /api/local/app
 
 	// CPU and memory history, all optional: a run's, the machine's, and what
 	// gets every metrics sample to build the machine's from.
+	// UsageChunks reads a run's CPU/memory history, UsageHistory the machine's;
+	// optional, nil reports none.
 	UsageChunks  func(ctx context.Context, runID string) ([]model.UsageChunk, error)
 	UsageHistory func(ctx context.Context, since, until time.Time) (model.UsageHistory, error)
 	RecordUsage  func(model.MetricsSample)
+}
+
+// withoutSecrets drops what the auth service keeps for itself, so the server
+// holds no second copy of a password, key or token.
+func (o Options) withoutSecrets() Options {
+	o.Password, o.ViewerPassword = "", ""
+	o.SessionKey, o.APITokens, o.ViewerAPITokens = nil, nil, nil
+	return o
+}
+
+func (o *Options) setNoopCallbacks() {
+	if o.ConfigStale == nil {
+		o.ConfigStale = neverStale
+	}
+	if o.RunUsage == nil {
+		o.RunUsage = noUsage
+	}
+	if o.UsageChunks == nil {
+		o.UsageChunks = noUsageChunks
+	}
+	if o.UsageHistory == nil {
+		o.UsageHistory = noUsageHistory
+	}
+	if o.RunOutputLines == nil {
+		o.RunOutputLines = noOutputLines
+	}
+	if o.AgentChats == nil {
+		o.AgentChats = noAgentChats{}
+	}
 }
 
 func neverStale() bool { return false }
@@ -196,40 +178,15 @@ func New(opts Options) (*Server, error) {
 	shutdownCtx, shutdownCancel := context.WithCancel(context.Background())
 
 	s := &Server{
-		router:            router,
-		shutdownCtx:       shutdownCtx,
-		shutdownCancel:    shutdownCancel,
-		db:                opts.DB,
-		notifyRepo:        opts.NotificationDB,
-		notifyHub:         opts.NotificationHub,
-		taskManager:       opts.TaskManager,
-		scheduler:         opts.Scheduler,
-		tasks:             opts.Tasks,
-		host:              opts.Host,
-		port:              opts.Port,
-		dataDir:           opts.DataDir,
-		configPath:        opts.ConfigPath,
-		appConfig:         opts.AppConfig,
-		socketPath:        opts.SocketPath,
-		tlsCert:           opts.TLSCert,
-		tlsKey:            opts.TLSKey,
-		scheme:            schemeFor(opts.TLSCert, opts.TLSKey),
-		logDir:            opts.LogDir,
-		eventBus:          opts.EventBus,
-		passwordEphemeral: opts.PasswordEphemeral,
-		viewerFromEnv:     opts.ViewerPassword != "",
-		noAuth:            opts.NoAuth,
-		allowAgentReplies: opts.AllowAgentReplies,
-		agentChats:        opts.AgentChats,
-		onSignedInVisit:   opts.OnSignedInVisit,
-		detectedURL:       opts.DetectedExternalURL,
-		metricsEnabled:    opts.MetricsEnabled,
-		metricsListen:     opts.MetricsListen,
-		noHTTP:            opts.NoHTTP,
-		reload:            opts.Reload,
-		apps:              opts.Apps,
-		ready:             make(chan struct{}),
+		opts:           opts.withoutSecrets(),
+		router:         router,
+		shutdownCtx:    shutdownCtx,
+		shutdownCancel: shutdownCancel,
+		scheme:         schemeFor(opts.TLSCert, opts.TLSKey),
+		viewerFromEnv:  opts.ViewerPassword != "",
+		ready:          make(chan struct{}),
 	}
+	s.opts.setNoopCallbacks()
 	s.trustedProxies.Store(&trustedProxies)
 
 	s.auth, err = auth.NewService(opts.Password, opts.SessionKey, func(r *http.Request) bool {
@@ -258,36 +215,9 @@ func New(opts Options) (*Server, error) {
 		s.runService.taskUsage = opts.TaskUsage
 	}
 	s.stats = newStatsProvider(opts.DaemonInfo, time.Now())
-	s.configStale = opts.ConfigStale
-	if s.configStale == nil {
-		s.configStale = neverStale
-	}
-	s.configWarnings = opts.ConfigWarnings
-	s.cronChanged = opts.CronChanged
-	s.updateStatus = opts.UpdateStatus
-	s.runUsage = opts.RunUsage
-	if s.runUsage == nil {
-		s.runUsage = noUsage
-	}
-	s.usageChunks = opts.UsageChunks
-	if s.usageChunks == nil {
-		s.usageChunks = noUsageChunks
-	}
-	s.usageHistory = opts.UsageHistory
-	if s.usageHistory == nil {
-		s.usageHistory = noUsageHistory
-	}
-	s.runOutputLines = opts.RunOutputLines
-	if s.runOutputLines == nil {
-		s.runOutputLines = noOutputLines
-	}
-	if s.agentChats == nil {
-		s.agentChats = noAgentChats{}
-	}
 	s.metrics = NewMetricsCollector(120) // ~10 min at 5s intervals; sampling starts in Start()
 	s.metrics.record = opts.RecordUsage
 	s.stats.latest = s.metrics.Latest
-	s.daemonLogBuffer = opts.DaemonLogBuffer
 	s.streams = newStreamLimiter(maxConcurrentStreams, maxStreamsPerIP)
 	s.logins = newLoginThrottle(time.Now)
 	s.apiTokenFailures = newFailureLimiter("API token")
@@ -301,18 +231,18 @@ func (srv *Server) Start() error {
 	// Seed the staleness baseline from the current value so the first sample
 	// tick doesn't emit a spurious flip; clients get the initial value from the
 	// one-shot GET /api/daemon.
-	srv.configStaleLast = srv.configStale()
+	srv.configStaleLast = srv.opts.ConfigStale()
 	srv.metrics.onSample = srv.broadcastSample
 
 	// Begin sampling here rather than in New so construction stays pure — a
 	// Server built for a unit test that never calls Start spawns no goroutine.
 	srv.metrics.Start(5 * time.Second)
 
-	host := srv.host
+	host := srv.opts.Host
 	if host == "" {
 		host = "127.0.0.1"
 	}
-	srv.httpServer = newHTTPServer(srv.router, fmt.Sprintf("%s:%d", host, srv.port))
+	srv.httpServer = newHTTPServer(srv.router, fmt.Sprintf("%s:%d", host, srv.opts.Port))
 
 	unixErrCh, err := srv.startUnixListener()
 	if err != nil {
@@ -329,7 +259,7 @@ func (srv *Server) Start() error {
 	// flows to the caller; readiness is never signalled, so probes fall through
 	// to the fatal path instead of waiting out their timeout.
 	var tcpLn net.Listener
-	if !srv.noHTTP {
+	if !srv.opts.NoHTTP {
 		tcpLn, err = net.Listen("tcp", srv.httpServer.Addr)
 		if err != nil {
 			return fmt.Errorf("listen tcp %s: %w", srv.httpServer.Addr, err)
@@ -367,11 +297,11 @@ func (srv *Server) signalReady() {
 // redirected to https (see sniffListener). The Unix and metrics listeners stay
 // on plain HTTP regardless — they are local-only / loopback-scrape surfaces.
 func (srv *Server) serveMain(ln net.Listener) error {
-	if srv.tlsCert == "" || srv.tlsKey == "" {
+	if srv.opts.TLSCert == "" || srv.opts.TLSKey == "" {
 		return srv.httpServer.Serve(ln)
 	}
 	srv.httpServer.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12}
-	return srv.httpServer.ServeTLS(newSniffListener(ln), srv.tlsCert, srv.tlsKey)
+	return srv.httpServer.ServeTLS(newSniffListener(ln), srv.opts.TLSCert, srv.opts.TLSKey)
 }
 
 // schemeFor reports the advertised URL scheme for a cert/key configuration:
@@ -418,12 +348,12 @@ func (srv *Server) startUnixListener() (<-chan error, error) {
 // unconditionally. Binding is synchronous so port-in-use or permission errors
 // surface before httpServer starts blocking.
 func (srv *Server) startMetricsListener() (<-chan error, error) {
-	if !srv.metricsEnabled || srv.metricsListen == "" {
+	if !srv.opts.MetricsEnabled || srv.opts.MetricsListen == "" {
 		return closedNilErrCh(), nil
 	}
-	metricsLn, err := net.Listen("tcp", srv.metricsListen)
+	metricsLn, err := net.Listen("tcp", srv.opts.MetricsListen)
 	if err != nil {
-		return nil, fmt.Errorf("listen metrics %s: %w", srv.metricsListen, err)
+		return nil, fmt.Errorf("listen metrics %s: %w", srv.opts.MetricsListen, err)
 	}
 	metricsMux := http.NewServeMux()
 	metricsMux.HandleFunc("/metrics", srv.handleOpenMetrics)
@@ -455,24 +385,24 @@ func closedNilErrCh() <-chan error {
 	return ch
 }
 
-// openUnixListener binds a Unix domain socket at srv.socketPath. A stale socket
+// openUnixListener binds a Unix domain socket at srv.opts.SocketPath. A stale socket
 // file from a previous (crashed) daemon is removed if no peer answers it. The
 // socket is chmod'd to 0600 immediately after binding; PEERCRED is then the
 // belt to that suspender.
 func (srv *Server) openUnixListener() (net.Listener, error) {
-	if srv.socketPath == "" {
+	if srv.opts.SocketPath == "" {
 		return nil, errors.New("socket path required")
 	}
 
-	if err := removeStaleSocket(srv.socketPath); err != nil {
-		return nil, fmt.Errorf("remove stale socket %s: %w", srv.socketPath, err)
+	if err := removeStaleSocket(srv.opts.SocketPath); err != nil {
+		return nil, fmt.Errorf("remove stale socket %s: %w", srv.opts.SocketPath, err)
 	}
 
-	ln, err := net.Listen("unix", srv.socketPath)
+	ln, err := net.Listen("unix", srv.opts.SocketPath)
 	if err != nil {
-		return nil, fmt.Errorf("listen unix %s: %w", srv.socketPath, err)
+		return nil, fmt.Errorf("listen unix %s: %w", srv.opts.SocketPath, err)
 	}
-	if err := os.Chmod(srv.socketPath, 0600); err != nil {
+	if err := os.Chmod(srv.opts.SocketPath, 0600); err != nil {
 		// Some bind-mounted filesystems (Docker Desktop's osxfs/virtiofs, some
 		// network FS) let us bind the socket but reject chmod on it with
 		// EINVAL/ENOTSUP. The chmod is belt-and-suspenders — the socket already
@@ -481,10 +411,10 @@ func (srv *Server) openUnixListener() (net.Listener, error) {
 		// errors (e.g. EPERM) still mean something is wrong and stay fatal.
 		if isUnsupportedChmod(err) {
 			slog.Warn("could not chmod control socket; relying on data-dir perms + PEERCRED",
-				"path", srv.socketPath, "err", err)
+				"path", srv.opts.SocketPath, "err", err)
 		} else {
 			ln.Close()
-			_ = os.Remove(srv.socketPath)
+			_ = os.Remove(srv.opts.SocketPath)
 			return nil, fmt.Errorf("chmod socket: %w", err)
 		}
 	}
@@ -567,9 +497,9 @@ func (srv *Server) Shutdown(ctx context.Context) error {
 	}
 	wg.Wait()
 
-	if srv.socketPath != "" {
-		if err := os.Remove(srv.socketPath); err != nil && !os.IsNotExist(err) {
-			slog.Warn("Failed to remove socket file on shutdown", "path", srv.socketPath, "err", err)
+	if srv.opts.SocketPath != "" {
+		if err := os.Remove(srv.opts.SocketPath); err != nil && !os.IsNotExist(err) {
+			slog.Warn("Failed to remove socket file on shutdown", "path", srv.opts.SocketPath, "err", err)
 		}
 	}
 

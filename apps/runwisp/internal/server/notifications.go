@@ -153,7 +153,7 @@ func (srv *Server) registerNotificationsRoutes(api huma.API) {
 // ---------- Handlers ----------
 
 func (srv *Server) humaListNotifications(ctx context.Context, input *NotificationsListInput) (*NotificationsListOutput, error) {
-	rows, err := srv.notifyRepo.ListNotifications(ctx, input.Limit, input.Before)
+	rows, err := srv.opts.NotificationDB.ListNotifications(ctx, input.Limit, input.Before)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("Failed to list notifications")
 	}
@@ -170,13 +170,13 @@ func (srv *Server) humaListNotifications(ctx context.Context, input *Notificatio
 }
 
 func (srv *Server) humaMarkAllNotificationsRead(ctx context.Context, _ *struct{}) (*struct{}, error) {
-	if err := srv.notifyRepo.MarkAllNotificationsRead(ctx, time.Now()); err != nil {
+	if err := srv.opts.NotificationDB.MarkAllNotificationsRead(ctx, time.Now()); err != nil {
 		return nil, huma.Error500InternalServerError("Failed to mark notifications read")
 	}
 	// Re-query rather than assume 0: a notification created concurrently with
 	// this mutation (after the UPDATE committed) is still unread, and other
 	// subscribers need the real count, not a hardcoded value that ignores it.
-	count, err := srv.notifyRepo.CountUnreadNotifications(ctx)
+	count, err := srv.opts.NotificationDB.CountUnreadNotifications(ctx)
 	if err != nil {
 		count = -1
 	}
@@ -185,7 +185,7 @@ func (srv *Server) humaMarkAllNotificationsRead(ctx context.Context, _ *struct{}
 }
 
 func (srv *Server) humaMarkNotificationRead(ctx context.Context, input *NotificationByIDInput) (*struct{}, error) {
-	updated, err := srv.notifyRepo.MarkNotificationRead(ctx, input.ID, time.Now())
+	updated, err := srv.opts.NotificationDB.MarkNotificationRead(ctx, input.ID, time.Now())
 	if err != nil {
 		return nil, mapDomainError(ctx, err, "Failed to mark notification read")
 	}
@@ -194,7 +194,7 @@ func (srv *Server) humaMarkNotificationRead(ctx context.Context, input *Notifica
 }
 
 func (srv *Server) humaMarkNotificationUnread(ctx context.Context, input *NotificationByIDInput) (*struct{}, error) {
-	updated, err := srv.notifyRepo.MarkNotificationUnread(ctx, input.ID)
+	updated, err := srv.opts.NotificationDB.MarkNotificationUnread(ctx, input.ID)
 	if err != nil {
 		return nil, mapDomainError(ctx, err, "Failed to mark notification unread")
 	}
@@ -203,7 +203,7 @@ func (srv *Server) humaMarkNotificationUnread(ctx context.Context, input *Notifi
 }
 
 func (srv *Server) humaUnreadNotificationCount(ctx context.Context, _ *struct{}) (*NotificationUnreadOutput, error) {
-	count, err := srv.notifyRepo.CountUnreadNotifications(ctx)
+	count, err := srv.opts.NotificationDB.CountUnreadNotifications(ctx)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("Failed to count notifications")
 	}
@@ -221,16 +221,16 @@ func (srv *Server) publishNotificationUpdate(ctx context.Context, n *storage.Not
 }
 
 func (srv *Server) publishNotification(ctx context.Context, typ string, n *storage.Notification) {
-	if srv.notifyHub == nil || n == nil {
+	if srv.opts.NotificationHub == nil || n == nil {
 		return
 	}
-	count, err := srv.notifyRepo.CountUnreadNotifications(ctx)
+	count, err := srv.opts.NotificationDB.CountUnreadNotifications(ctx)
 	if err != nil {
 		// Ship the row update even if the count query failed; -1 tells the
 		// client to ignore the count field rather than trust a stale value.
 		count = -1
 	}
-	srv.notifyHub.Publish(inapp.Update{Type: typ, Notification: *n, UnreadCount: count})
+	srv.opts.NotificationHub.Publish(inapp.Update{Type: typ, Notification: *n, UnreadCount: count})
 }
 
 // untrustedProxyKind is the kind of the bell notification raised when proxy
@@ -262,7 +262,7 @@ func (srv *Server) announceCronChanged(ctx context.Context, files []string) {
 // folds into the same row and marks it unread again. name is what the log calls
 // the notification.
 func (srv *Server) announce(ctx context.Context, name, kind, title, body string) {
-	if srv.notifyRepo == nil {
+	if srv.opts.NotificationDB == nil {
 		return
 	}
 	now := time.Now()
@@ -278,7 +278,7 @@ func (srv *Server) announce(ctx context.Context, name, kind, title, body string)
 		CreatedAt:      now,
 		LastOccurredAt: now,
 	}
-	created, err := srv.notifyRepo.UpsertByFingerprint(ctx, n, 24*time.Hour, inapp.DefaultCoalesceLimit)
+	created, err := srv.opts.NotificationDB.UpsertByFingerprint(ctx, n, 24*time.Hour, inapp.DefaultCoalesceLimit)
 	if err != nil {
 		slog.Error("Failed to store the "+name+" notification", "err", err)
 		return
@@ -293,10 +293,10 @@ func (srv *Server) announce(ctx context.Context, name, kind, title, body string)
 // publishUnreadCountChanged fans a count-only update (e.g. mark-all-read) so
 // SSE clients can refresh their badge without a per-row event burst.
 func (srv *Server) publishUnreadCountChanged(count int64) {
-	if srv.notifyHub == nil {
+	if srv.opts.NotificationHub == nil {
 		return
 	}
-	srv.notifyHub.Publish(inapp.Update{Type: inapp.UpdateTypeUnreadCountChanged, UnreadCount: count})
+	srv.opts.NotificationHub.Publish(inapp.Update{Type: inapp.UpdateTypeUnreadCountChanged, UnreadCount: count})
 }
 
 // notifyUpdateToPayload re-shapes a Hub Update into the JSON DTO clients

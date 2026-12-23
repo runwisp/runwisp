@@ -68,7 +68,7 @@ func (srv *Server) humaGetChat(ctx context.Context, input *RunIDInput) (*ChatOut
 		body.Turns[i] = ChatTurn{Run: runs[i], Blocks: srv.chatBlocks(&runs[i])}
 	}
 	last := body.Turns[len(runs)-1]
-	task, _ := srv.tasks.Get(last.Run.TaskName)
+	task, _ := srv.opts.Tasks.Get(last.Run.TaskName)
 	if task != nil && task.Agent != nil {
 		body.Agent = task.Agent.Kind
 	}
@@ -82,10 +82,10 @@ func (srv *Server) humaGetChat(ctx context.Context, input *RunIDInput) (*ChatOut
 // chatBlocks reads a turn's blocks: from the executor while its agent works,
 // else from disk. A turn cut short by a crash has blocks that never ended.
 func (srv *Server) chatBlocks(run *model.Run) []model.ChatBlock {
-	if blocks, live := srv.agentChats.LiveChat(run.ID); live {
+	if blocks, live := srv.opts.AgentChats.LiveChat(run.ID); live {
 		return blocks
 	}
-	blocks := logutil.ReadChat(logutil.ResolveRunLogPath(srv.logDir, run.TaskName, run.ID, run.CreatedAt))
+	blocks := logutil.ReadChat(logutil.ResolveRunLogPath(srv.opts.LogDir, run.TaskName, run.ID, run.CreatedAt))
 	if blocks == nil {
 		return []model.ChatBlock{}
 	}
@@ -132,7 +132,7 @@ func chatErrorCode(blocks []model.ChatBlock) model.ChatErrorCode {
 // repliesAllowed is the one rule on top of the usual sign-in and read-only
 // checks: with those off, only the local socket may steer an agent.
 func (srv *Server) repliesAllowed(ctx context.Context) bool {
-	return !srv.noAuth || srv.allowAgentReplies || IsLocalTrustedCtx(ctx)
+	return !srv.opts.NoAuth || srv.opts.AllowAgentReplies || IsLocalTrustedCtx(ctx)
 }
 
 // signInCommand is what to type where, to sign in the account the task's agent
@@ -235,7 +235,7 @@ func (srv *Server) humaAnswer(ctx context.Context, input *AnswerInput) (*RunOutp
 	if last.ID != input.RunID || i < 0 || blocks[i].Status != model.ChatWaiting {
 		return nil, huma.Error409Conflict(errNotWaiting.Error())
 	}
-	if srv.agentChats.AnswerChat(ctx, last.ID, input.Body.BlockID, input.Body.Answer) {
+	if srv.opts.AgentChats.AnswerChat(ctx, last.ID, input.Body.BlockID, input.Body.Answer) {
 		return &RunOutput{Body: *last}, nil
 	}
 	return srv.continueChat(ctx, runs, lateAnswer(last, blocks, i, input.Body.Answer), input.Via)
@@ -312,9 +312,9 @@ func (srv *Server) watchChat(runID string, overflow func()) (changes <-chan any,
 			put(ChatDoneEvent{})
 		}
 	}
-	offBlock := srv.eventBus.Subscribe(events.EventChatBlock, onBlock)
-	offCompleted := srv.eventBus.Subscribe(events.EventRunCompleted, onEnd)
-	offFailed := srv.eventBus.Subscribe(events.EventRunFailed, onEnd)
+	offBlock := srv.opts.EventBus.Subscribe(events.EventChatBlock, onBlock)
+	offCompleted := srv.opts.EventBus.Subscribe(events.EventRunCompleted, onEnd)
+	offFailed := srv.opts.EventBus.Subscribe(events.EventRunFailed, onEnd)
 	return out, func() { offBlock(); offCompleted(); offFailed() }
 }
 

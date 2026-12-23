@@ -29,7 +29,7 @@ func (srv *Server) handleOpenMetrics(w http.ResponseWriter, r *http.Request) {
 	// Query before the first byte: once the 200 header is out, a DB failure can
 	// only be reported as zeroed counters, which a scraper reads as a counter
 	// reset rather than a failed scrape.
-	summary, err := srv.db.GetRunSummary(r.Context())
+	summary, err := srv.opts.DB.GetRunSummary(r.Context())
 	if err != nil {
 		slog.Error("metrics: run summary query failed", "err", err)
 		http.Error(w, "run summary unavailable", http.StatusInternalServerError)
@@ -61,7 +61,7 @@ func (srv *Server) handleOpenMetrics(w http.ResponseWriter, r *http.Request) {
 
 	writeHelpType(w, "runwisp_task_active_runs", "gauge", "Currently active runs per task.")
 	for _, task := range tasks {
-		count := srv.taskManager.GetActiveRunCount(task.Name)
+		count := srv.opts.TaskManager.GetActiveRunCount(task.Name)
 		writeSample(w, "runwisp_task_active_runs", taskLabels(task), float64(count))
 	}
 

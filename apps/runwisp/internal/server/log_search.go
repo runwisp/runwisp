@@ -102,7 +102,7 @@ func (srv *Server) humaSearchLogs(ctx context.Context, input *LogSearchInput) (*
 	for _, row := range rows {
 		runs = append(runs, logsearch.RunRef{
 			ID: row.ID, CreatedAt: row.CreatedAt,
-			LogPath: logutil.ResolveRunLogPath(srv.logDir, row.TaskName, row.ID, row.CreatedAt),
+			LogPath: logutil.ResolveRunLogPath(srv.opts.LogDir, row.TaskName, row.ID, row.CreatedAt),
 		})
 	}
 
@@ -169,7 +169,7 @@ func (srv *Server) resolveSearchRuns(ctx context.Context, input *LogSearchInput,
 		}}}, nil
 	}
 
-	runs, err := srv.db.ListLogSearchRuns(ctx, input.TaskName, LogSearchRunPageSize, boundary)
+	runs, err := srv.opts.DB.ListLogSearchRuns(ctx, input.TaskName, LogSearchRunPageSize, boundary)
 	if err != nil {
 		return nil, mapDomainError(ctx, err, "Failed to list runs")
 	}

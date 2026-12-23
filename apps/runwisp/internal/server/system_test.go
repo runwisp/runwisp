@@ -59,8 +59,10 @@ func TestFormatUptime(t *testing.T) {
 
 func TestHumaGetInfo(t *testing.T) {
 	srv := &Server{
-		stats:       newStatsProvider(&model.DaemonInfo{Fingerprint: "test-fp"}, time.Now()),
-		configStale: neverStale,
+		opts: Options{
+			ConfigStale: neverStale,
+		},
+		stats: newStatsProvider(&model.DaemonInfo{Fingerprint: "test-fp"}, time.Now()),
 	}
 	out, err := srv.humaGetInfo(context.Background(), &struct{}{})
 	require.NoError(t, err)
@@ -85,9 +87,11 @@ func TestHumaGetInfo_ExternalURLSource(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := &Server{
-				stats:       newStatsProvider(&model.DaemonInfo{ExternalURL: tc.configured}, time.Now()),
-				configStale: neverStale,
-				detectedURL: tc.detected,
+				opts: Options{
+					ConfigStale:         neverStale,
+					DetectedExternalURL: tc.detected,
+				},
+				stats: newStatsProvider(&model.DaemonInfo{ExternalURL: tc.configured}, time.Now()),
 			}
 			out, err := srv.humaGetInfo(context.Background(), &struct{}{})
 			require.NoError(t, err)
@@ -101,7 +105,7 @@ func TestHumaGetInfo_ExternalURLSource(t *testing.T) {
 // it must be the same instant /api/system's uptime counts from.
 func TestHumaGetInfo_StartedAtIsTheStatsStartTime(t *testing.T) {
 	start := time.Date(2026, 9, 23, 10, 0, 0, 0, time.UTC)
-	srv := &Server{stats: newStatsProvider(&model.DaemonInfo{}, start), configStale: neverStale}
+	srv := &Server{opts: Options{ConfigStale: neverStale}, stats: newStatsProvider(&model.DaemonInfo{}, start)}
 	out, err := srv.humaGetInfo(context.Background(), &struct{}{})
 	require.NoError(t, err)
 	assert.Equal(t, start, out.Body.StartedAt)
@@ -130,11 +134,13 @@ func TestHumaGetInfo_TasksComeFromTheLiveRegistry(t *testing.T) {
 	}
 	registry := runtime.NewTaskRegistry(map[string]*model.Task{"backup": held})
 	srv := &Server{
-		tasks: registry,
+		opts: Options{
+			Tasks:       registry,
+			ConfigStale: neverStale,
+		},
 		stats: newStatsProvider(&model.DaemonInfo{
 			Tasks: []model.Task{*held},
 		}, time.Now()),
-		configStale: neverStale,
 	}
 
 	out, err := srv.humaGetInfo(context.Background(), &struct{}{})
@@ -158,10 +164,12 @@ func TestHumaGetInfo_TasksComeFromTheLiveRegistry(t *testing.T) {
 // registry: falling back to the boot-time list is right, emptying it is not.
 func TestHumaGetInfo_NoRegistryKeepsTheBootList(t *testing.T) {
 	srv := &Server{
+		opts: Options{
+			ConfigStale: neverStale,
+		},
 		stats: newStatsProvider(&model.DaemonInfo{
 			Tasks: []model.Task{{Name: "backup"}},
 		}, time.Now()),
-		configStale: neverStale,
 	}
 	out, err := srv.humaGetInfo(context.Background(), &struct{}{})
 	require.NoError(t, err)
@@ -209,9 +217,11 @@ func TestSseDaemonLogHandler_RejectsWhenLimiterFull(t *testing.T) {
 // emits no events.
 func TestSseDaemonLogHandler_ReturnsEarlyWhenBufferNil(t *testing.T) {
 	srv := &Server{
-		streams:         newStreamLimiter(2, 2),
-		daemonLogBuffer: nil,
-		shutdownCtx:     context.Background(),
+		opts: Options{
+			DaemonLogBuffer: nil,
+		},
+		streams:     newStreamLimiter(2, 2),
+		shutdownCtx: context.Background(),
 	}
 	called := false
 	send := func(_ sse.Message) error {
@@ -230,9 +240,11 @@ func TestSseDaemonLogHandler_ReplaysBufferedLines(t *testing.T) {
 	_, _ = buf.Write([]byte("hello\n"))
 
 	srv := &Server{
-		streams:         newStreamLimiter(2, 2),
-		daemonLogBuffer: buf,
-		shutdownCtx:     context.Background(),
+		opts: Options{
+			DaemonLogBuffer: buf,
+		},
+		streams:     newStreamLimiter(2, 2),
+		shutdownCtx: context.Background(),
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())

@@ -163,7 +163,7 @@ func TestTriggerRun(t *testing.T) {
 	// Waiting on an Execute-entry signal instead would race End against
 	// AssertExpectations formatting the stored argument.
 	done := make(chan struct{}, 1)
-	unsub := s.eventBus.Subscribe(events.EventRunCompleted, func(events.Event) {
+	unsub := s.opts.EventBus.Subscribe(events.EventRunCompleted, func(events.Event) {
 		select {
 		case done <- struct{}{}:
 		default:
@@ -593,12 +593,12 @@ func TestAppStream(t *testing.T) {
 	// which would be more brittle than this bounded coordination.
 	go func() {
 		time.Sleep(100 * time.Millisecond)
-		s.eventBus.Publish(events.EventRunCreated, events.RunEvent{Run: &model.Run{ID: ulid.Make().String()}})
+		s.opts.EventBus.Publish(events.EventRunCreated, events.RunEvent{Run: &model.Run{ID: ulid.Make().String()}})
 		// System samples and config-staleness flips ride the same unified
 		// stream, so a single tab connection carries them all.
-		s.eventBus.Publish(events.EventSystemSample, events.SystemSampleEvent{Sample: model.MetricsSample{CPUUsage: 12.5}, Uptime: "1m"})
-		s.eventBus.Publish(events.EventConfigStale, events.ConfigStaleEvent{Stale: true})
-		s.eventBus.Publish(events.EventTasksChanged, events.TasksChangedEvent{})
+		s.opts.EventBus.Publish(events.EventSystemSample, events.SystemSampleEvent{Sample: model.MetricsSample{CPUUsage: 12.5}, Uptime: "1m"})
+		s.opts.EventBus.Publish(events.EventConfigStale, events.ConfigStaleEvent{Stale: true})
+		s.opts.EventBus.Publish(events.EventTasksChanged, events.TasksChangedEvent{})
 		time.Sleep(100 * time.Millisecond)
 		cancel()
 	}()
@@ -657,7 +657,7 @@ func TestShutdown_InterruptsActiveSSEConnections(t *testing.T) {
 	// Prove the handler goroutine actually exited (and so the connection is
 	// closed) by publishing a fresh bus event: a still-running handler would
 	// forward it, but the read should instead hit EOF/closed-connection.
-	s.eventBus.Publish(events.EventRunCreated, events.RunEvent{Run: &model.Run{ID: ulid.Make().String()}})
+	s.opts.EventBus.Publish(events.EventRunCreated, events.RunEvent{Run: &model.Run{ID: ulid.Make().String()}})
 
 	lineCh := make(chan string, 1)
 	errCh := make(chan error, 1)
@@ -715,14 +715,14 @@ func TestLogStream(t *testing.T) {
 			f.WriteString("line 2\n")
 			f.Close()
 		}
-		s.eventBus.Publish(events.EventLogLine, events.LogLineEvent{
+		s.opts.EventBus.Publish(events.EventLogLine, events.LogLineEvent{
 			RunID:   id,
 			LineNum: 1,
 			Stream:  "stdout",
 			Text:    "line 2",
 		})
 		time.Sleep(200 * time.Millisecond)
-		s.eventBus.Publish(events.EventRunCompleted, events.RunEvent{Run: run})
+		s.opts.EventBus.Publish(events.EventRunCompleted, events.RunEvent{Run: run})
 		time.Sleep(200 * time.Millisecond)
 		cancel()
 	}()
@@ -834,7 +834,7 @@ func setupServerWithService(t *testing.T) (*Server, string) {
 		ManualTrigger: true,
 	}
 	s.runService.tasks.Set(svcTask)
-	s.taskManager.UpsertTask(svcTask)
+	s.opts.TaskManager.UpsertTask(svcTask)
 	return s, svcName
 }
 
@@ -932,7 +932,7 @@ func TestStopTaskHTTP_PlainTaskDispatchesStop(t *testing.T) {
 func TestStartServiceHTTP_Success(t *testing.T) {
 	s, svcName := setupServerWithService(t)
 	// Park the service first so start has something to un-park.
-	require.NoError(t, s.taskManager.StopService(svcName))
+	require.NoError(t, s.opts.TaskManager.StopService(svcName))
 
 	w := authedReq(s, http.MethodPost, "/api/tasks/"+svcName+"/start")
 
@@ -1056,7 +1056,7 @@ func TestOpenUnixListener_EmptyPathRejected(t *testing.T) {
 func TestOpenUnixListener_HappyPathBindsAt0600(t *testing.T) {
 	dir := testutil.ShortTempDir(t)
 	p := filepath.Join(dir, "ok.sock")
-	srv := &Server{socketPath: p}
+	srv := &Server{opts: Options{SocketPath: p}}
 	ln, err := srv.openUnixListener()
 	require.NoError(t, err)
 	defer ln.Close()
@@ -1075,7 +1075,7 @@ func TestOpenUnixListener_PropagatesStaleSocketRejection(t *testing.T) {
 	if err := os.WriteFile(p, []byte("not a socket"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	srv := &Server{socketPath: p}
+	srv := &Server{opts: Options{SocketPath: p}}
 	_, err := srv.openUnixListener()
 	require.ErrorContains(t, err, "remove stale socket")
 }

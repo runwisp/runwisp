@@ -50,10 +50,10 @@ func (srv *Server) handleGetLocalCredentials(ctx context.Context, _ *struct{}) (
 	// RUNWISP_AUTH=off: a password is still minted internally to keep the
 	// cookie machinery alive, but it gates nothing — handing it out would
 	// present a non-credential as a credential.
-	if srv.noAuth {
+	if srv.opts.NoAuth {
 		return nil, huma.Error409Conflict("daemon is running with RUNWISP_AUTH=off; there is no password to retrieve")
 	}
-	if !srv.passwordEphemeral {
+	if !srv.opts.PasswordEphemeral {
 		return nil, huma.Error404NotFound("daemon is configured with RUNWISP_PASSWORD; no shareable password is disclosed")
 	}
 	slog.Info("Ephemeral password retrieved via socket")
@@ -91,7 +91,7 @@ func (srv *Server) handleMintViewerPassword(ctx context.Context, _ *struct{}) (*
 	if !IsLocalTrustedCtx(ctx) {
 		return nil, huma.Error403Forbidden("local-credentials endpoint is only available on the Unix socket")
 	}
-	if srv.noAuth {
+	if srv.opts.NoAuth {
 		return nil, huma.Error409Conflict("daemon is running with RUNWISP_AUTH=off; there is no password to retrieve")
 	}
 	if srv.viewerFromEnv {

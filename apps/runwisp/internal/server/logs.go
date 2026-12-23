@@ -85,7 +85,7 @@ func (srv *Server) getRunByID(ctx context.Context, runIDStr string) (*model.Run,
 	if _, err := ulid.Parse(runIDStr); err != nil {
 		return nil, errInvalidRunID
 	}
-	run, err := srv.db.GetRun(ctx, runIDStr)
+	run, err := srv.opts.DB.GetRun(ctx, runIDStr)
 	if err != nil {
 		return nil, err
 	}
@@ -104,7 +104,7 @@ func (srv *Server) resolveLogPath(ctx context.Context, runIDStr string) (string,
 		}
 		return "", nil, mapDomainError(ctx, err, "Failed to load run")
 	}
-	return logutil.ResolveRunLogPath(srv.logDir, run.TaskName, run.ID, run.CreatedAt), run, nil
+	return logutil.ResolveRunLogPath(srv.opts.LogDir, run.TaskName, run.ID, run.CreatedAt), run, nil
 }
 
 // logLineEntries maps on-disk log records to the wire shape, annotating each
@@ -126,7 +126,7 @@ func logLineEntries(lines []logutil.LogLineRecord, frameCounts map[int64]int) []
 // field on an already-successful response, so a read error is logged and
 // yields nil rather than failing the request.
 func (srv *Server) runLogTail(run *model.Run, n int) []LogLineEntry {
-	logPath := logutil.ResolveRunLogPath(srv.logDir, run.TaskName, run.ID, run.CreatedAt)
+	logPath := logutil.ResolveRunLogPath(srv.opts.LogDir, run.TaskName, run.ID, run.CreatedAt)
 	lines, _, _, err := logutil.ReadLineRange(logPath, -int64(n), int64(n))
 	if err != nil {
 		slog.Warn("Failed to read log tail", "path", logPath, "err", err)
@@ -288,7 +288,7 @@ func (srv *Server) registerLogSSE(api huma.API) {
 			return
 		}
 
-		logPath := logutil.ResolveRunLogPath(srv.logDir, run.TaskName, run.ID, run.CreatedAt)
+		logPath := logutil.ResolveRunLogPath(srv.opts.LogDir, run.TaskName, run.ID, run.CreatedAt)
 
 		from := input.From
 		if resume, ok := parseResumeID(input.LastEventID); ok {
@@ -315,8 +315,8 @@ func (srv *Server) registerLogSSE(api huma.API) {
 			Send:        sender,
 			LogPath:     logPath,
 			RunID:       run.ID,
-			Bus:         srv.eventBus,
-			DB:          srv.db,
+			Bus:         srv.opts.EventBus,
+			DB:          srv.opts.DB,
 			AnchorFrom:  from,
 			ReplayLimit: replay,
 			RunEnded:    run.Status.IsTerminal(),
