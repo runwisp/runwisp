@@ -147,21 +147,14 @@ func (m *defaultTaskManager) armLongRunningWarning(task *model.Task, run *model.
 func (m *defaultTaskManager) recordRunOutcome(task *model.Task, run *model.Run, active *ActiveRun, result *executor.ExecuteResult) (int, bool) {
 	endTime := m.clock()
 	runDuration := endTime.Sub(active.StartedAt)
-	outcome := runOutcome{
-		endReason: result.EndReason(),
-		eventType: events.EventRunCompleted,
-	}
-	if outcome.endReason != model.ReasonSuccess {
-		outcome.eventType = events.EventRunFailed
-	}
+	endReason := result.EndReason()
 	if m.deadlineExceeded.Load() {
 		// Daemon shutdown ran past its bound — the run was force-killed by
 		// the shutdown coordinator. Override the per-task outcome so the
 		// audit row reflects the reason the operator cares about. A
 		// daemon-stopped exit is not a failure, so it never counts toward the
 		// FATAL start-retry budget below.
-		outcome.endReason = model.ReasonDaemonStopped
-		outcome.eventType = events.EventRunFailed
+		endReason = model.ReasonDaemonStopped
 	}
 
 	// Supervisor bookkeeping happens before run.End so a FATAL transition can
@@ -178,21 +171,24 @@ func (m *defaultTaskManager) recordRunOutcome(task *model.Task, run *model.Run, 
 		run.SkipReason = &result.SkipReason
 	}
 	m.mu.Unlock()
-	nextRestartAttempt, serviceFatal, fatalAttempts := m.retireRun(task, run, runDuration, outcome.endReason, result.ExitCode)
+	nextRestartAttempt, serviceFatal, fatalAttempts := m.retireRun(task, run, runDuration, endReason, result.ExitCode)
 
 	if serviceFatal {
-		outcome.endReason = model.ReasonStartFailed
-		outcome.eventType = events.EventRunFailed
+		endReason = model.ReasonStartFailed
 	}
 	run.PeakMemoryBytes, run.CPUTimeMs = result.PeakMemoryBytes, result.CPUTimeMs
 	run.StdoutLines, run.StderrLines = result.StdoutLines, result.StderrLines
-	run.End(task, outcome.endReason, result.ExitCode, endTime)
+	run.End(task, endReason, result.ExitCode, endTime)
 
 	m.persistence.PersistExisting(run)
 	// publishTerminal's barrier, plus the log path: notify quotes the output
 	// tail from it, and the terminal event is the one it reads.
 	m.persistence.Flush()
-	m.eventBus.Publish(outcome.eventType, events.RunEvent{Run: run.Copy(), LogPath: result.LogPath})
+	eventType := events.EventRunFailed
+	if endReason == model.ReasonSuccess {
+		eventType = events.EventRunCompleted
+	}
+	m.eventBus.Publish(eventType, events.RunEvent{Run: run.Copy(), LogPath: result.LogPath})
 
 	if serviceFatal {
 		m.publishServiceFatal(task.Name, run.InstanceIndex, fatalAttempts, result.ExitCode)
@@ -322,11 +318,6 @@ func (m *defaultTaskManager) scheduleFollowup(task *model.Task, run *model.Run, 
 			m.scheduleRetry(task, copiedRun, retryStop)
 		}()
 	}
-}
-
-type runOutcome struct {
-	endReason model.EndReason
-	eventType events.EventType
 }
 
 // publishRun publishes a run event. errMsg, when non-empty, rides the envelope
