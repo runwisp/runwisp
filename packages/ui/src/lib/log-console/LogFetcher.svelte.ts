@@ -75,21 +75,12 @@ export class LogFetcher {
     }
 
     maybeRequestMissing(visibleStart: number, visibleEnd: number, maxChunks = 12) {
-        if (!this.fetchLogsFn || this.cache.totalLines <= 0 || visibleEnd < visibleStart) return;
+        const { totalLines } = this.cache;
+        if (totalLines <= 0 || visibleEnd < visibleStart) return;
 
         const startChunk = Math.floor(visibleStart / this.chunkSize);
-        const endChunk = Math.floor(visibleEnd / this.chunkSize);
-
-        let scanned = 0;
-        for (let i = startChunk; i <= endChunk; i++) {
-            if (scanned++ >= maxChunks) break;
-
-            const chunkFrom = i * this.chunkSize;
-            const chunkTo = Math.min((i + 1) * this.chunkSize - 1, this.cache.totalLines - 1);
-            if (this.cache.isRangeComplete(chunkFrom, chunkTo)) continue;
-
-            this.enqueue(chunkFrom, chunkTo);
-        }
+        const lastLine = (startChunk + maxChunks) * this.chunkSize - 1;
+        this.enqueue(visibleStart, Math.min(visibleEnd, lastLine, totalLines - 1));
     }
 
     private scheduleFetch() {
