@@ -17,19 +17,11 @@ import (
 	"github.com/stretchr/testify/mock"
 )
 
-// MockRunRepository is a testify mock for storage.RunRepository.
+// MockRunRepository is a testify mock for storage.RunRepository. A method it
+// doesn't define panics through the nil interface: no test expects the call.
 type MockRunRepository struct {
+	storage.RunRepository
 	mock.Mock
-}
-
-func (m *MockRunRepository) CreateRun(ctx context.Context, run *model.Run) error {
-	args := m.Called(ctx, run)
-	return args.Error(0)
-}
-
-func (m *MockRunRepository) UpdateRun(ctx context.Context, run *model.Run) error {
-	args := m.MethodCalled("UpdateRun", ctx, run)
-	return args.Error(0)
 }
 
 func (m *MockRunRepository) GetRun(ctx context.Context, id string) (*model.Run, error) {
@@ -65,22 +57,9 @@ func (m *MockRunRepository) LastEndedRuns(ctx context.Context, taskNames []strin
 	return args.Get(0).(map[string]model.Run), args.Error(1)
 }
 
-func (m *MockRunRepository) GetRunByExecutionID(ctx context.Context, executionID string) (*model.Run, error) {
-	args := m.Called(ctx, executionID)
-	if args.Get(0) == nil {
-		return nil, args.Error(1)
-	}
-	return args.Get(0).(*model.Run), args.Error(1)
-}
-
 func (m *MockRunRepository) ChatRuns(ctx context.Context, chatID string) ([]model.Run, error) {
 	args := m.Called(ctx, chatID)
 	return args.Get(0).([]model.Run), args.Error(1)
-}
-
-func (m *MockRunRepository) CountRunsFiltered(ctx context.Context, filter model.RunFilter, collapseSkips bool) (int64, error) {
-	args := m.Called(ctx, filter, collapseSkips)
-	return args.Get(0).(int64), args.Error(1)
 }
 
 func (m *MockRunRepository) QueryRuns(ctx context.Context, q storage.RunQuery) ([]model.Run, error) {
@@ -118,19 +97,9 @@ func (m *MockRunRepository) DeleteRunsByIDs(ctx context.Context, ids []string) e
 	return args.Error(0)
 }
 
-func (m *MockRunRepository) GetRunningRuns(ctx context.Context) ([]model.Run, error) {
-	args := m.Called(ctx)
-	return args.Get(0).([]model.Run), args.Error(1)
-}
-
 func (m *MockRunRepository) MarkCrashedRuns(ctx context.Context) (int64, error) {
 	args := m.Called(ctx)
 	return args.Get(0).(int64), args.Error(1)
-}
-
-func (m *MockRunRepository) GetPendingRuns(ctx context.Context) ([]model.Run, error) {
-	args := m.Called(ctx)
-	return args.Get(0).([]model.Run), args.Error(1)
 }
 
 func (m *MockRunRepository) ForgetTaskRegistrationsExcept(ctx context.Context, keep []string) error {
@@ -177,16 +146,6 @@ func (m *MockRunRepository) GetTaskRegistration(ctx context.Context, taskName st
 	return args.Get(0).(*model.TaskRegistration), args.Error(1)
 }
 
-func (m *MockRunRepository) GetTaskBootID(ctx context.Context, taskName string) (string, error) {
-	args := m.Called(ctx, taskName)
-	return args.String(0), args.Error(1)
-}
-
-func (m *MockRunRepository) SetTaskBootID(ctx context.Context, taskName, bootID string) error {
-	args := m.Called(ctx, taskName, bootID)
-	return args.Error(0)
-}
-
 func (m *MockRunRepository) SoftDeleteRuns(ctx context.Context, sel model.RunSelector, deletedAt time.Time) ([]storage.RunRef, error) {
 	args := m.Called(ctx, sel, deletedAt)
 	if args.Get(0) == nil {
@@ -209,19 +168,6 @@ func (m *MockRunRepository) ResolveSelectorIDs(ctx context.Context, sel model.Ru
 		return nil, args.Error(1)
 	}
 	return args.Get(0).([]storage.RunRef), args.Error(1)
-}
-
-func (m *MockRunRepository) ClaimExpiredSoftDeletes(ctx context.Context, ttl time.Duration) ([]storage.RunRef, error) {
-	args := m.Called(ctx, ttl)
-	if args.Get(0) == nil {
-		return nil, args.Error(1)
-	}
-	return args.Get(0).([]storage.RunRef), args.Error(1)
-}
-
-func (m *MockRunRepository) Close() error {
-	args := m.Called()
-	return args.Error(0)
 }
 
 // NoExecutorHooks supplies no-op executor.Executor hook setters; embed it in a

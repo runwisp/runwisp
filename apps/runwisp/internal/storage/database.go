@@ -54,7 +54,6 @@ type RunRepository interface {
 	ChatRuns(ctx context.Context, chatID string) ([]model.Run, error)
 	// LastEndedRuns is LastRuns counting only runs that ended.
 	LastEndedRuns(ctx context.Context, taskNames []string) (map[string]model.Run, error)
-	CountRunsFiltered(ctx context.Context, filter model.RunFilter, collapseSkips bool) (int64, error)
 	QueryRuns(ctx context.Context, q RunQuery) ([]model.Run, error)
 	ListRuns(ctx context.Context, q RunQuery) ([]model.Run, int64, error)
 	ListLogSearchRuns(ctx context.Context, task string, limit int, boundary LogSearchBoundary) ([]LogSearchRun, error)
