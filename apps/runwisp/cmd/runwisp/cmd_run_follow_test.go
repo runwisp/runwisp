@@ -4,7 +4,6 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -22,31 +21,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-// TestFinishExecJSON_ReusesFetchedRunWithoutRefetch: exec --json must report
-// the exit code already captured during the follow, not do a second GetRun that could fail and mask a real success as a
-// spurious failure. The client points at a daemon whose every GetRun 500s; a
-// provided terminal run must be reused so the doc still reports exit 0 / success.
-func TestFinishExecJSON_ReusesFetchedRunWithoutRefetch(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "boom", http.StatusInternalServerError)
-	}))
-	defer srv.Close()
-	client := apiclient.New(srv.URL, "")
-
-	reason := model.ReasonSuccess
-	final := &model.Run{ID: "run-1", TaskName: "alpha", Status: model.PhaseEnded, EndReason: &reason, ExitCode: 0}
-
-	var buf bytes.Buffer
-	err := finishExecJSON(t.Context(), &buf, client, "alpha", "run-1", final)
-	require.NoError(t, err, "a terminal run already in hand must be reused, never re-fetched")
-
-	var doc runJSONDoc
-	require.NoError(t, json.Unmarshal(buf.Bytes(), &doc))
-	require.NotNil(t, doc.ExitCode)
-	assert.Equal(t, 0, *doc.ExitCode, "the real exit code must survive a failing trailing fetch")
-	assert.False(t, doc.Failed, "a successful run must not be reported as failed")
-}
 
 // captureStdout redirects os.Stdout for the duration of fn and returns what was
 // written. followRun prints streamed log lines straight to os.Stdout, so this is
@@ -114,14 +88,14 @@ func TestFollowRun_RetriesEmptyStreamUntilRunIsStreamable(t *testing.T) {
 
 	client := apiclient.New(srv.URL, "")
 
-	var code int
+	var run *model.Run
 	var err error
 	out := captureStdout(t, func() {
-		code, _, err = followRun(t.Context(), client, "alpha", "run-1", testFollowPace, os.Stdout)
+		run, err = followRun(t.Context(), client, "alpha", "run-1", testFollowPace, os.Stdout)
 	})
 
 	require.NoError(t, err)
-	assert.Equal(t, 0, code)
+	assert.Equal(t, 0, exitCodeFromRun(run))
 	assert.Contains(t, out, "alpha-line-1", "the run's output must not be silently swallowed")
 	assert.Greater(t, streamHits.Load(), int32(emptyStreamsBeforeReady),
 		"followRun must retry past the empty (not-yet-persisted) streams")
@@ -158,14 +132,14 @@ func TestFollowRun_RetriesNotFoundUntilRunIsStreamable(t *testing.T) {
 
 	client := apiclient.New(srv.URL, "")
 
-	var code int
+	var run *model.Run
 	var err error
 	out := captureStdout(t, func() {
-		code, _, err = followRun(t.Context(), client, "alpha", "run-1", testFollowPace, os.Stdout)
+		run, err = followRun(t.Context(), client, "alpha", "run-1", testFollowPace, os.Stdout)
 	})
 
 	require.NoError(t, err)
-	assert.Equal(t, 0, code)
+	assert.Equal(t, 0, exitCodeFromRun(run))
 	assert.Contains(t, out, "alpha-line-1")
 	assert.Greater(t, streamHits.Load(), int32(notFoundBeforeReady))
 }
@@ -181,7 +155,7 @@ func TestFollowRun_StreamRefusalSurfaces(t *testing.T) {
 	client := apiclient.New(srv.URL, "")
 	var err error
 	captureStdout(t, func() {
-		_, _, err = followRun(t.Context(), client, "alpha", "run-1", testFollowPace, os.Stdout)
+		_, err = followRun(t.Context(), client, "alpha", "run-1", testFollowPace, os.Stdout)
 	})
 
 	var status *apiclient.HTTPStatusError
@@ -222,11 +196,11 @@ func TestFollowRun_RereadsNonTerminalRowAfterDone(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	code, final, err := followRun(t.Context(), apiclient.New(srv.URL, ""), "alpha", "run-1", testFollowPace, os.Stdout)
+	final, err := followRun(t.Context(), apiclient.New(srv.URL, ""), "alpha", "run-1", testFollowPace, os.Stdout)
 	require.NoError(t, err)
 	require.NotNil(t, final)
 	assert.Equal(t, model.PhaseEnded, final.Status, "a non-terminal row after done must be re-read")
-	assert.Equal(t, 7, code, "a failed run must not be reported as exit 0")
+	assert.Equal(t, 7, exitCodeFromRun(final), "a failed run must not be reported as exit 0")
 }
 
 // TestFollowRunLog_QuietStreamDoesNotSpendStallBudget is the regression test

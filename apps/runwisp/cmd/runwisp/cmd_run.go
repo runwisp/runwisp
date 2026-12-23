@@ -206,33 +206,20 @@ func runExecViaDaemon(ctx context.Context, taskName string, f Flags, params map[
 // followToOutcome streams a triggered run to its end and reports how it went,
 // as a log line or as the --json document.
 func followToOutcome(ctx context.Context, client *apiclient.Client, taskName, runID string, asJSON bool) (int, error) {
-	exitCode, final, err := followRun(ctx, client, taskName, runID, defaultFollowPace, runLineOut(asJSON))
+	final, err := followRun(ctx, client, taskName, runID, defaultFollowPace, runLineOut(asJSON))
 	if err != nil {
-		return exitCode, err
+		return 0, err
 	}
-	if asJSON {
-		return exitCode, finishExecJSON(ctx, os.Stdout, client, taskName, runID, final)
-	}
-	logRunOutcome(taskName, final)
-	return exitCode, nil
+	return reportOutcome(taskName, final, asJSON)
 }
 
-// finishExecJSON writes the runJSONDoc for the run to w. It is the shared
-// --json tail for the daemon and remote follow paths. When followRun already
-// fetched the terminal run (the normal case), it is reused directly — a fresh
-// GetRun here that failed would return an error and mask the exit code already
-// in hand (see runTaskCLI), turning a known success into a spurious failure.
-// final is nil only on an interrupted follow that produced no terminal state,
-// where a fetch is the only way to report an outcome at all.
-func finishExecJSON(ctx context.Context, w io.Writer, client *apiclient.Client, taskName, runID string, final *model.Run) error {
-	if final == nil {
-		var err error
-		final, err = client.GetRun(ctx, runID)
-		if err != nil {
-			return fmt.Errorf("fetch final run state: %w", err)
-		}
+// reportOutcome prints how a finished run went and returns its exit code.
+func reportOutcome(taskName string, run *model.Run, asJSON bool) (int, error) {
+	if asJSON {
+		return exitCodeFromRun(run), writeJSON(os.Stdout, newExecJSONDoc(taskName, run))
 	}
-	return writeJSON(w, newExecJSONDoc(taskName, final))
+	logRunOutcome(taskName, run)
+	return exitCodeFromRun(run), nil
 }
 
 // dialRemote returns a pinned client for a remote daemon after a health check,
@@ -361,10 +348,8 @@ func triggerRemote(ctx context.Context, client *apiclient.Client, taskName, base
 }
 
 // followRun streams the run's logs to lineOut until it reaches a terminal state,
-// returning the exit code and — when it fetched one — the terminal run so a
-// caller can render --json without re-fetching. final may be nil only alongside
-// a non-nil error (or an interrupt), never on a clean terminal outcome.
-func followRun(ctx context.Context, client *apiclient.Client, taskName, runID string, pace followPace, lineOut io.Writer) (int, *model.Run, error) {
+// returning that final run, or nil alongside an error.
+func followRun(ctx context.Context, client *apiclient.Client, taskName, runID string, pace followPace, lineOut io.Writer) (*model.Run, error) {
 	// An interrupt/SIGTERM cancels ctx so Ctrl+C stops the stream.
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -374,14 +359,14 @@ func followRun(ctx context.Context, client *apiclient.Client, taskName, runID st
 		writeLogLine(lineOut, os.Stderr, l.Stream, l.Text, "")
 	})
 	if err != nil && !errors.Is(err, errLogStreamStalled) {
-		return 0, nil, err
+		return nil, err
 	}
 	if done {
 		run, getErr := fetchTerminalRun(context.Background(), client, taskName, runID)
 		if getErr != nil {
-			return 0, nil, fmt.Errorf("fetch final run state: %w", getErr)
+			return nil, fmt.Errorf("fetch final run state: %w", getErr)
 		}
-		return exitCodeFromRun(run), run, nil
+		return run, nil
 	}
 	// Stream never delivered a Done event (interrupted, or the run never became
 	// streamable); fall back to the persisted terminal state for the exit code.
@@ -389,9 +374,9 @@ func followRun(ctx context.Context, client *apiclient.Client, taskName, runID st
 	// whole point is to still report an accurate exit code after Ctrl+C.
 	final, err := client.GetRun(context.Background(), runID)
 	if err != nil {
-		return 0, nil, fmt.Errorf("fetch final run state: %w", err)
+		return nil, fmt.Errorf("fetch final run state: %w", err)
 	}
-	return exitCodeFromRun(final), final, nil
+	return final, nil
 }
 
 // terminalFetchAttempts and terminalFetchBackoff bound the re-read below: one
@@ -535,14 +520,7 @@ func runExecStandalone(taskName string, f Flags, params map[string]*string, asJS
 
 	result := <-done
 
-	if asJSON {
-		if err := writeJSON(os.Stdout, newExecJSONDoc(taskName, result.Run)); err != nil {
-			return 0, err
-		}
-	} else {
-		logRunOutcome(taskName, result.Run)
-	}
-	return exitCodeFromRun(result.Run), nil
+	return reportOutcome(taskName, result.Run, asJSON)
 }
 
 // logRunOutcome closes a run's output with how it ended: the output alone
