@@ -168,6 +168,8 @@ test.describe("dashboard", () => {
         );
         await main.getByRole("link", { name: "job-1 failed" }).click();
         await markRead;
+        // A refetch may still be inside the /api/tasks handler as the page closes.
+        await page.unrouteAll({ behavior: "ignoreErrors" });
     });
 
     test("a task whose run ends outside the recent-runs window stops showing as running", async ({
