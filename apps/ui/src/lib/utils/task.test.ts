@@ -13,30 +13,23 @@ import {
     taskIcon,
     taskTriggerTooltip,
 } from "./task";
+import { makeTask } from "../../../test/fixtures";
 
-function makeTask(overrides: Partial<Task> = {}): Task {
-    return {
-        name: "nightly",
-        cron: "0 3 * * *",
-        manualTrigger: true,
-        autostart: false,
-        runOnStart: false,
-        ...overrides,
-    };
-}
+const nightly = (overrides: Partial<Task> = {}): Task =>
+    makeTask("nightly", { cron: "0 3 * * *", manualTrigger: true, autostart: false, ...overrides });
 
 describe("canTogglePause", () => {
     it("allows a manual_trigger task", () => {
-        expect(canTogglePause(makeTask())).toBe(true);
+        expect(canTogglePause(nightly())).toBe(true);
     });
 
     it("refuses a task locked with manual_trigger = false", () => {
-        expect(canTogglePause(makeTask({ manualTrigger: false }))).toBe(false);
+        expect(canTogglePause(nightly({ manualTrigger: false }))).toBe(false);
     });
 
     it("refuses to pause a held task but lets a paused one resume", () => {
-        expect(canTogglePause(makeTask({ heldBy: "cron" }))).toBe(false);
-        expect(canTogglePause(makeTask({ heldBy: "cron", pausedAt: "2026-09-29T14:00:00Z" }))).toBe(
+        expect(canTogglePause(nightly({ heldBy: "cron" }))).toBe(false);
+        expect(canTogglePause(nightly({ heldBy: "cron", pausedAt: "2026-09-29T14:00:00Z" }))).toBe(
             true,
         );
     });
@@ -95,7 +88,7 @@ describe("isServiceStopped", () => {
 
 describe("taskIcon", () => {
     it("marks a stopped service in the sidebar", () => {
-        const svc = makeTask({ kind: "service" });
+        const svc = nightly({ kind: "service" });
         expect(taskIcon({ ...svc, serviceStopped: true })).toBe(PowerOff);
         expect(taskIcon(svc)).toBe(AppWindow);
         expect(taskTriggerTooltip({ ...svc, serviceStopped: true })).toBe("Service · stopped");
@@ -104,14 +97,14 @@ describe("taskIcon", () => {
 
 describe("noRunsMessage", () => {
     it("counts down to the first run as now ticks", () => {
-        const task = makeTask({ nextRunAt: "2026-10-09T12:10:00Z" });
+        const task = nightly({ nextRunAt: "2026-10-09T12:10:00Z" });
         const at = (iso: string) => noRunsMessage(task, true, new Date(iso)).description;
         expect(at("2026-10-09T12:00:00Z")).toContain("in 10 minutes");
         expect(at("2026-10-09T12:05:00Z")).toContain("in 5 minutes");
     });
 
     it("points a manual task at the strip's Run above", () => {
-        const m = noRunsMessage(makeTask({ cron: "" }), true, new Date());
+        const m = noRunsMessage(nightly({ cron: "" }), true, new Date());
         expect(m.description).toBe("Use Run above, runwisp run nightly, or the REST API.");
     });
 });

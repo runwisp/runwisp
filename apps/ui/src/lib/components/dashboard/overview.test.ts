@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { describe, expect, it } from "vitest";
-import type { Run, Task } from "@runwisp/common";
+import type { Run } from "@runwisp/common";
 import {
     attentionNotifications,
     buildTaskOverviews,
@@ -13,16 +13,7 @@ import {
     sortRunsByStartDesc,
     type TaskOverview,
 } from "./overview";
-
-function makeTask(name: string, overrides: Partial<Task> = {}): Task {
-    return {
-        name,
-        manualTrigger: false,
-        autostart: true,
-        runOnStart: false,
-        ...overrides,
-    };
-}
+import { makeTask } from "../../../../test/fixtures";
 
 function makeRun(taskName: string, overrides: Partial<Run> = {}): Run {
     return {
@@ -36,6 +27,23 @@ function makeRun(taskName: string, overrides: Partial<Run> = {}): Run {
         retryAttempt: 0,
         isFailure: false,
         ...overrides,
+    };
+}
+
+function makeOverview(
+    name: string,
+    state: TaskOverview["state"],
+    opts: Partial<TaskOverview> = {},
+): TaskOverview {
+    return {
+        task: makeTask(name),
+        lastRun: undefined,
+        lastStatus: undefined,
+        attention: state === "attention" ? makeRun(name, { isFailure: true }) : undefined,
+        state,
+        nextRunMs: state === "scheduled" ? Date.now() + 3600000 : undefined,
+        isApiOnly: state === "manual",
+        ...opts,
     };
 }
 
@@ -219,18 +227,6 @@ describe("countTaskOverviews", () => {
 // ─── filterTaskOverviews ──────────────────────────────────────────────────────
 
 describe("filterTaskOverviews", () => {
-    function makeOverview(name: string, state: TaskOverview["state"]): TaskOverview {
-        return {
-            task: makeTask(name),
-            lastRun: undefined,
-            lastStatus: undefined,
-            attention: state === "attention" ? makeRun(name, { isFailure: true }) : undefined,
-            state,
-            nextRunMs: state === "scheduled" ? Date.now() + 3600000 : undefined,
-            isApiOnly: state === "manual",
-        };
-    }
-
     it("returns all tasks for 'all' filter with empty search", () => {
         const overviews = [makeOverview("a", "running"), makeOverview("b", "idle")];
         const result = filterTaskOverviews(overviews, "", "all", "attention");
@@ -395,23 +391,6 @@ describe("buildTaskOverviews ?? branches", () => {
 // ─── sort tie-breaking paths ──────────────────────────────────────────────────
 
 describe("filterTaskOverviews sort tie-breaking", () => {
-    function makeOverview(
-        name: string,
-        state: TaskOverview["state"],
-        opts: Partial<TaskOverview> = {},
-    ): TaskOverview {
-        return {
-            task: makeTask(name),
-            lastRun: undefined,
-            lastStatus: undefined,
-            attention: state === "attention" ? makeRun(name, { isFailure: true }) : undefined,
-            state,
-            nextRunMs: state === "scheduled" ? Date.now() + 3600000 : undefined,
-            isApiOnly: state === "manual",
-            ...opts,
-        };
-    }
-
     it("next_run sort: equal nextRunMs falls through to lastActivity tiebreak", () => {
         const shared = Date.now() + 3600000;
         const a = makeOverview("a-task", "scheduled", {

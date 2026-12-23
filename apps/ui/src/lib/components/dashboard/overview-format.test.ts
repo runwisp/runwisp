@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { describe, expect, it } from "vitest";
-import type { Run, Task } from "@runwisp/common";
 import { formatTriggeredByLabel } from "@runwisp/ui";
 import type { TaskOverview } from "./overview.js";
 import {
@@ -15,35 +14,11 @@ import {
     formatTaskTriggerLabel,
     taskTriggerIsHumanizedCron,
 } from "./overview-format";
-
-function makeTask(overrides: Partial<Task> = {}): Task {
-    return {
-        name: "my-task",
-        manualTrigger: false,
-        autostart: true,
-        runOnStart: false,
-        ...overrides,
-    };
-}
-
-function makeRun(overrides: Partial<Run> = {}): Run {
-    return {
-        id: "run-1",
-        taskName: "my-task",
-        createdAt: new Date("2024-01-01T00:00:00Z").toISOString(),
-        status: "ended",
-        exitCode: 0,
-        triggeredBy: "cron",
-        retryAttempt: 0,
-        instanceIndex: 0,
-        isFailure: false,
-        ...overrides,
-    };
-}
+import { makeRun, makeTask } from "../../../../test/fixtures";
 
 function makeOverview(overrides: Partial<TaskOverview> = {}): TaskOverview {
     return {
-        task: makeTask(),
+        task: makeTask("my-task"),
         lastRun: undefined,
         lastStatus: undefined,
         attention: undefined,
@@ -85,12 +60,15 @@ describe("formatTaskLastResultLabel", () => {
 
 describe("formatTaskNextRunLabel", () => {
     it("returns 'Always on' when task kind is service", () => {
-        const overview = makeOverview({ task: makeTask({ kind: "service" }) });
+        const overview = makeOverview({ task: makeTask("my-task", { kind: "service" }) });
         expect(formatTaskNextRunLabel(overview)).toBe("Always on");
     });
 
     it("returns 'Stopped' for a stopped service", () => {
-        const overview = makeOverview({ task: makeTask({ kind: "service" }), state: "stopped" });
+        const overview = makeOverview({
+            task: makeTask("my-task", { kind: "service" }),
+            state: "stopped",
+        });
         expect(formatTaskNextRunLabel(overview)).toBe("Stopped");
     });
 
@@ -101,7 +79,7 @@ describe("formatTaskNextRunLabel", () => {
 
     it("returns 'Paused' for a paused cron task", () => {
         const overview = makeOverview({
-            task: makeTask({ cron: "0 3 * * *", pausedAt: "2026-09-29T14:00:00Z" }),
+            task: makeTask("my-task", { cron: "0 3 * * *", pausedAt: "2026-09-29T14:00:00Z" }),
             nextRunMs: undefined,
         });
         expect(formatTaskNextRunLabel(overview)).toBe("Paused");
@@ -119,7 +97,10 @@ describe("formatTaskNextRunLabel", () => {
         expect(
             formatTaskNextRunLabel(makeOverview({ nextRunMs }), now, kathmandu, kathmandu),
         ).toMatch(/\(0?8:15\)$/);
-        const zoned = makeOverview({ task: makeTask({ timezone: kathmandu }), nextRunMs });
+        const zoned = makeOverview({
+            task: makeTask("my-task", { timezone: kathmandu }),
+            nextRunMs,
+        });
         expect(formatTaskNextRunLabel(zoned, now, "Etc/UTC", "Etc/UTC")).toMatch(
             /\(0?8:15 Asia\/Kathmandu\)$/,
         );
@@ -151,58 +132,64 @@ describe("formatTaskNextRunLabel", () => {
 
 describe("formatTaskTriggerLabel", () => {
     it("returns 'Service' when task kind is service with 1 instance", () => {
-        const overview = makeOverview({ task: makeTask({ kind: "service", instances: 1 }) });
+        const overview = makeOverview({
+            task: makeTask("my-task", { kind: "service", instances: 1 }),
+        });
         expect(formatTaskTriggerLabel(overview)).toBe("Service");
     });
 
     it("returns 'Service ×3' when task kind is service with 3 instances", () => {
-        const overview = makeOverview({ task: makeTask({ kind: "service", instances: 3 }) });
+        const overview = makeOverview({
+            task: makeTask("my-task", { kind: "service", instances: 3 }),
+        });
         expect(formatTaskTriggerLabel(overview)).toBe("Service ×3");
     });
 
     it("returns the humanized cron when task has cron set", () => {
-        const overview = makeOverview({ task: makeTask({ cron: "0 * * * *" }) });
+        const overview = makeOverview({ task: makeTask("my-task", { cron: "0 * * * *" }) });
         expect(formatTaskTriggerLabel(overview)).toBe("Every hour");
     });
 
     it("returns the raw cron when humanizing fails", () => {
-        const overview = makeOverview({ task: makeTask({ cron: "not a cron" }) });
+        const overview = makeOverview({ task: makeTask("my-task", { cron: "not a cron" }) });
         expect(formatTaskTriggerLabel(overview)).toBe("not a cron");
     });
 
     it("returns 'API trigger' when no cron and isApiOnly is true", () => {
-        const overview = makeOverview({ task: makeTask({}), isApiOnly: true });
+        const overview = makeOverview({ task: makeTask("my-task"), isApiOnly: true });
         expect(formatTaskTriggerLabel(overview)).toBe("API trigger");
     });
 
     it("returns 'Manual trigger' when no cron and isApiOnly is false", () => {
-        const overview = makeOverview({ task: makeTask({}), isApiOnly: false });
+        const overview = makeOverview({ task: makeTask("my-task"), isApiOnly: false });
         expect(formatTaskTriggerLabel(overview)).toBe("Manual trigger");
     });
 });
 
 describe("taskTriggerIsHumanizedCron", () => {
     it("is true for a humanizable cron", () => {
-        const overview = makeOverview({ task: makeTask({ cron: "*/5 * * * *" }) });
+        const overview = makeOverview({ task: makeTask("my-task", { cron: "*/5 * * * *" }) });
         expect(taskTriggerIsHumanizedCron(overview)).toBe(true);
     });
 
     it("is false for an unparseable cron", () => {
-        const overview = makeOverview({ task: makeTask({ cron: "not a cron" }) });
+        const overview = makeOverview({ task: makeTask("my-task", { cron: "not a cron" }) });
         expect(taskTriggerIsHumanizedCron(overview)).toBe(false);
     });
 
     it("is false for services and cron-less tasks", () => {
         expect(
-            taskTriggerIsHumanizedCron(makeOverview({ task: makeTask({ kind: "service" }) })),
+            taskTriggerIsHumanizedCron(
+                makeOverview({ task: makeTask("my-task", { kind: "service" }) }),
+            ),
         ).toBe(false);
-        expect(taskTriggerIsHumanizedCron(makeOverview({ task: makeTask({}) }))).toBe(false);
+        expect(taskTriggerIsHumanizedCron(makeOverview({ task: makeTask("my-task") }))).toBe(false);
     });
 });
 
 describe("formatRunDurationLabel", () => {
     it("returns 'Starting' when run has no endedAt and no startedAt", () => {
-        const run = makeRun({});
+        const run = makeRun("run-1");
         expect(formatRunDurationLabel(run)).toBe("Starting");
     });
 });
@@ -257,17 +244,21 @@ describe("formatCompactCount", () => {
 
 describe("failureExitCode", () => {
     it("shows the code a failed command returned", () => {
-        expect(failureExitCode(makeRun({ isFailure: true, exitCode: 3 }))).toBe(3);
+        expect(failureExitCode(makeRun("run-1", { isFailure: true, exitCode: 3 }))).toBe(3);
     });
 
     it("hides the -1 of a run the daemon killed", () => {
         expect(
-            failureExitCode(makeRun({ isFailure: true, exitCode: -1, endReason: "timeout" })),
+            failureExitCode(
+                makeRun("run-1", { isFailure: true, exitCode: -1, endReason: "timeout" }),
+            ),
         ).toBeUndefined();
     });
 
     it("hides codes on successful or missing runs", () => {
-        expect(failureExitCode(makeRun({ isFailure: false, exitCode: 0 }))).toBeUndefined();
+        expect(
+            failureExitCode(makeRun("run-1", { isFailure: false, exitCode: 0 })),
+        ).toBeUndefined();
         expect(failureExitCode(undefined)).toBeUndefined();
     });
 });
