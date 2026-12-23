@@ -241,8 +241,8 @@ var noteKindInfo = map[NoteKind]noteSeverity{
 		slug: "systemd-socket-activation", blocking: true, unsafeLive: true,
 	},
 	NoteSystemdRestartBehavior: {
-		// The unit didn't auto-restart, but RunWisp services always do. A change
-		// worth knowing, not a blocker.
+		// The unit's Restart= has no exact RunWisp equivalent, so the nearest one
+		// was imported. A change worth knowing, not a blocker.
 		slug: "systemd-restart-behavior", blocking: false, unsafeLive: false,
 	},
 	NoteSystemdOneshot: {slug: "systemd-oneshot", blocking: false, unsafeLive: false},

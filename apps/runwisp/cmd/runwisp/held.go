@@ -114,8 +114,8 @@ func heldTaskCount(n int) string {
 
 // printHeldBanner is the boot-time form: an unmissable stderr banner beside
 // printNoAuthBanner and printNonLoopbackBanner, rather than one slog.Warn among
-// the boot INFO lines. It has to survive the spawn-and-echo path, where the TUI's
-// alt-screen switch wipes anything that only went to the log.
+// the boot INFO lines. It goes to stderr because the TUI's alt-screen switch
+// hides anything that only went to the log.
 func printHeldBanner(w io.Writer, names []string, cronState string) {
 	if len(names) == 0 {
 		return

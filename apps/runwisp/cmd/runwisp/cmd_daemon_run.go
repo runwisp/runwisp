@@ -479,11 +479,6 @@ func signalSelfTerm() error {
 	return syscall.Kill(os.Getpid(), syscall.SIGTERM)
 }
 
-// emitStartupBanner picks between the fancy multi-section TTY banner and the
-// plain slog summary. The fancy banner is for interactive terminals; piped
-// into Docker logs / journald (non-TTY) or under --log-format=json it would
-// be escape-code noise, so headless emits the same essential facts as plain
-// slog lines.
 // appendPID1Warning adds a warning when the daemon is PID 1 on Linux, i.e. the
 // init process of a container started without --init. RunWisp doesn't reap
 // orphaned grandchildren, so they would pile up as zombies unnoticed. pid and
@@ -495,6 +490,11 @@ func appendPID1Warning(warnings []string, pid int, goos string) []string {
 	return append(warnings, "RunWisp is PID 1 and doesn't reap orphaned processes, so they pile up as zombies. Run the container with --init (compose: init: true)")
 }
 
+// emitStartupBanner picks between the fancy multi-section TTY banner and the
+// plain slog summary. The fancy banner is for interactive terminals; piped
+// into Docker logs / journald (non-TTY) or under --log-format=json it would
+// be escape-code noise, so headless emits the same essential facts as plain
+// slog lines.
 func emitStartupBanner(info uikit.StartupInfo, f Flags) {
 	if clilog.FancyBanner(f.LogFormat) {
 		tui.PrintStartup(info)

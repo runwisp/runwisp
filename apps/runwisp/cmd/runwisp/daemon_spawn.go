@@ -44,7 +44,7 @@ func pollHealth(client *apiclient.Client, timeout time.Duration) error {
 }
 
 // shutdownDaemon sends SIGTERM to the daemon process and waits for it to
-// exit, with the default grace window. Used as the TUI's shutdown callback.
+// exit, with the default grace window.
 func shutdownDaemon(f Flags) error {
 	return shutdownDaemonWait(15*time.Second, f)
 }
