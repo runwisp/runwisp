@@ -141,9 +141,9 @@ func TestSystemdInstall_HappyPath(t *testing.T) {
 	// loginctl enable-linger, enable --now.
 	cmd.Expect("loginctl", []string{"show-user", "--property=Linger", "alice"},
 		[]byte("Linger=no\n"), nil, nil)
-	cmd.Expect("systemctl", []string{"--user", "daemon-reload"}, nil, nil, nil)
+	expectSystemctl(cmd, "--user", "daemon-reload")
 	cmd.Expect("sudo", []string{"loginctl", "enable-linger", "alice"}, nil, nil, nil)
-	cmd.Expect("systemctl", []string{"--user", "enable", "--now", "runwisp-bright-falcon.service"}, nil, nil, nil)
+	expectSystemctl(cmd, "--user", "enable", "--now", "runwisp-bright-falcon.service")
 	// applyInstall polls is-active once the unit reports active promptly.
 	cmd.Expect("systemctl", []string{"--user", "is-active", "runwisp-bright-falcon.service"}, []byte("active\n"), nil, nil)
 
@@ -173,9 +173,9 @@ func TestSystemdInstall_CrashLoopWarnsInsteadOfClaimingSuccess(t *testing.T) {
 
 	cmd.Expect("loginctl", []string{"show-user", "--property=Linger", "alice"},
 		[]byte("Linger=no\n"), nil, nil)
-	cmd.Expect("systemctl", []string{"--user", "daemon-reload"}, nil, nil, nil)
+	expectSystemctl(cmd, "--user", "daemon-reload")
 	cmd.Expect("sudo", []string{"loginctl", "enable-linger", "alice"}, nil, nil, nil)
-	cmd.Expect("systemctl", []string{"--user", "enable", "--now", "runwisp-bright-falcon.service"}, nil, nil, nil)
+	expectSystemctl(cmd, "--user", "enable", "--now", "runwisp-bright-falcon.service")
 	// Every poll attempt reports the unit already failed.
 	for i := 0; i < installActivePollAttempts; i++ {
 		cmd.Expect("systemctl", []string{"--user", "is-active", "runwisp-bright-falcon.service"}, []byte("failed\n"), nil, nil)
@@ -214,9 +214,9 @@ func TestSystemdUninstall_Symmetric(t *testing.T) {
 	unitPath := "/home/alice/.config/systemd/user/runwisp-bright-falcon.service"
 	require.NoError(t, fs.WriteFile(unitPath, body, 0644))
 
-	cmd.Expect("systemctl", []string{"--user", "stop", "runwisp-bright-falcon.service"}, nil, nil, nil)
-	cmd.Expect("systemctl", []string{"--user", "disable", "runwisp-bright-falcon.service"}, nil, nil, nil)
-	cmd.Expect("systemctl", []string{"--user", "daemon-reload"}, nil, nil, nil)
+	expectSystemctl(cmd, "--user", "stop", "runwisp-bright-falcon.service")
+	expectSystemctl(cmd, "--user", "disable", "runwisp-bright-falcon.service")
+	expectSystemctl(cmd, "--user", "daemon-reload")
 
 	out := &bytes.Buffer{}
 	err = inst.Uninstall(context.Background(), UninstallOptions{DataDir: opts.DataDir}, out)
@@ -399,7 +399,7 @@ func TestSystemdRunDaemonReload_SystemWideSuccess(t *testing.T) {
 func TestSystemdRunDaemonReload_SystemWideAsRoot_SkipsSudo(t *testing.T) {
 	inst, _, cmd, _, _ := newFakeInstaller(t, false)
 	inst.deps.Euid = 0
-	cmd.Expect("systemctl", []string{"daemon-reload"}, nil, nil, nil)
+	expectSystemctl(cmd, "daemon-reload")
 	require.NoError(t, inst.runDaemonReload(context.Background(), true))
 }
 
@@ -484,9 +484,9 @@ func TestSystemdApplyUninstall_PurgeRemovesDataDir(t *testing.T) {
 	dataDir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "marker"), []byte("x"), 0o600))
 
-	cmd.Expect("systemctl", []string{"--user", "stop", "runwisp-bright-falcon.service"}, nil, nil, nil)
-	cmd.Expect("systemctl", []string{"--user", "disable", "runwisp-bright-falcon.service"}, nil, nil, nil)
-	cmd.Expect("systemctl", []string{"--user", "daemon-reload"}, nil, nil, nil)
+	expectSystemctl(cmd, "--user", "stop", "runwisp-bright-falcon.service")
+	expectSystemctl(cmd, "--user", "disable", "runwisp-bright-falcon.service")
+	expectSystemctl(cmd, "--user", "daemon-reload")
 
 	plan, err := inst.computeUninstallPlan(context.Background(), UninstallOptions{})
 	require.NoError(t, err)
@@ -575,11 +575,11 @@ func TestSystemdStopRestart_RunSystemctlUserVerbs(t *testing.T) {
 	inst, _, cmd, _, binary := newFakeInstaller(t, false)
 	opts := defaultInstallOpts(binary)
 
-	cmd.Expect("systemctl", []string{"--user", "stop", "runwisp-bright-falcon.service"}, nil, nil, nil)
+	expectSystemctl(cmd, "--user", "stop", "runwisp-bright-falcon.service")
 	require.NoError(t, inst.Stop(context.Background(), opts))
 
-	cmd.Expect("systemctl", []string{"--user", "reset-failed", "runwisp-bright-falcon.service"}, nil, nil, nil)
-	cmd.Expect("systemctl", []string{"--user", "restart", "runwisp-bright-falcon.service"}, nil, nil, nil)
+	expectSystemctl(cmd, "--user", "reset-failed", "runwisp-bright-falcon.service")
+	expectSystemctl(cmd, "--user", "restart", "runwisp-bright-falcon.service")
 	require.NoError(t, inst.Restart(context.Background(), opts))
 
 	assert.Zero(t, cmd.Remaining())
@@ -614,7 +614,7 @@ func TestSystemdRestart_ResetsStartLimitFirst(t *testing.T) {
 	opts.System = true
 
 	cmd.Expect("systemctl", []string{"reset-failed", "runwisp.service"}, nil, []byte("Unit not loaded"), errors.New("exit status 1"))
-	cmd.Expect("systemctl", []string{"restart", "runwisp.service"}, nil, nil, nil)
+	expectSystemctl(cmd, "restart", "runwisp.service")
 	require.NoError(t, inst.Restart(context.Background(), opts))
 
 	assert.Zero(t, cmd.Remaining())
@@ -626,7 +626,7 @@ func TestSystemdStopRestart_SystemWideAsRoot_SkipsSudo(t *testing.T) {
 	opts := defaultInstallOpts(binary)
 	opts.System = true
 
-	cmd.Expect("systemctl", []string{"stop", "runwisp.service"}, nil, nil, nil)
+	expectSystemctl(cmd, "stop", "runwisp.service")
 	require.NoError(t, inst.Stop(context.Background(), opts))
 
 	assert.Zero(t, cmd.Remaining())
@@ -826,8 +826,8 @@ func TestSystemdInstall_SavesPasswordBeforeFirstStart(t *testing.T) {
 		savedAtEnable = err == nil
 	}}
 
-	cmd.Expect("systemctl", []string{"daemon-reload"}, nil, nil, nil)
-	cmd.Expect("systemctl", []string{"enable", "--now", "runwisp.service"}, nil, nil, nil)
+	expectSystemctl(cmd, "daemon-reload")
+	expectSystemctl(cmd, "enable", "--now", "runwisp.service")
 	cmd.Expect("systemctl", []string{"is-active", "runwisp.service"}, []byte("active\n"), nil, nil)
 	out := &bytes.Buffer{}
 	require.NoError(t, inst.Install(context.Background(), opts, out))
@@ -984,8 +984,8 @@ func TestSystemdInstall_CopiesTheBinaryBeforeWritingTheUnit(t *testing.T) {
 	require.NotEmpty(t, plan.Steps)
 	assert.Contains(t, plan.Steps[0].Description, src+" → "+opts.Binary)
 
-	cmd.Expect("systemctl", []string{"daemon-reload"}, nil, nil, nil)
-	cmd.Expect("systemctl", []string{"enable", "--now", "runwisp.service"}, nil, nil, nil)
+	expectSystemctl(cmd, "daemon-reload")
+	expectSystemctl(cmd, "enable", "--now", "runwisp.service")
 	cmd.Expect("systemctl", []string{"is-active", "runwisp.service"}, []byte("active\n"), nil, nil)
 	out := &bytes.Buffer{}
 	require.NoError(t, inst.Install(context.Background(), opts, out))
