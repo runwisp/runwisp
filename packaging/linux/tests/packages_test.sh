@@ -93,6 +93,8 @@ run fedora:latest '
     rpm --checksig /work/site/rpm/runwisp-0.0.2.${arch}.rpm | grep -q "signatures OK"
     test "$(rpm -qp --qf "%{ARCH}" /work/site/rpm/runwisp-0.0.2.${arch}.rpm)" = "${arch}"
   done
+  # Our package needs nothing from Fedora, so its mirrors being down must not fail this.
+  dnf config-manager setopt "*.enabled=0"
   dnf install -y -q /work/old/runwisp-linux-x64.rpm
   test "$(cat /usr/lib/runwisp/.runwisp-source)" = rpm
   runwisp | grep -q "runwisp stub"

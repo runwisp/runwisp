@@ -226,6 +226,9 @@ test.describe("runs page", () => {
         // been scrolled into the viewport.
         const activeRow = page.getByRole("main").locator('button.btn-scale[aria-current="true"]');
         await expect(activeRow).toBeInViewport({ timeout: 10_000 });
+
+        await page.goto(`/tasks/echo-task/${target.id}`);
+        await expect(activeRow).toBeInViewport({ timeout: 10_000 });
     });
 
     test("a deep-linked run past the loaded pages opens", async ({

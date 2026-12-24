@@ -26,10 +26,31 @@ run = "echo hi"
 	return path
 }
 
-func TestLoadConfig_MissingWithStationReturnsDefaults(t *testing.T) {
-	cfg, err := loadConfig(config.FileSource("/this/does/not/exist/runwisp.toml"), true)
+// A missing file loads like an empty one, so the env overrides and every default
+// still apply.
+func TestLoadConfig_MissingWithStationEqualsAnEmptyFile(t *testing.T) {
+	t.Setenv("RUNWISP_TLS", "auto")
+	t.Setenv("RUNWISP_LOG_OUTPUT", "true")
+	path := filepath.Join(t.TempDir(), "runwisp.toml")
+	missing, err := loadConfig(stationSource{config.FileSource(path)})
 	require.NoError(t, err)
-	require.NotNil(t, cfg)
+	require.NoError(t, os.WriteFile(path, nil, 0o600))
+	empty, err := loadConfig(stationSource{config.FileSource(path)})
+	require.NoError(t, err)
+
+	assert.Equal(t, empty.Daemon, missing.Daemon)
+	assert.Equal(t, empty.Storage, missing.Storage)
+	assert.True(t, missing.Daemon.LogOutput)
+	assert.EqualValues(t, "auto", missing.Daemon.TLS)
+}
+
+// Only the root file may be missing: a config that names a missing file must
+// fail, not be swapped for an empty one.
+func TestLoadConfig_StationRejectsAMissingReferencedFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "runwisp.toml")
+	require.NoError(t, os.WriteFile(path, []byte("[tasks.x]\nrun = \"true\"\nenv_file = \"gone.env\"\n"), 0o600))
+	_, err := loadConfig(stationSource{config.FileSource(path)})
+	require.ErrorContains(t, err, "gone.env")
 }
 
 // RUNWISP_ALLOW grants the station's powers on every load, with or without a
@@ -53,7 +74,7 @@ func TestLoadConfig_Allow(t *testing.T) {
 	} {
 		t.Setenv("RUNWISP_ALLOW", tc.env)
 		for _, path := range []string{withFile, noFile} {
-			cfg, err := loadConfig(config.FileSource(path), true)
+			cfg, err := loadConfig(stationSource{config.FileSource(path)})
 			require.NoError(t, err, tc.env)
 			assert.Equal(t, tc.dispatch, cfg.Daemon.AllowStationDispatch, "dispatch, env %q, %s", tc.env, path)
 			assert.Equal(t, tc.upgrade, cfg.Daemon.AllowStationUpgrade, "upgrade, env %q, %s", tc.env, path)
@@ -61,23 +82,23 @@ func TestLoadConfig_Allow(t *testing.T) {
 	}
 
 	t.Setenv("RUNWISP_ALLOW", "station-dispatch,everything")
-	_, err := loadConfig(config.FileSource(withFile), true)
+	_, err := loadConfig(stationSource{config.FileSource(withFile)})
 	require.ErrorContains(t, err, `"everything"`)
 
 	t.Setenv("RUNWISP_ALLOW", "")
 	t.Setenv("RUNWISP_ALLOW_STATION_DISPATCH", "true")
-	_, err = loadConfig(config.FileSource(withFile), true)
+	_, err = loadConfig(stationSource{config.FileSource(withFile)})
 	require.ErrorContains(t, err, "RUNWISP_ALLOW=station-dispatch")
 
 	t.Setenv("RUNWISP_ALLOW_STATION_DISPATCH", "")
 	old := filepath.Join(dir, "old.toml")
 	require.NoError(t, os.WriteFile(old, []byte("[daemon]\nallow_station_dispatch = true\n"), 0o600))
-	_, err = loadConfig(config.FileSource(old), true)
+	_, err = loadConfig(stationSource{config.FileSource(old)})
 	require.ErrorContains(t, err, "replaced by RUNWISP_ALLOW=station-dispatch")
 }
 
 func TestLoadConfig_MissingWithoutStationErrors(t *testing.T) {
-	_, err := loadConfig(config.FileSource("/this/does/not/exist/runwisp.toml"), false)
+	_, err := loadConfig(config.FileSource("/this/does/not/exist/runwisp.toml"))
 	assert.ErrorContains(t, err, "no runwisp.toml")
 
 	// It never silently swaps in a fallback config — the operator gets a

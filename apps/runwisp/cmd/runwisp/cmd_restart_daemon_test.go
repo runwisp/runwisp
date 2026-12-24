@@ -171,3 +171,47 @@ func TestRestartDaemonRefusesWhenNothingRuns(t *testing.T) {
 	require.True(t, ok, "got %v", err)
 	assert.Contains(t, ufe.title, "no daemon is running on data dir")
 }
+
+// A station daemon runs without a runwisp.toml, so a missing one must not stop
+// the restart. The stand-in daemon dies on the restart signal, which shows it got one.
+func TestRestartDaemonOnlyLetsAStationRunWithoutAConfig(t *testing.T) {
+	for _, tc := range []struct {
+		station bool
+		wantErr string
+	}{
+		{station: true, wantErr: "stopped instead of starting again"},
+		{station: false, wantErr: "left running"},
+	} {
+		mux := http.NewServeMux()
+		mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+		mux.HandleFunc("/api/daemon", func(w http.ResponseWriter, _ *http.Request) {
+			_ = json.NewEncoder(w).Encode(model.DaemonInfo{StationEnabled: tc.station})
+		})
+		f := serveStatusSocket(t, mux)
+		f.CfgFile = filepath.Join(t.TempDir(), "runwisp.toml")
+		cmd := exec.Command("sleep", "30")
+		require.NoError(t, cmd.Start())
+		go func() { _ = cmd.Wait() }()
+		t.Cleanup(func() { _ = cmd.Process.Kill() })
+		lock, err := datadir.AcquireDaemonLock(f.DataDir)
+		require.NoError(t, err)
+		t.Cleanup(lock.Release)
+		writePid(t, f, cmd.Process.Pid) // the lock wrote this test's own pid
+		assert.ErrorContains(t, restartDaemon(restartTestCmd(t), f, true), tc.wantErr)
+	}
+}
+
+func TestUnitRunsStation(t *testing.T) {
+	dir := t.TempDir()
+	for _, station := range []bool{true, false} {
+		body, err := autostart.RenderSystemdUnit(autostart.SystemdParams{
+			Binary: "/usr/local/bin/runwisp", Config: "/etc/runwisp/runwisp.toml", DataDir: "/var/lib/runwisp",
+			Host: "127.0.0.1", Port: 9477, Home: "/root", Path: "/usr/bin", System: true, Station: station,
+		})
+		require.NoError(t, err)
+		path := filepath.Join(dir, "runwisp.service")
+		require.NoError(t, os.WriteFile(path, body, 0o600))
+		assert.Equal(t, station, unitRunsStation(path))
+	}
+	assert.False(t, unitRunsStation(filepath.Join(dir, "none.service")))
+}

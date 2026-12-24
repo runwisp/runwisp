@@ -26,11 +26,12 @@ func TestWithAppDocumentRejectsEmptyStdin(t *testing.T) {
 func TestConfigSourceFollowsAppDocument(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "runwisp.toml")
-	assert.Equal(t, config.FileSource(path), configSource(Flags{CfgFile: path}))
+	assert.Equal(t, config.FileSource(path), configSource(Flags{CfgFile: path}, modeStandalone))
+	assert.Equal(t, stationSource{config.FileSource(path)}, configSource(Flags{CfgFile: path}, modeStation))
 
 	f, err := withAppDocument(Flags{CfgFile: path}, strings.NewReader(`{}`), true)
 	require.NoError(t, err)
-	src, ok := configSource(f).(*config.DocumentSource)
+	src, ok := configSource(f, modeStandalone).(*config.DocumentSource)
 	require.True(t, ok)
 	assert.Equal(t, path, src.Path())
 }

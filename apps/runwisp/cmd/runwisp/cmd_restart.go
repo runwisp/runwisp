@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"syscall"
 	"time"
@@ -120,7 +121,11 @@ func restartDaemon(cmd *cobra.Command, f Flags, local bool) error {
 		return noDaemonError(f)
 	}
 	cfgPath := runningConfigPath(info, f)
-	if err := validateRestartConfig(cfgPath); err != nil {
+	station := stationDaemon(cmd.Context(), f)
+	if delegate {
+		station = unitRunsStation(st.UnitPath)
+	}
+	if err := validateRestartConfig(cfgPath, station); err != nil {
 		return err
 	}
 	if delegate {
@@ -191,9 +196,14 @@ func runningConfigPath(info *model.InstanceInfo, f Flags) string {
 
 // validateRestartConfig loads the config the restarted daemon will read, while
 // the old daemon is still up. Otherwise the fresh daemon would exit on a broken
-// file and take every task and service down with it.
-func validateRestartConfig(path string) error {
-	if _, err := config.Load(path); err != nil {
+// file and take every task and service down with it. A station daemon starts
+// without a file.
+func validateRestartConfig(path string, station bool) error {
+	_, err := config.Load(path)
+	if station && configMissing(Flags{CfgFile: path}, err) {
+		return nil
+	}
+	if err != nil {
 		return &userFacingError{
 			title:   "the config is invalid, so the daemon was left running",
 			details: err.Error() + "\n\nFix it, check it with `runwisp validate`, then restart again.",
@@ -221,6 +231,25 @@ func connectedAppDaemon(ctx context.Context, f Flags) bool {
 	defer cancel()
 	info, err := apiclient.NewUnix(localAPISocketPath(f)).GetInstanceInfo(ctx)
 	return err == nil && isAppDaemon(info)
+}
+
+// stationDaemon reports whether the local daemon runs in station mode. A missing
+// or slow daemon is "no".
+func stationDaemon(ctx context.Context, f Flags) bool {
+	ctx, cancel := context.WithTimeout(ctx, liveStateTimeout)
+	defer cancel()
+	info, err := apiclient.NewUnix(localAPISocketPath(f)).GetDaemonInfo(ctx)
+	return err == nil && info.StationEnabled
+}
+
+// unitRunsStation reads the unit rather than ask the daemon, which may be down.
+func unitRunsStation(unitPath string) bool {
+	body, err := os.ReadFile(unitPath)
+	if err != nil {
+		return false
+	}
+	opts, _ := autostart.ParseExecStart(body)
+	return opts.Station
 }
 
 func isAppDaemon(info *model.InstanceInfo) bool {

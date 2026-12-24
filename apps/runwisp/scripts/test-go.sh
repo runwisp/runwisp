@@ -32,7 +32,9 @@ else
   export CGO_ENABLED=1
 fi
 
-RUNWISP_E2E_COVDIR="${covdir}" go test ${race_flag} -covermode=atomic -coverpkg=./... \
+# cmd/runwisp alone takes 6 to 9 minutes on a CI runner, too close to go test's
+# default limit of 10.
+RUNWISP_E2E_COVDIR="${covdir}" go test ${race_flag} -timeout 20m -covermode=atomic -coverpkg=./... \
   -coverprofile=.coverage_unit.out ./...
 
 go tool covdata textfmt -i "${covdir}" -o .coverage_e2e.out 2>/dev/null || true

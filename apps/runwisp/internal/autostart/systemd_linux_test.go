@@ -202,6 +202,35 @@ func TestSystemdInstall_ConfigMissingErrors(t *testing.T) {
 	assert.ErrorIs(t, err, ErrConfigMissing)
 }
 
+// A station daemon needs no runwisp.toml, but it exits without its token, so the
+// environment has to be on disk before the unit first starts.
+func TestSystemdInstall_StationWithoutConfig(t *testing.T) {
+	inst, fs, cmd, prompter, binary := newFakeInstaller(t, false)
+	prompter.YesNo = []bool{true}
+	cmd.Expect("loginctl", []string{"show-user", "--property=Linger", "alice"},
+		[]byte("Linger=yes\n"), nil, nil)
+	expectSystemctl(cmd, "--user", "daemon-reload")
+	expectSystemctl(cmd, "--user", "enable", "--now", "runwisp-bright-falcon.service")
+	cmd.Expect("systemctl", []string{"--user", "show", "-p", "ActiveState,SubState,NRestarts,MainPID", "runwisp-bright-falcon.service"},
+		[]byte("ActiveState=active\nSubState=running\n"), nil, nil)
+	opts := defaultInstallOpts(binary)
+	opts.Station = true
+	opts.Env = map[string]string{"RUNWISP_STATION_TOKEN": "rws_x"}
+
+	out := &bytes.Buffer{}
+	require.NoError(t, inst.Install(context.Background(), opts, out))
+	assert.Contains(t, out.String(), "Installed and started.")
+	assert.Less(t, strings.Index(out.String(), "Saved your RUNWISP_*"), strings.Index(out.String(), "Installed and started."))
+
+	// The follow-up write finds nothing to change, so the daemon isn't restarted.
+	path, change, err := inst.WriteEnvDropIn(context.Background(), opts, EnvDropInName, opts.Env)
+	require.NoError(t, err)
+	assert.Equal(t, DropInUnchanged, change)
+	body, err := fs.ReadFile(path)
+	require.NoError(t, err)
+	assert.Contains(t, string(body), "rws_x")
+}
+
 func TestSystemdUninstall_Symmetric(t *testing.T) {
 	inst, fs, cmd, prompter, binary := newFakeInstaller(t, false)
 	opts := defaultInstallOpts(binary)

@@ -28,6 +28,20 @@ func Load(path string) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to read config file: %w", err)
 	}
+	return loadBytes(path, data)
+}
+
+// LoadMissing is the config of a daemon that may run without a file at path: the
+// same as an empty file there, env overrides included.
+func LoadMissing(path string) (*Config, error) {
+	cfg, err := loadBytes(path, nil)
+	if err != nil {
+		return nil, err
+	}
+	return cfg, ApplyDaemonEnv(cfg)
+}
+
+func loadBytes(path string, data []byte) (*Config, error) {
 	root, err := parseWire(data, filepath.Dir(path))
 	if err != nil {
 		return nil, err

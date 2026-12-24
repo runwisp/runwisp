@@ -188,6 +188,7 @@ func ParseExecStart(unit []byte) (opts InstallOptions, ok bool) {
 			return InstallOptions{}, false
 		}
 		opts.Binary = words[0]
+		opts.Station = len(words) > 1 && words[1] == "station"
 		for i := 1; i+1 < len(words); i++ {
 			value := strings.ReplaceAll(words[i+1], "$$", "$")
 			switch words[i] {

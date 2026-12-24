@@ -54,7 +54,10 @@ func runList(ctx context.Context, out io.Writer, f Flags, rf remoteFlags, asJSON
 
 	cfg, err := config.Load(f.CfgFile)
 	if errors.Is(err, fs.ErrNotExist) && connectedAppDaemon(ctx, f) {
-		return listFromApp(ctx, out, f, asJSON)
+		return listFromDaemon(ctx, out, f, asJSON, "Tasks from the connected app:")
+	}
+	if configMissing(f, err) && stationDaemon(ctx, f) {
+		return listFromDaemon(ctx, out, f, asJSON, "Tasks from the running station daemon:")
 	}
 	if err != nil {
 		return listFailed(out, asJSON, configLoadError(f, err))
@@ -80,15 +83,15 @@ func runList(ctx context.Context, out io.Writer, f Flags, rf remoteFlags, asJSON
 	return nil
 }
 
-// listFromApp lists a daemon whose config an app supplies: with no runwisp.toml,
-// the live task list is the only one.
-func listFromApp(ctx context.Context, out io.Writer, f Flags, asJSON bool) error {
+// listFromDaemon lists a daemon that runs without a runwisp.toml (an app's, or a
+// station one): the live task list is the only one.
+func listFromDaemon(ctx context.Context, out io.Writer, f Flags, asJSON bool, title string) error {
 	tasks, err := apiclient.NewUnix(localAPISocketPath(f)).ListTasks(ctx)
 	if err != nil {
 		return listFailed(out, asJSON, fmt.Errorf("list tasks: %w", err))
 	}
 	if !asJSON {
-		fmt.Fprint(out, "Tasks from the connected app:\n\n")
+		fmt.Fprintf(out, "%s\n\n", title)
 	}
 	return writeTaskList(out, tasks, asJSON)
 }

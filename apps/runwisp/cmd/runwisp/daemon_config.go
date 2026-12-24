@@ -44,7 +44,7 @@ func loadDaemonConfig(ctx context.Context, configRepo *storage.SQLiteDatabase, m
 		}
 	}
 
-	cfg, err := loadConfig(src, stationCfg.Enabled)
+	cfg, err := loadConfig(src)
 	if err != nil {
 		return nil, err
 	}
@@ -198,24 +198,22 @@ func resolveFingerprint(ctx context.Context, configRepo *storage.SQLiteDatabase)
 	return fp, nil
 }
 
-func loadConfig(src config.Source, stationEnabled bool) (*config.Config, error) {
+// stationSource lets a station daemon run without a runwisp.toml: the station
+// supplies its work. Only the root file may be missing; a file it names must exist.
+type stationSource struct{ config.Source }
+
+func (s stationSource) Load() (*config.Config, error) {
+	cfg, err := s.Source.Load()
+	if !configMissing(Flags{CfgFile: s.Path()}, err) {
+		return cfg, err
+	}
+	return config.LoadMissing(s.Path())
+}
+
+func loadConfig(src config.Source) (*config.Config, error) {
 	cfg, err := src.Load()
-	if err == nil {
-		return cfg, nil
+	if configMissing(Flags{CfgFile: src.Path()}, err) {
+		return nil, noConfigError(src.Path())
 	}
-
-	if !errors.Is(err, os.ErrNotExist) {
-		return nil, err
-	}
-
-	if stationEnabled {
-		cfg := &config.Config{}
-		config.ApplyDefaults(cfg)
-		if perr := config.ApplyDaemonEnv(cfg); perr != nil {
-			return nil, perr
-		}
-		return cfg, nil
-	}
-
-	return nil, noConfigError(src.Path())
+	return cfg, err
 }

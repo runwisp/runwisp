@@ -32,7 +32,8 @@ func TestReload_StationMode(t *testing.T) {
 	write("echo before")
 
 	st := stationtest.New(t)
-	cfg, err := loadConfig(config.FileSource(f.CfgFile), true)
+	src := stationSource{config.FileSource(f.CfgFile)}
+	cfg, err := loadConfig(src)
 	require.NoError(t, err)
 	dc := &daemonConfig{
 		Config:        cfg,
@@ -66,7 +67,7 @@ func TestReload_StationMode(t *testing.T) {
 	st.Wait(t, "hello", nil)
 
 	settings := &settingsApplier{svc: svc}
-	_, reloadFn := newReconciler(dc, svc, config.FileSource(f.CfgFile), config.NewSnapshot(f.CfgFile, cfg, time.Now()), settings)
+	_, reloadFn := newReconciler(dc, svc, src, config.NewSnapshot(f.CfgFile, cfg, time.Now()), settings)
 
 	write("echo after")
 	// The session attaches just after welcome; retry the (idempotent) reload
@@ -85,4 +86,10 @@ func TestReload_StationMode(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "echo after", got.Run)
 	assert.Nil(t, svc.Scheduler)
+
+	// The daemon boots without a runwisp.toml, so it reloads without one too.
+	require.NoError(t, os.Remove(f.CfgFile))
+	result, err := reloadFn()
+	require.NoError(t, err)
+	assert.Equal(t, []string{"alpha"}, result.Removed)
 }
