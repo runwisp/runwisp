@@ -10,8 +10,8 @@
   "message": "{{ jsonStr (eventSentence .) }}",
   "trigger": "{{ jsonStr (eventTrigger .) }}"{{ if .Run }},
   "run": {
-    "id": "{{ jsonStr .Run.ID }}",
-    "exit_code": {{ .Run.ExitCode }},
+    "id": "{{ jsonStr .Run.ID }}",{{ if .Run.Exit }}
+    "exit_code": {{ .Run.ExitCode }},{{ end }}
     "triggered_by": "{{ jsonStr (printf "%s" .Run.TriggeredBy) }}"{{ with runURL .Run }},
     "url": "{{ jsonStr . }}"{{ end }}{{ with runDuration .Run }},
     "duration": "{{ jsonStr . }}"{{ end }}

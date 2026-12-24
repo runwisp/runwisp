@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -266,4 +267,36 @@ func TestFollowRunLog_ReopensAfterConnectionCutMidStream(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, done)
 	assert.Equal(t, []string{"one", "two"}, got)
+}
+
+// A daemon skips ahead for a client that reads too slowly, and a run that printed
+// a lot before we connected starts at its tail. The stored log has the rest.
+func TestFollowRunLog_FillsGapsFromTheStoredLog(t *testing.T) {
+	const firstOnDisk, total = 2, 12
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/stream") {
+			from, _ := strconv.Atoi(r.URL.Query().Get("from"))
+			limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+			page := server.LogPageBody{FirstAvailable: firstOnDisk, TotalLines: total}
+			for n := max(from, firstOnDisk); n < total && len(page.Lines) < min(limit, 3); n++ { // small pages
+				page.Lines = append(page.Lines, server.LogLineEntry{N: int64(n), Text: strconv.Itoa(n)})
+			}
+			_ = json.NewEncoder(w).Encode(page)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "event: line\ndata: {\"n\":8,\"text\":\"8\"}\n\n")
+		fmt.Fprint(w, "event: line\ndata: {\"n\":10,\"text\":\"10\"}\n\n")
+		fmt.Fprint(w, "event: dropped\ndata: {\"after\":11,\"count\":2}\n\n")
+		fmt.Fprint(w, "event: done\ndata: {\"finalLine\":10,\"status\":\"ended\"}\n\n")
+	}))
+	defer srv.Close()
+
+	var got []string
+	done, err := followRunLog(t.Context(), apiclient.New(srv.URL, ""), "task", "run-1", 0, testFollowPace, func(l server.LogLineEntry) {
+		got = append(got, l.Text)
+	})
+	require.NoError(t, err)
+	assert.True(t, done)
+	assert.Equal(t, []string{"2", "3", "4", "5", "6", "7", "8", "9", "10", "11"}, got)
 }

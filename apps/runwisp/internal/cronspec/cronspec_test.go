@@ -590,3 +590,8 @@ func TestNeverFires(t *testing.T) {
 		assert.Equal(t, want, NeverFires(spec), spec)
 	}
 }
+
+// cron users write it, and it has a key of its own here.
+func TestRebootPointsToRunOnStart(t *testing.T) {
+	assert.ErrorContains(t, Validate("@reboot", ""), `run_on_start = "boot"`)
+}

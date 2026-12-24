@@ -32,6 +32,7 @@ func EnsureCronInclude(rootTOML []byte, patterns []string) (out []byte, added []
 		return nil, nil, errors.New("no include_cron patterns to wire")
 	}
 
+	rootTOML = config.TrimBOM(rootTOML)
 	var probe struct {
 		Daemon struct {
 			IncludeCron []string `toml:"include_cron"`

@@ -35,6 +35,24 @@ flag (`flag`). Entries can also have a default, a list of choices, a type, and
 help text. The [`params`](/configuration/tasks/#params) reference lists every
 key and rule.
 
+### Where the values go
+
+`arg`, `option`, and `flag` values are added after the words of the last command
+in [`run`](/configuration/tasks/#run), in the order you declare them. A comment, a
+redirect, or a `;` at the end doesn't matter:
+
+```toml title="runwisp.toml"
+[tasks.report]
+run = "cd /srv/app && ./report.sh > report.txt   # weekly"
+params = [{ option = "--level", default = "high" }]
+# runs: cd /srv/app && ./report.sh --level high > report.txt
+```
+
+When `run` ends with something else, such as `./report.sh && echo done` or a
+loop, use `env` parameters and put the variable where you need it
+(`./report.sh --level "$LEVEL" && echo done`). `runwisp validate` warns about
+such tasks, and a run fails instead of losing a value it has nowhere to put.
+
 Parameters are only declared in `runwisp.toml`. The Web UI, TUI, and API can
 fill in values, but can't add parameters or change the command.
 

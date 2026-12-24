@@ -6,6 +6,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -1925,5 +1926,25 @@ func TestLoad_ServiceErrorsSayService(t *testing.T) {
 	for _, key := range []string{`timeout = "soon"`, `restart_delay = "soon"`, `graceful_stop = "-1s"`} {
 		_, err := loadTOML(t, "[services.web]\nrun = \"x\"\n"+key+"\n")
 		require.ErrorContains(t, err, "for service")
+	}
+}
+
+// Notepad and other Windows editors start a file with one.
+func TestLoadIgnoresByteOrderMark(t *testing.T) {
+	assert.Len(t, mustLoadTOML(t, "\ufeff[tasks.a]\nrun = \"true\"\n").Tasks, 1)
+}
+
+func TestWarnings_ParamsNeedACommandAtTheEnd(t *testing.T) {
+	for _, tc := range []struct {
+		run, param string
+		warn       bool
+	}{
+		{"greet.sh", `arg = "who"`, false},
+		{"greet.sh && echo done", `arg = "who"`, true},
+		{"for i in 1 2; do greet.sh; done", `option = "--who"`, true},
+		{"greet.sh && echo done", `env = "WHO"`, false},
+	} {
+		cfg := mustLoadTOML(t, fmt.Sprintf("[tasks.a]\nrun = %q\nparams = [{ %s }]\n", tc.run, tc.param))
+		assert.Equal(t, tc.warn, strings.Contains(strings.Join(Warnings(cfg), "\n"), `params of "a" may not work`), tc.run)
 	}
 }

@@ -20,6 +20,7 @@ import (
 	"log/slog"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/shellargs"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/textutil"
 )
 
@@ -209,7 +210,10 @@ func (b *ComposeBackend) Start(ctx context.Context, task *model.Task, run *model
 		slot, containerName = b.claimRunSlot(ctx, ce, task, instanceIndex, runID)
 	}
 
-	args := buildComposeArgs(ce, task, run, b.fingerprint, containerName, b.podmanCompose)
+	args, err := buildComposeArgs(ce, task, run, b.fingerprint, containerName, b.podmanCompose)
+	if err != nil {
+		return nil, err
+	}
 	cmd := exec.CommandContext(ctx, b.dockerCmd, args...)
 	if ce.WorkingDir != "" {
 		cmd.Dir = ce.WorkingDir
@@ -377,7 +381,7 @@ func (b *ComposeBackend) removeContainers(ctx context.Context, ids []string) err
 
 // buildComposeArgs assembles the argv after the docker binary. Variables go in
 // as value-less `-e KEY` flags, so no value ever appears on argv.
-func buildComposeArgs(ce *model.ComposeExecution, task *model.Task, run *model.Run, fingerprint, containerName string, podmanCompose bool) []string {
+func buildComposeArgs(ce *model.ComposeExecution, task *model.Task, run *model.Run, fingerprint, containerName string, podmanCompose bool) ([]string, error) {
 	args := composeProjectArgs(ce)
 	switch {
 	case ce.Mode == model.ComposeModeStack && podmanCompose:
@@ -386,13 +390,13 @@ func buildComposeArgs(ce *model.ComposeExecution, task *model.Task, run *model.R
 	case ce.Mode == model.ComposeModeStack:
 		args = append(args, "up", "--abort-on-container-exit", "--no-log-prefix")
 	case ce.Mode == model.ComposeModeExec:
-		args = appendComposeExecArgs(args, ce, task, run)
+		return appendComposeExecArgs(args, ce, task, run)
 	case podmanCompose:
 		args = appendPodmanComposeRunArgs(args, ce, task, run, fingerprint, containerName)
 	default:
 		args = appendComposeRunArgs(args, ce, task, run, fingerprint, containerName)
 	}
-	return args
+	return args, nil
 }
 
 func composeProjectArgs(ce *model.ComposeExecution) []string {
@@ -416,21 +420,22 @@ func composeProjectArgs(ce *model.ComposeExecution) []string {
 // because with a TTY stderr folds into stdout and every line gains a trailing
 // \r. `sh -e` makes a script fail at its first failing line, as in the shell
 // backend.
-func appendComposeExecArgs(args []string, ce *model.ComposeExecution, task *model.Task, run *model.Run) []string {
+func appendComposeExecArgs(args []string, ce *model.ComposeExecution, task *model.Task, run *model.Run) ([]string, error) {
 	args = append(args, "exec", "-T")
 
 	for _, kv := range composeEnvFlags(task, run) {
 		args = append(args, "-e", kv)
 	}
 
-	// Parameters are appended shell-quoted, as in the shell backend. sh is POSIX,
-	// so appendArgTokens cannot refuse them.
-	script, _ := appendArgTokens(composeExecShell, ce.Command, model.ParamArgTokens(task.Parameters, runParams(run)))
+	script, err := shellargs.Append(composeExecShell, ce.Command, model.ParamArgTokens(task.Parameters, runParams(run)))
+	if err != nil {
+		return nil, err
+	}
 
 	if _, runID := runSlot(run); runID != "" {
 		args = append(args, "-e", runIDEnvKey+"="+runID)
 	}
-	return append(args, ce.Service, composeExecShell, "-e", "-c", script)
+	return append(args, ce.Service, composeExecShell, "-e", "-c", script), nil
 }
 
 func appendComposeRunArgs(args []string, ce *model.ComposeExecution, task *model.Task, run *model.Run, fingerprint, containerName string) []string {

@@ -9,6 +9,7 @@
 package services
 
 import (
+	"errors"
 	"fmt"
 	"time"
 )
@@ -104,12 +105,15 @@ func (s *Supervisor) SetHealthyAfter(healthyAfter time.Duration) {
 
 func (s *Supervisor) Instances() int { return s.instances }
 
+// ErrNoSuchInstance: the service runs fewer instances than that.
+var ErrNoSuchInstance = errors.New("no such instance")
+
 // Reserve takes the requested slot, or the lowest free one when requested is nil.
 func (s *Supervisor) Reserve(requested *int) (int, error) {
 	if requested != nil {
 		idx := *requested
 		if idx < 0 || idx >= s.instances {
-			return 0, fmt.Errorf("instance index %d out of range [0,%d) for service %s", idx, s.instances, s.taskName)
+			return 0, fmt.Errorf("%w: index %d out of range [0,%d) for service %s", ErrNoSuchInstance, idx, s.instances, s.taskName)
 		}
 		if s.slot(idx).live {
 			return 0, fmt.Errorf("instance %d already live for service %s", idx, s.taskName)

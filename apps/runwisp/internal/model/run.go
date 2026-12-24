@@ -181,6 +181,8 @@ type Run struct {
 	Message *string `json:"message,omitempty" doc:"On a reply to an agent chat: what the operator wrote. Absent on other runs, also on one that goes on after a late answer."`
 	// WaitingSince is when the agent asked a person something; nil once answered.
 	WaitingSince *time.Time `json:"waitingSince,omitempty" doc:"Set while the run's agent waits for a person to allow or refuse something: since when. See the run's chat."`
+	// RetryAt is when a failed run is tried again; nil once that is settled.
+	RetryAt *time.Time `json:"-"`
 	// Reply continues the chat in a reply run. In memory only: an answer the
 	// daemon didn't get to is asked for again.
 	Reply *ChatReply `json:"-"`
@@ -261,6 +263,7 @@ func (r *Run) Copy() *Run {
 	cpy.AgentSession = clone(r.AgentSession)
 	cpy.Message = clone(r.Message)
 	cpy.WaitingSince = clone(r.WaitingSince)
+	cpy.RetryAt = clone(r.RetryAt)
 	cpy.SkipStreak = clone(r.SkipStreak)
 	cpy.Params = maps.Clone(r.Params)
 	return &cpy

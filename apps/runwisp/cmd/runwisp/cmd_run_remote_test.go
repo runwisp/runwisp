@@ -98,7 +98,7 @@ func TestRunExecViaRemote_StreamsAndPropagatesExitCode(t *testing.T) {
 	assert.Equal(t, int32(1), stub.authCount.Load(), "exactly one CHAP handshake")
 
 	// The minted token is cached for reuse.
-	assert.Equal(t, freshToken, loadCachedToken(srv.URL))
+	assert.Equal(t, freshToken, loadCachedToken(srv.URL, ""))
 }
 
 func TestRunExecViaRemote_SuccessReturnsZero(t *testing.T) {
@@ -122,13 +122,29 @@ func TestRunExecViaRemote_ReauthOnExpiredToken(t *testing.T) {
 	defer srv.Close()
 
 	// Seed a cached (stale) token; the first trigger 401s and we re-handshake.
-	storeCachedToken(srv.URL, "", stale)
+	storeCachedToken(srv.URL, "pw", stale)
 
 	code, err := runExecViaRemote(t.Context(), "backup", srv.URL, "pw", false, false, nil)
 	require.NoError(t, err)
 	assert.Equal(t, 0, code)
 	assert.True(t, stub.staleRejected.Load(), "the stale token must have been rejected once")
 	assert.Equal(t, int32(1), stub.authCount.Load(), "exactly one re-authentication")
+}
+
+// Someone who mistypes a password, or tries out the viewer one, must not run on
+// the admin session an earlier login left in the cache.
+func TestConnectRemote_AnotherPasswordIgnoresTheCachedSession(t *testing.T) {
+	useTempCacheDir(t)
+	srv := fakeDaemon{authRequired: true, password: "s3cret"}.start(t)
+
+	_, err := connectRemote(t.Context(), srv.URL, "s3cret")
+	require.NoError(t, err)
+	_, err = connectRemote(t.Context(), srv.URL, "nope")
+	require.Error(t, err)
+
+	client, err := connectRemote(t.Context(), srv.URL, "")
+	require.NoError(t, err, "without a password the last admin session is reused")
+	assert.Equal(t, freshToken, client.Token())
 }
 
 func TestRunExecViaRemote_Detach(t *testing.T) {

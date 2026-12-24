@@ -119,6 +119,13 @@ func TestComposeExec_StopThatCannotSignalSaysSo(t *testing.T) {
 
 func TestComposeExec_RunIDReachesTheContainer(t *testing.T) {
 	ce := &model.ComposeExecution{Service: "app", Mode: model.ComposeModeExec, Command: "true"}
-	args := strings.Join(buildComposeArgs(ce, &model.Task{}, &model.Run{ID: "run-1"}, "", "", false), " ")
+	args := strings.Join(composeArgs(t, ce, &model.Task{}, &model.Run{ID: "run-1"}, "", "", false), " ")
 	assert.Contains(t, args, "-e "+runIDEnvKey+"=run-1 app")
+}
+
+func composeArgs(t *testing.T, ce *model.ComposeExecution, task *model.Task, run *model.Run, fingerprint, containerName string, podmanCompose bool) []string {
+	t.Helper()
+	args, err := buildComposeArgs(ce, task, run, fingerprint, containerName, podmanCompose)
+	require.NoError(t, err)
+	return args
 }

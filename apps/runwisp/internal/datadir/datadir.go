@@ -150,6 +150,9 @@ type DaemonLock struct {
 // releases it when the process dies, SIGKILL included, so there is no stale PID
 // to detect.
 func AcquireDaemonLock(dataDir string) (*DaemonLock, error) {
+	if err := EnsureDir(dataDir); err != nil {
+		return nil, err
+	}
 	return acquireDaemonLock(dataDir, nil)
 }
 

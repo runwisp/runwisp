@@ -143,14 +143,15 @@ anotherbogus = 2
 	assert.NotEqual(t, doc.Errors[0].Line, doc.Errors[1].Line, "each error must carry its own source location")
 }
 
-// TestValidateCreatesNoDataDir guards the SDK, which validates on every
-// schedule() from the app's working directory: that may be read-only.
-func TestValidateCreatesNoDataDir(t *testing.T) {
+// Only what writes to the data dir makes one. The SDK validates on every
+// schedule() from the app's working directory, which may be read-only, and
+// `list` or `status` in some folder must not leave a .runwisp behind.
+func TestPreRunCreatesNoDataDir(t *testing.T) {
 	saved := flags
 	t.Cleanup(func() { flags = saved })
 	flags.DataDir = filepath.Join(t.TempDir(), "data")
 
-	require.NoError(t, validateCmd.PersistentPreRunE(validateCmd, nil))
+	require.NoError(t, rootCmd.PersistentPreRunE(validateCmd, nil))
 	assert.NoDirExists(t, flags.DataDir)
 }
 

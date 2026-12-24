@@ -95,3 +95,17 @@ func TestPushTemplates_EscapeUntrustedFields(t *testing.T) {
 		})
 	}
 }
+
+// An exit code of 0 on a run that is still going reads as a success.
+func TestWebhookTemplate_ExitCodeOnlyOnceEnded(t *testing.T) {
+	for _, exit := range []*int{nil, new(3)} {
+		ev := &notify.Event{Kind: notify.KindRunLongRunning, TaskName: "t", Run: &model.Run{ID: "1", TaskName: "t", Exit: exit}}
+		run, ok := renderPush(t, "webhook", TemplateContext{}, ev)["run"].(map[string]any)
+		require.True(t, ok)
+		code, sent := run["exit_code"]
+		assert.Equal(t, exit != nil, sent)
+		if sent {
+			assert.EqualValues(t, *exit, code)
+		}
+	}
+}

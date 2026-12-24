@@ -160,6 +160,10 @@ func (m *defaultTaskManager) recordRunOutcome(task *model.Task, run *model.Run, 
 	run.PeakMemoryBytes, run.CPUTimeMs = result.PeakMemoryBytes, result.CPUTimeMs
 	run.StdoutLines, run.StderrLines = result.StdoutLines, result.StderrLines
 	run.End(task, endReason, result.ExitCode, endTime)
+	if willRetry(task, run) {
+		// Stored with the end, so a daemon that dies while waiting still retries.
+		run.RetryAt = new(endTime.Add(retry.ComputeRetryDelay(task, run.RetryAttempt)))
+	}
 
 	m.persistence.PersistExisting(run)
 	// publishTerminal's barrier. It also stores the log path, from which notify
@@ -259,31 +263,37 @@ func (m *defaultTaskManager) reapRetiredTaskState(task *model.Task, ts *taskStat
 	}
 }
 
+// willRetry is false for a task run the station triggered: the station owns its
+// retries.
+func willRetry(task *model.Task, run *model.Run) bool {
+	return !task.Kind.IsService() && run.TriggeredBy != model.TriggeredByStation && retry.ShouldRetry(task, run)
+}
+
 // scheduleFollowup starts the retry or restart the task's policy asks for.
-// Station-triggered task runs never retry here, since the station owns their
-// retries. Services always restart here. retryStop closes when the task is stopped
-// or removed, which ends a retry waiting out its delay.
+// retryStop closes when the task is stopped or removed, which ends a retry waiting
+// out its delay.
 func (m *defaultTaskManager) scheduleFollowup(task *model.Task, run *model.Run, nextRestartAttempt int, retryStop <-chan struct{}) {
-	if run.TriggeredBy == model.TriggeredByStation && !task.Kind.IsService() {
-		return
-	}
 	copiedRun := run.Copy()
 	switch {
-	case retry.ShouldRestart(task, run):
+	case task.Kind.IsService() && retry.ShouldRestart(task, run):
 		m.wg.Add(1)
 		go func() {
 			defer crashguard.Guard()
 			defer m.wg.Done()
 			m.scheduleRestart(task, copiedRun, nextRestartAttempt)
 		}()
-	case retry.ShouldRetry(task, run):
-		m.wg.Add(1)
-		go func() {
-			defer crashguard.Guard()
-			defer m.wg.Done()
-			m.scheduleRetry(task, copiedRun, retryStop)
-		}()
+	case copiedRun.RetryAt != nil:
+		m.startRetry(task, copiedRun, retryStop)
 	}
+}
+
+func (m *defaultTaskManager) startRetry(task *model.Task, failedRun *model.Run, stop <-chan struct{}) {
+	m.wg.Add(1)
+	go func() {
+		defer crashguard.Guard()
+		defer m.wg.Done()
+		m.scheduleRetry(task, failedRun, stop)
+	}()
 }
 
 // publishRun's errMsg becomes RunEvent.Error, the notification body for runs that

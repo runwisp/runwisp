@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -258,4 +259,23 @@ func TestRunList_CronChangedFooter(t *testing.T) {
 
 	out := runListString(t, f)
 	assert.Contains(t, out, "⚠ A crontab changed: /etc/cron.d/app. Run `runwisp reload` to apply it.")
+}
+
+// "(manual)" for a task that starts itself sends people looking for a bug.
+func TestRunList_RunOnStart(t *testing.T) {
+	out := runListString(t, Flags{CfgFile: writeConfig(t, `
+[tasks.every]
+run = "true"
+run_on_start = "daemon"
+
+[tasks.boot]
+run = "true"
+run_on_start = "boot"
+
+[tasks.hand]
+run = "true"
+`)})
+	for task, when := range map[string]string{"every": "(at daemon start)", "boot": "(at boot)", "hand": "(manual)"} {
+		assert.Regexp(t, `(?m)^`+task+`\s.*`+regexp.QuoteMeta(when), out)
+	}
 }

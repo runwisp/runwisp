@@ -375,6 +375,12 @@ func remoteRateLimitedError(baseURL string) error {
 }
 
 func remoteUnreachableError(baseURL string, cause error) error {
+	if !strings.HasPrefix(baseURL, "http://") && !strings.HasPrefix(baseURL, "https://") {
+		return &userFacingError{
+			title:   fmt.Sprintf("%q is not a daemon URL", baseURL),
+			details: "Start it with http:// or https://, for example http://" + baseURL + ".",
+		}
+	}
 	return &userFacingError{
 		title: fmt.Sprintf("daemon at %s is not reachable (%v)", baseURL, cause),
 		details: "Check that:\n" +

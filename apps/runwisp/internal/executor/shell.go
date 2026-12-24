@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/shellargs"
 )
 
 type ShellBackend struct{}
@@ -38,7 +39,7 @@ func (b *ShellBackend) Start(ctx context.Context, task *model.Task, run *model.R
 	}
 	// Parameters are env (resolveHostProcess) and argv tokens. The tokens are
 	// shell-quoted, so a supplied value can never break out into the shell.
-	script, err := appendArgTokens(shellPath, wrapScriptUmask(shell.Umask, shell.Script), model.ParamArgTokens(task.Parameters, runParams(run)))
+	script, err := shellargs.Append(shellPath, wrapScriptUmask(shell.Umask, shell.Script), model.ParamArgTokens(task.Parameters, runParams(run)))
 	if err != nil {
 		return nil, err
 	}
@@ -285,29 +286,6 @@ func wrapScriptUmask(umask, script string) string {
 		return script
 	}
 	return "umask " + umask + "\n" + script
-}
-
-// appendArgTokens appends parameter tokens to a script, quoted for shellPath so
-// an API-supplied value is never interpreted. A shell whose quoting RunWisp
-// doesn't know refuses them.
-//
-// Trailing whitespace must go first: after a `run` block's final newline the
-// tokens would be a command of their own, so the value `id` would run `id`.
-func appendArgTokens(shellPath, script string, tokens []string) (string, error) {
-	if len(tokens) == 0 {
-		return script, nil
-	}
-	var b strings.Builder
-	b.WriteString(strings.TrimRight(script, " \t\r\n"))
-	for _, t := range tokens {
-		q, ok := model.QuoteShellArg(shellPath, t)
-		if !ok {
-			return "", fmt.Errorf("shell %q does not take arg or option parameters: RunWisp cannot quote values for it safely", shellPath)
-		}
-		b.WriteByte(' ')
-		b.WriteString(q)
-	}
-	return b.String(), nil
 }
 
 func exitCodeFromError(err error) int {

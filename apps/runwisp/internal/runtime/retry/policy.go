@@ -51,8 +51,7 @@ func ShouldRestart(task *model.Task, run *model.Run) bool {
 	}
 }
 
-// ShouldRetry is for tasks only. scheduleFollowup asks ShouldRestart first, so a
-// service never gets here.
+// ShouldRetry is for tasks only; services restart instead.
 func ShouldRetry(task *model.Task, run *model.Run) bool {
 	if task.RetryAttempts <= 0 || !shouldReRun(task, run) || run.IsReply() {
 		return false

@@ -4,7 +4,9 @@
 package runtime
 
 import (
+	"bytes"
 	"errors"
+	"log/slog"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -840,4 +842,25 @@ func TestIsServiceStopped_RemovedService(t *testing.T) {
 
 	djm.RemoveTask("svc")
 	assert.True(t, djm.isServiceStopped("svc"))
+}
+
+// Lowering `instances` recycles the service, and the slots that no longer exist
+// must go quietly: an error in the daemon log reads like a broken reload.
+func TestFewerInstancesLogsNoFailedRestart(t *testing.T) {
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	synctest.Test(t, func(t *testing.T) {
+		djm, _, eb := newGatedManager(t)
+		djm.UpsertTask(serviceTask("svc", 3))
+		started := watchRuns(eb, events.EventRunStarted)
+		require.NoError(t, djm.StartServiceInstances("svc", model.TriggeredByService))
+		started.waitFor(t, 3)
+
+		djm.UpsertTask(serviceTask("svc", 1))
+		require.NoError(t, djm.RestartServiceInstances("svc"))
+		time.Sleep(time.Hour)
+	})
+	assert.NotContains(t, logs.String(), "Restart failed")
 }

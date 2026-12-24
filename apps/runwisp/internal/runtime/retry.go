@@ -10,23 +10,25 @@ import (
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/runtime/retry"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/runtime/services"
 )
 
-// scheduleRetry waits out the delay, then triggers a new run. stop closes when the
-// task is stopped or removed first.
+// scheduleRetry waits until failedRun.RetryAt, then triggers a new run. stop closes
+// when the task is stopped or removed first. A shutdown leaves RetryAt set, for
+// the next boot to retry.
 func (m *defaultTaskManager) scheduleRetry(task *model.Task, failedRun *model.Run, stop <-chan struct{}) {
 	if m.isShutdown.Load() {
 		return
 	}
 
-	delay := retry.ComputeRetryDelay(task, failedRun.RetryAttempt)
-	slog.Info("Scheduling retry", "attempt", failedRun.RetryAttempt+1, "max", task.RetryAttempts, "task", task.Name, "delay", delay)
+	// Never longer than the task's own delay: after a reboot the clock may be off.
+	delay := min(max(failedRun.RetryAt.Sub(m.clock()), 0), retry.ComputeRetryDelay(task, failedRun.RetryAttempt))
+	slog.Info("Scheduling retry", "attempt", failedRun.RetryAttempt+1, "max", task.RetryAttempts, "task", task.Name, "delay", delay.Round(time.Millisecond))
 
 	if !m.waitForDelay(delay, stop) {
-		return
-	}
-
-	if m.isShutdown.Load() {
+		if m.shutdownCtx.Err() == nil {
+			m.settleRetry(failedRun)
+		}
 		return
 	}
 
@@ -38,9 +40,19 @@ func (m *defaultTaskManager) scheduleRetry(task *model.Task, failedRun *model.Ru
 		Params:  model.SuppliedFromResolved(task.Parameters, failedRun.Params),
 		Overlay: failedRun.Overlay,
 	})
-	if err != nil && !errors.Is(err, ErrShuttingDown) {
+	if errors.Is(err, ErrShuttingDown) {
+		return
+	}
+	if err != nil {
 		slog.Error("Retry failed", "task", task.Name, "attempt", failedRun.RetryAttempt+1, "err", err)
 	}
+	m.settleRetry(failedRun)
+}
+
+// settleRetry records that no retry of the run is owed any more.
+func (m *defaultTaskManager) settleRetry(failedRun *model.Run) {
+	failedRun.RetryAt = nil
+	m.persistence.PersistExisting(failedRun)
 }
 
 func (m *defaultTaskManager) scheduleRestart(task *model.Task, previousRun *model.Run, attempt int) {
@@ -73,7 +85,8 @@ func (m *defaultTaskManager) scheduleRestart(task *model.Task, previousRun *mode
 	}
 
 	_, err := m.TriggerRunWithOptions(task.Name, options)
-	if err != nil && !errors.Is(err, ErrShuttingDown) {
+	// A reload may have lowered `instances` below this slot in the meantime.
+	if err != nil && !errors.Is(err, ErrShuttingDown) && !errors.Is(err, services.ErrNoSuchInstance) {
 		slog.Error("Restart failed", "task", task.Name, "instance", previousRun.InstanceIndex, "err", err)
 	}
 }

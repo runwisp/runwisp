@@ -43,6 +43,7 @@ func runFromRow(s sqlcdb.Run) model.Run {
 		AgentSession:    s.AgentSession,
 		Message:         s.Message,
 		WaitingSince:    s.WaitingSince,
+		RetryAt:         s.RetryAt,
 	}
 }
 
@@ -130,6 +131,7 @@ func runToUpdateParams(r *model.Run) sqlcdb.UpdateRunParams {
 		AgentSession:    r.AgentSession,
 		Message:         r.Message,
 		WaitingSince:    utcPtr(r.WaitingSince),
+		RetryAt:         utcPtr(r.RetryAt),
 	}
 }
 

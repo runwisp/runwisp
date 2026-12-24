@@ -79,6 +79,8 @@ type Querier interface {
 	// Replies to an agent chat are talk about a run, not runs of the task.
 	GetRunSummary(ctx context.Context) (GetRunSummaryRow, error)
 	GetRunningRuns(ctx context.Context) ([]Run, error)
+	// A crash can come between creating the retry and clearing retry_at.
+	GetRunsAwaitingRetry(ctx context.Context) ([]Run, error)
 	// The rows of one runs-list page, whose ids QueryRuns selects (run_list.go).
 	GetRunsByIDs(ctx context.Context, ids []string) ([]Run, error)
 	// SPDX-FileCopyrightText: PoppyCake, s.r.o.
@@ -132,6 +134,7 @@ type Querier interface {
 	// classification: a task that demoted 'crashed' from its `failures` would
 	// mis-tag its own boot-marked orphans, but that combination is exotic and the
 	// alternative (loading every task's policy in the recovery path) is not worth it.
+	// A run started after the daemon's last known sign of life lasted no time at all.
 	MarkCrashedRuns(ctx context.Context, endedAt *time.Time) (int64, error)
 	MarkNotificationRead(ctx context.Context, arg MarkNotificationReadParams) (int64, error)
 	MarkNotificationUnread(ctx context.Context, id string) (int64, error)

@@ -23,25 +23,21 @@ func tokenCachePath() (string, error) {
 	return runwispCacheFile("tokens.json")
 }
 
-// loadCachedToken returns "" when no admin token is cached or it is known to be
-// expired. A token whose expiry can't be read (an older daemon's JWT) is returned
-// as-is, or every call to that daemon would redo the handshake.
-func loadCachedToken(baseURL string) string {
-	return loadCacheEntry(apiclient.NormalizeBaseURL(baseURL))
-}
-
-// loadCachedViewerToken looks a read-only session up by the password that opened
-// it, so a later admin login to the same URL never inherits it.
-func loadCachedViewerToken(baseURL, password string) string {
-	return loadCacheEntry(viewerCacheKey(baseURL, password))
-}
-
-func loadCacheEntry(key string) string {
+// loadCachedToken returns the session password opened, so a mistyped password
+// never rides on an earlier login. Without a password it returns the last admin
+// session. It is "" when there is none or it is known to be expired. A token
+// whose expiry can't be read (an older daemon's JWT) is returned as-is, or every
+// call to that daemon would redo the handshake.
+func loadCachedToken(baseURL, password string) string {
 	path, err := tokenCachePath()
 	if err != nil {
 		return ""
 	}
-	token := loadJSONCacheMap[string](path)[key]
+	cache := loadJSONCacheMap[string](path)
+	if len(cache) == 0 {
+		return ""
+	}
+	token := cache[tokenCacheKey(baseURL, password)]
 	if expiry, ok := auth.TokenExpiry(token); ok && !time.Now().Add(cacheSkew).Before(expiry) {
 		return ""
 	}
@@ -55,17 +51,21 @@ func storeCachedToken(baseURL, password, token string) {
 	if err != nil {
 		return
 	}
-	key := apiclient.NormalizeBaseURL(baseURL)
-	if auth.IsViewerToken(token) {
-		key = viewerCacheKey(baseURL, password)
+	if password != "" {
+		storeJSONCacheEntry(path, "token", tokenCacheKey(baseURL, password), token)
 	}
-	storeJSONCacheEntry(path, "token", key, token)
+	if !auth.IsViewerToken(token) {
+		storeJSONCacheEntry(path, "token", tokenCacheKey(baseURL, ""), token)
+	}
 }
 
-// viewerCacheKey binds a viewer token to its password. It uses the CHAP KDF
-// salted with the URL, so the cache file is no better an offline oracle for the
-// password than a sniffed exchange.
-func viewerCacheKey(baseURL, password string) string {
+// tokenCacheKey binds a token to its password with the CHAP KDF salted with the
+// URL, so the cache file is no better an offline oracle for the password than a
+// sniffed exchange.
+func tokenCacheKey(baseURL, password string) string {
 	url := apiclient.NormalizeBaseURL(baseURL)
-	return url + " viewer " + chap.Response(password, url)
+	if password == "" {
+		return url
+	}
+	return url + " password " + chap.Response(password, url)
 }

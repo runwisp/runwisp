@@ -37,6 +37,9 @@ type specParser struct {
 }
 
 func (p specParser) Parse(spec string) (cron.Schedule, error) {
+	if body := fieldsAfterTZ(spec); len(body) == 1 && strings.EqualFold(body[0], "@reboot") {
+		return nil, errors.New(`@reboot is not a schedule; set run_on_start = "boot" instead of cron`)
+	}
 	sched, err := p.inner.Parse(wrappedDowRanges(spec))
 	if err != nil {
 		return nil, err

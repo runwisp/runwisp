@@ -2,7 +2,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
 <script lang="ts">
-    import { untrack } from "svelte";
+    import { tick, untrack } from "svelte";
     import { ansiLineToHtml } from "../log-console/ansi.js";
     import AnsiLine from "../log-console/AnsiLine.svelte";
     import FrameHistoryBlock from "../log-console/FrameHistoryBlock.svelte";
@@ -108,7 +108,7 @@
     // horizontal scroll surface is sized without per-line DOM reflow.
     let charWidth = $state(8);
     // True while the viewport is pinned to the end of the log: new lines scroll
-    // into view. Scrolling away from the bottom turns it off.
+    // into view. Scrolling up from the bottom turns it off.
     let followTail = $state(untrack(() => !startAtTop));
     let isStreaming = $derived(!cache.finished && cache.totalLines > 0);
 
@@ -137,10 +137,13 @@
         charWidth: () => charWidth,
     });
 
-    // Line-text white-space model: wrapped lines break anywhere (so a long
-    // token wraps mid-word the way a terminal would), unwrapped lines stay on
-    // one horizontal-scrolling row.
-    let lineTextClass = $derived(wrap ? "break-anywhere whitespace-pre-wrap" : "whitespace-pre");
+    // Line-text white-space model: wrapped lines break at the last column, also
+    // mid-word, the way a terminal does. wrappedRows counts rows the same way, so
+    // breaking at words instead would draw a line over the next one. Unwrapped
+    // lines stay on one horizontal-scrolling row.
+    let lineTextClass = $derived(
+        wrap ? "[line-break:anywhere] whitespace-break-spaces" : "whitespace-pre",
+    );
 
     // Convert a global line number to a pixel Y position. Lines below an open
     // history block are pushed down by the block's height (single expansion).
@@ -301,11 +304,34 @@
 
     function onScroll(e: Event & { currentTarget: EventTarget & HTMLDivElement }) {
         const target = e.currentTarget;
+        const movedUp = target.scrollTop < scrollTop;
         scrollTop = target.scrollTop;
 
+        // Lines can arrive between scrolling to the end and this event, so being
+        // short of the end only means the reader left it if they moved up.
         const distanceFromBottom = target.scrollHeight - target.scrollTop - target.clientHeight;
-        followTail = distanceFromBottom < lineHeight * 2;
+        followTail = distanceFromBottom < lineHeight * 2 || (followTail && !movedUp);
+
+        const line = cache.firstAvailableLine + layout.offsetAt(scrollRows);
+        anchor = { line, offset: Math.min(scrollTop - lineTop(line), lineHeight - 1) };
     }
+
+    // The line at the top of the viewport, plain on purpose: it is only read
+    // when the line heights change.
+    let anchor: { line: number; offset: number } | null = null;
+
+    // Turning wrapping on or off, or a resize that wraps lines elsewhere, moves
+    // every line. Keep the reader where they were, once the new heights are in
+    // the DOM: until then the browser would clamp the scroll position.
+    $effect(() => {
+        void layout.columns;
+        void tick().then(() => {
+            if (!containerEl) return;
+            if (followTail) scrollToBottom();
+            else if (anchor) containerEl.scrollTop = lineTop(anchor.line) + anchor.offset;
+            scrollTop = containerEl.scrollTop;
+        });
+    });
 
     function scrollToBottom() {
         if (containerEl) containerEl.scrollTop = containerEl.scrollHeight;

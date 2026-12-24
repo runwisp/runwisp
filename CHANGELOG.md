@@ -59,6 +59,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `include_cron` reads files in `/etc/cron.d` that are symlinks owned by root.
 - Tasks and crontabs can use accounts from LDAP or SSSD.
 - On Fedora, RHEL, Amazon Linux and Arch, jobs in `/etc/anacrontab` no longer run twice after a take-over.
+- A retry that is waiting when RunWisp stops or crashes still runs after the next start.
+- `runwisp run` and `runwisp logs -f` no longer skip lines when a task prints a lot at once.
+- Param values reach your command when `run` ends with a comment or `;`. `runwisp validate` warns when they would go to the wrong one, such as the `echo` in `backup.sh && echo done`.
+- Commands with `--url` use the password you give them, even if you logged in with another one before.
+- In the web UI's log, long wrapped lines no longer overlap, turning wrap on or off keeps your place, and the view keeps following a run that prints quickly.
+- A run cut off by a crash no longer counts the time RunWisp was down, and webhooks send `exit_code` only once a run has ended.
+- `runwisp list` shows when a `run_on_start` task runs, and commands that only read no longer create a `.runwisp` folder.
+- `runwisp import` reads `%%` in systemd units as a plain `%`, and points out placeholders such as `%h` that it can't fill in.
+- A `runwisp.toml` saved by a Windows editor with a byte order mark loads, and the errors for `cron = "@reboot"` and a `--url` without `http://` say what to write instead.
+- Lowering a service's `instances` no longer logs a false "Restart failed" error.
 
 ## [1.14.0] - 2026-12-15
 

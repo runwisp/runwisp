@@ -76,20 +76,12 @@ Machine-readable reference for agents: https://docs.runwisp.com/llms.txt`,
 	SilenceUsage:  true,
 	SilenceErrors: true,
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
-		if err := resolveFlags(cmd); err != nil {
-			return err
-		}
-		// Bare `runwisp` may only attach or fail for want of a config; runDefault makes
-		// the data dir once it needs one.
-		if cmd == cmd.Root() {
-			return nil
-		}
-		return datadir.EnsureDir(flags.DataDir)
+		return resolveFlags(cmd)
 	},
 }
 
-// resolveFlags finalizes the global flags without creating the data dir, for
-// commands that never touch it.
+// resolveFlags finalizes the global flags. It doesn't create the data dir: only
+// what writes to it does, so `list` or `status` leaves no .runwisp behind.
 func resolveFlags(cmd *cobra.Command) error {
 	if err := resolveLogConfig(); err != nil {
 		return err

@@ -70,7 +70,9 @@ retry_backoff  = "exponential"   # waits 10s, 20s, 40s, 80s
 No wait is ever longer than 5 minutes, whatever the backoff.
 
 Stopping the task while a retry is waiting cancels that retry and ends the
-chain. So does a reload that removes the task.
+chain. So does a reload that removes the task. A retry that is waiting when the
+daemon stops, restarts, or crashes still runs: at its planned time, or right
+after the next start if that time has passed.
 
 ### Retries in the history
 
