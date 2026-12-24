@@ -29,13 +29,14 @@ describe("RunDeepLink", () => {
             upsert,
         );
 
+        expect(link.isPending("A")).toBe(true); // before the lookup starts
         link.resolve("A", loaded);
         link.resolve("B", loaded);
         lookups.get("A")?.reject(new Error("404"));
         await Promise.resolve();
         await Promise.resolve();
 
-        expect(link.pending).toBe(true);
+        expect(link.isPending("B")).toBe(true);
         expect(link.notFound).toBe(false);
 
         const b = makeRun("B");
@@ -43,7 +44,7 @@ describe("RunDeepLink", () => {
         await Promise.resolve();
         await Promise.resolve();
 
-        expect(link.pending).toBe(false);
+        expect(link.isPending("B")).toBe(false);
         expect(link.notFound).toBe(false);
         expect(upsert).toHaveBeenCalledExactlyOnceWith(b);
     });
@@ -58,8 +59,12 @@ describe("RunDeepLink", () => {
         await Promise.resolve();
 
         expect(link.notFound).toBe(true);
-        expect(link.pending).toBe(false);
-        link.resolve("GONE", loaded);
+        expect(link.isPending("GONE")).toBe(false);
+        link.resolve("LOADED", loaded);
+        expect(link.notFound).toBe(false);
+        link.resolve("GONE", loaded); // going back to the dead link
+        expect(link.notFound).toBe(true);
+        expect(link.isPending("GONE")).toBe(false);
         expect(fetchRun).toHaveBeenCalledOnce();
     });
 });

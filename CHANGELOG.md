@@ -57,6 +57,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The overview counts every failing task and running run, not only the ones it lists. In the web UI it also shows a task's last run however old it is, and a task with a run in progress as running.
 - A run that was missed or skipped says why it never ran, and a service that has been up for long is no longer marked as unusually slow.
 - A next run names its time zone only when its clock differs from yours.
+- A link to an older run opens it in the web UI instead of showing an error page.
 - The web UI's search in run output finds matches in all of a task's runs, however old, and says when a search failed.
 - In the web UI's log, long wrapped lines no longer overlap, turning wrap on or off keeps your place, and the view keeps following a run that prints quickly.
 - Discord notifications show `*`, `_` and backticks in commands and output as they are.

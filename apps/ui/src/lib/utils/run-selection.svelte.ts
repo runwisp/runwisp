@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import { untrack } from "svelte";
 import type { Run } from "@runwisp/common";
 import { createRunActions } from "./run-actions";
 import type { LiveRuns } from "./live-runs.svelte";
@@ -27,7 +28,7 @@ interface RunSelectionOptions {
  */
 export function createRunSelection(opts: RunSelectionOptions) {
     const { source, deepLink } = opts.live;
-    let userSelectedRunId = $state<string | null>(null);
+    let userSelectedRunId = $state<string | null>(untrack(() => opts.getInitialRunId()));
     // The run the fallback landed on. It stays put while it's in the list, so a
     // run started elsewhere (a schedule, the CLI) doesn't yank the view to it;
     // only a run triggered here is picked, via getSelectRunId.
@@ -45,7 +46,10 @@ export function createRunSelection(opts: RunSelectionOptions) {
     );
 
     const deepLinkPending = $derived(
-        deepLink.pending && userSelectedRunId === opts.getInitialRunId(),
+        source.items.length > 0 &&
+            userSelectedRunId !== null &&
+            userSelectedRunId === opts.getInitialRunId() &&
+            deepLink.isPending(userSelectedRunId),
     );
 
     const selectedRunId = $derived.by(() => {

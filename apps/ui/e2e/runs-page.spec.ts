@@ -6,6 +6,7 @@ import {
     authHeaders,
     holdRoute,
     runIsDeleted,
+    runVerdict,
     seedEndedRun,
     triggerRunViaAPI,
 } from "./fixtures/api";
@@ -225,6 +226,28 @@ test.describe("runs page", () => {
         // been scrolled into the viewport.
         const activeRow = page.getByRole("main").locator('button.btn-scale[aria-current="true"]');
         await expect(activeRow).toBeInViewport({ timeout: 10_000 });
+    });
+
+    test("a deep-linked run past the loaded pages opens", async ({
+        authenticatedPage: page,
+        daemonState,
+    }) => {
+        const target = await seedEndedRun(page, "fail-task", daemonState.token);
+        await page.route(/\/api\/runs\?/, async (route) => {
+            const query = new URL(route.request().url()).searchParams;
+            const offset = Number(query.get("offset") ?? 0);
+            const items = Array.from({ length: Number(query.get("limit")) }, (_, i) => ({
+                ...target,
+                id: `01ZZZZZZZZZZZZZZZZZZ${String(999_999 - offset - i)}`,
+            }));
+            await route.fulfill({ json: { items, total: 1000 } });
+        });
+
+        await page.goto(`/tasks/fail-task/${target.id}`);
+
+        await expect(runVerdict(page, "failed")).toBeVisible();
+        await expect(page.getByText("fail-line-1")).toBeVisible();
+        expect(page.url()).toContain(target.id);
     });
 
     test("selecting an already-visible run does not scroll the list", async ({
