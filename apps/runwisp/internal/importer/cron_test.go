@@ -1127,6 +1127,9 @@ func TestDetectCronFlavor(t *testing.T) {
 		{name: "no dpkg", root: fstest.MapFS{}, want: CronFlavorUnknown},
 		{name: "dpkg without cron", root: fstest.MapFS{dpkgStatusPath: {Data: []byte(
 			"Package: cronie\nStatus: install ok installed\n")}}, want: CronFlavorUnknown},
+		{name: "cronie", root: fstest.MapFS{"usr/lib/systemd/system/crond.service": {}}, want: CronFlavorUnknown},
+		{name: "dcron", root: fstest.MapFS{"usr/lib/systemd/system/dcron.service": {}}, want: CronFlavorLenient},
+		{name: "systemd-cron", root: fstest.MapFS{"lib/systemd/system/cron.target": {}}, want: CronFlavorLenient},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

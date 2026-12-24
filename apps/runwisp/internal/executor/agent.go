@@ -96,6 +96,9 @@ func (r *RoutingExecutor) runAgent(killer *runKiller, task *model.Task, run *mod
 	} else {
 		prompt.Text = chat.redact.text(task.Agent.PromptFor(task.Parameters, run.Params))
 		turn.Message = prompt.Text
+		if !strings.HasPrefix(strings.TrimSpace(task.Agent.Prompt), "/") { // else the TOML asks for that skill
+			turn.Message = plainText(turn.Kind, turn.Message)
+		}
 		if cmd != nil {
 			turn.Message += "\n\n" + r.commandReport(task, run, cmd, chat.redact)
 			prompt.Input = turn.Message
@@ -124,7 +127,7 @@ func applyReply(turn *agent.Turn, prompt *model.ChatBlock, run *model.Run) {
 	if reply == nil { // the daemon was restarted before it got to it
 		reply = &model.ChatReply{Message: model.OrDefault(run.Message, "Go on.")}
 	}
-	turn.Message, prompt.Text = reply.Message, reply.Message
+	turn.Message, prompt.Text = plainText(turn.Kind, reply.Message), reply.Message
 	prompt.Answer, prompt.Call = reply.Answer, reply.Call
 	if reply.Answer != "" && reply.Answer != model.ChatDeny {
 		turn.Granted[reply.Call] = reply.Answer == model.ChatAllowInChat
@@ -132,6 +135,16 @@ func applyReply(turn *agent.Turn, prompt *model.ChatBlock, run *model.Run) {
 	for _, call := range reply.Granted {
 		turn.Granted[call] = true
 	}
+}
+
+// plainText keeps text from a request from being a command of Claude Code's:
+// "/model" or "/config" would change what only the TOML may set. The CLI looks
+// for one only at the start of a message.
+func plainText(kind model.AgentKind, text string) string {
+	if kind == model.AgentClaude && strings.HasPrefix(strings.TrimSpace(text), "/") {
+		return "My message: " + text
+	}
+	return text
 }
 
 // driveAgent runs the CLI for one turn and leaves no process of it behind.
@@ -331,6 +344,10 @@ func (r *RoutingExecutor) commandReport(task *model.Task, run *model.Run, cmd *c
 	case output == "":
 		b.WriteString("Output: none\n")
 	case cut:
+		// The agent works in the task's folder, not in the daemon's.
+		if abs, err := filepath.Abs(logPath); err == nil {
+			logPath = abs
+		}
 		fmt.Fprintf(&b, "Output (the end of it; all of it is in %s):\n%s\n", logPath, output)
 	default:
 		fmt.Fprintf(&b, "Output:\n%s\n", output)

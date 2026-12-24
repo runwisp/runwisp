@@ -84,7 +84,9 @@ imported. Files and lines cron itself ignores, such as a world-writable file or
 a line for a user that doesn't exist, are listed too, but don't stop the
 take-over. On Debian and Ubuntu, one such line makes cron ignore the whole file.
 The take-over then stops until you fix or remove the line, because it would
-start the file's other jobs. See [`include_cron`](/configuration/daemon/#include_cron).
+start the file's other jobs. With dcron or systemd-cron it stops too, because they
+may be running jobs that other crons ignore. See
+[`include_cron`](/configuration/daemon/#include_cron).
 
 If a crontab sets `MAILTO`, the plan warns that cron mail stops. Set up
 [notifications](/notifications/) to hear about failures; see

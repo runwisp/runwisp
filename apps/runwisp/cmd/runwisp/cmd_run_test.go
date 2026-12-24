@@ -20,6 +20,7 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/logutil"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/server"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -179,7 +180,7 @@ func TestRunExec_DaemonFlagRequiresDaemon(t *testing.T) {
 	runFlags.Daemon = true
 	t.Cleanup(func() { runFlags.Daemon = origFlag })
 
-	exitCode, err := runExec(t.Context(), "anything", Flags{DataDir: t.TempDir()})
+	exitCode, err := runExec(t.Context(), "anything", Flags{DataDir: testutil.ShortTempDir(t)})
 	assert.Equal(t, 0, exitCode)
 	require.ErrorContains(t, err, "no daemon is running")
 }
@@ -307,7 +308,7 @@ func TestRunExecStandalone_BadConfigFile(t *testing.T) {
 func TestRunExecViaDaemon_DaemonUnreachable(t *testing.T) {
 	t.Parallel()
 	// No socket created — apiclient.NewUnix will fail HealthCheck.
-	exitCode, err := runExecViaDaemon(t.Context(), "anything", Flags{DataDir: t.TempDir()}, nil, false)
+	exitCode, err := runExecViaDaemon(t.Context(), "anything", Flags{DataDir: testutil.ShortTempDir(t)}, nil, false)
 	assert.Equal(t, 0, exitCode)
 	require.ErrorContains(t, err, "no daemon is running")
 }

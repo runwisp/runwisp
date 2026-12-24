@@ -121,6 +121,12 @@ func TestPreflightDaemon_ReportsStaleSettingsForRunningService(t *testing.T) {
 	stale, err := preflightDaemon(context.Background(), installer, opts, Flags{Host: "127.0.0.1"})
 	require.NoError(t, err)
 	assert.True(t, stale)
+
+	// The same settings, but another build of the binary.
+	installer.Stat.UnitConfigHash, installer.Stat.ExpectedBinarySHA = "new", "old build"
+	stale, err = preflightDaemon(context.Background(), installer, opts, Flags{Host: "127.0.0.1"})
+	require.NoError(t, err)
+	assert.True(t, stale)
 }
 
 // Same daemon, but nothing started it for us: the unit we are about to enable

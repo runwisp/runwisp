@@ -61,6 +61,9 @@ func (c *Cutover) Execute(ctx context.Context, p Plan, out io.Writer) (Result, e
 	}
 
 	if p.pending(StepInstallService) {
+		if err := c.checkReload(ctx, p, out); err != nil {
+			return res, err
+		}
 		installed, stale, err := c.install(ctx, p, out)
 		if err != nil {
 			return res, err
@@ -80,6 +83,23 @@ func (c *Cutover) Execute(ctx context.Context, p Plan, out io.Writer) (Result, e
 		res.Reloaded = true
 	}
 	return res, nil
+}
+
+// checkReload has a running daemon load the new config before cron is masked: if
+// it refuses, cron must still run the jobs. The daemon holds them until then.
+func (c *Cutover) checkReload(ctx context.Context, p Plan, out io.Writer) error {
+	if !p.pending(StepReloadRunningDaemon) {
+		return nil
+	}
+	fmt.Fprintln(out, "Checking that the running daemon accepts the config...")
+	if err := c.deps.Reload(ctx); err != nil {
+		return &UserError{
+			Title: "the running daemon did not take the config, so cron was not retired",
+			Details: err.Error() + "\n\nCron still runs its jobs. Fix the cause, or restart RunWisp " +
+				"if the change needs that, then run takeover again.",
+		}
+	}
+	return nil
 }
 
 // applyConfig runs whichever config step the plan carries. It re-checks the disk

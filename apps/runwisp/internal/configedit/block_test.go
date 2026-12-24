@@ -442,3 +442,15 @@ func TestExtractBlocks_UnreadableHeaderEndsTheBlock(t *testing.T) {
 	require.Len(t, blocks, 1)
 	assert.False(t, strings.Contains(blocks[0].Text, "unterminated"))
 }
+
+// Windows editors put a byte order mark before the first header.
+func TestExtractBlocks_ByteOrderMark(t *testing.T) {
+	doc := []byte("\ufeff[tasks.a]\nrun = \"a\"\n\n[tasks.b]\nrun = \"b\"\n")
+	assert.Equal(t, []string{"a", "b"}, EntryNames(doc))
+
+	remaining, blocks, err := ExtractBlocks(doc, []string{"a"})
+	require.NoError(t, err)
+	require.Len(t, blocks, 1)
+	assert.Equal(t, "[tasks.a]\nrun = \"a\"", blocks[0].Text)
+	assert.Equal(t, []string{"b"}, EntryNames(remaining))
+}

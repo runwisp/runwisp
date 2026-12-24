@@ -147,6 +147,16 @@ func TestConnectRemote_AnotherPasswordIgnoresTheCachedSession(t *testing.T) {
 	assert.Equal(t, freshToken, client.Token())
 }
 
+// RUNWISP_AUTH=off: there is no password to give, and a given one doesn't matter.
+func TestConnectRemote_NoLoginWhenAuthIsOff(t *testing.T) {
+	useTempCacheDir(t)
+	srv := fakeDaemon{}.start(t)
+	for _, password := range []string{"", "unused"} {
+		_, err := connectRemote(t.Context(), srv.URL, password)
+		require.NoError(t, err)
+	}
+}
+
 func TestRunExecViaRemote_Detach(t *testing.T) {
 	useTempCacheDir(t)
 	stub := &remoteDaemonStub{exitCode: 0, endReason: model.ReasonSuccess}

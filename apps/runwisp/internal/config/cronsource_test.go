@@ -369,6 +369,27 @@ include_cron = ["cron.d/*"]
 	assert.Equal(t, []string{"live"}, taskNames(loadTree(t, dir)))
 }
 
+// dcron and systemd-cron run what other crons ignore, so a takeover has to stop:
+// leaving these jobs out would end them.
+func TestScanCronSources_LenientCronRunsWhatWeRefuse(t *testing.T) {
+	dir := writeFileTree(t, map[string]string{
+		"cron.d/live":   "0 3 * * * root /usr/local/bin/live.sh\n",
+		"cron.d/loose":  "0 4 * * * root /usr/local/bin/loose.sh\n",
+		"cron.d/nouser": "30 4 * * * /usr/bin/backup --all\n",
+	})
+	stubCronUsers(t, "root")
+	stubCronFlavor(t, importer.CronFlavorLenient)
+	require.NoError(t, os.Chmod(filepath.Join(dir, "cron.d", "loose"), 0o664))
+
+	scan := ScanCronSources([]string{"cron.d/*"}, filepath.Join(dir, "runwisp.toml"))
+	assert.Empty(t, scan.CronRefuses)
+	require.Len(t, scan.Blocked, 1)
+	assert.Contains(t, scan.Blocked[0], "loose")
+	require.Len(t, scan.Skipped, 1)
+	assert.Contains(t, scan.Skipped[0], "nouser")
+	assert.NotContains(t, scan.Blocked[0]+scan.Skipped[0], "cron ignores")
+}
+
 // Debian's cron drops a whole file for one unknown user. Taking it over would
 // start jobs that haven't run in years, so an operator has to look first.
 func TestScanCronSources_DebianDropsTheWholeFile(t *testing.T) {

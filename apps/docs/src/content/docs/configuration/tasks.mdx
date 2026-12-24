@@ -760,6 +760,7 @@ prompt = "Review pull request ${PR}. List real bugs only."
 
 - Takes [`${VAR}` and `${file:path}`](/configuration/substitution/) like any
   other key, and `${NAME}` for each of the task's [`env` params](#params).
+- Everyone who can sign in can read the prompt, so don't put a secret in it.
 - With `agent_when = "failure"` it can be left out. The agent is then asked:
   "This command failed. Find out why and say how to fix it. Don't change
   anything."

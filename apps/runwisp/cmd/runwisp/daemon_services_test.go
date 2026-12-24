@@ -5,6 +5,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -447,4 +448,49 @@ func TestInitDaemonServices_ResumesWaitingRetries(t *testing.T) {
 		last, err := db.LastEndedRuns(t.Context(), []string{"flaky"})
 		return err == nil && last["flaky"].RetryAttempt == 1
 	}, 10*time.Second, 10*time.Millisecond)
+}
+
+// A run this boot starts that fails before boot is over has scheduled its own
+// retry, so the boot must not add a second one.
+func TestInitDaemonServices_RetriesItsOwnFailuresOnce(t *testing.T) {
+	f, db := daemonServicesTestEnv(t)
+	const tasks = 10
+	cfg := &config.Config{}
+	for i := range tasks {
+		name := fmt.Sprintf("flaky-%d", i)
+		cfg.Tasks = append(cfg.Tasks, model.Task{Name: name, Run: "exit 1", Kind: model.KindTask,
+			RetryAttempts: 1, RetryDelay: new(time.Second)})
+		require.NoError(t, db.CreateRun(t.Context(), &model.Run{ID: ulid.Make().String(), TaskName: name,
+			Status: model.PhasePending, TriggeredBy: model.TriggeredByCron}))
+	}
+	// Scheduling these keeps boot busy until the runs above have failed.
+	for i := range 1000 {
+		cfg.Tasks = append(cfg.Tasks, model.Task{Name: fmt.Sprintf("yearly-%d", i), Run: "true", Kind: model.KindTask, Cron: "0 0 1 1 *"})
+	}
+	config.ApplyDefaults(cfg)
+
+	svc, err := initDaemonServices(t.Context(), &daemonConfig{Config: cfg}, db, modeStandalone, f)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		svc.ServiceLaunchCancel()
+		svc.Scheduler.Stop()
+		svc.TaskManager.Shutdown()
+		svc.RetentionCleaner.Stop()
+		svc.SoftDeletePurger.Stop()
+		svc.MemoryReclaimer.Stop()
+	})
+	retries := map[string]int{}
+	require.Eventually(t, func() bool {
+		runs, err := db.QueryRuns(t.Context(), storage.RunQuery{Filter: model.RunFilter{RetriesOnly: true}, Limit: 10 * tasks})
+		clear(retries)
+		ended := err == nil
+		for _, r := range runs {
+			retries[r.TaskName]++
+			ended = ended && r.Status == model.PhaseEnded
+		}
+		return ended && len(retries) == tasks
+	}, 30*time.Second, 20*time.Millisecond)
+	for name, n := range retries {
+		assert.Equal(t, 1, n, name)
+	}
 }

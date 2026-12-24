@@ -423,9 +423,9 @@ func cronRefusesLine(n importer.Note, path string) bool {
 }
 
 // unknownCronUser reports whether a note is about a user column in cron's own
-// file that names no account on this machine.
+// file that names no account on this machine, and cron ignores it for that.
 func unknownCronUser(n importer.Note, path string) bool {
-	return n.Kind == importer.NoteUserColumnSuspect && importer.CronOwnsPath(path)
+	return n.Kind == importer.NoteUserColumnSuspect && importer.CronOwnsPath(path) && cronFlavor() != importer.CronFlavorLenient
 }
 
 // worthReporting decides whether one job note earns a finding. A dropped job

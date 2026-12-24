@@ -21,6 +21,7 @@ case "$message" in
 	answer='Took a while.'
 	;;
 *'what now'*) answer='Run it again.' ;;
+*nested*) answer="$(printf '%05000d' 0 | tr 0 '>') deep down" ;;
 *unlock*)
 	echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t","name":"Bash","input":{"command":"rustic unlock"}}]}}'
 	echo '{"type":"control_request","request_id":"r","request":{"subtype":"can_use_tool","tool_name":"Bash","tool_use_id":"t","input":{"command":"rustic unlock"}}}'

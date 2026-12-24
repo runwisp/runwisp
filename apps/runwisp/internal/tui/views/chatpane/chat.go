@@ -83,6 +83,7 @@ type Model struct {
 	loadErr  string
 	seq      int
 	streamed string // the run whose blocks stream in
+	dropped  string // the run whose stream ended last
 
 	input   textarea.Model
 	held    string // sent once the agent is done with its turn
@@ -237,7 +238,7 @@ func (m *Model) Update(msg tea.Msg) tea.Cmd {
 		if msg.chatID == m.chatID {
 			// Once more from the server: how the turn ended, and whether a reply
 			// is possible now.
-			m.streamed = ""
+			m.streamed, m.dropped = "", m.streamed
 			return m.Load()
 		}
 	case sentMsg:
@@ -275,15 +276,19 @@ func (m *Model) stream() tea.Cmd {
 		return nil
 	}
 	m.streamed = m.last().Run.ID
+	// A stream that ended before its turn could end right away again.
+	again := m.streamed == m.dropped
 	runID, client, ctx, chatID := m.streamed, m.cfg.Client, m.ctx, m.chatID
 	return func() tea.Msg {
-		ch, err := client.StreamChat(ctx, runID)
-		if err != nil {
+		if again {
 			select {
 			case <-ctx.Done():
 				return nil
 			case <-time.After(retryDelay):
 			}
+		}
+		ch, err := client.StreamChat(ctx, runID)
+		if err != nil {
 			return streamEndedMsg{chatID: chatID}
 		}
 		return connectedMsg{chatID: chatID, runID: runID, ch: ch}

@@ -643,7 +643,7 @@ func fileExists(path string) bool {
 // preflightDaemon refuses to install while something else holds the unit's port,
 // as both would fight for the port and the SQLite file. This install's own
 // service, recognised by its data dir, is not a conflict. settingsStale says that
-// service is running on settings about to change.
+// service is running on settings, or a binary, about to change.
 func preflightDaemon(ctx context.Context, installer autostart.Installer, opts autostart.InstallOptions, f Flags) (settingsStale bool, err error) {
 	bindErr := probePortAvailable(f.Host, opts.Port)
 	if bindErr == nil {
@@ -664,7 +664,7 @@ func preflightDaemon(ctx context.Context, installer autostart.Installer, opts au
 	if statusErr != nil || !st.Installed || !st.Running {
 		return false, handStartedDaemonError(info, f.Host, opts.Port)
 	}
-	return st.UnitConfigHash != st.ExpectedConfigHash, nil
+	return st.UnitConfigHash != st.ExpectedConfigHash || st.ExpectedBinarySHA != autostart.BinarySHA(opts), nil
 }
 
 // samePath compares lexically, without resolving symlinks. An empty path is
@@ -683,7 +683,7 @@ func samePath(a, b string) bool {
 
 // staleSettingsNote is for a service that was already running: the unit on disk
 // is current, the process is not.
-const staleSettingsNote = "Note: the running daemon keeps the settings it started with — " +
+const staleSettingsNote = "Note: the running daemon keeps the binary and settings it started with — " +
 	"'runwisp restart' to pick up the new unit."
 
 // handStartedDaemonError covers the operator's own hand-started daemon holding

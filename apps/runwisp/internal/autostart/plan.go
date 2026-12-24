@@ -25,11 +25,12 @@ func hashContent(b []byte) string {
 
 // stripGeneratedHashes drops our own markers from a unit body before it is
 // hashed: the hash can't depend on itself, and the cron marker records live
-// state, not a setting.
+// state, not a setting. The binary's hash stays, so a reinstall from another
+// build is an update.
 func stripGeneratedHashes(body []byte) []byte {
 	lines := slices.DeleteFunc(strings.Split(string(body), "\n"), func(l string) bool {
 		key, _ := parseMarker(l)
-		return key == markerConfigHash || key == markerBinarySHA || key == markerMaskedCron
+		return key == markerConfigHash || key == markerMaskedCron
 	})
 	return []byte(strings.Join(lines, "\n"))
 }

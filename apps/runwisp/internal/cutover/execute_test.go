@@ -179,7 +179,7 @@ func TestExecute_ReloadsOnlyWhenADaemonWasAlreadyRunning(t *testing.T) {
 		res, err := c.Execute(context.Background(), p, &bytes.Buffer{})
 		require.NoError(t, err)
 
-		assert.Equal(t, []string{"write-config", "mark-boot", "install", "reload"}, inst.Calls)
+		assert.Equal(t, []string{"write-config", "mark-boot", "reload", "install", "reload"}, inst.Calls)
 		assert.True(t, res.Reloaded)
 	})
 
@@ -250,7 +250,7 @@ func TestExecute_AbortAtTheInstallerPromptIsNotAnError(t *testing.T) {
 	assert.True(t, res.Aborted)
 	assert.False(t, res.ServiceInstalled)
 	assert.False(t, res.Reloaded)
-	assert.NotContains(t, inst.Calls, "reload")
+	assert.Equal(t, "install", inst.Calls[len(inst.Calls)-1])
 	assert.Contains(t, out.String(), "cron.service is untouched")
 }
 
@@ -273,12 +273,29 @@ func TestExecute_InstallErrorStopsBeforeReload(t *testing.T) {
 	require.ErrorIs(t, err, boom)
 
 	assert.False(t, res.Reloaded)
-	assert.NotContains(t, inst.Calls, "reload")
+	assert.Equal(t, "install", inst.Calls[len(inst.Calls)-1])
 	assert.False(t, res.ServiceInstalled)
 	// The config write did happen, and the Result says so — a partial cutover
 	// that under-reported what is on disk is how an operator loses track of
 	// which files RunWisp owns.
 	assert.NotEmpty(t, res.ConfigWritten)
+}
+
+// With cron masked and the config refused, no one would run the jobs.
+func TestExecute_RefusedReloadLeavesCronAlone(t *testing.T) {
+	c, inst, _ := fixture{
+		crontabs:      map[string]string{"backup": oneJob},
+		cronUnit:      "cron.service",
+		cronActive:    true,
+		daemonRunning: true,
+		reloadErr:     errors.New("metrics_enabled needs a restart"),
+	}.build(t)
+
+	p, err := c.Compute(context.Background())
+	require.NoError(t, err)
+	_, err = c.Execute(context.Background(), p, &bytes.Buffer{})
+	require.ErrorContains(t, err, "metrics_enabled needs a restart")
+	assert.NotContains(t, inst.Calls, "install")
 }
 
 // TestExecute_ConfigThatAppearedWhileAskingIsNeverClobbered: an operator can sit

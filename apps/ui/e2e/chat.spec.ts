@@ -102,6 +102,20 @@ test.describe("agent chat", () => {
         await expect(page).toHaveURL(new RegExp(run.id));
     });
 
+    test("shows an answer too nested to format as plain text", async ({
+        authenticatedPage: page,
+        daemonState,
+    }) => {
+        const run = await triggerRunViaAPI(page, "agent-task", daemonState.token);
+        await page.goto(`/tasks/agent-task/${run.id}`);
+        await expect(runVerdict(page, "failed")).toBeVisible();
+        const reply = page.getByRole("textbox", { name: "Reply to Claude" });
+        await reply.fill("nested please");
+        await reply.press("Enter");
+        await expect(turns(page).nth(1)).toContainText("deep down");
+        await expect(reply).toBeEnabled();
+    });
+
     test("asks for approval where it can be answered", async ({
         authenticatedPage: page,
         daemonState,

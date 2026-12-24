@@ -6,7 +6,6 @@
 package autostart
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -116,8 +115,6 @@ func (s *systemdInstaller) querySystemctl(ctx context.Context, systemWide bool, 
 }
 
 func (s *systemdInstaller) renderUnit(opts InstallOptions) ([]byte, error) {
-	// At plan time the target may not exist yet, or hold the previous version.
-	binarySHA, _ := fileSHA(cmp.Or(opts.CopyBinaryFrom, opts.Binary))
 	configHash := SettingsHash(opts)
 	params := SystemdParams{
 		Binary:         opts.Binary,
@@ -128,7 +125,7 @@ func (s *systemdInstaller) renderUnit(opts InstallOptions) ([]byte, error) {
 		Home:           s.deps.Home,
 		Path:           envPath(),
 		ConfigHash:     configHash,
-		BinarySHA:      binarySHA,
+		BinarySHA:      BinarySHA(opts),
 		System:         opts.System,
 		StopTimeout:    opts.StopTimeout,
 		MaskedCronUnit: opts.maskedCronUnit,

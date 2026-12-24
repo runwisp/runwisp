@@ -17,7 +17,13 @@
 </script>
 
 <Prose size="sm" class="wrap-anywhere [&_li]:text-on-surface [&_p]:text-on-surface">
-    {@render all(tokens)}
+    <!-- Absurdly deep nesting overflows the parser: show such an answer as it is. -->
+    <svelte:boundary>
+        {@render all(tokens)}
+        {#snippet failed()}
+            <p class="whitespace-pre-wrap">{text}</p>
+        {/snippet}
+    </svelte:boundary>
 </Prose>
 
 {#snippet all(list: Token[] | undefined)}
