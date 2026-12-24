@@ -1,0 +1,89 @@
+{
+  "apps": [
+    {
+      "name": "api",
+      "script": "./dist/server.js",
+      "cwd": "/srv/shop",
+      "instances": 4,
+      "exec_mode": "cluster",
+      "max_memory_restart": "300M",
+      "kill_timeout": 5000,
+      "wait_ready": true,
+      "listen_timeout": 8000,
+      "watch": false,
+      "env": {
+        "NODE_ENV": "production",
+        "PORT": 3000
+      },
+      "env_staging": {
+        "NODE_ENV": "staging"
+      }
+    },
+    {
+      "name": "web",
+      "script": "node_modules/next/dist/bin/next",
+      "args": "start -p 3100",
+      "cwd": "/srv/shop/web",
+      "instances": "max",
+      "watch": [
+        "app"
+      ],
+      "ignore_watch": [
+        "node_modules"
+      ],
+      "out_file": "/var/log/web.log",
+      "min_uptime": "10s",
+      "max_restarts": 1000,
+      "env": {
+        "NODE_ENV": "production"
+      }
+    },
+    {
+      "name": "mailer",
+      "script": "worker.py",
+      "interpreter": "/srv/shop/venv/bin/python",
+      "args": [
+        "--queue",
+        "mail now"
+      ],
+      "cwd": "/srv/shop",
+      "restartDelay": 3000,
+      "env": {
+        "BATCH_ID": 12345678901234567890,
+        "TEMPLATE": "Hi ${name}"
+      }
+    },
+    {
+      "name": "sync",
+      "script": "sync.ts",
+      "interpreter": "bun",
+      "cwd": "/srv/shop",
+      "instances": 2,
+      "exp_backoff_restart_delay": 100,
+      "stop_exit_codes": [
+        0
+      ]
+    },
+    {
+      "name": "nightly-report",
+      "script": "report.sh",
+      "cwd": "/srv/shop",
+      "autorestart": false,
+      "cron_restart": "0 4 * * *"
+    },
+    {
+      "name": "migrate",
+      "script": "npm",
+      "args": "run migrate",
+      "cwd": "/srv/shop",
+      "autorestart": false
+    }
+  ],
+  "deploy": {
+    "production": {
+      "user": "deploy",
+      "host": "shop.example.com",
+      "ref": "origin/main"
+    }
+  }
+}

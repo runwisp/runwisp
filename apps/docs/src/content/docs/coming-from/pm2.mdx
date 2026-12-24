@@ -1,0 +1,235 @@
+---
+# SPDX-FileCopyrightText: PoppyCake, s.r.o.
+# SPDX-License-Identifier: GPL-3.0-or-later
+title: From PM2
+description: Move your PM2 apps to RunWisp with runwisp import pm2. The matching command for each pm2 command, an ecosystem file next to its runwisp.toml, and what differs.
+head:
+    - tag: title
+      content: "Migrate from PM2 to RunWisp: commands, ecosystem file and import"
+---
+
+**since**: `1.15`
+
+RunWisp keeps your apps running like PM2 does: it starts them on boot, restarts
+them when they crash, and captures their output. `runwisp import pm2` turns your
+PM2 apps into `runwisp.toml`. Each app becomes a RunWisp
+[service](/configuration/services/).
+
+## Convert your apps
+
+On the server where PM2 runs your apps:
+
+```bash
+pm2 save
+runwisp import pm2 -o runwisp.toml
+runwisp validate
+```
+
+With no file, the import reads the list `pm2 save` wrote, `~/.pm2/dump.pm2`
+(or the one in `$PM2_HOME`). Two other sources work too:
+
+```bash
+pm2 jlist | runwisp import pm2 -o runwisp.toml     # what runs right now
+runwisp import pm2 ecosystem.json -o runwisp.toml  # a JSON or YAML ecosystem file
+```
+
+RunWisp never runs JavaScript, so it can't read `ecosystem.config.js`. Use
+`pm2 save` as above, or let Node.js print the file as JSON:
+
+```bash
+node -p 'JSON.stringify(require("./ecosystem.config.js"))' | runwisp import pm2 -o runwisp.toml
+```
+
+Prefer this over `pm2 save` when you have an ecosystem file. PM2 saves the whole
+environment of the shell that started each app, so the converted `env` tables
+are longer and can hold secrets you want in
+[`secrets_file`](/configuration/services/#secrets_file) instead.
+
+A summary on stderr has one row per app, marked `✓` (mapped), `~` (changed,
+with the reason), `!` (needs a fix), or `-` (already in your config).
+
+If you already have a `runwisp.toml`, use `--write` instead of `-o`; see
+[Staging and promoting](/coming-from/cron/#staging-and-promoting). All flags are
+in the [CLI reference](/reference/cli/#runwisp-import).
+
+## An ecosystem file and its runwisp.toml
+
+Given:
+
+```js
+// ecosystem.config.js
+module.exports = {
+    apps: [
+        {
+            name: "api",
+            script: "./server.js",
+            cwd: "/srv/shop",
+            max_memory_restart: "300M",
+            env: { NODE_ENV: "production", PORT: 3000 },
+        },
+        {
+            name: "worker",
+            script: "worker.py",
+            interpreter: "/srv/shop/venv/bin/python",
+            cwd: "/srv/shop",
+            instances: 2,
+            restart_delay: 3000,
+        },
+        {
+            name: "nightly-report",
+            script: "report.sh",
+            cwd: "/srv/shop",
+            autorestart: false,
+            cron_restart: "0 4 * * *",
+        },
+    ],
+};
+```
+
+you get:
+
+```toml title="runwisp.toml"
+# max_memory_restart = 300M: RunWisp shows a service's memory but doesn't restart it over a limit.
+[services.api]
+run = "node ./server.js"
+working_dir = "/srv/shop"
+healthy_after = "1s"  # PM2's default min_uptime
+stop_signal = "SIGINT"  # what PM2 sends
+
+[services.api.env]
+NODE_ENV = "production"
+PORT = "3000"
+
+[services.worker]
+run = "NODE_APP_INSTANCE=\"$RUNWISP_INSTANCE_INDEX\" /srv/shop/venv/bin/python worker.py"
+working_dir = "/srv/shop"
+instances = 2
+restart_delay = "3s"
+restart_backoff = "constant"
+healthy_after = "1s"  # PM2's default min_uptime
+stop_signal = "SIGINT"  # what PM2 sends
+
+[services.worker.env]
+PYTHONUNBUFFERED = "1"
+
+# autorestart is off and cron_restart is set, so this is a scheduled task. PM2 also ran it once at every start: add run_on_start = true if you want that.
+[tasks.nightly-report]
+run = "bash report.sh"
+working_dir = "/srv/shop"
+cron = "0 4 * * *"
+catch_up = 0  # PM2 never re-fires a missed tick
+on_overlap = "kill"  # cron_restart ends a run still going
+stop_signal = "SIGINT"  # what PM2 sends
+```
+
+An app with `autorestart: false` becomes a [task](/configuration/tasks/), which
+runs and ends instead of being kept up.
+
+## Switch over
+
+The import doesn't stop PM2. If both run the same app, they fight over its port
+or its queue. Delete the imported apps from PM2 first, and save the now shorter
+list so they don't come back on boot:
+
+```bash
+pm2 delete api worker nightly-report
+pm2 save --force
+```
+
+Then start RunWisp on boot. The system service reads
+`/etc/runwisp/runwisp.toml`:
+
+```bash
+sudo mkdir -p /etc/runwisp
+sudo cp runwisp.toml /etc/runwisp/runwisp.toml
+runwisp service install
+```
+
+That daemon runs as root, and so does every app without a
+[`user`](/configuration/services/#user). Add `user = "deploy"` to each one that
+PM2 ran as `deploy`, or run the daemon as your own user with
+`runwisp service install --local`. See [Autostart](/operations/autostart/).
+
+An app installed through nvm or another version manager may not be on the
+daemon's `PATH`. If a run fails with `node: not found`, use the full path from
+`which node` in [`run`](/configuration/services/#run).
+
+When PM2 has nothing left to run, `pm2 unstartup` prints the command that
+removes it from boot, and `pm2 kill` stops it.
+
+## Commands
+
+| PM2                         | RunWisp                                                                                                   |
+| --------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `pm2 start app.js`          | Add a `[services.<name>]` table to `runwisp.toml`, then [`runwisp reload`](/operations/reload/).          |
+| `pm2 start api`             | `runwisp start api`                                                                                       |
+| `pm2 list`                  | `runwisp list`                                                                                            |
+| `pm2 describe api`          | Open the service in the [web UI](/getting-started/web-ui-tour/) or the [TUI](/getting-started/tui-tour/). |
+| `pm2 logs api`              | `runwisp logs -f api`                                                                                     |
+| `pm2 logs`                  | `runwisp logs -f '*'`                                                                                     |
+| `pm2 restart api`           | `runwisp restart api`                                                                                     |
+| `pm2 reload api`            | `runwisp restart api`, with a short gap. See [What differs](#what-differs).                               |
+| `pm2 stop api`              | `runwisp stop api`                                                                                        |
+| `pm2 delete api`            | Remove the table from `runwisp.toml`, then `runwisp reload`.                                              |
+| `pm2 scale api 4`           | Set [`instances = 4`](/configuration/services/#instances), then `runwisp reload`.                         |
+| `pm2 save`                  | Not needed: `runwisp.toml` is the list.                                                                   |
+| `pm2 startup`               | [`runwisp service install`](/operations/autostart/)                                                       |
+| `pm2 monit`                 | `runwisp tui`, or the web UI at `http://localhost:9477`                                                   |
+| `pm2 install pm2-logrotate` | Not needed: see [Logs](/concepts/logs/) for size and retention.                                           |
+
+## How the options map
+
+| PM2                                          | runwisp.toml                                                                                                             | Notes                                                                                 |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------- |
+| `name`                                       | `[services.<name>]`                                                                                                      |                                                                                       |
+| `interpreter`, `script`, `args`              | [`run`](/configuration/services/#run)                                                                                    | `node_args` go in too.                                                                |
+| `cwd`                                        | [`working_dir`](/configuration/services/#working_dir)                                                                    |                                                                                       |
+| `env`                                        | [`env`](/configuration/services/#env)                                                                                    | `env_production` and other `env_*` blocks are left out.                               |
+| `instances`                                  | [`instances`](/configuration/services/#instances)                                                                        | A fixed number. `max` becomes 1 with a `# TODO`. `NODE_APP_INSTANCE` is still set.    |
+| `namespace`                                  | [`group`](/configuration/services/#group)                                                                                |                                                                                       |
+| `user`, `uid`                                | [`user`](/configuration/services/#user)                                                                                  |                                                                                       |
+| `min_uptime`                                 | [`healthy_after`](/configuration/services/#healthy_after)                                                                |                                                                                       |
+| `max_restarts`                               | [`restart_attempts`](/configuration/services/#restart_attempts)                                                          |                                                                                       |
+| `restart_delay`, `exp_backoff_restart_delay` | [`restart_delay`](/configuration/services/#restart_delay), [`restart_backoff`](/configuration/services/#restart_backoff) |                                                                                       |
+| `stop_exit_codes: [0]`                       | [`restart = "on_failure"`](/configuration/services/#restart)                                                             | Other exit codes get a note.                                                          |
+| `kill_timeout`                               | [`graceful_stop`](/configuration/services/#graceful_stop)                                                                |                                                                                       |
+| `autostart: false`                           | [`autostart = false`](/configuration/services/#autostart)                                                                | Also set for an app that was stopped when PM2 saved it.                               |
+| `autorestart: false`                         | [`[tasks.<name>]`](/configuration/tasks/)                                                                                | With `cron_restart`, a scheduled task. Otherwise it runs once when the daemon starts. |
+| `out_file`, `error_file` and similar         | _(dropped)_                                                                                                              | RunWisp captures output for every run.                                                |
+
+Anything else gets a comment above the table in the TOML and a note on the app's
+row. Nothing is left out without a note.
+
+## What differs
+
+- **No cluster mode.** PM2's cluster mode lets several copies share one port,
+  and `pm2 reload` replaces them one by one. RunWisp starts separate processes,
+  and a restart leaves a short gap. To run several copies of a web app, listen
+  with `reusePort: true` (Node.js 22.12 or newer, on Linux), or give each copy
+  its own port from `RUNWISP_INSTANCE_INDEX` behind a reverse proxy.
+- **No restart on memory use.** RunWisp charts each service's memory, but has no
+  `max_memory_restart`.
+- **No file watching.** `watch` has no equivalent. Run `runwisp restart api`
+  after a deploy.
+- **`cron_restart` on an app that stays up** becomes a note. Add a scheduled
+  task that restarts it:
+
+    ```toml title="runwisp.toml"
+    [tasks.restart-api]
+    cron = "0 4 * * *"
+    run = "runwisp restart api"
+    ```
+
+- **`wait_ready` is ignored.** RunWisp doesn't listen for
+  `process.send("ready")`. Use a
+  [`health_check`](/configuration/services/#health_check).
+- **`runwisp stop` lasts until the daemon restarts.** To keep a service stopped
+  after a reboot, set [`autostart = false`](/configuration/services/#autostart).
+- **No `pm2 deploy`.** The `deploy` section is skipped. Keep your deploy script
+  and end it with `runwisp restart api`.
+
+## Learn more
+
+- [Running a service](/getting-started/first-service/)
+- [`[services.*]`](/configuration/services/)
+- [Notifications](/notifications/), for an alert when an app can't stay up

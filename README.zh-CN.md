@@ -21,7 +21,7 @@ RunWisp 是一个开源、自托管的 cron 任务管理器和进程守护工具
 
 ---
 
-当你想把定时任务和常驻服务放在一处管理时，RunWisp 可以替代 `crond` 和 `supervisord`。两者都写在 `runwisp.toml` 里；守护进程空闲时只占用约 14 MB 内存，不需要 Python、Node.js 或外部数据库。
+当你想把定时任务和常驻服务放在一处管理时，RunWisp 可以替代 `crond`、`supervisord` 或 PM2。两者都写在 `runwisp.toml` 里；守护进程空闲时只占用约 14 MB 内存，不需要 Python、Node.js 或外部数据库。
 
 > 想先看看？打开[在线演示](https://demo.runwisp.com)，直接在浏览器里体验 Web 控制台，无需安装。或者运行 `bunx runwisp demo`，用演示数据体验包括终端界面在内的完整 RunWisp，无需任何配置。
 
@@ -111,6 +111,7 @@ RunWisp 可以直接沿用你现有的配置：
 - [从 cron 接管](https://docs.runwisp.com/coming-from/cron/)。
 - [导入 crontab](https://docs.runwisp.com/coming-from/cron/#convert-by-hand)。
 - [导入 supervisord](https://docs.runwisp.com/coming-from/supervisord/)。
+- [导入 PM2 应用](https://docs.runwisp.com/coming-from/pm2/)。
 - [导入 Docker Compose](https://docs.runwisp.com/coming-from/docker-compose/)。
 - [用 `@runwisp/js` 替换 node-cron](https://docs.runwisp.com/coming-from/node-cron/)。
 - [用 `runwisp/runwisp` 运行 Laravel、Symfony 或 CodeIgniter 的计划任务](https://docs.runwisp.com/sdk/php/)。

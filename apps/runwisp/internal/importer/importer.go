@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Package importer converts crontabs and supervisord, systemd and Ofelia configs
+// Package importer converts crontabs and supervisord, systemd, Ofelia and PM2 configs
 // into an annotated runwisp.toml. Parsers take an io.Reader or file paths and
 // return a *Result; the CLI owns prompts and the final config.Load. Whatever can't
 // be mapped becomes a Note, so nothing is lost silently.

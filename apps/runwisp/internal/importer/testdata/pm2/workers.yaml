@@ -1,0 +1,23 @@
+apps:
+    - name: queue
+      script: php artisan queue:work --sleep=3
+      cwd: /srv/app
+      namespace: laravel
+      user: www-data
+      treekill: false
+      kill_timeout: 2500
+      cron_restart: "0 */6 * * *"
+      autostart: false
+      frobnicate: yes please
+    - script: ./consumer.js
+      cwd: /srv/app
+      node_args: --max-old-space-size=512
+      port: 4000
+      instance_var: WORKER_ID
+      instances: 3
+      exec_mode: fork
+      env:
+          DEBUG: false
+          RATE: 1.5
+          bad-name: x
+          nested: { a: 1 }

@@ -1,0 +1,21 @@
+blocked	api	api	service	NODE_APP_INSTANCE="$RUNWISP_INSTANCE_INDEX" node ./dist/server.js
+	pm2-instances
+	pm2-ready
+	keys-unsupported
+	keys-unsupported
+blocked	web	web	service	node node_modules/next/dist/bin/next start -p 3100
+	pm2-instances
+	pm2-instances
+	keys-unsupported
+	logs-dropped
+	keys-unsupported
+clean	mailer	mailer	service	/srv/shop/venv/bin/python worker.py --queue 'mail now'
+blocked	sync	sync	service	NODE_APP_INSTANCE="$RUNWISP_INSTANCE_INDEX" bun sync.ts
+	pm2-instances
+changed	nightly-report	nightly-report	0 4 * * *	bash report.sh
+	run-once
+changed	migrate	migrate	@reboot	npm run migrate
+	run-once
+file
+	section-daemon
+	owner-unknown

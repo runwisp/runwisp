@@ -227,6 +227,7 @@ export default defineConfig({
                         { label: "Overview", slug: "coming-from" },
                         { label: "From cron", slug: "coming-from/cron" },
                         { label: "From supervisord", slug: "coming-from/supervisord" },
+                        { label: "From PM2", slug: "coming-from/pm2" },
                         { label: "From systemd", slug: "coming-from/systemd" },
                         { label: "From docker-compose", slug: "coming-from/docker-compose" },
                         { label: "From node-cron", slug: "coming-from/node-cron" },

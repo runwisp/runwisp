@@ -353,3 +353,45 @@ func TestOfeliaGolden(t *testing.T) {
 		})
 	}
 }
+
+// pm2GoldenCases cover both shapes: a real `pm2 save` dump and `pm2 jlist` (one
+// entry per instance, the whole shell in env) and ecosystem files.
+var pm2GoldenCases = []struct {
+	name        string
+	file        string
+	expectNotes []NoteKind
+}{
+	{name: "dump", file: "testdata/pm2/dump.pm2", expectNotes: []NoteKind{
+		NotePM2Instances, NotePM2Ready, NotePM2ShellEnv, NoteOwnerUnknown,
+		NoteKeysUnsupported, // watch, max_memory_restart, cron_restart, env_staging
+		NoteLogsDropped,     // web's log_date_format
+		NoteRunOnce,
+	}},
+	{name: "jlist", file: "testdata/pm2/jlist.json", expectNotes: []NoteKind{
+		NotePM2Instances, NotePM2Ready, NotePM2ShellEnv, NoteOwnerUnknown, NoteKeysUnsupported,
+		NoteSectionDaemon, // pm2-logrotate
+	}},
+	{name: "ecosystem", file: "testdata/pm2/ecosystem.json", expectNotes: []NoteKind{
+		NotePM2Instances, NotePM2Ready, NoteOwnerUnknown, NoteKeysUnsupported, NoteLogsDropped,
+		NoteRunOnce,
+		NoteSectionDaemon, // deploy
+	}},
+	{name: "yaml", file: "testdata/pm2/workers.yaml", expectNotes: []NoteKind{
+		NoteSignalScope, NoteKeysUnsupported, NoteKeyUnreadable, NoteOwnerUnknown,
+	}},
+}
+
+func TestPM2Golden(t *testing.T) {
+	for _, tc := range pm2GoldenCases {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := ParsePM2Files([]string{tc.file}, PM2Options{})
+			if err != nil {
+				t.Fatalf("ParsePM2Files: %v", err)
+			}
+			assertReportAccountsForTOML(t, res)
+			checkGolden(t, goldenPath(tc.file), res.TOML())
+			checkReportGolden(t, reportGoldenPath(tc.file), res)
+			assertNotes(t, res, tc.expectNotes)
+		})
+	}
+}

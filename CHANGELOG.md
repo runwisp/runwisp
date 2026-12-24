@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Chat with your agents.** An agent's run opens as a chat you can reply to, in the web UI and the TUI. With `agent_permissions = "ask"`, you're notified when it needs your approval, and you allow or deny the action in the chat.
 - **CPU and memory history.** The web UI's new Resources page charts the machine over the last hour to 30 days, split by task. Each `run` task and service keeps its own history too: click the CPU and RAM in a run's header. `GET /api/system/usage` and `GET /api/runs/{runId}/usage` return the same data.
 - At most two agent runs work at the same time, replies aside; `max_agents` under `[daemon]` changes that. With `RUNWISP_AUTH=off`, replying over the network needs `RUNWISP_ALLOW=agent-replies`.
+- `runwisp import pm2` converts your PM2 apps into `runwisp.toml`, from `pm2 save`, `pm2 jlist`, or a JSON or YAML ecosystem file. See [From PM2](https://docs.runwisp.com/coming-from/pm2/).
 - `runwisp list` shows when each task runs next, or that it is paused (`nextRunAt` and `pausedAt` in `--json`), while a daemon runs.
 
 ### Changed

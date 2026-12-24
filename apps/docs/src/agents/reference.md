@@ -389,6 +389,14 @@ runwisp start/restart/stop --token <t> <name...> — (since 1.8; env RUNWISP_HOO
 runwisp start/restart/stop --attach <target...> — then follow, like `logs -f`, only the targets that succeeded (a glob's skipped/locked entries and failed targets excluded; exit non-zero if any failed): live runs from their last 10 lines, every run the action starts from line 0 (subscribed before dispatch, so fast runs aren't missed), no earlier finished runs; Ctrl+C ends it, run IDs only → exits when they end; rejected without a target
 runwisp import cron [FILE]   — convert a crontab to runwisp.toml; -o/--output --write --force --dry-run --quiet --system
 runwisp import supervisord [FILE...] — convert supervisord config to runwisp.toml; -o/--output --write --force --dry-run --quiet
+runwisp import pm2 [FILE...] — convert PM2 apps to runwisp.toml; -o/--output --write --force --dry-run --quiet; since 1.15
+                             — sources: ~/.pm2/dump.pm2 (`pm2 save`; $PM2_HOME honoured) by default, `pm2 jlist` on stdin, a JSON/YAML ecosystem file.
+                               .js/.cjs/.mjs/.ts ecosystem files are refused (JavaScript is never run): use `pm2 save`, or
+                               node -p 'JSON.stringify(require("./ecosystem.config.js"))' | runwisp import pm2
+                             — app → [services.*]; autorestart=false → [tasks.*] (cron_restart → cron, else run_on_start).
+                               Reject-as-note: cluster mode's shared port, instances=max (→ 1), watch, max_memory_restart,
+                               cron_restart on a service, wait_ready, env_* blocks, deploy. NO `takeover pm2`
+                               (pm2 delete <apps> && pm2 save --force)
 runwisp import systemd [UNIT...] — convert systemd .service and .timer units to runwisp.toml; -o/--output --write --force --dry-run --quiet
                              — Restart= → [services.*], Type=oneshot → [tasks.*]; name from filename. Reject-as-note:
                                multiple ExecStart/ExecStartPre/Post, Type=notify|forking, sandboxing, socket activation,
@@ -422,7 +430,7 @@ runwisp import ofelia [FILE...] — convert Ofelia jobs (INI config, or a .yml/.
                                crond would run it; lost stdin input is quoted in a # TODO on the run line
                                and blocks the row (!). A \%-only translation is a ~ row, no TODO.
                              — import COPIES; it never disables the source. Every summary ends with a "!" warning
-                               that cron/supervisord still runs these jobs and each will run twice until the
+                               that cron/supervisord/PM2 still runs these jobs and each will run twice until the
                                operator turns the old one off. Suppressed only when there is no duplication yet
                                (nothing emitted, or the generated config doesn't validate).
 runwisp promote [TASK...]    — put a derived task's block in the root runwisp.toml; --all --reload --dry-run

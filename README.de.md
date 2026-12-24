@@ -21,7 +21,7 @@ RunWisp ist ein quelloffener, selbst gehosteter Cronjob-Manager und Prozess-Supe
 
 ---
 
-RunWisp ersetzt `crond` und `supervisord`, wenn du geplante Jobs und langlaufende Dienste an einem Ort haben willst. Du beschreibst beides in `runwisp.toml`; der Daemon belegt im Leerlauf etwa 14 MB RAM, ohne Python, Node.js oder eine externe Datenbank zu brauchen.
+RunWisp ersetzt `crond`, `supervisord` oder PM2, wenn du geplante Jobs und langlaufende Dienste an einem Ort haben willst. Du beschreibst beides in `runwisp.toml`; der Daemon belegt im Leerlauf etwa 14 MB RAM, ohne Python, Node.js oder eine externe Datenbank zu brauchen.
 
 > Erst mal reinschauen? In der [Live-Demo](https://demo.runwisp.com) klickst du dich im Browser durch das Web-Dashboard, ganz ohne Installation. Oder du startest mit `bunx runwisp demo` die volle Version samt Terminal-UI, mit Demodaten und ganz ohne Konfiguration.
 
@@ -111,6 +111,7 @@ RunWisp kann mit der Konfiguration starten, die du schon hast:
 - [Von cron übernehmen](https://docs.runwisp.com/coming-from/cron/).
 - [Crontab importieren](https://docs.runwisp.com/coming-from/cron/#convert-by-hand).
 - [Supervisord importieren](https://docs.runwisp.com/coming-from/supervisord/)
+- [PM2-Apps importieren](https://docs.runwisp.com/coming-from/pm2/).
 - [Docker Compose importieren](https://docs.runwisp.com/coming-from/docker-compose/).
 - [node-cron durch `@runwisp/js` ersetzen](https://docs.runwisp.com/coming-from/node-cron/).
 - [Den Laravel-, Symfony- oder CodeIgniter-Scheduler mit `runwisp/runwisp` ausführen](https://docs.runwisp.com/sdk/php/).
