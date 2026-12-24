@@ -114,7 +114,8 @@ failed 3 times`. Do not set the whole line mono to avoid a nested span.
   Both are sticky inside the nav scroller, so the nav scrolls under them; their drops are cast
   by the opaque backings outside the scroller, which would clip them. The nav and page
   scrollers run to the window edges; the cards keep their 8px inset as padding.
-  The page header floats over the page scroller so the page scrolls up under it; on a task
+  The page header floats over the page scroller so the page scrolls up under it, and so do the
+  banners below it (`frost frost-raised`, washed in warning when the config is stale); on a task
   page the task strip is `frost` on an opaque card fill (nothing scrolls under it), so the two
   read as one card. The
   run list's toolbar and filter chips are one `frost` bar floating over the list the same way.

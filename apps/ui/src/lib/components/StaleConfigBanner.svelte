@@ -36,11 +36,12 @@
 </script>
 
 <!-- A card under the page header; on a task page it is a band inside the
-     header + task strip card instead, so that card stays one piece. -->
+     header + task strip card instead, so that card stays one piece. Frost, not
+     a bevel: the page scrolls under it. -->
 {#if visible}
     <div
         role="status"
-        class="mx-2 mt-2 flex items-center gap-3 rounded-[3px] py-2 pr-2 pl-4 text-sm text-warning-soft-text bevel-warning-soft-text group-has-[[data-testid=task-strip]]/main:m-0 group-has-[[data-testid=task-strip]]/main:rounded-none lg:mx-0"
+        class="mx-2 mt-2 flex items-center gap-3 rounded-[3px] frost py-2 pr-2 pl-4 text-sm text-warning-soft-text shadow-card frost-raised [--rw-frost-wash:var(--color-warning)] group-has-[[data-testid=task-strip]]/main:m-0 group-has-[[data-testid=task-strip]]/main:rounded-none lg:mx-0"
     >
         <TriangleAlert size={16} class="shrink-0" />
         <span class="flex-1">
