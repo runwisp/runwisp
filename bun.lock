@@ -24,7 +24,7 @@
         "astro": "7.5.3",
         "js-yaml": "^4.3.3",
         "sharp": "^0.35.6",
-        "starlight-openapi": "^0.27.2",
+        "starlight-openapi": "^0.27.3",
         "svelte": "^5.63.0",
       },
       "devDependencies": {
@@ -1659,7 +1659,7 @@
 
     "split": ["split@1.0.1", "", { "dependencies": { "through": "2" } }, "sha512-mTyOoPbrivtXnwnIxZRFYRrPNtEFKlpB2fvjSnCQUiAA6qAZzqwna5envK4uk6OIeP17CsdF3rSBGYVBsU0Tkg=="],
 
-    "starlight-openapi": ["starlight-openapi@0.27.2", "", { "dependencies": { "@readme/openapi-parser": "^4.1.2", "github-slugger": "^2.0.0", "httpsnippet": "^3.0.10", "url-template": "^3.1.1" }, "peerDependencies": { "@astrojs/markdown-satteri": ">=0.3.2", "@astrojs/starlight": ">=0.41.0", "astro": ">=7.0.2" } }, "sha512-CGf6K8vh2eTxJKaWNKjGNGaI/cc7LMz2vHTU8TvOMHRDL1l2ZdjFuiHwr09hGAtQCl26mCUp/7cIIUoodZ6zvQ=="],
+    "starlight-openapi": ["starlight-openapi@0.27.3", "", { "dependencies": { "@readme/openapi-parser": "^4.1.2", "github-slugger": "^2.0.0", "httpsnippet": "^3.0.10", "url-template": "^3.1.1" }, "peerDependencies": { "@astrojs/markdown-satteri": ">=0.3.2", "@astrojs/starlight": ">=0.41.0", "astro": ">=7.0.2" } }, "sha512-0l3PmbXB6b6N4dLVAG4YNVwX2XKTlbPVIOR/WWyXrWdhuVY/R3lU/S+e3mROSJ5HFG9Ok6HfXe7DuvVhFtwjzg=="],
 
     "std-env": ["std-env@4.3.0", "", {}, "sha512-OtU/EgQ1kIm5KwqQpBC6ZEMXrZRui11w8zgfTWp8cdO9B8OaPsbA8bTHO2P+HNo1VlUTGMVBwPhydu6poeXiag=="],
 

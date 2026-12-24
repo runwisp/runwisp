@@ -18,6 +18,8 @@ test("the static demo works without a daemon", async ({ page }) => {
     await expect(page.getByText("tasks healthy", { exact: true })).toBeVisible();
 
     const notice = page.getByRole("status").filter({ hasText: "kept in memory only" });
+    // The page scrolls under the notice, so it needs the frost, not see-through glass.
+    await expect(notice).toHaveCSS("backdrop-filter", /blur/);
     await notice.getByRole("button", { name: "Dismiss" }).click();
     await expect(notice).toHaveCount(0);
 
