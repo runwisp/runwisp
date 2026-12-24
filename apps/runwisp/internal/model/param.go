@@ -210,7 +210,7 @@ func ParamEnvLayer(params []TaskParam, resolved map[string]string) map[string]st
 
 // ParamArgTokens returns the arg, option and flag parameters as argv, in
 // declaration order. They are not quoted: whoever puts them into script text must
-// do that (executor.appendArgTokens).
+// do that (shellargs.Append).
 func ParamArgTokens(params []TaskParam, resolved map[string]string) []string {
 	var tokens []string
 	for _, p := range params {

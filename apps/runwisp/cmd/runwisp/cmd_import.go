@@ -47,8 +47,6 @@ path. Anything that can't map cleanly onto a RunWisp setting becomes an inline
 
 Add --dry-run to a saving import to see the summary and every file it would
 touch, without touching any of them.`,
-	// An import reads and writes config files only, so it makes no data dir.
-	PersistentPreRunE: func(cmd *cobra.Command, _ []string) error { return resolveFlags(cmd) },
 }
 
 var importCronCmd = &cobra.Command{

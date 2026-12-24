@@ -97,8 +97,8 @@ func (m *MockRunRepository) DeleteRunsByIDs(ctx context.Context, ids []string) e
 	return args.Error(0)
 }
 
-func (m *MockRunRepository) MarkCrashedRuns(ctx context.Context) (int64, error) {
-	args := m.Called(ctx)
+func (m *MockRunRepository) MarkCrashedRuns(ctx context.Context, endedAt time.Time) (int64, error) {
+	args := m.Called(ctx, endedAt)
 	return args.Get(0).(int64), args.Error(1)
 }
 

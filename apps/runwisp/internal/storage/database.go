@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"slices"
 	"strconv"
 	"time"
@@ -60,8 +61,10 @@ type RunRepository interface {
 	// GetRunningRuns, called at boot before MarkCrashedRuns, returns the runs
 	// the previous daemon left in flight.
 	GetRunningRuns(ctx context.Context) ([]model.Run, error)
-	MarkCrashedRuns(ctx context.Context) (int64, error)
+	MarkCrashedRuns(ctx context.Context, endedAt time.Time) (int64, error)
 	GetPendingRuns(ctx context.Context) ([]model.Run, error)
+	// GetRunsAwaitingRetry returns the failed runs whose retry never started.
+	GetRunsAwaitingRetry(ctx context.Context) ([]model.Run, error)
 	GetRunSummary(ctx context.Context) (*model.RunSummary, error)
 	GetRunActivity(ctx context.Context, since time.Time, hours int) (*model.RunActivity, error)
 	// EnsureTaskRegistered records the task's first-seen time and reports
@@ -104,10 +107,20 @@ type PendingLogUploadRepository interface {
 type SQLiteDatabase struct {
 	db *sql.DB
 	q  *sqlcdb.Queries
+
+	lastWrite time.Time
 }
 
 // New opens the database and applies pending migrations.
 func New(dbPath string) (*SQLiteDatabase, error) {
+	// Before opening it, which writes. Until a checkpoint, writes only touch the WAL.
+	var lastWrite time.Time
+	for _, p := range []string{dbPath, dbPath + "-wal"} {
+		if st, err := os.Stat(p); err == nil && st.ModTime().After(lastWrite) {
+			lastWrite = st.ModTime()
+		}
+	}
+
 	// By default modernc writes a time.Time as Go's String(), whose zone name
 	// SQLite's date functions can't parse: they silently treat every timestamp
 	// as NULL. _time_format=sqlite writes a numeric offset, which they can.
@@ -140,7 +153,7 @@ func New(dbPath string) (*SQLiteDatabase, error) {
 		return nil, fmt.Errorf("failed to migrate database: %w", err)
 	}
 
-	return &SQLiteDatabase{db: db, q: sqlcdb.New(db)}, nil
+	return &SQLiteDatabase{db: db, q: sqlcdb.New(db), lastWrite: lastWrite}, nil
 }
 
 // inTx commits unless fn fails.
@@ -564,10 +577,21 @@ func (db *SQLiteDatabase) GetRunningRuns(ctx context.Context) ([]model.Run, erro
 	return runsFromRows(rows), nil
 }
 
-// MarkCrashedRuns ends the runs a dead daemon left running.
-func (db *SQLiteDatabase) MarkCrashedRuns(ctx context.Context) (int64, error) {
-	now := time.Now().UTC()
-	return db.q.MarkCrashedRuns(ctx, &now)
+// MarkCrashedRuns ends the runs a dead daemon left running, at the time it died.
+func (db *SQLiteDatabase) MarkCrashedRuns(ctx context.Context, endedAt time.Time) (int64, error) {
+	return db.q.MarkCrashedRuns(ctx, utcPtr(&endedAt))
+}
+
+// LastWrite is when the previous process last wrote to the database, zero for a
+// new one.
+func (db *SQLiteDatabase) LastWrite() time.Time { return db.lastWrite }
+
+func (db *SQLiteDatabase) GetRunsAwaitingRetry(ctx context.Context) ([]model.Run, error) {
+	rows, err := db.q.GetRunsAwaitingRetry(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return runsFromRows(rows), nil
 }
 
 func (db *SQLiteDatabase) GetPendingRuns(ctx context.Context) ([]model.Run, error) {

@@ -31,9 +31,6 @@ var validateCmd = &cobra.Command{
   runwisp validate -c ./deploy/runwisp.toml
   runwisp validate --explain   # each schedule in words, with its next firings
   runwisp validate --json   # machine-readable; errors carry key/line/column`,
-	// Needs no data dir, unlike the root's pre-run: an SDK validates on every
-	// schedule(), from wherever the app runs.
-	PersistentPreRunE: func(cmd *cobra.Command, _ []string) error { return resolveFlags(cmd) },
 	RunE: func(cmd *cobra.Command, args []string) error {
 		f, err := withAppDocument(flags, cmd.InOrStdin(), validateApp)
 		if err != nil {

@@ -189,12 +189,12 @@ func TestAuthenticateRemoteTUI_UsesCachedToken(t *testing.T) {
 func TestAuthenticateRemoteTUI_RejectedCachedTokenReauthenticates(t *testing.T) {
 	isolatedTokenCache(t)
 	srv := fakeDaemon{authRequired: true, password: "s3cret"}.start(t)
-	storeCachedToken(srv.URL, "", "eyJhbGciOiJIUzI1NiJ9.eyJleHAiOjF9.c2ln")
+	storeCachedToken(srv.URL, "s3cret", "eyJhbGciOiJIUzI1NiJ9.eyJleHAiOjF9.c2ln")
 
 	client, err := authenticateRemoteTUI(t.Context(), srv.URL, "s3cret")
 	require.NoError(t, err)
 	assert.Equal(t, freshToken, client.Token())
-	assert.Equal(t, freshToken, loadCachedToken(srv.URL))
+	assert.Equal(t, freshToken, loadCachedToken(srv.URL, ""))
 }
 
 // TestAuthenticateRemoteTUI_ReusesViewerSession guards the rate-limit bug: a
@@ -223,7 +223,7 @@ func TestAuthenticateRemoteTUI_EnvPasswordStoresToken(t *testing.T) {
 	require.NotNil(t, client)
 	assert.Equal(t, freshToken, client.Token())
 	// The freshly minted token must be cached for the next invocation.
-	assert.Equal(t, freshToken, loadCachedToken(srv.URL))
+	assert.Equal(t, freshToken, loadCachedToken(srv.URL, ""))
 }
 
 func TestAuthenticateRemoteTUI_WrongEnvPasswordFails(t *testing.T) {

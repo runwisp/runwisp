@@ -15,7 +15,8 @@ UPDATE runs SET execution_id = ?, task_name = ?, status = ?,
   created_at = ?, retry_attempt = ?, retry_of_run_id = ?, instance_index = ?,
   params_json = ?, is_failure = ?, peak_memory_bytes = ?, cpu_time_ms = ?,
   stdout_lines = ?, stderr_lines = ?, pgid = ?, process_start = ?, signal = ?,
-  streak_id = ?, skip_reason = ?, chat_id = ?, agent_session = ?, message = ?, waiting_since = ?
+  streak_id = ?, skip_reason = ?, chat_id = ?, agent_session = ?, message = ?, waiting_since = ?,
+  retry_at = ?
 WHERE id = ?;
 
 -- name: GetRun :one
@@ -102,12 +103,21 @@ SELECT * FROM runs WHERE status = 'running' AND ended_at IS NULL AND deleted_at 
 -- classification: a task that demoted 'crashed' from its `failures` would
 -- mis-tag its own boot-marked orphans, but that combination is exotic and the
 -- alternative (loading every task's policy in the recovery path) is not worth it.
-UPDATE runs SET status = 'ended', end_reason = 'crashed', ended_at = ?, exit_code = -2, is_failure = 1, waiting_since = NULL
+-- A run started after the daemon's last known sign of life lasted no time at all.
+UPDATE runs SET status = 'ended', end_reason = 'crashed',
+  ended_at = CASE WHEN started_at > sqlc.arg(ended_at) THEN started_at ELSE sqlc.arg(ended_at) END,
+  exit_code = -2, is_failure = 1, waiting_since = NULL
 WHERE status = 'running' AND ended_at IS NULL AND deleted_at IS NULL;
 
 -- name: GetPendingRuns :many
 SELECT * FROM runs WHERE status = 'pending' AND deleted_at IS NULL
 ORDER BY created_at ASC;
+
+-- name: GetRunsAwaitingRetry :many
+-- A crash can come between creating the retry and clearing retry_at.
+SELECT * FROM runs r WHERE r.retry_at IS NOT NULL AND r.deleted_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM runs n WHERE n.retry_of_run_id = r.id)
+ORDER BY r.retry_at ASC;
 
 -- name: DeleteRunsByIDs :exec
 DELETE FROM runs WHERE id IN (sqlc.slice('ids'));

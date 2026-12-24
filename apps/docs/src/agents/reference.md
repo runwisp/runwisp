@@ -322,6 +322,7 @@ notifiers:      []string (req, non-empty) — notifier ids (or "inapp"); "id:#ov
 invocation      <shell> -e -c <script>   — POSIX shells (sh bash dash ash busybox ksh mksh zsh yash ...)
                 <shell> -c <script>      — anything else (python3, perl, fish, ...); warned at boot + validate
 params          arg/option values are quoted for POSIX shells and fish; any other shell fails a run that gets one
+params          arg/option/flag tokens go after the words of the last command in run (before a trailing comment, redirect or ;). If run ends with a loop, if, or subshell, a run that sets one fails; "x.sh && echo done" passes them to echo (validate warns). Use env params there
 effect          multi-line run stops at the first failing command; that command's exit code is the run's
 NOT set         -u (write `set -u` yourself); -o pipefail (not POSIX — needs shell="/bin/bash")
 opt out         `set +e` as the script's first line; no TOML key exists for this

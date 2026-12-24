@@ -434,3 +434,22 @@ func TestSystemdExtraCalendarsAreSpelledOut(t *testing.T) {
 		t.Fatalf("note should give the other schedule as cron: %s", n.Message)
 	}
 }
+
+// systemd writes a percent sign as %%, so a date format or a URL came out wrong.
+func TestSystemdPercentSigns(t *testing.T) {
+	res := parseUnit(t, `[Unit]
+Description=Sync 100%% of it
+
+[Service]
+ExecStart=/usr/bin/sync --format=%%Y
+WorkingDirectory=/srv/50%%
+Environment=FMT=%%Y-%%m-%%d HOME_OF=%h
+`)
+	out := res.TOML()
+	mustContain(t, out, `description = "Sync 100% of it"`)
+	mustContain(t, out, "--format=%Y")
+	mustContain(t, out, `working_dir = "/srv/50%"`)
+	mustContain(t, out, `"%Y-%m-%d"`)
+	mustContain(t, out, `"%h"`)
+	assertNotes(t, res, []NoteKind{NoteSystemdNoName, NoteSystemdTemplate})
+}

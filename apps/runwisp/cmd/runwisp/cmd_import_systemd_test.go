@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/config"
-	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -112,23 +111,4 @@ func TestImportSystemdWriteKeepsUnitsStagedEarlier(t *testing.T) {
 		names = append(names, task.Name)
 	}
 	assert.ElementsMatch(t, []string{"first", "second"}, names)
-}
-
-// An import as a normal user left an empty .runwisp/ data dir in the working
-// directory, even when it wrote nothing: the root pre-run made one for every
-// subcommand.
-func TestImportMakesNoDataDir(t *testing.T) {
-	dir := t.TempDir()
-	t.Chdir(dir)
-	prev := flags
-	t.Cleanup(func() { flags = prev })
-	flags.DataDir = ""
-
-	var preRun func(*cobra.Command, []string) error
-	for c := importSystemdCmd; c != nil && preRun == nil; c = c.Parent() {
-		preRun = c.PersistentPreRunE
-	}
-	require.NotNil(t, preRun)
-	require.NoError(t, preRun(importSystemdCmd, nil))
-	assert.NoDirExists(t, filepath.Join(dir, ".runwisp"))
 }

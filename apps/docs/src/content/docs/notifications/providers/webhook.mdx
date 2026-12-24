@@ -57,8 +57,9 @@ stable, so you can parse them safely:
 ```
 
 `run`, `output_tail`, and `reason` appear only when they apply. Inside `run`,
-`url` needs the [Web UI address](/configuration/daemon/#external_url), and
-`duration` appears only for runs that have one.
+`url` needs the [Web UI address](/configuration/daemon/#external_url),
+`exit_code` appears only once the run has ended, and `duration` only for runs
+that have one.
 
 ## Changing the body
 

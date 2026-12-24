@@ -67,6 +67,7 @@ type Run struct {
 	AgentSession    *string           `json:"agent_session"`
 	Message         *string           `json:"message"`
 	WaitingSince    *time.Time        `json:"waiting_since"`
+	RetryAt         *time.Time        `json:"retry_at"`
 }
 
 type RunUsageChunk struct {

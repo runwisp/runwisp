@@ -88,8 +88,10 @@ func runTUIViaRemote(ctx context.Context, baseURL, envPassword string) error {
 // in with envPassword or a prompt, asking again on a wrong password when
 // interactive.
 func authenticateRemoteTUI(ctx context.Context, baseURL, envPassword string) (*apiclient.Client, error) {
-	if client := reuseRemoteSession(ctx, baseURL, "", loadCachedToken(baseURL)); client != nil {
-		return client, nil
+	if envPassword == "" {
+		if client := reuseRemoteSession(ctx, baseURL, "", loadCachedToken(baseURL, "")); client != nil {
+			return client, nil
+		}
 	}
 
 	interactive := isInteractiveTerminal()
@@ -99,9 +101,7 @@ func authenticateRemoteTUI(ctx context.Context, baseURL, envPassword string) (*a
 			return nil, err
 		}
 
-		// A viewer session is cached per password (see loadCachedViewerToken),
-		// so it can only be looked up once the password is known.
-		if client := reuseRemoteSession(ctx, baseURL, password, loadCachedViewerToken(baseURL, password)); client != nil {
+		if client := reuseRemoteSession(ctx, baseURL, password, loadCachedToken(baseURL, password)); client != nil {
 			return client, nil
 		}
 

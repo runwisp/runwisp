@@ -39,7 +39,7 @@ func TestComposeBackend_BuildArgs_PodmanComposeRun(t *testing.T) {
 		Mode: model.ComposeModeRun, Pull: model.ComposePullAlways, ServicePorts: true,
 	}
 	task := &model.Task{Name: "boxes web", Env: map[string]string{"LOG_LEVEL": "info"}}
-	args := buildComposeArgs(ce, task, &model.Run{InstanceIndex: 2, ID: "r1"}, "fp", "myapp_web_2", true)
+	args := composeArgs(t, ce, task, &model.Run{InstanceIndex: 2, ID: "r1"}, "fp", "myapp_web_2", true)
 
 	assert.Equal(t, []string{"compose", "-f", "./compose.yaml", "-p", "myapp", "--podman-run-args",
 		"--label 'com.runwisp.managed=true' --label 'com.runwisp.task=boxes web' --label 'com.runwisp.instance=2' " +
@@ -50,6 +50,6 @@ func TestComposeBackend_BuildArgs_PodmanComposeRun(t *testing.T) {
 
 func TestComposeBackend_BuildArgs_PodmanComposeStack(t *testing.T) {
 	ce := &model.ComposeExecution{File: "./compose.yaml", Mode: model.ComposeModeStack}
-	args := buildComposeArgs(ce, &model.Task{}, nil, "", "", true)
+	args := composeArgs(t, ce, &model.Task{}, nil, "", "", true)
 	assert.Equal(t, []string{"compose", "-f", "./compose.yaml", "up", "--abort-on-container-exit"}, args)
 }

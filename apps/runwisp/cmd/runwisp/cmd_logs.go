@@ -487,14 +487,11 @@ func (fl *logFollower) newRun(ev apiclient.RunStreamEvent) *model.Run {
 // backlogStart is the line to stream from to replay the last n lines; n == 0
 // means the current end of the log.
 func backlogStart(ctx context.Context, client *apiclient.Client, run *model.Run, n int64) (int64, error) {
-	if n > 0 {
-		return -n, nil
-	}
 	page, err := client.GetLogPage(ctx, run.ID, -1, 1)
 	if err != nil {
 		return 0, fmt.Errorf("read log of run %s: %w", run.ID, err)
 	}
-	return page.TotalLines, nil
+	return max(page.TotalLines-n, page.FirstAvailable), nil
 }
 
 // followOneRun streams run's log from line `from`, then reports its outcome. It

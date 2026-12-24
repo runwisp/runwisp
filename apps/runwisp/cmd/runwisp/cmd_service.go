@@ -3,11 +3,7 @@
 
 package main
 
-import (
-	"os"
-
-	"github.com/spf13/cobra"
-)
+import "github.com/spf13/cobra"
 
 var serviceCmd = &cobra.Command{
 	Use:   "service",
@@ -21,26 +17,6 @@ var serviceCmd = &cobra.Command{
 This is OS integration only — it never edits runwisp.toml.
 
 For "is the daemon alive right now?" use 'runwisp status' instead.`,
-	// Replaces the root pre-run, which would create a data dir the operator has not
-	// consented to yet. Cobra runs only the nearest hook, so the rest of the root
-	// one has to be repeated: without resolvePathDefaults an unset --config or
-	// --data would bake an empty path into the unit.
-	PersistentPreRunE: servicePathPreRun,
-}
-
-// servicePathPreRun is for commands that bake a data dir into a unit rather than
-// write to it now.
-func servicePathPreRun(cmd *cobra.Command, _ []string) error {
-	if err := resolveLogConfig(); err != nil {
-		return err
-	}
-	// The port is baked into the unit, so the RUNWISP_PORT fallback has to apply
-	// here too.
-	if err := resolvePortConfig(cmd); err != nil {
-		return err
-	}
-	resolvePathDefaults(os.Geteuid())
-	return nil
 }
 
 func init() {

@@ -2081,3 +2081,95 @@ func TestTriggerRejectsUnknownParam(t *testing.T) {
 	assert.Nil(t, run)
 	assert.ErrorIs(t, err, ErrInvalidParams)
 }
+
+// rowStore keeps each run as last persisted, so a second manager can boot on it.
+type rowStore struct {
+	mu   sync.Mutex
+	rows map[string]model.Run
+}
+
+func (s *rowStore) save(_ context.Context, r *model.Run, _ bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.rows == nil {
+		s.rows = map[string]model.Run{}
+	}
+	s.rows[r.ID] = *r
+}
+
+func (s *rowStore) awaitingRetry() []model.Run {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []model.Run
+	for _, r := range s.rows {
+		if r.RetryAt != nil {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// A restart while a retry waits out its delay must not end the chain: the next
+// daemon retries when it was due, not a full delay after its boot.
+func TestResumeRetries(t *testing.T) {
+	for name, tc := range map[string]struct {
+		attempts  int
+		downtime  time.Duration
+		wantAfter time.Duration
+		wantCalls int32
+	}{
+		"waits out the rest":               {3, 20 * time.Minute, 40 * time.Minute, 1},
+		"overdue starts at once":           {3, 5 * time.Hour, 0, 1},
+		"retries were turned off meantime": {0, 0, 2 * time.Hour, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var store rowStore
+				before, exec, eb := newTestManager(t)
+				before.BindPersistenceHook(store.save)
+				failingRetryTask(t, before, exec, eb)
+				before.Shutdown()
+				owed := store.awaitingRetry()
+				require.Len(t, owed, 1, "the retry must be stored with the failed run")
+
+				time.Sleep(tc.downtime)
+				after, exec, _ := newTestManager(t)
+				after.BindPersistenceHook(store.save)
+				after.UpsertTask(&model.Task{Name: "task1", Run: "true", MaxConcurrent: 1, OnOverlap: model.PolicySkip,
+					RetryAttempts: tc.attempts, RetryDelay: new(time.Hour)})
+				var calls atomic.Int32
+				exec.On("Execute", mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+					calls.Add(1)
+					run := args.Get(2).(*model.Run)
+					assert.Equal(t, 1, run.RetryAttempt)
+					assert.Equal(t, owed[0].ID, *run.RetryOfRunID)
+				}).Return(&executor.ExecuteResult{ExitCode: 0})
+
+				after.ResumeRetries(owed)
+				if tc.wantAfter > 0 {
+					time.Sleep(tc.wantAfter - time.Minute)
+					assert.Zero(t, calls.Load(), "too early")
+					time.Sleep(time.Minute)
+				}
+				synctest.Wait()
+				assert.Equal(t, tc.wantCalls, calls.Load())
+				after.Shutdown()
+				assert.Empty(t, store.awaitingRetry(), "a third boot must not retry again")
+			})
+		})
+	}
+}
+
+// An operator's stop ends the chain for good, also across a restart.
+func TestStopTaskForgetsPendingRetry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var store rowStore
+		jm, exec, eb := newTestManager(t)
+		jm.BindPersistenceHook(store.save)
+		failingRetryTask(t, jm, exec, eb)
+		require.NoError(t, jm.StopTask("task1"))
+		synctest.Wait()
+		jm.Shutdown()
+		assert.Empty(t, store.awaitingRetry())
+	})
+}

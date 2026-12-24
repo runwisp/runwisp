@@ -54,8 +54,33 @@ export function stripAnsi(text: string): string {
 // only adds trailing slack to the horizontal scroll surface, never clips.
 export function visibleColumns(text: string): number {
     let columns = 0;
-    for (const ch of stripAnsi(text)) {
-        columns += ch === "\t" ? TAB_WIDTH : 1;
-    }
+    for (const ch of stripAnsi(text)) columns += charColumns(ch);
     return columns;
+}
+
+/**
+ * Rows a log line takes when it wraps at `cols` columns the way a terminal
+ * does: at the last character that fits, wherever that is in a word.
+ */
+export function wrappedRows(text: string, cols: number): number {
+    let rows = 1;
+    let used = 0;
+    for (const ch of stripAnsi(text)) {
+        const width = charColumns(ch);
+        if (used + width > cols && used > 0) {
+            rows++;
+            used = 0;
+        }
+        used += width;
+    }
+    return rows;
+}
+
+// CJK, Hangul, fullwidth forms and emoji are drawn two columns wide.
+const WIDE_CHAR =
+    /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6\u{20000}-\u{3fffd}]|\p{Extended_Pictographic}/u;
+
+function charColumns(ch: string): number {
+    if (ch === "\t") return TAB_WIDTH;
+    return ch > "\u00ff" && WIDE_CHAR.test(ch) ? 2 : 1;
 }

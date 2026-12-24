@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { ansiLineToHtml, visibleColumns } from "./ansi.js";
+import { ansiLineToHtml, visibleColumns, wrappedRows } from "./ansi.js";
 
 describe("ansiLineToHtml", () => {
     it("passes plain text through unchanged", () => {
@@ -63,5 +63,26 @@ describe("visibleColumns", () => {
     it("charges tabs the full tab width", () => {
         expect(visibleColumns("\t")).toBe(8);
         expect(visibleColumns("ab\tcd")).toBe(12);
+    });
+
+    it("counts CJK and emoji as two columns", () => {
+        expect(visibleColumns("日本語 ok")).toBe(9);
+        expect(visibleColumns("🚀 done")).toBe(7);
+        expect(visibleColumns("─│ žluťoučký →")).toBe(14);
+    });
+});
+
+describe("wrappedRows", () => {
+    it("breaks at the last column, wherever that is in a word", () => {
+        expect(wrappedRows("", 10)).toBe(1);
+        expect(wrappedRows("a".repeat(10), 10)).toBe(1);
+        expect(wrappedRows("a".repeat(11), 10)).toBe(2);
+        expect(wrappedRows("aaaaaa bbbbbb cccccc", 10)).toBe(2);
+        expect(wrappedRows("\x1b[31m" + "a".repeat(10) + "\x1b[0m", 10)).toBe(1);
+    });
+
+    it("moves a wide character that doesn't fit to the next row", () => {
+        // Two fit in 5 columns, not two and a half.
+        expect(wrappedRows("日本語日本", 5)).toBe(3);
     });
 });

@@ -587,7 +587,9 @@ UI, TUI, and REST API. Each entry has exactly one kind keyword (`env`, `arg`,
 
 - Values are passed as real arguments or env vars, never pasted into the shell
   string, so input like `; rm -rf /` is harmless.
-- Scheduled runs (cron, catch-up, retries) use the declared defaults.
+- `arg`, `option`, and `flag` values are added to the last command in `run`. See
+  [Where the values go](/concepts/parameters/#where-the-values-go).
+- Scheduled runs (cron, catch-up) use the declared defaults.
 
 ```toml title="runwisp.toml"
 [tasks.backup]

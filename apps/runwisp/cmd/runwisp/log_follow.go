@@ -15,7 +15,6 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/apiclient"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/logutil"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/server"
-	"github.com/runwisp/runwisp/apps/runwisp/internal/server/logstream"
 )
 
 // followPace paces followRunLog's re-opens of a run's log stream.
@@ -37,9 +36,9 @@ var defaultFollowPace = followPace{maxStalls: 50, stallBackoff: 100 * time.Milli
 
 var errLogStreamStalled = errors.New("log stream never became available")
 
-// followRunLog streams runID's log from line `from` (negative counts from the
-// end) until the run ends, re-opening the stream without repeating or losing a
-// line. done=false with a nil error means ctx was cancelled.
+// followRunLog streams runID's log from line `from` until the run ends, re-opening
+// the stream without repeating or losing a line. done=false with a nil error means
+// ctx was cancelled.
 func followRunLog(ctx context.Context, client *apiclient.Client, taskName, runID string, from int64, pace followPace, onLine func(server.LogLineEntry)) (bool, error) {
 	stalls := 0
 	for {
@@ -88,38 +87,71 @@ func followOnce(ctx context.Context, client *apiclient.Client, taskName, runID s
 	if err != nil {
 		return from - 1, true, fmt.Errorf("open log stream: %w", err)
 	}
-	highest, done = drainLogStream(ch, taskName, runID, from, onLine)
-	return highest, done, nil
+	next, done := drainLogStream(ch, from, onLine, func(next, until int64) (int64, error) {
+		return fillLogGap(ctx, client, taskName, runID, next, until, onLine)
+	})
+	return next - 1, done, nil
+}
+
+// fillLogGap forwards the lines next..until-1 from the stored log. The stream skips
+// ahead when a client reads slower than the run prints, but a line is on disk
+// before it is streamed. It returns the line to go on from: until, unless a
+// request failed.
+func fillLogGap(ctx context.Context, client *apiclient.Client, taskName, runID string, next, until int64, onLine func(server.LogLineEntry)) (int64, error) {
+	for next < until {
+		page, err := client.GetLogPage(ctx, runID, next, min(until-next, server.LogPageMaxLimit))
+		if err != nil {
+			return next, err
+		}
+		got := until
+		if len(page.Lines) > 0 {
+			got = min(page.Lines[0].N, until)
+		}
+		if got > next {
+			slog.Warn("Log lines are missing: the log rotated before they could be read",
+				"task", taskName, "run", runID, "count", got-next, "from_line", next)
+			next = got
+		}
+		for _, l := range page.Lines {
+			if l.N >= next && l.N < until {
+				onLine(l)
+				next = l.N + 1
+			}
+		}
+	}
+	return next, nil
 }
 
 func runNotPersistedYet(err error) bool {
 	return apiclient.IsHTTPStatus(err, http.StatusNotFound)
 }
 
-// drainLogStream forwards one connection's lines, skipping those below `from`. It
-// returns the highest line forwarded (from-1 when none) and whether the run ended.
-// A read error is treated like a clean close: a proxy cutting the stream is a
-// blip, and the caller re-opens.
-func drainLogStream(ch <-chan apiclient.LogStreamMsg, taskName, runID string, from int64, onLine func(server.LogLineEntry)) (highest int64, done bool) {
-	highest = from - 1
+// drainLogStream forwards one connection's lines in order, each once, starting at
+// next. It returns the line to go on from and whether the run ended. A read error
+// is treated like a clean close: a proxy cutting the stream is a blip, and the
+// caller re-opens.
+func drainLogStream(ch <-chan apiclient.LogStreamMsg, next int64, onLine func(server.LogLineEntry), fill func(next, until int64) (int64, error)) (_ int64, done bool) {
 	for msg := range ch {
+		var err error
 		switch msg.Kind {
 		case apiclient.LogStreamMsgKindLine:
-			if msg.Line.N < from {
-				continue
+			if next, err = fill(next, msg.Line.N); err == nil && msg.Line.N == next {
+				onLine(msg.Line)
+				next++
 			}
-			onLine(msg.Line)
-			highest = max(highest, msg.Line.N)
 		case apiclient.LogStreamMsgKindDropped:
-			warnDroppedLines(taskName, runID, msg.Dropped)
+			next, err = fill(next, msg.Dropped.After+1)
 		case apiclient.LogStreamMsgKindDone:
-			return highest, true
+			return next, true
 		case apiclient.LogStreamMsgKindErr:
-			slog.Debug("Log stream connection lost; re-opening", "run", runID, "err", msg.ErrValue)
-			return highest, false
+			err = msg.ErrValue
+		}
+		if err != nil {
+			slog.Debug("Log stream connection lost; re-opening", "err", err)
+			return next, false
 		}
 	}
-	return highest, false
+	return next, false
 }
 
 // writeLogLine sends stderr lines to errOut and the rest, RunWisp's own system
@@ -129,11 +161,4 @@ func writeLogLine(out, errOut io.Writer, stream, text, prefix string) {
 		out = errOut
 	}
 	fmt.Fprintln(out, prefix+text)
-}
-
-// warnDroppedLines reports lines the daemon dropped because this client read too
-// slowly, so a gap never passes unremarked.
-func warnDroppedLines(taskName, runID string, d logstream.LogDroppedEvent) {
-	slog.Warn("Log lines dropped: the output was read too slowly",
-		"task", taskName, "run", runID, "count", d.Count, "after_line", d.After)
 }

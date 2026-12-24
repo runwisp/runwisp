@@ -38,14 +38,14 @@ func TestTokenCache_RoundTrip(t *testing.T) {
 	useTempCacheDir(t)
 	const url = "https://runwisp.example.com"
 
-	assert.Empty(t, loadCachedToken(url), "no token before any store")
+	assert.Empty(t, loadCachedToken(url, ""), "no token before any store")
 
 	token := testSessions.IssueToken(time.Hour)
 	storeCachedToken(url, "", token)
 
-	assert.Equal(t, token, loadCachedToken(url))
+	assert.Equal(t, token, loadCachedToken(url, ""))
 	// Trailing-slash variants map to the same entry.
-	assert.Equal(t, token, loadCachedToken(url+"/"))
+	assert.Equal(t, token, loadCachedToken(url+"/", ""))
 }
 
 func TestTokenCache_DropsExpired(t *testing.T) {
@@ -53,7 +53,7 @@ func TestTokenCache_DropsExpired(t *testing.T) {
 	const url = "https://runwisp.example.com"
 
 	storeCachedToken(url, "", testSessions.IssueToken(-time.Minute))
-	assert.Empty(t, loadCachedToken(url), "an expired token must not be returned")
+	assert.Empty(t, loadCachedToken(url, ""), "an expired token must not be returned")
 }
 
 func TestTokenCache_UnreadableExpiryIsTried(t *testing.T) {
@@ -64,7 +64,7 @@ func TestTokenCache_UnreadableExpiryIsTried(t *testing.T) {
 	// unknown expiry, so it is tried; a 401 falls back to a login. A miss
 	// would redo CHAP on every call and hit the daemon's auth rate limit.
 	storeCachedToken(url, "", "header.payload.signature")
-	assert.Equal(t, "header.payload.signature", loadCachedToken(url))
+	assert.Equal(t, "header.payload.signature", loadCachedToken(url, ""))
 }
 
 func TestTokenCache_CorruptFile(t *testing.T) {
@@ -76,10 +76,10 @@ func TestTokenCache_CorruptFile(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte("{not json"), 0600))
 
 	// Corrupt cache reads as "no token", and a subsequent store overwrites it.
-	assert.Empty(t, loadCachedToken("https://x"))
+	assert.Empty(t, loadCachedToken("https://x", ""))
 	token := testSessions.IssueToken(time.Hour)
 	storeCachedToken("https://x", "", token)
-	assert.Equal(t, token, loadCachedToken("https://x"))
+	assert.Equal(t, token, loadCachedToken("https://x", ""))
 }
 
 func TestTokenCache_MissingURLInPopulatedCache(t *testing.T) {
@@ -87,7 +87,7 @@ func TestTokenCache_MissingURLInPopulatedCache(t *testing.T) {
 	storeCachedToken("https://a.example.com", "", testSessions.IssueToken(time.Hour))
 
 	// A different daemon URL has no entry in the otherwise-valid cache.
-	assert.Empty(t, loadCachedToken("https://b.example.com"))
+	assert.Empty(t, loadCachedToken("https://b.example.com", ""))
 }
 
 // TestTokenCache_NoCacheDir forces os.UserCacheDir to fail (no XDG_CACHE_HOME
@@ -100,7 +100,7 @@ func TestTokenCache_NoCacheDir(t *testing.T) {
 	_, err := tokenCachePath()
 	require.Error(t, err, "no cache dir is resolvable")
 
-	assert.Empty(t, loadCachedToken("https://x"))
+	assert.Empty(t, loadCachedToken("https://x", ""))
 	assert.NotPanics(t, func() { storeCachedToken("https://x", "", "tok") })
 }
 
@@ -119,7 +119,7 @@ func TestTokenCache_UnwritablePath(t *testing.T) {
 	assert.NotPanics(t, func() {
 		storeCachedToken("https://x", "", testSessions.IssueToken(time.Hour))
 	})
-	assert.Empty(t, loadCachedToken("https://x"), "nothing was persisted")
+	assert.Empty(t, loadCachedToken("https://x", ""), "nothing was persisted")
 }
 
 func TestTokenCache_SeparateURLs(t *testing.T) {
@@ -128,8 +128,8 @@ func TestTokenCache_SeparateURLs(t *testing.T) {
 	b := testSessions.IssueToken(time.Hour)
 	storeCachedToken("https://a.example.com", "", a)
 	storeCachedToken("https://b.example.com", "", b)
-	assert.Equal(t, a, loadCachedToken("https://a.example.com"))
-	assert.Equal(t, b, loadCachedToken("https://b.example.com"))
+	assert.Equal(t, a, loadCachedToken("https://a.example.com", ""))
+	assert.Equal(t, b, loadCachedToken("https://b.example.com", ""))
 }
 
 // TestTokenCache_ViewerTokenBoundToPassword: a read-only session is cached so
@@ -139,7 +139,7 @@ func TestTokenCache_ViewerTokenBoundToPassword(t *testing.T) {
 	useTempCacheDir(t)
 	storeCachedToken("https://x", "view", freshViewerToken)
 
-	assert.Equal(t, freshViewerToken, loadCachedViewerToken("https://x/", "view"))
-	assert.Empty(t, loadCachedViewerToken("https://x", "admin"), "another password must not get the viewer session")
-	assert.Empty(t, loadCachedToken("https://x"), "the admin slot must stay empty")
+	assert.Equal(t, freshViewerToken, loadCachedToken("https://x/", "view"))
+	assert.Empty(t, loadCachedToken("https://x", "admin"), "another password must not get the viewer session")
+	assert.Empty(t, loadCachedToken("https://x", ""), "the admin slot must stay empty")
 }

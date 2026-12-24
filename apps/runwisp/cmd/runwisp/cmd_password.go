@@ -29,11 +29,8 @@ const (
 )
 
 var passwordCmd = &cobra.Command{
-	Use: "password",
-	// Only reads from a daemon, so it must not create ./.runwisp as the root hook
-	// does.
-	PersistentPreRunE: func(cmd *cobra.Command, _ []string) error { return resolveFlags(cmd) },
-	Short:             "Print the daemon's ephemeral password (--viewer: the read-only one)",
+	Use:   "password",
+	Short: "Print the daemon's ephemeral password (--viewer: the read-only one)",
 	Long: `runwisp password — retrieve the ephemeral daemon password.
 
 Prints the in-memory ephemeral password to stdout. Use this when you need to

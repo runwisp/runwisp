@@ -269,3 +269,9 @@ func TestHandleCLIError_RestartInPlaceIsSilent(t *testing.T) {
 	handleCLIError(&buf, fang.Styles{}, fmt.Errorf("daemon: %w", errRestartInPlace))
 	assert.Empty(t, buf.String())
 }
+
+func TestRemoteUnreachableError_MissingScheme(t *testing.T) {
+	err := remoteUnreachableError("box:9477", errors.New("unsupported protocol scheme"))
+	assert.ErrorContains(t, err, `"box:9477" is not a daemon URL`)
+	assert.ErrorContains(t, err, "http://box:9477")
+}

@@ -25,7 +25,7 @@ func TestServicePathPreRun_AppliesPortAndPathEnvFallbacks(t *testing.T) {
 	t.Setenv("RUNWISP_DATA", "/srv/runwisp")
 	flags.CfgFile, flags.DataDir = "", ""
 
-	require.NoError(t, servicePathPreRun(newPortTestCmd(9477), nil))
+	require.NoError(t, resolveFlags(newPortTestCmd(9477)))
 
 	assert.Equal(t, 8080, flags.Port)
 	assert.Equal(t, "/etc/elsewhere/runwisp.toml", flags.CfgFile)
@@ -40,7 +40,7 @@ func TestServicePathPreRun_ExplicitPortWinsOverEnv(t *testing.T) {
 	cmd := newPortTestCmd(9477)
 	require.NoError(t, cmd.Flags().Set("port", "1234"))
 
-	require.NoError(t, servicePathPreRun(cmd, nil))
+	require.NoError(t, resolveFlags(cmd))
 	assert.Equal(t, 1234, flags.Port)
 }
 
@@ -50,6 +50,6 @@ func TestServicePathPreRun_RejectsGarbagePortEnv(t *testing.T) {
 
 	t.Setenv("RUNWISP_PORT", "not-a-port")
 
-	err := servicePathPreRun(newPortTestCmd(9477), nil)
+	err := resolveFlags(newPortTestCmd(9477))
 	require.ErrorContains(t, err, "RUNWISP_PORT")
 }

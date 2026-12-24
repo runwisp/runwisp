@@ -105,9 +105,10 @@ func initDaemonServices(ctx context.Context, cfg *daemonConfig, db *storage.SQLi
 		initWarnings = append(initWarnings, fmt.Sprintf(format, args...))
 	}
 
+	diedAt := previousDaemonDiedAt(ctx, db, db.LastWrite(), f.LogDir())
 	stopOrphanedRuns(ctx, db, cfg.Config.Tasks, f.LogDir(), cfg.Config.Daemon.ShutdownTimeout)
 	unfinished := unfinishedRunIDs(ctx, db)
-	crashed, err := markCrashedRunsWithRetry(ctx, db)
+	crashed, err := markCrashedRunsWithRetry(ctx, db, diedAt)
 	if err != nil {
 		return nil, fmt.Errorf("crash recovery failed; refusing to start with unresolved in-flight runs: %w", err)
 	}
@@ -181,6 +182,13 @@ func initDaemonServices(ctx context.Context, cfg *daemonConfig, db *storage.SQLi
 		// uses the anchors captured before this boot could create any run.
 		boot.catchUpResult = runMissedTickCatchUp(tasksMap, taskManager, boot.catchUpNow, boot.schedLoc, boot.catchUpAnchors, boot.catchUpSnapshotErrors)
 	}
+
+	// After notify, so a retry that fails at once raises an alert.
+	owed, err := db.GetRunsAwaitingRetry(ctx)
+	if err != nil {
+		addWarning("Failed to resume the retries that were waiting: %v", err)
+	}
+	taskManager.ResumeRetries(owed)
 
 	svc := &daemonServices{
 		DB:                  db,
@@ -486,6 +494,26 @@ func stopOrphanedRuns(ctx context.Context, db storage.RunRepository, tasks []mod
 	wg.Wait()
 }
 
+// previousDaemonDiedAt is the newest trace the previous daemon left, or now when
+// there is none. Ending its runs at boot instead would add the whole downtime to
+// their duration. It must run before stopOrphanedRuns, which writes to the logs.
+func previousDaemonDiedAt(ctx context.Context, db storage.RunRepository, lastWrite time.Time, logDir string) time.Time {
+	runs, err := db.GetRunningRuns(ctx)
+	if err != nil {
+		slog.Warn("Failed to query runs left running by the previous daemon", "err", err)
+	}
+	for _, r := range runs {
+		st, err := os.Stat(logutil.ResolveRunLogPath(logDir, r.TaskName, r.ID, r.CreatedAt))
+		if err == nil && st.ModTime().After(lastWrite) {
+			lastWrite = st.ModTime()
+		}
+	}
+	if now := time.Now(); lastWrite.IsZero() || lastWrite.After(now) {
+		return now
+	}
+	return lastWrite
+}
+
 // unfinishedRunIDs must run before boot marks or resumes those runs.
 func unfinishedRunIDs(ctx context.Context, db storage.RunRepository) []string {
 	var ids []string
@@ -504,14 +532,14 @@ func unfinishedRunIDs(ctx context.Context, db storage.RunRepository) []string {
 // markCrashedRunsWithRetry marks crash-orphaned runs terminal, retrying transient
 // database errors. If it still fails, the caller aborts boot: once new runs start,
 // a live run can no longer be told from an orphan stuck at 'running'.
-func markCrashedRunsWithRetry(ctx context.Context, db storage.RunRepository) (int64, error) {
+func markCrashedRunsWithRetry(ctx context.Context, db storage.RunRepository, endedAt time.Time) (int64, error) {
 	const maxAttempts = 3
 	const retryDelay = 100 * time.Millisecond
 
 	var crashed int64
 	var err error
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
-		crashed, err = db.MarkCrashedRuns(ctx)
+		crashed, err = db.MarkCrashedRuns(ctx, endedAt)
 		if err == nil {
 			return crashed, nil
 		}

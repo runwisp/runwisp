@@ -61,6 +61,7 @@ export default defineConfig({
                 "task-controls.spec.ts",
                 "task-strip.spec.ts",
                 "log-find.spec.ts",
+                "log-wrap.spec.ts",
                 "task-groups.spec.ts",
                 "chat.spec.ts",
             ],

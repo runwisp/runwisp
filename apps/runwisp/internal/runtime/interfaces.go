@@ -47,6 +47,8 @@ type TaskManager interface {
 	Persist(write func(ctx context.Context))
 	RemoveTask(taskName string)
 	LoadPendingRuns(runs []model.Run) PendingRunsResult
+	// ResumeRetries schedules the retries a restart cut short.
+	ResumeRetries(runs []model.Run)
 	RecycleServiceInstances(taskName string) error
 	ServiceHealthy(taskName string) bool
 	SetDaemonLocation(loc *time.Location)

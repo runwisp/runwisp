@@ -59,7 +59,8 @@ RETURNING id, execution_id, task_name, status, end_reason, exit_code,
   started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id,
   instance_index, params_json, deleted_at, is_failure, peak_memory_bytes,
   cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending,
-  streak_id, skip_reason, signal, chat_id, agent_session, message, waiting_since
+  streak_id, skip_reason, signal, chat_id, agent_session, message, waiting_since,
+  retry_at
 `
 
 func (q *Queries) RestoreRunsByIDs(ctx context.Context, ids []string) ([]Run, error) {
@@ -112,6 +113,7 @@ func (q *Queries) RestoreRunsByIDs(ctx context.Context, ids []string) ([]Run, er
 			&i.AgentSession,
 			&i.Message,
 			&i.WaitingSince,
+			&i.RetryAt,
 		); err != nil {
 			return nil, err
 		}

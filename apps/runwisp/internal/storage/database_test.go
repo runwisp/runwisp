@@ -5,6 +5,7 @@ package storage
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -399,7 +400,7 @@ func TestMarkCrashedRuns(t *testing.T) {
 	run3 := model.Run{ID: ulid.Make().String(), TaskName: "task1", Status: model.PhaseEnded, EndReason: new(model.ReasonSuccess), EndedAt: &time.Time{}, TriggeredBy: model.TriggeredByAPI}
 	require.NoError(t, db.CreateRun(ctx, &run3))
 
-	affected, err := db.MarkCrashedRuns(ctx)
+	affected, err := db.MarkCrashedRuns(ctx, time.Now())
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), affected)
 
@@ -1156,7 +1157,7 @@ func TestSQLiteDatabase_ErrorPathsAfterClose(t *testing.T) {
 
 	assert.Error(t, db.DeleteRunsByIDs(ctx, []string{"x"}))
 
-	_, err = db.MarkCrashedRuns(ctx)
+	_, err = db.MarkCrashedRuns(ctx, time.Now())
 	assert.Error(t, err)
 
 	_, err = db.GetPendingRuns(ctx)
@@ -1385,4 +1386,58 @@ func TestResetStationInstall(t *testing.T) {
 	_, err = db.GetRunByExecutionID(ctx, exec)
 	require.ErrorIs(t, err, ErrNotFound)
 	require.NoError(t, db.CreateRun(ctx, &model.Run{ID: ulid.Make().String(), TaskName: "t", Status: model.PhasePending, ExecutionID: &exec}))
+}
+
+// Ending a crashed run at boot added the whole downtime to its duration.
+func TestMarkCrashedRuns_EndsThemWhenTheDaemonDied(t *testing.T) {
+	db := setupTestDB(t)
+	died := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
+	for id, started := range map[string]time.Time{"before": died.Add(-time.Hour), "after": died.Add(time.Second)} {
+		require.NoError(t, db.CreateRun(t.Context(), &model.Run{ID: id, TaskName: "t", Status: model.PhaseRunning, StartedAt: &started}))
+	}
+	_, err := db.MarkCrashedRuns(t.Context(), died)
+	require.NoError(t, err)
+
+	before, err := db.GetRun(t.Context(), "before")
+	require.NoError(t, err)
+	assert.True(t, died.Equal(*before.EndedAt), before.EndedAt)
+	after, err := db.GetRun(t.Context(), "after")
+	require.NoError(t, err)
+	assert.True(t, after.StartedAt.Equal(*after.EndedAt), "a run never ends before it started")
+}
+
+func TestLastWrite(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "runwisp.db")
+	db, err := New(path)
+	require.NoError(t, err)
+	assert.Zero(t, db.LastWrite(), "a new database has no history")
+	require.NoError(t, db.Close())
+
+	wrote := time.Now().Add(-time.Hour).Truncate(time.Second)
+	require.NoError(t, os.Chtimes(path, wrote, wrote))
+	db, err = New(path)
+	require.NoError(t, err)
+	defer db.Close()
+	assert.True(t, wrote.Equal(db.LastWrite()), db.LastWrite())
+}
+
+func TestGetRunsAwaitingRetry(t *testing.T) {
+	db := setupTestDB(t)
+	at := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
+	add := func(id string, retryAt *time.Time, retryOf *string) {
+		run := &model.Run{ID: id, TaskName: "t", Status: model.PhaseEnded, EndReason: new(model.ReasonFailed), RetryOfRunID: retryOf}
+		require.NoError(t, db.CreateRun(t.Context(), run))
+		run.RetryAt = retryAt
+		require.NoError(t, db.UpdateRun(t.Context(), run))
+	}
+	add("owed", &at, nil)
+	add("settled", nil, nil)
+	add("retried", &at, nil) // the daemon died before it cleared retry_at
+	add("retry", nil, new("retried"))
+
+	runs, err := db.GetRunsAwaitingRetry(t.Context())
+	require.NoError(t, err)
+	require.Len(t, runs, 1)
+	assert.Equal(t, "owed", runs[0].ID)
+	assert.True(t, at.Equal(*runs[0].RetryAt))
 }

@@ -84,6 +84,12 @@ description = "Prints enough lines to scroll the console"
 run = 'for i in $(seq 1 400); do echo "long-line-$i"; done'
 env = { BUCKET = "acme" }
 
+# Lines wider than the console, for log-wrap.spec: long words, which a browser
+# likes to move to the next row whole, and two-column characters.
+[tasks.wide-output-task]
+description = "Prints lines wider than the console"
+run = 'for i in $(seq 1 300); do echo "row $i $(printf "internationalization/configuration-%s 日本語のログ " a b c d e f g)"; done'
+
 # Never run by any spec, so its task page has no runs; keep_runs = 0 is an
 # explicit zero for the Details sheet to show. Both for task-strip.spec.
 [tasks.bare-task]

@@ -296,6 +296,7 @@ func homeIsTheRunUsers(task *model.Task) bool {
 // validate` both print.
 func Warnings(cfg *Config) []string {
 	w := append(gracefulStopWarnings(cfg), nonPosixShellWarnings(cfg)...)
+	w = append(w, paramTargetWarnings(cfg)...)
 	w = append(w, composeOwnProjectWarnings(cfg)...)
 	w = append(w, agentBypassRootWarnings(cfg, os.Geteuid())...)
 	w = append(w, agentAskWarnings(cfg)...)
@@ -392,7 +393,7 @@ func parseWire(data []byte, baseDir string) (*tomlConfig, error) {
 // reader; errors then name the key path.
 func decodeWire(data []byte, baseDir string, located bool) (*tomlConfig, error) {
 	var raw tomlConfig
-	dec := toml.NewDecoder(bytes.NewReader(data))
+	dec := toml.NewDecoder(bytes.NewReader(TrimBOM(data)))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&raw); err != nil {
 		return nil, formatDecodeError(err, located)
@@ -401,6 +402,12 @@ func decodeWire(data []byte, baseDir string, located bool) (*tomlConfig, error) 
 		return nil, err
 	}
 	return &raw, nil
+}
+
+// TrimBOM drops the UTF-8 byte order mark some Windows editors write, which TOML
+// doesn't allow.
+func TrimBOM(data []byte) []byte {
+	return bytes.TrimPrefix(data, []byte("\ufeff"))
 }
 
 // buildConfig turns the merged wire config into a Config. It runs once over all

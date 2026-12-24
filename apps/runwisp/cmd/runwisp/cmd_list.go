@@ -153,22 +153,6 @@ func renderTaskTable(out io.Writer, tasks []model.TaskResponse) error {
 	fmt.Fprintln(w, "----\t--------\t-----------\t------\t-------\t--------\t-----------")
 
 	for _, task := range tasks {
-		var schedule string
-		switch {
-		case task.Kind.IsService():
-			schedule = fmt.Sprintf("(service x%d)", task.Instances)
-			if !task.ManuallyControllable() {
-				schedule += " [locked]"
-			}
-			if task.Service != nil {
-				schedule += " " + strings.ToUpper(task.Service.State)
-			}
-		case task.Cron != "":
-			schedule = task.Cron
-		default:
-			schedule = "(manual)"
-		}
-
 		// TRIGGER is a task-only concept: a service's manual_trigger locks stop, restart
 		// and start instead, shown as "[locked]" in SCHEDULE.
 		trigger := "no"
@@ -187,7 +171,7 @@ func renderTaskTable(out io.Writer, tasks []model.TaskResponse) error {
 
 		fmt.Fprintf(w, "%s\t%s\t%d\t%s\t%s\t%s\t%s\n",
 			task.Name,
-			schedule,
+			scheduleCell(task),
 			task.MaxConcurrent,
 			policy,
 			trigger,
@@ -197,6 +181,28 @@ func renderTaskTable(out io.Writer, tasks []model.TaskResponse) error {
 	}
 
 	return w.Flush()
+}
+
+func scheduleCell(t model.TaskResponse) string {
+	switch {
+	case t.Kind.IsService():
+		schedule := fmt.Sprintf("(service x%d)", t.Instances)
+		if !t.ManuallyControllable() {
+			schedule += " [locked]"
+		}
+		if t.Service != nil {
+			schedule += " " + strings.ToUpper(t.Service.State)
+		}
+		return schedule
+	case t.Cron != "":
+		return t.Cron
+	case t.RunOnStart && t.RunOnStartMode == model.RunOnStartBoot:
+		return "(at boot)"
+	case t.RunOnStart:
+		return "(at daemon start)"
+	default:
+		return "(manual)"
+	}
 }
 
 func shortDescription(s string) string {

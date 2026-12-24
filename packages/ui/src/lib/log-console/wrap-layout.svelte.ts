@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { untrack } from "svelte";
-import { visibleColumns } from "./ansi.js";
+import { wrappedRows } from "./ansi.js";
 import type { LogCache } from "./LogCache.svelte.js";
 
 /** Pixels per rendered row. */
@@ -129,6 +129,11 @@ export class WrapLayout {
         if (changed) this.#version++;
     }
 
+    /** Columns a wrapped line can use; 1 with wrapping off. */
+    get columns(): number {
+        return this.#availableColumns;
+    }
+
     /** Rows a line occupies. */
     rowCount(lineNum: number): number {
         return this.#inputs.wrap() ? (this.#rowCounts.get(lineNum) ?? 1) : 1;
@@ -180,7 +185,7 @@ export class WrapLayout {
     }
 
     #measure(num: number, text: string | undefined, cols: number): boolean {
-        const rows = text && cols > 1 ? Math.max(1, Math.ceil(visibleColumns(text) / cols)) : 1;
+        const rows = text && cols > 1 ? wrappedRows(text, cols) : 1;
         if (this.#rowCounts.get(num) === rows) return false;
         this.#rowCounts.set(num, rows);
         return true;

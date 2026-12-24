@@ -221,8 +221,8 @@ func dialRemote(ctx context.Context, baseURL, password string) (*apiclient.Clien
 	return client, nil
 }
 
-// connectRemote dials a remote daemon, then reuses a cached session token or
-// logs in with password.
+// connectRemote dials a remote daemon, then reuses the session password opened
+// before or logs in with it.
 func connectRemote(ctx context.Context, baseURL, password string) (*apiclient.Client, error) {
 	client, err := dialRemote(ctx, baseURL, password)
 	if err != nil {
@@ -231,7 +231,7 @@ func connectRemote(ctx context.Context, baseURL, password string) (*apiclient.Cl
 
 	// An expired token surfaces as a 401 on the first real call, which the caller
 	// re-authenticates and retries.
-	if cached := loadCachedToken(baseURL); cached != "" {
+	if cached := loadCachedToken(baseURL, password); cached != "" {
 		client.SetToken(cached)
 		return client, nil
 	}
@@ -440,6 +440,9 @@ func runExecStandalone(taskName string, f Flags, params map[string]*string, asJS
 		return 0, standaloneSDKTaskError(taskName)
 	}
 
+	if err := datadir.EnsureDir(f.DataDir); err != nil {
+		return 0, err
+	}
 	eventBus := events.NewEventBus()
 	// An empty fingerprint keeps this run's container labels distinct from any
 	// daemon's, so it never reclaims a live daemon's container.

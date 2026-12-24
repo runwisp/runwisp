@@ -414,7 +414,7 @@ func importSystemdUnit(names *namer, u systemdUnit) {
 
 func systemdDescription(sections []systemdSection) string {
 	if unit := findSection(sections, "Unit"); unit != nil {
-		return strings.TrimSpace(unit.last("Description"))
+		return systemdPercent(strings.TrimSpace(unit.last("Description")))
 	}
 	return ""
 }
@@ -460,7 +460,7 @@ func quoteExecForShell(cmd string) string {
 			out = append(out, ";")
 			continue
 		}
-		out = append(out, shellExecArg(strings.ReplaceAll(w.text, "%%", "%")))
+		out = append(out, shellExecArg(systemdPercent(w.text)))
 	}
 	return strings.Join(out, " ")
 }
@@ -664,6 +664,20 @@ var systemdSpecifierMeanings = map[byte]string{
 	'h': "the user's home directory", 'u': "the user name", 'H': "the host name",
 }
 
+// systemdPercent turns systemd's `%%` into the `%` it stands for. Other
+// specifiers stay for the operator.
+func systemdPercent(s string) string {
+	return strings.ReplaceAll(s, "%%", "%")
+}
+
+func systemdNoteSpecifiers(ref itemRef, kv systemdKV) {
+	if specs := systemdSpecifiers(kv.value); len(specs) > 0 {
+		ref.note(NoteSystemdTemplate,
+			kv.key+"= uses the systemd specifiers "+strings.Join(specs, ", ")+", which systemd filled in. "+
+				"RunWisp takes them as written. Replace each with the value you meant.")
+	}
+}
+
 // systemdSpecifiers lists the %-specifiers of a line once each, in order, with
 // their meaning when known ("%T (/tmp)"). `%%` is a literal percent sign.
 func systemdSpecifiers(cmd string) []string {
@@ -700,12 +714,14 @@ func systemdApplyServiceKeys(b *block, svc *systemdSection, ref itemRef, kind mo
 		switch kv.key {
 		case "ExecStart", "ExecStartPre", "ExecStartPost", "ExecStop", "ExecStopPost", "ExecReload", "Type":
 		case "WorkingDirectory":
-			systemdApplyWorkingDir(b, ref, kv.value)
+			systemdNoteSpecifiers(ref, kv)
+			systemdApplyWorkingDir(b, ref, systemdPercent(kv.value))
 		case "User":
 			// Folded in below with User.
 		case "Group":
 		case "Environment":
-			parseSystemdEnvInto(env, kv.value)
+			systemdNoteSpecifiers(ref, kv)
+			parseSystemdEnvInto(env, systemdPercent(kv.value))
 		case "EnvironmentFile":
 			// Emitted below, so multiple files are reported together.
 		case "KillSignal":
@@ -884,7 +900,7 @@ func systemdApplyEnvFiles(b *block, svc *systemdSection, ref itemRef) {
 		// A leading "-" marks the file optional. RunWisp's env_file must exist, so
 		// an optional one is only imported when it is there.
 		path, optional := strings.CutPrefix(strings.TrimSpace(raw), "-")
-		path = strings.TrimSpace(path)
+		path = systemdPercent(strings.TrimSpace(path))
 		if _, err := os.Stat(path); optional && err != nil {
 			ref.note(NoteSystemdEnvFileMissing,
 				"EnvironmentFile=-"+path+" doesn't exist, and RunWisp's env_file must, so it "+

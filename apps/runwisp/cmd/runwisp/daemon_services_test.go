@@ -5,6 +5,8 @@ package main
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -13,6 +15,7 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/config"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/events"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/executor"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/logutil"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/runtime"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/storage"
@@ -126,10 +129,10 @@ func TestInitRetentionCleaner_StartsAndStops(t *testing.T) {
 // clears within the bounded retry budget, and no warning is raised.
 func TestMarkCrashedRunsWithRetry_RetriesTransientFailure(t *testing.T) {
 	db := new(testutil.MockRunRepository)
-	db.On("MarkCrashedRuns", mock.Anything).Return(int64(0), errors.New("database is locked")).Twice()
-	db.On("MarkCrashedRuns", mock.Anything).Return(int64(3), nil).Once()
+	db.On("MarkCrashedRuns", mock.Anything, mock.Anything).Return(int64(0), errors.New("database is locked")).Twice()
+	db.On("MarkCrashedRuns", mock.Anything, mock.Anything).Return(int64(3), nil).Once()
 
-	crashed, err := markCrashedRunsWithRetry(t.Context(), db)
+	crashed, err := markCrashedRunsWithRetry(t.Context(), db, time.Now())
 
 	require.NoError(t, err, "a transient failure that clears within the retry budget must not surface an error")
 	assert.Equal(t, int64(3), crashed)
@@ -142,9 +145,9 @@ func TestMarkCrashedRunsWithRetry_RetriesTransientFailure(t *testing.T) {
 // with runs stuck at 'running' forever.
 func TestMarkCrashedRunsWithRetry_ErrorsAfterExhaustingRetries(t *testing.T) {
 	db := new(testutil.MockRunRepository)
-	db.On("MarkCrashedRuns", mock.Anything).Return(int64(0), errors.New("database is locked"))
+	db.On("MarkCrashedRuns", mock.Anything, mock.Anything).Return(int64(0), errors.New("database is locked"))
 
-	crashed, err := markCrashedRunsWithRetry(t.Context(), db)
+	crashed, err := markCrashedRunsWithRetry(t.Context(), db, time.Now())
 
 	require.ErrorContains(t, err, "mark crashed runs")
 	assert.Equal(t, int64(0), crashed)
@@ -397,4 +400,51 @@ func TestLiveTaskInfo_FollowsRegistry(t *testing.T) {
 	require.Len(t, tasks, 1)
 	assert.Equal(t, "alpha", tasks[0].Name)
 	assert.True(t, configCap(caps))
+}
+
+func TestPreviousDaemonDiedAt(t *testing.T) {
+	f, db := daemonServicesTestEnv(t)
+	wrote := time.Now().Add(-3 * time.Hour).Truncate(time.Second)
+
+	assert.WithinDuration(t, time.Now(), previousDaemonDiedAt(t.Context(), db, time.Time{}, f.LogDir()), time.Minute, "nothing known")
+	assert.True(t, wrote.Equal(previousDaemonDiedAt(t.Context(), db, wrote, f.LogDir())))
+	assert.WithinDuration(t, time.Now(), previousDaemonDiedAt(t.Context(), db, time.Now().Add(time.Hour), f.LogDir()), time.Minute, "never in the future")
+
+	// The database is only written now and then, a chatty run's log all the time.
+	run := &model.Run{ID: ulid.Make().String(), TaskName: "chatty", Status: model.PhaseRunning, CreatedAt: wrote}
+	require.NoError(t, db.CreateRun(t.Context(), run))
+	logPath := logutil.ResolveRunLogPath(f.LogDir(), run.TaskName, run.ID, run.CreatedAt)
+	require.NoError(t, os.MkdirAll(filepath.Dir(logPath), 0o755))
+	require.NoError(t, os.WriteFile(logPath, []byte("line\n"), 0o600))
+	printed := wrote.Add(time.Hour)
+	require.NoError(t, os.Chtimes(logPath, printed, printed))
+	assert.True(t, printed.Equal(previousDaemonDiedAt(t.Context(), db, wrote, f.LogDir())))
+}
+
+// The retry waiting when the last daemon stopped runs after this one's boot.
+func TestInitDaemonServices_ResumesWaitingRetries(t *testing.T) {
+	f, db := daemonServicesTestEnv(t)
+	task := model.Task{Name: "flaky", Run: "true", Kind: model.KindTask, RetryAttempts: 2}
+	cfg := &config.Config{Tasks: []model.Task{task}}
+	config.ApplyDefaults(cfg)
+	failed := &model.Run{ID: ulid.Make().String(), TaskName: "flaky", Status: model.PhaseEnded,
+		EndReason: new(model.ReasonFailed), TriggeredBy: model.TriggeredByCron}
+	require.NoError(t, db.CreateRun(t.Context(), failed))
+	failed.RetryAt = new(time.Now().Add(-time.Minute))
+	require.NoError(t, db.UpdateRun(t.Context(), failed))
+
+	svc, err := initDaemonServices(t.Context(), &daemonConfig{Config: cfg}, db, modeStandalone, f)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		svc.ServiceLaunchCancel()
+		svc.Scheduler.Stop()
+		svc.TaskManager.Shutdown()
+		svc.RetentionCleaner.Stop()
+		svc.SoftDeletePurger.Stop()
+		svc.MemoryReclaimer.Stop()
+	})
+	require.Eventually(t, func() bool {
+		last, err := db.LastEndedRuns(t.Context(), []string{"flaky"})
+		return err == nil && last["flaky"].RetryAttempt == 1
+	}, 10*time.Second, 10*time.Millisecond)
 }

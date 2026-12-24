@@ -163,7 +163,7 @@ func (q *Queries) DeleteRunsByIDs(ctx context.Context, ids []string) error {
 }
 
 const getChatRuns = `-- name: GetChatRuns :many
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason, signal, chat_id, agent_session, message, waiting_since FROM runs WHERE chat_id = ? AND deleted_at IS NULL ORDER BY id
+SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason, signal, chat_id, agent_session, message, waiting_since, retry_at FROM runs WHERE chat_id = ? AND deleted_at IS NULL ORDER BY id
 `
 
 // Every turn of one agent chat, oldest first.
@@ -207,6 +207,7 @@ func (q *Queries) GetChatRuns(ctx context.Context, chatID *string) ([]Run, error
 			&i.AgentSession,
 			&i.Message,
 			&i.WaitingSince,
+			&i.RetryAt,
 		); err != nil {
 			return nil, err
 		}
@@ -222,7 +223,7 @@ func (q *Queries) GetChatRuns(ctx context.Context, chatID *string) ([]Run, error
 }
 
 const getLastEndedRun = `-- name: GetLastEndedRun :one
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason, signal, chat_id, agent_session, message, waiting_since FROM runs
+SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason, signal, chat_id, agent_session, message, waiting_since, retry_at FROM runs
 WHERE task_name = ? AND deleted_at IS NULL AND message IS NULL AND status = 'ended'
   AND (started_at IS NOT NULL OR is_failure = 1)
 ORDER BY COALESCE(started_at, created_at) DESC, id DESC
@@ -265,12 +266,13 @@ func (q *Queries) GetLastEndedRun(ctx context.Context, taskName string) (Run, er
 		&i.AgentSession,
 		&i.Message,
 		&i.WaitingSince,
+		&i.RetryAt,
 	)
 	return i, err
 }
 
 const getLastRun = `-- name: GetLastRun :one
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason, signal, chat_id, agent_session, message, waiting_since FROM runs
+SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason, signal, chat_id, agent_session, message, waiting_since, retry_at FROM runs
 WHERE task_name = ? AND deleted_at IS NULL AND message IS NULL
   AND (started_at IS NOT NULL OR is_failure = 1)
 ORDER BY COALESCE(started_at, created_at) DESC, id DESC
@@ -315,12 +317,13 @@ func (q *Queries) GetLastRun(ctx context.Context, taskName string) (Run, error) 
 		&i.AgentSession,
 		&i.Message,
 		&i.WaitingSince,
+		&i.RetryAt,
 	)
 	return i, err
 }
 
 const getPendingRuns = `-- name: GetPendingRuns :many
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason, signal, chat_id, agent_session, message, waiting_since FROM runs WHERE status = 'pending' AND deleted_at IS NULL
+SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason, signal, chat_id, agent_session, message, waiting_since, retry_at FROM runs WHERE status = 'pending' AND deleted_at IS NULL
 ORDER BY created_at ASC
 `
 
@@ -364,6 +367,7 @@ func (q *Queries) GetPendingRuns(ctx context.Context) ([]Run, error) {
 			&i.AgentSession,
 			&i.Message,
 			&i.WaitingSince,
+			&i.RetryAt,
 		); err != nil {
 			return nil, err
 		}
@@ -379,7 +383,7 @@ func (q *Queries) GetPendingRuns(ctx context.Context) ([]Run, error) {
 }
 
 const getRun = `-- name: GetRun :one
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason, signal, chat_id, agent_session, message, waiting_since FROM runs WHERE id = ? AND deleted_at IS NULL LIMIT 1
+SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason, signal, chat_id, agent_session, message, waiting_since, retry_at FROM runs WHERE id = ? AND deleted_at IS NULL LIMIT 1
 `
 
 func (q *Queries) GetRun(ctx context.Context, id string) (Run, error) {
@@ -416,6 +420,7 @@ func (q *Queries) GetRun(ctx context.Context, id string) (Run, error) {
 		&i.AgentSession,
 		&i.Message,
 		&i.WaitingSince,
+		&i.RetryAt,
 	)
 	return i, err
 }
@@ -470,7 +475,7 @@ func (q *Queries) GetRunActivity(ctx context.Context, since time.Time) ([]GetRun
 }
 
 const getRunByExecutionID = `-- name: GetRunByExecutionID :one
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason, signal, chat_id, agent_session, message, waiting_since FROM runs WHERE execution_id = ? AND deleted_at IS NULL LIMIT 1
+SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason, signal, chat_id, agent_session, message, waiting_since, retry_at FROM runs WHERE execution_id = ? AND deleted_at IS NULL LIMIT 1
 `
 
 func (q *Queries) GetRunByExecutionID(ctx context.Context, executionID *string) (Run, error) {
@@ -507,6 +512,7 @@ func (q *Queries) GetRunByExecutionID(ctx context.Context, executionID *string) 
 		&i.AgentSession,
 		&i.Message,
 		&i.WaitingSince,
+		&i.RetryAt,
 	)
 	return i, err
 }
@@ -554,7 +560,7 @@ func (q *Queries) GetRunSummary(ctx context.Context) (GetRunSummaryRow, error) {
 }
 
 const getRunningRuns = `-- name: GetRunningRuns :many
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason, signal, chat_id, agent_session, message, waiting_since FROM runs WHERE status = 'running' AND ended_at IS NULL AND deleted_at IS NULL
+SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason, signal, chat_id, agent_session, message, waiting_since, retry_at FROM runs WHERE status = 'running' AND ended_at IS NULL AND deleted_at IS NULL
 `
 
 func (q *Queries) GetRunningRuns(ctx context.Context) ([]Run, error) {
@@ -597,6 +603,69 @@ func (q *Queries) GetRunningRuns(ctx context.Context) ([]Run, error) {
 			&i.AgentSession,
 			&i.Message,
 			&i.WaitingSince,
+			&i.RetryAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const getRunsAwaitingRetry = `-- name: GetRunsAwaitingRetry :many
+SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason, signal, chat_id, agent_session, message, waiting_since, retry_at FROM runs r WHERE r.retry_at IS NOT NULL AND r.deleted_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM runs n WHERE n.retry_of_run_id = r.id)
+ORDER BY r.retry_at ASC
+`
+
+// A crash can come between creating the retry and clearing retry_at.
+func (q *Queries) GetRunsAwaitingRetry(ctx context.Context) ([]Run, error) {
+	rows, err := q.db.QueryContext(ctx, getRunsAwaitingRetry)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Run{}
+	for rows.Next() {
+		var i Run
+		if err := rows.Scan(
+			&i.ID,
+			&i.ExecutionID,
+			&i.TaskName,
+			&i.Status,
+			&i.EndReason,
+			&i.ExitCode,
+			&i.StartedAt,
+			&i.EndedAt,
+			&i.TriggeredBy,
+			&i.CreatedAt,
+			&i.RetryAttempt,
+			&i.RetryOfRunID,
+			&i.InstanceIndex,
+			&i.ParamsJson,
+			&i.DeletedAt,
+			&i.IsFailure,
+			&i.PeakMemoryBytes,
+			&i.CpuTimeMs,
+			&i.StdoutLines,
+			&i.StderrLines,
+			&i.Pgid,
+			&i.ProcessStart,
+			&i.PurgePending,
+			&i.StreakID,
+			&i.SkipReason,
+			&i.Signal,
+			&i.ChatID,
+			&i.AgentSession,
+			&i.Message,
+			&i.WaitingSince,
+			&i.RetryAt,
 		); err != nil {
 			return nil, err
 		}
@@ -612,7 +681,7 @@ func (q *Queries) GetRunningRuns(ctx context.Context) ([]Run, error) {
 }
 
 const getRunsByIDs = `-- name: GetRunsByIDs :many
-SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason, signal, chat_id, agent_session, message, waiting_since FROM runs WHERE id IN (/*SLICE:ids*/?) AND deleted_at IS NULL
+SELECT id, execution_id, task_name, status, end_reason, exit_code, started_at, ended_at, triggered_by, created_at, retry_attempt, retry_of_run_id, instance_index, params_json, deleted_at, is_failure, peak_memory_bytes, cpu_time_ms, stdout_lines, stderr_lines, pgid, process_start, purge_pending, streak_id, skip_reason, signal, chat_id, agent_session, message, waiting_since, retry_at FROM runs WHERE id IN (/*SLICE:ids*/?) AND deleted_at IS NULL
 `
 
 // The rows of one runs-list page, whose ids QueryRuns selects (run_list.go).
@@ -666,6 +735,7 @@ func (q *Queries) GetRunsByIDs(ctx context.Context, ids []string) ([]Run, error)
 			&i.AgentSession,
 			&i.Message,
 			&i.WaitingSince,
+			&i.RetryAt,
 		); err != nil {
 			return nil, err
 		}
@@ -924,7 +994,9 @@ func (q *Queries) ListLogSearchRuns(ctx context.Context, arg ListLogSearchRunsPa
 }
 
 const markCrashedRuns = `-- name: MarkCrashedRuns :execrows
-UPDATE runs SET status = 'ended', end_reason = 'crashed', ended_at = ?, exit_code = -2, is_failure = 1, waiting_since = NULL
+UPDATE runs SET status = 'ended', end_reason = 'crashed',
+  ended_at = CASE WHEN started_at > ?1 THEN started_at ELSE ?1 END,
+  exit_code = -2, is_failure = 1, waiting_since = NULL
 WHERE status = 'running' AND ended_at IS NULL AND deleted_at IS NULL
 `
 
@@ -932,6 +1004,7 @@ WHERE status = 'running' AND ended_at IS NULL AND deleted_at IS NULL
 // classification: a task that demoted 'crashed' from its `failures` would
 // mis-tag its own boot-marked orphans, but that combination is exotic and the
 // alternative (loading every task's policy in the recovery path) is not worth it.
+// A run started after the daemon's last known sign of life lasted no time at all.
 func (q *Queries) MarkCrashedRuns(ctx context.Context, endedAt *time.Time) (int64, error) {
 	result, err := q.db.ExecContext(ctx, markCrashedRuns, endedAt)
 	if err != nil {
@@ -968,7 +1041,8 @@ UPDATE runs SET execution_id = ?, task_name = ?, status = ?,
   created_at = ?, retry_attempt = ?, retry_of_run_id = ?, instance_index = ?,
   params_json = ?, is_failure = ?, peak_memory_bytes = ?, cpu_time_ms = ?,
   stdout_lines = ?, stderr_lines = ?, pgid = ?, process_start = ?, signal = ?,
-  streak_id = ?, skip_reason = ?, chat_id = ?, agent_session = ?, message = ?, waiting_since = ?
+  streak_id = ?, skip_reason = ?, chat_id = ?, agent_session = ?, message = ?, waiting_since = ?,
+  retry_at = ?
 WHERE id = ?
 `
 
@@ -1000,6 +1074,7 @@ type UpdateRunParams struct {
 	AgentSession    *string           `json:"agent_session"`
 	Message         *string           `json:"message"`
 	WaitingSince    *time.Time        `json:"waiting_since"`
+	RetryAt         *time.Time        `json:"retry_at"`
 	ID              string            `json:"id"`
 }
 
@@ -1032,6 +1107,7 @@ func (q *Queries) UpdateRun(ctx context.Context, arg UpdateRunParams) (int64, er
 		arg.AgentSession,
 		arg.Message,
 		arg.WaitingSince,
+		arg.RetryAt,
 		arg.ID,
 	)
 	if err != nil {

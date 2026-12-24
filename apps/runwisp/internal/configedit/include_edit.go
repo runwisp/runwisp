@@ -26,6 +26,7 @@ var ErrIncludeNeedsManualWiring = errors.New("daemon.include needs manual wiring
 func EnsureStagingInclude(rootTOML []byte, rootDir string) (out []byte, changed bool, err error) {
 	staging := config.StagingFilePath(rootDir)
 
+	rootTOML = config.TrimBOM(rootTOML)
 	var probe struct {
 		Daemon struct {
 			Include []string `toml:"include"`

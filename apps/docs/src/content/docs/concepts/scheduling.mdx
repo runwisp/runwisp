@@ -208,6 +208,8 @@ be paused.
 On a normal shutdown, every run gets a final status. After a hard crash (power
 loss, `kill -9`) the daemon can't do that, so on the next start every run still
 marked as running is ended as `crashed` with exit code `-2`. These runs are not resumed.
+Their end time is the last moment the daemon is known to have been alive, so the
+duration can be a little short but never includes the time it was down.
 Catch-up may then start a fresh run. No run is ever left stuck on "running".
 
 ## Crontab jobs

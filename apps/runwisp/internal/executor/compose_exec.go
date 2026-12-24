@@ -39,11 +39,15 @@ func (b *ComposeBackend) startExec(ctx context.Context, task *model.Task, run *m
 	if err := b.checkRunning(ctx, ce); err != nil {
 		return nil, err
 	}
+	args, err := buildComposeArgs(ce, task, run, b.fingerprint, "", b.podmanCompose)
+	if err != nil {
+		return nil, err
+	}
 	_, runID := runSlot(run)
 
 	// Not cancelled with ctx: a signal to the client never reaches the command, so
 	// execStop owns stopping the run.
-	cmd := exec.CommandContext(context.WithoutCancel(ctx), b.dockerCmd, buildComposeArgs(ce, task, run, b.fingerprint, "", b.podmanCompose)...)
+	cmd := exec.CommandContext(context.WithoutCancel(ctx), b.dockerCmd, args...)
 	cmd.Dir = ce.WorkingDir
 	// As in Start: no daemon secrets, plus the values for the `-e KEY` flags.
 	cmd.Env = append(buildProcessEnv(os.Environ()), podmanComposeQuiet)

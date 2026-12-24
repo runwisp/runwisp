@@ -24,6 +24,9 @@ log out, install it with 'runwisp service install'.`,
 			return err
 		}
 		if daemonApp {
+			if err := datadir.EnsureDir(f.DataDir); err != nil {
+				return err
+			}
 			// An SDK app's data dir sits in its project (storage/runwisp, .runwisp).
 			if err := datadir.IgnoreInGit(f.DataDir); err != nil {
 				slog.Warn("Could not write .gitignore in the data dir", "dir", f.DataDir, "err", err)

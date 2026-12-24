@@ -54,8 +54,6 @@ data directory was copied from the same one keep disconnecting each other
 station sees the copy as a new install once it connects. The run updates and
 log uploads the old id still owed the station are dropped.`,
 	Args: cobra.NoArgs,
-	// Changes an existing data dir only, so it must not create one.
-	PersistentPreRunE: func(cmd *cobra.Command, _ []string) error { return resolveFlags(cmd) },
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		return resetStationInstallID(cmd.Context(), cmd.OutOrStdout(), flags.DataDir)
 	},

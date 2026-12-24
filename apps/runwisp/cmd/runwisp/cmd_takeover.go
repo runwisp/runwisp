@@ -60,15 +60,14 @@ there, use ` + "`runwisp import cron`" + ` and remove the crontab by hand.`,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		return runTakeover(cmd, flags)
 	},
-	// Replaces the root hook, which would create the data dir this only bakes into a
-	// unit. Only root can take over cron, so others are re-run through sudo before
+	// Only root can take over cron, so others are re-run through sudo before
 	// resolvePathDefaults picks non-root defaults. A dry run too, or it could not
 	// read the crontabs.
-	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+	PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
 		if err := elevateOnLinux(cmd.ErrOrStderr(), "Taking over cron needs root."); err != nil {
 			return err
 		}
-		return servicePathPreRun(cmd, args)
+		return resolveFlags(cmd)
 	},
 }
 

@@ -4,6 +4,8 @@
 package runtime
 
 import (
+	"log/slog"
+
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
 
@@ -44,6 +46,23 @@ func (m *defaultTaskManager) LoadPendingRuns(runs []model.Run) PendingRunsResult
 		}
 	}
 	return result
+}
+
+// ResumeRetries must follow the catch-up anchors' snapshot: a retry that is due
+// creates its run at once.
+func (m *defaultTaskManager) ResumeRetries(runs []model.Run) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, r := range runs {
+		// What else decides about a retry was judged when the run ended.
+		ts, exists := m.tasks[r.TaskName]
+		if !exists || ts.task.Kind.IsService() || r.RetryAttempt >= ts.task.RetryAttempts {
+			slog.Info("Dropped a pending retry: the config no longer asks for it", "task", r.TaskName, "run", r.ID)
+			m.settleRetry(&r)
+			continue
+		}
+		m.startRetry(ts.task, &r, ts.retryStopChan())
+	}
 }
 
 // endUnstarted ends and saves a run that never executed; task is nil when it is no
