@@ -163,9 +163,10 @@ func (e *cronRefusesError) Error() string {
 
 func (e *cronRefusesError) Unwrap() error { return e.err }
 
-// cronRefusal marks err as one cron shares when path is a file cron reads.
+// cronRefusal marks err as one cron shares when path is a file cron reads. Never
+// for a lenient cron: it may be running those jobs, and a takeover would end them.
 func cronRefusal(path string, err error) error {
-	if importer.CronOwnsPath(path) {
+	if importer.CronOwnsPath(path) && cronFlavor() != importer.CronFlavorLenient {
 		return &cronRefusesError{err}
 	}
 	return err

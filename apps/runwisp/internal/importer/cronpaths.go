@@ -65,8 +65,8 @@ func UserSpoolDirs() []string {
 	}
 }
 
-// CronFlavor is the cron implementation a crontab was written for. Today it only
-// decides what CRON_TZ means.
+// CronFlavor is the cron implementation a crontab was written for. It decides
+// what CRON_TZ means and which crontabs cron ignores.
 type CronFlavor int
 
 const (
@@ -77,20 +77,40 @@ const (
 	// support: every job fires in the system timezone and CRON_TZ is only
 	// exported to the command.
 	CronFlavorDebian
+	// CronFlavorLenient is dcron or systemd-cron. They run crontabs other crons
+	// ignore: neither checks a file's mode, and dcron's cron.d has no user column.
+	CronFlavorLenient
 )
+
+// unitDirs are where systemd units are installed, relative to the root.
+var unitDirs = []string{"etc/systemd/system", "usr/local/lib/systemd/system", "usr/lib/systemd/system", "lib/systemd/system"}
 
 // dpkgStatusPath is dpkg's database of installed packages, relative to the root.
 const dpkgStatusPath = "var/lib/dpkg/status"
 
 func HostCronFlavor() CronFlavor { return detectCronFlavor(os.DirFS("/")) }
 
-// detectCronFlavor reports CronFlavorDebian when dpkg lists `cron` as installed.
-// Only the package state says which cron is there: Debian also packages cronie,
-// and a removed cron leaves files behind.
 func detectCronFlavor(root fs.FS) CronFlavor {
+	if debianCronInstalled(root) {
+		return CronFlavorDebian
+	}
+	for _, dir := range unitDirs {
+		for _, unit := range []string{"dcron.service", "cron.target", "cron-update.path"} {
+			if _, err := fs.Lstat(root, dir+"/"+unit); err == nil {
+				return CronFlavorLenient
+			}
+		}
+	}
+	return CronFlavorUnknown
+}
+
+// debianCronInstalled reports whether dpkg lists `cron` as installed. Only the
+// package state says which cron is there: Debian also packages cronie, and a
+// removed cron leaves files behind.
+func debianCronInstalled(root fs.FS) bool {
 	f, err := root.Open(dpkgStatusPath)
 	if err != nil {
-		return CronFlavorUnknown
+		return false
 	}
 	defer func() { _ = f.Close() }()
 	pkg := ""
@@ -101,13 +121,10 @@ func detectCronFlavor(root fs.FS) CronFlavor {
 			pkg = name
 		} else if status, ok := strings.CutPrefix(line, "Status: "); ok && pkg == "cron" {
 			// "install ok installed"; a removed package reads "... config-files".
-			if strings.HasSuffix(status, " installed") {
-				return CronFlavorDebian
-			}
-			return CronFlavorUnknown
+			return strings.HasSuffix(status, " installed")
 		}
 	}
-	return CronFlavorUnknown
+	return false
 }
 
 // IsSystemCrontabPath reports whether a path is a conventional system crontab,

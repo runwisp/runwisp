@@ -24,56 +24,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - On Linux, the host CPU in the web UI, the TUI, `GET /api/system` and `runwisp_daemon_cpu_percent` is the CPU actually used, not the load average.
 - `runwisp reload` exits with an error when no daemon is running.
 - `exitCode` is left out of the REST API and `--json` output until a run has ended. It used to be `0`.
+  Migration: in scripts, read a missing `exitCode` as a run that has not ended.
 - The overview in the web UI and the TUI counts paused and stopped tasks apart from healthy ones.
 - A `cron` range that starts with `*` or `?` (such as `*-5`) is rejected.
   Migration: write what you meant, such as `0-5`, or `*` for every value. `runwisp validate` finds such lines.
 
 ### Fixed
 
-- Stopping a service while it starts or restarts stops all its instances, and a service whose process can't start goes FATAL after `restart_attempts` retries.
-- `healthy_after = "0s"` counts a service as healthy as soon as it starts, also when imported from supervisord with `startsecs=0`.
-- Ticks that cron already ran are not reported as missed or run again when RunWisp takes over a task's schedule.
-- `runwisp import` and `runwisp service uninstall` leave a config file they can't read alone.
-- On Linux, live CPU use counts short-lived child processes, and light use shows one decimal instead of 0%.
-- Needs attention and notifications show the whole task name, what happened and when, and a failing task shows when it runs next.
-- The web UI overview shows a task's last run however old it is, and a task with a run in progress as running.
-- The TUI keeps up with reloaded task definitions, runs deleted elsewhere and notifications read elsewhere.
-- In the TUI's log search you can type `j` and `k`, and a failed stop, pause or resume shows as an error.
-- The web UI's search in run output finds matches in all of a task's runs, however old, and says when a search failed.
-- The overview counts every failing task and running run, not only the ones it lists.
-- A run that was missed or skipped says why it never ran, instead of "Starting" or an empty log.
-- A next run names its time zone only when its clock differs from yours, and a service that has been up for long is no longer marked as unusually slow.
-- `runwisp stop`, `pause` and `resume` say when there was nothing to do, and piped `runwisp list` prints whole descriptions.
-- A value of the wrong type in `runwisp.toml` is reported with its key, its line and what belongs there, such as `timeout must be a string with a unit, like "30s", not an integer`.
-- Commands that need a daemon or a config file all say the same thing when it is missing.
-- Clearer errors for a bad `cron` expression, a wrong service key and a login while the daemon is unreachable. The REST API answers 404, 409 or 503 instead of 500 for a removed task, a stopped service or a daemon that is shutting down.
-- Cursor-move sequences with enormous coordinates in a task's output no longer grow the daemon's memory without bound.
-- `runwisp takeover` waits until RunWisp answers. If RunWisp crashes on start, it shows the last log lines, puts cron back and exits with an error.
-- `runwisp takeover` works on machines with systemd-cron, vixie-cron or dcron, and on openSUSE. It stops with an explanation when cron runs outside systemd.
-- `runwisp takeover` and `runwisp service install` copy a binary from `/root` or `/home` to `/usr/local/bin`, so the service also starts where SELinux is enforcing.
-- `runwisp takeover` lists the files and lines cron itself ignores and carries on, where it used to stop.
-- Run again after a crontab edit, `runwisp takeover` reloads the daemon, so the edit takes effect.
-- Crontab lines that test for a file or folder of yours first, such as `if [ -d /mnt/usb ]; then …`, are imported even while it is missing.
-- `runwisp takeover` and `runwisp service install` print commands with the full path where sudo doesn't find `runwisp`, as on RHEL and openSUSE.
-- Crontabs read with `include_cron` or `runwisp import cron` can use random ranges such as `0~30 4 * * *`, and lines that start with `-`.
-- `include_cron` reads files in `/etc/cron.d` that are symlinks owned by root.
-- Tasks and crontabs can use accounts from LDAP or SSSD.
-- On Fedora, RHEL, Amazon Linux and Arch, jobs in `/etc/anacrontab` no longer run twice after a take-over.
-- A retry that is waiting when RunWisp stops or crashes still runs after the next start.
-- `runwisp run` and `runwisp logs -f` no longer skip lines when a task prints a lot at once.
+- A retry that is waiting when RunWisp stops or crashes still runs after the next start, and a run cut off by a crash no longer counts the time RunWisp was down.
+- Stopping a service while it starts or restarts stops all its instances. One whose process can't start goes FATAL after `restart_attempts` retries, and `healthy_after = "0s"` counts it as healthy as soon as it starts.
 - Param values reach your command when `run` ends with a comment or `;`. `runwisp validate` warns when they would go to the wrong one, such as the `echo` in `backup.sh && echo done`.
-- Commands with `--url` use the password you give them, even if you logged in with another one before.
+- `runwisp run` and `runwisp logs -f` no longer skip lines when a task prints a lot at once, and cursor moves to enormous coordinates no longer grow the daemon's memory.
+- On Linux, live CPU use counts short-lived child processes, and light use shows one decimal instead of 0%.
+- Tasks and crontabs can use accounts from LDAP or SSSD.
+- `runwisp takeover` works with systemd-cron, vixie-cron and dcron, and on openSUSE. It stops with an explanation when cron runs outside systemd.
+- `runwisp takeover` keeps cron when a running daemon can't take the new config, and puts it back when RunWisp crashes on start.
+- Files and lines cron itself ignores no longer stop `runwisp takeover`. With dcron and systemd-cron they still do, as those may run them.
+- After a take-over, ticks that cron already ran are not reported as missed or run again, and jobs in `/etc/anacrontab` no longer run twice on Fedora, RHEL, Amazon Linux and Arch.
+- `runwisp takeover` and `runwisp service install` set up a service that also starts where SELinux is enforcing, keep your binary when `/usr/local/bin/runwisp` links to it, and print full paths where sudo doesn't find `runwisp`.
+- Run again, `runwisp takeover` picks up crontab edits, and both it and `runwisp service install` put the version you run them from in place.
+- `include_cron` and `runwisp import cron` read random ranges such as `0~30 4 * * *`, lines that start with `-`, and jobs that first test for a file or folder that is missing now. `include_cron` also reads symlinks in `/etc/cron.d` that root owns.
+- `runwisp import` reads `%%` in systemd units as a plain `%` and points out placeholders such as `%h` that it can't fill in. Like `runwisp service uninstall`, it leaves a config file it can't read alone.
+- Config files saved by a Windows editor with a byte order mark load, also in `runwisp promote` and `runwisp import`.
+- Commands with `--url` use the password you give them, even if you logged in with another one before, and need none when the daemon runs with `RUNWISP_AUTH=off`.
+- `runwisp stop`, `pause` and `resume` say when there was nothing to do. `runwisp list` shows when a `run_on_start` task runs and prints whole descriptions when piped.
+- Commands that only read no longer create a `.runwisp` folder.
+- Clearer errors for a value of the wrong type in `runwisp.toml` (with its key, line and what belongs there), a bad `cron` expression, a wrong service key, a `--url` without `http://`, and a daemon or config file that is missing.
+- The REST API answers 404, 409 or 503 instead of 500 for a removed task, a stopped service or a daemon that is shutting down, and webhooks send `exit_code` only once a run has ended.
+- Needs attention and notifications show the whole task name, what happened and when, and a failing task shows when it runs next.
+- The overview counts every failing task and running run, not only the ones it lists. In the web UI it also shows a task's last run however old it is, and a task with a run in progress as running.
+- A run that was missed or skipped says why it never ran, and a service that has been up for long is no longer marked as unusually slow.
+- A next run names its time zone only when its clock differs from yours.
+- The web UI's search in run output finds matches in all of a task's runs, however old, and says when a search failed.
 - In the web UI's log, long wrapped lines no longer overlap, turning wrap on or off keeps your place, and the view keeps following a run that prints quickly.
-- A run cut off by a crash no longer counts the time RunWisp was down, and webhooks send `exit_code` only once a run has ended.
-- `runwisp list` shows when a `run_on_start` task runs, and commands that only read no longer create a `.runwisp` folder.
-- `runwisp import` reads `%%` in systemd units as a plain `%`, and points out placeholders such as `%h` that it can't fill in.
-- A `runwisp.toml` saved by a Windows editor with a byte order mark loads, and the errors for `cron = "@reboot"` and a `--url` without `http://` say what to write instead.
-- Lowering a service's `instances` no longer logs a false "Restart failed" error.
-- `runwisp takeover` and `runwisp service install` keep your binary when `/usr/local/bin/runwisp` is a link to it.
-- If a running daemon can't take the new config, `runwisp takeover` stops before it retires cron, so your jobs keep running.
-- `runwisp service install` and `runwisp takeover` run again from another version put that version in place. After `runwisp upgrade`, `service install` clears the "BINARY CHANGED" note in `service status`.
-- Commands with `--url` work without a password when the daemon runs with `RUNWISP_AUTH=off`.
-- `runwisp promote` and `runwisp import` find every task in a staging file that starts with a byte order mark.
+- The TUI keeps up with reloaded tasks and with runs and notifications changed elsewhere, shows a failed stop, pause or resume as an error, and lets you type `j` and `k` in the log search.
 
 ### Security
 

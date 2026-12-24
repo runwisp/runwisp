@@ -220,6 +220,31 @@ func TestReplyResumesWithoutTheCommand(t *testing.T) {
 	assert.Contains(t, f.read("args"), "--resume sess-0")
 }
 
+// Only the TOML may start a Claude Code command: "/config" would write to the
+// operator's own settings.
+func TestRequestTextIsNoAgentCommand(t *testing.T) {
+	for _, tc := range []struct {
+		name, prompt, reply, value, sent string
+	}{
+		{name: "reply", reply: " /config verbose=true", sent: "My message:  /config verbose=true"},
+		{name: "param", prompt: "${ASK}", value: "/model opus", sent: "My message: /model opus"},
+		{name: "skill in the TOML", prompt: "/review ${ASK}", value: "main", sent: "/review main"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			task := &model.Task{Agent: &model.AgentSpec{Kind: model.AgentClaude, Prompt: tc.prompt, When: model.AgentAlways}}
+			f := newAgentFixture(t, task, fakeAnswer)
+			if tc.reply != "" {
+				f.run.ChatID, f.run.Message, f.run.AgentSession = new("first"), &tc.reply, new("sess-0")
+			} else {
+				task.Parameters = []model.TaskParam{{Kind: model.ParamEnv, Key: "ASK"}}
+				f.run.Params = map[string]string{"ASK": tc.value}
+			}
+			assert.Equal(t, model.ReasonSuccess, f.execute(task).EndReason())
+			assert.Contains(t, f.read("message"), `"content":"`+tc.sent+`"`)
+		})
+	}
+}
+
 // An MCP server or dev server the CLI leaves behind must not stay in memory.
 func TestAgentLeavesNothingRunning(t *testing.T) {
 	task := &model.Task{}

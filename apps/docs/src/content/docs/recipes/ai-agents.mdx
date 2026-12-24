@@ -118,6 +118,8 @@ run the command again.
   [`max_concurrent`](/configuration/tasks/#max_concurrent), so it never holds up
   a scheduled run.
 - A reply sends no notifications, unless the agent asks for your approval.
+- A reply that starts with `/` is sent as plain text. It can't run a Claude Code
+  command or skill; only a `prompt` in your config can.
 - A run that was stopped or cut off by a crash can be continued the same way.
 - Claude Code deletes sessions after 30 days. After that, a chat can be read but
   not continued.
