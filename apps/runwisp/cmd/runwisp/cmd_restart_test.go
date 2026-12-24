@@ -32,9 +32,13 @@ func TestValidateRestartConfigRejectsABrokenFile(t *testing.T) {
 	good := filepath.Join(dir, "good.toml")
 	require.NoError(t, os.WriteFile(good, []byte("[tasks.x]\nrun = \"true\"\n"), 0o600))
 
-	err := validateRestartConfig(bad)
+	err := validateRestartConfig(bad, true)
 	require.ErrorContains(t, err, "left running")
-	assert.NoError(t, validateRestartConfig(good))
+	assert.NoError(t, validateRestartConfig(good, false))
+
+	missing := filepath.Join(dir, "missing.toml")
+	assert.Error(t, validateRestartConfig(missing, false))
+	assert.NoError(t, validateRestartConfig(missing, true), "a station daemon needs no config file")
 }
 
 func TestRunningConfigPathPrefersTheDaemonsReport(t *testing.T) {

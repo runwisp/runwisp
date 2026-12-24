@@ -123,6 +123,11 @@ type InstallOptions struct {
 	// no drop-ins and ignores it.
 	Password string
 
+	// Env, when set, is saved to the env drop-in before a new unit first
+	// starts: a station daemon exits without its token. Later changes go
+	// through WriteEnvDropIn, whose caller restarts the daemon.
+	Env map[string]string
+
 	// PreConfirmed says the caller already showed the full plan and took the
 	// operator's consent, so Install skips its own banner and prompt.
 	PreConfirmed bool

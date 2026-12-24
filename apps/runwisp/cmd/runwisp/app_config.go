@@ -22,9 +22,12 @@ const appIdleExit = 10 * time.Second
 
 const appFlagUsage = "read the config as a JSON document on stdin instead of from --config, which only anchors its relative paths (for apps that define their config in code)"
 
-func configSource(f Flags) config.Source {
+func configSource(f Flags, mode daemonMode) config.Source {
 	if f.ConfigDoc != nil {
 		return config.NewDocumentSource(f.CfgFile, f.ConfigDoc)
+	}
+	if mode == modeStation {
+		return stationSource{config.FileSource(f.CfgFile)}
 	}
 	return config.FileSource(f.CfgFile)
 }

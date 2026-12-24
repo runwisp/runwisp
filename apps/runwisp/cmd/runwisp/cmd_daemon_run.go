@@ -88,7 +88,7 @@ func runDaemon(mode daemonMode, f Flags, headless bool) (err error) {
 		return err
 	}
 
-	src := configSource(f)
+	src := configSource(f, mode)
 	cfg, err := loadDaemonConfig(context.Background(), db, mode, src)
 	if err != nil {
 		_ = db.Close()

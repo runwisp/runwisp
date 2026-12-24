@@ -138,6 +138,7 @@ func installService(cmd *cobra.Command, f Flags, req installRequest) (installed 
 		return false, inspectServiceInstall(cmd, installer, opts, req, f)
 	}
 	opts.Password = servicePassword(installer)
+	opts.Env = env
 
 	settingsStale, err := preflightDaemon(context.Background(), installer, opts, f)
 	if err != nil {
@@ -555,7 +556,7 @@ func resolveServiceConfigPath(cmd *cobra.Command, deps autostart.Deps, f Flags, 
 
 // assertTrustedIfSystem requires a trusted owner for a system unit's config: it
 // runs as root, so someone else's runwisp.toml would get root's shell. A missing
-// file is left to preflightDaemon, which refuses it.
+// file is left to Install, which refuses it unless the unit runs station mode.
 func assertTrustedIfSystem(path string, systemWide bool) (string, error) {
 	if !systemWide {
 		return path, nil

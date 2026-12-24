@@ -33,6 +33,16 @@ func TestParseExecStart_ReadsBackTheRenderedUnit(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, want, got)
 
+	body, err = RenderSystemdUnit(SystemdParams{
+		Binary: want.Binary, Config: want.Config, DataDir: want.DataDir,
+		Host: want.Host, Port: want.Port, Home: "/root", Path: "/usr/bin", System: true, Station: true,
+	})
+	require.NoError(t, err)
+	got, ok = ParseExecStart(body)
+	require.True(t, ok)
+	want.Station = true
+	assert.Equal(t, want, got)
+
 	_, ok = ParseExecStart([]byte("[Service]\nExecStart=/usr/bin/true\n"))
 	assert.False(t, ok, "a hand-written unit without our flags")
 }

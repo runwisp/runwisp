@@ -267,8 +267,11 @@ func (s *systemdInstaller) Install(ctx context.Context, opts InstallOptions, out
 		return s.enableIfNotLoaded(ctx, opts.System)
 	}
 
-	if err := requireConfig(s.deps.FS, opts.Config); err != nil {
-		return err
+	// A station daemon runs without a config file.
+	if !opts.Station {
+		if err := requireConfig(s.deps.FS, opts.Config); err != nil {
+			return err
+		}
 	}
 
 	if !opts.PreConfirmed {
@@ -318,6 +321,9 @@ func (s *systemdInstaller) applyInstall(ctx context.Context, plan Plan, opts Ins
 		// Best-effort: without it the daemon makes up a password each start.
 		fmt.Fprintf(out, "Note: could not save a Web UI password (%v). Set RUNWISP_PASSWORD for the service yourself.\n", err)
 	}
+	if err := s.saveFirstEnv(plan, opts, out); err != nil {
+		fmt.Fprintf(out, "Note: could not save your RUNWISP_* environment before the first start (%v).\n", err)
+	}
 
 	if err := s.runDaemonReload(ctx, opts.System); err != nil {
 		return err
@@ -339,6 +345,24 @@ func (s *systemdInstaller) applyInstall(ctx context.Context, plan Plan, opts Ins
 	if s.deps.WSL {
 		fmt.Fprint(out, "\n"+wslTaskSchedulerPostscript()+"\n")
 	}
+	return nil
+}
+
+// saveFirstEnv only covers a new unit. A daemon already running would keep its
+// old environment, so that change is left to WriteEnvDropIn and a restart.
+func (s *systemdInstaller) saveFirstEnv(plan Plan, opts InstallOptions, out io.Writer) error {
+	if plan.Kind != PlanInstall || len(opts.Env) == 0 {
+		return nil
+	}
+	content, err := envDropInContent(opts.Env)
+	if err != nil {
+		return err
+	}
+	path := s.dropInPath(opts.System, EnvDropInName)
+	if err := s.deps.FS.WriteFile(path, []byte(content), 0o600); err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "Saved your RUNWISP_* environment to %s (0600)\n", path)
 	return nil
 }
 

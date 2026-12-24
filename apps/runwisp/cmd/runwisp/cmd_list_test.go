@@ -237,6 +237,19 @@ func TestRunList_WithoutTomlListsTheConnectedApp(t *testing.T) {
 	assert.Contains(t, buf.String(), "app:digest")
 }
 
+func TestRunList_WithoutTomlListsTheStationDaemon(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/daemon", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(model.DaemonInfo{StationEnabled: true})
+	})
+	f := serveStatusSocket(t, serveTasks(mux))
+	f.CfgFile = filepath.Join(t.TempDir(), "missing.toml")
+
+	var out bytes.Buffer
+	require.NoError(t, runList(t.Context(), &out, f, remoteFlags{}, false))
+	assert.Contains(t, out.String(), "No tasks configured.")
+}
+
 func TestRunList_WithoutTomlOrDaemonStillFails(t *testing.T) {
 	f := Flags{DataDir: testutil.ShortTempDir(t), CfgFile: filepath.Join(t.TempDir(), "runwisp.toml")}
 	err := runList(t.Context(), &bytes.Buffer{}, f, remoteFlags{}, false)

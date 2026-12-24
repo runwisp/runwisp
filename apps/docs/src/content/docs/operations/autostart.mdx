@@ -178,9 +178,11 @@ sudo RUNWISP_ALLOW=station-defaults runwisp service install --station \
   --url https://station.example.com --token "$TOKEN"
 ```
 
-The unit runs `runwisp station --no-tui` instead of `runwisp daemon`. Without
-the flags, `--station` reads `RUNWISP_STATION_URL` and `RUNWISP_STATION_TOKEN`
-from your shell. The token goes into the `0600` `runwisp-env.conf` described
+The unit runs `runwisp station --no-tui` instead of `runwisp daemon`. You don't
+need a `runwisp.toml` for this: add one only if the box has tasks of its own.
+
+Without the flags, `--station` reads `RUNWISP_STATION_URL` and
+`RUNWISP_STATION_TOKEN` from your shell. The token goes into the `0600` `runwisp-env.conf` described
 above, never into the unit, so `--print` and `--dry-run` don't show it.
 [`RUNWISP_ALLOW`](/reference/cli/#runwisp-station) goes into the same file, like
 every other `RUNWISP_*` variable. Station mode needs that file, so it isn't
