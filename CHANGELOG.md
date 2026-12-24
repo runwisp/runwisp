@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.15.0] - 2026-12-24
+
 ### Added
 
 - **Run Claude Code and Codex as tasks.** Set `agent` and `prompt`, and the agent runs on a schedule or after a command that succeeded. With `agent_when = "failure"`, it explains why the command failed. See [AI agents](https://docs.runwisp.com/recipes/ai-agents/).
@@ -1460,7 +1462,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CHAP authentication for the HTTP API.
 - Deterministic human-readable instance fingerprint based on machine-id and working directory.
 
-[Unreleased]: https://github.com/runwisp/runwisp/compare/v1.14.0...main
+[Unreleased]: https://github.com/runwisp/runwisp/compare/v1.15.0...main
+[1.15.0]: https://github.com/runwisp/runwisp/compare/v1.14.0...v1.15.0
 [1.14.0]: https://github.com/runwisp/runwisp/compare/v1.13.0...v1.14.0
 [1.13.0]: https://github.com/runwisp/runwisp/compare/v1.12.0...v1.13.0
 [1.12.0]: https://github.com/runwisp/runwisp/compare/v1.11.0...v1.12.0
