@@ -14,6 +14,7 @@
 
 @import "tailwindcss";
 @import "./theme-tokens.css";
+@import "./theme-palettes.css";
 
 @plugin "@tailwindcss/forms";
 @plugin "@tailwindcss/typography";
@@ -333,6 +334,8 @@ body {
    edges: there a background layer fills the border strip (no inset reaches it) and
    the edge shadow is 1px shorter, so edges are the same height with or without a
    border. The fill paints to the border box for the same reason.
+   `--rw-bevel-ring` is off by default; the high contrast palette sets it to outline
+   every bevel in its tone.
    `--rw-bevel-tint` and `--rw-bevel-sheen` are reset here so a hover bevel doesn't
    inherit `bevel-neutral`'s lighter values. */
 @utility bevel-* {
@@ -369,7 +372,10 @@ body {
                 var(--color-surface-raised)
             )
             border-box;
+    --rw-bevel-outline: inset 0 0 0 1px
+        color-mix(in oklab, var(--rw-bevel) var(--rw-bevel-ring, 0%), transparent);
     box-shadow:
+        var(--rw-bevel-outline),
         inset 0 calc(var(--rw-bevel-top-h) - var(--rw-bevel-bw)) 0 var(--rw-bevel-top),
         inset 0 calc(var(--rw-bevel-bw) - var(--rw-bevel-bottom-h)) 0 var(--rw-bevel-bottom),
         inset 0 7px 16px -7px color-mix(in oklab, var(--color-on-surface) 3%, transparent),
@@ -393,7 +399,7 @@ body {
                 no-repeat border-box,
             color-mix(in oklab, var(--rw-bevel) calc(9% * var(--rw-bevel-k, 1)), transparent)
                 border-box;
-        box-shadow: none;
+        box-shadow: var(--rw-bevel-outline);
     }
 }
 

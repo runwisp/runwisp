@@ -1,0 +1,213 @@
+/* SPDX-FileCopyrightText: PoppyCake, s.r.o. */
+/* SPDX-License-Identifier: Apache-2.0 */
+
+/* Alternative palettes over the default tokens in theme-tokens.css.
+ *
+ * themeStore puts `data-palette` on <html> beside the `.dark` class, so a
+ * palette only restates colours; everything keyed on light/dark still applies.
+ * A new one needs a light and/or dark block here, its names in
+ * THEME_PREFERENCES (utils/theme.svelte.ts) and its entries in ThemeToggle. */
+
+/* Tokens every palette derives from its own base colours. */
+:root[data-palette] {
+    --rw-primary-active: var(--rw-primary-hover);
+    --rw-danger-active: var(--rw-danger-hover);
+    --rw-warning-active: var(--rw-warning-hover);
+    --rw-info: var(--rw-primary);
+    --rw-info-hover: var(--rw-primary-hover);
+    --rw-ring: var(--rw-primary);
+    --rw-surface-overlay: var(--rw-surface-raised);
+    --rw-backdrop: color-mix(in oklab, var(--rw-surface-sunken) 75%, transparent);
+    --rw-on-success: var(--rw-on-primary);
+    --rw-on-danger: var(--rw-on-primary);
+    --rw-on-warning: var(--rw-on-primary);
+    --rw-on-info: var(--rw-on-primary);
+
+    --rw-primary-soft: color-mix(in oklab, var(--rw-primary) 12%, transparent);
+    --rw-primary-soft-text: var(--rw-primary);
+    --rw-primary-soft-border: color-mix(in oklab, var(--rw-primary) 28%, transparent);
+    --rw-success-soft: color-mix(in oklab, var(--rw-success) 12%, transparent);
+    --rw-success-soft-text: var(--rw-success);
+    --rw-success-soft-border: color-mix(in oklab, var(--rw-success) 28%, transparent);
+    --rw-danger-soft: color-mix(in oklab, var(--rw-danger) 12%, transparent);
+    --rw-danger-soft-text: var(--rw-danger);
+    --rw-danger-soft-border: color-mix(in oklab, var(--rw-danger) 28%, transparent);
+    --rw-warning-soft: color-mix(in oklab, var(--rw-warning) 12%, transparent);
+    --rw-warning-soft-text: var(--rw-warning);
+    --rw-warning-soft-border: color-mix(in oklab, var(--rw-warning) 28%, transparent);
+    --rw-info-soft: var(--rw-primary-soft);
+    --rw-info-soft-text: var(--rw-primary);
+    --rw-info-soft-border: var(--rw-primary-soft-border);
+
+    --rw-glass-tint: color-mix(in oklab, var(--rw-surface-raised) 70%, transparent);
+
+    --rw-con-accent: var(--rw-primary);
+    --rw-con-ok: var(--rw-success);
+    --rw-con-warn: var(--rw-warning);
+    --rw-con-bad: var(--rw-danger);
+    --rw-ansi-red: var(--rw-danger);
+    --rw-ansi-green: var(--rw-success);
+    --rw-ansi-yellow: var(--rw-warning);
+    --rw-ansi-bright-red: var(--rw-danger-hover);
+    --rw-ansi-bright-green: var(--rw-success-hover);
+    --rw-ansi-bright-yellow: var(--rw-warning-hover);
+}
+
+:root[data-palette] ::selection {
+    background-color: var(--rw-primary);
+    color: var(--rw-on-primary);
+}
+
+/* Solarized (Ethan Schoonover). Surfaces and greys are its base tones; accents
+ * keep its hues, stepped in lightness where the original is too faint for
+ * small text on a card. */
+:root[data-palette="solarized"] {
+    --rw-surface: #f6efdc;
+    --rw-surface-raised: #fdf6e3;
+    --rw-surface-sunken: #eee8d5;
+    --rw-on-surface: #073642;
+    --rw-on-surface-muted: #3f555c;
+    --rw-on-surface-faint: #546970;
+    --rw-outline: #e3dcc6;
+    --rw-outline-hover: #cbc4ae;
+    --rw-outline-faint: #eae3cf;
+    --rw-primary: #1f74b0;
+    --rw-primary-hover: #185d8e;
+    --rw-on-primary: #fdf6e3;
+    --rw-success: #687700;
+    --rw-success-hover: #535f00;
+    --rw-danger: #c92a27;
+    --rw-danger-hover: #a5201e;
+    --rw-warning: #8c6900;
+    --rw-warning-hover: #705400;
+    --rw-ansi-black: #073642;
+    --rw-ansi-blue: #1f74b0;
+    --rw-ansi-magenta: #b02a6c;
+    --rw-ansi-cyan: #1f7f78;
+    --rw-ansi-white: #657b83;
+    --rw-ansi-bright-black: #586e75;
+    --rw-ansi-bright-blue: #185d8e;
+    --rw-ansi-bright-magenta: #5a5fb0;
+    --rw-ansi-bright-cyan: #17635e;
+    --rw-ansi-bright-white: #839496;
+}
+
+:root.dark[data-palette="solarized"] {
+    --rw-surface: #03303b;
+    --rw-surface-raised: #073642;
+    --rw-surface-sunken: #002b36;
+    --rw-on-surface: #eee8d5;
+    --rw-on-surface-muted: #bcc7c4;
+    --rw-on-surface-faint: #a0adad;
+    --rw-chart-other: #657b83;
+    --rw-outline: #16464f;
+    --rw-outline-hover: #2c5c66;
+    --rw-outline-faint: #0f3f4a;
+    --rw-primary: #4aa3e0;
+    --rw-primary-hover: #74baea;
+    --rw-on-primary: #002b36;
+    --rw-success: #9db010;
+    --rw-success-hover: #b5c832;
+    --rw-danger: #f4716b;
+    --rw-danger-hover: #f9918c;
+    --rw-warning: #cfa016;
+    --rw-warning-hover: #e2b73a;
+    --rw-ansi-black: #586e75;
+    --rw-ansi-blue: #4aa3e0;
+    --rw-ansi-magenta: #e8679f;
+    --rw-ansi-cyan: #35b5ac;
+    --rw-ansi-white: #eee8d5;
+    --rw-ansi-bright-black: #7b8f94;
+    --rw-ansi-bright-blue: #74baea;
+    --rw-ansi-bright-magenta: #9a9ee0;
+    --rw-ansi-bright-cyan: #5fcdc5;
+    --rw-ansi-bright-white: #fdf6e3;
+}
+
+/* High contrast: text at 7:1 or better, outlines at 3:1 or better on every
+ * card and control, and no glass, so nothing shows through behind text. */
+:root[data-palette="contrast"] {
+    --rw-surface: #ffffff;
+    --rw-surface-raised: #ffffff;
+    --rw-surface-sunken: #f2f2f2;
+    --rw-on-surface: #000000;
+    --rw-on-surface-muted: #333333;
+    --rw-on-surface-faint: #4d4d4d;
+    --rw-outline: #6b6b6b;
+    --rw-outline-hover: #000000;
+    --rw-outline-faint: #8a8a8a;
+    --rw-primary: #005a63;
+    --rw-primary-hover: #003d44;
+    --rw-on-primary: #ffffff;
+    --rw-success: #00561f;
+    --rw-success-hover: #003d16;
+    --rw-danger: #a80000;
+    --rw-danger-hover: #7d0000;
+    --rw-warning: #6b4000;
+    --rw-warning-hover: #4d2e00;
+    --rw-chart-other: var(--rw-outline);
+    --rw-chart-1: #1a63c4;
+    --rw-chart-2: #b84a00;
+    --rw-chart-3: #007f5f;
+    --rw-chart-4: #8f6400;
+    --rw-chart-5: #c0336f;
+    --rw-chart-6: #5a3bd0;
+    --rw-ansi-black: #000000;
+    --rw-ansi-blue: #0b449c;
+    --rw-ansi-magenta: #86106b;
+    --rw-ansi-cyan: #005a63;
+    --rw-ansi-white: #4d4d4d;
+    --rw-ansi-bright-black: #333333;
+    --rw-ansi-bright-blue: #08327a;
+    --rw-ansi-bright-magenta: #660b51;
+    --rw-ansi-bright-cyan: #003d44;
+    --rw-ansi-bright-white: #4d4d4d;
+
+    --rw-bevel-ring: 70%;
+    --rw-shadow-card-edge: inset 0 0 0 1px var(--rw-outline);
+    --rw-shadow-card: var(--rw-shadow-card-edge);
+    --rw-shadow-card-drop: 0 0 #0000;
+    --rw-shadow-float: 0 0 0 1px var(--rw-outline);
+    --rw-frost-grain: none;
+    --rw-frost-edge: var(--rw-outline);
+    --rw-frost-tint: var(--rw-surface-raised);
+    --rw-frost-raised-tint: var(--rw-surface-raised);
+    --rw-glass-tint: var(--rw-surface-raised);
+}
+
+:root.dark[data-palette="contrast"] {
+    --rw-surface: #000000;
+    --rw-surface-raised: #000000;
+    --rw-surface-sunken: #000000;
+    --rw-on-surface: #ffffff;
+    --rw-on-surface-muted: #e0e0e0;
+    --rw-on-surface-faint: #b8b8b8;
+    --rw-outline: #8a8a8a;
+    --rw-outline-hover: #ffffff;
+    --rw-outline-faint: #6b6b6b;
+    --rw-primary: #5ff0ff;
+    --rw-primary-hover: #a6f7ff;
+    --rw-on-primary: #000000;
+    --rw-success: #5cff8f;
+    --rw-success-hover: #a3ffc0;
+    --rw-danger: #ff8a80;
+    --rw-danger-hover: #ffb3ad;
+    --rw-warning: #ffd54a;
+    --rw-warning-hover: #ffe58f;
+    --rw-chart-1: #338ced;
+    --rw-chart-2: #e76624;
+    --rw-chart-3: #00a888;
+    --rw-chart-4: #d28e05;
+    --rw-chart-5: #e24d8b;
+    --rw-chart-6: #9887ef;
+    --rw-ansi-black: #b8b8b8;
+    --rw-ansi-blue: #8ab8ff;
+    --rw-ansi-magenta: #ff9cf0;
+    --rw-ansi-cyan: #5ff0ff;
+    --rw-ansi-white: #ffffff;
+    --rw-ansi-bright-black: #b8b8b8;
+    --rw-ansi-bright-blue: #b8d4ff;
+    --rw-ansi-bright-magenta: #ffc4f7;
+    --rw-ansi-bright-cyan: #a6f7ff;
+    --rw-ansi-bright-white: #ffffff;
+}

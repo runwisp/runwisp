@@ -33,9 +33,9 @@ async function openThemeMenu(page: Page): Promise<void> {
     await page.getByRole("button", { name: "Theme" }).click();
 }
 
-async function pickTheme(page: Page, name: "Auto" | "Light" | "Dark"): Promise<void> {
+async function pickTheme(page: Page, name: string): Promise<void> {
     await openThemeMenu(page);
-    await page.getByRole("menuitem", { name }).click();
+    await page.getByRole("menuitem", { name, exact: true }).click();
 }
 
 test.describe("theme switch", () => {
@@ -84,6 +84,33 @@ test.describe("theme switch", () => {
         // before SvelteKit hydrates — no flash of the wrong theme).
         await expect(html(page)).toHaveClass(/dark/);
     });
+
+    for (const [name, palette, dark] of [
+        ["Solarized light", "solarized", false],
+        ["Solarized dark", "solarized", true],
+        ["High contrast light", "contrast", false],
+        ["High contrast dark", "contrast", true],
+    ] as const) {
+        test(`${name} recolours the surface and survives a reload`, async ({
+            authenticatedPage: page,
+        }) => {
+            const surface = () =>
+                page.locator("body").evaluate((el) => getComputedStyle(el).backgroundColor);
+            await page.goto("/");
+            await pickTheme(page, dark ? "Dark" : "Light");
+            const plain = await surface();
+
+            await pickTheme(page, name);
+            await expect(html(page)).toHaveAttribute("data-palette", palette);
+            await expect.poll(surface).not.toBe(plain);
+            const lum = await surfaceLuminance(page);
+            expect(lum < 0.5).toBe(dark);
+
+            await page.reload();
+            await expect(html(page)).toHaveAttribute("data-palette", palette);
+            await expect.poll(() => surfaceLuminance(page)).toBeCloseTo(lum, 2);
+        });
+    }
 
     test("selecting Light removes .dark and restores the light surface", async ({
         authenticatedPage: page,

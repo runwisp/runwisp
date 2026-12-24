@@ -86,7 +86,7 @@ var (
 	ColorWarning       = themed("#e0a52e", "#a36414", "#b58900", "#8a6800", "#ffd23f", "#6b4500") // --rw-warning
 	ColorRunning       = themed("#2fd4dd", "#0e7c86", "#2aa198", "#1b7b74", "#4de8f4", "#00505b") // --rw-info
 	ColorPending       = themed("#be7ace", "#854494", "#8a8fd8", "#5a5fb0", "#e6b0ff", "#6a0f8c") // --rw-ansi-magenta
-	ColorTextDim       = themed("#94a6b1", "#4a5c5f", "#839496", "#586e75", "#e6e6e6", "#1a1a1a") // --rw-on-surface-muted
+	ColorTextDim       = themed("#94a6b1", "#4a5c5f", "#839496", "#586e75", "#e6e6e6", "#1a1a1a") // between ColorText and ColorTextMuted
 
 	ColorButtonRaised      = themed("#2a3a45", "#c8d2d2", "#1a4c59", "#d9d2bd", "#5c5c5c", "#949494") // --rw-outline-hover
 	ColorButtonRaisedHover = themed("#3a4f5c", "#b4c0c0", "#2c6170", "#c5bea9", "#747474", "#808080") // one step on

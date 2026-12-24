@@ -1,15 +1,27 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: Apache-2.0
 
-export type ThemePreference = "auto" | "light" | "dark";
+// Anything past auto/light/dark is `<palette>-<light|dark>`, with its colours in
+// theme-palettes.css.
+const THEME_PREFERENCES = [
+    "auto",
+    "light",
+    "dark",
+    "solarized-light",
+    "solarized-dark",
+    "contrast-light",
+    "contrast-dark",
+] as const;
+
+export type ThemePreference = (typeof THEME_PREFERENCES)[number];
 type ResolvedTheme = "light" | "dark";
 
-// Shared by every RunWisp surface. Keep byte-for-byte in sync with the
+// Shared by every RunWisp surface. Keep the key and apply() in sync with the
 // no-flash <head> scripts in each app's app.html / layout.
 const THEME_STORAGE_KEY = "runwisp:theme";
 
 function isPreference(value: string | null): value is ThemePreference {
-    return value === "auto" || value === "light" || value === "dark";
+    return THEME_PREFERENCES.some((p) => p === value);
 }
 
 function readStored(): string | null {
@@ -32,9 +44,13 @@ function createThemeStore() {
         if (preference === "auto") {
             resolved = media?.matches === true ? "dark" : "light";
         } else {
-            resolved = preference;
+            resolved = preference.endsWith("dark") ? "dark" : "light";
         }
-        document.documentElement.classList.toggle("dark", resolved === "dark");
+        const root = document.documentElement;
+        root.classList.toggle("dark", resolved === "dark");
+        const [palette, variant] = preference.split("-");
+        if (palette && variant) root.dataset.palette = palette;
+        else delete root.dataset.palette;
     }
 
     if (browser) {

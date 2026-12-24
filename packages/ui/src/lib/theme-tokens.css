@@ -194,10 +194,11 @@
     --rw-surface-raised: #ffffff;
     --rw-surface-sunken: #e9eeee;
     --rw-surface-overlay: #ffffff;
-    /* On-surface text */
+    /* On-surface text: every step is read, so even faint keeps 4.5:1 on all
+     * surfaces (theme-contrast.test.ts). */
     --rw-on-surface: #14262a;
-    --rw-on-surface-muted: #5a6d70;
-    --rw-on-surface-faint: #869798;
+    --rw-on-surface-muted: #435558;
+    --rw-on-surface-faint: #596b6e;
     /* Borders / outlines */
     --rw-outline: #e0e7e7;
     --rw-outline-hover: #c8d2d2;
@@ -294,8 +295,8 @@
     --rw-surface-overlay: rgba(8, 15, 17, 0.86);
     /* On-surface text */
     --rw-on-surface: #e8eff4;
-    --rw-on-surface-muted: #94a6b1;
-    --rw-on-surface-faint: #5f7079;
+    --rw-on-surface-muted: #a9b9c3;
+    --rw-on-surface-faint: #8b9da8;
     /* Borders / outlines */
     --rw-outline: #1d2932;
     --rw-outline-hover: #2a3a45;
@@ -340,7 +341,7 @@
     --rw-info-soft-text: #2fd4dd;
     --rw-info-soft-border: rgba(47, 212, 221, 0.28);
     /* Chart grey: outline-hover is near-invisible on a dark card. */
-    --rw-chart-other: var(--rw-on-surface-faint);
+    --rw-chart-other: #5f7079;
     --rw-chart-1: #338ced;
     --rw-chart-2: #e76624;
     --rw-chart-3: #00a888;
