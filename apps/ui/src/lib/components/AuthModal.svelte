@@ -121,11 +121,11 @@
 
         <div class="relative z-10 flex w-full max-w-sm flex-col rounded-[3px] p-8 glass">
             <div class="flex flex-col items-center gap-3 text-center">
-                <!-- The canonical brand lockup (same as the app nav): bare teal
-                     mark beside the wordmark in the body sans at 700, brand
+                <!-- The canonical brand lockup (same as the app nav): the
+                     flame beside the wordmark in the body sans at 700, brand
                      voice, deliberately out of the mono chrome. -->
                 <div class="flex items-center gap-1">
-                    <Logo size="lg" />
+                    <Logo size="lg" animated />
                     <span
                         id="auth-title"
                         class="font-sans text-2xl font-bold tracking-[-0.02em] text-on-surface"

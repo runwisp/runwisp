@@ -34,6 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **CPU use is a share of the whole machine.** 100% means every core is busy, not one core, for tasks and runs in the web UI, the TUI, the REST API (`cpuPercent`) and `runwisp_task_cpu_percent`.
   Migration: divide alert thresholds on `runwisp_task_cpu_percent` by the number of cores, and stop dividing `cpuPercent` by it.
 - On Linux, the host CPU in the web UI, the TUI, `GET /api/system` and `runwisp_daemon_cpu_percent` is the CPU actually used, not the load average.
+- The logo in the web UI is the animated RunWisp flame, or a still one if your system asks for reduced motion.
 - Secondary text in the web UI, such as labels, timestamps and log line numbers, has more contrast in both the light and dark themes.
 - `runwisp reload` exits with an error when no daemon is running.
 - `exitCode` is left out of the REST API and `--json` output until a run has ended. It used to be `0`.

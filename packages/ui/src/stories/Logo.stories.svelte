@@ -20,6 +20,8 @@
 
 <Story name="Default" args={{}} />
 
+<Story name="Animated" args={{ animated: true, size: "lg" }} />
+
 <Story name="Sizes" asChild>
     <div class="flex items-center gap-8 rounded-lg bg-surface-sunken p-8">
         <div class="flex flex-col items-center gap-2">
