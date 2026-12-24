@@ -71,6 +71,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Lowering a service's `instances` no longer logs a false "Restart failed" error.
 - `runwisp takeover` and `runwisp service install` keep your binary when `/usr/local/bin/runwisp` is a link to it.
 - If a running daemon can't take the new config, `runwisp takeover` stops before it retires cron, so your jobs keep running.
+- `runwisp service install` and `runwisp takeover` run again from another version put that version in place. After `runwisp upgrade`, `service install` clears the "BINARY CHANGED" note in `service status`.
+- Commands with `--url` work without a password when the daemon runs with `RUNWISP_AUTH=off`.
+- `runwisp promote` and `runwisp import` find every task in a staging file that starts with a byte order mark.
 
 ### Security
 

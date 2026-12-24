@@ -264,7 +264,11 @@ func runExecViaRemote(ctx context.Context, taskName, baseURL, password string, d
 	return followToOutcome(ctx, client, taskName, run.ID, asJSON)
 }
 
+// authenticateRemote does nothing for a daemon that runs with RUNWISP_AUTH=off.
 func authenticateRemote(ctx context.Context, client *apiclient.Client, baseURL, password string) error {
+	if status, err := client.AuthStatus(ctx); err == nil && !status.AuthRequired {
+		return nil
+	}
 	if password == "" {
 		return remoteAuthRequiredError(baseURL)
 	}

@@ -4,6 +4,7 @@
 package autostart
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -88,6 +89,13 @@ func fileSHA(path string) (sha string, ok bool) {
 		return "", false
 	}
 	return hashContent(data), true
+}
+
+// BinarySHA identifies the binary an install puts in place. At plan time the
+// target may not exist yet, or hold the previous version.
+func BinarySHA(opts InstallOptions) string {
+	sha, _ := fileSHA(cmp.Or(opts.CopyBinaryFrom, opts.Binary))
+	return sha
 }
 
 // binaryCopyNeeded is false when the target already is an identical copy that only

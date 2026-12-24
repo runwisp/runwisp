@@ -32,7 +32,12 @@ func scanTOMLLines(text string) []tomlLine {
 	var lines []tomlLine
 	inMulti := false
 	delim := ""
-	for idx := 0; idx < len(text); {
+	// A byte order mark is no part of the first line, or its header isn't seen.
+	idx := 0
+	if strings.HasPrefix(text, "\ufeff") {
+		idx = len("\ufeff")
+	}
+	for idx < len(text) {
 		end := len(text)
 		if nl := strings.IndexByte(text[idx:], '\n'); nl >= 0 {
 			end = idx + nl + 1

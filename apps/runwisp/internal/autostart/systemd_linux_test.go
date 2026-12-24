@@ -1035,3 +1035,25 @@ func TestSystemdInstall_CopiesTheBinaryBeforeWritingTheUnit(t *testing.T) {
 	require.NoError(t, os.WriteFile(src, []byte("a newer build"), 0o755))
 	assert.True(t, binaryCopyNeeded(opts))
 }
+
+// The unit's settings are the same, but a reinstall from another build has to
+// put that build in place.
+func TestSystemdComputePlan_AnotherBinaryIsAnUpdate(t *testing.T) {
+	inst, fs, _, _, src := newFakeInstaller(t, false)
+	opts := systemInstallOpts(filepath.Join(t.TempDir(), "runwisp"))
+	opts.CopyBinaryFrom = src
+	body, err := inst.renderUnit(opts)
+	require.NoError(t, err)
+	require.NoError(t, fs.WriteFile(inst.unitPath(true), body, 0o644))
+	require.NoError(t, copyBinary(src, opts.Binary))
+
+	plan, err := inst.ComputePlan(t.Context(), opts)
+	require.NoError(t, err)
+	require.Equal(t, PlanNoop, plan.Kind)
+
+	require.NoError(t, os.WriteFile(src, []byte("a newer build"), 0o755))
+	plan, err = inst.ComputePlan(t.Context(), opts)
+	require.NoError(t, err)
+	assert.Equal(t, PlanUpdate, plan.Kind)
+	assert.Contains(t, stepDescriptions(plan.Steps), "Copy the binary")
+}

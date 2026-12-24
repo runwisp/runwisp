@@ -52,7 +52,7 @@ func (d fakeDaemon) start(t *testing.T) *httptest.Server {
 				w.WriteHeader(d.statusCode)
 				return
 			}
-			_ = json.NewEncoder(w).Encode(map[string]bool{"auth_required": d.authRequired})
+			_ = json.NewEncoder(w).Encode(map[string]bool{"authRequired": d.authRequired})
 		case "/api/auth/challenge":
 			if d.challengeErr != 0 {
 				w.WriteHeader(d.challengeErr)
