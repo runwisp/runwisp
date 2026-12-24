@@ -885,6 +885,42 @@ func TestLinkUserCopy_ReplacesTheHomeCopyWithALink(t *testing.T) {
 	assert.False(t, linked, "a binary outside the sudo user's home is left alone")
 }
 
+// People link /usr/local/bin/runwisp to their own copy so that sudo finds it.
+// Trusting that link left two links pointing at each other and no binary.
+func TestInstallBinary_ReplacesALinkToTheHomeCopy(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "runwisp")
+	require.NoError(t, os.WriteFile(src, []byte("bin"), 0o755))
+	dst := filepath.Join(t.TempDir(), "runwisp")
+	require.NoError(t, os.Symlink(src, dst))
+	opts := InstallOptions{CopyBinaryFrom: src, Binary: dst}
+
+	require.NoError(t, installBinary(opts, &bytes.Buffer{}))
+	info, err := os.Lstat(dst)
+	require.NoError(t, err)
+	assert.True(t, info.Mode().IsRegular())
+	_, err = linkUserCopy(src, dst, sudoOwner{Home: filepath.Dir(src), UID: os.Getuid(), GID: os.Getgid()})
+	require.NoError(t, err)
+	for _, path := range []string{src, dst} {
+		body, err := os.ReadFile(path)
+		require.NoError(t, err)
+		assert.Equal(t, "bin", string(body))
+	}
+}
+
+// `sudo mv runwisp /usr/local/bin/` leaves the file the user's own, so the copy
+// is from the path to itself, and makes it root's.
+func TestBinaryCopyNeeded_WhenOthersCanChangeTheTarget(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "runwisp")
+	require.NoError(t, os.WriteFile(path, []byte("bin"), 0o755))
+	opts := InstallOptions{CopyBinaryFrom: path, Binary: path}
+	assert.False(t, binaryCopyNeeded(opts))
+
+	require.NoError(t, os.Chmod(path, 0o775))
+	assert.True(t, binaryCopyNeeded(opts))
+	require.NoError(t, installBinary(opts, &bytes.Buffer{}))
+	assert.False(t, binaryCopyNeeded(opts))
+}
+
 // TestSystemdWriteEnvDropIn_WritesRefreshesAndRemoves is the #251 regression at
 // the installer layer: unlike the password drop-in, the env drop-in must
 // refresh on every install so a changed or removed RUNWISP_* value actually

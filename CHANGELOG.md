@@ -69,6 +69,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `runwisp import` reads `%%` in systemd units as a plain `%`, and points out placeholders such as `%h` that it can't fill in.
 - A `runwisp.toml` saved by a Windows editor with a byte order mark loads, and the errors for `cron = "@reboot"` and a `--url` without `http://` say what to write instead.
 - Lowering a service's `instances` no longer logs a false "Restart failed" error.
+- `runwisp takeover` and `runwisp service install` keep your binary when `/usr/local/bin/runwisp` is a link to it.
+- If a running daemon can't take the new config, `runwisp takeover` stops before it retires cron, so your jobs keep running.
+
+### Security
+
+- A new system service always runs a binary that only root can change, also when you moved `runwisp` to `/usr/local/bin` yourself. For an existing service, run `sudo chown root /usr/local/bin/runwisp`.
+- A param value can't run as a command in a fish script that ends with `;` or a comment, or in a script RunWisp can't parse. Such a run fails and says why.
 
 ## [1.14.0] - 2026-12-15
 

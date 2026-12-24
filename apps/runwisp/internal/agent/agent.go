@@ -121,6 +121,7 @@ func (b *blocks) update(id string, kind model.ChatBlockKind, change func(*model.
 	}
 	change(&block)
 	block.Text, block.Input = b.sink.Redact(block.Text), visible(b.sink.Redact(block.Input))
+	block.Tool = visible(b.sink.Redact(block.Tool))
 	block.Output = b.sink.Redact(block.Output)
 	if block.Status == model.ChatWaiting { // a person has to see all of what they allow
 		block.Output = visible(block.Output)

@@ -168,7 +168,7 @@ func TestRunTakeover_ReloadsRunningDaemonAfterInstall(t *testing.T) {
 	require.NoError(t, h.run(t, h.flags()))
 
 	assert.Equal(t, 1, h.inst.Installs())
-	assert.Equal(t, 1, h.reloads, "a running daemon must be reloaded so the hold lifts")
+	assert.Equal(t, 2, h.reloads, "a running daemon must be reloaded so the hold lifts")
 	assert.Contains(t, h.out.String(), "Reloading the running daemon")
 }
 

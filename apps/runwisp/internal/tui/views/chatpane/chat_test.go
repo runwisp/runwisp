@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -151,6 +152,25 @@ func TestChat_HeldMessageSurvivesAFailedLoad(t *testing.T) {
 	m.Load()
 	assert.NotNil(t, m.Update(loadedMsg{chatID: "1", seq: m.seq, err: errors.New("offline")}), "it tries again")
 	assert.True(t, m.Unsent())
+}
+
+// A block too long for the stream ends it each time.
+func TestChat_WaitsBeforeStreamingATurnAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := New(t.Context(), turn("1", model.PhaseRunning).Run, Config{Client: apiclient.New("http://127.0.0.1:0", ""), Loc: time.UTC})
+		defer m.Close()
+		load := func() tea.Cmd {
+			m.Load()
+			m.chat = &server.ChatBody{Turns: []server.ChatTurn{turn("1", model.PhaseRunning)}}
+			return m.stream()
+		}
+		start := time.Now()
+		ended := load()()
+		assert.Zero(t, time.Since(start))
+		m.Update(ended)
+		load()()
+		assert.Equal(t, retryDelay, time.Since(start))
+	})
 }
 
 func TestChat_ClickAnswers(t *testing.T) {

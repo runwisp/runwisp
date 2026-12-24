@@ -143,6 +143,16 @@ func TestAgentExplainsFailedCommand(t *testing.T) {
 	assert.Contains(t, blocks[1].Input, "Exit code: 3")
 }
 
+// The default data dir is relative to the daemon's folder, not the task's.
+func TestAgentIsGivenAnAbsoluteLogPath(t *testing.T) {
+	task := &model.Task{Run: "seq 1 20000"}
+	f := newAgentFixture(t, task, fakeAnswer)
+	t.Chdir(f.logDir)
+	f.exec.logDir = "."
+	f.execute(task)
+	assert.Contains(t, f.read("message"), "all of it is in "+f.logPath())
+}
+
 func TestAgentStartsOnlyWhenAsked(t *testing.T) {
 	for _, tc := range []struct {
 		name    string

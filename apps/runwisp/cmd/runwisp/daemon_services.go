@@ -151,6 +151,13 @@ func initDaemonServices(ctx context.Context, cfg *daemonConfig, db *storage.SQLi
 	}
 	taskManager.SetDaemonLocation(schedLoc)
 
+	// Before this boot starts any run: one that fails at once schedules its own
+	// retry and must not be picked up here for a second one.
+	owed, err := db.GetRunsAwaitingRetry(ctx)
+	if err != nil {
+		addWarning("Failed to resume the retries that were waiting: %v", err)
+	}
+
 	// Needed in every mode: station mode owns the same local run rows and must not
 	// leave them stuck at 'pending'.
 	pendingSummary := resumePendingRuns(ctx, db, taskManager)
@@ -184,10 +191,6 @@ func initDaemonServices(ctx context.Context, cfg *daemonConfig, db *storage.SQLi
 	}
 
 	// After notify, so a retry that fails at once raises an alert.
-	owed, err := db.GetRunsAwaitingRetry(ctx)
-	if err != nil {
-		addWarning("Failed to resume the retries that were waiting: %v", err)
-	}
 	taskManager.ResumeRetries(owed)
 
 	svc := &daemonServices{

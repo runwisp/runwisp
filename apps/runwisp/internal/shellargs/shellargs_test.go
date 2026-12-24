@@ -102,6 +102,25 @@ func TestAppend_RefusesAnEndWithoutArguments(t *testing.T) {
 	}
 }
 
+// The parser reads no fish, and not all of zsh. A value that isn't an argument for
+// sure could run as a command.
+func TestAppend_RefusesAnEndItCannotRead(t *testing.T) {
+	for script, shell := range map[string]string{
+		"show.sh;":               "/usr/bin/fish",
+		"show.sh &\n":            "/usr/bin/fish",
+		"show.sh |":              "/usr/bin/fish",
+		"show.sh # nightly":      "/usr/bin/fish",
+		"show.sh\n# end":         "/usr/bin/fish",
+		"":                       "/usr/bin/fish",
+		"if [ broken":            "/bin/sh",
+		"if (\ncat <<E\nhi\nE\n": "/usr/bin/zsh",
+	} {
+		_, err := Append(shell, script, []string{"id"})
+		require.ErrorContains(t, err, "can't tell", script)
+	}
+	assert.Equal(t, "# a\nshow.sh 'id'", mustAppend(t, "/usr/bin/fish", "# a\nshow.sh\n", []string{"id"}))
+}
+
 func TestProblem(t *testing.T) {
 	for script, want := range map[string]string{
 		"show.sh":                        "",
@@ -111,7 +130,8 @@ func TestProblem(t *testing.T) {
 		"show.sh | tee out.log":          `"tee"`,
 		"show.sh\nexit":                  `"exit"`,
 		"while read l; do echo $l; done": "a loop",
-		"if [ broken":                    "",
+		"if [ broken":                    "can't tell",
+		"show.sh; printf 'arg=%s\\n'":    "",
 	} {
 		got := Problem("", script)
 		if want == "" {
@@ -121,4 +141,5 @@ func TestProblem(t *testing.T) {
 		}
 	}
 	assert.Empty(t, Problem("/usr/bin/fish", "show.sh; and echo done"))
+	assert.Contains(t, Problem("/usr/bin/fish", "show.sh;"), "can't tell")
 }

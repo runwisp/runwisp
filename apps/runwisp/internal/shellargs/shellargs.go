@@ -7,6 +7,7 @@
 package shellargs
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -36,6 +37,9 @@ func Append(shellPath, script string, tokens []string) (string, error) {
 	last, parsed := findLast(shellPath, script)
 	switch {
 	case !parsed:
+		if !endsInCommand(shellPath, script) {
+			return "", errors.New(unclearEnd + "; end it with a plain command, or make the parameters env parameters")
+		}
 		// Trailing whitespace must go first: after a final newline the tokens would be
 		// a command of their own, so the value `id` would run `id`.
 		return strings.TrimRight(script, " \t\r\n") + args.String(), nil
@@ -50,6 +54,8 @@ func Append(shellPath, script string, tokens []string) (string, error) {
 func Problem(shellPath, script string) string {
 	last, parsed := findLast(shellPath, script)
 	switch {
+	case !parsed && !endsInCommand(shellPath, script):
+		return unclearEnd + ", so a run that sets one fails"
 	case !parsed:
 		return ""
 	case last.call == nil:
@@ -61,9 +67,22 @@ func Problem(shellPath, script string) string {
 	return ""
 }
 
+const unclearEnd = "RunWisp can't tell where the last command in run ends"
+
+// endsInCommand says whether tokens at the end of a script the parser can't read
+// are arguments for sure. After a separator a value would be a command, and one
+// with a newline would leave a comment. Only fish has no here-documents, which a
+// value could leave the same way.
+func endsInCommand(shellPath, script string) bool {
+	script = strings.TrimRight(script, " \t\r\n")
+	lastLine := script[strings.LastIndexByte(script, '\n')+1:]
+	return filepath.Base(shellPath) == "fish" && lastLine != "" &&
+		!strings.Contains(lastLine, "#") && !strings.ContainsAny(lastLine[len(lastLine)-1:], ";&|\\")
+}
+
 // ignoresArgs are commands that often finish a script and have no use for the
 // arguments meant for the one before them.
-var ignoresArgs = []string{":", "cat", "echo", "exit", "logger", "printf", "sleep", "tee", "true", "wait"}
+var ignoresArgs = []string{":", "cat", "echo", "exit", "logger", "sleep", "tee", "true", "wait"}
 
 // lastCommand is a script's last command. call is nil when that can't take
 // arguments; what then names it.

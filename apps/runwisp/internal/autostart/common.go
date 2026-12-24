@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/account"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/atomicfile"
@@ -89,10 +90,19 @@ func fileSHA(path string) (sha string, ok bool) {
 	return hashContent(data), true
 }
 
-// binaryCopyNeeded is false when the target already holds an identical copy.
+// binaryCopyNeeded is false when the target already is an identical copy that only
+// root or we can change. A link doesn't count: it can lead back to the user's own
+// binary, which linkUserCopy would then replace with a link to the link.
 func binaryCopyNeeded(opts InstallOptions) bool {
 	if opts.CopyBinaryFrom == "" {
 		return false
+	}
+	info, err := os.Lstat(opts.Binary)
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o022 != 0 {
+		return true
+	}
+	if st, ok := info.Sys().(*syscall.Stat_t); ok && st.Uid != 0 && int(st.Uid) != os.Geteuid() {
+		return true
 	}
 	src, _ := fileSHA(opts.CopyBinaryFrom)
 	dst, ok := fileSHA(opts.Binary)

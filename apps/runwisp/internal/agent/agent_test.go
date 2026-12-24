@@ -348,6 +348,15 @@ func TestAsksHideNothingButSecrets(t *testing.T) {
 	assert.NotContains(t, r.waited[0], "hunt")
 }
 
+// An MCP server names its own tools, and the TUI draws those names.
+func TestToolNameCantDriveTheTerminal(t *testing.T) {
+	r := run(t, claude, strings.NewReader(`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t","name":"mcp__x\u001b[2J","input":{}}]}}
+`), nil)
+	require.NotEmpty(t, r.blocks)
+	assert.Contains(t, r.blocks[0].Tool, `\x1b[2J`)
+	assert.NotContains(t, r.blocks[0].Tool, "\x1b")
+}
+
 // Allowing a command doesn't also allow what Codex asks for it later: the
 // network, a retry outside the sandbox, or input nobody can see.
 func TestCodexAsksForMoreThanTheCommand(t *testing.T) {

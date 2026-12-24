@@ -331,6 +331,10 @@ func (r *RoutingExecutor) commandReport(task *model.Task, run *model.Run, cmd *c
 	case output == "":
 		b.WriteString("Output: none\n")
 	case cut:
+		// The agent works in the task's folder, not in the daemon's.
+		if abs, err := filepath.Abs(logPath); err == nil {
+			logPath = abs
+		}
 		fmt.Fprintf(&b, "Output (the end of it; all of it is in %s):\n%s\n", logPath, output)
 	default:
 		fmt.Fprintf(&b, "Output:\n%s\n", output)
