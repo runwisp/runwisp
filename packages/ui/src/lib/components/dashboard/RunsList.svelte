@@ -12,7 +12,7 @@
         RotateCw,
         Timer,
     } from "@lucide/svelte";
-    import { untrack } from "svelte";
+    import { tick, untrack } from "svelte";
     import { createVirtualizer } from "@tanstack/svelte-virtual";
     import Button from "../Button.svelte";
     import Checkbox from "../Checkbox.svelte";
@@ -250,7 +250,11 @@
         // (and manual clicks) don't jump. A live arrival taking focus glides
         // there so the operator sees where it went; deep links jump.
         const behavior = motion?.arrived(id) && !prefersReducedMotion() ? "smooth" : "auto";
-        untrack(() => $virtualizer.scrollToIndex(index, { align: "auto", behavior }));
+        // On the first render the virtualizer gets its row count only after this
+        // effect, and scrolling an empty list goes nowhere.
+        void tick().then(() => {
+            $virtualizer.scrollToIndex(index, { align: "auto", behavior });
+        });
     });
 
     function selectRun(runId: string) {
