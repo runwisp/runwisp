@@ -547,7 +547,7 @@ func partitionCrondEligible(hits []string, ignored []CronFinding) ([]string, []C
 			// /etc/cron.d, and assertCronFileTrusted checks every link.
 			ignored = append(ignored, notRead(h, "it is not a regular file", false))
 		case !crondGlobEligibleName(h):
-			ignored = append(ignored, notRead(h, crondIneligibleReason(h), false))
+			ignored = append(ignored, ineligibleNameFinding(h))
 		default:
 			kept = append(kept, h)
 		}
@@ -575,11 +575,33 @@ func crondGlobEligibleName(h string) bool {
 	return isCrondEligibleName(base)
 }
 
-func crondIneligibleReason(h string) string {
-	if importer.IsSpoolCrontabDir(filepath.Dir(h)) {
-		return "crond ignores this name (not a plausible account name), so it is not part of the schedule"
+func ineligibleNameFinding(h string) CronFinding {
+	switch {
+	case importer.IsSpoolCrontabDir(filepath.Dir(h)):
+		return notRead(h, "crond ignores this name (not a plausible account name), so it is not part of the schedule", false)
+	case importer.CronOwnsPath(h) && !hostCronIgnoresName(filepath.Base(h)):
+		return notRead(h, "only names made of letters, digits, - and _ are, but this machine's cron may run it. Rename the file, or delete it if its jobs are not needed", true)
 	}
-	return "crond ignores this name (letters, digits, - and _ only), so it is not part of the schedule"
+	return notRead(h, "crond ignores this name (letters, digits, - and _ only), so it is not part of the schedule", false)
+}
+
+// hostCronIgnoresName reports whether this machine's cron passes over a cron.d
+// file for a name isCrondEligibleName refuses. Only Debian's cron has that rule.
+// cronie runs `backup.sh`, and even `job.disabled`; dcron and systemd-cron
+// differ again, so for them only what none of them runs counts.
+func hostCronIgnoresName(name string) bool {
+	switch cronFlavor() {
+	case importer.CronFlavorDebian:
+		return true
+	case importer.CronFlavorLenient:
+		return strings.HasPrefix(name, ".")
+	}
+	if strings.HasPrefix(name, ".") || strings.HasPrefix(name, "#") {
+		return true
+	}
+	return slices.ContainsFunc([]string{"~", ".rpmsave", ".rpmorig", ".rpmnew"}, func(suffix string) bool {
+		return strings.HasSuffix(name, suffix)
+	})
 }
 
 // isCrondEligibleName is crond's run-parts rule: letters, digits, hyphens and

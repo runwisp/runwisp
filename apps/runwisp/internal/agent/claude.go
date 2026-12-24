@@ -181,6 +181,7 @@ func (c *claudeTurn) handle(line json.RawMessage) error {
 		return c.permission(ev)
 	case "control_cancel_request":
 		c.asks.withdrawn(c.asked[ev.RequestID])
+		c.closeIfDone()
 	case "stream_event":
 		c.ended = false
 		c.stream(ev)
@@ -192,10 +193,7 @@ func (c *claudeTurn) handle(line json.RawMessage) error {
 		c.toolResults(ev)
 	case "result":
 		c.ended = true
-		if len(c.asks.waiting) == 0 {
-			c.closed = true
-			c.stdin.Close() // it exits once its background work is done
-		}
+		c.closeIfDone()
 		c.result = c.outcome(ev)
 		// A chat that can't be resumed echoes the ID it was asked for.
 		if ev.IsError && ev.Result == "" {
@@ -207,6 +205,15 @@ func (c *claudeTurn) handle(line json.RawMessage) error {
 		c.blocks.sink.Session(ev.SessionID)
 	}
 	return nil
+}
+
+// closeIfDone closes stdin after the turn, so the CLI exits once its background
+// work is done.
+func (c *claudeTurn) closeIfDone() {
+	if c.ended && !c.closed && len(c.asks.waiting) == 0 {
+		c.closed = true
+		c.stdin.Close()
+	}
 }
 
 // permission puts a tool call to a person. A subagent's call has no block yet,

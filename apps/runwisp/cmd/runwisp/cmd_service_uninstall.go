@@ -72,6 +72,12 @@ func runServiceUninstall(cmd *cobra.Command, f Flags) error {
 		}
 	}
 
+	if systemWide {
+		if unit, ok := installedUnitArgs(); ok {
+			f = withUnitPaths(cmd, f, unit)
+		}
+	}
+
 	installer, err := autostart.New(deps)
 	if err != nil {
 		return err
@@ -106,6 +112,19 @@ func runServiceUninstall(cmd *cobra.Command, f Flags) error {
 	return nil
 }
 
+// withUnitPaths points f at the config and data dir the unit runs with, unless the
+// caller named them. The defaults may be another config's, and the crontab lines
+// promoted into the unit's would then stay commented out with nothing to run them.
+func withUnitPaths(cmd *cobra.Command, f Flags, unit autostart.InstallOptions) Flags {
+	if unit.Config != "" && !namedByCaller(cmd, "config") {
+		f.CfgFile = unit.Config
+	}
+	if unit.DataDir != "" && !namedByCaller(cmd, "data") {
+		f.DataDir = unit.DataDir
+	}
+	return f
+}
+
 func printLeftInPlace(out io.Writer, cfgPath, dataDir string, purged bool) {
 	var left []string
 	for _, p := range []struct {
@@ -137,17 +156,19 @@ func hasServiceUnit(installer autostart.Installer, f Flags, systemWide bool) boo
 // `promote` took off cron, which uninstall hands back.
 type uninstallImpact struct {
 	cfgPath  string
+	loadErr  error
 	tasks    []string
 	services []string
 	restores []configedit.CronRestore
 	edits    map[string][]byte
 }
 
-// computeUninstallImpact is best-effort: a config that won't load lists nothing.
+// computeUninstallImpact is best-effort: a config that won't load only warns.
 func computeUninstallImpact(cfgPath string) uninstallImpact {
 	imp := uninstallImpact{cfgPath: cfgPath}
 	cfg, err := config.Load(cfgPath)
 	if err != nil {
+		imp.loadErr = err
 		return imp
 	}
 	for _, t := range cfg.Tasks {
@@ -167,6 +188,9 @@ func computeUninstallImpact(cfgPath string) uninstallImpact {
 const uninstallNamesShown = 10
 
 func (imp uninstallImpact) print(out io.Writer) {
+	if imp.loadErr != nil {
+		fmt.Fprintf(out, "Warning: could not read %s (%v). If `runwisp promote` moved crontab lines into it, uncomment them by hand so cron runs them again.\n\n", imp.cfgPath, imp.loadErr)
+	}
 	if len(imp.tasks)+len(imp.services) > 0 {
 		fmt.Fprintf(out, "Once RunWisp is uninstalled, nothing runs what %s defines:\n", imp.cfgPath)
 		for _, row := range []struct {

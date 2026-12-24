@@ -406,11 +406,12 @@ The path decides the format:
 
 #### Which files a glob matches
 
-A glob picks only the files cron would read:
+A glob picks files by the rules of Debian's cron:
 
 - **`/etc/crontab` and `cron.d/*`:** regular files with names made of letters,
-  digits, `-`, and `_`. So `backup.dpkg-old`, `job.disabled`, and `README` are
-  skipped.
+  digits, `-`, and `_`. So `backup.dpkg-old` and `job.disabled` are skipped.
+  Cron on Fedora, RHEL, Arch and others does run such files. There, RunWisp says
+  so, and `runwisp takeover` stops until you rename or delete them.
 - **Spool directories:** any name that could be a user (`john.doe` is fine),
   except `tmp.*` (the temporary file `crontab -e` writes).
 - Directories and dotfiles (Debian's `.placeholder`) are passed over without a

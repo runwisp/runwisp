@@ -462,6 +462,18 @@ func TestDiscord_EscapesUntrustedFields(t *testing.T) {
 	assert.Contains(t, parsed.Embeds[0].Title, `evil"task\name`)
 }
 
+func TestDiscord_ShowsAgentTextAsItIs(t *testing.T) {
+	ev := &notify.Event{Kind: notify.KindRunNeedsInput, Severity: notify.SevWarn, Timestamp: eventTime(t), TaskName: "fix", Reason: "Shell: rm *_a* *_b*"}
+	var parsed discordPayload
+	require.NoError(t, json.Unmarshal([]byte(renderDiscord(t, TemplateContext{Fingerprint: "fp"}, ev)), &parsed))
+	assert.Contains(t, parsed.Embeds[0].Description, `Shell: rm \*\_a\* \*\_b\*`)
+
+	ev = &notify.Event{Kind: notify.KindRunFailed, Severity: notify.SevError, Timestamp: eventTime(t), TaskName: "fix", Run: &model.Run{ID: "r"}, LogPath: "x"}
+	ctx := TemplateContext{Fingerprint: "fp", OutputTail: func(string, int, int) string { return "```sh\nls\n```" }}
+	require.NoError(t, json.Unmarshal([]byte(renderDiscord(t, ctx, ev)), &parsed))
+	assert.Equal(t, 2, strings.Count(parsed.Embeds[0].Description, "```"), "only the message's own fences")
+}
+
 func slackTexts(blocks []any) string {
 	var b strings.Builder
 	for _, blk := range blocks {

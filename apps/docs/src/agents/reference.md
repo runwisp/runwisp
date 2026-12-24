@@ -55,7 +55,8 @@ include_cron:         []string    — glob(s) of REAL crontabs read as live task
                                     filename safe to trust; LDAP/SSSD accounts resolve through getent/id); any other path = `crontab -l` dump, runs as the daemon.
                                     Glob hits are filtered to what crond itself reads, and the rule depends on
                                     the dir: in /etc/cron.d-style dirs, regular files named [A-Za-z0-9_-]+ only, so
-                                    *.dpkg-old / *.disabled / README / subdirs are skipped and reported (a root-owned
+                                    *.dpkg-old / *.disabled / subdirs are skipped and reported (where the host's cron
+                                    would run such a name, e.g. cronie, takeover stops until it is renamed) (a root-owned
                                     symlink to a file is followed, each link checked); in a spool
                                     dir, any plausible account name (letters, digits, - _ . $) EXCEPT tmp.* (the
                                     temp file `crontab -e` writes). A LITERAL path (no glob metachars) is never

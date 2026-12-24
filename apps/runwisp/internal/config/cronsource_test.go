@@ -739,6 +739,29 @@ func TestCrondGlobEligibleName(t *testing.T) {
 	})
 }
 
+// Take-over retires cron, so a file RunWisp doesn't read but cron runs has to
+// count as skipped, or its jobs stop without a word.
+func TestIneligibleNameFinding_SaysWhenCronRunsTheFile(t *testing.T) {
+	t.Cleanup(func() { cronFlavor = importer.HostCronFlavor })
+	for _, tc := range []struct {
+		flavor  importer.CronFlavor
+		path    string
+		skipped bool
+	}{
+		{importer.CronFlavorDebian, "/etc/cron.d/backup.job", false},
+		{importer.CronFlavorUnknown, "/etc/cron.d/backup.job", true},
+		{importer.CronFlavorUnknown, "/etc/cron.d/my@job", true},
+		{importer.CronFlavorUnknown, "/etc/cron.d/job.rpmsave", false},
+		{importer.CronFlavorUnknown, "/etc/cron.d/job~", false},
+		{importer.CronFlavorLenient, "/etc/cron.d/backup.job", true},
+		{importer.CronFlavorUnknown, "/home/alice/crontabs/backup.job", false},
+		{importer.CronFlavorUnknown, "/var/spool/cron/tmp.123", false},
+	} {
+		cronFlavor = func() importer.CronFlavor { return tc.flavor }
+		assert.Equal(t, tc.skipped, ineligibleNameFinding(tc.path).Skipped, "%s with flavor %d", tc.path, tc.flavor)
+	}
+}
+
 // TestUnlistableDirFinding is the guard on the other direction of the same
 // bug family: filepath.Glob ignores a readdir permission error by contract
 // and returns zero matches, which is indistinguishable from a directory that

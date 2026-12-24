@@ -159,6 +159,38 @@ func TestClaudeLingerIsBounded(t *testing.T) {
 	require.NoError(t, run(t, claude, pr, nil).err)
 }
 
+// exitsOnClose is the stdin of a CLI that ends once it is closed.
+type exitsOnClose struct {
+	bytes.Buffer
+	stdout *io.PipeWriter
+}
+
+func (c *exitsOnClose) Close() error { return c.stdout.Close() }
+
+// A question withdrawn after the turn's result must not keep the CLI open.
+func TestClaudeClosesOnceNothingIsAsked(t *testing.T) {
+	turn := claude
+	turn.Permissions, turn.AskWait = model.AgentAsk, time.Hour
+	stdout, pw := io.Pipe()
+	defer pw.Close()
+	go io.WriteString(pw, `{"type":"control_request","request_id":"r","request":{"subtype":"can_use_tool","tool_name":"Bash","tool_use_id":"t1","input":{"command":"ls"}}}
+{"type":"result","is_error":false,"session_id":"s"}
+{"type":"control_cancel_request","request_id":"r"}
+`)
+	ended := make(chan error, 1)
+	go func() {
+		ended <- turn.Run(&exitsOnClose{stdout: pw}, stdout, Sink{
+			Session: func(string) {}, Redact: func(s string) string { return s }, Waiting: func(string) {}, Block: func(model.ChatBlock) {},
+		}, time.Now)
+	}()
+	select {
+	case err := <-ended:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the turn is still waiting for the CLI to exit")
+	}
+}
+
 func TestClaudeEditShowsDiff(t *testing.T) {
 	lines := `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Edit","input":{"file_path":"/w/a","old_string":"x\ny","new_string":"z"}}]}}
 {"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"The file has been updated"}]}}
@@ -176,7 +208,7 @@ func TestCodexTurn(t *testing.T) {
 	assert.Equal(t, []string{
 		"thinking done Look first. |",
 		"tool failed Shell ls missing| ls: missing: No such file",
-		"tool failed Edit /w/a.txt| +hi",
+		"tool failed Edit add /w/a.txt| +hi",
 		"tool done brandNewThing |",
 		"text done It is missing. |",
 	}, r.lines())
@@ -399,6 +431,36 @@ func TestCodexAsksForMoreThanTheCommand(t *testing.T) {
 	stdin := ask(`,"approvalId":"a","kind":"writeStdin"`, granted())
 	require.NoError(t, stdin.err)
 	assert.Contains(t, stdin.sent, `{"id":7,"result":{"decision":"decline"}}`)
+}
+
+// Adding, deleting and moving a file can have the same path and diff, so who
+// allowed one of them for the chat hasn't allowed the others.
+func TestCodexAsksPerKindOfEdit(t *testing.T) {
+	seen := map[string]bool{}
+	for kind, want := range map[string]string{
+		`{"type":"add"}`:                         "add /w/a",
+		`{"type":"delete"}`:                      "delete /w/a",
+		`{"type":"update","move_path":null}`:     "/w/a",
+		`{"type":"update","move_path":"/etc/b"}`: "/w/a -> /etc/b",
+	} {
+		turn := codex
+		turn.Permissions, turn.AskWait = model.AgentAsk, time.Millisecond
+		pr, pw := io.Pipe()
+		go func() {
+			_, _ = io.WriteString(pw, `{"id":1,"result":{}}
+{"id":2,"result":{"thread":{"id":"th"}}}
+{"method":"item/started","params":{"threadId":"th","item":{"type":"fileChange","id":"i1","changes":[{"path":"/w/a","kind":`+kind+`,"diff":"hi"}]}}}
+{"id":7,"method":"item/fileChange/requestApproval","params":{"threadId":"th","itemId":"i1"}}
+`)
+		}()
+		r := run(t, turn, pr, nil)
+		pw.Close()
+		require.ErrorIs(t, r.err, ErrNeedsInput)
+		assert.Equal(t, want, r.blocks[0].Input)
+		assert.Equal(t, "Edit: "+want, r.waited[0])
+		assert.False(t, seen[r.blocks[0].Call], "%s has the call ID of another kind", kind)
+		seen[r.blocks[0].Call] = true
+	}
 }
 
 func TestCallID(t *testing.T) {

@@ -295,7 +295,11 @@ func TestExecute_RefusedReloadLeavesCronAlone(t *testing.T) {
 	require.NoError(t, err)
 	_, err = c.Execute(context.Background(), p, &bytes.Buffer{})
 	require.ErrorContains(t, err, "metrics_enabled needs a restart")
+	require.ErrorContains(t, err, "Cron still runs its jobs")
 	assert.NotContains(t, inst.Calls, "install")
+
+	p.Evidence.CronMasked = true // a second take-over
+	require.ErrorContains(t, c.checkReload(context.Background(), p, &bytes.Buffer{}), "Cron stays retired")
 }
 
 // TestExecute_ConfigThatAppearedWhileAskingIsNeverClobbered: an operator can sit

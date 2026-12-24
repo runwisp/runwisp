@@ -40,6 +40,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `runwisp takeover` works with systemd-cron, vixie-cron and dcron, and on openSUSE. It stops with an explanation when cron runs outside systemd.
 - `runwisp takeover` keeps cron when a running daemon can't take the new config, and puts it back when RunWisp crashes on start.
 - Files and lines cron itself ignores no longer stop `runwisp takeover`. With dcron and systemd-cron they still do, as those may run them.
+- `runwisp takeover` stops when `/etc/cron.d` has files your cron runs but RunWisp doesn't read, such as `backup.sh` on Fedora, and starts cron again when it could stop only part of it.
+- `runwisp service uninstall` hands promoted crontab lines back to cron, and names the right data folder, also when the service runs with its own `--config`.
 - After a take-over, ticks that cron already ran are not reported as missed or run again, and jobs in `/etc/anacrontab` no longer run twice on Fedora, RHEL, Amazon Linux and Arch.
 - `runwisp takeover` and `runwisp service install` set up a service that also starts where SELinux is enforcing, keep your binary when `/usr/local/bin/runwisp` links to it, and print full paths where sudo doesn't find `runwisp`.
 - Run again, `runwisp takeover` picks up crontab edits, and both it and `runwisp service install` put the version you run them from in place.
@@ -57,6 +59,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A next run names its time zone only when its clock differs from yours.
 - The web UI's search in run output finds matches in all of a task's runs, however old, and says when a search failed.
 - In the web UI's log, long wrapped lines no longer overlap, turning wrap on or off keeps your place, and the view keeps following a run that prints quickly.
+- Discord notifications show `*`, `_` and backticks in commands and output as they are.
+- A reload while services are starting can't crash RunWisp.
 - The TUI keeps up with reloaded tasks and with runs and notifications changed elsewhere, shows a failed stop, pause or resume as an error, and lets you type `j` and `k` in the log search.
 
 ### Security

@@ -17,6 +17,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/agent"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/events"
@@ -139,9 +140,10 @@ func applyReply(turn *agent.Turn, prompt *model.ChatBlock, run *model.Run) {
 
 // plainText keeps text from a request from being a command of Claude Code's:
 // "/model" or "/config" would change what only the TOML may set. The CLI looks
-// for one only at the start of a message.
+// for one only at the start of a message, where JavaScript's trim also drops a
+// byte order mark.
 func plainText(kind model.AgentKind, text string) string {
-	if kind == model.AgentClaude && strings.HasPrefix(strings.TrimSpace(text), "/") {
+	if kind == model.AgentClaude && strings.HasPrefix(strings.TrimLeftFunc(text, func(r rune) bool { return unicode.IsSpace(r) || r == '\ufeff' }), "/") {
 		return "My message: " + text
 	}
 	return text

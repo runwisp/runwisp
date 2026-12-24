@@ -138,8 +138,8 @@ func initDaemonServices(ctx context.Context, cfg *daemonConfig, db *storage.SQLi
 		})
 	})
 	apps.ControlServices(taskManager)
-	// The one guarded owner of the live task set. Only boot helpers below may read
-	// the bare tasksMap, as no reload can race them yet.
+	// The one guarded owner of the live task set. tasksMap stays as it was at boot,
+	// so only the boot helpers below read it.
 	tasks := runtime.NewTaskRegistry(tasksMap)
 
 	// Needed in every mode: health check crons without their own timezone use the
@@ -214,7 +214,7 @@ func initDaemonServices(ctx context.Context, cfg *daemonConfig, db *storage.SQLi
 		PendingSummary:      pendingSummary,
 		CatchUpResult:       boot.catchUpResult,
 		ServiceLaunchCancel: serviceLaunchCancel,
-		StartServices:       func() { startServiceInstances(launchCtx, taskManager, tasksMap) },
+		StartServices:       func() { startServiceInstances(launchCtx, taskManager, tasks.Snapshot()) },
 		UnfinishedRuns:      unfinished,
 		InitWarnings:        initWarnings,
 		KillOnShutdown:      f.Throwaway,
@@ -326,22 +326,7 @@ func initExecutor(cfg *config.Config, eventBus *events.Bus, logDir, fingerprint 
 func initTaskManager(cfg *daemonConfig, db storage.RunRepository, exec executor.Executor, eventBus *events.Bus) (runtime.TaskManager, map[string]*model.Task) {
 	taskManager := runtime.NewTaskManager(exec, eventBus, time.Now)
 	taskManager.BindPersistenceHook(func(ctx context.Context, run *model.Run, isNew bool) {
-		var dbErr error
-		if isNew {
-			dbErr = db.CreateRun(ctx, run)
-		} else {
-			dbErr = db.UpdateRun(ctx, run)
-		}
-		if dbErr == nil {
-			return
-		}
-		// Shutdown cancels the persist context under in-flight runs. That is expected and
-		// must not read like a database fault.
-		if errors.Is(dbErr, context.Canceled) {
-			slog.Debug("Skipped persisting run during shutdown", "id", run.ID)
-			return
-		}
-		slog.Error("Failed to persist run", "id", run.ID, "err", dbErr)
+		persistRun(ctx, db, run, isNew)
 	})
 
 	tasksMap := make(map[string]*model.Task)
@@ -352,6 +337,27 @@ func initTaskManager(cfg *daemonConfig, db storage.RunRepository, exec executor.
 	}
 
 	return taskManager, tasksMap
+}
+
+func persistRun(ctx context.Context, db storage.RunRepository, run *model.Run, isNew bool) {
+	var err error
+	if isNew {
+		err = db.CreateRun(ctx, run)
+	} else {
+		err = db.UpdateRun(ctx, run)
+	}
+	switch {
+	case err == nil:
+	case errors.Is(err, context.Canceled):
+		// Shutdown cancels the persist context under in-flight runs. That is expected and
+		// must not read like a database fault.
+		slog.Debug("Skipped persisting run during shutdown", "id", run.ID)
+	case !isNew && errors.Is(err, storage.ErrNotFound):
+		// Deleted while its retry waited.
+		slog.Debug("Skipped persisting a deleted run", "id", run.ID)
+	default:
+		slog.Error("Failed to persist run", "id", run.ID, "err", err)
+	}
 }
 
 func initRetentionCleaner(cfg *daemonConfig, db storage.RunRepository, tasks *runtime.TaskRegistry, logDir string, eventBus *events.Bus) *runtime.RetentionCleaner {

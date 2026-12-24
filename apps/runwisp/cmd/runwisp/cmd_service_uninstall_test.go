@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/runwisp/runwisp/apps/runwisp/internal/autostart"
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -49,6 +51,28 @@ run = "/srv/app/web"
 	require.NoError(t, err)
 	assert.Equal(t, "15 3 * * * /srv/app/backup.sh\n*/5 * * * * /usr/bin/curl -fsS http://127.0.0.1:8080/health\n", string(got))
 	assert.Contains(t, out.String(), "Restored 1 promoted crontab line.")
+}
+
+// Only the unit knows which config it ran, and an unreadable one is no reason to
+// say nothing about the crontab lines promoted into it.
+func TestUninstall_ReadsTheUnitsOwnConfig(t *testing.T) {
+	t.Setenv("RUNWISP_CONFIG", "")
+	t.Setenv("RUNWISP_DATA", "")
+	cmd := &cobra.Command{}
+	cmd.Flags().String("config", "", "")
+	cmd.Flags().String("data", "", "")
+	unit := autostart.InstallOptions{Config: "/opt/app/rw.toml", DataDir: "/opt/app/data"}
+
+	f := withUnitPaths(cmd, Flags{CfgFile: "/etc/runwisp/runwisp.toml", DataDir: "/var/lib/runwisp"}, unit)
+	assert.Equal(t, "/opt/app/rw.toml", f.CfgFile)
+	assert.Equal(t, "/opt/app/data", f.DataDir)
+
+	require.NoError(t, cmd.Flags().Set("data", "/named"))
+	assert.Equal(t, "/named", withUnitPaths(cmd, Flags{DataDir: "/named"}, unit).DataDir)
+
+	var out bytes.Buffer
+	computeUninstallImpact(filepath.Join(t.TempDir(), "gone.toml")).print(&out)
+	assert.Contains(t, out.String(), "uncomment them by hand")
 }
 
 // Uninstall keeps the config and data dir on purpose, and says so, so an operator
