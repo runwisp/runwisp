@@ -248,6 +248,12 @@ test.describe("runs page", () => {
         await expect(runVerdict(page, "failed")).toBeVisible();
         await expect(page.getByText("fail-line-1")).toBeVisible();
         expect(page.url()).toContain(target.id);
+
+        // A filter that hides it moves on to a run that matches.
+        await page.getByTitle("Filter runs").click();
+        await page.getByRole("checkbox", { name: "Succeeded", exact: true }).check();
+        await expect(page.getByText("fail-line-1")).toHaveCount(0);
+        await expect(runVerdict(page, "failed")).toBeVisible();
     });
 
     test("selecting an already-visible run does not scroll the list", async ({

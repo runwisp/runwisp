@@ -34,23 +34,18 @@ export function createRunSelection(opts: RunSelectionOptions) {
     // only a run triggered here is picked, via getSelectRunId.
     let autoRunId = $state<string | null>(null);
 
-    // The deep-linked run genuinely doesn't exist: its id is the current URL
-    // selection, the fetch confirmed it missing, and it isn't in the list. Show
-    // a "not found" panel rather than silently falling back to another run
-    // while the URL still points at the dead id.
-    const deepLinkMissing = $derived(
-        deepLink.notFound &&
-            userSelectedRunId !== null &&
-            userSelectedRunId === opts.getInitialRunId() &&
-            !source.items.some((r) => r.id === userSelectedRunId),
-    );
-
-    const deepLinkPending = $derived(
+    // The URL's run, while it's selected but the loaded list lacks it.
+    const unlistedLink = $derived(
         source.items.length > 0 &&
-            userSelectedRunId !== null &&
             userSelectedRunId === opts.getInitialRunId() &&
-            deepLink.isPending(userSelectedRunId),
+            !source.items.some((r) => r.id === userSelectedRunId)
+            ? userSelectedRunId
+            : null,
     );
+    // Confirmed missing: show a "not found" panel rather than silently falling
+    // back to another run while the URL still points at the dead id.
+    const deepLinkMissing = $derived(unlistedLink !== null && deepLink.notFound);
+    const deepLinkPending = $derived(unlistedLink !== null && deepLink.isPending(unlistedLink));
 
     const selectedRunId = $derived.by(() => {
         const items = source.items;

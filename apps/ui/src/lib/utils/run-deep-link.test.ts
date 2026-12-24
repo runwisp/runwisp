@@ -60,11 +60,21 @@ describe("RunDeepLink", () => {
 
         expect(link.notFound).toBe(true);
         expect(link.isPending("GONE")).toBe(false);
-        link.resolve("LOADED", loaded);
-        expect(link.notFound).toBe(false);
-        link.resolve("GONE", loaded); // going back to the dead link
-        expect(link.notFound).toBe(true);
-        expect(link.isPending("GONE")).toBe(false);
+        link.resolve("GONE", loaded);
         expect(fetchRun).toHaveBeenCalledOnce();
+    });
+
+    it("is pending as soon as the list lacks the run", async () => {
+        const link = new RunDeepLink(() => Promise.resolve(makeRun("OLD")), vi.fn());
+        link.resolve("OLD", [makeRun("OLD")]);
+        expect(link.isPending("OLD")).toBe(true); // should the list drop it next
+
+        link.resolve("OLD", loaded);
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(link.isPending("OLD")).toBe(false); // the filters hide it
+
+        link.resolve("OLD", []); // a new filter
+        expect(link.isPending("OLD")).toBe(true);
     });
 });
