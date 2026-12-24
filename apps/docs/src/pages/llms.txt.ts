@@ -15,8 +15,8 @@ const SITE = "https://docs.runwisp.com";
 const SUMMARY =
     "One small Go binary that replaces crond + supervisord: it schedules tasks and " +
     "supervises long-running services, and persists every run's exit code, duration, " +
-    "timestamps, and captured stdout/stderr — browsable and streamable from an embedded " +
-    "Web UI, a TUI, and a REST API. Local-first, offline-complete, zero runtime deps. " +
+    "timestamps, and captured stdout/stderr. Runs are browsable from an embedded " +
+    "Web UI, a TUI, and a REST API. Works offline, with no database or other services to install. " +
     "Every task is defined in a single runwisp.toml; the API and UI are read-only + trigger.";
 
 // Ordered sections of human docs. Mirrors the site sidebar in astro.config.mjs.

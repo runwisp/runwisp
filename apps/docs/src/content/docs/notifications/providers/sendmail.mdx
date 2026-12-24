@@ -7,12 +7,9 @@ description: Send RunWisp notifications through the machine's own sendmail binar
 
 The sendmail notifier hands each message to the machine's sendmail-compatible
 program (Postfix, exim, msmtp, ssmtp), the same way `crond` sends `MAILTO` mail.
-There's no host, port, TLS, or password to set: the mail system already knows
-where to send and handles queueing and retries.
-
-Use it when the machine already sends mail. If it doesn't, the
-[SMTP notifier](/notifications/providers/smtp/) talks to Gmail, SES, or another
-server directly.
+Use it when the machine already sends mail. If it doesn't, use the
+[SMTP notifier](/notifications/providers/smtp/), which talks to Gmail, SES, or
+another server directly.
 
 ```toml title="runwisp.toml"
 [notifiers.mta]
@@ -41,7 +38,7 @@ To send one task's mail to another address, use `"mta:reports@example.com"` in
 
 Without `sendmail_path`, RunWisp tries `/usr/sbin/sendmail`,
 `/usr/lib/sendmail`, `/usr/bin/sendmail`, then `sendmail` on `$PATH`, in that
-order. Every common mail system installs one of these.
+order.
 
 Set `sendmail_path` to use a specific program:
 
@@ -72,8 +69,6 @@ was delivered. If accepted mail never arrives, look in `/var/log/mail.log` and
 `mailq`.
 
 ## What a message looks like
-
-Plain text, no markup:
 
 ```text
 From: runwisp@example.com
@@ -107,7 +102,6 @@ from runwisp · bright-falcon
   the [Web UI address](/configuration/daemon/#external_url) is known.
 - `Auto-Submitted` and `X-Auto-Response-Suppress` stop out-of-office bots from
   replying.
-- Subjects with non-ASCII characters are encoded, so accents survive.
 
 ## Changing the message
 
@@ -120,8 +114,8 @@ value containing a line break is rejected before the message is sent.
 ## Coming from MAILTO
 
 `runwisp import cron` finds `MAILTO=` in a crontab and prints the notifier block
-to add. One difference: cron mailed whenever a job printed anything, while
-RunWisp mails when a run fails. To also get mail for successful runs, add a
+to add. cron mails whenever a job prints anything; RunWisp mails when a run
+fails. To also get mail for successful runs, add a
 [`[[route]]`](/configuration/routes/) with `kinds = ["succeeded"]`. See
 [Coming from cron](/coming-from/cron/).
 

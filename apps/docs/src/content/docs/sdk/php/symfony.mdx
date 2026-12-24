@@ -5,7 +5,7 @@ title: Symfony
 description: Run Symfony Scheduler schedules under RunWisp. Every scheduled run is recorded with its output, exit code and duration, and shown in the web UI.
 head:
     - tag: title
-      content: "Symfony Scheduler with RunWisp: see every scheduled run"
+      content: "Symfony Scheduler with RunWisp"
 ---
 
 **since**: `1.8`
@@ -141,9 +141,9 @@ bin/console runwisp:run app:send-digest
 
 ## Add RunWisp options
 
-Give a task the [task keys](/configuration/tasks/) Symfony has no word for
-with `#[RunWisp\Task]`, next to its `#[AsCronTask]`. The keys are named as in
-`runwisp.toml`:
+To set [task keys](/configuration/tasks/) such as `retry_attempts`, `timeout`
+and `notify`, put `#[RunWisp\Task]` next to `#[AsCronTask]`. The keys are named
+as in `runwisp.toml`:
 
 ```php
 <?php
@@ -192,9 +192,9 @@ runwisp:
 
 ## Check your schedule
 
-`bin/console runwisp:check` lists the tasks `runwisp:work` would run, with each schedule, next
-run and RunWisp options, and checks the config with RunWisp, without starting
-anything:
+`bin/console runwisp:check` lists the tasks `runwisp:work` would run, with each
+schedule, next run and RunWisp options. It also checks the config with RunWisp,
+without starting anything:
 
 ```bash
 bin/console runwisp:check

@@ -5,14 +5,14 @@ title: JavaScript SDK
 description: Schedule tasks from Node.js or Bun with @runwisp/js. Every run is recorded with its output, exit code and duration, and shown in the web UI.
 head:
     - tag: title
-      content: "RunWisp JavaScript SDK (@runwisp/js): scheduled tasks you can see"
+      content: "RunWisp JavaScript SDK (@runwisp/js): scheduled tasks in Node.js and Bun"
 ---
 
 **since**: `1.7`
 
-`@runwisp/js` schedules tasks from your Node.js or Bun app. Your callbacks run in the
-app. RunWisp records every run with its output, exit code and duration. See
-[SDKs](/sdk/) for how it works.
+`@runwisp/js` schedules tasks from your Node.js or Bun app. Your callbacks run
+in the app. RunWisp records every run with its output, exit code and duration.
+See [SDKs](/sdk/) for how it works.
 
 Coming from node-cron? `@runwisp/js` also has node-cron's API. See
 [From node-cron](/coming-from/node-cron/).
@@ -150,9 +150,8 @@ writes to `process.stderr` to its stderr. That includes `console.log`,
 app's console too. Loggers that write to the file descriptor directly, such as
 pino, are not captured.
 
-A task that prints faster than RunWisp can take the output, in a loop that
-never waits, has up to 256 MB of it held in the app. Past that, its lines are
-dropped, and its log says how many.
+If a task prints faster than RunWisp can take the output, the app holds up to
+256 MB of it. Past that, lines are dropped, and the run's log says how many.
 
 A thrown error or rejected promise fails the run with exit code 1 and the stack
 trace in its log. When the callback returns, the run succeeds with exit code 0.
@@ -368,9 +367,9 @@ exits right away.
 | `RunWisp.closeAll()`             | Calls `close()` on every RunWisp in the process.                                                                                           |
 | `url`                            | The web UI address.                                                                                                                        |
 
-The cron questions (`getNextRun()`, `validateDetailed()` and the rest) are
-answered by the `runwisp` binary, so they follow the
-daemon's grammar and timezone. Answers are cached.
+The cron methods (`getNextRun()`, `validateDetailed()` and the rest) ask the
+`runwisp` binary, so they follow the daemon's grammar and timezone. Answers are
+cached.
 
 ### Task handle
 

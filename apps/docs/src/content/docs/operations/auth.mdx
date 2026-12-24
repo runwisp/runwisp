@@ -15,8 +15,8 @@ RunWisp has two ways in:
 
 `runwisp`, `runwisp tui`, `runwisp status`, `runwisp run`, and the other
 commands talk to the daemon over the [control socket](/reference/cli/#control-socket).
-Only the user who started the daemon can open it, so there's nothing to log in
-to. Anyone who can read the data directory controls the daemon.
+Only the user who started the daemon can open it, so no login is needed. Anyone
+who can read the data directory controls the daemon.
 
 With `--url` (or `RUNWISP_URL`), `runwisp run` and `runwisp tui` connect over
 HTTP instead and log in like any network client.
@@ -32,11 +32,12 @@ cookie for 24 hours. The password itself never crosses the network: login is a
 challenge and response. To log in from a script, use `runwisp run --url` or the
 script in [Remote triggers](/recipes/remote-trigger/).
 
-The session cookie and run output are only as private as the connection. When
-you bind beyond loopback, turn on [TLS](/configuration/daemon/#tls-tls_cert-tls_key)
-or put the daemon behind a [reverse proxy](#reverse-proxies) that does.
+The session cookie and run output are not protected on a plain HTTP connection.
+When you bind beyond loopback, turn on
+[TLS](/configuration/daemon/#tls-tls_cert-tls_key) or put the daemon behind a
+[reverse proxy](#reverse-proxies) that does.
 
-The TUI's **Open in browser** logs the browser in with a single-use ticket that
+The TUI's **Open Web UI** logs the browser in with a single-use ticket that
 expires after 60 seconds. When `runwisp tui --url` points at a plain `http://`
 address that isn't loopback, the TUI warns you first, because the ticket would
 cross the network unencrypted.
@@ -47,18 +48,15 @@ cross the network unencrypted.
 RUNWISP_PASSWORD='long-random-string' runwisp daemon
 ```
 
-- **Set `RUNWISP_PASSWORD`.** The daemon reads it from the environment and keeps
-  it in memory. Browser sessions survive a restart as long as the value doesn't
-  change. Keep the value in whatever secret store you already use. Use at least
-  12 characters (`openssl rand -base64 18` makes a good one); since 1.11, a
-  shorter one logs a warning at startup.
-- **Leave it unset.** The daemon makes up a new random password on every boot,
-  so each restart logs everyone out. Fine for a daemon you start by hand;
-  annoying for one that runs for months.
+The daemon reads `RUNWISP_PASSWORD` from the environment and keeps it in memory.
+Browser sessions survive a restart as long as the value doesn't change. Use at
+least 12 characters (`openssl rand -base64 18` makes a good one); since 1.11, a
+shorter one logs a warning at startup.
 
+If you leave it unset, the daemon generates a new random password on every start,
+so each restart logs everyone out. For an installed daemon,
 [`runwisp service install`](/operations/autostart/#a-stable-web-ui-password)
-generates a stable password for you, so an installed daemon doesn't have this
-problem.
+generates a stable password for you.
 
 To rotate the password, change `RUNWISP_PASSWORD` (or unset it) and restart.
 Every network session ends.
@@ -72,17 +70,16 @@ runwisp password | wl-copy   # Linux, Wayland
 runwisp password | pbcopy    # macOS
 ```
 
-In the TUI, open **Home**, focus the `Password` row, and press <kbd>Enter</kbd>
-to copy it.
+To copy it from the TUI, open **Dashboard**, focus the `Password` row, and
+press <kbd>Enter</kbd>.
 
 `runwisp password` works only over the control socket, and only for a generated
-password. It exits `1` when `RUNWISP_PASSWORD` is set (RunWisp never hands out a
-password you chose) and `5` when authentication is off. Piping it into a
-clipboard tool keeps it out of your scrollback.
+password. It exits `1` when `RUNWISP_PASSWORD` is set and `5` when
+authentication is off.
 
 The system service's socket belongs to root, so ask it with
-`sudo runwisp password`. That also prints the password `service install` saved
-for the service, since RunWisp generated it, not you.
+`sudo runwisp password`. That also prints the password `service install`
+generated for the service.
 
 ## Read-only access
 
@@ -93,9 +90,8 @@ RUNWISP_PASSWORD='long-random-string' \
 RUNWISP_VIEWER_PASSWORD='another-string' runwisp daemon
 ```
 
-A second password lets someone look at the dashboard without being able to
-change anything. It's off unless you set it: with no `RUNWISP_VIEWER_PASSWORD`
-there is no second secret and nobody can sign in read-only.
+Set `RUNWISP_VIEWER_PASSWORD` to give someone a second password that shows the
+dashboard but can't change anything.
 
 Someone who signs in with it can see tasks, runs, logs and notifications. The
 daemon rejects everything that changes state with a `403`: triggering, starting,
@@ -108,13 +104,13 @@ way fails with a message saying so.
 - The two passwords must differ. The daemon refuses to start if they match.
 - It can't be combined with `RUNWISP_AUTH=off`.
 - Changing it ends read-only sessions only; full sessions carry on.
-- It can't be used to get the full password: a read-only session can't mint a
-  launch ticket (see [Network clients](#network-clients-web-ui-remote-rest)).
+- A read-only session can't get the full password or a
+  [launch ticket](#network-clients-web-ui-remote-rest).
 - The control socket is unaffected. Local clients always have full access.
 
 For a login per person, roles, and single sign-on through your OIDC provider,
-connect your daemons to [RunWisp Station](https://runwisp.com/station) and sign in there. You
-set it up once instead of on every server.
+connect your daemons to [RunWisp Station](https://runwisp.com/station) and sign
+in there.
 
 To get a read-only password without setting one in the environment, ask the
 running daemon for it:
@@ -123,7 +119,7 @@ running daemon for it:
 runwisp password --viewer
 ```
 
-The first call makes up a random password and keeps it in memory until the
+The first call generates a random password and keeps it in memory until the
 daemon restarts; later calls print the same one. Like `runwisp password`, it
 exits `1` when `RUNWISP_VIEWER_PASSWORD` is set.
 
@@ -280,19 +276,19 @@ password. A restart also clears it. Signing in with the
 [read-only password](#read-only-access) leaves the count as it is.
 
 A browser that has signed in before is counted on its own. Each successful
-login with the operator password sets a `runwisp_device` cookie, and logins that carry it are counted per
-browser instead of per IP. So someone guessing from your IP, or from behind
-the same proxy, never slows down a browser you have used before. The cookie
-grants no access by itself, and changing the password forgets every browser.
+login with the operator password sets a `runwisp_device` cookie, and logins that
+carry it are counted per browser instead of per IP. Someone guessing from your
+IP, or from behind the same proxy, never slows down a browser you have used
+before. The cookie grants no access by itself, and changing the password forgets
+every browser.
 
-Each password check takes real CPU time, so the daemon runs at most 2 at once
-for new browsers, plus 1 kept for browsers that have signed in before. That
-keeps a flood of logins from many addresses from slowing your tasks or keeping
-you out. A login waits up to 10 seconds for its turn, then gets
-`503 Service Unavailable` with a `Retry-After` header, and it doesn't count as a
-wrong password. If you're ever stuck on a new browser, open the web UI from
-the TUI's [**Open Web UI**](/getting-started/tui-tour/#dashboard), which signs it
-in without a password.
+A password check uses CPU time, so the daemon runs at most 2 at once for new
+browsers, plus 1 kept for browsers that have signed in before. A login waits up
+to 10 seconds for its turn, then gets `503 Service Unavailable` with a
+`Retry-After` header, and it doesn't count as a wrong password. If you can't log
+in from a new browser, use **Open Web UI** in the
+[TUI](/getting-started/tui-tour/#dashboard), which signs it in without a
+password.
 
 Launch tickets and the control socket aren't limited. Challenges are capped at
 60 per minute per IP.
@@ -331,13 +327,14 @@ From those addresses only, RunWisp trusts:
 
 Without it, every client looks like the proxy, so one client's wrong passwords
 slow down logins for everyone, and one script's wrong tokens lock every client
-out of hooks and API tokens for a minute. When proxy headers arrive from an address that
-isn't in the list, RunWisp logs a warning and adds one to the notification bell.
+out of hooks and API tokens for a minute. When proxy headers arrive from an
+address that isn't in the list, RunWisp logs a warning and adds one to the
+notification bell.
 
-Keep the list tight: an address in it can claim to be any client IP, and so use
-up another client's login limit. The
-`RUNWISP_TRUSTED_PROXIES` environment variable (comma-separated) overrides the
-key. See [`trusted_proxies`](/configuration/daemon/#trusted_proxies).
+List only your proxies: an address in the list can claim to be any client IP, and
+so use up another client's login limit. The `RUNWISP_TRUSTED_PROXIES` environment
+variable (comma-separated) overrides the key. See
+[`trusted_proxies`](/configuration/daemon/#trusted_proxies).
 
 Serve RunWisp at the root of its own host name, such as
 `runwisp.example.com`. A path prefix like `example.com/runwisp/` doesn't work,

@@ -36,8 +36,6 @@ check the output with `promtool`:
 curl -s http://localhost:9477/metrics | promtool check metrics
 ```
 
-Values are computed on every scrape; there's no cache.
-
 ## Available metrics
 
 | Metric                                        | Type    | Labels         | Meaning                                                         |
@@ -66,14 +64,12 @@ Values are computed on every scrape; there's no cache.
 **since**: `1.5`
 
 RunWisp measures the CPU and memory of every [`run`](/configuration/tasks/#run)
-command while it runs. The web UI shows the live values next to each running
-task. The TUI shows them in the task header and in the task list on the Info
-page. The per-task gauges above export them too. Each finished run also records
-its peak memory and total CPU time, shown in the run's details in the web UI and
-the TUI.
+command while it runs. The Web UI and the TUI show the live values, and the
+per-task gauges above export them. Each finished run also records its peak memory
+and total CPU time, shown in the run's details.
 
 Since 1.15, CPU is a share of the whole machine: 100% means every core is busy
-(before, 100% was one core). In the web UI and the TUI, 0% means idle; any use
+(before, 100% was one core). In the Web UI and the TUI, 0% means idle; any use
 shows as at least `<0.1%`.
 
 - RunWisp counts every process in the run's process group. A process that leaves
@@ -88,7 +84,7 @@ shows as at least `<0.1%`.
 
 **since**: `1.15`
 
-RunWisp keeps the CPU and memory of each measured run over time. In the web UI,
+RunWisp keeps the CPU and memory of each measured run over time. In the Web UI,
 open a run and click the CPU and RAM in its header to see the chart.
 `GET /api/runs/{runId}/usage` returns the same history.
 
@@ -117,7 +113,7 @@ missing.
 **since**: `1.15`
 
 RunWisp also keeps the CPU and memory of the whole machine, of RunWisp itself
-and of each task, for 30 days. In the web UI, open **Resources** in the sidebar.
+and of each task, for 30 days. In the Web UI, open **Resources** in the sidebar.
 Each chart stacks RunWisp and the tasks, and the line above them is the whole
 machine, so the space in between is everything else on the host.
 **Scale to tasks** hides that line and fits the charts to the tasks.

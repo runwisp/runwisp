@@ -20,11 +20,11 @@ scheduled run.
 
 ## What the daemon needs
 
-- **It must be reachable.** The daemon listens on loopback by default. Bind it
+- **A reachable address.** The daemon listens on loopback by default. Bind it
   with `--host 0.0.0.0` and turn on [TLS](/configuration/daemon/#tls-tls_cert-tls_key)
   or put it behind a [reverse proxy](/operations/auth/#reverse-proxies). Without
   TLS, the session token and the task output cross the network in plain text.
-- **The task must allow manual runs.** That's the default. With
+- **A task that allows manual runs**, which is the default. With
   [`manual_trigger = false`](/configuration/tasks/#manual_trigger), the trigger
   gets `403`.
 
@@ -111,7 +111,7 @@ The examples below send `$TOKEN`: an API token, or the session token from the
 login above.
 
 If the task declares [parameters](/concepts/parameters/), send their values in a
-[`params`](/configuration/tasks/#params) object:
+`params` object:
 
 ```bash
 curl -sSf -X POST "$RUNWISP_URL/api/tasks/export-org-data/run?wait=true" \
@@ -120,15 +120,12 @@ curl -sSf -X POST "$RUNWISP_URL/api/tasks/export-org-data/run?wait=true" \
   -d '{"params": {"ORG_ID": "acme", "--region": "eu", "--include-attachments": "true"}}'
 ```
 
-The keys are what you declared: the [`env`](/configuration/tasks/#env) or `arg` name, or the `option` or
+The keys are what you declared: the `env` or `arg` name, or the `option` or
 `flag` token. For each key:
 
 - a string (even `""`) passes that value,
 - `null` leaves the parameter out, even if it has a default,
 - a missing key uses the declared default.
-
-Values reach your command as arguments or environment variables, never as shell
-code.
 
 ### Long runs: poll or stream
 
@@ -151,9 +148,9 @@ stream with `line` events and a final `done` event. The
 
 ## Deploy hooks from CI
 
-A deploy hook is a task with no [`cron`](/configuration/tasks/#cron) that your CI starts after a build. Every
-deploy is stored as a run with its output and exit code, and anyone can re-run
-it from the Web UI or TUI.
+A deploy hook is a task with no [`cron`](/configuration/tasks/#cron) that your CI
+starts after a build. Every deploy is stored as a run with its output and exit
+code, and you can re-run it from the Web UI or TUI.
 
 ```toml title="runwisp.toml"
 [tasks.deploy-app]
@@ -178,17 +175,14 @@ match     = { task = "deploy-app", kinds = ["succeeded"] }
 notifiers = ["slack-deploys"]
 ```
 
-- **No `cron`:** the task runs only when triggered. `runwisp list` shows it as
-  `(manual)`.
-- **[`on_overlap = "kill"`](/configuration/tasks/#on_overlap):** the newest deploy wins. The older run ends as
-  `stopped`.
-- **[`params`](/configuration/tasks/#params):** CI passes the version to deploy. See
-  [`params`](/configuration/tasks/#params).
+- **[`on_overlap = "kill"`](/configuration/tasks/#on_overlap):** a new deploy
+  stops the one still running, which ends as `stopped`.
+- **[`params`](/configuration/tasks/#params):** CI passes the version to deploy.
 - **[`hook_tokens`](/configuration/tasks/#hook_tokens):** CI holds a token that
-  controls this task only, not the daemon's password.
-- **[`notify`](/configuration/tasks/#notify) and `[[route]]`:** `notify` alerts on failures. The route also
-  announces successes to the team channel. See
-  [`[[route]]`](/configuration/routes/).
+  controls only this task, instead of the daemon's password.
+- **[`notify`](/configuration/tasks/#notify)** alerts on failures. The
+  [`[[route]]`](/configuration/routes/) also announces successes to the team
+  channel.
 
 In CI, call the task's [hook](/operations/auth/#hooks) with the token. In GitHub
 Actions:
@@ -259,6 +253,5 @@ RUNWISP_HOOK_TOKEN = "${file:/etc/runwisp/shop-restart.token}"
 
 `runwisp start`, `stop`, and `restart` read the token from `RUNWISP_HOOK_TOKEN`
 (or `--token`) and send the action to the service's hook at `RUNWISP_URL`
-instead of the local socket. The token only restarts `shop`, so the deploy task
-gets no other control over the daemon. See
+instead of the local socket. The token can only restart `shop`. See
 [`runwisp restart`](/reference/cli/#runwisp-restart) for the flags.

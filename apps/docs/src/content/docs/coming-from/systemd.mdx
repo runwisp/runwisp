@@ -77,7 +77,7 @@ in the [CLI reference](/reference/cli/#runwisp-import).
 ## Disable the unit
 
 The import doesn't stop or disable anything. If systemd and RunWisp both run
-the same process, you get two copies fighting over ports or queues. The summary
+the same process, you get two copies competing for the same port or queue. The summary
 ends with the command that disables the units you imported. Run it before
 RunWisp starts them:
 
@@ -184,10 +184,10 @@ unit's row.
   `restart = "on_failure"`, and `no` (or none) becomes `restart = "never"`.
   `on-success`, `on-abnormal`, `on-abort`, and `on-watchdog` have no exact
   equal, so they land on the closest value with a note.
-- **More than one command.** RunWisp runs one [`run`](/configuration/tasks/#run) command. Only the first
-  `ExecStart` is imported; other `ExecStart`, `ExecStartPre`, `ExecStartPost`,
-  and `ExecStop` lines are flagged. Put them into the `run` script, or setup
-  steps into a separate task.
+- **More than one command.** A task or service has one `run` command. Only the
+  first `ExecStart` is imported; other `ExecStart`, `ExecStartPre`,
+  `ExecStartPost`, and `ExecStop` lines are flagged. Put them into the `run`
+  script, or setup steps into a separate task.
 - **`Type=notify` and `Type=forking`.** RunWisp watches the process it starts
   and treats it as up at once. Run the program in the foreground if you can.
 - **Sandboxing.** `ProtectSystem`, `PrivateTmp`, `NoNewPrivileges`,

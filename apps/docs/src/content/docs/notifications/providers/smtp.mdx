@@ -7,9 +7,8 @@ description: Send RunWisp notifications by email through any SMTP server, with e
 
 import { Tabs, TabItem } from "@astrojs/starlight/components";
 
-The SMTP notifier sends one email per event through any SMTP server. Each email
-has an HTML part and a plain-text part, so it reads well in Gmail and in `mutt`.
-If the machine already sends mail with a local MTA, the
+The SMTP notifier sends one email per event through any SMTP server, with an HTML
+part and a plain-text part. If the machine already sends mail with a local MTA, the
 [sendmail notifier](/notifications/providers/sendmail/) needs less setup.
 
 ```toml title="runwisp.toml"
@@ -41,8 +40,8 @@ password = "${SMTP_PASSWORD}"
 | `template_path`   | no       | A Go template file that replaces the built-in HTML message.                                                      |
 
 To send one task's mail to another address through the same server, use
-`"email-ops:db-team@example.com"` in [`notify`](/configuration/tasks/#notify). It replaces the `to`, `cc`, and
-`bcc` lists for that task. See
+`"email-ops:db-team@example.com"` in [`notify`](/configuration/tasks/#notify). It
+replaces the `to`, `cc`, and `bcc` lists for that task. See
 [One channel, several destinations](/notifications/#one-channel-several-destinations).
 
 ## Server settings
@@ -171,8 +170,7 @@ lands there.
 - The **View full run** link appears only when
   the [Web UI address](/configuration/daemon/#external_url) is known.
 - The footer names the daemon that sent it.
-- The plain-text part is made from the HTML, so text-only mail readers see the
-  same content.
+- The plain-text part is made from the HTML and has the same content.
 
 ## Changing the message
 

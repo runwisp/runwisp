@@ -2,19 +2,18 @@
 # SPDX-FileCopyrightText: PoppyCake, s.r.o.
 # SPDX-License-Identifier: GPL-3.0-or-later
 title: Best practices
-description: The RunWisp settings worth getting right before you rely on it. Config in git, timeouts, overlap, retention, secrets, the Web UI password, alerts, and containers.
+description: RunWisp settings to check before you rely on it. Config in git, timeouts, overlap, retention, secrets, the Web UI password, alerts, and containers.
 ---
 
-RunWisp works without any of this. These are the settings that save you a bad
-morning later. Each one links to the page that explains it.
+Go through this list before you rely on RunWisp in production. Each item links to
+the page with the details.
 
 ## The config file
 
 ### Keep `runwisp.toml` in git
 
-It is the whole definition of what runs on the host. With it in git, every
-change has an author and a reason, and a broken edit is one revert away. Keep
-secrets out of it (see [below](#keep-secrets-out-of-the-file)).
+You can then see who changed what, and revert a broken edit. Keep secrets out of
+the file (see [below](#keep-secrets-out-of-the-file)).
 
 ### Turn on editor checks
 
@@ -24,18 +23,16 @@ types as you type. See
 
 ### Validate before you reload, and in CI
 
-`runwisp validate` checks the file exactly like the daemon does and exits
-non-zero on any error. Run it in CI on every change to `runwisp.toml`. It also
-resolves [`${VAR}`](/configuration/substitution/), so set every variable the
-file uses, with placeholder values, in the CI job. A reload that fails
-validation [changes nothing](/operations/reload/#a-bad-config-changes-nothing),
-but catching it in CI is earlier.
+`runwisp validate` runs the daemon's own checks and exits non-zero on any error.
+Run it in CI on every change to `runwisp.toml`. It also resolves
+[`${VAR}`](/configuration/substitution/), so set every variable the file uses,
+with placeholder values, in the CI job.
 
 ### Put shared settings in `[defaults]`
 
-A timeout, a log size limit, and a history limit for every task belong in
-[`[defaults]`](/configuration/defaults/), not copied onto each task. A task
-that needs something else sets its own value.
+Set the timeout, log size limit, and history limit for all tasks in
+[`[defaults]`](/configuration/defaults/). A task that needs something else sets
+its own value.
 
 ## Tasks
 
@@ -45,22 +42,22 @@ Without one, a hung command runs forever, and with the default overlap rule
 every later run waits behind it. Set a default in `[defaults]` and raise it for
 the slow jobs. See [`timeout`](/configuration/tasks/#timeout).
 
-### Choose an overlap rule on purpose
+### Choose an overlap rule
 
-Probes and backups usually want [`on_overlap = "skip"`](/configuration/tasks/#on_overlap): a second copy helps
-nobody. Jobs where every run matters want the default queue. See
+Set [`on_overlap = "skip"`](/configuration/tasks/#on_overlap) on probes and
+backups. Keep the default queue for jobs where every run matters. See
 [Choosing a policy](/concepts/concurrency/#choosing-a-policy).
 
 ### Don't catch up on probes
 
-A health check missed during downtime tells you nothing now. Set
-[`catch_up = 0`](/configuration/tasks/#catch_up) on probes. Keep it on for jobs
-where each run handles its own slice of time.
+Set [`catch_up = 0`](/configuration/tasks/#catch_up) on health checks and other
+probes, where a late run is useless. Keep it on for jobs where each run handles
+its own slice of time.
 
-### Retry what fails for a passing reason
+### Retry network errors
 
-Retry probes and API calls that fail on a network blip. Don't retry a backup
-that failed halfway; fix the cause. See
+Retry probes and API calls that can fail on a network error. Don't retry a
+backup that failed halfway; fix the cause. See
 [Retrying failed runs](/concepts/retries/#retrying-failed-runs).
 
 ### Limit the history of frequent tasks
@@ -72,9 +69,9 @@ A task that runs every minute keeps thousands of runs. Set
 
 ### Spread out jobs that share a start time
 
-Ten tasks at `0 3 * * *` all start in the same second and fight over the disk
+Ten tasks at `0 3 * * *` all start in the same second and compete for the disk
 and the database. Add [jitter](/concepts/scheduling/#spreading-out-start-times)
-and they take turns.
+so they take turns.
 
 ### Give every parameter a default
 
@@ -97,7 +94,7 @@ See [Storing the secret](/notifications/#storing-the-secret).
 
 ### Use a stable Web UI password
 
-A daemon without `RUNWISP_PASSWORD` makes up a new one on every start and logs
+A daemon without `RUNWISP_PASSWORD` generates a new one on every start and logs
 everyone out. `runwisp service install` sets one up for you. See
 [The password](/operations/auth/#the-password).
 
@@ -109,8 +106,8 @@ See [Running without a password](/operations/auth/#running-without-a-password).
 ### Put TLS in front of the Web UI
 
 Before you open the port beyond the host, put it behind a reverse proxy and set
-[`trusted_proxies`](/configuration/daemon/#trusted_proxies), or turn on RunWisp's own TLS. See
-[Reverse proxies](/operations/auth/#reverse-proxies).
+[`trusted_proxies`](/configuration/daemon/#trusted_proxies), or turn on RunWisp's
+own TLS. See [Reverse proxies](/operations/auth/#reverse-proxies).
 
 ### Send hook tokens in the header
 
@@ -120,20 +117,20 @@ so you can rotate it alone. See [Hooks](/operations/auth/#hooks).
 
 ### Keep `/metrics` private
 
-See [Keeping it private](/operations/metrics/#keeping-it-private).
+The endpoint has no password and lists your task names. See
+[Keeping it private](/operations/metrics/#keeping-it-private).
 
 ## Alerts
 
-### Send failures somewhere you look
+### Add a channel for failures
 
-The bell works with no setup, but nobody watches it at 3am. Add one channel
-for every task with
-[`global_notifiers`](/notifications/#for-every-task).
+You see the bell only when you open RunWisp. Send failures from every task to a
+channel with [`global_notifiers`](/notifications/#for-every-task).
 
 ### Test the channel
 
-Find out about a typo in a webhook URL now, not during the first real outage.
-See [Testing a channel](/notifications/#testing-a-channel).
+Run a task that fails and check that the message arrives. See
+[Testing a channel](/notifications/#testing-a-channel).
 
 ### Hear about a daemon that's down
 
@@ -144,8 +141,8 @@ A daemon that has stopped can't send its own alert. Connect it to
 
 ### Silence expected misses
 
-A task on a laptop that sleeps misses runs on purpose. Take `missed` out of
-its failures; see [Missed runs](/notifications/#missed-runs).
+A laptop that sleeps misses runs. Take `missed` out of the failures of its tasks;
+see [Missed runs](/notifications/#missed-runs).
 
 ## Containers
 

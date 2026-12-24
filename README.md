@@ -64,7 +64,7 @@ To build from source, see [Getting started](CONTRIBUTING.md#getting-started) in 
 
    The output streams live, and the run stays in the history with its exit code, duration, and everything it printed.
 
-3. Open the web dashboard. On the Home page of the terminal UI, select "Open Web UI" and press `Enter`. Your browser opens `http://localhost:9477`, already logged in.
+3. Open the web dashboard. On the Dashboard page of the terminal UI, select "Open Web UI" and press `Enter`. Your browser opens `http://localhost:9477`, already logged in.
 
 4. Replace the example with your own jobs and services in `runwisp.toml`:
 
@@ -98,7 +98,7 @@ To build from source, see [Getting started](CONTRIBUTING.md#getting-started) in 
    runwisp service install        # on macOS: runwisp service install --local
    ```
 
-The Home page also shows a generated password for signing in from another browser. Set `RUNWISP_PASSWORD` to choose it yourself. Set `RUNWISP_VIEWER_PASSWORD` too and anyone who signs in with it can [view everything but change nothing](https://docs.runwisp.com/operations/auth/#read-only-access). For a trusted local setup, [`RUNWISP_AUTH=off`](https://docs.runwisp.com/operations/auth/#running-without-a-password) disables authentication explicitly.
+The Dashboard page also shows a generated password for signing in from another browser. Set `RUNWISP_PASSWORD` to choose it yourself. Set `RUNWISP_VIEWER_PASSWORD` too and anyone who signs in with it can [view everything but change nothing](https://docs.runwisp.com/operations/auth/#read-only-access). For a trusted local setup, [`RUNWISP_AUTH=off`](https://docs.runwisp.com/operations/auth/#running-without-a-password) disables authentication explicitly.
 
 > **Running headless?** Use `runwisp daemon` in cron, systemd, Docker, CI, or a piped SSH session. It doesn't prompt, and a missing config exits non-zero.
 

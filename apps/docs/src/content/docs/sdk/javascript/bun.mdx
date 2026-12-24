@@ -5,7 +5,7 @@ title: Bun
 description: Run @runwisp/js under Bun, and replace Bun.cron. Every run is recorded with its output, exit code and duration.
 head:
     - tag: title
-      content: "Bun.cron with RunWisp: scheduled tasks you can see"
+      content: "Cron jobs in Bun with RunWisp: replace Bun.cron"
 ---
 
 **since**: `1.7`
@@ -87,7 +87,7 @@ RunWisp accepts Bun's cron syntax as is, including month and weekday names and
 
 `Bun.cron(path, schedule, title)` registers a script with the system scheduler:
 crontab on Linux, launchd on macOS. RunWisp runs the same script and records
-each run, which crontab and launchd don't.
+each run.
 
 On Linux, import the jobs from your crontab:
 

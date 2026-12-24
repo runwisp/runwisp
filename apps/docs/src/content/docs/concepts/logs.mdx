@@ -8,9 +8,9 @@ description: Where RunWisp keeps each run's output, how size limits and retentio
 import { Tabs, TabItem } from "@astrojs/starlight/components";
 
 RunWisp saves the stdout and stderr of every run to a file on disk. You can
-watch a running task's output live, scroll through old runs, download a log, or
-search every run of a task. The database keeps the run details (exit code,
-duration, start time); the output itself stays in the log files.
+watch the output live, read old runs, download a log, or search every run of a
+task. The database holds only the run details, such as exit code, duration, and
+start time.
 
 ## Where logs live
 
@@ -20,8 +20,8 @@ duration, start time); the output itself stays in the log files.
 
 The data directory is set with `--data` (default `.runwisp`); see
 [global options](/reference/cli/#global-options). Each run gets its own file,
-named after the run's time (in UTC) and its run ID, so files sort by time. Characters other than letters, digits, `_`, and `-` in the task name
-become `_`.
+named after the run's time (in UTC) and its run ID, so files sort by time.
+Characters other than letters, digits, `_`, and `-` in the task name become `_`.
 
 stdout and stderr are written to the same file, in the order they arrived. A
 line longer than 65,536 characters is split into lines of that length. Next
@@ -31,7 +31,7 @@ going.
 
 ## Limiting log size
 
-One runaway script shouldn't fill the disk, so each run's log has a size limit:
+Each run's log has a size limit, so one runaway script can't fill the disk:
 
 ```toml title="runwisp.toml"
 [tasks.bulky-job]
@@ -70,15 +70,13 @@ keep_for  = "7d"
 With both, whichever deletes more wins. Each task uses its own settings, or the
 ones in [`[defaults]`](/configuration/defaults/).
 
-Only finished runs are deleted; a run that is still going is never touched.
-Because the cleanup runs on a timer, you may briefly see a few more runs than
-`keep_runs`. The database row and the log files are deleted together.
+Only finished runs are deleted. Between cleanups you may see a few more runs
+than `keep_runs`.
 
 ## Following a run live
 
-The Web UI and the TUI show a running task's output as it's printed. When you
-open a run, they first show what's already on disk, then switch to live, so you
-never miss the first lines. A finished run opens at the end of its log; scroll
+The Web UI and the TUI show a running task's output as it's printed, starting
+with what is already on disk. A finished run opens at the end of its log; scroll
 up to load earlier lines.
 
 From a shell, `runwisp logs -f` does the same, and keeps following new runs:
@@ -92,9 +90,8 @@ See [`runwisp logs`](/reference/cli/#runwisp-logs) for the flags.
 
 ### Progress bars
 
-Many tools redraw a line in place, like a download bar that rewrites itself with
-`\r`, or `docker pull` redrawing a stack of bars. RunWisp handles these so the
-log stays readable:
+Some tools redraw lines in place: a download bar that rewrites itself with `\r`,
+or the stack of bars in `docker pull`. RunWisp keeps the log readable:
 
 - **On disk**, a redraw is saved as its final frame: `build: 100%`, not every
   percentage it passed through.
@@ -105,9 +102,8 @@ log stays readable:
   and <kbd>]</kbd> and press <kbd>enter</kbd>. The frames are sampled a few times
   per second, so very fast changes may not all be kept.
 
-RunWisp doesn't give the task a terminal (no PTY). Many tools notice that and
-print plain lines instead of a progress bar, which is fine. A redraw on stdout
-can't move lines on stderr, and the other way round.
+RunWisp doesn't give the task a terminal (no PTY), so many tools print plain
+lines instead of a progress bar.
 
 ## Downloading
 
@@ -116,8 +112,9 @@ can't move lines on stderr, and the other way round.
         Click the download button in the run header.
     </TabItem>
     <TabItem label="TUI" icon="seti:shell">
-        Press <kbd>d</kbd> in the run view. On a desktop your browser starts the download. Over SSH,
-        the URL is copied to your clipboard or shown in a dialog.
+        Press <kbd>d</kbd> in the run view. On a desktop your browser starts the
+        download. Over SSH, the URL is copied to your clipboard or shown in a
+        dialog.
     </TabItem>
     <TabItem label="CLI" icon="seti:shell">
         `runwisp logs <run-id> > run.log` saves the whole log. Add `2>&1` to include
@@ -133,9 +130,8 @@ earlier part that's still on disk and the current part, as one file.
 
 ## Searching
 
-Search looks through the log files of a task's runs, newest run first. There's
-no index to build or wait for; a bigger search takes longer, so results come
-in pages.
+Search reads the log files of a task's runs, newest run first, and returns
+results in pages.
 
 <Tabs syncKey="surface">
     <TabItem label="Web UI" icon="laptop">
@@ -148,7 +144,8 @@ in pages.
         <kbd>Enter</kbd> and <kbd>Shift+Enter</kbd> step through the matches,
         <kbd>Home</kbd> and <kbd>End</kbd> go to the first and last, and
         <kbd>Page Up</kbd> and <kbd>Page Down</kbd> jump by a tenth of them (at least
-        10). Lines that print while you search are matched too. Press <kbd>Ctrl+F</kbd> again in the find box for the browser's own find.
+        10). Lines that print while you search are matched too. Press
+        <kbd>Ctrl+F</kbd> again in the find box for the browser's own find.
     </TabItem>
     <TabItem label="TUI" icon="seti:shell">
         Press <kbd>/</kbd> with a task selected. Press <kbd>enter</kbd> on a result
@@ -158,8 +155,9 @@ in pages.
         press <kbd>enter</kbd> to land on the first match. <kbd>n</kbd> and
         <kbd>N</kbd> step through the matches, <kbd>home</kbd> and <kbd>end</kbd> go
         to the first and last, and <kbd>pgup</kbd> and <kbd>pgdn</kbd> jump by a tenth
-        of them (at least 10). Lines that print while you search are matched too. <kbd>esc</kbd> takes you
-        back to the query, and <kbd>esc</kbd> again clears the find.
+        of them (at least 10). Lines that print while you search are matched too.
+        <kbd>esc</kbd> takes you back to the query, and <kbd>esc</kbd> again clears
+        the find.
     </TabItem>
     <TabItem label="REST API" icon="cloud-download">
         `GET /api/tasks/{taskName}/log/search?q=...`. Optional: `regex=true` (RE2
@@ -170,13 +168,8 @@ in pages.
 
 </Tabs>
 
-A bad query (an empty `q`, a broken regular expression) is rejected with a
-`400` before any searching starts.
-
 ## After a crash
 
-If the daemon dies while a run is writing (power loss, `kill -9`), the log is
-not truncated: everything that reached the disk stays, and the viewer handles a
-half-written last line. On the next start the run is marked `crashed` (see
-[After a crash](/concepts/scheduling/#after-a-crash)) and its log is left as it
-was. The last lines are often the best clue to what went wrong.
+If the daemon dies while a run is writing (power loss, `kill -9`), everything
+that reached the disk stays in the log. On the next start the run is marked
+`crashed`; see [After a crash](/concepts/scheduling/#after-a-crash).

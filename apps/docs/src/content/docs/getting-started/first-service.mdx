@@ -23,8 +23,8 @@ runwisp logs -f worker
 ```
 
 Each line starts with the copy it came from (`worker#2 | ...`). Every start of a
-copy is a run in the history, so when one crashes, its output and exit code
-stay behind for you to read.
+copy is a run in the history, so you can still read the output and exit code of
+one that crashed.
 
 ## Task or service?
 
@@ -42,6 +42,6 @@ a failed task. See
 
 ## Next steps
 
-- [Tasks and services](/concepts/tasks-vs-services/) compares the two in full.
-- Every key a service accepts is in the
-  [`[services.*]` reference](/configuration/services/).
+- [Tasks and services](/concepts/tasks-vs-services/): the two compared in full.
+- [`[services.*]` reference](/configuration/services/): every key a service
+  accepts.

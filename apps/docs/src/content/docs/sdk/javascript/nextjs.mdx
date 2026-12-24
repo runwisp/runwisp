@@ -5,7 +5,7 @@ title: Next.js
 description: Schedule tasks in a self-hosted Next.js app with @runwisp/js, and replace Vercel Cron. Every run is recorded with its output, exit code and duration.
 head:
     - tag: title
-      content: "Cron jobs in Next.js with RunWisp: scheduled tasks you can see"
+      content: "Cron jobs in Next.js with RunWisp: replace Vercel Cron"
 ---
 
 **since**: `1.7`
@@ -13,8 +13,8 @@ head:
 `@runwisp/js` runs scheduled tasks inside a self-hosted Next.js app: `next
 start`, `output: "standalone"` or Docker. It needs a process that keeps running,
 so it does not work on Vercel or other serverless hosts. `withRunWisp()` fails
-the build on Vercel and with `output: "export"`. The `.env.local` that `vercel env pull` writes doesn't
-count, so `next dev` still works with it.
+the build on Vercel and with `output: "export"`. A `.env.local` written by
+`vercel env pull` doesn't count as Vercel, so `next dev` works with it.
 
 It works with Next.js 15 or later, on Node.js or on [Bun](#bun).
 

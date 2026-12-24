@@ -62,12 +62,9 @@ from runwisp · bright-falcon
 
 - The last lines of output appear for failures and timeouts, when there is a
   log.
-- The **View full run** button appears only when
-  the [Web UI address](/configuration/daemon/#external_url) is known.
+- The **View full run** button appears only when the
+  [Web UI address](/configuration/daemon/#external_url) is known.
 - The footer names the daemon that sent it.
-
-Every kind of event uses the same layout; only the emoji, verb, and sentence
-change.
 
 ## Changing the message
 
@@ -80,8 +77,8 @@ tail) and these helpers:
 - Event: `statusEmoji`, `statusVerb`, `humanTime`, `humanDuration`,
   `runDuration`, `triggerPhrase`, `eventSentence`, `eventTrigger`, `linkLabel`,
   `runURL`, `taskURL`, `outputTail`, `fingerprint`, `instanceName` (the daemon's
-  [`name`](/configuration/daemon/#name), or the fingerprint when unset), and `emoji` (a Slack emoji
-  code for the event's severity).
+  [`name`](/configuration/daemon/#name), or the fingerprint when unset), and
+  `emoji` (a Slack emoji code for the event's severity).
 - Escaping: `jsonStr` (for a JSON string), `htmlEsc` (for HTML), `tgEscape`
   (for Telegram HTML), `slackEsc` (for Slack mrkdwn text), and `slackCode` (for
   text inside a Slack code block).

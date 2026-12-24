@@ -24,19 +24,15 @@ notify = ["slack-ops"]
 ## The bell
 
 Without any configuration, every run that counts as a failure adds a row to the
-bell. By default that's a non-zero exit, a timeout, a run cut off by a crash, a
-log that hit [`log_on_full = "kill"`](/configuration/tasks/#log_on_full), a [missed run](#missed-runs), and a service
-that gave up restarting. The task's [`failures`](/configuration/tasks/#failures)
-list decides what counts.
+bell. The task's [`failures`](/configuration/tasks/#failures) list decides what
+counts. Rows are stored in the database, so they survive a restart.
 
-Bell rows are stored in the database, so the unread count is still right after
-a restart. The bell needs no network. To turn it off, set
+To turn the bell off, set
 [`global_notifiers = []`](/configuration/notify/#global_notifiers).
 
 ## Adding a channel
 
-Each channel is a `[notifiers.<id>]` block. The id is the name you use to refer
-to it; the `type` picks the provider:
+Each channel is a `[notifiers.<id>]` block:
 
 ```toml title="runwisp.toml"
 [notifiers.tg-oncall]
@@ -45,26 +41,22 @@ bot_token = "${TG_BOT_TOKEN}"
 chat_id   = "-1001234567890"
 ```
 
-- **The id** must be unique. `inapp` is reserved for the bell, and the id can't
-  contain `:`.
-- **`type`** is one of `slack`, `discord`, `telegram`, `ntfy`, `gotify`,
-  `pushover`, `smtp`, `sendmail`, or `webhook`. The other keys depend on the type; a key that belongs to another
-  type is rejected.
-- **`template_path`** works on every type: a file that replaces the built-in
-  message template. Each provider page links its default template to start from.
+The id is the name you use in `notify`. It must be unique and can't contain `:`
+or be `inapp`, which is the bell.
 
-The providers: [Slack](/notifications/providers/slack/),
-[Discord](/notifications/providers/discord/),
-[Telegram](/notifications/providers/telegram/),
-[ntfy](/notifications/providers/ntfy/),
-[Gotify](/notifications/providers/gotify/),
-[Pushover](/notifications/providers/pushover/),
-[Email (SMTP)](/notifications/providers/smtp/),
-[Email (local MTA)](/notifications/providers/sendmail/), and
-[Webhook](/notifications/providers/webhook/).
+`type` picks the provider: [`slack`](/notifications/providers/slack/),
+[`discord`](/notifications/providers/discord/),
+[`telegram`](/notifications/providers/telegram/),
+[`ntfy`](/notifications/providers/ntfy/),
+[`gotify`](/notifications/providers/gotify/),
+[`pushover`](/notifications/providers/pushover/),
+[`smtp`](/notifications/providers/smtp/),
+[`sendmail`](/notifications/providers/sendmail/), or
+[`webhook`](/notifications/providers/webhook/). Each page lists the type's keys
+and links its default message template, which you can replace with
+`template_path`.
 
-Declaring a channel doesn't send anything yet. You also say
-[which failures go to it](#sending-alerts).
+A channel gets nothing until you choose [which alerts go to it](#sending-alerts).
 
 ## Storing the secret
 
@@ -73,28 +65,25 @@ Every channel has a credential: a webhook URL, a bot token, or a password. Use
 `runwisp.toml`:
 
 - **Environment variable:** `webhook_url = "${SLACK_OPS_URL}"`, with the value
-  set in your shell, systemd unit, or container. The usual choice.
-- **File:** `webhook_url = "${file:secrets/slack.url}"`. Relative paths are
-  relative to `runwisp.toml`. Good when a secrets tool writes the value to disk;
-  `chmod 600` the file.
-- **Inline:** the value itself in `runwisp.toml`. Only for local testing: config
-  files end up in git and in chat.
+  set in your shell, systemd unit, or container.
+- **File:** `webhook_url = "${file:secrets/slack.url}"`, for a secrets tool that
+  writes to disk. Relative paths are relative to `runwisp.toml`. `chmod 600` the
+  file.
 
 The value is read once, when the config loads. An unset variable or a missing
-file stops the config from loading, with an error naming the key, so you find
-out at startup instead of at the first failure.
+file stops the config from loading, with an error naming the key.
 
-If a delivery fails, the secret is replaced with `[redacted]` in the error
-before it reaches the bell or the daemon log. Secrets are only ever sent to the
-channel's own endpoint.
+If a delivery fails, the secret shows as `[redacted]` in the error in the bell
+and the daemon log.
 
 ## Sending alerts
 
 ### For one task
 
 Put [`notify`](/configuration/tasks/#notify) on the task or service. Its
-failures go to those channels, plus everything in [`global_notifiers`](/configuration/notify/#global_notifiers) (the bell,
-by default):
+failures go to those channels, plus everything in
+[`global_notifiers`](/configuration/notify/#global_notifiers) (the bell, by
+default):
 
 ```toml title="runwisp.toml"
 [services.payments-api]
@@ -146,26 +135,16 @@ notify = ["slack:#ops"]
 notify = ["slack:#deploys"]
 ```
 
-Discord, Gotify, and webhook channels have no target to change, so they don't
-accept this form. If many tasks use the same target, declare a separate notifier for
-it instead.
+Discord, Gotify, and webhook channels don't accept this form. If many tasks use
+the same target, declare a separate notifier for it.
 
 ## Missed runs
 
 A scheduled run missed while the daemon was down
 [counts as a failure](/concepts/scheduling/#missed-run-alerts) by default. It
-goes to the same channels as the task's other failures, with nothing to set up.
-
-For a task that's expected to miss runs, take `missed` out of its [`failures`](/configuration/tasks/#failures).
-The missed run is still recorded; it doesn't alert:
-
-```toml title="runwisp.toml"
-[tasks.daytime-sync]
-# ...
-cron     = "*/30 9-17 * * 1-5"
-notify   = ["slack-ops"]
-failures = ["-missed"]
-```
+goes to the same channels as the task's other failures. To record missed runs
+without an alert, set [`failures = ["-missed"]`](/configuration/tasks/#failures)
+on the task.
 
 ## Recovered runs
 
@@ -202,8 +181,7 @@ If only the bell shows the failure, open it and look for a
 
 ## Repeated failures
 
-A task that fails every minute doesn't send a message every minute. Repeats of
-the same failure update one bell row, and channels get the first failure, a
+Repeats of the same failure update one bell row, and channels get the first failure, a
 check-in every few repeats, and a summary at the end. With the defaults that's
 about one message every ten minutes. A successful run ends the group, so a
 failure after it alerts again right away. See
@@ -217,7 +195,6 @@ Network errors, server errors (5xx), timeouts, and rate limits (429, honouring
 [`retry_budget`](/configuration/notify/#retry_budget). Other client errors
 (like a 404 from a deleted webhook) fail at once.
 
-When a delivery gives up, a `notify.delivery_failed` warning naming the task
-goes to the bell. It only ever goes to the bell, and a `[[route]]` can't match
-it. If you need a backup path, list a second channel in [`notify`](/configuration/tasks/#notify): both get
-every event, so one keeps working when the other is down.
+When RunWisp gives up on a delivery, a `notify.delivery_failed` warning naming
+the task goes to the bell. A `[[route]]` can't send it elsewhere. If you need a
+backup path, list a second channel in [`notify`](/configuration/tasks/#notify).

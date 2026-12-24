@@ -55,7 +55,8 @@ run  = "docker exec myapp php artisan schedule:run"
   line and merges stderr into stdout.
 - **Use a fixed name.** Set `--name` (or `container_name:`) on the container,
   so the name in the task doesn't change.
-- **Limit the time inside**, as above:
+- **Limit the time inside.** Stopping `docker exec` leaves the command running in
+  the container, so use `timeout` there:
   `docker exec myapp timeout 3600 php artisan long-job`.
 
 ## Run a compose service on a schedule
@@ -126,9 +127,8 @@ services:
 1. **A Docker CLI.** A `-docker` tag includes the CLI and the Compose plugin.
    Without it, compose tasks fail with `docker compose unavailable`. You can
    also add `docker-cli docker-cli-compose` in your own Dockerfile.
-2. **The host's Docker socket.** It is root access to the host: a task can
-   start a privileged container. Your TOML is trusted input, so this is
-   usually fine, but decide it on purpose.
+2. **The host's Docker socket.** It gives every task root access to the host: a
+   task can start a privileged container.
 
 A task that runs a command in a service of RunWisp's own compose project can
 leave out `compose_file`. RunWisp reads the project from its own container:
@@ -193,13 +193,12 @@ docker run --rm --init \\
 """
 ```
 
-- **`--rm`**: without it, every run leaves a stopped container behind. An
-  hourly task leaves about 8,700 a year. The Docker daemon does the cleanup,
-  so it still happens if RunWisp kills the client on timeout.
+- **`--rm`**: without it, every run leaves a stopped container behind. The Docker
+  daemon does the cleanup, so it still happens if RunWisp kills the client on
+  timeout.
 - **No `-d`**: a detached `docker run` prints a container ID and exits `0` at
-  once. RunWisp records a successful 40 ms run, and the real job's output,
-  exit code, and duration are lost. Attached, the container's output goes into
-  the run log and its exit code becomes the run's.
+  once, so RunWisp records a success and the real job's output, exit code, and
+  duration are lost.
 - **`--init`**: runs a small init as PID 1 that forwards signals and reaps
   zombie processes. Many images ignore SIGTERM without it, so a
   [`timeout`](/configuration/tasks/#timeout) ends in a SIGKILL instead of a
@@ -249,21 +248,11 @@ docker rm -f "$NAME" >/dev/null 2>&1 || true
 docker run --rm --init --name "$NAME" ghcr.io/example/analytics:current
 ```
 
-With [`on_overlap = "skip"`](/configuration/tasks/#on_overlap), two copies can never run at once.
-
 ## A long-running container is a service
 
-Don't restart a container from cron:
-
-```toml title="runwisp.toml"
-# Don't do this
-[tasks.run-worker-forever]
-cron = "* * * * *"
-run  = "docker run --rm ghcr.io/example/worker:current"
-```
-
-Use a [service](/configuration/services/). RunWisp restarts it when it exits.
-If the container is in a compose file, import it with a
+Don't start a container that should stay up from a task with `cron`. Use a
+[service](/configuration/services/), which RunWisp restarts when it exits. If the
+container is in a compose file, import it with a
 [`[compose.*]`](/configuration/compose/) block:
 
 ```toml title="runwisp.toml"
@@ -318,10 +307,10 @@ docker pull ghcr.io/example/worker:current
 """
 ```
 
-This is only worth it if the tag changes often. There is no [`notify`](/configuration/tasks/#notify) here on
-purpose: a failed prefetch only slows the next deploy. Registries (GHCR, Docker
-Hub, ECR) rate-limit pulls, so don't run it more often than you need. To start
-the deploy itself from CI, see [Remote triggers](/recipes/remote-trigger/).
+This helps only if the tag changes often. There is no `notify`, because a failed
+prefetch only slows the next deploy. Registries (GHCR, Docker Hub, ECR)
+rate-limit pulls, so don't run it more often than you need. To start the deploy
+itself from CI, see [Remote triggers](/recipes/remote-trigger/).
 
 ## Prune unused images
 

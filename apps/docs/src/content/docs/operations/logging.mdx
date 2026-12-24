@@ -5,9 +5,8 @@ title: Daemon log
 description: The RunWisp daemon's own stderr log (level, format, timestamps) and the one-line-per-run lifecycle entries it writes.
 ---
 
-This page is about the daemon's own log: what `runwisp daemon` writes to stderr,
-which ends up in `docker logs` or `journalctl`. The output of your tasks is
-stored per run; see [Run logs](/concepts/logs/).
+`runwisp daemon` writes its own log to stderr, which ends up in `docker logs` or
+`journalctl`. For the output of your tasks, see [Run logs](/concepts/logs/).
 
 ```
 2026-05-27 14:03:01 [INFO] run started task=backup run=01J...
@@ -56,9 +55,8 @@ RUNWISP_LOG_FORMAT=json runwisp daemon
 ```
 
 When stderr isn't a terminal (Docker, journald, a file), the daemon drops color
-and replaces the startup banner with a few plain `[INFO]` lines carrying the
-same facts: version, paths, task count, warnings. [`NO_COLOR`](https://no-color.org/)
-also turns color off on a terminal.
+and prints plain `[INFO]` lines instead of the startup banner.
+[`NO_COLOR`](https://no-color.org/) also turns color off on a terminal.
 
 ## Timestamps
 

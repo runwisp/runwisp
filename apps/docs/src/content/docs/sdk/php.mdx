@@ -5,7 +5,7 @@ title: PHP SDK
 description: Schedule tasks from PHP with runwisp/runwisp. Every run is recorded with its output, exit code and duration, and shown in the web UI.
 head:
     - tag: title
-      content: "RunWisp PHP SDK (runwisp/runwisp): scheduled tasks you can see"
+      content: "RunWisp PHP SDK (runwisp/runwisp): scheduled tasks in PHP"
 ---
 
 **since**: `1.8`
@@ -76,9 +76,8 @@ unit, a Supervisor program or your container's command. See
 [Keep the worker running](#keep-the-worker-running).
 
 Each run is `php runwisp.php` again in a new process, where `main()` calls the
-task's callback instead of starting the worker. Runs of different tasks happen
-at the same time, and a run that leaks memory or crashes takes only itself
-down.
+task's callback instead of starting the worker. Different tasks can run at the
+same time, and a run that leaks memory or crashes doesn't affect the others.
 
 The task name is the task's name in RunWisp, and its run history is kept under
 it. Use 1 to 100 of `a-z A-Z 0-9 . _ : -`.
@@ -284,12 +283,12 @@ Workers are told apart from other apps by [`app`](#app). RunWisp refuses a
 different app while one is connected, so give each app its own
 [data directory](#data).
 
-RunWisp outlives a worker restart, so the copy that starts next finds it
-running. When a worker starts with a different `runwisp` binary, or with a different
-value for a variable RunWisp uses, RunWisp restarts once that worker runs the
-tasks and no worker that stopped is still finishing runs. With shell tasks in
-`config`, that is any variable; with only tasks defined in code, it is
-`RUNWISP_*`, `TZ` and the variables the config names.
+RunWisp keeps running while a worker restarts. When a worker starts with a
+different `runwisp` binary, or with a different value for a variable RunWisp
+uses, RunWisp restarts once that worker runs the tasks and no worker that
+stopped is still finishing runs. With shell tasks in `config`, that is any
+variable; with only tasks defined in code, it is `RUNWISP_*`, `TZ` and the
+variables the config names.
 
 If RunWisp stops or can't start, the worker logs why and tries again, waiting
 up to 30 seconds between attempts.
@@ -443,8 +442,8 @@ The callback gets the run:
 
 ### `vendor/bin/runwisp`
 
-The `runwisp` CLI the package runs, such as `vendor/bin/runwisp status`. From the
-app's root it finds the daemon in `storage/runwisp`, `var/runwisp` or
+The `runwisp` CLI the package runs, such as `vendor/bin/runwisp status`. From
+the app's root it finds the daemon in `storage/runwisp`, `var/runwisp` or
 `writable/runwisp`; for any other data dir, pass `--data`. `runwisp list` shows
-the app's tasks, and `runwisp validate` points you to the [check](#check-your-tasks),
-since there is no `runwisp.toml` to read.
+the app's tasks, and `runwisp validate` points you to the
+[check](#check-your-tasks), since there is no `runwisp.toml` to read.

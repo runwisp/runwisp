@@ -124,14 +124,14 @@ runwisp validate --explain
 runwisp validate --json
 ```
 
-Loads and checks `runwisp.toml` exactly like daemon startup, then prints a
+Loads and checks `runwisp.toml` as the daemon does at startup, then prints a
 summary (task and service counts, the timezone) and any warnings. Starts
 nothing. Exits non-zero on an invalid config.
 
-It also prints notes, which are suggestions rather than problems, such as using
+It also prints notes: suggestions, such as using
 [`[compose.*]`](/configuration/compose/) when a task's `run` calls
-`docker compose` itself. With `--json`, they are in a `notes` array that is
-present only when one applies.
+`docker compose` itself. They don't make the config invalid. With `--json`,
+they are in a `notes` array that is present only when one applies.
 
 | Flag        | Description                                                                                                                                                                                                                                                                                                     |
 | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -332,11 +332,13 @@ runwisp start --attach web
 
 Starts one or more tasks or services on a running daemon. A target is a task
 name, a service name, or a quoted shell glob matched against both (`'*'` for
-everything). For a service, this un-parks it (clearing a `runwisp stop` or a
-give-up) and fills empty instance slots; already-running instances are left
-alone. For a task, this triggers a run, unless one is already active or
-queued, in which case it's a no-op. It never prints a run ID; use
-`runwisp run --detach` when you need one.
+everything). It never prints a run ID; use `runwisp run --detach` when you need
+one.
+
+- A service starts every instance that isn't running, also after `runwisp stop`
+  or when it went [FATAL](/configuration/services/#when-a-service-cant-start-fatal).
+  Running instances are left alone.
+- A task gets a new run, unless one is already active or queued.
 
 | Flag         | Description                                                                                                                                                                                                                                                                                                                                                                   |
 | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -359,16 +361,16 @@ apply (see [Reload & restart](/operations/reload/)). Installed as a service, the
 restart goes through systemd or launchd. Any other daemon (`runwisp`,
 `runwisp daemon`, a Docker container) restarts in place: it stops gracefully and
 starts again in the same process, so its terminal or container keeps running.
-Sending the daemon `SIGUSR2` does the same.
-A daemon an [SDK](/sdk/) app started can't be restarted this way: restart the
-app.
+Sending the daemon `SIGUSR2` does the same. A daemon an [SDK](/sdk/) app started
+can't be restarted this way: restart the app.
 
 With one or more targets (task names, service names, or quoted globs matched
-against both), restarts only those without touching the daemon. For a
-service, every instance is bounced, starting one that was stopped. For a
-task, the active run is cancelled, RunWisp waits for it to actually end, then
-triggers exactly one fresh run. A glob silently skips a target locked with
-`manual_trigger = false`; naming one directly is rejected.
+against both), restarts only those; the daemon keeps running.
+
+- A service restarts every instance, and starts one that was stopped.
+- A task's active run is stopped. Once it has ended, one new run starts.
+- A glob skips a target locked with `manual_trigger = false`; naming one
+  directly is rejected.
 
 | Flag         | Description                                                                                                                                                                                                                                                                                                                                                                   |
 | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -393,13 +395,15 @@ Installed as a service, the stop goes through systemd or launchd; the unit stays
 enabled.
 
 With one or more targets (task names, service names, quoted globs matched
-against both, or a run ID), stops only those; the daemon keeps running. For a
-service, every live instance is cancelled and its slots stop refilling until a
-`runwisp start`/`restart` or a daemon restart. For a task, the active run is
-cancelled and anything queued is dropped, but its cron schedule keeps firing
-(use [`runwisp pause`](#runwisp-pause) to skip it). A run ID stops only that
-run, wherever it came from. Stopping something that isn't running says so and
-exits `0`.
+against both, or a run ID), stops only those; the daemon keeps running.
+
+- A service stops every instance, and stays stopped until `runwisp start`,
+  `runwisp restart`, or a daemon restart.
+- A task's active run is stopped and its queued runs are dropped. Its cron
+  schedule keeps firing; use [`runwisp pause`](#runwisp-pause) to stop that.
+- A run ID stops only that run.
+
+Stopping something that isn't running says so and exits `0`.
 
 | Flag         | Description                                                                                                                                                                                                                                                                                                                                                                   |
 | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -458,9 +462,11 @@ Converts existing config into RunWisp TOML and prints it to stdout. Reads files
 or stdin. With neither, `import supervisord` reads
 `/etc/supervisor/supervisord.conf` or `/etc/supervisord.conf`. `import systemd`
 also takes a bare unit name and finds it in `/etc/systemd/system`,
-`/run/systemd/system`, `/usr/lib/systemd/system` or `~/.config/systemd/user`. Anything that doesn't map cleanly becomes a `# TODO` comment. Import
-never disables the source, so turn the old job off before starting RunWisp or it
-runs twice.
+`/run/systemd/system`, `/usr/lib/systemd/system` or `~/.config/systemd/user`.
+
+Anything that has no RunWisp equivalent becomes a `# TODO` comment. Import never
+disables the source, so turn the old job off before starting RunWisp or it runs
+twice.
 
 | Subcommand            | Converts                                                                                  |
 | --------------------- | ----------------------------------------------------------------------------------------- |
@@ -515,9 +521,9 @@ runwisp takeover
 ```
 
 Replaces the system cron in one step: writes a config that reads your crontabs,
-installs RunWisp as a system service, masks cron (and anacron), and starts RunWisp. Needs root
-and systemd. Run without root, it re-runs itself with sudo. See
-[From cron](/coming-from/cron/).
+installs RunWisp as a system service, masks cron (and anacron), and starts
+RunWisp. Needs root and systemd. Run without root, it re-runs itself with sudo.
+See [From cron](/coming-from/cron/).
 
 | Flag                        | Description                                               |
 | --------------------------- | --------------------------------------------------------- |
@@ -607,10 +613,10 @@ runwisp upgrade --yes --restart=idle
 Upgrades RunWisp to the latest stable release the same way you installed it.
 A Homebrew install runs `brew upgrade runwisp`, a `.deb` or `.rpm` install runs
 apt or dnf through `sudo`, and a global npm, bun, pnpm, or yarn install runs
-that package manager. An install from the script or a
-tar.gz downloads the release from GitHub, checks its SHA-256, and replaces the
-binary in place. For Docker, `npx`, and an npm install inside a project, it
-prints how to upgrade instead.
+that package manager. An install from the script or a tar.gz downloads the
+release from GitHub, checks its SHA-256, and replaces the binary in place. For
+Docker, `npx`, and an npm install inside a project, it prints how to upgrade
+instead.
 
 A running daemon keeps the old version until it restarts. Upgrade asks
 whether to restart it `now`, when `idle` (once no task runs are active;
@@ -670,8 +676,8 @@ lives in a temp directory that's deleted when the daemon stops.
 
 ### `runwisp station`
 
-Starts the daemon connected to a [RunWisp Station](https://runwisp.com/station) control plane instead of
-scheduling locally. Needs `RUNWISP_STATION_TOKEN`. Flags: `--token`, `--url`,
+Starts the daemon connected to a [RunWisp Station](https://runwisp.com/station)
+control plane instead of scheduling locally. Needs `RUNWISP_STATION_TOKEN`. Flags: `--token`, `--url`,
 `--env-file` (default `.env`), `--no-tui`. `runwisp demo --station` takes the
 same flags.
 
@@ -681,8 +687,8 @@ same flags.
   database and uses it from then on. Configuring a different token than the one
   it replaced makes the daemon use yours again.
 
-Without `RUNWISP_ALLOW`, the Station can watch runs and trigger the tasks in
-your `runwisp.toml`, nothing more. `RUNWISP_ALLOW` is a comma-separated list
+Without `RUNWISP_ALLOW`, the Station can only watch runs and trigger the tasks
+in your `runwisp.toml`. `RUNWISP_ALLOW` is a comma-separated list
 that grants more:
 
 | Item               | Grants                                                                                                                                                                                                                                          |
