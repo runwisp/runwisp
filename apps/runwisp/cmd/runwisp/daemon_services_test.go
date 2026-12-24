@@ -4,8 +4,10 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -111,6 +113,22 @@ func TestInitTaskManager_PopulatesTasksMap(t *testing.T) {
 	require.Len(t, tasksMap, 2)
 	assert.Contains(t, tasksMap, "alpha")
 	assert.Contains(t, tasksMap, "beta")
+}
+
+// A run can be deleted while its retry waits, which is no fault to report.
+func TestPersistRun_DeletedRunIsNoError(t *testing.T) {
+	_, db := daemonServicesTestEnv(t)
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	persistRun(t.Context(), db, &model.Run{ID: ulid.Make().String(), TaskName: "gone", Status: model.PhaseEnded}, false)
+	assert.Empty(t, logs.String())
+
+	require.NoError(t, db.Close())
+	persistRun(t.Context(), db, &model.Run{ID: ulid.Make().String(), TaskName: "lost", Status: model.PhaseEnded}, false)
+	assert.Contains(t, logs.String(), "Failed to persist run")
 }
 
 func TestInitRetentionCleaner_StartsAndStops(t *testing.T) {

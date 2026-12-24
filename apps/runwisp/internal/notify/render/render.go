@@ -89,6 +89,8 @@ func funcMap(ctx TemplateContext) template.FuncMap {
 		"tgEscape":      tgEscape,
 		"slackEsc":      slackEscape,
 		"slackCode":     slackCode,
+		"discordEsc":    discordEscape,
+		"discordCode":   breakFences,
 		"timeRFC":       func(t time.Time) string { return t.Format(time.RFC3339) },
 		"emoji":         severityEmoji,
 		"statusEmoji":   statusEmoji,
@@ -156,10 +158,20 @@ func slackEscape(s string) string {
 	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(s)
 }
 
-// slackCode escapes s for a ``` block. Slack has no escape for a backtick, so
-// each is followed by a zero-width space and no run of three closes the block.
 func slackCode(s string) string {
-	return strings.ReplaceAll(slackEscape(s), "`", "`\u200b")
+	return breakFences(slackEscape(s))
+}
+
+// breakFences keeps s from closing the ``` block it is put in. Slack and Discord
+// have no escape for a backtick there, so a zero-width space follows each.
+func breakFences(s string) string {
+	return strings.ReplaceAll(s, "`", "`\u200b")
+}
+
+// discordEscape shows s as it is, so a command an agent asks to run doesn't lose
+// its * and _ to Markdown.
+func discordEscape(s string) string {
+	return strings.NewReplacer(`\`, `\\`, "*", `\*`, "_", `\_`, "~", `\~`, "`", "\\`", "|", `\|`, "[", `\[`, "<", `\<`, ">", `\>`, "#", `\#`).Replace(s)
 }
 
 func severityEmoji(s notify.Severity) string {

@@ -98,3 +98,13 @@ func TestTaskRegistry_ConcurrentReadWrite(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+// The scheduler keeps reading the map the registry was made from.
+func TestTaskRegistry_LeavesTheCallersMapAlone(t *testing.T) {
+	boot := map[string]*model.Task{"old": {Name: "old"}}
+	reg := NewTaskRegistry(boot)
+	reg.Set(&model.Task{Name: "new"})
+	reg.Delete("old")
+	assert.Len(t, boot, 1)
+	assert.Contains(t, boot, "old")
+}

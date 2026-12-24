@@ -93,9 +93,13 @@ func (c *Cutover) checkReload(ctx context.Context, p Plan, out io.Writer) error 
 	}
 	fmt.Fprintln(out, "Checking that the running daemon accepts the config...")
 	if err := c.deps.Reload(ctx); err != nil {
+		title, jobs := "the running daemon did not take the config, so cron was not retired", "Cron still runs its jobs."
+		if p.Evidence.CronMasked {
+			title, jobs = "the running daemon did not take the config", "Cron stays retired, and the daemon keeps the config it has."
+		}
 		return &UserError{
-			Title: "the running daemon did not take the config, so cron was not retired",
-			Details: err.Error() + "\n\nCron still runs its jobs. Fix the cause, or restart RunWisp " +
+			Title: title,
+			Details: err.Error() + "\n\n" + jobs + " Fix the cause, or restart RunWisp " +
 				"if the change needs that, then run takeover again.",
 		}
 	}

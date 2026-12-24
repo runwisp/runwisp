@@ -29,13 +29,14 @@ describe("RunDeepLink", () => {
             upsert,
         );
 
+        expect(link.isPending("A")).toBe(true); // before the lookup starts
         link.resolve("A", loaded);
         link.resolve("B", loaded);
         lookups.get("A")?.reject(new Error("404"));
         await Promise.resolve();
         await Promise.resolve();
 
-        expect(link.pending).toBe(true);
+        expect(link.isPending("B")).toBe(true);
         expect(link.notFound).toBe(false);
 
         const b = makeRun("B");
@@ -43,7 +44,7 @@ describe("RunDeepLink", () => {
         await Promise.resolve();
         await Promise.resolve();
 
-        expect(link.pending).toBe(false);
+        expect(link.isPending("B")).toBe(false);
         expect(link.notFound).toBe(false);
         expect(upsert).toHaveBeenCalledExactlyOnceWith(b);
     });
@@ -58,8 +59,22 @@ describe("RunDeepLink", () => {
         await Promise.resolve();
 
         expect(link.notFound).toBe(true);
-        expect(link.pending).toBe(false);
+        expect(link.isPending("GONE")).toBe(false);
         link.resolve("GONE", loaded);
         expect(fetchRun).toHaveBeenCalledOnce();
+    });
+
+    it("is pending as soon as the list lacks the run", async () => {
+        const link = new RunDeepLink(() => Promise.resolve(makeRun("OLD")), vi.fn());
+        link.resolve("OLD", [makeRun("OLD")]);
+        expect(link.isPending("OLD")).toBe(true); // should the list drop it next
+
+        link.resolve("OLD", loaded);
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(link.isPending("OLD")).toBe(false); // the filters hide it
+
+        link.resolve("OLD", []); // a new filter
+        expect(link.isPending("OLD")).toBe(true);
     });
 });

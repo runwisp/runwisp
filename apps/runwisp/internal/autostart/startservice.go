@@ -82,6 +82,9 @@ func (s *systemdInstaller) startService(ctx context.Context, opts InstallOptions
 // awaitStart polls the unit until opts.Ready says the daemon answers, or systemd
 // shows that it crashed, or the wait runs out.
 func (s *systemdInstaller) awaitStart(ctx context.Context, opts InstallOptions, out io.Writer) startOutcome {
+	// A unit that was crash-looping has its own `enable --now` counted as a
+	// restart, so only those after the first look are crashes.
+	restarts := -1
 	for attempt := range startPollAttempts {
 		if attempt > 0 {
 			s.deps.Sleep(startPollInterval)
@@ -93,11 +96,14 @@ func (s *systemdInstaller) awaitStart(ctx context.Context, opts InstallOptions, 
 			fmt.Fprintln(out, "Waiting for RunWisp to start...")
 		}
 		st, err := s.probeServiceRun(ctx, opts.System)
+		if err == nil && restarts < 0 {
+			restarts = st.restarts
+		}
 		switch {
 		case err != nil:
 		case st.active == "active" && (opts.Ready == nil || opts.Ready(ctx, st.mainPID)):
 			return startReady
-		case st.crashed():
+		case st.crashed(restarts):
 			return startCrashed
 		}
 	}
@@ -114,10 +120,10 @@ type serviceRunState struct {
 
 // crashed reports a unit whose process ended after `enable --now` started it.
 // Only meaningful for a unit that isn't ready: a healthy one may have restarted
-// at some point too.
-func (st serviceRunState) crashed() bool {
+// at some point too. restarts is how many systemd had counted at first.
+func (st serviceRunState) crashed(restarts int) bool {
 	return st.active == "failed" || st.active == "inactive" ||
-		strings.HasPrefix(st.sub, "auto-restart") || st.restarts > 0
+		strings.HasPrefix(st.sub, "auto-restart") || st.restarts > restarts
 }
 
 func (s *systemdInstaller) probeServiceRun(ctx context.Context, systemWide bool) (serviceRunState, error) {

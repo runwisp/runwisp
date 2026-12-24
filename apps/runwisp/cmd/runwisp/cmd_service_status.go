@@ -118,11 +118,15 @@ func withInstalledUnitArgs(opts autostart.InstallOptions) autostart.InstallOptio
 // or RUNWISP_* variable, so the unit is checked against those.
 func explicitServiceFlags(cmd *cobra.Command) bool {
 	for _, name := range []string{"config", "data", "host", "port"} {
-		if cmd.Flags().Changed(name) || os.Getenv("RUNWISP_"+strings.ToUpper(name)) != "" {
+		if namedByCaller(cmd, name) {
 			return true
 		}
 	}
 	return false
+}
+
+func namedByCaller(cmd *cobra.Command, flag string) bool {
+	return cmd.Flags().Changed(flag) || os.Getenv("RUNWISP_"+strings.ToUpper(flag)) != ""
 }
 
 func renderServiceStatus(w io.Writer, st autostart.Status) int {

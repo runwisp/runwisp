@@ -358,9 +358,9 @@ func (s *systemdInstaller) takeOverCronIfRequested(ctx context.Context, opts Ins
 	if !opts.TakeOverCron {
 		return "", nil
 	}
-	cronPrior, stopped, err := s.stopAndMaskCron(ctx, plan.CronUnit, plan.cronPrior, out)
+	cronPrior, touched, err := s.stopAndMaskCron(ctx, plan.CronUnit, plan.cronPrior, out)
 	if err != nil {
-		if stopped {
+		if touched {
 			s.rollbackCronTakeover(ctx, opts, plan, cronPrior, out)
 		}
 		return "", fmt.Errorf("take over cron: %w", err)

@@ -13,8 +13,9 @@ import type { Run } from "@runwisp/common";
  */
 export class RunDeepLink {
     #notFound = $state(false);
-    #pendingId = $state<string | null>(null);
-    #checkedMissingId: string | null = null;
+    /** The link whose lookup finished while the list lacked it. */
+    #settledId = $state<string | null>(null);
+    #lookupId: string | null = null;
     readonly #fetchRun: (runId: string) => Promise<Run>;
     readonly #upsert: (run: Run) => void;
 
@@ -28,31 +29,30 @@ export class RunDeepLink {
         return this.#notFound;
     }
 
-    /** The deep-linked run is being fetched, so callers show a loading state. */
-    get pending(): boolean {
-        return this.#pendingId !== null;
+    /**
+     * A link missing from the list isn't looked up yet, so callers show a
+     * loading state. True from the render that lacks the run, not from the
+     * effect after it: a stand-in run swapped out mid-render crashes Svelte.
+     */
+    isPending(runId: string): boolean {
+        return this.#settledId !== runId;
     }
 
     /** Call from an $effect with the current link and the loaded runs. */
     resolve(runId: string | null, items: readonly Run[]): void {
-        if (!runId) {
+        // An empty list is loading (a new filter), so look the link up again after it.
+        if (!runId || items.length === 0 || items.some((r) => r.id === runId)) {
             this.#notFound = false;
-            this.#pendingId = null;
-            this.#checkedMissingId = null;
+            this.#settledId = null;
+            this.#lookupId = null;
             return;
         }
-        if (items.length === 0) return;
-        if (items.some((r) => r.id === runId)) {
-            this.#notFound = false;
-            this.#pendingId = null;
-            return;
-        }
-        if (this.#checkedMissingId === runId) return;
-        if (untrack(() => this.#pendingId) === runId) return; // already fetching
+        if (untrack(() => this.#settledId) === runId || this.#lookupId === runId) return;
         // A new id: clear a not-found latched by a previous dead link so it
         // doesn't flash "Run not found" for this (possibly valid) run.
         this.#notFound = false;
-        this.#pendingId = runId;
+        this.#settledId = null;
+        this.#lookupId = runId;
         void this.#lookup(runId);
     }
 
@@ -63,13 +63,10 @@ export class RunDeepLink {
         } catch {
             // Not found / not authorized is treated as missing.
         }
-        if (this.#pendingId !== runId) return; // a newer link superseded this one
-        this.#pendingId = null;
-        if (run) {
-            this.#upsert(run);
-            return;
-        }
-        this.#checkedMissingId = runId;
-        this.#notFound = true;
+        if (this.#lookupId !== runId) return; // a newer link superseded this one
+        this.#lookupId = null;
+        this.#settledId = runId;
+        if (run) this.#upsert(run);
+        else this.#notFound = true;
     }
 }

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import { untrack } from "svelte";
 import type { Run } from "@runwisp/common";
 import { createRunActions } from "./run-actions";
 import type { LiveRuns } from "./live-runs.svelte";
@@ -27,26 +28,24 @@ interface RunSelectionOptions {
  */
 export function createRunSelection(opts: RunSelectionOptions) {
     const { source, deepLink } = opts.live;
-    let userSelectedRunId = $state<string | null>(null);
+    let userSelectedRunId = $state<string | null>(untrack(() => opts.getInitialRunId()));
     // The run the fallback landed on. It stays put while it's in the list, so a
     // run started elsewhere (a schedule, the CLI) doesn't yank the view to it;
     // only a run triggered here is picked, via getSelectRunId.
     let autoRunId = $state<string | null>(null);
 
-    // The deep-linked run genuinely doesn't exist: its id is the current URL
-    // selection, the fetch confirmed it missing, and it isn't in the list. Show
-    // a "not found" panel rather than silently falling back to another run
-    // while the URL still points at the dead id.
-    const deepLinkMissing = $derived(
-        deepLink.notFound &&
-            userSelectedRunId !== null &&
+    // The URL's run, while it's selected but the loaded list lacks it.
+    const unlistedLink = $derived(
+        source.items.length > 0 &&
             userSelectedRunId === opts.getInitialRunId() &&
-            !source.items.some((r) => r.id === userSelectedRunId),
+            !source.items.some((r) => r.id === userSelectedRunId)
+            ? userSelectedRunId
+            : null,
     );
-
-    const deepLinkPending = $derived(
-        deepLink.pending && userSelectedRunId === opts.getInitialRunId(),
-    );
+    // Confirmed missing: show a "not found" panel rather than silently falling
+    // back to another run while the URL still points at the dead id.
+    const deepLinkMissing = $derived(unlistedLink !== null && deepLink.notFound);
+    const deepLinkPending = $derived(unlistedLink !== null && deepLink.isPending(unlistedLink));
 
     const selectedRunId = $derived.by(() => {
         const items = source.items;

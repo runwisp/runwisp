@@ -167,8 +167,8 @@ func keepRecordedPriors(units, priors, recordedUnits, recordedPriors string) str
 //
 // priors is the state each unit was in beforehand, for a rollback; recorded, the
 // plan's own list, decides for a masked unit, as the mask may be RunWisp's own.
-// stopped false means cron was never touched, so the caller must not roll back.
-func (s *systemdInstaller) stopAndMaskCron(ctx context.Context, units, recorded string, out io.Writer) (priors string, stopped bool, err error) {
+// touched false means nothing was stopped, so the caller must not roll back.
+func (s *systemdInstaller) stopAndMaskCron(ctx context.Context, units, recorded string, out io.Writer) (priors string, touched bool, err error) {
 	names, planned := strings.Fields(units), strings.Fields(recorded)
 	states := make([]string, 0, len(names))
 	for i, unit := range names {
@@ -187,15 +187,15 @@ func (s *systemdInstaller) stopAndMaskCron(ctx context.Context, units, recorded 
 	fmt.Fprintf(out, "Stopping %s\n", units)
 	// Cron is always a system unit, whichever manager RunWisp runs under.
 	if _, stderr, err := s.runSystemctl(ctx, true, append([]string{"stop"}, names...)...); err != nil {
-		return priors, false, fmt.Errorf("systemctl stop %s: %w: %s", units, err, string(stderr))
+		// systemctl stops the units it can before it fails on another.
+		return priors, true, fmt.Errorf("systemctl stop %s: %w: %s", units, err, string(stderr))
 	}
-	stopped = true
 
 	fmt.Fprintf(out, "Masking %s\n", units)
 	if _, stderr, err := s.runSystemctl(ctx, true, append([]string{"mask"}, names...)...); err != nil {
-		return priors, stopped, fmt.Errorf("systemctl mask %s: %w: %s", units, err, string(stderr))
+		return priors, true, fmt.Errorf("systemctl mask %s: %w: %s", units, err, string(stderr))
 	}
-	return priors, stopped, nil
+	return priors, true, nil
 }
 
 // restoreCron puts each unit back to its prior state. unmask alone restores
@@ -223,17 +223,19 @@ func (s *systemdInstaller) restoreCron(ctx context.Context, units, priors string
 		return nil
 	}
 	fmt.Fprintf(out, "Unmasking %s\n", strings.Join(unmask, " "))
+	var unmaskErr error
 	if _, stderr, err := s.runSystemctl(ctx, true, append([]string{"unmask"}, unmask...)...); err != nil {
-		return fmt.Errorf("systemctl unmask %s: %w: %s", strings.Join(unmask, " "), err, string(stderr))
+		unmaskErr = fmt.Errorf("systemctl unmask %s: %w: %s", strings.Join(unmask, " "), err, string(stderr))
 	}
 	if len(start) == 0 {
-		return nil
+		return unmaskErr
 	}
+	// Also after a failed unmask: one broken unit must not keep the others down.
 	fmt.Fprintf(out, "Starting %s\n", strings.Join(start, " "))
 	if _, stderr, err := s.runSystemctl(ctx, true, append([]string{"start"}, start...)...); err != nil {
-		return fmt.Errorf("systemctl start %s: %w: %s", strings.Join(start, " "), err, string(stderr))
+		return errors.Join(unmaskErr, fmt.Errorf("systemctl start %s: %w: %s", strings.Join(start, " "), err, string(stderr)))
 	}
-	return nil
+	return unmaskErr
 }
 
 // restartsAny reports whether restoreCron would start any unit; no recorded
@@ -288,9 +290,9 @@ func (s *systemdInstaller) reassertCronTakeover(ctx context.Context, opts Instal
 		return s.startService(ctx, opts, plan, plan.cronPrior, out)
 	}
 	fmt.Fprintf(out, "%s is back since the take-over, so RunWisp retires it again.\n", plan.CronUnit)
-	cronPrior, stopped, err := s.stopAndMaskCron(ctx, plan.CronUnit, plan.cronPrior, out)
+	cronPrior, touched, err := s.stopAndMaskCron(ctx, plan.CronUnit, plan.cronPrior, out)
 	if err != nil {
-		if stopped {
+		if touched {
 			s.rollbackCronTakeover(ctx, opts, plan, cronPrior, out)
 		}
 		return fmt.Errorf("take over cron: %w", err)

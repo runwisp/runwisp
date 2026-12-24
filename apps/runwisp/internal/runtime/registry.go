@@ -18,12 +18,12 @@ type TaskRegistry struct {
 	tasks map[string]*model.Task
 }
 
-// NewTaskRegistry takes ownership of the map.
+// NewTaskRegistry copies the map: the scheduler reads the caller's under its own
+// lock, and Go aborts the daemon when a reload writes to it meanwhile.
 func NewTaskRegistry(tasks map[string]*model.Task) *TaskRegistry {
-	if tasks == nil {
-		tasks = make(map[string]*model.Task)
-	}
-	return &TaskRegistry{tasks: tasks}
+	own := make(map[string]*model.Task, len(tasks))
+	maps.Copy(own, tasks)
+	return &TaskRegistry{tasks: own}
 }
 
 func (r *TaskRegistry) Get(name string) (*model.Task, bool) {

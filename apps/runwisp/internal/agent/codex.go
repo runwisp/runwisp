@@ -84,10 +84,7 @@ type codexItem struct {
 	} `json:"commandActions"`
 
 	// fileChange
-	Changes []struct {
-		Path string `json:"path"`
-		Diff string `json:"diff"`
-	} `json:"changes"`
+	Changes []codexChange `json:"changes"`
 
 	// mcpToolCall
 	Server    string          `json:"server"`
@@ -101,6 +98,28 @@ type codexItem struct {
 	} `json:"error"`
 
 	Query string `json:"query"` // webSearch
+}
+
+// codexChange is one file of a fileChange. Kind matters to whoever allows it:
+// adding and deleting a file have the same diff, its whole content.
+type codexChange struct {
+	Path string `json:"path"`
+	Kind struct {
+		Type     string `json:"type"`
+		MovePath string `json:"move_path"`
+	} `json:"kind"`
+	Diff string `json:"diff"`
+}
+
+func (c codexChange) describe() string {
+	what := c.Path
+	if c.Kind.Type == "add" || c.Kind.Type == "delete" {
+		what = c.Kind.Type + " " + what
+	}
+	if c.Kind.MovePath != "" {
+		what += " -> " + c.Kind.MovePath
+	}
+	return what
 }
 
 func (item codexItem) call() string {
@@ -423,7 +442,7 @@ func (item codexItem) show(bl *model.ChatBlock) {
 	case "fileChange":
 		var paths, diffs []string
 		for _, c := range item.Changes {
-			paths, diffs = append(paths, c.Path), append(diffs, c.Diff)
+			paths, diffs = append(paths, c.describe()), append(diffs, c.Diff)
 		}
 		bl.Tool, bl.Input, bl.Output = "Edit", strings.Join(paths, ", "), strings.Join(diffs, "\n")
 	case "mcpToolCall":

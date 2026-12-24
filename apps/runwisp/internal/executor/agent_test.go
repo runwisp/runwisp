@@ -227,6 +227,7 @@ func TestRequestTextIsNoAgentCommand(t *testing.T) {
 		name, prompt, reply, value, sent string
 	}{
 		{name: "reply", reply: " /config verbose=true", sent: "My message:  /config verbose=true"},
+		{name: "byte order mark", reply: "\ufeff /model opus", sent: "My message: \ufeff /model opus"},
 		{name: "param", prompt: "${ASK}", value: "/model opus", sent: "My message: /model opus"},
 		{name: "skill in the TOML", prompt: "/review ${ASK}", value: "main", sent: "/review main"},
 	} {
@@ -284,10 +285,13 @@ func (b slowBuild) Start(context.Context, *model.Task, *model.Run, model.Executi
 // A container's timeout starts once it runs, and an agent after it doesn't
 // change that or pay for the build.
 func TestAgentTimeoutSkipsTheContainerBuild(t *testing.T) {
-	task := &model.Task{Run: "true", Timeout: new(time.Second)}
+	t.Parallel()
+	// Wide enough that a busy machine can still start the fake agent in time.
+	timeout := 5 * time.Second
+	task := &model.Task{Run: "true", Timeout: &timeout}
 	f := newAgentFixture(t, task, fakeAnswer)
 	task.ExecutionDef = &model.ContainerExecution{Script: "true", BaseImage: "alpine"}
-	f.exec = New(Options{LogDir: f.logDir, EventBus: events.NewEventBus(), Docker: slowBuild{1500 * time.Millisecond}})
+	f.exec = New(Options{LogDir: f.logDir, EventBus: events.NewEventBus(), Docker: slowBuild{timeout + 500*time.Millisecond}})
 	f.exec.SetAgentHooks(f.hooks)
 	assert.Equal(t, model.ReasonSuccess, f.execute(task).EndReason())
 	assert.Contains(t, f.read("message"), `"content":"why?`)

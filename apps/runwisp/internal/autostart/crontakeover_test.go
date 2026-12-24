@@ -268,11 +268,9 @@ func TestApplyInstall_TakeOverCron_NoRestartWhenCronWasAlreadyStopped(t *testing
 	assert.NotContains(t, out.String(), "Starting cron.service")
 }
 
-// TestApplyInstall_TakeOverCron_NoRollbackOnStopFailure is the B2 correction:
-// a failed `systemctl stop` means cron was never actually stopped or masked,
-// so there is nothing for the rollback to undo. Unmasking (or starting) a
-// unit that was never touched would just poke cron for no reason.
-func TestApplyInstall_TakeOverCron_NoRollbackOnStopFailure(t *testing.T) {
+// `systemctl stop crond anacron` stops crond and still fails when anacron can't
+// be stopped, so a failed stop has to start cron again.
+func TestApplyInstall_TakeOverCron_RollsBackOnStopFailure(t *testing.T) {
 	inst, _, cmd, opts := newTakeOverInstaller(t)
 
 	expectUnitProbe(cmd, "cron.service", "loaded\nactive\nenabled\n")
@@ -280,14 +278,17 @@ func TestApplyInstall_TakeOverCron_NoRollbackOnStopFailure(t *testing.T) {
 	expectUnitProbe(cmd, "cron.service", "loaded\nactive\nenabled\n")
 	cmd.Expect("systemctl", []string{"stop", "cron.service"},
 		nil, []byte("Failed to stop unit: access denied"), assertErrFake("stop failed"))
+	// One broken unit must not keep cron down either.
+	cmd.Expect("systemctl", []string{"unmask", "cron.service"},
+		nil, []byte("Failed to unmask unit"), assertErrFake("unmask failed"))
+	expectSystemctl(cmd, "start", "cron.service")
 
 	out := &bytes.Buffer{}
 	err := inst.Install(context.Background(), opts, out)
 	require.Error(t, err)
-	assert.Zero(t, cmd.Remaining(), "no mask, unmask, or start scripted — none must be attempted")
+	assert.Zero(t, cmd.Remaining(), "rollback must run every scripted call")
 	assert.NotContains(t, out.String(), "Masking")
-	assert.NotContains(t, out.String(), "Unmasking")
-	assert.NotContains(t, out.String(), "Starting cron.service")
+	assert.Contains(t, out.String(), "Starting cron.service")
 }
 
 // TestApplyInstall_TakeOverCron_NoRollbackOnProbeFailure is the other half:
@@ -384,10 +385,9 @@ func TestInstall_NoopReassertRollsBackOnMaskFailure(t *testing.T) {
 	assert.Contains(t, out.String(), "Starting cron.service")
 }
 
-// TestInstall_NoopReassertNoRollbackOnStopFailure is the reassert-path half of
-// the same B2 correction: a failed `systemctl stop` during the repair means
-// cron was never actually stopped or masked, so there is nothing to roll back.
-func TestInstall_NoopReassertNoRollbackOnStopFailure(t *testing.T) {
+// TestInstall_NoopReassertRollsBackOnStopFailure is the same for the repair of
+// an earlier take-over.
+func TestInstall_NoopReassertRollsBackOnStopFailure(t *testing.T) {
 	inst, fs, cmd, opts := newSystemInstaller(t)
 	opts.TakeOverCron = true
 	takenOverUnitOnDisk(t, inst, fs, opts)
@@ -397,12 +397,15 @@ func TestInstall_NoopReassertNoRollbackOnStopFailure(t *testing.T) {
 	}
 	cmd.Expect("systemctl", []string{"stop", "cron.service"},
 		nil, []byte("Failed to stop unit: access denied"), assertErrFake("stop failed"))
+	// One broken unit must not keep cron down either.
+	cmd.Expect("systemctl", []string{"unmask", "cron.service"},
+		nil, []byte("Failed to unmask unit"), assertErrFake("unmask failed"))
+	expectSystemctl(cmd, "start", "cron.service")
 
 	out := &bytes.Buffer{}
 	require.Error(t, inst.Install(context.Background(), opts, out))
-	assert.Zero(t, cmd.Remaining(), "no mask, unmask, or start scripted — none must be attempted")
-	assert.NotContains(t, out.String(), "Unmasking")
-	assert.NotContains(t, out.String(), "Starting cron.service")
+	assert.Zero(t, cmd.Remaining(), "rollback must run every scripted call")
+	assert.Contains(t, out.String(), "Starting cron.service")
 }
 
 // TestInstall_NoopReassertNoRollbackOnProbeFailure covers the probe-failure
@@ -1018,8 +1021,9 @@ func TestApplyInstall_TakeOverCron_WaitsForReady(t *testing.T) {
 	expectSystemctl(cmd, "stop", "cron.service")
 	expectSystemctl(cmd, "mask", "cron.service")
 	expectSystemctl(cmd, "enable", "--now", "runwisp.service")
+	// 1 already, as it crash-looped before this start.
 	for range 3 {
-		expectServiceRun(cmd, "ActiveState=active\nSubState=running\nNRestarts=0\nMainPID=41\n")
+		expectServiceRun(cmd, "ActiveState=active\nSubState=running\nNRestarts=1\nMainPID=41\n")
 	}
 
 	out := &bytes.Buffer{}
