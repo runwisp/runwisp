@@ -22,9 +22,9 @@ agent_when = "failure"
 notify     = ["slack-ops"]
 ```
 
-While the backup works, no agent starts. When it fails, Claude gets the
-command's output, finds out why, and says how to fix it. The failure
-notification quotes that answer.
+The agent starts only when the backup fails. Claude gets the command's output,
+looks for the cause, and suggests a fix. The failure notification quotes that
+answer.
 
 ## Set it up
 
@@ -59,9 +59,9 @@ secrets = { ANTHROPIC_API_KEY = "${ANTHROPIC_API_KEY}" }
 
 ## Check first, then ask
 
-Without `agent_when`, the agent starts only when the command succeeds. So a
-script can decide whether there is anything to do, and its output is what the
-agent works with:
+Without `agent_when`, the agent starts only when the command succeeds. Use a
+script to decide whether there is anything to do; the agent works with its
+output:
 
 ```toml title="runwisp.toml"
 [tasks.review-pr]
@@ -77,8 +77,8 @@ prompt      = "Review pull request ${PR}. List real bugs only."
 - The agent gets the exit code, the duration, and the last 32 KB of output, with
   your [secrets](/configuration/tasks/#secrets) hidden. If there was more, it
   also gets the path of the log.
-- A check that often says no would turn runs red. `failures = ["-failed"]` keeps
-  them quiet.
+- If the check often fails on purpose, set `failures = ["-failed"]` so those runs
+  don't count as failures.
 
 ## Ask on a schedule
 
@@ -104,19 +104,19 @@ one. [`notify`](/configuration/tasks/#notify) covers failed runs, and a
 
 ## Read and reply
 
-A finished chat shows the answer first. The steps the agent took are folded into
-one line above it. **Log** (<kbd>c</kbd> in the TUI) shows the same run as plain
+A finished chat shows the answer, with the steps the agent took folded into one
+line above it. **Log** (<kbd>c</kbd> in the TUI) shows the same run as plain
 text, which is also what search and downloads use.
 
-Your reply goes on in the same session. It is a run of its own, and it doesn't
-run the command again.
+A reply continues the same session. It is a run of its own, and it doesn't run
+the command again.
 
 - You can write while the agent works. The message is sent when it finishes. To
-  change its course sooner, stop the run and reply.
-- A reply starts at once. It ignores
+  interrupt the agent, stop the run and reply.
+- A reply starts at once, whatever
   [`on_overlap`](/configuration/tasks/#on_overlap) and
-  [`max_concurrent`](/configuration/tasks/#max_concurrent), so it never holds up
-  a scheduled run.
+  [`max_concurrent`](/configuration/tasks/#max_concurrent) say, and never holds
+  up a scheduled run.
 - A reply sends no notifications, unless the agent asks for your approval.
 - A reply that starts with `/` is sent as plain text. It can't run a Claude Code
   command or skill; only a `prompt` in your config can.
@@ -160,9 +160,9 @@ on from there. While it waits, the agent still counts towards
 
 ## Memory
 
-An agent takes a few hundred megabytes, but only while it works. Its process,
-and everything it started, is gone when the run ends, and a chat waiting for
-your reply is a file on disk.
+An agent takes a few hundred megabytes while it works. Its process, and
+everything it started, is gone when the run ends. A chat waiting for your reply
+uses no memory.
 
 At most two agents work at the same time; change it with
 [`max_agents`](/configuration/daemon/#max_agents). The others wait, and their

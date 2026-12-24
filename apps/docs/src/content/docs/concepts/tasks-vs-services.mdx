@@ -5,10 +5,8 @@ title: Tasks and services
 description: The difference between a [tasks.*] and a [services.*] block, and how to pick one for commands that could be either.
 ---
 
-RunWisp runs two kinds of work. A **task** runs and exits: a backup, a report,
-a health probe. A **service** is meant to stay up: a queue worker, an agent, a
-server. If the command exits on its own when it's done, it's a task. If it runs
-until you stop it, it's a service.
+A **task** runs and exits on its own: a backup, a report, a health probe. A
+**service** runs until you stop it: a queue worker, a bot, a server.
 
 ```toml title="runwisp.toml"
 [tasks.backup-db]
@@ -19,9 +17,6 @@ run  = "pg_dump app | gzip > /backups/app.sql.gz"
 instances = 2
 run       = "node worker.js"
 ```
-
-If you find yourself writing `while true; do ...; done` in a task, make it a
-service (or see [a polling loop](#a-polling-loop) below).
 
 ## What's different
 
@@ -60,29 +55,28 @@ runs that may overlap. A service uses
 - **`instances = 4`** on a queue worker. Four processes stay connected to the
   queue, and RunWisp restarts any one that exits.
 
-Get this backwards and it goes wrong in a predictable way. A long-lived worker
-written as a task holds its slot while the queue backs up. A 30-second job
-written as a service gets restarted over and over.
+A worker that never exits holds its slot forever if you write it as a task. A
+30-second job written as a service is restarted over and over.
 
-## Choosing on the edge cases
+## Edge cases
 
 ### A polling loop
 
 `while true; do work; sleep 60; done` is usually better as a task with
-[`cron = "* * * * *"`](/configuration/tasks/#cron) and [`on_overlap = "skip"`](/configuration/tasks/#on_overlap). Each poll then gets its own run,
-exit code, and log, so you can see exactly which one failed.
+[`cron = "* * * * *"`](/configuration/tasks/#cron) and
+[`on_overlap = "skip"`](/configuration/tasks/#on_overlap). Each poll then gets
+its own run, exit code, and log, so you can see which one failed.
 
 Keep it a service when the process holds state worth keeping between rounds: a
 queue connection, a websocket, a cache it built in memory.
 
 ### A job you only start by hand
 
-Still a task. Leave out [`cron`](/configuration/tasks/#cron) and start it with
-`runwisp run <name>`, **Run now** in the Web UI, the TUI, or the
-REST API.
+This is a task without [`cron`](/configuration/tasks/#cron). Start it with
+`runwisp run <name>`, or from the Web UI, the TUI, or the REST API.
 
 ### A task that must never overlap
 
-Tasks already queue by default: a new run waits for the previous one to finish.
-If two runs must never even line up, use `on_overlap = "skip"`. See
+Runs of a task don't overlap by default: a new run waits for the previous one to
+finish. To drop the new run instead, set `on_overlap = "skip"`. See
 [Overlapping runs](/concepts/concurrency/).

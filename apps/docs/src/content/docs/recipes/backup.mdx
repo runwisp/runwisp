@@ -8,8 +8,8 @@ head:
       content: "Nightly Postgres backup with failure alerts (RunWisp recipe)"
 ---
 
-A nightly Postgres dump that alerts you when it fails. The same shape works for
-MySQL, SQLite, or anything you can back up from a shell script.
+This task dumps a Postgres database every night and alerts you when the dump
+fails. For another database, change the commands in `run`.
 
 ## The task
 
@@ -46,15 +46,12 @@ echo "Wrote $FILE ($(du -h "$FILE" | cut -f1))"
 
 ## What each setting does
 
-- **[`cron = "30 2 * * *"`](/configuration/tasks/#cron):** off-peak, and off the full hour when other jobs
-  tend to start. The time is the daemon's timezone; see
-  [Scheduling](/concepts/scheduling/).
-- **[`on_overlap = "skip"`](/configuration/tasks/#on_overlap):** if last night's dump is somehow still running, the
-  new one doesn't start. It's recorded as `skipped`, and you get no fresh dump,
-  which is the signal you want.
-- **[`keep_for = "90d"`](/configuration/tasks/#keep_for):** three months of run history and output, long enough
-  to look back after a slow-burning incident.
-  See [`keep_for`](/configuration/tasks/#keep_for).
+- **[`cron = "30 2 * * *"`](/configuration/tasks/#cron):** every day at 02:30 in
+  the daemon's [timezone](/concepts/scheduling/#running-in-another-timezone).
+- **[`on_overlap = "skip"`](/configuration/tasks/#on_overlap):** if last night's
+  dump is still running, the new one doesn't start and is recorded as `skipped`.
+- **[`keep_for = "90d"`](/configuration/tasks/#keep_for):** keeps three months of
+  run history and output. It doesn't delete the dump files.
 - **[`notify`](/configuration/tasks/#notify):** alerts on every run your
   [`failures`](/configuration/tasks/#failures) policy counts as failed. By
   default that includes a timeout, a crash, and a missed run (the daemon was
@@ -65,13 +62,11 @@ echo "Wrote $FILE ($(du -h "$FILE" | cut -f1))"
   its last command. Without `pipefail`, a `pg_dump` that dies halfway leaves a
   truncated file and a green run. `pipefail` is a bash feature; the default
   `/bin/sh` rejects it.
-- **No [`timeout`](/configuration/tasks/#timeout):** a safe limit depends on your database size. The next
-  night's firing already acts as a ceiling. If you want a hard stop, set
-  [`timeout`](/configuration/tasks/#timeout) to about 1.5 times your slowest
+- **No [`timeout`](/configuration/tasks/#timeout):** a safe limit depends on your
+  database size. If you want a hard stop, set it to about 1.5 times your slowest
   dump.
-- **No retries:** a retry five minutes later hides the fact that the database
-  was unreachable at 02:30. Let the alert fire and look at it. Retries suit
-  probes; see [Health checks](/recipes/healthcheck/).
+- **No [retries](/concepts/retries/):** a failed dump needs a look. If yours
+  fails because of a flaky network, set `retry_attempts`.
 
 ## Have the failure explained
 
@@ -90,19 +85,19 @@ See [AI agents](/recipes/ai-agents/).
 
 ## Copying it off the host
 
-A backup on the same disk dies with the host. Add a copy at the end of [`run`](/configuration/tasks/#run):
+If the host's disk fails, dumps on it are lost too. Add a copy at the end of
+[`run`](/configuration/tasks/#run):
 
 ```bash
 aws s3 cp "$FILE" "s3://my-backups/postgres/$(hostname)/" --storage-class GLACIER_IR
 ```
 
-Or make the upload its own task with a later [`cron`](/configuration/tasks/#cron), so a failed upload and a
+Or make the upload its own task with a later `cron`, so a failed upload and a
 failed dump alert separately.
 
 ## Checking that it restores
 
-A backup you've never restored is only a hope. Restore last night's dump into a
-scratch database every morning:
+Restore last night's dump into a scratch database every morning:
 
 ```toml title="runwisp.toml"
 [tasks.backup-restore-test]
@@ -124,5 +119,3 @@ gunzip -c "$LATEST" | pg_restore --no-owner --no-privileges --dbname=app_restore
 psql -h db.internal -U backup -d app_restore_test -c 'SELECT count(*) FROM users'
 """
 ```
-
-If a dump can't be restored, you know within a day.

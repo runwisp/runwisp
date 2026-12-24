@@ -15,11 +15,11 @@ runwisp service install           # system service (Linux, WSL)
 runwisp service install --local   # per-user service (Linux, WSL, macOS)
 ```
 
-The **system service** is what you want on a server. It writes
+Use the **system service** on a server. It writes
 `/etc/systemd/system/runwisp.service`, runs the daemon as root, and starts it
-now. It needs root: run it as yourself and it re-runs itself with sudo.
-There's one per host. It uses `/etc/runwisp/runwisp.toml` and
-`/var/lib/runwisp` unless you pass `--config` or `--data`.
+now. If you aren't root, the command re-runs itself with sudo. A host can have
+one system service. It uses `/etc/runwisp/runwisp.toml` and `/var/lib/runwisp`
+unless you pass `--config` or `--data`.
 
 **`--local`** installs a service that runs as you:
 
@@ -37,9 +37,9 @@ The installer shows what it will do and asks before writing anything (`--yes`
 skips the prompt). It never touches `runwisp.toml`, and re-running it is safe.
 All flags are in the [CLI reference](/reference/cli/#runwisp-service-install).
 
-A few things it checks:
+It also checks:
 
-- **The binary stays put.** The unit points at the binary you ran. A binary in
+- **The binary's location.** The unit points at the binary you ran. A binary in
   `/tmp` or the `go run` cache is refused. Put it somewhere permanent like
   `/usr/local/bin`. A Homebrew install points at `opt/runwisp`, which
   survives `brew upgrade`.
@@ -80,8 +80,7 @@ It exits `0` only when the service is installed, enabled, running, and
 unchanged since install, so you can use it in scripts. See the
 [exit codes](/reference/cli/#runwisp-service-status).
 
-`runwisp status` answers "is the daemon up right now?". `runwisp service status`
-answers "will it come back after a reboot?".
+To check only whether the daemon is up, use `runwisp status`.
 
 ## Stop and restart
 
@@ -91,18 +90,16 @@ runwisp stop      # stop it; it starts again on the next boot
 ```
 
 When the daemon runs under an installed unit, both commands go through
-`systemctl` or `launchctl`, so the service manager always knows the real state.
-They find the installed unit on their own. Pass `--local` only if both a system
-and a per-user unit exist.
+`systemctl` or `launchctl`. They find the unit on their own. Pass `--local` only
+if both a system and a per-user unit exist.
 
 For config edits, [`runwisp reload`](/operations/reload/) is usually enough.
 
 ## A stable Web UI password
 
-A daemon without `RUNWISP_PASSWORD` makes up a new password on every boot. So
-when auth is on and you haven't set one, `service install` generates a password,
-saves it in a `0600` file next to the unit before the service first starts, and
-prints it:
+A daemon without `RUNWISP_PASSWORD` generates a new password on every start. To
+avoid that, `service install` generates one for you, saves it in a `0600` file
+next to the unit, and prints it:
 
 ```
 Generated a Web UI password and saved it to
@@ -173,8 +170,8 @@ that task an [`env_file`](/configuration/tasks/#env_file), or a
 
 ## Running in station mode
 
-To keep a daemon connected to a [RunWisp Station](https://runwisp.com/station) across reboots, install it with
-`--station`:
+To keep a daemon connected to a [RunWisp Station](https://runwisp.com/station)
+across reboots, install it with `--station`:
 
 ```bash
 sudo RUNWISP_ALLOW=station-defaults runwisp service install --station \
@@ -185,9 +182,9 @@ The unit runs `runwisp station --no-tui` instead of `runwisp daemon`. Without
 the flags, `--station` reads `RUNWISP_STATION_URL` and `RUNWISP_STATION_TOKEN`
 from your shell. The token goes into the `0600` `runwisp-env.conf` described
 above, never into the unit, so `--print` and `--dry-run` don't show it.
-[`RUNWISP_ALLOW`](/reference/cli/#runwisp-station) goes into the same file,
-like every other `RUNWISP_*` variable. Station
-mode needs that file, so it isn't available for a macOS LaunchAgent.
+[`RUNWISP_ALLOW`](/reference/cli/#runwisp-station) goes into the same file, like
+every other `RUNWISP_*` variable. Station mode needs that file, so it isn't
+available for a macOS LaunchAgent.
 
 ## macOS
 
@@ -218,7 +215,7 @@ installer tells you to run `runwisp takeover`. See
 
 ## Back up and move
 
-Everything RunWisp knows lives in a few places. Back these up:
+Back these up:
 
 - **The data directory**, `/var/lib/runwisp`: run history in `runwisp.db` (with
   its `runwisp.db-wal` and `runwisp.db-shm` files), run output in `logs/`, and
@@ -266,10 +263,10 @@ runwisp service uninstall --purge   # delete it too
 
 Uninstall stops the daemon, turns off autostart, and removes the unit and the
 password and environment drop-ins RunWisp saved beside it. Your config and data
-directory (run history and logs) stay, and uninstall prints their paths so you can
-delete them yourself. If `takeover` retired cron, uninstall
-gives it back, along with the jobs `promote` moved out of your crontabs. It
-lists the tasks and services that stop running before it asks.
+directory (run history and logs) stay, and uninstall prints their paths. If
+`takeover` retired cron, uninstall gives it back, along with the jobs `promote`
+moved out of your crontabs. It lists the tasks and services that stop running
+before it asks.
 
 `--purge` also deletes the data directory. It asks you to type `delete`, even
 with `--yes`.

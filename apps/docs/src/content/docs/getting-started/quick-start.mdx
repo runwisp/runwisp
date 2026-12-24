@@ -136,9 +136,9 @@ Create a starter with one example task? [Y/n]
 ```
 
 Press <kbd>Enter</kbd>. RunWisp writes the file, starts the daemon, and opens
-the [TUI](/getting-started/tui-tour/). Answer no and
-nothing is written. If the machine has cron jobs, the same prompt offers to
-read them instead; see [From cron](/coming-from/cron/).
+the [TUI](/getting-started/tui-tour/). If you answer no, nothing is written. If
+the machine has cron jobs, the same prompt offers to read them instead; see
+[From cron](/coming-from/cron/).
 
 The starter file has one task and two commented examples:
 
@@ -167,7 +167,7 @@ RunWisp on boot, see [Autostart](/operations/autostart/).
 
 ## 3. Run the example task
 
-All three ways use the same daemon and show up in the same run history.
+Use any of these. They all go through the same daemon and run history.
 
 <Tabs syncKey="surface">
     <TabItem label="TUI" icon="seti:shell">
@@ -202,8 +202,8 @@ press <kbd>Enter</kbd>. Your browser opens the dashboard, already logged in.
 ![TUI Dashboard: sidebar with task groups, right pane showing the Open Web UI row, the Web UI URL, a masked password, and a chart of recent runs.](../../../assets/screenshots/tui-home.png)
 
 The Dashboard also shows the Web UI address (`http://localhost:9477` by
-default) and the generated password. Select the password and
-press <kbd>Enter</kbd> to copy it, for logging in from another browser. To set your own password or turn
+default) and the generated password. To log in from another browser, select the
+password and press <kbd>Enter</kbd> to copy it. To set your own password or turn
 login off, see [Authentication](/operations/auth/).
 
 <Screenshot
@@ -214,6 +214,5 @@ login off, see [Authentication](/operations/auth/).
 :::tip[See it with history]
 `runwisp demo` starts a throwaway instance with a sample config and hundreds
 of past runs. Its data is deleted when the daemon stops (quit the TUI and
-choose **Shut Down**). To look at the Web UI without installing anything, open
-the [live demo](https://demo.runwisp.com).
+choose **Shut Down**).
 :::

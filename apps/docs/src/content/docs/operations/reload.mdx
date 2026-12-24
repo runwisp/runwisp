@@ -5,7 +5,7 @@ title: Reload & restart
 description: Apply runwisp.toml edits to a running daemon with runwisp reload or SIGHUP, and which changes need runwisp restart instead.
 ---
 
-After you edit `runwisp.toml`, tell the running daemon to pick it up:
+After you edit `runwisp.toml`, apply it to the running daemon:
 
 ```bash
 runwisp reload
@@ -19,8 +19,8 @@ Configuration reloaded.
   ~ setting notifications
 ```
 
-The daemon never watches the file. It reloads only when you ask, and every way
-of asking runs the same reload:
+The daemon never watches the file. It reloads only when you ask, in any of these
+ways:
 
 - `runwisp reload` from the CLI.
 - `SIGHUP` to the daemon: `kill -HUP "$(cat .runwisp/daemon.pid)"` (the PID file
@@ -42,9 +42,9 @@ daemon sends the new task list to the Station over its open connection.
 
 ## A bad config changes nothing
 
-The daemon loads and validates the whole new config before it touches anything.
-If the file doesn't parse, fails validation, or changes a setting that needs a
-restart, the reload is rejected and the running tasks stay exactly as they were.
+The daemon validates the whole new config first. If the file has an error or
+changes a setting that needs a restart, the reload is rejected and the running
+tasks stay as they were.
 
 ```console
 $ runwisp reload
@@ -116,8 +116,8 @@ to finish before the daemon stops. See
 - **Removed services are stopped.**
 - **Removed tasks lose their pending retries.**
 - **A stopped service stays stopped,** even if the new definition says
-  [`autostart = true`](/configuration/services/#autostart). The reload prints a `!` warning about it. Start it with
-  `runwisp start <service>`.
+  [`autostart = true`](/configuration/services/#autostart). The reload prints a
+  `!` warning about it. Start it with `runwisp start <service>`.
 - **A known cron task keeps firing,** even if the new definition says
   [`autostart = false`](/configuration/tasks/#autostart). The reload prints a
   `!` warning about it. Pause it with `runwisp pause <task>`.
@@ -135,10 +135,9 @@ reload after a bad `crontab -e` can say "no task changes" and still warn. The
 same warnings show in `runwisp status`, the Web UI and TUI header, and
 `runwisp validate`.
 
-A reload also checks again whether the system cron daemon is still running. Jobs
-RunWisp was holding back for cron become RunWisp's right away. The daemon does
-this check on its own about once a minute too, so the reload only makes it
-immediate.
+A reload also checks whether the system cron daemon is still running. If it has
+stopped, [held jobs](/coming-from/cron/#held-jobs) start running under RunWisp
+right away instead of at the daemon's next check, about once a minute.
 
 Moving a task into `runwisp.toml` with `runwisp promote` usually reloads as "no
 task changes". See [Staging and promoting](/coming-from/cron/#staging-and-promoting).

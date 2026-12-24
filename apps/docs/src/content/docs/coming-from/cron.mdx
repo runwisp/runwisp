@@ -12,9 +12,7 @@ There are two ways to move cron jobs to RunWisp:
 
 - **Take over** (Linux with systemd): RunWisp reads your crontabs where they
   are and replaces the cron service. `crontab -e` keeps working; run
-  `sudo runwisp reload` after an edit. Until you do, `runwisp status`,
-  `runwisp list`, the TUI and the notification bell name the crontab that
-  changed.
+  `sudo runwisp reload` after an edit.
 - **Convert by hand** (any system): `runwisp import cron` turns a crontab into
   TOML, and you disable the old cron lines yourself.
 
@@ -98,9 +96,11 @@ that still writes to a file (`>> /var/log/sync.log 2>&1`) shows no output in
 RunWisp. To see it there, remove the redirect from the crontab line, then run
 `sudo runwisp reload`.
 
-Your crontabs are never rewritten. Running `takeover` again on a finished
-take-over does nothing and exits 0. Flags such as `--dry-run` and `--yes` are
-in the [CLI reference](/reference/cli/#runwisp-takeover).
+The take-over never rewrites your crontabs. After you edit one, `runwisp status`,
+`runwisp list`, the TUI and the notification bell name it until you run
+`sudo runwisp reload`. Running `takeover` again on a finished take-over does
+nothing and exits 0. Flags such as `--dry-run` and `--yes` are in the
+[CLI reference](/reference/cli/#runwisp-takeover).
 
 ### The prompt
 
@@ -158,9 +158,6 @@ nothing runs twice. At boot, a `HELD:` banner names them.
   enabled keeps the jobs held, because it starts again on the next boot.
 
 Jobs from `/etc/anacrontab` are held the same way while anacron runs.
-
-You never set a hold yourself. RunWisp checks for a running cron daemon on
-every load.
 
 ### If RunWisp keeps crashing
 
@@ -225,13 +222,9 @@ docker run -d --init -p 9477:9477 -e RUNWISP_PASSWORD=change-me myapp
 - **Drop cron from the CMD.** Remove `cron -f` or `crond` from the `CMD` or
   entrypoint; you no longer need the cron package. While cron runs next to
   RunWisp, the jobs are [held](#held-jobs) and RunWisp doesn't run them.
-- **Listen on all interfaces.** The daemon listens on `127.0.0.1` by default,
-  so without `RUNWISP_HOST=0.0.0.0` the dashboard is unreachable through `-p`.
-- **Set a password.** Without `RUNWISP_PASSWORD`, the daemon makes up a new
-  one on every start. Read it with `runwisp password` inside the container.
 
-The rest of running RunWisp in your own image, such as services and `--init`,
-is in [Running in Docker](/getting-started/docker/#inside-your-own-image).
+See [Running in Docker](/getting-started/docker/#inside-your-own-image) for the
+rest of the setup: the listen address, the password, services, and `--init`.
 
 ## Convert by hand
 
@@ -445,12 +438,12 @@ A job that starts with `cd DIR &&` gets `working_dir = "DIR"` instead, and the
 
 Both are written out, so you can delete the line to get RunWisp's behaviour:
 
-- **[`catch_up = 0`](/configuration/tasks/#catch_up)**: cron never runs a job it missed while it was down.
-  RunWisp normally [catches up](/configuration/tasks/#catch_up). The missed run
-  is still recorded.
-- **[`on_overlap = "queue"`](/configuration/tasks/#on_overlap)**: when a job is still running at its next time,
-  cron starts a second copy. RunWisp waits for the first to finish instead. If
-  your job must run in parallel, set
+- **[`catch_up = 0`](/configuration/tasks/#catch_up)**: cron never runs a job it
+  missed while it was down. By default RunWisp runs the latest missed one. The
+  missed run is recorded either way.
+- **[`on_overlap = "queue"`](/configuration/tasks/#on_overlap)**: when a job is
+  still running at its next time, cron starts a second copy. RunWisp waits for
+  the first to finish instead. If your job must run in parallel, set
   [`max_concurrent`](/configuration/tasks/#max_concurrent).
 
 For jobs read live through `include_cron`, you can't edit these lines;

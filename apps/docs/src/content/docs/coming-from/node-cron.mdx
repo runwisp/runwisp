@@ -10,9 +10,9 @@ head:
 
 **since**: `1.7`
 
-`@runwisp/js` runs your node-cron tasks under RunWisp. Your callbacks still
-run inside your app. RunWisp schedules them and records every run with its
-output, exit code and duration.
+`@runwisp/js` runs your node-cron tasks under RunWisp. RunWisp schedules them and
+records every run with its output, exit code and duration. Your callbacks still
+run inside your app.
 
 ## Swap the import
 
@@ -39,12 +39,16 @@ The app starts RunWisp on the first task and prints the dashboard address. See
 the [JavaScript SDK](/sdk/javascript/#define-a-task) for the password, the data
 directory and [every option](/sdk/javascript/#new-runwispoptions).
 
-Give every task a `name`. It's the task's name in RunWisp, and its run history
-is kept under it. Without one, a name is derived from the task's code, so it
-changes when the code does, and two tasks with the same cron and code are an
-error. Registering an unnamed task again later replaces it, with a warning: a
-dev server does this when it reloads, but in a loop, pass `{ name }`. RunWisp turns characters other than `a-z A-Z 0-9 . _ : -` into `-`, so
-two names that differ only there are an error too.
+Give every task a `name`. RunWisp keeps the task's run history under it.
+Characters other than `a-z A-Z 0-9 . _ : -` become `-`, and two names that end up
+the same are an error.
+
+Without a `name`, RunWisp derives one from the task's code:
+
+- The name changes when the code does, which starts a new run history.
+- Two tasks with the same cron and code are an error.
+- Registering the task again later replaces it, with a warning. A dev server
+  does this when it reloads. If you register tasks in a loop, pass `{ name }`.
 
 ## What stays the same
 
@@ -128,7 +132,9 @@ The cron syntax is RunWisp's, the one the daemon uses. See
   is enough, as in crontab. node-cron needs both.
 - `@every 1h30m` and a `TZ=Europe/Bratislava` prefix also work.
 
-`parse()` lists each field's values in ascending order, with no duplicates. The day specials come last in `dayOfMonth` and `dayOfWeek` as strings: `"L"`, `"15W"`, `"5#3"`.
+`parse()` lists each field's values in ascending order, with no duplicates.
+Special days come last in `dayOfMonth` and `dayOfWeek`, as strings: `"L"`,
+`"15W"`, `"5#3"`.
 
 ## Go further
 

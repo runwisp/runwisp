@@ -17,9 +17,8 @@ run        = "curl -sf https://example.com/health"
 ```
 
 By default a task runs one copy at a time
-([`max_concurrent`](/configuration/tasks/#max_concurrent) is `1`). While there is
-a free slot, a new run starts at once. `on_overlap` only matters when all slots are
-taken.
+([`max_concurrent`](/configuration/tasks/#max_concurrent) is `1`). `on_overlap`
+only matters when all slots are taken; until then, a new run starts at once.
 
 ## Choosing a policy
 
@@ -64,18 +63,17 @@ can add `skipped` to change that). It is never retried, whatever `failures`
 says. It still shows up in the history under its own status, so a task that
 keeps overlapping stands out.
 
-The Web UI shows a row of skips in a row as one entry, such as "skipped 58×",
-with how often they came. Open it to see each skip's time and reason, and open
-any of them to see that run. Each skip is still its own run, so filters and
-counts see every one, and skipped runs have their own retention (see
+The Web UI groups consecutive skips into one entry, such as "skipped 58×". Open
+it to see each one. Filters and counts still treat every skip as its own run,
+and skipped runs have their own retention (see
 [`keep_runs`](/configuration/tasks/#keep_runs)).
 
-A manual start that gets skipped tells you so: the CLI, Web UI, and API report
-that the run was skipped.
+When you start a task by hand and the run is skipped, the CLI, Web UI, and API
+say so.
 
 ### kill
 
-RunWisp stops the oldest running run and starts the new one right away. The
+RunWisp stops the oldest run and starts the new one right away. The
 stopped run gets [`stop_signal`](/configuration/tasks/#stop_signal) and
 [`graceful_stop`](/configuration/tasks/#graceful_stop) to exit, and is recorded
 as `stopped`, the same as a manual stop. A stopped run is never retried.
@@ -92,8 +90,7 @@ request makes out of date.
 ## Running several at once
 
 Raise [`max_concurrent`](/configuration/tasks/#max_concurrent) to let several
-runs of the same task go at once. [`on_overlap`](/configuration/tasks/#on_overlap) applies only once all of them are
-busy.
+runs of the same task go at once:
 
 ```toml title="runwisp.toml"
 [tasks.thumbnail-render]
@@ -105,8 +102,7 @@ run            = "/usr/local/bin/render"
 Here up to four renders run at the same time and a fifth waits in the queue.
 With `on_overlap = "skip"`, the fifth is dropped instead.
 
-Only raise it when the runs don't share state or fight over one resource. It
-fits a task that usually finishes in seconds but sometimes takes much longer.
+Only raise it when the runs don't share state or compete for one resource.
 
 For a pool of long-running workers, use a service with
 [`instances`](/configuration/services/#instances) instead. Services have no

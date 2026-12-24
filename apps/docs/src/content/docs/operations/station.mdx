@@ -8,12 +8,12 @@ head:
       content: "Install RunWisp Station with Docker Compose"
 ---
 
-[RunWisp Station](https://runwisp.com/station) is a self-hosted dashboard for many RunWisp daemons. Each
-server runs the daemon, which connects out to the Station, so your servers
-need no open ports or SSH keys. Station tells you when a server stops
-answering, and your team signs in to it once, with single sign-on if you want,
-instead of on every server. One server needs no Station: the daemon has its
-own Web UI and TUI.
+[RunWisp Station](https://runwisp.com/station) is a self-hosted dashboard for
+many RunWisp daemons. Each server runs the daemon, which connects out to the
+Station, so your servers need no open ports or SSH keys. Station tells you when a
+server stops answering. Your team signs in once, optionally with single sign-on,
+instead of on every server. For one server, the daemon's own Web UI and TUI are
+enough.
 
 This page installs the Station. Using it (runners, tasks, schedules,
 notifications, members) is covered in the
@@ -89,8 +89,9 @@ runs next to its own Postgres; the image is for `amd64` and `arm64`.
 
     The `0.1` tag follows the latest 0.1.x release. Pin a full version
     (`ghcr.io/runwisp/station:X.Y.Z`, from
-    [releases](https://github.com/runwisp/station/releases)) to choose when upgrades happen. Postgres
-    needs the `C` locale and UTF-8, which `POSTGRES_INITDB_ARGS` sets.
+    [releases](https://github.com/runwisp/station/releases)) to choose when
+    upgrades happen. Postgres needs the `C` locale and UTF-8, which
+    `POSTGRES_INITDB_ARGS` sets.
 
 3. Start it:
 
@@ -156,8 +157,8 @@ services:
 
 `RUNWISP_DASH_URL` is the address used in links in emails and notifications.
 Without it, the Station uses the address its first account last signed in
-through. Run `docker compose up -d` to apply. The Station must sit at the root of its
-domain, not under a path. For nginx or Traefik, see
+through. Run `docker compose up -d` to apply. The Station must sit at the root of
+its domain, not under a path. For nginx or Traefik, see
 [Reverse proxy](https://github.com/runwisp/station/blob/main/docs/reverse-proxy.md)
 in the Station docs.
 

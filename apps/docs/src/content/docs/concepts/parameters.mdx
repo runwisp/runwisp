@@ -29,13 +29,13 @@ params = [
     alt="Run Task modal for export-org-data: a form of text fields, dropdowns, a number input, and a toggle, one control per declared parameter, each with help text underneath."
 />
 
-Each entry passes its value in one way: as an environment variable ([`env`](/configuration/tasks/#env)), a
+Each entry passes its value in one way: as an environment variable (`env`), a
 positional argument (`arg`), an `--option value` pair (`option`), or an on/off
 flag (`flag`). Entries can also have a default, a list of choices, a type, and
 help text. The [`params`](/configuration/tasks/#params) reference lists every
 key and rule.
 
-### Where the values go
+## Where the values go
 
 `arg`, `option`, and `flag` values are added after the words of the last command
 in [`run`](/configuration/tasks/#run), in the order you declare them. A comment, a
@@ -69,29 +69,26 @@ fill in values, but can't add parameters or change the command.
     runwisp run export-org-data --param ORG_ID=acme --param format=csv
     ```
 
-- **REST API:** send a [`params`](/configuration/tasks/#params) object with the trigger request. See
+- **REST API:** send a `params` object with the trigger request. See
   [Remote triggers](/recipes/remote-trigger/).
 
-Each run records the values it actually got, with defaults filled in and
-cleared fields left out. You see them on the run's detail view.
+Each run records the values it got, with defaults filled in and cleared fields
+left out. They are shown with the run's details.
 
 ## Scheduled runs use the defaults
 
-Nobody fills in a form for a scheduled run. Runs started by
+Runs started by
 [`cron`](/configuration/tasks/#cron),
 [`run_on_start`](/configuration/tasks/#run_on_start), or
 [catch-up](/concepts/scheduling/#catching-up-after-downtime) use each parameter's
-`default`. A [retry](/concepts/retries/) uses exactly the values of the run it
-retries.
+`default`. A [retry](/concepts/retries/) uses the values of the run it retries.
 
-This is why a `required` parameter on a task with `cron` must also have a
-`default`; otherwise the config is rejected. If a task runs both on a schedule
-and by hand, give every parameter a sensible default. The manual form starts
-with those values, so you only change what you need.
+A `required` parameter on a task with `cron` must therefore have a `default`, or
+the config is rejected. The form for a manual run starts with the defaults
+filled in.
 
 ## Values are never run as shell
 
-Every value reaches your command as a real argument or environment variable. It
-is never pasted into the shell string, so typing `; rm -rf /` into a field
-passes that text as a harmless argument. The command itself ([`run`](/configuration/tasks/#run)) always
-comes from `runwisp.toml`.
+Every value reaches your command as a separate argument or environment variable,
+never as part of the shell string. Typing `; rm -rf /` into a field passes that
+text to the command as an argument.

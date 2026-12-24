@@ -46,8 +46,8 @@ runs Friday to Monday. In the day of week field, both `0` and `7` mean Sunday.
 Since 1.7, the day of month field also takes `L` (last day), `L-3` (three days
 before the last), `LW` (last weekday) and `15W` (the weekday nearest the 15th,
 never crossing into another month). The day of week field takes `FRI#3` (third
-Friday) and `FRI#L` (last Friday). `@every` is a fixed interval that doesn't line up
-with the clock.
+Friday) and `FRI#L` (last Friday). `@every` is a fixed interval that doesn't
+line up with the clock.
 
 For more than once a minute, add a seconds field in front. Plain 5-field
 expressions run at second `:00`.
@@ -76,9 +76,9 @@ timezone = "Atlantic/Faroe"      # this task only
 ```
 
 See [`[daemon] timezone`](/configuration/daemon/#timezone) and
-[`timezone`](/configuration/tasks/#timezone). An unknown zone name stops the
-config from loading; RunWisp never falls back to UTC silently. The TUI start
-screen and the Web UI connection indicator show which zone is in use.
+[`timezone`](/configuration/tasks/#timezone). A config with an unknown zone name
+doesn't load. The TUI start screen and the Web UI connection indicator show
+which zone is in use.
 
 RunWisp reads zone rules from the system `tzdata`, or from a copy built into the
 binary when the system has none. It loads them at start, so after a `tzdata`
@@ -110,9 +110,9 @@ and plans from the new time:
 
 ## Catching up after downtime
 
-When the daemon was down (a reboot, a deploy, a crash), scheduled runs didn't
-happen. [`catch_up`](/configuration/tasks/#catch_up) decides how many of them
-run when the daemon starts again:
+Scheduled runs are missed while the daemon is down.
+[`catch_up`](/configuration/tasks/#catch_up) decides how many of them run when
+it starts again:
 
 ```toml title="runwisp.toml"
 [tasks.metrics-rollup]
@@ -124,9 +124,8 @@ catch_up = 1      # default: run the most recent missed one
 Use `0` for probes that only care about fresh data, and a higher number for
 jobs where each run handles its own slice of time. A value above `1` needs
 [`on_overlap = "queue"`](/configuration/tasks/#on_overlap), or the config is
-rejected. RunWisp counts missed runs
-from the task's last run, or from when it first saw the task, so a new install
-doesn't replay old history.
+rejected. RunWisp counts missed runs from the task's last run, or from when it
+first saw the task.
 
 If more runs were missed than `catch_up` allows, the oldest are dropped and the
 daemon logs a warning with the task name and how many were dropped.
@@ -154,9 +153,8 @@ task.
 
 ## Spreading out start times
 
-When many tasks share a start time (say, `0 3 * * *`), they all start at the
-same second. [`jitter`](/configuration/tasks/#jitter) lets RunWisp spread them
-out:
+Tasks that share a start time, such as `0 3 * * *`, all start at the same
+second. [`jitter`](/configuration/tasks/#jitter) spreads them out:
 
 ```toml title="runwisp.toml"
 [tasks.backup-a]
@@ -190,8 +188,9 @@ runwisp pause nightly-backup
 runwisp resume nightly-backup
 ```
 
-In the Web UI and the TUI, click **Pause** on the task's page, or press <kbd>p</kbd>
-on the task in the TUI. The REST API has `POST /api/tasks/{task}/pause` and `.../resume`.
+In the Web UI and the TUI, click **Pause** on the task's page. The TUI also has
+the <kbd>p</kbd> key, and the REST API has `POST /api/tasks/{task}/pause` and
+`.../resume`.
 
 While a task is paused, its scheduled times are skipped. They add no runs and
 are not caught up when you resume or when the daemon restarts. You can still run
@@ -199,18 +198,17 @@ the task by hand. `runwisp status` lists paused tasks.
 
 The pause survives `runwisp reload` and restarts. Pausing needs
 [`manual_trigger`](/configuration/tasks/#manual_trigger) on, and a reload that
-removes the task's [`cron`](/configuration/tasks/#cron) or sets `manual_trigger = false` clears the pause with
-a warning. A task cron still runs ([held](/coming-from/cron/#held-jobs)) can't
-be paused.
+removes the task's [`cron`](/configuration/tasks/#cron) or sets
+`manual_trigger = false` clears the pause with a warning. You can't pause a
+[held](/coming-from/cron/#held-jobs) task, which cron still runs.
 
 ## After a crash
 
-On a normal shutdown, every run gets a final status. After a hard crash (power
-loss, `kill -9`) the daemon can't do that, so on the next start every run still
-marked as running is ended as `crashed` with exit code `-2`. These runs are not resumed.
-Their end time is the last moment the daemon is known to have been alive, so the
-duration can be a little short but never includes the time it was down.
-Catch-up may then start a fresh run. No run is ever left stuck on "running".
+After a hard crash (power loss, `kill -9`), the next start ends every run that
+was still going as `crashed`, with exit code `-2`. These runs are not resumed,
+but catch-up may start a fresh one. Their end time is the last moment the daemon
+is known to have been alive, so the duration can be a little short but never
+includes the time it was down.
 
 ## Crontab jobs
 

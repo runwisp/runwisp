@@ -5,7 +5,7 @@ title: CodeIgniter 4
 description: Run CodeIgniter 4's task scheduler (codeigniter4/tasks) under RunWisp. Every scheduled run is recorded with its output, exit code and duration, and shown in the web UI.
 head:
     - tag: title
-      content: "CodeIgniter 4 scheduled tasks with RunWisp: see every run"
+      content: "CodeIgniter 4 scheduled tasks with RunWisp"
 ---
 
 **since**: `1.8`
@@ -164,9 +164,9 @@ and `RUNWISP_PASSWORD`, so most apps need no config file.
 
 ## Check your schedule
 
-`php spark runwisp:check` lists the tasks `runwisp:work` would run, with each schedule, next
-run and RunWisp options, and checks the config with RunWisp, without starting
-anything:
+`php spark runwisp:check` lists the tasks `runwisp:work` would run, with each
+schedule, next run and RunWisp options. It also checks the config with RunWisp,
+without starting anything:
 
 ```bash
 php spark runwisp:check

@@ -18,8 +18,9 @@ keep_runs  = 30               # keep the last 30 runs in the history
 run        = "pg_dump mydb | gzip > /backups/mydb-$(date +%F).sql.gz"
 ```
 
-[`cron`](/configuration/tasks/#cron) is the usual five-field expression, in the host's timezone. [`run`](/configuration/tasks/#run) goes
-to a shell, so pipes and `$(...)` work like they do in your terminal.
+[`cron`](/configuration/tasks/#cron) is the usual five-field expression, in the
+host's timezone. [`run`](/configuration/tasks/#run) goes to a shell, so pipes
+and `$(...)` work.
 
 ## Apply the change
 
@@ -34,15 +35,13 @@ is rejected and the daemon keeps running what it had.
 
 ## Run it now
 
-You don't have to wait for 02:00:
-
 ```bash
 runwisp run backup-db
 ```
 
 The output streams to your terminal, and the command exits with the task's
-exit code. The run lands in the history like a scheduled one. In the TUI, the
-same thing is <kbd>r</kbd> on the task; in the Web UI, the **Run now** button.
+exit code. The run is in the history like a scheduled one. You can also click
+**Run now** in the Web UI, or press <kbd>r</kbd> on the task in the TUI.
 
 ## Read its output
 
@@ -56,8 +55,8 @@ click the task to see its runs, and click a run to read its log. See
 
 ## Next steps
 
-- Timezones, catching up after downtime, and spreading out start times are in
-  [Scheduling](/concepts/scheduling/).
-- What happens when a run is still going at the next start time is in
-  [Overlapping runs](/concepts/concurrency/).
-- Every key a task accepts is in the [`[tasks.*]` reference](/configuration/tasks/).
+- [Scheduling](/concepts/scheduling/): timezones, catching up after downtime,
+  and spreading out start times.
+- [Overlapping runs](/concepts/concurrency/): what happens when a run is still
+  going at the next start time.
+- [`[tasks.*]` reference](/configuration/tasks/): every key a task accepts.

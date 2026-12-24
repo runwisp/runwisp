@@ -24,9 +24,9 @@ any other task.
 
 - The SDK starts `runwisp daemon --app` and gives it your tasks as its config:
   one [`[tasks.*]`](/configuration/tasks/) entry per task, with
-  [`sdk`](/configuration/tasks/#sdk) set. There is
-  no `runwisp.toml`. When your tasks change, the SDK sends the new config and
-  RunWisp applies it like a [reload](/operations/reload/).
+  [`sdk`](/configuration/tasks/#sdk) set. There is no `runwisp.toml`. When your
+  tasks change, the SDK sends the new config and RunWisp applies it like a
+  [reload](/operations/reload/).
 - When a task fires, RunWisp asks the app to run its callback. What the
   callback prints becomes the run's log, and a thrown error fails the run.
   The PHP SDK runs each callback in a new PHP process started by a

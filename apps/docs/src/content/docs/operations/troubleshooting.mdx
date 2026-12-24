@@ -2,13 +2,13 @@
 # SPDX-FileCopyrightText: PoppyCake, s.r.o.
 # SPDX-License-Identifier: GPL-3.0-or-later
 title: Troubleshooting
-description: Symptom-first fixes for common RunWisp problems. The daemon won't start, a task never fires, config edits aren't picked up, you're locked out, logs are missing, runs pile up, a service is FATAL, notifications don't arrive.
+description: Fixes for common RunWisp problems. The daemon won't start, a task never fires, config edits aren't picked up, you're locked out, logs are missing, runs pile up, a service is FATAL, notifications don't arrive.
 head:
     - tag: title
       content: "RunWisp troubleshooting: why isn't my task running?"
 ---
 
-Find your symptom below. Three commands answer most questions first:
+Start with these three commands:
 
 ```bash
 runwisp validate   # is the config valid?
@@ -18,14 +18,13 @@ runwisp list       # which tasks exist, and when do they fire?
 
 ## The daemon won't start
 
-1. **Run `runwisp validate`.** It checks `runwisp.toml` exactly like startup
-   does and reports the key, line, and column of each error.
-2. **Check the port.** The default is `127.0.0.1:9477`. If something holds it
-   (often a RunWisp you forgot about), `runwisp stop` the old daemon or pick
-   another [`--port`](/reference/cli/#global-options).
-3. **On a headless box, use `runwisp daemon`.** Bare `runwisp` opens the TUI and
-   offers to create a config. `runwisp daemon` exits with an error instead,
-   which is what an init system needs.
+1. **Run `runwisp validate`.** It reports the key, line, and column of each error
+   in `runwisp.toml`.
+2. **Check the port.** The default is `127.0.0.1:9477`. If another program holds
+   it (often another RunWisp), stop that one with `runwisp stop` or pick another
+   [`--port`](/reference/cli/#global-options).
+3. **Without a terminal, use `runwisp daemon`.** Bare `runwisp` opens the TUI and
+   offers to create a config. `runwisp daemon` exits with an error instead.
 
 ## A task never fires
 
@@ -54,9 +53,8 @@ runwisp reload    # everything else
 runwisp restart   # [daemon] TLS and metrics
 ```
 
-If the reload is rejected, nothing changed at all. The error tells you why: a
-config error, or a setting that needs a restart. See
-[Reload & restart](/operations/reload/).
+A rejected reload changes nothing. The error says why: a config error, or a
+setting that needs a restart. See [Reload & restart](/operations/reload/).
 
 ## I'm locked out of the Web UI
 
@@ -102,7 +100,7 @@ is due while the previous one is still going:
   trigger can look like it did nothing.
 - `kill`: the running one is stopped and the new one starts.
 
-A run that seems stuck forever may have no
+A stuck run may have no
 [`timeout`](/configuration/tasks/#timeout). See
 [Overlapping runs](/concepts/concurrency/).
 
@@ -138,8 +136,7 @@ Turn on debug logging and watch a run:
 runwisp daemon --log-level debug
 ```
 
-A task that never fires and a task that fires and dies right away look very
-different in the [daemon log](/operations/logging/).
+The [daemon log](/operations/logging/) shows whether the task starts at all.
 
 To report a bug, attach `runwisp status --json` and the daemon log around the
 failure to [an issue](https://github.com/runwisp/runwisp/issues).

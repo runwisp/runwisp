@@ -5,7 +5,7 @@ title: Laravel
 description: Run Laravel's task scheduler under RunWisp. Every scheduled run is recorded with its output, exit code and duration, and shown in the web UI.
 head:
     - tag: title
-      content: "Laravel task scheduling with RunWisp: see every scheduled run"
+      content: "Laravel task scheduling with RunWisp"
 ---
 
 **since**: `1.8`
@@ -248,9 +248,9 @@ and exits, and RunWisp starts it again with the new code.
 
 ## Check your schedule
 
-`php artisan runwisp:check` lists the tasks `runwisp:work` would run, with each schedule, next
-run and RunWisp options, and checks the config with RunWisp, without starting
-anything:
+`php artisan runwisp:check` lists the tasks `runwisp:work` would run, with each
+schedule, next run and RunWisp options. It also checks the config with RunWisp,
+without starting anything:
 
 ```bash
 php artisan runwisp:check

@@ -66,12 +66,12 @@ docker run -d --name runwisp \
 
 A task's [`run`](/configuration/tasks/#run) command runs with `/bin/sh -c`
 inside the RunWisp container, so every tool it calls must be in the image. The
-image has `bash`, `tzdata`, and `ca-certificates`, and nothing else: no curl,
-no git, no database clients, no Docker CLI. A task that calls a missing tool
-fails with `pg_dump: not found` in its log.
+image has `bash`, `tzdata`, and `ca-certificates`, but no curl, git, database
+clients, or Docker CLI. A task that calls a missing tool fails
+with an error like `pg_dump: not found` in its log.
 
-You have two ways to give a task its tools: run it in your app's container, or
-add the tools to the RunWisp image.
+To give a task its tools, run it in your app's container or add the tools to the
+RunWisp image.
 
 ### Run tasks in your app's containers
 
@@ -151,22 +151,21 @@ The entrypoint refuses to start the daemon unless both of these are set, and
 exits 1 with a message saying what's missing.
 
 **An auth setting.** Set either `RUNWISP_PASSWORD` or `RUNWISP_AUTH=off` (no
-login, trusted networks only). Without one, the daemon would generate a new
-random password on every start, which nobody could read from a container. See
-[Authentication](/operations/auth/).
+login, trusted networks only). See [Authentication](/operations/auth/).
 
 **A config file** at `/etc/runwisp/runwisp.toml`. On first start, if the file
 is missing and `/etc/runwisp` is a writable mount, RunWisp writes the starter
 config there. Otherwise a missing config stops the container, including when
-the data volume already holds a database: that means the config volume was
-mounted in the wrong place, and starting with the starter would quietly drop
-your tasks.
+the data volume already holds a database. In that case the config volume is
+probably mounted in the wrong place, and starting with the starter config would
+drop your tasks.
 
 Both checks apply to anything that starts a daemon: `daemon`, `restart`,
 `demo`, bare `runwisp`, and any subcommand the entrypoint doesn't know.
 `station` needs neither (see
-[Connect to RunWisp Station](#connect-to-runwisp-station)). One-shot commands such as `validate`, `run`, `list`, `status`, `reload`,
-`import`, and `tui` skip them:
+[Connect to RunWisp Station](#connect-to-runwisp-station)). One-shot commands
+such as `validate`, `run`, `list`, `status`, `reload`, `import`, and `tui` skip
+them:
 
 ```bash
 docker run --rm -v ./runwisp:/etc/runwisp runwisp/runwisp:1 runwisp validate
@@ -185,9 +184,9 @@ The image sets these. Override any of them with `-e`.
 | `RUNWISP_LOG_FORMAT` | `text`                             | Readable `docker logs`. Set `json` if a log collector parses them.                   |
 | `RUNWISP_LOG_OUTPUT` | `true`                             | Task output in `docker logs`. See [`log_output`](/configuration/daemon/#log_output). |
 
-Use `-e RUNWISP_DATA=…` rather than the `--data` flag. The healthcheck reads
-only the environment, so a flag makes it look in the wrong place. The
-entrypoint warns if you pass `--data` or `--socket`.
+Set the data directory with `-e RUNWISP_DATA=…`, never with the `--data` flag:
+the [healthcheck](#healthcheck) can't see flags. The entrypoint warns if you pass
+`--data` or `--socket`.
 
 ## Volumes
 
@@ -207,10 +206,9 @@ entrypoint warns if you pass `--data` or `--socket`.
 The image has a `HEALTHCHECK` that runs `runwisp status`, so `docker ps` and
 compose's `depends_on: condition: service_healthy` work without setup.
 
-It talks to the control socket, which it finds from `RUNWISP_DATA` or
-`RUNWISP_SOCKET`. A `--data` flag on the command line isn't visible to it, and
-the container then reports unhealthy although the daemon is fine. Use the
-environment variables, or `--no-healthcheck` to supply your own.
+It finds the control socket from `RUNWISP_DATA` or `RUNWISP_SOCKET`. If you pass
+`--data` on the command line instead, the container reports unhealthy although
+the daemon is fine. To turn the check off, use `--no-healthcheck`.
 
 ## Plain HTTP by default
 
@@ -256,14 +254,14 @@ docker build -t myapp .
 docker run -d --init -p 9477:9477 -e RUNWISP_PASSWORD=change-me myapp
 ```
 
-Outside the official image the daemon listens on `127.0.0.1`, so
-`RUNWISP_HOST=0.0.0.0` is what makes the dashboard reachable through `-p`.
-Pass the password when you run the container rather than baking it into the
-image. Without one, the daemon makes up a new password on every start.
+Outside the official image the daemon listens on `127.0.0.1`, so the dashboard
+needs `RUNWISP_HOST=0.0.0.0` to be reachable through `-p`. Pass the password when
+you run the container, so it isn't stored in the image. Without one, the daemon
+generates a new password on every start.
 
 Run the container with `init: true` (`docker run --init`): RunWisp doesn't reap
-orphaned processes itself, and warns at startup when it runs as PID 1. List the processes as
-[services](/configuration/services/) that stay in the foreground:
+orphaned processes itself, and warns at startup when it runs as PID 1. List the
+processes as [services](/configuration/services/) that stay in the foreground:
 
 ```toml title="runwisp.toml"
 [services.php-fpm]
@@ -287,9 +285,9 @@ tells you if it can't.
 
 ## Connect to RunWisp Station
 
-To manage the container from [RunWisp Station](/operations/station/), run the `station` command with a
-`-docker` tag and the Docker socket mounted, so the Station can run container
-and Compose tasks on the host:
+To manage the container from [RunWisp Station](/operations/station/), run the
+`station` command with a `-docker` tag and the Docker socket mounted, so the
+Station can run container and Compose tasks on the host:
 
 ```bash
 docker run -d --name runwisp --restart=unless-stopped \

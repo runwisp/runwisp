@@ -71,7 +71,8 @@ in the [CLI reference](/reference/cli/#runwisp-import).
 ## Stop the programs in supervisord
 
 The import doesn't stop supervisord or edit its config. If both run the same
-program, you get two copies fighting over ports or queues. Stop them first:
+program, you get two copies competing for the same port or queue. Stop them
+first:
 
 ```bash
 sudo supervisorctl stop web worker     # the programs you imported
@@ -127,7 +128,7 @@ program's row. Unknown keys are dropped and listed by name.
   [`run_on_start = true`](/configuration/tasks/#run_on_start). Like under
   supervisord, it runs again whenever the daemon starts.
 - **`exitcodes`.** RunWisp treats exit `0` as success and anything else as
-  `failed`. If your program exits non-zero on purpose, end its [`run`](/configuration/tasks/#run) with
+  `failed`. If your program exits non-zero on purpose, end its `run` with
   `|| true`. [`failures`](/configuration/tasks/#failures) controls which
   outcomes count for alerts.
 - **`%(...)s` expansions.** Only `%(program_name)s` is filled in. For
@@ -139,7 +140,7 @@ program's row. Unknown keys are dropped and listed by name.
   `[unix_http_server]`, `[inet_http_server]`, `[rpcinterface]`) are skipped with
   a note. RunWisp's own settings are in [`[daemon]`](/configuration/daemon/).
 - **`[eventlistener]` and `[fcgi-program]`** are not supported. They get a `!`
-  row so you know to replace them another way.
+  row.
 
 ## Learn more
 

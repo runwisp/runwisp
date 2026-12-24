@@ -50,8 +50,8 @@ whitespace removed (so a trailing newline doesn't break a token).
 - A missing or unreadable file is a config-load error.
 - Paths can be absolute, `~/...` (your home directory), or relative to the
   directory of `runwisp.toml`.
-- Works well with files written by a secrets tool (Vault agent, sops, Docker
-  secrets in `/run/secrets/...`). Set the file to `chmod 600`.
+- The file can come from a secrets tool (Vault agent, sops, Docker secrets in
+  `/run/secrets/...`). Set it to `chmod 600`.
 
 ## When it runs
 
@@ -129,4 +129,4 @@ chat_id   = "-1001234567890"
 ```
 
 Start the daemon with `EXPORT_CRON` and `SLACK_OPS_WEBHOOK` set and the token
-files at `0600`. The TOML file then contains no secrets.
+files at `0600`.

@@ -15,22 +15,18 @@ in the built-in Web UI, the terminal UI, or the REST API.
 
 ## Where to start
 
-- **New to RunWisp?** Follow [Getting started](/getting-started/quick-start/),
-  five short pages from install to a server.
-- **Coming from cron, supervisord, systemd, or docker-compose?** Start with
+- If you are new, follow [Getting started](/getting-started/quick-start/): five
+  short pages from install to a server.
+- If you already use cron, supervisord, systemd, or docker-compose, see
   [Migrating](/coming-from/).
-- **Want to look around first?** Click through the
-  [live demo](https://demo.runwisp.com) in your browser, or run `runwisp demo`
-  for a throwaway instance with hundreds of past runs.
-- **Scheduling from a Node.js app?** Use the
-  [JavaScript SDK](/sdk/javascript/).
-- **Running RunWisp on several servers?** [RunWisp Station](https://runwisp.com/station) shows
-  them all in one dashboard.
-- **Looking up a key or a command?** Go to the
-  [configuration reference](/configuration/overview/) or the
-  [CLI reference](/reference/cli/).
-
-Something broken? Start with [Troubleshooting](/operations/troubleshooting/).
+- To look around without installing, open the
+  [live demo](https://demo.runwisp.com). With the binary installed,
+  `runwisp demo` starts a throwaway instance with hundreds of past runs.
+- To define tasks in a Node.js or PHP app, use an [SDK](/sdk/).
+- To see several servers in one dashboard, use
+  [RunWisp Station](https://runwisp.com/station).
+- When something is broken, start with
+  [Troubleshooting](/operations/troubleshooting/).
 
 ## Getting started
 
@@ -43,13 +39,13 @@ Something broken? Start with [Troubleshooting](/operations/troubleshooting/).
 ## Guides
 
 - [Tasks and services](/concepts/tasks-vs-services/)
-- [Scheduling / cron, timezones, catch-up](/concepts/scheduling/)
-- [Overlapping runs / concurrency, flock](/concepts/concurrency/)
+- [Scheduling](/concepts/scheduling/): cron, timezones, catch-up
+- [Overlapping runs](/concepts/concurrency/): concurrency, `flock`
 - [Failures, retries & timeouts](/concepts/retries/)
-- [Parameters / arguments, inputs](/concepts/parameters/)
-- [Run logs / output, retention, search](/concepts/logs/)
+- [Parameters](/concepts/parameters/): arguments and inputs
+- [Run logs](/concepts/logs/): output, retention, search
 - [Web UI](/getting-started/web-ui-tour/) and [TUI](/getting-started/tui-tour/)
-- [Notifications / alerts](/notifications/): [Slack](/notifications/providers/slack/),
+- [Notifications](/notifications/): [Slack](/notifications/providers/slack/),
   [Discord](/notifications/providers/discord/),
   [Telegram](/notifications/providers/telegram/),
   [ntfy](/notifications/providers/ntfy/),
@@ -58,32 +54,45 @@ Something broken? Start with [Troubleshooting](/operations/troubleshooting/).
   [email over SMTP](/notifications/providers/smtp/),
   [email via a local MTA](/notifications/providers/sendmail/),
   [webhook](/notifications/providers/webhook/)
-- [Docker tasks / containers](/recipes/docker/)
-- [Remote triggers / webhooks, CI deploy hooks](/recipes/remote-trigger/)
+- [Docker tasks](/recipes/docker/)
+- [Remote triggers](/recipes/remote-trigger/): webhooks, CI deploy hooks
+- [AI agents](/recipes/ai-agents/): Claude Code and Codex as tasks
 
 ## Examples
 
 - [Nightly backup](/recipes/backup/)
 - [Health checks](/recipes/healthcheck/)
 
+## SDKs
+
+- [Overview](/sdk/)
+- [JavaScript](/sdk/javascript/): [Bun](/sdk/javascript/bun/),
+  [Next.js](/sdk/javascript/nextjs/), [Nuxt](/sdk/javascript/nuxt/),
+  [SvelteKit](/sdk/javascript/sveltekit/), [Astro](/sdk/javascript/astro/),
+  [NestJS](/sdk/javascript/nestjs/)
+- [PHP](/sdk/php/): [Laravel](/sdk/php/laravel/), [Symfony](/sdk/php/symfony/),
+  [CodeIgniter](/sdk/php/codeigniter/)
+
 ## Migrating
 
 - [Overview](/coming-from/)
-- [From cron / crontab](/coming-from/cron/)
+- [From cron](/coming-from/cron/)
 - [From supervisord](/coming-from/supervisord/)
 - [From systemd units and timers](/coming-from/systemd/)
 - [From docker-compose](/coming-from/docker-compose/)
+- [From node-cron](/coming-from/node-cron/)
+- [From Ofelia](/coming-from/ofelia/)
 
 ## Production
 
 - [Best practices](/operations/best-practices/)
 - [Running in Docker](/getting-started/docker/)
-- [Autostart / systemd, launchd](/operations/autostart/)
-- [Reload & restart / SIGHUP](/operations/reload/)
-- [Authentication / password, reverse proxy](/operations/auth/)
-- [RunWisp Station / several servers, team sign-in](/operations/station/)
+- [RunWisp Station](/operations/station/): several servers, team sign-in
+- [Autostart](/operations/autostart/): systemd, launchd
+- [Reload & restart](/operations/reload/)
+- [Authentication](/operations/auth/): password, reverse proxy
 - [Daemon log](/operations/logging/)
-- [Metrics / Prometheus](/operations/metrics/)
+- [Metrics](/operations/metrics/): Prometheus
 - [Troubleshooting](/operations/troubleshooting/)
 
 ## Reference
@@ -96,7 +105,7 @@ Something broken? Start with [Troubleshooting](/operations/troubleshooting/).
   [`${...}` substitution](/configuration/substitution/)
 - [CLI](/reference/cli/)
 - [REST API](/api/)
-- [AI agents](/reference/agents/)
+- [Docs for AI agents](/reference/agents/)
 
 RunWisp is open source (GPL-3.0-or-later) at
 [github.com/runwisp/runwisp](https://github.com/runwisp/runwisp). Release notes

@@ -62,19 +62,18 @@ name = "${HOSTNAME}"
 How long the daemon waits for running tasks and services to exit on shutdown.
 After that, it SIGKILLs what is left and records those runs as
 `daemon_stopped`.
+
 Cron schedules stop firing as soon as shutdown begins. Running tasks get their
-stop signal right away, and services stop meanwhile: each one once every
-service that depends on it has stopped. Everything shares the one
-`shutdown_timeout`.
+stop signal right away. Each service stops once every service that depends on
+it has stopped. The one `shutdown_timeout` covers all of them.
 
 - The default fits inside Docker's 10 second stop grace period, so a stuck run
   is killed and recorded by RunWisp before `docker stop` kills the container.
   If you raise it, raise the container's `stop_grace_period` with it.
 - Each unit's [`graceful_stop`](/configuration/tasks/#graceful_stop) must fit
   inside this. If one is longer, the daemon warns about it by name at boot, and
-  at shutdown the unit may be killed before its own grace window ends.
-- To fix the warning, raise `shutdown_timeout` or lower that unit's
-  `graceful_stop`.
+  at shutdown the unit may be killed early. Raise `shutdown_timeout` or lower
+  that unit's `graceful_stop`.
 - Under [`runwisp service install`](/operations/autostart/), systemd or launchd
   waits long enough for the whole shutdown. After you change
   `shutdown_timeout`, run `runwisp service install` again so it waits the new
@@ -130,12 +129,12 @@ external_url = "https://runwisp.example.com"
 
 Checks for a newer release (usually every 6 hours) and shows an amber marker
 next to the version in the Web UI and TUI. It never downloads or installs
-anything. It also lets the Web UI ask for a quick rating, at most once a
-month. Nothing is sent unless you press Submit, and then only your rating,
-optional note, and RunWisp version. Set `false` to keep RunWisp fully
-offline. The check is always skipped when the `CI` environment variable is set
-(and not `false` or `0`), as it is in GitHub Actions, GitLab CI and most other
-CI services.
+anything. The check is skipped when the `CI` environment variable is set (and
+not `false` or `0`), as it is on most CI services.
+
+It also lets the Web UI ask for a rating, at most once a month. Nothing is sent
+unless you press Submit, and then only your rating, optional note, and RunWisp
+version. Set `false` to turn off both.
 
 ```toml title="runwisp.toml"
 [daemon]
@@ -159,12 +158,11 @@ max_agents = 4
 **type**: `string` (http or https URL) **default**: unset **since**: `1.8`
 
 A URL the daemon requests (`GET`) when it starts and then every minute while it
-runs. Point it at a dead man's switch service: when the requests stop, that
-service alerts you. It covers the one failure RunWisp can't report itself:
-the daemon being down.
+runs. Point it at a dead man's switch service, which alerts you when the
+requests stop. RunWisp can't tell you itself that the daemon is down.
 
-A daemon connected to [RunWisp Station](https://runwisp.com/station) doesn't need it: Station
-alerts you when the daemon stops answering.
+A daemon connected to [RunWisp Station](https://runwisp.com/station) doesn't
+need it: Station alerts you when the daemon stops answering.
 
 ```toml title="runwisp.toml"
 [daemon]
@@ -460,8 +458,8 @@ A glob picks only the files cron would read:
   shows they would skip. `runwisp import cron` and `runwisp takeover` list
   them. `runwisp reload` imports them again once that changes. A job with any
   other test, such as `[ -d /mnt/usb ] && …`, is imported, and the test decides
-  at each run. A date that never
-  comes, such as `0 0 31 2 *`, is left out the same way.
+  at each run. A date that never comes, such as `0 0 31 2 *`, is left out the
+  same way.
 - **Files anyone could edit are refused.** A group- or world-writable crontab,
   or one with an unrelated owner, is skipped, as cron does. Spool directories
   are the exception: they are group-writable and sticky by design.
