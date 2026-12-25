@@ -393,6 +393,11 @@ func (h *Host) otherAppLocked(app string) *session {
 }
 
 func (h *Host) add(s *session) bool {
+	// Held until the role is written: once s is in h.sessions a waiting run may
+	// pick it, and its run message must not overtake the role.
+	s.wmu.Lock()
+	unlock := sync.OnceFunc(s.wmu.Unlock)
+	defer unlock()
 	h.mu.Lock()
 	if h.closed {
 		h.mu.Unlock()
@@ -418,7 +423,8 @@ func (h *Host) add(s *session) bool {
 	h.broadcastLocked()
 	h.mu.Unlock()
 
-	s.sendRole(seq, active == s, alone, active.pid)
+	s.sendRoleLocked(seq, active == s, alone, active.pid)
+	unlock()
 	for _, m := range missed {
 		if err := s.send(m); err != nil {
 			slog.Debug("Failed to tell an app about a missed firing", "err", err)
@@ -738,6 +744,10 @@ func (s *session) send(m message) error {
 func (s *session) sendOrdered(seq uint64, m message) error {
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
+	return s.sendOrderedLocked(seq, m)
+}
+
+func (s *session) sendOrderedLocked(seq uint64, m message) error {
 	if seq < s.seq {
 		return nil
 	}
@@ -774,11 +784,17 @@ func (s *session) sendNotices() {
 // sendRole tells the app whether it is active and whether it is alone; a standby
 // gets the active copy's pid.
 func (s *session) sendRole(seq uint64, active, alone bool, activePid int) {
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
+	s.sendRoleLocked(seq, active, alone, activePid)
+}
+
+func (s *session) sendRoleLocked(seq uint64, active, alone bool, activePid int) {
 	m := message{Type: "role", Active: &active, Alone: alone && active}
 	if !active {
 		m.Pid = activePid
 	}
-	if err := s.sendOrdered(seq, m); err != nil {
+	if err := s.sendOrderedLocked(seq, m); err != nil {
 		slog.Debug("Failed to tell an app its role", "err", err)
 	}
 }
