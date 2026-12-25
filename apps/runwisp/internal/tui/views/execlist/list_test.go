@@ -647,7 +647,7 @@ func TestBuildRowText_Branches(t *testing.T) {
 			{Run: model.Run{ID: "r1", TaskName: "task", InstanceIndex: 2}},
 		}, 0, 1)
 		l := NewExecList(w)
-		l.SetInstanceCountLookup(func(string) int { return 3 })
+		l.SetTasks([]model.Task{{Name: "task", Kind: model.KindService, Instances: 3}})
 		l.SetSize(80, 24)
 		text := l.buildRowText(l.window.Item(0), 0, computeColWidths(60, 0), nil)
 		// 0-based slot 2 → 1-based display #3.
@@ -662,7 +662,7 @@ func TestBuildRowText_Branches(t *testing.T) {
 			{Run: model.Run{ID: "r1", TaskName: "task", InstanceIndex: 0}},
 		}, 0, 1)
 		l := NewExecList(w)
-		l.SetInstanceCountLookup(func(string) int { return 3 })
+		l.SetTasks([]model.Task{{Name: "task", Kind: model.KindService, Instances: 3}})
 		l.SetSize(80, 24)
 		text := l.buildRowText(l.window.Item(0), 0, computeColWidths(60, 0), nil)
 		// Slot 0 of a multi-instance service must still be suffixed (#1).
@@ -677,7 +677,7 @@ func TestBuildRowText_Branches(t *testing.T) {
 			{Run: model.Run{ID: "r1", TaskName: "task", InstanceIndex: 0}},
 		}, 0, 1)
 		l := NewExecList(w)
-		l.SetInstanceCountLookup(func(string) int { return 1 })
+		l.SetTasks([]model.Task{{Name: "task", Kind: model.KindService, Instances: 1}})
 		l.SetSize(80, 24)
 		text := l.buildRowText(l.window.Item(0), 0, computeColWidths(60, 0), nil)
 		if strings.Contains(text, "task#") {
@@ -1233,16 +1233,16 @@ func TestView_ServiceUptimeIsNoWarning(t *testing.T) {
 		return uikit.ExecListItem{Run: model.Run{ID: id, TaskName: "web", Status: model.PhaseEnded, EndReason: &ok,
 			CreatedAt: start, StartedAt: &start, EndedAt: new(start.Add(d))}}
 	}
-	view := func(instances int) string {
+	view := func(kind model.TaskKind) string {
 		w := NewExecWindow(nil)
 		w.SetFilter("web")
 		w.ApplyFetch([]uikit.ExecListItem{run("a", 3*time.Hour), run("b", time.Minute), run("c", time.Minute)}, 0, 3)
 		l := NewExecList(w)
-		l.SetInstanceCountLookup(func(string) int { return instances })
+		l.SetTasks([]model.Task{{Name: "web", Kind: kind}})
 		l.SetSize(90, 10)
 		return l.View()
 	}
-	task, service := view(0), view(1)
+	task, service := view(model.KindTask), view(model.KindService)
 	if ansi.Strip(task) != ansi.Strip(service) {
 		t.Error("only the colour of the duration may differ")
 	}

@@ -263,11 +263,11 @@ func TestCloseExecView_SetsExecListFocusedWhenPanelMain(t *testing.T) {
 	}
 }
 
-// ─── serviceInstances ────────────────────────────────────────────────────────
+// ─── service instances ────────────────────────────────────────────────────────
 
 func TestServiceInstances_UnknownTaskReturns0(t *testing.T) {
 	m := newTestModel(nil)
-	if got := m.serviceInstances("unknown"); got != 0 {
+	if got := m.execList.Instances("unknown"); got != 0 {
 		t.Fatalf("expected 0, got %d", got)
 	}
 }
@@ -278,7 +278,7 @@ func TestServiceInstances_ServiceWithZeroInstances(t *testing.T) {
 	}
 	m := newTestModel(tasks)
 	// Instances < 1 → returns 1
-	if got := m.serviceInstances("svc"); got != 1 {
+	if got := m.execList.Instances("svc"); got != 1 {
 		t.Fatalf("expected 1, got %d", got)
 	}
 }
@@ -288,7 +288,7 @@ func TestServiceInstances_ServiceWithThreeInstances(t *testing.T) {
 		{Name: "svc", Kind: model.KindService, Instances: 3},
 	}
 	m := newTestModel(tasks)
-	if got := m.serviceInstances("svc"); got != 3 {
+	if got := m.execList.Instances("svc"); got != 3 {
 		t.Fatalf("expected 3, got %d", got)
 	}
 }
@@ -299,7 +299,7 @@ func TestServiceInstances_NonServiceTask(t *testing.T) {
 	}
 	m := newTestModel(tasks)
 	// not a service → 0
-	if got := m.serviceInstances("job"); got != 0 {
+	if got := m.execList.Instances("job"); got != 0 {
 		t.Fatalf("expected 0 for non-service, got %d", got)
 	}
 }

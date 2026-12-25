@@ -753,6 +753,7 @@ func (m *Model) handleDaemonInfo(msg uikit.DaemonInfoMsg) tea.Cmd {
 
 func (m *Model) adoptTasks(tasks []model.Task) tea.Cmd {
 	m.info.Tasks = tasks
+	m.execList.SetTasks(tasks)
 	m.sidebar.Rebuild(tasks)
 	m.execList.SetFilter(m.sidebar.ActiveTask())
 	m.updateLayout()

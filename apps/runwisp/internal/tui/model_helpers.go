@@ -190,7 +190,7 @@ func (m *Model) confirmRestartService(taskName string) tea.Cmd {
 			m.streams.RestartService(taskName),
 		)
 	}
-	instances := m.serviceInstances(taskName)
+	instances := m.execList.Instances(taskName)
 	var prompt string
 	if instances > 1 {
 		prompt = fmt.Sprintf("Cancel and restart all %d instances of\n'%s'?", instances, taskName)

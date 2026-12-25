@@ -191,9 +191,7 @@ func NewModel(cfg TUIConfig) Model {
 		readOnly:         cfg.Client != nil && cfg.Client.ReadOnly(),
 	}
 	m.sidebar.ReadOnly = m.readOnly
-	// serviceInstances reads only the immutable info.Tasks snapshot, so this closure
-	// stays correct across the value-copied model.
-	m.execList.SetInstanceCountLookup(m.serviceInstances)
+	m.execList.SetTasks(cfg.Info.Tasks)
 	m.applyLocation()
 	return m
 }
@@ -235,7 +233,7 @@ func (m *Model) openExecView(run *model.Run) tea.Cmd {
 	ev.Loc = m.loc
 	ev.TaskIsService = m.isService(run.TaskName)
 	ev.ReadOnly = m.readOnly
-	ev.InstanceCount = m.serviceInstances(run.TaskName)
+	ev.InstanceCount = m.execList.Instances(run.TaskName)
 	ev.SetServiceStopped(m.info.StoppedServices[run.TaskName])
 	ev.Usage = m.runUsage(run.ID)
 	// A search hit is in the log.
@@ -533,18 +531,6 @@ func (m *Model) isSingleInstanceService(name string) bool {
 func (m *Model) isService(name string) bool {
 	task := m.taskDisplayByName(name)
 	return task != nil && task.Kind.IsService()
-}
-
-// serviceInstances is the configured instance count, 0 for a non-service.
-func (m *Model) serviceInstances(name string) int {
-	task := m.taskDisplayByName(name)
-	if task == nil || !task.Kind.IsService() {
-		return 0
-	}
-	if task.Instances < 1 {
-		return 1
-	}
-	return task.Instances
 }
 
 func (m *Model) autoOpenService(taskName string) tea.Cmd {
