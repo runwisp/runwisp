@@ -175,6 +175,22 @@ func CronNameSuffix(path string) (suffix string, qualify bool) {
 	return model.SanitizeTaskName(base), clean != SystemCrontabPath && IsSystemCrontabPath(clean)
 }
 
+// CronOptionsForPath is what a crontab's path alone says about reading it. A system
+// crontab has a user column; a spool crontab doesn't, and its owner is the filename.
+// The host's cron flavor and files (stat) only matter for a file its cron reads.
+func CronOptionsForPath(path string, flavor func() CronFlavor, stat func(string) (fs.FileInfo, error)) CronOptions {
+	opts := CronOptions{System: IsSystemCrontabPath(path)}
+	opts.User, _ = UserSpoolOwner(path)
+	if AnacronOwnsPath(path) {
+		opts.User = "root" // the system anacron runs every job as root
+	}
+	if CronOwnsPath(path) {
+		opts.Flavor, opts.HostStat = flavor(), stat
+	}
+	opts.NameSuffix, opts.QualifyNames = CronNameSuffix(path)
+	return opts
+}
+
 // IsSpoolCrontabDir reports whether dir is one of UserSpoolDirs, so that an
 // arbitrary directory named `crontabs` isn't taken for a spool.
 func IsSpoolCrontabDir(dir string) bool {

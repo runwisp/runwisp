@@ -543,36 +543,22 @@ func resolveImportSource(args []string, stdin *os.File, what string) (string, er
 // database, as include_cron does. A piped crontab may come from another host, so
 // unknown accounts are fine there.
 func resolveCronOptions(source string, systemFlag, systemSet bool) importer.CronOptions {
-	opts := importer.CronOptions{}
+	opts := importer.CronOptionsForPath(source, hostCronFlavor, os.Stat)
 	if source != "" && source != "-" {
 		opts.UserExists = account.Exists
 	}
-	// Only a file this host's cron reads takes its CRON_TZ semantics and has its
-	// distro guards answered by this host's files.
 	if importer.CronOwnsPath(source) {
-		opts.Flavor = hostCronFlavor()
-		opts.HostStat = os.Stat
 		opts.Seed, _ = os.Hostname() // the times include_cron picks for this host
 	}
-	// A spool crontab's owner is its file name, so the imported job runs as the
-	// account cron ran it as.
-	opts.User, _ = importer.UserSpoolOwner(source)
+	if !opts.QualifyNames {
+		opts.NameSuffix = "" // a one-off import has no other source to clash with
+	}
 	opts.OwnerUnknown = source == "-"
 	opts.LookPath, opts.DaemonPATH = importer.LookPathIn, os.Getenv("PATH")
-	if importer.AnacronOwnsPath(source) {
-		opts.User = "root" // the system anacron runs every job as root
-	}
-	// The same names include_cron gives these jobs, so both agree on which is which.
-	if suffix, qualify := importer.CronNameSuffix(source); qualify {
-		opts.NameSuffix, opts.QualifyNames = suffix, true
-	}
-	switch {
-	case systemSet:
+	if systemSet {
 		opts.System = systemFlag
-	case importer.IsSystemCrontabPath(source):
-		opts.System = true
-	default:
-		opts.Detect = true
+	} else {
+		opts.Detect = !opts.System
 	}
 	return opts
 }
