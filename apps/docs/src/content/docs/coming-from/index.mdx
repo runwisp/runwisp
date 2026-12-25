@@ -2,10 +2,10 @@
 # SPDX-FileCopyrightText: PoppyCake, s.r.o.
 # SPDX-License-Identifier: GPL-3.0-or-later
 title: Migrating to RunWisp
-description: Move to RunWisp from cron, supervisord, systemd, docker-compose, Ofelia, or node-cron. RunWisp reads or converts your existing config.
+description: Move to RunWisp from cron, supervisord, PM2, systemd, docker-compose, Ofelia, or node-cron. RunWisp reads or converts your existing config.
 head:
     - tag: title
-      content: "Migrate to RunWisp from cron, supervisord, systemd, docker-compose, Ofelia, or node-cron"
+      content: "Migrate to RunWisp from cron, supervisord, PM2, systemd, docker-compose, Ofelia, or node-cron"
 ---
 
 import { CardGrid, LinkCard } from "@astrojs/starlight/components";
@@ -22,6 +22,11 @@ RunWisp can read or convert the config you already have:
         title="From supervisord"
         description="Convert each [program] into a RunWisp service."
         href="/coming-from/supervisord/"
+    />
+    <LinkCard
+        title="From PM2"
+        description="Convert your PM2 apps into services, from pm2 save or an ecosystem file."
+        href="/coming-from/pm2/"
     />
     <LinkCard
         title="From systemd"

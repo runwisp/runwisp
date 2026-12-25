@@ -36,9 +36,9 @@ var importFlags importOpts
 
 var importCmd = &cobra.Command{
 	Use:   "import",
-	Short: "Convert a crontab, supervisord config, systemd units, or Ofelia jobs into runwisp.toml",
-	Long: `Convert an existing crontab, supervisord configuration, systemd units, or Ofelia
-jobs into an annotated runwisp.toml.
+	Short: "Convert a crontab, PM2 apps, supervisord config, systemd units, or Ofelia jobs into runwisp.toml",
+	Long: `Convert an existing crontab, PM2 process list, supervisord configuration,
+systemd units, or Ofelia jobs into an annotated runwisp.toml.
 
 The generated TOML is printed to stdout by default so you can review it (and
 pipe it). Use -o/--output to save it, or --write to save it to the --config
@@ -90,6 +90,33 @@ followed relative to each file). With neither, it reads
 	Args: cobra.ArbitraryArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runImportSupervisord(cmd.OutOrStdout(), cmd.ErrOrStderr(), os.Stdin, args, flags, importFlags)
+	},
+}
+
+var importPM2Cmd = &cobra.Command{
+	Use:   "pm2 [FILE...]",
+	Short: "Convert PM2 apps into runwisp.toml",
+	Long: `Convert PM2 apps into runwisp.toml. Each app becomes a RunWisp service, or a
+task when its autorestart is off.
+
+With no file, it reads the list 'pm2 save' wrote (~/.pm2/dump.pm2). You can also
+pass an ecosystem file in JSON or YAML, or pipe in 'pm2 jlist':
+
+  pm2 save && runwisp import pm2
+  pm2 jlist | runwisp import pm2
+  runwisp import pm2 ecosystem.json -o runwisp.toml
+
+RunWisp never runs JavaScript, so it can't read an ecosystem.config.js. Use
+'pm2 save' for that, or let Node.js print it as JSON:
+
+  node -p 'JSON.stringify(require("./ecosystem.config.js"))' | runwisp import pm2
+
+What RunWisp can't do (cluster mode's shared port, watch, max_memory_restart)
+becomes a comment and a note. It does not stop PM2: the summary prints the
+command to run, or each app runs twice.`,
+	Args: cobra.ArbitraryArgs,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return runImportPM2(cmd.OutOrStdout(), cmd.ErrOrStderr(), os.Stdin, args, flags, importFlags)
 	},
 }
 
@@ -145,7 +172,7 @@ silently dropped. It does not disable the units: the summary prints the
 }
 
 func init() {
-	for _, c := range []*cobra.Command{importCronCmd, importSupervisordCmd, importSystemdCmd, importOfeliaCmd} {
+	for _, c := range []*cobra.Command{importCronCmd, importPM2Cmd, importSupervisordCmd, importSystemdCmd, importOfeliaCmd} {
 		c.Flags().StringVarP(&importFlags.output, "output", "o", "", "write the generated TOML to this file instead of stdout")
 		c.Flags().BoolVar(&importFlags.write, "write", false, "write to the --config path (default runwisp.toml)")
 		c.Flags().BoolVar(&importFlags.force, "force", false, "overwrite the target file without prompting")
@@ -154,7 +181,7 @@ func init() {
 	}
 	importCronCmd.Flags().BoolVar(&importFlags.system, "system", false, "force system-crontab parsing (user column); --system=false forces per-user. Auto-detected when unset")
 
-	importCmd.AddCommand(importCronCmd, importSupervisordCmd, importSystemdCmd, importOfeliaCmd)
+	importCmd.AddCommand(importCronCmd, importPM2Cmd, importSupervisordCmd, importSystemdCmd, importOfeliaCmd)
 }
 
 func runImportCron(stdout, stderr io.Writer, stdin *os.File, source string, cronOpts importer.CronOptions, f Flags, opts importOpts) error {
@@ -256,6 +283,82 @@ func readStdinOrHint(stdin *os.File, hint string) (io.Reader, error) {
 		return nil, &userFacingError{title: "nothing came in on stdin", details: hint}
 	}
 	return bytes.NewReader(data), nil
+}
+
+func runImportPM2(stdout, stderr io.Writer, stdin *os.File, sources []string, f Flags, opts importOpts) error {
+	if err := checkImportFlags(opts); err != nil {
+		return err
+	}
+	pmOpts := importer.PM2Options{Existing: ownedEntries(f, opts), Root: os.Geteuid() == 0}
+	pmOpts.Dir, _ = os.Getwd() // where `pm2 start` would look too
+	var res *importer.Result
+	var err error
+	switch {
+	case len(sources) == 0:
+		res, err = parsePipedOrSavedPM2(stderr, stdin, pmOpts)
+	case len(sources) == 1 && sources[0] == "-":
+		r, rerr := readStdinOrHint(stdin, "Pipe the process list in: `pm2 jlist | runwisp import pm2`.")
+		if rerr != nil {
+			return rerr
+		}
+		res, err = importer.ParsePM2Reader(r, pmOpts)
+	default:
+		if slices.Contains(sources, "-") {
+			return &userFacingError{title: "can't mix - (stdin) with file paths for PM2 import"}
+		}
+		res, err = importer.ParsePM2Files(sources, pmOpts)
+	}
+	if errors.Is(err, importer.ErrPM2JavaScript) {
+		return &userFacingError{
+			title: "RunWisp can't read a JavaScript ecosystem file",
+			details: "Start the apps with PM2, then import what it saved:\n" +
+				"  pm2 save && runwisp import pm2\n" +
+				"Or pipe the running list in:\n" +
+				"  pm2 jlist | runwisp import pm2\n" +
+				"Or let Node.js print the file as JSON:\n" +
+				"  node -p 'JSON.stringify(require(\"./ecosystem.config.js\"))' | runwisp import pm2",
+		}
+	}
+	if ufe, ok := isUserFacing(err); ok {
+		return ufe
+	}
+	if err != nil {
+		return &userFacingError{title: "failed to read PM2 apps", details: err.Error()}
+	}
+	return emitImport(stdout, stderr, stdin, res, sourcePM2, f, opts)
+}
+
+// parsePipedOrSavedPM2 reads piped input, or with none what `pm2 save` wrote.
+func parsePipedOrSavedPM2(stderr io.Writer, stdin *os.File, opts importer.PM2Options) (*importer.Result, error) {
+	if !term.IsTerminal(int(stdin.Fd())) {
+		data, err := readPiped(stdin)
+		if err != nil {
+			return nil, err
+		}
+		if len(bytes.TrimSpace(data)) > 0 {
+			return importer.ParsePM2Reader(bytes.NewReader(data), opts)
+		}
+	}
+	path := pm2DumpPath()
+	if !fileExists(path) {
+		return nil, &userFacingError{
+			title: "no saved PM2 process list",
+			details: "Looked for " + path + ". Run `pm2 save` first, as the user PM2 runs as, " +
+				"or pass a file, or pipe the list in: `pm2 jlist | runwisp import pm2`.",
+		}
+	}
+	fmt.Fprintf(stderr, "Reading %s, as of the last `pm2 save`\n", path)
+	return importer.ParsePM2Files([]string{path}, opts)
+}
+
+// pm2DumpPath is where `pm2 save` writes.
+func pm2DumpPath() string {
+	home := os.Getenv("PM2_HOME")
+	if home == "" {
+		userHome, _ := os.UserHomeDir()
+		home = filepath.Join(userHome, ".pm2")
+	}
+	return filepath.Join(home, "dump.pm2")
 }
 
 func runImportOfelia(stdout, stderr io.Writer, stdin *os.File, sources []string, f Flags, opts importOpts) error {

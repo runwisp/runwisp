@@ -80,11 +80,12 @@ const SECTIONS: ReadonlyArray<{ label: string; slugs: ReadonlyArray<string> }> =
         ],
     },
     {
-        label: "Migrating from cron, supervisord, systemd, docker-compose, or Ofelia",
+        label: "Migrating from cron, supervisord, PM2, systemd, docker-compose, or Ofelia",
         slugs: [
             "coming-from",
             "coming-from/cron",
             "coming-from/supervisord",
+            "coming-from/pm2",
             "coming-from/systemd",
             "coming-from/docker-compose",
             "coming-from/node-cron",

@@ -5,7 +5,7 @@ title: CLI reference
 description: Every runwisp command, flag, and environment variable.
 head:
     - tag: title
-      content: "RunWisp CLI: status, validate, import cron/supervisord/systemd, reload, run"
+      content: "RunWisp CLI: status, validate, import cron/supervisord/PM2/systemd, reload, run"
 ---
 
 Every `runwisp` command, its arguments, and its flags. Each command also prints
@@ -453,6 +453,7 @@ flags as `pause`.
 crontab -l | runwisp import cron
 runwisp import cron /etc/crontab --write
 runwisp import supervisord /etc/supervisor/conf.d/*.conf -o runwisp.toml
+pm2 save && runwisp import pm2 -o runwisp.toml
 runwisp import systemd /etc/systemd/system/myapp.service
 runwisp import systemd backup.timer
 runwisp import ofelia compose.yaml -o runwisp.toml
@@ -460,7 +461,8 @@ runwisp import ofelia compose.yaml -o runwisp.toml
 
 Converts existing config into RunWisp TOML and prints it to stdout. Reads files
 or stdin. With neither, `import supervisord` reads
-`/etc/supervisor/supervisord.conf` or `/etc/supervisord.conf`. `import systemd`
+`/etc/supervisor/supervisord.conf` or `/etc/supervisord.conf`, and `import pm2` reads
+`~/.pm2/dump.pm2`, the list `pm2 save` writes. `import systemd`
 also takes a bare unit name and finds it in `/etc/systemd/system`,
 `/run/systemd/system`, `/usr/lib/systemd/system` or `~/.config/systemd/user`.
 
@@ -472,6 +474,7 @@ twice.
 | --------------------- | ----------------------------------------------------------------------------------------- |
 | `cron [FILE]`         | A crontab or an anacrontab. `/etc/crontab` and `/etc/cron.d/*` user columns are detected. |
 | `supervisord [FILE…]` | `[program:*]` sections, following `[include]`.                                            |
+| `pm2 [FILE…]`         | PM2 apps, from `pm2 save`, `pm2 jlist`, or a JSON or YAML ecosystem file. Since 1.15.     |
 | `systemd [UNIT…]`     | `.service` and `.timer` units. `Type=oneshot` → task, a timer → scheduled task.           |
 | `ofelia [FILE…]`      | Ofelia jobs, from an INI config or `ofelia.*` compose labels. Since 1.7.                  |
 

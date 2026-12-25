@@ -81,6 +81,10 @@ const (
 	NoteSystemdStartedByTimer
 	NoteSystemdDropIns
 
+	NotePM2Instances
+	NotePM2Ready
+	NotePM2ShellEnv
+
 	// noteKindCount bounds the enum and must stay last.
 	noteKindCount
 )
@@ -235,6 +239,12 @@ var noteKindInfo = map[NoteKind]noteSeverity{
 	NoteSystemdDropIns: {
 		slug: "systemd-drop-ins", blocking: false, unsafeLive: false,
 	},
+	NotePM2Instances: {
+		// Copies that shared a port in cluster mode fail to bind it here.
+		slug: "pm2-instances", blocking: true, unsafeLive: true,
+	},
+	NotePM2Ready:    {slug: "pm2-ready", blocking: false, unsafeLive: false},
+	NotePM2ShellEnv: {slug: "pm2-shell-env", blocking: false, unsafeLive: false},
 }
 
 // Note is one observation about the conversion. A note about a job lives on its

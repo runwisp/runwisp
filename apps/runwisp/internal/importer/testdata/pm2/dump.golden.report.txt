@@ -1,0 +1,18 @@
+blocked	api	api	service	NODE_APP_INSTANCE="$RUNWISP_INSTANCE_INDEX" node /srv/shop/app.js
+	pm2-instances
+	keys-unsupported
+	pm2-ready
+	keys-unsupported
+	keys-unsupported
+	keys-unsupported
+changed	web	web	service	node --max-old-space-size=512 /srv/shop/app.js --verbose --title 'my shop'
+	logs-dropped
+clean	mailer	mailer	service	python3 /srv/shop/worker.py --queue 'mail now'
+clean	npmapp	npmapp	service	/usr/local/bin/node /usr/local/bin/npm start
+changed	once	once		node /srv/shop/once.js
+	run-once
+clean	bin	bin	service	/bin/sleep 1000
+clean	shell	shell	service	/usr/bin/bash -c 'sleep 500 && echo hi'
+file
+	owner-unknown
+	pm2-shell-env

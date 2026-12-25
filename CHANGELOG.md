@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `runwisp import pm2` converts your PM2 apps into `runwisp.toml`, from `pm2 save`, `pm2 jlist`, or a JSON or YAML ecosystem file. See [From PM2](https://docs.runwisp.com/coming-from/pm2/).
+
 ### Fixed
 
 - The notice that `runwisp.toml` has changed stays readable when the page scrolls under it.

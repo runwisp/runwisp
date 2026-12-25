@@ -1,0 +1,8 @@
+changed	queue	queue	service	bash -c 'php artisan queue:work --sleep=3'
+	keys-unsupported
+	signal-scope
+	keys-unsupported
+changed	consumer	consumer	service	WORKER_ID="$RUNWISP_INSTANCE_INDEX" node --max-old-space-size=512 ./consumer.js
+	key-unreadable
+file
+	owner-unknown

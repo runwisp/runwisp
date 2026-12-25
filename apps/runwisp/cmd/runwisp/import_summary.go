@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"charm.land/lipgloss/v2"
@@ -84,7 +85,24 @@ var (
 		),
 	}
 	sourceSystemd = importSource{label: "systemd units", stillRuns: systemdStillRuns}
+	sourcePM2     = importSource{label: "PM2 apps", stillRuns: pm2StillRuns}
 )
+
+// pm2StillRuns names the apps to delete. --force, because `pm2 save` keeps the old
+// list when none are left.
+func pm2StillRuns(res *importer.Result) []string {
+	var apps []string
+	for _, it := range res.Items() {
+		if name := textutil.ShellWord(it.Source); it.Name != "" && !slices.Contains(apps, name) {
+			apps = append(apps, name)
+		}
+	}
+	return []string{
+		"PM2 still runs these apps. Delete them there before RunWisp runs them, or",
+		"each one runs twice:",
+		"  pm2 delete " + strings.Join(apps, " ") + " && pm2 save --force",
+	}
+}
 
 // systemdStillRuns names the units to disable: the timer for a timer import,
 // since its service is static and can't be disabled, else the service. A unit
