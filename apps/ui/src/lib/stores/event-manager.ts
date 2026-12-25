@@ -8,7 +8,7 @@ import {
     type SSEStream,
 } from "#lib/adapters/browser.ts";
 import { type SSEErrorInfo, getMessageEventData } from "#lib/utils/event-source.ts";
-import { createLogger } from "@runwisp/common";
+import { createLogger, type AppEventName } from "@runwisp/common";
 import {
     createReconnectingConnection,
     type ReconnectingConnection,
@@ -30,7 +30,7 @@ import {
  * code against this interface so they don't care which transport they got.
  */
 export interface AppEventStream {
-    subscribe(eventType: string, handler: EventHandler): () => void;
+    subscribe(eventType: AppEventName, handler: EventHandler): () => void;
     onOpen(handler: OpenHandler): () => void;
     onError(handler: ErrorHandler): () => void;
     /**

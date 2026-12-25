@@ -10,7 +10,13 @@ export type {
   Schemas as APISchemas,
 } from "./generated/api.js";
 
-import type { components, Run } from "./generated/api.js";
+import type { components, operations, Run } from "./generated/api.js";
+
+/** One event of the live feed (GET /api/events/stream). */
+type AppEvent =
+  operations["streamAppEvents"]["responses"][200]["content"]["text/event-stream"][number];
+export type AppEventName = AppEvent["event"];
+export type AppEventData<N extends AppEventName> = Extract<AppEvent, { event: N }>["data"];
 
 export type RunSelector = components["schemas"]["RunSelector"];
 
