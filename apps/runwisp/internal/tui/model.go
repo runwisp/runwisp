@@ -580,20 +580,7 @@ func (m *Model) handleBusyTasks(msg uikit.BusyTasksMsg) tea.Cmd {
 // resolveTaskName picks the task to act on. An open exec view wins, since the
 // sidebar doesn't know a run opened from Home.
 func (m *Model) resolveTaskName() string {
-	if m.currentRun() != nil {
-		return m.execView.Run.TaskName
-	}
-	if m.panelFocus == uikit.PanelMain {
-		if m.onDashboard() {
-			return m.dashboardTask()
-		}
-		return m.sidebar.ActiveTask()
-	}
-	name := m.sidebar.CursorTaskName()
-	if name == "" {
-		name = m.sidebar.ActiveTask()
-	}
-	return name
+	return cmp.Or(m.inspectTaskName(), m.sidebar.ActiveTask())
 }
 
 func (m *Model) copyExecField(field execlist.HeaderFocusItem) tea.Cmd {
