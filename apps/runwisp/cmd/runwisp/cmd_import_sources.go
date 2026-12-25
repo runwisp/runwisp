@@ -51,6 +51,30 @@ func readStdinOrHint(stdin *os.File, hint string) (io.Reader, error) {
 	return bytes.NewReader(data), nil
 }
 
+// parsePipedOrDefaultSupervisord reads piped input, or with none the distro's
+// own config.
+func parsePipedOrDefaultSupervisord(stderr io.Writer, stdin *os.File, opts importer.SupervisordOptions) (*importer.Result, error) {
+	if !term.IsTerminal(int(stdin.Fd())) {
+		data, err := readPiped(stdin)
+		if err != nil {
+			return nil, err
+		}
+		if len(bytes.TrimSpace(data)) > 0 {
+			return importer.ParseSupervisordReader(bytes.NewReader(data), opts)
+		}
+	}
+	path, ok := firstExisting(supervisordConfigPaths)
+	if !ok {
+		return nil, &userFacingError{
+			title: "no supervisord config given",
+			details: "Looked in " + strings.Join(supervisordConfigPaths, " and ") + ". Pass a config file, " +
+				"or pipe one in, e.g. `runwisp import supervisord /path/to/supervisord.conf`.",
+		}
+	}
+	fmt.Fprintf(stderr, "Reading %s\n", path)
+	return importer.ParseSupervisordFiles([]string{path}, opts)
+}
+
 // parsePipedOrSavedPM2 reads piped input, or with none what `pm2 save` wrote.
 func parsePipedOrSavedPM2(stderr io.Writer, stdin *os.File, opts importer.PM2Options) (*importer.Result, error) {
 	if !term.IsTerminal(int(stdin.Fd())) {

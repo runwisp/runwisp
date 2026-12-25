@@ -4,13 +4,10 @@
 package main
 
 import (
-	"bytes"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"slices"
-	"strings"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/config"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/importer"
@@ -211,27 +208,7 @@ func runImportSupervisord(stdout, stderr io.Writer, stdin *os.File, sources []st
 	var err error
 	switch {
 	case len(sources) == 0:
-		// Piped input wins; with none, read the distro's own config.
-		var data []byte
-		if !term.IsTerminal(int(stdin.Fd())) {
-			if data, err = readPiped(stdin); err != nil {
-				return err
-			}
-		}
-		if len(bytes.TrimSpace(data)) > 0 {
-			res, err = importer.ParseSupervisordReader(bytes.NewReader(data), svOpts)
-			break
-		}
-		path, ok := firstExisting(supervisordConfigPaths)
-		if !ok {
-			return &userFacingError{
-				title: "no supervisord config given",
-				details: "Looked in " + strings.Join(supervisordConfigPaths, " and ") + ". Pass a config file, " +
-					"or pipe one in, e.g. `runwisp import supervisord /path/to/supervisord.conf`.",
-			}
-		}
-		fmt.Fprintf(stderr, "Reading %s\n", path)
-		res, err = importer.ParseSupervisordFiles([]string{path}, svOpts)
+		res, err = parsePipedOrDefaultSupervisord(stderr, stdin, svOpts)
 	case len(sources) == 1 && sources[0] == "-":
 		r, rerr := readStdinOrHint(stdin, "Pipe a config in: `cat /path/to/supervisord.conf | runwisp import supervisord`.")
 		if rerr != nil {
@@ -243,6 +220,9 @@ func runImportSupervisord(stdout, stderr io.Writer, stdin *os.File, sources []st
 			return &userFacingError{title: "can't mix - (stdin) with file paths for supervisord import"}
 		}
 		res, err = importer.ParseSupervisordFiles(sources, svOpts)
+	}
+	if ufe, ok := isUserFacing(err); ok {
+		return ufe
 	}
 	if err != nil {
 		return &userFacingError{title: "failed to read supervisord config", details: err.Error()}
