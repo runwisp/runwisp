@@ -38,7 +38,7 @@ func TestSchemaCompiles(t *testing.T) {
 
 // TestSchemaCoversWireTags is the anti-drift guard: every TOML key the config
 // layer decodes (a `toml:"..."` tag on a wire struct) must appear as a declared
-// property somewhere in the JSON Schema. Add a key to wire.go without updating
+// property somewhere in the JSON Schema. Add a key to wire*.go without updating
 // config.schema.json and this fails — keeping the hand-authored schema honest.
 func TestSchemaCoversWireTags(t *testing.T) {
 	schemaKeys := collectSchemaPropertyNames(t)
@@ -53,7 +53,7 @@ func TestSchemaCoversWireTags(t *testing.T) {
 		}
 	}
 	require.Empty(t, missing,
-		"config.schema.json is missing properties for TOML keys declared in wire.go: %v", missing)
+		"config.schema.json is missing properties for TOML keys declared in wire*.go: %v", missing)
 }
 
 // TestWireTagsCoverSchema is the reverse anti-drift guard: every property the
