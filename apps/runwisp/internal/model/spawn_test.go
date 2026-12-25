@@ -20,7 +20,7 @@ var spawnFields = map[string]bool{
 	"Run": true, "ExecutionDef": true, "Shell": true, "WorkingDir": true, "Umask": true, "MaxMemory": true, "MaxCPUs": true,
 	"RunUser": true, "EnvBase": true, "Env": true, "Secrets": true, "Parameters": true,
 	"Timeout": true, "GracefulStop": true, "StopSignal": true, "LogMaxSize": true,
-	"LogOnFull": true, "Failures": true, "HealthCheck": true, "Instances": true,
+	"LogOnFull": true, "Failures": true, "HealthCheck": true,
 	"Agent": true,
 
 	// Live: read from the current definition (or only by the scheduler, boot,
@@ -28,7 +28,7 @@ var spawnFields = map[string]bool{
 	"Name": false, "Kind": false, "Group": false, "Description": false, "Cron": false,
 	"Timezone": false, "Jitter": false, "ManualTrigger": false, "CatchUp": false,
 	"RunOnStart": false, "RunOnStartMode": false, "WarnAfter": false, "Restart": false,
-	"MaxConcurrent": false, "MaxQueued": false, "OnOverlap": false, "RestartDelay": false,
+	"Instances": false, "MaxConcurrent": false, "MaxQueued": false, "OnOverlap": false, "RestartDelay": false,
 	"RestartBackoff": false, "HealthyAfter": false, "RestartAttempts": false, "Priority": false,
 	"Autostart": false, "DependsOn": false, "RetryAttempts": false, "RetryDelay": false,
 	"RetryBackoff": false, "KeepRuns": false, "KeepSkips": false, "KeepFor": false, "EnvFile": false,
@@ -78,7 +78,6 @@ func TestSpawnDiffers(t *testing.T) {
 		"LogMaxSize":   func(t *Task) { t.LogMaxSize = 1 },
 		"LogOnFull":    func(t *Task) { t.LogOnFull = "kill" },
 		"HealthCheck":  func(t *Task) { t.HealthCheck = &Task{Run: "probe"} },
-		"Instances":    func(t *Task) { t.Instances = 2 },
 	} {
 		changed := base()
 		mutate(changed)
@@ -86,6 +85,8 @@ func TestSpawnDiffers(t *testing.T) {
 	}
 
 	for name, mutate := range map[string]func(*Task){
+		"Instances":    func(t *Task) { t.Instances = 2 },
+		"EmptyEnv":     func(t *Task) { t.Env = map[string]string{} },
 		"Description":  func(t *Task) { t.Description = "d" },
 		"Restart":      func(t *Task) { t.Restart = RestartNever },
 		"RestartDelay": func(t *Task) { t.RestartDelay = &d },

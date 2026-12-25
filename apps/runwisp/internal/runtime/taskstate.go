@@ -22,6 +22,8 @@ type ActiveRun struct {
 	// start; nil for backends without a process.
 	ForceKill func()
 	StartedAt time.Time
+	// def is the definition the run was started from; see cancelOutdated.
+	def *model.Task
 	// cancelled latches once the kill overlap policy picked this run. A later
 	// trigger must not count the same dying run again, or the live runs would
 	// grow past max_concurrent. Guarded by m.mu.
@@ -84,6 +86,18 @@ func (ts *taskState) running() int {
 func (ts *taskState) cancelActive() {
 	for _, ar := range ts.active {
 		ar.Cancel()
+	}
+}
+
+// cancelOutdated cancels a service's instances that the current definition no
+// longer has or that were started from one whose process would differ. It
+// compares with what each instance runs, so repeating it restarts nothing. The
+// caller holds m.mu.
+func (ts *taskState) cancelOutdated() {
+	for _, ar := range ts.active {
+		if ar.Run.InstanceIndex >= ts.supervisor.Instances() || ar.def.SpawnDiffers(ts.task) {
+			ar.Cancel()
+		}
 	}
 }
 

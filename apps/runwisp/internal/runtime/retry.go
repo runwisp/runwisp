@@ -69,7 +69,7 @@ func (m *defaultTaskManager) scheduleRestart(task *model.Task, previousRun *mode
 		return
 	}
 
-	if task.Kind.IsService() && m.isServiceStopped(task.Name) {
+	if task.Kind.IsService() && !m.wantsInstance(task.Name, previousRun.InstanceIndex) {
 		return
 	}
 
@@ -91,16 +91,13 @@ func (m *defaultTaskManager) scheduleRestart(task *model.Task, previousRun *mode
 	}
 }
 
-// isServiceStopped reports whether an operator stopped the service, or a reload
-// removed it while its restart was pending.
-func (m *defaultTaskManager) isServiceStopped(taskName string) bool {
+// wantsInstance is false when an operator stopped the service, or it was removed or
+// scaled below idx while the restart was pending.
+func (m *defaultTaskManager) wantsInstance(taskName string, idx int) bool {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	ts, exists := m.tasks[taskName]
-	if !exists {
-		return true
-	}
-	return ts.supervisor != nil && ts.supervisor.IsStopped()
+	return exists && ts.supervisor != nil && !ts.supervisor.IsStopped() && idx < ts.supervisor.Instances()
 }
 
 // waitForDelay returns false if stop (nil for none) closes or the daemon shuts

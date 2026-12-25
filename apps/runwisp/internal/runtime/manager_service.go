@@ -57,7 +57,8 @@ func (m *defaultTaskManager) serviceLocked(taskName string) (*taskState, error) 
 }
 
 // StartService clears the stop and FATAL flags, then fills the empty slots. Live
-// instances are left alone.
+// instances are left alone, except those the current definition replaced: a
+// service:apply from Station is an UpsertTask or MutateTask followed by this.
 func (m *defaultTaskManager) StartService(taskName string) error {
 	m.mu.Lock()
 	ts, err := m.serviceLocked(taskName)
@@ -69,6 +70,7 @@ func (m *defaultTaskManager) StartService(taskName string) error {
 	wasDown := wasStopped || ts.supervisor.IsAnyFatal() || ts.supervisor.IsAnyExited()
 	ts.supervisor.MarkRunning()
 	ts.bookkeepingStop = false
+	ts.cancelOutdated()
 	m.mu.Unlock()
 
 	if wasDown {
@@ -103,9 +105,10 @@ func (m *defaultTaskManager) RestartServiceInstances(taskName string) error {
 	return nil
 }
 
-// RecycleServiceInstances applies a reloaded definition: live instances are
-// cancelled and respawned, new slots are filled. Unlike a restart, a stopped
-// service stays stopped and a FATAL instance stays FATAL.
+// RecycleServiceInstances applies a changed definition: live instances running an
+// older one are cancelled and respawned, surplus ones cancelled, new slots filled.
+// Unlike a restart, a stopped service stays stopped, a FATAL instance stays FATAL
+// and an instance that is up to date is left alone.
 func (m *defaultTaskManager) RecycleServiceInstances(taskName string) error {
 	m.mu.Lock()
 	ts, err := m.serviceLocked(taskName)
@@ -117,7 +120,7 @@ func (m *defaultTaskManager) RecycleServiceInstances(taskName string) error {
 		m.mu.Unlock()
 		return nil
 	}
-	ts.cancelActive()
+	ts.cancelOutdated()
 	m.mu.Unlock()
 
 	return m.StartServiceInstances(taskName, model.TriggeredByService)

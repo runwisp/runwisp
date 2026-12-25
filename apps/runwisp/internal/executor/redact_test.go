@@ -95,3 +95,34 @@ func TestSecretRedactor_OverlappingSecretsMaskBoth(t *testing.T) {
 	assert.Equal(t, "x [redacted] y", r.text("x token-9f8e7d6c5b4a y"))
 	assert.Equal(t, "[redacted] [redacted]", r.text("tok ken-9f8e7d6c5b4a"))
 }
+
+// A private key is printed one line at a time, so no output line holds the whole
+// value.
+func TestSecretRedactor_MultiLineSecret(t *testing.T) {
+	const key = "-----BEGIN FAKE KEY-----\r\nMIIEvQIBADANBgkq\r\n  aGVsbG8gd29ybGQ= \r\nEg==\r\n}\r\n-----END FAKE KEY-----\r\n"
+	r := newSecretRedactor(map[string]string{"KEY": key})
+	for in, want := range map[string]string{
+		"-----BEGIN FAKE KEY-----":                      "[redacted]",
+		"+ echo '-----BEGIN FAKE KEY-----":              "+ echo '[redacted]",
+		"MIIEvQIBADANBgkq":                              "[redacted]",
+		"KEY=aGVsbG8gd29ybGQ= x":                        "KEY=[redacted] x",
+		`$'MIIEvQIBADANBgkq\naGVsbG8gd29ybGQ=\nEg==\n'`: `$'[redacted]\n[redacted]\nEg==\n'`,
+		"Eg==":     "[redacted]",
+		"fooEg==x": "fooEg==x",
+		"}":        "}",
+		"done":     "done",
+		"a" + key:  "a[redacted]",
+	} {
+		assert.Equal(t, want, r.text(in), in)
+	}
+}
+
+// A live row can end in the middle of a secret when the pipe is read between two
+// writes.
+func TestSecretRedactor_RowCutInsideSecret(t *testing.T) {
+	r := newSecretRedactor(map[string]string{"TOKEN": "s3cr3t-value"})
+	assert.Equal(t, []string{"t=[redacted]", "[redacted], s3c", "ok"},
+		r.rows([]string{"t=s3cr3t-val", "s3cr3t-value, s3c", "ok"}))
+	r = newSecretRedactor(map[string]string{"KEY": "-----BEGIN KEY-----\nabc"})
+	assert.Equal(t, []string{"[redacted]"}, r.rows([]string{"-----BEGIN KEY-----"}))
+}

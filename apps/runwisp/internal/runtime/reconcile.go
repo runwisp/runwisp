@@ -326,7 +326,7 @@ func (r *Reconciler) applyAdded(task *model.Task) {
 
 // applyChanged swaps in the new definition. Runs in flight keep the one they
 // captured. A service is recycled only when the change reaches its process (see
-// model.Task.SpawnDiffers). It returns a notice when the reload deliberately does
+// model.Task.SpawnDiffers) or its instance count. It returns a notice when the reload deliberately does
 // less than an operator might expect.
 func (r *Reconciler) applyChanged(change config.TaskChange, oldTask, newTask *model.Task) string {
 	// Cancel the old instances before the definition flips, or the supervisor
@@ -348,7 +348,7 @@ func (r *Reconciler) applyChanged(change config.TaskChange, oldTask, newTask *mo
 		return r.autostartFlipWarning(oldTask, newTask)
 	}
 	if oldTask.Kind.IsService() {
-		if oldTask.SpawnDiffers(newTask) {
+		if oldTask.SpawnDiffers(newTask) || oldTask.Instances != newTask.Instances {
 			r.recycleChangedService(newTask)
 		}
 		return r.autostartFlipWarning(oldTask, newTask)

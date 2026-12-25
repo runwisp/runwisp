@@ -22,6 +22,7 @@ import (
 
 // startRun's caller holds m.mu.
 func (m *defaultTaskManager) startRun(task *model.Task, run *model.Run) {
+	def := task
 	task = run.TaskFor(task)
 	ctx, cancel := task.WithTimeout(context.Background())
 
@@ -29,6 +30,7 @@ func (m *defaultTaskManager) startRun(task *model.Task, run *model.Run) {
 		Run:       run,
 		Cancel:    cancel,
 		StartedAt: m.clock(),
+		def:       def,
 	}
 
 	m.tasks[task.Name].active = append(m.tasks[task.Name].active, active)
