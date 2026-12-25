@@ -265,10 +265,8 @@ func (m *defaultTaskManager) reapRetiredTaskState(task *model.Task, ts *taskStat
 	}
 }
 
-// willRetry is false for a task run the station triggered: the station owns its
-// retries.
 func willRetry(task *model.Task, run *model.Run) bool {
-	return !task.Kind.IsService() && run.TriggeredBy != model.TriggeredByStation && retry.ShouldRetry(task, run)
+	return !task.Kind.IsService() && retry.ShouldRetry(task, run)
 }
 
 // scheduleFollowup starts the retry or restart the task's policy asks for.

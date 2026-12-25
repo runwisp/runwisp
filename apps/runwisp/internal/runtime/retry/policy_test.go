@@ -138,6 +138,11 @@ func TestShouldRetry(t *testing.T) {
 		assert.False(t, ShouldRetry(task, &model.Run{EndReason: nil}))
 	})
 
+	t.Run("the station owns the retries of its runs", func(t *testing.T) {
+		task := &model.Task{RetryAttempts: 3}
+		assert.False(t, ShouldRetry(task, &model.Run{EndReason: &failed, TriggeredBy: model.TriggeredByStation}))
+	})
+
 	t.Run("retry budget boundary", func(t *testing.T) {
 		task := &model.Task{RetryAttempts: 3}
 		assert.True(t, ShouldRetry(task, &model.Run{EndReason: &failed, RetryAttempt: 0}))

@@ -53,6 +53,10 @@ func ShouldRestart(task *model.Task, run *model.Run) bool {
 
 // ShouldRetry is for tasks only; services restart instead.
 func ShouldRetry(task *model.Task, run *model.Run) bool {
+	// The station owns the retries of the runs it triggers.
+	if run.TriggeredBy == model.TriggeredByStation {
+		return false
+	}
 	if task.RetryAttempts <= 0 || !shouldReRun(task, run) || run.IsReply() {
 		return false
 	}
