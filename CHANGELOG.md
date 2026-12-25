@@ -11,6 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `runwisp import pm2` converts your PM2 apps into `runwisp.toml`, from `pm2 save`, `pm2 jlist`, or a JSON or YAML ecosystem file. See [From PM2](https://docs.runwisp.com/coming-from/pm2/).
 - **Settings in the TUI.** A new page picks a color theme (RunWisp, Solarized or high contrast, each dark or light), the time zone times are shown in, whether RunWisp or your terminal gets the mouse, and a beep for new failures. See [Settings](https://docs.runwisp.com/getting-started/tui-tour/#settings).
+- The web UI has Solarized and high contrast themes, each in light and dark. Pick one from the theme menu in the top bar.
+
+### Changed
+
+- The logo in the web UI is the animated RunWisp flame, or a still one if your system asks for reduced motion.
+- Secondary text in the web UI, such as labels, timestamps and log line numbers, has more contrast in both the light and dark themes.
 
 ### Fixed
 
@@ -23,7 +29,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Run Claude Code and Codex as tasks.** Set `agent` and `prompt`, and the agent runs on a schedule or after a command that succeeded. With `agent_when = "failure"`, it explains why the command failed. See [AI agents](https://docs.runwisp.com/recipes/ai-agents/).
 - **Chat with your agents.** An agent's run opens as a chat you can reply to, in the web UI and the TUI. With `agent_permissions = "ask"`, you're notified when it needs your approval, and you allow or deny the action in the chat.
 - **CPU and memory history.** The web UI's new Resources page charts the machine over the last hour to 30 days, split by task. Each `run` task and service keeps its own history too: click the CPU and RAM in a run's header. `GET /api/system/usage` and `GET /api/runs/{runId}/usage` return the same data.
-- The web UI has Solarized and high contrast themes, each in light and dark. Pick one from the theme menu in the top bar.
 - At most two agent runs work at the same time, replies aside; `max_agents` under `[daemon]` changes that. With `RUNWISP_AUTH=off`, replying over the network needs `RUNWISP_ALLOW=agent-replies`.
 - `runwisp list` shows when each task runs next, or that it is paused (`nextRunAt` and `pausedAt` in `--json`), while a daemon runs.
 
@@ -34,8 +39,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **CPU use is a share of the whole machine.** 100% means every core is busy, not one core, for tasks and runs in the web UI, the TUI, the REST API (`cpuPercent`) and `runwisp_task_cpu_percent`.
   Migration: divide alert thresholds on `runwisp_task_cpu_percent` by the number of cores, and stop dividing `cpuPercent` by it.
 - On Linux, the host CPU in the web UI, the TUI, `GET /api/system` and `runwisp_daemon_cpu_percent` is the CPU actually used, not the load average.
-- The logo in the web UI is the animated RunWisp flame, or a still one if your system asks for reduced motion.
-- Secondary text in the web UI, such as labels, timestamps and log line numbers, has more contrast in both the light and dark themes.
 - `runwisp reload` exits with an error when no daemon is running.
 - `exitCode` is left out of the REST API and `--json` output until a run has ended. It used to be `0`.
   Migration: in scripts, read a missing `exitCode` as a run that has not ended.
