@@ -42,24 +42,13 @@ const (
 	SortDesc             SortDirection = "desc"
 )
 
-// allowedSortColumns says which columns are known; runListOrderBy has the ORDER BY
-// of each.
-var allowedSortColumns = map[SortColumn]struct{}{
-	SortColumnCreatedAt: {},
-	SortColumnStartedAt: {},
-	SortColumnTaskName:  {},
-	SortColumnStatus:    {},
-	SortColumnExitCode:  {},
-	SortColumnDuration:  {},
-}
-
 // ParseSortColumn returns SortColumnDefault for an empty input.
 func ParseSortColumn(raw string) (SortColumn, error) {
 	if raw == "" {
 		return SortColumnDefault, nil
 	}
 	col := SortColumn(raw)
-	if _, ok := allowedSortColumns[col]; !ok {
+	if _, ok := runListOrderBy[queryRunsSortKey(col, SortDirectionDefault)]; !ok {
 		return SortColumnDefault, fmt.Errorf("unknown sort column %q", raw)
 	}
 	return col, nil
