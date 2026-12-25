@@ -492,6 +492,8 @@ func runWithTUI(rt *daemonRuntime, info uikit.StartupInfo, f Flags) error {
 		Client:           client,
 		ShutdownFunc:     shutdown,
 		LaunchTicketFunc: launchTicketFunc,
+		Settings:         loadTUISettings(),
+		SaveSettings:     saveTUISettings,
 		Daemon:           tui.DaemonOwned,
 	}, rt.debugWriter)
 	stopSignals()

@@ -138,7 +138,7 @@ func inputStyles() textarea.Styles {
 	muted := uikit.OnBg(uikit.ColorBgLight, uikit.ColorTextMuted).Style()
 	state := textarea.StyleState{
 		Base: on, Text: on, CursorLine: on, EndOfBuffer: muted, Placeholder: muted, Prompt: muted,
-		Selection: uikit.OnBg(uikit.ColorPrimaryDim, uikit.ColorTextBright).Style(),
+		Selection: uikit.OnBg(uikit.ColorCursorRow, uikit.ColorTextBright).Style(),
 	}
 	styles := textarea.DefaultStyles(true)
 	styles.Blurred = state

@@ -86,6 +86,12 @@ func (p *Panel) Upsert(n server.NotificationDTO) bool {
 	return changed
 }
 
+// IsNewFailure tells a failure that just happened from a change to one already
+// listed. Ask before Upsert.
+func (p *Panel) IsNewFailure(n server.NotificationDTO) bool {
+	return n.Severity == "error" && isUnread(n) && n.Count > p.items[n.ID].Count
+}
+
 // insertOrdered keeps the cursor on the same notification. Otherwise open or toggle
 // read would hit the neighbour that slid under it.
 func (p *Panel) insertOrdered(id string) {
@@ -368,7 +374,7 @@ func (p *Panel) renderRow(n server.NotificationDTO, selected bool) []string {
 	if selected {
 		bg = uikit.ColorBgLight
 		if p.flashActive() {
-			bg = uikit.ColorPrimaryDim
+			bg = uikit.ColorCursorRow
 		}
 	}
 	indicator := "    "

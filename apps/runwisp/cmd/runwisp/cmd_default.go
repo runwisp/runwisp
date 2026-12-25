@@ -146,6 +146,8 @@ func launchConnectedTUI(ctx context.Context, client *apiclient.Client, mode tuiC
 		Info:             startupInfo,
 		Client:           client,
 		LaunchTicketFunc: launchTicketFunc,
+		Settings:         loadTUISettings(),
+		SaveSettings:     saveTUISettings,
 		Daemon:           tui.DaemonAttached,
 	}, nil)
 }

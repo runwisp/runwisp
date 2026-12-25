@@ -142,7 +142,10 @@ func buildItems(tasks []model.Task, debug bool) []sidebarItem {
 	})
 	items = append(items, buildGroupItems(tasks, groups)...)
 
-	items = append(items, sidebarItem{label: "Info", page: uikit.PageInfo, kind: entryPage})
+	items = append(items,
+		sidebarItem{label: "Info", page: uikit.PageInfo, kind: entryPage},
+		sidebarItem{label: "Settings", page: uikit.PageSettings, kind: entryPage},
+	)
 	if debug {
 		items = append(items, debugItem)
 	}

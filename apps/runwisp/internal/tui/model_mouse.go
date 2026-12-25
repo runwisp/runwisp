@@ -99,6 +99,8 @@ func (m *Model) scrollWheel(x, dir int) tea.Cmd {
 		m.notifications.MoveCursor(rows)
 	case page == uikit.PageInfo && overMain:
 		m.infoView.ScrollBy(rows)
+	case page == uikit.PageSettings && overMain:
+		m.settings.ScrollBy(rows)
 	case page == uikit.PageDebug && overMain:
 		m.debugView.ScrollBy(rows)
 	case m.onDashboard():
@@ -123,6 +125,11 @@ func (m Model) handleMainPanelClick(x, y int) (tea.Model, tea.Cmd) {
 		return m.handleExecListClick(y)
 	case uikit.PageNotifications:
 		return m.handleNotificationsClick(y)
+	case uikit.PageSettings:
+		m.focusMainPanel()
+		if m.settings.Click(y) {
+			return m, m.applySettings()
+		}
 	}
 	return m, nil
 }
@@ -208,6 +215,7 @@ func (m Model) handleExecListClick(y int) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) updateHoverState(x, y int) {
+	m.settings.SetHover(-1)
 	if x < uikit.SidebarWidth {
 		m.sidebar.SetHovered(m.sidebar.RowIndexAt(y))
 		m.execList.SetHovered(-1)
@@ -241,6 +249,8 @@ func (m *Model) updateHoverState(x, y int) {
 			m.mouse.homeHover = i
 		}
 		m.dashboard.SetHover(x-m.contentLeft(), localY)
+	case m.sidebar.ActivePage() == uikit.PageSettings:
+		m.settings.SetHover(y)
 	case m.listPage():
 		m.execList.SetHoveredFromLocalY(localY)
 	}

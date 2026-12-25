@@ -6,6 +6,7 @@
 package tui
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -26,11 +27,11 @@ import (
 // The banner prints on the terminal's own background, so it takes the shades that
 // are safe on light and dark.
 var (
-	brandStyle = lipgloss.NewStyle().Foreground(uikit.ColorSecondary).Bold(true)
-	dimStyle   = lipgloss.NewStyle().Foreground(uikit.ColorTextMuted)
+	brandStyle = lipgloss.NewStyle().Foreground(uikit.ColorTermAccent).Bold(true)
+	dimStyle   = lipgloss.NewStyle().Foreground(uikit.ColorTermMuted)
 	okMark     = lipgloss.NewStyle().Foreground(uikit.ColorTermSuccess)
 	warnStyle  = lipgloss.NewStyle().Foreground(uikit.ColorTermWarning)
-	urlStyle   = lipgloss.NewStyle().Foreground(uikit.ColorSecondary).Bold(true)
+	urlStyle   = lipgloss.NewStyle().Foreground(uikit.ColorTermAccent).Bold(true)
 	boldStyle  = lipgloss.NewStyle().Bold(true)
 )
 
@@ -38,6 +39,9 @@ var (
 // runs in another process. The error is the TUI's own, or a failed daemon
 // shutdown from the quit dialog.
 func StartTUI(cfg TUIConfig, debugWriter *DebugLogWriter) error {
+	if uikit.SetTheme(cmp.Or(cfg.Settings.Theme, uikit.Themes[0])) != nil {
+		cfg.Settings.Theme = "" // saved by a newer version
+	}
 	m := NewModel(cfg)
 	m.outOfProcess = debugWriter == nil
 

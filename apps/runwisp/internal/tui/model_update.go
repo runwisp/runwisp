@@ -763,8 +763,7 @@ func (m *Model) applyDaemonInfo(info model.DaemonInfo) {
 	prevTZ := m.info.Timezone
 	m.info.ApplyDaemonInfo(info)
 	if m.info.Timezone != prevTZ {
-		m.loc = uikit.ResolveLocation(m.info.Timezone)
-		m.execWindow.SetLocation(m.loc)
+		m.applyLocation()
 	}
 	m.sidebar.SetUpdate(info.UpdateAvailable, info.LatestVersion)
 	m.sidebar.SetLabel(m.info.Label())
@@ -895,8 +894,8 @@ func (m *Model) resync() tea.Cmd {
 
 // handleSSEEvent: run lifecycle and notification events share one connection.
 func (m *Model) handleSSEEvent(evt apiclient.RunStreamEvent) tea.Cmd {
-	if m.handleNotificationSSEEvent(evt) {
-		return nil
+	if cmd, handled := m.handleNotificationSSEEvent(evt); handled {
+		return cmd
 	}
 	if cmd, handled := m.handleNonRunSSEEvent(evt); handled {
 		return cmd
@@ -988,30 +987,34 @@ func (m *Model) handleSystemSample(evt apiclient.RunStreamEvent) {
 }
 
 // handleNotificationSSEEvent returns handled=false for any other event type.
-func (m *Model) handleNotificationSSEEvent(evt apiclient.RunStreamEvent) bool {
+func (m *Model) handleNotificationSSEEvent(evt apiclient.RunStreamEvent) (tea.Cmd, bool) {
 	switch evt.Type {
 	case "notification.created", "notification.updated":
 		env, err := apiclient.DecodeNotificationEnvelope(evt.Data)
 		if err != nil {
 			m.debugView.AppendLine("Failed to parse notification: " + err.Error())
-			return true
+			return nil, true
 		}
 		m.notifications.SetUnread(int(env.UnreadCount))
+		var beep tea.Cmd
+		if m.settings.Values.Beep && m.notifications.IsNewFailure(env.Notification) {
+			beep = tea.Raw("\a")
+		}
 		if m.notifications.Upsert(env.Notification) {
 			m.updateLayout()
 		}
-		return true
+		return beep, true
 	case "notification.unreadCountChanged":
 		count, err := apiclient.DecodeUnreadCountEnvelope(evt.Data)
 		if err != nil {
 			m.debugView.AppendLine("Failed to parse unread count: " + err.Error())
-			return true
+			return nil, true
 		}
 		m.notifications.SetUnread(int(count))
 		m.updateLayout()
-		return true
+		return nil, true
 	default:
-		return false
+		return nil, false
 	}
 }
 

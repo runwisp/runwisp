@@ -158,12 +158,16 @@ func FillBg(n int, bg color.Color) string {
 	return bgSGR(bg) + strings.Repeat(" ", n) + "\x1b[m"
 }
 
-// Derived once at init, for the backgrounds nearly every padded row uses.
-var (
-	sgrBg       = ansi.NewStyle().BackgroundColor(ColorBg).String()
-	sgrBgLight  = ansi.NewStyle().BackgroundColor(ColorBgLight).String()
+// Derived once per theme, for the backgrounds nearly every padded row uses.
+var sgrBg, sgrBgLight, sgrBgRaised string
+
+func init() { cacheBgSGR() }
+
+func cacheBgSGR() {
+	sgrBg = ansi.NewStyle().BackgroundColor(ColorBg).String()
+	sgrBgLight = ansi.NewStyle().BackgroundColor(ColorBgLight).String()
 	sgrBgRaised = ansi.NewStyle().BackgroundColor(ColorBgRaised).String()
-)
+}
 
 func bgSGR(bg color.Color) string {
 	switch bg {

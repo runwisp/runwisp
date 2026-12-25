@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: PoppyCake, s.r.o.
 # SPDX-License-Identifier: GPL-3.0-or-later
 title: TUI
-description: A tour of the RunWisp terminal UI. Starting it, the Dashboard, Runs, Info, and Debug pages, following a run, reading failures, and keyboard shortcuts.
+description: A tour of the RunWisp terminal UI. Starting it, the Dashboard, Runs, Info, Debug, and Settings pages, following a run, reading failures, and keyboard shortcuts.
 head:
     - tag: title
       content: "RunWisp TUI: supervise and watch runs from your terminal"
@@ -28,8 +28,8 @@ shows the keys for whatever is focused.
 
 The sidebar on the left starts with **Dashboard**, **Runs** and
 [**Notifications**](#notifications), followed by your tasks and services
-(grouped by [`group`](/configuration/tasks/#group)), then **Info** at the
-bottom. `▸` marks what the right pane shows. Moving the cursor changes nothing
+(grouped by [`group`](/configuration/tasks/#group)), then **Info** and
+[**Settings**](#settings) at the bottom. `▸` marks what the right pane shows. Moving the cursor changes nothing
 until you press <kbd>Enter</kbd>.
 
 A mark after a task's name shows its state: `●` running, `✗` last run failed,
@@ -164,6 +164,25 @@ each task's resource use, and config warnings.
 **Debug** shows the daemon's own log. It isn't in the sidebar: <kbd>&#96;</kbd>
 opens it, and pressing it again goes back. When the connection drops, the TUI
 reconnects by itself and logs that here.
+
+## Settings
+
+Since 1.16, **Settings** changes how the TUI looks and behaves for you. Move to
+an option and press <kbd>Enter</kbd>, or click it. It applies at once.
+
+- **Theme**: RunWisp's own colors, Solarized, or high contrast, each dark or
+  light. Colors that a task prints in its log come from your terminal, so a
+  light theme reads best in a light terminal.
+- **Time zone**: show times in the daemon's time zone, or in this computer's.
+  Schedules still run in the daemon's.
+- **Mouse**: RunWisp uses the mouse for clicking and scrolling, which stops your
+  terminal from selecting text. **Terminal** gives the mouse back, and you use
+  RunWisp with the keyboard.
+- **New failure in Notifications**: stay quiet, or beep with your terminal's
+  bell while the TUI is open.
+
+Your choices apply to every daemon you open from this computer. They are kept in
+`~/.config/runwisp/tui.toml`, separate from `runwisp.toml`.
 
 ## Keyboard shortcuts
 

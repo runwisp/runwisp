@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
@@ -23,7 +24,7 @@ import (
 // else, a stray hex, a terminal shade or a bubbles default ANSI grey, fails
 // the test below.
 var palette = []color.Color{
-	uikit.ColorPrimary, uikit.ColorPrimaryDim, uikit.ColorPrimaryHover,
+	uikit.ColorPrimary, uikit.ColorPrimaryDim, uikit.ColorPrimaryHover, uikit.ColorCursorRow,
 	uikit.ColorSecondary,
 	uikit.ColorBg, uikit.ColorBgLight, uikit.ColorBgRaised,
 	uikit.ColorSidebarActive, uikit.ColorSidebarHover,
@@ -75,6 +76,17 @@ func TestOffPalette_FlagsForeignColours(t *testing.T) {
 // TestViews_UseOnlyPaletteColours renders the main screen and the overlays
 // and checks no colour outside the theme reaches the terminal.
 func TestViews_UseOnlyPaletteColours(t *testing.T) {
+	t.Cleanup(func() { require.NoError(t, uikit.SetTheme(uikit.Themes[0])) })
+	for _, theme := range uikit.Themes {
+		t.Run(theme, func(t *testing.T) {
+			require.NoError(t, uikit.SetTheme(theme))
+			assertViewsUsePalette(t)
+		})
+	}
+}
+
+func assertViewsUsePalette(t *testing.T) {
+	t.Helper()
 	const w, h = 140, 45
 	ls := logsearch.New(nil, "backup-postgres")
 	shutdown := NewConfirmDialog("Stop", "Stop it?", nil)

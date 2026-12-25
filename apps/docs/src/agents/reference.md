@@ -349,7 +349,7 @@ runwisp                      — no subcommand: attach TUI to running daemon (qu
                                daemon instead of spawning its own. When the take-over isn't possible the prompt
                                says so and offers the plain scaffold; those jobs are then held (see include_cron)
 runwisp daemon               — start headless daemon (no TUI); --app reads the config as a JSON document on stdin instead of runwisp.toml (what SDKs run); --no-http skips the HTTP port (no web UI/remote API; TUI and CLI keep working over the socket; also on bare `runwisp` and `demo`)
-runwisp tui                  — attach a TUI to a running daemon
+runwisp tui                  — attach a TUI to a running daemon; its Settings page (theme, time zone, mouse, beep) saves to `~/.config/runwisp/tui.toml`, per user, never in runwisp.toml
 runwisp validate             — validate runwisp.toml without starting anything; --json for the structured document (see above); --app validates a JSON document on stdin;
                                --explain adds each schedule in words + next 3 firings (zone-aware, DST marked; `schedules` in --json)
 runwisp list                 — list configured tasks and schedules; --json for a machine-readable document; when a local daemon answers, services show their live state (`state` in --json) and tasks their next run or "paused" (`nextRunAt`, `pausedAt`);
