@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - After a reload, the TUI run list numbers a service's instances by the new `instances`.
 - The `failed` filter in the TUI finds every run that counts as a failure, `container_down` and `agent_failed` included.
 - `runwisp import supervisord -` refuses empty input, and the hint about a custom `[daemon].include` no longer names the wrong importer.
+- A task whose agent waits for your approval shows `?` in the task list on the TUI dashboard, as in the sidebar.
 
 ## [1.15.0] - 2026-12-24
 

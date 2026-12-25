@@ -1070,7 +1070,7 @@ func (c taskCols) cells(name, schedule, last, next string) string {
 }
 
 func (d *Dashboard) taskRow(body *block, o TaskOverview, c taskCols, inner int, now time.Time) {
-	mark, glyph := stateMark(o.State)
+	mark, glyph := stateMark(o)
 	last, lastColor := "no runs yet", uikit.ColorTextMuted
 	if run := o.LastRun; run != nil {
 		last = uikit.RelativeTime(startTime(*run), now)
@@ -1089,11 +1089,14 @@ func (d *Dashboard) taskRow(body *block, o TaskOverview, c taskCols, inner int, 
 
 // stateMark uses the sidebar's marks for the states that have one, a quiet dot
 // otherwise.
-func stateMark(s State) (color.Color, string) {
-	switch s {
+func stateMark(o TaskOverview) (color.Color, string) {
+	switch o.State {
 	case StateRunning:
 		return uikit.MarkRunning.Color, uikit.MarkRunning.Glyph
 	case StateAttention:
+		if o.Attention != nil && o.Attention.WaitingSince != nil {
+			return uikit.MarkWaiting.Color, uikit.MarkWaiting.Glyph
+		}
 		return uikit.MarkFailed.Color, uikit.MarkFailed.Glyph
 	case StateStopped:
 		return uikit.MarkStopped.Color, uikit.MarkStopped.Glyph

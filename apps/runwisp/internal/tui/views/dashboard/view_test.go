@@ -17,6 +17,7 @@ import (
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/server"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
 )
 
 // fixture is a dashboard with one failing, one running and one healthy task,
@@ -153,6 +154,13 @@ func TestView_Panels(t *testing.T) {
 	for _, want := range []string{"backup", "exit 2", "worker", "report", "1.2k all time", "Up next", "23%", "linux/amd64"} {
 		assert.Contains(t, out, want)
 	}
+}
+
+func TestStateMark_WaitingIsNotFailed(t *testing.T) {
+	_, failed := stateMark(TaskOverview{State: StateAttention, Attention: &model.Run{IsFailure: true}})
+	assert.Equal(t, uikit.MarkFailed.Glyph, failed)
+	_, waiting := stateMark(TaskOverview{State: StateAttention, Attention: &model.Run{WaitingSince: at(-1)}})
+	assert.Equal(t, uikit.MarkWaiting.Glyph, waiting)
 }
 
 func TestView_StationModeHidesSchedulingPanels(t *testing.T) {
