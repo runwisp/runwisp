@@ -55,6 +55,7 @@ func (m *defaultTaskManager) settleRetry(failedRun *model.Run) {
 	m.persistence.PersistExisting(failedRun)
 }
 
+// scheduleRestart refills the slot of a service instance that ended.
 func (m *defaultTaskManager) scheduleRestart(task *model.Task, previousRun *model.Run, attempt int) {
 	if m.isShutdown.Load() {
 		return
@@ -69,22 +70,16 @@ func (m *defaultTaskManager) scheduleRestart(task *model.Task, previousRun *mode
 		return
 	}
 
-	if task.Kind.IsService() && !m.wantsInstance(task.Name, previousRun.InstanceIndex) {
+	if !m.wantsInstance(task.Name, previousRun.InstanceIndex) {
 		return
 	}
 
-	options := TriggerRunOptions{
-		TriggeredBy: previousRun.TriggeredBy,
-		Params:      model.SuppliedFromResolved(task.Parameters, previousRun.Params),
-		Overlay:     previousRun.Overlay,
-	}
-	if task.Kind.IsService() {
-		options.TriggeredBy = model.TriggeredByService
-		idx := previousRun.InstanceIndex
-		options.InstanceIndex = &idx
-	}
-
-	_, err := m.TriggerRunWithOptions(task.Name, options)
+	_, err := m.TriggerRunWithOptions(task.Name, TriggerRunOptions{
+		TriggeredBy:   model.TriggeredByService,
+		InstanceIndex: new(previousRun.InstanceIndex),
+		Params:        model.SuppliedFromResolved(task.Parameters, previousRun.Params),
+		Overlay:       previousRun.Overlay,
+	})
 	// A reload may have lowered `instances` below this slot in the meantime.
 	if err != nil && !errors.Is(err, ErrShuttingDown) && !errors.Is(err, services.ErrNoSuchInstance) {
 		slog.Error("Restart failed", "task", task.Name, "instance", previousRun.InstanceIndex, "err", err)
