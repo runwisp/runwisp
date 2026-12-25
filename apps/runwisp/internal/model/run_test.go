@@ -5,6 +5,7 @@ package model
 
 import (
 	"encoding/json"
+	"reflect"
 	"testing"
 	"time"
 
@@ -60,39 +61,29 @@ func TestRun_IsRetryable_NeverExecutedReasonsAreExcluded(t *testing.T) {
 	}
 }
 
+// TestRun_Copy_PointerFieldsAreIndependent goes over every field, so a new pointer
+// that Copy forgets to clone fails here.
 func TestRun_Copy_PointerFieldsAreIndependent(t *testing.T) {
-	extID := "ext-123"
-	reason := ReasonFailed
-	now := time.Now()
-	end := now.Add(time.Second)
-	retryID := "retry-abc"
-
-	orig := &Run{
-		ID:           "run-1",
-		ExecutionID:  &extID,
-		EndReason:    &reason,
-		StartedAt:    &now,
-		EndedAt:      &end,
-		RetryOfRunID: &retryID,
+	orig := &Run{Params: map[string]string{"k": "v"}}
+	fields := reflect.ValueOf(orig).Elem()
+	for _, f := range fields.Fields() {
+		if f.Kind() == reflect.Pointer {
+			f.Set(reflect.New(f.Type().Elem()))
+		}
 	}
 
 	cpy := orig.Copy()
-	require.NotNil(t, cpy)
+	require.Equal(t, orig, cpy)
 
-	assert.NotSame(t, orig.ExecutionID, cpy.ExecutionID)
-	assert.Equal(t, extID, *cpy.ExecutionID)
-
-	assert.NotSame(t, orig.EndReason, cpy.EndReason)
-	assert.Equal(t, reason, *cpy.EndReason)
-
-	assert.NotSame(t, orig.StartedAt, cpy.StartedAt)
-	assert.Equal(t, now, *cpy.StartedAt)
-
-	assert.NotSame(t, orig.EndedAt, cpy.EndedAt)
-	assert.Equal(t, end, *cpy.EndedAt)
-
-	assert.NotSame(t, orig.RetryOfRunID, cpy.RetryOfRunID)
-	assert.Equal(t, retryID, *cpy.RetryOfRunID)
+	copied := reflect.ValueOf(cpy).Elem()
+	for field, f := range fields.Fields() {
+		if field.Name == "Reply" {
+			continue // read-only once set, so sharing it is fine
+		}
+		if f.Kind() == reflect.Pointer || f.Kind() == reflect.Map {
+			assert.NotEqual(t, f.Pointer(), copied.FieldByName(field.Name).Pointer(), field.Name)
+		}
+	}
 }
 
 func TestRun_Duration(t *testing.T) {
