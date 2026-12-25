@@ -124,6 +124,9 @@ type tracked struct {
 // a run is found at most a few ms after it is over. While it doesn't grow, each gap is
 // twice the last one, up to longest.
 func (t *tracked) aim(now time.Time, held int64, longest time.Duration) {
+	if t.limit <= 0 {
+		return
+	}
 	next := 2 * t.gap
 	if grown, room := held-t.held, t.limit-held; grown > 0 && room > 0 {
 		next = min(next, time.Duration(float64(now.Sub(t.heldAt))*float64(room)/float64(grown)/2))
@@ -386,11 +389,9 @@ func (s *Sampler) sampleOnce() bool {
 		}
 		t.rss = g.RSS
 		t.peak = max(t.peak, g.Peak, g.RSS)
-		if t.limit > 0 {
-			t.aim(now, g.Held, s.affordable())
-			if g.Held > t.limit {
-				over = append(over, func() { t.over(g.Pids) })
-			}
+		t.aim(now, g.Held, s.affordable())
+		if t.limit > 0 && g.Held > t.limit {
+			over = append(over, func() { t.over(g.Pids) })
 		}
 	}
 	s.store(due)

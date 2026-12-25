@@ -75,3 +75,13 @@ func TestMemoryLimitKeepsTimeout(t *testing.T) {
 	task := &model.Task{Name: "t", Run: "sleep 20", MaxMemory: new(int64(1 << 30))}
 	assert.Equal(t, model.ReasonTimeout, e.Execute(ctx, task, &model.Run{ID: ulid.Make().String()}).EndReason())
 }
+
+func TestAgentMemoryLimit(t *testing.T) {
+	task := &model.Task{MaxMemory: new(int64(32 << 20))}
+	f := newAgentFixture(t, task, "read -r line\n"+hog)
+	f.exec = New(Options{LogDir: f.logDir, EventBus: events.NewEventBus(),
+		Sampler: procstat.New(), Limits: limits.NewAt(t.TempDir(), "test")})
+	f.exec.SetAgentHooks(f.hooks)
+	assert.Equal(t, model.ReasonOutOfMemory, f.execute(task).EndReason())
+	assert.Contains(t, f.log(), "Killed for using more than max_memory (32 MB).")
+}

@@ -467,6 +467,10 @@ func TestSystemdLimits(t *testing.T) {
 	res = parseUnit(t, "[Service]\nExecStart=/bin/x\nMemoryMax=50%\n")
 	assertNotes(t, res, []NoteKind{NoteSystemdNoName, NoteKeyUnreadable})
 
+	res = parseUnit(t, "[Service]\nExecStart=/bin/x\nMemoryLimit=536870912\nCPUQuota=half\n")
+	mustContain(t, res.TOML(), `max_memory = "536870912"`)
+	assertNotes(t, res, []NoteKind{NoteSystemdNoName, NoteKeyUnreadable})
+
 	res = parseUnit(t, "[Service]\nExecStart=/bin/x\nMemoryMax=infinity\nCPUQuota=\n")
 	assertNotes(t, res, []NoteKind{NoteSystemdNoName})
 }
