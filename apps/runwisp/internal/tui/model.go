@@ -6,14 +6,12 @@ package tui
 import (
 	"cmp"
 	"fmt"
-	"net/url"
 	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/apiclient"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
-	"github.com/runwisp/runwisp/apps/runwisp/internal/netguard"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/views/chatpane"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/views/dashboard"
@@ -631,71 +629,6 @@ func (m *Model) activateHomeField() tea.Cmd {
 	default:
 		return nil
 	}
-}
-
-// openWebUI opens the browser with a launch ticket, or offers the URL to copy
-// without a graphical session.
-func (m *Model) openWebUI() tea.Cmd {
-	return m.openLaunchURL("/")
-}
-
-// downloadExecLog opens the raw-log endpoint in the browser with a single-use
-// launch ticket, with the same fallbacks as openWebUI.
-func (m *Model) downloadExecLog() tea.Cmd {
-	if m.currentRun() == nil {
-		return nil
-	}
-	run := m.execView.Run
-	if run.ID == "" {
-		return nil
-	}
-	target := fmt.Sprintf("/api/runs/%s/log/raw", url.PathEscape(run.ID))
-	return m.openLaunchURL(target)
-}
-
-// openLaunchURL opens target (a same-origin path, default "/") with a launch
-// ticket. A ticket redeems into a full session, so when it would travel in clear
-// text over the network, a confirm dialog comes first.
-func (m *Model) openLaunchURL(target string) tea.Cmd {
-	if m.launchTicketFunc == nil {
-		return nil
-	}
-	if target == "" {
-		target = "/"
-	}
-	base := m.info.WebURL()
-	if isInsecureRemoteURL(base) {
-		return m.showDangerConfirm(
-			"Insecure connection",
-			fmt.Sprintf("The Web UI at\n%s\nuses unencrypted HTTP. Opening it sends a single-use\nsession ticket in clear text over the network.\n\nContinue anyway?", base),
-			m.launchBrowserCmd(base, target),
-		)
-	}
-	return m.launchBrowserCmd(base, target)
-}
-
-// launchBrowserCmd mints a launch ticket and opens or offers the URL.
-func (m *Model) launchBrowserCmd(base, target string) tea.Cmd {
-	ticketFunc := m.launchTicketFunc
-	return func() tea.Msg {
-		ticket, err := ticketFunc()
-		if err != nil {
-			return uikit.OpenBrowserMsg{Err: err}
-		}
-		launchURL := fmt.Sprintf("%s/api/auth/launch-ticket?ticket=%s&redirect=%s",
-			strings.TrimRight(base, "/"), ticket, url.QueryEscape(target))
-		return browseMsg(launchURL)
-	}
-}
-
-// isInsecureRemoteURL reports an http:// URL to a non-loopback host, where a
-// launch ticket would be exposed on the network.
-func isInsecureRemoteURL(base string) bool {
-	u, err := url.Parse(base)
-	if err != nil || u.Scheme != "http" {
-		return false
-	}
-	return !netguard.IsLoopbackHost(u.Hostname())
 }
 
 func (m *Model) logActionResult(action, taskName string, err error) {
