@@ -1,0 +1,22 @@
+**type**: `string` (a byte size) **default**: no limit **since**: `1.16`
+
+The most memory one run may use, including every process it starts. A run that
+goes over is killed and ends as `out_of_memory`, which
+[counts as a failure](/configuration/tasks/#failures).
+
+```toml title="runwisp.toml"
+[tasks.report]
+# ...
+max_memory = "512mb"
+```
+
+- Each run gets the full limit, and so does each service
+  [instance](/configuration/services/#instances).
+- Files the run reads or writes don't count.
+- The minimum is `"1mb"`. `"0"` turns off a limit from
+  [`[defaults]`](/configuration/defaults/).
+- It doesn't reach containers your command starts: give `docker run` its own
+  `--memory`. For compose, see [Limits](/configuration/compose/#limits).
+
+[How exact it is](/configuration/tasks/#how-limits-are-applied) depends on where
+RunWisp runs.

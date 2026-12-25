@@ -106,8 +106,9 @@ to finish before the daemon stops. See
   never kills a run that's already going. The next run uses the new definition.
 - **A running service restarts only when the change reaches its process.** A
   new [`run`](/configuration/tasks/#run), `shell`, `working_dir`, `user`,
-  `umask`, `env`, `secrets`, `env_base`, `timeout`, `graceful_stop`,
-  `stop_signal`, `log_max_size`, `log_on_full`, `failures`, `health_check` or
+  `umask`, `max_memory`, `max_cpus`, `env`, `secrets`, `env_base`, `timeout`,
+  `graceful_stop`, `stop_signal`, `log_max_size`, `log_on_full`, `failures`,
+  `health_check` or
   [`instances`](/configuration/services/#instances) restarts it, and so does a
   [`[defaults]`](/configuration/defaults/) change to any of them. Everything
   else applies without a restart: `description`, `keep_runs`, notifications,

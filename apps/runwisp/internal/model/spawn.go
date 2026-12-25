@@ -19,6 +19,8 @@ type spawnConfig struct {
 	Shell        string
 	WorkingDir   string
 	Umask        string
+	MaxMemory    *int64
+	MaxCPUs      *float64
 	RunUser      string
 	EnvBase      EnvBase
 	Env          map[string]string
@@ -42,7 +44,7 @@ type spawnConfig struct {
 func (t *Task) spawnConfig() spawnConfig {
 	return spawnConfig{
 		Run: t.Run, ExecutionDef: t.ExecutionDef, Shell: t.Shell, WorkingDir: t.WorkingDir,
-		Umask: t.Umask, RunUser: t.RunUser, EnvBase: t.EnvBase, Env: t.Env, Secrets: t.Secrets,
+		Umask: t.Umask, MaxMemory: t.MaxMemory, MaxCPUs: t.MaxCPUs, RunUser: t.RunUser, EnvBase: t.EnvBase, Env: t.Env, Secrets: t.Secrets,
 		Parameters: t.Parameters, Agent: t.Agent, Timeout: t.Timeout, GracefulStop: t.GracefulStop,
 		StopSignal: t.StopSignal, LogMaxSize: t.LogMaxSize, LogOnFull: t.LogOnFull,
 		Failures: t.Failures, HealthCheck: t.HealthCheck, Instances: t.Instances,

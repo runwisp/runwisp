@@ -5,7 +5,6 @@
 # cluster mode let the copies share one port. RunWisp starts separate processes: if the app listens on a port, every copy after the first fails to bind it. Listen with reusePort: true, give each copy its own port from RUNWISP_INSTANCE_INDEX, or set instances = 1.
 # cron_restart: a service has no restart schedule. Add a task with cron = "0 4 * * *" and run = "runwisp restart api" instead.
 # wait_ready and listen_timeout: RunWisp doesn't listen for process.send('ready'). A [services.*.health_check] can tell it when the app is up.
-# max_memory_restart = 300M: RunWisp shows a service's memory but doesn't restart it over a limit.
 # watch: RunWisp doesn't watch files. Run `runwisp restart` after a change.
 # env_staging: PM2 uses these only with --env, so they were left out. Only env was imported.
 [services.api]
@@ -16,6 +15,7 @@ restart_delay = "100ms"
 restart_backoff = "exponential"
 healthy_after = "10s"
 restart_attempts = 5
+max_memory = "300mb"
 stop_signal = "SIGINT"  # what PM2 sends
 graceful_stop = "5s"
 

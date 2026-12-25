@@ -86,12 +86,20 @@ type processWire struct {
 	ComposeMode    string `toml:"compose_mode,omitempty"`
 }
 
+type limitsWire struct {
+	MaxMemory string   `toml:"max_memory,omitempty"`
+	MaxCPUs   *float64 `toml:"max_cpus,omitempty"`
+}
+
 // taskServiceWireCore holds the keys shared by [tasks.*] and [services.*] but
 // not by compose overrides, whose backend is fixed by the parent block.
 type taskServiceWireCore struct {
 	unitOverrideWire
 
 	processWire
+
+	// Not in processWire, whose keys a health check takes too.
+	limitsWire
 
 	// SDK runs the unit in the connected app instead of as a process.
 	SDK bool `toml:"sdk,omitempty"`
@@ -273,6 +281,8 @@ func (w *taskServiceWireCore) toTaskCore(name, label string, kind model.TaskKind
 	logMaxSize := parseField(&err, "log_max_size"+forUnit, parseLogMaxSize, w.LogMaxSize)
 	umask := parseField(&err, "umask"+forUnit, parseUmask, w.Umask)
 	envBase := parseField(&err, "env_base"+forUnit, parseEnvBase, w.EnvBase)
+	maxMemory := parseField(&err, "max_memory"+forUnit, parseMaxMemory, w.MaxMemory)
+	maxCPUs := parseField(&err, "max_cpus"+forUnit, parseMaxCPUs, w.MaxCPUs)
 	if err != nil {
 		return model.Task{}, err
 	}
@@ -303,6 +313,8 @@ func (w *taskServiceWireCore) toTaskCore(name, label string, kind model.TaskKind
 		Umask:         umask,
 		EnvBase:       envBase,
 		RunUser:       w.User,
+		MaxMemory:     maxMemory,
+		MaxCPUs:       maxCPUs,
 		FailureSpec:   failureSpec,
 		Run:           w.Run,
 		Env:           w.Env,
@@ -339,6 +351,8 @@ func (w *taskServiceWireCore) applySDK(task *model.Task, name, label string) err
 		{"env_base", w.EnvBase != ""},
 		{"working_dir", w.WorkingDir != ""},
 		{"stop_signal", w.StopSignal != ""},
+		{"max_memory", w.MaxMemory != ""},
+		{"max_cpus", w.MaxCPUs != nil},
 	} {
 		if k.set {
 			return fmt.Errorf("%s %q sets both sdk and %s; %s applies only to a process RunWisp starts", label, name, k.key, k.key)
@@ -348,7 +362,7 @@ func (w *taskServiceWireCore) applySDK(task *model.Task, name, label string) err
 	return nil
 }
 
-// applyComposeBackend rejects the host-only keys (shell, umask, user); like
+// applyComposeBackend rejects the host-only keys (shell, umask); like
 // applySDK it needs their raw values. compose_service without compose_file
 // execs into the compose project RunWisp itself runs in, so it needs `run`.
 func (w *taskServiceWireCore) applyComposeBackend(task *model.Task, name, label string) error {
@@ -380,6 +394,10 @@ func (w *taskServiceWireCore) applyComposeBackend(task *model.Task, name, label 
 	}
 	command := ""
 	if mode == model.ComposeModeExec {
+		if w.MaxMemory != "" || w.MaxCPUs != nil {
+			return fmt.Errorf("%s %q sets max_memory or max_cpus, but its command runs in a container that is already running and shares that container's limits; "+
+				"set mem_limit and cpus on service %q in the compose file", label, name, svc)
+		}
 		command = w.Run
 	}
 	// No project name: compose resolves it as for a hand-typed `docker compose
@@ -667,6 +685,8 @@ type defaultsWire struct {
 	CatchUp      *int   `toml:"catch_up,omitempty"`
 	GracefulStop string `toml:"graceful_stop,omitempty"`
 
+	limitsWire
+
 	Failures []string `toml:"failures,omitempty"`
 
 	Env         map[string]string `toml:"env,omitempty"`
@@ -687,6 +707,8 @@ func (w *defaultsWire) toDefaults() (Defaults, error) {
 	healthyAfter := parseField(&err, "defaults.healthy_after", parseDurationPtr, w.HealthyAfter)
 	restartDelay := parseField(&err, "defaults.restart_delay", parseDurationPtr, w.RestartDelay)
 	gracefulStop := parseField(&err, "defaults.graceful_stop", parseDurationPtr, w.GracefulStop)
+	maxMemory := parseField(&err, "defaults.max_memory", parseMaxMemory, w.MaxMemory)
+	maxCPUs := parseField(&err, "defaults.max_cpus", parseMaxCPUs, w.MaxCPUs)
 	if err != nil {
 		return Defaults{}, err
 	}
@@ -716,6 +738,8 @@ func (w *defaultsWire) toDefaults() (Defaults, error) {
 		RestartBackoff:  model.BackoffCurve(w.RestartBackoff),
 		CatchUp:         w.CatchUp,
 		GracefulStop:    gracefulStop,
+		MaxMemory:       maxMemory,
+		MaxCPUs:         maxCPUs,
 		Failures:        failures,
 		Env:             w.Env,
 		EnvFile:         w.EnvFile,

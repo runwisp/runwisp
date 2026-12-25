@@ -17,6 +17,7 @@ import {
     Unplug,
     BotOff,
     Hand,
+    MemoryStick,
 } from "@lucide/svelte";
 import type { Component } from "svelte";
 import type { RunStatus } from "@runwisp/common";
@@ -180,6 +181,11 @@ export const RUN_STATUS_CONFIG: Record<RunStatus, RunStatusConfig> = {
         icon: Hand,
         description:
             "The agent asked for an approval. It waits 5 minutes, then stops; answering later makes it go on.",
+    },
+    out_of_memory: {
+        ...DANGER,
+        icon: MemoryStick,
+        description: "Killed for using more memory than its max_memory.",
     },
     pending: {
         ...NEUTRAL,

@@ -132,6 +132,7 @@ type composeBlock struct {
 // run/compose_file/compose_service: the execution comes from the parent block.
 type composeServiceOverrideWire struct {
 	unitOverrideWire
+	limitsWire
 	serviceSupervisionWire
 
 	// OnOverlap decodes only so applyComposeOverride can reject it with a
@@ -571,6 +572,8 @@ func applyComposeOverride(task *model.Task, w *composeServiceOverrideWire, svcNa
 	overrideField(&err, "healthy_after", parseOverrideDuration, w.HealthyAfter, &task.HealthyAfter)
 	overrideField(&err, "keep_for", parseKeepFor, w.KeepFor, &task.KeepFor)
 	overrideField(&err, "log_max_size", parseLogMaxSize, w.LogMaxSize, &task.LogMaxSize)
+	overrideField(&err, "max_memory", parseMaxMemory, w.MaxMemory, &task.MaxMemory)
+	task.MaxCPUs = cmp.Or(parseField(&err, "max_cpus", parseMaxCPUs, w.MaxCPUs), task.MaxCPUs)
 	if w.Failures != nil {
 		task.FailureSpec = parseField(&err, "failures", model.ParseFailures, w.Failures)
 	}

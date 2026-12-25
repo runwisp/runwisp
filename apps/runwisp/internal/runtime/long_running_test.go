@@ -32,7 +32,7 @@ func TestLongRunningWarningFiresOnceBeforeTerminalEvent(t *testing.T) {
 		mu    sync.Mutex
 		types []events.EventType
 	)
-	long := make(chan struct{}, 4)
+	long, ended := make(chan struct{}, 4), make(chan struct{}, 4)
 	for _, et := range []events.EventType{events.EventRunLongRunning, events.EventRunCompleted, events.EventRunFailed} {
 		eb.Subscribe(et, func(e events.Event) {
 			mu.Lock()
@@ -40,10 +40,11 @@ func TestLongRunningWarningFiresOnceBeforeTerminalEvent(t *testing.T) {
 			mu.Unlock()
 			if e.Type == events.EventRunLongRunning {
 				long <- struct{}{}
+			} else {
+				ended <- struct{}{}
 			}
 		})
 	}
-	done := watchCompletions(eb)
 
 	_, err := jm.TriggerRunWithOptions("slow", TriggerRunOptions{TriggeredBy: model.TriggeredByAPI})
 	require.NoError(t, err)
@@ -51,7 +52,7 @@ func TestLongRunningWarningFiresOnceBeforeTerminalEvent(t *testing.T) {
 
 	await.Recv(t, long, 2*time.Second, "no long_running event while the run was still in flight")
 	gate.ReleaseAll()
-	done.waitFor(t, 1)
+	await.Recv(t, ended, 2*time.Second, "no terminal event")
 
 	mu.Lock()
 	defer mu.Unlock()

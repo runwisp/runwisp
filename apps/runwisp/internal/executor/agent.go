@@ -21,6 +21,7 @@ import (
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/agent"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/events"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/limits"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/logutil"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/runtime/retry"
@@ -154,7 +155,7 @@ func plainText(kind model.AgentKind, text string) string {
 func (r *RoutingExecutor) driveAgent(ctx context.Context, killer *runKiller, task *model.Task, run *model.Run, writer *LogWriter, chat *chatLog, turn agent.Turn) (turnErr error, result *ExecuteResult) {
 	ctx, end := context.WithCancel(ctx)
 	defer end()
-	proc, stdin, err := startAgent(ctx, task, run, turn)
+	proc, stdin, err := startAgent(ctx, r.limits, task, run, turn)
 	if err != nil {
 		return err, classifyExecuteResult(ctx, "", 0, nil)
 	}
@@ -164,7 +165,7 @@ func (r *RoutingExecutor) driveAgent(ctx context.Context, killer *runKiller, tas
 	if r.onProcessStarted != nil {
 		r.onProcessStarted(run.ID, proc)
 	}
-	stopSampling := r.track(task, run, proc)
+	stopSampling := r.track(task, run, proc, killer)
 	turn.StayOpen = func() bool {
 		return errors.Is(ctx.Err(), context.DeadlineExceeded) || ctx.Err() != nil && r.agentHooks.ShuttingDown()
 	}
@@ -191,6 +192,17 @@ func (r *RoutingExecutor) driveAgent(ctx context.Context, killer *runKiller, tas
 	_, _ = proc.Wait()
 	overdue.Stop()
 	stopLeftovers(proc.Pid)
+	if proc.Cleanup != nil {
+		proc.Cleanup()
+	}
+	if turnErr != nil && result.EndReason() == model.ReasonSuccess && proc.EndReason != nil {
+		if reason := proc.EndReason(); reason != "" {
+			result.KillReason, result.ExitCode = reason, -1
+		}
+	}
+	if result.KillReason == model.ReasonOutOfMemory {
+		r.systemLine(writer, task, run, outOfMemoryMessage(task))
+	}
 
 	if errors.Is(turnErr, agent.ErrEnded) {
 		if said := strings.TrimSpace(stderrTail.redacted(chat.redact)); said != "" {
@@ -198,7 +210,7 @@ func (r *RoutingExecutor) driveAgent(ctx context.Context, killer *runKiller, tas
 		}
 	}
 	peak, sampled := stopSampling()
-	result.PeakMemoryBytes, result.CPUTimeMs = runUsage(proc.Rusage(), peak, sampled)
+	result.setUsage(task, proc.Rusage(), peak, sampled)
 	return turnErr, result
 }
 
@@ -240,7 +252,7 @@ func mergeAgentResult(task *model.Task, cmd *commandOutcome, agentResult *Execut
 
 // startAgent starts the CLI with the task's own account, env and directory. The
 // prompt must never be on its command line.
-func startAgent(ctx context.Context, task *model.Task, run *model.Run, turn agent.Turn) (*Process, io.WriteCloser, error) {
+func startAgent(ctx context.Context, lim *limits.Manager, task *model.Task, run *model.Run, turn agent.Turn) (*Process, io.WriteCloser, error) {
 	host, err := resolveHostProcess(task, run, task.Shell, task.EnvBase, task.WorkingDir)
 	if err != nil {
 		return nil, nil, err
@@ -266,11 +278,13 @@ func startAgent(ctx context.Context, task *model.Task, run *model.Run, turn agen
 	if err != nil {
 		return nil, nil, fmt.Errorf("stdin pipe: %w", err)
 	}
-	proc, err := startCmd(cmd, task.GracefulStopValue(), syscall.SIGTERM, host.cred, "start "+name)
+	host.limits = openLimits(lim, task, run)
+	proc, err := startCmd(cmd, task.GracefulStopValue(), syscall.SIGTERM, host, "start "+name)
 	if err != nil {
+		host.limits.Close()
 		return nil, nil, err
 	}
-	proc.Notice = host.notice
+	host.finish(proc)
 	return proc, stdin, nil
 }
 

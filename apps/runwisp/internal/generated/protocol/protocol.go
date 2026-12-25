@@ -852,9 +852,10 @@ const (
 	EndReasonContainerDown EndReason = "container_down"
 	EndReasonAgentFailed   EndReason = "agent_failed"
 	EndReasonNeedsInput    EndReason = "needs_input"
+	EndReasonOutOfMemory   EndReason = "out_of_memory"
 )
 
-var EndReasonValues = []EndReason{EndReasonSucceeded, EndReasonFailed, EndReasonStopped, EndReasonTimeout, EndReasonCrashed, EndReasonSkipped, EndReasonLogOverflow, EndReasonQueueFull, EndReasonDstSkipped, EndReasonDaemonStopped, EndReasonMissed, EndReasonStartFailed, EndReasonUnhealthy, EndReasonContainerDown, EndReasonAgentFailed, EndReasonNeedsInput}
+var EndReasonValues = []EndReason{EndReasonSucceeded, EndReasonFailed, EndReasonStopped, EndReasonTimeout, EndReasonCrashed, EndReasonSkipped, EndReasonLogOverflow, EndReasonQueueFull, EndReasonDstSkipped, EndReasonDaemonStopped, EndReasonMissed, EndReasonStartFailed, EndReasonUnhealthy, EndReasonContainerDown, EndReasonAgentFailed, EndReasonNeedsInput, EndReasonOutOfMemory}
 
 type ExecutionUsage struct {
 	PeakMemoryBytes *int64 `json:"peakMemoryBytes,omitzero"`

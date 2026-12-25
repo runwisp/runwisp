@@ -202,6 +202,67 @@ else
 	fail "unexpected ephemeral warning with RUNWISP_PASSWORD set"
 fi
 
+echo "== max_memory and max_cpus work in a plain container =="
+cat >"$work/limits.toml" <<'TOML'
+[tasks.hog]
+max_memory = "32mb"
+run = "head -c 64000000 /dev/zero | tail -c 64000000 | { sleep 30; cat; } >/dev/null"
+
+[tasks.timeout]
+max_memory = "32mb"
+run = """
+timeout 30 sh -c 'head -c 64000000 /dev/zero | tail -c 64000000 | { sleep 30; cat; } >/dev/null'
+true
+"""
+
+[tasks.bigfile]
+max_memory = "32mb"
+run = "head -c 200000000 /dev/zero >/var/lib/runwisp/big && rm /var/lib/runwisp/big && echo written"
+
+[tasks.cores]
+max_cpus = 0.5
+run = "echo cores=$(nproc)"
+
+[tasks.quota]
+max_cpus = 0.5
+run = "cat /sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)/cpu.max"
+TOML
+limits_cfg=(-v "$work/limits.toml:/etc/runwisp/runwisp.toml:ro")
+run_image 1 "Killed for using more than max_memory" "max_memory kills a run" \
+	-- "${limits_cfg[@]}" "$image" runwisp run hog
+run_image 1 "Killed for using more than max_memory" "max_memory follows children to other process groups" \
+	-- "${limits_cfg[@]}" "$image" runwisp run timeout
+run_image 0 "cores=1" "max_cpus pins a run to whole cores" \
+	-- "${limits_cfg[@]}" "$image" runwisp run cores
+engine=$(docker version --format '{{ .Server.Version }}')
+if [[ "${engine%%.*}" -ge 28 ]]; then
+	# In a running daemon: RunWisp moves the container's processes to another
+	# cgroup, which docker exec has to survive.
+	limits_ct="runwisp-smoke-limits-$$"
+	docker run -d --name "$limits_ct" --security-opt writable-cgroups=true \
+		-e RUNWISP_PASSWORD=smoke-test-password "${limits_cfg[@]}" "$image" >/dev/null
+	wait_for_log "$limits_ct" "listening" 30 >/dev/null || true
+	hog_out=$(docker exec "$limits_ct" runwisp run hog 2>&1 || true)
+	file_out=$(docker exec "$limits_ct" runwisp run bigfile 2>&1 || true)
+	quota_out=$(docker exec "$limits_ct" runwisp run quota 2>&1 || true)
+	docker rm -f "$limits_ct" >/dev/null 2>&1 || true
+	if [[ "$hog_out" == *"Killed for using more than max_memory"* ]]; then
+		pass "writable-cgroups: max_memory kills a run"
+	else
+		fail "writable-cgroups: max_memory" "$hog_out"
+	fi
+	if [[ "$file_out" == *"written"* ]]; then
+		pass "writable-cgroups: max_memory lets a run write a big file"
+	else
+		fail "writable-cgroups: writing a big file" "$file_out"
+	fi
+	if [[ "$quota_out" == *"50000 100000"* ]]; then
+		pass "writable-cgroups: max_cpus is exact"
+	else
+		fail "writable-cgroups: max_cpus" "$quota_out"
+	fi
+fi
+
 echo "== an empty config directory gets a starter on first start =="
 mkdir "$work/fresh"
 fresh_ct="runwisp-smoke-fresh-$$"

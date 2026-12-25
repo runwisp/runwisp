@@ -453,3 +453,20 @@ Environment=FMT=%%Y-%%m-%%d HOME_OF=%h
 	mustContain(t, out, `"%h"`)
 	assertNotes(t, res, []NoteKind{NoteSystemdNoName, NoteSystemdTemplate})
 }
+
+func TestSystemdLimits(t *testing.T) {
+	res := parseUnit(t, "[Service]\nExecStart=/bin/x\nMemoryMax=1G\nMemoryMax=512M\nCPUQuota=150%\n")
+	out := res.TOML()
+	mustContain(t, out, `max_memory = "512mb"`)
+	mustContain(t, out, "max_cpus = 1.5")
+	if strings.Contains(out, "1gb") {
+		t.Fatalf("an overridden MemoryMax was kept:\n%s", out)
+	}
+	assertNotes(t, res, []NoteKind{NoteSystemdNoName})
+
+	res = parseUnit(t, "[Service]\nExecStart=/bin/x\nMemoryMax=50%\n")
+	assertNotes(t, res, []NoteKind{NoteSystemdNoName, NoteKeyUnreadable})
+
+	res = parseUnit(t, "[Service]\nExecStart=/bin/x\nMemoryMax=infinity\nCPUQuota=\n")
+	assertNotes(t, res, []NoteKind{NoteSystemdNoName})
+}

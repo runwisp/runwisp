@@ -126,6 +126,35 @@ func parseLogMaxSize(raw string) (int64, error) {
 	return n, nil
 }
 
+// minMaxMemory is less than any program needs. It catches a missing unit: "512" is
+// 512 bytes.
+const minMaxMemory = 1 << 20
+
+// parseMaxMemory keeps an explicit "0", which opts out of [defaults], apart from an
+// omitted key (nil).
+func parseMaxMemory(raw string) (*int64, error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil
+	}
+	n, err := ParseByteSize(raw)
+	if err != nil {
+		return nil, err
+	}
+	if n != 0 && n < minMaxMemory {
+		return nil, fmt.Errorf("%q is less than 1mb; add a unit, like \"512mb\", or use \"0\" for no limit", raw)
+	}
+	return &n, nil
+}
+
+// parseMaxCPUs is parseMaxMemory for cores.
+func parseMaxCPUs(raw *float64) (*float64, error) {
+	// Negated, so that nan fails too.
+	if raw != nil && *raw != 0 && !(*raw >= 0.01 && *raw <= 1<<16) {
+		return nil, fmt.Errorf("%g is not a number of CPU cores; use at least 0.01, like 0.5 or 2, or 0 for no limit", *raw)
+	}
+	return raw, nil
+}
+
 // parseKeepRuns: nil inherits [defaults], 0 keeps no completed runs.
 // validateKeepRuns rejects values above the cap.
 func parseKeepRuns(raw *int) (*int, error) {

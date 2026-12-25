@@ -25,6 +25,8 @@ import EnvSecretsMerge from "./shared/_env_secrets_merge.mdx";
 import WorkingDir from "./shared/_working_dir.mdx";
 import Shell from "./shared/_shell.mdx";
 import Umask from "./shared/_umask.mdx";
+import MaxMemory from "./shared/_max_memory.mdx";
+import MaxCpus from "./shared/_max_cpus.mdx";
 import EnvBase from "./shared/_env_base.mdx";
 import User from "./shared/_user.mdx";
 import Notify from "./shared/_notify.mdx";
@@ -134,7 +136,7 @@ Possible values:
 - `always`: restart after any exit
 - `on_failure`: restart only when [`failures`](#failures) counts the exit as a
   failure (and the reason is `failed`, `timeout`, `crashed`, `log_overflow`,
-  `start_failed`, or `unhealthy`)
+  `start_failed`, `unhealthy`, or `out_of_memory`)
 - `never`: don't restart; one exit is final
 
 A manual **Restart** always starts the instance again, whatever this is set to.
@@ -386,7 +388,7 @@ timeout = "24h"
 
 ### failures
 
-**type**: `string[]` **default**: `["failed", "timeout", "crashed", "log_overflow", "start_failed", "unhealthy", "missed"]`
+**type**: `string[]` **default**: `["failed", "timeout", "crashed", "log_overflow", "start_failed", "unhealthy", "out_of_memory", "missed"]`
 
 Which outcomes count as a failure: they turn the run red, fire [`notify`](#notify),
 and (with `restart = "on_failure"`) cause a restart. Same syntax as on tasks; see
@@ -492,6 +494,16 @@ All instances use the same directory, shell, environment base, user, and umask.
 ### umask
 
 <Umask />
+
+## Memory & CPU limits
+
+### max_memory
+
+<MaxMemory />
+
+### max_cpus
+
+<MaxCpus />
 
 ## Compose-backed services
 

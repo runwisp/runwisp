@@ -22,7 +22,7 @@ type fakeReader struct {
 	stats map[int]groupStat
 }
 
-func (f *fakeReader) read(map[int]struct{}) map[int]groupStat {
+func (f *fakeReader) read(map[int]int64) map[int]groupStat {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.stats
@@ -114,17 +114,30 @@ func TestSamplerUnsampledRunHasNoPeak(t *testing.T) {
 
 func TestSamplerIntervalIsFastForYoungRuns(t *testing.T) {
 	clk := fakeclock.New(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
-	s := newSampler(func(map[int]struct{}) map[int]groupStat { return nil }, clk.Now, 100*time.Millisecond, 1)
+	s := newSampler(func(map[int]int64) map[int]groupStat { return nil }, clk.Now, 100*time.Millisecond, 1)
 	s.Track("t", "r", 1)
 	assert.Equal(t, 100*time.Millisecond, s.interval())
 	clk.Advance(youngFor)
 	assert.Equal(t, slowInterval, s.interval())
 }
 
+func TestSamplerFastIntervalGrowsWithItsCost(t *testing.T) {
+	clk := fakeclock.New(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+	cost := 7 * time.Millisecond
+	s := newSampler(func(map[int]int64) map[int]groupStat { clk.Advance(cost); return nil }, clk.Now, 100*time.Millisecond, 1)
+	s.running = true // no background loop
+	s.Track("t", "r", 1)
+	s.sampleOnce()
+	assert.Equal(t, 140*time.Millisecond, s.interval())
+	cost = time.Second / 2
+	s.sampleOnce()
+	assert.Equal(t, maxFast, s.interval())
+}
+
 func TestSamplerSamplesNewRunBesideOldOneWithinFastInterval(t *testing.T) {
 	clk := fakeclock.New(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 	stats := map[int]groupStat{1: {RSS: 1}, 2: {RSS: 2}}
-	s := newSampler(func(map[int]struct{}) map[int]groupStat { return stats }, clk.Now, 20*time.Millisecond, 1)
+	s := newSampler(func(map[int]int64) map[int]groupStat { return stats }, clk.Now, 20*time.Millisecond, 1)
 	defer s.Track("svc", "old", 1)()
 	clk.Advance(youngFor)
 	// Let the loop settle into its slow sleep now that "old" is no longer young.
@@ -136,13 +149,16 @@ func TestSamplerSamplesNewRunBesideOldOneWithinFastInterval(t *testing.T) {
 }
 
 func TestParsePS(t *testing.T) {
-	out := []byte(`  100  2048  0:01.50
-  100  1024  1:00:00.00
-  200  4096  0:00.00
+	out := []byte(`  100   1  100  2048  0:01.50
+  101 100  101  1024  1:00:00.00
+  200   1  200  4096  0:00.00
  junk line here please
 `)
-	got := parsePS(out, map[int]struct{}{100: {}})
+	got := parsePS(out, map[int]int64{100: 0})
+	require.ElementsMatch(t, []int{100, 101}, got[100].Pids, "101 left the group but is still the run's")
 	assert.Equal(t, map[int]groupStat{100: {
+		Pids: got[100].Pids,
+		Held: 3 << 20,
 		CPU:  time.Hour + 1500*time.Millisecond,
 		RSS:  3 << 20,
 		Peak: 3 << 20,
@@ -164,4 +180,69 @@ func TestParsePSTime(t *testing.T) {
 	}
 	_, err := parsePSTime("x:00")
 	assert.Error(t, err)
+}
+
+func TestSamplerLimitMemory(t *testing.T) {
+	clk := fakeclock.New(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+	s, fr := newTestSampler(clk)
+	s.Track("hog", "run1", 100)
+	killed := 0
+	s.LimitMemory("run1", 100, func(pids []int) {
+		assert.Equal(t, []int{7}, pids)
+		killed++
+	})
+
+	fr.set(map[int]groupStat{100: {RSS: 500, Held: 100, Pids: []int{7}}})
+	s.sampleOnce()
+	assert.Zero(t, killed, "at the limit is not over it")
+	fr.set(map[int]groupStat{100: {RSS: 101, Held: 101, Pids: []int{7}}})
+	s.sampleOnce()
+	s.sampleOnce()
+	assert.Equal(t, 2, killed, "again while it is over, for a process started meanwhile")
+}
+
+// simulate has a run grow by rate(age) bytes a second until it is over the limit. It
+// returns how far over it was found, and how many samples that took.
+func simulate(t *testing.T, limit float64, rate func(age time.Duration) float64) (over float64, samples int) {
+	t.Helper()
+	clk := fakeclock.New(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+	fr := &fakeReader{}
+	s := newSampler(fr.read, clk.Now, 100*time.Millisecond, 1)
+	s.running = true // no background loop
+	s.Track("hog", "run1", 1)
+	killed := false
+	s.LimitMemory("run1", int64(limit), func([]int) { killed = true })
+	var held float64
+	for age := time.Duration(0); !killed && age < time.Minute; samples++ {
+		d := s.interval()
+		for range d / time.Millisecond {
+			age += time.Millisecond
+			held += rate(age) / 1000
+		}
+		clk.Advance(d)
+		fr.set(map[int]groupStat{1: {Held: int64(held)}})
+		s.sampleOnce()
+	}
+	return held - limit, samples
+}
+
+func TestSamplerClosesInOnTheLimit(t *testing.T) {
+	const mb = 1 << 20
+	over, samples := simulate(t, 200*mb, func(time.Duration) float64 { return 1000 * mb })
+	assert.Positive(t, over)
+	assert.Less(t, over, 5.0*mb, "a fifth of a second to the limit")
+	assert.Less(t, samples, 40)
+
+	over, samples = simulate(t, 200*mb, func(time.Duration) float64 { return 10 * mb })
+	assert.Positive(t, over)
+	assert.Less(t, over, 1.0*mb)
+	assert.Less(t, samples, 300, "20 s to the limit")
+
+	_, samples = simulate(t, 200*mb, func(age time.Duration) float64 {
+		if age < 199*time.Millisecond {
+			return 1000 * mb
+		}
+		return 0
+	})
+	assert.Less(t, samples, 700, "a run that stays just under its limit is left alone for longer again")
 }

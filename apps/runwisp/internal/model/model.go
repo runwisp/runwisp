@@ -171,6 +171,10 @@ type Task struct {
 	// config is validated. Rejected on compose tasks, whose user the container
 	// runtime owns.
 	RunUser string `toml:"-" json:"user,omitempty" doc:"Run the process as this OS user, in 'user' or 'user:group' form (name or numeric id). Empty runs as the daemon's user; switching users needs the daemon running as root."`
+	// MaxMemory and MaxCPUs hold for each run on its own; nil and *0 both mean no
+	// limit.
+	MaxMemory *int64   `toml:"-" json:"maxMemory,omitempty" doc:"Most memory one run may use, over all its processes, in bytes; a run that uses more is killed and ends as out_of_memory. 0 means no limit"`
+	MaxCPUs   *float64 `toml:"-" json:"maxCpus,omitempty" doc:"Most CPU one run may use, in cores (1.5 is one and a half); a run that wants more is slowed down. 0 means no limit"`
 	// Failures decides which ends count as a failure (see IsFailureReason). Its
 	// output patterns also drive the executor's line matching.
 	Failures FailureMatcher `toml:"-" json:"-"`
@@ -205,6 +209,12 @@ func (t *Task) GracefulStopValue() time.Duration { return OrDefault(t.GracefulSt
 
 // TimeoutValue is 0 for no timeout.
 func (t *Task) TimeoutValue() time.Duration { return OrDefault(t.Timeout, 0) }
+
+// MaxMemoryValue is 0 for no limit.
+func (t *Task) MaxMemoryValue() int64 { return OrDefault(t.MaxMemory, 0) }
+
+// MaxCPUsValue is 0 for no limit.
+func (t *Task) MaxCPUsValue() float64 { return OrDefault(t.MaxCPUs, 0) }
 
 // WarnAfterValue is 0 for no warning.
 func (t *Task) WarnAfterValue() time.Duration { return OrDefault(t.WarnAfter, 0) }

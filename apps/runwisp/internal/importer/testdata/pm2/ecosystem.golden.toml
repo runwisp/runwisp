@@ -3,13 +3,13 @@
 
 # cluster mode let the copies share one port. RunWisp starts separate processes: if the app listens on a port, every copy after the first fails to bind it. Listen with reusePort: true, give each copy its own port from RUNWISP_INSTANCE_INDEX, or set instances = 1.
 # wait_ready and listen_timeout: RunWisp doesn't listen for process.send('ready'). A [services.*.health_check] can tell it when the app is up.
-# max_memory_restart = 300M: RunWisp shows a service's memory but doesn't restart it over a limit.
 # env_staging: PM2 uses these only with --env, so they were left out. Only env was imported.
 [services.api]
 run = "NODE_APP_INSTANCE=\"$RUNWISP_INSTANCE_INDEX\" node ./dist/server.js"
 working_dir = "/srv/shop"
 instances = 4  # TODO: the copies can't share a port as in cluster mode.
 healthy_after = "1s"  # PM2's default min_uptime
+max_memory = "300mb"
 stop_signal = "SIGINT"  # what PM2 sends
 graceful_stop = "5s"
 

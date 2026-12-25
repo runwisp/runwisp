@@ -315,6 +315,8 @@ func failedSentence(e *notify.Event) string {
 			return "Did not run: its container was not running."
 		case model.ReasonLogOverflow:
 			return durationSentence("Killed for exceeding log_max_size", e.Run)
+		case model.ReasonOutOfMemory:
+			return durationSentence("Killed for using more than max_memory", e.Run)
 		case model.ReasonAgentFailed:
 			return durationSentence("The agent failed", e.Run)
 		}

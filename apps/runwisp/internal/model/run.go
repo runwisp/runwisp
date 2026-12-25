@@ -67,6 +67,8 @@ const (
 	// answer in time. Answering continues the chat in a new run. Never retried,
 	// since the next attempt would only ask again.
 	ReasonNeedsInput EndReason = "needs_input"
+	// ReasonOutOfMemory: the run used more than max_memory and was killed.
+	ReasonOutOfMemory EndReason = "out_of_memory"
 )
 
 // AllEndReasons is ordered: it sets the enum order in the OpenAPI schema and the
@@ -88,6 +90,7 @@ var AllEndReasons = []EndReason{
 	ReasonContainerDown,
 	ReasonAgentFailed,
 	ReasonNeedsInput,
+	ReasonOutOfMemory,
 }
 
 const endReasonSchemaName = "EndReason"

@@ -8,6 +8,7 @@ import (
 	"io"
 	"syscall"
 
+	"github.com/runwisp/runwisp/apps/runwisp/internal/limits"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
 
@@ -47,6 +48,8 @@ type Process struct {
 	// Pid is the leader of the process group procstat samples; Rusage is the
 	// kernel's accounting once Wait returned. Only set when the workload is that
 	// process tree (shell).
-	Pid    int
+	Pid int
+	// Limits are the run's max_memory and max_cpus, nil without any.
+	Limits *limits.Run
 	Rusage func() *syscall.Rusage
 }

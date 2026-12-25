@@ -112,6 +112,8 @@ function executionRows(task: Task, row: Row): DetailRow[] {
         ...row("user", (t) => str(t.user)),
         ...row("working_dir", (t) => str(t.workingDir)),
         ...row("umask", (t) => str(t.umask)),
+        ...row("max_memory", (t) => size(t.maxMemory), "per run"),
+        ...row("max_cpus", (t) => num(t.maxCpus), "cores, per run"),
         ...row("graceful_stop", (t) => dur(t.gracefulStop)),
         ...row("stop_signal", (t) => str(t.stopSignal)),
         ...row(

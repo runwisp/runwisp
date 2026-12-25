@@ -45,7 +45,7 @@ func TestComposeBackend_BuildArgs_PodmanComposeRun(t *testing.T) {
 		"--label 'com.runwisp.managed=true' --label 'com.runwisp.task=boxes web' --label 'com.runwisp.instance=2' " +
 			"--label 'com.runwisp.instance-fp=fp' --label 'com.runwisp.run=r1' " +
 			"--env 'LOG_LEVEL' --env 'RUNWISP_INSTANCE_INDEX' --pull 'always'",
-		"run", "--rm", "-T", "--service-ports", "--no-deps", "--name", "myapp_web_2", "web"}, args)
+		"run", "-T", "--rm", "--service-ports", "--no-deps", "--name", "myapp_web_2", "web"}, args)
 }
 
 func TestComposeBackend_BuildArgs_PodmanComposeStack(t *testing.T) {

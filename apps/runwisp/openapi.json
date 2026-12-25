@@ -633,7 +633,8 @@
           "unhealthy",
           "container_down",
           "agent_failed",
-          "needs_input"
+          "needs_input",
+          "out_of_memory"
         ],
         "type": "string"
       },
@@ -2554,6 +2555,16 @@
             "format": "int64",
             "type": "integer"
           },
+          "maxCpus": {
+            "description": "Most CPU one run may use, in cores (1.5 is one and a half); a run that wants more is slowed down. 0 means no limit",
+            "format": "double",
+            "type": "number"
+          },
+          "maxMemory": {
+            "description": "Most memory one run may use, over all its processes, in bytes; a run that uses more is killed and ends as out_of_memory. 0 means no limit",
+            "format": "int64",
+            "type": "integer"
+          },
           "maxQueued": {
             "description": "Maximum runs that can wait when on_overlap = queue; 0 means none wait, so a trigger that finds every slot busy is dropped as queue_full",
             "format": "int64",
@@ -2933,6 +2944,16 @@
           },
           "maxConcurrent": {
             "description": "Maximum overlapping runs allowed for this task",
+            "format": "int64",
+            "type": "integer"
+          },
+          "maxCpus": {
+            "description": "Most CPU one run may use, in cores (1.5 is one and a half); a run that wants more is slowed down. 0 means no limit",
+            "format": "double",
+            "type": "number"
+          },
+          "maxMemory": {
+            "description": "Most memory one run may use, over all its processes, in bytes; a run that uses more is killed and ends as out_of_memory. 0 means no limit",
             "format": "int64",
             "type": "integer"
           },

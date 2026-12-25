@@ -273,6 +273,8 @@ Accepted keys:
   [`log_on_full`](/configuration/tasks/#log_on_full),
   [`keep_runs`](/configuration/tasks/#keep_runs),
   [`keep_for`](/configuration/tasks/#keep_for)
+- Limits: [`max_memory`](/configuration/tasks/#max_memory),
+  [`max_cpus`](/configuration/tasks/#max_cpus) (since 1.16), see [Limits](#limits)
 - Environment: [`env`](/configuration/tasks/#env),
   [`env_file`](/configuration/tasks/#env_file),
   [`secrets`](/configuration/tasks/#secrets),
@@ -437,6 +439,31 @@ Limits of `exec`:
 - The command runs under the container's `/bin/sh` with
   [fail-fast](/configuration/tasks/#fail-fast), like `run` on the host.
   [`shell`](/configuration/tasks/#shell) is not accepted.
+
+## Limits
+
+**since**: `1.16`
+
+Set [`max_memory`](/configuration/tasks/#max_memory) and
+[`max_cpus`](/configuration/tasks/#max_cpus) for every service, or for one:
+
+```toml title="runwisp.toml"
+[compose.myapp.defaults]
+max_memory = "512mb"
+
+[compose.myapp.worker]
+max_memory = "2gb"
+max_cpus   = 1.5
+```
+
+- They replace the limits in the compose file. A key you leave out, or set to `0`,
+  keeps the file's limit.
+- Limits from the top-level [`[defaults]`](/configuration/defaults/) don't apply
+  to compose services, including tasks and services with `compose_file`.
+- A container RunWisp [attached to](#import--services-default) keeps its own
+  limits until you stop or restart it in RunWisp.
+- With `compose_mode = "exec"` they are an error, because the command shares its
+  container's limits. Set those in the compose file.
 
 ## Supervision
 

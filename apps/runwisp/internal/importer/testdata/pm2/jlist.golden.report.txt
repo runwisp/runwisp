@@ -4,7 +4,6 @@ blocked	api	api	service	NODE_APP_INSTANCE="$RUNWISP_INSTANCE_INDEX" node /srv/sh
 	pm2-ready
 	keys-unsupported
 	keys-unsupported
-	keys-unsupported
 clean	mailer	mailer	service	python3 /srv/shop/worker.py --queue 'mail now'
 file
 	section-daemon

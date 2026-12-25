@@ -22,6 +22,7 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/datadir"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/events"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/procstat"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/runtime"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/server"
 	"github.com/spf13/cobra"
@@ -450,7 +451,11 @@ func runExecStandalone(taskName string, f Flags, params map[string]*string, asJS
 	eventBus := events.NewEventBus()
 	// An empty fingerprint keeps this run's container labels distinct from any
 	// daemon's, so it never reclaims a live daemon's container.
-	exec := initExecutor(cfg, eventBus, f.LogDir(), "", nil, nil)
+	var sampler *procstat.Sampler // only max_memory needs one here
+	if target.MaxMemoryValue() > 0 {
+		sampler = procstat.New()
+	}
+	exec := initExecutor(cfg, eventBus, f.LogDir(), "", sampler, nil)
 
 	taskManager := runtime.NewTaskManager(exec, eventBus, time.Now)
 	defer taskManager.Shutdown()

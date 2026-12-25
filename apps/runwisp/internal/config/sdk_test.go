@@ -41,6 +41,8 @@ func TestSDKRejectsProcessKeys(t *testing.T) {
 		`env_base = "clean"`,
 		`working_dir = "/tmp"`,
 		`stop_signal = "SIGINT"`,
+		`max_memory = "1gb"`,
+		`max_cpus = 1`,
 	} {
 		t.Run(key, func(t *testing.T) {
 			_, err := loadTOML(t, "[tasks.a]\nsdk = true\n"+key+"\n")

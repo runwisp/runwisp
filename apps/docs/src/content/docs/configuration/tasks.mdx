@@ -25,6 +25,8 @@ import EnvSecretsMerge from "./shared/_env_secrets_merge.mdx";
 import WorkingDir from "./shared/_working_dir.mdx";
 import Shell from "./shared/_shell.mdx";
 import Umask from "./shared/_umask.mdx";
+import MaxMemory from "./shared/_max_memory.mdx";
+import MaxCpus from "./shared/_max_cpus.mdx";
 import EnvBase from "./shared/_env_base.mdx";
 import User from "./shared/_user.mdx";
 import Notify from "./shared/_notify.mdx";
@@ -333,7 +335,7 @@ timeout    = "2h"
 
 Extra attempts after the first one fails. A retry happens only when the reason
 is `failed`, `timeout`, `crashed`, `log_overflow`, `start_failed`,
-`unhealthy`, `container_down`, or `agent_failed`, **and**
+`unhealthy`, `container_down`, `agent_failed`, or `out_of_memory`, **and**
 [`failures`](#failures) counts the run as a failure. A manual stop or a kill ends
 the retries.
 
@@ -423,7 +425,7 @@ It also limits [`retry_attempts`](#retry_attempts) and services'
 
 ### failures
 
-**type**: `string[]` **default**: `["failed", "timeout", "crashed", "log_overflow", "start_failed", "unhealthy", "container_down", "agent_failed", "missed", "needs_input"]`
+**type**: `string[]` **default**: `["failed", "timeout", "crashed", "log_overflow", "start_failed", "unhealthy", "container_down", "agent_failed", "out_of_memory", "missed", "needs_input"]`
 
 Which run outcomes count as a failure.
 
@@ -451,6 +453,7 @@ Possible values:
 - `unhealthy`: a service instance was stopped for failing its [`health_check`](/configuration/services/#health_check)
 - `container_down`: nothing ran, because the container a [`compose_mode = "exec"`](#compose_mode) command runs in was not running (since 1.13)
 - `agent_failed`: the command succeeded, but the [`agent`](#agent) after it did not finish (since 1.15)
+- `out_of_memory`: killed for using more than [`max_memory`](#max_memory) (since 1.16)
 - `needs_input`: the agent asked for approval and got no answer in time, see [`agent_permissions`](#agent_permissions) (since 1.15)
 - `missed`: a scheduled firing was skipped while the daemon was down
 - `stopped`: an operator stopped the run
@@ -661,6 +664,34 @@ original run.
 ### umask
 
 <Umask />
+
+## Memory & CPU limits
+
+### max_memory
+
+<MaxMemory />
+
+### max_cpus
+
+<MaxCpus />
+
+### How limits are applied
+
+| Where RunWisp runs                                                                       | `max_memory` | `max_cpus`  |
+| ---------------------------------------------------------------------------------------- | ------------ | ----------- |
+| Linux, as root or [as a service](/operations/autostart/#install)                         | exact        | exact       |
+| Linux, as a normal user over SSH, or without cgroup v2                                   | checked      | whole cores |
+| Docker                                                                                   | checked      | whole cores |
+| Docker 28+, with [one more option](/getting-started/docker/#exact-memory-and-cpu-limits) | exact        | exact       |
+| macOS                                                                                    | checked      | no effect   |
+
+- **Checked**: RunWisp watches the run's memory, so a sudden jump can go over the
+  limit before the run is killed.
+- **Whole cores**: the limit is rounded up, so `0.5` gets one core and `1.5` gets
+  two.
+
+[Compose services](/configuration/compose/#limits) always get exact limits,
+because Docker applies them.
 
 ## Compose-backed tasks
 

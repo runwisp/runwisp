@@ -182,6 +182,8 @@ describe("RunWisp (enabled: false)", () => {
             | "env_base"
             | "working_dir"
             | "stop_signal"
+            | "max_memory"
+            | "max_cpus"
         >;
         const none: [Leaked] extends [never] ? true : false = true;
         expect(none).toBe(true);

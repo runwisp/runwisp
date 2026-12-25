@@ -53,7 +53,7 @@ func (b *ComposeBackend) startExec(ctx context.Context, task *model.Task, run *m
 	cmd.Env = append(buildProcessEnv(os.Environ()), podmanComposeQuiet)
 	cmd.Env = append(cmd.Env, composeEnv(task, run)...)
 
-	proc, err := startCmd(cmd, task.GracefulStopValue(), signalFromName(task.StopSignal), nil, "start docker compose")
+	proc, err := startCmd(cmd, task.GracefulStopValue(), signalFromName(task.StopSignal), hostProcess{}, "start docker compose")
 	if err != nil {
 		return nil, err
 	}

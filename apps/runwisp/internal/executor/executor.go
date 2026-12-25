@@ -27,6 +27,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/config"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/events"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/limits"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/logutil"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/procstat"
@@ -110,6 +111,7 @@ type RoutingExecutor struct {
 	minFreeDisk      atomic.Int64 // swapped by SetMinFreeDisk on a config reload
 	clock            func() time.Time
 	sampler          *procstat.Sampler
+	limits           *limits.Manager
 	// writers holds each executing run's *LogWriter by run ID.
 	writers sync.Map
 	// chats holds the *chatLog of each run whose agent is working, by run ID.
@@ -135,8 +137,10 @@ type Options struct {
 	// a backdated one.
 	Clock func() time.Time
 	// Sampler measures shell runs while they are alive. nil disables live usage and
-	// sampled peaks.
+	// sampled peaks, and max_memory without cgroups.
 	Sampler *procstat.Sampler
+	// Limits enforces max_memory and max_cpus; nil means limits.New.
+	Limits *limits.Manager
 }
 
 // New creates a routing executor. Availability authorizes only what Station may
@@ -147,11 +151,12 @@ type Options struct {
 // allowed, the one type that runs no peer-supplied code and makes no
 // peer-directed network call. Any new type must require the opt-in too.
 func New(opts Options) *RoutingExecutor {
+	lim := cmp.Or(opts.Limits, limits.New(opts.Fingerprint))
 	backends := make(map[string]Backend)
 	avail := Availability{}
 
 	backends["http"] = &HTTPBackend{}
-	backends["shell"] = &ShellBackend{}
+	backends["shell"] = &ShellBackend{Limits: lim}
 	backends["container"] = cmp.Or(opts.Docker, NewLazyContainerBackend(opts.Fingerprint))
 	backends["compose"] = cmp.Or(opts.Compose, Backend(NewComposeBackend(opts.Fingerprint)))
 	if opts.SDK != nil {
@@ -188,6 +193,7 @@ func New(opts Options) *RoutingExecutor {
 		availability: avail,
 		clock:        clock,
 		sampler:      opts.Sampler,
+		limits:       lim,
 	}
 	r.minFreeDisk.Store(opts.MinFreeDisk)
 	r.askWait = agentAskWait
@@ -378,7 +384,7 @@ func (r *RoutingExecutor) runCommand(ctx context.Context, killer *runKiller, tas
 		r.onProcessStarted(run.ID, proc)
 	}
 	stopWatcher := r.startWatcher(task, run, writer, killer)
-	stopSampling := r.track(task, run, proc)
+	stopSampling := r.track(task, run, proc, killer)
 
 	matcher := &outputMatcher{res: task.Failures.OutputRegexps()}
 	r.streamProcessOutput(proc, writer, task, run, matcher)
@@ -406,7 +412,7 @@ func (r *RoutingExecutor) runCommand(ctx context.Context, killer *runKiller, tas
 	if proc.Rusage != nil {
 		ru = proc.Rusage()
 	}
-	result.PeakMemoryBytes, result.CPUTimeMs = runUsage(ru, peak, sampled)
+	result.setUsage(task, ru, peak, sampled)
 	return result
 }
 
@@ -422,17 +428,35 @@ func (r *RoutingExecutor) RunOutputLines() map[string]int64 {
 	return out
 }
 
-// track samples the run's process group, if it has one. stop reports the peak.
-func (r *RoutingExecutor) track(task *model.Task, run *model.Run, proc *Process) (stop func() (int64, bool)) {
+// track samples the run's process group, if it has one, and kills it over max_memory.
+// stop reports the peak.
+func (r *RoutingExecutor) track(task *model.Task, run *model.Run, proc *Process, killer *runKiller) (stop func() (int64, bool)) {
+	overMemory := func(pids []int) {
+		// Without graceful_stop: the run would go on growing.
+		killer.kill(model.ReasonOutOfMemory)
+		proc.ForceKill()
+		// ForceKill misses a child with a process group of its own.
+		for _, pid := range pids {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+		}
+	}
+	unwatched := proc.Limits.WatchMemory(overMemory)
 	if r.sampler == nil || proc.Pid <= 0 {
 		return func() (int64, bool) { return 0, false }
 	}
-	return r.sampler.Track(task.Name, run.ID, proc.Pid)
+	stop = r.sampler.Track(task.Name, run.ID, proc.Pid)
+	if unwatched > 0 {
+		r.sampler.LimitMemory(run.ID, unwatched, overMemory)
+	}
+	return stop
 }
 
 // explainExit writes system lines for an end its exit code alone doesn't
 // explain.
 func (r *RoutingExecutor) explainExit(writer *LogWriter, task *model.Task, run *model.Run, proc *Process, result *ExecuteResult, uptime time.Duration) {
+	if result.KillReason == model.ReasonOutOfMemory {
+		r.systemLine(writer, task, run, outOfMemoryMessage(task))
+	}
 	if msg := abnormalExitMessage(result.Error); msg != "" {
 		r.systemLine(writer, task, run, msg)
 	}
@@ -444,6 +468,10 @@ func (r *RoutingExecutor) explainExit(writer *LogWriter, task *model.Task, run *
 	if msg := daemonizeHint(task, result, uptime); msg != "" {
 		r.systemLine(writer, task, run, msg)
 	}
+}
+
+func outOfMemoryMessage(task *model.Task) string {
+	return fmt.Sprintf("Killed for using more than max_memory (%s).", config.FormatByteSize(task.MaxMemoryValue()))
 }
 
 // daemonizeHint explains a service that exited 0 before healthy_after, usually
