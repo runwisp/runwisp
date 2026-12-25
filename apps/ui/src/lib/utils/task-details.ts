@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { isService, type Task } from "@runwisp/common";
-import { formatBytes, humanizeCron } from "@runwisp/ui";
+import { formatBytes, formatDurationExact, humanizeCron } from "@runwisp/ui";
 import { TASK_DEFAULTS } from "./__task_defaults";
 import { hasCron } from "./task";
 
@@ -26,31 +26,15 @@ export interface DetailSection {
 
 const q = (s: string) => JSON.stringify(s);
 
-/** Nanoseconds as a duration: "120d", "1h30m", "250ms". */
+/** Nanoseconds as a TOML duration: "120d", "1h30m", "250ms". */
 function durationText(ns: number): string {
-    const units: [string, number][] = [
-        ["d", 86_400_000],
-        ["h", 3_600_000],
-        ["m", 60_000],
-        ["s", 1000],
-        ["ms", 1],
-    ];
-    let rest = Math.round(ns / 1e6);
-    let out = "";
-    for (const [unit, size] of units) {
-        const n = Math.floor(rest / size);
-        if (n > 0) {
-            out += String(n) + unit;
-            rest -= n * size;
-        }
-    }
-    return out || "0s";
+    const ms = ns / 1e6;
+    return Math.round(ms) === 0 ? "0s" : formatDurationExact(ms).replaceAll(" ", "");
 }
 
 // Absent means not set; 0 is a value.
 const str = (v: string | undefined) => (v ? q(v) : undefined);
 const num = (v: number | undefined) => (v === undefined ? undefined : String(v));
-/** Nanoseconds as a TOML duration string. */
 const dur = (v: number | undefined) => (v === undefined ? undefined : q(durationText(v)));
 /** Bytes as a TOML size string: "100MiB". */
 const size = (v: number | undefined) =>
