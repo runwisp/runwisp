@@ -271,7 +271,7 @@
         <div
             class="relative z-10 flex flex-1 [scrollbar-width:none] flex-col overflow-y-auto lg:[--rw-shadow-card:var(--rw-shadow-card-edge)]"
         >
-            <!-- Brand, the same lockup as the website nav: teal mark at 28px,
+            <!-- Brand, the same lockup as the website nav: the flame at 30px,
              wordmark in the body sans at 700. Brand voice, not chrome, so it
              deliberately stays out of the mono. It is sticky at the top of the
              nav scroller, a frost card level with the page header, so the nav
@@ -280,7 +280,7 @@
                 <div
                     class="flex h-[52px] items-center gap-2 border-b frost px-5 frost-sidebar lg:rounded-[3px] lg:border-0 lg:px-3 lg:shadow-card"
                 >
-                    <Logo size="md" />
+                    <Logo size="md" animated />
                     <div class="flex flex-1 flex-col leading-none">
                         <span
                             class="font-sans text-[20px] font-bold tracking-[-0.02em] text-on-surface"

@@ -84,7 +84,7 @@
         },
         cancelled: {
             label: "Cancelled",
-            classes: "text-on-surface-faint bevel-neutral opacity-75",
+            classes: "text-on-surface-faint bevel-neutral",
             iconColor: "text-on-surface-faint",
             icon: Ban,
             strokeWidth: 2.5,

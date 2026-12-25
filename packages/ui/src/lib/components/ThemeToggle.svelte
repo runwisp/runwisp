@@ -2,7 +2,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
 <script lang="ts">
-    import { ChevronDown, Monitor, Moon, Sun } from "@lucide/svelte";
+    import { ChevronDown, Contrast, Monitor, Moon, Sun } from "@lucide/svelte";
     import Dropdown from "./Dropdown.svelte";
     import { themeStore, type ThemePreference } from "../utils/theme.svelte.js";
 
@@ -16,6 +16,10 @@
         { value: "auto", label: "Auto", icon: Monitor },
         { value: "light", label: "Light", icon: Sun },
         { value: "dark", label: "Dark", icon: Moon },
+        { value: "solarized-light", label: "Solarized light", icon: Sun },
+        { value: "solarized-dark", label: "Solarized dark", icon: Moon },
+        { value: "contrast-light", label: "High contrast light", icon: Contrast },
+        { value: "contrast-dark", label: "High contrast dark", icon: Contrast },
     ];
 
     let TriggerIcon = $derived(

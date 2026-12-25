@@ -11,6 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `runwisp import pm2` converts your PM2 apps into `runwisp.toml`, from `pm2 save`, `pm2 jlist`, or a JSON or YAML ecosystem file. See [From PM2](https://docs.runwisp.com/coming-from/pm2/).
 - **Settings in the TUI.** A new page picks a color theme (RunWisp, Solarized or high contrast, each dark or light), the time zone times are shown in, whether RunWisp or your terminal gets the mouse, and a beep for new failures. See [Settings](https://docs.runwisp.com/getting-started/tui-tour/#settings).
+- The web UI has Solarized and high contrast themes, each in light and dark. Pick one from the theme menu in the top bar.
+
+### Changed
+
+- The logo in the web UI is the animated RunWisp flame, or a still one if your system asks for reduced motion.
+- Secondary text in the web UI, such as labels, timestamps and log line numbers, has more contrast in both the light and dark themes.
 
 ### Fixed
 

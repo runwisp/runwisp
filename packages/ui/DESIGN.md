@@ -15,12 +15,18 @@ the library reads as one system.
    so do it only when no consumer uses it.
 2. **No hardcoded colors.** Reference the semantic tokens (`bg-surface`, `text-on-surface`,
    `border-outline`, `text-primary`, `bg-primary`, the `-soft`/`-soft-text`/`-soft-border`
-   sets) or the `--rw-*` custom properties. The palette lives in `theme-tokens.css` +
-   `theme.css` — never inline a hex.
+   sets) or the `--rw-*` custom properties. The palette lives in `theme-tokens.css`,
+   `theme-palettes.css` + `theme.css` — never inline a hex.
 3. **The log console follows the theme; terminal and code surfaces stay dark.** `LogConsole`
    and its chrome use the `--rw-con-*` / `--rw-ansi-*` palettes, which flip with light/dark.
    Code blocks and website "device" surfaces use the fixed `--rw-term-*` / `--rw-syn-*`
    palettes and must NOT flip.
+
+## Text contrast
+
+`on-surface-muted` is 6:1 or better and `on-surface-faint` 4.5:1 or better on every
+surface of every theme; `theme-contrast.test.ts` checks it. Faint is the quietest text there
+is, so never dim it (or muted) further with `opacity-*` or a `/60` modifier.
 
 ## Typography
 
@@ -34,8 +40,9 @@ the library reads as one system.
 - **Eyebrow / kicker:** mono, ~11.5px, weight 500, letter-spacing `0.16em`, `uppercase`,
   color = `text-info` / teal-bright (`--rw-info` bright variant). This is the tab/label voice.
 - **Brand lockup** (the mark + `RunWisp` wordmark): the one deliberate exception — wordmark is
-  `font-sans` weight 700, `-0.02em`, 20px beside a 28px mark (`Logo size="md"`), 8px gap, matching
-  the website nav. Brand voice, not chrome.
+  `font-sans` weight 700, `-0.02em`, 20px beside a 30px mark (`Logo size="md"`), 8px gap. App
+  chrome uses the burning flame (`animated`), which falls back to the flat mark under
+  reduced motion. Brand voice, not chrome.
 
 ### Mono vs sans — the deciding rule
 
@@ -353,7 +360,12 @@ something a component here almost covers, extend the component and adopt it inst
 - **Icons are `@lucide/svelte`.** Brand marks (the RunWisp logo) come from `Logo` or
   `@runwisp/ui/assets/runwisp-logo.svg`.
 - **Theme is `.dark` on `<html>`** (Starlight: `data-theme`), persisted under
-  `localStorage["runwisp:theme"]` as `auto | light | dark`. Use `ThemeToggle` / `themeStore`.
+  `localStorage["runwisp:theme"]` as `auto | light | dark` or `<palette>-<light|dark>`. Use
+  `ThemeToggle` / `themeStore`.
+- **Palettes (Solarized, high contrast) only restate tokens.** They live in
+  `theme-palettes.css` under `data-palette` on `<html>`, on top of light or dark, so a
+  component never checks for one. High contrast drops the glass and outlines every card
+  and bevel (`--rw-bevel-ring`), keeps text at 7:1 and outlines at 3:1.
 - **Astro sites** (runwisp.com, docs) share `@runwisp/ui/astro/SiteFooter.astro`. It is
   plain scoped CSS, so it works without Tailwind.
 - **Promote, don't fork.** If two apps need the same component, it belongs here. A

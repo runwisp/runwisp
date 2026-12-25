@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 interface BrowserStub {
     media: { matches: boolean };
     classList: Set<string>;
+    dataset: Record<string, string>;
     fireMediaChange: () => void;
 }
 
@@ -20,6 +21,7 @@ function stubBrowser(
     const listeners: (() => void)[] = [];
     const media = { matches };
     const classList = new Set<string>();
+    const dataset: Record<string, string> = {};
 
     vi.stubGlobal("window", {});
     vi.stubGlobal("matchMedia", () => ({
@@ -42,6 +44,7 @@ function stubBrowser(
     });
     vi.stubGlobal("document", {
         documentElement: {
+            dataset,
             classList: {
                 toggle: (cls: string, on: boolean) => {
                     if (on) classList.add(cls);
@@ -54,6 +57,7 @@ function stubBrowser(
     return {
         media,
         classList,
+        dataset,
         fireMediaChange: () => {
             listeners.forEach((cb) => {
                 cb();
@@ -123,6 +127,22 @@ describe("themeStore", () => {
 
         themeStore.set("light");
         expect(env.classList.has("dark")).toBe(false);
+    });
+
+    it("sets the palette and its light/dark base, and clears it again", async () => {
+        const env = stubBrowser({ storage: { "runwisp:theme": "solarized-dark" } });
+        const { themeStore } = await import("./theme.svelte.js");
+        expect(themeStore.resolved).toBe("dark");
+        expect(env.classList.has("dark")).toBe(true);
+        expect(env.dataset.palette).toBe("solarized");
+
+        themeStore.set("contrast-light");
+        expect(themeStore.resolved).toBe("light");
+        expect(env.classList.has("dark")).toBe(false);
+        expect(env.dataset.palette).toBe("contrast");
+
+        themeStore.set("dark");
+        expect(env.dataset.palette).toBeUndefined();
     });
 
     it("still applies the preference for this page when storage write throws", async () => {

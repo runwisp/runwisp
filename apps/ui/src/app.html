@@ -16,10 +16,11 @@
                 try {
                     var p = localStorage.getItem("runwisp:theme") || "auto";
                     var dark =
-                        p === "dark" ||
+                        p.endsWith("dark") ||
                         (p === "auto" &&
                             globalThis.matchMedia("(prefers-color-scheme: dark)").matches);
                     if (dark) document.documentElement.classList.add("dark");
+                    if (p.includes("-")) document.documentElement.dataset.palette = p.split("-")[0];
                 } catch {
                     /* localStorage unavailable (e.g. private mode); fall back to light */
                 }
