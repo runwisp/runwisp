@@ -55,6 +55,9 @@ func (st *pm2State) process(a *pm2App) {
 		}
 		a.applyTask(&b, ref, cron, instances)
 	}
+	if size := a.size("max_memory_restart", ref); size != "" {
+		b.set("max_memory", tomlString(size))
+	}
 	a.applyStop(&b, ref)
 	a.noteDropped(ref)
 	a.noteInterpreter(ref)
@@ -387,7 +390,7 @@ func (a *pm2App) applyStop(b *block, ref itemRef) {
 var pm2Quiet = textSet("script", "name", "namespace", "cwd", "args", "exec_interpreter", "node_args", "env", "port",
 	"uid", "gid", "username", "instances", "exec_mode", "instance_var", "autostart", "autorestart", "cron_restart",
 	"restart_delay", "exp_backoff_restart_delay", "min_uptime", "max_restarts", "stop_exit_codes", "kill_timeout",
-	"treekill", "ignore_watch", "watch_options", "watch_delay", "merge_logs", "pid_file", "pid", "vizion", "pmx",
+	"max_memory_restart", "treekill", "ignore_watch", "watch_options", "watch_delay", "merge_logs", "pid_file", "pid", "vizion", "pmx",
 	"automation", "windows_hide", "kill_retry_time", "force", "write", "execute_command", "disable_trace",
 	"disable_source_map_support")
 
@@ -440,9 +443,6 @@ func (a *pm2App) noteOption(k string, ref itemRef) bool {
 	switch k {
 	case "watch":
 		ref.note(NoteKeysUnsupported, "watch: RunWisp doesn't watch files. Run `runwisp restart` after a change.")
-	case "max_memory_restart":
-		ref.note(NoteKeysUnsupported, "max_memory_restart = "+pm2Size(a.text(k))+": RunWisp shows a service's "+
-			"memory but doesn't restart it over a limit.")
 	case "wait_ready", "listen_timeout":
 		ref.noteOnce(NotePM2Ready, "wait_ready and listen_timeout: RunWisp doesn't listen for "+
 			"process.send('ready'). A [services.*.health_check] can tell it when the app is up.")

@@ -4,6 +4,7 @@
 package executor
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -218,6 +219,9 @@ func (b *ComposeBackend) Start(ctx context.Context, task *model.Task, run *model
 	if ce.WorkingDir != "" {
 		cmd.Dir = ce.WorkingDir
 	}
+	if limits := composeLimitsFile(ce.Service, task, b.podmanCompose); limits != nil && ce.Mode == model.ComposeModeRun {
+		cmd.Stdin = bytes.NewReader(limits)
+	}
 
 	// The CLI inherits the daemon's env (DOCKER_HOST etc.) minus its RUNWISP_*
 	// secrets, which must not reach containers. The task's values are added for the
@@ -228,7 +232,7 @@ func (b *ComposeBackend) Start(ctx context.Context, task *model.Task, run *model
 		cmd.Env = append(cmd.Env, composeEnv(task, run)...)
 	}
 
-	proc, err := startCmd(cmd, task.GracefulStopValue(), signalFromName(task.StopSignal), nil, "start docker compose")
+	proc, err := startCmd(cmd, task.GracefulStopValue(), signalFromName(task.StopSignal), hostProcess{}, "start docker compose")
 	if err != nil {
 		if slot != nil {
 			b.finishRun(slot, runID, containerName, nil)
@@ -238,24 +242,40 @@ func (b *ComposeBackend) Start(ctx context.Context, task *model.Task, run *model
 	// This is only the compose CLI; the workload runs in the container.
 	proc.Pid, proc.Rusage = 0, nil
 
-	// `--rm` covers a clean exit. This covers a killed `docker compose run`, where
-	// it never fires. The run's ctx is already cancelled by now, hence the
-	// background one.
 	if ce.Mode == model.ComposeModeRun {
-		taskName := task.Name
-		proc.Cleanup = func() {
-			var err error
-			// Without a run ID the filter would match overlapping runs of the slot too.
-			if runID != "" {
-				cleanupCtx, cancel := context.WithTimeout(context.Background(), composeHousekeepingTimeout)
-				defer cancel()
-				err = b.removeManagedRun(cleanupCtx, taskName, instanceIndex, runID)
-			}
-			b.finishRun(slot, runID, containerName, err)
-		}
+		b.cleanUpAfter(proc, task, slot, instanceIndex, runID, containerName)
 	}
 
 	return proc, nil
+}
+
+// cleanUpAfter has proc remove its run-mode container. `--rm` covers a clean exit.
+// This covers a killed `docker compose run`, where it never fires, and a run with a
+// memory limit, which goes without it.
+func (b *ComposeBackend) cleanUpAfter(proc *Process, task *model.Task, slot *composeSlot, instanceIndex int, runID, containerName string) {
+	outOfMemory := false
+	proc.Cleanup = func() {
+		// Without a run ID the filter would match overlapping runs of the slot too.
+		if runID == "" {
+			b.finishRun(slot, runID, containerName, nil)
+			return
+		}
+		// Not the run's ctx, which is already cancelled by now.
+		ctx, cancel := context.WithTimeout(context.Background(), composeHousekeepingTimeout)
+		defer cancel()
+		ids, err := b.listManagedContainers(ctx, task.Name, instanceIndex, runID)
+		if len(ids) > 0 {
+			outOfMemory = keepsContainer(task, runID) && b.ranOutOfMemory(ctx, ids)
+			err = b.removeContainers(ctx, ids)
+		}
+		b.finishRun(slot, runID, containerName, err)
+	}
+	proc.EndReason = func() model.EndReason {
+		if outOfMemory {
+			return model.ReasonOutOfMemory
+		}
+		return ""
+	}
 }
 
 // claimName returns the --name for a run: base, plus the run ID when an earlier
@@ -370,7 +390,7 @@ func (b *ComposeBackend) listManagedContainers(ctx context.Context, taskName str
 }
 
 func (b *ComposeBackend) removeContainers(ctx context.Context, ids []string) error {
-	args := append([]string{"rm", "-f"}, ids...)
+	args := append([]string{"rm", "-f", "-v"}, ids...) // -v: anonymous volumes, as with --rm
 	err := exec.CommandContext(ctx, b.dockerCmd, args...).Run()
 	if err != nil {
 		slog.Warn("compose: could not remove managed container(s)",
@@ -383,6 +403,9 @@ func (b *ComposeBackend) removeContainers(ctx context.Context, ids []string) err
 // as value-less `-e KEY` flags, so no value ever appears on argv.
 func buildComposeArgs(ce *model.ComposeExecution, task *model.Task, run *model.Run, fingerprint, containerName string, podmanCompose bool) ([]string, error) {
 	args := composeProjectArgs(ce)
+	if ce.Mode == model.ComposeModeRun && composeLimitsFile(ce.Service, task, podmanCompose) != nil {
+		args = append(args, "-f", "-")
+	}
 	switch {
 	case ce.Mode == model.ComposeModeStack && podmanCompose:
 		// podman-compose has no --no-log-prefix: lines keep their `[service] |`.
@@ -439,7 +462,11 @@ func appendComposeExecArgs(args []string, ce *model.ComposeExecution, task *mode
 }
 
 func appendComposeRunArgs(args []string, ce *model.ComposeExecution, task *model.Task, run *model.Run, fingerprint, containerName string) []string {
-	args = append(args, "run", "--rm")
+	instanceIndex, runID := runSlot(run)
+	args = append(args, "run")
+	if !keepsContainer(task, runID) {
+		args = append(args, "--rm")
+	}
 	if ce.ServicePorts {
 		args = append(args, "--service-ports", "--use-aliases")
 	}
@@ -450,7 +477,6 @@ func appendComposeRunArgs(args []string, ce *model.ComposeExecution, task *model
 		args = append(args, "--pull", ce.Pull)
 	}
 	args = append(args, "--name", containerName)
-	instanceIndex, runID := runSlot(run)
 	for _, l := range composeManagedLabels(task.Name, instanceIndex, fingerprint, runID) {
 		args = append(args, "--label", l)
 	}
@@ -482,7 +508,14 @@ func appendPodmanComposeRunArgs(args []string, ce *model.ComposeExecution, task 
 	if ce.Pull != "" && ce.Pull != model.ComposePullMissing {
 		podmanRun = append(podmanRun, "--pull", textutil.ShellQuote(ce.Pull))
 	}
-	args = append(args, "--podman-run-args", strings.Join(podmanRun, " "), "run", "--rm", "-T")
+	if memory := task.MaxMemoryValue(); memory > 0 {
+		// podman-compose ignores memswap_limit.
+		podmanRun = append(podmanRun, "--memory-swap", strconv.FormatInt(memory, 10))
+	}
+	args = append(args, "--podman-run-args", strings.Join(podmanRun, " "), "run", "-T")
+	if !keepsContainer(task, runID) {
+		args = append(args, "--rm")
+	}
 	if ce.ServicePorts {
 		args = append(args, "--service-ports")
 	}

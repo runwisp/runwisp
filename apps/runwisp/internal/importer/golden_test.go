@@ -363,7 +363,7 @@ var pm2GoldenCases = []struct {
 }{
 	{name: "dump", file: "testdata/pm2/dump.pm2", expectNotes: []NoteKind{
 		NotePM2Instances, NotePM2Ready, NotePM2ShellEnv, NoteOwnerUnknown,
-		NoteKeysUnsupported, // watch, max_memory_restart, cron_restart, env_staging
+		NoteKeysUnsupported, // watch, cron_restart, env_staging
 		NoteLogsDropped,     // web's log_date_format
 		NoteRunOnce,
 	}},

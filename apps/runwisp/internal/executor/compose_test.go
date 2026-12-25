@@ -346,7 +346,7 @@ func TestComposeBackend_Start_ReclaimsStaleInstance(t *testing.T) {
 	calls := readDockerCalls(t, logFile)
 	assert.Contains(t, calls, "ps -aq --filter label=com.runwisp.task=boxes.web --filter label=com.runwisp.instance=0 --filter label=com.runwisp.instance-fp=fp-test",
 		"reclaim must query our own labelled containers for this slot")
-	assert.Contains(t, calls, "rm -f stale123", "the discovered orphan must be force-removed before launch")
+	assert.Contains(t, calls, "rm -f -v stale123", "the discovered orphan must be force-removed before launch")
 }
 
 // TestComposeBackend_Start_CleanupRemovesInstance verifies Process.Cleanup
@@ -373,7 +373,7 @@ func TestComposeBackend_Start_CleanupRemovesInstance(t *testing.T) {
 
 	calls := readDockerCalls(t, logFile)
 	assert.Contains(t, calls, "ps -aq --filter label=com.runwisp.task=boxes.web --filter label=com.runwisp.instance=2 --filter label=com.runwisp.instance-fp=fp-test --filter label=com.runwisp.run=RUN1")
-	assert.Contains(t, calls, "rm -f live456")
+	assert.Contains(t, calls, "rm -f -v live456")
 }
 
 // TestComposeBackend_CleanupBoundedWhenDockerHangs pins the fix for the

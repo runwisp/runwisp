@@ -6,10 +6,11 @@
 package procstat
 
 import (
-	"bufio"
 	"bytes"
 	"io/fs"
+	"maps"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -23,7 +24,7 @@ const fastInterval = 100 * time.Millisecond
 const clockTick = 10 * time.Millisecond
 
 func platformReader() reader {
-	return procReader(os.DirFS("/proc"), int64(os.Getpagesize()), processCPUClock)
+	return newProcReader(os.DirFS("/proc"), int64(os.Getpagesize()), processCPUClock, time.Now).read
 }
 
 // processCPUClock reads a process's CPU-time clock in nanoseconds. The 10ms ticks
@@ -37,112 +38,246 @@ func processCPUClock(pid int) (time.Duration, bool) {
 	return time.Duration(ts.Nano()), true
 }
 
-// procReader scans every process in fsys (a /proc root) and sums the ones in a
-// requested process group. cpuClock gives a process's precise CPU time; where it
-// can't, the tick count in stat stands in.
-//
-// ponytail: a full /proc scan per tick; walk /proc/<pid>/task/*/children
-// instead if hosts with thousands of processes make it show up.
-func procReader(fsys fs.FS, pageSize int64, cpuClock func(pid int) (time.Duration, bool)) reader {
-	return func(pgids map[int]struct{}) map[int]groupStat {
-		out := make(map[int]groupStat)
-		entries, err := fs.ReadDir(fsys, ".")
-		if err != nil {
-			return out
+// fullScanEvery is how often all processes are read even though the pid counter shows
+// which ones are new. It finds an older process that was moved into a group.
+const fullScanEvery = 30 * time.Second
+
+// procReader sums the processes of each requested group in fsys, a /proc root. Most
+// reads cost only what the groups themselves have, however busy the machine is: a run
+// can only grow by processes with a pid handed out since the last read.
+type procReader struct {
+	fsys     fs.FS
+	pageSize int64
+	// cpuClock gives a process's precise CPU time; where it can't, the tick count in
+	// stat stands in.
+	cpuClock func(pid int) (time.Duration, bool)
+	now      func() time.Time
+
+	// From the last read:
+	groups  map[int]int64
+	members []int // pids in any of groups
+	newest  int   // newestPID before it
+	next    int   // first pid the next one has to look at
+
+	scanned time.Time // the last full scan
+	total   int       // processes it found
+	shared  map[int]sharing
+}
+
+// sharing is how much of a group's held memory was counted more than once.
+type sharing struct {
+	extra   int64
+	expires time.Time
+}
+
+func newProcReader(fsys fs.FS, pageSize int64, cpuClock func(pid int) (time.Duration, bool), now func() time.Time) *procReader {
+	return &procReader{fsys: fsys, pageSize: pageSize, cpuClock: cpuClock, now: now, shared: make(map[int]sharing)}
+}
+
+func (r *procReader) read(limits map[int]int64) map[int]groupStat {
+	out := make(map[int]groupStat)
+	procs := r.readStats(r.candidates(limits))
+	r.groups, r.members = limits, r.members[:0]
+	for pid, p := range procs {
+		pgid, ok := groupOf(pid, procs, limits)
+		if !ok {
+			continue
 		}
-		for _, e := range entries {
-			pid, err := strconv.Atoi(e.Name())
-			if err != nil {
-				continue
-			}
-			p, ok := readPid(fsys, e.Name(), pageSize)
-			if _, want := pgids[p.pgrp]; !ok || !want {
-				continue
-			}
-			if own, ok := cpuClock(pid); ok {
-				p.own = own
-			}
-			g := out[p.pgrp]
-			g.CPU += p.own + p.reaped
-			g.RSS += p.rss
-			g.Peak += p.peak
-			out[p.pgrp] = g
+		st := readStatus(r.fsys, pid, p.rss)
+		if st.thread {
+			continue
 		}
-		return out
+		if own, ok := r.cpuClock(pid); ok {
+			p.own = own
+		}
+		g := out[pgid]
+		g.CPU += p.own + p.reaped
+		g.RSS += p.rss
+		g.Peak += st.peak
+		g.Held += st.held
+		g.Pids = append(g.Pids, pid)
+		out[pgid] = g
+		r.members = append(r.members, pid)
 	}
+	maps.DeleteFunc(r.shared, func(pgid int, _ sharing) bool { _, ok := out[pgid]; return !ok })
+	for pgid, g := range out {
+		if limit := limits[pgid]; limit > 0 && g.Held > limit {
+			g.Held -= r.sharedExtra(pgid, g, limit, procs)
+			out[pgid] = g
+		}
+	}
+	return out
 }
 
-// procStat is one process's reading. Its CPU time also covers the children it has
-// waited for, so a group's total doesn't drop when a short-lived child exits.
-type procStat struct {
-	pgrp        int
-	own, reaped time.Duration
-	rss, peak   int64
+// candidates returns the pids that can be in a requested group: the known members and
+// the new pids, or every process when it can't tell which are new.
+func (r *procReader) candidates(limits map[int]int64) []int {
+	newest, exact := newestPID(r.fsys)
+	now, maxAge := r.now(), fullScanEvery
+	if !exact {
+		maxAge = slowInterval
+	}
+	// A counter that is behind has wrapped around.
+	full := newest == 0 || newest < r.newest || now.Sub(r.scanned) >= maxAge
+	first := newest + 1
+	for pgid := range limits {
+		from := r.next
+		if _, known := r.groups[pgid]; !known {
+			from = pgid // all that a run starts comes after its leader
+		}
+		full = full || from > newest+1
+		first = min(first, from)
+	}
+	if !full && newest-first < r.total {
+		// Read twice, because a pid is handed out just before its process shows up.
+		r.next = max(first, r.newest+1)
+		r.newest = newest
+		pids := slices.Clone(r.members)
+		for pid := first; pid <= newest; pid++ {
+			pids = append(pids, pid)
+		}
+		return pids
+	}
+	entries, _ := fs.ReadDir(r.fsys, ".")
+	pids := make([]int, 0, len(entries))
+	for _, e := range entries {
+		if pid, err := strconv.Atoi(e.Name()); err == nil {
+			pids = append(pids, pid)
+		}
+	}
+	r.newest, r.next = newest, newest+1
+	r.scanned, r.total = now, len(pids)
+	return pids
 }
 
-// readPid returns ok=false for a process that vanished mid-scan.
-func readPid(fsys fs.FS, pid string, pageSize int64) (p procStat, ok bool) {
-	b, err := fs.ReadFile(fsys, pid+"/stat")
+// newestPID returns the last pid or thread id handed out in this pid namespace, 0
+// where that isn't known (gVisor). Not every kernel has ns_last_pid. The last field of
+// loadavg is the same number, but not exact: LXC can show a container its host's.
+func newestPID(fsys fs.FS) (pid int, exact bool) {
+	b, err := fs.ReadFile(fsys, "sys/kernel/ns_last_pid")
 	if err != nil {
-		return p, false
+		b, _ = fs.ReadFile(fsys, "loadavg")
 	}
-	p, rssPages, ok := parseStat(b)
-	if !ok {
-		return p, false
-	}
-	p.rss = rssPages * pageSize
-	p.peak = p.rss
-	if hwm, ok := readHWM(fsys, pid); ok {
-		p.peak = hwm
-	}
-	return p, true
+	b = bytes.TrimSpace(b)
+	pid, _ = strconv.Atoi(string(b[bytes.LastIndexByte(b, ' ')+1:]))
+	return pid, err == nil
 }
 
-// parseStat pulls the process group, CPU times and rss out of /proc/<pid>/stat.
+// readStats reads the given processes, without the ones that are gone.
+func (r *procReader) readStats(pids []int) map[int]procStat {
+	procs := make(map[int]procStat, len(pids))
+	for _, pid := range pids {
+		b, err := fs.ReadFile(r.fsys, strconv.Itoa(pid)+"/stat")
+		if err != nil {
+			continue
+		}
+		if p, ok := parseStat(b, r.pageSize); ok {
+			procs[pid] = p
+		}
+	}
+	return procs
+}
+
+// sharedExtra returns how much of g.Held is memory counted more than once.
+// Measuring it makes the kernel walk the page tables, so the last answer is reused
+// for a second or more, unless it would put the group over its limit.
+func (r *procReader) sharedExtra(pgid int, g groupStat, limit int64, procs map[int]procStat) int64 {
+	start := r.now()
+	last, ok := r.shared[pgid]
+	if ok && start.Before(last.expires) && g.Held-last.extra <= limit {
+		return last.extra
+	}
+	extra := g.Held - heldShared(r.fsys, g.Pids, procs)
+	end := r.now()
+	r.shared[pgid] = sharing{extra: extra, expires: end.Add(max(slowInterval, end.Sub(start)*fastShare))}
+	return extra
+}
+
+// parseStat pulls the parent, process group, CPU times and rss out of /proc/<pid>/stat.
 // Fields are counted after the last ')', because the command name may contain
 // spaces and parentheses.
-func parseStat(b []byte) (p procStat, rssPages int64, ok bool) {
+func parseStat(b []byte, pageSize int64) (p procStat, ok bool) {
 	i := bytes.LastIndexByte(b, ')')
 	if i < 0 {
-		return p, 0, false
+		return p, false
 	}
 	// f[0] is field 3 (state), so field n is f[n-3].
 	f := strings.Fields(string(b[i+1:]))
 	if len(f) < 22 {
-		return p, 0, false
+		return p, false
 	}
-	var n [6]int64
-	for k, field := range [...]int{5, 14, 15, 16, 17, 24} {
+	var n [7]int64
+	for k, field := range [...]int{4, 5, 14, 15, 16, 17, 24} {
 		v, err := strconv.ParseInt(f[field-3], 10, 64)
 		if err != nil {
-			return p, 0, false
+			return p, false
 		}
 		n[k] = v
 	}
-	p.pgrp = int(n[0])
-	p.own = time.Duration(n[1]+n[2]) * clockTick
-	p.reaped = time.Duration(n[3]+n[4]) * clockTick
-	return p, n[5], true
+	p.ppid, p.pgrp = int(n[0]), int(n[1])
+	p.own = time.Duration(n[2]+n[3]) * clockTick
+	p.reaped = time.Duration(n[4]+n[5]) * clockTick
+	p.rss = n[6] * pageSize
+	return p, true
 }
 
-// readHWM returns the resident high-water mark (VmHWM) in bytes. Kernel threads and
-// zombies have none.
-func readHWM(fsys fs.FS, pid string) (int64, bool) {
-	b, err := fs.ReadFile(fsys, pid+"/status")
-	if err != nil {
-		return 0, false
+type procStatus struct {
+	thread bool  // the pid is a thread's, not a process's
+	peak   int64 // resident high-water mark
+	held   int64 // counts what the process shares in full
+}
+
+// readStatus reads what stat lacks. rss stands in for what isn't known: a zombie has
+// neither, and kernels before 4.5 don't split up the RSS.
+func readStatus(fsys fs.FS, pid int, rss int64) procStatus {
+	b, _ := fs.ReadFile(fsys, strconv.Itoa(pid)+"/status")
+	st := procStatus{peak: rss, held: rss}
+	if tgid, ok := field(b, "Tgid:"); ok {
+		st.thread = tgid != int64(pid)
 	}
-	sc := bufio.NewScanner(bytes.NewReader(b))
-	for sc.Scan() {
-		rest, found := strings.CutPrefix(sc.Text(), "VmHWM:")
-		if !found {
-			continue
+	if hwm, ok := sumKB(b, "VmHWM:"); ok {
+		st.peak = hwm
+	}
+	if held, ok := sumKB(b, "RssAnon:", "RssShmem:", "VmSwap:"); ok {
+		st.held = held
+	}
+	return st
+}
+
+// heldShared is the sum of readStatus's held with shared memory divided among the
+// processes that share it, so a server's forked workers don't each count all of it.
+// It makes the kernel walk the page tables, so it is only for a run that seems to be
+// over its limit. Another user's process can't be read in a container, even by root.
+func heldShared(fsys fs.FS, pids []int, procs map[int]procStat) (sum int64) {
+	for _, pid := range pids {
+		b, _ := fs.ReadFile(fsys, strconv.Itoa(pid)+"/smaps_rollup")
+		held, ok := sumKB(b, "Pss_Anon:", "Pss_Shmem:", "SwapPss:")
+		if !ok {
+			held = readStatus(fsys, pid, procs[pid].rss).held
 		}
-		kb, err := strconv.ParseInt(strings.TrimSuffix(strings.TrimSpace(rest), " kB"), 10, 64)
-		if err != nil {
+		sum += held
+	}
+	return sum
+}
+
+// sumKB adds up the "Key:   12 kB" lines with the given keys, in bytes. ok is false
+// without the first one.
+func sumKB(b []byte, keys ...string) (sum int64, ok bool) {
+	for i, key := range keys {
+		kb, found := field(b, key)
+		if i == 0 && !found {
 			return 0, false
 		}
-		return kb * 1024, true
+		sum += kb * 1024
 	}
-	return 0, false
+	return sum, true
+}
+
+// field returns the number on the line that starts with key. That can't be the
+// first line, which in /proc is a name or an address.
+func field(b []byte, key string) (int64, bool) {
+	_, rest, _ := bytes.Cut(b, []byte("\n"+key))
+	line, _, _ := bytes.Cut(rest, []byte("\n"))
+	n, err := strconv.ParseInt(string(bytes.TrimSpace(bytes.TrimSuffix(line, []byte("kB")))), 10, 64)
+	return n, err == nil
 }

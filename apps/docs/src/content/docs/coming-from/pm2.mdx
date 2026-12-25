@@ -89,11 +89,11 @@ module.exports = {
 you get:
 
 ```toml title="runwisp.toml"
-# max_memory_restart = 300M: RunWisp shows a service's memory but doesn't restart it over a limit.
 [services.api]
 run = "node ./server.js"
 working_dir = "/srv/shop"
 healthy_after = "1s"  # PM2's default min_uptime
+max_memory = "300mb"
 stop_signal = "SIGINT"  # what PM2 sends
 
 [services.api.env]
@@ -192,6 +192,7 @@ removes it from boot, and `pm2 kill` stops it.
 | `max_restarts`                               | [`restart_attempts`](/configuration/services/#restart_attempts)                                                          |                                                                                       |
 | `restart_delay`, `exp_backoff_restart_delay` | [`restart_delay`](/configuration/services/#restart_delay), [`restart_backoff`](/configuration/services/#restart_backoff) |                                                                                       |
 | `stop_exit_codes: [0]`                       | [`restart = "on_failure"`](/configuration/services/#restart)                                                             | Other exit codes get a note.                                                          |
+| `max_memory_restart`                         | [`max_memory`](/configuration/services/#max_memory)                                                                      | Counts the app's child processes too.                                                 |
 | `kill_timeout`                               | [`graceful_stop`](/configuration/services/#graceful_stop)                                                                |                                                                                       |
 | `autostart: false`                           | [`autostart = false`](/configuration/services/#autostart)                                                                | Also set for an app that was stopped when PM2 saved it.                               |
 | `autorestart: false`                         | [`[tasks.<name>]`](/configuration/tasks/)                                                                                | With `cron_restart`, a scheduled task. Otherwise it runs once when the daemon starts. |
@@ -207,8 +208,6 @@ row. Nothing is left out without a note.
   and a restart leaves a short gap. To run several copies of a web app, listen
   with `reusePort: true` (Node.js 22.12 or newer, on Linux), or give each copy
   its own port from `RUNWISP_INSTANCE_INDEX` behind a reverse proxy.
-- **No restart on memory use.** RunWisp charts each service's memory, but has no
-  `max_memory_restart`.
 - **No file watching.** `watch` has no equivalent. Run `runwisp restart api`
   after a deploy.
 - **`cron_restart` on an app that stays up** becomes a note. Add a scheduled

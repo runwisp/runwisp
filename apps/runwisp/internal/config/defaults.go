@@ -70,6 +70,12 @@ func ApplyUnitDefaults(task *model.Task, d Defaults) {
 		applyTaskDefaults(task)
 	}
 	applyInheritedDefaults(task, d)
+	// Only for a process RunWisp starts itself: a compose service can have limits of
+	// its own. Not in applyInheritedDefaults, which health checks go through too.
+	if task.ExecutionDef == nil {
+		task.MaxMemory = cmp.Or(task.MaxMemory, d.MaxMemory)
+		task.MaxCPUs = cmp.Or(task.MaxCPUs, d.MaxCPUs)
+	}
 	applyHealthCheckDefaults(task, d)
 }
 

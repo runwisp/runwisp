@@ -1,0 +1,20 @@
+**type**: `number` **default**: no limit **since**: `1.16`
+
+The most CPU one run may use, including every process it starts, in cores: `0.5`
+is half a core, `2` is two. A run that wants more is slowed down, never killed.
+
+```toml title="runwisp.toml"
+[tasks.transcode]
+# ...
+max_cpus = 1.5
+```
+
+- Each run gets the full limit, and so does each service
+  [instance](/configuration/services/#instances).
+- The minimum is `0.01`. `0` turns off a limit from
+  [`[defaults]`](/configuration/defaults/).
+- It doesn't reach containers your command starts: give `docker run` its own
+  `--cpus`. For compose, see [Limits](/configuration/compose/#limits).
+
+[How exact it is](/configuration/tasks/#how-limits-are-applied) depends on where
+RunWisp runs. On macOS it works for compose services only.

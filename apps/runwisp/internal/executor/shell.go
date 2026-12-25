@@ -12,16 +12,21 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
+	"github.com/runwisp/runwisp/apps/runwisp/internal/limits"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/shellargs"
 )
 
-type ShellBackend struct{}
+type ShellBackend struct {
+	// Limits enforces max_memory and max_cpus; nil ignores both.
+	Limits *limits.Manager
+}
 
 func (b *ShellBackend) Start(ctx context.Context, task *model.Task, run *model.Run, def model.ExecutionDef) (*Process, error) {
 	shell, ok := def.(*model.ShellExecution)
@@ -52,16 +57,18 @@ func (b *ShellBackend) Start(ctx context.Context, task *model.Task, run *model.R
 		cmd := exec.CommandContext(ctx, shellPath, shellArgs(shellPath, script)...)
 		cmd.Env = host.env
 		cmd.Dir = host.dir
-		return startCmd(cmd, task.GracefulStopValue(), signalFromName(task.StopSignal), host.cred, "start command")
+		return startCmd(cmd, task.GracefulStopValue(), signalFromName(task.StopSignal), host, "start command")
 	}
+	host.limits = openLimits(b.Limits, task, run)
 	proc, err := start()
 	if err != nil {
+		host.limits.Close()
 		return nil, err
 	}
 	if task.Kind.IsService() {
 		proc = adoptNameConflict(ctx, task, proc, start)
 	}
-	proc.Notice = host.notice
+	host.finish(proc)
 	return proc, nil
 }
 
@@ -73,6 +80,33 @@ type hostProcess struct {
 	cred *syscall.Credential
 	// notice is a line for the run's log; see resolveWorkingDir.
 	notice string
+	// limits is nil for a run without any.
+	limits *limits.Run
+}
+
+// openLimits returns the run's limits, for the caller to close.
+func openLimits(m *limits.Manager, task *model.Task, run *model.Run) *limits.Run {
+	if m == nil || run == nil {
+		return nil
+	}
+	return m.Open(run.ID, limits.Spec{Memory: task.MaxMemoryValue(), CPUs: task.MaxCPUsValue()})
+}
+
+// finish puts on proc, once it is the run's final Process, what the host adds.
+func (h hostProcess) finish(proc *Process) {
+	notices := slices.DeleteFunc([]string{h.notice, h.limits.Notice()}, func(s string) bool { return s == "" })
+	proc.Notice = strings.Join(notices, ". ")
+	if h.limits == nil {
+		return
+	}
+	proc.Limits = h.limits
+	proc.Cleanup = h.limits.Close
+	proc.EndReason = func() model.EndReason {
+		if h.limits.OOMKilled() {
+			return model.ReasonOutOfMemory
+		}
+		return ""
+	}
 }
 
 func resolveHostProcess(task *model.Task, run *model.Run, shellPath string, envBase model.EnvBase, workingDir string) (hostProcess, error) {
@@ -150,14 +184,14 @@ func resolveWorkingDir(spec string, ra *runAs, cronSourced bool, stat func(strin
 
 // startCmd starts cmd in its own process group with stdio pipes and the stop
 // ladder: stopSig, then SIGKILL after grace (at once when grace isn't positive
-// or stopSig is SIGKILL). A non-nil cred drops the child to another uid and
-// gid.
-func startCmd(cmd *exec.Cmd, grace time.Duration, stopSig syscall.Signal, cred *syscall.Credential, startErrPrefix string) (*Process, error) {
+// or stopSig is SIGKILL). It uses only host's cred, which drops the child to
+// another uid and gid, and limits.
+func startCmd(cmd *exec.Cmd, grace time.Duration, stopSig syscall.Signal, host hostProcess, startErrPrefix string) (*Process, error) {
 	if err := validateWorkingDir(cmd.Dir, startErrPrefix); err != nil {
 		return nil, err
 	}
 
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Credential: cred}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Credential: host.cred}
 
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -171,8 +205,8 @@ func startCmd(cmd *exec.Cmd, grace time.Duration, stopSig syscall.Signal, cred *
 	done := make(chan struct{})
 	cmd.Cancel = makeCancelFunc(cmd, grace, stopSig, done, stdout, stderr)
 
-	if err := cmd.Start(); err != nil {
-		return nil, startError(err, cred, startErrPrefix)
+	if err := host.limits.Start(cmd); err != nil {
+		return nil, startError(err, host.cred, startErrPrefix)
 	}
 
 	closeDone := sync.OnceFunc(func() { close(done) })

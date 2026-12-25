@@ -10,5 +10,5 @@ import "time"
 const fastInterval = time.Second
 
 func platformReader() reader {
-	return func(map[int]struct{}) map[int]groupStat { return nil }
+	return func(map[int]int64) map[int]groupStat { return nil }
 }

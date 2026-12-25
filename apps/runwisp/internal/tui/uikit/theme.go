@@ -151,7 +151,7 @@ func StatusColor(status string) color.Color {
 		return ColorPending
 	case string(model.ReasonFailed), string(model.ReasonCrashed), string(model.ReasonTimeout),
 		string(model.ReasonStartFailed), string(model.ReasonLogOverflow), string(model.ReasonUnhealthy),
-		string(model.ReasonContainerDown), string(model.ReasonAgentFailed):
+		string(model.ReasonContainerDown), string(model.ReasonAgentFailed), string(model.ReasonOutOfMemory):
 		return ColorError
 	case string(model.ReasonStopped), string(model.ReasonMissed), string(model.ReasonNeedsInput):
 		return ColorWarning
@@ -168,6 +168,8 @@ func StatusLabel(status string) string {
 		return "succeeded"
 	case string(model.ReasonLogOverflow):
 		return "log full"
+	case string(model.ReasonOutOfMemory):
+		return "no memory"
 	case string(model.ReasonStartFailed):
 		return "start fail"
 	case string(model.ReasonQueueFull):

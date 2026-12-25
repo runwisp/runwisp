@@ -82,10 +82,10 @@
     },
     "failures": {
       "type": "array",
-      "description": "Which outcomes count as a failure (for stats, UI badges, notifications, and gating retry_attempts/restart=on_failure). Each token is an EndReason name (failed, timeout, crashed, log_overflow, start_failed, missed, stopped, …), an exit code / inclusive range (\"42\", \"1-23\"; 1-255), or an output pattern (\"output:(?i)error\", RE2) matched against each stdout/stderr line. Exit 0 succeeds unless an output pattern matched, which ends the run as failed. A bare list replaces the inherited set; prefix every token with + or - to add/drop against it instead (\"-missed\", \"+stopped\") — mixing bare and prefixed tokens is rejected. Exit and output tokens only apply to a run that actually exited (reason failed). Omit to inherit; the built-in default is [\"failed\",\"timeout\",\"crashed\",\"log_overflow\",\"start_failed\",\"unhealthy\",\"container_down\",\"agent_failed\",\"missed\",\"needs_input\"]. A retry/restart still only fires for failed/timeout/crashed/log_overflow/start_failed/unhealthy/container_down/agent_failed, so narrowing failures narrows retries but promoting stopped/missed never triggers one.",
+      "description": "Which outcomes count as a failure (for stats, UI badges, notifications, and gating retry_attempts/restart=on_failure). Each token is an EndReason name (failed, timeout, crashed, log_overflow, start_failed, missed, stopped, …), an exit code / inclusive range (\"42\", \"1-23\"; 1-255), or an output pattern (\"output:(?i)error\", RE2) matched against each stdout/stderr line. Exit 0 succeeds unless an output pattern matched, which ends the run as failed. A bare list replaces the inherited set; prefix every token with + or - to add/drop against it instead (\"-missed\", \"+stopped\") — mixing bare and prefixed tokens is rejected. Exit and output tokens only apply to a run that actually exited (reason failed). Omit to inherit; the built-in default is [\"failed\",\"timeout\",\"crashed\",\"log_overflow\",\"start_failed\",\"unhealthy\",\"container_down\",\"agent_failed\",\"out_of_memory\",\"missed\",\"needs_input\"]. A retry/restart still only fires for failed/timeout/crashed/log_overflow/start_failed/unhealthy/container_down/agent_failed/out_of_memory, so narrowing failures narrows retries but promoting stopped/missed never triggers one.",
       "items": {
         "type": "string",
-        "pattern": "^[+-]?((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9][0-9]?)(-(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9][0-9]?))?|failed|stopped|timeout|crashed|skipped|log_overflow|queue_full|dst_skipped|daemon_stopped|missed|start_failed|unhealthy|container_down|agent_failed|needs_input|output:.+)$"
+        "pattern": "^[+-]?((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9][0-9]?)(-(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9][0-9]?))?|failed|stopped|timeout|crashed|skipped|log_overflow|queue_full|dst_skipped|daemon_stopped|missed|start_failed|unhealthy|container_down|agent_failed|needs_input|out_of_memory|output:.+)$"
       }
     },
     "envMap": {
@@ -199,7 +199,7 @@
         "warn_after": { "$ref": "#/$defs/duration", "description": "Send a long_running notification when a run is still going after this long, without stopping it (tasks only)." },
         "shell": { "type": "string", "default": "/bin/sh", "description": "Interpreter for run scripts (absolute path)." },
         "stop_signal": { "$ref": "#/$defs/stopSignal", "default": "SIGTERM" },
-        "failures": { "$ref": "#/$defs/failures", "description": "Which outcomes count as a failure, inherited by every unit. Bare list replaces the built-in default; +/- tokens (\"-missed\", \"+stopped\") adjust it. Built-in default: [\"failed\",\"timeout\",\"crashed\",\"log_overflow\",\"start_failed\",\"unhealthy\",\"container_down\",\"agent_failed\",\"missed\",\"needs_input\"]." },
+        "failures": { "$ref": "#/$defs/failures", "description": "Which outcomes count as a failure, inherited by every unit. Bare list replaces the built-in default; +/- tokens (\"-missed\", \"+stopped\") adjust it. Built-in default: [\"failed\",\"timeout\",\"crashed\",\"log_overflow\",\"start_failed\",\"unhealthy\",\"container_down\",\"agent_failed\",\"out_of_memory\",\"missed\",\"needs_input\"]." },
         "log_max_size": { "$ref": "#/$defs/byteSize", "description": "Per-run log cap. Default 100mb." },
         "log_on_full": { "$ref": "#/$defs/logOnFull", "default": "drop_old" },
         "keep_runs": { "type": "integer", "minimum": 0, "maximum": 1000000, "description": "Row-count retention on runs that weren't skipped; 0 keeps none." },
@@ -211,6 +211,8 @@
         "restart_backoff": { "$ref": "#/$defs/backoff", "description": "Restart backoff curve (services only). Default exponential." },
         "catch_up": { "type": "integer", "minimum": 0, "maximum": 10000, "description": "Max missed cron ticks to re-run at startup, inherited by cron tasks: 0 skips, 1 re-runs the most recent, N re-runs up to the N most recent. Default 1." },
         "graceful_stop": { "$ref": "#/$defs/duration", "description": "Grace before SIGKILL on stop. Default 5s." },
+        "max_memory": { "$ref": "#/$defs/byteSize", "description": "Most memory one run may use, over all its processes, at least 1mb. A run that uses more is killed and ends as out_of_memory. Unset = no limit." },
+        "max_cpus": { "type": "number", "minimum": 0, "description": "Most CPU one run may use, in cores: 0.5, 1.5. A run that wants more is slowed down. On macOS, compose services only. Unset = no limit." },
         "env": { "$ref": "#/$defs/envMap" },
         "env_file": { "type": "string", "description": "Dotenv file merged into every task; relative to runwisp.toml dir." },
         "secrets": { "$ref": "#/$defs/secretsMap" },
@@ -243,13 +245,15 @@
         "working_dir": { "type": "string", "description": "Process cwd; relative to runwisp.toml dir, ~ expands." },
         "shell": { "type": "string", "description": "Interpreter for run (absolute path); invoked as <shell> -e -c <script>, so a multi-line script stops at its first failing command. Non-POSIX interpreters get no -e." },
         "umask": { "type": "string", "description": "Octal file-creation mask, e.g. \"027\"." },
+        "max_memory": { "$ref": "#/$defs/byteSize", "description": "Most memory one run may use, over all its processes, at least 1mb. A run that uses more is killed and ends as out_of_memory. Inherits [defaults]; \"0\" = no limit." },
+        "max_cpus": { "type": "number", "minimum": 0, "description": "Most CPU one run may use, in cores: 0.5, 1.5. A run that wants more is slowed down. On macOS, compose services only. Inherits [defaults]; 0 = no limit." },
         "env_base": { "$ref": "#/$defs/envBase" },
         "user": { "type": "string", "description": "Run as user or user:group; needs daemon as root." },
         "run": { "type": "string", "description": "Shell command. With compose_file, it is the command run inside the compose service (see compose_mode)." },
         "compose_file": { "type": "string", "description": "Run a compose service instead of run=." },
         "compose_service": { "type": "string", "description": "Which compose service; requires compose_file. Default = task name." },
         "compose_mode": { "$ref": "#/$defs/composeUnitMode" },
-        "sdk": { "type": "boolean", "default": false, "description": "Run the unit in the app that defines it through an SDK, instead of run=. SDKs set it. Not combinable with run, compose_file, shell, umask, user, env_base, working_dir, stop_signal." },
+        "sdk": { "type": "boolean", "default": false, "description": "Run the unit in the app that defines it through an SDK, instead of run=. SDKs set it. Not combinable with run, compose_file, shell, umask, user, env_base, working_dir, stop_signal, max_memory, max_cpus." },
         "notify": { "type": "array", "items": { "type": "string" }, "description": "Notifier ids (or \"id:override\", or \"inapp\") to page when this unit's `failures` policy classifies a run as a failure. Non-failure outcomes (a success ping, a timeout-only escalation) use an explicit [[route]] instead." },
         "params": { "type": "array", "items": { "$ref": "#/$defs/param" }, "description": "Per-execution inputs ([tasks.*.params])." },
         "agent": { "type": "string", "enum": ["claude", "codex"], "description": "AI agent CLI to start after run, or instead of it. RunWisp uses the CLI installed on this machine and the login you gave it." },
@@ -276,13 +280,15 @@
         "working_dir": { "type": "string" },
         "shell": { "type": "string" },
         "umask": { "type": "string" },
+        "max_memory": { "$ref": "#/$defs/byteSize", "description": "Most memory each instance may use. See the task key." },
+        "max_cpus": { "type": "number", "minimum": 0, "description": "Most CPU each instance may use, in cores. See the task key." },
         "env_base": { "$ref": "#/$defs/envBase" },
         "user": { "type": "string" },
         "run": { "type": "string", "description": "Shell command. With compose_file, it is the command run inside the compose service (see compose_mode)." },
         "compose_file": { "type": "string" },
         "compose_service": { "type": "string" },
         "compose_mode": { "$ref": "#/$defs/composeUnitMode" },
-        "sdk": { "type": "boolean", "default": false, "description": "Run the unit in the app that defines it through an SDK, instead of run=. SDKs set it. Not combinable with run, compose_file, shell, umask, user, env_base, working_dir, stop_signal." },
+        "sdk": { "type": "boolean", "default": false, "description": "Run the unit in the app that defines it through an SDK, instead of run=. SDKs set it. Not combinable with run, compose_file, shell, umask, user, env_base, working_dir, stop_signal, max_memory, max_cpus." },
         "notify": { "type": "array", "items": { "type": "string" } },
         "instances": { "type": "integer", "minimum": 1, "maximum": 64, "default": 1, "description": "Parallel instances." },
         "restart_delay": { "$ref": "#/$defs/duration", "description": "Delay before a restart. Default 1s." },
@@ -366,6 +372,8 @@
       "properties": {
         "group": { "type": "string" },
         "manual_trigger": { "type": "boolean", "description": "Allow stop/restart/start from CLI/API/UI/station; false locks it to its restart policy until a config reload." },
+        "max_memory": { "$ref": "#/$defs/byteSize", "description": "Most memory each container may use. Replaces the compose file's limit. Unset or \"0\" = the compose file's." },
+        "max_cpus": { "type": "number", "minimum": 0, "description": "Most CPU each container may use, in cores. Replaces the compose file's limit. Unset or 0 = the compose file's." },
         "timeout": { "$ref": "#/$defs/duration" },
         "graceful_stop": { "$ref": "#/$defs/duration" },
         "restart": { "type": "string", "enum": ["never", "on_failure", "always"], "description": "on_failure restarts only when the reason is also classified as a failure by `failures`." },
@@ -443,7 +451,7 @@
               "description": "Match on fine-grained outcomes — the same vocabulary as [tasks.*] failures.",
               "items": {
                 "type": "string",
-                "enum": ["started", "succeeded", "failed", "timeout", "crashed", "log_overflow", "queue_full", "stopped", "daemon_stopped", "missed", "unhealthy", "container_down", "agent_failed", "needs_input", "service.fatal", "log.disk_pressure", "long_running", "recovered"]
+                "enum": ["started", "succeeded", "failed", "timeout", "crashed", "log_overflow", "queue_full", "stopped", "daemon_stopped", "missed", "unhealthy", "container_down", "agent_failed", "needs_input", "out_of_memory", "service.fatal", "log.disk_pressure", "long_running", "recovered"]
               }
             },
             "failure": { "type": "boolean", "description": "Match any run classified as a failure (per [tasks.*] failures)." },

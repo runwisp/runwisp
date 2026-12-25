@@ -1451,6 +1451,7 @@ components:
         - container_down
         - agent_failed
         - needs_input
+        - out_of_memory
 
     ExecutionUsage:
       type: object

@@ -43,13 +43,32 @@ func (a *pm2App) duration(key string, ref itemRef) string {
 	}
 }
 
-// pm2Size turns the bytes in a process list back into what the user wrote.
-func pm2Size(written string) string {
-	n, err := strconv.ParseInt(written, 10, 64)
-	if err != nil || n%(1<<20) != 0 {
+var pm2Size = regexp.MustCompile(`^([0-9]+)([KMG]?)$`)
+
+// size reads a memory option, which is bytes or a number with a unit. "" is unset,
+// or not a limit max_memory takes.
+func (a *pm2App) size(key string, ref itemRef) string {
+	written := a.text(key)
+	if written == "" || written == "0" {
+		return ""
+	}
+	var bytes int64
+	m := pm2Size.FindStringSubmatch(written)
+	if m != nil {
+		n, _ := strconv.ParseInt(m[1], 10, 64)
+		bytes = n * map[string]int64{"": 1, "K": 1 << 10, "M": 1 << 20, "G": 1 << 30}[m[2]]
+	}
+	switch {
+	case bytes < 1<<20:
+		notePM2Unreadable(ref, key, written)
+		return ""
+	case m[2] != "":
+		return strings.ToLower(written) + "b"
+	case bytes%(1<<20) == 0: // a process list has what the user wrote in bytes
+		return strconv.FormatInt(bytes>>20, 10) + "mb"
+	default:
 		return written
 	}
-	return strconv.FormatInt(n>>20, 10) + "M"
 }
 
 // pm2Truthy mirrors JavaScript, except that an empty list or object and the

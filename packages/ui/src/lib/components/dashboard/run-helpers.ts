@@ -29,6 +29,7 @@ export const RUN_VERDICTS: Record<RunStatus, RunVerdict> = {
     missed: { verb: "never ran", timed: false },
     container_down: { verb: "never ran", timed: false },
     agent_failed: { verb: "agent failed after", timed: true },
+    out_of_memory: { verb: "out of memory after", timed: true },
     needs_input: { verb: "needs your approval", timed: false },
     skipped: { verb: "skipped", timed: false },
     dst_skipped: { verb: "skipped", timed: false },

@@ -74,6 +74,9 @@ func TestPM2Options(t *testing.T) {
 		{"a node version", `"interpreter":"node@20.1.0"`, []string{`run = "node app.js"`, "node@20.1.0"}, ""},
 		{"TypeScript", `"script":"a.ts"`, []string{`run = "bun a.ts"`, "or node when bun"}, ""},
 		{"watch off says nothing", `"watch":false,"max_memory_restart":""`, nil, "watch"},
+		{"memory limit", `"max_memory_restart":"1G"`, []string{`max_memory = "1gb"`}, "max_memory_restart"},
+		{"memory limit in bytes", `"max_memory_restart":314572800`, []string{`max_memory = "300mb"`}, ""},
+		{"memory limit too small", `"max_memory_restart":"500K"`, []string{"max_memory_restart = 500K isn't a value"}, "\nmax_memory ="},
 		{"unknown keys are named", `"colour":"red","source_map_support":true`, []string{"no RunWisp equivalent for: colour, source_map_support"}, ""},
 	}
 	for _, tc := range cases {

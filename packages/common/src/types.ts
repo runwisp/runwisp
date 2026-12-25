@@ -70,6 +70,7 @@ export const END_REASONS = [
   "container_down",
   "agent_failed",
   "needs_input",
+  "out_of_memory",
 ] as const satisfies readonly EndReason[];
 
 // Compile-time exhaustiveness: identity-asserts that every EndReason

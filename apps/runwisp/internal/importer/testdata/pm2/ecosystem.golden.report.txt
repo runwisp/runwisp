@@ -2,7 +2,6 @@ blocked	api	api	service	NODE_APP_INSTANCE="$RUNWISP_INSTANCE_INDEX" node ./dist/
 	pm2-instances
 	pm2-ready
 	keys-unsupported
-	keys-unsupported
 blocked	web	web	service	node node_modules/next/dist/bin/next start -p 3100
 	pm2-instances
 	pm2-instances

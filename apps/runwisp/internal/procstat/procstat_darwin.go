@@ -16,11 +16,11 @@ import (
 const fastInterval = time.Second
 
 func platformReader() reader {
-	return func(pgids map[int]struct{}) map[int]groupStat {
-		out, err := exec.Command("/bin/ps", "-A", "-o", "pgid=,rss=,time=").Output()
+	return func(limits map[int]int64) map[int]groupStat {
+		out, err := exec.Command("/bin/ps", "-A", "-o", "pid=,ppid=,pgid=,rss=,time=").Output()
 		if err != nil {
 			return nil
 		}
-		return parsePS(out, pgids)
+		return parsePS(out, limits)
 	}
 }

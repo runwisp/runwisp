@@ -6,7 +6,17 @@ package executor
 import (
 	"syscall"
 	"time"
+
+	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
+
+func (res *ExecuteResult) setUsage(task *model.Task, ru *syscall.Rusage, sampledPeak int64, sampled bool) {
+	res.PeakMemoryBytes, res.CPUTimeMs = runUsage(ru, sampledPeak, sampled)
+	// It grew past the limit, however little of that the samples saw.
+	if res.KillReason == model.ReasonOutOfMemory {
+		res.PeakMemoryBytes = new(max(task.MaxMemoryValue(), model.OrDefault(res.PeakMemoryBytes, 0)))
+	}
+}
 
 // runUsage turns rusage and the sampled peak into the run's totals; nil is
 // unknown. Linux folds the daemon's own RSS peak into every child at

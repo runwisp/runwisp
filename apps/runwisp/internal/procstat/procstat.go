@@ -1,10 +1,11 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Package procstat samples the CPU and memory use of running shell runs, one
-// process group per run. The kernel's at-exit accounting can't give a run's peak
-// memory: on Linux a child's ru_maxrss starts at its parent's, so every run would
-// read at least the daemon's own peak.
+// Package procstat samples the CPU and memory use of running shell runs. A run is
+// its process group plus what its members started in groups of their own. The
+// kernel's at-exit accounting can't give a run's peak memory: on Linux a child's
+// ru_maxrss starts at its parent's, so every run would read at least the daemon's
+// own peak.
 package procstat
 
 import (
@@ -22,11 +23,42 @@ type groupStat struct {
 	CPU  time.Duration // cumulative user+system time
 	RSS  int64         // current resident bytes
 	Peak int64         // per-process high-water marks (VmHWM), or RSS where unknown
+	// Held is what a memory limit counts: without file pages, which the kernel drops
+	// when it needs the room, but with swap. RSS where unknown.
+	Held int64
+	Pids []int
 }
 
-// reader reads the requested process groups. Groups with no live member are absent
-// from the result.
-type reader func(pgids map[int]struct{}) map[int]groupStat
+// reader reads the requested process groups, given with their memory limits (0 is
+// none). Groups with no live member are absent from the result. Only a group over
+// its limit has its Held measured exactly; otherwise it may be too high, because
+// memory that processes share counts for each of them.
+type reader func(limits map[int]int64) map[int]groupStat
+
+// procStat is one process's reading. Its CPU time also covers the children it has
+// waited for, where known, so a group's total doesn't drop when a short-lived child
+// exits.
+type procStat struct {
+	ppid, pgrp  int
+	own, reaped time.Duration
+	rss         int64
+}
+
+// groupOf returns the requested group a process belongs to: its own, or the one of
+// its nearest ancestor in any. timeout(1), for one, puts its command in a new group.
+func groupOf(pid int, procs map[int]procStat, limits map[int]int64) (pgid int, ok bool) {
+	for range len(procs) { // a scan isn't atomic, so parents could form a loop
+		p, ok := procs[pid]
+		if !ok {
+			break
+		}
+		if _, ok := limits[p.pgrp]; ok {
+			return p.pgrp, true
+		}
+		pid = p.ppid
+	}
+	return 0, false
+}
 
 const (
 	// youngFor is how long a run is sampled at fastInterval, so a short run still
@@ -36,6 +68,17 @@ const (
 	// minCPUWindow is the shortest time CPU use is averaged over. A few ms of
 	// startup work over 1ms would read as several cores.
 	minCPUWindow = 50 * time.Millisecond
+	// fastShare keeps slow reads, like those of a run with thousands of processes, to
+	// 1/20 of a core. Up to maxFast, because a busy machine, where reads take long, is
+	// also where a run over its memory limit has to be found soon. One that is about to
+	// hit it may take urgentShare, 1/5.
+	fastShare   = 20
+	maxFast     = 250 * time.Millisecond
+	urgentShare = 5
+	// minGap is the shortest time between two readings of a run near its memory limit.
+	minGap = time.Millisecond
+	// firstGap is the wait for the first one, when its growth isn't known yet.
+	firstGap = 5 * time.Millisecond
 )
 
 // Sampler samples every tracked run from one goroutine, which runs only while there
@@ -52,7 +95,8 @@ type Sampler struct {
 	taskCPU map[string]time.Duration // CPU used per task since TaskReadings
 	urgent  bool
 	running bool
-	wake    chan struct{} // Track nudges a loop sleeping at slowInterval
+	cost    time.Duration // of the last read
+	wake    chan struct{} // see nudge
 }
 
 type tracked struct {
@@ -67,6 +111,28 @@ type tracked struct {
 	rss     int64
 	peak    int64
 	series  series
+
+	limit  int64 // bytes; 0 is none
+	over   func(pids []int)
+	held   int64 // at heldAt
+	heldAt time.Time
+	gap    time.Duration // until the next reading
+}
+
+// aim sets when to look at a limited run again: halfway to when it hits its limit, at
+// the rate it grew since the last reading. So the readings close in on the limit, and
+// a run is found at most a few ms after it is over. While it doesn't grow, each gap is
+// twice the last one, up to longest.
+func (t *tracked) aim(now time.Time, held int64, longest time.Duration) {
+	if t.limit <= 0 {
+		return
+	}
+	next := 2 * t.gap
+	if grown, room := held-t.held, t.limit-held; grown > 0 && room > 0 {
+		next = min(next, time.Duration(float64(now.Sub(t.heldAt))*float64(room)/float64(grown)/2))
+	}
+	t.held, t.heldAt = held, now
+	t.gap = min(max(next, minGap), longest)
 }
 
 // New returns a sampler for the current platform. Where it can't measure, every run
@@ -100,10 +166,7 @@ func (s *Sampler) Track(taskName, runID string, pgid int) (stop func() (peakByte
 		s.running = true
 		go s.loop()
 	} else {
-		select {
-		case s.wake <- struct{}{}:
-		default:
-		}
+		s.nudge()
 	}
 	s.mu.Unlock()
 
@@ -119,6 +182,26 @@ func (s *Sampler) Track(taskName, runID string, pgid int) (stop func() (peakByte
 		t.series.end(func(c model.UsageChunk) { due = append(due, c) })
 		s.store(due)
 		return t.peak, true
+	}
+}
+
+// nudge has the loop work out its next deadline again.
+func (s *Sampler) nudge() {
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
+}
+
+// LimitMemory calls over with a tracked run's processes each time a sample finds
+// them holding more than limit bytes. The run is sampled at least at the fast interval
+// for as long as it lives, and more often while it is about to hit the limit.
+func (s *Sampler) LimitMemory(runID string, limit int64, over func(pids []int)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if t := s.runs[runID]; t != nil {
+		t.limit, t.over, t.gap, t.heldAt = limit, over, min(firstGap, s.fast), t.started
+		s.nudge()
 	}
 }
 
@@ -237,13 +320,21 @@ func (s *Sampler) loop() {
 func (s *Sampler) interval() time.Duration {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	now := s.now()
+	now, d := s.now(), slowInterval
 	for _, t := range s.runs {
 		if now.Sub(t.started) < youngFor {
-			return s.fast
+			d = min(d, s.affordable())
+		}
+		if t.limit > 0 {
+			d = min(d, max(t.gap, s.cost*urgentShare))
 		}
 	}
-	return slowInterval
+	return d
+}
+
+// affordable is the fast interval, longer where reads are slow; s.mu must be held.
+func (s *Sampler) affordable() time.Duration {
+	return max(s.fast, min(s.cost*fastShare, maxFast))
 }
 
 // sampleOnce reads every tracked group and reports whether the loop should keep
@@ -255,17 +346,25 @@ func (s *Sampler) sampleOnce() bool {
 		s.mu.Unlock()
 		return false
 	}
-	pgids := make(map[int]struct{}, len(s.runs))
+	limits := make(map[int]int64, len(s.runs))
 	for _, t := range s.runs {
-		pgids[t.pgid] = struct{}{}
+		limits[t.pgid] = t.limit
 	}
 	s.mu.Unlock()
 
-	stats := s.read(pgids)
+	readAt := s.now()
+	stats := s.read(limits)
 	now := s.now()
 
+	var over []func()
+	defer func() {
+		for _, fn := range over {
+			fn()
+		}
+	}()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.cost = now.Sub(readAt)
 	var due []model.UsageChunk
 	collect := func(c model.UsageChunk) { due = append(due, c) }
 	for _, t := range s.runs {
@@ -290,6 +389,10 @@ func (s *Sampler) sampleOnce() bool {
 		}
 		t.rss = g.RSS
 		t.peak = max(t.peak, g.Peak, g.RSS)
+		t.aim(now, g.Held, s.affordable())
+		if t.limit > 0 && g.Held > t.limit {
+			over = append(over, func() { t.over(g.Pids) })
+		}
 	}
 	s.store(due)
 	return true

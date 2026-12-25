@@ -1199,7 +1199,7 @@ export interface components {
          * @description Why a run ended. Set when status=ended.
          * @enum {string}
          */
-        EndReason: "succeeded" | "failed" | "stopped" | "timeout" | "crashed" | "skipped" | "log_overflow" | "queue_full" | "dst_skipped" | "daemon_stopped" | "missed" | "start_failed" | "unhealthy" | "container_down" | "agent_failed" | "needs_input";
+        EndReason: "succeeded" | "failed" | "stopped" | "timeout" | "crashed" | "skipped" | "log_overflow" | "queue_full" | "dst_skipped" | "daemon_stopped" | "missed" | "start_failed" | "unhealthy" | "container_down" | "agent_failed" | "needs_input" | "out_of_memory";
         ErrorDetail: {
             /** @description Where the error occurred, e.g. 'body.items[3].tags' or 'path.thing-id' */
             location?: string;
@@ -2142,6 +2142,16 @@ export interface components {
              */
             maxConcurrent?: number;
             /**
+             * Format: double
+             * @description Most CPU one run may use, in cores (1.5 is one and a half); a run that wants more is slowed down. 0 means no limit
+             */
+            maxCpus?: number;
+            /**
+             * Format: int64
+             * @description Most memory one run may use, over all its processes, in bytes; a run that uses more is killed and ends as out_of_memory. 0 means no limit
+             */
+            maxMemory?: number;
+            /**
              * Format: int64
              * @description Maximum runs that can wait when on_overlap = queue; 0 means none wait, so a trigger that finds every slot busy is dropped as queue_full
              */
@@ -2360,6 +2370,16 @@ export interface components {
              * @description Maximum overlapping runs allowed for this task
              */
             maxConcurrent?: number;
+            /**
+             * Format: double
+             * @description Most CPU one run may use, in cores (1.5 is one and a half); a run that wants more is slowed down. 0 means no limit
+             */
+            maxCpus?: number;
+            /**
+             * Format: int64
+             * @description Most memory one run may use, over all its processes, in bytes; a run that uses more is killed and ends as out_of_memory. 0 means no limit
+             */
+            maxMemory?: number;
             /**
              * Format: int64
              * @description Maximum runs that can wait when on_overlap = queue; 0 means none wait, so a trigger that finds every slot busy is dropped as queue_full

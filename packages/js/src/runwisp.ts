@@ -96,7 +96,9 @@ type ProcessKeys =
     | "user"
     | "env_base"
     | "working_dir"
-    | "stop_signal";
+    | "stop_signal"
+    | "max_memory"
+    | "max_cpus";
 
 /** A `[tasks.<name>]` table, minus the keys for a process: the callback runs the task. */
 export type TaskConfigOptions = Omit<TaskConfig, ProcessKeys>;

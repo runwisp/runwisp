@@ -61,7 +61,7 @@ var statusFilterWire = map[string]string{
 	"":          "",
 	"running":   "pending,running",
 	"succeeded": "succeeded",
-	"failed":    "failed,crashed,timeout,log_overflow,start_failed,unhealthy,missed",
+	"failed":    "failed,crashed,timeout,log_overflow,start_failed,unhealthy,out_of_memory,missed",
 	"skipped":   "skipped,dst_skipped,queue_full",
 	"stopped":   "stopped,daemon_stopped",
 }

@@ -105,12 +105,14 @@ describe("taskDetailSections", () => {
             timeout: 0,
             maxQueued: 0,
             gracefulStop: 0,
+            maxCpus: 0,
             keepRuns: 0,
         });
         expect(section(task, "Schedule")?.rows).toContainEqual({ key: "catch_up", value: "0" });
         expect(section(task, "Execution")?.rows).toEqual([
             { key: "timeout", value: '"0s"' },
             { key: "max_queued", value: "0" },
+            { key: "max_cpus", value: "0", note: "cores, per run" },
             { key: "graceful_stop", value: '"0s"' },
         ]);
         expect(section(task, "Output and retention")?.rows).toEqual([

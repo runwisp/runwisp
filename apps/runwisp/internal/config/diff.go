@@ -135,6 +135,8 @@ func commandChanged(oldTask, newTask *model.Task) bool {
 		oldTask.WorkingDir != newTask.WorkingDir ||
 		oldTask.Umask != newTask.Umask ||
 		oldTask.RunUser != newTask.RunUser ||
+		oldTask.MaxMemoryValue() != newTask.MaxMemoryValue() ||
+		oldTask.MaxCPUsValue() != newTask.MaxCPUsValue() ||
 		!reflect.DeepEqual(oldTask.ExecutionDef, newTask.ExecutionDef) ||
 		!reflect.DeepEqual(oldTask.Agent, newTask.Agent) ||
 		!reflect.DeepEqual(oldTask.Parameters, newTask.Parameters)

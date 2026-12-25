@@ -26,6 +26,9 @@ services:
         volumes:
             - ./runwisp:/etc/runwisp
             - runwisp-data:/var/lib/runwisp
+        # Docker 28 or newer: exact max_memory and max_cpus
+        # security_opt:
+        #     - writable-cgroups=true
 
 volumes:
     runwisp-data:
@@ -282,6 +285,26 @@ The image runs as root, because running a task as another
 can run the container as another UID with `user:` in compose (or `--user`).
 That UID must be able to write the `/var/lib/runwisp` volume; the entrypoint
 tells you if it can't.
+
+## Exact memory and CPU limits
+
+**since**: `1.16`
+
+[`max_memory`](/configuration/tasks/#max_memory) and
+[`max_cpus`](/configuration/tasks/#max_cpus) work in any container, but `max_cpus`
+is rounded up to whole cores. With Docker 28 or newer, this option makes both
+exact:
+
+```yaml title="compose.yaml"
+services:
+    runwisp:
+        # ...
+        security_opt:
+            - writable-cgroups=true
+```
+
+It gives RunWisp no access to other containers. Docker 27 and older refuse to
+start a container with it. With Podman, use `unmask=/sys/fs/cgroup` instead.
 
 ## Connect to RunWisp Station
 

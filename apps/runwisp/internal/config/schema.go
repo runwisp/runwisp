@@ -234,6 +234,9 @@ type Defaults struct {
 	CatchUp      *int
 	GracefulStop *time.Duration
 
+	MaxMemory *int64
+	MaxCPUs   *float64
+
 	// Failures is always resolved, to the operator's list or the built-in one.
 	Failures model.FailureMatcher
 

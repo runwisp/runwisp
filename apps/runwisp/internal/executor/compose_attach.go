@@ -74,6 +74,9 @@ func (b *ComposeBackend) attach(ctx context.Context, task *model.Task, c upConta
 	}
 	proc.Notice = fmt.Sprintf("Attached to %s, started outside RunWisp by docker compose up. "+
 		"A stop or restart replaces it with a RunWisp-managed container.", c.name)
+	if task.MaxMemoryValue() > 0 || task.MaxCPUsValue() > 0 {
+		proc.Notice += " Until then, max_memory and max_cpus don't apply."
+	}
 	return proc, nil
 }
 
@@ -84,7 +87,7 @@ func attachContainer(ctx context.Context, dockerCmd string, task *model.Task, id
 	// Only what the container prints from here on, not its history.
 	since := time.Now().UTC().Format(time.RFC3339)
 	cmd := exec.CommandContext(ctx, dockerCmd, "logs", "-f", "--since", since, id)
-	proc, err := startCmd(cmd, task.GracefulStopValue(), syscall.SIGTERM, nil, "attach to container")
+	proc, err := startCmd(cmd, task.GracefulStopValue(), syscall.SIGTERM, hostProcess{}, "attach to container")
 	if err != nil {
 		return nil, err
 	}

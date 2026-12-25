@@ -4,7 +4,6 @@ blocked	api	api	service	NODE_APP_INSTANCE="$RUNWISP_INSTANCE_INDEX" node /srv/sh
 	pm2-ready
 	keys-unsupported
 	keys-unsupported
-	keys-unsupported
 changed	web	web	service	node --max-old-space-size=512 /srv/shop/app.js --verbose --title 'my shop'
 	logs-dropped
 clean	mailer	mailer	service	python3 /srv/shop/worker.py --queue 'mail now'

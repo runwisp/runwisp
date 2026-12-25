@@ -55,6 +55,7 @@ func TestComposeBackend_Start_AttachesToComposeUpContainer(t *testing.T) {
 	dir := t.TempDir()
 	logFile := composeUpShim(t, dir, "abc123 blog-web-1\n", 0, "echo 'hello from up'; exit 0", "3", "")
 	task, ce := composeUpService()
+	task.MaxCPUs = new(1.5)
 
 	b := &ComposeBackend{dockerCmd: "docker", fingerprint: "fp-test"}
 	proc, err := b.Start(context.Background(), task, &model.Run{ID: "RUN1"}, ce)
@@ -67,6 +68,7 @@ func TestComposeBackend_Start_AttachesToComposeUpContainer(t *testing.T) {
 	assert.Equal(t, 3, exit, "the run reports the container's own exit code")
 	assert.Equal(t, "hello from up\n", string(out))
 	assert.Contains(t, proc.Notice, "Attached to blog-web-1")
+	assert.Contains(t, proc.Notice, "max_memory and max_cpus don't apply", "its limits are not RunWisp's")
 	calls := readDockerCalls(t, logFile)
 	assert.Contains(t, calls, "ps --filter label=com.docker.compose.project=blog --filter label=com.docker.compose.service=web --filter label=com.docker.compose.oneoff=False")
 	assert.Regexp(t, `logs -f --since \S+ abc123`, calls)

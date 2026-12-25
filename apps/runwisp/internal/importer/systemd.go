@@ -706,6 +706,7 @@ func systemdSpecifiers(cmd string) []string {
 // environment, nil when the unit set none. What can't be mapped becomes a note.
 func systemdApplyServiceKeys(b *block, svc *systemdSection, ref itemRef, kind model.TaskKind) map[string]string {
 	env := map[string]string{}
+	limits := map[string]string{}
 	var dropped []string
 	var sawSandbox, sawSocket bool
 	gracefulStop, runTimeout := "", ""
@@ -734,6 +735,8 @@ func systemdApplyServiceKeys(b *block, svc *systemdSection, ref itemRef, kind mo
 			}
 		case "TimeoutStartSec":
 			runTimeout = kv.key + "=" + kv.value
+		case "MemoryMax", "MemoryLimit", "CPUQuota":
+			limits[kv.key] = kv.value
 		case "StandardOutput", "StandardError":
 			systemdNoteOutputFile(ref, kv.key, kv.value)
 		case "Restart":
@@ -757,6 +760,7 @@ func systemdApplyServiceKeys(b *block, svc *systemdSection, ref itemRef, kind mo
 	if runTimeout != "" && systemdKind(svc) == model.KindTask {
 		systemdApplyRunTimeout(b, ref, runTimeout)
 	}
+	systemdApplyLimits(b, ref, limits)
 	systemdApplyUser(b, svc)
 	systemdApplyEnvFiles(b, svc, ref)
 	systemdApplyType(svc, ref)
@@ -771,6 +775,41 @@ func systemdApplyWorkingDir(b *block, ref itemRef, dir string) {
 		ref.note(NoteRelativeDirectory,
 			"WorkingDirectory="+dir+" is relative; RunWisp resolves working_dir "+
 				"against the runwisp.toml location.")
+	}
+}
+
+var systemdMegabytes = regexp.MustCompile(`^[1-9][0-9]*(\.[0-9]+)?[MGT]$`)
+
+// systemdApplyLimits maps the last memory and CPU limits the unit sets.
+func systemdApplyLimits(b *block, ref itemRef, limits map[string]string) {
+	unreadable := func(key, value string) {
+		ref.note(NoteKeyUnreadable, key+"="+value+" isn't a limit RunWisp can read, so it was dropped.")
+	}
+	set := func(v string) bool { return v != "" && v != "infinity" }
+
+	key := "MemoryMax"
+	if !set(limits[key]) {
+		key = "MemoryLimit" // its name before systemd 231
+	}
+	if v := limits[key]; set(v) {
+		// Not a percentage of the machine's memory, and nothing max_memory rejects as
+		// too small.
+		bytes, err := strconv.ParseInt(v, 10, 64)
+		if systemdMegabytes.MatchString(v) {
+			b.set("max_memory", tomlString(strings.ToLower(v)+"b"))
+		} else if err == nil && bytes >= 1<<20 {
+			b.set("max_memory", tomlString(v))
+		} else {
+			unreadable(key, v)
+		}
+	}
+	if v := limits["CPUQuota"]; set(v) {
+		percent, err := strconv.ParseFloat(strings.TrimSuffix(v, "%"), 64)
+		if err == nil && percent >= 1 {
+			b.set("max_cpus", strconv.FormatFloat(percent/100, 'f', -1, 64))
+		} else {
+			unreadable("CPUQuota", v)
+		}
 	}
 }
 

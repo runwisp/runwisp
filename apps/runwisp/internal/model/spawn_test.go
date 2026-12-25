@@ -17,7 +17,7 @@ import (
 // at spawn time?" question instead of defaulting silently.
 var spawnFields = map[string]bool{
 	// Spawn-time: read from the definition the process started under.
-	"Run": true, "ExecutionDef": true, "Shell": true, "WorkingDir": true, "Umask": true,
+	"Run": true, "ExecutionDef": true, "Shell": true, "WorkingDir": true, "Umask": true, "MaxMemory": true, "MaxCPUs": true,
 	"RunUser": true, "EnvBase": true, "Env": true, "Secrets": true, "Parameters": true,
 	"Timeout": true, "GracefulStop": true, "StopSignal": true, "LogMaxSize": true,
 	"LogOnFull": true, "Failures": true, "HealthCheck": true, "Instances": true,

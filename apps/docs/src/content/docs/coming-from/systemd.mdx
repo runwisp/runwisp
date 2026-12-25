@@ -110,6 +110,8 @@ and run `runwisp reload`.
 | `StandardOutput`     | _(not needed)_                                                                    | Output goes to the run's log. A `file:` or `append:` target gets a note.                                                 |
 | `Restart`            | [`restart`](/configuration/services/#restart)                                     | See below.                                                                                                               |
 | `KillSignal`         | [`stop_signal`](/configuration/services/#stop_signal)                             |                                                                                                                          |
+| `MemoryMax`          | [`max_memory`](/configuration/tasks/#max_memory)                                  | A percentage is left out with a note.                                                                                    |
+| `CPUQuota`           | [`max_cpus`](/configuration/tasks/#max_cpus)                                      | `150%` becomes `1.5`.                                                                                                    |
 | `[Unit] Description` | [`description`](/configuration/services/#description)                             |                                                                                                                          |
 | `[Install]`          | _(not needed)_                                                                    | Services start with the daemon. See below.                                                                               |
 
