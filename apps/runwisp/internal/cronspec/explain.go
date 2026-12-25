@@ -50,24 +50,60 @@ type Firing struct {
 	Skipped bool
 }
 
-// wall is a wall-clock second without its UTC offset, so it compares equal
-// across a fall-back.
-type wall struct {
-	year        int
-	month       time.Month
-	day, hour   int
-	minute, sec int
+// FiredHour is the wall-clock seconds fired within one wall hour, the span a DST
+// fall-back can repeat. The live scheduler and the previews share it, so they skip
+// the same ticks.
+type FiredHour struct {
+	hour  time.Time
+	ticks map[time.Time]struct{}
 }
 
-// Firings yields sched's ticks after from, forever. The DST rules must mirror
-// the live scheduler (Scheduler.fireOnce), so `validate --explain` prints what
-// the daemon will do.
+// Repeat records a firing at t and reports whether that wall-clock second already
+// fired in its wall hour. The rewound hour replays every tick in it (02:00 CEST,
+// 02:30 CEST, 02:00 CET, 02:30 CET), so a repeat need not be adjacent.
+func (f *FiredHour) Repeat(t time.Time) bool {
+	// Read as UTC, so two firings compare equal across the offset change. Seconds
+	// count: with a 6-field spec, :00 and :30 of a minute are not repeats.
+	wall := time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), 0, time.UTC)
+	if hour := wall.Truncate(time.Hour); f.ticks == nil || !f.hour.Equal(hour) {
+		f.hour, f.ticks = hour, make(map[time.Time]struct{})
+	}
+	if _, seen := f.ticks[wall]; seen {
+		return true
+	}
+	f.ticks[wall] = struct{}{}
+	return false
+}
+
+// maxDSTRewind is the furthest a fall-back turns the clock back.
+const maxDSTRewind = 2 * time.Hour
+
+// Fires yields the ticks after from that the daemon runs, forever: Firings without
+// the skipped repeats. It walks from before from, to know which ticks a later
+// repeat would duplicate. @every has no repeats and counts from from.
+func Fires(sched cron.Schedule, loc *time.Location, from time.Time) iter.Seq[time.Time] {
+	return func(yield func(time.Time) bool) {
+		start := from
+		if !IsFixedInterval(sched) {
+			start = from.Add(-maxDSTRewind)
+		}
+		for f := range Firings(sched, loc, start) {
+			if f.Skipped || !f.At.After(from) {
+				continue
+			}
+			if !yield(f.At) {
+				return
+			}
+		}
+	}
+}
+
+// Firings yields sched's ticks after from, forever, unless sched stops matching.
 func Firings(sched cron.Schedule, loc *time.Location, from time.Time) iter.Seq[Firing] {
 	return func(yield func(Firing) bool) {
 		fixed := IsFixedInterval(sched)
 		gap, hasGap := sched.(dstGapSchedule)
-		seen := map[wall]struct{}{}
-		var seenHour wall
+		var fired FiredHour
 		for t := from; ; {
 			var next time.Time
 			shifted := false
@@ -76,19 +112,13 @@ func Firings(sched cron.Schedule, loc *time.Location, from time.Time) iter.Seq[F
 			} else {
 				next = sched.Next(t.In(loc))
 			}
-			if next.IsZero() {
+			// A zero or non-advancing Next ends the walk instead of spinning.
+			if !next.After(t) {
 				return
 			}
 			next = next.In(loc)
 			t = next
-
-			w := wall{next.Year(), next.Month(), next.Day(), next.Hour(), next.Minute(), next.Second()}
-			if hour := (wall{year: w.year, month: w.month, day: w.day, hour: w.hour}); hour != seenHour {
-				seenHour, seen = hour, map[wall]struct{}{}
-			}
-			_, skipped := seen[w]
-			seen[w] = struct{}{}
-			if !yield(Firing{At: next, Shifted: shifted, Skipped: skipped && !fixed}) {
+			if !yield(Firing{At: next, Shifted: shifted, Skipped: !fixed && fired.Repeat(next)}) {
 				return
 			}
 		}
