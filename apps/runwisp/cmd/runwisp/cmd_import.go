@@ -238,7 +238,11 @@ func runImportSupervisord(stdout, stderr io.Writer, stdin *os.File, sources []st
 		fmt.Fprintf(stderr, "Reading %s\n", path)
 		res, err = importer.ParseSupervisordFiles([]string{path}, svOpts)
 	case len(sources) == 1 && sources[0] == "-":
-		res, err = importer.ParseSupervisordReader(stdin, svOpts)
+		r, rerr := readStdinOrHint(stdin, "Pipe a config in: `cat /path/to/supervisord.conf | runwisp import supervisord`.")
+		if rerr != nil {
+			return rerr
+		}
+		res, err = importer.ParseSupervisordReader(r, svOpts)
 	default:
 		if slices.Contains(sources, "-") {
 			return &userFacingError{title: "can't mix - (stdin) with file paths for supervisord import"}
@@ -690,7 +694,7 @@ func stageError(err error, layout configedit.Layout) error {
 		return &userFacingError{
 			title: fmt.Sprintf("%s already sets a custom [daemon].include", rootName),
 			details: fmt.Sprintf(
-				"Add %q to that list, then re-run `runwisp import cron --write`. Nothing was written.",
+				"Add %q to that list, then run this import again. Nothing was written.",
 				config.StagingIncludeGlob),
 		}
 	}

@@ -130,6 +130,7 @@ func TestImportCronTwoTierRefusesCustomInclude(t *testing.T) {
 	u, ok := isUserFacing(err)
 	require.True(t, ok)
 	assert.Contains(t, u.title, "custom [daemon].include")
+	assert.NotContains(t, u.details, "import cron", "every importer shows this hint")
 
 	rootBytes, err := os.ReadFile(cfgPath)
 	require.NoError(t, err)

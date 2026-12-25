@@ -278,6 +278,14 @@ func TestRunImportSupervisordDashStdin(t *testing.T) {
 	}
 }
 
+func TestRunImportSupervisordDashRefusesEmptyStdin(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	err := runImportSupervisord(&stdout, &stderr, openTempFile(t, "\n"), []string{"-"}, Flags{}, importOpts{})
+	if u, _ := isUserFacing(err); u == nil || !strings.Contains(u.title, "nothing came in on stdin") {
+		t.Errorf("expected an empty stdin userFacingError, got %v", err)
+	}
+}
+
 func TestRunImportSupervisordMixStdinAndFiles(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	err := runImportSupervisord(&stdout, &stderr, openTempFile(t, ""),
