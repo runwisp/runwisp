@@ -4,6 +4,7 @@
 package tui
 
 import (
+	"cmp"
 	"fmt"
 	"net/url"
 	"strings"
@@ -22,6 +23,7 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/views/logfind"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/views/logsearch"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/views/notifications"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/views/settings"
 )
 
 const (
@@ -57,6 +59,9 @@ type Model struct {
 	unsentChats map[string]*chatpane.Model
 	infoView    *info.InfoView
 	debugView   DebugView
+	settings    *settings.View
+	// saveSettings is nil when there is nowhere to keep them.
+	saveSettings func(settings.Values) error
 	// A pointer so View can record what it drew across the value-copied model.
 	dashboard *dashboard.Dashboard
 	// activityGen numbers the pending activity refetches; only the newest fires.
@@ -91,8 +96,9 @@ type Model struct {
 
 	panelFocus uikit.PanelFocus
 	info       uikit.StartupInfo
-	// loc is the daemon's timezone. Every timestamp is shown in it, so a TUI in
-	// another zone agrees with the scheduler. taskZones memoises per-task zones.
+	// loc is the zone every timestamp is shown in: the daemon's, so a TUI in another
+	// zone agrees with the scheduler, unless Settings picks this computer's.
+	// taskZones memoises per-task zones.
 	loc       *time.Location
 	taskZones map[string]*time.Location
 
@@ -148,6 +154,8 @@ type TUIConfig struct {
 	Daemon           DaemonOwnership        // what quitting does to the daemon (see requestQuit)
 	ShutdownFunc     func() error           // if set, called inside the TUI to shut down the daemon
 	LaunchTicketFunc func() (string, error) // generates a single-use launch ticket for browser auth
+	Settings         settings.Values
+	SaveSettings     func(settings.Values) error // if set, keeps changes made on the Settings page
 }
 
 func NewModel(cfg TUIConfig) Model {
@@ -165,13 +173,14 @@ func NewModel(cfg TUIConfig) Model {
 		execWindow:       execWindow,
 		infoView:         &info.InfoView{},
 		debugView:        debugView,
+		settings:         settings.New(cfg.Settings),
+		saveSettings:     cfg.SaveSettings,
 		dashboard:        dashboard.New(),
 		dialogs:          DialogManager{},
 		streams:          NewStreamManager(cfg.Client),
 		notifications:    notifications.NewPanel(),
 		panelFocus:       uikit.PanelSidebar,
 		info:             cfg.Info,
-		loc:              uikit.ResolveLocation(cfg.Info.Timezone),
 		taskZones:        make(map[string]*time.Location),
 		homeCursor:       -1,
 		mouse:            mouseState{homeHover: -1},
@@ -185,7 +194,7 @@ func NewModel(cfg TUIConfig) Model {
 	// serviceInstances reads only the immutable info.Tasks snapshot, so this closure
 	// stays correct across the value-copied model.
 	m.execList.SetInstanceCountLookup(m.serviceInstances)
-	m.execWindow.SetLocation(m.loc)
+	m.applyLocation()
 	return m
 }
 
@@ -368,6 +377,7 @@ func (m *Model) updateLayout() {
 	m.sidebar.SetSize(uikit.SidebarWidth, m.height-1) // -1 for help bar
 	m.infoView.SetSize(m.contentWidth(), mainH)
 	m.debugView.SetSize(m.contentWidth(), mainH)
+	m.settings.SetSize(m.contentWidth(), mainH)
 	if m.execView != nil {
 		m.execView.SetSize(mainW, mainH)
 	}
@@ -441,9 +451,34 @@ func (m *Model) taskDisplayByName(name string) *model.Task {
 	return nil
 }
 
-// taskLoc is the task's own timezone when set, else the daemon's. task may be nil.
+// applyLocation follows the daemon's zone and the time zone setting.
+func (m *Model) applyLocation() {
+	m.loc = time.Local
+	if !m.settings.Values.LocalTime {
+		m.loc = uikit.ResolveLocation(m.info.Timezone)
+	}
+	m.execWindow.SetLocation(m.loc)
+}
+
+// applySettings puts a change on the Settings page into effect and saves it.
+func (m *Model) applySettings() tea.Cmd {
+	v := m.settings.Values
+	if err := uikit.SetTheme(cmp.Or(v.Theme, uikit.Themes[0])); err != nil {
+		return m.dialogs.FlashError(err.Error(), flashLong)
+	}
+	m.applyLocation()
+	if m.saveSettings != nil {
+		if err := m.saveSettings(v); err != nil {
+			return m.dialogs.FlashError("Applied, but couldn't save it: "+err.Error(), flashLong)
+		}
+	}
+	return nil
+}
+
+// taskLoc is the task's own timezone when set, else the daemon's, unless Settings
+// picks this computer's. task may be nil.
 func (m *Model) taskLoc(task *model.Task) *time.Location {
-	if task == nil || task.Timezone == "" {
+	if task == nil || task.Timezone == "" || m.settings.Values.LocalTime {
 		return m.loc
 	}
 	loc, ok := m.taskZones[task.Timezone]

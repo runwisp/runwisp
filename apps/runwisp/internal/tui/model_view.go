@@ -22,7 +22,7 @@ func (m Model) View() tea.View {
 	v.AltScreen = true
 	v.MouseMode = tea.MouseModeAllMotion
 	// These show text to select natively, which mouse tracking would block.
-	if m.dialogs.Has(dlgCopy) || m.dialogs.Has(dlgRunParams) || m.isExecFullscreen() {
+	if m.settings.Values.TerminalMouse || m.dialogs.Has(dlgCopy) || m.dialogs.Has(dlgRunParams) || m.isExecFullscreen() {
 		v.MouseMode = tea.MouseModeNone
 	}
 
@@ -133,6 +133,8 @@ func (m Model) renderMainContent() string {
 		page = m.notifications.View()
 	case uikit.PageInfo:
 		page = m.infoView.View(&m.info)
+	case uikit.PageSettings:
+		page = m.settings.View(uikit.ResolveLocation(m.info.Timezone), m.panelFocus == uikit.PanelMain)
 	case uikit.PageDebug:
 		page = m.debugView.View()
 	}
@@ -294,6 +296,10 @@ func (m Model) buildMainHelpText() helpBar {
 	}
 	if m.sidebar.ActivePage() == uikit.PageInfo {
 		return helpBar{}.add(prioNav, keys.Scroll.Bar, keys.BackSidebar.Bar).add(prioQuit, keys.Quit.Bar)
+	}
+	if m.sidebar.ActivePage() == uikit.PageSettings {
+		return helpBar{}.add(prioNav, keys.Move.Bar).add(prioAction, "enter choose").
+			add(prioNav, keys.ToSidebar.Bar).add(prioQuit, keys.Quit.Bar)
 	}
 	if m.sidebar.ActivePage() == uikit.PageDebug {
 		return helpBar{}.add(prioNav, keys.Scroll.Bar, keys.LogJump.Bar, keys.BackSidebar.Bar).add(prioQuit, keys.Quit.Bar)

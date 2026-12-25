@@ -46,7 +46,7 @@ func TestBuildItems_FlatTasks(t *testing.T) {
 	for i, item := range items {
 		labels[i] = item.label
 	}
-	assert.Equal(t, []string{"Dashboard", "Runs", "Notifications", "alpha", "bravo", "Info"}, labels, "Debug stays hidden until its key opens it")
+	assert.Equal(t, []string{"Dashboard", "Runs", "Notifications", "alpha", "bravo", "Info", "Settings"}, labels, "Debug stays hidden until its key opens it")
 	assert.Contains(t, labels, "alpha")
 	assert.Contains(t, labels, "bravo")
 	assert.Contains(t, labels, "Info")

@@ -18,6 +18,7 @@ const (
 	PageRuns
 	PageNotifications
 	PageInfo
+	PageSettings
 	PageDebug
 )
 
@@ -31,6 +32,8 @@ func (p Page) String() string {
 		return "Notifications"
 	case PageInfo:
 		return "Info"
+	case PageSettings:
+		return "Settings"
 	case PageDebug:
 		return "Debug"
 	default:

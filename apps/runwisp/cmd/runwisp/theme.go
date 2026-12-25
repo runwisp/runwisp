@@ -20,14 +20,14 @@ func brandColorScheme(c lipglossv2.LightDarkFunc) fang.ColorScheme {
 	cs := fang.DefaultColorScheme(c)
 	cs.Title = c(uikit.ColorPrimaryDim, uikit.ColorPrimary)
 	cs.Command = cs.Title
-	cs.Program = uikit.ColorSecondary
-	cs.Flag = uikit.ColorSecondary
+	cs.Program = uikit.ColorTermAccent
+	cs.Flag = uikit.ColorTermAccent
 	return cs
 }
 
 var logColors = clilog.LevelColors{
-	Dim:   uikit.ColorTextMuted,
-	Info:  uikit.ColorSecondary,
+	Dim:   uikit.ColorTermMuted,
+	Info:  uikit.ColorTermAccent,
 	Warn:  uikit.ColorTermWarning,
 	Error: uikit.ColorTermDanger,
 }

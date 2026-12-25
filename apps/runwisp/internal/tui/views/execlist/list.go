@@ -297,7 +297,7 @@ func (e *ExecList) buildRowText(item *uikit.ExecListItem, rowIdx int, cw colWidt
 	isCursor := e.focused && rowIdx == e.cursor
 	isHovered := rowIdx == e.hoveredRow && !isCursor
 	if isCursor {
-		bg = uikit.ColorPrimaryDim
+		bg = uikit.ColorCursorRow
 		fg = uikit.ColorTextBright
 		bold = true
 	} else if isHovered {

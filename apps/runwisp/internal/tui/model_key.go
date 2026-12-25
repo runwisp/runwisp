@@ -146,6 +146,10 @@ func (m Model) delegateKeyToFocusedView(msg tea.KeyPressMsg) (tea.Model, tea.Cmd
 		return m, m.maybeLoadOlderLogs()
 	case page == uikit.PageInfo:
 		m.infoView.Update(msg)
+	case page == uikit.PageSettings:
+		if m.settings.Update(msg) {
+			return m, m.applySettings()
+		}
 	case page == uikit.PageDebug:
 		m.debugView.Update(msg)
 	case m.listPage():

@@ -33,7 +33,7 @@ type importStyles struct {
 func newImportStyles() importStyles {
 	return importStyles{
 		ok:      lipgloss.NewStyle().Foreground(uikit.ColorTermSuccess),
-		changed: lipgloss.NewStyle().Foreground(uikit.ColorSecondary),
+		changed: lipgloss.NewStyle().Foreground(uikit.ColorTermAccent),
 		attn:    lipgloss.NewStyle().Bold(true).Foreground(uikit.ColorTermWarning),
 		dim:     lipgloss.NewStyle().Faint(true),
 	}
