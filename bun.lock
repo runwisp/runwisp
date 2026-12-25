@@ -56,7 +56,7 @@
       },
       "devDependencies": {
         "@eslint/js": "^10.0.1",
-        "@fontsource-variable/geist-mono": "^5.3.1",
+        "@fontsource-variable/geist-mono": "^6.0.0",
         "@playwright/test": "^1.66.1",
         "@runwisp/eslint-config": "workspace:*",
         "@runwisp/typescript-config": "workspace:*",
@@ -170,7 +170,7 @@
       "version": "0.0.0",
       "dependencies": {
         "@floating-ui/dom": "^1.8.0",
-        "@fontsource-variable/geist-mono": "^5.3.1",
+        "@fontsource-variable/geist-mono": "^6.0.0",
         "@fontsource/tasa-orbiter": "^5.3.0",
         "@lucide/svelte": "^1.96.0",
         "@runwisp/common": "workspace:*",
@@ -443,7 +443,7 @@
 
     "@floating-ui/utils": ["@floating-ui/utils@0.2.13", "", {}, "sha512-5dSoJ3TQsGLtUbvINWs/cpQv8VIzMF7s3axJYsYdhE7D8CFVwT60c3RTEuXZVCmwlIp36dqaeBQ5mvy4c0A2jg=="],
 
-    "@fontsource-variable/geist-mono": ["@fontsource-variable/geist-mono@5.3.1", "", {}, "sha512-v56FPkAweNYp/9XlfU2pTs+8nDAKDuP8VGyXty/95BDJjEuGftAY7sWQ58C7iQF2MXM4rL2zGlpzPDIEGJWebw=="],
+    "@fontsource-variable/geist-mono": ["@fontsource-variable/geist-mono@6.0.0", "", {}, "sha512-xdi6aauEbw+BpLHJbgjR3Q1nV1cuCeXMmYW+UWIGYGjFFPd4/dRkLJsQrRS5i2Oz/8wpGs+He7+KM2KcvAWMQw=="],
 
     "@fontsource/tasa-orbiter": ["@fontsource/tasa-orbiter@5.3.1", "", {}, "sha512-70/VkEd45QMOUE+JdraMkElM1Ef3jJtk3IKw7wycrMteYRa8myX36EmylkRWBKC8PVNngPbdD/FdExPhla/iYA=="],
 
