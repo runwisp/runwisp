@@ -35,20 +35,24 @@ type spawnConfig struct {
 	LogOnFull    string
 	Failures     FailureMatcher
 	HealthCheck  *Task
-
-	// No live process reads Instances, but a reload applies a new count by
-	// recycling the service, which fills or drops the slots.
-	Instances int
 }
 
 func (t *Task) spawnConfig() spawnConfig {
 	return spawnConfig{
 		Run: t.Run, ExecutionDef: t.ExecutionDef, Shell: t.Shell, WorkingDir: t.WorkingDir,
-		Umask: t.Umask, MaxMemory: t.MaxMemory, MaxCPUs: t.MaxCPUs, RunUser: t.RunUser, EnvBase: t.EnvBase, Env: t.Env, Secrets: t.Secrets,
+		Umask: t.Umask, MaxMemory: t.MaxMemory, MaxCPUs: t.MaxCPUs, RunUser: t.RunUser, EnvBase: t.EnvBase, Env: nilIfEmpty(t.Env), Secrets: nilIfEmpty(t.Secrets),
 		Parameters: t.Parameters, Agent: t.Agent, Timeout: t.Timeout, GracefulStop: t.GracefulStop,
 		StopSignal: t.StopSignal, LogMaxSize: t.LogMaxSize, LogOnFull: t.LogOnFull,
-		Failures: t.Failures, HealthCheck: t.HealthCheck, Instances: t.Instances,
+		Failures: t.Failures, HealthCheck: t.HealthCheck,
 	}
+}
+
+// nilIfEmpty lets an absent map and an empty one compare equal.
+func nilIfEmpty(m map[string]string) map[string]string {
+	if len(m) == 0 {
+		return nil
+	}
+	return m
 }
 
 // SpawnDiffers reports whether a running process of t must be restarted to pick

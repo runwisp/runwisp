@@ -23,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - The notice that `runwisp.toml` has changed stays readable when the page scrolls under it.
+- Each line of a multi-line secret, such as a private key, prints as `[redacted]` in run logs.
+- Lowering `instances` on `runwisp reload` stops only the surplus instances. It used to restart them all.
 
 ## [1.15.0] - 2026-12-24
 

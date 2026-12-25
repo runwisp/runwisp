@@ -716,7 +716,7 @@ func TestRecycleServiceInstances_LeavesAutostartFalseStopped(t *testing.T) {
 
 // TestRecycleServiceInstances_CancelsRunningInstances proves the positive case
 // still works: a running service's instances are cancelled and refilled so a
-// genuine command/env/instance-count change takes effect.
+// genuine command or env change takes effect.
 func TestRecycleServiceInstances_CancelsRunningInstances(t *testing.T) {
 	djm, _, eb := newGatedManager(t)
 	jm := TaskManager(djm)
@@ -728,6 +728,9 @@ func TestRecycleServiceInstances_CancelsRunningInstances(t *testing.T) {
 	require.NoError(t, jm.StartServiceInstances("svc", model.TriggeredByService))
 	started.waitFor(t, 3)
 
+	edited := *task
+	edited.Run = "echo changed"
+	jm.UpsertTask(&edited)
 	require.NoError(t, jm.RecycleServiceInstances("svc"))
 
 	// Each of the three instances is cancelled and refilled; six starts total
@@ -832,16 +835,65 @@ func TestServiceZeroHealthyAfter(t *testing.T) {
 	}
 }
 
-// A reload can remove a service while one of its restarts waits out the
-// delay; the restart must then stand down instead of failing with
-// "task not found".
-func TestIsServiceStopped_RemovedService(t *testing.T) {
+// A reload can remove a service, or scale it below an instance, while that
+// instance's restart waits out the delay; the restart must then stand down
+// instead of failing with "task not found" or "out of range".
+func TestWantsInstance(t *testing.T) {
 	djm, _, _ := newTestManager(t)
+	djm.UpsertTask(serviceTask("svc", 2))
+	assert.True(t, djm.wantsInstance("svc", 1))
+
 	djm.UpsertTask(serviceTask("svc", 1))
-	assert.False(t, djm.isServiceStopped("svc"))
+	assert.True(t, djm.wantsInstance("svc", 0))
+	assert.False(t, djm.wantsInstance("svc", 1))
 
 	djm.RemoveTask("svc")
-	assert.True(t, djm.isServiceStopped("svc"))
+	assert.False(t, djm.wantsInstance("svc", 0))
+}
+
+// StartService is what a service:apply ends in, and Station repeats the apply on
+// every reconnect: only instances the new definition replaces may be touched.
+func TestStartServiceReconcilesInstances(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		djm, exec, _ := newGatedManager(t)
+		defer djm.Shutdown()
+		runs := func() map[int]string {
+			synctest.Wait()
+			djm.mu.RLock()
+			defer djm.mu.RUnlock()
+			out := map[int]string{}
+			for _, ar := range djm.tasks["svc"].active {
+				out[ar.Run.InstanceIndex] = ar.Run.ID
+			}
+			return out
+		}
+		apply := func(mutate func(*model.Task)) map[int]string {
+			task := serviceTask("svc", 3)
+			mutate(task)
+			djm.UpsertTask(task)
+			require.NoError(t, djm.StartService("svc"))
+			return runs()
+		}
+
+		first := apply(func(*model.Task) {})
+		require.Len(t, first, 3)
+		assert.Equal(t, first, apply(func(t *model.Task) { t.Env, t.Restart = map[string]string{}, model.RestartOnFailure }),
+			"an apply that changes nothing the process sees must restart nothing")
+
+		down := apply(func(t *model.Task) { t.Instances = 1 })
+		assert.Equal(t, map[int]string{0: first[0]}, down, "only the surplus instances stop")
+
+		up := apply(func(t *model.Task) { t.Instances = 2 })
+		assert.Len(t, up, 2)
+		assert.Equal(t, first[0], up[0])
+
+		calls := exec.Calls()
+		edited := apply(func(t *model.Task) { t.Instances, t.Env = 2, map[string]string{"A": "1"} })
+		assert.Len(t, edited, 2)
+		assert.Equal(t, calls+2, exec.Calls())
+		assert.NotEqual(t, up[0], edited[0])
+		assert.NotEqual(t, up[1], edited[1])
+	})
 }
 
 // Lowering `instances` recycles the service, and the slots that no longer exist
