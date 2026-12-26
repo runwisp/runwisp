@@ -4,6 +4,11 @@
 package executor
 
 import (
+	"bytes"
+	"io/fs"
+	"os"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -49,10 +54,7 @@ func StopOrphanGroup(pgid int, start string, task *model.Task, limit time.Durati
 	}
 	if grace > 0 && stopSig != syscall.SIGKILL {
 		_ = syscall.Kill(-pgid, stopSig)
-		for deadline := time.Now().Add(grace); groupAlive(pgid) && time.Now().Before(deadline); {
-			time.Sleep(orphanPollInterval)
-		}
-		if !groupAlive(pgid) {
+		if waitGroupGone(pgid, grace) {
 			return true
 		}
 	}
@@ -60,6 +62,43 @@ func StopOrphanGroup(pgid int, start string, task *model.Task, limit time.Durati
 	return true
 }
 
-const orphanPollInterval = 50 * time.Millisecond
+const groupPollInterval = 50 * time.Millisecond
 
-func groupAlive(pgid int) bool { return syscall.Kill(-pgid, 0) == nil }
+// waitGroupGone reports whether the group was gone within limit.
+func waitGroupGone(pgid int, limit time.Duration) bool {
+	for deadline := time.Now().Add(limit); groupAlive(pgid); time.Sleep(groupPollInterval) {
+		if !time.Now().Before(deadline) {
+			return false
+		}
+	}
+	return true
+}
+
+func groupAlive(pgid int) bool {
+	return syscall.Kill(-pgid, 0) == nil && !onlyZombies(os.DirFS("/proc"), pgid)
+}
+
+// onlyZombies reports whether everything left of a group has exited and waits to
+// be reaped. kill(2) still finds such processes, and in a container whose PID 1
+// doesn't reap they stay for good. It is false where there is no /proc.
+func onlyZombies(proc fs.FS, pgid int) bool {
+	entries, _ := fs.ReadDir(proc, ".")
+	found := false
+	for _, e := range entries {
+		if _, err := strconv.Atoi(e.Name()); err != nil {
+			continue
+		}
+		stat, _ := fs.ReadFile(proc, e.Name()+"/stat")
+		// From field 3 on: the name before it may hold spaces and parentheses.
+		f := strings.Fields(string(stat[bytes.LastIndexByte(stat, ')')+1:]))
+		if len(f) < 18 || f[2] != strconv.Itoa(pgid) {
+			continue
+		}
+		// With more than one thread (field 20), only the main one has ended.
+		if f[0] != "Z" || f[17] != "1" {
+			return false
+		}
+		found = true
+	}
+	return found
+}
