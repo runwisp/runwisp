@@ -8,5 +8,5 @@ log.
 
 A unit with `sdk` can't also set `run`, `compose_file`, `shell`, `umask`,
 `user`, `env_base`, `working_dir`, `stop_signal`, `max_memory` or `max_cpus`. If
-no app is connected when the unit fires, the run waits up to 10 seconds for one,
-then fails. See [When the app stops](/sdk/javascript/#when-the-app-stops).
+no app is connected when a task fires, the run waits up to 10 seconds for one,
+then ends as `skipped`. See [When the app stops](/sdk/javascript/#when-the-app-stops).

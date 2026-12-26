@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -288,6 +289,50 @@ func TestDisconnectEndsRuns(t *testing.T) {
 	_, stderr, exit := output(t, p)
 	assert.Contains(t, stderr, "disconnected")
 	assert.Equal(t, -1, exit)
+	assert.Equal(t, model.ReasonCrashed, p.EndReason())
+}
+
+// A run that outlives a killed PHP worker holds its socket open, so the daemon
+// sees no EOF. The app is gone all the same: it gets no more runs, the one in
+// flight ends, and the next copy takes over.
+func TestAppWhoseProcessIsGoneIsDropped(t *testing.T) {
+	h := New()
+	check := make(chan time.Time)
+	h.after = func(d time.Duration) <-chan time.Time {
+		if d == exitCheckInterval {
+			return check
+		}
+		return nil // the handoff wait never ends
+	}
+	var gone atomic.Bool
+	appSide, daemonSide := net.Pipe()
+	t.Cleanup(func() { _ = appSide.Close() })
+	s := newSession(daemonSide, "app", 0, h.writeTimeout)
+	s.exited = gone.Load
+	go h.serve(s)
+	dead := &fakeApp{t: t, conn: appSide, dec: json.NewDecoder(appSide), enc: json.NewEncoder(appSide)}
+	require.True(t, dead.role())
+	inFlight := startRun(t, h, dead, "r1")
+
+	gone.Store(true)
+	started := make(chan *executor.Process, 1)
+	go func() {
+		p, err := h.Start(context.Background(), &model.Task{Name: "digest"}, &model.Run{ID: "r2"}, digest)
+		assert.NoError(t, err)
+		started <- p
+	}()
+	go func() { check <- time.Time{} }()
+
+	_, stderr, _ := output(t, inFlight)
+	assert.Contains(t, stderr, "disconnected")
+	assert.Equal(t, model.ReasonCrashed, inFlight.EndReason())
+	next := connect(t, h)
+	require.True(t, next.role(), "not on standby behind the dead one")
+	assert.Equal(t, "r2", next.next().Run)
+	p := <-started
+	go next.send(message{Type: "exit", Run: "r2", Code: code(0)})
+	_, _, exit := output(t, p)
+	assert.Equal(t, 0, exit)
 }
 
 func TestStandbyTakesOver(t *testing.T) {
@@ -330,13 +375,14 @@ func TestRunWaitsForAnAppToConnect(t *testing.T) {
 	output(t, p)
 }
 
-func TestNoAppFailsTheRun(t *testing.T) {
+func TestNoAppMeansTheRunNeverStarted(t *testing.T) {
 	h := New()
 	expired := make(chan time.Time)
 	close(expired)
 	h.after = func(time.Duration) <-chan time.Time { return expired }
 
 	_, err := h.Start(context.Background(), &model.Task{Name: "digest"}, &model.Run{ID: "r1"}, digest)
+	require.ErrorIs(t, err, executor.ErrNoApp)
 	require.ErrorContains(t, err, `no app is connected to run "digest"`)
 }
 

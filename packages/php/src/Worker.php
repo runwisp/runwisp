@@ -561,7 +561,7 @@ final class Worker
         $this->retryAt = 0;
     }
 
-    /** RunWisp hung up: its runs here already failed there, so they stop. */
+    /** RunWisp hung up: its runs here already ended there, so they stop. */
     private function disconnected(): void
     {
         $session = $this->session;
@@ -686,6 +686,8 @@ final class Worker
     private function listenForSignals(): void
     {
         if (!function_exists('pcntl_signal')) {
+            ($this->log)('warn', "runwisp: ext-pcntl is not installed, so stopping this worker can't wait for running tasks");
+
             return;
         }
         pcntl_async_signals(true);

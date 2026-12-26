@@ -25,6 +25,7 @@ import (
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/config"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/events"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/executor"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/runtime"
 )
@@ -40,7 +41,7 @@ const defaultHandoff = 10 * time.Second
 
 // defaultWriteTimeout bounds one write to an app. An app that stops reading
 // would otherwise block the run manager; past this its connection is closed and
-// its runs fail.
+// its runs end as crashed.
 const defaultWriteTimeout = 10 * time.Second
 
 // ReloadTimeout is how long RequestConfig waits for the app, whose SDK boots a
@@ -285,7 +286,9 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = conn.Close()
 		return
 	}
-	h.ServeConn(hijacked{conn, buf.Reader}, app, pid)
+	s := newSession(hijacked{conn, buf.Reader}, app, pid, h.writeTimeout)
+	s.exited = exitCheck(conn)
+	h.serve(s)
 }
 
 func upgradesTo(header, protocol string) bool {
@@ -306,23 +309,29 @@ type hijacked struct {
 func (c hijacked) Read(p []byte) (int, error) { return c.r.Read(p) }
 
 // ServeConn serves one connection of app until it closes. Runs still going then
-// end as failed.
+// end as crashed.
 func (h *Host) ServeConn(conn io.ReadWriteCloser, app string, pid int) {
-	s := newSession(conn, app, pid, h.writeTimeout)
+	h.serve(newSession(conn, app, pid, h.writeTimeout))
+}
+
+func (h *Host) serve(s *session) {
 	if !h.add(s) {
-		_ = conn.Close()
+		_ = s.conn.Close()
 		return
 	}
 	defer h.remove(s)
 	defer close(s.done)
 	go s.sendNotices()
+	if s.exited != nil {
+		go h.closeOnExit(s)
+	}
 
 	// Configs apply in the order they arrive and are answered in that order:
 	// each waits for the one before it. ponytail: unbounded chain, but an app
 	// sends a document per config change and waits on each answer.
 	configsDone := closedChan
 
-	scanner := bufio.NewScanner(conn)
+	scanner := bufio.NewScanner(s.conn)
 	scanner.Buffer(make([]byte, 0, 64<<10), maxLine)
 	for scanner.Scan() {
 		var m message
@@ -356,9 +365,9 @@ func (h *Host) ServeConn(conn io.ReadWriteCloser, app string, pid int) {
 	switch err := scanner.Err(); {
 	case err == nil, errors.Is(err, io.ErrClosedPipe), errors.Is(err, net.ErrClosed):
 	case errors.Is(err, bufio.ErrTooLong):
-		slog.Warn("App sent a message over the size limit; closing its connection, which fails its runs", "limit_bytes", maxLine)
+		slog.Warn("App sent a message over the size limit; closing its connection, which ends its runs", "limit_bytes", maxLine)
 	default:
-		slog.Warn("App connection failed; its runs fail", "err", err)
+		slog.Warn("App connection failed; its runs end", "err", err)
 	}
 }
 
@@ -368,7 +377,7 @@ var closedChan = func() chan struct{} {
 	return c
 }()
 
-// Close disconnects every app and refuses new ones. Runs in flight fail.
+// Close disconnects every app and refuses new ones. Runs in flight end as crashed.
 func (h *Host) Close() {
 	if h.unsubscribe != nil {
 		h.unsubscribe()
@@ -579,7 +588,9 @@ func (h *Host) active(stop <-chan struct{}) *session {
 	deadline := h.after(defaultHandoff)
 	for {
 		h.mu.Lock()
-		if len(h.sessions) > 0 {
+		// One whose process is gone would never start the run; closeOnExit is about to
+		// drop it.
+		if len(h.sessions) > 0 && (h.sessions[0].exited == nil || !h.sessions[0].exited()) {
 			s := h.sessions[0]
 			h.mu.Unlock()
 			return s
@@ -665,6 +676,8 @@ type session struct {
 	conn io.ReadWriteCloser
 	app  string
 	pid  int
+	// exited reports whether the app's process is gone; nil when that can't be told.
+	exited func() bool
 
 	// wmu orders writes. seq is the newest role or alone message written.
 	wmu          sync.Mutex
@@ -756,7 +769,7 @@ func (s *session) sendOrderedLocked(seq uint64, m message) error {
 }
 
 // writeLocked writes m within the write timeout. A failed write leaves the
-// stream unusable, so it closes the connection, which fails the app's runs.
+// stream unusable, so it closes the connection, which ends the app's runs.
 func (s *session) writeLocked(m message) error {
 	if c, ok := s.conn.(interface{ SetWriteDeadline(time.Time) error }); ok && s.writeTimeout > 0 {
 		_ = c.SetWriteDeadline(time.Now().Add(s.writeTimeout))
@@ -838,7 +851,7 @@ func (s *session) begin(r *handlerRun, m message) error {
 	s.mu.Lock()
 	if s.gone {
 		s.mu.Unlock()
-		return errors.New("the app disconnected")
+		return fmt.Errorf("%w: it just disconnected", executor.ErrNoApp)
 	}
 	s.runs[m.Run] = r
 	s.mu.Unlock()
@@ -884,6 +897,6 @@ func (s *session) disconnect() {
 	s.mu.Unlock()
 	for _, r := range runs {
 		_, _ = io.WriteString(r.stderr, "runwisp: the app running this task disconnected\n")
-		r.finish(-1, "", "")
+		r.finish(-1, model.ReasonCrashed, "")
 	}
 }

@@ -37,7 +37,7 @@ type ExecuteResult struct {
 	// LogPath is empty when the log could not be created. The run manager puts it
 	// on the terminal event, where notify reads the output tail from.
 	LogPath string
-	// SkipReason is why the app skipped the run, if it said.
+	// SkipReason is why the app skipped the run, if it said, or that there was none.
 	SkipReason string
 	// startedAt is after a container's build; zero when the process never started.
 	startedAt time.Time

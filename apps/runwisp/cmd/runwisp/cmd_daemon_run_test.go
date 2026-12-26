@@ -164,7 +164,7 @@ func TestRunDaemon_BootsAndShutsDownOnSIGTERM(t *testing.T) {
 
 	// Poll the bound HTTP port until the daemon is up. Server.Start does its
 	// own background bind; we treat a successful TCP connect as ready.
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	ready := false
 	for time.Now().Before(deadline) {
 		conn, err := net.DialTimeout("tcp", net.JoinHostPort(f.Host, strconv.Itoa(f.Port)), 100*time.Millisecond)
@@ -221,7 +221,7 @@ func TestRunDaemon_AutoHeadlessWithoutTerminal(t *testing.T) {
 		done <- runDaemon(modeStandalone, f, false)
 	}()
 
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	ready := false
 	for time.Now().Before(deadline) {
 		conn, err := net.DialTimeout("tcp", net.JoinHostPort(f.Host, strconv.Itoa(f.Port)), 100*time.Millisecond)

@@ -14,6 +14,10 @@ composer require runwisp/runwisp
 php artisan runwisp:work
 ```
 
+In CI or a Dockerfile, first run
+`composer config allow-plugins.runwisp/runwisp true`, or Composer stops with
+"blocked by your allow-plugins config".
+
 `runwisp:work` replaces the `schedule:run` cron entry. Your schedule stays as it
 is.
 

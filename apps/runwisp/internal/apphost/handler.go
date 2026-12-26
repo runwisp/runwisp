@@ -24,7 +24,8 @@ type handlerRun struct {
 	done           chan struct{}
 	once           sync.Once
 	code           int
-	// reason is the end reason the app reported: "" or skipped.
+	// reason is skipped when the app reported that, crashed when it disconnected
+	// before the run ended, else "".
 	reason model.EndReason
 	// why is the app's skip reason, when it gave one.
 	why string
@@ -54,7 +55,7 @@ func (h *Host) Start(ctx context.Context, task *model.Task, run *model.Run, def 
 	// ctx also ends the wait: a daemon may stop after its last app left.
 	s := h.active(ctx.Done())
 	if s == nil {
-		return nil, fmt.Errorf("no app is connected to run %q", task.Name)
+		return nil, fmt.Errorf("%w to run %q", executor.ErrNoApp, task.Name)
 	}
 
 	stdoutR, stdoutW := io.Pipe()

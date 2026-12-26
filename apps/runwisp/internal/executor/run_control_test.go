@@ -6,6 +6,7 @@ package executor
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"regexp"
@@ -235,4 +236,18 @@ func TestTailBuffer_RedactsACutSecret(t *testing.T) {
 	_, _ = tb.Write([]byte("token hunter2 is bad"))
 	assert.Equal(t, " is bad", tb.redacted(redact))
 	assert.Equal(t, "er2 is bad", tb.redacted(nil))
+}
+
+// A run no app was there for never ran, so it is no failure. A service stays
+// failed, or restart = "on_failure" would give up on it.
+func TestExecute_NoAppSkipsTheRun(t *testing.T) {
+	r, _ := newScriptedExecutor(t, &scriptedBackend{startErr: fmt.Errorf("%w to run it", ErrNoApp)})
+
+	res := r.Execute(context.Background(), &model.Task{Name: "digest", Run: "true"}, newRun())
+	assert.Equal(t, model.ReasonSkipped, res.EndReason())
+	assert.Equal(t, "no app is connected", res.SkipReason)
+	assert.Equal(t, -1, res.ExitCode)
+
+	res = r.Execute(context.Background(), &model.Task{Name: "digest", Run: "true", Kind: model.KindService}, newRun())
+	assert.Equal(t, model.ReasonFailed, res.EndReason())
 }
