@@ -34,8 +34,15 @@ func TestDecodeParams_CorruptDegradesToNil(t *testing.T) {
 	assert.Nil(t, decodeParams(&raw, "run-1"))
 }
 
-// dbUTC is UTC as the SQLite driver returns it, so whole runs compare equal.
-var dbUTC = time.FixedZone("", 0)
+// dbUTC is UTC as the SQLite driver returns it, so whole runs compare equal. It
+// parses a numeric offset, which gives time.Local on a machine that runs in UTC.
+var dbUTC = func() *time.Location {
+	t, err := time.Parse(time.RFC3339, "2026-01-02T00:00:00+00:00")
+	if err != nil {
+		panic(err)
+	}
+	return t.Location()
+}()
 
 // TestRunRoundTrip fills every field of a run, so a new one that is missing from the
 // column lists or the converters fails here instead of reading back empty.
