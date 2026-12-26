@@ -63,24 +63,6 @@ const (
 	NoteKeysUnsupported
 	NoteKeyUnreadable
 
-	NoteSystemdNoName
-	NoteSystemdNoExecStart
-	NoteSystemdMultiExec
-	NoteSystemdExecPrefix
-	NoteSystemdType
-	NoteSystemdTemplate
-	NoteSystemdSandbox
-	NoteSystemdSocketActivation
-	NoteSystemdRestartBehavior
-	NoteSystemdOneshot
-	NoteSystemdEnvFileMulti
-	NoteSystemdEnvFileMissing
-	NoteSystemdTimerNoService
-	NoteSystemdTimerMultiCalendar
-	NoteSystemdTimerApprox
-	NoteSystemdStartedByTimer
-	NoteSystemdDropIns
-
 	NotePM2Instances
 	NotePM2Ready
 	NotePM2ShellEnv
@@ -177,68 +159,6 @@ var noteKindInfo = map[NoteKind]noteSeverity{
 	NoteInstances:         {slug: "instances", blocking: false, unsafeLive: false},
 	NoteKeysUnsupported:   {slug: "keys-unsupported", blocking: false, unsafeLive: false},
 	NoteKeyUnreadable:     {slug: "key-unreadable", blocking: false, unsafeLive: false},
-	NoteSystemdNoName: {
-		// The operator must set a real name; the mapping itself is intact.
-		slug: "systemd-no-name", blocking: false, unsafeLive: false,
-	},
-	NoteSystemdNoExecStart: {
-		slug: "systemd-no-execstart", blocking: true, unsafeLive: true,
-	},
-	NoteSystemdMultiExec: {
-		// RunWisp runs one command; the unit's others were left as a TODO.
-		slug: "systemd-multi-exec", blocking: true, unsafeLive: true,
-	},
-	NoteSystemdExecPrefix: {
-		// The prefix changed argv[0] or privileges, which RunWisp doesn't reproduce.
-		slug: "systemd-exec-prefix", blocking: false, unsafeLive: false,
-	},
-	NoteSystemdType: {
-		// RunWisp doesn't track readiness or a forked main PID: the process would
-		// count as up too early, or the wrong PID be supervised.
-		slug: "systemd-type-unsupported", blocking: true, unsafeLive: true,
-	},
-	NoteSystemdTemplate: {
-		// Unfilled %i / %I / %n specifiers: no instance would run this command.
-		slug: "systemd-template", blocking: true, unsafeLive: true,
-	},
-	NoteSystemdSandbox: {
-		// Without the sandboxing the process has more access than the unit gave it.
-		slug: "systemd-sandbox-dropped", blocking: true, unsafeLive: true,
-	},
-	NoteSystemdSocketActivation: {
-		// RunWisp has no socket activation, so the service gets no socket.
-		slug: "systemd-socket-activation", blocking: true, unsafeLive: true,
-	},
-	NoteSystemdRestartBehavior: {
-		// The nearest restart policy was imported.
-		slug: "systemd-restart-behavior", blocking: false, unsafeLive: false,
-	},
-	NoteSystemdOneshot: {slug: "systemd-oneshot", blocking: false, unsafeLive: false},
-	NoteSystemdEnvFileMulti: {
-		// RunWisp takes one env_file; the others were dropped.
-		slug: "systemd-env-file-multi", blocking: false, unsafeLive: false,
-	},
-	NoteSystemdEnvFileMissing: {
-		// RunWisp's env_file must exist, so a missing optional one was left out.
-		slug: "systemd-env-file-missing", blocking: false, unsafeLive: false,
-	},
-	NoteSystemdTimerNoService: {
-		slug: "systemd-timer-no-service", blocking: true, unsafeLive: true,
-	},
-	NoteSystemdTimerMultiCalendar: {
-		// Fires less often than the timer did, but runs the right command.
-		slug: "systemd-timer-multi-calendar", blocking: true, unsafeLive: false,
-	},
-	NoteSystemdTimerApprox: {
-		slug: "systemd-timer-approx", blocking: false, unsafeLive: false,
-	},
-	NoteSystemdStartedByTimer: {
-		// Imported alone it runs at boot instead of on the timer's schedule.
-		slug: "systemd-started-by-timer", blocking: true, unsafeLive: false,
-	},
-	NoteSystemdDropIns: {
-		slug: "systemd-drop-ins", blocking: false, unsafeLive: false,
-	},
 	NotePM2Instances: {
 		// Copies that shared a port in cluster mode fail to bind it here.
 		slug: "pm2-instances", blocking: true, unsafeLive: true,

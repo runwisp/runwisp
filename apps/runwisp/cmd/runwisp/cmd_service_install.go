@@ -292,8 +292,8 @@ func printCronStillOwnsNote(cmd *cobra.Command, f Flags, deps autostart.Deps, in
 		plan.Evidence.CronUnit, plan.Evidence.Scan.Jobs)
 }
 
-// printSystemdStillEnabledNote is the reminder that `import systemd` copies a
-// unit without disabling it, so a timer left enabled fires the job twice.
+// printSystemdStillEnabledNote catches a unit whose job moved to runwisp.toml but
+// was never disabled, so systemd and RunWisp both run it.
 func printSystemdStillEnabledNote(out io.Writer, run autostart.Runner, configPath string) {
 	if runtime.GOOS != "linux" {
 		return
@@ -307,7 +307,7 @@ func printSystemdStillEnabledNote(out io.Writer, run autostart.Runner, configPat
 		return
 	}
 	fmt.Fprintf(out, "\nNote: %s %s still enabled in systemd, under the name of a task RunWisp runs.\n"+
-		"      If you imported them, disable them or each job runs twice:\n"+
+		"      If you moved them to RunWisp, disable them or each job runs twice:\n"+
 		"        sudo systemctl disable --now %s\n",
 		strings.Join(units, ", "), textutil.Pluralize(len(units), "is", "are"), strings.Join(units, " "))
 }
@@ -316,9 +316,8 @@ func printSystemdStillEnabledNote(out io.Writer, run autostart.Runner, configPat
 // NAME.timer for a task, NAME.service for a service. A crontab-read task came
 // from cron, not systemd, so it is left out.
 //
-// ponytail: matches by name and checks the system manager only, so a task
-// renamed on import (backup-2) or a user unit goes unnoticed. Record each
-// staged task's unit if that turns out to matter.
+// ponytail: matches by name and checks the system manager only, so a job
+// moved under another name or a user unit goes unnoticed.
 func stillEnabledUnits(ctx context.Context, run autostart.Runner, tasks []model.Task) []string {
 	var units []string
 	for _, t := range tasks {

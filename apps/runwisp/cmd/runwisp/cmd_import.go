@@ -28,9 +28,9 @@ var importFlags importOpts
 
 var importCmd = &cobra.Command{
 	Use:   "import",
-	Short: "Convert a crontab, PM2 apps, supervisord config, systemd units, or Ofelia jobs into runwisp.toml",
+	Short: "Convert a crontab, PM2 apps, supervisord config, or Ofelia jobs into runwisp.toml",
 	Long: `Convert an existing crontab, PM2 process list, supervisord configuration,
-systemd units, or Ofelia jobs into an annotated runwisp.toml.
+or Ofelia jobs into an annotated runwisp.toml.
 
 The generated TOML is printed to stdout by default so you can review it (and
 pipe it). Use -o/--output to save it, or --write to save it to the --config
@@ -136,35 +136,8 @@ yourself, or each job runs twice.`,
 	},
 }
 
-var importSystemdCmd = &cobra.Command{
-	Use:   "systemd [UNIT...]",
-	Short: "Convert systemd service and timer units into runwisp.toml",
-	Long: `Convert one or more systemd .service and .timer units into runwisp.toml. A
-Type=oneshot unit becomes a run-once task; any other service becomes a RunWisp
-service. A .timer and the service it starts become one scheduled task.
-
-Pass unit names or files, or pipe one in. A bare name is looked up in
-/etc/systemd/system, /run/systemd/system, /usr/lib/systemd/system and
-~/.config/systemd/user. Drop-ins (NAME.d/*.conf in those directories) are
-applied, as systemd applies them:
-
-  runwisp import systemd backup.timer
-  runwisp import systemd /etc/systemd/system/myapp.service
-  systemctl cat myapp.service | runwisp import systemd
-  runwisp import systemd /etc/systemd/system/*.timer -o runwisp.toml
-
-Anything RunWisp can't model — sandboxing, socket activation, Type=notify,
-multiple ExecStart lines — becomes a note on the unit's row, so nothing is
-silently dropped. It does not disable the units: the summary prints the
-'systemctl disable --now' command to run, or each job runs twice.`,
-	Args: cobra.ArbitraryArgs,
-	RunE: func(cmd *cobra.Command, args []string) error {
-		return runImportSystemd(cmd.OutOrStdout(), cmd.ErrOrStderr(), os.Stdin, args, flags, importFlags)
-	},
-}
-
 func init() {
-	for _, c := range []*cobra.Command{importCronCmd, importPM2Cmd, importSupervisordCmd, importSystemdCmd, importOfeliaCmd} {
+	for _, c := range []*cobra.Command{importCronCmd, importPM2Cmd, importSupervisordCmd, importOfeliaCmd} {
 		c.Flags().StringVarP(&importFlags.output, "output", "o", "", "write the generated TOML to this file instead of stdout")
 		c.Flags().BoolVar(&importFlags.write, "write", false, "write to the --config path (default runwisp.toml)")
 		c.Flags().BoolVar(&importFlags.force, "force", false, "overwrite the target file without prompting")
@@ -173,7 +146,7 @@ func init() {
 	}
 	importCronCmd.Flags().BoolVar(&importFlags.system, "system", false, "force system-crontab parsing (user column); --system=false forces per-user. Auto-detected when unset")
 
-	importCmd.AddCommand(importCronCmd, importPM2Cmd, importSupervisordCmd, importSystemdCmd, importOfeliaCmd)
+	importCmd.AddCommand(importCronCmd, importPM2Cmd, importSupervisordCmd, importOfeliaCmd)
 }
 
 func runImportCron(stdout, stderr io.Writer, stdin *os.File, source string, cronOpts importer.CronOptions, f Flags, opts importOpts) error {
@@ -305,46 +278,6 @@ func runImportOfelia(stdout, stderr io.Writer, stdin *os.File, sources []string,
 		return &userFacingError{title: "failed to read Ofelia config", details: err.Error()}
 	}
 	return emitImport(stdout, stderr, stdin, res, sourceOfelia, f, opts)
-}
-
-func runImportSystemd(stdout, stderr io.Writer, stdin *os.File, sources []string, f Flags, opts importOpts) error {
-	if err := checkImportFlags(opts); err != nil {
-		return err
-	}
-	sdOpts := importer.SystemdOptions{Existing: ownedEntries(f, opts)}
-	var res *importer.Result
-	var err error
-	switch {
-	case len(sources) == 0:
-		if term.IsTerminal(int(stdin.Fd())) {
-			return &userFacingError{
-				title:   "no systemd unit given",
-				details: "Pass a .service or .timer file, or pipe one in — e.g. `cat myapp.service | runwisp import systemd`.",
-			}
-		}
-		fallthrough
-	case len(sources) == 1 && sources[0] == "-":
-		r, rerr := readStdinOrHint(stdin, "Pass a unit, e.g. `runwisp import systemd shop-digest.timer`, "+
-			"or pipe one in: `systemctl cat myapp.service | runwisp import systemd`.")
-		if rerr != nil {
-			return rerr
-		}
-		res, err = importer.ParseSystemdReader(r, sdOpts)
-	default:
-		if slices.Contains(sources, "-") {
-			return &userFacingError{title: "can't mix - (stdin) with file paths for systemd import"}
-		}
-		paths, perr := systemdUnitPaths(stderr, sources)
-		if perr != nil {
-			return perr
-		}
-		sdOpts.UnitDirs = systemdSearchDirs()
-		res, err = importer.ParseSystemdFiles(paths, sdOpts)
-	}
-	if err != nil {
-		return &userFacingError{title: "failed to read systemd unit", details: err.Error()}
-	}
-	return emitImport(stdout, stderr, stdin, res, sourceSystemd, f, opts)
 }
 
 // checkImportFlags rejects a dry run without a summary: it would read a file,

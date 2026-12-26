@@ -13,12 +13,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Settings in the TUI.** A new page picks a color theme (RunWisp, Solarized or high contrast, each dark or light), the time zone times are shown in, whether RunWisp or your terminal gets the mouse, and a beep for new failures. See [Settings](https://docs.runwisp.com/getting-started/tui-tour/#settings).
 - The web UI has Solarized and high contrast themes, each in light and dark. Pick one from the theme menu in the top bar.
 - **Memory and CPU limits.** `max_memory` and `max_cpus` limit each run of a task, service or compose service. A run over its memory limit ends as `out_of_memory`; one that wants more CPU is slowed down (on macOS, compose services only). See [the docs](https://docs.runwisp.com/configuration/tasks/#max_memory).
-- `runwisp import systemd` carries over `MemoryMax=` and `CPUQuota=`, and `runwisp import pm2` carries over `max_memory_restart`.
+- `runwisp import pm2` carries over `max_memory_restart`.
 
 ### Changed
 
 - The logo in the web UI is the animated RunWisp flame, or a still one if your system asks for reduced motion.
 - Secondary text in the web UI, such as labels, timestamps and log line numbers, has more contrast in both the light and dark themes.
+
+### Removed
+
+- `runwisp import systemd`. It could leave out settings a unit relied on without saying so. [From systemd](https://docs.runwisp.com/coming-from/systemd/) shows how to move a unit by hand. Jobs you already imported keep working.
 
 ### Fixed
 

@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/account"
@@ -106,65 +105,6 @@ func pm2DumpPath() string {
 		home = filepath.Join(userHome, ".pm2")
 	}
 	return filepath.Join(home, "dump.pm2")
-}
-
-// systemdUnitDirs follows systemd's own precedence: local overrides, runtime
-// units, then the units packages ship. A var for tests.
-var systemdUnitDirs = []string{"/etc/systemd/system", "/run/systemd/system", "/usr/lib/systemd/system"}
-
-// systemdSearchDirs is systemdUnitDirs plus the operator's own user-unit dir.
-func systemdSearchDirs() []string {
-	dirs := slices.Clone(systemdUnitDirs)
-	if home, err := os.UserHomeDir(); err == nil {
-		dirs = append(dirs, filepath.Join(home, ".config", "systemd", "user"))
-	}
-	return dirs
-}
-
-// systemdUnitPaths resolves each unit argument to its file. A drop-in dir is
-// skipped: a glob like backup.* matches backup.service.d, whose drop-ins are
-// read with the unit anyway.
-func systemdUnitPaths(stderr io.Writer, sources []string) ([]string, error) {
-	var paths []string
-	for _, src := range sources {
-		if isDropInDir(src) {
-			continue
-		}
-		path, err := resolveSystemdUnit(stderr, src)
-		if err != nil {
-			return nil, err
-		}
-		paths = append(paths, path)
-	}
-	return paths, nil
-}
-
-func isDropInDir(arg string) bool {
-	fi, err := os.Stat(arg)
-	return err == nil && fi.IsDir() && strings.HasSuffix(filepath.Clean(arg), ".d")
-}
-
-// resolveSystemdUnit turns a bare unit name into the file systemd loads it from.
-// A path, or a name that exists relative to the working directory, is used as
-// given. The result is said on stderr, since several dirs can hold that name.
-func resolveSystemdUnit(stderr io.Writer, arg string) (string, error) {
-	if strings.Contains(arg, "/") || fileExists(arg) {
-		return arg, nil
-	}
-	dirs := systemdSearchDirs()
-	candidates := make([]string, len(dirs))
-	for i, d := range dirs {
-		candidates[i] = filepath.Join(d, arg)
-	}
-	path, ok := firstExisting(candidates)
-	if !ok {
-		return "", &userFacingError{
-			title:   fmt.Sprintf("no unit named %s", arg),
-			details: "Looked in " + strings.Join(dirs, ", ") + ". Pass the unit file's path instead.",
-		}
-	}
-	fmt.Fprintf(stderr, "Reading %s\n", path)
-	return path, nil
 }
 
 func resolveImportSource(args []string, stdin *os.File, what string) (string, error) {

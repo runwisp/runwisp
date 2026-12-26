@@ -329,8 +329,8 @@ and RunWisp.
 ## Staging and promoting
 
 `import --write` adds imported jobs next to a config you already have, without
-editing your own tasks. It works the same for `import supervisord` and
-`import systemd`.
+editing your own tasks. It works the same for the other
+`runwisp import` commands.
 
 ```bash
 crontab -l | runwisp import cron --write --dry-run   # show what would change
