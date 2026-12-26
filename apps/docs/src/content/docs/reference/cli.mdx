@@ -299,8 +299,10 @@ The exit code says whether the logs could be shown. Use
 
 With `--json`, each log line is a `line` record, and a run that ends adds an
 `end` record with the same fields as [`run --json`](#runwisp-run). `ts` is
-the line's Unix time in milliseconds. A line too long to store in one piece
-is split, and every piece after the first has `"continued":true`.
+the line's Unix time in milliseconds. For a line read back from the log it can be
+up to 100 ms early, and `0` if the run is from before 1.16. A line too long to
+store in one piece is split, and every piece after the first has
+`"continued":true`.
 
 ```json
 {"type":"line","task":"backup","runId":"01JZZBACKUP0000000000000000","n":0,"ts":1767225600000,"stream":"stdout","text":"copying files"}

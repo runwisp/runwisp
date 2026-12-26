@@ -35,6 +35,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `runwisp import supervisord -` refuses empty input, and the hint about a custom `[daemon].include` no longer names the wrong importer.
 - A task whose agent waits for your approval shows `?` in the task list on the TUI dashboard, as in the sidebar.
 - Killing an SDK app no longer records false `failed` runs: runs it had going end as `crashed`, and tasks with no app to run them as `skipped`.
+- A `restart_delay` over 1 minute and a `retry_delay` over 5 minutes are used as configured, with any backoff.
+- `runwisp logs --json` and the REST API give the time of every stored line in `ts`, for runs started from this version on.
+- Line numbers in a log match the output after `log_max_size` drops earlier lines.
 
 ## [1.15.0] - 2026-12-24
 

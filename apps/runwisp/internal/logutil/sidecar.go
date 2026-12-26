@@ -7,14 +7,16 @@ import (
 	"bufio"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
+	"time"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
 
 // The sidecar is one hidden file per run with everything but the log body:
-// rotation metadata, line index, frame history and agent chat. It is an
+// rotation metadata, line index and times, frame history and agent chat. It is an
 // append-only stream of typed records, in any order:
 //
 //	[type:1][length:uint32 LE][payload:length]
@@ -26,7 +28,12 @@ const (
 	recIndex byte = 'i' // payload: 8-byte LE byte offset (one per LogIndexInterval lines)
 	recFrame byte = 'f' // payload: JSON frameHistoryEntry
 	recChat  byte = 'c' // payload: JSON model.ChatBlock
+	recTime  byte = 't' // payload: 8-byte LE line number, 8-byte LE Unix ms
 )
+
+// TimeResolution is how far apart time records are at least, so a busy log
+// doesn't write one per line. A line's stored time is at most this much early.
+const TimeResolution = 100 * time.Millisecond
 
 // A type byte plus the payload length.
 const sidecarRecordHeaderSize = 5
@@ -67,6 +74,73 @@ func IndexRecord(offset int64) []byte {
 	return EncodeSidecarRecord(recIndex, payload[:])
 }
 
+// LineTime is when a line was written. It holds for the lines after it too, up
+// to the next record.
+type LineTime struct {
+	Line   int64
+	UnixMs int64
+}
+
+func (t LineTime) Record() []byte {
+	var payload [16]byte
+	binary.LittleEndian.PutUint64(payload[:8], uint64(t.Line))
+	binary.LittleEndian.PutUint64(payload[8:], uint64(t.UnixMs))
+	return EncodeSidecarRecord(recTime, payload[:])
+}
+
+// ReadLineTimes returns the records that date the lines from first through last.
+func ReadLineTimes(logPath string, first, last int64) []LineTime {
+	var times []LineTime
+	scanSidecar(logPath, func(typ byte) bool { return typ == recTime }, func(_ byte, payload []byte) {
+		if len(payload) != 16 {
+			return
+		}
+		t := LineTime{
+			Line:   int64(binary.LittleEndian.Uint64(payload[:8])),
+			UnixMs: int64(binary.LittleEndian.Uint64(payload[8:])),
+		}
+		if t.Line > last {
+			return
+		}
+		if t.Line <= first {
+			times = times[:0] // only the newest one up to first matters
+		}
+		times = append(times, t)
+	})
+	return times
+}
+
+// setLineTimes dates lines, which are in order. One without a record, as in a log
+// from before 1.16, keeps 0.
+func setLineTimes(logPath string, lines []LogLineRecord) {
+	if len(lines) == 0 {
+		return
+	}
+	times := ReadLineTimes(logPath, lines[0].LineNum, lines[len(lines)-1].LineNum)
+	var now int64
+	for i := range lines {
+		for len(times) > 0 && times[0].Line <= lines[i].LineNum {
+			now, times = times[0].UnixMs, times[1:]
+		}
+		lines[i].UnixMs = now
+	}
+}
+
+// appendSidecar adds a record to a sidecar no LogWriter has open. It cuts off a
+// torn last record first, or the new one would be read as part of it.
+func appendSidecar(logPath string, rec []byte) error {
+	size := scanSidecar(logPath, func(byte) bool { return false }, nil)
+	f, err := os.OpenFile(MetaPath(logPath), os.O_CREATE|os.O_WRONLY, 0644)
+	if err != nil {
+		return err
+	}
+	err = f.Truncate(size)
+	if err == nil {
+		_, err = f.WriteAt(rec, size)
+	}
+	return errors.Join(err, f.Close())
+}
+
 // FrameRecord is one settled group's frame history, keyed to its first line.
 func FrameRecord(anchor int64, frames [][]string) ([]byte, error) {
 	payload, err := json.Marshal(frameHistoryEntry{N: anchor, Frames: frames})
@@ -104,17 +178,25 @@ func ReadChat(logPath string) []model.ChatBlock {
 	return blocks
 }
 
-// ReadSidecar stops at the first short or oversized record, so a torn trailing
-// write is tolerated. A missing file is a zero Sidecar.
+// ReadSidecar returns a zero Sidecar for a missing file. It leaves out the line
+// times, which can be many; see ReadLineTimes.
 func ReadSidecar(logPath string) Sidecar {
 	sc := Sidecar{Frames: map[int64][][]string{}}
+	scanSidecar(logPath, func(typ byte) bool { return typ != recTime }, sc.apply)
+	return sc
+}
+
+// scanSidecar visits the records of the wanted types. It stops at the first short
+// or oversized record, so a torn trailing write is tolerated, and returns the
+// size of the file up to there.
+func scanSidecar(logPath string, want func(typ byte) bool, visit func(typ byte, payload []byte)) (size int64) {
 	f, err := os.Open(MetaPath(logPath))
 	if err != nil {
-		return sc
+		return 0
 	}
 	defer f.Close()
 
-	r := bufio.NewReader(f)
+	r := bufio.NewReaderSize(f, ScanBufferSize)
 	var hdr [sidecarRecordHeaderSize]byte
 	for {
 		if _, err := io.ReadFull(r, hdr[:]); err != nil {
@@ -124,13 +206,18 @@ func ReadSidecar(logPath string) Sidecar {
 		if length > maxSidecarRecord {
 			break // corrupt length; stop
 		}
-		payload := make([]byte, length)
-		if _, err := io.ReadFull(r, payload); err != nil {
-			break // torn trailing payload
+		if want(hdr[0]) {
+			payload := make([]byte, length)
+			if _, err := io.ReadFull(r, payload); err != nil {
+				break // torn trailing payload
+			}
+			visit(hdr[0], payload)
+		} else if _, err := r.Discard(int(length)); err != nil {
+			break
 		}
-		sc.apply(hdr[0], payload)
+		size += sidecarRecordHeaderSize + int64(length)
 	}
-	return sc
+	return size
 }
 
 // apply skips a malformed payload, so one bad record never discards the rest.

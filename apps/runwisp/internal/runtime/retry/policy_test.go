@@ -278,6 +278,22 @@ func TestComputeRetryDelay(t *testing.T) {
 	})
 }
 
+// The caps used to cut a longer configured delay down: restart_delay = "10m" waited
+// one minute from the second restart on.
+func TestBackoffNeverGoesBelowTheConfiguredDelay(t *testing.T) {
+	const base = 10 * time.Minute
+	for _, curve := range []model.BackoffCurve{model.BackoffConstant, model.BackoffLinear, model.BackoffExponential} {
+		task := &model.Task{
+			RetryDelay: new(base), RetryBackoff: curve,
+			RestartDelay: new(base), RestartBackoff: curve,
+		}
+		for _, attempt := range []int{0, 1, 2, 10, 100} {
+			assert.Equalf(t, base, ComputeRetryDelay(task, attempt), "%s retry %d", curve, attempt)
+			assert.Equalf(t, base, computeRestartDelay(task, attempt), "%s restart %d", curve, attempt)
+		}
+	}
+}
+
 func TestRestartDelay(t *testing.T) {
 	stopped := model.ReasonStopped
 	crashed := model.ReasonCrashed

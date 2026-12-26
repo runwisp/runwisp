@@ -46,6 +46,11 @@ func TestCLILogs(t *testing.T) {
 	require.NoError(t, err)
 	recs := strings.Split(strings.TrimSpace(string(jsonOut)), "\n")
 	require.Len(t, recs, 3, "two lines and the outcome: %s", jsonOut)
+	var line struct {
+		TS int64 `json:"ts"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(recs[0]), &line))
+	assert.WithinDuration(t, time.Now(), time.UnixMilli(line.TS), time.Minute, "a stored line keeps its time")
 	var end struct {
 		Type     string `json:"type"`
 		RunID    string `json:"runId"`

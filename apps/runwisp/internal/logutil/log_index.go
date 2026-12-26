@@ -79,12 +79,19 @@ func SystemLine(now time.Time, msg string) string {
 // AppendSystemLine appends a system line to a run log no LogWriter has open,
 // such as one left behind by a daemon that crashed mid-run.
 func AppendSystemLine(logPath string, now time.Time, msg string) error {
+	_, _, total, err := ReadLineRange(logPath, -1, 1)
+	if err != nil {
+		return err
+	}
 	f, err := os.OpenFile(logPath, os.O_WRONLY|os.O_APPEND, 0)
 	if err != nil {
 		return err
 	}
 	_, err = f.WriteString(SystemLine(now, msg))
-	return errors.Join(err, f.Close())
+	if err := errors.Join(err, f.Close()); err != nil {
+		return err
+	}
+	return appendSidecar(logPath, LineTime{Line: total, UnixMs: now.UnixMilli()}.Record())
 }
 
 // stripSystemPrefix peels an optional "[<ts>] " and then "[SYSTEM] ".
@@ -117,6 +124,7 @@ func cutPrefix[S ~string | ~[]byte](s S, prefix string) (S, bool) {
 // LogLineRecord is one line read back from disk; LineNum is absolute.
 type LogLineRecord struct {
 	LineNum int64
+	UnixMs  int64 // set by ReadLineRange only; 0 when unknown
 	Stream  string
 	Text    string
 }
@@ -126,6 +134,7 @@ type LogLineRecord struct {
 // current segment. firstAvailable is the oldest line still on disk, totalLines
 // the number ever written.
 func ReadLineRange(logPath string, from, limit int64) (lines []LogLineRecord, firstAvailable, totalLines int64, err error) {
+	defer func() { setLineTimes(logPath, lines) }()
 	if limit <= 0 {
 		limit = 1000
 	}

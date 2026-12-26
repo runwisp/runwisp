@@ -201,7 +201,7 @@ func (sub *logSubscription) addRecords(records []logutil.LogLineRecord) bool {
 		if sub.full() {
 			break
 		}
-		if r.LineNum >= sub.next && !sub.add(protocol.LogLine{N: r.LineNum, Stream: protocol.LogStream(r.Stream), Text: r.Text}) {
+		if r.LineNum >= sub.next && !sub.add(protocol.LogLine{N: r.LineNum, Ts: r.UnixMs, Stream: protocol.LogStream(r.Stream), Text: r.Text}) {
 			return false
 		}
 	}

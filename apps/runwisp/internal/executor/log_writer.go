@@ -27,9 +27,8 @@ const (
 )
 
 // LogWriter writes a plain-text `.log` file and a hidden sidecar next to it
-// (see logutil.MetaPath) with the line index, rotation metadata, frame history
-// and chat. The sidecar is opened on its first record, so a short run writes
-// just one at Close.
+// (see logutil.MetaPath) with the line index and times, rotation metadata, frame
+// history and chat. The sidecar is opened on its first record.
 type LogWriter struct {
 	mu       sync.Mutex
 	mainPath string
@@ -59,6 +58,8 @@ type LogWriter struct {
 
 	// renameFile is os.Rename; tests inject a failure.
 	renameFile func(oldpath, newpath string) error
+
+	lastTimeMs int64 // of the last time record
 
 	currentOffset int64
 	lineCount     int64
@@ -234,6 +235,7 @@ func (w *LogWriter) writeOneLine(p []byte) (lineNum int64, written int, err erro
 
 	if n > 0 {
 		w.updateSidecarsAfterWrite()
+		w.recordTime(w.now())
 		w.currentOffset += int64(n)
 		w.lineCount++
 	}
@@ -360,12 +362,25 @@ func (w *LogWriter) ensureIndexBackfill() {
 	w.indexStarted = true
 }
 
+// recordTime dates the line just written. Like updateSidecarsAfterWrite, it must
+// run before lineCount is incremented. Caller holds mu.
+func (w *LogWriter) recordTime(now time.Time) {
+	ms := now.UnixMilli()
+	if since := ms - w.lastTimeMs; since >= 0 && since < logutil.TimeResolution.Milliseconds() {
+		return
+	}
+	w.lastTimeMs = ms
+	w.appendRecord(logutil.LineTime{Line: w.rotatedLines + w.lineCount, UnixMs: ms}.Record())
+}
+
 func (w *LogWriter) writeSystemLine(msg string) {
-	n, err := w.file.WriteString(logutil.SystemLine(w.now(), msg))
+	now := w.now()
+	n, err := w.file.WriteString(logutil.SystemLine(now, msg))
 	if err != nil {
 		slog.Warn("Failed to write system log line", "err", err)
 		return
 	}
+	w.recordTime(now)
 	w.currentOffset += int64(n)
 	w.lineCount++
 }
@@ -427,18 +442,19 @@ func (w *LogWriter) rotateTail() error {
 		slog.Warn("Failed to rewrite log sidecar after rotation", "err", err)
 	}
 
-	w.writeSystemLine(fmt.Sprintf(
-		"Log rotated: output exceeded log_max_size (%s). Earlier output truncated.",
-		config.FormatByteSize(w.maxSize)))
-
+	// No system line about it: that would take a line number, and every rotation
+	// would shift the numbers of the output further. Readers report the missing
+	// lines from the rotation metadata, and Close says how much there was.
 	return nil
 }
 
 // rewriteContainerForRotation keeps the sidecar's frame history and chat, which
-// span the whole run, and drops the old segment's index, so repeated rotations
-// don't grow it without bound. Caller holds mu.
+// span the whole run, and the times of the lines still on disk. It drops the old
+// segment's index, so repeated rotations don't grow it without bound. Caller
+// holds mu.
 func (w *LogWriter) rewriteContainerForRotation() error {
 	old := logutil.ReadSidecar(w.mainPath)
+	times := logutil.ReadLineTimes(w.mainPath, w.prevSegmentStart, w.rotatedLines)
 
 	if w.metaFile != nil {
 		_ = w.metaFile.Close() // its contents are truncated below
@@ -464,6 +480,9 @@ func (w *LogWriter) rewriteContainerForRotation() error {
 	}
 	for _, block := range old.Chat {
 		records = append(records, logutil.RawChatRecord(block)...)
+	}
+	for _, t := range times {
+		records = append(records, t.Record()...)
 	}
 	records = append(records, logutil.MetaRecord(logutil.LogMeta{
 		RotatedLines: w.rotatedLines,

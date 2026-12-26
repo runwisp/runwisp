@@ -32,7 +32,7 @@ const RegionBufferLimit = 256
 // names, and huma/sse picks each event's name by its type.
 type LogLineSSEEvent struct {
 	N          int64  `json:"n" doc:"Absolute line number"`
-	Ts         int64  `json:"ts" doc:"Unix milliseconds timestamp; 0 if unavailable"`
+	Ts         int64  `json:"ts" doc:"Unix milliseconds timestamp, up to 100 ms early for a line read back from the log; 0 if unavailable"`
 	Stream     string `json:"stream" doc:"Stream identifier (stdout/stderr/system)"`
 	Text       string `json:"text" doc:"Line content without trailing newline"`
 	Continued  bool   `json:"continued,omitempty" doc:"True if this segment continues an oversized split line"`
@@ -139,6 +139,7 @@ func regionFromBus(re events.LogRegionEvent) LogRegionSSEEvent {
 func lineFromRecord(rec logutil.LogLineRecord, frameCount int) LogLineSSEEvent {
 	return LogLineSSEEvent{
 		N:          rec.LineNum,
+		Ts:         rec.UnixMs,
 		Stream:     rec.Stream,
 		Text:       rec.Text,
 		FrameCount: frameCount,

@@ -44,9 +44,11 @@ log_on_full  = "drop_old"
 [`log_max_size`](/configuration/tasks/#log_max_size) is the limit.
 [`log_on_full`](/configuration/tasks/#log_on_full) decides what happens when a
 run reaches it: keep the newest output (`drop_old`, the default), keep the
-first output (`drop_new`), or stop the run as `log_overflow` (`kill`). In every
-case RunWisp writes a line into the log where it cut, so you can see that
-output is missing.
+first output (`drop_new`), or stop the run as `log_overflow` (`kill`). The last
+two write a line into the log where it was cut. With `drop_old`, the web UI and
+`runwisp logs` say that earlier lines are gone, and the lines that are left keep
+their numbers. When a cut log ends, its last line says how much output there was
+in total.
 
 For limits across all tasks (total log size and free disk space), see
 [`[storage]`](/configuration/storage/). When free space runs low during a run,
