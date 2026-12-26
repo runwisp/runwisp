@@ -223,10 +223,9 @@ func stopLeftovers(pgid int) {
 	if syscall.Kill(-pgid, syscall.SIGTERM) != nil {
 		return // the usual case: the group is gone
 	}
-	for deadline := time.Now().Add(leftoverGrace); groupAlive(pgid) && time.Now().Before(deadline); {
-		time.Sleep(orphanPollInterval)
+	if !waitGroupGone(pgid, leftoverGrace) {
+		_ = syscall.Kill(-pgid, syscall.SIGKILL)
 	}
-	_ = syscall.Kill(-pgid, syscall.SIGKILL)
 }
 
 // mergeAgentResult is the command's result when it failed by the task's rules,

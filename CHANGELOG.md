@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Stopping, timing out or restarting a run waits until all its processes have exited, and kills what is left after `graceful_stop`.
 - The notice that `runwisp.toml` has changed stays readable when the page scrolls under it.
 - Each line of a multi-line secret, such as a private key, prints as `[redacted]` in run logs.
 - Lowering `instances` on `runwisp reload` stops only the surplus instances. It used to restart them all.

@@ -8,13 +8,18 @@ package executor
 import (
 	"bufio"
 	"context"
+	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"sync"
 	"syscall"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/testutil/await"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -72,4 +77,64 @@ while true; do sleep 0.05; done
 	wg.Wait()
 
 	assert.Equal(t, 42, exitCode, "run should exit via its SIGINT trap, not be SIGKILLed after grace")
+}
+
+// A shell that waits for a redirected command exits on SIGTERM and closes the
+// run's pipes, while the command can live on. The run must last until its whole
+// process group is gone.
+func TestShellBackend_StopWaitsForTheWholeGroup(t *testing.T) {
+	cases := []struct {
+		name, onTerm string
+		grace        time.Duration
+		atLeast      time.Duration
+	}{
+		{"a command that ignores the signal is killed after graceful_stop", "", 300 * time.Millisecond, 300 * time.Millisecond},
+		{"a command that takes a while gets to finish", "sleep 0.3; exit", time.Minute, 300 * time.Millisecond},
+		{"graceful_stop = 0 kills at once", "", 0, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ready := filepath.Join(t.TempDir(), "ready")
+			script := fmt.Sprintf("(trap '%s' TERM; touch %s; while :; do sleep 0.05; done) >/dev/null 2>&1\necho done\n", tc.onTerm, ready)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			proc, err := (&ShellBackend{}).Start(ctx, &model.Task{Name: "redirected", GracefulStop: &tc.grace}, nil, &model.ShellExecution{Script: script})
+			require.NoError(t, err)
+			t.Cleanup(proc.ForceKill)
+			require.Eventually(t, func() bool { _, err := os.Stat(ready); return err == nil }, 5*time.Second, 10*time.Millisecond)
+
+			began := time.Now()
+			cancel()
+			done := make(chan struct{})
+			go func() {
+				_, _ = io.Copy(io.Discard, proc.Stdout)
+				_, _ = proc.Wait()
+				close(done)
+			}()
+			await.Recv(t, done, 10*time.Second, "the run should end once its group is gone")
+			assert.False(t, groupAlive(proc.Pid), "nothing of the run is left when it ends")
+			assert.GreaterOrEqual(t, time.Since(began), tc.atLeast)
+		})
+	}
+}
+
+func TestOnlyZombies(t *testing.T) {
+	stat := func(state string, pgid, threads int) *fstest.MapFile {
+		return &fstest.MapFile{Data: fmt.Appendf(nil, "1 (a) b) %s 1 %d 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 %d 0 4242\n", state, pgid, threads)}
+	}
+	other := stat("S", 7, 1)
+	cases := []struct {
+		name string
+		proc fstest.MapFS
+		want bool
+	}{
+		{"all have exited", fstest.MapFS{"43/stat": stat("Z", 42, 1), "44/stat": stat("Z", 42, 1), "7/stat": other}, true},
+		{"one still runs", fstest.MapFS{"43/stat": stat("Z", 42, 1), "44/stat": stat("S", 42, 1)}, false},
+		{"only the main thread has ended", fstest.MapFS{"43/stat": stat("Z", 42, 3)}, false},
+		{"none visible", fstest.MapFS{"7/stat": other}, false},
+		{"no /proc", fstest.MapFS{}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) { assert.Equal(t, tc.want, onlyZombies(tc.proc, 42)) })
+	}
 }

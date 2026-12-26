@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -203,7 +204,11 @@ func startCmd(cmd *exec.Cmd, grace time.Duration, stopSig syscall.Signal, host h
 	}
 
 	done := make(chan struct{})
-	cmd.Cancel = makeCancelFunc(cmd, grace, stopSig, done, stdout, stderr)
+	stop, stopped := makeCancelFunc(cmd, grace, stopSig, done, stdout, stderr), false
+	cmd.Cancel = func() error {
+		stopped = true
+		return stop()
+	}
 
 	if err := host.limits.Start(cmd); err != nil {
 		return nil, startError(err, host.cred, startErrPrefix)
@@ -214,7 +219,12 @@ func startCmd(cmd *exec.Cmd, grace time.Duration, stopSig syscall.Signal, host h
 		Stdout: stdout,
 		Stderr: stderr,
 		Wait: func() (int, error) {
-			err := cmd.Wait()
+			err := cmd.Wait() // returns after cmd.Cancel, if that was called
+			// A shell can exit on stopSig before the command it started does. A run
+			// that ended by itself may leave processes behind, as under cron.
+			if stopped && !waitGroupGone(cmd.Process.Pid, max(grace, 0)+stdioCloseGrace) {
+				slog.Warn("Processes of a stopped run are still there after SIGKILL", "pgid", cmd.Process.Pid)
+			}
 			closeDone()
 			return exitCodeFromError(err), err
 		},
@@ -257,8 +267,8 @@ func validateWorkingDir(dir, startErrPrefix string) error {
 var stdioCloseGrace = 10 * time.Second
 
 // makeCancelFunc builds the cmd.Cancel that runs the stop ladder (see
-// startCmd). done aborts the pending kill once the process has been reaped. The
-// pipes are force-closed when that hasn't happened stdioCloseGrace after the
+// startCmd). done aborts the pending kill once the whole process group is gone.
+// The pipes are force-closed when that hasn't happened stdioCloseGrace after the
 // kill.
 func makeCancelFunc(cmd *exec.Cmd, grace time.Duration, stopSig syscall.Signal, done <-chan struct{}, stdout, stderr io.Closer) func() error {
 	return func() error {
@@ -284,7 +294,7 @@ func makeCancelFunc(cmd *exec.Cmd, grace time.Duration, stopSig syscall.Signal, 
 	}
 }
 
-// closeStdioAfterGrace closes the pipes unless the run is reaped within d. That
+// closeStdioAfterGrace closes the pipes unless the run is over within d. That
 // unblocks the output capture, so Execute can reach Process.Wait.
 func closeStdioAfterGrace(done <-chan struct{}, stdout, stderr io.Closer, d time.Duration) {
 	select {
