@@ -381,7 +381,8 @@ Possible values:
 - `linear`: [`retry_delay`](#retry_delay) times the attempt number (2s, 4s, 6s, 8s)
 - `exponential`: double each time (2s, 4s, 8s, 16s)
 
-The computed delay is capped at 5m, regardless of `retry_backoff`.
+The delay stops growing at 5m. A longer [`retry_delay`](#retry_delay) is used as
+it is, before every attempt.
 
 ### graceful_stop
 

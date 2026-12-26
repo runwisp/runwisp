@@ -1407,7 +1407,7 @@ export interface components {
             text: string;
             /**
              * Format: int64
-             * @description Unix milliseconds timestamp; 0 if unavailable
+             * @description Unix milliseconds timestamp, up to 100 ms early for a line read back from the log; 0 if unavailable
              */
             ts: number;
         };
@@ -1440,7 +1440,7 @@ export interface components {
             text: string;
             /**
              * Format: int64
-             * @description Unix milliseconds timestamp; 0 if unavailable
+             * @description Unix milliseconds timestamp, up to 100 ms early for a line read back from the log; 0 if unavailable
              */
             ts: number;
         };

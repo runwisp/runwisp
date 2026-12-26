@@ -447,11 +447,13 @@ func TestAppendSystemLineReadsBackAsSystem(t *testing.T) {
 	logPath := filepath.Join(t.TempDir(), "task.log")
 	require.NoError(t, os.WriteFile(logPath, []byte("working\n"), 0o644))
 
-	require.NoError(t, AppendSystemLine(logPath, time.Now(), "stopped"))
+	now := time.UnixMilli(1767225600123)
+	require.NoError(t, AppendSystemLine(logPath, now, "stopped"))
 
 	lines, _, total, err := ReadLineRange(logPath, 0, 0)
 	require.NoError(t, err)
 	assert.Equal(t, int64(2), total)
-	assert.Equal(t, LogLineRecord{LineNum: 1, Stream: StreamSystem, Text: "stopped"}, lines[1])
+	assert.Zero(t, lines[0].UnixMs, "a line from before times were kept has none")
+	assert.Equal(t, LogLineRecord{LineNum: 1, UnixMs: now.UnixMilli(), Stream: StreamSystem, Text: "stopped"}, lines[1])
 	assert.Error(t, AppendSystemLine(filepath.Join(t.TempDir(), "gone.log"), time.Now(), "x"), "must not create a missing log")
 }

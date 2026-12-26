@@ -97,6 +97,7 @@ func logLineEntries(lines []logutil.LogLineRecord, frameCounts map[int64]int) []
 	for i, l := range lines {
 		entries[i] = LogLineEntry{
 			N:          l.LineNum,
+			Ts:         l.UnixMs,
 			Stream:     l.Stream,
 			Text:       l.Text,
 			FrameCount: frameCounts[l.LineNum],

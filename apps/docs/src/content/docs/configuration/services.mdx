@@ -195,8 +195,8 @@ restart_attempts = 2
 
 **type**: `enum` **default**: `"exponential"`
 
-How [`restart_delay`](#restart_delay) grows after each restart. The delay has an
-upper limit.
+How [`restart_delay`](#restart_delay) grows after each restart. The delay stops
+growing at 1m. A longer `restart_delay` is used as it is, before every restart.
 
 ```toml title="runwisp.toml"
 [services.flaky]

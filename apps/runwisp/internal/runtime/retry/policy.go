@@ -108,7 +108,8 @@ func computeBackoff(strategy model.BackoffCurve, base time.Duration, attempt int
 	// delay < 0, not <= 0: a base of zero is legitimate, only an overflow goes
 	// negative.
 	if delay > capDuration || delay < 0 {
-		return capDuration
+		// The cap only limits the growth: a longer configured delay stands.
+		return max(capDuration, base)
 	}
 	return delay
 }

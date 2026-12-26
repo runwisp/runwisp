@@ -1040,7 +1040,7 @@
             "type": "string"
           },
           "ts": {
-            "description": "Unix milliseconds timestamp; 0 if unavailable",
+            "description": "Unix milliseconds timestamp, up to 100 ms early for a line read back from the log; 0 if unavailable",
             "format": "int64",
             "type": "integer"
           }
@@ -1113,7 +1113,7 @@
             "type": "string"
           },
           "ts": {
-            "description": "Unix milliseconds timestamp; 0 if unavailable",
+            "description": "Unix milliseconds timestamp, up to 100 ms early for a line read back from the log; 0 if unavailable",
             "format": "int64",
             "type": "integer"
           }

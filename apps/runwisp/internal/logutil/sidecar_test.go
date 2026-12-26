@@ -80,3 +80,15 @@ func TestReadSidecar_OversizedRecordStops(t *testing.T) {
 	sc := ReadSidecar(logPath)
 	assert.Empty(t, sc.Frames)
 }
+
+// A record after a torn one would be read as part of it, so the torn one goes.
+func TestAppendSidecarReplacesATornRecord(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "run.log")
+	torn := IndexRecord(4096)
+	writeContainer(t, logPath, IndexRecord(0), torn[:len(torn)-3])
+
+	require.NoError(t, appendSidecar(logPath, LineTime{Line: 3, UnixMs: 42}.Record()))
+
+	assert.Equal(t, []int64{0}, ReadSidecar(logPath).Index)
+	assert.Equal(t, []LineTime{{Line: 3, UnixMs: 42}}, ReadLineTimes(logPath, 0, 10))
+}

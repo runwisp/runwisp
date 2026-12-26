@@ -275,10 +275,7 @@ func TestLogWriter_DropOldRotation(t *testing.T) {
 	data, err := os.ReadFile(opts.LogPath)
 	require.NoError(t, err)
 	assert.Contains(t, string(data), "latest output")
-	// The rotation SYSTEM line must reference the current TOML key name
-	// (log_max_size), not a stale pre-rename name like "logs.maxSize".
-	assert.Contains(t, string(data), "log_max_size")
-	assert.NotContains(t, string(data), "logs.maxSize")
+	assert.Contains(t, string(data), "Total process output: 216 B (limit: 200 B).", "a cut log must say so")
 	// The rotated-away segment must survive Close(): retention (or a station
 	// run's archive upload) deletes it, not the writer.
 	_, err = os.Stat(logutil.PrevPath(opts.LogPath))
@@ -468,14 +465,10 @@ func TestLogWriter_IndexAppearsAtThreshold(t *testing.T) {
 }
 
 // TestLogWriter_WriteLineEvent_MonotonicAcrossRotations is the invariant for
-// the line-coordinate world: the absolute line number returned by
-// WriteLineEvent is strictly monotonic across rotations.
-//
-// Note: rotations themselves write a "[SYSTEM] Log rotated:…" line that
-// occupies a real line number on disk, so consecutive WriteLineEvent calls can
-// have a gap of one across a rotation boundary. The invariant is
-// strict-monotonicity, not consecutive numbering. A regression here corrupts
-// every downstream cursor (TUI, web UI, station replay).
+// the line-coordinate world: line N of the output has number N, however often
+// the log rotated. A rotation used to take a number of its own, so the numbers
+// drifted. A regression here corrupts every downstream cursor (TUI, web UI,
+// station replay).
 func TestLogWriter_WriteLineEvent_MonotonicAcrossRotations(t *testing.T) {
 	opts := newTestOpts(t.TempDir())
 	opts.MaxSize = 200
@@ -495,12 +488,9 @@ func TestLogWriter_WriteLineEvent_MonotonicAcrossRotations(t *testing.T) {
 	}
 	require.NoError(t, w.Close())
 
-	for i := 1; i < len(assigned); i++ {
-		assert.Greater(t, assigned[i], assigned[i-1],
-			"line numbers must be strictly monotonic: assigned[%d]=%d after assigned[%d]=%d",
-			i, assigned[i], i-1, assigned[i-1])
+	for i, n := range assigned {
+		assert.Equal(t, int64(i), n, "rotation must not shift line numbers")
 	}
-	assert.Equal(t, int64(0), assigned[0])
 
 	// At least one rotation must have happened given the maxSize and total
 	// payload — that's the test's whole point.
@@ -666,4 +656,47 @@ func TestNewLogWriter_RecreatesDirectoryRemovedBeforeCreate(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, w.Close())
 	assert.FileExists(t, opts.LogPath)
+}
+
+// Stored lines used to have no time, so `runwisp logs --json` printed "ts":0.
+func TestLogWriter_LineTimesSurviveRotation(t *testing.T) {
+	const start, step = int64(1767225600000), int64(40)
+	now := start
+	opts := newTestOpts(t.TempDir())
+	opts.MaxSize = 400
+	opts.Overflow = "drop_old"
+	opts.Now = func() time.Time { return time.UnixMilli(now) }
+	w, err := NewLogWriter(opts)
+	require.NoError(t, err)
+	const total = 100
+	for range total {
+		_, err := w.WriteLineEvent(strings.Repeat("x", 50), logutil.StreamStdout)
+		require.NoError(t, err)
+		now += step
+	}
+
+	check := func(from int64) {
+		t.Helper()
+		lines, first, _, err := logutil.ReadLineRange(opts.LogPath, from, 1000)
+		require.NoError(t, err)
+		require.Positive(t, first, "test must trigger rotation")
+		require.NotEmpty(t, lines)
+		for _, l := range lines {
+			if l.Stream != logutil.StreamStdout {
+				continue
+			}
+			early := start + l.LineNum*step - l.UnixMs
+			assert.GreaterOrEqual(t, early, int64(0), "line %d", l.LineNum)
+			assert.Less(t, early, logutil.TimeResolution.Milliseconds(), "line %d", l.LineNum)
+		}
+	}
+	check(0)
+	check(-3)
+	require.NoError(t, w.Close())
+	check(0)
+
+	_, first, last, err := logutil.ReadLineRange(opts.LogPath, 0, 1)
+	require.NoError(t, err)
+	assert.LessOrEqual(t, int64(len(logutil.ReadLineTimes(opts.LogPath, 0, last))), last-first+1,
+		"times of dropped lines must go with them")
 }
