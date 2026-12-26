@@ -5,6 +5,7 @@ package executor
 
 import (
 	"context"
+	"errors"
 	"io"
 	"syscall"
 
@@ -17,6 +18,10 @@ import (
 type Backend interface {
 	Start(ctx context.Context, task *model.Task, run *model.Run, def model.ExecutionDef) (*Process, error)
 }
+
+// ErrNoApp from Start means no app was there to run an sdk unit. A task's run then
+// ends as skipped: nothing of it ran, so it didn't fail.
+var ErrNoApp = errors.New("no app is connected")
 
 type Process struct {
 	Stdout io.ReadCloser // main output stream

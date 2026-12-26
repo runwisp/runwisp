@@ -240,8 +240,8 @@ stops.
 
 When the last copy exits without `close()`, Ctrl-C included, RunWisp stops 10
 seconds later, so an app that restarts finds it still running. Runs that were in
-progress fail with `the app disconnected`. A run that fires while no copy is
-running waits up to 10 seconds for one, then fails with `no app is connected`.
+progress end as `crashed`. A task that fires while no copy takes runs waits up to
+10 seconds for one, then ends as `skipped` with `no app is connected`.
 Runs queued behind it (`on_overlap: "queue"`) stay queued: they run, late, once
 the app starts RunWisp again.
 

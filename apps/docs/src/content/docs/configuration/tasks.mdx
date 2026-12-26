@@ -447,7 +447,7 @@ Possible values:
 
 - `failed`: the command exited non-zero or was killed by a signal
 - `timeout`: stopped for running longer than [`timeout`](#timeout)
-- `crashed`: still running when the daemon itself was killed (recorded at the next start)
+- `crashed`: still running when the daemon itself was killed (recorded at the next start), or when the [SDK](/sdk/) app running it went away
 - `log_overflow`: hit [`log_max_size`](#log_max_size) under `log_on_full = "kill"`
 - `start_failed`: a service gave up after too many fast restarts (see [`restart_attempts`](/configuration/services/#restart_attempts))
 - `unhealthy`: a service instance was stopped for failing its [`health_check`](/configuration/services/#health_check)
@@ -458,7 +458,7 @@ Possible values:
 - `missed`: a scheduled firing was skipped while the daemon was down
 - `stopped`: an operator stopped the run
 - `daemon_stopped`: still running when the daemon shut down
-- `skipped`: dropped because a run was already going under [`on_overlap = "skip"`](#on_overlap)
+- `skipped`: dropped because a run was already going under [`on_overlap = "skip"`](#on_overlap), skipped by an [SDK](/sdk/) app, or no app was connected to run it
 - `queue_full`: dropped because the queue already held [`max_queued`](#max_queued) runs
 - `dst_skipped`: the second of two identical firings when the clock falls back for DST
 - `output:<regex>`: a line of stdout or stderr matched the regex, even if the command exited 0. See [Output patterns](#output-patterns).

@@ -29,9 +29,12 @@ const (
 	ReasonFailed  EndReason = "failed"
 	ReasonStopped EndReason = "stopped"
 	ReasonTimeout EndReason = "timeout"
+	// ReasonCrashed: whatever ran it went away first. The daemon was killed (found at
+	// the next boot), or the SDK app disconnected.
 	ReasonCrashed EndReason = "crashed"
 	// ReasonSkipped: the concurrency policy rejected the run before it executed,
-	// in the daemon or in an SDK app whose previous callback ignored its stop.
+	// in the daemon or in an SDK app whose previous callback ignored its stop, or
+	// no app was connected to run it.
 	// Apart from ReasonFailed so overlap doesn't count as a failure. Its exit code
 	// is -1, as for every reason where nothing executed.
 	ReasonSkipped EndReason = "skipped"
@@ -172,7 +175,7 @@ type Run struct {
 	// StreakID is the first run of the streak a skipped run (IsSkip) belongs to;
 	// nil for every other run.
 	StreakID   *string `json:"streakId,omitempty" doc:"On a skipped run: the ID of the first run in its streak of consecutive skipped runs. Absent on other runs."`
-	SkipReason *string `json:"skipReason,omitempty" doc:"Why the app skipped the run, as the SDK reported it. Absent when the daemon skipped it."`
+	SkipReason *string `json:"skipReason,omitempty" doc:"Why the run was skipped: what the SDK reported, or that no app was connected. Absent when the daemon skipped it for another reason."`
 	// ChatID is set once an agent worked in the run: the run that started the
 	// chat, which is this run unless it is a reply.
 	ChatID *string `json:"chatId,omitempty" doc:"Set when an AI agent worked in this run: the ID of the run that started the chat. Equals the run's own ID unless it is a reply."`

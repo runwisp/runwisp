@@ -1291,7 +1291,7 @@ export interface components {
             /** Format: int64 */
             retryAttempt: number;
             retryOfRunId?: string;
-            /** @description Why the app skipped the run, as the SDK reported it. Absent when the daemon skipped it. */
+            /** @description Why the run was skipped: what the SDK reported, or that no app was connected. Absent when the daemon skipped it for another reason. */
             skipReason?: string;
             /** @description Set when a collapsed list shows this run for a streak of more than one skipped run. */
             skipStreak?: components["schemas"]["SkipStreak"];
@@ -1729,7 +1729,7 @@ export interface components {
             /** Format: int64 */
             retryAttempt: number;
             retryOfRunId?: string;
-            /** @description Why the app skipped the run, as the SDK reported it. Absent when the daemon skipped it. */
+            /** @description Why the run was skipped: what the SDK reported, or that no app was connected. Absent when the daemon skipped it for another reason. */
             skipReason?: string;
             /** @description Set when a collapsed list shows this run for a streak of more than one skipped run. */
             skipStreak?: components["schemas"]["SkipStreak"];

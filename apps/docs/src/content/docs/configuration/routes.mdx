@@ -59,7 +59,7 @@ The outcomes to match. Uses the same names as `failures`:
 - `succeeded`: a run exits `0`
 - `failed`: a run exits non-zero or is killed by a signal
 - `timeout`: stopped by [`timeout`](/configuration/tasks/#timeout)
-- `crashed`: still running when the daemon itself was killed
+- `crashed`: still running when the daemon itself was killed, or when the [SDK](/sdk/) app running it went away
 - `log_overflow`: stopped by `log_on_full = "kill"`
 - `unhealthy`: a service instance stopped for failing its [`health_check`](/configuration/services/#health_check)
 - `container_down`: nothing ran, because the container a [`compose_mode = "exec"`](/configuration/tasks/#compose_mode) command runs in was not running (since 1.13)

@@ -441,6 +441,10 @@ func (r *RoutingExecutor) startBackend(ctx context.Context, backend Backend, tas
 		if _, down := errors.AsType[*containerDownError](err); down {
 			result.KillReason = model.ReasonContainerDown
 		}
+		// A service stays failed, so that restart = "on_failure" keeps trying.
+		if errors.Is(err, ErrNoApp) && !task.Kind.IsService() {
+			result.KillReason, result.SkipReason = model.ReasonSkipped, ErrNoApp.Error()
+		}
 		return nil, result
 	}
 	if proc.Notice != "" {

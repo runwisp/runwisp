@@ -802,7 +802,7 @@
             "type": "string"
           },
           "skipReason": {
-            "description": "Why the app skipped the run, as the SDK reported it. Absent when the daemon skipped it.",
+            "description": "Why the run was skipped: what the SDK reported, or that no app was connected. Absent when the daemon skipped it for another reason.",
             "type": "string"
           },
           "skipStreak": {
@@ -1769,7 +1769,7 @@
             "type": "string"
           },
           "skipReason": {
-            "description": "Why the app skipped the run, as the SDK reported it. Absent when the daemon skipped it.",
+            "description": "Why the run was skipped: what the SDK reported, or that no app was connected. Absent when the daemon skipped it for another reason.",
             "type": "string"
           },
           "skipStreak": {

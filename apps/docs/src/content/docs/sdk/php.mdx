@@ -298,12 +298,17 @@ up to 30 seconds between attempts.
 On `SIGTERM` or Ctrl-C, the worker stops taking runs, waits for the running
 ones and stops its services, then exits with `143` or `130`. If another worker
 is running, it takes over. Otherwise RunWisp stops. A second signal stops the
-runs at once. This needs `ext-pcntl`.
+runs at once.
+
+This needs `ext-pcntl`, which the official `php` Docker images leave out: add it
+with `docker-php-ext-install pcntl`. Without it, the worker logs a warning when it
+starts, and a signal ends it at once.
 
 When the last worker exits without that, RunWisp stops 10 seconds later, so a
-worker that restarts finds it still running. Runs that were in progress fail
-with `the app disconnected`. A run that fires while no worker is running waits
-up to 10 seconds for one, then fails with `no app is connected`.
+worker that restarts finds it still running. Runs that were in progress end as
+`crashed`, though their processes may go on until they finish. A task that fires
+while no worker takes runs waits up to 10 seconds for one, then ends as `skipped`
+with `no app is connected`.
 
 In Docker, run the worker with an init (`docker run --init`, or
 `init: true` in Compose), so the processes it starts are reaped.

@@ -103,7 +103,7 @@ that comes while the last one is still going starts anyway. The tasks get
 ## Shut down cleanly
 
 On `SIGTERM` and Ctrl-C, `next start` exits right away. A run in progress then
-fails with `the app disconnected`, and RunWisp stops 10 seconds later. To let
+ends as `crashed`, and RunWisp stops 10 seconds later. To let
 runs finish first, set `NEXT_MANUAL_SIG_HANDLE`, which turns on
 [`exitOnSignal`](/sdk/javascript/#exitonsignal) in the example above. Like
 Next, the example treats any value as set, `false` included:
