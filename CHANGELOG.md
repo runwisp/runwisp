@@ -33,8 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The `failed` filter in the TUI finds every run that counts as a failure, `container_down` and `agent_failed` included.
 - `runwisp import supervisord -` refuses empty input, and the hint about a custom `[daemon].include` no longer names the wrong importer.
 - A task whose agent waits for your approval shows `?` in the task list on the TUI dashboard, as in the sidebar.
-- RunWisp notices right away when a PHP worker is gone, even while a run it started is still going, so the next worker takes over at once. Without `ext-pcntl`, the worker says at start that stopping it can't wait for running tasks.
-- A task that fires while no SDK app is there to run it ends as `skipped`, and a run whose app went away ends as `crashed`. Both used to end as `failed`.
+- Killing an SDK app no longer records false `failed` runs: runs it had going end as `crashed`, and tasks with no app to run them as `skipped`.
 
 ## [1.15.0] - 2026-12-24
 
