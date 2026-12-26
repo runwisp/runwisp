@@ -10,8 +10,6 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/views/dashboard"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/views/execlist"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/views/home"
-	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/views/logfind"
-	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/views/logsearch"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/views/notifications"
 )
 
@@ -582,15 +580,6 @@ func handleKeyDownHome(m Model) (Model, tea.Cmd, bool) {
 	return m, nil, true
 }
 
-// canOpenLogSearch: log search needs a task in scope, from an exec view or the
-// sidebar.
-func (m Model) canOpenLogSearch() bool {
-	if m.currentRun() != nil {
-		return true
-	}
-	return m.sidebar.ActiveTask() != ""
-}
-
 // focusedTaskName prefers an open exec view's task over the sidebar selection. ""
 // when no task is in focus.
 func (m Model) focusedTaskName() string {
@@ -601,16 +590,6 @@ func (m Model) focusedTaskName() string {
 		return m.dashboardTask()
 	}
 	return m.sidebar.ActiveTask()
-}
-
-func (m Model) openLogSearch() Model {
-	taskName := m.focusedTaskName()
-	if taskName == "" {
-		return m
-	}
-	ls := logsearch.New(m.streams.client, taskName)
-	m.logSearch = &ls
-	return m
 }
 
 // runListFocused: a run list is focused with no exec view open. Only then do the
@@ -704,74 +683,4 @@ func (m Model) handleSidebarFilterKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) 
 	}
 	m.sidebar.FilterKey(msg)
 	return m, nil
-}
-
-func (m Model) handleLogSearchKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
-	if msg.String() == "esc" {
-		m.logSearch = nil
-		return m, nil
-	}
-	newLS, cmd := m.logSearch.Update(msg)
-	m.logSearch = &newLS
-	return m, cmd
-}
-
-func handleKeyPrevMatch(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
-	if m.execView != nil && m.logFind != nil {
-		return m, m.logFind.Prev(), true
-	}
-	return m, nil, false
-}
-
-// handleKeyFind opens the find bar, or puts the cursor back in an active one.
-func handleKeyFind(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
-	if m.execView == nil || m.execView.ShowsChat() || m.panelFocus == uikit.PanelSidebar {
-		return m, nil, false
-	}
-	if m.logFind != nil {
-		return m, m.logFind.Edit(), true
-	}
-	ev := m.execView
-	lf := logfind.New(m.streams.client, ev.Run.TaskName, ev.Run.ID)
-	m.setLogFind(&lf)
-	return m, nil, true
-}
-
-// findTakesKey: every key but ctrl+c while the query is edited, and
-// home/end/pgup/pgdown whenever a find is active.
-func (m Model) findTakesKey(msg tea.KeyPressMsg) bool {
-	if m.logFind == nil {
-		return false
-	}
-	switch msg.String() {
-	case keyCtrlC:
-		return false
-	case "home", "end", "pgup", "pgdown":
-		return true
-	}
-	return m.logFind.Editing()
-}
-
-func (m Model) handleLogFindKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
-	if msg.String() == "esc" {
-		m.setLogFind(nil)
-		return m, nil
-	}
-	newLF, cmd := m.logFind.Update(msg)
-	m.setLogFind(&newLF)
-	return m, cmd
-}
-
-// handleLogSearchSelect opens the hit's run and records the line the pane should
-// land on once its buffer is ready.
-func (m Model) handleLogSearchSelect(msg logsearch.SelectMsg) (tea.Model, tea.Cmd) {
-	m.logSearch = nil
-	m.pendingHighlight = msg.Line
-	m.pendingHighlightRun = msg.RunID
-	if m.currentRun() != nil && m.execView.Run.ID == msg.RunID {
-		// Already open: jump now, or page older lines in towards the hit.
-		m.execView.ShowLog = true
-		return m, m.resolvePendingHighlight(msg.RunID)
-	}
-	return m, m.openRunByID(msg.RunID)
 }

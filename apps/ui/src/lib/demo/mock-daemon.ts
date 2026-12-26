@@ -6,7 +6,13 @@
 // (triggered runs replay an earlier run's log, cron tasks fire on time, system
 // samples tick). State lives in this tab only and resets on reload.
 
-import { generateUlid, type Run, type Task } from "@runwisp/common";
+import {
+    generateUlid,
+    type AppEventData,
+    type AppEventName,
+    type Run,
+    type Task,
+} from "@runwisp/common";
 import { isRecord } from "#lib/utils/parse.ts";
 import { listRuns, runActivity, runSummary, selectRuns } from "./runs-query";
 import type { LogLine, MetricsSample, Notification, Snapshot } from "./snapshot";
@@ -230,7 +236,7 @@ export class MockDaemon {
 
     // --- live feed -------------------------------------------------------
 
-    #emit(event: string, data: unknown): void {
+    #emit<N extends AppEventName>(event: N, data: AppEventData<N>): void {
         this.#eventId++;
         for (const send of this.#appSubs) send(event, data, this.#eventId);
     }

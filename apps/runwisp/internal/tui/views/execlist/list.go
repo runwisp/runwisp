@@ -35,9 +35,8 @@ type ExecList struct {
 	height     int
 	focused    bool
 	hoveredRow int // -1 = no hover
-	// instanceCount resolves a task's configured instance count, for the #N suffix.
-	// Nil means no suffix.
-	instanceCount func(taskName string) int
+	// instances holds each service's configured instance count, see SetTasks.
+	instances map[string]int
 	// liveUsage and liveLines hold each running run's usage and printed lines, by run
 	// ID.
 	liveUsage map[string]model.ResourceUsage
@@ -52,9 +51,19 @@ func NewExecList(w *ExecWindow) ExecList {
 	return ExecList{window: w, hoveredRow: -1, selected: make(map[string]struct{})}
 }
 
-func (e *ExecList) SetInstanceCountLookup(fn func(taskName string) int) {
-	e.instanceCount = fn
+// SetTasks must follow every reload: it decides the #N suffix, and which runs are
+// a service's.
+func (e *ExecList) SetTasks(tasks []model.Task) {
+	e.instances = make(map[string]int)
+	for i := range tasks {
+		if tasks[i].Kind.IsService() {
+			e.instances[tasks[i].Name] = max(tasks[i].Instances, 1)
+		}
+	}
 }
+
+// Instances is a service's configured instance count, 0 for a non-service.
+func (e *ExecList) Instances(task string) int { return e.instances[task] }
 
 func (e *ExecList) SetLive(usage map[string]model.ResourceUsage, lines map[string]int64) {
 	e.liveUsage, e.liveLines = usage, lines
@@ -308,7 +317,7 @@ func (e *ExecList) buildRowText(item *uikit.ExecListItem, rowIdx int, cw colWidt
 		return rowStyle.Render("  " + padCell("loading…", cw.rowWidth()-2))
 	}
 	usual := baselines[item.Run.TaskName]
-	if e.instanceCount != nil && e.instances(item.Run.TaskName) > 0 {
+	if e.instances[item.Run.TaskName] > 0 {
 		usual.duration = nil // a service staying up longer is no warning
 	}
 	cpu, mem := usageCells(&item.Run, e.liveUsage, usual.usage, isCursor)
@@ -437,14 +446,7 @@ func statusGlyph(status string) string {
 }
 
 func (e *ExecList) taskCell(run model.Run) string {
-	return model.InstanceLabel(run.TaskName, run.InstanceIndex, e.instances(run.TaskName))
-}
-
-func (e *ExecList) instances(task string) int {
-	if e.instanceCount == nil {
-		return 1
-	}
-	return e.instanceCount(task)
+	return model.InstanceLabel(run.TaskName, run.InstanceIndex, e.instances[run.TaskName])
 }
 
 // stamp is row i's start time, dated on the first row of each day. In a scoped
@@ -459,7 +461,7 @@ func (e *ExecList) stamp(run model.Run, i int, isCursor bool) stamp {
 	case s.date == "":
 		s.date = "Today"
 	}
-	if task := e.window.CurrentFilter().TaskName; task != "" && e.instances(task) > 1 {
+	if task := e.window.CurrentFilter().TaskName; task != "" && e.instances[task] > 1 {
 		s.suffix = fmt.Sprintf(" %-3s", fmt.Sprintf("#%d", run.InstanceIndex+1))
 	}
 	s.dateFg, s.ageFg = uikit.ColorTextDim, uikit.ColorTextMuted
@@ -475,7 +477,7 @@ func (e *ExecList) timeColWidth() int {
 	if task == "" {
 		return 0
 	}
-	if e.instanceCount != nil && e.instanceCount(task) > 1 {
+	if e.instances[task] > 1 {
 		return timeColW + instanceSuffixW
 	}
 	return timeColW

@@ -58,7 +58,7 @@ func agentFollows(task *model.Task, run *model.Run, result *ExecuteResult) bool 
 	}
 	ended := *run
 	ended.EndReason, ended.Exit, ended.OutputMatched = &reason, &result.ExitCode, result.OutputMatched
-	return run.TriggeredBy == model.TriggeredByStation || !retry.ShouldRetry(task, &ended)
+	return !retry.ShouldRetry(task, &ended)
 }
 
 // runAgent runs one turn: on the task's prompt, after its command when cmd is

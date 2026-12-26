@@ -6,14 +6,12 @@ package tui
 import (
 	"cmp"
 	"fmt"
-	"net/url"
 	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/apiclient"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
-	"github.com/runwisp/runwisp/apps/runwisp/internal/netguard"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/views/chatpane"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/views/dashboard"
@@ -191,9 +189,7 @@ func NewModel(cfg TUIConfig) Model {
 		readOnly:         cfg.Client != nil && cfg.Client.ReadOnly(),
 	}
 	m.sidebar.ReadOnly = m.readOnly
-	// serviceInstances reads only the immutable info.Tasks snapshot, so this closure
-	// stays correct across the value-copied model.
-	m.execList.SetInstanceCountLookup(m.serviceInstances)
+	m.execList.SetTasks(cfg.Info.Tasks)
 	m.applyLocation()
 	return m
 }
@@ -235,7 +231,7 @@ func (m *Model) openExecView(run *model.Run) tea.Cmd {
 	ev.Loc = m.loc
 	ev.TaskIsService = m.isService(run.TaskName)
 	ev.ReadOnly = m.readOnly
-	ev.InstanceCount = m.serviceInstances(run.TaskName)
+	ev.InstanceCount = m.execList.Instances(run.TaskName)
 	ev.SetServiceStopped(m.info.StoppedServices[run.TaskName])
 	ev.Usage = m.runUsage(run.ID)
 	// A search hit is in the log.
@@ -535,18 +531,6 @@ func (m *Model) isService(name string) bool {
 	return task != nil && task.Kind.IsService()
 }
 
-// serviceInstances is the configured instance count, 0 for a non-service.
-func (m *Model) serviceInstances(name string) int {
-	task := m.taskDisplayByName(name)
-	if task == nil || !task.Kind.IsService() {
-		return 0
-	}
-	if task.Instances < 1 {
-		return 1
-	}
-	return task.Instances
-}
-
 func (m *Model) autoOpenService(taskName string) tea.Cmd {
 	if !m.isSingleInstanceService(taskName) {
 		return nil
@@ -594,20 +578,7 @@ func (m *Model) handleBusyTasks(msg uikit.BusyTasksMsg) tea.Cmd {
 // resolveTaskName picks the task to act on. An open exec view wins, since the
 // sidebar doesn't know a run opened from Home.
 func (m *Model) resolveTaskName() string {
-	if m.currentRun() != nil {
-		return m.execView.Run.TaskName
-	}
-	if m.panelFocus == uikit.PanelMain {
-		if m.onDashboard() {
-			return m.dashboardTask()
-		}
-		return m.sidebar.ActiveTask()
-	}
-	name := m.sidebar.CursorTaskName()
-	if name == "" {
-		name = m.sidebar.ActiveTask()
-	}
-	return name
+	return cmp.Or(m.inspectTaskName(), m.sidebar.ActiveTask())
 }
 
 func (m *Model) copyExecField(field execlist.HeaderFocusItem) tea.Cmd {
@@ -658,71 +629,6 @@ func (m *Model) activateHomeField() tea.Cmd {
 	default:
 		return nil
 	}
-}
-
-// openWebUI opens the browser with a launch ticket, or offers the URL to copy
-// without a graphical session.
-func (m *Model) openWebUI() tea.Cmd {
-	return m.openLaunchURL("/")
-}
-
-// downloadExecLog opens the raw-log endpoint in the browser with a single-use
-// launch ticket, with the same fallbacks as openWebUI.
-func (m *Model) downloadExecLog() tea.Cmd {
-	if m.currentRun() == nil {
-		return nil
-	}
-	run := m.execView.Run
-	if run.ID == "" {
-		return nil
-	}
-	target := fmt.Sprintf("/api/runs/%s/log/raw", url.PathEscape(run.ID))
-	return m.openLaunchURL(target)
-}
-
-// openLaunchURL opens target (a same-origin path, default "/") with a launch
-// ticket. A ticket redeems into a full session, so when it would travel in clear
-// text over the network, a confirm dialog comes first.
-func (m *Model) openLaunchURL(target string) tea.Cmd {
-	if m.launchTicketFunc == nil {
-		return nil
-	}
-	if target == "" {
-		target = "/"
-	}
-	base := m.info.WebURL()
-	if isInsecureRemoteURL(base) {
-		return m.showDangerConfirm(
-			"Insecure connection",
-			fmt.Sprintf("The Web UI at\n%s\nuses unencrypted HTTP. Opening it sends a single-use\nsession ticket in clear text over the network.\n\nContinue anyway?", base),
-			m.launchBrowserCmd(base, target),
-		)
-	}
-	return m.launchBrowserCmd(base, target)
-}
-
-// launchBrowserCmd mints a launch ticket and opens or offers the URL.
-func (m *Model) launchBrowserCmd(base, target string) tea.Cmd {
-	ticketFunc := m.launchTicketFunc
-	return func() tea.Msg {
-		ticket, err := ticketFunc()
-		if err != nil {
-			return uikit.OpenBrowserMsg{Err: err}
-		}
-		launchURL := fmt.Sprintf("%s/api/auth/launch-ticket?ticket=%s&redirect=%s",
-			strings.TrimRight(base, "/"), ticket, url.QueryEscape(target))
-		return browseMsg(launchURL)
-	}
-}
-
-// isInsecureRemoteURL reports an http:// URL to a non-loopback host, where a
-// launch ticket would be exposed on the network.
-func isInsecureRemoteURL(base string) bool {
-	u, err := url.Parse(base)
-	if err != nil || u.Scheme != "http" {
-		return false
-	}
-	return !netguard.IsLoopbackHost(u.Hostname())
 }
 
 func (m *Model) logActionResult(action, taskName string, err error) {

@@ -2,136 +2,105 @@
 # SPDX-FileCopyrightText: PoppyCake, s.r.o.
 # SPDX-License-Identifier: GPL-3.0-or-later
 title: From systemd
-description: Convert systemd .service and .timer units into runwisp.toml with runwisp import systemd. How each directive maps, and what needs a human.
+description: Move a systemd service or timer into runwisp.toml by hand. Which directive becomes which key, and what RunWisp has no equal for.
 head:
     - tag: title
-      content: "Migrate a systemd service to RunWisp: convert a .service unit in one command"
+      content: "Move a systemd service or timer to RunWisp"
 ---
 
-`runwisp import systemd` converts `.service` and `.timer` units into
-`runwisp.toml`. A `Type=oneshot` unit becomes a [task](/configuration/tasks/)
-that runs when the daemon starts. Any other unit becomes a
-[service](/configuration/services/). A timer and the service it starts become
-one scheduled task, see [Timers](#timers).
+You move a systemd unit by writing a few lines of TOML. A service that stays up
+becomes a [service](/configuration/services/). A timer and the unit it starts
+become one [task](/configuration/tasks/).
 
-## Convert a unit
+## Check what you would lose
 
-```bash
-runwisp import systemd /etc/systemd/system/myapp.service -o runwisp.toml
-runwisp validate
-```
+RunWisp has no equal for the directives below. If a unit depends on one, leave
+it in systemd. Both can run side by side, each with its own jobs.
 
-A bare unit name such as `myapp.service` also works: it is looked up where
-systemd keeps units.
+- **Sandboxing**: `ProtectSystem=`, `PrivateTmp=`, `NoNewPrivileges=`,
+  `CapabilityBoundingSet=` and similar. The process gets more access than the
+  unit allowed.
+- **`DynamicUser=`**: without a [`user`](/configuration/tasks/#user), the
+  command runs as the daemon's user, which is root for the system service.
+- **Socket activation**: the program must open its own port.
+- **Readiness**: `Type=notify` and `WatchdogSec=`. A
+  [`health_check`](/configuration/services/#health_check) covers some of these
+  cases.
+- **Limits** other than memory and CPU: `LimitNOFILE=`, `LimitNPROC=`,
+  `OOMScoreAdjust=`, `Nice=`. You can set some of them in the `run` command, for
+  example with `ulimit -n 4096`.
+- **Dependencies on other units**: `After=`, `Requires=` and `BindsTo=` on a
+  mount or on a unit that stays in systemd. Check for it in `run`, as the
+  [timer example](#a-timer) does.
 
-Drop-ins are applied the way systemd applies them: every `NAME.service.d/*.conf`
-next to the unit and in `/etc/systemd/system`, `/run/systemd/system` and
-`/usr/lib/systemd/system`. That includes the overrides `systemctl edit` writes.
+## A service
 
-Given `tempoledger.service`:
+`systemctl cat shop.service` prints the unit with its drop-ins:
 
 ```ini
 [Unit]
-Description=Tempo Ledger API
+Description=Shop API
 
 [Service]
-Type=simple
-ExecStart=/usr/local/bin/bun run start
-WorkingDirectory=/srv/tempoledger
+ExecStart=/usr/bin/node server.js
+WorkingDirectory=/srv/shop
 User=deploy
 Group=deploy
-Environment=NODE_ENV=production
 Environment=PORT=3000
+EnvironmentFile=/etc/shop.env
 Restart=always
+RestartSec=5
 TimeoutStopSec=30
-KillSignal=SIGTERM
+MemoryMax=512M
 
 [Install]
 WantedBy=multi-user.target
 ```
 
-you get:
+The same service in RunWisp:
 
 ```toml title="runwisp.toml"
-[services.tempoledger]
-description = "Tempo Ledger API"
-run = "/usr/local/bin/bun run start"
-working_dir = "/srv/tempoledger"
+[services.shop]
+description   = "Shop API"
+run           = "/usr/bin/node server.js"
+working_dir   = "/srv/shop"
+user          = "deploy:deploy"
+env_file      = "/etc/shop.env"
+restart_delay = "5s"
 graceful_stop = "30s"
-stop_signal = "SIGTERM"
-user = "deploy:deploy"
+max_memory    = "512MB"
 
-[services.tempoledger.env]
-NODE_ENV = "production"
+[services.shop.env]
 PORT = "3000"
 ```
 
-The name comes from the file name. A piped-in unit has no file name, so it
-gets a placeholder name and a note to rename it. A summary on stderr lists
-every unit and anything that needs a look.
+| systemd               | runwisp.toml                                                    | Notes                                                                                                                                   |
+| --------------------- | --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `ExecStart=`          | [`run`](/configuration/services/#run)                           | Runs in a shell, so quote characters such as `*` and `;`. Fill in `%i`, `%h` and similar yourself.                                      |
+| `ExecStartPre=`       | [`run`](/configuration/services/#run)                           | Put it before the main command: `setup && server`.                                                                                      |
+| `WorkingDirectory=`   | [`working_dir`](/configuration/services/#working_dir)           |                                                                                                                                         |
+| `User=`, `Group=`     | [`user`](/configuration/services/#user)                         | `user:group`. The daemon must run as root to switch users.                                                                              |
+| `Environment=`        | [`env`](/configuration/services/#env)                           | If a variable is also in the file, `env` wins. In systemd the file wins.                                                                |
+| `EnvironmentFile=`    | [`env_file`](/configuration/services/#env_file)                 | One file, and it must exist.                                                                                                            |
+| `Restart=`            | [`restart`](/configuration/services/#restart)                   | `always` is the default. `on-failure` is `"on_failure"`. `no`, which is what systemd uses when the line is missing, is `"never"`.       |
+| `RestartSec=`         | [`restart_delay`](/configuration/services/#restart_delay)       | The wait grows after each failed start. Set [`restart_backoff = "constant"`](/configuration/services/#restart_backoff) for a fixed one. |
+| `StartLimitBurst=`    | [`restart_attempts`](/configuration/services/#restart_attempts) | Counts failed starts in a row, not starts within a time window.                                                                         |
+| `TimeoutStopSec=`     | [`graceful_stop`](/configuration/services/#graceful_stop)       | Raise [`shutdown_timeout`](/configuration/daemon/#shutdown_timeout) to at least this value too, or a daemon shutdown cuts it short.     |
+| `KillSignal=`         | [`stop_signal`](/configuration/services/#stop_signal)           |                                                                                                                                         |
+| `UMask=`              | [`umask`](/configuration/services/#umask)                       |                                                                                                                                         |
+| `MemoryMax=`          | [`max_memory`](/configuration/services/#max_memory)             | Write `512M` as `"512MB"`.                                                                                                              |
+| `CPUQuota=`           | [`max_cpus`](/configuration/services/#max_cpus)                 | `150%` is `1.5`.                                                                                                                        |
+| `After=`, `Requires=` | [`depends_on`](/configuration/services/#depends_on)             | Only for other RunWisp services, and only for the start order at boot.                                                                  |
+| `OnFailure=`          | [`notify`](/notifications/)                                     |                                                                                                                                         |
+| `[Install]`           | _(not needed)_                                                  | Services start with the daemon. Set [`autostart = false`](/configuration/services/#autostart) to keep one stopped.                      |
 
-If you already have a `runwisp.toml`, use `--write` instead of `-o`; see
-[Staging and promoting](/coming-from/cron/#staging-and-promoting). All flags are
-in the [CLI reference](/reference/cli/#runwisp-import).
+A `Type=oneshot` unit that runs at boot is a task with
+[`run_on_start = "boot"`](/configuration/tasks/#run_on_start). A `Type=forking`
+program must run in the foreground.
 
-## Disable the unit
+## A timer
 
-The import doesn't stop or disable anything. If systemd and RunWisp both run
-the same process, you get two copies competing for the same port or queue. The summary
-ends with the command that disables the units you imported. Run it before
-RunWisp starts them:
-
-```bash
-sudo systemctl disable --now myapp.service
-```
-
-`--now` stops it immediately; `disable` keeps it from starting on boot. You can
-move a few units at a time, but never leave one enabled in both.
-`runwisp service install` lists units that are still enabled under the name of
-a task. There is no `takeover` for systemd units.
-
-To go back, re-enable the units with `sudo systemctl enable --now NAME`, delete
-their blocks from `runwisp.d/imported.toml` (or `runwisp.toml`, once promoted),
-and run `runwisp reload`.
-
-## How the pieces map
-
-| systemd              | runwisp.toml                                                                      | Notes                                                                                                                    |
-| -------------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `Type=oneshot`       | `[tasks.NAME]` with [`run_on_start = "boot"`](/configuration/tasks/#run_on_start) | Runs once per boot.                                                                                                      |
-| any other `Type`     | `[services.NAME]`                                                                 | See `Restart=` below.                                                                                                    |
-| `ExecStart`          | [`run`](/configuration/services/#run)                                             | One command. `@ - + !` prefixes are removed, with a note. Arguments with shell characters such as `*` or `;` are quoted. |
-| `WorkingDirectory`   | [`working_dir`](/configuration/services/#working_dir)                             |                                                                                                                          |
-| `User` (+ `Group`)   | [`user`](/configuration/services/#user)                                           | Combined as `user:group`. The daemon must run as root to switch users.                                                   |
-| `Environment`        | [`env`](/configuration/services/#env)                                             | Every line is kept.                                                                                                      |
-| `EnvironmentFile`    | [`env_file`](/configuration/services/#env_file)                                   | Only the first file. A `-` file that doesn't exist is left out.                                                          |
-| `TimeoutStopSec`     | [`graceful_stop`](/configuration/services/#graceful_stop)                         | `0` (no timeout) is left out with a note.                                                                                |
-| `TimeoutStartSec`    | [`timeout`](/configuration/tasks/#timeout)                                        | `Type=oneshot` only. On other types it only bounds startup and is dropped.                                               |
-| `StandardOutput`     | _(not needed)_                                                                    | Output goes to the run's log. A `file:` or `append:` target gets a note.                                                 |
-| `Restart`            | [`restart`](/configuration/services/#restart)                                     | See below.                                                                                                               |
-| `KillSignal`         | [`stop_signal`](/configuration/services/#stop_signal)                             |                                                                                                                          |
-| `MemoryMax`          | [`max_memory`](/configuration/tasks/#max_memory)                                  | A percentage is left out with a note.                                                                                    |
-| `CPUQuota`           | [`max_cpus`](/configuration/tasks/#max_cpus)                                      | `150%` becomes `1.5`.                                                                                                    |
-| `[Unit] Description` | [`description`](/configuration/services/#description)                             |                                                                                                                          |
-| `[Install]`          | _(not needed)_                                                                    | Services start with the daemon. See below.                                                                               |
-
-RunWisp starts services when the daemon starts. To keep one stopped at boot,
-set [`autostart = false`](/configuration/services/#autostart). For start order,
-use [`depends_on`](/configuration/services/#depends_on).
-
-## Timers
-
-**since**: `1.8`
-
-Pass the `.timer` file. The import reads the service it starts from the timer's
-`Unit=`, or else `NAME.service` next to it, and writes one task named after the
-timer:
-
-```bash
-runwisp import systemd /etc/systemd/system/backup.timer -o runwisp.toml
-```
-
-Given `backup.timer` and `backup.service`:
+`backup.timer` and the `backup.service` it starts:
 
 ```ini
 # backup.timer
@@ -140,74 +109,62 @@ OnCalendar=Mon..Fri *-*-* 03:30:00
 Persistent=true
 
 # backup.service
+[Unit]
+Requires=mnt-nas.mount
+After=mnt-nas.mount
+
 [Service]
 Type=oneshot
 ExecStart=/usr/local/bin/backup --all
 ```
 
-you get:
+become one task:
 
 ```toml title="runwisp.toml"
 [tasks.backup]
-run = "/usr/local/bin/backup --all"
-cron = "30 3 * * 1-5"
+run        = "mountpoint -q /mnt/nas && /usr/local/bin/backup --all"
+cron       = "30 3 * * 1-5"
+on_overlap = "skip"
 ```
 
-If you also pass the service, it isn't imported a second time. Disable the
-timer, not the service: `sudo systemctl disable --now backup.timer`.
+| systemd                                  | runwisp.toml                                                  | Notes                                                                                                                      |
+| ---------------------------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `OnCalendar=`                            | [`cron`](/configuration/tasks/#cron)                          | `daily` is `0 0 * * *` and `weekly` is Monday, `0 0 * * 1`. A zone goes into [`timezone`](/configuration/tasks/#timezone). |
+| `OnUnitActiveSec=`, `OnUnitInactiveSec=` | `cron = "@every 1h"`                                          | Counted from the last scheduled run.                                                                                       |
+| `OnBootSec=`, `OnStartupSec=`            | [`run_on_start = "boot"`](/configuration/tasks/#run_on_start) | Runs without the delay.                                                                                                    |
+| `Persistent=true`                        | _(default)_                                                   | Without it, set [`catch_up = 0`](/configuration/tasks/#catch_up).                                                          |
+| `RandomizedDelaySec=`                    | [`jitter`](/configuration/tasks/#jitter)                      | Spreads out jobs on this machine. It doesn't pick a random time.                                                           |
+| `TimeoutStartSec=`                       | [`timeout`](/configuration/tasks/#timeout)                    |                                                                                                                            |
+| a run still going when the timer fires   | [`on_overlap = "skip"`](/configuration/tasks/#on_overlap)     | systemd doesn't start a second run. RunWisp queues it unless you set this.                                                 |
 
-| systemd                                  | runwisp.toml                                                  | Notes                                                                                     |
-| ---------------------------------------- | ------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `OnCalendar`                             | [`cron`](/configuration/tasks/#cron)                          | `weekly` is Monday. A trailing zone becomes [`timezone`](/configuration/tasks/#timezone). |
-| `OnUnitActiveSec`, `OnUnitInactiveSec`   | `cron = "@every …"`                                           | Counted from the last scheduled run, not from when the unit ran. `1d` becomes `24h`.      |
-| `OnBootSec`, `OnStartupSec`              | [`run_on_start = "boot"`](/configuration/tasks/#run_on_start) | The delay is dropped.                                                                     |
-| `Persistent=true`                        | _(default)_                                                   | Without it, the import sets [`catch_up = 0`](/configuration/tasks/#catch_up).             |
-| `RandomizedDelaySec`                     | [`jitter`](/configuration/tasks/#jitter)                      | The closest match, with a note.                                                           |
-| `OnActiveSec`, `OnClockChange`           | _(dropped)_                                                   | With a note.                                                                              |
-| `AccuracySec`, `WakeSystem`, `[Install]` | _(not needed)_                                                |                                                                                           |
+The other service directives map as in the table above. A calendar with a year,
+or with both a weekday and a date, has no cron form: check the date in `run`.
 
-A timer-run service becomes a task whatever its `Type=`, and `Restart=` is
-ignored, as systemd ignores it. These need a human:
+## Switch over
 
-- **A year or a weekday plus a date.** `OnCalendar=2027-*-* 00:00` and
-  `Mon *-*-01..07` have no cron form. The value is kept under a `# TODO`.
-- **More than one `OnCalendar`.** Only the first is imported. Add a task for
-  each other schedule.
-- **A missing service.** The task gets an empty `run` and a `# TODO`. A timer
-  piped on stdin has no folder to look in, so it always gets one.
+Check the config and the next run times first:
 
-## What needs a human
+```bash
+runwisp validate --explain
+```
 
-Anything that can't be mapped gets a `# TODO` in the TOML and a note on the
-unit's row.
+If systemd and RunWisp both run a job, it runs twice. Disable the old unit, then
+load the new config:
 
-- **`Restart=`.** `always` is RunWisp's default
-  [`restart`](/configuration/services/#restart). `on-failure` becomes
-  `restart = "on_failure"`, and `no` (or none) becomes `restart = "never"`.
-  `on-success`, `on-abnormal`, `on-abort`, and `on-watchdog` have no exact
-  equal, so they land on the closest value with a note.
-- **More than one command.** A task or service has one `run` command. Only the
-  first `ExecStart` is imported; other `ExecStart`, `ExecStartPre`,
-  `ExecStartPost`, and `ExecStop` lines are flagged. Put them into the `run`
-  script, or setup steps into a separate task.
-- **`Type=notify` and `Type=forking`.** RunWisp watches the process it starts
-  and treats it as up at once. Run the program in the foreground if you can.
-- **Sandboxing.** `ProtectSystem`, `PrivateTmp`, `NoNewPrivileges`,
-  `CapabilityBoundingSet`, and similar directives are dropped. The process gets
-  more access than the unit allowed. If that matters, use a container or a
-  restricted user.
-- **Socket activation.** Not supported. The program must open its own port.
-- **Template units.** `%i`, `%I`, `%n`, `%T`, and similar are not filled in.
-  Replace them in the `run` line.
-- **A service a timer starts.** Import the `.timer`. The `.service` on its own
-  runs once per boot, or all the time, instead of on the timer's schedule.
-- **`OnFailure=` and `Condition…=`.** Dropped with a note. Use a
-  [notification route](/notifications/) to hear about failures, and put a
-  condition into the `run` line.
+```bash
+sudo systemctl disable --now backup.timer
+runwisp reload
+```
+
+For a timer, disable the `.timer`, not the `.service`. For a user unit, use
+`systemctl --user` without `sudo`. `runwisp service install` lists system units
+that are still enabled under the name of a task.
+
+To go back, remove the block from `runwisp.toml`, run `runwisp reload`, and
+enable the unit again with `sudo systemctl enable --now backup.timer`.
 
 ## Learn more
 
 - [`[services.*]`](/configuration/services/)
 - [Tasks vs services](/concepts/tasks-vs-services/)
 - [Autostart](/operations/autostart/), to run RunWisp itself under systemd
-- [From cron](/coming-from/cron/), for cron jobs

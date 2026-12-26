@@ -212,28 +212,14 @@ const catchupCountDisplayFloor = 1000
 // countMissedTicks counts the ticks after lastRunTime up to now and returns the
 // latest. It stops at maxCount with truncated=true.
 //
-// A DST fall-back duplicate is walked past: live, fireOnce suppresses it as
-// ReasonDSTSkipped. The rewound hour replays every tick in it (02:00 CEST, 02:30
-// CEST, 02:00 CET, 02:30 CET), so a duplicate need not be adjacent. This must
-// mirror fireOnce's firedHour. @every schedules are exempt, as there.
+// A DST fall-back duplicate is no missed tick: live, fireOnce suppresses it.
 func countMissedTicks(schedule cron.Schedule, lastRunTime, now time.Time, maxCount int) (count int, lastTick time.Time, truncated bool) {
-	fixedInterval := cronspec.IsFixedInterval(schedule)
-	var fired firedHour
-	if !fixedInterval {
-		// Seed with the ticks up to lastRunTime: when the daemon stopped inside a
-		// rewound hour, a later replay duplicates one that already fired.
-		for prev, next := lastRunTime.Add(-maxDSTRewind), schedule.Next(lastRunTime.Add(-maxDSTRewind)); next.After(prev) && !next.After(lastRunTime); prev, next = next, schedule.Next(next) {
-			fired.repeat(wallSecond(next))
+	for at := range cronspec.Fires(schedule, lastRunTime.Location(), lastRunTime) {
+		if at.After(now) {
+			break
 		}
-	}
-	// A zero or non-advancing Next ends the walk instead of spinning.
-	for prev, next := lastRunTime, schedule.Next(lastRunTime); next.After(prev) && !next.After(now); prev, next = next, schedule.Next(next) {
-		if !fixedInterval && fired.repeat(wallSecond(next)) {
-			continue
-		}
-
 		count++
-		lastTick = next
+		lastTick = at
 		if count >= maxCount {
 			return count, lastTick, true
 		}

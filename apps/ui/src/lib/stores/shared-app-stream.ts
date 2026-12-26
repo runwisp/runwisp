@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { parseErrorInfo, type SSEErrorInfo } from "#lib/utils/event-source.ts";
-import { createLogger } from "@runwisp/common";
+import { createLogger, type AppEventName } from "@runwisp/common";
 import { isRecord } from "#lib/utils/parse.ts";
 import { EventManager, type AppEventStream } from "./event-manager";
 import {
@@ -133,7 +133,7 @@ export class SharedAppStream implements AppEventStream {
         return canShare();
     }
 
-    subscribe(eventType: string, handler: EventHandler): () => void {
+    subscribe(eventType: AppEventName, handler: EventHandler): () => void {
         this.#handlers.add(eventType, handler);
 
         this.#ensureStarted();

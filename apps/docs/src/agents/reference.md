@@ -401,10 +401,7 @@ runwisp import pm2 [FILE...] — convert PM2 apps to runwisp.toml; -o/--output -
                                max_memory_restart → max_memory. Reject-as-note: cluster mode's shared port, instances=max (→ 1), watch,
                                cron_restart on a service, wait_ready, env_* blocks, deploy. NO `takeover pm2`
                                (pm2 delete <apps> && pm2 save --force)
-runwisp import systemd [UNIT...] — convert systemd .service and .timer units to runwisp.toml; -o/--output --write --force --dry-run --quiet
-                             — Restart= → [services.*], Type=oneshot → [tasks.*]; name from filename. Reject-as-note:
-                               multiple ExecStart/ExecStartPre/Post, Type=notify|forking, sandboxing, socket activation,
-                               %i templates. NO `takeover systemd` (disable units yourself: systemctl disable --now)
+(no `import systemd`: write units by hand, see /coming-from/systemd/)
 runwisp import ofelia [FILE...] — convert Ofelia jobs (INI config, or a .yml/.yaml compose file with ofelia.* labels, or stdin) to tasks: job-exec (compose label -> compose_file+compose_service+run; INI container -> docker exec), job-run (docker run --rm --init), job-local; no-overlap -> on_overlap=skip; job-service-run/job-compose unsupported; since 1.7
                              — -o writes one standalone file; --write installs the two-tier layout
                                (tasks → machine-owned runwisp.d/imported.toml, root runwisp.toml's

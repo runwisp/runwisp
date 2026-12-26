@@ -45,7 +45,7 @@ type importSource struct {
 	label string
 	// stillRuns warns that importing did not disable the source, so until the
 	// operator turns it off both schedulers run the same jobs. It takes the result to
-	// name the exact units.
+	// name the exact apps.
 	stillRuns func(*importer.Result) []string
 }
 
@@ -84,8 +84,7 @@ var (
 			"RunWisp runs them, or each one runs twice.",
 		),
 	}
-	sourceSystemd = importSource{label: "systemd units", stillRuns: systemdStillRuns}
-	sourcePM2     = importSource{label: "PM2 apps", stillRuns: pm2StillRuns}
+	sourcePM2 = importSource{label: "PM2 apps", stillRuns: pm2StillRuns}
 )
 
 // pm2StillRuns names the apps to delete. --force, because `pm2 save` keeps the old
@@ -101,26 +100,6 @@ func pm2StillRuns(res *importer.Result) []string {
 		"PM2 still runs these apps. Delete them there before RunWisp runs them, or",
 		"each one runs twice:",
 		"  pm2 delete " + strings.Join(apps, " ") + " && pm2 save --force",
-	}
-}
-
-// systemdStillRuns names the units to disable: the timer for a timer import,
-// since its service is static and can't be disabled, else the service. A unit
-// read from stdin has no name to give.
-func systemdStillRuns(res *importer.Result) []string {
-	var units []string
-	for _, it := range res.Items() {
-		if it.Name != "" && (strings.HasSuffix(it.Source, ".timer") || strings.HasSuffix(it.Source, ".service")) {
-			units = append(units, it.Source)
-		}
-	}
-	if len(units) == 0 {
-		units = []string{"<unit>"}
-	}
-	return []string{
-		"systemd still runs these units. Disable them before RunWisp runs them, or",
-		"each one runs twice:",
-		"  sudo systemctl disable --now " + strings.Join(units, " "),
 	}
 }
 

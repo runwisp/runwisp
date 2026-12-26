@@ -151,3 +151,13 @@ func TestWarningsChipClickAndKeyOpenDialog(t *testing.T) {
 		t.Fatal("w with no warnings should fall through")
 	}
 }
+
+func TestHandleDaemonInfo_RescaledServiceUpdatesTheRunList(t *testing.T) {
+	m := newTestModel([]model.Task{{Name: "web", Kind: model.KindService, Instances: 1}})
+	m.handleDaemonInfo(uikit.DaemonInfoMsg{
+		Info: &model.DaemonInfo{Tasks: []model.Task{{Name: "web", Kind: model.KindService, Instances: 3}}},
+	})
+	if got := m.execList.Instances("web"); got != 3 {
+		t.Fatalf("instances after a reload = %d, want 3", got)
+	}
+}

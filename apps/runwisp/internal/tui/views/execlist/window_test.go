@@ -19,13 +19,12 @@ import (
 )
 
 // TestStatusFilterBucketsMirrorWebUI: cycling the TUI's `f` filter to "failed"
-// must send the same multi-status set the web UI uses, not the literal token
-// "failed", so crashed/timeout/log_overflow/start_failed/missed runs stay in the
-// "Failed" view.
+// must send the failure token the web UI sends, not a list of end reasons, so no
+// kind of failure is missing from the "Failed" view.
 func TestStatusFilterBucketsMirrorWebUI(t *testing.T) {
 	cases := map[string][]string{
 		"running": {"pending", "running"},
-		"failed":  {"failed", "crashed", "timeout", "log_overflow", "start_failed", "out_of_memory", "missed"},
+		"failed":  {model.FailureStatusToken},
 		"skipped": {"skipped", "dst_skipped", "queue_full"},
 		"stopped": {"stopped", "daemon_stopped"},
 	}

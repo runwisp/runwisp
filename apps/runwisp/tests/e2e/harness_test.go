@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -674,14 +675,21 @@ func waitForRunCount(t testing.TB, client *apiclient.Client, taskName string, ex
 	return lastTotal
 }
 
+// firstPort is random, so test runs side by side rarely overlap.
+var (
+	firstPort  = rand.Uint32N(12000) //nolint:gosec // test port choice, not security
+	portsTried atomic.Uint32
+)
+
 // reserveTCPPort picks a free port below the kernel's ephemeral range (Linux
 // 32768+, macOS 49152+). An ephemeral port freed here can be handed to any
-// outgoing connection before the daemon binds it; one below the range can't.
+// outgoing connection before the daemon binds it; one below the range can't. Ports
+// are handed out in sequence, so two parallel tests never get the same one.
 func reserveTCPPort(t testing.TB) int {
 	t.Helper()
 
 	for range 100 {
-		port := 20000 + rand.IntN(12000) //nolint:gosec // test port choice, not security
+		port := 20000 + int((firstPort+portsTried.Add(1))%12000)
 		listener, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(port))
 		if err != nil {
 			continue

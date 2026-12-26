@@ -142,6 +142,7 @@ export {
     sameClock,
     type RelativeTimeOptions,
     formatDuration,
+    formatDurationExact,
     formatFullDateTime,
 } from "./utils/format.js";
 export { formatShortId } from "./utils/id.js";

@@ -415,8 +415,8 @@ describe("SharedAppStream", () => {
         const { makeTab } = makeWorld();
         const tab = makeTab();
 
-        const off1 = tab.stream.subscribe("a", () => {});
-        const off2 = tab.stream.subscribe("b", () => {});
+        const off1 = tab.stream.subscribe("run.created", () => {});
+        const off2 = tab.stream.subscribe("system", () => {});
         const first = tab.leaderES();
         expect(first).not.toBeNull();
 
@@ -426,7 +426,7 @@ describe("SharedAppStream", () => {
         expect(first?.readyState).toBe(2); // closed once empty
 
         // Resubscribing spins up a fresh leader connection.
-        tab.stream.subscribe("a", () => {});
+        tab.stream.subscribe("run.created", () => {});
         const second = tab.leaderES();
         expect(second).not.toBeNull();
         expect(second).not.toBe(first);

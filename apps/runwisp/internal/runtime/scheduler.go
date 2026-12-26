@@ -55,7 +55,7 @@ type Scheduler struct {
 	entryIDs    map[string]cron.EntryID
 	// firedTicks holds, per task, the wall-clock seconds already fired in the
 	// current wall hour. A repeat is the DST fall-back duplicate.
-	firedTicks map[string]*firedHour
+	firedTicks map[string]*cronspec.FiredHour
 	// jitterPlans is rebuilt only when a reload changes the task set, so a task
 	// starts at the same place every day. Tasks without jitter are absent.
 	jitterPlans map[string]jitterPlan
@@ -77,33 +77,6 @@ type jitterPlan struct {
 	schedule cron.Schedule
 }
 
-// wallSecond is t's wall-clock reading as a UTC time, so two firings compare equal
-// across a DST offset change. It keeps seconds: with a 6-field spec, :00 and :30
-// of a minute are not duplicates.
-func wallSecond(t time.Time) time.Time {
-	return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), 0, time.UTC)
-}
-
-// firedHour is the wall-clock seconds fired within one wall hour, the span a DST
-// fall-back can repeat.
-type firedHour struct {
-	hour  time.Time
-	ticks map[time.Time]struct{}
-}
-
-// repeat records a firing at wall and reports whether that second already fired in
-// its wall hour. The set resets when the hour changes.
-func (f *firedHour) repeat(wall time.Time) bool {
-	if hour := wall.Truncate(time.Hour); f.ticks == nil || !f.hour.Equal(hour) {
-		f.hour, f.ticks = hour, make(map[time.Time]struct{})
-	}
-	if _, seen := f.ticks[wall]; seen {
-		return true
-	}
-	f.ticks[wall] = struct{}{}
-	return false
-}
-
 // NewScheduler evaluates crons in location; nil means UTC. A nil clock means
 // time.Now.
 func NewScheduler(taskManager RunTrigger, tasks map[string]*model.Task, location *time.Location, clock func() time.Time) *Scheduler {
@@ -119,7 +92,7 @@ func NewScheduler(taskManager RunTrigger, tasks map[string]*model.Task, location
 		taskManager: taskManager,
 		tasks:       tasks,
 		entryIDs:    make(map[string]cron.EntryID),
-		firedTicks:  make(map[string]*firedHour),
+		firedTicks:  make(map[string]*cronspec.FiredHour),
 		jitterPlans: make(map[string]jitterPlan),
 		paused:      make(map[string]time.Time),
 		now:         clock,
@@ -322,10 +295,6 @@ func (scheduler *Scheduler) effectiveSpec(task *model.Task) (string, *time.Locat
 	return cronspec.Resolve(task.Cron, task.Timezone, scheduler.location)
 }
 
-// maxDSTRewind is the furthest a fall-back turns the clock back. Walks start this
-// far early, so they know which ticks a later repeat would duplicate.
-const maxDSTRewind = 2 * time.Hour
-
 // NextFirings returns the next n times after from that the scheduler fires task,
 // with DST gap ticks recovered and repeats dropped as fireOnce does. Fewer when
 // the schedule stops matching. @every counts from from.
@@ -335,21 +304,12 @@ func NextFirings(task *model.Task, defaultLoc *time.Location, from time.Time, n 
 	if err != nil {
 		return nil, err
 	}
-	zoned := zonedSchedule{schedule, loc}
-	fixedInterval := cronspec.IsFixedInterval(schedule)
-	start := from
-	if !fixedInterval {
-		start = from.Add(-maxDSTRewind)
-	}
-	var fired firedHour
 	out := make([]time.Time, 0, n)
-	for next := zoned.Next(start); len(out) < n && !next.IsZero(); next = zoned.Next(next) {
-		if !fixedInterval && fired.repeat(wallSecond(next)) {
-			continue
+	for at := range cronspec.Fires(schedule, loc, from) {
+		if len(out) == n {
+			break
 		}
-		if next.After(from) {
-			out = append(out, next)
-		}
+		out = append(out, at)
 	}
 	return out, nil
 }
@@ -384,7 +344,7 @@ type zonedSchedule struct {
 
 func (z zonedSchedule) Next(t time.Time) time.Time { return z.Schedule.Next(t.In(z.loc)) }
 
-// fireOnce is the cron callback. A DST fall-back duplicate (see firedHour) is
+// fireOnce is the cron callback. A DST fall-back duplicate (see cronspec.FiredHour) is
 // recorded as ReasonDSTSkipped and never executed; fixedInterval tasks are exempt.
 func (scheduler *Scheduler) fireOnce(taskName string, loc *time.Location, fixedInterval bool) {
 	// go-cron's goroutine has no panic recovery: an unguarded panic would crash
@@ -404,10 +364,10 @@ func (scheduler *Scheduler) fireOnce(taskName string, loc *time.Location, fixedI
 	if !fixedInterval {
 		fired, ok := scheduler.firedTicks[taskName]
 		if !ok {
-			fired = &firedHour{}
+			fired = &cronspec.FiredHour{}
 			scheduler.firedTicks[taskName] = fired
 		}
-		duplicate = fired.repeat(wallSecond(nowLocal))
+		duplicate = fired.Repeat(nowLocal)
 	}
 	plan, hasJitter := scheduler.jitterPlans[taskName]
 	scheduler.mutex.Unlock()

@@ -142,6 +142,9 @@ var (
 )
 
 func StatusColor(status string) color.Color {
+	if slices.Contains(model.FailedExecutionReasons, model.EndReason(status)) {
+		return ColorError
+	}
 	switch status {
 	case string(model.PhaseRunning):
 		return ColorRunning
@@ -149,10 +152,6 @@ func StatusColor(status string) color.Color {
 		return ColorSuccess
 	case string(model.PhasePending):
 		return ColorPending
-	case string(model.ReasonFailed), string(model.ReasonCrashed), string(model.ReasonTimeout),
-		string(model.ReasonStartFailed), string(model.ReasonLogOverflow), string(model.ReasonUnhealthy),
-		string(model.ReasonContainerDown), string(model.ReasonAgentFailed), string(model.ReasonOutOfMemory):
-		return ColorError
 	case string(model.ReasonStopped), string(model.ReasonMissed), string(model.ReasonNeedsInput):
 		return ColorWarning
 	default:

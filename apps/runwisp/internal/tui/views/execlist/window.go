@@ -55,13 +55,12 @@ type FetchResult struct {
 var statusFilterCycle = []string{"", "running", "succeeded", "failed", "skipped", "stopped"}
 
 // statusFilterWire expands each label to the run statuses sent to the server.
-// Keep it in sync with STATUS_BUCKETS in the web UI's run-filters.ts. This filters
-// on status, not on a run's is_failure bit.
+// Keep it in sync with STATUS_BUCKETS in the web UI's run-filters.ts.
 var statusFilterWire = map[string]string{
 	"":          "",
 	"running":   "pending,running",
 	"succeeded": "succeeded",
-	"failed":    "failed,crashed,timeout,log_overflow,start_failed,unhealthy,out_of_memory,missed",
+	"failed":    model.FailureStatusToken,
 	"skipped":   "skipped,dst_skipped,queue_full",
 	"stopped":   "stopped,daemon_stopped",
 }

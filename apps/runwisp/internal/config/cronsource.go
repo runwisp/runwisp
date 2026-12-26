@@ -7,7 +7,6 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -254,45 +253,22 @@ func assertSpoolRunnable(path, runAs string) error {
 		"or point include_cron only at your own", path, runAs, os.Geteuid())
 }
 
-// cronOptionsFor decides how to read one crontab, from its path alone:
-// /etc/crontab and cron.d files have a user column, a spool crontab doesn't and
-// its owner is the filename. Trusting that name is only safe because
-// assertCronFileTrusted requires the file to be owned by that account.
+// cronOptionsFor decides how to read one crontab. Trusting the account in its path
+// is only safe because assertCronFileTrusted requires that account to own the file.
+//
+// The name depends on the source, never on how many files matched: a new file in
+// /etc/cron.d must not rename running tasks.
 //
 // Detect stays off, unlike in `runwisp import cron`: its guess about the user
 // column would silently drop an ordinary line like `* * * * * echo ticked`.
-//
-// The host's cron flavor only applies to files the host's cron reads itself.
 func cronOptionsFor(path string, owned importer.Owned) importer.CronOptions {
-	spoolOwner, _ := importer.UserSpoolOwner(path)
-	if importer.AnacronOwnsPath(path) {
-		// The system anacron runs every job as root, so the file must be
-		// root-owned.
-		spoolOwner = "root"
-	}
-	flavor := importer.CronFlavorUnknown
-	var hostStat func(string) (fs.FileInfo, error)
-	if importer.CronOwnsPath(path) {
-		flavor = cronFlavor()
-		// Only a crontab this box's cron reads is guarded by this box's files.
-		hostStat = cronHostStat
-	}
-	// The name depends on the source, never on how many files matched: a new
-	// file in /etc/cron.d must not rename running tasks.
-	suffix, qualify := importer.CronNameSuffix(path)
-	return importer.CronOptions{
-		Flavor:   flavor,
-		HostStat: hostStat,
-		System:   importer.IsSystemCrontabPath(path),
-		User:     spoolOwner,
-		Existing: owned,
-		// Without this, `* * * * * echo hi` in /etc/cron.d would schedule "hi" as
-		// user `echo`.
-		UserExists:   cronUserExists,
-		NameSuffix:   suffix,
-		QualifyNames: qualify,
-		Seed:         hostname(),
-	}
+	opts := importer.CronOptionsForPath(path, cronFlavor, cronHostStat)
+	opts.Existing = owned
+	// Without this, `* * * * * echo hi` in /etc/cron.d would schedule "hi" as user
+	// `echo`.
+	opts.UserExists = cronUserExists
+	opts.Seed = hostname()
+	return opts
 }
 
 // Vars so tests can describe another machine. Never assigned outside tests.

@@ -111,11 +111,9 @@ func TestSchedulerDSTWallClockDedup(t *testing.T) {
 	sched.now = func() time.Time { return secondFire }
 	sched.fireOnce("eu-2am", loc, false)
 
-	wm := time.Date(2026, time.October, 25, 2, 0, 0, 0, time.UTC)
 	fired := sched.firedTicks["eu-2am"]
 	require.NotNil(t, fired)
-	_, ok := fired.ticks[wm]
-	assert.True(t, ok, "firedTicks must hold the 02:00 wall-clock instant on the fall-back day")
+	assert.True(t, fired.Repeat(secondFire.In(loc)), "firedTicks must hold the 02:00 wall-clock instant on the fall-back day")
 }
 
 func TestSchedulerDSTDifferentMinuteFires(t *testing.T) {
@@ -148,11 +146,9 @@ func TestSchedulerDSTDifferentMinuteFires(t *testing.T) {
 	sched.now = func() time.Time { return second }
 	sched.fireOnce("eu-mins", loc, false)
 
-	wm := time.Date(2026, time.October, 25, 2, 1, 0, 0, time.UTC)
 	fired := sched.firedTicks["eu-mins"]
 	require.NotNil(t, fired)
-	_, ok := fired.ticks[wm]
-	assert.True(t, ok, "firedTicks must record the later wall-clock minute when it differs")
+	assert.True(t, fired.Repeat(second.In(loc)), "firedTicks must record the later wall-clock minute when it differs")
 }
 
 // TestSchedulerFireOnce_GoldenTriggerSkipSequence pins down the firing

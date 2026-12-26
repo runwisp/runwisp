@@ -4,13 +4,11 @@
 package tui
 
 import (
-	"fmt"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
-	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/views/execlist"
 )
 
 const doubleClickThreshold = 400 * time.Millisecond
@@ -120,138 +118,4 @@ func (m *Model) showConfirmDialog(title, message string, onConfirm tea.Cmd) tea.
 func (m *Model) showDangerConfirm(title, message string, onConfirm tea.Cmd) tea.Cmd {
 	m.dialogs.Show(dlgConfirm, NewConfirmDialog(title, message, onConfirm).Danger())
 	return nil
-}
-
-// activateHeader is a click on an exec view header item, or Enter on it.
-func (m *Model) activateHeader(item execlist.HeaderFocusItem) tea.Cmd {
-	switch item {
-	case execlist.HeaderFocusBack:
-		m.closeExecView()
-	case execlist.HeaderFocusAction:
-		return m.runExecAction(m.execView.Action())
-	case execlist.HeaderFocusDelete:
-		return m.deleteCurrentRun()
-	case execlist.HeaderFocusStarted, execlist.HeaderFocusDuration, execlist.HeaderFocusID:
-		return m.copyExecField(item)
-	case execlist.HeaderFocusParams:
-		m.showRunParams()
-	case execlist.HeaderFocusView:
-		m.toggleChatLog()
-	}
-	return nil
-}
-
-func (m *Model) runExecAction(action execlist.Action) tea.Cmd {
-	switch action {
-	case execlist.ActionStop:
-		return m.confirmStop()
-	case execlist.ActionStopService:
-		return m.confirmStopService(m.resolveTaskName())
-	case execlist.ActionRetry:
-		return m.retryRun()
-	case execlist.ActionRestartService:
-		return m.confirmRestartService(m.resolveTaskName())
-	}
-	return nil
-}
-
-// triggerRun asks before running a task. Services go through restart, which kills
-// running instances; parameterized tasks open the param form, whose submit is the
-// confirmation.
-func (m *Model) triggerRun(taskName string) tea.Cmd {
-	if taskName == "" {
-		return nil
-	}
-	if m.isService(taskName) {
-		return m.confirmRestartService(taskName)
-	}
-	if task := m.taskDisplayByName(taskName); task != nil && len(task.Parameters) > 0 {
-		streams := m.streams
-		m.dialogs.Show(dlgParamForm, NewParamFormDialog(taskName, task.Parameters, func(params map[string]*string) tea.Cmd {
-			return streams.TriggerRun(taskName, params, false)
-		}))
-		return nil
-	}
-	return m.showConfirmDialog(
-		"Run Task",
-		fmt.Sprintf("Run '%s' now?", taskName),
-		m.streams.TriggerRun(taskName, nil, false),
-	)
-}
-
-func (m *Model) confirmRestartService(taskName string) tea.Cmd {
-	if taskName == "" {
-		return nil
-	}
-	if m.info.StoppedServices[taskName] {
-		return m.showConfirmDialog(
-			"Start Service",
-			fmt.Sprintf("Start service\n'%s'?", taskName),
-			m.streams.RestartService(taskName),
-		)
-	}
-	instances := m.serviceInstances(taskName)
-	var prompt string
-	if instances > 1 {
-		prompt = fmt.Sprintf("Cancel and restart all %d instances of\n'%s'?", instances, taskName)
-	} else {
-		prompt = fmt.Sprintf("Cancel and restart\n'%s'?", taskName)
-	}
-	return m.showDangerConfirm(
-		"Restart Service",
-		prompt,
-		m.streams.RestartService(taskName),
-	)
-}
-
-func (m *Model) confirmStopService(taskName string) tea.Cmd {
-	if taskName == "" {
-		return nil
-	}
-	return m.showDangerConfirm(
-		"Stop Service",
-		fmt.Sprintf("Stop service\n'%s'?\nIt stays stopped until you start it\nagain or the daemon restarts.", taskName),
-		m.streams.StopService(taskName),
-	)
-}
-
-func (m *Model) confirmStop() tea.Cmd {
-	run := m.currentRun()
-	if run == nil || run.Status != model.PhaseRunning {
-		return nil
-	}
-	return m.showDangerConfirm(
-		"Stop Run",
-		fmt.Sprintf("Stop the running execution of\n'%s'?", run.TaskName),
-		m.streams.StopRun(run.ID, run.TaskName),
-	)
-}
-
-// deleteCurrentRun deletes at once, as a soft delete can be undone from the toast.
-// It uses the bulk/delete selector like the Web UI, so both share one delete
-// path.
-func (m *Model) deleteCurrentRun() tea.Cmd {
-	run := m.currentRun()
-	if run == nil || m.execView == nil || !m.execView.CanDelete() {
-		return nil
-	}
-	return m.streams.DeleteRun(run.ID, run.TaskName)
-}
-
-func (m *Model) retryRun() tea.Cmd {
-	run := m.currentRun()
-	if run == nil || !run.IsRetryable() {
-		return nil
-	}
-	taskName := run.TaskName
-	// Omitted params stay omitted, rather than picking up their default again.
-	var params map[string]*string
-	if task := m.taskDisplayByName(taskName); task != nil {
-		params = model.SuppliedFromResolved(task.Parameters, run.Params)
-	}
-	return m.showConfirmDialog(
-		"Retry Run",
-		fmt.Sprintf("Retry '%s'?", taskName),
-		m.streams.TriggerRun(taskName, params, true),
-	)
 }

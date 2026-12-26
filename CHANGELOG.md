@@ -13,18 +13,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Settings in the TUI.** A new page picks a color theme (RunWisp, Solarized or high contrast, each dark or light), the time zone times are shown in, whether RunWisp or your terminal gets the mouse, and a beep for new failures. See [Settings](https://docs.runwisp.com/getting-started/tui-tour/#settings).
 - The web UI has Solarized and high contrast themes, each in light and dark. Pick one from the theme menu in the top bar.
 - **Memory and CPU limits.** `max_memory` and `max_cpus` limit each run of a task, service or compose service. A run over its memory limit ends as `out_of_memory`; one that wants more CPU is slowed down (on macOS, compose services only). See [the docs](https://docs.runwisp.com/configuration/tasks/#max_memory).
-- `runwisp import systemd` carries over `MemoryMax=` and `CPUQuota=`, and `runwisp import pm2` carries over `max_memory_restart`.
+- `runwisp import pm2` carries over `max_memory_restart`.
 
 ### Changed
 
 - The logo in the web UI is the animated RunWisp flame, or a still one if your system asks for reduced motion.
 - Secondary text in the web UI, such as labels, timestamps and log line numbers, has more contrast in both the light and dark themes.
 
+### Removed
+
+- `runwisp import systemd`. It could leave out settings a unit relied on without saying so. [From systemd](https://docs.runwisp.com/coming-from/systemd/) shows how to move a unit by hand. Jobs you already imported keep working.
+
 ### Fixed
 
 - The notice that `runwisp.toml` has changed stays readable when the page scrolls under it.
 - Each line of a multi-line secret, such as a private key, prints as `[redacted]` in run logs.
 - Lowering `instances` on `runwisp reload` stops only the surplus instances. It used to restart them all.
+- After a reload, the TUI run list numbers a service's instances by the new `instances`.
+- The `failed` filter in the TUI finds every run that counts as a failure, `container_down` and `agent_failed` included.
+- `runwisp import supervisord -` refuses empty input, and the hint about a custom `[daemon].include` no longer names the wrong importer.
+- A task whose agent waits for your approval shows `?` in the task list on the TUI dashboard, as in the sidebar.
 
 ## [1.15.0] - 2026-12-24
 
