@@ -48,6 +48,9 @@ info:
     The daemon opens a WebSocket to `/api/v1/runner/ws` with
     `Sec-WebSocket-Protocol: runwisp.v1` and no credentials. A station that
     answers without selecting `runwisp.v1` doesn't speak this protocol.
+    The upgrade request names the token's org id in a `RunWisp-Org` header
+    (daemons newer than 1.15.0). It is unauthenticated: `auth:init` is
+    what counts.
     Neither side offers `permessage-deflate`: encrypted frames don't
     compress. The three authentication frames are text frames carrying one
     JSON message each, at most 4 KiB. Every frame after them is a binary

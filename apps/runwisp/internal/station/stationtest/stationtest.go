@@ -58,6 +58,7 @@ type Station struct {
 	consumed []bool
 	changed  chan struct{}
 	tokens   []string
+	org      string // the last connection's RunWisp-Org
 	offered  string // the last connection's Sec-WebSocket-Extensions
 	ids      int
 }
@@ -94,6 +95,7 @@ func (s *Station) serve(w http.ResponseWriter, r *http.Request) {
 	conn.SetReadLimit(64 << 20)
 	s.mu.Lock()
 	s.tokens = append(s.tokens, r.Header.Get("Authorization"))
+	s.org = r.Header.Get("RunWisp-Org")
 	s.offered = r.Header.Get("Sec-WebSocket-Extensions")
 	s.mu.Unlock()
 	defer conn.CloseNow()
@@ -381,6 +383,12 @@ func (s *Station) Tokens() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.Clone(s.tokens)
+}
+
+func (s *Station) OrgHeader() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.org
 }
 
 func (s *Station) Extensions() string {

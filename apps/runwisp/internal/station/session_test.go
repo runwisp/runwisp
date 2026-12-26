@@ -36,6 +36,7 @@ func TestSession_HelloDescribesTheDaemon(t *testing.T) {
 	assert.Equal(t, []string{""}, st.Tokens(), "the token never crosses the wire")
 	init := stationtest.Decode[protocol.AuthInit](t, st, "auth:init", nil)
 	assert.Equal(t, "org1", init.Org)
+	assert.Equal(t, "org1", st.OrgHeader())
 	assert.Equal(t, psk.TokenHash(stationtest.Token), init.Token)
 	assert.Empty(t, st.Extensions(), "encrypted frames do not compress")
 	assert.Equal(t, "install-1", hello.InstallID)

@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"maps"
 	"math/rand/v2"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -340,12 +341,21 @@ func (client *Client) connectOnce(ctx context.Context) (stable bool, err error) 
 	return time.Since(start) >= minStableSessionDuration, err
 }
 
+// orgHeader names the org on the upgrade request. Nothing vouches for it:
+// auth:init is what counts.
+const orgHeader = "RunWisp-Org"
+
 // dial opens the socket. It carries no credentials: the token never leaves the
 // daemon.
 func (client *Client) dial(ctx context.Context) (*websocket.Conn, error) {
 	dialCtx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
+	header := http.Header{}
+	if org, ok := psk.TokenOrg(client.config.StationToken); ok {
+		header.Set(orgHeader, org)
+	}
 	conn, _, err := websocket.Dial(dialCtx, client.config.WebSocketURL(), &websocket.DialOptions{
+		HTTPHeader:   header,
 		Subprotocols: []string{Subprotocol},
 		// Encrypted frames don't compress. ponytail: log batches travel
 		// about 5x larger than with permessage-deflate; compress before
