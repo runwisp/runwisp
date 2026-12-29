@@ -47,6 +47,7 @@ export default defineConfig({
                 "**/packages/ui/src/lib/utils/error.ts",
                 "**/packages/ui/src/lib/utils/usage-series.ts",
                 "**/packages/ui/src/lib/utils/usage-stack.ts",
+                "**/packages/ui/src/lib/utils/resource-rows.ts",
                 "**/packages/ui/src/lib/utils/timed-series.ts",
                 "**/packages/ui/src/lib/utils/poll.ts",
                 "**/packages/ui/src/lib/utils/id.ts",

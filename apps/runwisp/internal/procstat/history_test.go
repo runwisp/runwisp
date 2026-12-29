@@ -5,6 +5,7 @@ package procstat
 
 import (
 	"context"
+	"errors"
 	"math/rand/v2"
 	"testing"
 	"time"
@@ -431,4 +432,11 @@ func TestHistorySinceReturnsWhatIsNew(t *testing.T) {
 	assert.Len(t, lengths(testStart.Add(4 * time.Hour))[15*time.Second], 4, "both chunks of the host and RunWisp")
 	assert.Equal(t, []string{HostSeries, SelfSeries}, lengths(testStart.Add(4*time.Hour + 3*time.Minute))[15*time.Second])
 	assert.Contains(t, lengths(time.Time{})[15*time.Second], "task:job", "a new station gets the stored past too")
+
+	broken := errors.New("disk I/O error")
+	chunks, _, err := m.Since(t.Context(), time.Time{}, func(context.Context, int64, int64, int64) ([]model.UsageChunk, error) {
+		return nil, broken
+	})
+	require.ErrorIs(t, err, broken)
+	assert.Empty(t, chunks)
 }

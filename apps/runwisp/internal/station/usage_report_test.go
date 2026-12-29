@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -25,13 +26,14 @@ type fakeHistory struct {
 	chunks []model.UsageChunk
 	until  time.Time
 	since  []time.Time
+	err    error
 }
 
 func (f *fakeHistory) Since(_ context.Context, since time.Time) ([]model.UsageChunk, time.Time, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.since = append(f.since, since)
-	return f.chunks, f.until, nil
+	return f.chunks, f.until, f.err
 }
 
 func (f *fakeHistory) MemoryTotal() int64 { return 8 << 30 }
@@ -120,6 +122,36 @@ func TestUsageReport_SendsAFailedPartAgain(t *testing.T) {
 	assert.Len(t, first.Chunks, maxReportChunks)
 	assert.Zero(t, first.Until, "more follows")
 	assert.Len(t, stationtest.Decode[protocol.UsageReport](t, st, "usage:report", nil).Chunks, 1)
+}
+
+// The station never hears an until past a part it refused, or one of a history that
+// couldn't be read.
+func TestUsageReport_FailsWithoutMovingOn(t *testing.T) {
+	for name, tc := range map[string]struct {
+		refuse  func(protocol.UsageReport) bool
+		err     error
+		reports int // per attempt, after the question
+	}{
+		"first part refused": {refuse: func(r protocol.UsageReport) bool { return len(r.Chunks) == maxReportChunks }, reports: 1},
+		"unreadable history": {err: errors.New("disk I/O error")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			st := usageStation(t, 0, tc.refuse)
+			h := newHarness(t, st, nil)
+			src := &fakeHistory{until: time.UnixMilli(2_000_000), chunks: make([]model.UsageChunk, maxReportChunks+1), err: tc.err}
+			h.client.deps.UsageHistory = src
+			h.start(t)
+			for range 2 {
+				require.NotNil(t, st.Result(t, st.Command(t, "usage:refresh", nil), nil).Error)
+			}
+			asked := src.asked()
+			require.GreaterOrEqual(t, len(asked), 2)
+			for _, since := range asked {
+				assert.Equal(t, time.UnixMilli(0), since)
+			}
+			assert.Equal(t, 1+tc.reports*len(asked), st.Count("usage:report"))
+		})
+	}
 }
 
 func TestUsageReport_OnlyWhenTheStationAsksForIt(t *testing.T) {
