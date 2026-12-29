@@ -61,7 +61,7 @@ func TestSamplerCPUIsAShareOfTheWholeMachine(t *testing.T) {
 	s.sampleOnce()
 	assert.Equal(t, 50.0, s.TaskUsage()["backup"].CPUPercent)
 
-	stop()
+	stop(0)
 	chunks, err := s.Chunks(t.Context(), "run1", rec.stored)
 	require.NoError(t, err)
 	points := decodeAll(t, chunks)
@@ -85,9 +85,9 @@ func TestSamplerCPUPercentAndPeak(t *testing.T) {
 	s.sampleOnce()
 	assert.Equal(t, map[string]model.ResourceUsage{"backup": {CPUPercent: 100, MemoryBytes: 10 << 20}}, s.TaskUsage())
 
-	peak, ok := stop()
-	assert.True(t, ok)
-	assert.Equal(t, int64(80<<20), peak, "peak survives usage dropping")
+	totals := stop(0)
+	assert.True(t, totals.Sampled)
+	assert.Equal(t, int64(80<<20), totals.PeakBytes, "peak survives usage dropping")
 	assert.Empty(t, s.TaskUsage())
 	assert.False(t, s.sampleOnce(), "loop exits once nothing is tracked")
 }
@@ -108,8 +108,8 @@ func TestSamplerSumsRunsPerTask(t *testing.T) {
 func TestSamplerUnsampledRunHasNoPeak(t *testing.T) {
 	clk := fakeclock.New(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 	s, _ := newTestSampler(clk)
-	_, ok := s.Track("t", "r", 1)()
-	assert.False(t, ok)
+	totals := s.Track("t", "r", 1)(0)
+	assert.False(t, totals.Sampled)
 }
 
 func TestSamplerIntervalIsFastForYoungRuns(t *testing.T) {
@@ -138,12 +138,12 @@ func TestSamplerSamplesNewRunBesideOldOneWithinFastInterval(t *testing.T) {
 	clk := fakeclock.New(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 	stats := map[int]groupStat{1: {RSS: 1}, 2: {RSS: 2}}
 	s := newSampler(func(map[int]int64) map[int]groupStat { return stats }, clk.Now, 20*time.Millisecond, 1)
-	defer s.Track("svc", "old", 1)()
+	defer s.Track("svc", "old", 1)(0)
 	clk.Advance(youngFor)
 	// Let the loop settle into its slow sleep now that "old" is no longer young.
 	time.Sleep(100 * time.Millisecond)
 
-	defer s.Track("cron", "new", 2)()
+	defer s.Track("cron", "new", 2)(0)
 	assert.Eventually(t, func() bool { _, ok := s.RunUsage()["new"]; return ok },
 		500*time.Millisecond, 5*time.Millisecond, "a new run waited out the slow interval")
 }
@@ -245,4 +245,23 @@ func TestSamplerClosesInOnTheLimit(t *testing.T) {
 		return 0
 	})
 	assert.Less(t, samples, 700, "a run that stays just under its limit is left alone for longer again")
+}
+
+// A task is charged for its runs in full: what the kernel counted past the last
+// sample, and the memory held up to the end.
+func TestSamplerTaskReadingsCountWholeRuns(t *testing.T) {
+	clk := fakeclock.New(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+	s, fr := newTestSampler(clk)
+	stop := s.Track("backup", "a", 1)
+	clk.Advance(2 * time.Second)
+	fr.set(map[int]groupStat{1: {CPU: time.Second, RSS: 10 << 10, Peak: 30 << 10}})
+	s.sampleOnce()
+	clk.Advance(time.Second)
+	assert.Equal(t, RunTotals{PeakBytes: 30 << 10, KiBSeconds: 30, Sampled: true}, stop(1500*time.Millisecond))
+	s.Track("backup", "b", 2)(200 * time.Millisecond)
+
+	assert.Equal(t, map[string]Reading{"backup": {
+		CPU: time.Second, LateCPU: 700 * time.Millisecond, KiBSeconds: 30, Peak: 30 << 10, Runs: 2,
+	}}, s.TaskReadings())
+	assert.Empty(t, s.TaskReadings())
 }

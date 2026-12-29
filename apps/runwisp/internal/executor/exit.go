@@ -29,8 +29,9 @@ type ExecuteResult struct {
 	KillReason    model.EndReason
 	OutputMatched bool // an output line matched a `failures` output pattern
 	// Resource totals; nil when unknown or the backend has no process to measure.
-	PeakMemoryBytes *int64
-	CPUTimeMs       *int64
+	PeakMemoryBytes  *int64
+	CPUTimeMs        *int64
+	MemoryKiBSeconds *int64
 	// Lines the process printed per stream; nil when it never started.
 	StdoutLines *int64
 	StderrLines *int64

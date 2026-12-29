@@ -30,6 +30,7 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/notify"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/procstat"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/runtime"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/station"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/storage"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/version"
@@ -42,6 +43,7 @@ type daemonServices struct {
 	Apps             *apphost.Host
 	Usage            *procstat.Sampler
 	UsageHistory     *procstat.History
+	StationUsage     *station.UsageReports // nil without a station
 	TaskManager      runtime.TaskManager
 	Tasks            *runtime.TaskRegistry
 	Scheduler        *runtime.Scheduler
@@ -99,16 +101,6 @@ func (svc *daemonServices) ReadUsageHistory(ctx context.Context, since, until ti
 	return svc.UsageHistory.Read(ctx, since, until, svc.DB.UsageHistory)
 }
 
-// stationUsageHistory is the machine history as the station client reads it.
-type stationUsageHistory struct {
-	*procstat.History
-	stored procstat.StoredHistory
-}
-
-func (u stationUsageHistory) Since(ctx context.Context, since time.Time) ([]model.UsageChunk, time.Time, error) {
-	return u.History.Since(ctx, since, u.stored)
-}
-
 // initDaemonServices marks crashed runs, then builds the services on top of db.
 func initDaemonServices(ctx context.Context, cfg *daemonConfig, db *storage.SQLiteDatabase, mode daemonMode, f Flags) (*daemonServices, error) {
 	var initWarnings []string
@@ -148,6 +140,20 @@ func initDaemonServices(ctx context.Context, cfg *daemonConfig, db *storage.SQLi
 			}
 		})
 	})
+	var stationUsage *station.UsageReports
+	if cfg.StationConfig.Enabled {
+		stationUsage = &station.UsageReports{Store: db, Saved: make(chan struct{}, 1)}
+		stationUsage.Ledger = procstat.NewLedger(func(r model.UsageReport) {
+			taskManager.Persist(func(ctx context.Context) {
+				if err := db.SaveStationUsage(context.WithoutCancel(ctx), r); err != nil {
+					slog.Warn("Failed to store what tasks used for the station", "error", err)
+					return
+				}
+				stationUsage.Wake()
+			})
+		})
+		usageHistory.Ledger = stationUsage.Ledger
+	}
 	apps.ControlServices(taskManager)
 	// The one guarded owner of the live task set. tasksMap stays as it was at boot,
 	// so only the boot helpers below read it.
@@ -211,6 +217,7 @@ func initDaemonServices(ctx context.Context, cfg *daemonConfig, db *storage.SQLi
 		Apps:                apps,
 		Usage:               usage,
 		UsageHistory:        usageHistory,
+		StationUsage:        stationUsage,
 		TaskManager:         taskManager,
 		Tasks:               tasks,
 		Scheduler:           boot.scheduler,

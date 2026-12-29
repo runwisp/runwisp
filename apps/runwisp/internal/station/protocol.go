@@ -40,7 +40,7 @@ const (
 	typeUsageSubscribe = "usage:subscribe"
 	typeUsageChunks    = "usage:chunks"
 	typeUsageReport    = "usage:report"
-	typeUsageRefresh   = "usage:refresh"
+	typeUsageCurrent   = "usage:current"
 	typeUploadRequest  = "upload:request"
 	typeServiceApply   = "service:apply"
 	typeServiceControl = "service:control"

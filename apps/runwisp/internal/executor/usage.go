@@ -8,14 +8,28 @@ import (
 	"time"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/procstat"
 )
 
-func (res *ExecuteResult) setUsage(task *model.Task, ru *syscall.Rusage, sampledPeak int64, sampled bool) {
-	res.PeakMemoryBytes, res.CPUTimeMs = runUsage(ru, sampledPeak, sampled)
+// setUsage ends the sampling and stores the run's totals.
+func (res *ExecuteResult) setUsage(task *model.Task, ru *syscall.Rusage, stopSampling func(cpu time.Duration) procstat.RunTotals) {
+	totals := stopSampling(cpuTime(ru))
+	res.PeakMemoryBytes, res.CPUTimeMs = runUsage(ru, totals.PeakBytes, totals.Sampled)
+	if totals.Sampled {
+		res.MemoryKiBSeconds = &totals.KiBSeconds
+	}
 	// It grew past the limit, however little of that the samples saw.
 	if res.KillReason == model.ReasonOutOfMemory {
 		res.PeakMemoryBytes = new(max(task.MaxMemoryValue(), model.OrDefault(res.PeakMemoryBytes, 0)))
 	}
+}
+
+// cpuTime is 0 when ru is nil.
+func cpuTime(ru *syscall.Rusage) time.Duration {
+	if ru == nil {
+		return 0
+	}
+	return time.Duration(ru.Utime.Nano()) + time.Duration(ru.Stime.Nano())
 }
 
 // runUsage turns rusage and the sampled peak into the run's totals; nil is
@@ -28,7 +42,7 @@ func runUsage(ru *syscall.Rusage, sampledPeak int64, sampled bool) (peakMemoryBy
 	if ru == nil {
 		return peakMemoryBytes, nil
 	}
-	cpu := (time.Duration(ru.Utime.Nano()) + time.Duration(ru.Stime.Nano())).Milliseconds()
+	cpu := cpuTime(ru).Milliseconds()
 	var self syscall.Rusage
 	if syscall.Getrusage(syscall.RUSAGE_SELF, &self) != nil {
 		return peakMemoryBytes, &cpu

@@ -196,7 +196,7 @@ func executionUpdate(run *model.Run) *protocol.ExecutionUpdate {
 		update.Signal = signalName(run.Signal)
 	}
 	if run.PeakMemoryBytes != nil || run.CPUTimeMs != nil {
-		update.Usage = &protocol.ExecutionUsage{PeakMemoryBytes: run.PeakMemoryBytes, CpuTimeMs: run.CPUTimeMs}
+		update.Usage = &protocol.ExecutionUsage{PeakMemoryBytes: run.PeakMemoryBytes, CpuTimeMs: run.CPUTimeMs, MemoryKibSeconds: run.MemoryKiBSeconds}
 	}
 	return update
 }

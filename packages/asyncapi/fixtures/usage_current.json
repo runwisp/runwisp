@@ -1,0 +1,8 @@
+{
+  "type": "usage:current",
+  "id": "s41",
+  "requires": [
+    "usage.report"
+  ],
+  "data": {}
+}

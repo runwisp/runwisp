@@ -78,7 +78,7 @@ type Hello struct {
 	// exec.config, agent.restart, agent.upgrade. Added since:
 	// exec.secrets (RunOptions.secrets and `${NAME}` references in an
 	// HTTP spec), usage.series (usage:subscribe), usage.report
-	// (usage:refresh, and usage:report when the welcome asks for it).
+	// (usage:current, and usage:report when the welcome asks for it).
 	// Everything else in this spec is baseline and has no feature name.
 	Features map[string]*FeatureStatus `json:"features"`
 	// Hash of the task catalog the daemon would send in tasks:sync.
@@ -148,8 +148,8 @@ type Welcome struct {
 	Heartbeat *Heartbeat                `json:"heartbeat"`
 	// How often to send agent:stats; absent = never. A daemon raises a smaller value to the minimum.
 	StatsIntervalMs int `json:"statsIntervalMs,omitzero"`
-	// How often to send usage:report (see Machine history); absent = never. A daemon raises a smaller value to the minimum.
-	UsageIntervalMs int `json:"usageIntervalMs,omitzero"`
+	// Send usage:report (see Resource use); absent = don't.
+	UsageReports bool `json:"usageReports,omitzero"`
 	// Largest frame the station accepts. The daemon batches log lines
 	// and search hits to fit, and drops any other frame over it. A
 	// tasks:sync is one frame: the whole catalog, scripts included, must
@@ -865,6 +865,8 @@ var EndReasonValues = []EndReason{EndReasonSucceeded, EndReasonFailed, EndReason
 type ExecutionUsage struct {
 	PeakMemoryBytes *int64 `json:"peakMemoryBytes,omitzero"`
 	CpuTimeMs       *int64 `json:"cpuTimeMs,omitzero"`
+	// Memory held times how long, in KiB x seconds.
+	MemoryKibSeconds *int64 `json:"memoryKibSeconds,omitzero"`
 }
 
 type LogArchive struct {
@@ -1175,50 +1177,43 @@ type UsageChunk struct {
 	Data string `json:"data"`
 }
 
-// See Machine history. With no `until` and no chunks it stores nothing
-// and only asks how far the station's copy goes. A station leaves out a
-// chunk it can't read, one of a series it doesn't know, and one outside
-// the time it keeps history for.
+// See Resource use.
 type UsageReport struct {
+	// Unix ms. When the report began; no two of a daemon share it.
+	StartAt int64 `json:"startAt"`
+	Cores   int   `json:"cores"`
 	// The machine's memory; absent when unknown.
-	MemoryTotalBytes int64 `json:"memoryTotalBytes,omitzero"`
-	// Unix ms. With this report, the station has everything the daemon
-	// measured up to then. Absent when more reports follow.
-	Until  int64               `json:"until,omitzero"`
-	Chunks []MachineUsageChunk `json:"chunks"`
+	MemoryTotalKib int64               `json:"memoryTotalKib,omitzero"`
+	Seconds        []int64             `json:"seconds"`
+	Series         []UsageReportSeries `json:"series"`
 }
 
-type UsageReportResult struct {
-	// The `until` the station has for this install; 0 when it has none.
-	Until int64 `json:"until"`
-}
-
-// A whole chunk of the machine history. A `task` series has exactly one
-// of taskId and taskName, as in the service messages.
-type MachineUsageChunk struct {
-	Series MachineUsageSeries `json:"series"`
+// A `task` series has exactly one of taskId and taskName, as in the service messages.
+type UsageReportSeries struct {
+	Series UsageSeriesKind `json:"series"`
 	// A task the station dispatched or declared, by its own task id.
 	TaskID string `json:"taskId,omitzero"`
 	// A task from the daemon's own config, by name.
 	TaskName string `json:"taskName,omitzero"`
-	// Tells apart chunks written before and after a restart.
-	Boot int64 `json:"boot"`
-	// Unix ms. When the chunk's first bucket starts.
-	StartAt int64 `json:"startAt"`
-	// Base64 (RFC 4648, padded).
-	Data string `json:"data"`
+	// CPU time used.
+	CpuMs            []int64 `json:"cpuMs,omitzero"`
+	MemoryKibSeconds []int64 `json:"memoryKibSeconds,omitzero"`
+	// The highest reading, its runs summed.
+	PeakMemoryKib []int64 `json:"peakMemoryKib,omitzero"`
+	// Runs that ended.
+	Runs []int64 `json:"runs,omitzero"`
 }
 
-// Open. What a chunk of the machine history measured.
-type MachineUsageSeries string
+// Open. What a series measured.
+type UsageSeriesKind string
 
 const (
-	MachineUsageSeriesHost    MachineUsageSeries = "host"
-	MachineUsageSeriesRunwisp MachineUsageSeries = "runwisp"
-	MachineUsageSeriesTask    MachineUsageSeries = "task"
+	UsageSeriesKindHost    UsageSeriesKind = "host"
+	UsageSeriesKindRunwisp UsageSeriesKind = "runwisp"
+	UsageSeriesKindTask    UsageSeriesKind = "task"
 )
 
-var MachineUsageSeriesValues = []MachineUsageSeries{MachineUsageSeriesHost, MachineUsageSeriesRunwisp, MachineUsageSeriesTask}
+var UsageSeriesKindValues = []UsageSeriesKind{UsageSeriesKindHost, UsageSeriesKindRunwisp, UsageSeriesKindTask}
 
 // Idempotent upsert of a service. Re-sent after reconnect. For a
 // service from the daemon's own config, each apply is the station's

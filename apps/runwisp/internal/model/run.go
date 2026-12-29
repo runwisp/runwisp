@@ -159,6 +159,9 @@ type Run struct {
 	// was too short to sample.
 	PeakMemoryBytes *int64 `json:"peakMemoryBytes,omitempty" doc:"Highest resident memory of the run's process group, in bytes. Shell runs only; absent when not measured."`
 	CPUTimeMs       *int64 `json:"cpuTimeMs,omitempty" doc:"User plus system CPU time of the run's processes, in milliseconds. Shell runs only; absent when not measured."`
+	// MemoryKiBSeconds is the memory held times how long. Only the station is told, when
+	// the run ends, so it isn't stored.
+	MemoryKiBSeconds *int64 `json:"-"`
 	// StdoutLines and StderrLines include lines the log dropped; nil for runs
 	// that never executed.
 	StdoutLines *int64 `json:"stdoutLines,omitempty" doc:"Lines the run printed on stdout, including any the log dropped. Absent for runs that never executed."`
@@ -261,6 +264,7 @@ func (r *Run) Copy() *Run {
 	cpy.RetryOfRunID = clone(r.RetryOfRunID)
 	cpy.PeakMemoryBytes = clone(r.PeakMemoryBytes)
 	cpy.CPUTimeMs = clone(r.CPUTimeMs)
+	cpy.MemoryKiBSeconds = clone(r.MemoryKiBSeconds)
 	cpy.StdoutLines = clone(r.StdoutLines)
 	cpy.StderrLines = clone(r.StderrLines)
 	cpy.StreakID = clone(r.StreakID)

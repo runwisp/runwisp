@@ -52,7 +52,7 @@ func (client *Client) features() map[string]*protocol.FeatureStatus {
 	if client.deps.UsageChunks != nil {
 		out[featureUsageSeries] = featureStatus(nil)
 	}
-	if client.deps.UsageHistory != nil {
+	if client.deps.Usage != nil {
 		out[featureUsageReport] = featureStatus(nil)
 	}
 	return out

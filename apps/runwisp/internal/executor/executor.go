@@ -351,12 +351,11 @@ func (r *RoutingExecutor) runCommand(ctx context.Context, killer *runKiller, tas
 	result.OutputMatched = matcher.pattern() != ""
 	stdout, stderr := writer.OutputLines()
 	result.StdoutLines, result.StderrLines = new(stdout), new(stderr)
-	peak, sampled := stopSampling()
 	var ru *syscall.Rusage
 	if proc.Rusage != nil {
 		ru = proc.Rusage()
 	}
-	result.setUsage(task, ru, peak, sampled)
+	result.setUsage(task, ru, stopSampling)
 	return result
 }
 
@@ -373,8 +372,8 @@ func (r *RoutingExecutor) RunOutputLines() map[string]int64 {
 }
 
 // track samples the run's process group, if it has one, and kills it over max_memory.
-// stop reports the peak.
-func (r *RoutingExecutor) track(task *model.Task, run *model.Run, proc *Process, killer *runKiller) (stop func() (int64, bool)) {
+// stop reports what it used.
+func (r *RoutingExecutor) track(task *model.Task, run *model.Run, proc *Process, killer *runKiller) (stop func(cpu time.Duration) procstat.RunTotals) {
 	overMemory := func(pids []int) {
 		// Without graceful_stop: the run would go on growing.
 		killer.kill(model.ReasonOutOfMemory)
@@ -386,7 +385,7 @@ func (r *RoutingExecutor) track(task *model.Task, run *model.Run, proc *Process,
 	}
 	unwatched := proc.Limits.WatchMemory(overMemory)
 	if r.sampler == nil || proc.Pid <= 0 {
-		return func() (int64, bool) { return 0, false }
+		return func(time.Duration) procstat.RunTotals { return procstat.RunTotals{} }
 	}
 	stop = r.sampler.Track(task.Name, run.ID, proc.Pid)
 	if unwatched > 0 {

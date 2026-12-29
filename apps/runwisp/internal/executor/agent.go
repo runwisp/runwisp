@@ -209,8 +209,7 @@ func (r *RoutingExecutor) driveAgent(ctx context.Context, killer *runKiller, tas
 			turnErr = &agent.Error{Message: said}
 		}
 	}
-	peak, sampled := stopSampling()
-	result.setUsage(task, proc.Rusage(), peak, sampled)
+	result.setUsage(task, proc.Rusage(), stopSampling)
 	return turnErr, result
 }
 

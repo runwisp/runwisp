@@ -77,8 +77,8 @@ type Dependencies struct {
 	// UsageChunks returns a run's CPU and memory history so far; it only ever grows
 	// at the end. nil means the feature is unsupported.
 	UsageChunks func(ctx context.Context, runID string) ([]model.UsageChunk, error)
-	// UsageHistory is the machine history; nil means the feature is unsupported.
-	UsageHistory UsageHistory
+	// Usage is what every task used; nil means the feature is unsupported.
+	Usage        *UsageReports
 	SystemStats  func() model.SystemStats
 	InstanceName func() string
 	Now          func() time.Time

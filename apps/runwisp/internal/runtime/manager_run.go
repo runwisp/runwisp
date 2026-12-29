@@ -159,7 +159,7 @@ func (m *defaultTaskManager) recordRunOutcome(task *model.Task, run *model.Run, 
 	if serviceFatal {
 		endReason = model.ReasonStartFailed
 	}
-	run.PeakMemoryBytes, run.CPUTimeMs = result.PeakMemoryBytes, result.CPUTimeMs
+	run.PeakMemoryBytes, run.CPUTimeMs, run.MemoryKiBSeconds = result.PeakMemoryBytes, result.CPUTimeMs, result.MemoryKiBSeconds
 	run.StdoutLines, run.StderrLines = result.StdoutLines, result.StderrLines
 	run.End(task, endReason, result.ExitCode, endTime)
 	if willRetry(task, run) {

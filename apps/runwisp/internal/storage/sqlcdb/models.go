@@ -84,6 +84,12 @@ type StationOutbox struct {
 	Payload     string `json:"payload"`
 }
 
+type StationUsage struct {
+	ID      int64  `json:"id"`
+	StartMs int64  `json:"start_ms"`
+	Data    string `json:"data"`
+}
+
 type TaskBootID struct {
 	TaskName string `json:"task_name"`
 	BootID   string `json:"boot_id"`

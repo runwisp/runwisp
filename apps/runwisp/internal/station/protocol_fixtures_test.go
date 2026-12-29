@@ -54,7 +54,7 @@ var payloadTypes = map[string]func() any{
 	"usage:subscribe":    func() any { return &protocol.UsageSubscribe{} },
 	"usage:chunks":       func() any { return &protocol.UsageChunks{} },
 	"usage:report":       func() any { return &protocol.UsageReport{} },
-	"usage:refresh":      func() any { return &protocol.Empty{} },
+	"usage:current":      func() any { return &protocol.Empty{} },
 	"upload:request":     func() any { return &protocol.UploadRequest{} },
 	"service:apply":      func() any { return &protocol.ServiceApply{} },
 	"service:control":    func() any { return &protocol.ServiceControl{} },

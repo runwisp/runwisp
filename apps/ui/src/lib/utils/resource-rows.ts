@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-3.0-or-later
 
-import { summarize, type UsageMetric } from "./usage-stack.js";
+import { summarize, type UsageMetric } from "@runwisp/ui";
 
 interface ResourceRow {
     name: string;

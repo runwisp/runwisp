@@ -13,7 +13,8 @@
     "exitCode": 1,
     "usage": {
       "peakMemoryBytes": 104857600,
-      "cpuTimeMs": 5230
+      "cpuTimeMs": 5230,
+      "memoryKibSeconds": 25804800
     },
     "log": {
       "key": "logs/2026-11/01JC8Y9A2B3C4D5E6F7G8H9J0K.log.gz",
