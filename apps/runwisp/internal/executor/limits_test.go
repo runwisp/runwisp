@@ -6,6 +6,7 @@ package executor
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -43,6 +44,9 @@ func TestExecuteMemoryLimit(t *testing.T) {
 			"big file": {"head -c 100000000 /dev/zero > " + filepath.Join(disk, "backup"), model.ReasonSuccess},
 		} {
 			t.Run(manager+"/"+name, func(t *testing.T) {
+				if _, err := exec.LookPath("timeout"); err != nil && name == "hog in timeout" {
+					t.Skip("no timeout(1), as on stock macOS")
+				}
 				bus := events.NewEventBus()
 				logPath := captureLogPath(bus)
 				e := New(Options{LogDir: t.TempDir(), EventBus: bus, HasLocalTasks: true,
