@@ -467,6 +467,10 @@
           "authDisabled": {
             "type": "boolean"
           },
+          "basePath": {
+            "description": "Public URL path prefix for the Web UI and API, e.g. /apps/runwisp. Absent at the root.",
+            "type": "string"
+          },
           "capabilities": {
             "items": {
               "$ref": "#/components/schemas/CapInfo"

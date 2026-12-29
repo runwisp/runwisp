@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { browser } from "$app/env";
+import { appUrl } from "#lib/base-path.ts";
 import { browserAuthEventBus } from "#lib/adapters/browser.ts";
 import { HTTP_STATUS } from "#lib/config/constants.ts";
 import { authStore } from "#lib/stores/auth.svelte.ts";
@@ -19,7 +20,8 @@ export function handleUnauthorized(): void {
 
 /** `fetch` that routes a 401 response through {@link handleUnauthorized}. */
 export async function authFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-    const response = await fetch(input, init);
+    const target = typeof input === "string" && input.startsWith("/api/") ? appUrl(input) : input;
+    const response = await fetch(target, init);
     if (response.status === HTTP_STATUS.UNAUTHORIZED) handleUnauthorized();
     return response;
 }

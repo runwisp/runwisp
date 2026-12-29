@@ -108,6 +108,7 @@ func initNotify(
 	templates map[string]string,
 	fingerprint string,
 	detected *detectedURL,
+	basePath string,
 	hub *inapp.Hub,
 	db *storage.SQLiteDatabase,
 	bus *events.Bus,
@@ -120,7 +121,7 @@ func initNotify(
 	}
 
 	renderCtx := render.TemplateContext{
-		ExternalURL: externalURLFor(cfg, detected),
+		ExternalURL: externalURLFor(cfg, detected, basePath),
 		Name:        cfg.Daemon.Name,
 		Fingerprint: fingerprint,
 		OutputTail:  render.NewOutputTail(),

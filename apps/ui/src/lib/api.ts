@@ -10,6 +10,7 @@ import type {
     ChatAnswer,
     RunSelector,
 } from "@runwisp/common";
+import { appUrl, basePath } from "./base-path";
 import { chapResponse } from "./chap";
 import { HTTP_STATUS } from "./config/constants";
 import { handleUnauthorized } from "./utils/auth-required";
@@ -79,7 +80,7 @@ export async function requestError(response: Response): Promise<Error> {
     return new Error(`Request failed: ${String(response.status)} ${response.statusText}`);
 }
 
-const apiClient = createClient<APIPaths>();
+const apiClient = createClient<APIPaths>({ baseUrl: basePath() });
 apiClient.use(errorMiddleware);
 
 // Narrows a generated-client response's `data` (typed possibly-undefined
@@ -112,7 +113,7 @@ async function postTaskAction(path: TaskActionPath, taskName: string): Promise<v
 
 export const authApi = {
     login: async (password: string): Promise<{ readOnly: boolean }> => {
-        const challengeRes = await fetch("/api/auth/challenge");
+        const challengeRes = await fetch(appUrl("/api/auth/challenge"));
         if (challengeRes.status === HTTP_STATUS.TOO_MANY_REQUESTS)
             throw new RateLimitedError(challengeRes);
         if (!challengeRes.ok) throw new Error("Failed to get auth challenge");
@@ -120,7 +121,7 @@ export const authApi = {
 
         const response = await chapResponse(password, nonce);
 
-        const res = await fetch("/api/auth/login", {
+        const res = await fetch(appUrl("/api/auth/login"), {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ nonce, response }),
@@ -138,7 +139,7 @@ export const authApi = {
     },
 
     status: async (): Promise<AuthStatusBody> => {
-        const res = await fetch("/api/auth/status");
+        const res = await fetch(appUrl("/api/auth/status"));
         if (!res.ok) throw new Error("Failed to check auth status");
         return authStatusResponseSchema.parse(await res.json());
     },

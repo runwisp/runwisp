@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/basepath"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/events"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/version"
@@ -90,6 +91,7 @@ func (srv *Server) UpdateDaemonInfo(edit func(*model.DaemonInfo)) {
 
 func (srv *Server) humaGetInfo(ctx context.Context, input *struct{}) (*DaemonInfoOutput, error) {
 	info := *srv.stats.GetDaemonInfo()
+	info.BasePath = srv.basePath
 	// Checked on every request: a cached answer would defeat the indicator.
 	info.ConfigStale = srv.opts.ConfigStale()
 	// The detected address moves with every sign-in from a new URL.
@@ -101,6 +103,7 @@ func (srv *Server) humaGetInfo(ctx context.Context, input *struct{}) (*DaemonInf
 			info.ExternalURLSource = "detected"
 		}
 	}
+	info.ExternalURL = basepath.ExternalURL(info.ExternalURL, srv.basePath)
 	// A reload can change these too.
 	if srv.opts.ConfigWarnings != nil {
 		info.ConfigWarnings = srv.opts.ConfigWarnings()

@@ -18,6 +18,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/go-chi/httprate"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/basepath"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/server/auth"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/ui"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/update"
@@ -182,7 +183,7 @@ func (srv *Server) visitBaseURL(r *http.Request) string {
 	if isSecureCtx(r.Context()) {
 		scheme = "https"
 	}
-	return scheme + "://" + host
+	return scheme + "://" + host + srv.basePath
 }
 
 // normalizeVisitHost validates and lowercases host[:port]: a DNS-style name, an
@@ -371,9 +372,56 @@ func sourceMatchesRequest(src string, r *http.Request) bool {
 	return false
 }
 
+// path prefixes an application path with the configured public mount. Generated
+// URLs always use it, regardless of whether the proxy kept or stripped the prefix.
+func (srv *Server) path(p string) string {
+	return basepath.Join(srv.basePath, p)
+}
+
+// mountBasePath strips the public prefix before routing. A proxy that strips it
+// itself may forward the unprefixed path, but only from this machine or a
+// configured trusted proxy; a direct public request must name the public path.
+func (srv *Server) mountBasePath(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if srv.basePath == "" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		escaped := r.URL.EscapedPath()
+		if _, ok := basepath.Strip(srv.basePath, escaped); ok {
+			u := *r.URL
+			u.Path = strings.TrimPrefix(r.URL.Path, srv.basePath)
+			if u.Path == "" {
+				u.Path = "/"
+			}
+			u.RawPath = ""
+			r = r.Clone(r.Context())
+			r.URL = &u
+			next.ServeHTTP(w, r)
+			return
+		}
+		if !srv.acceptsUnprefixed(r) {
+			http.NotFound(w, r)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (srv *Server) acceptsUnprefixed(r *http.Request) bool {
+	if IsLocalTrusted(r) {
+		return true
+	}
+	if ip := net.ParseIP(hostFromAddr(r.RemoteAddr)); ip != nil && ip.IsLoopback() {
+		return true
+	}
+	return isFromTrustedProxy(r, srv.proxies())
+}
+
 func (srv *Server) setupRoutes() error {
 	// savePeerAddr MUST be first, before anything rewrites r.RemoteAddr.
 	srv.router.Use(srv.savePeerAddr)
+	srv.router.Use(srv.mountBasePath)
 	srv.router.Use(srv.resolveClientIP)
 	srv.router.Use(securityHeaders)
 	srv.router.Use(streamHeaders)
@@ -390,7 +438,11 @@ func (srv *Server) setupRoutes() error {
 	// The API description is Apache-2.0, unlike the daemon, so the Apache
 	// packages/* and any client may generate types from it.
 	config.Info.License = &huma.License{Name: "Apache-2.0", Identifier: "Apache-2.0"}
-	config.Servers = []*huma.Server{{URL: fmt.Sprintf("%s://localhost:%d", srv.scheme, srv.opts.Port)}}
+	serverURL := fmt.Sprintf("%s://localhost:%d", srv.scheme, srv.opts.Port)
+	if srv.basePath != "" {
+		serverURL = srv.path("/")
+	}
+	config.Servers = []*huma.Server{{URL: serverURL}}
 	srv.api = humachi.New(srv.router, config)
 
 	srv.router.Get("/health", func(w http.ResponseWriter, r *http.Request) {
@@ -464,5 +516,5 @@ func (srv *Server) setupRoutes() error {
 
 		srv.registerProtectedHumaRoutes(r)
 	})
-	return ui.Mount(srv.router)
+	return ui.Mount(srv.router, srv.basePath)
 }

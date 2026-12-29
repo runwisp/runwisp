@@ -195,7 +195,7 @@ export class EventManager implements AppEventStream {
     }
 
     #bindEventType(es: SSEStream, eventType: string): void {
-        es.addEventListener(eventType, (event: MessageEvent) => {
+        es.addEventListener(eventType, (event) => {
             const data = getMessageEventData(event);
             if (data === undefined) return;
             const id = event.lastEventId || undefined;

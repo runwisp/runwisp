@@ -5,12 +5,16 @@
 package ui
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"embed"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
 	"path"
+	"regexp"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -26,18 +30,22 @@ const (
 
 // Mount serves the embedded dashboard under "/*". A malformed asset tree fails
 // here at startup, not in a request.
-func Mount(router chi.Router) error {
+func Mount(router chi.Router, basePath string) error {
 	stripped, err := fs.Sub(uiFiles, "dist")
 	if err != nil {
 		return fmt.Errorf("ui: open embedded dist: %w", err)
 	}
 	router.Get("/*", func(w http.ResponseWriter, req *http.Request) {
-		serve(stripped, w, req)
+		serveBase(stripped, w, req, basePath)
 	})
 	return nil
 }
 
 func serve(stripped fs.FS, w http.ResponseWriter, req *http.Request) {
+	serveBase(stripped, w, req, "")
+}
+
+func serveBase(stripped fs.FS, w http.ResponseWriter, req *http.Request, basePath string) {
 	reqPath := strings.TrimPrefix(path.Clean("/"+req.URL.Path), "/")
 	if reqPath == "" || reqPath == "." {
 		reqPath = indexHTML
@@ -52,7 +60,7 @@ func serve(stripped fs.FS, w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	if tryServeFile(stripped, w, req, reqPath) {
+	if tryServeFile(stripped, w, req, reqPath, basePath) {
 		return
 	}
 
@@ -66,13 +74,13 @@ func serve(stripped fs.FS, w http.ResponseWriter, req *http.Request) {
 	}
 
 	// SPA fallback: every other unmatched path gets the root index.html.
-	if !tryServeFile(stripped, w, req, indexHTML) {
+	if !tryServeFile(stripped, w, req, indexHTML, basePath) {
 		http.NotFound(w, req)
 	}
 }
 
 // tryServeFile returns true when it handled the request, even with an error.
-func tryServeFile(stripped fs.FS, w http.ResponseWriter, req *http.Request, reqPath string) bool {
+func tryServeFile(stripped fs.FS, w http.ResponseWriter, req *http.Request, reqPath, basePath string) bool {
 	// The guard embed.FS.Open applies itself: no "..", leading "/" or "." segment,
 	// so a user-controlled reqPath can't escape the embedded tree. The
 	// //NOSONAR sits on the Open call — the exact sink gosecurity:S2083 flags —
@@ -94,7 +102,55 @@ func tryServeFile(stripped fs.FS, w http.ResponseWriter, req *http.Request, reqP
 	if stat.IsDir() {
 		return false
 	}
+	if basePath != "" && path.Ext(reqPath) == ".html" {
+		data, err := io.ReadAll(f)
+		if err != nil {
+			http.Error(w, errInternal, http.StatusInternalServerError)
+			return true
+		}
+		data = injectBasePath(data, basePath)
+		http.ServeContent(w, req, reqPath, stat.ModTime(), bytes.NewReader(data))
+		return true
+	}
 
 	http.ServeContent(w, req, reqPath, stat.ModTime(), f.(io.ReadSeeker))
 	return true
+}
+
+var (
+	rootURLAttr = regexp.MustCompile(`(?i)\b(href|src)="/`)
+	rootImport  = regexp.MustCompile(`import\("/`)
+	scriptBlock = regexp.MustCompile(`(?s)<script(?:\s[^>]*)?>(.*?)</script>`)
+)
+
+// injectBasePath retargets a prebuilt SvelteKit shell at the daemon's runtime
+// base. SvelteKit's client router already accepts base in its boot payload; this
+// supplies it and makes the shell's asset URLs use the same value. The boot
+// script is covered by a CSP hash, so that hash is updated with it.
+func injectBasePath(html []byte, basePath string) []byte {
+	before := scriptBlock.FindAllSubmatch(html, -1)
+	hashes := make(map[string]bool, len(before))
+	for _, m := range before {
+		sum := sha256.Sum256(m[1])
+		hashes[base64.StdEncoding.EncodeToString(sum[:])] = true
+	}
+
+	out := rootURLAttr.ReplaceAll(html, []byte(`$1="`+basePath+`/`))
+	out = rootImport.ReplaceAll(out, []byte(`import("`+basePath+`/`))
+	out = bytes.ReplaceAll(out, []byte(`base: ""`), []byte(`base: "`+basePath+`"`))
+	out = bytes.Replace(out, []byte("<head>"), []byte(`<head><meta name="runwisp-base" content="`+basePath+`">`), 1)
+
+	after := scriptBlock.FindAllSubmatch(out, -1)
+	if len(before) == len(after) {
+		for i, old := range before {
+			sum := sha256.Sum256(old[1])
+			key := base64.StdEncoding.EncodeToString(sum[:])
+			if !hashes[key] {
+				continue
+			}
+			nsum := sha256.Sum256(after[i][1])
+			out = bytes.ReplaceAll(out, []byte("'sha256-"+key+"'"), []byte("'sha256-"+base64.StdEncoding.EncodeToString(nsum[:])+"'"))
+		}
+	}
+	return out
 }

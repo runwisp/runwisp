@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import { appUrl } from "#lib/base-path.ts";
 import type { Chat, ChatAnswer, ChatBlock, ChatTurn, Run } from "@runwisp/common";
 import { createLogger } from "@runwisp/common";
 import { extractErrorMessage, runPhaseOrder, toast } from "@runwisp/ui";
@@ -44,7 +45,7 @@ function streamChat(
     onBlock: (block: ChatBlock) => void,
     onDone: () => void,
 ): () => void {
-    const path = `/api/runs/${runId}/chat/stream`;
+    const path = appUrl(`/api/runs/${runId}/chat/stream`);
     const connection = createReconnectingConnection({
         resolve: () => ({ url: path, label: path }),
         createEventSource: browserAuthEventSourceFactory,

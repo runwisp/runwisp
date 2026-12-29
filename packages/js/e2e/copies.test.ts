@@ -103,7 +103,7 @@ describe("copies of the app, crashes and stops", () => {
     it("records a closed copy's service as stopped and runs it in the next copy", async () => {
         const beat = async (): Promise<unknown[]> => {
             const runs = await call(socket, "GET", "/api/runs?taskName=beat&limit=10");
-            const items: unknown = field(runs.body, "items");
+            const items = field(runs.body, "items");
             if (!Array.isArray(items)) return [];
             const list: unknown[] = items;
             return list;

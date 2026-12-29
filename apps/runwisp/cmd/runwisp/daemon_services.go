@@ -51,6 +51,7 @@ type daemonServices struct {
 	DebugServer      *debugServer
 	Notify           *liveNotify
 	// DetectedURL is the notification link base when external_url is unset.
+	BasePath       string
 	DetectedURL    *detectedURL
 	ScheduleResult runtime.ScheduleResult
 	CrashedRuns    int64
@@ -182,7 +183,7 @@ func initDaemonServices(ctx context.Context, cfg *daemonConfig, db *storage.SQLi
 	debugSrv := startDebugServer()
 
 	detected := loadDetectedURL(ctx, db)
-	notifyLive := startNotify(cfg, db, detected, eventBus, addWarning)
+	notifyLive := startNotify(cfg, db, detected, f.BasePath, eventBus, addWarning)
 
 	if mode == modeStandalone {
 		// Catch-up runs after notify subscribed, so a missed-run gap raises an alert. It
@@ -208,6 +209,7 @@ func initDaemonServices(ctx context.Context, cfg *daemonConfig, db *storage.SQLi
 		MemoryReclaimer:     memoryReclaimer,
 		DebugServer:         debugSrv,
 		Notify:              notifyLive,
+		BasePath:            f.BasePath,
 		DetectedURL:         detected,
 		ScheduleResult:      boot.schedResult,
 		CrashedRuns:         crashed,
@@ -278,12 +280,12 @@ func startStandaloneScheduling(ctx context.Context, db *storage.SQLiteDatabase, 
 
 // startNotify turns an init failure into a warning: the daemon must boot even
 // with notify misconfigured.
-func startNotify(cfg *daemonConfig, db *storage.SQLiteDatabase, detected *detectedURL, eventBus *events.Bus, addWarning func(string, ...any)) *liveNotify {
+func startNotify(cfg *daemonConfig, db *storage.SQLiteDatabase, detected *detectedURL, basePath string, eventBus *events.Bus, addWarning func(string, ...any)) *liveNotify {
 	live := newLiveNotify()
 	templates, err := readNotifyTemplates(cfg.Config.Notify, os.ReadFile)
 	var svc *notify.Service
 	if err == nil {
-		svc, err = initNotify(cfg.Config, templates, cfg.Fingerprint, detected, live.Hub, db, eventBus, slog.Default())
+		svc, err = initNotify(cfg.Config, templates, cfg.Fingerprint, detected, basePath, live.Hub, db, eventBus, slog.Default())
 	}
 	if err != nil {
 		addWarning("Failed to initialize notify subsystem: %v", err)

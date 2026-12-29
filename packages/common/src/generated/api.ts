@@ -1154,6 +1154,8 @@ export interface components {
              */
             readonly $schema?: string;
             authDisabled: boolean;
+            /** @description Public URL path prefix for the Web UI and API, e.g. /apps/runwisp. Absent at the root. */
+            basePath?: string;
             capabilities: components["schemas"]["CapInfo"][] | null;
             checkUpdates: boolean;
             /** Format: date-time */

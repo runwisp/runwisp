@@ -336,9 +336,9 @@ so use up another client's login limit. The `RUNWISP_TRUSTED_PROXIES` environmen
 variable (comma-separated) overrides the key. See
 [`trusted_proxies`](/configuration/daemon/#trusted_proxies).
 
-Serve RunWisp at the root of its own host name, such as
-`runwisp.example.com`. A path prefix like `example.com/runwisp/` doesn't work,
-because the Web UI loads its files from `/`.
+To serve at `example.com/runwisp`, set `RUNWISP_BASE_PATH=/runwisp` and point
+the proxy at the daemon. Prefixes also work without a proxy; nested paths such as
+`/apps/runwisp` work the same way.
 
 A minimal nginx site:
 
@@ -377,7 +377,7 @@ a self-signed certificate.
 
 ## Public endpoints
 
-These answer without a password:
+With `RUNWISP_BASE_PATH` set, prefix these paths with it. They answer without a password:
 
 - `GET /health`: always `200 OK`. Use it as a liveness probe.
 - `GET /metrics`: when [metrics](/operations/metrics/) are on and share the main

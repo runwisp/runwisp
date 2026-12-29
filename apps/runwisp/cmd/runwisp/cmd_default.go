@@ -164,7 +164,7 @@ func resolveTUIListenURL(info *model.DaemonInfo, mode tuiConnectMode) string {
 		return mode.connBaseURL
 	}
 	if info != nil && info.Port > 0 {
-		return fmt.Sprintf("http://localhost:%d", info.Port)
+		return fmt.Sprintf("http://localhost:%d%s", info.Port, info.BasePath)
 	}
 	return ""
 }

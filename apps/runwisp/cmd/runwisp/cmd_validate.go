@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"time"
 
+	"github.com/runwisp/runwisp/apps/runwisp/internal/basepath"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/config"
 	"github.com/spf13/cobra"
 )
@@ -68,6 +69,13 @@ func runValidate(w io.Writer, f Flags, opts validateOpts) error {
 	}
 	if err != nil {
 		return validateFailure(w, f, opts, err)
+	}
+	basePath, err := basepath.Normalize(f.BasePath)
+	if err == nil {
+		err = validateExternalURLBasePath(cfg.Daemon.ExternalURL, basePath)
+	}
+	if err != nil {
+		return validateFailure(w, f, opts, fmt.Errorf("RUNWISP_BASE_PATH: %w", err))
 	}
 
 	tasks, services := 0, 0

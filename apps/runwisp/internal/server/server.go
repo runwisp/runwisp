@@ -23,6 +23,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/go-chi/chi/v5"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/basepath"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/events"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/notify/channel/inapp"
@@ -58,6 +59,7 @@ type Server struct {
 	httpServer       *http.Server
 	unixServer       *http.Server
 	metricsServer    *http.Server
+	basePath         string
 	// scheme only advertises the base URL in the OpenAPI document.
 	scheme string
 	// ready closes once every listener is bound, so readiness probes don't race a
@@ -83,6 +85,7 @@ type Options struct {
 	Scheduler           *runtime.Scheduler
 	Host                string // Bind address (default: 127.0.0.1)
 	Port                int
+	BasePath            string // Public URL prefix (RUNWISP_BASE_PATH); empty serves at /
 	NoHTTP              bool   // Serve only the Unix socket: no TCP listener, so no Web UI or remote API (`daemon --no-http`)
 	DataDir             string // Resolved data directory; disclosed via GET /api/daemon/identity (local only)
 	ConfigPath          string // Resolved runwisp.toml path; disclosed via GET /api/daemon/identity (local only)
@@ -165,6 +168,11 @@ func New(opts Options) (*Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse trusted proxies: %w", err)
 	}
+	basePath, err := basepath.Normalize(opts.BasePath)
+	if err != nil {
+		return nil, fmt.Errorf("RUNWISP_BASE_PATH: %w", err)
+	}
+	opts.BasePath = basePath
 
 	router := chi.NewRouter()
 
@@ -176,6 +184,7 @@ func New(opts Options) (*Server, error) {
 		shutdownCtx:    shutdownCtx,
 		shutdownCancel: shutdownCancel,
 		scheme:         schemeFor(opts.TLSCert, opts.TLSKey),
+		basePath:       basePath,
 		viewerFromEnv:  opts.ViewerPassword != "",
 		ready:          make(chan struct{}),
 	}
@@ -188,6 +197,7 @@ func New(opts Options) (*Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("init auth service: %w", err)
 	}
+	s.auth.SetBasePath(basePath)
 	s.auth.SetViewerPassword(opts.ViewerPassword)
 	s.auth.SetAPITokens(opts.APITokens, opts.ViewerAPITokens)
 

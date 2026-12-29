@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import { scopedName } from "#lib/base-path.ts";
+
 /** Whether a run's CPU and memory chart is open, shared by every page that shows a run. */
 export const RUN_USAGE_OPEN_KEY = "runwisp:run-usage-open";
 
@@ -10,9 +12,9 @@ export class StoredFlag {
     readonly #key: string;
 
     constructor(key: string) {
-        this.#key = key;
+        this.#key = scopedName(key);
         try {
-            this.#value = localStorage.getItem(key) === "1";
+            this.#value = localStorage.getItem(this.#key) === "1";
         } catch {
             // no storage (private mode, SSR): start unset
         }
@@ -39,7 +41,7 @@ export class StoredSet {
     readonly #key: string;
 
     constructor(key: string) {
-        this.#key = key;
+        this.#key = scopedName(key);
         try {
             const parsed: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
             if (Array.isArray(parsed)) {

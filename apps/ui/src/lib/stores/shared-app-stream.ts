@@ -76,7 +76,9 @@ interface SharedAppStreamOptions {
     createElector?: (name: string) => LeaderElector;
 }
 
-const CHANNEL_NAME = "runwisp-app-stream";
+import { scopedName } from "#lib/base-path.ts";
+
+const CHANNEL_NAME = scopedName("runwisp-app-stream");
 const LOCK_NAME = "runwisp-app-stream-leader";
 
 export class SharedAppStream implements AppEventStream {

@@ -245,7 +245,7 @@ class NotificationStore {
         this.#unsubscribes.push(
             this.#events.subscribe("notification.created", onNotification("notification.created")),
             this.#events.subscribe("notification.updated", onNotification("notification.updated")),
-            this.#events.subscribe("notification.unreadCountChanged", (data: string) => {
+            this.#events.subscribe("notification.unreadCountChanged", (data) => {
                 const parsed = safeParseJSON(data, unreadCountChangedSchema);
                 if (!parsed.success) {
                     this.#logger.warn("Invalid unread-count SSE payload", parsed.error);

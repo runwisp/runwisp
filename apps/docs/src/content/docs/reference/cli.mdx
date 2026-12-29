@@ -23,6 +23,7 @@ These work on every command. A flag beats its environment variable.
 | `--socket`        | `<data>/runwisp.sock` | [Control socket](#control-socket) path. Env: `RUNWISP_SOCKET`.                             |
 | `--host`          | `127.0.0.1`           | HTTP bind address; `0.0.0.0` for every interface. Env: `RUNWISP_HOST`.                     |
 | `-p`, `--port`    | `9477`                | HTTP port for the Web UI and REST API. Env: `RUNWISP_PORT`.                                |
+| `--base-path`     |                       | Public URL prefix, for example `/runwisp`. Env: `RUNWISP_BASE_PATH`.                       |
 | `--log-level`     | `info`                | `debug`, `info`, `warn`, `error`. Env: `RUNWISP_LOG_LEVEL`.                                |
 | `--log-format`    | `auto`                | `auto`, `text`, `json`. See [Daemon log](/operations/logging/). Env: `RUNWISP_LOG_FORMAT`. |
 | `-v`, `--version` |                       | Print the RunWisp version and exit.                                                        |
@@ -50,6 +51,7 @@ Besides the `RUNWISP_*` twins of the global options above:
 | `RUNWISP_HOOK_TOKEN`      | Hook token for `start`, `stop`, and `restart`, same as `--token`. Since 1.8.                                                                                                        |
 | `RUNWISP_TLS`             | Overrides [`[daemon] tls`](/configuration/daemon/#tls-tls_cert-tls_key) (`auto` or `off`).                                                                                          |
 | `RUNWISP_TRUSTED_PROXIES` | Comma-separated CIDRs. Overrides [`[daemon] trusted_proxies`](/configuration/daemon/#trusted_proxies).                                                                              |
+| `RUNWISP_BASE_PATH`       | Public URL prefix, such as `/runwisp` or `/apps/runwisp`. Remote CLI clients use the address with the prefix.                                                                       |
 | `RUNWISP_STATION_TOKEN`   | Token for `runwisp station`.                                                                                                                                                        |
 | `RUNWISP_STATION_URL`     | Control-plane URL for `runwisp station`.                                                                                                                                            |
 | `RUNWISP_ALLOW`           | What the Station may do on this host, see [`runwisp station`](#runwisp-station). `agent-replies` allows [replies without a password](/operations/auth/#running-without-a-password). |
