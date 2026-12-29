@@ -39,6 +39,8 @@ const (
 	typeLogSearchHits  = "log:search:hits"
 	typeUsageSubscribe = "usage:subscribe"
 	typeUsageChunks    = "usage:chunks"
+	typeUsageReport    = "usage:report"
+	typeUsageRefresh   = "usage:refresh"
 	typeUploadRequest  = "upload:request"
 	typeServiceApply   = "service:apply"
 	typeServiceControl = "service:control"
@@ -119,7 +121,7 @@ func unixMs(t *time.Time) int64 {
 func toAgentStats(s model.SystemStats, uptime time.Duration) protocol.AgentStats {
 	host := &protocol.HostStats{CpuCores: s.CPUCores}
 	if s.HostMetrics {
-		host.Load1 = &s.Load1
+		host.Load1, host.CpuPercent = &s.Load1, &s.CPUUsage
 		host.MemTotalBytes, host.MemUsedBytes = int64(s.MemTotal), int64(s.MemUsed)
 	}
 	return protocol.AgentStats{Host: host, Daemon: &protocol.DaemonStats{UptimeMs: uptime.Milliseconds()}}

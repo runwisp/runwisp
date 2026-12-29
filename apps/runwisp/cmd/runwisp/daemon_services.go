@@ -99,6 +99,16 @@ func (svc *daemonServices) ReadUsageHistory(ctx context.Context, since, until ti
 	return svc.UsageHistory.Read(ctx, since, until, svc.DB.UsageHistory)
 }
 
+// stationUsageHistory is the machine history as the station client reads it.
+type stationUsageHistory struct {
+	*procstat.History
+	stored procstat.StoredHistory
+}
+
+func (u stationUsageHistory) Since(ctx context.Context, since time.Time) ([]model.UsageChunk, time.Time, error) {
+	return u.History.Since(ctx, since, u.stored)
+}
+
 // initDaemonServices marks crashed runs, then builds the services on top of db.
 func initDaemonServices(ctx context.Context, cfg *daemonConfig, db *storage.SQLiteDatabase, mode daemonMode, f Flags) (*daemonServices, error) {
 	var initWarnings []string

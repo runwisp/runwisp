@@ -138,6 +138,9 @@ info:
     5. daemon resends every unacknowledged `execution:update` in seq order,
        then sends new ones as they are stored.
     6. daemon -> `service:status` for each service, then on every change.
+    7. With `welcome.usageIntervalMs` set: daemon -> an empty `usage:report`,
+       whose result says up to when the station has this install's machine
+       history, then the history since (see Machine history).
 
     Later, a reload that changes the catalog sends `tasks:sync` again,
     retried the same way. Either side may send `goodbye` and close at any
@@ -275,6 +278,33 @@ info:
     4 to 8 KB a day for a service; read the length from each chunk. Worked
     examples are in vectors/usage.json.
 
+    ## Machine history
+
+    CPU and memory of the whole machine (`host`), of the daemon itself
+    (`runwisp`) and of each task (`task`, its runs summed), in the chunk
+    format of Usage series. Every series is kept at several bucket lengths at
+    once, and a chunk is named by its bucket length, series, task, `boot` and
+    `startAt`. Today's daemon reports 15 s buckets kept for 24 hours, 30 s for
+    3 days, 15 min for 7 days and 30 min for 30 days.
+
+    - Buckets start at multiples of their length since the epoch.
+    - CPU is a share of the machine as above. Host memory is total minus
+      available, the others' is their processes' resident size.
+    - `boot` differs each time the daemon starts. A bucket the restart cut in
+      two is in a chunk of each boot; add up their CPU and take the higher
+      memory.
+    - A task with no chunk over a time was idle then. A `host` series with
+      none means the daemon wasn't running, or not measuring.
+
+    The daemon sends `usage:report` one at a time and awaits each result: at
+    least every `welcome.usageIntervalMs`, about once a minute while the
+    machine is short of memory (so little is lost if it goes down), and on
+    `usage:refresh`. A report sends each chunk whole that has changed since
+    the station's `until`, so a chunk comes again as it grows; the station
+    keeps the longest. What fits no single frame goes in several reports, and
+    only the last carries `until`: whatever was sent before a failure is sent
+    again.
+
 defaultContentType: application/json
 
 channels:
@@ -295,6 +325,7 @@ channels:
           - $ref: "#/components/messages/logSubscribe"
           - $ref: "#/components/messages/logSearch"
           - $ref: "#/components/messages/usageSubscribe"
+          - $ref: "#/components/messages/usageRefresh"
           - $ref: "#/components/messages/serviceApply"
           - $ref: "#/components/messages/serviceControl"
           - $ref: "#/components/messages/serviceRemove"
@@ -319,6 +350,7 @@ channels:
           - $ref: "#/components/messages/logLines"
           - $ref: "#/components/messages/logSearchHits"
           - $ref: "#/components/messages/usageChunks"
+          - $ref: "#/components/messages/usageReport"
           - $ref: "#/components/messages/uploadRequest"
           - $ref: "#/components/messages/serviceStatus"
 
@@ -442,6 +474,14 @@ components:
       name: usage:chunks
       summary: daemon -> station. History for the subscription named in replyTo.
       payload: { $ref: "#/components/schemas/UsageChunks" }
+    usageReport:
+      name: usage:report
+      summary: daemon -> station, command. The machine's CPU and memory history since the last report. Needs welcome.usageIntervalMs.
+      payload: { $ref: "#/components/schemas/UsageReport" }
+    usageRefresh:
+      name: usage:refresh
+      summary: station -> daemon, command. Send usage:report now; the result follows once the station answered it. Feature usage.report.
+      payload: { $ref: "#/components/schemas/Empty" }
 
     # --- services ------------------------------------------------------------
     serviceApply:
@@ -583,8 +623,9 @@ components:
             v1.0 names: exec.shell, exec.container, exec.compose, exec.http,
             exec.config, agent.restart, agent.upgrade. Added since:
             exec.secrets (RunOptions.secrets and `${NAME}` references in an
-            HTTP spec), usage.series (usage:subscribe). Everything else in
-            this spec is baseline and has no feature name.
+            HTTP spec), usage.series (usage:subscribe), usage.report
+            (usage:refresh, and usage:report when the welcome asks for it).
+            Everything else in this spec is baseline and has no feature name.
         tasksHash:
           type: string
           maxLength: 128
@@ -668,6 +709,10 @@ components:
           type: integer
           minimum: 1000
           description: How often to send agent:stats; absent = never. A daemon raises a smaller value to the minimum.
+        usageIntervalMs:
+          type: integer
+          minimum: 60000
+          description: How often to send usage:report (see Machine history); absent = never. A daemon raises a smaller value to the minimum.
         maxFrameBytes:
           type: integer
           minimum: 1048576
@@ -851,6 +896,12 @@ components:
           type: number
           nullable: true
           description: 1-minute load average, as the OS reports it (not a percent).
+        cpuPercent:
+          type: number
+          nullable: true
+          minimum: 0
+          maximum: 100
+          description: CPU in use, as a share of the whole machine (100 = every core busy).
         memTotalBytes: { type: integer, format: int64, minimum: 1 }
         memUsedBytes: { type: integer, format: int64, minimum: 1, description: Total minus available. }
         cpuCores: { type: integer, minimum: 1 }
@@ -1823,6 +1874,57 @@ components:
         offset: { type: integer, minimum: 0, description: Where in the chunk data goes. }
         data: { type: string, description: "Base64 (RFC 4648, padded)." }
       required: [chunk, startAt, offset, data]
+
+    UsageReport:
+      type: object
+      description: |
+        See Machine history. With no `until` and no chunks it stores nothing
+        and only asks how far the station's copy goes. A station leaves out a
+        chunk it can't read, one of a series it doesn't know, and one outside
+        the time it keeps history for.
+      properties:
+        memoryTotalBytes: { type: integer, format: int64, minimum: 1, description: "The machine's memory; absent when unknown." }
+        until:
+          type: integer
+          format: int64
+          minimum: 1
+          description: |
+            Unix ms. With this report, the station has everything the daemon
+            measured up to then. Absent when more reports follow.
+        chunks:
+          type: array
+          maxItems: 1000
+          items: { $ref: "#/components/schemas/MachineUsageChunk" }
+      required: [chunks]
+
+    UsageReportResult:
+      type: object
+      properties:
+        until:
+          type: integer
+          format: int64
+          description: The `until` the station has for this install; 0 when it has none.
+      required: [until]
+
+    MachineUsageChunk:
+      type: object
+      description: |
+        A whole chunk of the machine history. A `task` series has exactly one
+        of taskId and taskName, as in the service messages.
+      properties:
+        series: { $ref: "#/components/schemas/MachineUsageSeries" }
+        taskId: { $ref: "#/components/schemas/StationId", description: "A task the station dispatched or declared, by its own task id." }
+        taskName: { type: string, description: "A task from the daemon's own config, by name." }
+        boot: { type: integer, format: int64, minimum: 0, description: Tells apart chunks written before and after a restart. }
+        startAt: { type: integer, format: int64, description: Unix ms. When the chunk's first bucket starts. }
+        data: { type: string, maxLength: 8192, description: "Base64 (RFC 4648, padded)." }
+      required: [series, boot, startAt, data]
+
+    MachineUsageSeries:
+      $id: MachineUsageSeries
+      type: string
+      description: Open. What a chunk of the machine history measured.
+      enum: [host, runwisp, task]
 
     # =========================================================================
     # Services

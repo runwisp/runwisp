@@ -4,6 +4,7 @@
 package procstat
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"maps"
@@ -313,6 +314,63 @@ func (h *History) Read(ctx context.Context, since, until time.Time, stored Store
 	return out, nil
 }
 
+// sinceSlack is how much further back Since reads: a chunk that was just closed may
+// still be on its way to storage.
+const sinceSlack = time.Minute
+
+// Since returns the chunks of every stored length that hold anything measured after
+// since, whole, and until, the time they reach. until is zero before the first
+// reading.
+func (h *History) Since(ctx context.Context, since time.Time, stored StoredHistory) (chunks []model.UsageChunk, until time.Time, err error) {
+	h.mu.Lock()
+	until = h.lastAt
+	h.mu.Unlock()
+	if until.IsZero() {
+		return nil, until, nil
+	}
+	since = since.Add(-sinceSlack)
+	for i, t := range tiers {
+		if t.memory {
+			continue
+		}
+		from := since
+		if oldest := until.Add(-t.keep); oldest.After(from) {
+			from = oldest
+		}
+		rows, err := h.chunks(ctx, i, from.Add(-t.span).UnixMilli(), math.MaxInt64, stored)
+		if err != nil {
+			return nil, until, err
+		}
+		for _, c := range rows {
+			if points, err := Decode(c); err == nil && len(points) > 0 && points[len(points)-1].EndAt >= from.UnixMilli() {
+				chunks = append(chunks, c)
+			}
+		}
+	}
+	slices.SortFunc(chunks, func(a, b model.UsageChunk) int {
+		return cmp.Or(cmp.Compare(a.StartMs, b.StartMs), strings.Compare(a.Series, b.Series), bytes.Compare(a.Data, b.Data))
+	})
+	return chunks, until, nil
+}
+
+// Urgent is whether the machine is short of memory, or was a moment ago.
+func (h *History) Urgent() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.urgent
+}
+
+// MemoryTotal is the machine's memory in bytes, 0 before the first reading.
+func (h *History) MemoryTotal() int64 {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.memoryTotal
+}
+
+// TaskSeries returns the task a series is of. ok is false for HostSeries and
+// SelfSeries.
+func TaskSeries(key string) (task string, ok bool) { return strings.CutPrefix(key, taskPrefix) }
+
 // chunks are tier i's stored chunks, with the ones still in memory over them.
 func (h *History) chunks(ctx context.Context, i int, fromMs, toMs int64, stored StoredHistory) ([]model.UsageChunk, error) {
 	rows, err := stored(ctx, int64(tiers[i].interval/time.Second), fromMs, toMs)
@@ -436,7 +494,7 @@ func (g *grid) result() model.UsageHistory {
 	out.Host, _ = g.series(HostSeries, idx)
 	out.RunWisp, _ = g.series(SelfSeries, idx)
 	for _, key := range slices.Sorted(maps.Keys(g.cells)) {
-		name, ok := strings.CutPrefix(key, taskPrefix)
+		name, ok := TaskSeries(key)
 		if !ok {
 			continue
 		}

@@ -8,7 +8,11 @@
     import { poll } from "../../utils/poll.js";
     import type { FetchUsageFn } from "./types.js";
 
-    let { run, fetchUsage }: { run: Run; fetchUsage: FetchUsageFn } = $props();
+    interface Props {
+        run: Pick<Run, "id" | "status" | "startedAt" | "createdAt" | "endedAt">;
+        fetchUsage: FetchUsageFn;
+    }
+    let { run, fetchUsage }: Props = $props();
 
     const HOUR_MS = 3_600_000;
     const RANGES = [

@@ -24,6 +24,7 @@ const (
 	featureAgentUpgrade = "agent.upgrade"
 	featureExecSecrets  = "exec.secrets"
 	featureUsageSeries  = "usage.series"
+	featureUsageReport  = "usage.report"
 )
 
 var execTypes = map[string]string{
@@ -40,7 +41,7 @@ func featureForExecType(execType string) (name string, known bool) {
 }
 
 func (client *Client) features() map[string]*protocol.FeatureStatus {
-	out := make(map[string]*protocol.FeatureStatus, len(execTypes)+4)
+	out := make(map[string]*protocol.FeatureStatus, len(execTypes)+5)
 	avail := client.handler.liveAvailability()
 	for execType, name := range execTypes {
 		out[name] = backendFeature(avail.ForType(execType))
@@ -50,6 +51,9 @@ func (client *Client) features() map[string]*protocol.FeatureStatus {
 	out[featureExecSecrets] = featureStatus(nil)
 	if client.deps.UsageChunks != nil {
 		out[featureUsageSeries] = featureStatus(nil)
+	}
+	if client.deps.UsageHistory != nil {
+		out[featureUsageReport] = featureStatus(nil)
 	}
 	return out
 }

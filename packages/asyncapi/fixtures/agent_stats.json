@@ -3,6 +3,7 @@
   "data": {
     "host": {
       "load1": 0.5,
+      "cpuPercent": 23.4,
       "memTotalBytes": 8589934592,
       "memUsedBytes": 3539053052,
       "cpuCores": 4

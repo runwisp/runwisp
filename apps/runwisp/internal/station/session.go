@@ -52,6 +52,7 @@ type sessionParams struct {
 	heartbeatInterval time.Duration
 	heartbeatTimeout  time.Duration
 	statsInterval     time.Duration
+	usageInterval     time.Duration // 0 = send no usage:report
 	maxFrameBytes     int
 	maxUnacked        int
 	// connectionID is the station's id for this session, logged to match both
@@ -77,6 +78,9 @@ func paramsFromWelcome(w protocol.Welcome) sessionParams {
 		if hb.TimeoutMs > 0 {
 			p.heartbeatTimeout = atLeastInterval(hb.TimeoutMs)
 		}
+	}
+	if w.UsageIntervalMs > 0 {
+		p.usageInterval = max(time.Duration(w.UsageIntervalMs)*time.Millisecond, minUsageInterval)
 	}
 	if w.MaxFrameBytes > 0 {
 		p.maxFrameBytes = max(w.MaxFrameBytes, minMaxFrameBytes)
@@ -113,6 +117,8 @@ type session struct {
 	// synced closes once the catalog sync after welcome is settled; the outbox and
 	// service loops wait for it.
 	synced chan struct{}
+	// usageDue asks usageLoop for a report now and gets how it went.
+	usageDue chan chan<- error
 
 	mu          sync.Mutex
 	pending     map[string]chan protocol.Envelope // outgoing commands by id
@@ -148,6 +154,7 @@ func newSession(parent context.Context, client *Client, conn *channel, welcome p
 		ackWake:     make(chan struct{}, 1),
 		synced:      make(chan struct{}),
 		asyncSlots:  make(chan struct{}, maxAsyncCommands),
+		usageDue:    make(chan chan<- error),
 	}
 	s.lastReceived.Store(time.Now().UnixMilli())
 	return s
@@ -170,6 +177,7 @@ func (s *session) run(parent context.Context) error {
 	loop(s.outboxLoop)
 	loop(s.servicesLoop)
 	loop(s.probeLoop)
+	loop(s.usageLoop)
 
 	s.client.attach(s)
 	slog.Info("station session started", "connectionId", s.params.connectionID)

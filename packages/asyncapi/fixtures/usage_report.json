@@ -1,0 +1,36 @@
+{
+  "type": "usage:report",
+  "id": "d8",
+  "data": {
+    "memoryTotalBytes": 8589934592,
+    "until": 1767225675000,
+    "chunks": [
+      {
+        "series": "host",
+        "boot": 1767225590000,
+        "startAt": 1767225600000,
+        "data": "Aph1BMAMgICAA6AGgNAG"
+      },
+      {
+        "series": "runwisp",
+        "boot": 1767225590000,
+        "startAt": 1767225600000,
+        "data": "Aph1BAiAgAUEUA=="
+      },
+      {
+        "series": "task",
+        "taskId": "01JC8Y7W5K3M9P2Q4R6S8T0V1X",
+        "boot": 1767225590000,
+        "startAt": 1767225600000,
+        "data": "Aph1BNgEgMAMZOB2"
+      },
+      {
+        "series": "task",
+        "taskName": "backup",
+        "boot": 1767225590000,
+        "startAt": 1767225600000,
+        "data": "Aph1BAAAtAGAwAI="
+      }
+    ]
+  }
+}

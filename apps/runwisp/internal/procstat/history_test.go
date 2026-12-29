@@ -397,3 +397,38 @@ func TestSynthesizeHistoryDecodes(t *testing.T) {
 	assert.NotZero(t, store.bytes(30*60, ""))
 	assert.NotZero(t, store.bytes(5, ""), "the last hour's 5 s length is seeded too")
 }
+
+func TestHistorySinceReturnsWhatIsNew(t *testing.T) {
+	m := newTestMachine(t)
+	_, until, err := NewHistory(nil).Since(t.Context(), time.Time{}, m.store.read)
+	require.NoError(t, err)
+	assert.Zero(t, until, "nothing was read yet")
+
+	job := map[string]Reading{"job": {CPU: 5 * time.Second, RSS: 1 << 20}}
+	for range 60 { // 5 minutes
+		m.tick(10*time.Second, gib, job)
+	}
+	lengths := func(since time.Time) map[time.Duration][]string {
+		chunks, until, err := m.Since(t.Context(), since, m.store.read)
+		require.NoError(t, err)
+		assert.Equal(t, m.now, until)
+		got := map[time.Duration][]string{}
+		for _, c := range chunks {
+			interval, ok := Interval(c)
+			require.True(t, ok)
+			got[interval] = append(got[interval], c.Series)
+		}
+		return got
+	}
+	all := []string{HostSeries, SelfSeries, "task:job"}
+	assert.Equal(t, map[time.Duration][]string{15 * time.Second: all, 30 * time.Second: all}, lengths(time.Time{}),
+		"no 5 s length, and no 15 or 30 minute bucket is full yet")
+
+	// Past a chunk boundary (4 hours), the closed chunk is only sent while new.
+	for m.now.Before(testStart.Add(4*time.Hour + 5*time.Minute)) {
+		m.tick(10*time.Second, gib, nil)
+	}
+	assert.Len(t, lengths(testStart.Add(4 * time.Hour))[15*time.Second], 4, "both chunks of the host and RunWisp")
+	assert.Equal(t, []string{HostSeries, SelfSeries}, lengths(testStart.Add(4*time.Hour + 3*time.Minute))[15*time.Second])
+	assert.Contains(t, lengths(time.Time{})[15*time.Second], "task:job", "a new station gets the stored past too")
+}

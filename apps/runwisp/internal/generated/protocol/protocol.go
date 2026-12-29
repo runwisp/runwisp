@@ -77,8 +77,9 @@ type Hello struct {
 	// v1.0 names: exec.shell, exec.container, exec.compose, exec.http,
 	// exec.config, agent.restart, agent.upgrade. Added since:
 	// exec.secrets (RunOptions.secrets and `${NAME}` references in an
-	// HTTP spec), usage.series (usage:subscribe). Everything else in
-	// this spec is baseline and has no feature name.
+	// HTTP spec), usage.series (usage:subscribe), usage.report
+	// (usage:refresh, and usage:report when the welcome asks for it).
+	// Everything else in this spec is baseline and has no feature name.
 	Features map[string]*FeatureStatus `json:"features"`
 	// Hash of the task catalog the daemon would send in tasks:sync.
 	TasksHash string `json:"tasksHash"`
@@ -147,6 +148,8 @@ type Welcome struct {
 	Heartbeat *Heartbeat                `json:"heartbeat"`
 	// How often to send agent:stats; absent = never. A daemon raises a smaller value to the minimum.
 	StatsIntervalMs int `json:"statsIntervalMs,omitzero"`
+	// How often to send usage:report (see Machine history); absent = never. A daemon raises a smaller value to the minimum.
+	UsageIntervalMs int `json:"usageIntervalMs,omitzero"`
 	// Largest frame the station accepts. The daemon batches log lines
 	// and search hits to fit, and drops any other frame over it. A
 	// tasks:sync is one frame: the whole catalog, scripts included, must
@@ -291,7 +294,9 @@ type AgentStats struct {
 // The machine the daemon runs on.
 type HostStats struct {
 	// 1-minute load average, as the OS reports it (not a percent).
-	Load1         *float64 `json:"load1,omitzero"`
+	Load1 *float64 `json:"load1,omitzero"`
+	// CPU in use, as a share of the whole machine (100 = every core busy).
+	CpuPercent    *float64 `json:"cpuPercent,omitzero"`
 	MemTotalBytes int64    `json:"memTotalBytes,omitzero"`
 	// Total minus available.
 	MemUsedBytes int64 `json:"memUsedBytes,omitzero"`
@@ -1169,6 +1174,51 @@ type UsageChunk struct {
 	// Base64 (RFC 4648, padded).
 	Data string `json:"data"`
 }
+
+// See Machine history. With no `until` and no chunks it stores nothing
+// and only asks how far the station's copy goes. A station leaves out a
+// chunk it can't read, one of a series it doesn't know, and one outside
+// the time it keeps history for.
+type UsageReport struct {
+	// The machine's memory; absent when unknown.
+	MemoryTotalBytes int64 `json:"memoryTotalBytes,omitzero"`
+	// Unix ms. With this report, the station has everything the daemon
+	// measured up to then. Absent when more reports follow.
+	Until  int64               `json:"until,omitzero"`
+	Chunks []MachineUsageChunk `json:"chunks"`
+}
+
+type UsageReportResult struct {
+	// The `until` the station has for this install; 0 when it has none.
+	Until int64 `json:"until"`
+}
+
+// A whole chunk of the machine history. A `task` series has exactly one
+// of taskId and taskName, as in the service messages.
+type MachineUsageChunk struct {
+	Series MachineUsageSeries `json:"series"`
+	// A task the station dispatched or declared, by its own task id.
+	TaskID string `json:"taskId,omitzero"`
+	// A task from the daemon's own config, by name.
+	TaskName string `json:"taskName,omitzero"`
+	// Tells apart chunks written before and after a restart.
+	Boot int64 `json:"boot"`
+	// Unix ms. When the chunk's first bucket starts.
+	StartAt int64 `json:"startAt"`
+	// Base64 (RFC 4648, padded).
+	Data string `json:"data"`
+}
+
+// Open. What a chunk of the machine history measured.
+type MachineUsageSeries string
+
+const (
+	MachineUsageSeriesHost    MachineUsageSeries = "host"
+	MachineUsageSeriesRunwisp MachineUsageSeries = "runwisp"
+	MachineUsageSeriesTask    MachineUsageSeries = "task"
+)
+
+var MachineUsageSeriesValues = []MachineUsageSeries{MachineUsageSeriesHost, MachineUsageSeriesRunwisp, MachineUsageSeriesTask}
 
 // Idempotent upsert of a service. Re-sent after reconnect. For a
 // service from the daemon's own config, each apply is the station's
