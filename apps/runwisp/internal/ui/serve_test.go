@@ -4,6 +4,9 @@
 package ui
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -170,10 +173,26 @@ func get(t *testing.T, h http.Handler, urlPath string) *httptest.ResponseRecorde
 
 func TestHandlerAndMount(t *testing.T) {
 	router := chi.NewRouter()
-	require.NoError(t, Mount(router))
+	require.NoError(t, Mount(router, ""))
 
 	// The embedded dist has an index.html: the built UI, or the placeholder
 	// scripts/ensure-ui-dist.sh writes when the UI was never built.
 	rr := get(t, router, "/")
 	assert.Equal(t, http.StatusOK, rr.Code)
+}
+
+func TestInjectBasePathTargetsShellAndKeepsCSPHash(t *testing.T) {
+	const boot = `<script>base: "", import("/_app/start.js")</script>`
+	html := []byte(`<html><head><link href="/_app/app.css" rel="stylesheet"><meta http-equiv="content-security-policy" content="script-src 'self' 'sha256-PLACEHOLDER'"></head><body>` + boot + `</body></html>`)
+	// Build the expected old hash for the actual boot content.
+	body := []byte("base: \"\", import(\"/_app/start.js\")")
+	old := sha256.Sum256(body)
+	html = bytes.ReplaceAll(html, []byte("PLACEHOLDER"), []byte(base64.StdEncoding.EncodeToString(old[:])))
+
+	out := string(injectBasePath(html, "/apps/runwisp"))
+	assert.Contains(t, out, `<meta name="runwisp-base" content="/apps/runwisp">`)
+	assert.Contains(t, out, `href="/apps/runwisp/_app/app.css"`)
+	assert.Contains(t, out, `base: "/apps/runwisp"`)
+	assert.Contains(t, out, `import("/apps/runwisp/_app/start.js")`)
+	assert.NotContains(t, out, base64.StdEncoding.EncodeToString(old[:]), "the changed boot script gets a fresh CSP hash")
 }

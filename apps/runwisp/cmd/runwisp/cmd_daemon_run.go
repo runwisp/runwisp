@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"os/signal"
@@ -15,6 +16,7 @@ import (
 
 	"log/slog"
 
+	"github.com/runwisp/runwisp/apps/runwisp/internal/basepath"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/clilog"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/config"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/crashguard"
@@ -45,12 +47,26 @@ const (
 // reads it, and passes it to runDaemon as headless.
 var noTUI bool
 
-func runDaemon(mode daemonMode, f Flags, headless bool) (err error) {
-	headless, tuiAutoDisabled := resolveHeadless(headless)
+// prepareDaemonFlags applies what one flag implies for another and rejects a bad base path.
+func prepareDaemonFlags(f Flags) (Flags, error) {
+	basePath, err := basepath.Normalize(f.BasePath)
+	if err != nil {
+		return f, fmt.Errorf("RUNWISP_BASE_PATH: %w", err)
+	}
+	f.BasePath = basePath
 	if f.NoHTTP {
 		// Port 0 tells /api/daemon, the banner and the TUI there is no Web UI.
 		f.Port = 0
 	}
+	return f, nil
+}
+
+func runDaemon(mode daemonMode, f Flags, headless bool) (err error) {
+	f, err = prepareDaemonFlags(f)
+	if err != nil {
+		return err
+	}
+	headless, tuiAutoDisabled := resolveHeadless(headless)
 
 	// Arm the signals before any goroutine could self-signal (superviseServerStart
 	// does when srv.Start fails). Registered first so the stop func runs last.
@@ -84,7 +100,7 @@ func runDaemon(mode daemonMode, f Flags, headless bool) (err error) {
 	}
 
 	src := configSource(f, mode)
-	cfg, err := loadDaemonConfig(context.Background(), db, mode, src)
+	cfg, err := loadBootConfig(context.Background(), db, mode, src, f.BasePath)
 	if err != nil {
 		_ = db.Close()
 		return err
@@ -156,6 +172,7 @@ func runDaemon(mode daemonMode, f Flags, headless bool) (err error) {
 		Scheduler:           svc.Scheduler,
 		Host:                f.Host,
 		Port:                f.Port,
+		BasePath:            f.BasePath,
 		NoHTTP:              f.NoHTTP,
 		DataDir:             absPathOrFallback(f.DataDir),
 		ConfigPath:          absPathOrFallback(f.CfgFile),

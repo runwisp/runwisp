@@ -31,6 +31,15 @@ type daemonConfig struct {
 	NoAuth            bool
 }
 
+// loadBootConfig is loadDaemonConfig plus the checks that also need the flags.
+func loadBootConfig(ctx context.Context, configRepo *storage.SQLiteDatabase, mode daemonMode, src config.Source, basePath string) (*daemonConfig, error) {
+	cfg, err := loadDaemonConfig(ctx, configRepo, mode, src)
+	if err != nil {
+		return nil, err
+	}
+	return cfg, validateExternalURLBasePath(cfg.Config.Daemon.ExternalURL, basePath)
+}
+
 func loadDaemonConfig(ctx context.Context, configRepo *storage.SQLiteDatabase, mode daemonMode, src config.Source) (*daemonConfig, error) {
 	fp, err := resolveFingerprint(ctx, configRepo)
 	if err != nil {

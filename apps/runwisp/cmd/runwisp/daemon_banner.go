@@ -15,6 +15,7 @@ import (
 	"log/slog"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/apiclient"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/basepath"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/clilog"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/config"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/netguard"
@@ -110,10 +111,11 @@ func daemonListenURL(cfg *config.Config, f Flags) string {
 	if f.NoHTTP {
 		return ""
 	}
+	base, _ := basepath.Normalize(f.BasePath)
 	if u := cfg.Daemon.ExternalURL; u != "" {
-		return u
+		return basepath.ExternalURL(u, base)
 	}
-	return localBindURL(tlsScheme(cfg.Daemon, f.Host), f.Host, f.Port)
+	return localBindURL(tlsScheme(cfg.Daemon, f.Host), f.Host, f.Port) + base
 }
 
 // localBindURL maps wildcard binds to localhost, since 0.0.0.0 and :: are not

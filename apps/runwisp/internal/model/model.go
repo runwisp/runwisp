@@ -478,6 +478,7 @@ type DaemonInfo struct {
 	Name              string    `json:"name"`
 	Fingerprint       string    `json:"fingerprint"`
 	Port              int       `json:"port"`
+	BasePath          string    `json:"basePath,omitempty" doc:"Public URL path prefix for the Web UI and API, e.g. /apps/runwisp. Absent at the root."`
 	ExternalURL       string    `json:"externalUrl" doc:"Web UI base used for notification links: [daemon] external_url, else the address of the latest Web UI password sign-in. Empty when neither is known."`
 	ExternalURLSource string    `json:"externalUrlSource,omitempty" enum:"config,detected" doc:"Where externalUrl came from. Omitted when externalUrl is empty."`
 	StationEnabled    bool      `json:"stationEnabled"`

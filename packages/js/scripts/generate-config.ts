@@ -10,19 +10,17 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import openapiTS, { astToString } from "openapi-typescript";
+import openapiTS, { astToString, type OpenAPI3 } from "openapi-typescript";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const schemaPath = join(root, "../../apps/runwisp/internal/config/config.schema.json");
 const outputFile = join(root, "src/generated/config.ts");
 
-type OpenAPISpec = Extract<Parameters<typeof openapiTS>[0], Record<string, unknown>>;
-
 function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function isOpenAPISpec(value: unknown): value is OpenAPISpec {
+function isOpenAPISpec(value: unknown): value is OpenAPI3 {
     return isRecord(value) && isRecord(value["components"]);
 }
 

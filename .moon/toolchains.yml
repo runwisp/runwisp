@@ -5,5 +5,10 @@ $schema: 'https://moonrepo.dev/schemas/toolchain.json'
 # to each task's PATH (command and script alike), so `moon run` resolves vite,
 # eslint, prettier, etc. without a bun-seeded shell. bun is the runtime.
 # No version pin: moon uses the bun binary already on PATH.
-javascript: {}
-bun: {}
+#
+# moon 2.6 still asks ghcr.io/moonrepo for these, which refuses since moonrepo
+# became titon. Drop the `plugin` lines once a moon release does this itself.
+javascript:
+  plugin: 'registry://ghcr.io/titon/javascript_toolchain:1.3.2'
+bun:
+  plugin: 'registry://ghcr.io/titon/bun_toolchain:1.0.5'

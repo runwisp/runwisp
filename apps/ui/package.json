@@ -11,7 +11,7 @@
     },
     "devDependencies": {
         "@eslint/js": "^10.0.1",
-        "@fontsource-variable/geist-mono": "^6.0.0",
+        "@fontsource-variable/geist-mono": "^6.0.1",
         "@playwright/test": "^1.66.1",
         "@runwisp/eslint-config": "workspace:*",
         "@runwisp/typescript-config": "workspace:*",
@@ -37,7 +37,7 @@
         "svelte-check": "^4.8.2",
         "tailwindcss": "^4.3.5",
         "typescript": "6.0.3",
-        "typescript-eslint": "^8.77.0",
+        "typescript-eslint": "^8.79.0",
         "vite": "^8.4.6",
         "vitest": "^5.1.2"
     },
@@ -48,7 +48,7 @@
         "@runwisp/ui": "workspace:*",
         "@types/event-source-polyfill": "^1.0.5",
         "event-source-polyfill": "^1.0.31",
-        "marked": "^18.4.4",
+        "marked": "^18.4.5",
         "openapi-fetch": "^0.17.0",
         "zod": "^4.6.7"
     },

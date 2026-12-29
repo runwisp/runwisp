@@ -142,6 +142,7 @@ func (srv *Server) humaLogin(ctx context.Context, input *AuthLoginInput) (*AuthL
 		srv.recordSignIn(ctx)
 		cookies = append(cookies, srv.auth.BuildDeviceCookie(srv.auth.IssueDeviceToken(), secure))
 	}
+	cookies = append(cookies, srv.auth.LegacyCookies(secure)...)
 	return &AuthLoginOutput{
 		SetCookie: cookies,
 		Body:      AuthLoginBody{Token: token, ReadOnly: readOnly},
@@ -185,11 +186,25 @@ func (srv *Server) humaRedeemLaunchTicket(ctx context.Context, input *LaunchTick
 	// Not recorded as a sign-in: the local TUI redeems its tickets at localhost,
 	// and every notification link would point there.
 	token := srv.auth.IssueToken(auth.SessionDuration)
+	secure := isSecureCtx(ctx)
 	return &LaunchTicketRedeemOutput{
 		Status:    http.StatusSeeOther,
-		Location:  sanitizeLaunchRedirect(input.Redirect),
-		SetCookie: srv.auth.BuildAuthCookie(token, auth.SessionDuration, isSecureCtx(ctx)),
+		Location:  srv.launchRedirect(sanitizeLaunchRedirect(input.Redirect)),
+		SetCookie: append([]http.Cookie{srv.auth.BuildAuthCookie(token, auth.SessionDuration, secure)}, srv.auth.LegacyCookies(secure)...),
 	}, nil
+}
+
+func (srv *Server) launchRedirect(target string) string {
+	if srv.basePath == "" {
+		return target
+	}
+	if target == "/" {
+		return srv.basePath
+	}
+	if target == srv.basePath || strings.HasPrefix(target, srv.basePath+"/") {
+		return target
+	}
+	return srv.path(target)
 }
 
 // sanitizeLaunchRedirect returns target if it is a safe same-origin absolute path,

@@ -4,6 +4,8 @@
 import { browser } from "$app/env";
 import { parseStoredState, shouldAutoOpen, type StoredState } from "#lib/components/feedback.ts";
 
+import { scopedName } from "#lib/base-path.ts";
+
 const FEEDBACK_STORAGE_KEY = "runwisp-feedback";
 
 // feedbackStore is shared by the sidebar card and its reopen button in the
@@ -15,11 +17,13 @@ function createFeedbackStore() {
     let open = $state(false);
 
     function load(): StoredState {
-        return parseStoredState(browser ? localStorage.getItem(FEEDBACK_STORAGE_KEY) : null);
+        return parseStoredState(
+            browser ? localStorage.getItem(scopedName(FEEDBACK_STORAGE_KEY)) : null,
+        );
     }
 
     function persist(next: StoredState): void {
-        if (browser) localStorage.setItem(FEEDBACK_STORAGE_KEY, JSON.stringify(next));
+        if (browser) localStorage.setItem(scopedName(FEEDBACK_STORAGE_KEY), JSON.stringify(next));
     }
 
     return {

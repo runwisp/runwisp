@@ -11,7 +11,7 @@
         "@astrojs/starlight": "^0.43.4",
         "@astrojs/svelte": "^9.1.7",
         "@runwisp/ui": "workspace:*",
-        "astro": "7.5.3",
+        "astro": "7.5.4",
         "js-yaml": "^4.3.3",
         "sharp": "^0.35.6",
         "starlight-openapi": "^0.27.3",

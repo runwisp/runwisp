@@ -75,7 +75,7 @@ func sudoRunwispFor(exe string, args ...string) string {
 // environment. Secrets are left out on purpose: they would sit on sudo's command
 // line, which every user can read in ps.
 var sudoForwardedEnv = []string{
-	"RUNWISP_CONFIG", "RUNWISP_DATA", "RUNWISP_HOST", "RUNWISP_PORT", "RUNWISP_TLS",
+	"RUNWISP_CONFIG", "RUNWISP_DATA", "RUNWISP_HOST", "RUNWISP_PORT", "RUNWISP_BASE_PATH", "RUNWISP_TLS",
 	"RUNWISP_LOG_LEVEL", "RUNWISP_LOG_FORMAT", "RUNWISP_LOG_OUTPUT", "SSH_CONNECTION",
 }
 

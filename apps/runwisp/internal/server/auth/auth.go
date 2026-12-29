@@ -100,6 +100,9 @@ type Service struct {
 	trustedProxies TrustedProxyChecker
 	viewer         atomic.Pointer[viewerSecret] // nil: no read-only password configured
 	apiTokens      atomic.Pointer[apiTokens]    // nil: no static API tokens configured
+	cookiePath     string
+	devicePath     string
+	basePath       string
 }
 
 // viewerSecret is the read-only password and the key its tokens are signed with.
@@ -120,7 +123,31 @@ func NewService(password string, sessionKey []byte, trustedProxies TrustedProxyC
 		nonces:         newNonceStore(),
 		launchTickets:  newLaunchTicketStore(),
 		trustedProxies: trustedProxies,
+		cookiePath:     CookiePath,
+		devicePath:     deviceCookiePath,
 	}, nil
+}
+
+// SetBasePath moves the auth cookies under the daemon's public URL prefix.
+func (s *Service) SetBasePath(base string) {
+	s.basePath = base
+	s.cookiePath = base + CookiePath
+	s.devicePath = base + deviceCookiePath
+}
+
+// LegacyCookies expires the root-path cookies a prefix deployment used to set,
+// so the browser does not keep sending an old session next to the new one.
+func (s *Service) LegacyCookies(secure bool) []http.Cookie {
+	if s.basePath == "" {
+		return nil
+	}
+	expire := func(name, path string) http.Cookie {
+		return http.Cookie{
+			Name: name, Path: path, MaxAge: -1, HttpOnly: true, Secure: secure,
+			SameSite: http.SameSiteStrictMode,
+		}
+	}
+	return []http.Cookie{expire(CookieName, CookiePath), expire(DeviceCookieName, deviceCookiePath)}
 }
 
 // Password is for the local-credentials endpoint, which decides who may see it.
@@ -272,7 +299,7 @@ func (s *Service) DeviceID(token string) (string, bool) {
 
 func (s *Service) BuildDeviceCookie(token string, secure bool) http.Cookie {
 	c := s.BuildAuthCookie(token, deviceDuration, secure)
-	c.Name, c.Path = DeviceCookieName, deviceCookiePath
+	c.Name, c.Path = DeviceCookieName, s.devicePath
 	return c
 }
 
@@ -305,7 +332,7 @@ func (s *Service) BuildAuthCookie(token string, ttl time.Duration, secure bool) 
 	return http.Cookie{
 		Name:     CookieName,
 		Value:    token,
-		Path:     CookiePath,
+		Path:     s.cookiePath,
 		MaxAge:   int(ttl.Seconds()),
 		HttpOnly: true,
 		Secure:   secure, // NOSONAR: intentionally dynamic — true when direct TLS or trusted-proxy TLS, false for plain HTTP dev setups

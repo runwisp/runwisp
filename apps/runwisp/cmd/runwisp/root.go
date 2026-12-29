@@ -31,6 +31,7 @@ type Flags struct {
 	Socket    string
 	Host      string
 	Port      int
+	BasePath  string
 	// NoHTTP is `daemon --no-http`: serve only the control socket.
 	NoHTTP bool
 	// Throwaway marks the demo: shutdown kills every run at once.
@@ -105,6 +106,7 @@ func init() {
 	rootCmd.PersistentFlags().StringVar(&flags.Socket, "socket", os.Getenv("RUNWISP_SOCKET"), "control socket path; daemon binds it, CLI connects to it (default: <data>/runwisp.sock; env: RUNWISP_SOCKET)")
 	rootCmd.PersistentFlags().IntVarP(&flags.Port, "port", "p", 9477, "HTTP server port (env: RUNWISP_PORT)")
 	rootCmd.PersistentFlags().StringVar(&flags.Host, "host", cmp.Or(os.Getenv("RUNWISP_HOST"), "127.0.0.1"), "HTTP server bind address (use 0.0.0.0 to listen on all interfaces) (env: RUNWISP_HOST)")
+	rootCmd.PersistentFlags().StringVar(&flags.BasePath, "base-path", os.Getenv("RUNWISP_BASE_PATH"), "public URL path prefix for the Web UI and API, e.g. /runwisp (env: RUNWISP_BASE_PATH)")
 	rootCmd.PersistentFlags().StringVar(&flags.logLevelRaw, "log-level", "", "log verbosity: debug, info, warn, error (env: RUNWISP_LOG_LEVEL)")
 	rootCmd.PersistentFlags().StringVar(&flags.logFormatRaw, "log-format", "", "log format: auto, text, json (env: RUNWISP_LOG_FORMAT)")
 

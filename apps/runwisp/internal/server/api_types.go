@@ -358,8 +358,8 @@ type LaunchTicketRedeemInput struct {
 // LaunchTicketRedeemOutput has no Body, so huma writes none, as a redirect needs.
 type LaunchTicketRedeemOutput struct {
 	Status    int
-	Location  string      `header:"Location"`
-	SetCookie http.Cookie `header:"Set-Cookie"`
+	Location  string        `header:"Location"`
+	SetCookie []http.Cookie `header:"Set-Cookie"`
 }
 
 // RunEventBody embeds model.Run, unlike events.RunEvent, so the stream matches the

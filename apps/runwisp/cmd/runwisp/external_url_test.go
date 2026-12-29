@@ -59,7 +59,22 @@ func TestExternalURLFor_ConfigWins(t *testing.T) {
 	d.Observe("http://rw.lan:9477")
 
 	configured := &config.Config{Daemon: config.Daemon{ExternalURL: "https://pinned.example.com"}}
-	assert.Equal(t, "https://pinned.example.com", externalURLFor(configured, d)())
-	assert.Equal(t, "http://rw.lan:9477", externalURLFor(&config.Config{}, d)())
-	assert.Empty(t, externalURLFor(&config.Config{}, nil)())
+	assert.Equal(t, "https://pinned.example.com", externalURLFor(configured, d, "")())
+	assert.Equal(t, "http://rw.lan:9477", externalURLFor(&config.Config{}, d, "")())
+	assert.Empty(t, externalURLFor(&config.Config{}, nil, "")())
+}
+
+func TestValidateExternalURLBasePath(t *testing.T) {
+	assert.NoError(t, validateExternalURLBasePath("https://example.com", "/apps/runwisp"))
+	assert.NoError(t, validateExternalURLBasePath("https://example.com/apps/runwisp", "/apps/runwisp"))
+	assert.Error(t, validateExternalURLBasePath("https://example.com/other", "/apps/runwisp"))
+	assert.Equal(t, "https://example.com/apps/runwisp", externalURLFor(&config.Config{Daemon: config.Daemon{ExternalURL: "https://example.com"}}, nil, "/apps/runwisp")())
+}
+
+func TestDaemonListenURLIncludesBasePath(t *testing.T) {
+	cfg := &config.Config{}
+	f := Flags{Host: "127.0.0.1", Port: 9477, BasePath: "/apps/runwisp"}
+	assert.Equal(t, "http://127.0.0.1:9477/apps/runwisp", daemonListenURL(cfg, f))
+	cfg.Daemon.ExternalURL = "https://example.com/apps/runwisp"
+	assert.Equal(t, "https://example.com/apps/runwisp", daemonListenURL(cfg, f))
 }

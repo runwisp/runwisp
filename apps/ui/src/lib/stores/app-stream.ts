@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import { appUrl } from "#lib/base-path.ts";
 import { DEMO } from "#lib/demo/index.ts";
 import { SharedAppStream } from "./shared-app-stream";
 
@@ -13,7 +14,7 @@ import { SharedAppStream } from "./shared-app-stream";
  * for why and how.
  */
 export const appEventStream = new SharedAppStream({
-    path: "/api/events/stream",
+    path: appUrl("/api/events/stream"),
     // The browser demo's mock daemon lives in each tab, so tabs can't share a stream.
     ...(DEMO
         ? {

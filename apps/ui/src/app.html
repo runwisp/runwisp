@@ -14,7 +14,10 @@
             // wrong theme. Keep the key/logic in sync with @runwisp/ui's theme.svelte.ts.
             (function () {
                 try {
-                    var p = localStorage.getItem("runwisp:theme") || "auto";
+                    var base =
+                        (document.querySelector('meta[name="runwisp-base"]') || {}).content || "";
+                    var key = "runwisp:theme" + (base ? "@" + base : "");
+                    var p = localStorage.getItem(key) || "auto";
                     var dark =
                         p.endsWith("dark") ||
                         (p === "auto" &&

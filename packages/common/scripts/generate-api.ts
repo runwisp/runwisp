@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import openapiTS, { astToString } from "openapi-typescript";
+import openapiTS, { astToString, type OpenAPI3 } from "openapi-typescript";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const rootDir = join(__dirname, "..");
@@ -45,16 +45,11 @@ if (!existsSync(outputDir)) {
   mkdirSync(outputDir, { recursive: true });
 }
 
-type OpenAPISpec = Extract<
-  Parameters<typeof openapiTS>[0],
-  Record<string, unknown>
->;
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
-function isOpenAPISpec(value: unknown): value is OpenAPISpec {
+function isOpenAPISpec(value: unknown): value is OpenAPI3 {
   return (
     isRecord(value) &&
     typeof value.openapi === "string" &&

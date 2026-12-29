@@ -3,6 +3,7 @@
 
 import type { LogEvent } from "@runwisp/ui";
 import { z } from "./zod";
+import { appUrl } from "#lib/base-path.ts";
 import { browserAuthEventSourceFactory } from "#lib/adapters/browser.ts";
 import { getMessageEventData } from "#lib/utils/event-source.ts";
 import { safeParseJSON } from "#lib/utils/parse.ts";
@@ -154,7 +155,7 @@ export function streamRunLog(
     };
 
     const startFrom = initialState?.fromLine ?? -1000;
-    const base = `/api/runs/${runId}/log/stream`;
+    const base = appUrl(`/api/runs/${runId}/log/stream`);
     const dispatch = (eventType: string, data: string) => {
         if (eventType === "line") {
             handleLineEvent(state, data, onEvent);
@@ -178,7 +179,7 @@ export function streamRunLog(
         logger,
         onCreated: (es) => {
             for (const eventType of ["line", "region", "rotated", "dropped", "done"]) {
-                es.addEventListener(eventType, (event: MessageEvent) => {
+                es.addEventListener(eventType, (event) => {
                     const data = getMessageEventData(event);
                     if (data !== undefined) dispatch(eventType, data);
                 });

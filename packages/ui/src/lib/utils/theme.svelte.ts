@@ -20,13 +20,21 @@ type ResolvedTheme = "light" | "dark";
 // no-flash <head> scripts in each app's app.html / layout.
 const THEME_STORAGE_KEY = "runwisp:theme";
 
+function storageKey(): string {
+    if (typeof document === "undefined" || typeof document.querySelector !== "function") {
+        return THEME_STORAGE_KEY;
+    }
+    const base = document.querySelector<HTMLMetaElement>('meta[name="runwisp-base"]')?.content;
+    return base ? `${THEME_STORAGE_KEY}@${base}` : THEME_STORAGE_KEY;
+}
+
 function isPreference(value: string | null): value is ThemePreference {
     return THEME_PREFERENCES.some((p) => p === value);
 }
 
 function readStored(): string | null {
     try {
-        return localStorage.getItem(THEME_STORAGE_KEY);
+        return localStorage.getItem(storageKey());
     } catch {
         return null; // private mode / embedded contexts
     }
@@ -73,7 +81,7 @@ function createThemeStore() {
         set(pref: ThemePreference): void {
             preference = pref;
             try {
-                localStorage.setItem(THEME_STORAGE_KEY, pref);
+                localStorage.setItem(storageKey(), pref);
             } catch {
                 // not persisted; still applied for this page
             }
