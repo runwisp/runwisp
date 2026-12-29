@@ -387,17 +387,8 @@ func (srv *Server) mountBasePath(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		escaped := r.URL.EscapedPath()
-		if _, ok := basepath.Strip(srv.basePath, escaped); ok {
-			u := *r.URL
-			u.Path = strings.TrimPrefix(r.URL.Path, srv.basePath)
-			if u.Path == "" {
-				u.Path = "/"
-			}
-			u.RawPath = ""
-			r = r.Clone(r.Context())
-			r.URL = &u
-			next.ServeHTTP(w, r)
+		if _, ok := basepath.Strip(srv.basePath, r.URL.EscapedPath()); ok {
+			http.StripPrefix(srv.basePath, next).ServeHTTP(w, r)
 			return
 		}
 		if !srv.acceptsUnprefixed(r) {

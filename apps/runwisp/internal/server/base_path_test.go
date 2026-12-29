@@ -25,6 +25,10 @@ func TestBasePathMountedThroughWholeStack(t *testing.T) {
 	rec := serveReq(s, req)
 	assert.Equal(t, http.StatusOK, rec.Code)
 
+	req = httptest.NewRequest(http.MethodGet, "https://example.com/apps/runwisp", nil)
+	req.RemoteAddr = "203.0.113.4:5678"
+	assert.Equal(t, http.StatusOK, serveReq(s, req).Code, "the bare prefix serves the dashboard")
+
 	req = httptest.NewRequest(http.MethodGet, "https://example.com/health", nil)
 	req.RemoteAddr = "203.0.113.4:5678"
 	assert.Equal(t, http.StatusNotFound, serveReq(s, req).Code, "an unprefixed public request must not reach the app")
