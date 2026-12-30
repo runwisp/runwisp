@@ -44,6 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Restarting a service that waits for its next try after a crash starts it at once.
 - Stopping and starting a crashing service no longer adds extra restarts, or starts it again after it went FATAL.
 - A service that went FATAL is tried again when a reload changes its command or environment.
+- Output that itself starts with `[ERR]` or `[SYSTEM]` is shown as the plain output it is. Such a line is stored in the log file after `[OUT]`.
 
 ## [1.15.0] - 2026-12-24
 

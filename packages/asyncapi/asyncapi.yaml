@@ -204,8 +204,9 @@ info:
     numbered from 0 across the whole run (log:lines `n`). Each line is the
     text behind its stream's prefix:
 
-    - stdout: no prefix. A stdout line that happens to start with one of the
-      prefixes below reads back as that stream.
+    - stdout: no prefix, or `[OUT] ` on a line that would otherwise read as one of
+      the streams below. `[OUT] ` before anything else is part of the text. A daemon
+      up to 1.15.0 adds no `[OUT] `, so such a line reads back as that other stream.
     - stderr: `[ERR] `.
     - system (lines the daemon writes itself): `[YYYY-MM-DD HH:MM:SS] [SYSTEM] `,
       the time in the daemon's local zone; a reader also accepts the line

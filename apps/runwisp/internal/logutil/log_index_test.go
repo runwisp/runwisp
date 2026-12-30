@@ -337,6 +337,19 @@ func TestParseStreamPrefix_EmptyLine(t *testing.T) {
 	assert.Equal(t, "", text)
 }
 
+func TestFormatLine_RoundTrips(t *testing.T) {
+	for _, text := range []string{
+		"", "plain", "[ERR] x", "[SYSTEM] x", "[2026-01-15 12:00:00] [SYSTEM] x", "[OUT] x", "[OUT] [ERR] x", "[OUT] [OUT] [SYSTEM] x", "[OUT] ",
+	} {
+		for _, stream := range []string{StreamStdout, StreamStderr, StreamSystem} {
+			gotStream, got := ParseStreamPrefix(FormatLine(text, stream))
+			assert.Equal(t, stream, gotStream, text)
+			assert.Equal(t, text, got)
+		}
+	}
+	assert.Equal(t, "[OUT] x\n", FormatLine("[OUT] x", StreamStdout), "only a line that would be misread is marked")
+}
+
 // --- stripSystemPrefix ---
 
 func TestStripSystemPrefix_ExactSystem(t *testing.T) {
