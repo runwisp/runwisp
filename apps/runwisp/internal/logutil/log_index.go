@@ -39,13 +39,19 @@ const (
 	StreamSystem = "system"
 )
 
-// FormatLine is a line as stored on disk: stdout as it is, stderr after "[ERR] ",
-// any other stream after its upper-case name in brackets. It always ends in
-// exactly one newline.
+// outPrefix marks a stdout line that would read back as another stream's.
+const outPrefix = "[OUT] "
+
+// FormatLine is a line as stored on disk: stdout as it is (after "[OUT] " when it
+// starts like another stream's), stderr after "[ERR] ", any other stream after its
+// upper-case name in brackets. It always ends in exactly one newline.
 func FormatLine(text, stream string) string {
 	trimmed := strings.TrimSuffix(text, "\n")
 	switch stream {
 	case StreamStdout:
+		if looksPrefixed(trimmed) {
+			return outPrefix + trimmed + "\n"
+		}
 		return trimmed + "\n"
 	case StreamStderr:
 		return "[ERR] " + trimmed + "\n"
@@ -56,11 +62,14 @@ func FormatLine(text, stream string) string {
 
 // ParseStreamPrefix splits a line as stored on disk into stream and text: the
 // reverse of FormatLine for stderr and system (with or without a timestamp
-// before "[SYSTEM] "), and stdout for anything else. It takes bytes too, so a
+// before "[SYSTEM] "), and stdout for anything else, less an "[OUT] " it needed. It takes bytes too, so a
 // scan needn't copy its buffer.
 func ParseStreamPrefix[S ~string | ~[]byte](line S) (stream string, text S) {
 	if n := len(line); n > 0 && line[n-1] == '\n' {
 		line = line[:n-1]
+	}
+	if rest, ok := cutPrefix(line, outPrefix); ok && looksPrefixed(rest) {
+		return StreamStdout, rest
 	}
 	if rest, ok := cutPrefix(line, "[ERR] "); ok {
 		return StreamStderr, rest
@@ -69,6 +78,17 @@ func ParseStreamPrefix[S ~string | ~[]byte](line S) (stream string, text S) {
 		return StreamSystem, rest
 	}
 	return StreamStdout, line
+}
+
+// looksPrefixed reports whether a stdout line needs outPrefix: it starts with
+// another stream's prefix, or with outPrefix before one.
+func looksPrefixed[S ~string | ~[]byte](line S) bool {
+	for ok := true; ok; {
+		line, ok = cutPrefix(line, outPrefix)
+	}
+	_, isErr := cutPrefix(line, "[ERR] ")
+	_, isSystem := stripSystemPrefix(line)
+	return isErr || isSystem
 }
 
 // SystemLine formats msg as a system line of a run log.
