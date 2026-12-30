@@ -68,7 +68,7 @@ func TestResolvePathDefaults_LeavesExplicitFlagsAlone(t *testing.T) {
 	defer func() { flags = orig }()
 
 	flags = Flags{CfgFile: "/explicit/runwisp.toml", DataDir: "/explicit/data"}
-	resolvePathDefaults(0)
+	resolvePathDefaults(0, false)
 	assert.Equal(t, "/explicit/runwisp.toml", flags.CfgFile)
 	assert.Equal(t, "/explicit/data", flags.DataDir)
 }
@@ -78,7 +78,7 @@ func TestResolvePathDefaults_FillsEmptyFromEuid(t *testing.T) {
 	defer func() { flags = orig }()
 
 	flags = Flags{}
-	resolvePathDefaults(0)
+	resolvePathDefaults(0, false)
 	assert.Equal(t, "/etc/runwisp/runwisp.toml", flags.CfgFile)
 	assert.Equal(t, "/var/lib/runwisp", flags.DataDir)
 }

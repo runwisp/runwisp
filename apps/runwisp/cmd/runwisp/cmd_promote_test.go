@@ -117,7 +117,7 @@ func TestPromoteCmd_MovesOneTask(t *testing.T) {
 func TestPromoteCmd_ReloadWithoutDaemonSucceeds(t *testing.T) {
 	stdout, err := promote(t, promoteFixture(t), []string{"backup"}, promoteOpts{reload: true})
 	require.NoError(t, err)
-	assert.Contains(t, stdout, "nothing to reload")
+	assert.Contains(t, stdout, "Nothing to reload")
 }
 
 func TestPromoteCmd_All(t *testing.T) {

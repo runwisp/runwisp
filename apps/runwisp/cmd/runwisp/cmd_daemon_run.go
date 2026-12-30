@@ -4,6 +4,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -61,6 +62,27 @@ func prepareDaemonFlags(f Flags) (Flags, error) {
 	return f, nil
 }
 
+// claimDaemon takes the data dir, then checks the port. Both come before any state
+// is touched or service started.
+func claimDaemon(f Flags) (*datadir.DaemonLock, error) {
+	if err := ensureDataDir(f); err != nil {
+		return nil, err
+	}
+	// An OS-level flock: a PID file check would let two racing daemons both start,
+	// and the kernel releases the flock the instant the process dies, even on SIGKILL.
+	lock, err := datadir.AcquireDaemonLock(f.DataDir)
+	if err != nil {
+		return nil, err
+	}
+	if f.Port != 0 {
+		if err := checkPortFree(f.Host, f.Port); err != nil {
+			lock.Release()
+			return nil, err
+		}
+	}
+	return lock, nil
+}
+
 func runDaemon(mode daemonMode, f Flags, headless bool) (err error) {
 	f, err = prepareDaemonFlags(f)
 	if err != nil {
@@ -84,10 +106,7 @@ func runDaemon(mode daemonMode, f Flags, headless bool) (err error) {
 		defer rerouteLogsToStderrOnError(&err)
 	}
 
-	// Claim the data dir with an OS-level flock before touching any state. A PID
-	// file check would let two racing daemons both start; the kernel releases the
-	// flock the instant the process dies, even on SIGKILL.
-	lock, err := datadir.AcquireDaemonLock(f.DataDir)
+	lock, err := claimDaemon(f)
 	if err != nil {
 		return err
 	}
@@ -111,7 +130,7 @@ func runDaemon(mode daemonMode, f Flags, headless bool) (err error) {
 	}
 
 	tlsCfg, err := resolveTLS(f, cfg.Config.Daemon)
-	if err != nil {
+	if err := cmp.Or(err, checkMetricsAddr(cfg.Config.Daemon)); err != nil {
 		_ = db.Close()
 		return err
 	}

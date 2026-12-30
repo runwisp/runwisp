@@ -292,3 +292,26 @@ run = "true"
 		assert.Regexp(t, `(?m)^`+task+`\s.*`+regexp.QuoteMeta(when), out)
 	}
 }
+
+func TestRunList_SaysWhenNoDaemonAnswers(t *testing.T) {
+	f := Flags{DataDir: testutil.ShortTempDir(t), CfgFile: writeConfig(t, minimalCfgOneTask)}
+	assert.Contains(t, runListString(t, f), "No daemon answered at "+localAPISocketPath(f))
+
+	var buf bytes.Buffer
+	require.NoError(t, runList(t.Context(), &buf, f, remoteFlags{}, true))
+	assert.Contains(t, buf.String(), `"daemonAnswered": false`)
+}
+
+// `docker exec` lacks the variables the entrypoint gave the daemon.
+func TestRunList_UnsetVariableFallsBackToTheDaemon(t *testing.T) {
+	cfg := writeConfig(t, "[daemon]\nexternal_url = \"${RW_TEST_NOT_SET}\"\n")
+	hello := model.TaskResponse{Task: model.Task{Name: "hello", Kind: model.KindTask}}
+	f := serveStatusSocket(t, serveTasks(http.NewServeMux(), hello))
+	f.CfgFile = cfg
+	out := runListString(t, f)
+	assert.Contains(t, out, "hello")
+	assert.Contains(t, out, "RW_TEST_NOT_SET")
+
+	err := runList(t.Context(), &bytes.Buffer{}, Flags{DataDir: testutil.ShortTempDir(t), CfgFile: cfg}, remoteFlags{}, false)
+	require.ErrorContains(t, err, "RW_TEST_NOT_SET")
+}

@@ -123,10 +123,10 @@ func TestShellBackend_TaskEnvOverlay(t *testing.T) {
 			"SECRET": "from-file",
 		},
 	}
-	script := `env | grep -E '^(INLINE|RUNWISP_TEST_OVERRIDE|SECRET)=' | sort > ` + out
+	script := `env | grep -E '^(INLINE|RUNWISP_DAEMON_DATA|RUNWISP_TEST_OVERRIDE|SECRET)=' | sort > ` + out
 
 	ctx := context.Background()
-	backend := &ShellBackend{}
+	backend := &ShellBackend{DaemonEnv: map[string]string{DaemonDataEnv: "/data"}}
 	proc, err := backend.Start(ctx, task, nil, &model.ShellExecution{Script: script})
 	require.NoError(t, err)
 	io.Copy(io.Discard, proc.Stdout)
@@ -137,7 +137,7 @@ func TestShellBackend_TaskEnvOverlay(t *testing.T) {
 	data, err := os.ReadFile(out)
 	require.NoError(t, err)
 	assert.Equal(t,
-		"INLINE=from-task\nRUNWISP_TEST_OVERRIDE=from-task\nSECRET=from-file\n",
+		"INLINE=from-task\nRUNWISP_DAEMON_DATA=/data\nRUNWISP_TEST_OVERRIDE=from-task\nSECRET=from-file\n",
 		string(data),
 	)
 }

@@ -27,6 +27,8 @@ import (
 type ShellBackend struct {
 	// Limits enforces max_memory and max_cpus; nil ignores both.
 	Limits *limits.Manager
+	// DaemonEnv names the daemon to its runs (DaemonDataEnv and the like).
+	DaemonEnv map[string]string
 }
 
 func (b *ShellBackend) Start(ctx context.Context, task *model.Task, run *model.Run, def model.ExecutionDef) (*Process, error) {
@@ -49,7 +51,7 @@ func (b *ShellBackend) Start(ctx context.Context, task *model.Task, run *model.R
 	if err != nil {
 		return nil, err
 	}
-	host, err := resolveHostProcess(task, run, shellPath, shell.EnvBase, shell.WorkingDir)
+	host, err := resolveHostProcess(task, run, b.DaemonEnv, shellPath, shell.EnvBase, shell.WorkingDir)
 	if err != nil {
 		return nil, err
 	}
@@ -110,7 +112,7 @@ func (h hostProcess) finish(proc *Process) {
 	}
 }
 
-func resolveHostProcess(task *model.Task, run *model.Run, shellPath string, envBase model.EnvBase, workingDir string) (hostProcess, error) {
+func resolveHostProcess(task *model.Task, run *model.Run, daemonEnv map[string]string, shellPath string, envBase model.EnvBase, workingDir string) (hostProcess, error) {
 	var h hostProcess
 	// RunUser is read from the task, never from the execution def, so a run
 	// dispatched by Station can't pick a uid. Only TOML can.
@@ -138,7 +140,7 @@ func resolveHostProcess(task *model.Task, run *model.Run, shellPath string, envB
 	// Always through buildProcessEnv: a nil cmd.Env would make Go pass on the
 	// daemon's env, RUNWISP_* secrets included. The run-as identity is below
 	// task.Env, which can override it.
-	h.env = buildProcessEnv(append(base, identity...), InstanceIndexEnv(run), task.Env, task.Secrets, model.ParamEnvLayer(task.Parameters, runParams(run)))
+	h.env = buildProcessEnv(append(base, identity...), InstanceIndexEnv(run), daemonEnv, task.Env, task.Secrets, model.ParamEnvLayer(task.Parameters, runParams(run)))
 
 	var err error
 	h.dir, h.notice, err = resolveWorkingDir(workingDir, ra, task.Source == model.SourceCron, os.Stat)

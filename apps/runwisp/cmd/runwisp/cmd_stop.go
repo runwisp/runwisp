@@ -50,6 +50,8 @@ the service manager so its view of the unit stays in sync — the unit remains
 installed and enabled, and the daemon will come back on the next boot or
 'runwisp restart'.
 
+It fails when no daemon runs on this data dir, and names the dir it looked in.
+
 Otherwise the daemon receives SIGTERM and we wait for a graceful exit.
 In-flight runs get [daemon] shutdown_timeout to finish; anything still
 running after that is recorded with a terminal status — nothing is lost
@@ -102,11 +104,10 @@ func runStop(cmd *cobra.Command, args []string, f Flags, attach bool) error {
 		return err
 	}
 	if !isDaemonRunning(f) {
-		fmt.Fprintf(out, "No daemon is running on data dir %s — nothing to stop.\n", absPathOrFallback(f.DataDir))
 		if ok {
 			warnCronMasked(out, st)
 		}
-		return nil
+		return noDaemonError(f)
 	}
 
 	if err := shutdownDaemonWait(stopWaitTimeout(f.CfgFile), f); err != nil {

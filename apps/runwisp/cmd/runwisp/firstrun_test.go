@@ -18,6 +18,7 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/autostart/autostarttest"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/config"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/cutover"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/executor"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -34,7 +35,21 @@ func TestMain(m *testing.M) {
 	syscall.Umask(0o022)
 	scanForCron = func(string) (config.CronScan, bool) { return config.CronScan{}, false }
 	offerFirstRunCutover = func(Flags, io.Writer, func(string, []string) error) *firstRunCutover { return nil }
-	os.Exit(m.Run())
+	os.Exit(runWithoutInstalledDaemon(m))
+}
+
+// runWithoutInstalledDaemon keeps the paths of a RunWisp installed on this machine,
+// or of the one whose task runs these tests, out of every test's defaults.
+func runWithoutInstalledDaemon(m *testing.M) int {
+	home, err := os.MkdirTemp("", "runwisp-test-home")
+	if err != nil {
+		panic(err)
+	}
+	defer os.RemoveAll(home)
+	_ = os.Setenv("HOME", home)
+	_ = os.Unsetenv(executor.DaemonDataEnv)
+	systemUnitFile = filepath.Join(home, "no.service")
+	return m.Run()
 }
 
 func stubCronScan(t *testing.T, scan config.CronScan, ok bool) {

@@ -445,7 +445,7 @@ func runExecStandalone(taskName string, f Flags, params map[string]*string, asJS
 		return 0, standaloneSDKTaskError(taskName)
 	}
 
-	if err := datadir.EnsureDir(f.DataDir); err != nil {
+	if err := ensureDataDir(f); err != nil {
 		return 0, err
 	}
 	eventBus := events.NewEventBus()
@@ -455,7 +455,7 @@ func runExecStandalone(taskName string, f Flags, params map[string]*string, asJS
 	if target.MaxMemoryValue() > 0 {
 		sampler = procstat.New()
 	}
-	exec := initExecutor(cfg, eventBus, f.LogDir(), "", sampler, nil)
+	exec := initExecutor(cfg, eventBus, f.LogDir(), "", sampler, nil, nil)
 
 	taskManager := runtime.NewTaskManager(exec, eventBus, time.Now)
 	defer taskManager.Shutdown()

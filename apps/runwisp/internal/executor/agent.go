@@ -155,7 +155,7 @@ func plainText(kind model.AgentKind, text string) string {
 func (r *RoutingExecutor) driveAgent(ctx context.Context, killer *runKiller, task *model.Task, run *model.Run, writer *LogWriter, chat *chatLog, turn agent.Turn) (turnErr error, result *ExecuteResult) {
 	ctx, end := context.WithCancel(ctx)
 	defer end()
-	proc, stdin, err := startAgent(ctx, r.limits, task, run, turn)
+	proc, stdin, err := startAgent(ctx, r.limits, r.daemonEnv, task, run, turn)
 	if err != nil {
 		return err, classifyExecuteResult(ctx, "", 0, nil)
 	}
@@ -250,8 +250,8 @@ func mergeAgentResult(task *model.Task, cmd *commandOutcome, agentResult *Execut
 
 // startAgent starts the CLI with the task's own account, env and directory. The
 // prompt must never be on its command line.
-func startAgent(ctx context.Context, lim *limits.Manager, task *model.Task, run *model.Run, turn agent.Turn) (*Process, io.WriteCloser, error) {
-	host, err := resolveHostProcess(task, run, task.Shell, task.EnvBase, task.WorkingDir)
+func startAgent(ctx context.Context, lim *limits.Manager, daemonEnv map[string]string, task *model.Task, run *model.Run, turn agent.Turn) (*Process, io.WriteCloser, error) {
+	host, err := resolveHostProcess(task, run, daemonEnv, task.Shell, task.EnvBase, task.WorkingDir)
 	if err != nil {
 		return nil, nil, err
 	}

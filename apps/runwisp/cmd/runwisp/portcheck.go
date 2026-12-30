@@ -4,8 +4,12 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"net"
+	"syscall"
+
+	"github.com/runwisp/runwisp/apps/runwisp/internal/config"
 )
 
 // probePortAvailable returns nil when host:port can be bound right now, else the
@@ -14,6 +18,35 @@ func probePortAvailable(host string, port int) error {
 	ln, err := net.Listen("tcp", fmt.Sprintf("%s:%d", bindHost(host), port))
 	if err != nil {
 		return err
+	}
+	return ln.Close()
+}
+
+// checkPortFree refuses a taken address with advice. The daemon binds only after
+// it started its services, so without this a second one would run every app twice
+// before it noticed.
+func checkPortFree(host string, port int) error {
+	err := probePortAvailable(host, port)
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, syscall.EADDRINUSE):
+		return portConflictMessage(host, port, err, probeRunwispInstance(host, port))
+	}
+	return &userFacingError{
+		title:   fmt.Sprintf("cannot listen on %s:%d (%v)", bindHost(host), port, err),
+		details: "Pick another address with --host, or another port with --port.",
+	}
+}
+
+// checkMetricsAddr does the same for [daemon] metrics_listen.
+func checkMetricsAddr(d config.Daemon) error {
+	if !d.MetricsEnabled || d.MetricsListen == "" {
+		return nil
+	}
+	ln, err := net.Listen("tcp", d.MetricsListen)
+	if err != nil {
+		return fmt.Errorf("[daemon] metrics_listen: %w", err)
 	}
 	return ln.Close()
 }

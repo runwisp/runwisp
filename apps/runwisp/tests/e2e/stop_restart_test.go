@@ -18,7 +18,7 @@ import (
 // TestCLIStopRestart covers the non-service path of `runwisp restart` and
 // `runwisp stop`: restart brings the daemon back in place, as the same process
 // (so a container or terminal running it keeps it); stop brings it down and a
-// second stop is a friendly no-op.
+// second stop fails, naming where it looked.
 func TestCLIStopRestart(t *testing.T) {
 	t.Parallel()
 
@@ -59,9 +59,9 @@ func TestCLIStopRestart(t *testing.T) {
 	require.Eventually(t, func() bool { return client.HealthCheck(t.Context()) != nil },
 		10*time.Second, 100*time.Millisecond, "stopped daemon should stop answering")
 
-	// Stopping again is not an error — just a friendly message.
+	// Stopping again fails: a script must not take "nothing was there" for "stopped".
 	out, err = runCLI(t,
 		"stop", "--data", daemon.dataDir, "--config", configPath)
-	require.NoError(t, err, "stop with no daemon should exit 0: %s", out)
-	require.Contains(t, out, "nothing to stop")
+	require.Error(t, err, "stop with no daemon should fail: %s", out)
+	require.Contains(t, out, daemon.dataDir, "it names where it looked")
 }

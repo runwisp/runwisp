@@ -303,8 +303,10 @@ func controlNotRunningHint(f Flags) string {
 		return daemonNotRunningHint(f)
 	}
 	return "this runs inside a RunWisp task, which can't reach the daemon's socket when it runs as another user. " +
-		"Give the unit hook_tokens in runwisp.toml and pass one with --url <daemon URL> --token <token> (or RUNWISP_URL and RUNWISP_HOOK_TOKEN)"
+		hookTokenHint
 }
+
+const hookTokenHint = "Give the unit hook_tokens in runwisp.toml and pass one with --url <daemon URL> --token <token> (or RUNWISP_URL and RUNWISP_HOOK_TOKEN)"
 
 // controlWithToken applies v through the hook routes. A hook token can't list
 // tasks or read logs, so globs, run IDs and --attach are refused up front.
@@ -422,6 +424,10 @@ func serviceState(cmd *cobra.Command, f Flags, local bool) (autostart.Installer,
 	// only at the user unit.
 	installer, opts, err := managedInstaller(cmd, f, local || !ownsSystemDaemon(f, os.Geteuid()))
 	if err != nil {
+		return nil, autostart.InstallOptions{}, autostart.Status{}, false
+	}
+	// The user unit runs another daemon than the one f names.
+	if unit, found := installedUserUnit(); !local && !opts.System && found && !sameFile(unit.DataDir, clientDataDir(f)) {
 		return nil, autostart.InstallOptions{}, autostart.Status{}, false
 	}
 	st, err := installer.Status(context.Background(), opts)
