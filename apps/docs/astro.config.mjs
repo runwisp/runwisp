@@ -80,6 +80,8 @@ export default defineConfig({
                 },
             },
             title: "RunWisp",
+            // src/pages/404.astro replaces it.
+            disable404Route: true,
             favicon: "/favicon.svg",
             components: {
                 // Adds a one-line HTML comment pointing AI agents at the
