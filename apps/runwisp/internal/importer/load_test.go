@@ -10,11 +10,13 @@
 package importer_test
 
 import (
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/config"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/importer"
@@ -313,4 +315,66 @@ func TestOfeliaComposeImportLoads(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertConfigLoads(t, res.TOML())
+}
+
+// TestHostileSupervisordAndPM2ImportsLoad: whatever the source holds, the import
+// writes a file that loads.
+func TestHostileSupervisordAndPM2ImportsLoad(t *testing.T) {
+	var vars, js strings.Builder
+	for i := range 300 {
+		fmt.Fprintf(&vars, "V%d=x,", i)
+		fmt.Fprintf(&js, `"V%d":"x",`, i)
+	}
+	for _, in := range []string{
+		"startretries=101\nnumprocs=9999\nstopwaitsecs=99999999999999999\nstartsecs=-1",
+		"user=a:b:c\numask=7777\nstopsignal=WAT\npriority=x\nenvironment=" + vars.String(),
+		"environment=1A=x,B=\"" + strings.Repeat("y", 40000) + "\",C=\"${NOPE}\",D=\"%(ENV_NOPE)s\"\ndirectory=/srv/${NOPE}/%(ENV_NOPE)s",
+		"autostart=%(ENV_A)s\nautorestart=%(ENV_B)s\nuser=%(ENV_C)s\numask=%(process_num)s\nstopwaitsecs=%(ENV_D)s",
+	} {
+		res, err := importer.ParseSupervisordReader(strings.NewReader("[program:x]\ncommand=/bin/x 'open $\n"+in+"\n"), importer.SupervisordOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertConfigLoads(t, res.TOML())
+		assertConfigLoads(t, res.StagedTOML())
+	}
+	for _, in := range []string{
+		`"script":""`, `"script":"a","autorestart":false,"cron_restart":"so\non"`,
+		`"script":"a","instances":"max","max_restarts":9999,"uid":":","name":"\n[x]"`,
+		`"script":"a","kill_timeout":"99999999999999h","min_uptime":99999999999999999999,"max_memory_restart":"99999999999999999G"`,
+		`"script":"a","env":{` + js.String() + `"Z":"${NOPE}"}`,
+	} {
+		res, err := importer.ParsePM2Reader(strings.NewReader("{"+in+"}"), importer.PM2Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertConfigLoads(t, res.TOML())
+	}
+}
+
+// TestLimitsMatchConfig: the importer can't import config, so it has its own copy
+// of these. One past each must not load, and the clamped import must.
+func TestLimitsMatchConfig(t *testing.T) {
+	cfg, err := loadTOML(t, importOne(t, "startretries=99999\nnumprocs=99999\nstopwaitsecs=8"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := *cfg.Tasks[0].RestartAttempts; got != config.StartRetriesCap {
+		t.Errorf("restart_attempts = %d, want %d", got, config.StartRetriesCap)
+	}
+	if got := cfg.Tasks[0].Instances; got != config.MaxServiceInstances {
+		t.Errorf("instances = %d, want %d", got, config.MaxServiceInstances)
+	}
+	if strings.Contains(importOne(t, "stopwaitsecs=8"), "[daemon]") || config.DefaultDaemonShutdown != 8*time.Second {
+		t.Error("the importer's default shutdown_timeout is out of date")
+	}
+}
+
+func importOne(t *testing.T, keys string) string {
+	t.Helper()
+	res, err := importer.ParseSupervisordReader(strings.NewReader("[program:x]\ncommand=/bin/x\n"+keys+"\n"), importer.SupervisordOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res.TOML()
 }

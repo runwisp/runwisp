@@ -464,7 +464,8 @@ runwisp import ofelia compose.yaml -o runwisp.toml
 Converts existing config into RunWisp TOML and prints it to stdout. Reads files
 or stdin. With neither, `import supervisord` reads
 `/etc/supervisor/supervisord.conf` or `/etc/supervisord.conf`, and `import pm2` reads
-`~/.pm2/dump.pm2`, the list `pm2 save` writes.
+`~/.pm2/dump.pm2`, the list `pm2 save` writes. A pipe that sends nothing is an
+error, since the command in front of it failed.
 To move a systemd unit, see [From systemd](/coming-from/systemd/).
 
 Anything that has no RunWisp equivalent becomes a `# TODO` comment. Import never
@@ -475,7 +476,7 @@ twice.
 | --------------------- | ----------------------------------------------------------------------------------------- |
 | `cron [FILE]`         | A crontab or an anacrontab. `/etc/crontab` and `/etc/cron.d/*` user columns are detected. |
 | `supervisord [FILE…]` | `[program:*]` sections, following `[include]`.                                            |
-| `pm2 [FILE…]`         | PM2 apps, from `pm2 save`, `pm2 jlist`, or a JSON or YAML ecosystem file. Since 1.15.     |
+| `pm2 [FILE…]`         | PM2 apps, from `pm2 save`, `pm2 jlist`, or a JSON or YAML ecosystem file. Since 1.16.     |
 | `ofelia [FILE…]`      | Ofelia jobs, from an INI config or `ofelia.*` compose labels. Since 1.7.                  |
 
 | Flag             | Description                                                                                                                                 |
@@ -485,6 +486,7 @@ twice.
 | `--force`        | Overwrite the target file without asking.                                                                                                   |
 | `--dry-run`      | Print the summary and the files that would change; write nothing.                                                                           |
 | `--quiet`        | Show only the jobs that need attention.                                                                                                     |
+| `--env`          | (`pm2` only) Apply each app's `env_<name>`, like `pm2 start --env <name>`. Since 1.17.                                                      |
 | `--system`       | (`cron` only) Force system-crontab parsing; `--system=false` forces per-user.                                                               |
 
 The summary marks each job: `✓` mapped, `~` changed, `!` needs a fix, `-`

@@ -312,7 +312,7 @@ func TestRunImportSupervisordReadError(t *testing.T) {
 
 func TestOpenImportSourceStdin(t *testing.T) {
 	stdin := openTempFile(t, "hello")
-	r, closeFn, err := openImportSource("-", stdin)
+	r, closeFn, err := openImportSource(io.Discard, "-", stdin)
 	if err != nil {
 		t.Fatalf("openImportSource(-): %v", err)
 	}

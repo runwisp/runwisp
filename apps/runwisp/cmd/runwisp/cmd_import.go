@@ -22,6 +22,7 @@ type importOpts struct {
 	system bool   // cron: treat input as a system crontab (user column)
 	quiet  bool   // suppress the stderr summary
 	dryRun bool   // --dry-run: print the summary, write nothing
+	env    string // pm2: the env_<name> block to apply
 }
 
 var importFlags importOpts
@@ -92,7 +93,7 @@ var importPM2Cmd = &cobra.Command{
 task when its autorestart is off.
 
 With no file, it reads the list 'pm2 save' wrote (~/.pm2/dump.pm2). You can also
-pass an ecosystem file in JSON or YAML, or pipe in 'pm2 jlist':
+pass an ecosystem file in JSON (comments are fine) or YAML, or pipe in 'pm2 jlist':
 
   pm2 save && runwisp import pm2
   pm2 jlist | runwisp import pm2
@@ -101,10 +102,13 @@ pass an ecosystem file in JSON or YAML, or pipe in 'pm2 jlist':
 RunWisp never runs JavaScript, so it can't read an ecosystem.config.js. Use
 'pm2 save' for that, or let Node.js print it as JSON:
 
-  node -p 'JSON.stringify(require("./ecosystem.config.js"))' | runwisp import pm2
+  node -p 'JSON.stringify(require("./ecosystem.config.js"))' | runwisp import pm2 --env production
 
-What RunWisp can't do (cluster mode's shared port, watch, max_memory_restart)
-becomes a comment and a note. It does not stop PM2: the summary prints the
+--env NAME applies each app's env_NAME, as 'pm2 start --env NAME' does. The list
+from 'pm2 save' has it applied already.
+
+What RunWisp can't do (cluster mode's shared port, watch) becomes a comment and a
+note. It does not stop PM2: the summary prints the
 command to run, or each app runs twice.`,
 	Args: cobra.ArbitraryArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -146,6 +150,8 @@ func init() {
 	}
 	importCronCmd.Flags().BoolVar(&importFlags.system, "system", false, "force system-crontab parsing (user column); --system=false forces per-user. Auto-detected when unset")
 
+	importPM2Cmd.Flags().StringVar(&importFlags.env, "env", "", "also import each app's env_<name> from an ecosystem file, e.g. --env production")
+
 	importCmd.AddCommand(importCronCmd, importPM2Cmd, importSupervisordCmd, importOfeliaCmd)
 }
 
@@ -155,7 +161,7 @@ func runImportCron(stdout, stderr io.Writer, stdin *os.File, source string, cron
 	}
 	cronOpts.Existing = ownedEntries(f, opts)
 
-	r, closeFn, err := openImportSource(source, stdin)
+	r, closeFn, err := openImportSource(stderr, source, stdin)
 	if err != nil {
 		return err
 	}
@@ -183,7 +189,7 @@ func runImportSupervisord(stdout, stderr io.Writer, stdin *os.File, sources []st
 	case len(sources) == 0:
 		res, err = parsePipedOrDefaultSupervisord(stderr, stdin, svOpts)
 	case len(sources) == 1 && sources[0] == "-":
-		r, rerr := readStdinOrHint(stdin, "Pipe a config in: `cat /path/to/supervisord.conf | runwisp import supervisord`.")
+		r, rerr := readStdinOrHint(stderr, stdin, "Pipe a config in: `cat /path/to/supervisord.conf | runwisp import supervisord`.")
 		if rerr != nil {
 			return rerr
 		}
@@ -207,7 +213,7 @@ func runImportPM2(stdout, stderr io.Writer, stdin *os.File, sources []string, f 
 	if err := checkImportFlags(opts); err != nil {
 		return err
 	}
-	pmOpts := importer.PM2Options{Existing: ownedEntries(f, opts), Root: os.Geteuid() == 0}
+	pmOpts := importer.PM2Options{Existing: ownedEntries(f, opts), Root: os.Geteuid() == 0, Env: opts.env}
 	pmOpts.Dir, _ = os.Getwd() // where `pm2 start` would look too
 	var res *importer.Result
 	var err error
@@ -215,7 +221,7 @@ func runImportPM2(stdout, stderr io.Writer, stdin *os.File, sources []string, f 
 	case len(sources) == 0:
 		res, err = parsePipedOrSavedPM2(stderr, stdin, pmOpts)
 	case len(sources) == 1 && sources[0] == "-":
-		r, rerr := readStdinOrHint(stdin, "Pipe the process list in: `pm2 jlist | runwisp import pm2`.")
+		r, rerr := readStdinOrHint(stderr, stdin, "Pipe the process list in: `pm2 jlist | runwisp import pm2`.")
 		if rerr != nil {
 			return rerr
 		}
@@ -263,7 +269,7 @@ func runImportOfelia(stdout, stderr io.Writer, stdin *os.File, sources []string,
 		}
 		fallthrough
 	case len(sources) == 1 && sources[0] == "-":
-		r, rerr := readStdinOrHint(stdin, "Pipe an INI config in, e.g. `cat config.ini | runwisp import ofelia`, or pass a file.")
+		r, rerr := readStdinOrHint(stderr, stdin, "Pipe an INI config in, e.g. `cat config.ini | runwisp import ofelia`, or pass a file.")
 		if rerr != nil {
 			return rerr
 		}

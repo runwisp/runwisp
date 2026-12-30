@@ -436,7 +436,7 @@ environment=A="1;2",B=x ; env
 	}
 
 	out = parseSup(t, "[program:x]\ncommand=/bin/x --a=b;c --d#e\n").TOML()
-	mustContain(t, out, `run = "/bin/x --a=b;c --d#e"`)
+	mustContain(t, out, `run = "/bin/x '--a=b;c' '--d#e'"`)
 }
 
 // TestSupervisordAutorestartMapsToRestartPolicy covers the restart key: true is
@@ -501,7 +501,8 @@ func TestSupervisordEnvAndDirectoryExpansions(t *testing.T) {
 	out := res.TOML()
 	mustContain(t, out, `working_dir = "/srv/web"`)
 	mustContain(t, out, `NAME = "web"`)
-	if !hasNoteKind(res, NoteCommandExpansion) {
-		t.Fatalf("expected an unresolved-expansion note, got %+v", allNotes(res))
+	mustContain(t, out, "export PATH=\"/opt/bin:${PATH?}\"\nexec /bin/web")
+	if !hasNoteKind(res, NoteDaemonEnv) || hasNoteKind(res, NoteCommandExpansion) {
+		t.Fatalf("notes = %+v", allNotes(res))
 	}
 }

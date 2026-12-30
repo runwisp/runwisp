@@ -4,6 +4,7 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"os"
@@ -188,21 +189,23 @@ func writeLines(w io.Writer, lines []string) {
 }
 
 // singleFileEpilogue reports a standalone import: stdout (target "") or -o. The
-// daemon loads neither yet, so both point at `runwisp validate`.
+// daemon loads neither yet, so both point at `runwisp validate` with that very
+// file: on its own it checks the machine's config.
 func singleFileEpilogue(rep importReport, target string) func(io.Writer, importStyles) {
+	validate := "`runwisp validate -c " + textutil.ShellWord(cmp.Or(target, "runwisp.toml")) + "`"
 	return func(w io.Writer, st importStyles) {
 		if rep.validationErr != nil {
+			what := "the items above"
 			if rep.writeLoadError(w, st) {
-				fmt.Fprintln(w, "Fix that, then re-run `runwisp validate`.")
-			} else {
-				fmt.Fprintln(w, "Fix the items above, then re-run `runwisp validate`.")
+				what = "that"
 			}
+			fmt.Fprintf(w, "Fix %s, then run %s.\n", what, validate)
 			return
 		}
 		if target != "" {
-			fmt.Fprintf(w, "Wrote %s. Review it, then run `runwisp validate`.\n", target)
+			fmt.Fprintf(w, "Wrote %s. Review it, then run %s.\n", target, validate)
 		} else {
-			fmt.Fprintln(w, "Review the TOML above, save it as runwisp.toml, then run `runwisp validate`.")
+			fmt.Fprintf(w, "Review the TOML above, save it as runwisp.toml, then run %s.\n", validate)
 		}
 		rep.writeStillRuns(w, st)
 	}
@@ -233,7 +236,7 @@ func (m wiringMood) line(outcome configedit.RootOutcome, rootPath string) string
 	}
 }
 
-func twoTierEpilogue(rep importReport, staged configedit.StageResult, layout configedit.Layout) func(io.Writer, importStyles) {
+func twoTierEpilogue(rep importReport, staged configedit.StageResult, layout configedit.Layout, shutdown string) func(io.Writer, importStyles) {
 	return func(w io.Writer, st importStyles) {
 		fmt.Fprintf(w, "Staged %s in %s\n", pluralizeCounts(rep.emitted()), staged.StagingPath)
 		writeStagingMerge(w, staged, false)
@@ -241,6 +244,7 @@ func twoTierEpilogue(rep importReport, staged configedit.StageResult, layout con
 
 		fmt.Fprintln(w)
 		fmt.Fprintf(w, "Validated — the daemon loads these on next start or `runwisp reload`.\n")
+		writeAdvice(w, st, shutdown)
 		rep.writeStillRuns(w, st)
 		fmt.Fprintln(w)
 		fmt.Fprintf(w, "They show as %s: imported, not yet native. Graduate one into\n", st.dim.Render("staged"))
@@ -279,7 +283,7 @@ func singleFilePlanEpilogue(rep importReport, target string, wouldOverwrite bool
 	}
 }
 
-func twoTierPlanEpilogue(rep importReport, plan configedit.StageResult, layout configedit.Layout) func(io.Writer, importStyles) {
+func twoTierPlanEpilogue(rep importReport, plan configedit.StageResult, layout configedit.Layout, shutdown string) func(io.Writer, importStyles) {
 	return func(w io.Writer, st importStyles) {
 		fmt.Fprintf(w, "Would stage %s in %s\n", pluralizeCounts(rep.emitted()), plan.StagingPath)
 		writeStagingMerge(w, plan, true)
@@ -297,7 +301,14 @@ func twoTierPlanEpilogue(rep importReport, plan configedit.StageResult, layout c
 			fmt.Fprintln(w, "Not checked: whether these merge with the tasks you already have.")
 			fmt.Fprintln(w, "A real run checks that, and rolls both files back if it fails.")
 		}
+		writeAdvice(w, st, shutdown)
 		planTail(w, st, rep)
+	}
+}
+
+func writeAdvice(w io.Writer, st importStyles, advice string) {
+	if advice != "" {
+		fmt.Fprintf(w, "\n%s %s\n", st.attn.Render("!"), strings.ReplaceAll(advice, "\n", "\n  "))
 	}
 }
 

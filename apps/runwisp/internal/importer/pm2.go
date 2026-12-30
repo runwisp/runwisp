@@ -32,6 +32,8 @@ type PM2Options struct {
 	Dir string
 	// Root is set when the import runs as root, so the daemon can switch users.
 	Root bool
+	// Env names the env_<name> block to apply, as `pm2 start --env <name>` does.
+	Env string
 }
 
 // ErrPM2JavaScript is an ecosystem file only Node.js can read. RunWisp never
@@ -76,6 +78,7 @@ type pm2State struct {
 	res   *Result
 	names *namer
 	root  bool
+	env   string // PM2Options.Env
 	apps  []*pm2App
 	// byID merges a process list's instances of one app.
 	byID map[string]*pm2App
@@ -83,7 +86,7 @@ type pm2State struct {
 
 func newPM2State(opts PM2Options) *pm2State {
 	res := &Result{}
-	return &pm2State{res: res, names: newNamer(res, opts.Existing, ""), root: opts.Root, byID: map[string]*pm2App{}}
+	return &pm2State{res: res, names: newNamer(res, opts.Existing, ""), root: opts.Root, env: opts.Env, byID: map[string]*pm2App{}}
 }
 
 type pm2App struct {
@@ -95,6 +98,8 @@ type pm2App struct {
 	env map[string]string
 	// badEnv are variables whose name or value RunWisp can't hold.
 	badEnv []string
+	// wantEnv is PM2Options.Env, envBlock the env_<name> block merged into env.
+	wantEnv, envBlock string
 	// copies counts a process list's entries, running those not stopped.
 	copies, running int
 }
@@ -117,8 +122,8 @@ func (st *pm2State) load(data []byte, dir string) error {
 	return nil
 }
 
-// parsePM2Document reads JSON or YAML. `pm2 jlist` may print a notice above its
-// one line of JSON, which is skipped.
+// parsePM2Document reads JSON, with comments or without, or YAML. `pm2 jlist` may
+// print a notice above its one line of JSON, which is skipped.
 func parsePM2Document(data []byte) (any, error) {
 	doc, jsonErr := parsePM2JSON(data)
 	if jsonErr == nil {
@@ -126,6 +131,17 @@ func parsePM2Document(data []byte) (any, error) {
 	}
 	if i := bytes.Index(data, []byte("\n[{")); i >= 0 {
 		if doc, err := parsePM2JSON(data[i+1:]); err == nil {
+			return doc, nil
+		}
+	}
+	// PM2 reads a .json file as JavaScript, so comments, trailing commas and
+	// single quotes are fine there. YAML covers the quotes.
+	if t := bytes.TrimSpace(data); len(t) > 0 && bytes.IndexByte([]byte("{[/"), t[0]) >= 0 {
+		plain := stripJSONComments(data)
+		if doc, err := parsePM2JSON(plain); err == nil {
+			return doc, nil
+		}
+		if yaml.Unmarshal(plain, &doc) == nil {
 			return doc, nil
 		}
 	}
@@ -187,7 +203,7 @@ func (st *pm2State) add(entry map[string]any, dir string) {
 	if inner, ok := entry["pm2_env"].(map[string]any); ok {
 		entry = inner
 	}
-	a := &pm2App{opts: entry, dir: dir, copies: 1}
+	a := &pm2App{opts: entry, dir: dir, copies: 1, wantEnv: st.env}
 	_, a.listed = entry["pm_exec_path"]
 	if !a.listed {
 		a.opts = normalizePM2Keys(entry)
@@ -198,6 +214,12 @@ func (st *pm2State) add(entry map[string]any, dir string) {
 		if strings.Contains(a.interpreter(), "python") {
 			a.env["PYTHONUNBUFFERED"] = "1" // PM2 sets it, or the log stays empty for long
 		}
+		if block, ok := a.opts["env_"+st.env].(map[string]any); ok && st.env != "" {
+			vars, bad := pm2Env(block)
+			maps.Copy(a.env, vars)
+			a.badEnv = append(a.badEnv, bad...)
+			a.envBlock = st.env
+		}
 		st.apps = append(st.apps, a)
 		return
 	}
@@ -207,8 +229,11 @@ func (st *pm2State) add(entry map[string]any, dir string) {
 				"deletes logs itself (log_max_size, keep_runs).")
 		return
 	}
+	if vars, ok := entry["env"].(map[string]any); ok {
+		dropPM2Marker(vars, a.text("name"))
+	}
 	a.env, a.badEnv = pm2Env(entry["env"])
-	dropPM2SessionEnv(a.env, a.text("name"))
+	dropPM2SessionEnv(a.env)
 	if a.text("status") != "stopped" {
 		a.running = 1
 	}
@@ -262,6 +287,10 @@ func (st *pm2State) finish() *Result {
 	}
 	st.noteOwners(owners)
 	if listed {
+		if st.env != "" {
+			st.res.fileNote(NotePM2Env, "--env "+st.env+" only applies to an ecosystem file. PM2's own list already "+
+				"holds the environment each app was started with, so that is what was imported.")
+		}
 		msg := "PM2 saves the whole shell environment with each app, so env below holds more than you set. " +
 			"Session variables (HOME, TERM, SSH_* and similar) were left out. Delete what the app doesn't " +
 			"need, and move passwords and keys to secrets: env is shown in the web UI and the API."

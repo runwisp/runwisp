@@ -393,13 +393,17 @@ runwisp start/restart/stop --token <t> <name...> — (since 1.8; env RUNWISP_HOO
 runwisp start/restart/stop --attach <target...> — then follow, like `logs -f`, only the targets that succeeded (a glob's skipped/locked entries and failed targets excluded; exit non-zero if any failed): live runs from their last 10 lines, every run the action starts from line 0 (subscribed before dispatch, so fast runs aren't missed), no earlier finished runs; Ctrl+C ends it, run IDs only → exits when they end; rejected without a target
 runwisp import cron [FILE]   — convert a crontab to runwisp.toml; -o/--output --write --force --dry-run --quiet --system
 runwisp import supervisord [FILE...] — convert supervisord config to runwisp.toml; -o/--output --write --force --dry-run --quiet
-runwisp import pm2 [FILE...] — convert PM2 apps to runwisp.toml; -o/--output --write --force --dry-run --quiet; since 1.15
-                             — sources: ~/.pm2/dump.pm2 (`pm2 save`; $PM2_HOME honoured) by default, `pm2 jlist` on stdin, a JSON/YAML ecosystem file.
+                             — defaults written out (stopwaitsecs 10s, startsecs 1s, startretries 3); startretries capped at 100; [supervisord] environment= goes to every program.
+                               %(ENV_X)s the config sets is filled in, else run gets ${X?} (read from the daemon's env, run fails when unset).
+                               graceful_stop over 8s → [daemon] shutdown_timeout is written too (import pm2 as well; with --write the summary names it)
+runwisp import pm2 [FILE...] — convert PM2 apps to runwisp.toml; -o/--output --write --force --dry-run --quiet; --env <name> applies env_<name> of an ecosystem file (since 1.17); since 1.16
+                             — sources: ~/.pm2/dump.pm2 (`pm2 save`; $PM2_HOME honoured) by default, `pm2 jlist` on stdin, a JSON (comments OK) /YAML ecosystem file. An empty pipe is an error.
                                .js/.cjs/.mjs/.ts ecosystem files are refused (JavaScript is never run): use `pm2 save`, or
                                node -p 'JSON.stringify(require("./ecosystem.config.js"))' | runwisp import pm2
                              — app → [services.*]; autorestart=false → [tasks.*] (cron_restart → cron, else run_on_start);
-                               max_memory_restart → max_memory. Reject-as-note: cluster mode's shared port, instances=max (→ 1), watch,
-                               cron_restart on a service, wait_ready, env_* blocks, deploy. NO `takeover pm2`
+                               max_memory_restart → max_memory; cluster mode → instances = 1 with PM2's number in a # TODO (reusePort: true, then raise it);
+                               fork mode keeps its number. Reject-as-note: instances=max (→ 1), watch,
+                               cron_restart on a service, wait_ready, env_* blocks not picked with --env, deploy. NO `takeover pm2`
                                (pm2 delete <apps> && pm2 save --force)
 (no `import systemd`: write units by hand, see /coming-from/systemd/)
 runwisp import ofelia [FILE...] — convert Ofelia jobs (INI config, or a .yml/.yaml compose file with ofelia.* labels, or stdin) to tasks: job-exec (compose label -> compose_file+compose_service+run; INI container -> docker exec), job-run (docker run --rm --init), job-local; no-overlap -> on_overlap=skip; job-service-run/job-compose unsupported; since 1.7
