@@ -43,6 +43,7 @@ type Data struct {
 	Tasks            []model.Task
 	LastRuns         map[string]model.Run
 	LastEnded        map[string]model.Run
+	Services         map[string]model.ServiceStatus
 	NextRuns         map[string]time.Time
 	Paused           map[string]time.Time
 	Stopped          map[string]bool
@@ -452,7 +453,7 @@ func (d *Dashboard) View(data Data, head string, w, h int, now time.Time) string
 	data.Loc = cmp.Or(data.Loc, time.Local)
 	ov := Build(Inputs{
 		Tasks: data.Tasks, LastRuns: data.LastRuns, LastEnded: data.LastEnded, Running: d.running,
-		NextRuns: data.NextRuns, Paused: data.Paused, Stopped: data.Stopped,
+		NextRuns: data.NextRuns, Paused: data.Paused, Stopped: data.Stopped, Services: data.Services,
 	})
 	d.groups = Groups(ov)
 	if !slices.Contains(d.groups, d.group) {
@@ -867,25 +868,15 @@ func (d *Dashboard) attentionPanel(ov []TaskOverview, data Data, budget int, now
 		more := Target{Kind: TargetMore, Filter: FilterAttention, Sort: SortPriority, area: "attention"}
 		d.list(&body, inner, len(all), budget, more, func(i int) {
 			o := all[i]
-			var right []seg
 			target := Target{Kind: TargetTask, Task: o.Task.Name, area: "attention"}
 			mark := uikit.MarkFailed
-			if run := o.Attention; run != nil {
-				if run.WaitingSince != nil {
-					// Straight to where it can be answered.
-					target.Kind, target.RunID = TargetRun, run.ID
-					mark = uikit.MarkWaiting
-				}
-				if run.ExitCode() > 0 {
-					right = append(right, muted(fmt.Sprintf("exit %d · ", run.ExitCode())))
-				} else {
-					status := run.DisplayStatus()
-					right = append(right, seg{text: uikit.StatusLabel(status) + " · ", fg: uikit.StatusColor(status)})
-				}
-				right = append(right, muted(uikit.RelativeTime(startTime(*run), now)))
+			if run := o.Attention; run != nil && run.WaitingSince != nil {
+				// Straight to where it can be answered.
+				target.Kind, target.RunID = TargetRun, run.ID
+				mark = uikit.MarkWaiting
 			}
 			d.card(&body, target, inner,
-				[]seg{{text: mark.Glyph + " ", fg: mark.Color}, plain(o.Task.Name)}, right)
+				[]seg{{text: mark.Glyph + " ", fg: mark.Color}, plain(o.Task.Name)}, attentionDetails(o, now))
 		})
 		switch {
 		case len(all) > 0:
@@ -897,6 +888,26 @@ func (d *Dashboard) attentionPanel(ov []TaskOverview, data Data, budget int, now
 		d.notes(&body, inner, data, all, budget, now)
 		return panel{title: "Needs attention", aside: countAside(len(all)), asideColor: countColor(len(all), uikit.ColorError), body: body}
 	}
+}
+
+// attentionDetails says why the task is listed: how much of a service is up, then
+// how its run ended and when.
+func attentionDetails(o TaskOverview, now time.Time) []seg {
+	run := o.Attention
+	if run == nil {
+		return []seg{muted(o.DownLabel)}
+	}
+	var out []seg
+	if o.DownLabel != "" && run.WaitingSince == nil {
+		out = append(out, muted(o.DownLabel+" · "))
+	}
+	if run.ExitCode() > 0 {
+		out = append(out, muted(fmt.Sprintf("exit %d · ", run.ExitCode())))
+	} else {
+		status := run.DisplayStatus()
+		out = append(out, seg{text: uikit.StatusLabel(status) + " · ", fg: uikit.StatusColor(status)})
+	}
+	return append(out, muted(uikit.RelativeTime(startTime(*run), now)))
 }
 
 // notes skips notifications about a task listed above. The bell keeps a failure

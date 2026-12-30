@@ -247,6 +247,7 @@ func taskStateMsg(tasks []model.TaskResponse) uikit.TaskStateMsg {
 	stopped := make(map[string]bool)
 	lastRuns := make(map[string]model.Run)
 	lastEnded := make(map[string]model.Run)
+	services := make(map[string]model.ServiceStatus)
 	commands := make(map[string]string)
 	nextRuns := make(map[string]time.Time)
 	for _, t := range tasks {
@@ -262,9 +263,10 @@ func taskStateMsg(tasks []model.TaskResponse) uikit.TaskStateMsg {
 		if t.LastEndedRun != nil {
 			lastEnded[t.Name] = *t.LastEndedRun
 		}
-		if t.ServiceStopped {
-			stopped[t.Name] = true
+		if t.Service != nil {
+			services[t.Name] = *t.Service
 		}
+		stopped[t.Name] = t.ServiceStopped
 		if t.PausedAt != nil {
 			paused[t.Name] = *t.PausedAt
 		}
@@ -272,7 +274,7 @@ func taskStateMsg(tasks []model.TaskResponse) uikit.TaskStateMsg {
 			usage[t.Name] = *t.Usage
 		}
 	}
-	return uikit.TaskStateMsg{NextRuns: nextRuns, Paused: paused, Usage: usage, Stopped: stopped, LastRuns: lastRuns, LastEnded: lastEnded, Commands: commands}
+	return uikit.TaskStateMsg{NextRuns: nextRuns, Paused: paused, Usage: usage, Stopped: stopped, LastRuns: lastRuns, LastEnded: lastEnded, Services: services, Commands: commands}
 }
 
 func (sm *StreamManager) SetSchedulePaused(taskName string, pause bool) tea.Cmd {

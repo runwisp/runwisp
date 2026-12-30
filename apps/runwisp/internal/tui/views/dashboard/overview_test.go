@@ -92,6 +92,44 @@ func TestBuild_FailingWhileRunning(t *testing.T) {
 	assert.Nil(t, Build(in)[0].Attention)
 }
 
+func TestBuild_ServiceWithInstancesDown(t *testing.T) {
+	running := model.Run{ID: "02", TaskName: "x", Status: model.PhaseRunning, StartedAt: at(0)}
+	failed := model.Run{ID: "01", TaskName: "x", Status: model.PhaseEnded, IsFailure: true, StartedAt: at(-5)}
+	stopped := model.Run{ID: "01", TaskName: "x", Status: model.PhaseEnded, StartedAt: at(-5)}
+	up := model.ServiceInstanceStatus{State: model.ServiceInstanceRunning}
+	fatal := model.ServiceInstanceStatus{State: model.ServiceInstanceFatal, StartFails: 6}
+	for _, tt := range []struct {
+		name  string
+		last  model.Run
+		slots []model.ServiceInstanceStatus
+		want  State
+		label string
+	}{
+		{"1 of 4 up", failed, []model.ServiceInstanceStatus{up, fatal, fatal, fatal}, StateAttention, "1 of 4 up"},
+		{"one exited for good, no failure", stopped, []model.ServiceInstanceStatus{up, {State: model.ServiceInstanceStopped}}, StateAttention, "1 of 2 up"},
+		{"crashed, waiting for its restart", failed, []model.ServiceInstanceStatus{up, {State: model.ServiceInstanceRestarting, RestartCount: 1}}, StateAttention, "1 of 2 up"},
+		{"starting", failed, []model.ServiceInstanceStatus{up, {State: model.ServiceInstanceRestarting}}, StateRunning, ""},
+		{"restarted by an operator", stopped, []model.ServiceInstanceStatus{up, {State: model.ServiceInstanceRestarting, RestartCount: 1}}, StateRunning, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ov := Build(Inputs{
+				Tasks:     []model.Task{{Name: "x", Kind: model.KindService}},
+				Running:   []model.Run{running},
+				LastRuns:  map[string]model.Run{"x": running},
+				LastEnded: map[string]model.Run{"x": tt.last},
+				Services: map[string]model.ServiceStatus{"x": {
+					State: model.ServiceDegraded, DesiredInstances: len(tt.slots), RunningInstances: 1, Instances: tt.slots,
+				}},
+			})
+			assert.Equal(t, tt.want, ov[0].State)
+			assert.Equal(t, tt.label, ov[0].DownLabel)
+			_, attention, _ := Health(ov)
+			assert.Equal(t, tt.want == StateAttention, attention == 1)
+			assert.Equal(t, attention, Count(ov)[FilterAttention])
+		})
+	}
+}
+
 func TestBuild_NewestRunningRunWins(t *testing.T) {
 	older := model.Run{ID: "a", TaskName: "x", Status: model.PhaseRunning, StartedAt: at(-10)}
 	newer := model.Run{ID: "b", TaskName: "x", Status: model.PhaseRunning, StartedAt: at(-1)}

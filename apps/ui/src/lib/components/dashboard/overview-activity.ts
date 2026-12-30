@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type { RunActivity } from "@runwisp/common";
-import type { TaskOverview } from "./overview.js";
+import { needsAttention, type TaskOverview } from "./overview.js";
 
 /** One run outcome as the activity chart stacks it, failures at the baseline. */
 export interface ActivityCounts {
@@ -78,9 +78,9 @@ export interface TaskHealth {
 
 /** Sorts every task into one group, so the three add up. Mirrors the TUI's Health. */
 export function taskHealth(tasks: Pick<TaskOverview, "attention" | "state">[]): TaskHealth {
-    const attention = tasks.filter((t) => t.attention).length;
+    const attention = tasks.filter(needsAttention).length;
     const idle = tasks.filter(
-        (t) => !t.attention && (t.state === "paused" || t.state === "stopped"),
+        (t) => !needsAttention(t) && (t.state === "paused" || t.state === "stopped"),
     ).length;
     return { healthy: tasks.length - attention - idle, attention, idle };
 }

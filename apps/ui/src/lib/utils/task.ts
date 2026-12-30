@@ -84,6 +84,11 @@ export function serviceLabel(task: Pick<Task, "kind" | "instances">): string {
     return instances > 1 ? `Service ×${String(instances)}` : "Service";
 }
 
+/** How much of a service that isn't fully up is: "1 of 4 up", or "Down" when it has one instance. */
+export function instancesUpLabel(up: number, desired: number): string {
+    return desired > 1 ? `${String(up)} of ${String(desired)} up` : "Down";
+}
+
 /**
  * Whether a service is stopped (by an operator, or not autostarted), so its
  * control offers Start instead of Restart. Read from the daemon's task data,

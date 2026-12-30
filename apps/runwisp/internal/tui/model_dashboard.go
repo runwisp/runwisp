@@ -47,6 +47,7 @@ func (m *Model) dashboardData() dashboard.Data {
 		Tasks:            m.info.Tasks,
 		LastRuns:         m.lastRuns,
 		LastEnded:        m.lastEnded,
+		Services:         m.services,
 		NextRuns:         m.nextRuns,
 		Paused:           m.info.PausedTasks,
 		Stopped:          m.info.StoppedServices,

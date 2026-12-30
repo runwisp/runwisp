@@ -85,6 +85,7 @@ type Model struct {
 	// lastEnded is each task's newest ended run, so the dashboard keeps a failed task
 	// in Needs attention while its next run goes.
 	lastEnded lastRuns
+	services  map[string]model.ServiceStatus
 
 	// debugBack is the page the Debug key came from and returns to.
 	debugBack struct {

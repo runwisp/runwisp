@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { describe, expect, it } from "vitest";
-import type { Run } from "@runwisp/common";
+import type { Run, Task } from "@runwisp/common";
 import {
     attentionNotifications,
     buildTaskOverviews,
@@ -13,6 +13,7 @@ import {
     sortRunsByStartDesc,
     type TaskOverview,
 } from "./overview";
+import { taskHealth } from "./overview-activity";
 import { makeTask } from "../../../../test/fixtures";
 
 function makeRun(taskName: string, overrides: Partial<Run> = {}): Run {
@@ -598,6 +599,76 @@ describe("buildTaskOverviews attention", () => {
         const tasks = [makeTask("backup-db", { kind: "service", lastEndedRun: failed })];
         const [overview] = buildTaskOverviews(tasks, [], [rerun]);
         expect(overview?.attention).toBeUndefined();
+    });
+
+    describe("a service with instances down", () => {
+        type Service = NonNullable<Task["service"]>;
+        type Instance = NonNullable<Service["instances"]>[number];
+        const slot = (index: number, over: Partial<Instance> = {}): Instance => ({
+            index,
+            state: "running",
+            restartCount: 0,
+            startFails: 0,
+            ...over,
+        });
+        const build = (
+            state: Service["state"],
+            instances: Instance[],
+            lastEndedRun: Run | undefined = failed,
+        ) => {
+            const up = instances.filter((i) => i.state === "running").length;
+            const task = makeTask("backup-db", {
+                kind: "service",
+                instances: instances.length,
+                lastEndedRun,
+                service: {
+                    state,
+                    desiredInstances: instances.length,
+                    runningInstances: up,
+                    instances,
+                },
+            });
+            return buildTaskOverviews([task], [], up > 0 ? [rerun] : []);
+        };
+        const fatal = { state: "fatal", restartCount: 6, startFails: 6 } as const;
+
+        it("needs attention with 1 of 4 copies up", () => {
+            const overviews = build("degraded", [
+                slot(0),
+                slot(1, fatal),
+                slot(2, fatal),
+                slot(3, fatal),
+            ]);
+            expect(overviews[0]?.state).toBe("attention");
+            expect(overviews[0]?.attention?.id).toBe("failed");
+            expect(taskHealth(overviews)).toEqual({ healthy: 0, attention: 1, idle: 0 });
+            expect(filterTaskOverviews(overviews, "", "attention", "attention")).toHaveLength(1);
+        });
+
+        it("needs attention when every copy gave up", () => {
+            expect(taskHealth(build("fatal", [slot(0, fatal)])).attention).toBe(1);
+        });
+
+        it("needs attention without a failed run to show", () => {
+            const overviews = build("degraded", [slot(0), slot(1, { state: "stopped" })], rerun);
+            expect(overviews[0]?.attention).toBeUndefined();
+            expect(taskHealth(overviews).attention).toBe(1);
+            expect(countTaskOverviews(overviews).attention).toBe(1);
+        });
+
+        it("needs attention while a crashed copy waits for its restart", () => {
+            const crashed = slot(1, { state: "restarting", restartCount: 1 });
+            expect(taskHealth(build("degraded", [slot(0), crashed])).attention).toBe(1);
+        });
+
+        it("stays calm while copies start, also after an operator's restart", () => {
+            const starting = slot(1, { state: "restarting" });
+            expect(taskHealth(build("degraded", [slot(0), starting])).attention).toBe(0);
+
+            const stopped = makeRun("backup-db", { endReason: "stopped" });
+            const restarted = slot(1, { state: "restarting", restartCount: 1 });
+            expect(taskHealth(build("degraded", [slot(0), restarted], stopped)).attention).toBe(0);
+        });
     });
 
     it("clears once a newer ended run succeeded", () => {

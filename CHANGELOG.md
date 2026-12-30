@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The overview lists a service under **Needs attention** while some of its instances are down, instead of counting it as healthy.
+
 ## [1.16.0] - 2026-12-30
 
 ### Added
