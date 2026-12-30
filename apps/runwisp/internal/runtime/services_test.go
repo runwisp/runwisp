@@ -838,17 +838,17 @@ func TestServiceZeroHealthyAfter(t *testing.T) {
 // A reload can remove a service, or scale it below an instance, while that
 // instance's restart waits out the delay; the restart must then stand down
 // instead of failing with "task not found" or "out of range".
-func TestWantsInstance(t *testing.T) {
+func TestOwesRestart(t *testing.T) {
 	djm, _, _ := newTestManager(t)
 	djm.UpsertTask(serviceTask("svc", 2))
-	assert.True(t, djm.wantsInstance("svc", 1))
+	assert.True(t, djm.owesRestart("svc", &model.Run{InstanceIndex: 1}))
 
 	djm.UpsertTask(serviceTask("svc", 1))
-	assert.True(t, djm.wantsInstance("svc", 0))
-	assert.False(t, djm.wantsInstance("svc", 1))
+	assert.True(t, djm.owesRestart("svc", &model.Run{InstanceIndex: 0}))
+	assert.False(t, djm.owesRestart("svc", &model.Run{InstanceIndex: 1}))
 
 	djm.RemoveTask("svc")
-	assert.False(t, djm.wantsInstance("svc", 0))
+	assert.False(t, djm.owesRestart("svc", &model.Run{InstanceIndex: 0}))
 }
 
 // StartService is what a service:apply ends in, and Station repeats the apply on

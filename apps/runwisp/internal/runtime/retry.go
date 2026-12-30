@@ -70,7 +70,7 @@ func (m *defaultTaskManager) scheduleRestart(task *model.Task, previousRun *mode
 		return
 	}
 
-	if !m.wantsInstance(task.Name, previousRun.InstanceIndex) {
+	if !m.owesRestart(task.Name, previousRun) {
 		return
 	}
 
@@ -80,19 +80,24 @@ func (m *defaultTaskManager) scheduleRestart(task *model.Task, previousRun *mode
 		Params:        model.SuppliedFromResolved(task.Parameters, previousRun.Params),
 		Overlay:       previousRun.Overlay,
 	})
-	// A reload may have lowered `instances` below this slot in the meantime.
-	if err != nil && !errors.Is(err, ErrShuttingDown) && !errors.Is(err, services.ErrNoSuchInstance) {
+	// Meanwhile a reload may have lowered `instances` below this slot, or an operator
+	// may have started it.
+	if err != nil && !errors.Is(err, ErrShuttingDown) &&
+		!errors.Is(err, services.ErrNoSuchInstance) && !errors.Is(err, services.ErrInstanceLive) {
 		slog.Error("Restart failed", "task", task.Name, "instance", previousRun.InstanceIndex, "err", err)
 	}
 }
 
-// wantsInstance is false when an operator stopped the service, or it was removed or
-// scaled below idx while the restart was pending.
-func (m *defaultTaskManager) wantsInstance(taskName string, idx int) bool {
+// owesRestart is false when, while the restart of run was pending, the service was
+// stopped, removed or scaled below its slot, or the slot was started some other way.
+// A later run in the slot schedules its own restart.
+func (m *defaultTaskManager) owesRestart(taskName string, run *model.Run) bool {
+	idx := run.InstanceIndex
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	ts, exists := m.tasks[taskName]
-	return exists && ts.supervisor != nil && !ts.supervisor.IsStopped() && idx < ts.supervisor.Instances()
+	return exists && ts.supervisor != nil && !ts.supervisor.IsStopped() && idx < ts.supervisor.Instances() &&
+		!ts.supervisor.IsLive(idx) && ts.supervisor.LastRun(idx) == run.ID
 }
 
 // waitForDelay returns false if stop (nil for none) closes or the daemon shuts

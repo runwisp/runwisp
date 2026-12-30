@@ -115,6 +115,9 @@ to finish before the daemon stops. See
   else applies without a restart: `description`, `keep_runs`, notifications,
   `restart` and its delay, and the rest. A restart policy change governs the
   instance's next exit.
+- **A service that gave up gets another try** when the change reaches its process.
+  Any other change leaves it
+  [FATAL](/configuration/services/#when-a-service-cant-start-fatal).
 - **Removed services are stopped.**
 - **Removed tasks lose their pending retries.**
 - **A stopped service stays stopped,** even if the new definition says

@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The logo in the web UI is the animated RunWisp flame, or a still one if your system asks for reduced motion.
 - Secondary text in the web UI, such as labels, timestamps and log line numbers, has more contrast in both the light and dark themes.
+- A `#` after a space starts a comment in `env_file` and `secrets_file`. It used to become part of the value. Put a value that contains ` #` in quotes.
 
 ### Removed
 
@@ -40,6 +41,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A `restart_delay` over 1 minute and a `retry_delay` over 5 minutes are used as configured, with any backoff.
 - `runwisp logs --json` and the REST API give the time of every stored line in `ts`, for runs started from this version on.
 - Line numbers in a log match the output after `log_max_size` drops earlier lines.
+- Restarting a service that waits for its next try after a crash starts it at once.
+- Stopping and starting a crashing service no longer adds extra restarts, or starts it again after it went FATAL.
+- A service that went FATAL is tried again when a reload changes its command or environment.
 
 ## [1.15.0] - 2026-12-24
 

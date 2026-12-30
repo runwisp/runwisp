@@ -224,7 +224,9 @@ foreground mode instead.
   recorded, and a `service.fatal` notification goes to the in-app bell and your
   [notifiers](/notifications/).
 - FATAL is kept in memory only. A daemon restart, or **Restart** in the UI or
-  API, resets the count and tries again.
+  API, resets the count and tries again. So does a
+  [reload](/operations/reload/#reload-is-not-a-restart) that changes the
+  service's process, such as a corrected `run`.
 - The `start_failed` runs stay in history.
 
 ```toml title="runwisp.toml"

@@ -8,14 +8,14 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"strings"
-
-	"github.com/runwisp/runwisp/apps/runwisp/internal/textutil"
 )
 
-// loadEnvFile reads a dotenv file with no expansion and no inline-comment
-// stripping: a password like `Tr0ub4dour$XYZ` or `pass#word` must reach the
-// process unchanged. godotenv would silently corrupt both.
+var envComment = regexp.MustCompile(`[ \t]+#`)
+
+// loadEnvFile reads a dotenv file with no expansion: a password like
+// `Tr0ub4dour$XYZ` or `pass#word` must reach the process unchanged.
 func loadEnvFile(baseDir, path string) (map[string]string, error) {
 	resolved, err := resolvePath(baseDir, path)
 	if err != nil {
@@ -43,9 +43,38 @@ func ReadEnvFile(path string) (map[string]string, error) {
 	return values, nil
 }
 
+// envValue drops the quotes and a trailing comment, a '#' after whitespace. What is
+// inside quotes, or after a quote that never closes, is kept byte for byte.
+func envValue(raw string) string {
+	val := strings.TrimSpace(raw)
+	if val != "" && (val[0] == '"' || val[0] == '\'') {
+		for i := 1; i < len(val); i++ {
+			if val[i] != val[0] {
+				continue
+			}
+			if rest := val[i+1:]; rest == "" || commentStart(rest) == 0 {
+				return val[1:i]
+			}
+		}
+		return val
+	}
+	if i := commentStart(raw); i >= 0 {
+		return strings.TrimSpace(raw[:i])
+	}
+	return val
+}
+
+// commentStart returns where the whitespace before the first comment begins, or -1.
+func commentStart(s string) int {
+	loc := envComment.FindStringIndex(s)
+	if loc == nil {
+		return -1
+	}
+	return loc[0]
+}
+
 // parseEnvFile reads KEY=VALUE lines. It skips blank and '#' lines, ignores an
-// `export ` prefix, trims whitespace and strips one pair of matching quotes.
-// Everything inside is kept byte for byte.
+// `export ` prefix and reads the value with envValue.
 func parseEnvFile(r io.Reader) (map[string]string, error) {
 	values := make(map[string]string)
 	sc := bufio.NewScanner(r)
@@ -63,7 +92,7 @@ func parseEnvFile(r io.Reader) (map[string]string, error) {
 			return nil, fmt.Errorf("line %d: missing '=' separator", lineNum)
 		}
 		key = strings.TrimSpace(key)
-		values[key] = textutil.TrimMatchedQuotes(strings.TrimSpace(val))
+		values[key] = envValue(val)
 	}
 	if err := sc.Err(); err != nil {
 		return nil, err

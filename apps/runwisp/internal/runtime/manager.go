@@ -266,6 +266,10 @@ func (m *defaultTaskManager) upsertTaskLocked(task *model.Task) []*model.Run {
 		}
 		m.tasks[task.Name] = ts
 	}
+	// The supervisor gave up on the old command, not on this one.
+	if ts.supervisor != nil && ts.task.SpawnDiffers(task) {
+		ts.supervisor.ClearFatal()
+	}
 	ts.task = &taskCopy
 
 	if task.Kind.IsService() {

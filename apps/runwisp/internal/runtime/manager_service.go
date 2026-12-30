@@ -89,8 +89,7 @@ func (m *defaultTaskManager) RestartServiceInstances(taskName string) error {
 		m.mu.Unlock()
 		return err
 	}
-	// Read before MarkRunning clears it: a FATAL or exited slot has no run whose
-	// exit would refill it.
+	// Read before MarkRunning clears it.
 	wasStopped := ts.supervisor.IsStopped()
 	hasDeadSlots := ts.supervisor.IsAnyFatal() || ts.supervisor.IsAnyExited()
 	ts.supervisor.MarkRunning()
@@ -100,15 +99,16 @@ func (m *defaultTaskManager) RestartServiceInstances(taskName string) error {
 
 	if wasStopped || hasDeadSlots {
 		m.publishTasksChanged()
-		return m.StartServiceInstances(taskName, model.TriggeredByAPI)
 	}
-	return nil
+	// Also fills the slots waiting out a restart delay.
+	return m.StartServiceInstances(taskName, model.TriggeredByAPI)
 }
 
 // RecycleServiceInstances applies a changed definition: live instances running an
 // older one are cancelled and respawned, surplus ones cancelled, new slots filled.
-// Unlike a restart, a stopped service stays stopped, a FATAL instance stays FATAL
-// and an instance that is up to date is left alone.
+// Unlike a restart, a stopped service stays stopped, an instance that is up to
+// date is left alone, and a FATAL one is retried only if its process definition
+// changed (see upsertTaskLocked).
 func (m *defaultTaskManager) RecycleServiceInstances(taskName string) error {
 	m.mu.Lock()
 	ts, err := m.serviceLocked(taskName)
