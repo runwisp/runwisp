@@ -108,6 +108,9 @@ func (s *Supervisor) Instances() int { return s.instances }
 // ErrNoSuchInstance: the service runs fewer instances than that.
 var ErrNoSuchInstance = errors.New("no such instance")
 
+// ErrInstanceLive: the instance already has a run.
+var ErrInstanceLive = errors.New("instance already live")
+
 // Reserve takes the requested slot, or the lowest free one when requested is nil.
 func (s *Supervisor) Reserve(requested *int) (int, error) {
 	if requested != nil {
@@ -116,7 +119,7 @@ func (s *Supervisor) Reserve(requested *int) (int, error) {
 			return 0, fmt.Errorf("%w: index %d out of range [0,%d) for service %s", ErrNoSuchInstance, idx, s.instances, s.taskName)
 		}
 		if s.slot(idx).live {
-			return 0, fmt.Errorf("instance %d already live for service %s", idx, s.taskName)
+			return 0, fmt.Errorf("%w: index %d of service %s", ErrInstanceLive, idx, s.taskName)
 		}
 		s.occupy(idx)
 		return idx, nil

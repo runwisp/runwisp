@@ -5,6 +5,10 @@ shown in the API and UI, like `env`. Paths can be absolute, `~/`-relative, or
 relative to the `runwisp.toml` directory. Lines are plain `KEY=VALUE`, with no
 shell expansion.
 
+A `#` after a space starts a comment. To keep one in a value, put the value in
+quotes: `PASSWORD="pass #word"`. A `#` without a space before it needs none. Up to
+1.15, such a comment was read as part of the value.
+
 ```toml title="runwisp.toml"
 [tasks.backup]
 # ...

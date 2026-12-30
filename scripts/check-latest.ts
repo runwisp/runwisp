@@ -29,6 +29,9 @@ const holds: Record<string, string> = {
     // Exists only to pin what Starlight's prerender chunk imports: it resolves
     // js-yaml from apps/docs and needs its default export (gone in 5).
     "docs/js-yaml": "<5",
+    // 1.97.0 ships its files under dist/src and dist/types, but its exports
+    // still point at dist, so nothing can import it.
+    "@lucide/svelte": "<1.97.0",
 };
 
 const isJson = (x: unknown): x is Json =>

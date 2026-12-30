@@ -346,6 +346,26 @@ secrets_file = "secrets.env"
 	}, cfg.Tasks[0].Secrets)
 }
 
+func TestEnvValue(t *testing.T) {
+	for raw, want := range map[string]string{
+		`"abc123" # note`:       "abc123",
+		`'abc' # it's "quoted"`: "abc",
+		`"a # b"`:               "a # b",
+		`"a # b"	# c`:           "a # b",
+		`"pa"ss"`:               `pa"ss`,
+		`"" # empty`:            "",
+		`"abc" def`:             `"abc" def`,
+		`"open # kept`:          `"open # kept`,
+		`5 # five`:              "5",
+		` # empty`:              "",
+		`#fff`:                  "#fff",
+		`pass#word # note`:      "pass#word",
+		`two words`:             "two words",
+	} {
+		assert.Equal(t, want, envValue(raw), "raw=%s", raw)
+	}
+}
+
 func itoa(n int) string {
 	if n == 0 {
 		return "0"
