@@ -4,11 +4,13 @@
 package importer
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
@@ -50,6 +52,8 @@ type supervisordState struct {
 	// byName maps a section's [header] to its index in sections, see addSection.
 	byName  map[string]int
 	visited map[string]bool
+	// env is [supervisord] environment=, which every program gets.
+	env map[string]string
 }
 
 func newSupervisordState(opts SupervisordOptions) *supervisordState {
@@ -90,6 +94,11 @@ func (sd *supervisordState) loadFile(path string) error {
 func (sd *supervisordState) collect(sections []iniSection, baseDir string) {
 	for i := range sections {
 		s := sections[i]
+		if baseDir != "" { // each file's own directory, as in supervisord
+			for k, v := range s.values {
+				s.values[k] = strings.ReplaceAll(v, "%(here)s", baseDir)
+			}
+		}
 		if s.name == "include" {
 			sd.expandInclude(&s, baseDir)
 			continue
@@ -148,6 +157,7 @@ func (sd *supervisordState) expandInclude(s *iniSection, baseDir string) {
 // daemon-level sections with a note.
 func (sd *supervisordState) finish() *Result {
 	groupOf := sd.buildGroupMap()
+	sd.readGlobalEnv()
 	for i := range sd.sections {
 		s := &sd.sections[i]
 		kind, name := splitSectionName(s.name)
@@ -165,7 +175,9 @@ func (sd *supervisordState) finish() *Result {
 			sd.res.addItemAt(s.name, 0).note(NoteSectionUnsupported,
 				"["+s.name+"] isn't supported — RunWisp has no event listeners or "+
 					"FastCGI process manager. Nothing was imported for it.")
-		case "supervisord", "supervisorctl", "unix_http_server", "inet_http_server", "rpcinterface":
+		case "supervisord":
+			sd.noteGlobal(s)
+		case "supervisorctl", "unix_http_server", "inet_http_server", "rpcinterface":
 			sd.res.fileNote(NoteSectionDaemon,
 				"["+s.name+"] is supervisord daemon config with no RunWisp equivalent. "+
 					"Skipped: RunWisp's daemon is configured in [daemon] and the --host/--port flags.")
@@ -201,12 +213,22 @@ func (sd *supervisordState) buildGroupMap() map[string]string {
 }
 
 func (sd *supervisordState) processProgram(rawName string, s *iniSection, group string) {
+	p := sd.expandProgram(rawName, s, group)
+	s = p.s
 	taskKind := programKind(s)
 	user, _ := s.get("user")
-	id := OwnedEntry{Kind: taskKind, Run: programCommand(s, rawName), User: user}
+	id := OwnedEntry{Kind: taskKind, Run: p.run, User: user}
 	ref, name, skip := sd.names.resolve(rawName, finalizeTaskName(strings.TrimSpace(rawName), "program"), id, 0)
 	if skip {
 		return
+	}
+	if p.run == "" {
+		ref.note(NoteNoCommand, "the original [program] had no command= line, so there is nothing to run. "+
+			"Nothing was imported for it.")
+		return
+	}
+	for _, n := range p.notes {
+		ref.note(n.Kind, n.Message)
 	}
 	isService := taskKind.IsService()
 
@@ -219,14 +241,32 @@ func (sd *supervisordState) processProgram(rawName string, s *iniSection, group 
 	if group != "" {
 		b.set("group", tomlString(group))
 	}
-	run := sd.applyCommand(&b, s, ref, rawName)
+	b.set("run", tomlVerbatimString(p.run))
 	if isService {
 		sd.applyRestart(&b, s, ref)
 	} else {
 		sd.applyRunOnce(&b, s, ref)
 	}
-	env := sd.applyProgramKeys(&b, s, ref, rawName, isService)
-	ref.emit(name, taskKind, schedule, run, withEnv(b, env)...)
+	sd.applyProgramKeys(&b, p, ref, isService)
+	setDefaults(&b, ref, isService)
+	capEnv(p.env, ref)
+	ref.emit(name, taskKind, schedule, p.run, withEnv(b, p.env)...)
+}
+
+// setDefaults writes supervisord's defaults where RunWisp's differ.
+func setDefaults(b *block, ref itemRef, isService bool) {
+	if !b.has("graceful_stop") {
+		ref.setGracefulStop(b, "10s", "supervisord's default stopwaitsecs")
+	}
+	if !isService {
+		return
+	}
+	if !b.has("healthy_after") {
+		b.setComment("healthy_after", `"1s"`, "supervisord's default startsecs")
+	}
+	if !b.has("restart_attempts") {
+		b.setComment("restart_attempts", "3", "supervisord's default startretries")
+	}
 }
 
 // programKind: a [program] is a service, except with autorestart=false (or no,
@@ -257,43 +297,13 @@ func (sd *supervisordState) applyRestart(b *block, s *iniSection, ref itemRef) {
 	if ok {
 		ref.note(NoteAutorestartUnexpected,
 			"autorestart=unexpected → restart = \"on_failure\". supervisord decides what's "+
-				"unexpected from exitcodes (default 0,2); RunWisp counts any non-zero exit as a failure.")
+				"unexpected from exitcodes (default 0); RunWisp counts any non-zero exit as a failure.")
 		return
 	}
 	ref.note(NoteAutorestartUnexpected,
 		"autorestart not set (supervisord defaults to unexpected) → restart = \"on_failure\". "+
-			"supervisord decides what's unexpected from exitcodes (default 0,2); RunWisp counts "+
+			"supervisord decides what's unexpected from exitcodes (default 0); RunWisp counts "+
 			"any non-zero exit as a failure.")
-}
-
-// programCommand returns the run line a program would import to. applyCommand
-// emits the notes and sets the field.
-func programCommand(s *iniSection, rawName string) string {
-	command, ok := s.get("command")
-	if !ok || strings.TrimSpace(command) == "" {
-		return ""
-	}
-	expanded, _ := expandSupervisordTokens(command, rawName)
-	return expanded
-}
-
-// applyCommand sets the run line, expanding %(program_name)s and flagging other
-// expansions. It returns the command, empty when the program had none.
-func (sd *supervisordState) applyCommand(b *block, s *iniSection, ref itemRef, rawName string) string {
-	command, hasCmd := s.get("command")
-	if !hasCmd || strings.TrimSpace(command) == "" {
-		b.setComment("run", tomlVerbatimString(""), "TODO: original [program] had no command.")
-		ref.note(NoteNoCommand, "the original [program] had no command= line, so there is nothing to run.")
-		return ""
-	}
-	expanded, unresolved := expandSupervisordTokens(command, rawName)
-	if unresolved {
-		ref.note(NoteCommandExpansion,
-			"command uses supervisord %(...)s expansions RunWisp doesn't fill in "+
-				"(e.g. %(ENV_x)s, %(process_num)s). Review the run line.")
-	}
-	b.set("run", tomlVerbatimString(expanded))
-	return expanded
 }
 
 // applyRunOnce makes a task fire at boot (honoring autostart) and never restart.
@@ -324,38 +334,24 @@ var supervisordCosmeticKey = map[string]bool{
 	"stderr_events_enabled": true,
 }
 
-// applyProgramKeys maps the program's keys onto b and returns its environment, nil
-// without an environment= line. Service-only keys on a task are dropped with a
+// applyProgramKeys maps the program's keys onto b. Service-only keys on a task are dropped with a
 // note, and the unmapped ones are reported together at the end.
-func (sd *supervisordState) applyProgramKeys(b *block, s *iniSection, ref itemRef, rawName string, isService bool) map[string]string {
-	var env map[string]string
+func (sd *supervisordState) applyProgramKeys(b *block, p *supervisordProgram, ref itemRef, isService bool) {
 	var dropped []string
-	for _, key := range s.keys {
-		value, _ := s.get(key)
+	for _, key := range p.s.keys {
+		value, _ := p.s.get(key)
 		switch key {
-		case "command", "programs", "autorestart":
+		case "programs", "autorestart", "environment":
 		case "autostart":
 			sd.applyAutostart(b, value, ref, isService)
 		case "directory":
-			sd.applyDirectory(b, expandKeyTokens(ref, key, value, rawName), ref)
+			sd.applyDirectory(b, p.dir, ref)
 		case "user":
-			b.set("user", tomlString(value))
-		case "umask":
-			b.set("umask", tomlString(value))
-		case "stopsignal":
-			if canonical, ok := model.NormalizeSignalName(value); ok {
-				b.set("stop_signal", tomlString(canonical))
-			} else {
+			setUser(b, ref, key, value)
+		case "umask", "stopsignal", "stopwaitsecs":
+			if !applyProcessKey(b, key, value, ref) {
 				sd.noteUnreadable(ref, key, value)
 			}
-		case "stopwaitsecs":
-			if d, ok := secondsValue(value); ok {
-				b.set("graceful_stop", tomlString(d))
-			} else {
-				sd.noteUnreadable(ref, key, value)
-			}
-		case "environment":
-			env = parseSupervisordEnv(expandKeyTokens(ref, key, value, rawName))
 		case "priority", "startsecs", "startretries", "numprocs":
 			sd.applyServiceKey(b, key, value, ref, isService)
 		case "stdout_logfile", "stderr_logfile", "redirect_stderr",
@@ -382,20 +378,31 @@ func (sd *supervisordState) applyProgramKeys(b *block, s *iniSection, ref itemRe
 			"these supervisord keys have no RunWisp equivalent and were dropped: "+
 				strings.Join(dropped, ", ")+".")
 	}
-	return env
 }
 
-// expandKeyTokens expands %(...)s in environment= and directory=. In
-// `PATH="/opt/bin:%(ENV_PATH)s"` the leftover would be a literal part of PATH, so
-// what RunWisp can't fill in is flagged.
-func expandKeyTokens(ref itemRef, key, value, rawName string) string {
-	expanded, unresolved := expandSupervisordTokens(value, rawName)
-	if unresolved {
-		ref.note(NoteCommandExpansion,
-			key+" uses supervisord %(...)s expansions RunWisp doesn't fill in "+
-				"(e.g. %(ENV_x)s, %(here)s). The value was imported as written; review it.")
+// applyProcessKey is false for a value it can't read.
+func applyProcessKey(b *block, key, value string, ref itemRef) bool {
+	switch key {
+	case "umask":
+		mask, err := strconv.ParseUint(value, 8, 16)
+		if err != nil || mask > 0o777 {
+			return false
+		}
+		b.set("umask", tomlString(fmt.Sprintf("%03o", mask)))
+	case "stopsignal":
+		canonical, ok := model.NormalizeSignalName(value)
+		if !ok {
+			return false
+		}
+		b.set("stop_signal", tomlString(canonical))
+	case "stopwaitsecs":
+		d, ok := secondsValue(value)
+		if !ok {
+			return false
+		}
+		ref.setGracefulStop(b, d, "")
 	}
-	return expanded
+	return true
 }
 
 // noteUnreadable reports a mapped key whose value couldn't be read, so a typo
@@ -417,6 +424,9 @@ func (sd *supervisordState) applyAutostart(b *block, value string, ref itemRef, 
 }
 
 func (sd *supervisordState) applyDirectory(b *block, value string, ref itemRef) {
+	if value == "" {
+		return // run changes into it, see buildRun
+	}
 	b.set("working_dir", tomlString(value))
 	if !filepath.IsAbs(value) {
 		ref.note(NoteRelativeDirectory,
@@ -446,7 +456,13 @@ func (sd *supervisordState) applyServiceKey(b *block, key, value string, ref ite
 		set("healthy_after", tomlString(d), ok)
 	case "startretries":
 		n, err := strconv.Atoi(value)
-		set("restart_attempts", strconv.Itoa(n), err == nil)
+		if n > maxRestartAttempts {
+			ref.note(NoteKeysUnsupported, fmt.Sprintf("startretries=%s is over RunWisp's limit, imported as %d.",
+				value, maxRestartAttempts))
+			n = maxRestartAttempts
+			err = nil
+		}
+		set("restart_attempts", strconv.Itoa(n), err == nil && n >= 0)
 	case "numprocs":
 		sd.applyNumprocs(b, value, ref)
 	}
@@ -458,10 +474,14 @@ func (sd *supervisordState) applyNumprocs(b *block, value string, ref itemRef) {
 		sd.noteUnreadable(ref, "numprocs", value)
 		return
 	}
+	if n > maxInstances {
+		ref.note(NoteKeysUnsupported, fmt.Sprintf("numprocs=%d is over RunWisp's limit, imported as %d.", n, maxInstances))
+		n = maxInstances
+	}
 	b.set("instances", strconv.Itoa(n))
 	if n > 1 {
 		ref.note(NoteInstances,
-			"numprocs="+value+" became instances. Each instance gets a distinct "+
+			"numprocs became instances. Each instance gets a distinct "+
 				"RUNWISP_INSTANCE_INDEX (0-based) in place of %(process_num)s.")
 	}
 }
@@ -496,80 +516,11 @@ func parseBool(value string) (bool, bool) {
 }
 
 // secondsValue turns a seconds count into a duration like "10s". It returns false
-// for a non-integer.
+// for a non-integer, a negative one, or more than a duration holds.
 func secondsValue(value string) (string, bool) {
 	n, err := strconv.Atoi(strings.TrimSpace(value))
-	if err != nil {
+	if err != nil || n < 0 || n > int(maxDuration/time.Second) {
 		return "", false
 	}
 	return strconv.Itoa(n) + "s", true
-}
-
-// expandSupervisordTokens resolves %(program_name)s and the %% escape, and reports
-// whether expansions RunWisp can't fill (%(ENV_x)s, %(process_num)s) remain.
-func expandSupervisordTokens(s, programName string) (string, bool) {
-	const name = "%(program_name)s"
-	var b strings.Builder
-	unresolved := false
-	for i := 0; i < len(s); i++ {
-		switch {
-		case strings.HasPrefix(s[i:], "%%"):
-			b.WriteByte('%')
-			i++
-		case strings.HasPrefix(s[i:], name):
-			b.WriteString(programName)
-			i += len(name) - 1
-		default:
-			unresolved = unresolved || strings.HasPrefix(s[i:], "%(")
-			b.WriteByte(s[i])
-		}
-	}
-	return b.String(), unresolved
-}
-
-// parseSupervisordEnv parses KEY="value",KEY2=value, honoring quotes around values
-// that contain commas.
-func parseSupervisordEnv(value string) map[string]string {
-	env := map[string]string{}
-	var key strings.Builder
-	var val strings.Builder
-	inKey := true
-	inQuote := byte(0)
-
-	flush := func() {
-		k := strings.TrimSpace(key.String())
-		if k != "" {
-			env[k] = strings.TrimSpace(val.String())
-		}
-		key.Reset()
-		val.Reset()
-		inKey = true
-	}
-
-	for i := 0; i < len(value); i++ {
-		c := value[i]
-		switch {
-		case inQuote != 0:
-			if c == inQuote {
-				inQuote = 0
-			} else {
-				val.WriteByte(c)
-			}
-		case c == '=' && inKey:
-			inKey = false
-		case c == ',':
-			flush()
-		case inKey:
-			key.WriteByte(c)
-		case (c == '"' || c == '\'') && val.Len() == 0:
-			inQuote = c
-		case (c == ' ' || c == '\t') && val.Len() == 0:
-			// Whitespace between `=` and the value must not disqualify a quote that
-			// follows.
-		default:
-			val.WriteByte(c)
-		}
-	}
-	flush()
-	return env
 }

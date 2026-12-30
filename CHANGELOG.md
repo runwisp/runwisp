@@ -7,9 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `runwisp import pm2 --env production` applies each app's `env_production`, and JSON ecosystem files may have comments.
+
+### Changed
+
+- `runwisp import pm2` imports a cluster mode app as one copy, with PM2's number in a note, as separate processes can't share its port. See [From PM2](https://docs.runwisp.com/coming-from/pm2/#what-differs).
+
 ### Fixed
 
 - The overview lists a service under **Needs attention** while some of its instances are down, instead of counting it as healthy.
+- `runwisp import supervisord` keeps `%(ENV_X)s`, the `[supervisord]` environment, multi-line commands, stop waits over 8 seconds, and supervisord's defaults for settings you left out.
+- `runwisp import` names every setting it can't carry over, and values over RunWisp's limits no longer give a file that fails `runwisp validate`.
+- `runwisp import` says when it waits for input, and stops when the command piped into it printed nothing.
 
 ## [1.16.0] - 2026-12-30
 

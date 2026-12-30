@@ -20,7 +20,13 @@ import (
 )
 
 func emitImport(stdout, stderr io.Writer, stdin *os.File, res *importer.Result, src importSource, f Flags, opts importOpts) error {
+	// --write without -o goes to the machine-owned runwisp.d/imported.toml, wired
+	// into the root config's include. -o always means a standalone file.
+	staged := opts.write && opts.output == ""
 	toml := config.SchemaDirective + res.TOML()
+	if staged {
+		toml = config.SchemaDirective + res.StagedTOML()
+	}
 	rep := importReport{res: res, source: src, validationErr: validateGeneratedTOML(toml)}
 	if rep.validationErr != nil {
 		rep.unloadable = unloadableItems(res)
@@ -32,9 +38,7 @@ func emitImport(stdout, stderr io.Writer, stdin *os.File, res *importer.Result, 
 		return printImportPlan(stderr, rep, toml, f, opts)
 	}
 
-	// --write without -o goes to the machine-owned runwisp.d/imported.toml, wired
-	// into the root config's include. -o always means a standalone file.
-	if opts.write && opts.output == "" {
+	if staged {
 		return stageImport(stderr, f.CfgFile, toml, rep, opts)
 	}
 
@@ -78,7 +82,7 @@ func printImportPlan(stderr io.Writer, rep importReport, toml string, f Flags, o
 	if err != nil {
 		return stageError(err, layout)
 	}
-	printImportSummary(stderr, rep, opts, twoTierPlanEpilogue(rep, plan, layout))
+	printImportSummary(stderr, rep, opts, twoTierPlanEpilogue(rep, plan, layout, shutdownAdvice(rep.res, layout.RootPath)))
 	return nil
 }
 
@@ -102,8 +106,27 @@ func stageImport(stderr io.Writer, rootPath, stagingContent string, rep importRe
 	if err != nil {
 		return stageError(err, layout)
 	}
-	printImportSummary(stderr, rep, opts, twoTierEpilogue(rep, staged, layout))
+	printImportSummary(stderr, rep, opts, twoTierEpilogue(rep, staged, layout, shutdownAdvice(rep.res, layout.RootPath)))
 	return nil
+}
+
+// shutdownAdvice is the [daemon] line a staged import can't write itself: without
+// it the daemon's own limit cuts the imported graceful_stop short. "" when the root
+// config already allows enough.
+func shutdownAdvice(res *importer.Result, rootPath string) string {
+	need := res.ShutdownTimeout()
+	if need == 0 {
+		return ""
+	}
+	have := config.DefaultDaemonShutdown
+	if cfg, err := config.Load(rootPath); err == nil {
+		have = cfg.Daemon.ShutdownTimeout
+	}
+	if have >= need {
+		return ""
+	}
+	return fmt.Sprintf("Some of these may take %s to stop, and the daemon ends them after %s when it stops itself.\n"+
+		"Set shutdown_timeout = \"%s\" under [daemon] in %s to give them that long.", need, have, need, filepath.Base(rootPath))
 }
 
 // stageError translates a configedit failure. Every case here left the

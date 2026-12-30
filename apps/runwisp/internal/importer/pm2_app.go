@@ -30,13 +30,17 @@ func (st *pm2State) process(a *pm2App) {
 	instances := a.instances()
 
 	run := a.command()
-	if kind.IsService() && instances > 1 {
+	if run != "" && kind.IsService() && instances != 1 {
 		run = a.instancePrefix() + run
 	}
 	user := a.user(st.root)
 	source := a.name()
 	ref, name, skip := st.names.resolve(source, finalizeTaskName(source, "app"), OwnedEntry{Kind: kind, Run: run, User: user}, 0)
 	if skip {
+		return
+	}
+	if run == "" {
+		ref.note(NoteNoCommand, "the app has no script, so there is nothing to run. Nothing was imported for it.")
 		return
 	}
 
@@ -53,12 +57,15 @@ func (st *pm2State) process(a *pm2App) {
 		if schedule == "" && a.runsAtStart() {
 			schedule = "@reboot"
 		}
-		a.applyTask(&b, ref, cron, instances)
+		if err := a.applyTask(&b, ref, cron, instances); err != nil {
+			schedule = ""
+		}
 	}
 	if size := a.size("max_memory_restart", ref); size != "" {
 		b.set("max_memory", tomlString(size))
 	}
 	a.applyStop(&b, ref)
+	capEnv(a.env, ref)
 	a.noteDropped(ref)
 	a.noteInterpreter(ref)
 
@@ -73,18 +80,11 @@ func (a *pm2App) applyCommand(b *block, ref itemRef, run, user string) {
 	if ns := a.text("namespace"); ns != "" && ns != "default" {
 		b.set("group", tomlString(ns))
 	}
-	if a.command() == "" {
-		b.setComment("run", `""`, "TODO: this app had no script.")
-		ref.note(NoteNoCommand, "the app has no script, so there is nothing to run.")
-	} else {
-		b.set("run", tomlVerbatimString(run))
-	}
+	b.set("run", tomlVerbatimString(run))
 	if dir := a.workingDir(); dir != "" {
 		b.set("working_dir", tomlString(dir))
 	}
-	if user != "" {
-		b.set("user", tomlString(user))
-	}
+	setUser(b, ref, "uid", user)
 }
 
 // text returns a scalar option as PM2 would print it, "" when unset.
@@ -134,9 +134,9 @@ func (a *pm2App) command() string {
 		words = append(words, pm2Words(a.opts["node_args"])...)
 	}
 	switch script := a.text("script"); {
-	case a.listed:
+	case a.listed && a.text("pm_exec_path") != "":
 		words = append(words, a.text("pm_exec_path"))
-	case script == "":
+	case a.listed || script == "":
 		return ""
 	case strings.Contains(script, " "):
 		// PM2 hands a script with spaces to bash and ignores args.
@@ -247,33 +247,37 @@ func (a *pm2App) clustered() bool {
 	return false
 }
 
-const maxPM2Instances = 64 // RunWisp's own limit on `instances`
-
+// applyInstances keeps a fork-mode app's number. Cluster copies shared one port,
+// which separate processes can't open, so those come over as one.
 func (a *pm2App) applyInstances(b *block, ref itemRef, n int) {
-	const share = "cluster mode let the copies share one port. RunWisp starts separate processes: if the app " +
-		"listens on a port, every copy after the first fails to bind it. Listen with reusePort: true, give each " +
-		"copy its own port from RUNWISP_INSTANCE_INDEX, or set instances = 1."
+	const perCore = "one copy per CPU core"
+	written := "instances = " + a.text("instances")
 	switch {
-	case n <= 0:
-		b.setComment("instances", "1", "TODO: PM2 started one per CPU core, set the number you want.")
-		ref.note(NotePM2Instances, "instances = "+a.text("instances")+" counts CPU cores, and RunWisp takes "+
-			"a fixed number. Imported as 1, set the number you want.")
-		if a.clustered() {
-			ref.note(NotePM2Instances, share)
-		}
-		return
 	case n == 1:
-		return
-	case n > maxPM2Instances:
-		ref.note(NotePM2Instances, fmt.Sprintf("%d instances is over RunWisp's limit of %d.", n, maxPM2Instances))
-		n = maxPM2Instances
+	case a.clustered():
+		ran, again := fmt.Sprintf("%d copies", n), fmt.Sprintf("instances = %d", min(n, maxInstances))
+		if n <= 0 {
+			ran, again = perCore+" ("+written+")", "instances to the number you want"
+		}
+		limit := ""
+		if n > maxInstances {
+			limit = fmt.Sprintf(" RunWisp's limit is %d.", maxInstances)
+		}
+		b.setComment("instances", "1", "TODO: PM2 ran "+ran+" in cluster mode.")
+		ref.note(NotePM2Instances, "PM2 ran "+ran+" in cluster mode, where they share one port. RunWisp starts "+
+			"separate processes, and only the first could open that port, so this is imported as one copy. To run "+
+			"more, have the app listen with reusePort: true (Node.js 22.12 or newer, on Linux), then set "+again+
+			". An app that opens no port can have that right away."+limit)
+	case n <= 0:
+		b.setComment("instances", "1", "TODO: PM2 started "+perCore+", set the number you want.")
+		ref.note(NotePM2Instances, written+" counts CPU cores, and RunWisp takes a fixed number. Imported as 1, "+
+			"set the number you want.")
+	case n > maxInstances:
+		b.set("instances", strconv.Itoa(maxInstances))
+		ref.note(NotePM2Instances, fmt.Sprintf("%d instances is over RunWisp's limit, imported as %d.", n, maxInstances))
+	default:
+		b.set("instances", strconv.Itoa(n))
 	}
-	if a.clustered() {
-		b.setComment("instances", strconv.Itoa(n), "TODO: the copies can't share a port as in cluster mode.")
-		ref.note(NotePM2Instances, share)
-		return
-	}
-	b.set("instances", strconv.Itoa(n))
 }
 
 // applyRestart maps the restart options. PM2 counts an app as up after one
@@ -312,7 +316,6 @@ func (a *pm2App) applyRestart(b *block, ref itemRef) {
 }
 
 func (a *pm2App) applyMaxRestarts(b *block, ref itemRef) {
-	const limit = 100 // RunWisp's own limit on restart_attempts
 	written := a.text("max_restarts")
 	if written == "" {
 		return
@@ -322,9 +325,9 @@ func (a *pm2App) applyMaxRestarts(b *block, ref itemRef) {
 		notePM2Unreadable(ref, "max_restarts", written)
 		return
 	}
-	if n > limit {
-		ref.note(NoteKeysUnsupported, fmt.Sprintf("max_restarts = %d is over RunWisp's limit, imported as %d.", n, limit))
-		n = limit
+	if n > maxRestartAttempts {
+		ref.note(NoteKeysUnsupported, fmt.Sprintf("max_restarts = %d is over RunWisp's limit, imported as %d.", n, maxRestartAttempts))
+		n = maxRestartAttempts
 	}
 	b.set("restart_attempts", strconv.Itoa(n))
 }
@@ -337,16 +340,19 @@ func (a *pm2App) runsAtStart() bool {
 }
 
 // applyTask maps an app with autorestart off: a job on its cron_restart schedule,
-// or one that runs once.
-func (a *pm2App) applyTask(b *block, ref itemRef, cron string, instances int) {
+// or one that runs once. The error is a schedule RunWisp can't read: the task is
+// then written without one, as the file wouldn't load with it.
+func (a *pm2App) applyTask(b *block, ref itemRef, cron string, instances int) error {
+	var cronErr error
+	if cron != "" {
+		cronErr = cronspec.Validate(cron, "")
+	}
 	switch {
+	case cronErr != nil:
+		ref.note(NoteCronUnparseable, "cron_restart = "+cron+" didn't parse: "+cronErr.Error()+
+			". The task has no schedule until you add cron.")
 	case cron != "":
-		if err := cronspec.Validate(cron, ""); err != nil {
-			b.setComment("cron", tomlString(cron), "TODO: RunWisp couldn't parse this schedule, fix it.")
-			ref.note(NoteCronUnparseable, "cron_restart "+cron+" didn't parse: "+err.Error())
-		} else {
-			b.set("cron", tomlString(cron))
-		}
+		b.set("cron", tomlString(cron))
 		b.setComment("catch_up", "0", "PM2 never re-fires a missed tick")
 		b.setComment("on_overlap", tomlString(string(model.PolicyKill)), "cron_restart ends a run still going")
 		ref.note(NoteRunOnce, "autorestart is off and cron_restart is set, so this is a scheduled task. PM2 also ran "+
@@ -371,6 +377,7 @@ func (a *pm2App) applyTask(b *block, ref itemRef, cron string, instances int) {
 	if len(dropped) > 0 {
 		ref.note(NoteServiceKeyDropped, strings.Join(dropped, ", ")+" only apply to a service and were dropped.")
 	}
+	return cronErr
 }
 
 // applyStop pins SIGINT, which PM2 sends and its docs tell apps to handle;
@@ -378,7 +385,7 @@ func (a *pm2App) applyTask(b *block, ref itemRef, cron string, instances int) {
 func (a *pm2App) applyStop(b *block, ref itemRef) {
 	b.setComment("stop_signal", `"SIGINT"`, "what PM2 sends")
 	if d := a.duration("kill_timeout", ref); d != "" {
-		b.set("graceful_stop", tomlString(d))
+		ref.setGracefulStop(b, d, "")
 	}
 	if v, ok := a.opts["treekill"]; ok && !pm2Truthy(v) {
 		ref.note(NoteSignalScope, "treekill = false: RunWisp always signals the process and its children on stop.")
@@ -425,17 +432,33 @@ func (a *pm2App) noteDropped(ref itemRef) {
 			other = append(other, k)
 		}
 	}
-	if len(envs) > 0 {
-		ref.note(NoteKeysUnsupported, "env_"+strings.Join(envs, ", env_")+
-			": PM2 uses these only with --env, so they were left out. Only env was imported.")
-	}
+	a.noteEnvBlocks(ref, envs)
 	if len(a.badEnv) > 0 {
-		ref.note(NoteKeyUnreadable, "these environment variables have a name or value RunWisp can't hold and were dropped: "+
-			strings.Join(a.badEnv, ", ")+".")
+		ref.note(NoteKeyUnreadable, badEnvMessage(a.badEnv))
 	}
 	if len(other) > 0 {
 		ref.note(NoteKeysUnsupported, "no RunWisp equivalent for: "+strings.Join(other, ", ")+". Left out.")
 	}
+}
+
+// noteEnvBlocks says which env_<name> blocks were left out. An entry of a process
+// list has the block PM2 started it with merged into env already.
+func (a *pm2App) noteEnvBlocks(ref itemRef, blocks []string) {
+	if a.listed || a.envBlock != "" {
+		return
+	}
+	if a.wantEnv != "" {
+		ref.note(NotePM2Env, "this app has no env_"+a.wantEnv+", so only env was imported.")
+	}
+	if len(blocks) == 0 {
+		return
+	}
+	pick := blocks[0]
+	if slices.Contains(blocks, "production") {
+		pick = "production"
+	}
+	ref.note(NotePM2Env, "env_"+strings.Join(blocks, ", env_")+": PM2 uses these only with --env, so they were left "+
+		"out. Import again with --env "+textutil.ShellWord(pick)+" to include it.")
 }
 
 // noteOption explains an option worth more than its name; false means k isn't one.

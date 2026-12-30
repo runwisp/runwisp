@@ -62,10 +62,12 @@ const (
 	NoteInstances
 	NoteKeysUnsupported
 	NoteKeyUnreadable
+	NoteDaemonEnv
 
 	NotePM2Instances
 	NotePM2Ready
 	NotePM2ShellEnv
+	NotePM2Env
 
 	// noteKindCount bounds the enum and must stay last.
 	noteKindCount
@@ -158,12 +160,14 @@ var noteKindInfo = map[NoteKind]noteSeverity{
 	NoteServiceKeyDropped: {slug: "service-key-dropped", blocking: false, unsafeLive: false},
 	NoteInstances:         {slug: "instances", blocking: false, unsafeLive: false},
 	NoteKeysUnsupported:   {slug: "keys-unsupported", blocking: false, unsafeLive: false},
+	NoteDaemonEnv:         {slug: "daemon-env", blocking: false, unsafeLive: false},
 	NoteKeyUnreadable:     {slug: "key-unreadable", blocking: false, unsafeLive: false},
 	NotePM2Instances: {
-		// Copies that shared a port in cluster mode fail to bind it here.
+		// Fewer copies than PM2 ran, until someone sets the number.
 		slug: "pm2-instances", blocking: true, unsafeLive: true,
 	},
 	NotePM2Ready:    {slug: "pm2-ready", blocking: false, unsafeLive: false},
+	NotePM2Env:      {slug: "pm2-env", blocking: false, unsafeLive: false},
 	NotePM2ShellEnv: {slug: "pm2-shell-env", blocking: false, unsafeLive: false},
 }
 

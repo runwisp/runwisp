@@ -363,7 +363,7 @@ var pm2GoldenCases = []struct {
 }{
 	{name: "dump", file: "testdata/pm2/dump.pm2", expectNotes: []NoteKind{
 		NotePM2Instances, NotePM2Ready, NotePM2ShellEnv, NoteOwnerUnknown,
-		NoteKeysUnsupported, // watch, cron_restart, env_staging
+		NoteKeysUnsupported, // watch, cron_restart
 		NoteLogsDropped,     // web's log_date_format
 		NoteRunOnce,
 	}},
@@ -372,7 +372,7 @@ var pm2GoldenCases = []struct {
 		NoteSectionDaemon, // pm2-logrotate
 	}},
 	{name: "ecosystem", file: "testdata/pm2/ecosystem.json", expectNotes: []NoteKind{
-		NotePM2Instances, NotePM2Ready, NoteOwnerUnknown, NoteKeysUnsupported, NoteLogsDropped,
+		NotePM2Instances, NotePM2Ready, NotePM2Env, NoteOwnerUnknown, NoteKeysUnsupported, NoteLogsDropped,
 		NoteRunOnce,
 		NoteSectionDaemon, // deploy
 	}},

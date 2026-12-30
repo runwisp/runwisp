@@ -11,7 +11,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/textutil"
 )
 
@@ -33,14 +35,41 @@ func (a *pm2App) duration(key string, ref itemRef) string {
 		return ""
 	}
 	ms, err := strconv.Atoi(written)
-	switch {
-	case err != nil:
+	if err != nil {
+		if !strings.ContainsAny(written, "hms") {
+			notePM2Unreadable(ref, key, written)
+			return ""
+		}
+		unit := map[byte]time.Duration{'h': time.Hour, 'm': time.Minute, 's': time.Second}[written[len(written)-1]]
+		n, _ := strconv.Atoi(written[:len(written)-1])
+		if n > int(maxDuration/unit) {
+			notePM2Unreadable(ref, key, written)
+			return ""
+		}
 		return written
+	}
+	switch {
+	case ms > int(maxDuration/time.Millisecond):
+		notePM2Unreadable(ref, key, written)
+		return ""
 	case ms%1000 == 0:
 		return strconv.Itoa(ms/1000) + "s"
 	default:
 		return written + "ms"
 	}
+}
+
+const jsonString = `(?s)("(?:\\.|[^"\\])*"?|'(?:\\.|[^'\\])*'?)|`
+
+var (
+	jsonComment       = regexp.MustCompile(jsonString + `//[^\n]*|/\*.*?(?:\*/|\z)`)
+	jsonTrailingComma = regexp.MustCompile(jsonString + `,\s*([}\]])`)
+)
+
+// stripJSONComments blanks // and /* */ comments and drops trailing commas,
+// outside strings.
+func stripJSONComments(data []byte) []byte {
+	return jsonTrailingComma.ReplaceAll(jsonComment.ReplaceAll(data, []byte("$1 ")), []byte("$1$2"))
 }
 
 var pm2Size = regexp.MustCompile(`^([0-9]+)([KMG]?)$`)
@@ -56,7 +85,9 @@ func (a *pm2App) size(key string, ref itemRef) string {
 	m := pm2Size.FindStringSubmatch(written)
 	if m != nil {
 		n, _ := strconv.ParseInt(m[1], 10, 64)
-		bytes = n * map[string]int64{"": 1, "K": 1 << 10, "M": 1 << 20, "G": 1 << 30}[m[2]]
+		if unit := map[string]int64{"": 1, "K": 1 << 10, "M": 1 << 20, "G": 1 << 30}[m[2]]; n <= 1<<50/unit {
+			bytes = n * unit
+		}
 	}
 	switch {
 	case bytes < 1<<20:
@@ -124,6 +155,11 @@ func pm2Words(v any) []string {
 // such as bash's exported functions.
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
+// envFits reports whether config accepts the variable.
+func envFits(name, value string) bool {
+	return envName.MatchString(name) && !strings.ContainsRune(value, 0) && len(value) <= model.EnvMaxValueLen
+}
+
 func pm2Env(v any) (env map[string]string, bad []string) {
 	env = map[string]string{}
 	vars, isMap := v.(map[string]any)
@@ -134,7 +170,7 @@ func pm2Env(v any) (env map[string]string, bad []string) {
 		s, ok := pm2Text(vars[k])
 		switch {
 		case vars[k] == nil: // PM2 doesn't pass a null on
-		case !ok || !envName.MatchString(k) || strings.ContainsRune(s, 0):
+		case !ok || !envFits(k, s):
 			bad = append(bad, k)
 		default:
 			env[k] = s
@@ -153,9 +189,17 @@ var pm2SessionEnv = textSet("PWD", "OLDPWD", "SHLVL", "_", "HOME", "USER", "LOGN
 	"PM2_HOME", "PM2_USAGE", "PM2_INTERACTOR_PROCESSING", "PM2_JSON_PROCESSING", "PM2_PROGRAMMATIC",
 	"NODE_APP_INSTANCE", "NODE_CHANNEL_FD", "NODE_UNIQUE_ID", "unique_id", "pm_id")
 
-func dropPM2SessionEnv(env map[string]string, appName string) {
-	maps.DeleteFunc(env, func(k, v string) bool {
-		return pm2SessionEnv[k] || k == appName && v == "{}" ||
+// dropPM2Marker removes the entry PM2 adds to an app's env under the app's own
+// name, an empty object. It isn't a variable of the app.
+func dropPM2Marker(vars map[string]any, appName string) {
+	if m, isMap := vars[appName].(map[string]any); isMap && len(m) == 0 || vars[appName] == "{}" {
+		delete(vars, appName)
+	}
+}
+
+func dropPM2SessionEnv(env map[string]string) {
+	maps.DeleteFunc(env, func(k, _ string) bool {
+		return pm2SessionEnv[k] ||
 			strings.HasPrefix(k, "SSH_") || strings.HasPrefix(k, "XDG_") || strings.HasPrefix(k, "SUDO_") ||
 			strings.HasPrefix(k, "TERM_") || strings.HasPrefix(k, "NVM_")
 	})

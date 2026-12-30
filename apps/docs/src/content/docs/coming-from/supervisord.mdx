@@ -15,7 +15,7 @@ Each `[program]` becomes a RunWisp [service](/configuration/services/).
 
 ```bash
 runwisp import supervisord /etc/supervisor/supervisord.conf -o runwisp.toml
-runwisp validate
+runwisp validate -c runwisp.toml
 ```
 
 Pass the file path rather than piping it in. With a path, `[include]` files are
@@ -42,27 +42,40 @@ numprocs=4
 you get:
 
 ```toml title="runwisp.toml"
+# How long the daemon waits for these when it stops. Its default of 8s would cut graceful_stop short.
+[daemon]
+shutdown_timeout = "10s"
+
 [services.web]
 run = "/usr/bin/gunicorn app:app"
+restart = "on_failure"
 working_dir = "/srv/app"
 user = "www-data"
 healthy_after = "10s"
 restart_attempts = 5
 stop_signal = "SIGINT"
+graceful_stop = "10s"  # supervisord's default stopwaitsecs
 
 [services.web.env]
 DJANGO_SETTINGS = "prod"
 LOG_LEVEL = "info"
 
 [services.worker]
-run = "/srv/app/worker --idx %(process_num)s"
+run = "/srv/app/worker --idx '%(process_num)s'"
+restart = "on_failure"
 instances = 4
+graceful_stop = "10s"  # supervisord's default stopwaitsecs
+healthy_after = "1s"  # supervisord's default startsecs
+restart_attempts = 3  # supervisord's default startretries
 ```
 
 A summary on stderr has one row per program, marked `✓` (mapped), `~`
 (changed, with the reason), `!` (needs a fix), or `-` (already in your config).
 Here, `web` is `~` because its log file setting was dropped, and `worker` is `!`
 because `%(process_num)s` isn't filled in.
+
+Where your config leaves a key out, the import writes supervisord's default, so a
+program stops and restarts as it did before.
 
 If you already have a `runwisp.toml`, use `--write` instead of `-o`; see
 [Staging and promoting](/coming-from/cron/#staging-and-promoting). All flags are
@@ -96,18 +109,18 @@ one enabled in both.
 | supervisord                     | runwisp.toml                                                      | Notes                                        |
 | ------------------------------- | ----------------------------------------------------------------- | -------------------------------------------- |
 | `[program:web]`                 | `[services.web]`                                                  |                                              |
-| `command`                       | [`run`](/configuration/services/#run)                             | `%(program_name)s` is filled in.             |
+| `command`                       | [`run`](/configuration/services/#run)                             | Written so that a shell runs the same words. |
 | `directory`                     | [`working_dir`](/configuration/services/#working_dir)             |                                              |
 | `user`                          | [`user`](/configuration/services/#user)                           | The daemon must run as root to switch users. |
 | `umask`                         | [`umask`](/configuration/services/#umask)                         |                                              |
 | `numprocs`                      | [`instances`](/configuration/services/#instances)                 | Each gets `RUNWISP_INSTANCE_INDEX` (from 0). |
 | `startsecs`                     | [`healthy_after`](/configuration/services/#healthy_after)         |                                              |
-| `startretries`                  | [`restart_attempts`](/configuration/services/#restart_attempts)   |                                              |
+| `startretries`                  | [`restart_attempts`](/configuration/services/#restart_attempts)   | At most 100.                                 |
 | `stopsignal`                    | [`stop_signal`](/configuration/services/#stop_signal)             | `INT` becomes `SIGINT`.                      |
-| `stopwaitsecs`                  | [`graceful_stop`](/configuration/services/#graceful_stop)         |                                              |
+| `stopwaitsecs`                  | [`graceful_stop`](/configuration/services/#graceful_stop)         | See below.                                   |
 | `priority`                      | [`priority`](/configuration/services/#priority)                   |                                              |
 | `autostart`                     | [`autostart`](/configuration/services/#autostart)                 |                                              |
-| `environment`                   | [`env`](/configuration/services/#env)                             |                                              |
+| `environment`                   | [`env`](/configuration/services/#env)                             | `[supervisord]` ones go to every program.    |
 | `autorestart`                   | [`restart`](/configuration/services/#restart)                     | `false` becomes a task. See below.           |
 | `exitcodes`                     | _(dropped)_                                                       | See below.                                   |
 | `stdout_logfile` and similar    | _(dropped)_                                                       | RunWisp captures output for every run.       |
@@ -131,14 +144,22 @@ program's row. Unknown keys are dropped and listed by name.
   `failed`. If your program exits non-zero on purpose, end its `run` with
   `|| true`. [`failures`](/configuration/tasks/#failures) controls which
   outcomes count for alerts.
-- **`%(...)s` expansions.** Only `%(program_name)s` is filled in. For
-  `%(process_num)s`, use `$RUNWISP_INSTANCE_INDEX` in the command. Others, like
-  `%(ENV_x)s`, need a manual edit.
+- **`stopwaitsecs`.** When the daemon itself stops, it waits only as long as
+  [`shutdown_timeout`](/configuration/daemon/#shutdown_timeout). The import sets
+  that to the longest `graceful_stop`. With `--write`, the summary tells you the
+  line to add to your own `[daemon]` table instead.
+- **`%(...)s` expansions.** `%(program_name)s`, `%(group_name)s` and `%(here)s`
+  are filled in. For `%(process_num)s`, use `"$RUNWISP_INSTANCE_INDEX"` in the
+  command. Others, like `%(host_node_name)s`, need a manual edit.
+- **`%(ENV_X)s`.** A variable the config sets is filled in. Any other becomes
+  `${X?}` in `run`, which reads `X` from the environment of the RunWisp daemon
+  and fails the run when it isn't set. Set it where you start the daemon, or
+  replace it in `run`.
 - **Log files.** Dropped. To control log size and retention, see
   [Logs](/concepts/logs/).
 - **supervisord's own sections** (`[supervisord]`, `[supervisorctl]`,
   `[unix_http_server]`, `[inet_http_server]`, `[rpcinterface]`) are skipped with
-  a note. RunWisp's own settings are in [`[daemon]`](/configuration/daemon/).
+  a note, apart from the `environment` of `[supervisord]`. RunWisp's own settings are in [`[daemon]`](/configuration/daemon/).
 - **`[eventlistener]` and `[fcgi-program]`** are not supported. They get a `!`
   row.
 

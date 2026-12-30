@@ -60,14 +60,21 @@ func TestPM2Options(t *testing.T) {
 			[]string{`restart_delay = "100ms"`, `restart_backoff = "exponential"`}, `"5s"`},
 		{"other exit codes", `"stop_exit_codes":[0,3]`, []string{`restart = "on_failure"`, "stop_exit_codes 0, 3"}, ""},
 		{"unmappable exit code", `"stop_exit_codes":[3]`, []string{"stop_exit_codes 3"}, "\nrestart = "},
-		{"instances imply cluster", `"instances":2`, []string{"instances = 2  # TODO"}, ""},
+		{"instances imply cluster", `"instances":2`, []string{"instances = 1  # TODO", "ran 2 copies", "reusePort: true", "set instances = 2."}, ""},
 		{"fork instances", `"instances":2,"exec_mode":"fork"`, []string{"instances = 2\n"}, "TODO"},
 		{"python can't cluster", `"instances":2,"exec_mode":"cluster","interpreter":"python3"`, []string{"instances = 2\n"}, "TODO"},
 		{"one instance needs no key", `"instances":1,"exec_mode":"cluster"`, nil, "instances ="},
-		{"cores minus one", `"instances":-1`, []string{"instances = 1  # TODO", "instances = -1 counts CPU cores"}, ""},
+		{"cores minus one", `"instances":-1`, []string{"instances = 1  # TODO", "(instances = -1)"}, ""},
+		{"fork on every core", `"instances":"max","exec_mode":"fork"`, []string{"instances = 1  # TODO", "instances = max counts CPU cores"}, "reusePort"},
 		{"too many instances", `"instances":99,"exec_mode":"fork"`, []string{"instances = 64", "99 instances is over"}, ""},
 		{"cron_restart 0 is off", `"cron_restart":0`, nil, "cron_restart"},
-		{"bad cron", `"autorestart":false,"cron_restart":"soon"`, []string{`cron = "soon"  # TODO`}, ""},
+		{"bad cron", `"autorestart":false,"cron_restart":"soon"`, []string{"cron_restart = soon didn't parse"}, "\ncron ="},
+		{"no script", `"script":""`, nil, "[services.x]"},
+		{"times too long to hold", `"kill_timeout":"99999999999999999999","min_uptime":"999999999h"`,
+			[]string{"kill_timeout = 99999999999999999999 isn't", "min_uptime = 999999999h isn't"}, "graceful_stop ="},
+		{"a long stop raises the daemon's limit", `"kill_timeout":20000`,
+			[]string{`shutdown_timeout = "20s"`, `graceful_stop = "20s"`}, ""},
+		{"an unreadable user", `"uid":"a:b:c"`, []string{"uid = a:b:c isn't an account"}, "\nuser ="},
 		{"run once and service keys", `"autorestart":false,"max_restarts":3`,
 			[]string{"[tasks.x]", "run_on_start = true", "max_restarts only apply to a service"}, "restart_attempts"},
 		{"user and group", `"uid":1000,"gid":"www-data"`, []string{`user = "1000:www-data"`}, ""},
@@ -209,4 +216,52 @@ func TestPM2SkipsAnAppTheConfigOwns(t *testing.T) {
 	if got := res.Items()[0].Status(); got != StatusSkipped {
 		t.Errorf("status = %v, want skipped", got)
 	}
+}
+
+const pm2EnvApp = `{"apps":[{"name":"x","script":"a.js","env":{"A":"1","NODE_ENV":"dev"},
+	"env_production":{"NODE_ENV":"production"},"env_staging":{"NODE_ENV":"staging"}},{"name":"y","script":"b.js"}]}`
+
+func TestPM2EnvBlock(t *testing.T) {
+	out := parsePM2(t, pm2EnvApp, PM2Options{}).TOML()
+	mustContain(t, out, `NODE_ENV = "dev"`)
+	mustContain(t, out, "env_production, env_staging: PM2 uses these only with --env")
+	mustContain(t, out, "--env production to include it")
+
+	out = parsePM2(t, pm2EnvApp, PM2Options{Env: "production"}).TOML()
+	mustContain(t, out, "A = \"1\"\nNODE_ENV = \"production\"")
+	mustContain(t, out, "this app has no env_production, so only env was imported.")
+	if strings.Contains(out, "env_staging") {
+		t.Errorf("a note about blocks nobody asked for:\n%s", out)
+	}
+
+	// PM2's own list has the block merged into env already.
+	res := parsePM2(t, `[`+pm2ListEntry(`,"env_production":{"NODE_ENV":"x"}`)+`]`, PM2Options{})
+	if hasNoteKind(res, NotePM2Env) {
+		t.Errorf("notes = %+v", allNotes(res))
+	}
+	if res = parsePM2(t, `[`+pm2ListEntry("")+`]`, PM2Options{Env: "production"}); !hasNoteKind(res, NotePM2Env) {
+		t.Error("--env on a process list should say it changes nothing")
+	}
+}
+
+func TestPM2MarkerIsNotAVariable(t *testing.T) {
+	for _, marker := range []string{`{}`, `"{}"`} {
+		res := parsePM2(t, `[{"name":"easy-1","pm_exec_path":"/a.js","exec_interpreter":"node","env":{"easy-1":`+marker+`,"A":"1"}}]`, PM2Options{})
+		if hasNoteKind(res, NoteKeyUnreadable) || !strings.Contains(res.TOML(), `A = "1"`) {
+			t.Errorf("%s: %+v", marker, allNotes(res))
+		}
+	}
+}
+
+func TestPM2JSONWithComments(t *testing.T) {
+	res := parsePM2(t, `// apps
+{ /* two */ "apps": [
+	{ "name": "web", "script": "app.js", "env": { "URL": "http://x//y", "ID": 12345678901234567890, }, }, // main
+	{ name: 'it', script: 'b.js', args: '/* kept */' },
+] }`, PM2Options{})
+	out := res.TOML()
+	mustContain(t, out, `URL = "http://x//y"`)
+	mustContain(t, out, `ID = "12345678901234567890"`)
+	mustContain(t, out, "[services.it]")
+	mustContain(t, out, `'/*' kept '*/'`)
 }

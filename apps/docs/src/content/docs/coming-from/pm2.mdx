@@ -22,7 +22,7 @@ On the server where PM2 runs your apps:
 ```bash
 pm2 save
 runwisp import pm2 -o runwisp.toml
-runwisp validate
+runwisp validate -c runwisp.toml
 ```
 
 With no file, the import reads the list `pm2 save` wrote, `~/.pm2/dump.pm2`
@@ -33,6 +33,8 @@ pm2 jlist | runwisp import pm2 -o runwisp.toml     # what runs right now
 runwisp import pm2 ecosystem.json -o runwisp.toml  # a JSON or YAML ecosystem file
 ```
 
+Comments in a JSON file are fine.
+
 RunWisp never runs JavaScript, so it can't read `ecosystem.config.js`. Use
 `pm2 save` as above, or let Node.js print the file as JSON:
 
@@ -40,7 +42,11 @@ RunWisp never runs JavaScript, so it can't read `ecosystem.config.js`. Use
 node -p 'JSON.stringify(require("./ecosystem.config.js"))' | runwisp import pm2 -o runwisp.toml
 ```
 
-Prefer this over `pm2 save` when you have an ecosystem file. PM2 saves the whole
+Add `--env production` to apply each app's `env_production`, as
+`pm2 start --env production` does. Since 1.17. The list from `pm2 save` already
+has the values PM2 started the app with.
+
+Prefer the ecosystem file over `pm2 save` when you have one. PM2 saves the whole
 environment of the shell that started each app, so the converted `env` tables
 are longer and can hold secrets you want in
 [`secrets_file`](/configuration/services/#secrets_file) instead.
@@ -184,8 +190,8 @@ removes it from boot, and `pm2 kill` stops it.
 | `name`                                       | `[services.<name>]`                                                                                                      |                                                                                       |
 | `interpreter`, `script`, `args`              | [`run`](/configuration/services/#run)                                                                                    | `node_args` go in too.                                                                |
 | `cwd`                                        | [`working_dir`](/configuration/services/#working_dir)                                                                    |                                                                                       |
-| `env`                                        | [`env`](/configuration/services/#env)                                                                                    | `env_production` and other `env_*` blocks are left out.                               |
-| `instances`                                  | [`instances`](/configuration/services/#instances)                                                                        | A fixed number. `max` becomes 1 with a `# TODO`. `NODE_APP_INSTANCE` is still set.    |
+| `env`                                        | [`env`](/configuration/services/#env)                                                                                    | `--env production` adds `env_production`. Other `env_*` blocks are left out.          |
+| `instances`                                  | [`instances`](/configuration/services/#instances)                                                                        | Cluster mode becomes 1. See [What differs](#what-differs).                            |
 | `namespace`                                  | [`group`](/configuration/services/#group)                                                                                |                                                                                       |
 | `user`, `uid`                                | [`user`](/configuration/services/#user)                                                                                  |                                                                                       |
 | `min_uptime`                                 | [`healthy_after`](/configuration/services/#healthy_after)                                                                |                                                                                       |
@@ -205,9 +211,12 @@ row. Nothing is left out without a note.
 
 - **No cluster mode.** PM2's cluster mode lets several copies share one port,
   and `pm2 reload` replaces them one by one. RunWisp starts separate processes,
-  and a restart leaves a short gap. To run several copies of a web app, listen
-  with `reusePort: true` (Node.js 22.12 or newer, on Linux), or give each copy
-  its own port from `RUNWISP_INSTANCE_INDEX` behind a reverse proxy.
+  and a restart leaves a short gap. Only one of them could open the port, so a
+  cluster app is imported with `instances = 1` and a `# TODO` with PM2's number.
+  To run several copies of a web app, listen with `reusePort: true` (Node.js
+  22.12 or newer, on Linux), or give each copy its own port from
+  `RUNWISP_INSTANCE_INDEX` behind a reverse proxy. Then raise `instances`. An app
+  in fork mode keeps its number, and each copy still gets `NODE_APP_INSTANCE`.
 - **No file watching.** `watch` has no equivalent. Run `runwisp restart api`
   after a deploy.
 - **`cron_restart` on an app that stays up** becomes a note. Add a scheduled
