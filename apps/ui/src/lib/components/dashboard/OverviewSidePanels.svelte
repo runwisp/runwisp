@@ -25,6 +25,7 @@
         type TaskOverview,
     } from "./overview.js";
     import { isService, runStatus, type Run } from "@runwisp/common";
+    import { instancesUpLabel } from "#lib/utils/task.ts";
     import { notificationStore, systemStore } from "#lib/stores/index.ts";
     import {
         formatRunDurationLabel,
@@ -166,6 +167,13 @@
                                         </p>
                                     {:else if isService(task.task.kind) && task.state === "stopped"}
                                         <p class="text-xs text-on-surface-muted">Stopped</p>
+                                    {:else if task.task.service && task.state === "attention" && !failure?.waitingSince}
+                                        <p class="text-xs text-on-surface-muted">
+                                            {instancesUpLabel(
+                                                task.task.service.runningInstances,
+                                                task.task.service.desiredInstances,
+                                            )}
+                                        </p>
                                     {/if}
                                 </div>
                                 <ArrowRight

@@ -15,7 +15,9 @@ export interface TaskOverview {
     lastStatus: RunStatus | undefined;
     /** The run that needs a person: one whose agent waits for an approval, else the
      *  task's newest ended run when it failed, so a task stays failing while a new
-     *  run of it is in progress. A service that's running again is not failing. */
+     *  run of it is in progress. A service that's running again is not failing,
+     *  unless some of its instances are down. A service can need attention without
+     *  such a run: ask `needsAttention`. */
     attention: Run | undefined;
     state: OverviewTaskState;
     nextRunMs: number | undefined;
@@ -34,6 +36,26 @@ const TASK_STATE_ORDER: Record<OverviewTaskState, number> = {
     idle: 6,
 };
 const LOWEST_PRIORITY_TIME = -1;
+
+export function needsAttention(task: Pick<TaskOverview, "attention" | "state">): boolean {
+    return task.attention !== undefined || task.state === "attention";
+}
+
+/**
+ * Whether a service has an instance that is down after a failure or for good.
+ * The daemon also calls it degraded while instances start for the first time or
+ * after an operator's restart, which is no reason for alarm.
+ */
+function hasDownInstance({ service }: Task, lastEnded: Run | undefined): boolean {
+    if (service?.state !== "degraded" && service?.state !== "fatal") return false;
+    return (service.instances ?? []).some(
+        (i) =>
+            i.state === "fatal" ||
+            i.state === "stopped" ||
+            (i.state === "restarting" &&
+                (i.startFails > 0 || (i.restartCount > 0 && lastEnded?.isFailure === true))),
+    );
+}
 
 export function buildTaskOverviews(
     tasks: Task[],
@@ -66,13 +88,14 @@ export function buildTaskOverviews(
         const running = activeRun !== undefined || lastRun?.status === "running";
         const lastEnded = newerRun(task.lastEndedRun, endedRunsByTask.get(task.name));
         const waiting = waitingRunsByTask.get(task.name);
+        const down = hasDownInstance(task, lastEnded);
         const lastFailure =
-            lastEnded?.isFailure === true && !(running && isService(task.kind))
+            lastEnded?.isFailure === true && (down || !(running && isService(task.kind)))
                 ? lastEnded
                 : undefined;
 
         let state: OverviewTaskState = "idle";
-        if (waiting) {
+        if (waiting || down) {
             state = "attention";
         } else if (running) {
             state = "running";
@@ -225,7 +248,7 @@ function matchesFilter(task: TaskOverview, filter: OverviewTaskFilter): boolean 
         case "manual":
             return task.isApiOnly && task.nextRunMs === undefined;
         case "attention":
-            return task.attention !== undefined;
+            return needsAttention(task);
         default:
             return task.state === filter;
     }

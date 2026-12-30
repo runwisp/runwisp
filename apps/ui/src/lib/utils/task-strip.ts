@@ -7,6 +7,7 @@ import {
     canTogglePause,
     formatNextRun,
     hasCron,
+    instancesUpLabel,
     isServiceStopped,
     taskInstanceCount,
 } from "./task";
@@ -273,8 +274,7 @@ function runLink(c: ServiceCtx, text: string): Pick<TaskStripModel, "link"> {
 }
 
 function degradedBadge(c: ServiceCtx, title: string): TaskStripModel["badge"] {
-    const text = c.desired > 1 ? `${String(c.up)} of ${String(c.desired)} up` : "Down";
-    return withRun(c, { text, kind: "down", title });
+    return withRun(c, { text: instancesUpLabel(c.up, c.desired), kind: "down", title });
 }
 
 function stoppedStrip(c: ServiceCtx): TaskStripModel {

@@ -8,6 +8,7 @@ package dashboard
 
 import (
 	"cmp"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -88,8 +89,12 @@ type TaskOverview struct {
 	LastRun *model.Run // the running run, else the newest that started or failed
 	// Attention is the run that needs attention: one whose agent waits for an answer,
 	// else the last ended run when it failed. A failure counts even while a new run is
-	// going, unless it is a service that is running again.
+	// going, unless it is a service that is running again with no instance down. A
+	// service can need attention without such a run: ask needsAttention.
 	Attention *model.Run
+	// DownLabel says how much of a service with instances down is up: "1 of 4 up",
+	// or "down" when it has one. Empty when none is down.
+	DownLabel string
 	State     State
 	NextRun   *time.Time
 	Paused    bool
@@ -106,11 +111,12 @@ type Inputs struct {
 	NextRuns  map[string]time.Time
 	Paused    map[string]time.Time
 	Stopped   map[string]bool
+	Services  map[string]model.ServiceStatus
 }
 
-// Build classifies tasks in the web overview's precedence: a waiting agent,
-// running, a failed last run, a stopped service, a paused schedule, a next run,
-// manual only.
+// Build classifies tasks in the web overview's precedence: a waiting agent, a
+// service with instances down, running, a failed last run, a stopped service, a
+// paused schedule, a next run, manual only.
 func Build(in Inputs) []TaskOverview {
 	// Talking about a run is not a run of the task: it neither fails nor fixes it.
 	running := latestByTask(in.Running, func(r model.Run) bool { return r.Message == nil })
@@ -132,8 +138,8 @@ func Build(in Inputs) []TaskOverview {
 		o.APIOnly = !t.Kind.IsService() && t.ManualTrigger && strings.TrimSpace(t.Cron) == ""
 		o.Attention = lastFailure(o.LastRun, in.LastEnded[t.Name])
 		o.State = o.state()
-		if o.State == StateRunning && t.Kind.IsService() {
-			o.Attention = nil // a service that is running again has recovered
+		if t.Kind.IsService() {
+			o.applyService(in.Services[t.Name])
 		}
 		if run, ok := waiting[t.Name]; ok {
 			o.State, o.Attention = StateAttention, &run
@@ -141,6 +147,40 @@ func Build(in Inputs) []TaskOverview {
 		out = append(out, o)
 	}
 	return out
+}
+
+func (o *TaskOverview) applyService(svc model.ServiceStatus) {
+	switch {
+	case hasDownInstance(svc, o.Attention != nil):
+		o.State, o.DownLabel = StateAttention, "down"
+		if svc.DesiredInstances > 1 {
+			o.DownLabel = fmt.Sprintf("%d of %d up", svc.RunningInstances, svc.DesiredInstances)
+		}
+	case o.State == StateRunning:
+		o.Attention = nil // a service that is running again has recovered
+	}
+}
+
+// hasDownInstance reports whether an instance is down after a failure or for good.
+// The daemon also calls a service degraded while instances start for the first
+// time or after an operator's restart, which is no reason for alarm.
+func hasDownInstance(svc model.ServiceStatus, lastRunFailed bool) bool {
+	if svc.State != model.ServiceDegraded && svc.State != model.ServiceFatal {
+		return false
+	}
+	return slices.ContainsFunc(svc.Instances, func(i model.ServiceInstanceStatus) bool {
+		switch i.State {
+		case model.ServiceInstanceFatal, model.ServiceInstanceStopped:
+			return true
+		case model.ServiceInstanceRestarting:
+			return i.StartFails > 0 || (i.RestartCount > 0 && lastRunFailed)
+		}
+		return false
+	})
+}
+
+func (o TaskOverview) needsAttention() bool {
+	return o.Attention != nil || o.State == StateAttention
 }
 
 func (o TaskOverview) state() State {
@@ -196,7 +236,7 @@ func (o TaskOverview) matches(f Filter) bool {
 	case FilterManual:
 		return o.APIOnly && o.NextRun == nil
 	case FilterAttention:
-		return o.Attention != nil
+		return o.needsAttention()
 	case FilterRunning:
 		return o.State == StateRunning
 	}

@@ -118,6 +118,7 @@ type TaskStateMsg struct {
 	Stopped   map[string]bool
 	LastRuns  map[string]model.Run
 	LastEnded map[string]model.Run
+	Services  map[string]model.ServiceStatus
 	Commands  map[string]string
 	Err       error
 }

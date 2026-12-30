@@ -112,6 +112,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			maps.Copy(m.lastRuns, msg.LastRuns)
 			m.lastEnded = lastRuns{}
 			maps.Copy(m.lastEnded, msg.LastEnded)
+			m.services = msg.Services
 			if m.currentRun() != nil {
 				m.execView.SetServiceStopped(msg.Stopped[m.execView.Run.TaskName])
 			}
