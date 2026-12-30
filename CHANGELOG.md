@@ -14,9 +14,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - `runwisp import pm2` imports a cluster mode app as one copy, with PM2's number in a note, as separate processes can't share its port. See [From PM2](https://docs.runwisp.com/coming-from/pm2/#what-differs).
+- `runwisp stop` exits with 1 when no daemon runs, and names the data directory it looked in.
+- `runwisp list` says when no daemon answered, and which socket it tried.
 
 ### Fixed
 
+- After `runwisp service install --local`, commands such as `status`, `logs` and `restart` find the service from any folder, and `runwisp service status` no longer reports drift right after the install.
+- `runwisp` commands inside a task or service reach the daemon that runs it, also in a container.
+- A daemon whose port is taken stops before it starts any app.
+- Root uses `./runwisp.toml` when there is no `/etc/runwisp/runwisp.toml`, and other users find the one in `/etc/runwisp`, as in an image with its own user.
+- `runwisp list` works in `docker exec` when the config needs a variable only the daemon has.
 - The overview lists a service under **Needs attention** while some of its instances are down, instead of counting it as healthy.
 - `runwisp import supervisord` keeps `%(ENV_X)s`, the `[supervisord]` environment, multi-line commands, stop waits over 8 seconds, and supervisord's defaults for settings you left out.
 - `runwisp import` names every setting it can't carry over, and values over RunWisp's limits no longer give a file that fails `runwisp validate`.

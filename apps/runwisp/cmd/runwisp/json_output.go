@@ -221,9 +221,11 @@ func newExecJSONDoc(taskName string, r *model.Run) runJSONDoc {
 // listJSONDoc is the config plus each service's live state when a daemon
 // answers. Last-run state lives in `status --json`.
 type listJSONDoc struct {
-	SchemaVersion int            `json:"schemaVersion"`
-	Error         string         `json:"error,omitempty"`
-	Tasks         []listTaskJSON `json:"tasks"`
+	SchemaVersion int    `json:"schemaVersion"`
+	Error         string `json:"error,omitempty"`
+	// DaemonAnswered false means Tasks is the config alone.
+	DaemonAnswered bool           `json:"daemonAnswered"`
+	Tasks          []listTaskJSON `json:"tasks"`
 }
 
 type listTaskJSON struct {

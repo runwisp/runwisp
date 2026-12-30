@@ -82,12 +82,25 @@ func isUsageError(err error) bool {
 // first when there is one.
 func daemonNotRunningHint(f Flags) string {
 	if !systemDaemonElsewhere(f) {
-		return startDaemonHint
+		return ownDaemonHint(f)
 	}
 	if hasLocalSetup(f) {
 		return startDaemonHint + ". For the system service instead, whose socket is root's: " + sudoSystemRunwisp(os.Args[1:]...)
 	}
 	return systemServiceHint(os.Args[1:]...)
+}
+
+// ownDaemonHint sends the operator to the installed service this user controls
+// rather than start a second daemon beside it.
+func ownDaemonHint(f Flags) string {
+	unit, ok := unitArgs(os.Geteuid() == 0)
+	switch {
+	case !ok || f.Socket != "":
+		return startDaemonHint
+	case sameFile(unit.DataDir, f.DataDir):
+		return "it is installed as a service, so start it with 'runwisp restart'. 'runwisp service status' shows its state"
+	}
+	return startDaemonHint + ". The installed service uses --data " + textutil.ShellWord(unit.DataDir)
 }
 
 // systemServiceHint is the same command under sudo, for a normal user on a box
@@ -118,6 +131,9 @@ func insideRun() bool {
 func noDaemonError(f Flags) error {
 	if svcErr := systemServiceError(f, os.Args[1:]...); svcErr != nil {
 		return svcErr
+	}
+	if err := otherUserDaemonError(f); err != nil {
+		return err
 	}
 	return &userFacingError{title: noDaemonTitle(f), details: sentence(controlNotRunningHint(f))}
 }
@@ -153,6 +169,9 @@ func localUnreachableError(f Flags, err error) error {
 // otherUserHint says to run the same command as the daemon's user. owner is
 // empty when it could not be determined.
 func otherUserHint(owner string, args []string) string {
+	if insideRun() {
+		return "this task runs as another user, which can't open it. " + hookTokenHint
+	}
 	if owner == "" {
 		return "it belongs to another user; run the same command as them"
 	}
@@ -188,7 +207,7 @@ func hasLocalSetup(f Flags) bool {
 	return false
 }
 
-const startDaemonHint = "start it with 'runwisp' (interactive) or 'runwisp daemon' (headless)"
+const startDaemonHint = "start it with 'runwisp' (interactive) or 'runwisp daemon' (headless), or pass --data if it runs with another data dir"
 
 // A var so a test can describe a box that has one.
 var systemUnitFile = "/etc/systemd/system/runwisp.service"
@@ -446,11 +465,39 @@ func standaloneSDKTaskError(taskName string) error {
 // station mode, which tolerates that. No fallback config is substituted, as that
 // would hide the operator's mistake.
 func noConfigError(path string) error {
+	where := configLocation(path)
+	other := ""
+	switch {
+	case path == "runwisp.toml":
+		other = filepath.Dir(systemConfigFile)
+	case path == systemConfigFile && os.Geteuid() == 0:
+		other = configLocation("runwisp.toml")
+	}
+	if other != "" {
+		where += " or " + other
+	}
+	installed := ""
+	if unit, ok := installedUnitArgs(); ok && os.Geteuid() == 0 && unit.Config != path {
+		installed = "The installed service reads another one: pass --config " + textutil.ShellWord(unit.Config) + "\n\n"
+	}
 	return &userFacingError{
-		title: fmt.Sprintf("no runwisp.toml found at %s", configLocation(path)),
-		details: "Create one to define your tasks:\n" +
+		title: "no runwisp.toml found at " + where,
+		details: installed + "Create one to define your tasks:\n" +
 			"  - Run `runwisp` in a terminal to set one up, or pass --config if it is elsewhere\n" +
 			"  - See https://docs.runwisp.com/configuration/overview/ for the format\n" +
 			"  - Or run `runwisp demo` to explore a fully-populated instance without writing one",
 	}
+}
+
+// ensureDataDir names the folder and the flag, as a container's normal user often
+// starts in one it can't write to.
+func ensureDataDir(f Flags) error {
+	err := datadir.EnsureDir(f.DataDir)
+	if errors.Is(err, fs.ErrPermission) {
+		return &userFacingError{
+			title:   "can't create the data dir " + absPathOrFallback(f.DataDir) + ": permission denied",
+			details: "Pass a folder this user can write to with --data, or set RUNWISP_DATA.",
+		}
+	}
+	return err
 }

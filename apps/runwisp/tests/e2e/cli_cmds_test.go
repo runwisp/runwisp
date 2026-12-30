@@ -84,6 +84,7 @@ func TestStationCmdBootErrorVisible(t *testing.T) {
 		buildRunwispBinary(t),
 		"--config", badPath,
 		"--data", testutil.ShortTempDir(t),
+		"--port", "0", // a daemon on this machine may hold the default one
 		"station",
 	)
 	// configDir as cwd keeps the command away from any developer .env file

@@ -31,6 +31,20 @@ These work on every command. A flag beats its environment variable.
 As root, `--config` defaults to `/etc/runwisp/runwisp.toml` and `--data` to
 `/var/lib/runwisp`, so `sudo runwisp reload` finds a daemon that root started.
 
+When you set neither option, RunWisp also finds these on its own:
+
+- **Your per-user service.** After
+  [`service install --local`](/operations/autostart/#install), commands use that
+  service's config and data directory from any folder. A folder with its own
+  `runwisp.toml` or `.runwisp` uses those instead. With several per-user
+  services, run the command in the folder you installed from.
+- **The daemon that started the command.** In a task or service on the host,
+  `runwisp stop web` reaches the daemon that runs it. Each run gets
+  `RUNWISP_DAEMON_DATA` and `RUNWISP_DAEMON_CONFIG` (and `RUNWISP_DAEMON_SOCKET`
+  when `--socket` is set) for this.
+- **A config in the other place.** With no system service installed, root falls
+  back to `./runwisp.toml`, and any other user to `/etc/runwisp/runwisp.toml`.
+
 With neither `--data` nor `RUNWISP_DATA` set, and no daemon socket in the
 default, the commands that talk to a daemon also look in `storage/runwisp`,
 `var/runwisp` and `writable/runwisp`, the data directories the
@@ -174,7 +188,10 @@ Prints every configured task and service with its schedule. Reads
 `runwisp.toml`; no daemon needed. When a daemon runs on the same data dir, each
 service also shows its live state, such as `(service x3) FATAL` (`"state"` in
 JSON), and each scheduled task shows its next run, or `paused` (`"nextRunAt"`
-and `"pausedAt"` in JSON, since 1.15). Long descriptions are cut to the width of
+and `"pausedAt"` in JSON, since 1.15). When none answers, the output names the
+socket it tried (`"daemonAnswered": false` in JSON). If the file uses a variable
+that your shell doesn't have, such as in `docker exec`, the running daemon's
+tasks are listed instead. Long descriptions are cut to the width of
 the terminal, and printed whole when piped.
 
 | Flag         | Description                                                                                                       |
@@ -396,7 +413,8 @@ runwisp stop 01J8Z3K9QK6VN8XG2R5F7T1C4M
 With no argument, stops the daemon. Running tasks get
 [`shutdown_timeout`](/configuration/daemon/#shutdown_timeout) to finish.
 Installed as a service, the stop goes through systemd or launchd; the unit stays
-enabled.
+enabled. With no daemon running, it names the data directory it looked in and
+exits `1`.
 
 With one or more targets (task names, service names, quoted globs matched
 against both, or a run ID), stops only those; the daemon keeps running.

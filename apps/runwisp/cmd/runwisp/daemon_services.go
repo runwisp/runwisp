@@ -121,7 +121,7 @@ func initDaemonServices(ctx context.Context, cfg *daemonConfig, db *storage.SQLi
 	usage := procstat.New()
 	apps := apphost.New()
 	apps.ForwardSkippedFirings(eventBus)
-	exec := initExecutor(cfg.Config, eventBus, f.LogDir(), cfg.Fingerprint, usage, apps)
+	exec := initExecutor(cfg.Config, eventBus, f.LogDir(), cfg.Fingerprint, usage, apps, daemonEnv(f))
 
 	taskManager, tasksMap := initTaskManager(cfg, db, exec, eventBus)
 	// A usage write already started must finish even when the queue cancels its
@@ -327,8 +327,8 @@ func runMissedTickCatchUp(tasksMap map[string]*model.Task, taskManager runtime.T
 }
 
 // initExecutor: sampler may be nil (one-shot CLI runs), and sdk is nil where no
-// app can connect.
-func initExecutor(cfg *config.Config, eventBus *events.Bus, logDir, fingerprint string, sampler *procstat.Sampler, sdk executor.Backend) *executor.RoutingExecutor {
+// app can connect. daemonEnv is nil without a daemon.
+func initExecutor(cfg *config.Config, eventBus *events.Bus, logDir, fingerprint string, sampler *procstat.Sampler, sdk executor.Backend, daemonEnv map[string]string) *executor.RoutingExecutor {
 	return executor.New(executor.Options{
 		LogDir:                 logDir,
 		EventBus:               eventBus,
@@ -339,7 +339,20 @@ func initExecutor(cfg *config.Config, eventBus *events.Bus, logDir, fingerprint 
 		MinFreeDisk:            cfg.Storage.MinFreeSpace,
 		MaxAgents:              cfg.Daemon.MaxAgents,
 		Sampler:                sampler,
+		DaemonEnv:              daemonEnv,
 	})
+}
+
+// daemonEnv is what a run needs to find this daemon (see lookupKnownDaemon).
+func daemonEnv(f Flags) map[string]string {
+	env := map[string]string{executor.DaemonDataEnv: absPathOrFallback(f.DataDir)}
+	if f.ConfigDoc == nil {
+		env[executor.DaemonConfigEnv] = absPathOrFallback(f.CfgFile)
+	}
+	if f.Socket != "" {
+		env[executor.DaemonSocketEnv] = absPathOrFallback(f.Socket)
+	}
+	return env
 }
 
 func initTaskManager(cfg *daemonConfig, db storage.RunRepository, exec executor.Executor, eventBus *events.Bus) (runtime.TaskManager, map[string]*model.Task) {

@@ -57,10 +57,6 @@ func runServiceStatus(cmd *cobra.Command, f Flags) error {
 	if err != nil {
 		return err
 	}
-	if opts.System && !explicitServiceFlags(cmd) {
-		opts = withInstalledUnitArgs(opts)
-	}
-
 	st, err := installer.Status(context.Background(), opts)
 	if err != nil {
 		return err
@@ -78,6 +74,7 @@ func managedInstaller(cmd *cobra.Command, f Flags, local bool) (autostart.Instal
 	if err != nil {
 		return nil, autostart.InstallOptions{}, err
 	}
+	adoptUserUnit(&deps, local)
 	systemWide, err := resolveManagedScope(deps, local)
 	if err != nil {
 		return nil, autostart.InstallOptions{}, err
@@ -87,7 +84,22 @@ func managedInstaller(cmd *cobra.Command, f Flags, local bool) (autostart.Instal
 		return nil, autostart.InstallOptions{}, err
 	}
 	opts, err := resolveStatusOptions(f, systemWide)
+	if err == nil && !explicitServiceFlags(cmd) {
+		opts = withInstalledUnitArgs(opts)
+	}
 	return installer, opts, err
+}
+
+// adoptUserUnit points deps at the installed per-user unit when it came from
+// another folder, whose name is in the unit's. An installed system service comes
+// first, unless local asks for the user one.
+func adoptUserUnit(deps *autostart.Deps, local bool) {
+	if deps.Euid == 0 || (!local && autostart.DetectScope(*deps).SystemFound) {
+		return
+	}
+	if unit, ok := autostart.FindUserUnit(deps.Home, deps.Fingerprint); ok {
+		deps.Fingerprint = unit.Fingerprint
+	}
 }
 
 // resolveStatusOptions never prompts: it tolerates ambiguous defaults and only
@@ -101,11 +113,11 @@ func resolveStatusOptions(f Flags, systemWide bool) (autostart.InstallOptions, e
 	return unitOptions(f, exe, systemWide), nil
 }
 
-// withInstalledUnitArgs checks the system unit against what it runs. The caller's
+// withInstalledUnitArgs checks the unit against what it runs. The caller's
 // defaults (./runwisp.toml for a normal user) say nothing about the unit and
 // would report DRIFT on a fresh install.
 func withInstalledUnitArgs(opts autostart.InstallOptions) autostart.InstallOptions {
-	unit, ok := installedUnitArgs()
+	unit, ok := unitArgs(opts.System)
 	if !ok {
 		return opts
 	}

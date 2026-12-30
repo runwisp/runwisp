@@ -11,6 +11,12 @@ import (
 	"strings"
 )
 
+// UnsetEnvError is a ${VAR} this process has no value for. The daemon may well
+// have one.
+type UnsetEnvError struct{ msg string }
+
+func (e *UnsetEnvError) Error() string { return e.msg }
+
 // expandConfig substitutes ${VAR} and ${file:path} in every string value of the
 // decoded wire config, in place. Rules:
 //   - An unset variable or unreadable file is a hard error; a set but empty
@@ -48,7 +54,7 @@ func (e *expander) expandPrompt(task *taskWire, path string) (err error) {
 	}}
 	task.Prompt, err = prompt.substitute(task.Prompt, path)
 	if unknown != "" {
-		return fmt.Errorf("%s: ${%s} is neither an env parameter of this task nor a set environment variable", path, unknown)
+		return &UnsetEnvError{fmt.Sprintf("%s: ${%s} is neither an env parameter of this task nor a set environment variable", path, unknown)}
 	}
 	return err
 }
@@ -211,7 +217,7 @@ func (e *expander) resolveRef(ref, path string) (string, error) {
 	}
 	value, ok := e.lookupEnv(ref)
 	if !ok {
-		return "", fmt.Errorf("%s: environment variable %s is not set", path, ref)
+		return "", &UnsetEnvError{fmt.Sprintf("%s: environment variable %s is not set", path, ref)}
 	}
 	return value, nil
 }

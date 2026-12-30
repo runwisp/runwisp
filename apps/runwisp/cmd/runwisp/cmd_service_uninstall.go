@@ -60,6 +60,7 @@ func runServiceUninstall(cmd *cobra.Command, f Flags) error {
 		return err
 	}
 
+	adoptUserUnit(&deps, serviceUninstallOpts.Local)
 	systemWide, err := resolveManagedScope(deps, serviceUninstallOpts.Local)
 	if err != nil {
 		return err
@@ -76,6 +77,8 @@ func runServiceUninstall(cmd *cobra.Command, f Flags) error {
 		if unit, ok := installedUnitArgs(); ok {
 			f = withUnitPaths(cmd, f, unit)
 		}
+	} else if unit, ok := installedUserUnit(); ok {
+		f = withUnitPaths(cmd, f, unit.InstallOptions)
 	}
 
 	installer, err := autostart.New(deps)

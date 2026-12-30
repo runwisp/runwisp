@@ -13,7 +13,6 @@ import (
 	"log/slog"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/apiclient"
-	"github.com/runwisp/runwisp/apps/runwisp/internal/datadir"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui"
 	"golang.org/x/term"
@@ -35,7 +34,7 @@ func runDefault(ctx context.Context, f Flags) error {
 	if err != nil {
 		return err
 	}
-	if err := datadir.EnsureDir(f.DataDir); err != nil {
+	if err := ensureDataDir(f); err != nil {
 		return err
 	}
 

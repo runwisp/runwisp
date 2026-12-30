@@ -100,7 +100,8 @@ func runPromote(cmd *cobra.Command, args []string, f Flags, opts promoteOpts) er
 	if opts.reload {
 		fmt.Fprintln(out)
 		if !isDaemonRunning(f) && otherUserDaemonError(f) == nil {
-			fmt.Fprintln(out, "No daemon is running here, so there is nothing to reload. The change applies when one starts.")
+			fmt.Fprintf(out, "Nothing to reload: no daemon answers on data dir %s. The change applies when one starts there.\n"+
+				"If yours runs elsewhere: runwisp reload --data <its data dir>\n", absPathOrFallback(clientDataDir(f)))
 			return nil
 		}
 		return reloadRunningDaemon(cmd.Context(), f, cmd.OutOrStdout())

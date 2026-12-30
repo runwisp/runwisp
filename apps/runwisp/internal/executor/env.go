@@ -21,6 +21,15 @@ const daemonEnvPrefix = "RUNWISP_"
 
 const instanceIndexEnvKey = "RUNWISP_INSTANCE_INDEX"
 
+// These tell a command in a run on this host which daemon started it, so that
+// `runwisp stop web` finds it from any folder. They aren't RUNWISP_DATA and the
+// like, which would also redirect a second daemon the run starts.
+const (
+	DaemonDataEnv   = "RUNWISP_DAEMON_DATA"
+	DaemonConfigEnv = "RUNWISP_DAEMON_CONFIG"
+	DaemonSocketEnv = "RUNWISP_DAEMON_SOCKET"
+)
+
 // InstanceIndexEnv tells a run which instance slot it holds. Every backend
 // layers it beneath task.Env, so a task can override it.
 func InstanceIndexEnv(run *model.Run) map[string]string {

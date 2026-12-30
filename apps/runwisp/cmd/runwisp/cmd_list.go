@@ -27,6 +27,7 @@ var listCmd = &cobra.Command{
 	Long: `Reads the configuration file and displays all configured tasks as a formatted
 table. When a daemon is running on this data dir, each task also shows its next
 run and each service its live state (RUNNING, DEGRADED, STOPPED or FATAL).
+Without one, it says where it looked.
 
 With --url (or RUNWISP_URL), the tasks come from a remote daemon instead of the
 local runwisp.toml.`,
@@ -49,7 +50,7 @@ func runList(ctx context.Context, out io.Writer, f Flags, rf remoteFlags, asJSON
 		if err != nil {
 			return listFailed(out, asJSON, err)
 		}
-		return writeTaskList(out, tasks, asJSON)
+		return writeTaskList(out, tasks, true, asJSON)
 	}
 
 	cfg, err := config.Load(f.CfgFile)
@@ -59,17 +60,25 @@ func runList(ctx context.Context, out io.Writer, f Flags, rf remoteFlags, asJSON
 	if configMissing(f, err) && stationDaemon(ctx, f) {
 		return listFromDaemon(ctx, out, f, asJSON, "Tasks from the running station daemon:")
 	}
+	live, cronChanged := liveState(ctx, f)
+	if _, unset := errors.AsType[*config.UnsetEnvError](err); unset && live != nil {
+		// `docker exec` lacks what the entrypoint exported to the daemon.
+		return listFromDaemon(ctx, out, f, asJSON, fmt.Sprintf("Tasks from the running daemon. This shell can't load %s: %v", f.CfgFile, err))
+	}
 	if err != nil {
 		return listFailed(out, asJSON, configLoadError(f, err))
 	}
-	live, cronChanged := liveState(ctx, f)
 	tasks := make([]model.TaskResponse, len(cfg.Tasks))
 	for i, task := range cfg.Tasks {
 		now := live[task.Name]
 		tasks[i] = model.TaskResponse{Task: task, Service: now.Service, NextRunAt: now.NextRunAt, PausedAt: now.PausedAt}
 	}
-	if err := writeTaskList(out, tasks, asJSON); err != nil || asJSON {
+	if err := writeTaskList(out, tasks, live != nil, asJSON); err != nil || asJSON {
 		return err
+	}
+	if live == nil {
+		fmt.Fprintf(out, "\nNo daemon answered at %s, so this is the config alone.\nPass --data if the daemon runs with another data dir.\n",
+			absPathOrFallback(localAPISocketPath(f)))
 	}
 	// A footer, as it is about the config and not one task.
 	if footer := promoteStagedFooter(cfg, f.CfgFile); footer != "" {
@@ -93,7 +102,7 @@ func listFromDaemon(ctx context.Context, out io.Writer, f Flags, asJSON bool, ti
 	if !asJSON {
 		fmt.Fprintf(out, "%s\n\n", title)
 	}
-	return writeTaskList(out, tasks, asJSON)
+	return writeTaskList(out, tasks, true, asJSON)
 }
 
 // listFailed emits the --json error document, so an agent learns of the failure
@@ -107,11 +116,11 @@ func listFailed(out io.Writer, asJSON bool, err error) error {
 	return err
 }
 
-func writeTaskList(out io.Writer, tasks []model.TaskResponse, asJSON bool) error {
+func writeTaskList(out io.Writer, tasks []model.TaskResponse, answered, asJSON bool) error {
 	if !asJSON {
 		return renderTaskTable(out, tasks)
 	}
-	doc := listJSONDoc{SchemaVersion: jsonSchemaVersion, Tasks: make([]listTaskJSON, 0, len(tasks))}
+	doc := listJSONDoc{SchemaVersion: jsonSchemaVersion, DaemonAnswered: answered, Tasks: make([]listTaskJSON, 0, len(tasks))}
 	for _, task := range tasks {
 		doc.Tasks = append(doc.Tasks, newListTaskJSON(task))
 	}

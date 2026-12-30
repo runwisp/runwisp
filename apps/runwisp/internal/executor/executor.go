@@ -56,6 +56,7 @@ type RoutingExecutor struct {
 	clock            func() time.Time
 	sampler          *procstat.Sampler
 	limits           *limits.Manager
+	daemonEnv        map[string]string
 	// writers holds each executing run's *LogWriter by run ID.
 	writers sync.Map
 	// chats holds the *chatLog of each run whose agent is working, by run ID.
@@ -85,6 +86,8 @@ type Options struct {
 	Sampler *procstat.Sampler
 	// Limits enforces max_memory and max_cpus; nil means limits.New.
 	Limits *limits.Manager
+	// DaemonEnv is ShellBackend.DaemonEnv, for agents too.
+	DaemonEnv map[string]string
 }
 
 // New creates a routing executor. Availability authorizes only what Station may
@@ -100,7 +103,7 @@ func New(opts Options) *RoutingExecutor {
 	avail := Availability{}
 
 	backends["http"] = &HTTPBackend{}
-	backends["shell"] = &ShellBackend{Limits: lim}
+	backends["shell"] = &ShellBackend{Limits: lim, DaemonEnv: opts.DaemonEnv}
 	backends["container"] = cmp.Or(opts.Docker, NewLazyContainerBackend(opts.Fingerprint))
 	backends["compose"] = cmp.Or(opts.Compose, Backend(NewComposeBackend(opts.Fingerprint)))
 	if opts.SDK != nil {
@@ -138,6 +141,7 @@ func New(opts Options) *RoutingExecutor {
 		clock:        clock,
 		sampler:      opts.Sampler,
 		limits:       lim,
+		daemonEnv:    opts.DaemonEnv,
 	}
 	r.minFreeDisk.Store(opts.MinFreeDisk)
 	r.askWait = agentAskWait

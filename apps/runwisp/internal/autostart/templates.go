@@ -184,27 +184,35 @@ func ParseExecStart(unit []byte) (opts InstallOptions, ok bool) {
 			continue
 		}
 		words := systemdWords(rest)
-		if len(words) == 0 {
-			return InstallOptions{}, false
+		for i := 1; i < len(words); i++ {
+			words[i] = strings.ReplaceAll(words[i], "$$", "$")
 		}
-		opts.Binary = words[0]
-		opts.Station = len(words) > 1 && words[1] == "station"
-		for i := 1; i+1 < len(words); i++ {
-			value := strings.ReplaceAll(words[i+1], "$$", "$")
-			switch words[i] {
-			case "--config":
-				opts.Config = value
-			case "--data":
-				opts.DataDir = value
-			case "--host":
-				opts.Host = value
-			case "--port":
-				opts.Port, _ = strconv.Atoi(value)
-			}
-		}
-		return opts, opts.Config != "" && opts.DataDir != ""
+		return parseArgs(words)
 	}
 	return InstallOptions{}, false
+}
+
+// parseArgs reads the command line a unit runs.
+func parseArgs(words []string) (opts InstallOptions, ok bool) {
+	if len(words) == 0 {
+		return InstallOptions{}, false
+	}
+	opts.Binary = words[0]
+	opts.Station = len(words) > 1 && words[1] == "station"
+	for i := 1; i+1 < len(words); i++ {
+		value := words[i+1]
+		switch words[i] {
+		case "--config":
+			opts.Config = value
+		case "--data":
+			opts.DataDir = value
+		case "--host":
+			opts.Host = value
+		case "--port":
+			opts.Port, _ = strconv.Atoi(value)
+		}
+	}
+	return opts, opts.Config != "" && opts.DataDir != ""
 }
 
 // DropInValue reads key's value from a drop-in envDropInContent wrote.

@@ -90,7 +90,9 @@ func resolveFlags(cmd *cobra.Command) error {
 	if err := resolvePortConfig(cmd); err != nil {
 		return err
 	}
-	resolvePathDefaults(os.Geteuid())
+	// By path: naming the command variables here would be an initialization cycle.
+	path := cmd.CommandPath()
+	resolvePathDefaults(os.Geteuid(), path == "runwisp service install" || path == "runwisp takeover")
 	return nil
 }
 
@@ -101,8 +103,8 @@ func init() {
 	// "" lets PersistentPreRunE tell an unset flag from one set to the default. Cobra
 	// evaluates defaults in init(), too early for the euid and env, so the real
 	// default is filled in there.
-	rootCmd.PersistentFlags().StringVarP(&flags.CfgFile, "config", "c", "", "path to configuration file (default: ./runwisp.toml, or /etc/runwisp/runwisp.toml as root; env: RUNWISP_CONFIG)")
-	rootCmd.PersistentFlags().StringVar(&flags.DataDir, "data", "", "directory for all persistent data (default: ./.runwisp, or /var/lib/runwisp as root; env: RUNWISP_DATA)")
+	rootCmd.PersistentFlags().StringVarP(&flags.CfgFile, "config", "c", "", "path to configuration file (default: the installed service's, else ./runwisp.toml, or /etc/runwisp/runwisp.toml as root; env: RUNWISP_CONFIG)")
+	rootCmd.PersistentFlags().StringVar(&flags.DataDir, "data", "", "directory for all persistent data (default: the installed service's, else ./.runwisp, or /var/lib/runwisp as root; env: RUNWISP_DATA)")
 	rootCmd.PersistentFlags().StringVar(&flags.Socket, "socket", os.Getenv("RUNWISP_SOCKET"), "control socket path; daemon binds it, CLI connects to it (default: <data>/runwisp.sock; env: RUNWISP_SOCKET)")
 	rootCmd.PersistentFlags().IntVarP(&flags.Port, "port", "p", 9477, "HTTP server port (env: RUNWISP_PORT)")
 	rootCmd.PersistentFlags().StringVar(&flags.Host, "host", cmp.Or(os.Getenv("RUNWISP_HOST"), "127.0.0.1"), "HTTP server bind address (use 0.0.0.0 to listen on all interfaces) (env: RUNWISP_HOST)")
@@ -180,19 +182,6 @@ func resolvePortConfig(cmd *cobra.Command) error {
 	return nil
 }
 
-// resolvePathDefaults fills an unset --config or --data: flag, then env, then the
-// euid's default. It must run before anything reads either field. Root's defaults
-// are the system install's paths, so `sudo runwisp reload` finds that daemon from
-// any directory.
-func resolvePathDefaults(euid int) {
-	if flags.CfgFile == "" {
-		flags.CfgFile = defaultConfigPath(euid, os.Getenv("RUNWISP_CONFIG"))
-	}
-	if flags.DataDir == "" {
-		flags.DataDir = defaultDataDir(euid, os.Getenv("RUNWISP_DATA"))
-	}
-}
-
 // resolveDefaultPath takes euid as a parameter so tests can describe another
 // machine.
 func resolveDefaultPath(env, rootDefault, userDefault string, euid int) string {
@@ -206,7 +195,7 @@ func resolveDefaultPath(env, rootDefault, userDefault string, euid int) string {
 }
 
 func defaultConfigPath(euid int, env string) string {
-	return resolveDefaultPath(env, "/etc/runwisp/runwisp.toml", "runwisp.toml", euid)
+	return resolveDefaultPath(env, systemConfigFile, "runwisp.toml", euid)
 }
 
 func defaultDataDir(euid int, env string) string {
