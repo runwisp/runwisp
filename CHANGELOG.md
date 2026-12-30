@@ -7,44 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.16.0] - 2026-12-30
+
 ### Added
 
-- Host RunWisp under a URL prefix such as `https://example.com/runwisp` with `RUNWISP_BASE_PATH`.
-- `runwisp import pm2` converts your PM2 apps into `runwisp.toml`, from `pm2 save`, `pm2 jlist`, or a JSON or YAML ecosystem file. See [From PM2](https://docs.runwisp.com/coming-from/pm2/).
-- **Settings in the TUI.** A new page picks a color theme (RunWisp, Solarized or high contrast, each dark or light), the time zone times are shown in, whether RunWisp or your terminal gets the mouse, and a beep for new failures. See [Settings](https://docs.runwisp.com/getting-started/tui-tour/#settings).
-- The web UI has Solarized and high contrast themes, each in light and dark. Pick one from the theme menu in the top bar.
-- **Memory and CPU limits.** `max_memory` and `max_cpus` limit each run of a task, service or compose service. A run over its memory limit ends as `out_of_memory`; one that wants more CPU is slowed down (on macOS, compose services only). See [the docs](https://docs.runwisp.com/configuration/tasks/#max_memory).
-- `runwisp import pm2` carries over `max_memory_restart`.
-- A daemon connected to RunWisp Station reports the CPU time and memory each task and service used, so Station can rank them and show trends. Reports made while Station is unreachable are sent once it's back, for up to 7 days.
+- **Memory and CPU limits.** Set `max_memory` and `max_cpus` on tasks, services and compose services. A run over its memory limit is killed and ends as `out_of_memory`; one that wants more CPU is slowed down (on macOS, compose services only). See [the docs](https://docs.runwisp.com/configuration/tasks/#max_memory).
+- **Move from PM2 with one command.** `runwisp import pm2` turns your PM2 apps into `runwisp.toml`, memory limits included. See [From PM2](https://docs.runwisp.com/coming-from/pm2/).
+- **Solarized and high contrast themes**, light and dark, in the web UI and the TUI.
+- **Settings in the TUI.** Pick the theme, the time zone, who gets the mouse, and a beep for new failures.
+- **Host RunWisp under a path**, such as `https://example.com/runwisp`, with `RUNWISP_BASE_PATH`.
+- RunWisp Station gets the CPU time and memory each task used, and catches up on up to 7 days after an outage.
 
 ### Changed
 
-- The logo in the web UI is the animated RunWisp flame, or a still one if your system asks for reduced motion.
-- Secondary text in the web UI, such as labels, timestamps and log line numbers, has more contrast in both the light and dark themes.
-- A `#` after a space starts a comment in `env_file` and `secrets_file`. It used to become part of the value. Put a value that contains ` #` in quotes.
+- A `#` after a space starts a comment in `env_file` and `secrets_file`.
+  Migration: put values that contain ` #` in quotes.
+- The web UI has an animated flame logo and easier to read secondary text.
 
 ### Removed
 
-- `runwisp import systemd`. It could leave out settings a unit relied on without saying so. [From systemd](https://docs.runwisp.com/coming-from/systemd/) shows how to move a unit by hand. Jobs you already imported keep working.
+- `runwisp import systemd`, as it could leave out settings without saying so. Jobs you already imported keep working. [From systemd](https://docs.runwisp.com/coming-from/systemd/) shows how to move a unit by hand.
 
 ### Fixed
 
-- Stopping, timing out or restarting a run waits until all its processes have exited, and kills what is left after `graceful_stop`.
-- The notice that `runwisp.toml` has changed stays readable when the page scrolls under it.
-- Each line of a multi-line secret, such as a private key, prints as `[redacted]` in run logs.
-- Lowering `instances` on `runwisp reload` stops only the surplus instances. It used to restart them all.
-- After a reload, the TUI run list numbers a service's instances by the new `instances`.
-- The `failed` filter in the TUI finds every run that counts as a failure, `container_down` and `agent_failed` included.
-- `runwisp import supervisord -` refuses empty input, and the hint about a custom `[daemon].include` no longer names the wrong importer.
-- A task whose agent waits for your approval shows `?` in the task list on the TUI dashboard, as in the sidebar.
-- Killing an SDK app no longer records false `failed` runs: runs it had going end as `crashed`, and tasks with no app to run them as `skipped`.
-- A `restart_delay` over 1 minute and a `retry_delay` over 5 minutes are used as configured, with any backoff.
-- `runwisp logs --json` and the REST API give the time of every stored line in `ts`, for runs started from this version on.
-- Line numbers in a log match the output after `log_max_size` drops earlier lines.
-- Restarting a service that waits for its next try after a crash starts it at once.
-- Stopping and starting a crashing service no longer adds extra restarts, or starts it again after it went FATAL.
-- A service that went FATAL is tried again when a reload changes its command or environment.
-- Output that itself starts with `[ERR]` or `[SYSTEM]` is shown as the plain output it is. Such a line is stored in the log file after `[OUT]`.
+- Stopping, timing out or restarting a run waits for all its processes to exit, and kills what is left after `graceful_stop`.
+- Lowering `instances` on a reload stops only the surplus ones, and a FATAL service is tried again when its command or environment changes.
+- Restarting a crashing service starts it at once, and stopping and starting it adds no extra restarts.
+- Long `restart_delay` and `retry_delay` values are used as configured.
+- `runwisp logs --json` and the REST API give the time of every line, for runs started from this version on.
+- Log line numbers stay right after `log_max_size` drops earlier lines, and output that starts with `[ERR]` or `[SYSTEM]` shows as it is.
+- Killing an SDK app ends its runs as `crashed`, and tasks with no app to run them as `skipped`, not `failed`.
+- The TUI's `failed` filter finds every kind of failure, and its dashboard marks tasks that wait for your approval with `?`.
+
+### Security
+
+- Every line of a multi-line secret, such as a private key, prints as `[redacted]` in run logs.
 
 ## [1.15.0] - 2026-12-24
 
@@ -1501,7 +1498,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CHAP authentication for the HTTP API.
 - Deterministic human-readable instance fingerprint based on machine-id and working directory.
 
-[Unreleased]: https://github.com/runwisp/runwisp/compare/v1.15.0...main
+[Unreleased]: https://github.com/runwisp/runwisp/compare/v1.16.0...main
+[1.16.0]: https://github.com/runwisp/runwisp/compare/v1.15.0...v1.16.0
 [1.15.0]: https://github.com/runwisp/runwisp/compare/v1.14.0...v1.15.0
 [1.14.0]: https://github.com/runwisp/runwisp/compare/v1.13.0...v1.14.0
 [1.13.0]: https://github.com/runwisp/runwisp/compare/v1.12.0...v1.13.0
