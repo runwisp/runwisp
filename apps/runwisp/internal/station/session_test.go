@@ -291,6 +291,7 @@ func TestSession_StatsFollowWelcome(t *testing.T) {
 	assert.Equal(t, 4, stats.Host.CpuCores)
 	// No host backend: the memory is the daemon's heap, so none is sent.
 	assert.Nil(t, stats.Host.Load1)
+	assert.Nil(t, stats.Host.CpuPercent)
 	assert.Zero(t, stats.Host.MemTotalBytes)
 }
 

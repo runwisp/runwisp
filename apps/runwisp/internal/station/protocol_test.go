@@ -220,9 +220,9 @@ func TestCatalogHash_IgnoresStationServices(t *testing.T) {
 }
 
 func TestToAgentStats_HostMetricsOnly(t *testing.T) {
-	stats := toAgentStats(model.SystemStats{HostMetrics: true, Load1: 2.5, MemTotal: 100, MemUsed: 40, CPUCores: 2}, time.Second)
+	stats := toAgentStats(model.SystemStats{HostMetrics: true, CPUUsage: 31.5, Load1: 2.5, MemTotal: 100, MemUsed: 40, CPUCores: 2}, time.Second)
 	assert.Equal(t, protocol.AgentStats{
-		Host:   &protocol.HostStats{Load1: new(2.5), MemTotalBytes: 100, MemUsedBytes: 40, CpuCores: 2},
+		Host:   &protocol.HostStats{Load1: new(2.5), CpuPercent: new(31.5), MemTotalBytes: 100, MemUsedBytes: 40, CpuCores: 2},
 		Daemon: &protocol.DaemonStats{UptimeMs: 1000},
 	}, stats)
 }

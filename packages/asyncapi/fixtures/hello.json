@@ -39,6 +39,9 @@
       },
       "usage.series": {
         "state": "available"
+      },
+      "usage.report": {
+        "state": "available"
       }
     },
     "tasksHash": "9b1c4e7f20a3d5c8",

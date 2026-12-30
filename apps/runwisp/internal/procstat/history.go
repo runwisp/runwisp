@@ -52,10 +52,16 @@ var tiers = []tier{
 }
 
 // Reading is one reading of a series: the CPU time used since the one before, and
-// the memory held now, in bytes.
+// the memory held now, in bytes. The rest is for the ledger, which counts every run
+// however short.
 type Reading struct {
 	CPU time.Duration
 	RSS int64
+
+	LateCPU    time.Duration // used between samples, known since the run ended
+	KiBSeconds float64       // memory held × time since the reading before
+	Peak       int64         // highest memory since then, bytes
+	Runs       int           // ended since then
 }
 
 // Machine is one reading of the whole machine. CPU is busy time across all cores
@@ -82,6 +88,8 @@ type chunkID struct {
 // History records the machine history. All methods are safe for concurrent use.
 type History struct {
 	flush func(model.UsageHistoryWrite)
+	// Ledger, when set, gets every reading too. Set it before the first Record.
+	Ledger *Ledger
 
 	mu       sync.Mutex
 	series   map[string][]series // by series key, one per tier
@@ -162,6 +170,14 @@ func (h *History) Record(now time.Time, m Machine, self Reading, tasks map[strin
 		h.lastSeen[taskPrefix+name] = now
 		h.add(now, taskPrefix+name, r)
 	}
+	if h.Ledger != nil {
+		dt := time.Duration(0)
+		// More than that between two readings: the machine was asleep.
+		if gap := capacity / time.Duration(h.cores); gap > 0 && gap <= time.Minute {
+			dt = gap
+		}
+		h.Ledger.record(now, dt, h.urgent, m, Reading{CPU: hostUsed, RSS: m.Memory}, Reading{CPU: selfUsed, RSS: self.RSS}, tasks)
+	}
 	h.idleTasks(now)
 	h.store(now)
 	return h.urgent
@@ -216,6 +232,9 @@ func (h *History) End() {
 		}
 	}
 	h.emit(nil)
+	if h.Ledger != nil {
+		h.Ledger.end()
+	}
 }
 
 func (h *History) add(now time.Time, key string, r Reading) {

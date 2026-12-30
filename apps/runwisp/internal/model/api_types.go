@@ -94,6 +94,25 @@ type UsageHistoryWrite struct {
 	Expire map[int64]int64
 }
 
+// UsageReport is what every task used in each of a few minutes in a row, the first
+// being the one StartMs is in. Once closed it never changes.
+type UsageReport struct {
+	StartMs        int64             `json:"startMs"`
+	Cores          int               `json:"cores"`
+	MemoryTotalKiB int64             `json:"memoryTotalKib"`
+	Seconds        []int64           `json:"seconds"` // measured of each minute; 0 is a gap
+	Series         []UsageReportLine `json:"series"`
+}
+
+// UsageReportLine has a value per minute in each list; a nil list is all 0.
+type UsageReportLine struct {
+	Series     string  `json:"series"` // as in the machine history
+	CPUMs      []int64 `json:"cpuMs,omitempty"`
+	KiBSeconds []int64 `json:"kibSeconds,omitempty"`
+	PeakKiB    []int64 `json:"peakKib,omitempty"`
+	Runs       []int64 `json:"runs,omitempty"`
+}
+
 // UsageHistory is the machine's usage and each task's share on one grid: value i
 // of a series is the bucket at Times[i]. The daemon wasn't running in a gap.
 type UsageHistory struct {

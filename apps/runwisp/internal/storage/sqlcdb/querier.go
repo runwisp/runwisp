@@ -35,9 +35,12 @@ type Querier interface {
 	CreateRun(ctx context.Context, arg CreateRunParams) error
 	DeleteAllOutboxUpdates(ctx context.Context) error
 	DeleteAllPendingLogUploads(ctx context.Context) error
+	DeleteAllStationUsage(ctx context.Context) error
 	DeleteOutboxUpdatesThrough(ctx context.Context, seq int64) error
 	DeletePendingLogUpload(ctx context.Context, executionID string) error
 	DeleteRunsByIDs(ctx context.Context, ids []string) error
+	DeleteStationUsage(ctx context.Context, id int64) error
+	DeleteStationUsageBefore(ctx context.Context, startMs int64) error
 	// Forgets every task that left the config (first-seen time, last run, pause),
 	// so one that comes back starts fresh. Its runs are kept.
 	DeleteTaskRegistrationsExcept(ctx context.Context, keep []string) error
@@ -91,6 +94,9 @@ type Querier interface {
 	// SPDX-FileCopyrightText: PoppyCake, s.r.o.
 	// SPDX-License-Identifier: GPL-3.0-or-later
 	InsertOutboxUpdate(ctx context.Context, arg InsertOutboxUpdateParams) (int64, error)
+	// SPDX-FileCopyrightText: PoppyCake, s.r.o.
+	// SPDX-License-Identifier: GPL-3.0-or-later
+	InsertStationUsage(ctx context.Context, arg InsertStationUsageParams) error
 	// One keyset page of station executions for log:search, newest start first:
 	// the runs sorting below the cursor (before_start, before_id) that started at
 	// or after since. A station execution is a run the station hears of: a
@@ -139,6 +145,7 @@ type Querier interface {
 	MarkNotificationRead(ctx context.Context, arg MarkNotificationReadParams) (int64, error)
 	MarkNotificationUnread(ctx context.Context, id string) (int64, error)
 	MarkTaskUnscheduled(ctx context.Context, taskName string) error
+	NextStationUsage(ctx context.Context) (NextStationUsageRow, error)
 	// When the Nth newest real (not skipped, not a reply) ended run was created:
 	// the oldest one keep_runs = N + 1 keeps.
 	NthNewestRealRunCreatedAt(ctx context.Context, arg NthNewestRealRunCreatedAtParams) (time.Time, error)

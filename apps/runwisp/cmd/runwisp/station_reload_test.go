@@ -48,6 +48,7 @@ func TestReload_StationMode(t *testing.T) {
 		svc.ServiceLaunchCancel()
 	})
 	require.Nil(t, svc.Scheduler, "station mode must not start a local scheduler")
+	require.NotNil(t, svc.StationUsage, "station mode must report what tasks use")
 
 	client, err := station.NewClient(dc.StationConfig, station.Dependencies{
 		TaskManager: svc.TaskManager,

@@ -9,6 +9,7 @@
       "timeoutMs": 45000
     },
     "statsIntervalMs": 30000,
+    "usageReports": true,
     "maxFrameBytes": 4194304,
     "maxUnackedUpdates": 1024,
     "tasksSync": "full"

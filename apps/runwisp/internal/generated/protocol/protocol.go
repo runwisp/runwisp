@@ -77,8 +77,9 @@ type Hello struct {
 	// v1.0 names: exec.shell, exec.container, exec.compose, exec.http,
 	// exec.config, agent.restart, agent.upgrade. Added since:
 	// exec.secrets (RunOptions.secrets and `${NAME}` references in an
-	// HTTP spec), usage.series (usage:subscribe). Everything else in
-	// this spec is baseline and has no feature name.
+	// HTTP spec), usage.series (usage:subscribe), usage.report
+	// (usage:current, and usage:report when the welcome asks for it).
+	// Everything else in this spec is baseline and has no feature name.
 	Features map[string]*FeatureStatus `json:"features"`
 	// Hash of the task catalog the daemon would send in tasks:sync.
 	TasksHash string `json:"tasksHash"`
@@ -147,6 +148,8 @@ type Welcome struct {
 	Heartbeat *Heartbeat                `json:"heartbeat"`
 	// How often to send agent:stats; absent = never. A daemon raises a smaller value to the minimum.
 	StatsIntervalMs int `json:"statsIntervalMs,omitzero"`
+	// Send usage:report (see Resource use); absent = don't.
+	UsageReports bool `json:"usageReports,omitzero"`
 	// Largest frame the station accepts. The daemon batches log lines
 	// and search hits to fit, and drops any other frame over it. A
 	// tasks:sync is one frame: the whole catalog, scripts included, must
@@ -291,7 +294,9 @@ type AgentStats struct {
 // The machine the daemon runs on.
 type HostStats struct {
 	// 1-minute load average, as the OS reports it (not a percent).
-	Load1         *float64 `json:"load1,omitzero"`
+	Load1 *float64 `json:"load1,omitzero"`
+	// CPU in use, as a share of the whole machine (100 = every core busy).
+	CpuPercent    *float64 `json:"cpuPercent,omitzero"`
 	MemTotalBytes int64    `json:"memTotalBytes,omitzero"`
 	// Total minus available.
 	MemUsedBytes int64 `json:"memUsedBytes,omitzero"`
@@ -860,6 +865,8 @@ var EndReasonValues = []EndReason{EndReasonSucceeded, EndReasonFailed, EndReason
 type ExecutionUsage struct {
 	PeakMemoryBytes *int64 `json:"peakMemoryBytes,omitzero"`
 	CpuTimeMs       *int64 `json:"cpuTimeMs,omitzero"`
+	// Memory held times how long, in KiB x seconds.
+	MemoryKibSeconds *int64 `json:"memoryKibSeconds,omitzero"`
 }
 
 type LogArchive struct {
@@ -1169,6 +1176,44 @@ type UsageChunk struct {
 	// Base64 (RFC 4648, padded).
 	Data string `json:"data"`
 }
+
+// See Resource use.
+type UsageReport struct {
+	// Unix ms. When the report began; no two of a daemon share it.
+	StartAt int64 `json:"startAt"`
+	Cores   int   `json:"cores"`
+	// The machine's memory; absent when unknown.
+	MemoryTotalKib int64               `json:"memoryTotalKib,omitzero"`
+	Seconds        []int64             `json:"seconds"`
+	Series         []UsageReportSeries `json:"series"`
+}
+
+// A `task` series has exactly one of taskId and taskName, as in the service messages.
+type UsageReportSeries struct {
+	Series UsageSeriesKind `json:"series"`
+	// A task the station dispatched or declared, by its own task id.
+	TaskID string `json:"taskId,omitzero"`
+	// A task from the daemon's own config, by name.
+	TaskName string `json:"taskName,omitzero"`
+	// CPU time used.
+	CpuMs            []int64 `json:"cpuMs,omitzero"`
+	MemoryKibSeconds []int64 `json:"memoryKibSeconds,omitzero"`
+	// The highest reading, its runs summed.
+	PeakMemoryKib []int64 `json:"peakMemoryKib,omitzero"`
+	// Runs that ended.
+	Runs []int64 `json:"runs,omitzero"`
+}
+
+// Open. What a series measured.
+type UsageSeriesKind string
+
+const (
+	UsageSeriesKindHost    UsageSeriesKind = "host"
+	UsageSeriesKindRunwisp UsageSeriesKind = "runwisp"
+	UsageSeriesKindTask    UsageSeriesKind = "task"
+)
+
+var UsageSeriesKindValues = []UsageSeriesKind{UsageSeriesKindHost, UsageSeriesKindRunwisp, UsageSeriesKindTask}
 
 // Idempotent upsert of a service. Re-sent after reconnect. For a
 // service from the daemon's own config, each apply is the station's

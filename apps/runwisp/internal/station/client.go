@@ -76,7 +76,9 @@ type Dependencies struct {
 	CanUpgrade func() error
 	// UsageChunks returns a run's CPU and memory history so far; it only ever grows
 	// at the end. nil means the feature is unsupported.
-	UsageChunks  func(ctx context.Context, runID string) ([]model.UsageChunk, error)
+	UsageChunks func(ctx context.Context, runID string) ([]model.UsageChunk, error)
+	// Usage is what every task used; nil means the feature is unsupported.
+	Usage        *UsageReports
 	SystemStats  func() model.SystemStats
 	InstanceName func() string
 	Now          func() time.Time

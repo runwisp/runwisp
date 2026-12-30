@@ -54,7 +54,7 @@ func TestRunRoundTrip(t *testing.T) {
 		CreatedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, dbUTC),
 	}
 	// Never stored; model.Run says why for each.
-	memoryOnly := []string{"OutputMatched", "Reply", "SkipStreak", "Overlay"}
+	memoryOnly := []string{"OutputMatched", "Reply", "SkipStreak", "Overlay", "MemoryKiBSeconds"}
 	for field, f := range reflect.ValueOf(run).Elem().Fields() {
 		if f.IsZero() && !slices.Contains(memoryOnly, field.Name) {
 			fillField(t, field.Name, f)

@@ -40,12 +40,9 @@ func TestPickPeak(t *testing.T) {
 func TestTrackWithoutPidHasNoUsage(t *testing.T) {
 	p := &Process{}
 	e := &RoutingExecutor{sampler: procstat.New()}
-	peak, ok := e.track(&model.Task{Name: "t"}, &model.Run{ID: "r"}, p, nil)()
-	assert.False(t, ok)
-	assert.Zero(t, peak)
-	pm, cpu := runUsage(nil, peak, ok)
-	assert.Nil(t, pm)
-	assert.Nil(t, cpu)
+	var res ExecuteResult
+	res.setUsage(&model.Task{Name: "t"}, nil, e.track(&model.Task{Name: "t"}, &model.Run{ID: "r"}, p, nil))
+	assert.Equal(t, ExecuteResult{}, res)
 }
 
 // A running run's printed lines are readable while it runs, and it drops out

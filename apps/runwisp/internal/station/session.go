@@ -52,6 +52,7 @@ type sessionParams struct {
 	heartbeatInterval time.Duration
 	heartbeatTimeout  time.Duration
 	statsInterval     time.Duration
+	usageReports      bool
 	maxFrameBytes     int
 	maxUnacked        int
 	// connectionID is the station's id for this session, logged to match both
@@ -78,6 +79,7 @@ func paramsFromWelcome(w protocol.Welcome) sessionParams {
 			p.heartbeatTimeout = atLeastInterval(hb.TimeoutMs)
 		}
 	}
+	p.usageReports = w.UsageReports
 	if w.MaxFrameBytes > 0 {
 		p.maxFrameBytes = max(w.MaxFrameBytes, minMaxFrameBytes)
 	}
@@ -170,6 +172,7 @@ func (s *session) run(parent context.Context) error {
 	loop(s.outboxLoop)
 	loop(s.servicesLoop)
 	loop(s.probeLoop)
+	loop(s.usageLoop)
 
 	s.client.attach(s)
 	slog.Info("station session started", "connectionId", s.params.connectionID)

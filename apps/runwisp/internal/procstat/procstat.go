@@ -91,8 +91,8 @@ type Sampler struct {
 
 	mu      sync.Mutex
 	flush   func([]model.UsageChunk)
-	runs    map[string]*tracked      // by run ID
-	taskCPU map[string]time.Duration // CPU used per task since TaskReadings
+	runs    map[string]*tracked // by run ID
+	tasks   map[string]Reading  // what each task used since TaskReadings; RSS unset
 	urgent  bool
 	running bool
 	cost    time.Duration // of the last read
@@ -111,6 +111,10 @@ type tracked struct {
 	rss     int64
 	peak    int64
 	series  series
+
+	cpu    time.Duration // sampled so far
+	kibSec float64       // memory held × seconds, up to memAt
+	memAt  time.Time
 
 	limit  int64 // bytes; 0 is none
 	over   func(pids []int)
@@ -142,7 +146,7 @@ func New() *Sampler {
 }
 
 func newSampler(read reader, now func() time.Time, fast time.Duration, cores int) *Sampler {
-	return &Sampler{read: read, now: now, fast: fast, cores: max(1, cores), runs: make(map[string]*tracked), taskCPU: make(map[string]time.Duration), wake: make(chan struct{}, 1)}
+	return &Sampler{read: read, now: now, fast: fast, cores: max(1, cores), runs: make(map[string]*tracked), tasks: make(map[string]Reading), wake: make(chan struct{}, 1)}
 }
 
 // OnFlush sets where run histories go to be stored. Once per sample, fn gets every
@@ -155,13 +159,21 @@ func (s *Sampler) OnFlush(fn func([]model.UsageChunk)) {
 	s.flush = fn
 }
 
+// RunTotals is what the samples of a run add up to. Sampled is false when it exited
+// before the first one.
+type RunTotals struct {
+	PeakBytes  int64
+	KiBSeconds int64 // memory held × time
+	Sampled    bool
+}
+
 // Track starts sampling a run's process group. Call stop after the process has been
-// reaped; it returns the highest memory reading, and ok=false when the run exited
-// before the first sample.
-func (s *Sampler) Track(taskName, runID string, pgid int) (stop func() (peakBytes int64, ok bool)) {
+// reaped, with the CPU time the kernel says it used (0 if unknown): what it used
+// between samples is added to its task.
+func (s *Sampler) Track(taskName, runID string, pgid int) (stop func(cpu time.Duration) RunTotals) {
 	s.mu.Lock()
 	now := s.now()
-	s.runs[runID] = &tracked{task: taskName, pgid: pgid, started: now, prevAt: now, series: newSeries(runID, now, s.cores)}
+	s.runs[runID] = &tracked{task: taskName, pgid: pgid, started: now, prevAt: now, memAt: now, series: newSeries(runID, now, s.cores)}
 	if !s.running {
 		s.running = true
 		go s.loop()
@@ -170,19 +182,39 @@ func (s *Sampler) Track(taskName, runID string, pgid int) (stop func() (peakByte
 	}
 	s.mu.Unlock()
 
-	return func() (int64, bool) {
+	return func(cpu time.Duration) RunTotals {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		t := s.runs[runID]
 		delete(s.runs, runID)
-		if t == nil || !t.sampled {
-			return 0, false
+		if t == nil {
+			return RunTotals{}
+		}
+		now := s.now()
+		used := s.tasks[t.task]
+		used.Runs++
+		used.LateCPU += max(0, cpu-t.cpu)
+		used.KiBSeconds += t.hold(now)
+		if now.Sub(t.started) < time.Minute {
+			used.Peak = max(used.Peak, t.peak) // may have come between samples
+		}
+		s.tasks[t.task] = used
+		if !t.sampled {
+			return RunTotals{}
 		}
 		var due []model.UsageChunk
 		t.series.end(func(c model.UsageChunk) { due = append(due, c) })
 		s.store(due)
-		return t.peak, true
+		return RunTotals{PeakBytes: t.peak, KiBSeconds: int64(t.kibSec), Sampled: true}
 	}
+}
+
+// hold counts the memory held since the last call and returns it in KiB × seconds.
+func (t *tracked) hold(now time.Time) float64 {
+	held := float64(t.rss) / 1024 * max(0, now.Sub(t.memAt).Seconds())
+	t.kibSec += held
+	t.memAt = now
+	return held
 }
 
 // nudge has the loop work out its next deadline again.
@@ -213,17 +245,14 @@ func (s *Sampler) SetUrgent(urgent bool) {
 	s.urgent = urgent
 }
 
-// TaskReadings returns, per task, the CPU time used since the last call and the
-// memory held now. A task appears while it has a sampled run or used CPU since the
+// TaskReadings returns what each task used since the last call and the memory it
+// holds now. A task appears while it has a sampled run, or when one ended since the
 // last call.
 func (s *Sampler) TaskReadings() map[string]Reading {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := make(map[string]Reading, len(s.taskCPU))
-	for task, cpu := range s.taskCPU {
-		out[task] = Reading{CPU: cpu}
-	}
-	clear(s.taskCPU)
+	out := s.tasks
+	s.tasks = make(map[string]Reading, len(out))
 	for _, t := range s.runs {
 		if t.sampled {
 			r := out[t.task]
@@ -367,6 +396,7 @@ func (s *Sampler) sampleOnce() bool {
 	s.cost = now.Sub(readAt)
 	var due []model.UsageChunk
 	collect := func(c model.UsageChunk) { due = append(due, c) }
+	held := make(map[string]int64, len(s.runs))
 	for _, t := range s.runs {
 		g, ok := stats[t.pgid]
 		if !ok {
@@ -381,18 +411,27 @@ func (s *Sampler) sampleOnce() bool {
 			t.cpuPct = min(100, float64(used)/(float64(dt)*float64(s.cores))*100)
 			t.prevCPU, t.prevAt = g.CPU, now
 		}
-		s.taskCPU[t.task] += used
-		t.sampled = true
+		t.sampled, t.rss = true, g.RSS
+		t.cpu += used
+		held[t.task] += g.RSS
+		r := s.tasks[t.task]
+		r.CPU += used
+		r.KiBSeconds += t.hold(now)
+		s.tasks[t.task] = r
 		t.series.add(now, now.Sub(t.started), used, g.RSS/1024, collect)
 		if s.urgent {
 			t.series.store(collect)
 		}
-		t.rss = g.RSS
 		t.peak = max(t.peak, g.Peak, g.RSS)
 		t.aim(now, g.Held, s.affordable())
 		if t.limit > 0 && g.Held > t.limit {
 			over = append(over, func() { t.over(g.Pids) })
 		}
+	}
+	for task, rss := range held {
+		r := s.tasks[task]
+		r.Peak = max(r.Peak, rss)
+		s.tasks[task] = r
 	}
 	s.store(due)
 	return true

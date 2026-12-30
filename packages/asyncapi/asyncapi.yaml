@@ -138,6 +138,8 @@ info:
     5. daemon resends every unacknowledged `execution:update` in seq order,
        then sends new ones as they are stored.
     6. daemon -> `service:status` for each service, then on every change.
+    7. With `welcome.usageReports` set: daemon -> `usage:report` for each
+       report the station hasn't got (see Resource use).
 
     Later, a reload that changes the catalog sends `tasks:sync` again,
     retried the same way. Either side may send `goodbye` and close at any
@@ -275,6 +277,31 @@ info:
     4 to 8 KB a day for a service; read the length from each chunk. Worked
     examples are in vectors/usage.json.
 
+    ## Resource use
+
+    What the whole machine (`host`), the daemon itself (`runwisp`) and each
+    task (`task`, its runs summed) used, minute by minute. A `usage:report`
+    covers up to 10 minutes and is made once, when they are over: every 10
+    minutes, every minute while the machine is short of memory (so little is
+    lost if it goes down), and when the daemon stops. The daemon keeps a
+    report until the station answered it, for up to 7 days, and sends them
+    oldest first, one at a time. The station ignores one it already has, by
+    its `startAt`.
+
+    - The first minute is the one `startAt` is in, and each list in a report
+      has one value per minute. `seconds` is how much of the minute was
+      measured. A minute the daemon restarted in is in two reports; add them
+      up.
+    - Values are rounded to 3 significant digits. A list that would be all 0
+      is absent, and so is a task that used nothing.
+    - A run's CPU time counts in full however short the run was. Only shell and
+      agent runs are measured.
+    - Memory is `memoryKibSeconds`, KiB held times seconds: over `seconds` it
+      is the average, and summed over time it is what a task cost. Host memory
+      is total minus available, the others' is resident size.
+
+    `usage:current` returns the report still being filled, for a viewer.
+
 defaultContentType: application/json
 
 channels:
@@ -295,6 +322,7 @@ channels:
           - $ref: "#/components/messages/logSubscribe"
           - $ref: "#/components/messages/logSearch"
           - $ref: "#/components/messages/usageSubscribe"
+          - $ref: "#/components/messages/usageCurrent"
           - $ref: "#/components/messages/serviceApply"
           - $ref: "#/components/messages/serviceControl"
           - $ref: "#/components/messages/serviceRemove"
@@ -319,6 +347,7 @@ channels:
           - $ref: "#/components/messages/logLines"
           - $ref: "#/components/messages/logSearchHits"
           - $ref: "#/components/messages/usageChunks"
+          - $ref: "#/components/messages/usageReport"
           - $ref: "#/components/messages/uploadRequest"
           - $ref: "#/components/messages/serviceStatus"
 
@@ -442,6 +471,14 @@ components:
       name: usage:chunks
       summary: daemon -> station. History for the subscription named in replyTo.
       payload: { $ref: "#/components/schemas/UsageChunks" }
+    usageReport:
+      name: usage:report
+      summary: daemon -> station, command. What each task used over a few minutes. Needs welcome.usageReports.
+      payload: { $ref: "#/components/schemas/UsageReport" }
+    usageCurrent:
+      name: usage:current
+      summary: station -> daemon, command. Return the usage:report still being filled. Feature usage.report.
+      payload: { $ref: "#/components/schemas/Empty" }
 
     # --- services ------------------------------------------------------------
     serviceApply:
@@ -583,8 +620,9 @@ components:
             v1.0 names: exec.shell, exec.container, exec.compose, exec.http,
             exec.config, agent.restart, agent.upgrade. Added since:
             exec.secrets (RunOptions.secrets and `${NAME}` references in an
-            HTTP spec), usage.series (usage:subscribe). Everything else in
-            this spec is baseline and has no feature name.
+            HTTP spec), usage.series (usage:subscribe), usage.report
+            (usage:current, and usage:report when the welcome asks for it).
+            Everything else in this spec is baseline and has no feature name.
         tasksHash:
           type: string
           maxLength: 128
@@ -668,6 +706,9 @@ components:
           type: integer
           minimum: 1000
           description: How often to send agent:stats; absent = never. A daemon raises a smaller value to the minimum.
+        usageReports:
+          type: boolean
+          description: Send usage:report (see Resource use); absent = don't.
         maxFrameBytes:
           type: integer
           minimum: 1048576
@@ -851,6 +892,12 @@ components:
           type: number
           nullable: true
           description: 1-minute load average, as the OS reports it (not a percent).
+        cpuPercent:
+          type: number
+          nullable: true
+          minimum: 0
+          maximum: 100
+          description: CPU in use, as a share of the whole machine (100 = every core busy).
         memTotalBytes: { type: integer, format: int64, minimum: 1 }
         memUsedBytes: { type: integer, format: int64, minimum: 1, description: Total minus available. }
         cpuCores: { type: integer, minimum: 1 }
@@ -1461,6 +1508,7 @@ components:
       properties:
         peakMemoryBytes: { type: integer, format: int64, nullable: true }
         cpuTimeMs: { type: integer, format: int64, nullable: true }
+        memoryKibSeconds: { type: integer, format: int64, nullable: true, description: "Memory held times how long, in KiB x seconds." }
 
     LogArchive:
       type: object
@@ -1823,6 +1871,42 @@ components:
         offset: { type: integer, minimum: 0, description: Where in the chunk data goes. }
         data: { type: string, description: "Base64 (RFC 4648, padded)." }
       required: [chunk, startAt, offset, data]
+
+    UsageReport:
+      type: object
+      description: See Resource use.
+      properties:
+        startAt: { type: integer, format: int64, minimum: 1, description: Unix ms. When the report began; no two of a daemon share it. }
+        cores: { type: integer, minimum: 1 }
+        memoryTotalKib: { type: integer, format: int64, minimum: 1, description: "The machine's memory; absent when unknown." }
+        seconds:
+          type: array
+          maxItems: 10
+          items: { type: integer, format: int64, minimum: 0, maximum: 60 }
+        series:
+          type: array
+          maxItems: 2000
+          items: { $ref: "#/components/schemas/UsageReportSeries" }
+      required: [startAt, cores, seconds, series]
+
+    UsageReportSeries:
+      type: object
+      description: A `task` series has exactly one of taskId and taskName, as in the service messages.
+      properties:
+        series: { $ref: "#/components/schemas/UsageSeriesKind" }
+        taskId: { $ref: "#/components/schemas/StationId", description: "A task the station dispatched or declared, by its own task id." }
+        taskName: { type: string, description: "A task from the daemon's own config, by name." }
+        cpuMs: { type: array, items: { type: integer, format: int64, minimum: 0 }, description: CPU time used. }
+        memoryKibSeconds: { type: array, items: { type: integer, format: int64, minimum: 0 } }
+        peakMemoryKib: { type: array, items: { type: integer, format: int64, minimum: 0 }, description: "The highest reading, its runs summed." }
+        runs: { type: array, items: { type: integer, format: int64, minimum: 0 }, description: Runs that ended. }
+      required: [series]
+
+    UsageSeriesKind:
+      $id: UsageSeriesKind
+      type: string
+      description: Open. What a series measured.
+      enum: [host, runwisp, task]
 
     # =========================================================================
     # Services

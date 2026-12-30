@@ -82,11 +82,11 @@ func (db *SQLiteDatabase) FirstOutboxSeq(ctx context.Context, executionID string
 }
 
 // ResetStationInstall stores installID under key and, in the same transaction,
-// forgets what the old install owed its station: unacked updates, pending log
+// forgets what the old install owed its station: unacked updates, usage reports, pending log
 // uploads and the runs' execution ids.
 func (db *SQLiteDatabase) ResetStationInstall(ctx context.Context, key, installID string) error {
 	return db.inTx(ctx, func(q *sqlcdb.Queries) error {
-		for _, step := range []func(context.Context) error{q.DeleteAllOutboxUpdates, q.DeleteAllPendingLogUploads, q.ClearExecutionIDs} {
+		for _, step := range []func(context.Context) error{q.DeleteAllOutboxUpdates, q.DeleteAllPendingLogUploads, q.DeleteAllStationUsage, q.ClearExecutionIDs} {
 			if err := step(ctx); err != nil {
 				return err
 			}

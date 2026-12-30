@@ -50,6 +50,9 @@ var commands = map[string]command{
 	typeLogSubscribe:   handle(true, (*session).streamLog),
 	typeLogSearch:      handle(true, (*session).searchLogs),
 	typeUsageSubscribe: handle(true, (*session).streamUsage),
+	typeUsageCurrent: {run: func(_ context.Context, s *session, _ protocol.Envelope) (any, error) {
+		return s.client.currentUsage()
+	}},
 	typeAgentRestart: {run: func(_ context.Context, s *session, _ protocol.Envelope) (any, error) {
 		return s.client.restart()
 	}},

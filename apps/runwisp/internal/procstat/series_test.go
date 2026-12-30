@@ -75,7 +75,7 @@ type testRun struct {
 	*Sampler
 	clk  *fakeclock.Clock
 	rec  *recorder
-	stop func() (int64, bool)
+	stop func(cpu time.Duration) RunTotals
 	fr   *fakeReader
 	cpu  time.Duration
 }
@@ -147,7 +147,7 @@ func TestSeriesAveragesCPUAndKeepsHighestRSSPerBucket(t *testing.T) {
 	r.tick(500*time.Millisecond, 250*time.Millisecond, 4<<20)
 	r.tick(time.Second, 750*time.Millisecond, 9<<20) // 1s of CPU in a 2s bucket
 	r.tick(time.Second, 0, 1<<20)                    // the next bucket
-	r.stop()
+	r.stop(0)
 
 	ms := testStart.UnixMilli()
 	assert.Equal(t, []model.UsagePoint{
@@ -170,7 +170,7 @@ func TestSeriesStepsDownWithoutGapsAndFlushesEveryTenBuckets(t *testing.T) {
 		r.tick(time.Second, time.Millisecond, 1<<20)
 	}
 	assert.LessOrEqual(t, r.rec.flushes, (5*30+10)/flushEvery+1)
-	r.stop()
+	r.stop(0)
 
 	points := r.points(t)
 	require.Equal(t, testStart.UnixMilli(), points[0].StartAt)
@@ -189,7 +189,7 @@ func TestSeriesLeavesAGapWhereNothingWasMeasured(t *testing.T) {
 	r := startTestRun(t)
 	r.tick(time.Second, 0, 1<<20)
 	r.tick(10*time.Second, 0, 2<<20) // the host slept
-	r.stop()
+	r.stop(0)
 
 	ms := testStart.UnixMilli()
 	assert.Equal(t, []model.UsagePoint{
@@ -207,7 +207,7 @@ func TestSeriesStartsANewChunkWhenFull(t *testing.T) {
 	for i := range 4 * 24 * 60 {
 		r.tick(time.Minute, time.Duration(i%2)*time.Minute, int64(1+i%2*4000)<<20)
 	}
-	r.stop()
+	r.stop(0)
 	assert.Greater(t, len(r.rec.chunks), 8)
 	points := r.points(t)
 	for i := 1; i < len(points); i++ {
@@ -239,7 +239,7 @@ func TestSeriesOfADayStaysSmall(t *testing.T) {
 		r.tick(time.Second, time.Duration(rnd.Int64N(int64(30*time.Millisecond))), rss)
 	}
 	flushes := r.rec.flushes
-	r.stop()
+	r.stop(0)
 	total := 0
 	for _, c := range r.rec.chunks {
 		total += len(c.Data)
@@ -318,7 +318,7 @@ func TestDownsample(t *testing.T) {
 func TestSamplerTaskReadingsHandOutCPUOnce(t *testing.T) {
 	r := startTestRun(t)
 	r.tick(2*time.Second, time.Second, 4<<20)
-	assert.Equal(t, map[string]Reading{"task": {CPU: time.Second, RSS: 4 << 20}}, r.TaskReadings())
+	assert.Equal(t, map[string]Reading{"task": {CPU: time.Second, RSS: 4 << 20, KiBSeconds: 8192, Peak: 4 << 20}}, r.TaskReadings())
 	assert.Equal(t, map[string]Reading{"task": {RSS: 4 << 20}}, r.TaskReadings(),
 		"CPU is handed out once, memory is what the run holds now")
 }

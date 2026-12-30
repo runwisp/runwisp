@@ -1,0 +1,40 @@
+{
+  "type": "usage:report",
+  "id": "d8",
+  "data": {
+    "startAt": 1767225605000,
+    "cores": 4,
+    "memoryTotalKib": 8388608,
+    "seconds": [55, 60],
+    "series": [
+      {
+        "series": "host",
+        "cpuMs": [66000, 71000],
+        "memoryKibSeconds": [115000000, 126000000],
+        "peakMemoryKib": [2110000, 2120000]
+      },
+      {
+        "series": "runwisp",
+        "cpuMs": [110, 120],
+        "memoryKibSeconds": [2250000, 2460000],
+        "peakMemoryKib": [41000, 41000]
+      },
+      {
+        "series": "task",
+        "taskId": "01JC8Y7W5K3M9P2Q4R6S8T0V1X",
+        "cpuMs": [0, 42300],
+        "memoryKibSeconds": [0, 8190000],
+        "peakMemoryKib": [0, 205000],
+        "runs": [0, 1]
+      },
+      {
+        "series": "task",
+        "taskName": "backup",
+        "cpuMs": [900, 0],
+        "memoryKibSeconds": [20500, 0],
+        "peakMemoryKib": [10200, 0],
+        "runs": [3, 0]
+      }
+    ]
+  }
+}

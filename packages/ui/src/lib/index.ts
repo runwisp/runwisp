@@ -102,6 +102,7 @@ export type { FindPage, FindQuery, SearchLogFn } from "./log-console/log-find.sv
 export { default as RunDetailPanel } from "./components/dashboard/RunDetailPanel.svelte";
 export { default as RunsList } from "./components/dashboard/RunsList.svelte";
 export { default as RunFilterPopover } from "./components/dashboard/RunFilterPopover.svelte";
+export { default as RunUsage } from "./components/dashboard/RunUsage.svelte";
 export type { FetchUsageFn, RunOutputMatch } from "./components/dashboard/types.js";
 export {
     activeFilterCount,

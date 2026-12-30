@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The web UI has Solarized and high contrast themes, each in light and dark. Pick one from the theme menu in the top bar.
 - **Memory and CPU limits.** `max_memory` and `max_cpus` limit each run of a task, service or compose service. A run over its memory limit ends as `out_of_memory`; one that wants more CPU is slowed down (on macOS, compose services only). See [the docs](https://docs.runwisp.com/configuration/tasks/#max_memory).
 - `runwisp import pm2` carries over `max_memory_restart`.
+- A daemon connected to RunWisp Station reports the CPU time and memory each task and service used, so Station can rank them and show trends. Reports made while Station is unreachable are sent once it's back, for up to 7 days.
 
 ### Changed
 
