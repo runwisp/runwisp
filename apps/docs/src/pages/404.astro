@@ -1,0 +1,251 @@
+---
+// SPDX-FileCopyrightText: PoppyCake, s.r.o.
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Served for every unknown address. It keeps the docs sidebar, names the address
+// that failed, and swaps the starting points for the closest matching pages.
+// The "404" above the title is drawn by lib/burning-404.ts.
+import StarlightPage from "@astrojs/starlight/components/StarlightPage.astro";
+import { CardGrid, LinkCard } from "@astrojs/starlight/components";
+---
+
+<StarlightPage
+    frontmatter={{
+        title: "Page not found",
+        description: "There is no page at this address in the RunWisp documentation.",
+        tableOfContents: false,
+        pagefind: false,
+        prev: false,
+        next: false,
+        hero: {
+            tagline:
+                'There is no page at <code id="missing-path">this address</code>. It may have moved, or the link has a typo.',
+            image: { html: '<canvas id="burning-404" aria-hidden="true"></canvas>' },
+        },
+        head: [{ tag: "meta", attrs: { name: "robots", content: "noindex" } }],
+    }}
+>
+    <div class="not-content rw-404">
+        <div class="actions">
+            <button type="button" id="open-search" class="primary rw-bevel">
+                Search the docs
+            </button>
+            <a href="/" class="rw-bevel">
+                Documentation home
+            </a>
+        </div>
+
+        <h2 id="pages-title">Where to start</h2>
+        <div id="pages">
+            <CardGrid>
+                <LinkCard
+                    title="Installation"
+                    description="Install RunWisp and run your first task."
+                    href="/getting-started/quick-start/"
+                />
+                <LinkCard
+                    title="Configuration"
+                    description="Every key you can set in runwisp.toml."
+                    href="/configuration/overview/"
+                />
+                <LinkCard
+                    title="Migrating"
+                    description="Move from cron, supervisord, PM2 or systemd."
+                    href="/coming-from/"
+                />
+                <LinkCard
+                    title="Troubleshooting"
+                    description="Find out why something is not working."
+                    href="/operations/troubleshooting/"
+                />
+            </CardGrid>
+        </div>
+        <template id="page-card">
+            <LinkCard title="-" description="-" href="/" />
+        </template>
+
+        <p class="report">
+            Did a link bring you here?{" "}
+            <a id="report-link" href="https://github.com/runwisp/runwisp/issues/new">
+                Report the broken link
+            </a>
+        </p>
+    </div>
+</StarlightPage>
+
+<script>
+    import flameSvg from "@runwisp/ui/assets/runwisp-logo.svg?raw";
+    import { burning404 } from "../lib/burning-404";
+    import { closestPages } from "../lib/closest-pages";
+
+    const canvas = document.querySelector<HTMLCanvasElement>("#burning-404");
+    if (canvas) void burning404(canvas, flameSvg);
+
+    const path = location.pathname;
+    const address = document.querySelector("#missing-path");
+    if (address) address.textContent = path;
+
+    const report = document.querySelector<HTMLAnchorElement>("#report-link");
+    if (report)
+        report.search = new URLSearchParams({ title: `Broken docs link: ${path}` }).toString();
+
+    document.querySelector("#open-search")?.addEventListener("click", (event) => {
+        // The open dialog closes on any outside click that reaches the window.
+        event.stopPropagation();
+        document.querySelector<HTMLButtonElement>("site-search button[data-open-modal]")?.click();
+    });
+
+    // The sidebar already lists every page with its label.
+    const links = document.querySelectorAll<HTMLAnchorElement>("nav.sidebar .sidebar-content a");
+    const pages = Array.from(links, (link) => ({
+        href: link.pathname,
+        label: link.textContent.trim(),
+    }));
+    const matches = closestPages(path, pages, 4);
+
+    const title = document.querySelector("#pages-title");
+    const grid = document.querySelector("#pages > *");
+    const template = document.querySelector<HTMLTemplateElement>("#page-card");
+    if (matches.length > 0 && title && grid && template) {
+        title.textContent = "Closest pages";
+        grid.replaceChildren(
+            ...matches.map(({ href, label }) => {
+                const card = document.importNode(template.content, true);
+                card.querySelector("a")?.setAttribute("href", href);
+                card.querySelector(".title")?.replaceChildren(label);
+                const description = card.querySelector(".description");
+                description?.classList.add("path");
+                description?.replaceChildren(href);
+                return card;
+            }),
+        );
+    }
+</script>
+
+<style>
+    /* Starlight's hero puts the picture beside the text; here it sits on top. */
+    :global(.hero) {
+        display: block;
+        padding-block: 0 0.5rem;
+        text-align: center;
+    }
+
+    :global(.hero > .hero-html) {
+        width: min(100%, 36rem);
+    }
+
+    :global(.hero .stack) {
+        text-align: center;
+    }
+
+    :global(.hero .copy) {
+        align-items: center;
+    }
+
+    :global(.hero h1) {
+        margin-top: 1rem;
+        font-size: clamp(1.625rem, 1.25rem + 1.5vw, 2.125rem);
+        font-weight: 800;
+    }
+
+    :global(.hero .tagline) {
+        font-size: var(--sl-text-base);
+        text-wrap: balance;
+        color: var(--rw-on-surface-muted);
+    }
+
+    :global(#missing-path) {
+        font-family: var(--sl-font-mono);
+        overflow-wrap: anywhere;
+        color: var(--rw-on-surface);
+    }
+
+    :global(#burning-404) {
+        --flame: var(--rw-primary);
+        --flame-hot: var(--rw-primary-hover);
+        width: 100%;
+        /* Its size before the first frame, so the text below doesn't jump. */
+        aspect-ratio: 86 / 46;
+        font-family: var(--sl-font-mono);
+        color: var(--rw-on-surface);
+    }
+
+    @media (scripting: none) {
+        :global(.hero > .hero-html) {
+            display: none;
+        }
+    }
+
+    .actions {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 0.75rem;
+    }
+
+    .actions > * {
+        --rw-bevel: var(--rw-on-surface-muted);
+        --rw-bevel-tint: 2%;
+        padding: 0.625rem 1rem;
+        border: 0;
+        border-radius: 3px;
+        font-family: var(--sl-font-mono);
+        font-size: var(--sl-text-sm);
+        font-weight: 500;
+        line-height: 1.25rem;
+        text-decoration: none;
+        color: var(--rw-on-surface);
+        cursor: pointer;
+    }
+
+    .actions > .primary {
+        --rw-bevel-tint: 12%;
+        font-weight: 600;
+    }
+
+    .actions > .primary,
+    .actions > :hover {
+        --rw-bevel: var(--rw-primary);
+        color: var(--rw-primary);
+    }
+
+    .actions > :active {
+        translate: 0 1px;
+    }
+
+    h2 {
+        margin-block: 3rem 1rem;
+        text-align: center;
+        font-size: var(--sl-text-lg);
+        color: var(--rw-on-surface);
+    }
+
+    /* Centred, because there can be a single suggestion. */
+    #pages > :global(.card-grid) {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 1rem;
+    }
+
+    #pages :global(.sl-link-card) {
+        flex: 0 1 22rem;
+    }
+
+    #pages :global(.path) {
+        font-family: var(--sl-font-mono);
+        font-size: var(--sl-text-sm);
+        overflow-wrap: anywhere;
+    }
+
+    .report {
+        margin-top: 2rem;
+        text-align: center;
+        font-size: var(--sl-text-sm);
+        color: var(--rw-on-surface-muted);
+    }
+
+    .report a {
+        color: var(--rw-primary);
+    }
+</style>

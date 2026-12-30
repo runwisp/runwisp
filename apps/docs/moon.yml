@@ -83,13 +83,14 @@ tasks:
 
     test:
         # The `.md` export flattens MDX for agents; this runs the transform on
-        # small cases and on every page.
-        description: "Test the MDX-to-Markdown export transform."
-        command: "bun scripts/test-mdx-to-markdown.ts"
+        # small cases and on every page. The second script checks which pages
+        # the 404 page suggests.
+        description: "Test the MDX-to-Markdown export transform and the 404 suggestions."
+        script: "bun scripts/test-mdx-to-markdown.ts && bun scripts/test-closest-pages.ts"
         inputs:
             - "src/content/docs/**/*"
-            - "src/lib/mdx-to-markdown.ts"
-            - "scripts/test-mdx-to-markdown.ts"
+            - "src/lib/**/*"
+            - "scripts/test-*.ts"
 
     lint-prose:
         # The mechanical rules of STYLE.md: banned words, em dashes, and TOML

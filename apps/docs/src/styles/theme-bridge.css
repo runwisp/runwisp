@@ -166,16 +166,6 @@ h3,
         right: 0.5rem;
     }
 
-    /* No sidebar (404): one header card across. */
-    :root:not([data-has-sidebar]) header.header::before {
-        backdrop-filter: blur(var(--rw-frost-raised-blur)) saturate(1.6);
-        width: auto;
-        right: 0.5rem;
-    }
-    :root:not([data-has-sidebar]) header.header::after {
-        display: none;
-    }
-
     /* The nav scrolls under the brand card without a visible bar, like the
      * web UI sidebar. */
     nav.sidebar .sidebar-pane {
@@ -302,6 +292,7 @@ nav.sidebar .sidebar-content a[aria-current="page"],
 .starlight-aside,
 .pagination-links a,
 .sl-link-card,
+.rw-bevel,
 starlight-tabs [role="tab"]:hover,
 starlight-tabs [role="tab"][aria-selected="true"],
 .sl-markdown-content:has(> .rw-config-ref) .sl-heading-wrapper.level-h3 + p {
@@ -326,6 +317,7 @@ starlight-tabs [role="tab"][aria-selected="true"],
 :root[data-theme="dark"] .starlight-aside,
 :root[data-theme="dark"] .pagination-links a,
 :root[data-theme="dark"] .sl-link-card,
+:root[data-theme="dark"] .rw-bevel,
 :root[data-theme="dark"] starlight-tabs [role="tab"]:hover,
 :root[data-theme="dark"] starlight-tabs [role="tab"][aria-selected="true"],
 :root[data-theme="dark"]
