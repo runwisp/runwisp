@@ -138,6 +138,10 @@ RunWisp can start from the configuration you already have:
 - Validate-first reloads, recoverable state after a crash or power loss, and interrupted-run reporting on restart
 - Local-first operation with no signup, account, or required network connection. The only outbound call by default is an anonymous update check, turned off with [`check_updates = false`](https://docs.runwisp.com/configuration/daemon/#check_updates)
 
+## Several servers
+
+[RunWisp Station](https://github.com/runwisp/station) puts the daemons on all your servers into one self-hosted dashboard. Schedule jobs on any of them, search every log, and get an alert when a server stops answering. The daemons dial out to it, so your servers need no open ports or SSH keys. For one server you don't need it.
+
 ## Comparison
 
 |                      | crond   | systemd timers     | supervisord    | **RunWisp**                                                          |
@@ -158,6 +162,7 @@ The API and user interfaces can inspect tasks and trigger or stop them. **Task d
 
 ## Links
 
+- [RunWisp Station](https://runwisp.com/station/) for managing many servers from one dashboard
 - [Documentation](https://docs.runwisp.com) for installation, configuration, the REST API and operations
 - [Changelog](CHANGELOG.md) for what changed in each version
 - [Contributing](CONTRIBUTING.md) if you want to build it from source or send a PR

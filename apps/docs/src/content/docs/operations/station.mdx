@@ -42,7 +42,7 @@ runs next to its own Postgres; the image is for `amd64` and `arm64`.
 
     services:
         station:
-            image: ghcr.io/runwisp/station:0.1
+            image: docker.io/runwisp/station:0
             environment:
                 RUNWISP_AUTH_SECRET_KEY: ${RUNWISP_AUTH_SECRET_KEY:?set in .env}
                 RUNWISP_DATABASE_URL: postgres://station:${RUNWISP_DB_PASSWORD}@postgres:5432/station?sslmode=disable
@@ -87,8 +87,8 @@ runs next to its own Postgres; the image is for `amd64` and `arm64`.
         postgres-data:
     ```
 
-    The `0.1` tag follows the latest 0.1.x release. Pin a full version
-    (`ghcr.io/runwisp/station:X.Y.Z`, from
+    The `0` tag follows the latest release before 1.0. Pin a full version
+    (`docker.io/runwisp/station:X.Y.Z`, from
     [releases](https://github.com/runwisp/station/releases)) to choose when
     upgrades happen. Postgres needs the `C` locale and UTF-8, which
     `POSTGRES_INITDB_ARGS` sets.
@@ -166,7 +166,7 @@ in the Station docs.
 
 In the dashboard, open **Runners → Connect runner**. It creates a runner, mints
 its token, and shows the command to run on the server with the URL and token
-filled in. The runner turns green once the daemon connects. Station 0.1 needs
+filled in. The runner turns green once the daemon connects. Station needs
 RunWisp 1.13.0 or newer on each server.
 
 On a server that runs Docker, that's the `station` command of the

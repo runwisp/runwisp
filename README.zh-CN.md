@@ -137,6 +137,10 @@ RunWisp 可以直接沿用你现有的配置：
 - 先校验再生效的重载、崩溃或断电后可恢复的状态，以及重启时报告被中断的运行
 - 本地优先，无需注册、账号或必需的网络连接。默认唯一的出站请求是匿名的更新检查，可用 [`check_updates = false`](https://docs.runwisp.com/configuration/daemon/#check_updates) 关闭
 
+## 多台服务器
+
+[RunWisp Station](https://github.com/runwisp/station) 把所有服务器上的守护进程汇集到一个自托管的仪表盘中。你可以在任意服务器上调度任务、搜索全部日志，并在某台服务器失去响应时收到告警。守护进程主动连接 Station，因此服务器无需开放端口，也无需 SSH 密钥。只有一台服务器时不需要它。
+
 ## 对比
 
 |            | crond   | systemd timers    | supervisord | **RunWisp**                                                             |
@@ -157,6 +161,7 @@ API 和用户界面可以查看任务、触发或停止任务。**任务定义�
 
 ## 链接
 
+- [RunWisp Station](https://runwisp.com/station/)：在一个仪表盘中管理多台服务器
 - [文档](https://docs.runwisp.com)：安装、配置、REST API 和运维（英文）
 - [更新日志](CHANGELOG.md)：每个版本的变更内容
 - [贡献指南](CONTRIBUTING.md)：想从源码构建或提交 PR 时参阅
