@@ -96,6 +96,8 @@ type ExecView struct {
 	// navigation skips it.
 	paramsHidden bool
 	LoadingOlder bool
+	// ToStart keeps paging older lines in until the log's first one is on screen.
+	ToStart bool
 	// Above 1, the header shows a 1-based #N instance suffix.
 	InstanceCount int
 	// Loc is the daemon's timezone; nil means the process zone.

@@ -5,11 +5,14 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -241,7 +244,7 @@ run = "echo hi"
 `
 	require.NoError(t, os.WriteFile(cfgPath, []byte(minimalCfg), 0o600))
 
-	exitCode, err := runExecStandalone("missing", Flags{CfgFile: cfgPath}, nil, false)
+	exitCode, err := runExecStandalone(t.Context(), "missing", Flags{CfgFile: cfgPath}, nil, false)
 	assert.Equal(t, 0, exitCode)
 	require.ErrorContains(t, err, `task "missing" not found`)
 }
@@ -264,7 +267,7 @@ manual_trigger = false
 `
 	require.NoError(t, os.WriteFile(cfgPath, []byte(cfg), 0o600))
 
-	exitCode, err := runExecStandalone("locked", Flags{CfgFile: cfgPath}, nil, false)
+	exitCode, err := runExecStandalone(t.Context(), "locked", Flags{CfgFile: cfgPath}, nil, false)
 	assert.Equal(t, 0, exitCode)
 	require.ErrorContains(t, err, "cannot be run manually")
 }
@@ -280,7 +283,7 @@ run = "exec ./bin/web"
 `
 	require.NoError(t, os.WriteFile(cfgPath, []byte(cfg), 0o600))
 
-	exitCode, err := runExecStandalone("web", Flags{CfgFile: cfgPath}, nil, false)
+	exitCode, err := runExecStandalone(t.Context(), "web", Flags{CfgFile: cfgPath}, nil, false)
 	assert.Equal(t, 0, exitCode)
 	require.Error(t, err)
 	assert.ErrorIs(t, err, server.ErrServiceNotRunnable)
@@ -293,7 +296,7 @@ func TestRunExecStandalone_SDKTaskRejected(t *testing.T) {
 	cfgPath := filepath.Join(dir, "runwisp.toml")
 	require.NoError(t, os.WriteFile(cfgPath, []byte("[tasks.digest]\nsdk = true\n"), 0o600))
 
-	exitCode, err := runExecStandalone("digest", Flags{CfgFile: cfgPath, DataDir: dir}, nil, false)
+	exitCode, err := runExecStandalone(t.Context(), "digest", Flags{CfgFile: cfgPath, DataDir: dir}, nil, false)
 	assert.Equal(t, 0, exitCode)
 	require.ErrorContains(t, err, `task "digest" runs in your app`)
 	assert.NotContains(t, err.Error(), "unsupported execution type")
@@ -301,7 +304,7 @@ func TestRunExecStandalone_SDKTaskRejected(t *testing.T) {
 
 func TestRunExecStandalone_BadConfigFile(t *testing.T) {
 	t.Parallel()
-	_, err := runExecStandalone("anything", Flags{CfgFile: "/does/not/exist/runwisp.toml"}, nil, false)
+	_, err := runExecStandalone(t.Context(), "anything", Flags{CfgFile: "/does/not/exist/runwisp.toml"}, nil, false)
 	require.Error(t, err)
 }
 
@@ -342,9 +345,43 @@ run = "echo runwisp-exec-test"
 `
 	require.NoError(t, os.WriteFile(cfgPath, []byte(cfg), 0o600))
 
-	exitCode, err := runExecStandalone("greet", Flags{CfgFile: cfgPath, DataDir: dir}, nil, false)
+	exitCode, err := runExecStandalone(t.Context(), "greet", Flags{CfgFile: cfgPath, DataDir: dir}, nil, false)
 	require.NoError(t, err)
 	assert.Equal(t, 0, exitCode)
+}
+
+// Ctrl+C used to end runwisp alone and leave the command running.
+func TestRunExecStandalone_InterruptStopsTheTask(t *testing.T) {
+	if testing.Short() {
+		t.Skip("spawns a subprocess")
+	}
+
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "runwisp.toml")
+	pidFile := filepath.Join(dir, "pid")
+	cfg := fmt.Sprintf("[tasks.slow]\nrun = \"echo $$ > %s.tmp && mv %s.tmp %s && exec sleep 60\"\n", pidFile, pidFile, pidFile)
+	require.NoError(t, os.WriteFile(cfgPath, []byte(cfg), 0o600))
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() {
+		for ctx.Err() == nil {
+			if _, err := os.Stat(pidFile); err == nil {
+				cancel()
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+
+	exitCode, err := runExecStandalone(ctx, "slow", Flags{CfgFile: cfgPath, DataDir: dir}, nil, false)
+	require.NoError(t, err)
+	assert.Equal(t, exitInterrupted, exitCode)
+
+	raw, err := os.ReadFile(pidFile)
+	require.NoError(t, err)
+	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	require.NoError(t, err)
+	assert.ErrorIs(t, syscall.Kill(pid, 0), syscall.ESRCH)
 }
 
 // TestRunExecStandalone_OutputMatchFailureExitsNonZero covers a run the
@@ -369,7 +406,7 @@ failures = ["output:ERROR"]
 `
 	require.NoError(t, os.WriteFile(cfgPath, []byte(cfg), 0o600))
 
-	exitCode, err := runExecStandalone("noisy", Flags{CfgFile: cfgPath, DataDir: dir}, nil, false)
+	exitCode, err := runExecStandalone(t.Context(), "noisy", Flags{CfgFile: cfgPath, DataDir: dir}, nil, false)
 	require.NoError(t, err)
 	assert.Equal(t, 1, exitCode)
 }
@@ -399,11 +436,11 @@ required = true
 `
 	require.NoError(t, os.WriteFile(cfgPath, []byte(cfg), 0o600))
 
-	_, err := runExecStandalone("greet", Flags{CfgFile: cfgPath, DataDir: dir}, nil, false)
+	_, err := runExecStandalone(t.Context(), "greet", Flags{CfgFile: cfgPath, DataDir: dir}, nil, false)
 	require.ErrorContains(t, err, "\"MSG\" is required")
 
 	value := "param-value"
-	exitCode, err := runExecStandalone("greet", Flags{CfgFile: cfgPath, DataDir: dir}, map[string]*string{"MSG": &value}, false)
+	exitCode, err := runExecStandalone(t.Context(), "greet", Flags{CfgFile: cfgPath, DataDir: dir}, map[string]*string{"MSG": &value}, false)
 	require.NoError(t, err)
 	assert.Equal(t, 0, exitCode)
 }
@@ -435,7 +472,7 @@ func TestRunExecStandalone_InvalidConfig(t *testing.T) {
 	cfgPath := filepath.Join(dir, "runwisp.toml")
 	require.NoError(t, os.WriteFile(cfgPath, []byte("not valid toml ============="), 0o600))
 
-	_, err := runExecStandalone("x", Flags{CfgFile: cfgPath}, nil, false)
+	_, err := runExecStandalone(t.Context(), "x", Flags{CfgFile: cfgPath}, nil, false)
 	require.Error(t, err)
 }
 

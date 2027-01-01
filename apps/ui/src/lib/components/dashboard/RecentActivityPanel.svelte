@@ -11,7 +11,7 @@
         instanceSuffix,
         Card,
         EmptyState,
-        formatRelativeTime,
+        formatTimeAgo,
         formatTriggeredByLabel,
         Heading,
         humanizeStatus,
@@ -115,7 +115,7 @@
                         </div>
 
                         <p class="mt-0.5 font-mono text-xs text-on-surface-muted tabular-nums">
-                            {formatRelativeTime(run.startedAt ?? run.createdAt, now)} &middot;
+                            {formatTimeAgo(run.startedAt ?? run.createdAt, now)} &middot;
                             {formatRunDurationLabel(run)}
                             &middot; {formatTriggeredByLabel(run.triggeredBy)}
                             {#if exitCode !== undefined}

@@ -15,6 +15,7 @@ import {
     formatRelativeCompact,
     formatRelativeTime,
     formatRelativeTimeWithAbsolute,
+    formatTimeAgo,
     formatTimeHM,
     sameClock,
 } from "./format.js";
@@ -157,6 +158,15 @@ describe("formatRelativeTimeWithAbsolute", () => {
         // 2 days after the date → calendar-date suffix, not HH:MM.
         const r = formatRelativeTimeWithAbsolute(date, new Date("2024-01-03T12:00:00Z"));
         expect(r).not.toMatch(/\(\d{1,2}:\d{2}\)$/);
+    });
+});
+
+describe("formatTimeAgo", () => {
+    it("never puts a past event in the future, even with a clock that lags", () => {
+        const date = new Date("2024-01-01T12:00:16Z");
+        expect(formatTimeAgo(date, new Date("2024-01-01T12:00:00Z"))).toBe("just now");
+        expect(formatTimeAgo(date, date)).toBe("just now");
+        expect(formatTimeAgo(date, new Date("2024-01-01T12:00:19Z"))).toBe("3 seconds ago");
     });
 });
 

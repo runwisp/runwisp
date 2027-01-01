@@ -4,6 +4,10 @@
 package runtime
 
 import (
+	"bytes"
+	"errors"
+	"fmt"
+	"log/slog"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -1004,4 +1008,28 @@ func TestNextFirings(t *testing.T) {
 
 	_, err = NextFirings(&model.Task{Cron: "61 * * * *"}, bratislava, time.Now(), 1)
 	assert.Error(t, err)
+}
+
+// An overlap policy at work filled the daemon log with errors, one per tick.
+func TestSchedulerBusyTaskIsNotLoggedAsAnError(t *testing.T) {
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	runner := &fakeTaskRunner{}
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	task := &model.Task{Name: "tick", Cron: "* * * * *", Run: "echo"}
+	sched := NewScheduler(runner, map[string]*model.Task{"tick": task}, time.UTC, func() time.Time { return now })
+
+	for _, err := range []error{ErrOverlapSkipped, fmt.Errorf("%w (3 pending)", ErrQueueFull)} {
+		runner.triggerErr = err
+		sched.fireOnce("tick", time.UTC, false)
+		now = now.Add(time.Minute)
+	}
+	assert.Empty(t, logs.String())
+
+	runner.triggerErr = errors.New("database is locked")
+	sched.fireOnce("tick", time.UTC, false)
+	assert.Contains(t, logs.String(), "Failed to trigger task")
 }

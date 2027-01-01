@@ -162,11 +162,13 @@ func catchupOneTask(parser cron.ScheduleParser, task *model.Task, runner RunTrig
 	}
 
 	for range triggerCount {
-		if _, err := runner.TriggerRunWithOptions(task.Name, TriggerRunOptions{TriggeredBy: model.TriggeredByCron}); err != nil {
+		_, err := runner.TriggerRunWithOptions(task.Name, TriggerRunOptions{TriggeredBy: model.TriggeredByCron})
+		switch {
+		case err == nil:
+			triggered++
+		case !isBusy(err):
 			slog.Error("Failed to trigger catch-up run", "task", task.Name, "err", err)
 			errors++
-		} else {
-			triggered++
 		}
 	}
 	return triggered, errors

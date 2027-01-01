@@ -491,7 +491,7 @@ final class Worker
                 if ($reload) {
                     // The reload's caller hears it too. Even a change that needs a restart
                     // doesn't get one here: that would stop the runs in progress.
-                    ($this->log)('error', "runwisp: reload rejected, the tasks stay as they were: $error");
+                    ($this->log)('error', "runwisp: $error");
                 } elseif (($m['restart'] ?? false) === true) {
                     $this->restart("to apply the new config ($error)");
                 } else {

@@ -140,6 +140,7 @@ export {
     formatRelativeCompact,
     formatRelativeTime,
     formatRelativeTimeWithAbsolute,
+    formatTimeAgo,
     sameClock,
     type RelativeTimeOptions,
     formatDuration,
@@ -147,6 +148,7 @@ export {
     formatFullDateTime,
 } from "./utils/format.js";
 export { formatShortId } from "./utils/id.js";
+export { followsEnd } from "./utils/follow.js";
 export { debounce } from "./utils/debounce.js";
 export { isTypingTarget } from "./utils/typing-target.js";
 export { TickingNow } from "./utils/ticking-now.svelte.js";

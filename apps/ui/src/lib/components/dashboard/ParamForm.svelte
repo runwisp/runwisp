@@ -182,7 +182,7 @@
     }
 </script>
 
-<div class="space-y-4">
+<div class="flex flex-col gap-4">
     {#each params as p (p.key)}
         {#if p.kind === "flag"}
             <Checkbox

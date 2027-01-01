@@ -98,6 +98,9 @@ export function createRunSelection(opts: RunSelectionOptions) {
         onOptimisticRestore: (runs) => {
             for (const run of runs) source.upsert(run);
         },
+        onReload: () => {
+            source.refresh();
+        },
         onRemoved: (ids) => {
             if (userSelectedRunId && ids.has(userSelectedRunId)) userSelectedRunId = null;
         },

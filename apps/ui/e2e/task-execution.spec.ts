@@ -108,6 +108,38 @@ test.describe("task execution", () => {
         await expect(runButton).toBeFocused();
     });
 
+    test("the run dialog keeps what was typed when Escape closes a dropdown", async ({
+        authenticatedPage: page,
+    }) => {
+        await page.goto("/tasks/params-task");
+        await page.getByTestId("task-strip").getByRole("button", { name: /^Run/ }).click();
+        const dialog = page.getByRole("dialog");
+        const note = dialog.getByLabel("--note");
+        await note.fill("keep me");
+
+        // One flag per row.
+        const first = await dialog.getByLabel("--dry-run").boundingBox();
+        const second = await dialog.getByLabel("--verbose").boundingBox();
+        expect(second?.x).toBe(first?.x);
+        expect(second?.y).toBeGreaterThan((first?.y ?? 0) + (first?.height ?? 0));
+
+        await dialog.getByLabel("--region").click();
+        await expect(page.getByRole("button", { name: "us", exact: true })).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(page.getByRole("button", { name: "us", exact: true })).toBeHidden();
+        await expect(note).toHaveValue("keep me");
+
+        // The same with the focus on an option instead of the field.
+        await dialog.getByLabel("--region").click();
+        await page.getByRole("button", { name: "us", exact: true }).focus();
+        await page.keyboard.press("Escape");
+        await expect(page.getByRole("button", { name: "us", exact: true })).toBeHidden();
+        await expect(note).toHaveValue("keep me");
+
+        await page.keyboard.press("Escape");
+        await expect(dialog).toBeHidden();
+    });
+
     test("run appears in task run history", async ({ authenticatedPage: page, daemonState }) => {
         await page.goto("/tasks/echo-task");
 

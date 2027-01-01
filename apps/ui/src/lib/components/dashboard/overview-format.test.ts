@@ -9,7 +9,6 @@ import {
     formatCompactCount,
     formatRunDurationLabel,
     formatTaskLastResultLabel,
-    formatTaskLastRunLabel,
     formatTaskNextRunLabel,
     formatTaskTriggerLabel,
     taskTriggerIsHumanizedCron,
@@ -28,13 +27,6 @@ function makeOverview(overrides: Partial<TaskOverview> = {}): TaskOverview {
         ...overrides,
     };
 }
-
-describe("formatTaskLastRunLabel", () => {
-    it("returns 'No runs yet' when lastRun is undefined", () => {
-        const overview = makeOverview({ lastRun: undefined });
-        expect(formatTaskLastRunLabel(overview)).toBe("No runs yet");
-    });
-});
 
 describe("formatTaskLastResultLabel", () => {
     it("returns 'No runs yet' when lastStatus is undefined", () => {

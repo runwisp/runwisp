@@ -338,6 +338,14 @@ describe("createRunsSource SSE filter parity (matchesFilters)", () => {
         expect(src.items.map((r) => r.id)).toEqual(["oom"]);
     });
 
+    it("leaves a run that is still going out of an exit code 0 filter", async () => {
+        const src = await loadedWith({ exitCode: "0" });
+        const { exitCode: _, ...going } = makeRun("going", { status: "running" });
+        src.upsert(going);
+        src.upsert(makeRun("ok", { status: "ended", endReason: "succeeded", exitCode: 0 }));
+        expect(src.items.map((r) => r.id)).toEqual(["ok"]);
+    });
+
     it("gates on an exit-code range expression", async () => {
         const src = await loadedWith({ exitCode: ">100 <150" });
         src.upsert(makeRun("oom", { status: "ended", endReason: "failed", exitCode: 137 }));

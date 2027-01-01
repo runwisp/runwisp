@@ -294,6 +294,9 @@ timeout), the exit code is 1.
 Without `--url`, it sends the run to the local daemon if one is running,
 otherwise it runs the task inside the CLI process.
 
+<kbd>Ctrl</kbd>+<kbd>C</kbd> stops the run and exits with 130. To start a run and leave it going,
+use `--detach`. If the daemon can't be followed any longer, the exit code is 1.
+
 | Flag           | Description                                                                                                 |
 | -------------- | ----------------------------------------------------------------------------------------------------------- |
 | `--param k=v`  | Set a [parameter](/concepts/parameters/). Repeatable. Unset parameters use their default. Since 1.0.1.      |

@@ -709,15 +709,13 @@ func TestDeleteRun_EndedRun_Succeeds(t *testing.T) {
 	repo.AssertExpectations(t)
 }
 
-func TestStopRun_RunPending_NotRunning(t *testing.T) {
-	svc, repo, _ := newTestRunService(t)
+func TestStopRun_QueuedRun(t *testing.T) {
+	svc, repo, runner := newTestRunService(t)
+	repo.On("GetRun", mock.Anything, "run-1").Return(&model.Run{ID: "run-1", Status: model.PhasePending}, nil)
+	runner.On("TerminateRun", "run-1").Return(nil)
 
-	run := &model.Run{ID: "run-1", Status: model.PhasePending}
-	repo.On("GetRun", mock.Anything, "run-1").Return(run, nil)
-
-	err := svc.StopRun(context.Background(), "run-1")
-	assert.ErrorIs(t, err, ErrNotRunning)
-	repo.AssertExpectations(t)
+	require.NoError(t, svc.StopRun(context.Background(), "run-1"))
+	runner.AssertExpectations(t)
 }
 
 // ---- bulkCancel ----

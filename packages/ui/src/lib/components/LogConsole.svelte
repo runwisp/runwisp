@@ -12,6 +12,7 @@
     import { LogFetcher } from "../log-console/LogFetcher.svelte.js";
     import { createHighlightScroll } from "../log-console/highlight-scroll.js";
     import type { FetchLogsFn, LogEvent } from "../log-console/types.js";
+    import { followsEnd } from "../utils/follow.js";
     import type { LogFind } from "../log-console/log-find.svelte.js";
     import { LINE_HEIGHT as lineHeight, WrapLayout } from "../log-console/wrap-layout.svelte.js";
     import { outputRedirectHint } from "./dashboard/run-helpers.js";
@@ -252,7 +253,7 @@
         const fn = fetchLogs;
         fetcher = new LogFetcher(cache, fn, (min, max) => {
             layout.measureRange(min, max);
-            if (followTail) requestAnimationFrame(scrollToBottom);
+            if (followTail) requestAnimationFrame(keepAtBottom);
         });
 
         return () => {
@@ -284,7 +285,7 @@
         // Track committed lines AND live overlay rows so an animating region at
         // the tail keeps a bottom-anchored viewport pinned to the bottom.
         const currentTail = cache.totalLines + overlayRows.length;
-        if (currentTail > prevTailRows && followTail) requestAnimationFrame(scrollToBottom);
+        if (currentTail !== prevTailRows && followTail) requestAnimationFrame(keepAtBottom);
         prevTailRows = currentTail;
     });
 
@@ -304,13 +305,8 @@
 
     function onScroll(e: Event & { currentTarget: EventTarget & HTMLDivElement }) {
         const target = e.currentTarget;
-        const movedUp = target.scrollTop < scrollTop;
+        followTail = followsEnd(target, scrollTop, followTail, lineHeight * 2);
         scrollTop = target.scrollTop;
-
-        // Lines can arrive between scrolling to the end and this event, so being
-        // short of the end only means the reader left it if they moved up.
-        const distanceFromBottom = target.scrollHeight - target.scrollTop - target.clientHeight;
-        followTail = distanceFromBottom < lineHeight * 2 || (followTail && !movedUp);
 
         const line = cache.firstAvailableLine + layout.offsetAt(scrollRows);
         anchor = { line, offset: Math.min(scrollTop - lineTop(line), lineHeight - 1) };
@@ -334,7 +330,15 @@
     });
 
     function scrollToBottom() {
-        if (containerEl) containerEl.scrollTop = containerEl.scrollHeight;
+        if (!containerEl) return;
+        containerEl.scrollTop = containerEl.scrollHeight;
+        // Measure the reader's next move from here, not from the last scroll event.
+        scrollTop = containerEl.scrollTop;
+    }
+
+    // For a queued frame: the reader may have scrolled away since.
+    function keepAtBottom() {
+        if (followTail) scrollToBottom();
     }
 
     function enableAutoScroll() {
@@ -371,7 +375,7 @@
         const merged = cache.applyEvent(event);
         if (merged.touched) layout.measureRange(merged.min, merged.max);
 
-        if (cache.totalLines > prevTotal && followTail) requestAnimationFrame(scrollToBottom);
+        if (cache.totalLines > prevTotal && followTail) requestAnimationFrame(keepAtBottom);
 
         if (fetcher) {
             fetcher.maybeRequestMissing(visibleStart, visibleEnd);
@@ -415,7 +419,7 @@
         const targetY = top - containerHeight / 2 + lineHeight / 2;
         const clamped = Math.max(0, Math.min(targetY, totalHeight - containerHeight));
         containerEl.scrollTo({ top: clamped, behavior: opts.smooth ? "smooth" : "auto" });
-        // Same rule as onScroll: landing at the foot (or a log that fits on
+        // Landing at the foot (or a log that fits on
         // screen) still follows, so the footer doesn't offer a no-op "Scroll
         // to bottom".
         followTail = totalHeight - containerHeight - clamped < lineHeight * 2;
@@ -641,7 +645,9 @@
                             : 'items-center'} {flashLine === line.num
                             ? 'log-line--flash'
                             : ''} {currentMatch === line.num ? 'log-line--current' : ''}"
-                        style="top: {lineTop(line.num)}px; height: {lineHeightPx(line.num)}px;"
+                        style="top: {lineTop(line.num)}px; height: {lineHeightPx(
+                            line.num,
+                        )}px; line-height: {lineHeight}px;"
                     >
                         <div
                             class="sticky left-0 z-10 flex flex-shrink-0 items-center justify-end gap-1 bg-[var(--rw-con-bg)] pr-3 text-right text-[var(--rw-con-gutter)] select-none"

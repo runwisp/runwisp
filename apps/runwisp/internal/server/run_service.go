@@ -613,7 +613,7 @@ func (s *runService) StopRun(ctx context.Context, runID string) error {
 	if err != nil {
 		return mapNotFound(err)
 	}
-	if run.Status != model.PhaseRunning {
+	if run.Status == model.PhaseEnded {
 		return ErrNotRunning
 	}
 	if err := s.checkRunStoppable(run.TaskName); err != nil {

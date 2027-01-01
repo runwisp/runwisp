@@ -90,6 +90,13 @@ func (m *Model) handleLogOlderLoaded(msg uikit.LogOlderLoadedMsg) tea.Cmd {
 		return nil
 	}
 	m.execView.LoadingOlder = false
+	if msg.Err != nil {
+		// Drop what waited for the page, so the next key or scroll tries again.
+		m.execView.ToStart = false
+		m.pendingHighlight, m.pendingHighlightRun = 0, ""
+		m.debugView.AppendLine("Failed to load older logs: " + msg.Err.Error())
+		return nil
+	}
 	m.execView.Pane.SetFirstAvailable(int(msg.FirstAvailable))
 	// On a rotated log the server clamps `from` up but keeps the limit, so the page
 	// can overlap the loaded lines. Keep only what is below them.
@@ -106,6 +113,11 @@ func (m *Model) handleLogOlderLoaded(msg uikit.LogOlderLoadedMsg) tea.Cmd {
 	}
 	if msg.Total > 0 {
 		m.execView.Pane.SetTotalLines(int(msg.Total))
+	}
+	if m.execView.ToStart {
+		m.execView.Pane.Scroll = 0
+		m.execView.ToStart = m.execView.Pane.NeedsOlder()
+		return m.maybeLoadOlderLogs()
 	}
 	return m.resolvePendingHighlight(msg.RunID)
 }
@@ -195,11 +207,11 @@ func (m *Model) maybeLoadOlderLogs() tea.Cmd {
 		return nil
 	}
 	m.execView.LoadingOlder = true
-	return m.streams.FetchOlderLogs(
-		m.execView.Run.ID,
-		int64(m.execView.Pane.FirstLoadedLine),
-		int64(execlist.LogTailLines),
-	)
+	count := int64(execlist.LogTailLines)
+	if m.execView.ToStart {
+		count = server.LogPageMaxLimit
+	}
+	return m.streams.FetchOlderLogs(m.execView.Run.ID, int64(m.execView.Pane.FirstLoadedLine), count)
 }
 
 const logReconnectDelay = 500 * time.Millisecond

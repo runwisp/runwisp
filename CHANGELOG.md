@@ -41,6 +41,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `GET /api/runs` returns every run once across pages when sorted by task name, status or exit code.
 - `runwisp import supervisord` keeps spaces inside quoted `environment` values.
 - `env_file` accepts files that start with a byte order mark, as some Windows editors save them, and a tab after `export`.
+- Ctrl+C during `runwisp run` stops the run and marks it as stopped, with or without a daemon. It exits with 130 instead of 0. Use `--detach` if you want the run to keep going.
+- Alerts show the actual error even when blank lines come after it, and no more color codes like `[31m`.
+- Stopping a run yourself, or skipping one because the last is still going, is no longer an error in the daemon's log.
+- `runwisp import cron` gets the log file right when its name has quotes or a `$(date)` in it.
+- You can scroll up in a fast live log or agent chat without it pulling you back down.
+- Wrapped log lines no longer overlap.
+- When you delete all runs matching a filter, they disappear from the list right away. Undo brings them back right away too.
+- Escape in a dropdown of the run dialog closes just the dropdown, not the whole dialog with everything you typed.
+- Checkboxes in the run dialog are no longer squeezed onto one line.
+- A long task name no longer hides the exit code in the TUI.
+- `g` in the TUI goes to the real start of a long log, once is enough. And if older lines fail to load, you can just try again.
+- TUI log search no longer says "No matches" while you're still typing.
+- Mistyped a param name? The error now lists the ones the task takes.
+- When a reload is rejected, it says you're still on the old config.
 
 ## [1.16.0] - 2026-12-30
 

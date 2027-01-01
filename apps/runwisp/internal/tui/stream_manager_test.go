@@ -106,7 +106,7 @@ func TestStreamManager_FetchOlderLogs_RunsAndReturnsLoadedMsg(t *testing.T) {
 	assert.EqualValues(t, 5, loaded.Lines[0].N)
 }
 
-func TestStreamManager_FetchOlderLogs_ServerErrorReturnsDebugMsg(t *testing.T) {
+func TestStreamManager_FetchOlderLogs_ServerErrorIsReturned(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
@@ -118,9 +118,10 @@ func TestStreamManager_FetchOlderLogs_ServerErrorReturnsDebugMsg(t *testing.T) {
 	cmd := sm.FetchOlderLogs("run", 10, 5)
 	require.NotNil(t, cmd)
 	msg := cmd()
-	dbg, ok := msg.(uikit.DebugLogMsg)
-	require.True(t, ok, "expected DebugLogMsg on server error, got %T", msg)
-	assert.Contains(t, dbg.Message, "Failed to load older logs")
+	loaded, ok := msg.(uikit.LogOlderLoadedMsg)
+	require.True(t, ok, "expected LogOlderLoadedMsg, got %T", msg)
+	assert.Equal(t, "run", loaded.RunID)
+	assert.Error(t, loaded.Err)
 }
 
 func TestStreamManager_CancelLogStream_Idempotent(t *testing.T) {

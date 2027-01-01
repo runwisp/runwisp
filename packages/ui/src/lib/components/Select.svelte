@@ -147,6 +147,8 @@
 
         switch (e.key) {
             case "Escape":
+                // Else the dialog the select sits in closes too.
+                e.preventDefault();
                 isOpen = false;
                 triggerEl?.focus();
                 break;
@@ -354,6 +356,8 @@
         type="button"
         onclick={() => select(option)}
         onmouseenter={() => (focusedIndex = index)}
+        onfocus={() => (focusedIndex = index)}
+        onkeydown={handleKeydown}
         class="
             flex w-full items-start gap-3 rounded-[3px] px-2.5 py-2 text-left {active
             ? 'bevel-neutral'

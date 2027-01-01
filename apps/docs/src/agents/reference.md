@@ -360,7 +360,7 @@ runwisp list                 — list configured tasks and schedules; --json for
                                --url (env RUNWISP_URL) + --password list a remote daemon's tasks instead of the local runwisp.toml
 runwisp status               — is the daemon alive?; --json for daemon health + every task's last run (+ pausedAt when its schedule is paused) + externalUrl/externalUrlSource (config|detected); human output lists paused schedules, FATAL, stopped and restarting services, tasks whose last run failed, and the Web UI address; --url/--password check a remote daemon; --json carries each service's `service` state
 runwisp run <task>          — run a task and stream output;  --daemon (via running daemon) | --standalone (in-process), mutually exclusive
-                             — exit code = the process's exit code; 1 when the run failed (failures pattern, timeout, stop) but the process exited 0
+                             — exit code = the process's exit code; 1 when the run failed (failures pattern, timeout, stop) but the process exited 0; Ctrl+C stops the run, also on a daemon, and exits 130 (--detach to leave it going)
                              — --param key=value (repeatable) supplies task parameter values; a param not mentioned uses its declared default
                              — --json prints the outcome as one JSON document on stdout once the run ends; log lines go to stderr instead
                              — --url (env RUNWISP_URL) dispatches to a remote daemon over HTTP; --password (env RUNWISP_PASSWORD) authenticates it;

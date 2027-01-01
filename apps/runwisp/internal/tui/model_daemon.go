@@ -101,7 +101,7 @@ func (m Model) handleReloadResult(msg uikit.ReloadResultMsg) (tea.Model, tea.Cmd
 
 func reloadSummary(r *model.ReloadResult) string {
 	if r == nil || r.IsEmpty() {
-		return "✓ Config reloaded: no changes"
+		return "Config reloaded: no changes"
 	}
 	var parts []string
 	if n := len(r.Added); n > 0 {
@@ -116,7 +116,7 @@ func reloadSummary(r *model.ReloadResult) string {
 	if len(r.Settings) > 0 {
 		parts = append(parts, "settings updated")
 	}
-	return "✓ Config reloaded: " + strings.Join(parts, ", ")
+	return "Config reloaded: " + strings.Join(parts, ", ")
 }
 
 func (m *Model) handleMetricsHistory(msg uikit.MetricsHistoryMsg) {

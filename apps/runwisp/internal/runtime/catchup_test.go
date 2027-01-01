@@ -476,6 +476,19 @@ func TestRunMissedTickCatchUp(t *testing.T) {
 		assert.Equal(t, 1, result.Errors)
 	})
 
+	t.Run("a busy task is not a catch-up error", func(t *testing.T) {
+		now := time.Date(2026, 4, 7, 10, 20, 0, 0, time.UTC)
+		lastRun := time.Date(2026, 4, 7, 10, 0, 0, 0, time.UTC)
+
+		db, runner := newCatchupDB(), &fakeTaskRunner{triggerErr: ErrOverlapSkipped}
+		db.On("EnsureTaskRegistered", mock.Anything, "my-task", now, false).Return(true, nil)
+		db.On("GetTaskRegistration", mock.Anything, "my-task").Return(&model.TaskRegistration{TaskName: "my-task", LastRunAt: &lastRun}, nil)
+
+		result := runCatchUp(context.Background(), db, map[string]*model.Task{"my-task": catchupTask(1)}, runner, now, time.UTC)
+		assert.Equal(t, 0, result.Triggered)
+		assert.Equal(t, 0, result.Errors)
+	})
+
 	t.Run("no missed ticks no trigger", func(t *testing.T) {
 		now := time.Date(2026, 4, 7, 10, 3, 0, 0, time.UTC) // 0 missed ticks
 
