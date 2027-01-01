@@ -10,6 +10,16 @@
 import Default from "@astrojs/starlight/components/Head.astro";
 ---
 
+<script is:inline>
+    // The pages.dev production alias should send readers to the canonical site.
+    // Commit and branch previews use subdomains (<hash>.runwisp-docs.pages.dev),
+    // so matching the exact hostname leaves those dev builds in place.
+    if (location.hostname === "runwisp-docs.pages.dev") {
+        location.replace(
+            "https://docs.runwisp.com" + location.pathname + location.search + location.hash,
+        );
+    }
+</script>
 <Default>
     <slot />
 </Default>
