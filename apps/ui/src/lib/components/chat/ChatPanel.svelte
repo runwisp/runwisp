@@ -4,7 +4,7 @@
 <script lang="ts">
     import { onDestroy, tick, untrack } from "svelte";
     import type { Run } from "@runwisp/common";
-    import { Spinner } from "@runwisp/ui";
+    import { followsEnd, Spinner } from "@runwisp/ui";
     import ChatComposer from "./ChatComposer.svelte";
     import { openChat } from "./chat-session.svelte";
     import ChatTurn from "./ChatTurn.svelte";
@@ -46,13 +46,16 @@
     let footerHeight = $state(0);
     // Follows the newest text until the reader scrolls up.
     let pinned = false;
+    let lastTop = 0;
     // The turn a reply sent from here started: opening it keeps following.
     let startedHere: string | undefined;
     // Only another run moves the view, not each update of this one.
     const runId = $derived(run.id);
 
     function toEnd() {
-        scroller?.scrollTo({ top: scroller.scrollHeight });
+        if (!scroller) return;
+        scroller.scrollTo({ top: scroller.scrollHeight });
+        lastTop = scroller.scrollTop;
     }
 
     // A finished turn opens at its start, where its answer can be read from the
@@ -99,7 +102,8 @@
 
     function onscroll() {
         if (!scroller) return;
-        pinned = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
+        pinned = followsEnd(scroller, lastTop, pinned, 40);
+        lastTop = scroller.scrollTop;
     }
 </script>
 

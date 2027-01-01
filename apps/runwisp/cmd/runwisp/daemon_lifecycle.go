@@ -454,7 +454,7 @@ func handleReloadSignal(rt *daemonRuntime) {
 	slog.Info("received SIGHUP, reloading configuration")
 	result, err := rt.reload()
 	if err != nil {
-		slog.Error("reload rejected", "err", err)
+		slog.Error("reload failed", "err", err)
 		return
 	}
 	slog.Info("reload applied",

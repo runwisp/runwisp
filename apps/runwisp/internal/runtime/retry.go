@@ -43,7 +43,7 @@ func (m *defaultTaskManager) scheduleRetry(task *model.Task, failedRun *model.Ru
 	if errors.Is(err, ErrShuttingDown) {
 		return
 	}
-	if err != nil {
+	if err != nil && !isBusy(err) {
 		slog.Error("Retry failed", "task", task.Name, "attempt", failedRun.RetryAttempt+1, "err", err)
 	}
 	m.settleRetry(failedRun)

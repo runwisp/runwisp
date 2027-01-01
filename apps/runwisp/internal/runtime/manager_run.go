@@ -397,14 +397,12 @@ func (m *defaultTaskManager) StopTask(taskName string) error {
 	return nil
 }
 
+// TerminateRun stops a run. A queued one ends stopped without starting.
 func (m *defaultTaskManager) TerminateRun(runID string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	ar := m.activeRunLocked(runID)
-	if ar == nil {
+	found := m.stopRun(func(_ *model.Task, r *model.Run) bool { return r.ID == runID }, 0, false)
+	if !found {
 		return fmt.Errorf("run not found: %s", runID)
 	}
-	ar.Cancel()
 	return nil
 }
 
@@ -413,6 +411,16 @@ func (m *defaultTaskManager) TerminateRun(runID string) error {
 // if that comes before the graceful-stop window ends. A queued run ends stopped
 // without starting.
 func (m *defaultTaskManager) StopRunByExecutionID(executionID string, grace time.Duration, force bool) error {
+	found := m.stopRun(func(task *model.Task, r *model.Run) bool { return matchesExecution(task, r, executionID) }, grace, force)
+	if !found {
+		return fmt.Errorf("run not found for external execution id: %s", executionID)
+	}
+	return nil
+}
+
+// stopRun stops the first queued or active run that matches and reports whether
+// there was one.
+func (m *defaultTaskManager) stopRun(matches func(*model.Task, *model.Run) bool, grace time.Duration, force bool) bool {
 	// Deferred before the lock, so it runs after Unlock (see retireOrphaned).
 	var dequeued *model.Run
 	defer func() {
@@ -425,14 +433,14 @@ func (m *defaultTaskManager) StopRunByExecutionID(executionID string, grace time
 	defer m.mu.Unlock()
 
 	for _, ts := range m.allTaskStates() {
-		if i := slices.IndexFunc(ts.queue, func(r *model.Run) bool { return matchesExecution(ts.task, r, executionID) }); i >= 0 {
+		if i := slices.IndexFunc(ts.queue, func(r *model.Run) bool { return matches(ts.task, r) }); i >= 0 {
 			dequeued = ts.queue[i]
 			ts.queue = slices.Delete(ts.queue, i, i+1)
 			m.endUnstarted(ts.task, dequeued, model.ReasonStopped)
-			return nil
+			return true
 		}
 		for _, ar := range ts.active {
-			if !matchesExecution(ts.task, ar.Run, executionID) {
+			if !matches(ts.task, ar.Run) {
 				continue
 			}
 			ar.Cancel()
@@ -442,10 +450,10 @@ func (m *defaultTaskManager) StopRunByExecutionID(executionID string, grace time
 			case grace > 0:
 				time.AfterFunc(grace, func() { m.forceKillIfActive(ts, ar) })
 			}
-			return nil
+			return true
 		}
 	}
-	return fmt.Errorf("run not found for external execution id: %s", executionID)
+	return false
 }
 
 func matchesExecution(task *model.Task, run *model.Run, executionID string) bool {

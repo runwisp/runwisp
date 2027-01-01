@@ -69,6 +69,25 @@ func TestRunStartupTasksBootModeOncePerBoot(t *testing.T) {
 	assert.Equal(t, []string{"daemon", "reboot"}, start("boot-2"), "a new boot fires the boot task again")
 }
 
+// Turned away by the overlap policy: recorded as a skipped run, so the boot had its
+// firing and nothing went wrong.
+func TestRunStartupTasksBusyIsNotAnError(t *testing.T) {
+	db, err := storage.New(":memory:")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	tasks := map[string]*model.Task{
+		"reboot": {Name: "reboot", Kind: model.KindTask, Run: "echo up",
+			RunOnStart: true, RunOnStartMode: model.RunOnStartBoot},
+	}
+
+	result := RunStartupTasks(t.Context(), tasks, &fakeTaskRunner{triggerErr: ErrOverlapSkipped}, db, "boot-1", nil)
+	assert.Equal(t, RunOnStartResult{}, result)
+
+	runner := &fakeTaskRunner{}
+	RunStartupTasks(t.Context(), tasks, runner, db, "boot-1", nil)
+	assert.Empty(t, runner.triggers)
+}
+
 // A failed trigger must not record the boot, or the task would never run this
 // boot and nothing would say so.
 func TestRunStartupTasksBootModeFailedTriggerRetriesOnRestart(t *testing.T) {

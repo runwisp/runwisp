@@ -40,7 +40,7 @@ func (m *Model) View(width, height int) string {
 		b.WriteString(mutedStyle.Render("Searching…"))
 	case m.errMsg != "":
 		b.WriteString(errStyle.Render(m.errMsg))
-	case len(m.hits) == 0 && m.input.Value() != "":
+	case len(m.hits) == 0 && m.input.Value() != "" && m.searchOptions() == m.lastSearched:
 		b.WriteString(mutedStyle.Render("No matches."))
 	default:
 		m.renderHits(&b, w)

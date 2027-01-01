@@ -41,14 +41,17 @@ func RunStartupTasks(ctx context.Context, tasks map[string]*model.Task, runner R
 		if skipStartupRun(ctx, db, name, bootID, perBoot, paused) {
 			continue
 		}
-		if _, err := runner.TriggerRunWithOptions(name, TriggerRunOptions{
+		_, err := runner.TriggerRunWithOptions(name, TriggerRunOptions{
 			TriggeredBy: model.TriggeredByStartup,
-		}); err != nil {
+		})
+		if err != nil && !isBusy(err) {
 			slog.Error("Failed to fire run_on_start task", "task", name, "err", err)
 			result.Errors++
 			continue
 		}
-		result.Triggered++
+		if err == nil {
+			result.Triggered++
+		}
 		if perBoot {
 			recordBoot(ctx, db, name, bootID)
 		}

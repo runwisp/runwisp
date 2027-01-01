@@ -90,6 +90,22 @@ env = { BUCKET = "acme" }
 description = "Prints lines wider than the console"
 run = 'for i in $(seq 1 300); do echo "row $i $(printf "internationalization/configuration-%s 日本語のログ " a b c d e f g)"; done'
 
+# Prints while log-wrap.spec scrolls up in it.
+[tasks.chatty-task]
+description = "Prints many lines a second"
+run = 'for i in $(seq 1 250); do echo "chatty $i"; sleep 0.02; done'
+
+# One of each field in the run dialog, for task-execution.spec.
+[tasks.params-task]
+description = "Takes parameters"
+run = "echo"
+params = [
+    { option = "--note" },
+    { option = "--region", choices = ["us", "eu"], default = "eu" },
+    { flag = "--dry-run" },
+    { flag = "--verbose" },
+]
+
 # Never run by any spec, so its task page has no runs; keep_runs = 0 is an
 # explicit zero for the Details sheet to show. Both for task-strip.spec.
 [tasks.bare-task]

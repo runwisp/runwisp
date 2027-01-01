@@ -47,6 +47,17 @@ type TaskParam struct {
 	Description string   `json:"description,omitempty" doc:"Help text shown under the field"`
 }
 
+func unknownParamError(key string, params []TaskParam) error {
+	if len(params) == 0 {
+		return fmt.Errorf("unknown parameter %q: the task takes none", key)
+	}
+	names := make([]string, len(params))
+	for i, p := range params {
+		names[i] = p.Key
+	}
+	return fmt.Errorf("unknown parameter %q: the task takes %s", key, strings.Join(names, ", "))
+}
+
 // ResolveParamValues validates the supplied values, applies defaults and returns
 // the map to store with the run. A key can be in three states:
 //
@@ -63,7 +74,7 @@ func ResolveParamValues(params []TaskParam, supplied map[string]*string) (map[st
 	}
 	for key := range supplied {
 		if _, ok := byKey[key]; !ok {
-			return nil, fmt.Errorf("unknown parameter %q", key)
+			return nil, unknownParamError(key, params)
 		}
 	}
 

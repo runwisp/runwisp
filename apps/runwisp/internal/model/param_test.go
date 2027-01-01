@@ -82,7 +82,10 @@ func TestResolveParamValues_RequiredMissing(t *testing.T) {
 func TestResolveParamValues_UnknownKeyRejected(t *testing.T) {
 	params := []TaskParam{{Kind: ParamEnv, Key: "FOO"}}
 	_, err := ResolveParamValues(params, map[string]*string{"BAR": sp("x")})
-	require.ErrorContains(t, err, "unknown parameter")
+	require.ErrorContains(t, err, `unknown parameter "BAR": the task takes FOO`)
+
+	_, err = ResolveParamValues(nil, map[string]*string{"BAR": sp("x")})
+	require.ErrorContains(t, err, "takes none")
 }
 
 func TestResolveParamValues_EnumEnforcement(t *testing.T) {

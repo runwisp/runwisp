@@ -257,6 +257,10 @@ func TestView_RendersError(t *testing.T) {
 func TestView_RendersNoMatches(t *testing.T) {
 	m := newTestModel(t)
 	m.input.SetValue("zzz")
+	if out := m.View(80, 24); strings.Contains(out, "No matches") {
+		t.Fatalf("nothing was searched yet, got:\n%s", out)
+	}
+	m.lastSearched = m.searchOptions()
 	out := m.View(80, 24)
 	if !strings.Contains(out, "No matches") {
 		t.Fatalf("expected No matches, got:\n%s", out)

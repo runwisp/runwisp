@@ -17,6 +17,7 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/clilog"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/config"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/datadir"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/textutil"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/version"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
@@ -41,6 +42,10 @@ type Flags struct {
 	// LogLevel and LogFormat.
 	logLevelRaw  string
 	logFormatRaw string
+
+	// PathArgs repeats the path flags given on the command line (" --data /srv/rw"),
+	// so a command suggested to the user reaches the same daemon.
+	PathArgs string
 
 	LogLevel  slog.Level
 	LogFormat clilog.Format
@@ -93,10 +98,21 @@ func resolveFlags(cmd *cobra.Command) error {
 	if err := resolvePortConfig(cmd); err != nil {
 		return err
 	}
+	flags.PathArgs = pathArgs(cmd)
 	// By path: naming the command variables here would be an initialization cycle.
 	path := cmd.CommandPath()
 	resolvePathDefaults(os.Geteuid(), path == "runwisp service install" || path == "runwisp takeover")
 	return nil
+}
+
+func pathArgs(cmd *cobra.Command) string {
+	var b strings.Builder
+	for _, name := range []string{"config", "data", "socket"} {
+		if flag := cmd.Flag(name); flag != nil && flag.Changed {
+			b.WriteString(" --" + name + " " + textutil.ShellWord(flag.Value.String()))
+		}
+	}
+	return b.String()
 }
 
 func init() {

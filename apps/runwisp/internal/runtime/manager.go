@@ -581,7 +581,7 @@ func (m *defaultTaskManager) triggerJittered(taskName string, tick time.Time) (s
 		ScheduledAt: tick,
 	})
 	if err != nil {
-		if !errors.Is(err, ErrShuttingDown) {
+		if !errors.Is(err, ErrShuttingDown) && !isBusy(err) {
 			slog.Error("Jittered run failed to start", "task", taskName, "err", err)
 		}
 		return "", false

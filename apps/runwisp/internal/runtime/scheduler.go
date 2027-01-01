@@ -36,6 +36,12 @@ var (
 	ErrQueueFull      = errors.New("queue full")
 )
 
+// isBusy reports a firing the overlap policy turned away. It is stored as a run
+// and logged as one, so it isn't an error of the scheduler.
+func isBusy(err error) bool {
+	return errors.Is(err, ErrOverlapSkipped) || errors.Is(err, ErrQueueFull)
+}
+
 type ScheduleResult struct {
 	Scheduled int
 	// Held counts tasks whose schedule a live system cron still fires. Boot
@@ -399,7 +405,7 @@ func (scheduler *Scheduler) fireOnce(taskName string, loc *time.Location, fixedI
 	}
 
 	slog.Debug("Cron triggering task", "name", taskName)
-	if _, err := scheduler.taskManager.TriggerRunWithOptions(taskName, TriggerRunOptions{TriggeredBy: model.TriggeredByCron}); err != nil {
+	if _, err := scheduler.taskManager.TriggerRunWithOptions(taskName, TriggerRunOptions{TriggeredBy: model.TriggeredByCron}); err != nil && !isBusy(err) {
 		slog.Error("Failed to trigger task", "name", taskName, "err", err)
 	}
 }

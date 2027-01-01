@@ -2,7 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { isService, type Run, type Task } from "@runwisp/common";
-import { formatDayMonth, formatRelativeTime, humanizeCron, runDuration } from "@runwisp/ui";
+import {
+    formatDayMonth,
+    formatRelativeTime,
+    formatTimeAgo,
+    humanizeCron,
+    runDuration,
+} from "@runwisp/ui";
 import {
     canTogglePause,
     formatNextRun,
@@ -386,7 +392,7 @@ function upStrip(c: ServiceCtx, instances: Instance[], now: Date): TaskStripMode
         actions: c.allow([c.restart, c.stop]),
     };
     if (since === undefined) return model;
-    const ago = formatRelativeTime(since, now);
+    const ago = formatTimeAgo(since, now);
     return {
         ...model,
         sentence: [t(count), m(` · since ${formatDayMonth(since)}, ${ago}`)],

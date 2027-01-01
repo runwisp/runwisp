@@ -58,8 +58,9 @@ test.describe("log console scrolling", () => {
         const wrapped = await drawnLines(page);
         for (const [i, line] of wrapped.entries()) {
             const next = wrapped[i + 1];
-            if (next)
-                expect(line.bottom, `line ${String(line.line)}`).toBeLessThanOrEqual(next.top);
+            if (!next) continue;
+            expect(line.bottom, `line ${String(line.line)}`).toBeLessThanOrEqual(next.top);
+            expect(next.top - line.bottom, `gap under ${String(line.line)}`).toBeLessThan(8);
         }
 
         await toggle.click();
@@ -67,6 +68,34 @@ test.describe("log console scrolling", () => {
             .poll(async () => (await drawnLines(page)).every((l) => l.bottom - l.top < 30))
             .toBe(true);
         expect(await topLine()).toBe(reading);
+    });
+
+    test("scrolling up a little in a fast log stops following it", async ({
+        authenticatedPage: page,
+    }) => {
+        await page.goto("/tasks/chatty-task");
+        await triggerRunViaUI(page, "chatty-task");
+        const main = page.getByRole("main");
+        const jump = main.getByRole("button", { name: "Scroll to bottom" });
+        await expect(main.getByText("chatty 60", { exact: true })).toBeVisible();
+        await expect(jump).toBeHidden();
+
+        await main
+            .getByText(/^chatty \d+$/)
+            .last()
+            .hover();
+        for (let i = 0; i < 5; i++) await page.mouse.wheel(0, -8);
+        await expect(jump).toBeVisible();
+        const firstLine = async () => (await drawnLines(page)).at(0)?.line;
+        const reading = await firstLine();
+        await page.waitForTimeout(500);
+        expect(await firstLine()).toBe(reading);
+
+        await jump.click();
+        await expect(jump).toBeHidden();
+        await expect(main.getByText("chatty 250", { exact: true })).toBeVisible({
+            timeout: 30_000,
+        });
     });
 
     test("lines that arrive before a scroll event don't stop following the tail", async ({

@@ -4,9 +4,13 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -19,6 +23,7 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/apiclient"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/server"
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -299,4 +304,84 @@ func TestFollowRunLog_FillsGapsFromTheStoredLog(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, done)
 	assert.Equal(t, []string{"2", "3", "4", "5", "6", "7", "8", "9", "10", "11"}, got)
+}
+
+// interruptedFollow follows a run and interrupts it once the log
+// stream is open.
+func interruptedFollow(t *testing.T, stream http.HandlerFunc, run func() model.Run, stop func(context.Context) error) (code int, out, logs string) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/log/stream") {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+			w.(http.Flusher).Flush()
+			cancel()
+			stream(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(run())
+	}))
+	defer srv.Close()
+
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	defer slog.SetDefault(prev)
+
+	var err error
+	out = captureStdout(t, func() {
+		code, err = followToOutcome(ctx, apiclient.New(srv.URL, ""), "alpha", "run-1", " --url https://ci.example.com", true, stop)
+	})
+	require.NoError(t, err)
+	return code, out, buf.String()
+}
+
+// Ctrl+C used to leave the run going and exit 0.
+func TestFollowToOutcome_InterruptStopsTheRun(t *testing.T) {
+	stopped := make(chan struct{})
+	code, out, _ := interruptedFollow(t,
+		func(w http.ResponseWriter, _ *http.Request) {
+			<-stopped
+			_, _ = io.WriteString(w, "event: line\ndata: {\"n\":0,\"stream\":\"stdout\",\"text\":\"cleaning up\"}\n\nevent: done\ndata: {}\n\n")
+		},
+		func() model.Run {
+			return model.Run{ID: "run-1", TaskName: "alpha", Status: model.PhaseEnded, EndReason: new(model.ReasonStopped)}
+		},
+		func(context.Context) error {
+			close(stopped)
+			return nil
+		})
+	assert.Equal(t, exitInterrupted, code)
+	assert.Contains(t, out, `"endReason": "stopped"`)
+}
+
+func TestFollowToOutcome_InterruptThatCannotStop(t *testing.T) {
+	code, out, logs := interruptedFollow(t,
+		func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() },
+		func() model.Run { return model.Run{ID: "run-1", TaskName: "alpha", Status: model.PhaseRunning} },
+		func(context.Context) error { return errors.New("manual_trigger is off") })
+	assert.Equal(t, exitInterrupted, code)
+	assert.Contains(t, out, `"status": "running"`)
+	assert.Contains(t, logs, "manual_trigger is off")
+	assert.Contains(t, logs, "runwisp stop run-1 --url https://ci.example.com")
+}
+
+func TestPathArgs_OnlyWhatWasTyped(t *testing.T) {
+	var f Flags
+	cmd := &cobra.Command{Use: "run"}
+	cmd.Flags().StringVar(&f.CfgFile, "config", "", "")
+	cmd.Flags().StringVar(&f.DataDir, "data", "/default", "")
+	assert.Empty(t, pathArgs(cmd))
+
+	require.NoError(t, cmd.ParseFlags([]string{"--config", "my jobs.toml"}))
+	assert.Equal(t, " --config 'my jobs.toml'", pathArgs(cmd))
+}
+
+func TestReportUnfinished_LostStreamIsNotSuccess(t *testing.T) {
+	code, err := reportUnfinished("alpha", &model.Run{ID: "run-1", Status: model.PhaseRunning}, "", false)
+	require.NoError(t, err)
+	assert.Equal(t, 1, code)
 }

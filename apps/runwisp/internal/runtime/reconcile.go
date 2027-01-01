@@ -89,7 +89,7 @@ func (r *Reconciler) Reconcile() (model.ReloadResult, error) {
 	// The same load as at boot, trust check and env overrides included.
 	newCfg, err := r.source.Load()
 	if err != nil {
-		return model.ReloadResult{}, fmt.Errorf("reload rejected: %w", err)
+		return model.ReloadResult{}, reloadRejected(err)
 	}
 
 	if err := CheckNonReloadable(r.baseline, newCfg); err != nil {
@@ -107,7 +107,7 @@ func (r *Reconciler) Reconcile() (model.ReloadResult, error) {
 	var newLoc *time.Location
 	if newCfg.Scheduler.Timezone != r.baseline.Scheduler.Timezone {
 		if newLoc, err = config.ResolveTimezone("daemon.timezone", newCfg.Scheduler.Timezone); err != nil {
-			return model.ReloadResult{}, fmt.Errorf("reload rejected: %w", err)
+			return model.ReloadResult{}, reloadRejected(err)
 		}
 		settings = append(settings, "daemon.timezone")
 	}
@@ -116,7 +116,7 @@ func (r *Reconciler) Reconcile() (model.ReloadResult, error) {
 	if r.settings != nil {
 		keys, commit, err := r.settings(r.baseline, newCfg)
 		if err != nil {
-			return model.ReloadResult{}, fmt.Errorf("reload rejected: %w", err)
+			return model.ReloadResult{}, reloadRejected(err)
 		}
 		settings, commitSettings = append(settings, keys...), commit
 	}
@@ -505,5 +505,11 @@ func restartOnly(d config.Daemon) config.Daemon {
 var ErrRestartRequired = errors.New("requires `runwisp restart`")
 
 func nonReloadableErr(section string) error {
-	return fmt.Errorf("reload rejected: %s changed; %w", section, ErrRestartRequired)
+	return reloadRejected(fmt.Errorf("%s changed; %w", section, ErrRestartRequired))
+}
+
+// reloadRejected says what every rejection has in common, so the CLI, the TUI
+// and the web UI all show it.
+func reloadRejected(err error) error {
+	return fmt.Errorf("reload rejected, still on the old config: %w", err)
 }

@@ -52,13 +52,15 @@ function setup(initial: Run[] = []) {
         items = [...items, ...runs];
     });
     const onRemoved = vi.fn();
+    const onReload = vi.fn();
     const actions = createRunActions({
         getItems: () => items,
         onOptimisticRemove,
         onOptimisticRestore,
+        onReload,
         onRemoved,
     });
-    return { actions, onOptimisticRemove, onOptimisticRestore, onRemoved };
+    return { actions, onOptimisticRemove, onOptimisticRestore, onReload, onRemoved };
 }
 
 /** The Undo handler attached to the most recent success toast, if any. */
@@ -91,6 +93,20 @@ describe("handleBulkDelete", () => {
         expect(onRemoved).toHaveBeenCalledWith(new Set(["a"]));
         expect(runsApi.bulkDelete).toHaveBeenCalledWith(idsSelector(["a"]));
         expect(toastMocks.success).toHaveBeenCalledWith("Run deleted", expect.anything());
+    });
+
+    it("reloads the list when the delete, or its undo, reached runs never loaded", async () => {
+        const run = makeRun("a");
+        const { actions, onReload } = setup([run]);
+        vi.mocked(runsApi.bulkDelete).mockResolvedValue({ affected: 2, deleted: ["a", "b"] });
+
+        await actions.handleBulkDelete({ matchAll: true }, [run]);
+        expect(onReload).toHaveBeenCalledTimes(1);
+
+        lastUndoHandler()?.();
+        await vi.waitFor(() => {
+            expect(onReload).toHaveBeenCalledTimes(2);
+        });
     });
 
     it("pluralises the toast when more than one run is deleted", async () => {
