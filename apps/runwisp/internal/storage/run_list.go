@@ -128,8 +128,16 @@ func (p *runListPredicates) addFilter(f model.RunFilter, col func(string) string
 	if f.CreatedBefore != nil {
 		p.add("created_at <= ?", f.CreatedBefore.UTC())
 	}
+	if f.ActiveSince != nil {
+		// Spelled as in idx_runs_grep_end; '9' stands for not ended yet.
+		p.add("COALESCE(ended_at, '9') >= ?", f.ActiveSince.UTC())
+	}
 	if f.TriggeredBy != "" {
 		p.add(col("triggered_by")+" = ?", f.TriggeredBy)
+	}
+	if f.ExitCodeMin != nil || f.ExitCodeMax != nil {
+		// A run that hasn't ended is stored with exit code 0.
+		p.add(col("status")+" = ?", string(model.PhaseEnded))
 	}
 	if f.ExitCodeMin != nil {
 		p.add(col("exit_code")+" >= ?", *f.ExitCodeMin)

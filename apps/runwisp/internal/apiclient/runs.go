@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"time"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/server"
@@ -24,6 +25,9 @@ type RunsParams struct {
 	SortDirection string
 	StreakID      string
 	CollapseSkips bool
+	TriggeredBy   string
+	ActiveSince   time.Time // still going, or ended at or after
+	CreatedBefore time.Time
 }
 
 func (c *Client) ListTasks(ctx context.Context) ([]model.TaskResponse, error) {
@@ -59,6 +63,15 @@ func encodeRunsParams(params RunsParams) url.Values {
 	}
 	if params.CollapseSkips {
 		q.Set("collapseSkips", "true")
+	}
+	if params.TriggeredBy != "" {
+		q.Set("triggeredBy", params.TriggeredBy)
+	}
+	if !params.ActiveSince.IsZero() {
+		q.Set("activeSince", params.ActiveSince.Format(time.RFC3339Nano))
+	}
+	if !params.CreatedBefore.IsZero() {
+		q.Set("createdBefore", params.CreatedBefore.Format(time.RFC3339Nano))
 	}
 	return q
 }

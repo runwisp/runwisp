@@ -174,6 +174,10 @@ expect "passthrough: validate needs no password" 0 "ARGV: runwisp validate" \
 	-- -- runwisp validate
 expect "passthrough: bare subcommand gets the runwisp prefix" 0 "ARGV: runwisp list" \
 	-- -- list
+for sub in runs logs mcp pause resume; do
+	expect "passthrough: $sub needs no password" 0 "ARGV: runwisp $sub --url http://host:9477" \
+		-- -- "$sub" --url http://host:9477
+done
 expect "passthrough: a task named 'daemon' is not the daemon" 0 "ARGV: runwisp run daemon" \
 	-- -- runwisp run daemon
 expect "passthrough: --data value named 'daemon' is not the subcommand" 0 "ARGV: runwisp --data daemon list" \

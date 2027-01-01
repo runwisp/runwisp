@@ -1,69 +1,185 @@
 ---
 # SPDX-FileCopyrightText: PoppyCake, s.r.o.
 # SPDX-License-Identifier: GPL-3.0-or-later
-title: AI agents
-description: What an AI coding agent needs to configure and run RunWisp. The llms.txt index, Markdown pages, the agent reference, the config schema, and the validate/run --json loop.
+title: Use RunWisp through an AI agent
+description: Let Claude Code, Codex, Cursor or another AI agent install RunWisp, write your jobs, and tell you what ran and why it failed. Covers the agent skill, the MCP server and the command for each question.
 head:
     - tag: title
-      content: "RunWisp for AI agents: config schema, validate --json, run --json"
+      content: "Use RunWisp through an AI agent: skill, MCP server, CLI"
 ---
 
-## Point your agent at the docs
+An AI agent with a shell can do everything in RunWisp: install it, add jobs,
+find past runs, search their output, and restart what is down. You ask in your
+own words and never open a config file or a dashboard. The commands on this
+page need RunWisp 1.17 or newer.
 
-Add one line to your project's `AGENTS.md`, `CLAUDE.md`, or README:
+## Start with a prompt
 
-```markdown
-This project uses RunWisp. Machine-readable reference: https://docs.runwisp.com/llms.txt
+Paste this into Claude Code, Codex, Cursor or any agent that can run commands on
+the machine:
+
+```text
+Set up RunWisp for me. Read all of
+https://docs.runwisp.com/.well-known/agent-skills/runwisp/SKILL.md
+and take me through its guided setup: look at what runs on this machine now,
+ask me what you need to know, and wait for my OK before you change anything.
 ```
 
-- **[`llms.txt`](https://docs.runwisp.com/llms.txt)** is a compact index of the
-  documentation for agents. `runwisp --help` prints the same pointer, and so
-  does every subcommand's `--help` when its output isn't a terminal, which is
-  how agents run commands.
-- **[Agent reference](https://docs.runwisp.com/agents/reference.md)** is a dense
-  summary of the whole `runwisp.toml` schema, the CLI, and the REST API. Start
-  there.
-- **Every page is also Markdown.** Append `.md` to a page URL, or send
-  `Accept: text/markdown`.
+It asks you a few questions first, such as whether to use Docker, which of your
+existing jobs to move, and where to send failures.
 
-## The config schema
+## Install the skill
+
+A skill teaches your agent the RunWisp commands, so it doesn't look them up each
+time:
 
 ```bash
-runwisp schema
+npx skills add runwisp/runwisp
 ```
 
-This prints the JSON Schema for `runwisp.toml`, also published at
+The skill is one file,
+[`SKILL.md`](https://docs.runwisp.com/.well-known/agent-skills/runwisp/SKILL.md).
+To install it by hand for Claude Code, save it as
+`~/.claude/skills/runwisp/SKILL.md`.
+
+In a project without the skill, one line in `AGENTS.md` or `CLAUDE.md` points
+the agent at the docs:
+
+```markdown
+Scheduled jobs run in RunWisp. Reference: https://docs.runwisp.com/llms.txt
+```
+
+## What to ask
+
+| You ask                                  | The agent runs                                                       |
+| ---------------------------------------- | -------------------------------------------------------------------- |
+| How did the latest backup go?            | `runwisp runs backup -n 1`                                           |
+| What failed since yesterday, and why?    | `runwisp runs --failed --since 24h`, then `runwisp logs RUNID -n 50` |
+| Which runs took longest this week?       | `runwisp runs --since 7d --trigger cron --sort duration -n 5`        |
+| Did anything print "disk full"?          | `runwisp logs '*' --grep 'disk full' --since 7d`                     |
+| Is anything down?                        | `runwisp status`                                                     |
+| Run the failed import again.             | `runwisp run import`                                                 |
+| Start the big export, don't wait for it. | `runwisp run export --detach`                                        |
+| Pause the report until I say so.         | `runwisp pause report`                                               |
+
+The flags are in the [CLI reference](/reference/cli/). `runs`, `status`, `list`,
+`validate` and `run` take `--json`; see [JSON output](/reference/cli/#json-output).
+
+## Edit, validate, reload
+
+To add or change a job, an agent edits `runwisp.toml`, checks it, and tells the
+daemon to reload:
+
+```bash
+runwisp validate --json             # non-zero exit on error; errors have key, line, column
+runwisp validate --json --explain   # adds each cron in words plus its next firings
+runwisp reload                      # apply it to the running daemon
+runwisp run backup --json           # run a task; the outcome is JSON on stdout
+```
+
+A file with an error is rejected, and the daemon keeps running what it had.
+
+`runwisp schema` prints the JSON Schema for `runwisp.toml`, also published at
 [`https://docs.runwisp.com/config.schema.json`](https://docs.runwisp.com/config.schema.json).
 To get validation and completion in editors, see
 [Editor support](/configuration/overview/#editor-support-and-validation).
 
-## Edit, validate, reload
+## Connect over MCP
 
-To change tasks, an agent edits `runwisp.toml`, checks it, and tells the daemon
-to reload:
+**since**: `1.17`
+
+An app without a shell, such as Claude Desktop, connects through
+[`runwisp mcp`](/reference/cli/#runwisp-mcp), an MCP server built into the
+binary. In Claude Code:
 
 ```bash
-runwisp validate --json   # non-zero exit on error; each error has key, line, column
-runwisp validate --json --explain   # adds `schedules`: each cron in words plus its next firings
-runwisp reload            # apply it to the running daemon
-runwisp run backup --json # run a task; the outcome is JSON on stdout, logs on stderr
+claude mcp add runwisp -- runwisp mcp
 ```
 
-`runwisp status --json` and `runwisp list --json` show the daemon's health, each
-task's last run, and the configured tasks. The output shapes are in
-[JSON output](/reference/cli/#json-output) and on each command in the
-[CLI reference](/reference/cli/).
+Most other apps take a JSON entry:
 
-To see why a run failed, `runwisp logs backup -n 50` prints the last 50 lines of
-the task's latest run and how it ended. It never waits for more output unless
-you pass `-f`. See [`runwisp logs`](/reference/cli/#runwisp-logs).
+```json
+{
+    "mcpServers": {
+        "runwisp": { "command": "runwisp", "args": ["mcp"] }
+    }
+}
+```
 
-An agent on the same machine as the daemon needs no password: the CLI talks to
-it over the [control socket](/reference/cli/#control-socket). Neither the socket
-nor the REST API can change a task definition; only `runwisp.toml` can.
+This works when the daemon runs as you. A daemon installed with
+`sudo runwisp service install` answers only root locally, so give the app the
+daemon's address and a password, here the
+[read-only one](/operations/auth/#read-only-access):
 
-## Learn more
+```json
+{
+    "mcpServers": {
+        "runwisp": {
+            "command": "runwisp",
+            "args": ["mcp", "--url", "http://localhost:9477"],
+            "env": { "RUNWISP_PASSWORD": "..." }
+        }
+    }
+}
+```
 
-- [CLI reference](/reference/cli/)
-- [API reference](/api/), or `runwisp openapi` offline
-- [Configuration overview](/configuration/overview/)
+To reach a daemon on a server over SSH, use `ssh` as the command, and sign in as
+the user the daemon runs as:
+
+```json
+{
+    "mcpServers": {
+        "runwisp": { "command": "ssh", "args": ["root@my-server", "runwisp", "mcp"] }
+    }
+}
+```
+
+If RunWisp runs [in Docker](/getting-started/docker/), start the MCP server in
+its container, here one named `runwisp`:
+
+```json
+{
+    "mcpServers": {
+        "runwisp": {
+            "command": "docker",
+            "args": ["exec", "-i", "runwisp", "runwisp", "mcp"]
+        }
+    }
+}
+```
+
+The tools are the operations of the [REST API](/api/). The agent can look up
+runs, read and search logs, run, stop, restart or pause what is configured, and
+delete old runs. It can't change `runwisp.toml` over MCP.
+
+## Limit what it can do
+
+- `runwisp mcp --read-only` leaves out everything that acts, so the agent can
+  look up runs and logs but can't start or stop anything.
+- With `--url` and the
+  [read-only password](/operations/auth/#read-only-access), the daemon itself
+  refuses every change.
+- A task with [`manual_trigger = false`](/configuration/tasks/#manual_trigger)
+  can't be started, stopped or paused through the CLI or MCP.
+- Neither the [control socket](/reference/cli/#control-socket) nor the REST API
+  can change a task definition. Only `runwisp.toml` can, so file permissions and
+  version control decide who changes your jobs.
+
+On the same machine, the user the daemon runs as needs no password: the CLI
+talks to it over the control socket. For a daemon that runs as root, the agent
+puts `sudo` in front of its commands. For one in Docker, it runs them in the
+container, such as `docker compose exec -T runwisp runwisp status`.
+
+## Docs for agents
+
+- **[Agent reference](https://docs.runwisp.com/agents/reference.md)** is a dense
+  summary of the whole `runwisp.toml` schema, the CLI, and the REST API.
+- **[`llms.txt`](https://docs.runwisp.com/llms.txt)** is a compact index of the
+  documentation. `runwisp --help` prints the same pointer, and so does every
+  subcommand's `--help` when its output isn't a terminal, which is how agents
+  run commands.
+- **Every page is also Markdown.** Append `.md` to a page URL, or send
+  `Accept: text/markdown`.
+
+To have RunWisp start an agent, on a schedule or when a command fails, see
+[Run AI agents as tasks](/recipes/ai-agents/).

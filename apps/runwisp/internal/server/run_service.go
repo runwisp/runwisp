@@ -24,7 +24,7 @@ var (
 	ErrManualTriggerDisabled = errors.New("manual_trigger is false: manual control is disabled for this task/service")
 	ErrRunNotFound           = errors.New("run not found")
 	ErrNotRunning            = errors.New("run is not currently running")
-	ErrServiceNotRunnable    = errors.New("services cannot be triggered; use the restart endpoint")
+	ErrServiceNotRunnable    = errors.New("services cannot be triggered; restart it instead")
 	ErrCannotDeleteActiveRun = errors.New("cannot delete a run that is still pending or running; stop it first")
 	ErrInvalidSelector       = errors.New("invalid run selector")
 	ErrInvalidParams         = errors.New("invalid parameters")

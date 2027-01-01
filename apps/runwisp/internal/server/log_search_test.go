@@ -172,6 +172,16 @@ func TestSearchLogs_NoRuns(t *testing.T) {
 	assert.True(t, body.Exhausted)
 }
 
+func TestSearchLogs_UnknownTask(t *testing.T) {
+	s, repo, _, _ := setupServer(t)
+	repo.On("ListLogSearchRuns", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(searchRows(), nil)
+	repo.On("ListRuns", mock.Anything, storage.RunQuery{Limit: 1, Filter: model.RunFilter{TaskName: "typo"}}).Return([]model.Run{}, int64(0), nil)
+	repo.On("ListRuns", mock.Anything, mock.Anything).Return([]model.Run{}, int64(1), nil)
+
+	assert.Equal(t, http.StatusNotFound, authedReq(s, http.MethodGet, "/api/tasks/typo/log/search?q=x").Code)
+	assert.Equal(t, http.StatusOK, authedReq(s, http.MethodGet, "/api/tasks/removed/log/search?q=x").Code)
+}
+
 func TestSearchLogs_KeysetSurvivesHistoryChanges(t *testing.T) {
 	for _, change := range []string{"delete boundary", "insert newer"} {
 		t.Run(change, func(t *testing.T) {

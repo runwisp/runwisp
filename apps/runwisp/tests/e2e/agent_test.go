@@ -177,10 +177,12 @@ func TestAgentAsks(t *testing.T) {
 	run := s.trigger(t, "repair", nil)
 	asked := s.waitAsked(t, run.ID)
 	require.Equal(t, "rustic unlock", asked.Input)
-	live, err := s.client.GetRun(t.Context(), run.ID)
-	require.NoError(t, err)
-	require.NotNil(t, live.WaitingSince)
-	_, err = s.client.ReplyToChat(t.Context(), run.ID, "hello?")
+	// The chat shows the question a moment before the run is marked as waiting.
+	require.Eventually(t, func() bool {
+		live, err := s.client.GetRun(t.Context(), run.ID)
+		return err == nil && live.WaitingSince != nil
+	}, 5*time.Second, 20*time.Millisecond)
+	_, err := s.client.ReplyToChat(t.Context(), run.ID, "hello?")
 	require.True(t, apiclient.IsHTTPStatus(err, http.StatusConflict), err)
 	require.Eventually(t, func() bool {
 		bell, err := s.client.ListNotifications(t.Context(), 10, "")

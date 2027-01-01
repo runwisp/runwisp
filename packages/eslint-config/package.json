@@ -23,9 +23,9 @@
     "devDependencies": {
         "@eslint/js": "^10.0.1",
         "eslint": "^10.8.0",
-        "eslint-config-prettier": "^10.1.8",
+        "eslint-config-prettier": "^10.3.0",
         "eslint-plugin-sonarjs": "^4.2.0",
-        "eslint-plugin-svelte": "^3.22.0",
+        "eslint-plugin-svelte": "^3.26.0",
         "globals": "^17.15.1",
         "typescript": "6.0.3",
         "typescript-eslint": "^8.79.0"

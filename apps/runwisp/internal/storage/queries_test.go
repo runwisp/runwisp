@@ -5,6 +5,7 @@ package storage
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -87,4 +88,21 @@ func TestQueryRunsSortKey(t *testing.T) {
 			assert.Equal(t, tt.want, got)
 		})
 	}
+}
+
+func TestListLogSearchRuns_TimeRange(t *testing.T) {
+	db := setupTestDB(t)
+	fillGrepRuns(t, db, 200)
+	list := func(since, before time.Time) int {
+		runs, err := db.ListLogSearchRuns(t.Context(), "task-1", 50, LogSearchBoundary{ActiveSince: since, CreatedBefore: before})
+		require.NoError(t, err)
+		return len(runs)
+	}
+	// task-1 has runs 1, 51, 101 and 151, each created half a second before it started.
+	at := func(i int) time.Time { return grepFillAt(i).Add(-500 * time.Millisecond) }
+	assert.Equal(t, 4, list(time.Time{}, time.Time{}))
+	assert.Equal(t, 2, list(at(101).Add(-time.Second), time.Time{}))
+	// A bound in another zone still compares by instant.
+	east := time.FixedZone("east", 5*3600)
+	assert.Equal(t, 2, list(at(51).Add(-time.Second).In(east), at(101).Add(time.Second).In(east)))
 }

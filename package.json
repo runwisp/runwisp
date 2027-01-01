@@ -56,7 +56,7 @@
     "nanoid": "3.3.18",
     "@redocly/openapi-core": {
       ".": "1.34.19",
-      "js-yaml": "4.3.3"
+      "js-yaml": "4.4.0"
     },
     "http-cache-semantics": "4.3.0",
     "postcss-selector-parser": "7.1.8",

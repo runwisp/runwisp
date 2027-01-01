@@ -24,6 +24,7 @@ tasks:
             - "/apps/runwisp/openapi.json"
             - "/apps/runwisp/internal/config/config.schema.json"
             - "/packages/ui/src/**/*"
+            - "/skills/**/*"
         outputs:
             - "dist"
         options:
@@ -52,6 +53,7 @@ tasks:
             - "/apps/runwisp/openapi.json"
             - "/apps/runwisp/internal/config/config.schema.json"
             - "/packages/ui/src/**/*"
+            - "/skills/**/*"
             - "/prettier.base.cjs"
         options:
             mutex: "docs-astro"

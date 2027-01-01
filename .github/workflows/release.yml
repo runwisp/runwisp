@@ -446,6 +446,42 @@ jobs:
         working-directory: npm/runwisp
         run: npm publish --access public --tag "${NPM_TAG}" --provenance
 
+  # Lists `runwisp mcp` in the official MCP Registry. The registry only takes an
+  # npm version that is already out, and its being down must not fail a release.
+  mcp-registry:
+    if: github.event_name == 'release' && !github.event.release.prerelease
+    name: Publish to the MCP Registry
+    needs: npm-publish-runwisp
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.release.tag_name }}
+          sparse-checkout: npm/runwisp
+          persist-credentials: false
+
+      - name: Download mcp-publisher
+        env:
+          VERSION: v1.8.68
+          SHA256: fa5afe0e023bebf4e009d22a719542de96854914d0337d4e619867196c31f362
+        run: |
+          curl -fsSL --proto "=https" -o mcp-publisher.tar.gz "https://github.com/modelcontextprotocol/registry/releases/download/${VERSION}/mcp-publisher_linux_amd64.tar.gz"
+          echo "${SHA256}  mcp-publisher.tar.gz" | sha256sum -c -
+          tar xzf mcp-publisher.tar.gz mcp-publisher
+
+      - name: Publish
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          jq --arg v "${TAG#v}" '.version = $v | .packages[].version = $v' npm/runwisp/server.json > server.json
+          ./mcp-publisher wait-for-npm --timeout=10m server.json
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish
+
   # Unlike the other workspace packages, @runwisp/js ships compiled dist/
   # (Node won't strip types inside node_modules) and pins the runwisp binary
   # package of the same release, so it publishes after it, from a full checkout.

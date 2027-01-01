@@ -354,3 +354,34 @@ func TestRunStatusURLReachesTheRemoteDaemon(t *testing.T) {
 	assert.Contains(t, out, "worker (FATAL, 0/1 running)")
 	assert.Equal(t, int32(1), logins.Load(), "the stale session is replaced by one login")
 }
+
+// "Is anything down?" has to be answered by status alone, as on the overview.
+func TestRunStatus_ListsWhatNeedsAttention(t *testing.T) {
+	failed := &model.Run{ID: "01FAILED", CreatedAt: time.Now(), Status: model.PhaseEnded, IsFailure: true}
+	f := serveStatusSocket(t, serveTasks(http.NewServeMux(),
+		model.TaskResponse{Task: model.Task{Name: "import"}, LastRun: &model.Run{ID: "01AGAIN", Status: model.PhaseRunning}, LastEndedRun: failed},
+		model.TaskResponse{Task: model.Task{Name: "backup"}, LastRun: &model.Run{ID: "01OK"}},
+		model.TaskResponse{
+			Task: model.Task{Name: "web", Kind: model.KindService},
+			Service: &model.ServiceStatus{State: "degraded", DesiredInstances: 2, RunningInstances: 1,
+				Instances: []model.ServiceInstanceStatus{{State: model.ServiceInstanceRestarting, StartFails: 1}}},
+		},
+		model.TaskResponse{
+			Task: model.Task{Name: "fresh", Kind: model.KindService},
+			Service: &model.ServiceStatus{State: "degraded", DesiredInstances: 1,
+				Instances: []model.ServiceInstanceStatus{{State: model.ServiceInstanceRestarting}}},
+		},
+		model.TaskResponse{Task: model.Task{Name: "proxy", Kind: model.KindService}, ServiceStopped: true, Service: &model.ServiceStatus{State: model.ServiceStopped}},
+		fatalWorker(),
+	))
+
+	var buf bytes.Buffer
+	require.NoError(t, runStatus(t.Context(), &buf, f, remoteFlags{}, false))
+	out := buf.String()
+	assert.Contains(t, out, "runwisp logs 01FAILED -n 50")
+	assert.Contains(t, out, "proxy is stopped: runwisp start proxy")
+	assert.Contains(t, out, "web is restarting (1/2 running)")
+	assert.NotContains(t, out, "backup")
+	assert.NotContains(t, out, "fresh", "a first start is no reason for alarm")
+	assert.Equal(t, 1, strings.Count(out, "worker ("), "a service that gave up is listed once: %s", out)
+}

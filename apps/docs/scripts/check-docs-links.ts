@@ -57,6 +57,7 @@ const outboundRoots: ReadonlyArray<{ path: string; exts?: ReadonlyArray<string> 
 const generatedRoutes = new Set([
     "/agents/reference",
     "/agents/reference.md",
+    "/.well-known/agent-skills/runwisp/SKILL.md",
     "/llms.txt",
     "/config.schema.json",
     "/openapi.json",

@@ -45,6 +45,10 @@ curl -fsSL https://get.runwisp.com | sh
 
 从源码构建请参阅贡献指南中的 [Getting started](CONTRIBUTING.md#getting-started)。
 
+### 让 AI 智能体来操作
+
+Claude Code、Codex 等智能体可以替你安装 RunWisp、接管定时任务，之后你可以直接问它：昨晚哪些任务失败了，为什么。`npx skills add runwisp/runwisp` 让它学会这些命令，`runwisp mcp` 用来连接支持 MCP 的应用。详见 [Use RunWisp through an AI agent](https://docs.runwisp.com/reference/agents/)。
+
 <div align="center">
 <img alt="RunWisp 终端界面，通过 SSH 显示任务、实时输出和运行控制" src="apps/docs/src/assets/screenshots/tui-demo.webp" width="780">
 <p><em>在 SSH 会话中，终端界面集中展示任务状态、日志、历史记录和运行控制。</em></p>

@@ -118,8 +118,8 @@ if [ -n "$help_only" ]; then
 	starts_daemon=""
 else
 	case "$subcommand" in
-	validate | list | status | stop | reload | password | openapi | schema | \
-		import | run | tui | service | help | completion)
+	validate | list | status | runs | logs | mcp | stop | pause | resume | reload | \
+		password | openapi | schema | import | run | tui | service | help | completion)
 		starts_daemon=""
 		;;
 	esac

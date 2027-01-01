@@ -1,0 +1,28 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.runwisp/runwisp",
+  "title": "RunWisp",
+  "description": "Look up, search, run and control your cron jobs and services. Local, with a read-only mode.",
+  "websiteUrl": "https://docs.runwisp.com/reference/agents/",
+  "repository": {
+    "url": "https://github.com/runwisp/runwisp",
+    "source": "github"
+  },
+  "version": "0.0.0",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "runwisp",
+      "version": "0.0.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp"
+        }
+      ]
+    }
+  ]
+}

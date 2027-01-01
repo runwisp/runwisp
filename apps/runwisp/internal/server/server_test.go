@@ -216,6 +216,13 @@ func TestGetAllRuns_IsFailureQueryParam(t *testing.T) {
 	repo.AssertExpectations(t)
 }
 
+func TestGetAllRuns_RefusesUnknownStatus(t *testing.T) {
+	s, _, _, _ := setupServer(t)
+	w := authedReq(s, http.MethodGet, "/api/runs?status=timeout,success")
+	assert.Equal(t, http.StatusUnprocessableEntity, w.Code)
+	assert.Contains(t, w.Body.String(), `"value":"success"`)
+}
+
 // collapseSkips and streakId reach storage: the web UI lists a streak of
 // skipped runs once and expands it by its id.
 func TestGetAllRuns_SkipStreakParams(t *testing.T) {

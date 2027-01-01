@@ -107,7 +107,7 @@ export interface paths {
         };
         /**
          * Get local daemon identity (loopback/socket only)
-         * @description Returns the running daemon's datadir, config path, socket path, pid, version and fingerprint. Used by a second `runwisp` that hit a port conflict to discover and offer to connect to or stop this daemon. Always 403 over non-loopback TCP — the paths are local-only.
+         * @description Returns the path of the config file (runwisp.toml) and the running daemon's datadir, socket path, pid, version and fingerprint. Used by a second `runwisp` that hit a port conflict to discover and offer to connect to or stop this daemon. Always 403 over non-loopback TCP — the paths are local-only.
          */
         get: operations["getDaemonIdentity"];
         put?: never;
@@ -398,7 +398,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List all runs */
+        /** List past and current runs, newest first, with filters and sorting */
         get: operations["listRuns"];
         put?: never;
         post?: never;
@@ -789,7 +789,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List all tasks */
+        /** List all tasks and services with their schedule, next run and last run */
         get: operations["listTasks"];
         put?: never;
         post?: never;
@@ -1815,6 +1815,11 @@ export interface components {
             run: components["schemas"]["Run"];
         };
         RunFilter: {
+            /**
+             * Format: date-time
+             * @description Only runs still going, or ended at or after this time
+             */
+            activeSince?: string;
             /**
              * Format: date-time
              * @description Only runs created at or after this time
@@ -3663,13 +3668,15 @@ export interface operations {
                 createdAfter?: string;
                 /** @description Only runs created at or before this RFC3339 time */
                 createdBefore?: string;
+                /** @description Only runs still going, or ended at or after this RFC3339 time. Finds a long-lived run that failed since then, which createdAfter misses. */
+                activeSince?: string;
                 /** @description Only runs whose exit code is >= this (inclusive) */
                 exitCodeMin?: string;
                 /** @description Only runs whose exit code is <= this (inclusive) */
                 exitCodeMax?: string;
                 /** @description Only runs that are a retry (retry_attempt > 0) */
                 retriesOnly?: boolean;
-                /** @description Also match runs classified as a failure (per-task failures policy) */
+                /** @description Only failed runs, as each task's failures policy defines them. With status, runs that match either. */
                 isFailure?: boolean;
                 /** @description Field to sort by */
                 sortField?: "taskName" | "status" | "startedAt" | "exitCode" | "duration" | "createdAt" | "";
@@ -4118,9 +4125,9 @@ export interface operations {
     getLogPage: {
         parameters: {
             query?: {
-                /** @description Anchor line number; 0 is the first line, negative values count from end (default -1000) */
+                /** @description Anchor line number; 0 is the first line, negative values count from end (default -1000). Pass -50 for the last 50 lines. */
                 from?: number;
-                /** @description Max lines returned (default 1000) */
+                /** @description Max lines returned, counted forward from the from line (default 1000) */
                 limit?: number;
             };
             header?: never;
@@ -4610,6 +4617,10 @@ export interface operations {
                 case?: boolean;
                 /** @description Return only the first matching line of each run, to find which runs match */
                 firstPerRun?: boolean;
+                /** @description Only search runs still going, or ended at or after this RFC3339 time */
+                activeSince?: string;
+                /** @description Only search runs created at or before this RFC3339 time */
+                createdBefore?: string;
                 /** @description Max hits returned (default 200) */
                 limit?: number;
                 /** @description Opaque continuation token returned by a previous call */

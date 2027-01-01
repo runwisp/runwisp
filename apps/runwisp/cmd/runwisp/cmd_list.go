@@ -34,6 +34,7 @@ local runwisp.toml.`,
 	Example: `  runwisp list
   runwisp list --json   # tasks + schedules as JSON
   runwisp list --url https://rw.example.com`,
+	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runList(cmd.Context(), cmd.OutOrStdout(), flags, controlRemote, listJSON)
 	},

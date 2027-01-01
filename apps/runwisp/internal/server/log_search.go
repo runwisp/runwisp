@@ -14,6 +14,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/logsearch"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/logutil"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/storage"
 )
 
@@ -28,14 +29,16 @@ const (
 )
 
 type LogSearchInput struct {
-	TaskName      string `path:"taskName" minLength:"1" maxLength:"100" pattern:"^[a-zA-Z0-9._:-]+$" doc:"Task name"`
-	RunID         string `query:"runId" doc:"Restrict the search to one run (ULID). Empty searches every non-deleted run of the task."`
-	Q             string `query:"q" minLength:"1" maxLength:"1024" doc:"Substring (or regex when regex=true) to search for"`
-	Regex         bool   `query:"regex" doc:"Treat q as an RE2 regular expression"`
-	CaseSensitive bool   `query:"case" doc:"Match case-sensitively (default is case-insensitive)"`
-	FirstPerRun   bool   `query:"firstPerRun" doc:"Return only the first matching line of each run, to find which runs match"`
-	Limit         int    `query:"limit" minimum:"1" maximum:"1000" doc:"Max hits returned (default 200)"`
-	Cursor        string `query:"cursor" doc:"Opaque continuation token returned by a previous call"`
+	TaskName      string    `path:"taskName" minLength:"1" maxLength:"100" pattern:"^[a-zA-Z0-9._:-]+$" doc:"Task name"`
+	RunID         string    `query:"runId" doc:"Restrict the search to one run (ULID). Empty searches every non-deleted run of the task."`
+	Q             string    `query:"q" minLength:"1" maxLength:"1024" doc:"Substring (or regex when regex=true) to search for"`
+	Regex         bool      `query:"regex" doc:"Treat q as an RE2 regular expression"`
+	CaseSensitive bool      `query:"case" doc:"Match case-sensitively (default is case-insensitive)"`
+	FirstPerRun   bool      `query:"firstPerRun" doc:"Return only the first matching line of each run, to find which runs match"`
+	ActiveSince   time.Time `query:"activeSince" doc:"Only search runs still going, or ended at or after this RFC3339 time"`
+	CreatedBefore time.Time `query:"createdBefore" doc:"Only search runs created at or before this RFC3339 time"`
+	Limit         int       `query:"limit" minimum:"1" maximum:"1000" doc:"Max hits returned (default 200)"`
+	Cursor        string    `query:"cursor" doc:"Opaque continuation token returned by a previous call"`
 }
 
 // LogSearchHit mirrors logsearch.Hit, which keeps that package out of the OpenAPI
@@ -82,6 +85,8 @@ func (srv *Server) humaSearchLogs(ctx context.Context, input *LogSearchInput) (*
 			resumeRunID, firstN = cursor.RunID, cursor.NextN
 		}
 	}
+
+	boundary.ActiveSince, boundary.CreatedBefore = input.ActiveSince, input.CreatedBefore
 
 	rows, err := srv.resolveSearchRuns(ctx, input, boundary)
 	if err != nil {
@@ -162,6 +167,13 @@ func (srv *Server) resolveSearchRuns(ctx context.Context, input *LogSearchInput,
 	runs, err := srv.opts.DB.ListLogSearchRuns(ctx, input.TaskName, LogSearchRunPageSize, boundary)
 	if err != nil {
 		return nil, mapDomainError(ctx, err, "Failed to list runs")
+	}
+	if _, configured := srv.runService.tasks.Get(input.TaskName); len(runs) == 0 && !configured {
+		// A removed task keeps its runs, so only one without any is unknown.
+		_, kept, err := srv.opts.DB.ListRuns(ctx, storage.RunQuery{Limit: 1, Filter: model.RunFilter{TaskName: input.TaskName}})
+		if err == nil && kept == 0 {
+			return nil, huma.Error404NotFound("Task not found")
+		}
 	}
 	return runs, nil
 }
