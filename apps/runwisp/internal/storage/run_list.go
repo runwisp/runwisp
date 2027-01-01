@@ -25,19 +25,23 @@ import (
 
 // runListOrderBy has the ORDER BY per column and direction. Each has an index
 // (migrations 0001, 0012, 0014), so the first page needs no sort.
+//
+// Pages of one list may use different plans, and ties must rank the same in all of
+// them. SQLite ends every index in the rowid, so that tiebreak costs nothing.
+// created_at goes without: its index ends in id, and nanosecond times don't tie.
 var runListOrderBy = map[string]string{
 	"createdAt_desc": "created_at DESC",
 	"createdAt_asc":  "created_at ASC",
-	"startedAt_desc": "COALESCE(started_at, created_at) DESC, created_at DESC",
-	"startedAt_asc":  "COALESCE(started_at, created_at) ASC, created_at ASC",
-	"taskName_desc":  "task_name DESC",
-	"taskName_asc":   "task_name ASC",
-	"status_desc":    "status DESC",
-	"status_asc":     "status ASC",
-	"exitCode_desc":  "exit_code DESC",
-	"exitCode_asc":   "exit_code ASC",
+	"startedAt_desc": "COALESCE(started_at, created_at) DESC, created_at DESC, rowid DESC",
+	"startedAt_asc":  "COALESCE(started_at, created_at) ASC, created_at ASC, rowid ASC",
+	"taskName_desc":  "task_name DESC, rowid DESC",
+	"taskName_asc":   "task_name ASC, rowid ASC",
+	"status_desc":    "status DESC, rowid DESC",
+	"status_asc":     "status ASC, rowid ASC",
+	"exitCode_desc":  "exit_code DESC, rowid DESC",
+	"exitCode_asc":   "exit_code ASC, rowid ASC",
 	// Equal durations (every run that never started is 0) rank newest first in
-	// both directions, so paging never repeats or drops a run.
+	// both directions.
 	"duration_desc": "COALESCE(julianday(ended_at) - julianday(started_at), 0) DESC, id DESC",
 	"duration_asc":  "COALESCE(julianday(ended_at) - julianday(started_at), 0) ASC, id DESC",
 }

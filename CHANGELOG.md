@@ -28,6 +28,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `runwisp import supervisord` keeps `%(ENV_X)s`, the `[supervisord]` environment, multi-line commands, stop waits over 8 seconds, and supervisord's defaults for settings you left out.
 - `runwisp import` names every setting it can't carry over, and values over RunWisp's limits no longer give a file that fails `runwisp validate`.
 - `runwisp import` says when it waits for input, and stops when the command piped into it printed nothing.
+- The live log and the saved log keep up when a program prints text that isn't UTF-8.
+- Coloured output keeps its colours in services that run for a long time, and lines without colour are saved without colour codes.
+- `GET /api/runs` returns every run once across pages when sorted by task name, status or exit code.
+- `runwisp import supervisord` keeps spaces inside quoted `environment` values.
+- `env_file` accepts files that start with a byte order mark, as some Windows editors save them, and a tab after `export`.
 
 ## [1.16.0] - 2026-12-30
 
