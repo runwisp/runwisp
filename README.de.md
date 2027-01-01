@@ -192,4 +192,6 @@ Die gemeinsamen Bibliotheken unter `packages/`, das Konfigurations-JSON-Schema u
 
 [runwisp.com](https://runwisp.com) · [Live-Demo](https://demo.runwisp.com) · [Dokumentation](https://docs.runwisp.com) · [Releases](https://runwisp.com/releases/) · [Fehler melden](https://github.com/runwisp/runwisp/issues)
 
+[<img src="https://cdn.simpleicons.org/bluesky" alt="Bluesky" height="20">](https://bsky.app/profile/runwisp.com) &nbsp;&nbsp; [<img src="https://cdn.simpleicons.org/mastodon" alt="Mastodon" height="20">](https://mstdn.plus/@runwisp) &nbsp;&nbsp; [<img src="https://cdn.simpleicons.org/x/808080" alt="X / Twitter" height="20">](https://x.com/runwisp)
+
 </div>

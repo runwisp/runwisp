@@ -192,4 +192,6 @@ RunWisp 守护进程和 Web 界面采用 GPL-3.0-or-later 许可证。简单来�
 
 [runwisp.com](https://runwisp.com) · [在线演示](https://demo.runwisp.com) · [文档](https://docs.runwisp.com) · [版本发布](https://runwisp.com/releases/) · [报告问题](https://github.com/runwisp/runwisp/issues)
 
+[<img src="https://cdn.simpleicons.org/bluesky" alt="Bluesky" height="20">](https://bsky.app/profile/runwisp.com) &nbsp;&nbsp; [<img src="https://cdn.simpleicons.org/mastodon" alt="Mastodon" height="20">](https://mstdn.plus/@runwisp) &nbsp;&nbsp; [<img src="https://cdn.simpleicons.org/x/808080" alt="X / Twitter" height="20">](https://x.com/runwisp)
+
 </div>

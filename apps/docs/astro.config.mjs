@@ -133,6 +133,11 @@ export default defineConfig({
                     label: "GitHub",
                     href: "https://github.com/runwisp/runwisp",
                 },
+                {
+                    icon: "mastodon",
+                    label: "Mastodon",
+                    href: "https://mstdn.plus/@runwisp",
+                },
             ],
             editLink: {
                 baseUrl: "https://github.com/runwisp/runwisp/edit/main/apps/docs/",
