@@ -48,7 +48,7 @@ func (srv *Server) registerInstanceRoute() {
 		Method:      http.MethodGet,
 		Path:        "/api/daemon/identity",
 		Summary:     "Get local daemon identity (loopback/socket only)",
-		Description: "Returns the running daemon's datadir, config path, socket path, pid, version and fingerprint. " +
+		Description: "Returns the path of the config file (runwisp.toml) and the running daemon's datadir, socket path, pid, version and fingerprint. " +
 			"Used by a second `runwisp` that hit a port conflict to discover and offer to connect to or stop this daemon. " +
 			"Always 403 over non-loopback TCP — the paths are local-only.",
 		Tags: []string{"System"},

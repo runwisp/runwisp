@@ -59,6 +59,16 @@ func TestOutputTail_SkipsEmptyLines(t *testing.T) {
 	assert.Equal(t, "real\ntail", got)
 }
 
+func TestOutputTail_FindsTextBeforeTrailingBlankLines(t *testing.T) {
+	path := writeLog(t, "start", "boom", "", "\x1b[0m", "", "", "")
+	assert.Equal(t, "start\nboom", NewOutputTail()(path, 3, 300))
+}
+
+func TestOutputTail_DropsColourCodes(t *testing.T) {
+	path := writeLog(t, "\x1b[31mred\x1b[0m", "\x1b[1;32mgreen\x1b[0m text")
+	assert.Equal(t, "red\ngreen text", NewOutputTail()(path, 3, 300))
+}
+
 func TestOutputTail_TruncatesToMaxBytesWithEllipsis(t *testing.T) {
 	long := strings.Repeat("X", 200)
 	path := writeLog(t, long, long)

@@ -5,9 +5,12 @@ package server
 
 import (
 	"net/http"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/events"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/storage"
@@ -132,15 +135,28 @@ type RunsQueryInput struct {
 	TriggeredBy   string    `query:"triggeredBy" enum:"cron,api,ui,cli,station,service,startup,hook," doc:"Filter by what triggered the run"`
 	CreatedAfter  time.Time `query:"createdAfter" doc:"Only runs created at or after this RFC3339 time"`
 	CreatedBefore time.Time `query:"createdBefore" doc:"Only runs created at or before this RFC3339 time"`
+	ActiveSince   time.Time `query:"activeSince" doc:"Only runs still going, or ended at or after this RFC3339 time. Finds a long-lived run that failed since then, which createdAfter misses."`
 	ExitCodeMin   string    `query:"exitCodeMin" pattern:"^-?[0-9]+$" doc:"Only runs whose exit code is >= this (inclusive)"`
 	ExitCodeMax   string    `query:"exitCodeMax" pattern:"^-?[0-9]+$" doc:"Only runs whose exit code is <= this (inclusive)"`
 	RetriesOnly   bool      `query:"retriesOnly" doc:"Only runs that are a retry (retry_attempt > 0)"`
 	// IsFailure is the same as model.FailureStatusToken in Status.
-	IsFailure     bool   `query:"isFailure" doc:"Also match runs classified as a failure (per-task failures policy)"`
+	IsFailure     bool   `query:"isFailure" doc:"Only failed runs, as each task's failures policy defines them. With status, runs that match either."`
 	SortField     string `query:"sortField" enum:"taskName,status,startedAt,exitCode,duration,createdAt," doc:"Field to sort by"`
 	SortDirection string `query:"sortDirection" enum:"asc,desc," doc:"Sort direction"`
 	Search        string `query:"search" doc:"Search query"`
 	CollapseSkips bool   `query:"collapseSkips" doc:"List each streak of consecutive skipped runs once, as its newest run with skipStreak set; total counts streaks once"`
+}
+
+// Resolve refuses a status no run can have, which would otherwise read as "no
+// such runs".
+func (q *RunsQueryInput) Resolve(huma.Context) []error {
+	known := model.RunStatuses()
+	for tok := range strings.SplitSeq(q.Status, ",") {
+		if tok = strings.TrimSpace(tok); tok != "" && !slices.Contains(known, tok) {
+			return []error{&huma.ErrorDetail{Location: "query.status", Value: tok, Message: "expected any of " + strings.Join(known, ", ")}}
+		}
+	}
+	return nil
 }
 
 // toRunQuery leaves a field unset when it doesn't parse. The huma tags already
@@ -165,6 +181,9 @@ func (q *RunsQueryInput) toRunQuery() storage.RunQuery {
 	if !q.CreatedBefore.IsZero() {
 		before := q.CreatedBefore
 		filter.CreatedBefore = &before
+	}
+	if !q.ActiveSince.IsZero() {
+		filter.ActiveSince = &q.ActiveSince
 	}
 	// Strings, so an absent bound differs from 0. The pattern tag guarantees an
 	// integer.

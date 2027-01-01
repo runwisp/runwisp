@@ -1197,10 +1197,27 @@ func TestCronOutputRedirectIsNoted(t *testing.T) {
 	for cmd, want := range map[string]string{
 		"/bin/job 2>/tmp/err":       "/tmp/err",
 		"/bin/job &>out.log":        "out.log",
+		"/bin/job 2>/dev/null >> x": "x",
+		"/bin/job2>x 2>err":         "x",
+		`echo "((" > z`:             "z",
 		"/bin/job > /dev/null 2>&1": "/dev/null",
 		"/bin/job 2>&1":             "",
 		"/bin/job < input.txt":      "",
 		"/bin/job --level 2":        "",
+
+		"/bin/job >> /var/log/e-$(date +%Y-%m-%d).log 2>&1": "/var/log/e-$(date +%Y-%m-%d).log",
+		"/bin/job >> $HOME/log/`date +%F`.log":              "$HOME/log/`date +%F`.log",
+		`/bin/job >> "/var/log/my app.log" 2>&1`:            "/var/log/my app.log",
+		`/bin/job >> "$DIR"/my\ app.log`:                    `"$DIR"/my\ app.log`,
+		`/bin/job>out.log;next`:                             "out.log",
+		"(cd /srv && ./job >/var/log/job.log)":              "/var/log/job.log",
+		`echo "a > b"`:                                      "",
+		`echo 'a > b' "it's > $(x ")" > y)" && echo done`:   "",
+		"n=$((a > b)); x=$(job > /tmp/inner); echo \\> $n":  "",
+		"/bin/job # > old.log":                              "",
+		"/bin/job > >(tee x)":                               "",
+		"mysql <<SQL\nselect * from t where a > 5\nSQL":     "",
+		`/bin/job "unclosed > x`:                            "",
 	} {
 		if got := OutputRedirect(cmd); got != want {
 			t.Errorf("OutputRedirect(%q) = %q, want %q", cmd, got, want)

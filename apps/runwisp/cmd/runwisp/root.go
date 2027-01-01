@@ -17,6 +17,7 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/clilog"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/config"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/datadir"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/textutil"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/version"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
@@ -42,6 +43,10 @@ type Flags struct {
 	logLevelRaw  string
 	logFormatRaw string
 
+	// PathArgs repeats the path flags given on the command line (" --data /srv/rw"),
+	// so a command suggested to the user reaches the same daemon.
+	PathArgs string
+
 	LogLevel  slog.Level
 	LogFormat clilog.Format
 }
@@ -65,8 +70,11 @@ Tasks are defined in runwisp.toml (the sole source of truth). Machine-readable
 surfaces for scripts and AI agents:
   runwisp schema           JSON Schema for runwisp.toml (also at ` + config.SchemaURL + `)
   runwisp validate --json  validate a config; errors carry key/line/column
-  runwisp run <t> --json  run a task and print its outcome as JSON
+  runwisp run <t> --json   run a task and print its outcome as JSON
+  runwisp runs --json      past runs, filtered and sorted
+  runwisp logs <t> --grep  search the output of every kept run
   runwisp status --json    daemon + task snapshot as JSON
+  runwisp mcp              MCP server for AI apps without a shell
   runwisp openapi          the REST API's OpenAPI 3.1 spec
 On a box that already runs cron: runwisp takeover retires cron and adopts its jobs.
 Machine-readable reference for agents: https://docs.runwisp.com/llms.txt`,
@@ -90,10 +98,21 @@ func resolveFlags(cmd *cobra.Command) error {
 	if err := resolvePortConfig(cmd); err != nil {
 		return err
 	}
+	flags.PathArgs = pathArgs(cmd)
 	// By path: naming the command variables here would be an initialization cycle.
 	path := cmd.CommandPath()
 	resolvePathDefaults(os.Geteuid(), path == "runwisp service install" || path == "runwisp takeover")
 	return nil
+}
+
+func pathArgs(cmd *cobra.Command) string {
+	var b strings.Builder
+	for _, name := range []string{"config", "data", "socket"} {
+		if flag := cmd.Flag(name); flag != nil && flag.Changed {
+			b.WriteString(" --" + name + " " + textutil.ShellWord(flag.Value.String()))
+		}
+	}
+	return b.String()
 }
 
 func init() {
@@ -116,9 +135,10 @@ func init() {
 
 	rootCmd.AddCommand(
 		daemonCmd, stationCmd, tuiCmd, validateCmd, sdkCronCmd, importCmd,
-		promoteCmd, listCmd, runCmd, statusCmd, logsCmd, startCmd,
+		promoteCmd, listCmd, runCmd, runsCmd, statusCmd, logsCmd, startCmd,
 		stopCmd, restartCmd, pauseCmd, resumeCmd, reloadCmd, passwordCmd,
 		openapiCmd, schemaCmd, serviceCmd, takeoverCmd, demoCmd, upgradeCmd,
+		mcpCmd,
 	)
 
 	installAgentHelpPointer(rootCmd, func() bool { return term.IsTerminal(int(os.Stdout.Fd())) })

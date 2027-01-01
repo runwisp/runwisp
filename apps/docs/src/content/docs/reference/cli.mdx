@@ -216,7 +216,8 @@ Checks that the daemon is up, prints a short summary, and warns when
 [Web UI address](/configuration/daemon/#external_url) notifications link to,
 and whether it is configured or detected. It also lists services that went
 [FATAL](/configuration/services/#when-a-service-cant-start-fatal), with the
-`runwisp start` command that brings them back. Exits non-zero if the daemon
+`runwisp start` command that brings them back, services that are stopped or restarting, and
+tasks whose last run failed. Exits non-zero if the daemon
 isn't running.
 
 | Flag         | Description                                                                                                                             |
@@ -227,9 +228,49 @@ isn't running.
 
 For "will the daemon start on boot?", use [`service status`](#runwisp-service-status).
 
+### `runwisp runs`
+
+**since**: `1.17`
+
+```bash
+runwisp runs
+runwisp runs backup -n 1
+runwisp runs --failed --since 24h
+runwisp runs --since 7d --trigger cron --sort duration -n 5
+runwisp runs 01J8Z3K9QK6VN8XG2R5F7T1C4M
+```
+
+Lists past and current runs, newest first, with how each ended, when it started
+and how long it took. With a run ID, it lists that run. Needs a running daemon.
+
+A service's run lasts as long as the service, so add `--trigger cron` to compare
+the durations of scheduled tasks. `(retry 1)` marks the first retry of a failed
+run. Consecutive skipped runs share one row.
+
+In a script, use `--json`, since the table can change between versions. It lists
+each skipped run on its own.
+
+| Flag            | Description                                                                                                         |
+| --------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `--failed`      | Only runs that count as failed, for any reason.                                                                     |
+| `--status`      | Only runs with exactly this status or end reason, such as `running`, `timeout` or `skipped`. Comma-separated.       |
+| `--since`       | Runs still going, or ended at or after this time: an age (`24h`, `7d`), a date (`2027-01-31`), or an RFC 3339 time. |
+| `--until`       | Runs created up to this time. Same formats as `--since`.                                                            |
+| `--trigger`     | Only runs started by `cron`, `api`, `ui`, `cli`, `station`, `service`, `startup` or `hook`.                         |
+| `--sort`        | `created` (default, newest first) or `duration` (longest first, runs that haven't ended last).                      |
+| `-n`, `--limit` | How many runs to show. Default: 20, at most 1000.                                                                   |
+| `--json`        | Print one document with `total` and `runs`. A run has the fields of [`listRuns`](/api/) in the REST API.            |
+| `--url`         | Read from a remote daemon at this URL. Env: `RUNWISP_URL`.                                                          |
+| `--password`    | Password for `--url`. Env: `RUNWISP_PASSWORD`.                                                                      |
+
+| Exit code | Meaning                                                                     |
+| --------- | --------------------------------------------------------------------------- |
+| `0`       | The runs were read, however they ended, also when none match.               |
+| `1`       | They couldn't be read, or the task, run ID or a flag's value doesn't exist. |
+
 ### JSON output
 
-`validate`, `list`, `status`, and `run` accept `--json`. Every document has a
+`validate`, `list`, `status`, `runs`, and `run` accept `--json`. Every document has a
 `schemaVersion`; within one version, fields are only ever added. A failure still
 exits non-zero and still prints JSON, with an `error` or `errors` field.
 
@@ -253,15 +294,18 @@ timeout), the exit code is 1.
 Without `--url`, it sends the run to the local daemon if one is running,
 otherwise it runs the task inside the CLI process.
 
-| Flag           | Description                                                                                              |
-| -------------- | -------------------------------------------------------------------------------------------------------- |
-| `--param k=v`  | Set a [parameter](/concepts/parameters/). Repeatable. Unset parameters use their default. Since 1.0.1.   |
-| `--daemon`     | Require a running daemon.                                                                                |
-| `--standalone` | Require no daemon; run in-process.                                                                       |
-| `--json`       | Print the outcome as one JSON document on stdout; log lines go to stderr.                                |
-| `--url`        | Run on a remote daemon at this URL. Env: `RUNWISP_URL`. See [Remote triggers](/recipes/remote-trigger/). |
-| `--password`   | Password for `--url`. Env: `RUNWISP_PASSWORD`.                                                           |
-| `--detach`     | With `--url`, print the run ID and exit without following the output.                                    |
+<kbd>Ctrl</kbd>+<kbd>C</kbd> stops the run and exits with 130. To start a run and leave it going,
+use `--detach`. If the daemon can't be followed any longer, the exit code is 1.
+
+| Flag           | Description                                                                                                 |
+| -------------- | ----------------------------------------------------------------------------------------------------------- |
+| `--param k=v`  | Set a [parameter](/concepts/parameters/). Repeatable. Unset parameters use their default. Since 1.0.1.      |
+| `--daemon`     | Require a running daemon.                                                                                   |
+| `--standalone` | Require no daemon; run in-process.                                                                          |
+| `--json`       | Print the outcome as one JSON document on stdout; log lines go to stderr.                                   |
+| `--url`        | Run on a remote daemon at this URL. Env: `RUNWISP_URL`. See [Remote triggers](/recipes/remote-trigger/).    |
+| `--password`   | Password for `--url`. Env: `RUNWISP_PASSWORD`.                                                              |
+| `--detach`     | Print the run ID and exit without following the output. Needs a running daemon. Without `--url` since 1.17. |
 
 ```json
 {
@@ -290,6 +334,7 @@ runwisp logs backup
 runwisp logs backup -n 50 | grep -i error
 runwisp logs -f web worker
 runwisp logs -f '*'
+runwisp logs '*' --grep 'disk full'
 runwisp logs 01J8Z3K9QK6VN8XG2R5F7T1C4M -n +20
 ```
 
@@ -308,13 +353,15 @@ How each finished run ended is printed to stderr.
 The exit code says whether the logs could be shown. Use
 [`runwisp run`](#runwisp-run) to exit with a task's exit code.
 
-| Flag             | Description                                                                                                                               |
-| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `-n`, `--lines`  | `N` prints the last N lines of each run, `+N` the first N. Default: all lines, or 10 with `-f`.                                           |
-| `-f`, `--follow` | Keep printing new output. With a name or glob, also follow new runs of the matching tasks until Ctrl+C. With run IDs, exit when they end. |
-| `--json`         | Print one JSON object per line on stdout, including stderr lines.                                                                         |
-| `--url`          | Read from a remote daemon at this URL. Env: `RUNWISP_URL`.                                                                                |
-| `--password`     | Password for `--url`. Env: `RUNWISP_PASSWORD`.                                                                                            |
+| Flag                 | Description                                                                                                                                                                                     |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `-n`, `--lines`      | `N` prints the last N lines of each run, `+N` the first N. Default: all lines, or 10 with `-f`.                                                                                                 |
+| `-f`, `--follow`     | Keep printing new output. With a name or glob, also follow new runs of the matching tasks until Ctrl+C. With run IDs, exit when they end.                                                       |
+| `--grep`             | Since 1.17. Search all kept runs of the targets instead of printing them, newest run first. Takes an RE2 pattern and ignores case; `(?-i)` respects it. `-n` limits the matches, 50 by default. |
+| `--since`, `--until` | Since 1.17. With `--grep`, only search the runs these pick in [`runwisp runs`](#runwisp-runs).                                                                                                  |
+| `--json`             | Print one JSON object per line on stdout, including stderr lines.                                                                                                                               |
+| `--url`              | Read from a remote daemon at this URL. Env: `RUNWISP_URL`.                                                                                                                                      |
+| `--password`         | Password for `--url`. Env: `RUNWISP_PASSWORD`.                                                                                                                                                  |
 
 With `--json`, each log line is a `line` record, and a run that ends adds an
 `end` record with the same fields as [`run --json`](#runwisp-run). `ts` is
@@ -623,6 +670,31 @@ or binary changed since install.
 | `--local` | Use the per-user unit when both exist. |
 
 ## Other commands
+
+### `runwisp mcp`
+
+**since**: `1.17`
+
+```bash
+runwisp mcp
+runwisp mcp --read-only
+```
+
+Serves RunWisp to an AI app over the
+[Model Context Protocol](https://modelcontextprotocol.io) on stdin and stdout.
+The app starts the command itself; see
+[Connect over MCP](/reference/agents/#connect-over-mcp). Needs a running daemon.
+
+The tools are the operations of the [REST API](/api/), with the same
+names and parameters: `listRuns`, `getLogPage`, `searchLogs`, `runTask` and so
+on. Left out are live streams, signing in, [hooks](/recipes/remote-trigger/), and
+replying to an agent that runs as a task, which is up to you.
+
+| Flag          | Description                                            |
+| ------------- | ------------------------------------------------------ |
+| `--read-only` | Offer only the tools that look things up.              |
+| `--url`       | Serve a remote daemon at this URL. Env: `RUNWISP_URL`. |
+| `--password`  | Password for `--url`. Env: `RUNWISP_PASSWORD`.         |
 
 ### `runwisp upgrade`
 

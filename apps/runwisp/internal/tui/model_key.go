@@ -141,6 +141,8 @@ func (m Model) delegateKeyToFocusedView(msg tea.KeyPressMsg) (tea.Model, tea.Cmd
 		return m, m.applySidebarSelectionChange(page, prevTask)
 	case m.execView != nil:
 		m.execView.Update(msg)
+		key := msg.String()
+		m.execView.ToStart = (key == "g" || key == "home") && m.execView.Pane.NeedsOlder()
 		return m, m.maybeLoadOlderLogs()
 	case page == uikit.PageInfo:
 		m.infoView.Update(msg)

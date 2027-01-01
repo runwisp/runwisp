@@ -1,5 +1,6 @@
 {
   "name": "runwisp",
+  "mcpName": "io.github.runwisp/runwisp",
   "version": "0.0.0-bootstrap.0",
   "description": "Open-source cron replacement and process supervisor with a built-in web UI. A modern alternative to crond and supervisord.",
   "license": "GPL-3.0-or-later",
@@ -19,7 +20,9 @@
     "scheduler",
     "process-supervisor",
     "task-runner",
-    "supervisord"
+    "supervisord",
+    "mcp",
+    "ai-agents"
   ],
   "bin": {
     "runwisp": "bin/runwisp"

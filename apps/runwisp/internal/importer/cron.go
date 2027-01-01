@@ -426,9 +426,9 @@ func (cp *crontabParser) importJob(line string) bool {
 	}
 	if target := OutputRedirect(run); target != "" {
 		ref.note(NoteOutputRedirected,
-			"its output goes to "+target+", so RunWisp can't show it in the run's log. "+
+			"it sends output to "+target+", and RunWisp can't show that part in the run's log. "+
 				"Remove the redirect to capture it.")
-		b.lead = append(b.lead, "Output goes to "+target+"; RunWisp can't show it. Remove the redirect to capture it.")
+		b.lead = append(b.lead, "Output goes to "+target+"; RunWisp can't show that part. Remove the redirect to capture it.")
 	}
 	cp.noteProgramNotOnPath(&b, ref, run)
 	if description != "" {

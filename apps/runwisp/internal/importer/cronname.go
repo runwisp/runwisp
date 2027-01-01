@@ -4,6 +4,7 @@
 package importer
 
 import (
+	"cmp"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -282,26 +283,110 @@ func isRedirect(t string) bool {
 	return i < len(t) && (t[i] == '>' || t[i] == '<')
 }
 
-// OutputRedirect returns the first file a command sends its stdout or stderr
-// to (`>> /var/log/x.log`, `2>/tmp/err`, `&>out`), or "". A duplication like
-// `2>&1` names no file, and input (`<`) is not output.
-// ponytail: splits on whitespace like the naming does, so a quoted "a > b"
-// reads as a redirect too; the note it feeds is only advice.
+// OutputRedirect returns the first file a command sends its stdout to
+// (`>> /var/log/x.log`, `&>out`), else the first for stderr (`2>/tmp/err`), or "".
+// A duplication like `2>&1` names no file, and input (`<`) is not output.
 func OutputRedirect(command string) string {
-	tokens := strings.Fields(command)
-	for i, t := range tokens {
-		if !isRedirect(t) || strings.Contains(t, "<") {
-			continue
-		}
-		target := strings.TrimLeft(strings.TrimLeft(t, "0123456789&"), ">")
-		if target == "" && i+1 < len(tokens) {
-			target = tokens[i+1]
-		}
-		if target = strings.TrimSuffix(target, ";"); target != "" && !strings.HasPrefix(target, "&") {
-			return target
+	stderrFile := ""
+	for i := 0; i < len(command); {
+		switch c := command[i]; {
+		case strings.HasPrefix(command[i:], "<<<"):
+			i += 3
+		case strings.HasPrefix(command[i:], "<<"):
+			return stderrFile // what follows is the here-document's text
+		case c == '#' && (i == 0 || strings.IndexByte(" \t\n;", command[i-1]) >= 0):
+			n := strings.IndexByte(command[i:], '\n')
+			if n < 0 {
+				return stderrFile
+			}
+			i += n
+		case c == '>':
+			start, end := redirectTarget(command, i)
+			if end > start {
+				file := unquoteWord(command[start:end])
+				if !isStderrRedirect(command, i) {
+					return file
+				}
+				stderrFile = cmp.Or(stderrFile, file)
+			}
+			i = end
+		default:
+			i = skipShellUnit(command, i)
 		}
 	}
-	return ""
+	return stderrFile
+}
+
+// isStderrRedirect reports whether the `>` at i is that of `2>`. The 2 of
+// `job2>x` belongs to the word.
+func isStderrRedirect(s string, i int) bool {
+	return i > 0 && s[i-1] == '2' && (i == 1 || strings.IndexByte(" \t\n;&|()", s[i-2]) >= 0)
+}
+
+// redirectTarget returns the bounds of the file name after the `>` at i.
+func redirectTarget(s string, i int) (start, end int) {
+	i++
+	if i < len(s) && (s[i] == '>' || s[i] == '|') {
+		i++
+	}
+	for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+		i++
+	}
+	return i, wordEnd(s, i)
+}
+
+// wordEnd returns where the shell word at i ends. It is i for an operator, such
+// as the `&1` of `2>&1`.
+func wordEnd(s string, i int) int {
+	for i < len(s) {
+		inExpansion := s[i] == '(' && i > 0 && s[i-1] == '$'
+		if !inExpansion && strings.IndexByte(" \t\n;&|<>()", s[i]) >= 0 {
+			break
+		}
+		i = skipShellUnit(s, i)
+	}
+	return i
+}
+
+// skipShellUnit returns the index after the character at i, or after the whole
+// quoted string or `$(…)` that starts there. An unclosed one ends with s. The
+// parentheses of a subshell are plain characters: its redirects count.
+func skipShellUnit(s string, i int) int {
+	var closing byte
+	switch c := s[i]; {
+	case c == '\\':
+		return min(i+2, len(s))
+	case c == '\'':
+		if n := strings.IndexByte(s[i+1:], c); n >= 0 {
+			return i + n + 2
+		}
+		return len(s)
+	case c == '"', c == '`':
+		closing = c
+	case c == '(' && i > 0 && strings.IndexByte("$<>(", s[i-1]) >= 0:
+		closing = ')'
+	default:
+		return i + 1
+	}
+	for j := i + 1; j < len(s); {
+		switch {
+		case s[j] == closing:
+			return j + 1
+		case closing == '"' && (s[j] == '\'' || s[j] == '(' && s[j-1] != '$'), closing == '`' && s[j] != '\\':
+			j++
+		default:
+			j = skipShellUnit(s, j)
+		}
+	}
+	return len(s)
+}
+
+// unquoteWord drops the quotes of a word that is one quoted string.
+func unquoteWord(w string) string {
+	if (w[0] == '"' || w[0] == '\'') && len(w) > 1 && w[len(w)-1] == w[0] && skipShellUnit(w, 0) == len(w) {
+		return w[1 : len(w)-1]
+	}
+	return w
 }
 
 // devNullTail matches a trailing redirect of both stdout and stderr to /dev/null,

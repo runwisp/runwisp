@@ -938,16 +938,20 @@ FROM runs
 WHERE task_name = ?1 AND deleted_at IS NULL
   AND (created_at, id) <= (COALESCE(CAST(?2 AS TEXT), X'FF'), CAST(?3 AS TEXT))
   AND (CAST(?4 AS INTEGER) = 1 OR id != ?3)
+  AND (COALESCE(ended_at, '9') >= ?5 OR ?5 IS NULL)
+  AND (created_at <= ?6 OR ?6 IS NULL)
 ORDER BY created_at DESC, id DESC
-LIMIT ?5
+LIMIT ?7
 `
 
 type ListLogSearchRunsParams struct {
-	TaskName        string  `json:"task_name"`
-	CreationKey     *string `json:"creation_key"`
-	BoundaryID      string  `json:"boundary_id"`
-	IncludeBoundary int64   `json:"include_boundary"`
-	RowsLimit       int64   `json:"rows_limit"`
+	TaskName        string     `json:"task_name"`
+	CreationKey     *string    `json:"creation_key"`
+	BoundaryID      string     `json:"boundary_id"`
+	IncludeBoundary int64      `json:"include_boundary"`
+	ActiveSince     *time.Time `json:"active_since"`
+	CreatedBefore   *time.Time `json:"created_before"`
+	RowsLimit       int64      `json:"rows_limit"`
 }
 
 type ListLogSearchRunsRow struct {
@@ -965,6 +969,8 @@ func (q *Queries) ListLogSearchRuns(ctx context.Context, arg ListLogSearchRunsPa
 		arg.CreationKey,
 		arg.BoundaryID,
 		arg.IncludeBoundary,
+		arg.ActiveSince,
+		arg.CreatedBefore,
 		arg.RowsLimit,
 	)
 	if err != nil {

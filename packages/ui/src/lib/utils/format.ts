@@ -45,6 +45,15 @@ export function formatRelativeTime(
 }
 
 /**
+ * "N units ago" for something that already happened. A `now` from a clock that
+ * only ticks now and then can lag behind the event; that reads "just now".
+ */
+export function formatTimeAgo(date: string | number | Date, now: Date = new Date()): string {
+    if (now.getTime() - new Date(date).getTime() < 1000) return "just now";
+    return formatRelativeTime(date, now);
+}
+
+/**
  * Compact age of a past `date` for dense rows and live labels: "45s", "5m",
  * "3h", "2d". Each unit floors; a future date reads "0s".
  */

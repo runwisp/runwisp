@@ -43,9 +43,9 @@ type defaultsWire struct {
 
 func (w *defaultsWire) toDefaults() (Defaults, error) {
 	var err error
-	timeout := parseField(&err, "defaults.timeout", parseDuration, w.Timeout)
-	jitter := parseField(&err, "defaults.jitter", parseDuration, w.Jitter)
-	warnAfter := parseField(&err, "defaults.warn_after", parseDuration, w.WarnAfter)
+	timeout := parseField(&err, "defaults.timeout", ParseDuration, w.Timeout)
+	jitter := parseField(&err, "defaults.jitter", ParseDuration, w.Jitter)
+	warnAfter := parseField(&err, "defaults.warn_after", ParseDuration, w.WarnAfter)
 	keepFor := parseField(&err, "defaults.keep_for", parseKeepFor, w.KeepFor)
 	keepRuns := parseField(&err, "defaults.keep_runs", parseKeepRuns, w.KeepRuns)
 	keepSkips := parseField(&err, "defaults.keep_skips", parseKeepRuns, w.KeepSkips)
@@ -144,7 +144,7 @@ type daemonWire struct {
 }
 
 func (w *daemonWire) toDaemon() (Daemon, error) {
-	shutdown, err := parseDuration(w.ShutdownTimeout)
+	shutdown, err := ParseDuration(w.ShutdownTimeout)
 	if err != nil {
 		return Daemon{}, fmt.Errorf("invalid daemon.shutdown_timeout: %w", err)
 	}

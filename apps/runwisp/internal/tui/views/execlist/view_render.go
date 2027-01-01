@@ -116,7 +116,19 @@ func (v *ExecView) renderTitleRow(w int) string {
 	}
 	idTag := idStyle.Render(uikit.ShortRunID(v.Run.ID))
 
-	taskLabel := model.InstanceLabel(v.Run.TaskName, v.Run.InstanceIndex, v.InstanceCount)
+	headerRight := statusBadge + bgLight.Render("  ")
+	if v.Run.Status == model.PhaseEnded && v.Run.ExitCode() > 0 {
+		headerRight = bgLight.Foreground(uikit.ColorError).Render("exit "+strconv.Itoa(v.Run.ExitCode())+"  ") + headerRight
+	} else if v.Run.NeverStarted() {
+		headerRight = bgLight.Foreground(uikit.ColorError).Render("didn't start  ") + headerRight
+	}
+
+	// A long name gives way, never the run's outcome. 7 is the gaps around the
+	// back button, the name and the ID.
+	taskLabel := uikit.TruncateToWidth(
+		model.InstanceLabel(v.Run.TaskName, v.Run.InstanceIndex, v.InstanceCount),
+		max(w-lipgloss.Width(backBtn)-lipgloss.Width(idTag)-lipgloss.Width(headerRight)-7, 4),
+	)
 	headerLeft := bgLight.Render("  ") +
 		backBtn +
 		bgLight.Render("  ") +
@@ -126,12 +138,6 @@ func (v *ExecView) renderTitleRow(w int) string {
 	headerLeft = headerLeft + idTag
 	idX1 := uikit.SidebarWidth + lipgloss.Width(headerLeft)
 	v.headerLayout.add(HeaderFocusID, idX0, idX1, 1)
-	headerRight := statusBadge + bgLight.Render("  ")
-	if v.Run.Status == model.PhaseEnded && v.Run.ExitCode() > 0 {
-		headerRight = bgLight.Foreground(uikit.ColorError).Render("exit "+strconv.Itoa(v.Run.ExitCode())+"  ") + headerRight
-	} else if v.Run.NeverStarted() {
-		headerRight = bgLight.Foreground(uikit.ColorError).Render("didn't start  ") + headerRight
-	}
 	for _, usage := range v.usageTexts() {
 		withUsage := bgLight.Foreground(uikit.ColorTextMuted).Render(usage+"  ") + headerRight
 		if lipgloss.Width(headerLeft)+lipgloss.Width(withUsage)+1 <= w {

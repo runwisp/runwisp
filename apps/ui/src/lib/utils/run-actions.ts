@@ -74,6 +74,8 @@ interface RunActionsOptions {
     onOptimisticRemove: (ids: string[]) => void;
     /** Splice runs back in, undo, or rollback after a failed delete. */
     onOptimisticRestore: (runs: Run[]) => void;
+    /** Reload the list, when runs it never loaded were deleted or restored. */
+    onReload: () => void;
     /** Notified with the removed ids so a page can drop a now-stale selection. */
     onRemoved?: (removedIds: Set<string>) => void;
 }
@@ -103,12 +105,14 @@ export function createRunActions(opts: RunActionsOptions) {
                 toast.info("No runs deleted");
                 return;
             }
+            if (selector.matchAll === true) opts.onReload();
             const restoreSelector: RunSelector = { matchAll: false, ids: deleted };
             toast.success(count === 1 ? "Run deleted" : `${String(count)} runs deleted`, {
                 duration: UNDO_MS,
                 action: {
                     label: "Undo",
-                    onClick: () => void undoDelete(restoreSelector, snapshot),
+                    onClick: () =>
+                        void undoDelete(restoreSelector, snapshot, selector.matchAll === true),
                 },
             });
         } catch (err) {
@@ -117,12 +121,13 @@ export function createRunActions(opts: RunActionsOptions) {
         }
     }
 
-    async function undoDelete(selector: RunSelector, snapshot: Run[]) {
+    async function undoDelete(selector: RunSelector, snapshot: Run[], reload: boolean) {
         try {
             await runsApi.bulkRestore(selector);
             // Restore optimistically, SSE run.updated will also splice them
             // back in if not already.
             opts.onOptimisticRestore(snapshot);
+            if (reload) opts.onReload();
         } catch (err) {
             toast.error(extractErrorMessage(err, "Failed to restore runs"));
         }

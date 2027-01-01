@@ -19,6 +19,7 @@ type RunFilter struct {
 	Search        string     `json:"search,omitempty"            doc:"Search query against task_name / id"`
 	CreatedAfter  *time.Time `json:"createdAfter,omitempty"     doc:"Only runs created at or after this time"`
 	CreatedBefore *time.Time `json:"createdBefore,omitempty"    doc:"Only runs created at or before this time"`
+	ActiveSince   *time.Time `json:"activeSince,omitempty"      doc:"Only runs still going, or ended at or after this time"`
 	TriggeredBy   string     `json:"triggeredBy,omitempty"   doc:"Filter by what triggered the run (cron/api/ui/cli/station/service/startup/hook)"`
 	// Inclusive bounds; either may be set alone.
 	ExitCodeMin *int `json:"exitCodeMin,omitempty" doc:"Only runs whose exit code is >= this (inclusive)"`
@@ -34,6 +35,15 @@ type RunFilter struct {
 // sync with FAILURE_STATUS_TOKEN in
 // packages/ui/src/lib/components/dashboard/run-filters.ts.
 const FailureStatusToken = "failure"
+
+// RunStatuses lists everything Status takes.
+func RunStatuses() []string {
+	all := []string{FailureStatusToken, string(PhasePending), string(PhaseRunning), string(PhaseEnded)}
+	for _, r := range AllEndReasons {
+		all = append(all, string(r))
+	}
+	return all
+}
 
 // RunSelector picks the runs of a bulk operation, in exactly one of two modes:
 //

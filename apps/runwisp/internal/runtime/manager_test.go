@@ -4,7 +4,9 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -1058,6 +1060,44 @@ func TestRetryFiresOnFailure(t *testing.T) {
 	})
 }
 
+// A retry that comes due while another run is going is recorded as skipped, not
+// logged as an error.
+func TestRetryOfBusyTaskIsNotLoggedAsAnError(t *testing.T) {
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelError})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	synctest.Test(t, func(t *testing.T) {
+		exec := new(testutil.MockExecutor)
+		jm := NewTaskManager(exec, events.NewEventBus(), time.Now)
+		defer jm.Shutdown()
+
+		task := &model.Task{
+			Name:          "task1",
+			Run:           "echo hi",
+			MaxConcurrent: 1,
+			OnOverlap:     model.PolicySkip,
+			RetryAttempts: 1,
+			RetryDelay:    new(time.Minute),
+		}
+		jm.UpsertTask(task)
+		exec.On("Execute", mock.Anything, task, mock.Anything).Return(&executor.ExecuteResult{ExitCode: 1}).Once()
+		exec.On("Execute", mock.Anything, task, mock.Anything).Run(func(mock.Arguments) {
+			time.Sleep(time.Hour)
+		}).Return(&executor.ExecuteResult{}).Once()
+
+		for range 2 {
+			_, err := jm.TriggerRunWithOptions("task1", TriggerRunOptions{TriggeredBy: model.TriggeredByAPI})
+			require.NoError(t, err)
+			time.Sleep(time.Second)
+		}
+		time.Sleep(2 * time.Hour)
+		exec.AssertNumberOfCalls(t, "Execute", 2)
+	})
+	assert.Empty(t, logs.String())
+}
+
 // TestRetrySkippedForStationRun pins the rule that station-triggered runs are
 // retried by the control plane, never by the local daemon.
 func TestRetrySkippedForStationRun(t *testing.T) {
@@ -1443,6 +1483,29 @@ func TestStopRunByExecutionID_DequeuesQueuedRun(t *testing.T) {
 		exec.ReleaseAll()
 		synctest.Wait()
 		assert.Zero(t, jm.GetActiveRunCount("task1"))
+		assert.Equal(t, 1, exec.Calls(), "the stopped run must not start")
+	})
+}
+
+// A queued run couldn't be stopped by its run ID, and started once the slot was free.
+func TestTerminateRun_DequeuesQueuedRun(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		jm, exec, eb := newGatedManager(t)
+		jm.UpsertTask(testTask("task1", model.PolicyQueue, 1))
+		failed := watchRuns(eb, events.EventRunFailed)
+
+		_, err := jm.TriggerRunWithOptions("task1", TriggerRunOptions{TriggeredBy: model.TriggeredByCLI})
+		require.NoError(t, err)
+		exec.WaitStarted(t)
+		queued, err := jm.TriggerRunWithOptions("task1", TriggerRunOptions{TriggeredBy: model.TriggeredByCLI})
+		require.NoError(t, err)
+
+		require.NoError(t, jm.TerminateRun(queued.ID))
+		failed.waitFor(t, 1)
+		assert.Equal(t, queued.ID, failed.snapshot()[0].ID)
+
+		exec.ReleaseAll()
+		synctest.Wait()
 		assert.Equal(t, 1, exec.Calls(), "the stopped run must not start")
 	})
 }

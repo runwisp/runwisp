@@ -9,10 +9,12 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/uikit"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/views/logpane"
+	"github.com/stretchr/testify/assert"
 )
 
 func newTestRun() *model.Run {
@@ -1304,5 +1306,25 @@ func TestExecView_HeaderShowsUsage(t *testing.T) {
 	ev.SetSize(40, 20)
 	if strings.Contains(ansi.Strip(ev.View()), "RAM 64 MB") {
 		t.Fatal("expected usage dropped on a very narrow header")
+	}
+}
+
+// A long task name used to push the exit code and status out of the header.
+func TestExecView_LongNameKeepsTheOutcomeInTheHeader(t *testing.T) {
+	for _, w := range []int{60, 80, 120} {
+		run := newTestRun()
+		run.TaskName = "nightly-database-backup-of-the-main-production-cluster"
+		run.Status = model.PhaseEnded
+		run.Exit = new(3)
+		ev := NewExecView(run)
+		ev.SetSize(w, 20)
+
+		title := ansi.Strip(strings.Split(ev.View(), "\n")[1])
+		assert.Contains(t, title, "nightly")
+		assert.Contains(t, title, "exit 3", "width %d", w)
+		id := uikit.ShortRunID(run.ID)
+		before, _, found := strings.Cut(title, id)
+		assert.True(t, found, "width %d: %q", w, title)
+		assert.Equal(t, HeaderFocusID, ev.HitAt(uikit.SidebarWidth+lipgloss.Width(before), 1))
 	}
 }

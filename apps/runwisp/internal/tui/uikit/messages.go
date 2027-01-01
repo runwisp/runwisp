@@ -169,6 +169,7 @@ type LogOlderLoadedMsg struct {
 	Total int64
 	// FirstAvailable is the lowest line a rotated log still holds.
 	FirstAvailable int64
+	Err            error
 }
 
 // LogTailLoadedMsg delivers the initial tail page for a run's log.

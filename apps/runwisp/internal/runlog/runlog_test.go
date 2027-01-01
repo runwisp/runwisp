@@ -35,6 +35,7 @@ func sampleRun(reason model.EndReason, exit int) *model.Run {
 		EndReason: new(reason),
 		StartedAt: &start,
 		EndedAt:   &end,
+		IsFailure: reason == model.ReasonFailed,
 	}
 }
 
@@ -141,6 +142,22 @@ func TestSubscribe_FailedShutdownReasonsDemoteToDebug(t *testing.T) {
 
 		bus.Publish(events.EventRunFailed, events.RunEvent{Run: sampleRun(model.ReasonDaemonStopped, -1)})
 		assert.Empty(t, buf.String(), "daemon shutdown terminations must not WARN at default verbosity")
+	})
+
+	t.Run("a skip that is no failure is INFO", func(t *testing.T) {
+		bus := events.NewEventBus()
+		buf := captureSlogInfo(t)
+		defer Subscribe(bus)()
+
+		run := sampleRun(model.ReasonSkipped, -1)
+		bus.Publish(events.EventRunFailed, events.RunEvent{Run: run})
+		assert.Contains(t, buf.String(), "level=INFO msg=\"run ended\"")
+		assert.NotContains(t, buf.String(), "failed")
+
+		// `failures` can make a skip count as one.
+		run.IsFailure = true
+		bus.Publish(events.EventRunFailed, events.RunEvent{Run: run})
+		assert.Contains(t, buf.String(), "level=WARN msg=\"run failed\"")
 	})
 
 	t.Run("ReasonFailed still WARNs", func(t *testing.T) {

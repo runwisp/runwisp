@@ -9,16 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Look up past runs from the command line.** `runwisp runs` filters by task, result, time and trigger, and sorts by duration. See [the docs](https://docs.runwisp.com/reference/cli/#runwisp-runs).
+- **Search the output of all your jobs** with `runwisp logs '*' --grep PATTERN`, from any time range with `--since` and `--until`.
+- **Use RunWisp through an AI agent.** `runwisp mcp` lets apps that speak MCP look up runs, search logs and control jobs, or only look with `--read-only`, and `npx skills add runwisp/runwisp` teaches your agent the commands. See [the docs](https://docs.runwisp.com/reference/agents/).
 - `runwisp import pm2 --env production` applies each app's `env_production`, and JSON ecosystem files may have comments.
 
 ### Changed
 
+- `runwisp status` lists tasks whose last run failed and services that are stopped or restarting.
+- `runwisp run --detach` works with the daemon on the same machine, without `--url`.
 - `runwisp import pm2` imports a cluster mode app as one copy, with PM2's number in a note, as separate processes can't share its port. See [From PM2](https://docs.runwisp.com/coming-from/pm2/#what-differs).
 - `runwisp stop` exits with 1 when no daemon runs, and names the data directory it looked in.
 - `runwisp list` says when no daemon answered, and which socket it tried.
 
 ### Fixed
 
+- Filtering runs by exit code 0 no longer lists runs that are still going.
+- The list of runs in the web UI keeps working when a run starts while you scroll to older ones.
+- The Docker image runs `logs`, `pause` and `resume` against another daemon without asking for a password setting and a config file first.
 - After `runwisp service install --local`, commands such as `status`, `logs` and `restart` find the service from any folder, and `runwisp service status` no longer reports drift right after the install.
 - `runwisp` commands inside a task or service reach the daemon that runs it, also in a container.
 - A daemon whose port is taken stops before it starts any app.
@@ -28,6 +36,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `runwisp import supervisord` keeps `%(ENV_X)s`, the `[supervisord]` environment, multi-line commands, stop waits over 8 seconds, and supervisord's defaults for settings you left out.
 - `runwisp import` names every setting it can't carry over, and values over RunWisp's limits no longer give a file that fails `runwisp validate`.
 - `runwisp import` says when it waits for input, and stops when the command piped into it printed nothing.
+- The live log and the saved log keep up when a program prints text that isn't UTF-8.
+- Coloured output keeps its colours in services that run for a long time, and lines without colour are saved without colour codes.
+- `GET /api/runs` returns every run once across pages when sorted by task name, status or exit code.
+- `runwisp import supervisord` keeps spaces inside quoted `environment` values.
+- `env_file` accepts files that start with a byte order mark, as some Windows editors save them, and a tab after `export`.
+- Ctrl+C during `runwisp run` stops the run and marks it as stopped, with or without a daemon. It exits with 130 instead of 0. Use `--detach` if you want the run to keep going.
+- Alerts show the actual error even when blank lines come after it, and no more color codes like `[31m`.
+- Stopping a run yourself, or skipping one because the last is still going, is no longer an error in the daemon's log.
+- `runwisp import cron` gets the log file right when its name has quotes or a `$(date)` in it.
+- You can scroll up in a fast live log or agent chat without it pulling you back down.
+- Wrapped log lines no longer overlap.
+- When you delete all runs matching a filter, they disappear from the list right away. Undo brings them back right away too.
+- Escape in a dropdown of the run dialog closes just the dropdown, not the whole dialog with everything you typed.
+- Checkboxes in the run dialog are no longer squeezed onto one line.
+- A long task name no longer hides the exit code in the TUI.
+- `g` in the TUI goes to the real start of a long log, once is enough. And if older lines fail to load, you can just try again.
+- TUI log search no longer says "No matches" while you're still typing.
+- Mistyped a param name? The error now lists the ones the task takes.
+- When a reload is rejected, it says you're still on the old config.
 
 ## [1.16.0] - 2026-12-30
 

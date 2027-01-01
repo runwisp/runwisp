@@ -594,7 +594,7 @@ func overrideField[V any](firstErr *error, what string, parse func(string) (V, e
 // parseOverrideDuration returns a pointer so an explicit "0s" stays distinct
 // from "not overridden".
 func parseOverrideDuration(raw string) (*time.Duration, error) {
-	d, err := parseDuration(raw)
+	d, err := ParseDuration(raw)
 	return &d, err
 }
 

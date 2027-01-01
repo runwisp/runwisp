@@ -205,6 +205,24 @@ func (c *Client) send(hc *http.Client, req *http.Request) (*http.Response, error
 	return resp, nil
 }
 
+// Call makes any request and returns at most limit bytes of the answer as they
+// are. Only ctx ends it, as an operation may hold the request until a run ends.
+func (c *Client) Call(ctx context.Context, method, path string, body []byte, limit int64) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, bytes.NewReader(body))
+	if err != nil {
+		return nil, fmt.Errorf("create request: %w", err)
+	}
+	if len(body) > 0 {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := c.send(c.streamClient, req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	return io.ReadAll(io.LimitReader(resp.Body, limit))
+}
+
 // HTTPStatusError is a non-2xx response of the daemon.
 type HTTPStatusError struct {
 	StatusCode int
@@ -230,11 +248,20 @@ func (e *HTTPStatusError) Detail() string {
 func (e *HTTPStatusError) problemDetail() string {
 	var problem struct {
 		Detail string `json:"detail"`
+		Errors []struct {
+			Message  string `json:"message"`
+			Location string `json:"location"`
+		} `json:"errors"`
 	}
 	if json.Unmarshal([]byte(e.Body), &problem) != nil {
 		return ""
 	}
-	return problem.Detail
+	// A failed validation says what was wrong only in here.
+	detail := problem.Detail
+	for _, e := range problem.Errors {
+		detail += "; " + e.Location + ": " + e.Message
+	}
+	return detail
 }
 
 func IsHTTPStatus(err error, code int) bool {

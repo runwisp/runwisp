@@ -13,7 +13,7 @@ import (
 
 func TestParseDuration(t *testing.T) {
 	t.Run("empty is zero", func(t *testing.T) {
-		d, err := parseDuration("")
+		d, err := ParseDuration("")
 		require.NoError(t, err)
 		assert.Equal(t, time.Duration(0), d)
 	})
@@ -24,7 +24,7 @@ func TestParseDuration(t *testing.T) {
 			"5m":    5 * time.Minute,
 			"2h30m": 2*time.Hour + 30*time.Minute,
 		} {
-			d, err := parseDuration(raw)
+			d, err := ParseDuration(raw)
 			require.NoError(t, err, raw)
 			assert.Equal(t, want, d, raw)
 		}
@@ -39,7 +39,7 @@ func TestParseDuration(t *testing.T) {
 			"2d": 2 * 24 * time.Hour,
 			"1w": 7 * 24 * time.Hour,
 		} {
-			d, err := parseDuration(raw)
+			d, err := ParseDuration(raw)
 			require.NoError(t, err, raw)
 			assert.Equal(t, want, d, raw)
 		}
@@ -47,7 +47,7 @@ func TestParseDuration(t *testing.T) {
 
 	t.Run("invalid input gets a hint, not Go's raw error", func(t *testing.T) {
 		for _, raw := range []string{"5 minutes", "bad", "10"} {
-			_, err := parseDuration(raw)
+			_, err := ParseDuration(raw)
 			require.Error(t, err, raw)
 			assert.Contains(t, err.Error(), "is not a valid duration", raw)
 			assert.Contains(t, err.Error(), `"2h30m"`, raw)

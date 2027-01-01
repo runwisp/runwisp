@@ -5,7 +5,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -60,9 +59,6 @@ func reloadRunningDaemon(ctx context.Context, f Flags, out io.Writer) error {
 
 	client := apiclient.NewUnix(localAPISocketPath(f))
 	result, err := client.Reload(ctx)
-	if _, ok := errors.AsType[*apiclient.HTTPStatusError](err); ok {
-		return fmt.Errorf("reload rejected, nothing changed: %w", err)
-	}
 	if err != nil {
 		return err
 	}

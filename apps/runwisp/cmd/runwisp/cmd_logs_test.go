@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -131,6 +132,11 @@ func (d *fakeLogDaemon) page(id string, from, limit int64) server.LogPageBody {
 	return body
 }
 
+func endedBefore(run model.Run, since string) bool {
+	at, err := time.Parse(time.RFC3339, since)
+	return err == nil && run.EndedAt != nil && run.EndedAt.Before(at)
+}
+
 func (d *fakeLogDaemon) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
@@ -144,7 +150,7 @@ func (d *fakeLogDaemon) handler() http.Handler {
 		limit, _ := strconv.Atoi(q.Get("limit"))
 		items := []model.Run{}
 		for _, run := range d.runs {
-			if !d.unlisted[run.ID] && (q.Get("status") == "" || string(run.Status) == q.Get("status")) &&
+			if !d.unlisted[run.ID] && !endedBefore(run, q.Get("activeSince")) && (q.Get("status") == "" || string(run.Status) == q.Get("status")) &&
 				(q.Get("taskName") == "" || run.TaskName == q.Get("taskName")) &&
 				(limit == 0 || len(items) < limit) {
 				items = append(items, run)
@@ -187,6 +193,42 @@ func (d *fakeLogDaemon) handler() http.Handler {
 		}
 		w.(http.Flusher).Flush()
 		<-r.Context().Done()
+	})
+	// One hit per page, so a caller has to follow the cursor: the number of hits
+	// it already got.
+	mux.HandleFunc("GET /api/tasks/{name}/log/search", func(w http.ResponseWriter, r *http.Request) {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		q := r.URL.Query()
+		re := regexp.MustCompile("(?i)" + q.Get("q"))
+		skip, _ := strconv.Atoi(q.Get("cursor"))
+		var hits []server.LogSearchHit
+		scanned := 0
+		for _, run := range d.runs {
+			if run.TaskName != r.PathValue("name") || (q.Get("runId") != "" && q.Get("runId") != run.ID) {
+				continue
+			}
+			if endedBefore(run, q.Get("activeSince")) {
+				continue
+			}
+			scanned++
+			for _, l := range d.lines[run.ID] {
+				if re.MatchString(l.Text) {
+					hits = append(hits, server.LogSearchHit{RunID: run.ID, N: l.N, Stream: l.Stream, Text: l.Text, TS: run.CreatedAt.UnixMilli()})
+				}
+			}
+		}
+		body := server.LogSearchBody{Items: []server.LogSearchHit{}}
+		if skip < len(hits) {
+			body.Items = hits[skip : skip+1]
+		}
+		if skip+1 < len(hits) {
+			body.NextCursor = strconv.Itoa(skip + 1)
+		}
+		if skip == 0 {
+			body.ScannedRuns = scanned
+		}
+		_ = json.NewEncoder(w).Encode(body)
 	})
 	mux.HandleFunc("GET /api/events/stream", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")

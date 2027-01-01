@@ -12,6 +12,25 @@ RunWisp is one Go binary. You list shell commands in `runwisp.toml`, and
 RunWisp runs them on a schedule or keeps them running, and records the output
 of every run. It runs on Linux, macOS, and WSL, on `x86_64` or `arm64`.
 
+## Set up with an AI agent
+
+Paste this into Claude Code, Codex, Cursor or any agent that can run commands on
+the machine:
+
+```text
+Set up RunWisp for me. Read all of
+https://docs.runwisp.com/.well-known/agent-skills/runwisp/SKILL.md
+and take me through its guided setup: look at what runs on this machine now,
+ask me what you need to know, and wait for my OK before you change anything.
+```
+
+It asks you a few questions first, such as whether to use Docker, which of your
+existing jobs to move, and where to send failures. Then it does
+the steps below for you. See
+[Use RunWisp through an AI agent](/reference/agents/).
+
+To set it up yourself, start here.
+
 ## 1. Install
 
 <Tabs syncKey="install-method">

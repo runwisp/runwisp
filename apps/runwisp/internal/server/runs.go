@@ -44,11 +44,11 @@ func (srv *Server) registerProtectedHumaRoutes(r chi.Router) {
 
 	huma.Register(protectedAPI, op("getMetricsHistory", http.MethodGet, "/api/system/metrics", "Get historical system metrics", "System"), srv.humaGetMetricsHistory)
 
-	huma.Register(protectedAPI, op("listTasks", http.MethodGet, "/api/tasks", "List all tasks", "Tasks"), srv.humaListTasks)
+	huma.Register(protectedAPI, op("listTasks", http.MethodGet, "/api/tasks", "List all tasks and services with their schedule, next run and last run", "Tasks"), srv.humaListTasks)
 
 	huma.Register(protectedAPI, op("getTask", http.MethodGet, "/api/tasks/{taskName}", "Get a single task by name", "Tasks"), srv.humaGetTask)
 
-	huma.Register(protectedAPI, op("listRuns", http.MethodGet, "/api/runs", "List all runs", "Runs"), srv.humaListRuns)
+	huma.Register(protectedAPI, op("listRuns", http.MethodGet, "/api/runs", "List past and current runs, newest first, with filters and sorting", "Runs"), srv.humaListRuns)
 
 	huma.Register(protectedAPI, op("getRunSummary", http.MethodGet, "/api/runs/summary", "Get aggregate run statistics", "Runs"), srv.humaGetRunSummary)
 

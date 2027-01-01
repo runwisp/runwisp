@@ -143,7 +143,7 @@ func (sm *StreamManager) FetchOlderLogs(runID string, beforeLine, count int64) t
 	return func() tea.Msg {
 		page, err := sm.client.GetLogPage(sm.streamCtx, runID, startLine, limit)
 		if err != nil {
-			return uikit.DebugLogMsg{Message: "Failed to load older logs: " + err.Error()}
+			return uikit.LogOlderLoadedMsg{RunID: runID, Err: err}
 		}
 		return uikit.LogOlderLoadedMsg{
 			RunID:          runID,

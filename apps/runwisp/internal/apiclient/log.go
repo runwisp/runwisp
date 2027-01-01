@@ -5,11 +5,14 @@ package apiclient
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
+	"time"
 
 	"github.com/runwisp/runwisp/apps/runwisp/internal/server"
 )
@@ -54,7 +57,9 @@ type SearchLogsOptions struct {
 	Query         string
 	Regex         bool
 	CaseSensitive bool
-	RunID         string // optional — empty means search every run of the task
+	RunID         string    // optional — empty means search every run of the task
+	ActiveSince   time.Time // only runs still going, or ended at or after
+	CreatedBefore time.Time
 	Limit         int    // 0 = server default
 	Cursor        string // opaque continuation token from a previous response
 }
@@ -73,13 +78,26 @@ func (c *Client) SearchLogs(ctx context.Context, taskName string, opts SearchLog
 	if opts.RunID != "" {
 		q.Set("runId", opts.RunID)
 	}
+	if !opts.ActiveSince.IsZero() {
+		q.Set("activeSince", opts.ActiveSince.Format(time.RFC3339Nano))
+	}
+	if !opts.CreatedBefore.IsZero() {
+		q.Set("createdBefore", opts.CreatedBefore.Format(time.RFC3339Nano))
+	}
 	if opts.Limit > 0 {
 		q.Set("limit", strconv.Itoa(opts.Limit))
 	}
 	if opts.Cursor != "" {
 		q.Set("cursor", opts.Cursor)
 	}
+	// Not doJSON: the server may search for longer than its timeout.
+	ctx, cancel := context.WithTimeout(ctx, server.LogSearchTimeout+10*time.Second)
+	defer cancel()
 	var body server.LogSearchBody
-	err := c.doJSON(ctx, http.MethodGet, fmt.Sprintf("/api/tasks/%s/log/search?%s", taskName, q.Encode()), nil, &body)
+	raw, err := c.Call(ctx, http.MethodGet, fmt.Sprintf("/api/tasks/%s/log/search?%s", taskName, q.Encode()), nil, math.MaxInt64)
+	if err != nil {
+		return body, err
+	}
+	err = json.Unmarshal(raw, &body)
 	return body, err
 }

@@ -51,6 +51,17 @@ function matchesStatus(run: Run, f: RunFilter): boolean {
     );
 }
 
+// A run that hasn't ended has no exit code, so it matches no exit code filter.
+function matchesExitCode(run: Run, f: RunFilter): boolean {
+    const { exitCodeMin: min, exitCodeMax: max } = f;
+    if (min === undefined && max === undefined) return true;
+    return (
+        run.exitCode !== undefined &&
+        run.exitCode >= (min ?? -Infinity) &&
+        run.exitCode <= (max ?? Infinity)
+    );
+}
+
 export const created = (run: Run) => Date.parse(run.createdAt);
 
 const checks: ((run: Run, f: RunFilter) => boolean)[] = [
@@ -60,9 +71,7 @@ const checks: ((run: Run, f: RunFilter) => boolean)[] = [
     (r, f) => !f.triggeredBy || r.triggeredBy === f.triggeredBy,
     (r, f) => !f.createdAfter || created(r) >= Date.parse(f.createdAfter),
     (r, f) => !f.createdBefore || created(r) <= Date.parse(f.createdBefore),
-    // The database holds 0 for a run that hasn't ended, so match it as that.
-    (r, f) => f.exitCodeMin === undefined || (r.exitCode ?? 0) >= f.exitCodeMin,
-    (r, f) => f.exitCodeMax === undefined || (r.exitCode ?? 0) <= f.exitCodeMax,
+    matchesExitCode,
     (r, f) => !f.retriesOnly || r.retryAttempt > 0,
     (r, f) =>
         !f.search ||

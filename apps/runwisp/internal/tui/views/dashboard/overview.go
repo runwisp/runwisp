@@ -151,7 +151,7 @@ func Build(in Inputs) []TaskOverview {
 
 func (o *TaskOverview) applyService(svc model.ServiceStatus) {
 	switch {
-	case hasDownInstance(svc, o.Attention != nil):
+	case HasDownInstance(svc, o.Attention != nil):
 		o.State, o.DownLabel = StateAttention, "down"
 		if svc.DesiredInstances > 1 {
 			o.DownLabel = fmt.Sprintf("%d of %d up", svc.RunningInstances, svc.DesiredInstances)
@@ -161,10 +161,10 @@ func (o *TaskOverview) applyService(svc model.ServiceStatus) {
 	}
 }
 
-// hasDownInstance reports whether an instance is down after a failure or for good.
+// HasDownInstance reports whether an instance is down after a failure or for good.
 // The daemon also calls a service degraded while instances start for the first
 // time or after an operator's restart, which is no reason for alarm.
-func hasDownInstance(svc model.ServiceStatus, lastRunFailed bool) bool {
+func HasDownInstance(svc model.ServiceStatus, lastRunFailed bool) bool {
 	if svc.State != model.ServiceDegraded && svc.State != model.ServiceFatal {
 		return false
 	}

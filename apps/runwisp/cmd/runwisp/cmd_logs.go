@@ -32,6 +32,9 @@ var logsFlags struct {
 	Follow bool
 	Lines  string
 	JSON   bool
+	Grep   string
+	Since  string
+	Until  string
 }
 
 // logsCmd is read-only: targets use the stop/start grammar, but a glob also
@@ -59,6 +62,14 @@ lines of each run. With a name or glob it also follows every new run of the
 matching tasks, including tasks a later 'runwisp reload' adds, until you stop
 it with Ctrl+C. With only run IDs it exits once those runs end.
 
+With --grep, it searches every run that is still kept instead of printing one:
+each match comes with its run's time, run ID and line number, newest run first.
+The pattern is a regular expression (RE2) that ignores case; start it with (?-i)
+to respect case. --since and --until pick the runs as in 'runwisp runs'. -n is
+then how many matches to show, 50 by default. With --json, matches are
+{"type":"match", ...} and a closing {"type":"summary", ...} says how many runs
+were searched.
+
 With --json, stdout carries one JSON object per line: {"type":"line", ...} for
 each log line, and {"type":"end", ...} with the run's outcome (the same fields
 as 'runwisp run --json') when a run ends.
@@ -73,15 +84,30 @@ same CHAP login and session caching as 'runwisp run --url'.`,
   runwisp logs -f web worker
   runwisp logs -f '*'
   runwisp logs 01J8Z3K9QK6VN8XG2R5F7T1C4M -n +20
+  runwisp logs '*' --grep 'disk full|no space' --since 7d
   runwisp logs -f --json 'batch-*' | jq -r 'select(.type == "line") | .text'`,
-	Args: cobra.MinimumNArgs(1),
+	Args: func(_ *cobra.Command, args []string) error {
+		if len(args) == 0 {
+			return errors.New("name a task, a service or a run ID, or '*' for all of them")
+		}
+		return nil
+	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		opts, err := parseLogsOptions(logsFlags.Follow, logsFlags.Lines, logsFlags.JSON)
 		if err != nil {
 			return err
 		}
+		if err := refuseEmptyFlags(cmd, "since", "until"); err != nil {
+			return err
+		}
 		ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
+		if cmd.Flags().Changed("grep") {
+			return runLogsGrep(ctx, cmd.OutOrStdout(), cmd.ErrOrStderr(), flags, controlRemote, args, grepOptions{logsFlags.Grep, logsFlags.Since, logsFlags.Until}, opts)
+		}
+		if cmd.Flags().Changed("since") || cmd.Flags().Changed("until") {
+			return errors.New("--since and --until only work with --grep; to find a run by time, use 'runwisp runs --since'")
+		}
 		return runLogs(ctx, cmd.OutOrStdout(), cmd.ErrOrStderr(), flags, controlRemote, args, opts)
 	},
 }
@@ -89,6 +115,9 @@ same CHAP login and session caching as 'runwisp run --url'.`,
 func init() {
 	logsCmd.Flags().BoolVarP(&logsFlags.Follow, "follow", "f", false, "keep streaming new output; with a name or glob, also follow new runs")
 	logsCmd.Flags().StringVarP(&logsFlags.Lines, "lines", "n", "", "print the last N lines of each run, or the first N with +N (default: all; 10 with --follow)")
+	logsCmd.Flags().StringVar(&logsFlags.Grep, "grep", "", "search all kept runs for lines matching this regular expression, ignoring case")
+	logsCmd.Flags().StringVar(&logsFlags.Since, "since", "", "with --grep, only runs still going or ended since: 24h, 7d, 2026-12-31 or an RFC3339 time")
+	logsCmd.Flags().StringVar(&logsFlags.Until, "until", "", "with --grep, only runs created until, same forms as --since")
 	logsCmd.Flags().BoolVar(&logsFlags.JSON, "json", false, "print one JSON object per line: log lines and run outcomes")
 	addRemoteFlags(logsCmd)
 }

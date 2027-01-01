@@ -45,6 +45,19 @@ Or pick another option:
 
 To build from source, see [Getting started](CONTRIBUTING.md#getting-started) in the contributing guide.
 
+### Let your AI agent set it up
+
+Paste this into Claude Code, Codex, Cursor or any agent that can run commands on the machine:
+
+```text
+Set up RunWisp for me. Read all of
+https://docs.runwisp.com/.well-known/agent-skills/runwisp/SKILL.md
+and take me through its guided setup: look at what runs on this machine now,
+ask me what you need to know, and wait for my OK before you change anything.
+```
+
+It asks a few questions, such as whether to use Docker and which existing jobs to move, then shows you the plan. Later, ask it what failed last night and why. `npx skills add runwisp/runwisp` teaches it the commands, and `runwisp mcp` connects apps that speak MCP. See [Use RunWisp through an AI agent](https://docs.runwisp.com/reference/agents/).
+
 <div align="center">
 <img alt="RunWisp terminal UI showing tasks, live output, and run controls over SSH" src="apps/docs/src/assets/screenshots/tui-demo.webp" width="780">
 <p><em>The terminal UI keeps task status, logs, history, and controls in the SSH session.</em></p>
@@ -188,5 +201,7 @@ Shared libraries under `packages/`, the config JSON Schema and the OpenAPI descr
 <div align="center">
 
 [runwisp.com](https://runwisp.com) · [Live demo](https://demo.runwisp.com) · [Documentation](https://docs.runwisp.com) · [Releases](https://runwisp.com/releases/) · [Report a bug](https://github.com/runwisp/runwisp/issues)
+
+[<img src="https://cdn.simpleicons.org/bluesky" alt="Bluesky" height="20">](https://bsky.app/profile/runwisp.com) &nbsp;&nbsp; [<img src="https://cdn.simpleicons.org/mastodon" alt="Mastodon" height="20">](https://mstdn.plus/@runwisp) &nbsp;&nbsp; [<img src="https://cdn.simpleicons.org/x/808080" alt="X / Twitter" height="20">](https://x.com/runwisp)
 
 </div>

@@ -1,12 +1,7 @@
 // SPDX-FileCopyrightText: PoppyCake, s.r.o.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import {
-    formatRelativeTimeWithAbsolute,
-    humanizeCron,
-    humanizeStatus,
-    runDuration,
-} from "@runwisp/ui";
+import { humanizeCron, humanizeStatus, runDuration } from "@runwisp/ui";
 import type { TaskOverview } from "./overview.js";
 import { formatNextRun, serviceLabel } from "#lib/utils/task.ts";
 import { isService, type Run } from "@runwisp/common";
@@ -28,14 +23,6 @@ export function formatCompactCount(count: number): string {
         }
     }
     return String(count);
-}
-
-export function formatTaskLastRunLabel(task: TaskOverview, now: Date = new Date()): string {
-    if (!task.lastRun) {
-        return "No runs yet";
-    }
-
-    return formatRelativeTimeWithAbsolute(task.lastRun.startedAt ?? task.lastRun.createdAt, now);
 }
 
 export function formatTaskLastResultLabel(task: TaskOverview): string {

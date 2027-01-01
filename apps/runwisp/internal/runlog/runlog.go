@@ -60,16 +60,16 @@ func logFailed(e events.Event) {
 	if !ok {
 		return
 	}
-	// A shutdown fails every run in flight, which would spam WARN right after
+	// A shutdown ends every run in flight, which would spam the log right after
 	// "received signal, shutting down". Those go to DEBUG.
-	level := slog.LevelWarn
 	if run.EndReason != nil {
 		switch *run.EndReason {
 		case model.ReasonStopped, model.ReasonDaemonStopped:
-			level = slog.LevelDebug
+			logEnd(slog.LevelDebug, "run ended", run)
+			return
 		}
 	}
-	logEnd(level, "run failed", run)
+	LogEnded(run)
 }
 
 func logEnd(level slog.Level, msg string, run *model.Run) {

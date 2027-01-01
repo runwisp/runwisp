@@ -4,6 +4,7 @@
 package executor
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
@@ -573,23 +574,85 @@ func TestRendererAltScreenExitUnlocksForwardMode(t *testing.T) {
 	}
 }
 
-func TestRendererSGRAccumulatesAndCaps(t *testing.T) {
-	// A leading "0;" reset followed by a colour starts a fresh pen at that colour.
+func TestRendererKeepsOnlyTheStyleInEffect(t *testing.T) {
+	for name, c := range map[string]struct{ in, want string }{
+		"reset and colour in one": {"\x1b[0;31mred\x1b[0m", "\x1b[31mred\x1b[0m"},
+		"repeated code":           {strings.Repeat("\x1b[1m", 80) + "x", "\x1b[1mx\x1b[0m"},
+		"new colour replaces old": {"\x1b[31;92mx", "\x1b[92mx\x1b[0m"},
+		"nested, then closed":     {"\x1b[1m\x1b[31ma\x1b[39mb\x1b[22mc", "\x1b[1;31ma\x1b[0m\x1b[1mb\x1b[0mc"},
+		"256 colours":             {"\x1b[38;5;208;1mx\x1b[39;22my", "\x1b[1m\x1b[38;5;208mx\x1b[0my"},
+		"RGB background":          {"\x1b[48;2;1;2;3mx\x1b[49my", "\x1b[48;2;1;2;3mx\x1b[0my"},
+		"RGB with colons":         {"\x1b[38:2::1:2:3mx", "\x1b[38;2;1;2;3mx\x1b[0m"},
+		"curly underline":         {"\x1b[4:3mx\x1b[4:0my", "\x1b[4mx\x1b[0my"},
+		"malformed colour":        {"\x1b[38;5mx", "x"},
+		"unknown code":            {"\x1b[73mx", "x"},
+		"empty reset":             {"\x1b[32mx\x1b[my", "\x1b[32mx\x1b[0my"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness()
+			h.feed(c.in+"\n", 0)
+			if !eq(h.committed, []string{c.want}) {
+				t.Errorf("got %q, want %q", h.committed, c.want)
+			}
+		})
+	}
+}
+
+// A gradient can use more colours than any fixed table of them would hold.
+func TestManyDistinctColorsKeepWorking(t *testing.T) {
 	h := newHarness()
-	h.feed("\x1b[0;31mred\x1b[0m\n", 0)
-	if !eq(h.committed, []string{"\x1b[0;31mred\x1b[0m"}) {
-		t.Fatalf("SGR reset+colour render = %q", h.committed)
+	for i := range 70_000 {
+		h.feed(fmt.Sprintf("\x1b[38;2;%d;%d;%dmx\x1b[0m\n", i>>16, i>>8&0xff, i&0xff), 0)
 	}
-	// A stream that never resets its pen must not grow the accumulated SGR string
-	// without bound: past the cap it collapses to the latest sequence.
-	h2 := newHarness()
-	var b strings.Builder
-	for i := 0; i < 80; i++ {
-		b.WriteString("\x1b[1m")
+	if last := h.committed[len(h.committed)-1]; last != "\x1b[38;2;1;17;111mx\x1b[0m" {
+		t.Errorf("last line = %q", last)
 	}
-	b.WriteString("x\n")
-	h2.feed(b.String(), 0)
-	if len(h2.tr.penText) > maxPenLen {
-		t.Fatalf("pen text exceeded cap: %d > %d", len(h2.tr.penText), maxPenLen)
+}
+
+// 0x9d is "ť" in CP1250, and the tail of a Cyrillic letter that "tail -c" cut in
+// half. As a C1 control it opens an OSC string that no later byte closes.
+func TestStrayByteDoesNotSwallowLaterLines(t *testing.T) {
+	h := newHarness()
+	h.feed("chyba: sie\x9d nedostupn\xe1\nretrying\nconnected\n", 0)
+	if len(h.committed) != 3 {
+		t.Fatalf("a running process printed 3 lines, %d reached the log: %q", len(h.committed), h.committed)
+	}
+	if h.committed[1] != "retrying" || h.committed[2] != "connected" {
+		t.Errorf("lines after the stray byte = %q", h.committed[1:])
+	}
+	for b := 0x80; b <= 0xff; b++ {
+		for chunk := range 3 {
+			h := newHarness()
+			h.feed("a"+string([]byte{byte(b)})+"\nnext\n", chunk)
+			if !eq(h.committed, []string{"a\ufffd", "next"}) {
+				t.Errorf("byte %#x in chunks of %d: %q", b, chunk, h.committed)
+			}
+		}
+	}
+}
+
+// chalk, NestJS and most loggers close a colour with 39, never with a full reset.
+func TestPlainLineAfterClosedColorHasNoEscapes(t *testing.T) {
+	h := newHarness()
+	h.feed("\x1b[31mERR\x1b[39m failed\nplain line\n", 0)
+	if len(h.committed) != 2 {
+		t.Fatalf("committed = %q, want 2 lines", h.committed)
+	}
+	if h.committed[1] != "plain line" {
+		t.Errorf("uncoloured line = %q, want %q", h.committed[1], "plain line")
+	}
+}
+
+// A service that logs in a few colours for days must not run out of pens.
+func TestColorsSurviveALongRun(t *testing.T) {
+	h := newHarness()
+	x := uint32(1)
+	for range 40_000 {
+		x = x*1103515245 + 12345
+		h.feed("\x1b["+strconv.Itoa(31+int(x>>16)%5)+"mLVL\x1b[39m m\n", 0)
+	}
+	h.feed("\x1b[31mERROR\x1b[39m disk full\n", 0)
+	if last := h.committed[len(h.committed)-1]; !strings.Contains(last, "\x1b[31m") {
+		t.Errorf("line %d lost its red: %q", len(h.committed), last)
 	}
 }

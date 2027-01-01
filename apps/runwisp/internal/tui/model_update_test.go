@@ -1103,8 +1103,8 @@ func TestReloadSummary(t *testing.T) {
 		in   *model.ReloadResult
 		want string
 	}{
-		{"nil", nil, "✓ Config reloaded: no changes"},
-		{"empty", &model.ReloadResult{}, "✓ Config reloaded: no changes"},
+		{"nil", nil, "Config reloaded: no changes"},
+		{"empty", &model.ReloadResult{}, "Config reloaded: no changes"},
 		{
 			"mixed",
 			&model.ReloadResult{
@@ -1112,12 +1112,12 @@ func TestReloadSummary(t *testing.T) {
 				Removed: []string{"b", "c"},
 				Changed: []model.ReloadTaskChange{{Name: "d"}},
 			},
-			"✓ Config reloaded: +1 added, -2 removed, ~1 changed",
+			"Config reloaded: +1 added, -2 removed, ~1 changed",
 		},
 		{
 			"settings only",
 			&model.ReloadResult{Settings: []string{"notifications"}},
-			"✓ Config reloaded: settings updated",
+			"Config reloaded: settings updated",
 		},
 	}
 	for _, tc := range tests {
@@ -1532,6 +1532,55 @@ func TestHandleSSEEvent_AutoOpensViewedSingleInstanceService(t *testing.T) {
 	_ = m.handleSSEEvent(apiclient.RunStreamEvent{Type: "run.started", Data: payload})
 	if m.execView == nil || m.execView.RunID() != "r-svc" {
 		t.Fatalf("expected the service run to auto-open, got %+v", m.execView)
+	}
+}
+
+// g used to stop at the oldest loaded line, so a long log needed it once per page.
+func TestLogStartKeyPagesToTheFirstLine(t *testing.T) {
+	g := tea.KeyPressMsg{Code: 'g', Text: "g"}
+	open := func() Model {
+		m := openLog(newTestModel(nil), 15000, 15999)
+		m.execView.SetFocused(true)
+		return m
+	}
+	load := func(m Model, from, to int64) tea.Cmd {
+		return m.handleLogOlderLoaded(uikit.LogOlderLoadedMsg{RunID: "r-1", Lines: contiguousLines(from, to)})
+	}
+
+	m, cmd := press(t, open(), g)
+	require.NotNil(t, cmd)
+	cmd = load(m, 5000, 14999)
+	require.NotNil(t, cmd, "the start is still a page away")
+	cmd = load(m, 0, 4999)
+	assert.Nil(t, cmd)
+	assert.Equal(t, "l0", m.execView.Pane.Lines[m.execView.Pane.Scroll].Text)
+	assert.Zero(t, m.execView.Pane.HighlightLine)
+
+	// Scrolling on while it loads calls the jump off.
+	m, _ = press(t, open(), g)
+	m, _ = press(t, m, tea.KeyPressMsg{Code: tea.KeyPgDown})
+	cmd = load(m, 5000, 14999)
+	assert.Nil(t, cmd)
+	assert.NotZero(t, m.execView.Pane.Scroll)
+}
+
+// A failed page left the viewer waiting for it, so it never asked for one again.
+func TestOlderLogsCanBeRetriedAfterAnError(t *testing.T) {
+	m := openLog(newTestModel(nil), 15000, 15999)
+	m.execView.SetFocused(true)
+	g := tea.KeyPressMsg{Code: 'g', Text: "g"}
+	updated, _ := m.Update(g)
+	m = updated.(Model)
+	if !m.execView.LoadingOlder || !m.execView.ToStart {
+		t.Fatal("precondition: g loads older lines")
+	}
+	m.handleLogOlderLoaded(uikit.LogOlderLoadedMsg{RunID: "r-1", Err: errors.New("connection refused")})
+	if m.execView.LoadingOlder || m.execView.ToStart {
+		t.Fatal("still waiting for a page that failed")
+	}
+	updated, _ = m.Update(g)
+	if m = updated.(Model); !m.execView.LoadingOlder {
+		t.Fatal("g must ask again")
 	}
 }
 

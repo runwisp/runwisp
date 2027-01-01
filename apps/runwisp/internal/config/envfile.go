@@ -74,7 +74,7 @@ func commentStart(s string) int {
 }
 
 // parseEnvFile reads KEY=VALUE lines. It skips blank and '#' lines, ignores an
-// `export ` prefix and reads the value with envValue.
+// `export` prefix and reads the value with envValue.
 func parseEnvFile(r io.Reader) (map[string]string, error) {
 	values := make(map[string]string)
 	sc := bufio.NewScanner(r)
@@ -82,11 +82,17 @@ func parseEnvFile(r io.Reader) (map[string]string, error) {
 	lineNum := 0
 	for sc.Scan() {
 		lineNum++
-		line := strings.TrimLeft(sc.Text(), " \t")
+		line := sc.Text()
+		if lineNum == 1 {
+			line = strings.TrimPrefix(line, "\ufeff") // see TrimBOM
+		}
+		line = strings.TrimLeft(line, " \t")
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		line = strings.TrimPrefix(line, "export ")
+		if rest, ok := strings.CutPrefix(line, "export"); ok && strings.TrimLeft(rest, " \t") != rest {
+			line = rest
+		}
 		key, val, ok := strings.Cut(line, "=")
 		if !ok {
 			return nil, fmt.Errorf("line %d: missing '=' separator", lineNum)

@@ -25,6 +25,7 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/procstat"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/runtime"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/server"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/textutil"
 	"github.com/spf13/cobra"
 )
 
@@ -49,8 +50,9 @@ func runLineOut(asJSON bool) io.Writer {
 // runCmd dispatches over the REST API when a daemon owns this data dir, and
 // otherwise runs the task in-process.
 var runCmd = &cobra.Command{
-	Use:   "run <task-name>",
-	Short: "Run a task and stream its output",
+	Use:        "run <task-name>",
+	SuggestFor: []string{"trigger", "exec"},
+	Short:      "Run a task and stream its output",
 	Long: `Runs the named task and streams its log lines to stdout/stderr. Exits with
 the task's exit code.
 
@@ -69,11 +71,18 @@ Use --daemon to require a running daemon (and fail fast if none is up), or
 --standalone to require in-process execution (and refuse if a daemon owns the
 data dir). Without either flag, the local mode is auto-detected.
 
+With --detach, the daemon starts the run and the command exits at once with the
+run ID on stdout. Look it up later with 'runwisp runs <run-id>'.
+
+Ctrl+C stops the run, also on a daemon, and exits with 130. Use --detach for a
+run that goes on without this command.
+
 With --json, the run's outcome is printed to stdout as a single JSON document
 (run id, status, exit code, duration, failed) once it finishes; live log lines
 are diverted to stderr so stdout stays machine-readable.`,
 	Example: `  runwisp run backup
   runwisp run backup --json          # print the run outcome as JSON
+  runwisp run backup --detach        # print the run ID, don't wait
   runwisp run deploy --standalone    # run in-process, no daemon needed
   runwisp run build --url https://ci.example.com --password "$RUNWISP_PASSWORD"
   runwisp run backup --param source=/data --param dest=/mnt/backup`,
@@ -114,7 +123,7 @@ func init() {
 	runCmd.Flags().BoolVar(&runFlags.Standalone, "standalone", false, "require no daemon and run the task in-process")
 	runCmd.Flags().StringVar(&runFlags.URL, "url", "", "trigger the task on a remote daemon at this base URL (env: RUNWISP_URL)")
 	runCmd.Flags().StringVar(&runFlags.Password, "password", "", "remote daemon password for --url (env: RUNWISP_PASSWORD)")
-	runCmd.Flags().BoolVar(&runFlags.Detach, "detach", false, "with --url, trigger and print the run ID without following the log stream")
+	runCmd.Flags().BoolVar(&runFlags.Detach, "detach", false, "start the run on the daemon, print its run ID and exit without waiting for it")
 	runCmd.Flags().BoolVar(&runFlags.JSON, "json", false, "print the run outcome as a JSON document to stdout (log lines go to stderr)")
 	runCmd.Flags().StringArrayVar(&runFlags.Params, "param", nil, "supply a task parameter as key=value (repeatable); unset parameters use their declared default")
 }
@@ -152,7 +161,10 @@ func runExec(ctx context.Context, taskName string, f Flags) (int, error) {
 
 	daemonUp := isDaemonRunning(f)
 
-	if runFlags.Daemon && !daemonUp {
+	if runFlags.Detach && runFlags.Standalone {
+		return 0, errors.New("--detach cannot be combined with --standalone: without a daemon, the run ends with this command")
+	}
+	if (runFlags.Daemon || runFlags.Detach) && !daemonUp {
 		return 0, noDaemonError(f)
 	}
 	if runFlags.Standalone && daemonUp {
@@ -160,9 +172,9 @@ func runExec(ctx context.Context, taskName string, f Flags) (int, error) {
 	}
 
 	if daemonUp {
-		return runExecViaDaemon(ctx, taskName, f, params, runFlags.JSON)
+		return runExecViaDaemon(ctx, taskName, f, params, runFlags.Detach, runFlags.JSON)
 	}
-	return runExecStandalone(taskName, f, params, runFlags.JSON)
+	return runExecStandalone(ctx, taskName, f, params, runFlags.JSON)
 }
 
 // isDaemonRunning guards the standalone path, as two writers on one SQLite file
@@ -172,7 +184,7 @@ func isDaemonRunning(f Flags) bool {
 	return datadir.PidFileLocked(datadir.PidFilePath(clientDataDir(f)))
 }
 
-func runExecViaDaemon(ctx context.Context, taskName string, f Flags, params map[string]*string, asJSON bool) (int, error) {
+func runExecViaDaemon(ctx context.Context, taskName string, f Flags, params map[string]*string, detach, asJSON bool) (int, error) {
 	client, err := connectLocal(ctx, f)
 	if err != nil {
 		return 0, err
@@ -187,15 +199,81 @@ func runExecViaDaemon(ctx context.Context, taskName string, f Flags, params map[
 	}
 
 	slog.Info("Task triggered", "name", taskName, "run", run.ID)
-	return followToOutcome(ctx, client, taskName, run.ID, asJSON)
+	if detach {
+		return 0, reportDetached(taskName, run, asJSON)
+	}
+	return followToOutcome(ctx, client, taskName, run.ID, f.PathArgs, asJSON, func(ctx context.Context) error {
+		return client.StopRun(ctx, run.ID)
+	})
 }
 
-func followToOutcome(ctx context.Context, client *apiclient.Client, taskName, runID string, asJSON bool) (int, error) {
-	final, err := followRun(ctx, client, taskName, runID, defaultFollowPace, runLineOut(asJSON))
+func reportDetached(taskName string, run *model.Run, asJSON bool) error {
+	if asJSON {
+		return writeJSON(os.Stdout, newExecJSONDoc(taskName, run))
+	}
+	_, err := fmt.Println(run.ID)
+	return err
+}
+
+// exitInterrupted is what a shell reports for a command ended by Ctrl+C.
+const exitInterrupted = 130
+
+// followToOutcome stops the run on Ctrl+C and follows it until it has ended. A
+// second Ctrl+C ends this command at once. daemonArgs are the flags that lead
+// another command to the same daemon.
+func followToOutcome(ctx context.Context, client *apiclient.Client, taskName, runID, daemonArgs string, asJSON bool, stopRun func(context.Context) error) (int, error) {
+	interrupt, release := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer release()
+	follow, giveUp := context.WithCancelCause(context.WithoutCancel(ctx))
+	defer giveUp(nil)
+
+	// Runs before release, which cancels interrupt too.
+	defer context.AfterFunc(interrupt, func() {
+		release()
+		slog.Warn("Stopping the run, Ctrl+C again to not wait for it", "name", taskName, "run", runID)
+		if err := stopRun(follow); err != nil {
+			giveUp(err)
+		}
+	})()
+
+	final, err := followRun(follow, client, taskName, runID, defaultFollowPace, runLineOut(asJSON))
+	interrupted := interrupt.Err() != nil
+	if err != nil && interrupted {
+		// The daemon is out of reach, so the state at the start is the last known.
+		final, err = &model.Run{ID: runID, Status: model.PhaseRunning, TriggeredBy: model.TriggeredByCLI}, nil
+	}
 	if err != nil {
 		return 0, err
 	}
-	return reportOutcome(taskName, final, asJSON)
+	if final.Status == model.PhaseEnded {
+		code, err := reportOutcome(taskName, final, asJSON)
+		return interruptedCode(code, interrupted), err
+	}
+	if stopErr := context.Cause(follow); stopErr != nil {
+		slog.Error("Couldn't stop the run", "name", taskName, "run", runID, "err", stopErr)
+	}
+	code, err := reportUnfinished(taskName, final, daemonArgs, asJSON)
+	return interruptedCode(code, interrupted), err
+}
+
+// interruptedCode keeps the 0 of a run that succeeded before the stop reached it.
+func interruptedCode(code int, interrupted bool) int {
+	if interrupted && code != 0 {
+		return exitInterrupted
+	}
+	return code
+}
+
+// reportUnfinished never returns 0: how the run ends isn't known yet, and a
+// script must not go on as if it had succeeded.
+func reportUnfinished(taskName string, run *model.Run, daemonArgs string, asJSON bool) (int, error) {
+	slog.Warn("Stopped following, but the run is still going", "name", taskName, "run", run.ID,
+		"follow", "runwisp logs -f "+run.ID+daemonArgs, "stop", "runwisp stop "+run.ID+daemonArgs)
+
+	if asJSON {
+		return 1, writeJSON(os.Stdout, newExecJSONDoc(taskName, run))
+	}
+	return 1, nil
 }
 
 func reportOutcome(taskName string, run *model.Run, asJSON bool) (int, error) {
@@ -256,13 +334,11 @@ func runExecViaRemote(ctx context.Context, taskName, baseURL, password string, d
 	slog.Info("Task triggered", "name", taskName, "run", run.ID, "url", baseURL)
 
 	if detach {
-		if asJSON {
-			return 0, writeJSON(os.Stdout, newExecJSONDoc(taskName, run))
-		}
-		fmt.Println(run.ID)
-		return 0, nil
+		return 0, reportDetached(taskName, run, asJSON)
 	}
-	return followToOutcome(ctx, client, taskName, run.ID, asJSON)
+	return followToOutcome(ctx, client, taskName, run.ID, " --url "+textutil.ShellWord(baseURL), asJSON, func(ctx context.Context) error {
+		return withSessionRetry(ctx, client, baseURL, password, func() error { return client.StopRun(ctx, run.ID) })
+	})
 }
 
 // authenticateRemote does nothing for a daemon that runs with RUNWISP_AUTH=off.
@@ -324,9 +400,6 @@ func triggerRemote(ctx context.Context, client *apiclient.Client, taskName, base
 }
 
 func followRun(ctx context.Context, client *apiclient.Client, taskName, runID string, pace followPace, lineOut io.Writer) (*model.Run, error) {
-	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
 	// Line numbers are zero-indexed; from=0 replays every line of a fresh run.
 	done, err := followRunLog(ctx, client, taskName, runID, 0, pace, func(l server.LogLineEntry) {
 		writeLogLine(lineOut, os.Stderr, l.Stream, l.Text, "")
@@ -341,8 +414,8 @@ func followRun(ctx context.Context, client *apiclient.Client, taskName, runID st
 		}
 		return run, nil
 	}
-	// The stream never delivered a Done event, so take the exit code from the
-	// persisted state. ctx is cancelled after Ctrl+C, hence the fresh context.
+	// The stream never delivered a Done event, so the persisted state says whether
+	// the run has ended. ctx is cancelled when a stop failed, hence the fresh context.
 	final, err := client.GetRun(context.Background(), runID)
 	if err != nil {
 		return nil, fmt.Errorf("fetch final run state: %w", err)
@@ -416,7 +489,7 @@ func exitCodeFromRun(run *model.Run) int {
 
 // runExecStandalone requires that no daemon owns the data dir; the caller has
 // checked isDaemonRunning.
-func runExecStandalone(taskName string, f Flags, params map[string]*string, asJSON bool) (int, error) {
+func runExecStandalone(ctx context.Context, taskName string, f Flags, params map[string]*string, asJSON bool) (int, error) {
 	cfg, err := config.Load(f.CfgFile)
 	if err != nil {
 		return 0, configLoadError(f, err)
@@ -472,6 +545,11 @@ func runExecStandalone(taskName string, f Flags, params map[string]*string, asJS
 	unsubFailed := eventBus.Subscribe(events.EventRunFailed, termHandler)
 	defer unsubFailed()
 
+	// Before the trigger: the task has its own process group, so a Ctrl+C that ended
+	// this process would leave it running with nobody watching.
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
 	run, err := taskManager.TriggerRunWithOptions(taskName, runtime.TriggerRunOptions{
 		TriggeredBy: model.TriggeredByCLI,
 		Params:      params,
@@ -482,9 +560,19 @@ func runExecStandalone(taskName string, f Flags, params map[string]*string, asJS
 
 	slog.Info("Task triggered", "name", taskName, "run", run.ID)
 
-	result := <-done
+	var result *events.RunEvent
+	select {
+	case result = <-done:
+		return reportOutcome(taskName, result.Run, asJSON)
+	case <-ctx.Done():
+	}
 
-	return reportOutcome(taskName, result.Run, asJSON)
+	slog.Warn("Stopping the run", "name", taskName, "run", run.ID)
+	// It fails only when the run has just ended, and then done has it.
+	_ = taskManager.TerminateRun(run.ID)
+	result = <-done
+	code, err := reportOutcome(taskName, result.Run, asJSON)
+	return interruptedCode(code, true), err
 }
 
 func logRunOutcome(taskName string, run *model.Run) {

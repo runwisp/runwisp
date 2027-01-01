@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/logutil"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 )
@@ -34,15 +35,20 @@ func agentAnswer(logPath string) string {
 	return strings.TrimSpace(strings.ToValidUTF8(text[:maxAnswer], "")) + "…"
 }
 
+// tailWindow is how many lines from the end are searched for ones with text, as
+// many frameworks print blank lines after an error.
+const tailWindow = 50
+
 // NewOutputTail returns the template function that quotes the end of a run's
-// log: the last maxLines without blank ones, cut from the front to maxBytes. It
+// log: the last maxLines that have text, without colour codes, cut from the front to maxBytes. It
 // returns "" for a missing log. The template must escape the result.
 func NewOutputTail() func(logPath string, maxLines, maxBytes int) string {
 	return func(logPath string, maxLines, maxBytes int) string {
 		if logPath == "" || maxLines <= 0 || maxBytes <= 0 {
 			return ""
 		}
-		lines, _, _, err := logutil.ReadLineRange(logPath, -int64(maxLines), int64(maxLines))
+		window := int64(max(maxLines, tailWindow))
+		lines, _, _, err := logutil.ReadLineRange(logPath, -window, window)
 		if err != nil || len(lines) == 0 {
 			return ""
 		}
@@ -50,6 +56,7 @@ func NewOutputTail() func(logPath string, maxLines, maxBytes int) string {
 		if len(cleaned) == 0 {
 			return ""
 		}
+		cleaned = cleaned[max(len(cleaned)-maxLines, 0):]
 		return truncateTail(strings.Join(cleaned, "\n"), maxBytes)
 	}
 }
@@ -57,7 +64,7 @@ func NewOutputTail() func(logPath string, maxLines, maxBytes int) string {
 func cleanTailLines(lines []logutil.LogLineRecord) []string {
 	cleaned := make([]string, 0, len(lines))
 	for _, rec := range lines {
-		text := strings.TrimRight(rec.Text, " \t\r\n")
+		text := strings.TrimRight(ansi.Strip(rec.Text), " \t\r\n")
 		if text == "" {
 			continue
 		}

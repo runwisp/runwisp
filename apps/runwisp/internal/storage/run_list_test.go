@@ -100,6 +100,7 @@ func runListTestFilters() map[string]model.RunFilter {
 		"everything":             {Status: "ended,failed", IsFailure: true, TriggeredBy: "cron", ExitCodeMin: &one, CreatedAfter: &after, Search: "s"},
 		"time range, other zone": {CreatedAfter: new(after.In(time.FixedZone("", 7*3600)))},
 		"exit code zero":         {ExitCodeMax: new(int)},
+		"active since":           {ActiveSince: &before},
 		"streak":                 {StreakID: "streak-a"},
 		"streak+status":          {StreakID: "streak-b", Status: "missed"},
 		"time range+multi stat":  {Status: "running,succeeded", CreatedAfter: &after, CreatedBefore: &before},
@@ -125,8 +126,9 @@ func filterMatches(f model.RunFilter, r model.Run) bool {
 		(f.TriggeredBy == "" || f.TriggeredBy == string(r.TriggeredBy)) &&
 		(f.CreatedAfter == nil || !r.CreatedAt.Before(*f.CreatedAfter)) &&
 		(f.CreatedBefore == nil || !r.CreatedAt.After(*f.CreatedBefore)) &&
-		(f.ExitCodeMin == nil || r.ExitCode() >= *f.ExitCodeMin) &&
-		(f.ExitCodeMax == nil || r.ExitCode() <= *f.ExitCodeMax) &&
+		(f.ActiveSince == nil || r.EndedAt == nil || !r.EndedAt.Before(*f.ActiveSince)) &&
+		(f.ExitCodeMin == nil || (r.Status == model.PhaseEnded && r.ExitCode() >= *f.ExitCodeMin)) &&
+		(f.ExitCodeMax == nil || (r.Status == model.PhaseEnded && r.ExitCode() <= *f.ExitCodeMax)) &&
 		(!f.RetriesOnly || r.RetryAttempt > 0) &&
 		(strings.Contains(strings.ToLower(r.TaskName), search) || strings.Contains(strings.ToLower(r.ID), search))
 }
@@ -292,6 +294,7 @@ func TestRunListPlansUseIndexes(t *testing.T) {
 		"trigger":        {TriggeredBy: "ui"},
 		"retries":        {RetriesOnly: true},
 		"exit code":      {ExitCodeMin: new(int)},
+		"active since":   {ActiveSince: new(time.Now())},
 	}
 	// A full table scan, or a walk of an index that only serves an order.
 	scansForRows := `(?m)^SCAN runs( USING (COVERING )?INDEX idx_runs_(created_at_desc|live_started|live_status|live_exit_code|live_duration|task_name|task_search))?$`
@@ -308,4 +311,33 @@ func TestRunListPlansUseIndexes(t *testing.T) {
 		assert.NotContains(t, p, "SCAN runs\n")
 		assert.Contains(t, p, "idx_runs_deleted_at")
 	})
+}
+
+// TestPagingASortedListShowsEveryRunOnce walks the list like a script paging
+// GET /api/runs?sortField=…. Runs that tie on the sort column must keep one order across pages.
+func TestPagingASortedListShowsEveryRunOnce(t *testing.T) {
+	db := setupTestDB(t)
+	seedVariedRuns(t, db, 600)
+	const pageSize = 50
+	filter := model.RunFilter{Status: model.FailureStatusToken + ",timeout,succeeded"}
+	for _, column := range []SortColumn{SortColumnTaskName, SortColumnStatus, SortColumnExitCode} {
+		for _, direction := range []SortDirection{SortAsc, SortDesc} {
+			t.Run(fmt.Sprintf("%s %s", column, direction), func(t *testing.T) {
+				query := RunQuery{Filter: filter, SortField: column, SortDirection: direction, Limit: pageSize}
+				seen := map[string]bool{}
+				for {
+					page, total, err := db.ListRuns(t.Context(), query)
+					require.NoError(t, err)
+					for _, r := range page {
+						seen[r.ID] = true
+					}
+					query.Offset += pageSize
+					if int64(query.Offset) >= total {
+						assert.Equal(t, int(total), len(seen), "distinct runs over all pages")
+						return
+					}
+				}
+			})
+		}
+	}
 }

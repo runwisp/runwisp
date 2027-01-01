@@ -140,6 +140,7 @@ main() {
   if has_cron_jobs; then
     log "This machine has cron jobs. To let RunWisp run them: runwisp takeover"
   fi
+  log "Let your AI agent set it up: https://docs.runwisp.com/getting-started/quick-start/#set-up-with-an-ai-agent"
 }
 
 main "$@"

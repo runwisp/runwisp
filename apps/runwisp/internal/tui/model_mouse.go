@@ -90,6 +90,7 @@ func (m *Model) scrollWheel(x, dir int) tea.Cmd {
 		m.execView.Chat.Wheel(dir)
 	case m.execView != nil:
 		m.execView.Pane.ScrollBy(rows)
+		m.execView.ToStart = false
 		m.execView.HeaderFocus = execlist.HeaderFocusNone
 		if dir < 0 {
 			// Reaching the top by wheel must page in older lines like the keys do.
