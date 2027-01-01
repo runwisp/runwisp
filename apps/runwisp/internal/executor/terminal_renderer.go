@@ -5,10 +5,10 @@ package executor
 
 import (
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
+	"unique"
 
 	"github.com/charmbracelet/x/ansi"
 )
@@ -42,11 +42,8 @@ type TerminalRenderer struct {
 	// until it outgrows maxRegionRows, the screen is cleared or the stream ends.
 	screenLocked bool
 
-	// curPen is the interned id of the current SGR state; 0 is unstyled.
-	curPen   uint16
-	penText  string // raw accumulated SGR string for curPen (best-effort round-trip)
-	pens     []string
-	penIndex map[string]uint16
+	sgr    sgrPen  // style of what is written next
+	curPen cellPen // sgr as the cells store it
 
 	// pendingContinued means the next line continues an oversized one that was
 	// committed without a newline (events.Continued).
@@ -69,9 +66,13 @@ type committedLine struct {
 	continued bool
 }
 
+// cellPen is the escape sequence of a cell's style; the zero value is unstyled.
+// The runtime drops one no cell uses any more, so a stream never runs out of them.
+type cellPen = unique.Handle[string]
+
 type termCell struct {
 	r   rune
-	pen uint16
+	pen cellPen
 }
 
 type termRow struct {
@@ -84,8 +85,6 @@ const (
 	maxRegionRows = 64
 	// maxRowCells caps a row before it is committed as an oversized split.
 	maxRowCells = MaxLineBufferSize
-	// maxPenLen bounds the SGR string of a stream that never resets its colours.
-	maxPenLen = 256
 	// maxHistoryFrames caps the frames of one commit group. Beyond it every other
 	// frame is dropped, which keeps the full timespan.
 	maxHistoryFrames = 40
@@ -106,7 +105,6 @@ func NewTerminalRenderer(onCommit func(lines []committedLine, frames [][]string)
 		nowMs:           nowMs,
 		parser:          ansi.NewParser(),
 		rows:            []*termRow{{}},
-		penIndex:        map[string]uint16{},
 		frameIntervalMs: defaultFrameIntervalMs,
 	}
 }
@@ -121,6 +119,13 @@ func (tr *TerminalRenderer) Write(chunk []byte) (int, error) {
 	b := tr.pending
 	off := 0
 	for off < len(b) {
+		if !utf8.RuneStart(b[off]) {
+			// A stray byte from text that isn't UTF-8. The decoder would take some for
+			// 8-bit controls and wait forever for the end of their string.
+			tr.writeRune(utf8.RuneError)
+			off++
+			continue
+		}
 		seq, _, n, newState := ansi.DecodeSequence(b[off:], ansi.NormalState, tr.parser)
 		if n == 0 {
 			break
@@ -480,69 +485,11 @@ func (tr *TerminalRenderer) resetScreen() {
 }
 
 func (tr *TerminalRenderer) applySGR() {
-	// CSI m and CSI 0 m clear the pen; anything else accumulates.
-	first, ok := tr.parser.Param(0, 0)
-	if !ok || (first == 0 && !hasSecondParam(tr.parser)) {
-		tr.penText = ""
-		tr.curPen = 0
-		return
+	tr.sgr.apply(tr.parser.Params())
+	tr.curPen = cellPen{}
+	if seq := tr.sgr.String(); seq != "" {
+		tr.curPen = unique.Make(seq)
 	}
-	raw := encodeSGR(tr.parser)
-	if first == 0 {
-		tr.penText = raw
-	} else {
-		tr.penText += raw
-		if len(tr.penText) > maxPenLen {
-			tr.penText = raw
-		}
-	}
-	tr.curPen = tr.internPen(tr.penText)
-}
-
-func hasSecondParam(p *ansi.Parser) bool {
-	_, ok := p.Param(1, -1)
-	return ok
-}
-
-// encodeSGR rebuilds the raw SGR escape from the parser's params.
-func encodeSGR(p *ansi.Parser) string {
-	var b strings.Builder
-	b.WriteString("\x1b[")
-	for i := 0; ; i++ {
-		v, ok := p.Param(i, 0)
-		if !ok {
-			break
-		}
-		if i > 0 {
-			b.WriteByte(';')
-		}
-		b.WriteString(strconv.Itoa(v))
-	}
-	b.WriteByte('m')
-	return b.String()
-}
-
-func (tr *TerminalRenderer) internPen(s string) uint16 {
-	if s == "" {
-		return 0
-	}
-	if id, ok := tr.penIndex[s]; ok {
-		return id
-	}
-	if len(tr.pens) >= 1<<16-2 {
-		return 0 // pen table exhausted; degrade to default
-	}
-	tr.pens = append(tr.pens, s)
-	id := uint16(len(tr.pens)) // 0 is reserved for default, so ids start at 1
-	tr.penIndex[s] = id
-	return id
-}
-
-func (tr *TerminalRenderer) penString(id uint16) string {
-	if id == 0 || int(id) > len(tr.pens) {
-		return ""
-	}
-	return tr.pens[id-1]
 }
 
 // commitRows finalizes rows as one commit group. withHistory attaches and
@@ -629,19 +576,21 @@ func (tr *TerminalRenderer) takeFrames(finalRows []string) [][]string {
 }
 
 func (tr *TerminalRenderer) renderRow(row *termRow) string {
+	var unstyled cellPen
 	end := len(row.cells)
-	for end > 0 && row.cells[end-1].pen == 0 && (row.cells[end-1].r == ' ' || row.cells[end-1].r == 0) {
+	for end > 0 && row.cells[end-1].pen == unstyled && (row.cells[end-1].r == ' ' || row.cells[end-1].r == 0) {
 		end--
 	}
 	var b strings.Builder
-	last := uint16(0)
+	last := unstyled
 	for i := 0; i < end; i++ {
 		c := row.cells[i]
 		if c.pen != last {
-			if c.pen == 0 {
+			if last != unstyled {
 				b.WriteString("\x1b[0m")
-			} else {
-				b.WriteString(tr.penString(c.pen))
+			}
+			if c.pen != unstyled {
+				b.WriteString(c.pen.Value())
 			}
 			last = c.pen
 		}
@@ -651,7 +600,7 @@ func (tr *TerminalRenderer) renderRow(row *termRow) string {
 		}
 		b.WriteRune(r)
 	}
-	if last != 0 {
+	if last != unstyled {
 		b.WriteString("\x1b[0m")
 	}
 	return b.String()

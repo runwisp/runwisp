@@ -391,14 +391,17 @@ func parseSupervisordEnv(value string) map[string]string {
 	var val strings.Builder
 	inKey := true
 	inQuote := byte(0)
+	quotedLen := 0 // how much of val came from inside quotes, where spaces count
 
 	flush := func() {
 		k := strings.TrimSpace(key.String())
 		if k != "" {
-			env[k] = strings.TrimSpace(val.String())
+			v := val.String()
+			env[k] = v[:quotedLen] + strings.TrimRight(v[quotedLen:], " \t\r\n")
 		}
 		key.Reset()
 		val.Reset()
+		quotedLen = 0
 		inKey = true
 	}
 
@@ -408,6 +411,7 @@ func parseSupervisordEnv(value string) map[string]string {
 		case inQuote != 0:
 			if c == inQuote {
 				inQuote = 0
+				quotedLen = val.Len()
 			} else {
 				val.WriteByte(c)
 			}
@@ -419,7 +423,7 @@ func parseSupervisordEnv(value string) map[string]string {
 			key.WriteByte(c)
 		case (c == '"' || c == '\'') && val.Len() == 0:
 			inQuote = c
-		case (c == ' ' || c == '\t') && val.Len() == 0:
+		case strings.IndexByte(" \t\r\n", c) >= 0 && val.Len() == 0:
 			// Whitespace between `=` and the value must not disqualify a quote that
 			// follows.
 		default:

@@ -506,3 +506,13 @@ func TestSupervisordEnvAndDirectoryExpansions(t *testing.T) {
 		t.Fatalf("notes = %+v", allNotes(res))
 	}
 }
+
+// supervisord only strips the quotes: the spaces inside them are the value.
+func TestSupervisordEnvironmentKeepsSpacesInsideQuotes(t *testing.T) {
+	out := parseSup(t, `[program:web]
+command=/usr/bin/app
+environment=SEP=" | ",PROMPT="app> "
+`).TOML()
+	mustContain(t, out, `SEP = " | "`)
+	mustContain(t, out, `PROMPT = "app> "`)
+}

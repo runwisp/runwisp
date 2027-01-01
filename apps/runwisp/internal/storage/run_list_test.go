@@ -309,3 +309,32 @@ func TestRunListPlansUseIndexes(t *testing.T) {
 		assert.Contains(t, p, "idx_runs_deleted_at")
 	})
 }
+
+// TestPagingASortedListShowsEveryRunOnce walks the list like a script paging
+// GET /api/runs?sortField=…. Runs that tie on the sort column must keep one order across pages.
+func TestPagingASortedListShowsEveryRunOnce(t *testing.T) {
+	db := setupTestDB(t)
+	seedVariedRuns(t, db, 600)
+	const pageSize = 50
+	filter := model.RunFilter{Status: model.FailureStatusToken + ",timeout,succeeded"}
+	for _, column := range []SortColumn{SortColumnTaskName, SortColumnStatus, SortColumnExitCode} {
+		for _, direction := range []SortDirection{SortAsc, SortDesc} {
+			t.Run(fmt.Sprintf("%s %s", column, direction), func(t *testing.T) {
+				query := RunQuery{Filter: filter, SortField: column, SortDirection: direction, Limit: pageSize}
+				seen := map[string]bool{}
+				for {
+					page, total, err := db.ListRuns(t.Context(), query)
+					require.NoError(t, err)
+					for _, r := range page {
+						seen[r.ID] = true
+					}
+					query.Offset += pageSize
+					if int64(query.Offset) >= total {
+						assert.Equal(t, int(total), len(seen), "distinct runs over all pages")
+						return
+					}
+				}
+			})
+		}
+	}
+}
