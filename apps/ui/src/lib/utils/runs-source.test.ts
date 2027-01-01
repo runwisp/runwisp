@@ -216,6 +216,23 @@ describe("createRunsSource", () => {
     // older run) fetches it on its own and shows it ahead of its page. The run
     // is already counted in `total`, and the next page must still start right
     // after the loaded prefix and not deliver it a second time.
+    it("lists a run once when the next page overlaps the last one", async () => {
+        const src = createRunsSource();
+        vi.mocked(runsApi.getAll)
+            .mockResolvedValueOnce({ runs: [makeRun("c"), makeRun("b")], total: 3 })
+            .mockResolvedValueOnce({ runs: [makeRun("b"), makeRun("a")], total: 4 });
+        src.setFilters(baseFilters());
+        await vi.waitFor(() => {
+            expect(src.items).toHaveLength(2);
+        });
+
+        src.loadMore();
+        await vi.waitFor(() => {
+            expect(src.total).toBe(4);
+        });
+        expect(src.items.map((r) => r.id)).toEqual(["c", "b", "a"]);
+    });
+
     it("reveals a deep-linked run without counting it twice or breaking pagination", async () => {
         const src = createRunsSource();
         const r5 = makeRun("r5", { createdAt: "2026-06-22T12:05:00.000Z" });

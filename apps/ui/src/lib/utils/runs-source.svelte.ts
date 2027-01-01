@@ -138,8 +138,11 @@ export function createRunsSource(): RunsSource {
             return;
         } else {
             const pageIds = res.runs.map((r) => r.id);
-            const paged = items.filter((r) => !revealed.has(r.id));
-            const pending = items.filter((r) => revealed.has(r.id) && !pageIds.includes(r.id));
+            // A run started since the last page, its event still on the way, makes
+            // the pages overlap. A run listed twice crashes the keyed list.
+            const kept = items.filter((r) => !pageIds.includes(r.id));
+            const paged = kept.filter((r) => !revealed.has(r.id));
+            const pending = kept.filter((r) => revealed.has(r.id));
             for (const id of pageIds) revealed.delete(id);
             items = [...paged, ...res.runs, ...pending];
         }

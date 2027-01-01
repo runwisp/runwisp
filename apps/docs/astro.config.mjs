@@ -153,6 +153,7 @@ export default defineConfig({
                         { label: "Running a service", slug: "getting-started/first-service" },
                         { label: "Handling failures", slug: "getting-started/failures" },
                         { label: "Running on a server", slug: "getting-started/server" },
+                        { label: "Use RunWisp through an AI agent", slug: "reference/agents" },
                     ],
                 },
                 {
@@ -186,7 +187,7 @@ export default defineConfig({
                         },
                         { label: "Docker tasks", slug: "recipes/docker" },
                         { label: "Remote triggers", slug: "recipes/remote-trigger" },
-                        { label: "AI agents", slug: "recipes/ai-agents" },
+                        { label: "Run AI agents as tasks", slug: "recipes/ai-agents" },
                     ],
                 },
                 {
@@ -272,7 +273,6 @@ export default defineConfig({
                             ],
                         },
                         { label: "CLI", slug: "reference/cli" },
-                        { label: "AI agents", slug: "reference/agents" },
                     ],
                 },
                 ...openAPISidebarGroups,

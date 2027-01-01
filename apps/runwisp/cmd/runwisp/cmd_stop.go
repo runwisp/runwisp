@@ -18,8 +18,9 @@ import (
 var stopLocal bool
 
 var stopCmd = &cobra.Command{
-	Use:   "stop [target...]",
-	Short: "Stop the daemon, or one or more tasks/services",
+	Use:        "stop [target...]",
+	SuggestFor: []string{"kill"},
+	Short:      "Stop the daemon, or one or more tasks/services",
 	Long: `Stop the RunWisp daemon that owns this data dir — or, given one or more
 targets, stop just those without touching the daemon.
 

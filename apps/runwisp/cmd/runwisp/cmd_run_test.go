@@ -305,10 +305,22 @@ func TestRunExecStandalone_BadConfigFile(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestRunExec_DetachNeedsADaemon(t *testing.T) {
+	t.Setenv("RUNWISP_URL", "")
+	runFlags.Detach = true
+	t.Cleanup(func() { runFlags.Detach, runFlags.Standalone = false, false })
+	_, err := runExec(t.Context(), "anything", Flags{DataDir: testutil.ShortTempDir(t)})
+	require.ErrorContains(t, err, "no daemon is running", "it must not quietly run in this process")
+
+	runFlags.Standalone = true
+	_, err = runExec(t.Context(), "anything", Flags{DataDir: testutil.ShortTempDir(t)})
+	require.ErrorContains(t, err, "--detach cannot be combined with --standalone")
+}
+
 func TestRunExecViaDaemon_DaemonUnreachable(t *testing.T) {
 	t.Parallel()
 	// No socket created — apiclient.NewUnix will fail HealthCheck.
-	exitCode, err := runExecViaDaemon(t.Context(), "anything", Flags{DataDir: testutil.ShortTempDir(t)}, nil, false)
+	exitCode, err := runExecViaDaemon(t.Context(), "anything", Flags{DataDir: testutil.ShortTempDir(t)}, nil, false, false)
 	assert.Equal(t, 0, exitCode)
 	require.ErrorContains(t, err, "no daemon is running")
 }

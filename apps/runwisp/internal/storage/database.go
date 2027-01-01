@@ -288,16 +288,27 @@ func (db *SQLiteDatabase) GetRunActivity(ctx context.Context, since time.Time, h
 	return activity, nil
 }
 
-// LogSearchBoundary is the newest key allowed in the next log-search window.
+// LogSearchBoundary is the newest key allowed in the next log-search window, and
+// the times the whole search is limited to (zero for no limit), as in RunFilter.
 type LogSearchBoundary struct {
 	CreationKey string
 	ID          string
 	Include     bool
+
+	ActiveSince, CreatedBefore time.Time
 }
 
 type LogSearchRun struct {
 	RunRef
 	CreationKey string
+}
+
+// boundTime is a query bound: stored times are compared as UTC text.
+func boundTime(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	return utcPtr(&t)
 }
 
 func (db *SQLiteDatabase) ListLogSearchRuns(ctx context.Context, task string, limit int, boundary LogSearchBoundary) ([]LogSearchRun, error) {
@@ -307,6 +318,7 @@ func (db *SQLiteDatabase) ListLogSearchRuns(ctx context.Context, task string, li
 	}
 	rows, err := db.q.ListLogSearchRuns(ctx, sqlcdb.ListLogSearchRunsParams{
 		TaskName: task, CreationKey: key, BoundaryID: boundary.ID, IncludeBoundary: boolToInt64(boundary.Include), RowsLimit: int64(limit),
+		ActiveSince: boundTime(boundary.ActiveSince), CreatedBefore: boundTime(boundary.CreatedBefore),
 	})
 	if err != nil {
 		return nil, err

@@ -21,8 +21,9 @@ var pausedTargets = targetFilter{
 }
 
 var pauseCmd = &cobra.Command{
-	Use:   "pause <task...>",
-	Short: "Pause the cron schedule of one or more tasks",
+	Use:        "pause <task...>",
+	SuggestFor: []string{"disable"},
+	Short:      "Pause the cron schedule of one or more tasks",
 	Long: `Pauses the cron schedule of one or more tasks on a running daemon. A paused
 task skips its cron ticks until 'runwisp resume': skipped ticks record no
 runs and are not caught up on resume. Manual runs ('runwisp run', 'runwisp
@@ -50,8 +51,9 @@ the same CHAP login and session caching as 'runwisp run --url'.`,
 }
 
 var resumeCmd = &cobra.Command{
-	Use:   "resume <task...>",
-	Short: "Resume the cron schedule of one or more paused tasks",
+	Use:        "resume <task...>",
+	SuggestFor: []string{"enable"},
+	Short:      "Resume the cron schedule of one or more paused tasks",
 	Long: `Resumes the cron schedule of tasks paused with 'runwisp pause'. Each task
 fires again from its next tick; ticks skipped while paused are not caught up.
 Resuming a task that isn't paused is a no-op; a glob matches only paused

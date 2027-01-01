@@ -45,6 +45,10 @@ Oder wähle eine andere Option:
 
 Wie du RunWisp aus dem Quellcode baust, steht unter [Getting started](CONTRIBUTING.md#getting-started) im Contributing-Guide.
 
+### Lass deinen KI-Agenten machen
+
+Ein Agent wie Claude Code oder Codex kann RunWisp installieren, deine Jobs übernehmen und dir später sagen, was letzte Nacht fehlgeschlagen ist und warum. `npx skills add runwisp/runwisp` bringt ihm die Befehle bei, und `runwisp mcp` verbindet Apps, die MCP sprechen. Siehe [Use RunWisp through an AI agent](https://docs.runwisp.com/reference/agents/).
+
 <div align="center">
 <img alt="RunWisp-Terminal-UI mit Tasks, Live-Ausgabe und Laufsteuerung über SSH" src="apps/docs/src/assets/screenshots/tui-demo.webp" width="780">
 <p><em>Mit der Terminal-UI hast du Task-Status, Logs, Verlauf und Steuerung direkt in der SSH-Sitzung.</em></p>

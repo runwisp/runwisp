@@ -9,6 +9,7 @@
 
 import type { APIRoute } from "astro";
 import { getCollection } from "astro:content";
+import { SKILL_PATH } from "../lib/skill";
 
 const SITE = "https://docs.runwisp.com";
 
@@ -33,6 +34,7 @@ const SECTIONS: ReadonlyArray<{ label: string; slugs: ReadonlyArray<string> }> =
             "getting-started/first-service",
             "getting-started/failures",
             "getting-started/server",
+            "reference/agents",
         ],
     },
     {
@@ -121,7 +123,7 @@ const SECTIONS: ReadonlyArray<{ label: string; slugs: ReadonlyArray<string> }> =
             "configuration/substitution",
         ],
     },
-    { label: "Reference", slugs: ["reference/cli", "reference/agents"] },
+    { label: "Reference", slugs: ["reference/cli"] },
 ];
 
 export const GET: APIRoute = async () => {
@@ -149,6 +151,9 @@ export const GET: APIRoute = async () => {
         `- [RunWisp agent reference](${SITE}/agents/reference.md): Dense, ` +
             "token-optimized full reference — complete runwisp.toml schema, CLI, and REST " +
             "surface, written for agents. Start here.",
+        `- [RunWisp skill](${SITE}${SKILL_PATH}): How to install, configure and operate ` +
+            "RunWisp, as an installable agent skill (`npx skills add runwisp/runwisp`).",
+        "- `runwisp mcp`: MCP server over stdio, built into the binary.",
         "",
     );
 

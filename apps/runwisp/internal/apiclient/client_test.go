@@ -629,6 +629,9 @@ func TestHTTPStatusErrorUsesProblemDetail(t *testing.T) {
 	assert.Equal(t, "tls cannot change on reload; restart the daemon", problem.Error())
 	assert.Equal(t, problem.Error(), problem.Detail())
 
+	invalid := &HTTPStatusError{StatusCode: 422, Body: `{"detail":"validation failed","errors":[{"message":"expected integer","location":"query.limit","value":"x"}]}`}
+	assert.Equal(t, "validation failed; query.limit: expected integer", invalid.Error())
+
 	plain := &HTTPStatusError{StatusCode: 502, Body: "bad gateway"}
 	assert.Equal(t, "API error 502: bad gateway", plain.Error())
 	assert.Equal(t, "bad gateway", plain.Detail())

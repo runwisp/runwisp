@@ -38,8 +38,8 @@ const (
 
 type LogPageInput struct {
 	RunID string `path:"runId" minLength:"26" maxLength:"26" pattern:"^[0-9A-HJKMNP-TV-Z]{26}$" doc:"Run ULID"`
-	From  int64  `query:"from" default:"-1000" doc:"Anchor line number; 0 is the first line, negative values count from end (default -1000)"`
-	Limit int64  `query:"limit" minimum:"1" maximum:"10000" doc:"Max lines returned (default 1000)"`
+	From  int64  `query:"from" default:"-1000" doc:"Anchor line number; 0 is the first line, negative values count from end (default -1000). Pass -50 for the last 50 lines."`
+	Limit int64  `query:"limit" minimum:"1" maximum:"10000" doc:"Max lines returned, counted forward from the from line (default 1000)"`
 }
 
 // LogLineEntry has the type of the SSE `line` event, so the REST page and the

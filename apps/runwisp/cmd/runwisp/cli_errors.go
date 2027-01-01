@@ -52,7 +52,8 @@ func handleCLIError(w io.Writer, _ fang.Styles, err error) {
 	// would send the operator down the wrong path.
 	hint := ""
 	if isUsageError(err) {
-		hint = "Run 'runwisp --help' for usage."
+		cmd, _, _ := rootCmd.Find(os.Args[1:]) // the root when there is no such command
+		hint = "Run '" + cmd.CommandPath() + " --help' for usage."
 	}
 	renderError(w, err.Error(), "", hint)
 }

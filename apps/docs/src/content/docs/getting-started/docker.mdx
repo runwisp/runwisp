@@ -167,8 +167,8 @@ Both checks apply to anything that starts a daemon: `daemon`, `restart`,
 `demo`, bare `runwisp`, and any subcommand the entrypoint doesn't know.
 `station` needs neither (see
 [Connect to RunWisp Station](#connect-to-runwisp-station)). One-shot commands
-such as `validate`, `run`, `list`, `status`, `reload`, `import`, and `tui` skip
-them:
+such as `validate`, `run`, `runs`, `logs`, `list`, `status`, `reload`, `import`,
+and `tui` skip them:
 
 ```bash
 docker run --rm -v ./runwisp:/etc/runwisp runwisp/runwisp:1 runwisp validate
@@ -344,3 +344,6 @@ With `docker run`, use `docker exec runwisp` instead. After editing
 `runwisp.toml` on the host, run `runwisp reload` the same way. For a setting a
 reload can't apply, `runwisp restart` restarts RunWisp inside the running
 container (see [Reload & restart](/operations/reload/)).
+
+An AI agent works the same way. See
+[Use RunWisp through an AI agent](/reference/agents/).

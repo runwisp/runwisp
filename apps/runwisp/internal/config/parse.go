@@ -67,10 +67,10 @@ func parseField[T, V any](firstErr *error, what string, parse func(T) (V, error)
 	return v
 }
 
-// parseDuration also accepts day and week suffixes ("2d", "1w"), as
+// ParseDuration also accepts day and week suffixes ("2d", "1w"), as
 // config.schema.json advertises. Empty is zero. Errors are reworded for the
 // operator.
-func parseDuration(raw string) (time.Duration, error) {
+func ParseDuration(raw string) (time.Duration, error) {
 	if strings.TrimSpace(raw) == "" {
 		return 0, nil
 	}
@@ -86,7 +86,7 @@ func parseDurationPtr(raw string) (*time.Duration, error) {
 	if strings.TrimSpace(raw) == "" {
 		return nil, nil
 	}
-	d, err := parseDuration(raw)
+	d, err := ParseDuration(raw)
 	if err != nil {
 		return nil, err
 	}
@@ -99,7 +99,7 @@ func parseKeepFor(raw string) (time.Duration, error) {
 	if strings.TrimSpace(raw) == "" {
 		return 0, nil
 	}
-	d, err := parseDuration(raw)
+	d, err := ParseDuration(raw)
 	if err != nil {
 		return 0, err
 	}

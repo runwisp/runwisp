@@ -192,5 +192,7 @@ FROM runs
 WHERE task_name = sqlc.arg(task_name) AND deleted_at IS NULL
   AND (created_at, id) <= (COALESCE(CAST(sqlc.narg(creation_key) AS TEXT), X'FF'), CAST(sqlc.arg(boundary_id) AS TEXT))
   AND (CAST(sqlc.arg(include_boundary) AS INTEGER) = 1 OR id != sqlc.arg(boundary_id))
+  AND (COALESCE(ended_at, '9') >= sqlc.narg(active_since) OR sqlc.narg(active_since) IS NULL)
+  AND (created_at <= sqlc.narg(created_before) OR sqlc.narg(created_before) IS NULL)
 ORDER BY created_at DESC, id DESC
 LIMIT sqlc.arg(rows_limit);

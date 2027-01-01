@@ -96,7 +96,7 @@ func (t *tomlConfig) toNotifyConfig(taskNames, serviceNames []string) (NotifyCon
 
 func (t *tomlConfig) applyNotifyDurations(out *NotifyConfig) error {
 	if t.Notify.RetryBudget != "" {
-		d, err := parseDuration(t.Notify.RetryBudget)
+		d, err := ParseDuration(t.Notify.RetryBudget)
 		if err != nil {
 			return fmt.Errorf("invalid notify.retry_budget: %w", err)
 		}

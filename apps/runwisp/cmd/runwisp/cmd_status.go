@@ -13,6 +13,7 @@ import (
 	"github.com/runwisp/runwisp/apps/runwisp/internal/apiclient"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/model"
 	"github.com/runwisp/runwisp/apps/runwisp/internal/textutil"
+	"github.com/runwisp/runwisp/apps/runwisp/internal/tui/views/dashboard"
 	"github.com/spf13/cobra"
 )
 
@@ -22,8 +23,8 @@ var statusCmd = &cobra.Command{
 	Use:   "status",
 	Short: "Check if the daemon is alive",
 	Long: `Pings the daemon over its local Unix socket to verify it is running and
-responsive, prints a short system summary, lists services that gave up
-restarting, and warns when runwisp.toml has changed on disk since the daemon
+responsive, prints a short system summary, lists services that are down and
+tasks whose last run failed, and warns when runwisp.toml has changed on disk since the daemon
 started (apply them with 'runwisp reload').
 
 With --url (or RUNWISP_URL), it asks a remote daemon instead, with the same
@@ -31,6 +32,8 @@ CHAP login and session caching as 'runwisp run --url'.`,
 	Example: `  runwisp status
   runwisp status --json   # daemon + per-task snapshot as JSON
   runwisp status --url https://rw.example.com`,
+	Args:       cobra.NoArgs,
+	SuggestFor: []string{"health"},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runStatus(cmd.Context(), cmd.OutOrStdout(), flags, controlRemote, statusJSON)
 	},
@@ -78,12 +81,16 @@ func runStatus(ctx context.Context, out io.Writer, f Flags, rf remoteFlags, asJS
 		printSystemStats(out, stats)
 	}
 
+	tasks, tasksErr := client.ListTasks(ctx)
+	if tasksErr == nil {
+		printDownServices(out, tasks)
+		printNeedsAttention(out, tasks)
+	}
 	if infoErr == nil {
 		printInfoNotices(ctx, out, client, info)
 	}
-	if tasks, err := client.ListTasks(ctx); err == nil {
+	if tasksErr == nil {
 		printPausedBlock(out, pausedTaskNames(tasks))
-		printDownServices(out, tasks)
 	}
 	return nil
 }
@@ -165,6 +172,30 @@ func hasFatalInstance(s *model.ServiceStatus) bool {
 		}
 	}
 	return false
+}
+
+// printNeedsAttention lists the services and tasks the overview would, by its
+// rules, and stopped services. printDownServices already listed the services that gave up.
+func printNeedsAttention(out io.Writer, tasks []model.TaskResponse) {
+	var b strings.Builder
+	for _, t := range tasks {
+		failed := t.LastEndedRun != nil && t.LastEndedRun.IsFailure
+		switch {
+		case t.ServiceStopped:
+			fmt.Fprintf(&b, "- %s is stopped: runwisp start %s\n", t.Name, t.Name)
+		case t.Service != nil:
+			if dashboard.HasDownInstance(*t.Service, failed) && !hasFatalInstance(t.Service) {
+				fmt.Fprintf(&b, "✗ %s is restarting (%d/%d running): runwisp logs %s -n 50\n", t.Name,
+					t.Service.RunningInstances, t.Service.DesiredInstances, t.Name)
+			}
+		case failed:
+			fmt.Fprintf(&b, "✗ %s failed on its last run, %s: runwisp logs %s -n 50\n", t.Name,
+				localTime(&t.LastEndedRun.CreatedAt), t.LastEndedRun.ID)
+		}
+	}
+	if b.Len() > 0 {
+		fmt.Fprint(out, "\n"+b.String())
+	}
 }
 
 // buildStatusDoc's probes are soft: a failed fetch leaves its fields at zero.

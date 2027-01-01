@@ -49,8 +49,9 @@ func runLineOut(asJSON bool) io.Writer {
 // runCmd dispatches over the REST API when a daemon owns this data dir, and
 // otherwise runs the task in-process.
 var runCmd = &cobra.Command{
-	Use:   "run <task-name>",
-	Short: "Run a task and stream its output",
+	Use:        "run <task-name>",
+	SuggestFor: []string{"trigger", "exec"},
+	Short:      "Run a task and stream its output",
 	Long: `Runs the named task and streams its log lines to stdout/stderr. Exits with
 the task's exit code.
 
@@ -69,11 +70,15 @@ Use --daemon to require a running daemon (and fail fast if none is up), or
 --standalone to require in-process execution (and refuse if a daemon owns the
 data dir). Without either flag, the local mode is auto-detected.
 
+With --detach, the daemon starts the run and the command exits at once with the
+run ID on stdout. Look it up later with 'runwisp runs <run-id>'.
+
 With --json, the run's outcome is printed to stdout as a single JSON document
 (run id, status, exit code, duration, failed) once it finishes; live log lines
 are diverted to stderr so stdout stays machine-readable.`,
 	Example: `  runwisp run backup
   runwisp run backup --json          # print the run outcome as JSON
+  runwisp run backup --detach        # print the run ID, don't wait
   runwisp run deploy --standalone    # run in-process, no daemon needed
   runwisp run build --url https://ci.example.com --password "$RUNWISP_PASSWORD"
   runwisp run backup --param source=/data --param dest=/mnt/backup`,
@@ -114,7 +119,7 @@ func init() {
 	runCmd.Flags().BoolVar(&runFlags.Standalone, "standalone", false, "require no daemon and run the task in-process")
 	runCmd.Flags().StringVar(&runFlags.URL, "url", "", "trigger the task on a remote daemon at this base URL (env: RUNWISP_URL)")
 	runCmd.Flags().StringVar(&runFlags.Password, "password", "", "remote daemon password for --url (env: RUNWISP_PASSWORD)")
-	runCmd.Flags().BoolVar(&runFlags.Detach, "detach", false, "with --url, trigger and print the run ID without following the log stream")
+	runCmd.Flags().BoolVar(&runFlags.Detach, "detach", false, "start the run on the daemon, print its run ID and exit without waiting for it")
 	runCmd.Flags().BoolVar(&runFlags.JSON, "json", false, "print the run outcome as a JSON document to stdout (log lines go to stderr)")
 	runCmd.Flags().StringArrayVar(&runFlags.Params, "param", nil, "supply a task parameter as key=value (repeatable); unset parameters use their declared default")
 }
@@ -152,7 +157,10 @@ func runExec(ctx context.Context, taskName string, f Flags) (int, error) {
 
 	daemonUp := isDaemonRunning(f)
 
-	if runFlags.Daemon && !daemonUp {
+	if runFlags.Detach && runFlags.Standalone {
+		return 0, errors.New("--detach cannot be combined with --standalone: without a daemon, the run ends with this command")
+	}
+	if (runFlags.Daemon || runFlags.Detach) && !daemonUp {
 		return 0, noDaemonError(f)
 	}
 	if runFlags.Standalone && daemonUp {
@@ -160,7 +168,7 @@ func runExec(ctx context.Context, taskName string, f Flags) (int, error) {
 	}
 
 	if daemonUp {
-		return runExecViaDaemon(ctx, taskName, f, params, runFlags.JSON)
+		return runExecViaDaemon(ctx, taskName, f, params, runFlags.Detach, runFlags.JSON)
 	}
 	return runExecStandalone(taskName, f, params, runFlags.JSON)
 }
@@ -172,7 +180,7 @@ func isDaemonRunning(f Flags) bool {
 	return datadir.PidFileLocked(datadir.PidFilePath(clientDataDir(f)))
 }
 
-func runExecViaDaemon(ctx context.Context, taskName string, f Flags, params map[string]*string, asJSON bool) (int, error) {
+func runExecViaDaemon(ctx context.Context, taskName string, f Flags, params map[string]*string, detach, asJSON bool) (int, error) {
 	client, err := connectLocal(ctx, f)
 	if err != nil {
 		return 0, err
@@ -187,7 +195,18 @@ func runExecViaDaemon(ctx context.Context, taskName string, f Flags, params map[
 	}
 
 	slog.Info("Task triggered", "name", taskName, "run", run.ID)
+	if detach {
+		return 0, reportDetached(taskName, run, asJSON)
+	}
 	return followToOutcome(ctx, client, taskName, run.ID, asJSON)
+}
+
+func reportDetached(taskName string, run *model.Run, asJSON bool) error {
+	if asJSON {
+		return writeJSON(os.Stdout, newExecJSONDoc(taskName, run))
+	}
+	_, err := fmt.Println(run.ID)
+	return err
 }
 
 func followToOutcome(ctx context.Context, client *apiclient.Client, taskName, runID string, asJSON bool) (int, error) {
@@ -256,11 +275,7 @@ func runExecViaRemote(ctx context.Context, taskName, baseURL, password string, d
 	slog.Info("Task triggered", "name", taskName, "run", run.ID, "url", baseURL)
 
 	if detach {
-		if asJSON {
-			return 0, writeJSON(os.Stdout, newExecJSONDoc(taskName, run))
-		}
-		fmt.Println(run.ID)
-		return 0, nil
+		return 0, reportDetached(taskName, run, asJSON)
 	}
 	return followToOutcome(ctx, client, taskName, run.ID, asJSON)
 }
