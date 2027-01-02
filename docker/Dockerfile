@@ -20,11 +20,15 @@
 ARG BASE=alpine
 ARG VARIANT=plain
 
-FROM alpine:3.22 AS base-alpine
-RUN apk add --no-cache ca-certificates bash tzdata tini
+FROM alpine:3.25 AS base-alpine
+# The tag's snapshot can lag Alpine's security updates; upgrade before adding
+# packages so base packages such as busybox and openssl get current fixes.
+RUN apk upgrade --no-cache \
+	&& apk add --no-cache ca-certificates bash tzdata tini
 
 FROM debian:trixie-slim AS base-debian
 RUN DEBIAN_FRONTEND=noninteractive apt-get update \
+	&& DEBIAN_FRONTEND=noninteractive apt-get upgrade -y \
 	&& DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates bash tzdata tini \
 	&& rm -rf /var/lib/apt/lists/*
 
